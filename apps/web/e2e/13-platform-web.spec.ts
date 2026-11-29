@@ -64,11 +64,16 @@ test.describe('Web de TrasterOS', () => {
     );
   });
 
+  // En trasteros.pro el banner solo ofrece «Aceptar» mientras no hay analítica
+  // (guarda «necessary»); el botón «Aceptar todas» aparece con Google Analytics.
+  // Pendiente de decisión del dueño (texto y botones del banner). Mientras, el
+  // consentimiento se fija directamente en el navegador.
   test('con «Solo necesarias» no se guarda de dónde viene la visita', async ({ page }) => {
     await page.addInitScript(() =>
       window.localStorage.setItem('storageos.cookie-consent', 'necessary'),
     );
     await page.goto('/precios?utm_source=test&utm_medium=cpc');
+    await page.waitForLoadState('networkidle');
     const rechazado = await page.evaluate(() =>
       window.localStorage.getItem('storageos.attribution._platform'),
     );
@@ -78,9 +83,11 @@ test.describe('Web de TrasterOS', () => {
   test('con «Aceptar todas» sí se guarda el origen', async ({ page }) => {
     await page.addInitScript(() => window.localStorage.setItem('storageos.cookie-consent', 'all'));
     await page.goto('/precios?utm_source=test&utm_medium=cpc');
-    const aceptado = await page.evaluate(() =>
-      window.localStorage.getItem('storageos.attribution._platform'),
-    );
-    expect(aceptado).not.toBeNull();
+    // La anotación ocurre tras hidratar la página: se espera, no se lee al instante.
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.localStorage.getItem('storageos.attribution._platform')),
+      )
+      .not.toBeNull();
   });
 });
