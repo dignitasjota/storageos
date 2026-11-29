@@ -186,7 +186,7 @@ export function DemoSection({
           </h2>
           <p className="mt-3 text-muted-foreground">{subtitle}</p>
           <ul className="mt-6 space-y-2 text-sm">
-            <li>✓ Te ayudamos a importar tus inquilinos, trasteros y contratos</li>
+            <li>✓ Importa tus inquilinos, trasteros y contratos desde CSV o Excel</li>
             <li>✓ Resolvemos tus dudas sobre Veri*Factu, cobros y accesos</li>
             <li>✓ Sin compromiso: si prefieres, pruébalo tú 30 días gratis</li>
           </ul>
@@ -237,7 +237,7 @@ export function Testimonials({ items }: { items: PlatformTestimonialInput[] }) {
 /** Banda final de llamada a la acción. */
 export function CtaBand({
   title = 'Empieza a gestionar tus trasteros hoy',
-  subtitle = 'Prueba 30 días gratis, sin tarjeta ni permanencia. Te ayudamos a importar tus datos.',
+  subtitle = 'Prueba 30 días gratis, sin tarjeta ni permanencia. Importa tus datos desde CSV o Excel.',
   children,
 }: {
   title?: string;

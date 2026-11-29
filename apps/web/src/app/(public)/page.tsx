@@ -375,6 +375,7 @@ function LandingContent({
               </li>
             ))}
           </ul>
+          <p className="mt-6 text-xs text-muted-foreground">{t('extras.footnote')}</p>
         </div>
       </section>
 

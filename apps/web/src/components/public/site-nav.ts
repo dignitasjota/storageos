@@ -10,6 +10,7 @@ import {
   Globe,
   Home,
   KeyRound,
+  Lock,
   LogIn,
   Mail,
   Map,
@@ -49,6 +50,7 @@ export const FEATURE_ICONS = {
   pricing: TrendingUp,
   migration: Upload,
   cameras: Cctv,
+  collections: Lock,
 } as const satisfies Record<string, LucideIcon>;
 
 export type FeatureKey = keyof typeof FEATURE_ICONS;
@@ -67,6 +69,7 @@ export const FEATURE_PAGE_SLUG: Partial<Record<FeatureKey, string>> = {
   booking: 'reserva-online',
   whitelabel: 'web-y-seo-local',
   crm: 'web-y-seo-local',
+  collections: 'gestion-de-impagos',
 };
 
 /** Enlace de cada funcionalidad: su página o, si no tiene, su tarjeta en la portada. */
@@ -78,7 +81,7 @@ export const featureAnchor = (key: FeatureKey) => {
 /** Columnas del desplegable «Producto» (títulos en `publicHeader.menu.groups`). */
 export const PRODUCT_MENU: { group: string; features: FeatureKey[] }[] = [
   { group: 'manage', features: ['plan', 'contracts', 'portal', 'operations', 'migration'] },
-  { group: 'money', features: ['billing', 'payments', 'insurance', 'pricing'] },
+  { group: 'money', features: ['billing', 'payments', 'insurance', 'collections', 'pricing'] },
   { group: 'growth', features: ['booking', 'crm', 'whitelabel', 'analytics'] },
   { group: 'security', features: ['access', 'cameras'] },
 ];

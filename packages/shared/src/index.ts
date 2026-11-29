@@ -49,6 +49,7 @@ export * from './web/secret-paths';
 export * from './web/legal';
 export * from './web/noindex';
 export * from './web/tenant-url';
+export * from './web/commercial';
 export * from './accounting';
 export * from './notifications';
 export * from './reviews';
