@@ -3524,6 +3524,36 @@ El DNS comodín `*.trasteros.pro` ya apunta al servidor, pero el certificado no 
 - Base de datos: la columna `subdomain_ready_at` queda sin uso; no hace falta migración inversa.
 - Google tardará en reflejar los cambios de `noindex` y de sitemap.
 
+## 217. Web del SaaS: textos comerciales (fase 2, PR 8)
+
+Corrige lo que la web de trasteros.pro prometía y el producto no cumple (informe de SEO, anexo C), según la decisión D10: lo que depende de un plan o de un complemento se marca con asterisco (\*) y la misma página explica que son complementos de pago aparte. Solo cambian textos y presentación; no hay migraciones ni cambios de API.
+
+**Cambios por punto**
+
+1. **«Y mucho más, incluido»** → «Y mucho más» (portada). Lo que depende de plan o extra lleva `*`: varios locales, asistente IA, WhatsApp, expedientes de impago, fianzas. Nota al pie (`landing.extras.footnote`) y bloque de complementos en `/precios`.
+2. **Multi-local**: se quita «desde el primer día». La pregunta de locales de `/precios` sale del catálogo de planes (`localsLimitSentence`): Basic 1 local, Starter 3, Pro y Administrador sin límite. La frase de la portada (FAQ) va escrita con esos mismos valores del seed.
+3. **Cobros**: SEPA y conciliación Norma 43 marcados con `*` (son de Pro y Administrador o complementos de 9 € y 6 €).
+4. **Web y SEO local**: plantillas, blog, landings y dominio propio con `*`; zonas = complemento de SEO local; asistente = IA. Se añaden preguntas que explican qué incluye cada plan.
+5. **Control de accesos**: «desde el plan Starter o como complemento de pago aparte» (FAQ y página).
+6. **Importación**: una sola promesa, la importación desde CSV o Excel con asistente. Fuera «te migramos», «te ayudamos a migrar» y «con tus datos importados». Se retira también «migración desde tu programa» como título de la funcionalidad (ahora «Importa tus datos desde tu programa actual»).
+7. **Conteo de trasteros**: «justo antes de cada cobro» (antes «unos días antes»).
+8. **«Cancela cuando quieras»**: sin cambios. Pendiente de confirmar (ver abajo).
+9. **Dahua y Akuvox**: «Controladoras Dahua probadas; otros terminales según modelo, por HTTP o MQTT». El reconocimiento facial queda como complemento de pago y en validación con terminales.
+10. **Veri\*Factu**: «activable por negocio» en la portada, la página de facturación, las preguntas y los planes. Pendiente de la asesoría.
+11. **Extras con precio**: `/precios` lista los complementos con su precio mensual. Los datos salen de `commercialExtras()` (shared), que lee el catálogo de código (`DEFAULT_SAAS_ADDONS`), no el de la base de datos: el panel admin puede cambiar precios y la web no los verá. **Falta un endpoint público de complementos** para leer el catálogo vivo; hasta entonces el dato puede desviarse.
+
+**Extra (C9)**: la gestión de impagos entra en el menú «Producto» (grupo Dinero) y en la portada, con la página `/funcionalidades/gestion-de-impagos`.
+
+**Tests**: vitest `packages/shared/src/web/commercial.test.ts` (6): lista de complementos sin los internos de plataforma, precios del catálogo, complementos solo de Basic, frase de límites de locales y unión de textos. Typecheck y lint de `apps/web` y `packages/shared` sin avisos, y `next build` de `apps/web` correcto. Sin e2e nuevo: la página `/precios` consume la API en servidor y no hay prueba de navegador en esta tanda.
+
+**Pendiente, no tocado**
+
+- **Asesoría** (fiscal y legal): fechas de Veri\*Factu («desde cuándo es obligatorio», FAQ de la funcionalidad), envío como representante, 303 y 347, retención de IRPF, exención de vivienda, «cumple el RGPD», «sin permanencia» con pago anual, y las páginas legales (C1).
+- **«Cancela cuando quieras» (8)**: confirmar con el dueño si la baja en autoservicio existe fuera de Stripe. Hasta entonces el texto queda igual.
+- **Títulos y H1 de la portada (propuestas del dueño)**: el H1 «Software de gestión de trasteros y self-storage» ya está en el código (`landing.heroTitle`). El `<title>` de la portada en código (`TITLE` de `page.tsx`) es «Software de gestión de trasteros y self-storage | TrasterOS»; la propuesta «Software de gestión y alquiler de trasteros | TrasterOS» no está en código. No se cambia en esta PR.
+- **Precio de los complementos**: si el panel admin cambia un precio, la web no lo refleja hasta que exista el endpoint público (ver 11).
+- **Blog, comparativas y páginas de negocio**: fuera del alcance de esta PR.
+
 ## 216. SEO web: landing de ciudad con un solo local (fase 1, PR 4)
 
 Cuarta PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, decisión D1 y punto B7). Un negocio con un solo local puede tener su página de ciudad propia (`/trasteros-en-<ciudad>`) como página con reserva, en vez de que esa dirección redirija a la portada. Es una opción **por negocio** y viene **apagada**: no cambia ninguna URL de nadie hasta que el super admin la enciende.
@@ -3573,3 +3603,23 @@ Punto B8 de `docs/SEO_WEBS_PLAN.md`: la nota de estrellas (`aggregateRating`) de
 **Rollback**: no hay migración ni datos nuevos. Quitar el bloque de `landing-shared.tsx` y `facility-shared.tsx` devuelve el JSON-LD anterior; la API puede seguir enviando el campo sin efecto.
 
 **No cubierto por los tests automáticos**: el JSON-LD real en el HTML (lo comprueban los e2e solo a nivel de API: `GET /public/landing/...` devuelve `aggregateRating`). Se valida a mano con la comprobación de los pasos de arriba y la herramienta de resultados enriquecidos de Google.
+
+## 217. Webs de negocios: ficha y zonas (fase 2, PR 9)
+
+Novena PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, fase 2). Cambia la presentación de la ficha de local, de las zonas y la cabecera de las plantillas. **Sin migraciones ni variables nuevas.** No toca la web de TrasterOS ni el banner.
+
+- **Tamaños con m² y reserva (M3)**: la lista de tipos de trastero de la ficha y de las páginas de zona va ordenada de menor a mayor, con sus metros cuadrados y, para cada tamaño disponible, un enlace «Reservar este tamaño» a la reserva de ese local y tipo. Los agotados siguen con «Avísame». Los m² son los que ya trae la landing (`areaM2`, media de los trasteros disponibles); si un tipo no tiene medidas, no se escribe ninguna (`packages/shared/src/web/unit-type-sizes.ts`).
+- **Zonas sin local (D11)**: una zona cercana sin local dice «No tenemos centro en X. El más cercano es Y» y tiene una pregunta propia con esa respuesta. En los datos estructurados, la zona cercana **no** se declara como área servida por sí sola; solo cuentan la ciudad con local y las zonas que el negocio declara («también damos servicio a»).
+- **Portada y ficha del mismo local (B8)**: el `SelfStorage` de la portada tiene el mismo `@id` que la ficha del local (antes había dos), y ahora lleva `url`, horario, coordenadas, mapa, teléfono, correo y una oferta por tamaño con su precio (IVA incluido). Todo sale de los datos del local; no se inventa nada.
+- **Logo y menú de cabecera como enlaces (B10)**: en las plantillas Cabe, Trstrom, Una página móvil y Una página, el logo y los elementos del menú son enlaces con `href` (a la portada o a su sección). En la misma página bajan con scroll suave; desde otra página (una ficha, el blog) llevan a la portada.
+
+**Qué comprobar tras desplegar** (en un negocio con dos o más tipos de trastero y uno de ellos agotado):
+
+1. La ficha `…/<local>` lista los tamaños de menor a mayor, cada uno con su m² y «Reservar este tamaño»; el agotado sigue con «Avísame».
+2. Una página de zona cercana (`trasteros-en-<zona>` sin local) dice «No tenemos centro en …» y no afirma presencia.
+3. Ver el código fuente de la portada: el `SelfStorage` tiene `url`, `openingHoursSpecification`, `geo` (si hay coordenadas) y `makesOffer`, y su `@id` es el de la ficha del local.
+4. En la cabecera, el logo y los enlaces del menú son enlaces (se ven en el «Copiar enlace»); en la portada el clic baja a la sección sin recargar.
+
+**Rollback**: revertir el commit. No hay datos que deshacer.
+
+**Pendiente (no entra en esta PR)**: `aggregateRating` con las reseñas que el negocio escoge (B8, decisión del dueño); los ejemplos de capacidad finos de Cabe (1, 1,5 y 2,1 m² con el mismo texto, M3); los botones del pie y de contenido de las plantillas (B10, solo se cambió la cabecera); la página de Valencia (D11, la decide el dueño con datos ciertos).

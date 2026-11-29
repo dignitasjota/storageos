@@ -332,3 +332,16 @@ export function parseAreaPageDraft(text: string, kind: AreaPageKind): AreaPageDr
     seoDescription: clip(raw.seoDescription, 200),
   };
 }
+
+/**
+ * Zonas que se declaran como área servida en los datos estructurados de la
+ * página. Una ciudad con local sí es área servida; una zona cercana sin local
+ * no se afirma como tal (D11): solo cuentan las zonas que el negocio declara
+ * («también damos servicio a»).
+ */
+export function areaServedNames(
+  page: { kind: AreaPageKind; name: string },
+  nearbyAreas: readonly string[],
+): string[] {
+  return [...(page.kind === 'city' ? [page.name] : []), ...nearbyAreas];
+}
