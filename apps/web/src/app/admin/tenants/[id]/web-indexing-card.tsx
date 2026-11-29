@@ -14,6 +14,7 @@ import { AdminError } from '@/components/admin/admin-error';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Select,
   SelectContent,
@@ -21,7 +22,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useAdminTenantWebIndexing, useSetWebIndexing } from '@/lib/admin/hooks';
+import {
+  useAdminTenantWebIndexing,
+  useSetCityPageSingleFacility,
+  useSetWebIndexing,
+} from '@/lib/admin/hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 
 /** Qué hace cada modo, con las palabras del panel. */
@@ -48,6 +53,7 @@ export function WebIndexingCard({ tenantId }: { tenantId: string }) {
   const canEdit = useIsSuperadmin();
   const state = useAdminTenantWebIndexing(tenantId);
   const save = useSetWebIndexing(tenantId);
+  const saveCity = useSetCityPageSingleFacility(tenantId);
   const [draft, setDraft] = useState<WebIndexingMode | null>(null);
 
   if (state.isError) {
@@ -68,6 +74,15 @@ export function WebIndexingCard({ tenantId }: { tenantId: string }) {
   const data = state.data;
   const selected = draft ?? data.mode;
   const dirty = selected !== data.mode;
+
+  async function onToggleCityPage(enabled: boolean) {
+    try {
+      await saveCity.mutateAsync(enabled);
+      toast.success('Página de la ciudad actualizada');
+    } catch {
+      toast.error('No se pudo guardar la página de la ciudad');
+    }
+  }
 
   async function onSave() {
     try {
@@ -125,6 +140,26 @@ export function WebIndexingCard({ tenantId }: { tenantId: string }) {
           {!canEdit && (
             <p className="text-xs text-muted-foreground">Solo el super admin puede cambiarlo.</p>
           )}
+        </div>
+
+        <div className="space-y-2 border-t pt-4">
+          <label className="flex items-start gap-2 text-sm">
+            <Checkbox
+              className="mt-0.5"
+              checked={data.cityPageForSingleFacility}
+              disabled={!canEdit || saveCity.isPending}
+              onCheckedChange={(v) => onToggleCityPage(v === true)}
+              aria-label="Página de ciudad propia con un solo local"
+            />
+            <span>
+              <span className="font-medium">Página de ciudad propia con un solo local</span>
+              <span className="block text-xs text-muted-foreground">
+                Con un solo local, la página «Trasteros en {'<ciudad>'}» es la página con reserva
+                (no redirige a la portada) y la ficha del local pasa a redirigir a ella. Si no está
+                activa, sigue como hasta ahora.
+              </span>
+            </span>
+          </label>
         </div>
 
         {canEdit && (

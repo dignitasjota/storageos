@@ -110,16 +110,29 @@ export class AreaPagesService {
   }
 
   async settings(tenantId: string): Promise<AreaPagesSettingsDto> {
-    const { rows, facilities } = await this.prisma.withTenant(async (tx) => {
-      const [rows, facilities] = await Promise.all([
-        tx.webAreaPage.findMany({ where: { tenantId }, orderBy: { name: 'asc' } }),
-        this.facilities(tx, tenantId),
-      ]);
-      return { rows, facilities };
-    }, tenantId);
+    const { rows, facilities, cityPageForSingleFacility } = await this.prisma.withTenant(
+      async (tx) => {
+        const [rows, facilities, tenant] = await Promise.all([
+          tx.webAreaPage.findMany({ where: { tenantId }, orderBy: { name: 'asc' } }),
+          this.facilities(tx, tenantId),
+          tx.tenant.findUnique({
+            where: { id: tenantId },
+            select: { cityPageForSingleFacility: true },
+          }),
+        ]);
+        return {
+          rows,
+          facilities,
+          cityPageForSingleFacility: tenant?.cityPageForSingleFacility ?? false,
+        };
+      },
+      tenantId,
+    );
 
     const published = rows.filter((r) => r.isPublished);
-    const resolved = resolveAreaPages(facilities, published.map(toAreaContent));
+    const resolved = resolveAreaPages(facilities, published.map(toAreaContent), {
+      cityPageForSingleFacility,
+    });
     const bySlug = new Map(rows.map((r) => [r.slug, r]));
 
     const overview: AreaPageOverviewDto[] = resolved.map((p) => {

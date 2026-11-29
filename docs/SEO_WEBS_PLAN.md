@@ -454,6 +454,8 @@ Coinciden con el producto: precios y límites de los cuatro planes, segundo usua
 
 ### Nota de D1
 
+**Estado de D1 y B7 (fase 1, PR 4, `docs/DEPLOYMENT.md §216`).** Implementada como opción por negocio, apagada por defecto: `tenants.city_page_for_single_facility`. Con la casilla encendida, `/trasteros-en-<ciudad>` es la página con reserva (canónica a sí misma), `/<local>` hace 308 a ella y la portada conserva su canónica. Solo se enciende para GUÁRDALO. Commit de implementación: a6877a0b.
+
 Decisión: la landing de reserva es `/trasteros-en-mislata`, con canónica a sí misma; `/mislata` redirige 308 a ella. Consecuencias:
 
 - Cambia una regla común a todos los tenants con un solo local (hoy `/<local>` y `/trasteros-en-<ciudad>` redirigen a la portada). Conviene hacerlo como opción del tenant, con el valor actual por defecto, para no tocar a nadie sin decisión suya.
@@ -489,12 +491,24 @@ Una página «trasteros en Valencia» sin local allí debe ser una guía o landi
 
 **Fase 2, PR 8 (`feat/seo-saas-commercial-texts`)**: textos comerciales de trasteros.pro (C2, D10, F8 y C9). Detalle en `docs/DEPLOYMENT.md` §217.
 
-| Id                       | Estado                 | Commit                                                                              |
-| ------------------------ | ---------------------- | ----------------------------------------------------------------------------------- |
-| C2                       | hecho                  | `7120214e` (asteriscos y complementos; límites de locales del catálogo)             |
-| D10                      | hecho                  | `7120214e` (una sola promesa de importación, matices de Dahua, Akuvox, Veri\*Factu) |
-| F8                       | hecho                  | `7120214e` (complementos con precio en `/precios`, desde el catálogo de código)     |
-| C9                       | hecho                  | `7120214e` (gestión de impagos en el menú y la portada)                             |
-| C8                       | fuera de esta PR       | ver PR 7                                                                            |
-| C1                       | pendiente de asesoría  | términos legales                                                                    |
-| «Cancela cuando quieras» | pendiente de confirmar | el dueño debe confirmar si existe la baja fuera de Stripe                           |
+| Id                       | Estado                              | Commit                                                                              |
+| ------------------------ | ----------------------------------- | ----------------------------------------------------------------------------------- |
+| C2                       | hecho                               | `7120214e` (asteriscos y complementos; límites de locales del catálogo)             |
+| D10                      | hecho                               | `7120214e` (una sola promesa de importación, matices de Dahua, Akuvox, Veri\*Factu) |
+| F8                       | hecho                               | `7120214e` (complementos con precio en `/precios`, desde el catálogo de código)     |
+| C9                       | hecho                               | `7120214e` (gestión de impagos en el menú y la portada)                             |
+| C8                       | fuera de esta PR                    | ver PR 7                                                                            |
+| C1                       | pendiente de asesoría               | términos legales                                                                    |
+| «Cancela cuando quieras» | pendiente de confirmar              | el dueño debe confirmar si existe la baja fuera de Stripe                           |
+| Id                       | Estado                              | Commit                                                                              |
+| ---                      | ----------------------------------- | ----------------------------------------------------------------------------        |
+| B1                       | hecho                               | `bb3cf840` (noindex por cabecera en dominios propios y plataforma)                  |
+| B2                       | hecho                               | `bb3cf840` (robots sin rutas con noindex)                                           |
+| B3                       | hecho                               | `946dad2d` (canónica y hreflang sin barra final)                                    |
+| B15                      | hecho                               | `bcdb8626` (`/Blog` → 404; e2e en `landing-blog`)                                   |
+| B16                      | parcial (`/l/es` → 308)             | `bf6aba5a`; resto pendiente (404 propia, `lastmod`, zonas, etc.)                    |
+| B4                       | hecho                               | `6b7f8b4c` (control `web_indexing` automático / sí / no, D3)                        |
+| B13                      | hecho                               | `6b7f8b4c` (suspendido 15 días o más y bajas fuera del índice)                      |
+| M1                       | hecho                               | `7b0f9f23` (Googlebot en `htmlLimitedBots`)                                         |
+| B11                      | parcial (sin el 404)                | `85872963` (reserva, acceso y legales); el 404 va con C8 (PR 7)                     |
+| B7                       | hecho (opción por negocio, apagada) | `a6877a0b` (página de ciudad propia con un solo local; `/<local>` → 308, D1)        |

@@ -159,7 +159,16 @@ export interface AdminTenantWebIndexingDto {
   suspendedDays: number | null;
   /** Lo que resulta con el modo guardado (lo que ve el público hoy). */
   decision: WebIndexingDecision;
+  /** SEO web D1: con un solo local, la página de su ciudad es la página con reserva. */
+  cityPageForSingleFacility: boolean;
 }
+
+/** Activar o quitar la página de ciudad propia con un solo local (solo super admin). */
+export const SetCityPageSingleFacilitySchema = z.object({
+  enabled: z.boolean(),
+  reason: z.string().trim().max(500).optional(),
+});
+export type SetCityPageSingleFacilityInput = z.infer<typeof SetCityPageSingleFacilitySchema>;
 
 export interface AdminWebIndexingPreviewDto {
   checkedAt: string;

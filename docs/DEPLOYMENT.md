@@ -3553,3 +3553,32 @@ Corrige lo que la web de trasteros.pro prometía y el producto no cumple (inform
 - **Títulos y H1 de la portada (propuestas del dueño)**: el H1 «Software de gestión de trasteros y self-storage» ya está en el código (`landing.heroTitle`). El `<title>` de la portada en código (`TITLE` de `page.tsx`) es «Software de gestión de trasteros y self-storage | TrasterOS»; la propuesta «Software de gestión y alquiler de trasteros | TrasterOS» no está en código. No se cambia en esta PR.
 - **Precio de los complementos**: si el panel admin cambia un precio, la web no lo refleja hasta que exista el endpoint público (ver 11).
 - **Blog, comparativas y páginas de negocio**: fuera del alcance de esta PR.
+
+## 216. SEO web: landing de ciudad con un solo local (fase 1, PR 4)
+
+Cuarta PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, decisión D1 y punto B7). Un negocio con un solo local puede tener su página de ciudad propia (`/trasteros-en-<ciudad>`) como página con reserva, en vez de que esa dirección redirija a la portada. Es una opción **por negocio** y viene **apagada**: no cambia ninguna URL de nadie hasta que el super admin la enciende.
+
+- **Migración** `20270401100000_city_page_single_facility`: añade `tenants.city_page_for_single_facility` (booleano, por defecto `false`). Solo añade la columna; ningún negocio cambia de valor.
+- **Regla** (`packages/shared/src/web/area-pages.ts`, `resolveAreaPages`, opción `cityPageForSingleFacility`). Con la opción apagada, igual que antes: `/trasteros-en-<ciudad>` redirige a la portada (308) y `/<local>` da 200 con canónica a la portada. Con la opción encendida, y solo con un local en toda la empresa:
+  - `/trasteros-en-<ciudad>` es la página con reserva, con canónica a sí misma, indexable según la regla de indexación de la PR 2 (`decideWebIndexing` vía `robots` de cada página).
+  - `/<local>` (la ficha del local) hace 308 a esa página.
+  - La portada conserva su canónica propia.
+  - El sitemap lleva la página de la ciudad y no la ficha redirigida. Los enlaces del pie apuntan a la ciudad.
+  - Con dos o más locales no cambia nada.
+- **Dónde se lee el ajuste**: la landing (`PublicLandingDto.cityPageForSingleFacility`, que usa la web para las páginas de ciudad), la ficha del local (`getFacilityBySlug`, que decide la redirección), el sitemap y el panel de páginas de zona (Configuración → SEO local). La web ya no decide nada por su cuenta: la redirección de la ficha se basa en `areaPage` que calcula la API.
+- **Cómo se activa (solo super admin)**: Tenants → ficha del negocio → pestaña General → «Indexación en Google» → casilla «Página de ciudad propia con un solo local». Soporte la ve pero no la cambia. Se audita en `audit_logs` y `super_admin_audit_logs` (`admin.tenant.city_page_single_facility_changed`). Endpoint: `PUT /admin/web-indexing/tenants/:id/city-page {enabled, reason?}`.
+- **Contenido de la página de ciudad con un solo local** (solo cuando el ajuste está encendido): la ficha del local con sus datos reales (dirección, teléfono, horario, mapa, fotos, vídeo y tamaños con precio), más una guía con tres bloques: «Seguridad y accesos» (solo si el local tiene las dotaciones 24 h o videovigilancia), «Qué cabe en cada tamaño» (el atajo más grande de la calculadora que cabe en los m² reales de cada trastero) y «Cómo reservar» (cuatro pasos fijos). Cada bloque lleva su botón de reserva. La pregunta de horario sale con los horarios del local. Sin datos, el bloque no sale. Los textos están en `publicWeb.city.guide` (es/en).
+- **Activación prevista**: solo GUÁRDALO (Mislata). Para los demás negocios se queda en «No».
+
+**Qué comprobar tras desplegar (con la casilla encendida en GUÁRDALO)**
+
+1. `https://guardalobox.es/trasteros-en-mislata`: 200, con reserva, `<link rel="canonical">` a sí misma y `<meta name="robots" content="index, follow">`.
+2. `https://guardalobox.es/mislata`: 308 a `https://guardalobox.es/trasteros-en-mislata`.
+3. `https://guardalobox.es/`: sigue con su canónica a sí misma y su contenido de portada.
+4. `https://guardalobox.es/sitemap.xml`: lleva `/trasteros-en-mislata` y no `/mislata`.
+5. Un negocio sin la casilla (p. ej. `jota`): `/trasteros-en-<ciudad>` sigue 308 a la portada, como antes.
+6. Con la casilla encendida, la cuenta de pruebas `jota` no se ve afectada (la indexación sigue en «No»).
+
+**Rollback**: desmarcar la casilla en la ficha del negocio. Vuelve la redirección a la portada, la canónica de la ciudad deja de ser la propia y la ficha deja de redirigir. No hay migración inversa ni se borran datos (la columna queda en `false`). Google tarda en reflejar el cambio; las 308 que ya estén en navegadores y en Google se quedan guardadas (es la razón por la que el cambio se hace con cuidado).
+
+**No cubierto por los tests automáticos**: la redirección 308 y la canónica de las páginas de la web (Next.js) se comprueban a mano tras el despliegue, con los pasos de arriba. Los tests e2e cubren la API (qué página es cada una y qué sale en el sitemap) y las unitarias, la regla compartida.

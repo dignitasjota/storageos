@@ -247,7 +247,9 @@ export async function buildFacilityMetadata(
     };
   }
   // Único local de su ciudad: la buena es la página de la ciudad (redirige).
-  if (data.areaPage && !data.singleFacility) return { robots: { index: false, follow: true } };
+  // La ficha redirige a la página de su ciudad (si la tiene): no se indexa.
+  const cityRedirect = data.areaPage;
+  if (cityRedirect) return { robots: { index: false, follow: true } };
   const f = data.facility;
   // Los textos propios de la ciudad están en español.
   const own = locale === 'es' ? data.areaPage?.content : null;
@@ -340,7 +342,7 @@ export async function FacilityPageBody({
     notFound();
   }
   // Único local de su ciudad: la página de la ciudad muestra esta ficha.
-  if (raw.areaPage && !raw.singleFacility) {
+  if (raw.areaPage) {
     permanentRedirect(cityPageHref(slug, raw.areaPage.slug, locale, raw.customDomain));
   }
   // El color de la plantilla si el negocio no ha elegido uno (como la portada).
