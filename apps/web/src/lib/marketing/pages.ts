@@ -64,8 +64,8 @@ export const FEATURE_PAGES: MarketingPage[] = [
         ],
       },
       {
-        title: 'Conforme a Veri*Factu desde el primer día',
-        text: 'Cada factura emitida genera un registro de facturación con su huella encadenada a la anterior y un código QR que tu cliente puede comprobar en la sede de la Agencia Tributaria. Los registros se envían a la AEAT respetando los tiempos de espera que marca, y si alguno se rechaza lo ves en el panel con el motivo.',
+        title: 'Veri*Factu, activable en cada negocio',
+        text: 'Con Veri*Factu activado en tu negocio, cada factura emitida genera un registro de facturación con su huella encadenada a la anterior y un código QR que tu cliente puede comprobar en la sede de la Agencia Tributaria. Los registros se envían a la AEAT respetando los tiempos de espera que marca, y si alguno se rechaza lo ves en el panel con el motivo.',
         points: [
           'Envío en lotes con el certificado electrónico de tu empresa',
           'Rectificativas por diferencias o por sustitución, sin tocar la factura original',
@@ -111,18 +111,18 @@ export const FEATURE_PAGES: MarketingPage[] = [
     summary: 'Cobra las cuotas solas por domiciliación, tarjeta guardada o Bizum.',
     metaTitle: 'Cobros de trasteros por SEPA, tarjeta y Bizum | TrasterOS',
     metaDescription:
-      'Cobra las cuotas de tus trasteros de forma automática: domiciliación SEPA, tarjeta guardada, Bizum, reintentos de cobro y conciliación bancaria Norma 43.',
+      'Cobra las cuotas de tus trasteros de forma automática: domiciliación SEPA, tarjeta guardada, Bizum y reintentos de cobro. La conciliación bancaria Norma 43 va en los planes Pro y Administrador o como complemento.',
     h1: 'Cobros automáticos para tus trasteros: domiciliación SEPA, tarjeta y Bizum',
     lead: 'El recibo que sale solo es el que no se olvida. Elige cómo cobrar a cada inquilino y deja que el sistema cobre, reintente y te avise solo cuando algo falla.',
     highlights: [
-      'Remesas SEPA para tu banco o domiciliación con GoCardless',
+      'Remesas SEPA para tu banco o domiciliación con GoCardless*',
       'Tarjeta guardada con tu TPV Redsys o tu cuenta de Stripe',
       'Bizum y pago con enlace desde el área de clientes',
-      'Conciliación bancaria con el extracto Norma 43',
+      'Conciliación bancaria con el extracto Norma 43*',
     ],
     sections: [
       {
-        title: 'Domiciliación SEPA sin comisiones de pasarela',
+        title: 'Domiciliación SEPA sin comisiones de pasarela*',
         text: 'El inquilino firma el mandato SEPA online y cada mes generas la remesa en el formato que admite tu banco (pain.008). Si prefieres no gestionar remesas, puedes domiciliar con GoCardless. Los recibos devueltos se marcan solos y vuelven al circuito de cobro.',
         points: [
           'Mandato firmado online con su constancia',
@@ -144,7 +144,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
         ],
       },
       {
-        title: 'Conciliación bancaria',
+        title: 'Conciliación bancaria*',
         text: 'Sube el extracto Norma 43 de tu banco y los ingresos se casan con sus facturas. Los que tienen el número de factura en el concepto se pueden conciliar solos.',
       },
     ],
@@ -186,7 +186,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
         text: 'Cada inquilino recibe su código al pagar la primera cuota y lo tiene siempre en su área de clientes, con su código QR. Puedes darle tarjetas o llaveros, accesos extra para familiares o empleados y códigos de un solo uso para visitas.',
         points: [
           'Apertura desde el móvil del inquilino',
-          'Reconocimiento facial como extra',
+          'Reconocimiento facial, como complemento de pago*',
           'Códigos de visita que caducan el mismo día',
         ],
       },
@@ -202,7 +202,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
         title: 'Con conexión o sin ella',
         text: 'TrasterOS funciona con terminales que consultan en cada intento y con equipos que guardan los códigos y validan solos aunque se caiga internet. Los cambios se envían al terminal en cuanto hay conexión.',
         points: [
-          'Terminales Dahua y Akuvox, y cualquier controlador por HTTP o MQTT',
+          'Controladoras Dahua probadas; otros terminales según modelo, por HTTP o MQTT',
           'Avisos de puertas sin conexión e intentos fuera de horario',
           'Cámaras y alarma con sus eventos en el panel',
         ],
@@ -210,8 +210,12 @@ export const FEATURE_PAGES: MarketingPage[] = [
     ],
     faqs: [
       {
+        q: '¿Qué planes incluyen el control de accesos?',
+        a: 'Viene en el plan Starter y en Pro y Administrador. En Basic es un complemento de pago aparte.',
+      },
+      {
         q: '¿Qué equipos de acceso son compatibles?',
-        a: 'Controladoras y terminales Dahua, Akuvox y cualquier controlador que se pueda abrir por HTTP o MQTT. Si ya tienes un sistema instalado, cuéntanos cuál es y te decimos cómo conectarlo.',
+        a: 'Hemos probado controladoras Dahua. Otros terminales, como los Akuvox, dependen del modelo: cuéntanos cuál tienes y te decimos si se puede conectar por HTTP o MQTT. Si ya tienes un sistema instalado, dinos cuál es.',
       },
       {
         q: '¿Qué pasa si se cae internet?',
@@ -341,7 +345,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
       'Calendario de reclamación configurable',
       'Corte automático del acceso y reactivación al pagar',
       'Planes de pago con sus plazos',
-      'Expedientes de impago con requerimiento en PDF',
+      'Expedientes de impago con requerimiento en PDF*',
     ],
     sections: [
       {
@@ -386,8 +390,8 @@ export const FEATURE_PAGES: MarketingPage[] = [
     highlights: [
       'Página por local y por ciudad, con datos estructurados',
       'Precios y disponibilidad reales, con reserva online',
-      'Plantillas de diseño y tu dominio propio',
-      'Blog, landings de promoción y chat',
+      'Plantillas de diseño y tu dominio propio*',
+      'Blog, landings de promoción y chat*',
     ],
     sections: [
       {
@@ -400,22 +404,26 @@ export const FEATURE_PAGES: MarketingPage[] = [
         ],
       },
       {
-        title: 'Tu marca y tu dominio',
+        title: 'Tu marca y tu dominio*',
         text: 'Elige una plantilla, sube tu logo y tus fotos y publica la web bajo tu propio dominio. Si ya tienes una web, enlaza la reserva online desde ella o inserta el formulario de contacto.',
       },
       {
-        title: 'Para captar más',
+        title: 'Para captar más*',
         text: 'Escribe entradas en el blog, crea landings para tus promociones con su cupón y mide de dónde llega cada visita y cada reserva. Un asistente en la web responde las dudas de tus visitantes con tus datos.',
       },
     ],
     faqs: [
+      {
+        q: '¿Qué incluye cada plan y qué es un complemento?',
+        a: 'Cada local, con su página, sus precios y su reserva online, va en todos los planes. Las plantillas, el blog, las landings de promoción, el dominio propio y las páginas de zona son complementos de pago aparte.',
+      },
       {
         q: '¿Necesito saber de diseño o de SEO?',
         a: 'No. La web se crea con tus locales, tamaños y precios, y los títulos, descripciones y datos estructurados se generan solos. Si quieres, puedes escribir los tuyos.',
       },
       {
         q: '¿Puedo usar mi dominio?',
-        a: 'Sí, con el plan que lo incluye. Solo tienes que apuntar el dominio a TrasterOS.',
+        a: 'Sí. Viene con los planes Pro y Administrador, o como complemento de pago aparte. Solo tienes que apuntar el dominio a TrasterOS.',
       },
       {
         q: '¿Y si ya tengo web?',
@@ -532,7 +540,7 @@ export const SOLUTION_PAGES: MarketingPage[] = [
       'Funciona sin personal en el local',
       'Uno o varios locales en la misma cuenta',
       'Usuarios con permisos por local',
-      'Migración desde tu programa actual',
+      'Importación desde tu programa actual',
     ],
     sections: [
       {
@@ -554,8 +562,8 @@ export const SOLUTION_PAGES: MarketingPage[] = [
         a: 'Desde 1 € por trastero al mes (mínimo 19 €) con el plan Basic, y planes según el número de trasteros y locales. Todos se prueban 30 días gratis, sin tarjeta.',
       },
       {
-        q: '¿Me ayudáis a migrar?',
-        a: 'Sí. Puedes importar tus datos tú mismo o pedirnos ayuda con la migración.',
+        q: '¿Cómo paso mis datos desde otro programa?',
+        a: 'Puedes importarlos tú mismo desde CSV o Excel, con el asistente de importación.',
       },
     ],
     related: ['reserva-online', 'control-de-accesos', 'cobros-sepa-tarjeta-bizum'],
