@@ -98,6 +98,11 @@ export interface PublicLandingDto {
   webHeroImageUrl: string | null;
   /** Foto del interior para el fondo difuminado de la portada (Web Premium), o null. */
   webHeroBackgroundUrl: string | null;
+  /**
+   * SEO web D1: con un solo local, la página `/trasteros-en-<ciudad>` es la
+   * página con reserva (la ficha del local redirige a ella). Lo activa el super admin.
+   */
+  cityPageForSingleFacility?: boolean;
   /** Texto propio de las páginas de zona (`/trasteros-en-<zona>`). Vacío sin `web_premium`. */
   areaPages: PublicAreaPageContentDto[];
   /** Enlaces a las páginas de zona para el pie de la web. */

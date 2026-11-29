@@ -461,10 +461,12 @@ export class LandingService {
           ? this.files.buildPublicUrl('public', tenant.webHeroBackgroundKey)
           : null,
       areaPages,
+      cityPageForSingleFacility: tenant.cityPageForSingleFacility,
       areaLinks: areaPageLinks(
         resolveAreaPages(
           facilities.map((f) => ({ id: f.id, city: f.city, publicSlug: f.publicSlug })),
           areaPages,
+          { cityPageForSingleFacility: tenant.cityPageForSingleFacility },
         ),
       ),
       whatsappNumber: await this.whatsappNumber(tenant.id),
@@ -890,7 +892,9 @@ export class LandingService {
       webChatEnabled: full.webChatEnabled,
       facility,
       ...(() => {
-        const pages = resolveAreaPages(full.facilities, full.areaPages);
+        const pages = resolveAreaPages(full.facilities, full.areaPages, {
+          cityPageForSingleFacility: full.cityPageForSingleFacility,
+        });
         const city = cityPageOfFacility(pages, facility.id);
         // Su ciudad solo tiene este local: la página de la ciudad muestra esta
         // ficha y la ficha redirige a ella.
@@ -1069,8 +1073,12 @@ export class LandingService {
         tags: true,
         webIndexing: true,
         canceledAt: true,
+        cityPageForSingleFacility: true,
       },
     });
+    const singleCityBySlug = new Map(
+      candidates.map((t) => [t.slug, t.cityPageForSingleFacility] as const),
+    );
     const tenants = candidates.filter(
       (t) =>
         decideWebIndexing({
@@ -1168,7 +1176,9 @@ export class LandingService {
           ...(() => {
             const own = facilitiesByTenant.get(t.slug) ?? [];
             const tenantId = own[0]?.tenantId;
-            const pages = resolveAreaPages(own, (tenantId && areaByTenant.get(tenantId)) || []);
+            const pages = resolveAreaPages(own, (tenantId && areaByTenant.get(tenantId)) || [], {
+              cityPageForSingleFacility: singleCityBySlug.get(t.slug) === true,
+            });
             // Con un solo local su ficha apunta a la portada, y la del único
             // local de una ciudad, a la página de la ciudad: no van al sitemap.
             const replaced = new Set(

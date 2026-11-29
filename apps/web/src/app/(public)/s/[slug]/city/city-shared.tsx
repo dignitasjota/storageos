@@ -1,6 +1,8 @@
 import {
+  WEEKDAYS,
   areaPagePath,
   cityFromPageSlug,
+  dayHoursText,
   resolveAreaPages,
   type AreaPageFaq,
   type PublicLandingDto,
@@ -46,7 +48,9 @@ export async function getCityPage(
   if (!city) return null;
   const data = await getLanding(slug);
   if (!data || data.webTemplate === 'external') return null;
-  const pages = resolveAreaPages(data.facilities, data.areaPages ?? []);
+  const pages = resolveAreaPages(data.facilities, data.areaPages ?? [], {
+    cityPageForSingleFacility: data.cityPageForSingleFacility === true,
+  });
   const page = pages.find((p) => p.slug === city);
   return page ? { data, page, pages } : null;
 }
@@ -95,6 +99,29 @@ async function pageFaqs(
           .map((f) => [f.name, f.address].filter(Boolean).join(', '))
           .join('; '),
       }),
+    });
+  }
+  // Con un solo local con horario, la pregunta de horario con sus datos reales.
+  const only = page.kind === 'city' && page.facilities.length === 1 ? page.facilities[0] : null;
+  const hours = only?.openingHours ?? null;
+  if (only && hours && WEEKDAYS.some((d) => hours[d] !== undefined)) {
+    const th = createTranslator({
+      locale: intlLocaleFor(locale),
+      messages,
+      namespace: 'publicWeb.hours',
+    });
+    const labels = { closed: th('closed'), allDay: th('allDay'), and: th('and') };
+    const dayNames = createTranslator({
+      locale: intlLocaleFor(locale),
+      messages,
+      namespace: 'publicWeb.hours',
+    });
+    const lines = WEEKDAYS.map(
+      (d) => `${dayNames(d)}: ${dayHoursText(hours[d] ?? null, labels)}`,
+    ).join('; ');
+    generated.push({
+      question: t('qHours', { name: only.name }),
+      answer: t('aHours', { name: only.name, lines }),
     });
   }
   generated.push({ question: t('q3'), answer: t('a3') });

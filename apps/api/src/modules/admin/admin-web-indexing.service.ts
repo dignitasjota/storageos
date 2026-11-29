@@ -21,6 +21,7 @@ const STATE_SELECT = {
   status: true,
   tags: true,
   webIndexing: true,
+  cityPageForSingleFacility: true,
   canceledAt: true,
   updatedAt: true,
 } as const;
@@ -32,6 +33,7 @@ interface StateRow {
   status: WebIndexingStatus;
   tags: string[];
   webIndexing: string;
+  cityPageForSingleFacility: boolean;
   canceledAt: Date | null;
   updatedAt: Date;
 }
@@ -86,7 +88,44 @@ export class AdminWebIndexingService {
       webPublished,
       suspendedDays,
       decision: decideWebIndexing({ webPublished, status: t.status, isDemo, suspendedDays, mode }),
+      cityPageForSingleFacility: t.cityPageForSingleFacility,
     };
+  }
+
+  /**
+   * Página de ciudad propia con un solo local (SEO web D1). Solo cambia lo que el
+   * negocio tiene con un local; lo demás sigue igual. Se audita en ambos registros.
+   */
+  async setCityPageSingleFacility(
+    tenantId: string,
+    enabled: boolean,
+    meta: { superAdminId: string; reason?: string },
+  ): Promise<AdminTenantWebIndexingDto> {
+    const t = await this.admin.tenant.findFirst({
+      where: { id: tenantId, deletedAt: null },
+      select: { id: true, cityPageForSingleFacility: true },
+    });
+    if (!t) throw new NotFoundException({ code: 'tenant_not_found', message: 'No encontrado' });
+    if (t.cityPageForSingleFacility !== enabled) {
+      await this.admin.tenant.update({
+        where: { id: tenantId },
+        data: { cityPageForSingleFacility: enabled },
+      });
+      await this.audit.write({
+        tenantId,
+        userId: null,
+        action: 'admin.tenant.city_page_single_facility_changed',
+        entityType: 'Tenant',
+        entityId: tenantId,
+        changes: {
+          from: t.cityPageForSingleFacility,
+          to: enabled,
+          superAdminId: meta.superAdminId,
+          reason: meta.reason ?? null,
+        },
+      });
+    }
+    return this.get(tenantId);
   }
 
   async get(tenantId: string): Promise<AdminTenantWebIndexingDto> {
