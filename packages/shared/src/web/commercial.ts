@@ -1,0 +1,67 @@
+import { DEFAULT_SAAS_ADDONS, type DefaultAddon } from '../admin/default-addons';
+
+/**
+ * Textos comerciales de la web de TrasterOS que dependen de datos reales:
+ * qué complementos (add-ons) existen y cuántos locales admite cada plan.
+ * Así la web no escribe a mano lo que ya dice el catálogo.
+ */
+
+/** Un complemento de pago aparte, tal y como se muestra en `/precios`. */
+export interface CommercialExtra {
+  slug: string;
+  name: string;
+  description: string;
+  priceMonthly: number;
+  /** Solo se vende a estos planes (null = a cualquiera). */
+  planSlugs: string[] | null;
+}
+
+/**
+ * Complementos vendibles (sin los internos de la plataforma). Sale del catálogo
+ * por defecto (`DEFAULT_SAAS_ADDONS`), el mismo que siembra el seed: el panel
+ * admin puede cambiar precios después, pero no hay endpoint público para leerlos.
+ */
+export function commercialExtras(
+  addons: readonly DefaultAddon[] = DEFAULT_SAAS_ADDONS,
+): CommercialExtra[] {
+  return addons
+    .filter((a) => !a.isSystem)
+    .map((a) => ({
+      slug: a.slug,
+      name: a.name,
+      description: a.description,
+      priceMonthly: a.priceMonthly,
+      planSlugs: a.planSlugs && a.planSlugs.length > 0 ? [...a.planSlugs] : null,
+    }));
+}
+
+/** «A», «A y B», «A, B y C». */
+export function joinSpanish(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? '';
+  return `${items.slice(0, -1).join(', ')} y ${items[items.length - 1]}`;
+}
+
+/**
+ * Frase con el límite de locales de cada plan, a partir de `maxFacilities` del
+ * catálogo (null = sin límite). Agrupa los planes con el mismo límite:
+ * «Basic incluye 1 local, Starter llega a 3 locales y Pro y Administrador no
+ * tienen límite de locales».
+ */
+export function localsLimitSentence(
+  plans: { name: string; maxFacilities: number | null }[],
+): string {
+  const groups: { limit: number | null; names: string[] }[] = [];
+  for (const plan of plans) {
+    const group = groups.find((g) => g.limit === plan.maxFacilities);
+    if (group) group.names.push(plan.name);
+    else groups.push({ limit: plan.maxFacilities, names: [plan.name] });
+  }
+  const parts = groups.map((g) => {
+    const names = joinSpanish(g.names);
+    const many = g.names.length > 1;
+    if (g.limit === null) return `${names} ${many ? 'no tienen' : 'no tiene'} límite de locales`;
+    if (g.limit === 1) return `${names} ${many ? 'incluyen' : 'incluye'} 1 local`;
+    return `${names} ${many ? 'llegan' : 'llega'} a ${g.limit} locales`;
+  });
+  return parts.length === 0 ? '' : `${joinSpanish(parts)}.`;
+}
