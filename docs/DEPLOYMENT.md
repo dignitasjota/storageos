@@ -3552,3 +3552,23 @@ Cuarta PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, dec
 **Rollback**: desmarcar la casilla en la ficha del negocio. Vuelve la redirección a la portada, la canónica de la ciudad deja de ser la propia y la ficha deja de redirigir. No hay migración inversa ni se borran datos (la columna queda en `false`). Google tarda en reflejar el cambio; las 308 que ya estén en navegadores y en Google se quedan guardadas (es la razón por la que el cambio se hace con cuidado).
 
 **No cubierto por los tests automáticos**: la redirección 308 y la canónica de las páginas de la web (Next.js) se comprueban a mano tras el despliegue, con los pasos de arriba. Los tests e2e cubren la API (qué página es cada una y qué sale en el sitemap) y las unitarias, la regla compartida.
+
+## 217. Webs de negocios: ficha y zonas (fase 2, PR 9)
+
+Novena PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, fase 2). Cambia la presentación de la ficha de local, de las zonas y la cabecera de las plantillas. **Sin migraciones ni variables nuevas.** No toca la web de TrasterOS ni el banner.
+
+- **Tamaños con m² y reserva (M3)**: la lista de tipos de trastero de la ficha y de las páginas de zona va ordenada de menor a mayor, con sus metros cuadrados y, para cada tamaño disponible, un enlace «Reservar este tamaño» a la reserva de ese local y tipo. Los agotados siguen con «Avísame». Los m² son los que ya trae la landing (`areaM2`, media de los trasteros disponibles); si un tipo no tiene medidas, no se escribe ninguna (`packages/shared/src/web/unit-type-sizes.ts`).
+- **Zonas sin local (D11)**: una zona cercana sin local dice «No tenemos centro en X. El más cercano es Y» y tiene una pregunta propia con esa respuesta. En los datos estructurados, la zona cercana **no** se declara como área servida por sí sola; solo cuentan la ciudad con local y las zonas que el negocio declara («también damos servicio a»).
+- **Portada y ficha del mismo local (B8)**: el `SelfStorage` de la portada tiene el mismo `@id` que la ficha del local (antes había dos), y ahora lleva `url`, horario, coordenadas, mapa, teléfono, correo y una oferta por tamaño con su precio (IVA incluido). Todo sale de los datos del local; no se inventa nada.
+- **Logo y menú de cabecera como enlaces (B10)**: en las plantillas Cabe, Trstrom, Una página móvil y Una página, el logo y los elementos del menú son enlaces con `href` (a la portada o a su sección). En la misma página bajan con scroll suave; desde otra página (una ficha, el blog) llevan a la portada.
+
+**Qué comprobar tras desplegar** (en un negocio con dos o más tipos de trastero y uno de ellos agotado):
+
+1. La ficha `…/<local>` lista los tamaños de menor a mayor, cada uno con su m² y «Reservar este tamaño»; el agotado sigue con «Avísame».
+2. Una página de zona cercana (`trasteros-en-<zona>` sin local) dice «No tenemos centro en …» y no afirma presencia.
+3. Ver el código fuente de la portada: el `SelfStorage` tiene `url`, `openingHoursSpecification`, `geo` (si hay coordenadas) y `makesOffer`, y su `@id` es el de la ficha del local.
+4. En la cabecera, el logo y los enlaces del menú son enlaces (se ven en el «Copiar enlace»); en la portada el clic baja a la sección sin recargar.
+
+**Rollback**: revertir el commit. No hay datos que deshacer.
+
+**Pendiente (no entra en esta PR)**: `aggregateRating` con las reseñas que el negocio escoge (B8, decisión del dueño); los ejemplos de capacidad finos de Cabe (1, 1,5 y 2,1 m² con el mismo texto, M3); los botones del pie y de contenido de las plantillas (B10, solo se cambió la cabecera); la página de Valencia (D11, la decide el dueño con datos ciertos).
