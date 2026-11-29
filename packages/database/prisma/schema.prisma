@@ -514,6 +514,9 @@ model Tenant {
   /// usa la plantilla `default` y estos textos se ignoran.
   webTemplate                  String                @default("default") @map("web_template")
   webIndexing                  String                @default("auto") @map("web_indexing")
+  /// SEO web D1: con un solo local, `/trasteros-en-<ciudad>` es la página con reserva
+  /// (no redirige a la portada) y `/<local>` pasa a 308 a ella. Lo activa el super admin.
+  cityPageForSingleFacility    Boolean               @default(false) @map("city_page_for_single_facility")
   webHeadline                  String?               @map("web_headline")
   webAbout                     String?               @map("web_about")
   /// Secciones activables de la web pública (testimonios/FAQ/contacto). Flags jsonb.

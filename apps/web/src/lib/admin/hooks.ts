@@ -3577,6 +3577,22 @@ export function useSetWebIndexing(id: string) {
   });
 }
 
+/** Página de ciudad propia con un solo local (SEO web D1). Solo super admin. */
+export function useSetCityPageSingleFacility(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (enabled: boolean) =>
+      adminApiFetch<AdminTenantWebIndexingDto>(`/admin/web-indexing/tenants/${id}/city-page`, {
+        method: 'PUT',
+        json: { enabled },
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['admin', 'tenants', id, 'web-indexing'] });
+      qc.invalidateQueries({ queryKey: ['admin', 'web-indexing', 'preview'] });
+    },
+  });
+}
+
 /** Lista previa de la indexación de todos los tenants (solo lectura). */
 export function useAdminWebIndexingPreview(enabled = true) {
   return useQuery({

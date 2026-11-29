@@ -46,7 +46,9 @@ export async function getCityPage(
   if (!city) return null;
   const data = await getLanding(slug);
   if (!data || data.webTemplate === 'external') return null;
-  const pages = resolveAreaPages(data.facilities, data.areaPages ?? []);
+  const pages = resolveAreaPages(data.facilities, data.areaPages ?? [], {
+    cityPageForSingleFacility: data.cityPageForSingleFacility === true,
+  });
   const page = pages.find((p) => p.slug === city);
   return page ? { data, page, pages } : null;
 }
