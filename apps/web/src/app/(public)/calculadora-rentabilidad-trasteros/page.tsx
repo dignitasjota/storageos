@@ -13,6 +13,7 @@ import {
 } from '@/components/marketing/blocks';
 import { ProfitabilityCalculator } from '@/components/marketing/profitability-calculator';
 import { PlatformAttribution } from '@/components/public/platform-attribution';
+import { fetchPlatformBlogPosts } from '@/lib/marketing/blog';
 import { ORGANIZATION_ID, SITE_URL } from '@/lib/marketing/site';
 
 const PATH = '/calculadora-rentabilidad-trasteros';
@@ -58,7 +59,57 @@ const FAQ = [
   },
 ];
 
-export default function ProfitabilityCalculatorPage() {
+/** Guía «cómo montar un negocio» (borrador hasta su revisión editorial). */
+const GUIDE_SLUG = 'como-montar-un-negocio-de-trasteros';
+
+/**
+ * Ejemplo ilustrativo: cifras inventadas para enseñar la cuenta, no datos del
+ * producto ni una previsión. Cada negocio tendrá sus propios costes y precios.
+ */
+const EXAMPLE = {
+  units: 40,
+  pricePerUnit: 80,
+  costs: [
+    { label: 'Alquiler del local', amount: 800 },
+    { label: 'Luz, agua e internet', amount: 250 },
+    { label: 'Vigilancia y alarma', amount: 150 },
+    { label: 'Seguro', amount: 80 },
+    { label: 'Software de gestión', amount: 50 },
+    { label: 'Otros gastos', amount: 70 },
+  ],
+  scenarios: [20, 30, 36],
+};
+
+const eur = new Intl.NumberFormat('es-ES', {
+  style: 'currency',
+  currency: 'EUR',
+  maximumFractionDigits: 0,
+});
+
+function resolveExample() {
+  const totalCosts = EXAMPLE.costs.reduce((sum, c) => sum + c.amount, 0);
+  const rows = EXAMPLE.scenarios.map((rented) => {
+    const income = rented * EXAMPLE.pricePerUnit;
+    return {
+      rented,
+      occupancy: Math.round((rented / EXAMPLE.units) * 100),
+      income,
+      profit: income - totalCosts,
+    };
+  });
+  // Trasteros que hay que alquilar para no perder dinero (redondeando hacia arriba).
+  const breakEvenUnits = Math.ceil(totalCosts / EXAMPLE.pricePerUnit);
+  return {
+    totalCosts,
+    rows,
+    breakEvenUnits,
+    breakEvenOccupancy: Math.round((breakEvenUnits / EXAMPLE.units) * 100),
+  };
+}
+
+export default async function ProfitabilityCalculatorPage() {
+  const guide = (await fetchPlatformBlogPosts()).find((p) => p.slug === GUIDE_SLUG);
+  const example = resolveExample();
   return (
     <>
       <PlatformAttribution />
@@ -112,13 +163,91 @@ export default function ProfitabilityCalculatorPage() {
             momento.
           </p>
           <p>
-            ¿Estás empezando? En nuestro{' '}
-            <Link href="/blog" className="text-primary underline">
-              blog
-            </Link>{' '}
-            tienes guías para montar y gestionar un negocio de trasteros.
+            ¿Estás empezando?{' '}
+            {guide ? (
+              <>
+                Lee la guía{' '}
+                <Link href={`/blog/${guide.slug}`} className="text-primary underline">
+                  {guide.title}
+                </Link>{' '}
+                y las demás del blog.
+              </>
+            ) : (
+              <>
+                En nuestro{' '}
+                <Link href="/blog" className="text-primary underline">
+                  blog
+                </Link>{' '}
+                tienes guías para montar y gestionar un negocio de trasteros.
+              </>
+            )}
           </p>
         </div>
+      </section>
+
+      <section className="container max-w-3xl pb-12" aria-labelledby="calc-example">
+        <h2 id="calc-example" className="text-2xl font-semibold tracking-tight">
+          Un ejemplo resuelto
+        </h2>
+        <p className="mt-4 leading-relaxed text-muted-foreground">
+          <strong className="text-foreground">Son cifras inventadas para ilustrar la cuenta</strong>
+          : no son datos de TrasterOS ni una previsión para ningún local. Tu negocio tendrá sus
+          propios costes, precios y ocupación.
+        </p>
+        <p className="mt-4 leading-relaxed text-muted-foreground">
+          Un local de {EXAMPLE.units} trasteros, con un precio medio de{' '}
+          {eur.format(EXAMPLE.pricePerUnit)} al mes sin IVA y {eur.format(example.totalCosts)} de
+          gastos fijos al mes (
+          {EXAMPLE.costs.map((c, i) => (
+            <span key={c.label}>
+              {i > 0 && ', '}
+              {c.label.toLowerCase()} {eur.format(c.amount)}
+            </span>
+          ))}
+          ).
+        </p>
+        <div className="mt-6 overflow-x-auto rounded-xl border">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/50 text-left">
+              <tr>
+                <th scope="col" className="px-4 py-3 font-semibold">
+                  Trasteros alquilados
+                </th>
+                <th scope="col" className="px-4 py-3 font-semibold">
+                  Ocupación
+                </th>
+                <th scope="col" className="px-4 py-3 font-semibold">
+                  Ingresos al mes
+                </th>
+                <th scope="col" className="px-4 py-3 font-semibold">
+                  Beneficio al mes
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {example.rows.map((r) => (
+                <tr key={r.rented} className="border-t">
+                  <td className="px-4 py-3">
+                    {r.rented} de {EXAMPLE.units}
+                  </td>
+                  <td className="px-4 py-3">{r.occupancy} %</td>
+                  <td className="px-4 py-3">{eur.format(r.income)}</td>
+                  <td className="px-4 py-3">{eur.format(r.profit)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-4 leading-relaxed text-muted-foreground">
+          Con estos gastos, cubres lo que cuesta el local alquilando{' '}
+          <strong className="text-foreground">
+            {example.breakEvenUnits} trasteros ({example.breakEvenOccupancy} %)
+          </strong>
+          : {eur.format(example.totalCosts)} de gastos entre {eur.format(EXAMPLE.pricePerUnit)} por
+          trastero. Cada trastero alquilado por encima de esa cifra suma beneficio. Los ingresos no
+          incluyen el IVA ni la fianza, y la cuenta no tiene en cuenta impuestos sobre el beneficio
+          ni amortizaciones.
+        </p>
       </section>
 
       <section className="container max-w-3xl pb-12" aria-labelledby="calc-faq">

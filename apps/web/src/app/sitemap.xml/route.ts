@@ -1,4 +1,4 @@
-import { renderSitemap, type SitemapUrl } from '@storageos/shared';
+import { platformBlogSitemapUrls, renderSitemap, type SitemapUrl } from '@storageos/shared';
 
 import { fetchPlatformBlogPosts } from '@/lib/marketing/blog';
 import { FEATURE_PAGES, SOLUTION_PAGES, marketingPageHref } from '@/lib/marketing/pages';
@@ -39,12 +39,8 @@ export async function GET(): Promise<Response> {
     })),
     { loc: `${base}/calculadora-rentabilidad-trasteros`, changefreq: 'monthly', priority: 0.7 },
     { loc: `${base}/blog`, changefreq: 'weekly', priority: 0.7 },
-    ...blogPosts.map((p) => ({
-      loc: `${base}/blog/${p.slug}`,
-      lastmod: p.publishedAt,
-      changefreq: 'monthly' as const,
-      priority: 0.6,
-    })),
+    // Solo las publicadas, con su última modificación (`lastmod`).
+    ...platformBlogSitemapUrls(blogPosts, base),
     { loc: `${base}/terminos`, changefreq: 'yearly', priority: 0.3 },
     { loc: `${base}/privacidad`, changefreq: 'yearly', priority: 0.3 },
     { loc: `${base}/cookies`, changefreq: 'yearly', priority: 0.3 },

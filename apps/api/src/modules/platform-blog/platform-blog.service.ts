@@ -4,6 +4,8 @@ import { blogImageFileName, readingMinutes } from '@storageos/shared';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
 
+import { redirectDestination } from './platform-blog-redirect';
+
 import type { PlatformBlogPost, Prisma } from '@storageos/database';
 import type {
   CreatePlatformBlogPostInput,
@@ -56,18 +58,23 @@ export class PlatformBlogService {
   async create(input: CreatePlatformBlogPostInput): Promise<PlatformBlogPostDto> {
     const slug = await this.freeSlug(slugify(input.slug?.trim() || input.title));
     const publish = input.isPublished === true;
-    const row = await this.admin.platformBlogPost.create({
-      data: {
-        slug,
-        title: input.title.trim(),
-        excerpt: input.excerpt?.trim() || null,
-        contentMarkdown: input.contentMarkdown,
-        seoTitle: input.seoTitle?.trim() || null,
-        seoDescription: input.seoDescription?.trim() || null,
-        coverImageAlt: input.coverImageAlt?.trim() || null,
-        isPublished: publish,
-        publishedAt: publish ? new Date() : null,
-      },
+    const row = await this.admin.$transaction(async (tx) => {
+      // Una entrada nueva que toma una dirección antigua deja de redirigir a otra.
+      await tx.platformBlogSlugRedirect.deleteMany({ where: { oldSlug: slug } });
+      return tx.platformBlogPost.create({
+        data: {
+          slug,
+          title: input.title.trim(),
+          excerpt: input.excerpt?.trim() || null,
+          contentMarkdown: input.contentMarkdown,
+          seoTitle: input.seoTitle?.trim() || null,
+          seoDescription: input.seoDescription?.trim() || null,
+          coverImageAlt: input.coverImageAlt?.trim() || null,
+          authorName: input.authorName?.trim() || null,
+          isPublished: publish,
+          publishedAt: publish ? new Date() : null,
+        },
+      });
     });
     return this.toDto(row);
   }
@@ -86,14 +93,42 @@ export class PlatformBlogService {
     if (input.seoDescription !== undefined)
       data.seoDescription = input.seoDescription?.trim() || null;
     if (input.coverImageAlt !== undefined) data.coverImageAlt = input.coverImageAlt?.trim() || null;
+    if (input.authorName !== undefined) data.authorName = input.authorName?.trim() || null;
     if (input.isPublished !== undefined) {
       data.isPublished = input.isPublished;
       // La fecha de publicación se fija la primera vez y no se mueve al
       // despublicar y volver a publicar (es la que ven el lector y Google).
       if (input.isPublished && !existing.publishedAt) data.publishedAt = new Date();
     }
-    const row = await this.admin.platformBlogPost.update({ where: { id }, data });
+    const row = await this.admin.$transaction(async (tx) => {
+      const updated = await tx.platformBlogPost.update({ where: { id }, data });
+      if (updated.slug !== existing.slug) {
+        // La dirección que se deja sigue llevando a la entrada (308), y la nueva
+        // deja de redirigir a otra si era la antigua de alguna.
+        await tx.platformBlogSlugRedirect.upsert({
+          where: { oldSlug: existing.slug },
+          create: { oldSlug: existing.slug, targetId: id },
+          update: { targetId: id },
+        });
+        await tx.platformBlogSlugRedirect.deleteMany({ where: { oldSlug: updated.slug } });
+      }
+      return updated;
+    });
     return this.toDto(row);
+  }
+
+  /**
+   * Dirección actual de una entrada publicada a la que se llegó por una
+   * dirección antigua. 404 si no hay redirección o la entrada ya no está publicada.
+   */
+  async redirectFor(oldSlug: string): Promise<{ slug: string }> {
+    const redirect = await this.admin.platformBlogSlugRedirect.findUnique({
+      where: { oldSlug },
+      include: { target: { select: { slug: true, isPublished: true } } },
+    });
+    const slug = redirectDestination({ oldSlug, target: redirect?.target ?? null });
+    if (!slug) throw new NotFoundException({ code: 'post_not_found', message: 'No existe' });
+    return { slug };
   }
 
   async remove(id: string): Promise<void> {
@@ -181,7 +216,6 @@ export class PlatformBlogService {
       contentMarkdown: row.contentMarkdown,
       seoTitle: row.seoTitle,
       seoDescription: row.seoDescription,
-      updatedAt: row.updatedAt.toISOString(),
       related: related.map((r) => this.toSummary(r)),
     };
   }
@@ -223,6 +257,7 @@ export class PlatformBlogService {
       coverImageAlt: row.coverImageAlt,
       seoTitle: row.seoTitle,
       seoDescription: row.seoDescription,
+      authorName: row.authorName,
       isPublished: row.isPublished,
       publishedAt: row.publishedAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
@@ -237,7 +272,9 @@ export class PlatformBlogService {
       excerpt: row.excerpt,
       coverImageUrl: this.coverUrl(row),
       coverImageAlt: row.coverImageAlt || row.title,
+      authorName: row.authorName,
       publishedAt: (row.publishedAt ?? row.createdAt).toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
       readingMinutes: readingMinutes(row.contentMarkdown),
     };
   }
