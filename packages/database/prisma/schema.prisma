@@ -1321,6 +1321,10 @@ model TenantSubscription {
   /// periodo efectivo = fecha de Stripe + estos días; así un pago manual se
   /// SUMA al cobro de Stripe en vez de pisarse.
   manualExtensionDays  Int                @default(0) @map("manual_extension_days")
+  /// Baja pedida con pago manual (transferencia/efectivo): se aplica al vencer
+  /// `currentPeriodEnd` si no ha pagado; un pago manual posterior la anula.
+  cancelRequestedAt    DateTime?          @map("cancel_requested_at") @db.Timestamptz(6)
+  cancelRequestReason  String?            @map("cancel_request_reason")
   /// Cómo se cobra la cuota de ESTE tenant: 'manual' | 'stripe' | 'sepa'.
   /// Fuente de verdad independiente de `stripeSubscriptionId != null` (antes
   /// era la única señal) — necesario porque un tenant puede estar en 'sepa'

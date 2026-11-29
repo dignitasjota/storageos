@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -14,6 +15,7 @@ import {
 import {
   CreateCheckoutSessionSchema,
   CreatePlatformSepaMandateSchema,
+  SaasCancelRequestSchema,
   CreatePortalSessionSchema,
   RedsysRedirectRequestSchema,
   SelfAssignAddonSchema,
@@ -46,6 +48,7 @@ import { PlatformInvoicesService } from './platform-invoices.service';
 import { PlatformRedsysService } from './platform-redsys/platform-redsys.service';
 import { PlatformSepaMandateService } from './platform-sepa/platform-sepa-mandate.service';
 import { SaasAddonsService } from './saas-addons.service';
+import { SaasCancelRequestService } from './saas-cancel-request.service';
 import { SubscriptionPlansService } from './subscription-plans.service';
 
 import type { RequestMeta } from '../auth/auth.service';
@@ -90,6 +93,7 @@ export class BillingSaasController {
     private readonly redsys: PlatformRedsysService,
     private readonly audit: AuditService,
     private readonly plans: SubscriptionPlansService,
+    private readonly cancelRequests: SaasCancelRequestService,
   ) {}
 
   /** Planes que puede ver: los públicos, el suyo y los de sus propuestas. */
@@ -148,6 +152,38 @@ export class BillingSaasController {
   @Get()
   async getCurrent(@CurrentUser() user: AuthenticatedUser): Promise<TenantSubscriptionDto> {
     return this.service.getCurrentSubscription(user.tenantId);
+  }
+
+  /**
+   * Pide la baja (solo pago manual). No da de baja al instante: sigue activo
+   * hasta el fin del periodo pagado, salvo que pague antes o la retire.
+   * El body es opcional (`{}` o `{reason}`).
+   */
+  @Post('cancel-request')
+  @HttpCode(HttpStatus.OK)
+  async requestCancel(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: unknown,
+    @Req() req: Request,
+  ): Promise<TenantSubscriptionDto> {
+    const parsed = SaasCancelRequestSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        code: 'validation_error',
+        message: 'El motivo no es válido (máximo 500 caracteres).',
+      });
+    }
+    return this.cancelRequests.request(user.tenantId, user.sub, parsed.data, extractMeta(req));
+  }
+
+  /** Retira la petición de baja: el servicio sigue como antes. */
+  @Delete('cancel-request')
+  @HttpCode(HttpStatus.OK)
+  async withdrawCancel(
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+  ): Promise<TenantSubscriptionDto> {
+    return this.cancelRequests.withdraw(user.tenantId, user.sub, extractMeta(req));
   }
 
   @Post('checkout')

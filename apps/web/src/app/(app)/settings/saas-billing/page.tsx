@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { BillingDetailsSection } from './billing-details-section';
+import { CancelRequestSection } from './cancel-request-section';
 import { RedsysPaySection } from './redsys-pay-section';
 import { SepaMandateSection } from './sepa-mandate-section';
 
@@ -363,6 +364,8 @@ export default function SaasBillingPage() {
           </div>
         </CardContent>
       </Card>
+
+      {exempt ? null : <CancelRequestSection sub={sub} />}
 
       {exempt ? null : <RedsysPaySection />}
 
