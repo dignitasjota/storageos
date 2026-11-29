@@ -1,4 +1,4 @@
-import { PLATFORM_ATTRIBUTION_KEY, keepsVisitOrigin } from '@storageos/shared';
+import { PLATFORM_ATTRIBUTION_KEY, visitOriginAllowed } from '@storageos/shared';
 
 import { readConsent } from '@/components/public/cookie-consent';
 
@@ -72,7 +72,7 @@ export function setStaffBrowser(on: boolean, auto = false): void {
 export function measurementAllowed(slug: string): boolean {
   // La web de TrasterOS (trasteros.pro) usa su propio aviso de cookies.
   if (slug === PLATFORM_ATTRIBUTION_KEY) {
-    return keepsVisitOrigin(readConsent()) && !isStaffBrowser();
+    return visitOriginAllowed(readConsent()) && !isStaffBrowser();
   }
   return readTenantConsent(slug) !== 'necessary' && !isStaffBrowser();
 }

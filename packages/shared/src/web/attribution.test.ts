@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   detectTrafficSource,
-  keepsVisitOrigin,
+  visitOriginAllowed,
   sourceFromReferrer,
   trafficSourceToUtm,
 } from './attribution';
@@ -121,13 +121,16 @@ describe('trafficSourceToUtm', () => {
   });
 });
 
-describe('keepsVisitOrigin (C7: rechazar no guarda el origen)', () => {
-  it('no guarda nada si el visitante rechazó las cookies no necesarias', () => {
-    expect(keepsVisitOrigin('necessary')).toBe(false);
+describe('visitOriginAllowed (C7: el origen solo se guarda si se acepta)', () => {
+  it('no guarda nada si rechazó las cookies no necesarias', () => {
+    expect(visitOriginAllowed('necessary')).toBe(false);
   });
 
-  it('guarda el origen si aceptó todo o aún no ha elegido', () => {
-    expect(keepsVisitOrigin('all')).toBe(true);
-    expect(keepsVisitOrigin(null)).toBe(true);
+  it('no guarda nada mientras no haya elegido', () => {
+    expect(visitOriginAllowed(null)).toBe(false);
+  });
+
+  it('guarda el origen si aceptó todas', () => {
+    expect(visitOriginAllowed('all')).toBe(true);
   });
 });

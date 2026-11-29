@@ -64,14 +64,22 @@ test.describe('Web de TrasterOS', () => {
     );
   });
 
-  // En trasteros.pro el banner solo ofrece «Aceptar» mientras no hay analítica
-  // (guarda «necessary»); el botón «Aceptar todas» aparece con Google Analytics.
-  // Pendiente de decisión del dueño (texto y botones del banner). Mientras, el
-  // consentimiento se fija directamente en el navegador.
+  // Banner de trasteros.pro: dos botones con el mismo peso, con o sin analítica.
+  test('el aviso de cookies ofrece «Solo necesarias» y «Aceptar todas»', async ({ page }) => {
+    await page.goto('/precios');
+    await expect(page.getByRole('button', { name: 'Solo necesarias' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Aceptar todas' })).toBeVisible();
+  });
+
   test('con «Solo necesarias» no se guarda de dónde viene la visita', async ({ page }) => {
-    await page.addInitScript(() =>
-      window.localStorage.setItem('storageos.cookie-consent', 'necessary'),
+    await page.goto('/precios?utm_source=test&utm_medium=cpc');
+    await expect(page.getByRole('button', { name: 'Solo necesarias' })).toBeVisible();
+    // Sin decisión tampoco se guarda: solo tras «Aceptar todas».
+    const antes = await page.evaluate(() =>
+      window.localStorage.getItem('storageos.attribution._platform'),
     );
+    expect(antes).toBeNull();
+    await page.getByRole('button', { name: 'Solo necesarias' }).click();
     await page.goto('/precios?utm_source=test&utm_medium=cpc');
     await page.waitForLoadState('networkidle');
     const rechazado = await page.evaluate(() =>
@@ -81,7 +89,8 @@ test.describe('Web de TrasterOS', () => {
   });
 
   test('con «Aceptar todas» sí se guarda el origen', async ({ page }) => {
-    await page.addInitScript(() => window.localStorage.setItem('storageos.cookie-consent', 'all'));
+    await page.goto('/precios?utm_source=test&utm_medium=cpc');
+    await page.getByRole('button', { name: 'Aceptar todas' }).click();
     await page.goto('/precios?utm_source=test&utm_medium=cpc');
     // La anotación ocurre tras hidratar la página: se espera, no se lee al instante.
     await expect
