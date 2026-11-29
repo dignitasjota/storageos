@@ -3523,3 +3523,33 @@ El DNS comodín `*.trasteros.pro` ya apunta al servidor, pero el certificado no 
 - Proxy: borrar los Proxy Hosts de los subdominios creados si se quiere quitar la dirección por completo.
 - Base de datos: la columna `subdomain_ready_at` queda sin uso; no hace falta migración inversa.
 - Google tardará en reflejar los cambios de `noindex` y de sitemap.
+
+## 217. Web del SaaS: textos comerciales (fase 2, PR 8)
+
+Corrige lo que la web de trasteros.pro prometía y el producto no cumple (informe de SEO, anexo C), según la decisión D10: lo que depende de un plan o de un complemento se marca con asterisco (\*) y la misma página explica que son complementos de pago aparte. Solo cambian textos y presentación; no hay migraciones ni cambios de API.
+
+**Cambios por punto**
+
+1. **«Y mucho más, incluido»** → «Y mucho más» (portada). Lo que depende de plan o extra lleva `*`: varios locales, asistente IA, WhatsApp, expedientes de impago, fianzas. Nota al pie (`landing.extras.footnote`) y bloque de complementos en `/precios`.
+2. **Multi-local**: se quita «desde el primer día». La pregunta de locales de `/precios` sale del catálogo de planes (`localsLimitSentence`): Basic 1 local, Starter 3, Pro y Administrador sin límite. La frase de la portada (FAQ) va escrita con esos mismos valores del seed.
+3. **Cobros**: SEPA y conciliación Norma 43 marcados con `*` (son de Pro y Administrador o complementos de 9 € y 6 €).
+4. **Web y SEO local**: plantillas, blog, landings y dominio propio con `*`; zonas = complemento de SEO local; asistente = IA. Se añaden preguntas que explican qué incluye cada plan.
+5. **Control de accesos**: «desde el plan Starter o como complemento de pago aparte» (FAQ y página).
+6. **Importación**: una sola promesa, la importación desde CSV o Excel con asistente. Fuera «te migramos», «te ayudamos a migrar» y «con tus datos importados». Se retira también «migración desde tu programa» como título de la funcionalidad (ahora «Importa tus datos desde tu programa actual»).
+7. **Conteo de trasteros**: «justo antes de cada cobro» (antes «unos días antes»).
+8. **«Cancela cuando quieras»**: sin cambios. Pendiente de confirmar (ver abajo).
+9. **Dahua y Akuvox**: «Controladoras Dahua probadas; otros terminales según modelo, por HTTP o MQTT». El reconocimiento facial queda como complemento de pago y en validación con terminales.
+10. **Veri\*Factu**: «activable por negocio» en la portada, la página de facturación, las preguntas y los planes. Pendiente de la asesoría.
+11. **Extras con precio**: `/precios` lista los complementos con su precio mensual. Los datos salen de `commercialExtras()` (shared), que lee el catálogo de código (`DEFAULT_SAAS_ADDONS`), no el de la base de datos: el panel admin puede cambiar precios y la web no los verá. **Falta un endpoint público de complementos** para leer el catálogo vivo; hasta entonces el dato puede desviarse.
+
+**Extra (C9)**: la gestión de impagos entra en el menú «Producto» (grupo Dinero) y en la portada, con la página `/funcionalidades/gestion-de-impagos`.
+
+**Tests**: vitest `packages/shared/src/web/commercial.test.ts` (6): lista de complementos sin los internos de plataforma, precios del catálogo, complementos solo de Basic, frase de límites de locales y unión de textos. Typecheck y lint de `apps/web` y `packages/shared` sin avisos, y `next build` de `apps/web` correcto. Sin e2e nuevo: la página `/precios` consume la API en servidor y no hay prueba de navegador en esta tanda.
+
+**Pendiente, no tocado**
+
+- **Asesoría** (fiscal y legal): fechas de Veri\*Factu («desde cuándo es obligatorio», FAQ de la funcionalidad), envío como representante, 303 y 347, retención de IRPF, exención de vivienda, «cumple el RGPD», «sin permanencia» con pago anual, y las páginas legales (C1).
+- **«Cancela cuando quieras» (8)**: confirmar con el dueño si la baja en autoservicio existe fuera de Stripe. Hasta entonces el texto queda igual.
+- **Títulos y H1 de la portada (propuestas del dueño)**: el H1 «Software de gestión de trasteros y self-storage» ya está en el código (`landing.heroTitle`). El `<title>` de la portada en código (`TITLE` de `page.tsx`) es «Software de gestión de trasteros y self-storage | TrasterOS»; la propuesta «Software de gestión y alquiler de trasteros | TrasterOS» no está en código. No se cambia en esta PR.
+- **Precio de los complementos**: si el panel admin cambia un precio, la web no lo refleja hasta que exista el endpoint público (ver 11).
+- **Blog, comparativas y páginas de negocio**: fuera del alcance de esta PR.
