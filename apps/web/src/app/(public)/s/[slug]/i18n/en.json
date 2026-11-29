@@ -26,7 +26,8 @@
       "whatsappButton": "Message us on WhatsApp",
       "whatsappMessage": "Hi, I'm coming from your website and I'd like information about a storage unit.",
       "whatsappMessageFacility": "Hi, I'm coming from your website and I'd like information about a storage unit at {facility}.",
-      "hireThisSize": "Book"
+      "hireThisSize": "Book",
+      "reserveSize": "Book this size"
     },
     "hours": {
       "title": "Hours",
@@ -996,12 +997,14 @@
         "step2": "Book online in a few minutes",
         "step3": "Sign the contract from your phone",
         "step4": "Pay online and get your access"
-      }
+      },
+      "qNearby": "Do you have storage units in {city}?",
+      "aNearby": "We don't have a center in {city}. The nearest one is {names}, and you can book online there."
     },
     "area": {
       "nearHeading": "Storage units near {city}",
       "servedAreas": "We also serve:",
-      "nearIntro": "The closest location to {city}: {names}."
+      "nearIntro": "We don't have a center in {city}. The nearest one is {names}."
     },
     "webChat": {
       "open": "Chat with us",

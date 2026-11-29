@@ -12,8 +12,8 @@ import {
   type PublicWebLocale,
 } from '../i18n/messages';
 import { siteUrl } from '../landing-shared';
-import { faqPageLd, localBusinessFields } from '../local-business-ld';
-import { grossPrice, priceRangeString } from '../price-format';
+import { faqPageLd, localBusinessFields, localOffers } from '../local-business-ld';
+import { priceRangeString } from '../price-format';
 import {
   buildPromoMetadata,
   lookupPromo,
@@ -120,21 +120,7 @@ export function buildFacilityJsonLd(
   const priceRange = priceRangeString(f.unitTypes, locale);
   const en = locale === 'en';
   // Cada tamaño con su precio al mes (IVA incluido), como se ve en la página.
-  const offers = f.unitTypes.map((u) => ({
-    '@type': 'Offer',
-    name: `${en ? 'Storage unit' : 'Trastero'} ${u.name}${f.city ? ` ${en ? 'in' : 'en'} ${f.city}` : ''}`,
-    price: Math.round(grossPrice(u) * 100) / 100,
-    priceCurrency: 'EUR',
-    priceSpecification: {
-      '@type': 'UnitPriceSpecification',
-      price: Math.round(grossPrice(u) * 100) / 100,
-      priceCurrency: 'EUR',
-      unitCode: 'MON',
-      valueAddedTaxIncluded: true,
-    },
-    availability: u.available > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
-    ...(u.areaM2 ? { description: `${u.areaM2} m²` } : {}),
-  }));
+  const offers = localOffers(f, locale);
   const selfStorage = {
     '@type': 'SelfStorage',
     '@id': `${pageUrl}#local`,

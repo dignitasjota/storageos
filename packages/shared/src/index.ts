@@ -42,6 +42,7 @@ export * from './web/sitemap-xml';
 export * from './web/indexing';
 export * from './web/subdomain';
 export * from './web/city-pages';
+export * from './web/unit-type-sizes';
 export * from './web/area-pages';
 export * from './web/search-console';
 export * from './web/secret-paths';

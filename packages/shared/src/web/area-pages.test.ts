@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   areaPageLinks,
+  areaServedNames,
   cityPageOfFacility,
   cityPageReplacingFacility,
   parseAreaPageDraft,
@@ -161,5 +162,18 @@ describe('borrador con IA de una página de zona', () => {
     ).toBeNull();
     expect(parseAreaPageDraft('{"faqs":[]}', 'city')).toBeNull();
     expect(parseAreaPageDraft('no es json', 'city')).toBeNull();
+  });
+});
+
+describe('areaServedNames (D11: sin afirmar presencia)', () => {
+  it('una zona cercana no se declara como área servida por sí sola', () => {
+    expect(areaServedNames({ kind: 'nearby', name: 'Valencia' }, ['Paterna'])).toEqual(['Paterna']);
+  });
+
+  it('una ciudad con local sí se declara, con las zonas del negocio', () => {
+    expect(areaServedNames({ kind: 'city', name: 'Mislata' }, ['Xirivella'])).toEqual([
+      'Mislata',
+      'Xirivella',
+    ]);
   });
 });
