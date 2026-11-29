@@ -158,3 +158,16 @@ export const STORAGE_PRESETS: StoragePreset[] = [
   },
   { key: 'boxes', items: { caja_p: 10, caja_m: 10, caja_g: 5, maleta: 3 } },
 ];
+
+/**
+ * El atajo más grande que cabe en `areaM2` (con el margen de `computeStorageM2`),
+ * o null si ninguno cabe. Para decir «qué cabe» en cada tamaño de la web.
+ */
+export function largestPresetFitting(areaM2: number): StoragePreset | null {
+  let best: { preset: StoragePreset; m2: number } | null = null;
+  for (const preset of STORAGE_PRESETS) {
+    const m2 = computeStorageM2(preset.items);
+    if (m2 > 0 && m2 <= areaM2 && (!best || m2 > best.m2)) best = { preset, m2 };
+  }
+  return best?.preset ?? null;
+}

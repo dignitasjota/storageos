@@ -4,6 +4,7 @@ import {
   STORAGE_ITEMS,
   STORAGE_PRESETS,
   computeStorageM2,
+  largestPresetFitting,
   recommendStorageUnit,
 } from './calculator';
 
@@ -79,5 +80,23 @@ describe('STORAGE_PRESETS', () => {
     expect(m2('boxes')).toBeLessThan(m2('studio'));
     expect(m2('studio')).toBeLessThan(m2('flat_1'));
     expect(m2('flat_1')).toBeLessThan(m2('flat_2_3'));
+  });
+});
+
+describe('largestPresetFitting', () => {
+  it('no da ninguno si el trastero es más pequeño que el atajo más chico', () => {
+    expect(largestPresetFitting(0.5)).toBeNull();
+  });
+
+  it('el atajo que elige cabe en el trastero y es el más grande que cabe', () => {
+    const area = 40;
+    const preset = largestPresetFitting(area);
+    expect(preset).not.toBeNull();
+    const m2 = computeStorageM2(preset!.items);
+    expect(m2).toBeLessThanOrEqual(area);
+    for (const other of STORAGE_PRESETS) {
+      const otherM2 = computeStorageM2(other.items);
+      if (otherM2 <= area) expect(otherM2).toBeLessThanOrEqual(m2);
+    }
   });
 });

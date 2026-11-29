@@ -982,7 +982,21 @@
       "a2": "We have {count, plural, one {one location} other {# locations}} in {city}: {addresses}.",
       "q3": "Can I book the storage unit online?",
       "a3": "Yes. Choose the location and size, book in a few minutes, sign the contract from your phone and pay online.",
-      "otherCities": "Storage units in other cities"
+      "otherCities": "Storage units in other cities",
+      "qHours": "What are the opening hours of {name}?",
+      "aHours": "Opening hours of {name}: {lines}.",
+      "guide": {
+        "securityTitle": "Security and access",
+        "securityIntro": "This location in {city} has:",
+        "capacityTitle": "What fits in each size",
+        "capacityIntro": "Approximate, based on the square metres of each unit.",
+        "capacityLine": "{name} ({area} m²): fits {preset}.",
+        "processTitle": "How to book with {tenantName}",
+        "step1": "Choose the location and size",
+        "step2": "Book online in a few minutes",
+        "step3": "Sign the contract from your phone",
+        "step4": "Pay online and get your access"
+      }
     },
     "area": {
       "nearHeading": "Storage units near {city}",
