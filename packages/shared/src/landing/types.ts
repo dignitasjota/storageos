@@ -5,6 +5,7 @@
 import type { PromotionDiscountTypeValue } from '../billing';
 import type { OpeningException, OpeningHours } from '../facilities';
 import type { WebContent, WebSeo } from '../web';
+import type { PublicAggregateRatingDto } from '../web/aggregate-rating';
 import type { AreaPageLinkDto, PublicAreaPageContentDto } from '../web/area-pages';
 export interface PublicLandingUnitTypeDto {
   id: string;
@@ -114,6 +115,11 @@ export interface PublicLandingDto {
   whatsappNumber: string | null;
   /** Chat con IA para visitantes (con el asistente IA y sin apagar). */
   webChatEnabled: boolean;
+  /**
+   * Nota de estrellas del negocio (todas las valoraciones con estrellas), o null
+   * si hay menos de 5. Va al JSON-LD (`aggregateRating`).
+   */
+  aggregateRating: PublicAggregateRatingDto | null;
   /** Testimonios (reseñas NPS ≥ 9). Vacío si la sección está desactivada. */
   testimonials: PublicTestimonialDto[];
   /** Preguntas frecuentes publicadas. Vacío si la sección está desactivada. */
@@ -193,6 +199,8 @@ export interface PublicFacilityLandingDto {
   singleFacility: boolean;
   /** Enlaces a las páginas de zona para el pie de la web. */
   areaLinks: AreaPageLinkDto[];
+  /** Nota de estrellas del negocio (igual que en la portada), o null. */
+  aggregateRating: PublicAggregateRatingDto | null;
 }
 
 /** Entrada del blog en el listado público (`/s/<slug>/blog`). */

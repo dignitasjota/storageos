@@ -156,6 +156,18 @@ export function buildFacilityJsonLd(
         }
       : {}),
     ...(offers.length > 0 ? { makesOffer: offers } : {}),
+    // Nota del negocio (todas sus valoraciones con estrellas), solo con 5 o más.
+    ...(data.aggregateRating
+      ? {
+          aggregateRating: {
+            '@type': 'AggregateRating',
+            ratingValue: data.aggregateRating.ratingValue,
+            reviewCount: data.aggregateRating.ratingCount,
+            bestRating: 5,
+            worstRating: 1,
+          },
+        }
+      : {}),
   };
 
   // Los mismos niveles que se ven: negocio › ciudad (si hay página) › local.

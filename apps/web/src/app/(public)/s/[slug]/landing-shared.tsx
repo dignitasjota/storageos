@@ -86,11 +86,10 @@ export function buildLandingJsonLd(data: PublicLandingDto, slug: string, locale:
   const base = data.customDomain ? `https://${data.customDomain}` : `${siteUrl()}/s/${slug}`;
   const orgId = `${base}/#organization`;
 
+  // Nota del negocio: todas sus valoraciones con estrellas (null si hay menos de 5).
   const rated = data.testimonials.filter(
     (t): t is typeof t & { rating: number } => t.rating != null,
   );
-  const avgRating =
-    rated.length > 0 ? rated.reduce((sum, t) => sum + t.rating, 0) / rated.length : null;
 
   const organization = {
     '@type': 'Organization',
@@ -98,12 +97,12 @@ export function buildLandingJsonLd(data: PublicLandingDto, slug: string, locale:
     name: data.tenantName,
     url: base,
     ...(data.logoUrl ? { logo: data.logoUrl } : {}),
-    ...(avgRating != null
+    ...(data.aggregateRating
       ? {
           aggregateRating: {
             '@type': 'AggregateRating',
-            ratingValue: Math.round(avgRating * 10) / 10,
-            reviewCount: rated.length,
+            ratingValue: data.aggregateRating.ratingValue,
+            reviewCount: data.aggregateRating.ratingCount,
             bestRating: 5,
             worstRating: 1,
           },
