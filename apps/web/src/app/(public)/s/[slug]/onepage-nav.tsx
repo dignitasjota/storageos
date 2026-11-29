@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { useState, type ReactNode } from 'react';
 
-import { goToSection, goToTop } from './site-sections';
+import { followSectionClick, followTopClick, sectionHref } from './site-sections';
 
 export interface OnePageNavItem {
   id: string;
@@ -40,8 +40,8 @@ export function OnePageNav({
   languageSwitcher?: ReactNode;
   /** Cabecera del color de la marca: textos en blanco y el botón en blanco. */
   onBrand?: boolean;
-  /** Desde otra página (la reserva): las secciones y el logo llevan a la portada. */
-  homeHref?: string;
+  /** Enlace a la portada: las secciones son `<portada>#id` y el logo lleva a ella. */
+  homeHref: string;
 }) {
   const t = useTranslations('publicWeb');
   const [open, setOpen] = useState(false);
@@ -55,15 +55,6 @@ export function OnePageNav({
     ? { backgroundColor: '#ffffff', color: brand }
     : { backgroundColor: brand, color: '#ffffff' };
 
-  function goTo(id: string) {
-    setOpen(false);
-    goToSection(id, homeHref);
-  }
-  function goTop() {
-    setOpen(false);
-    goToTop(homeHref);
-  }
-
   return (
     <header
       className={`sticky top-0 z-50 border-b backdrop-blur ${
@@ -72,9 +63,12 @@ export function OnePageNav({
       style={onBrand ? { backgroundColor: brand } : undefined}
     >
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
-        <button
-          type="button"
-          onClick={goTop}
+        <a
+          href={homeHref}
+          onClick={(e) => {
+            setOpen(false);
+            followTopClick(e, homeHref);
+          }}
           className="flex items-center gap-2 font-semibold"
           aria-label={tenantName}
         >
@@ -90,19 +84,22 @@ export function OnePageNav({
           ) : (
             <span>{tenantName}</span>
           )}
-        </button>
+        </a>
 
         {/* Navegación de escritorio */}
         <nav className="hidden items-center gap-1 md:flex">
           {items.map((it) => (
-            <button
+            <a
               key={it.id}
-              type="button"
-              onClick={() => goTo(it.id)}
+              href={sectionHref(it.id, homeHref)}
+              onClick={(e) => {
+                setOpen(false);
+                followSectionClick(e, it.id, homeHref);
+              }}
               className={`rounded-md px-3 py-2 text-sm font-medium transition-colors ${linkTone}`}
             >
               {it.label}
-            </button>
+            </a>
           ))}
           {blogHref && (
             <Link
@@ -148,14 +145,17 @@ export function OnePageNav({
         <nav className={`border-t md:hidden ${onBrand ? 'border-white/20' : ''}`}>
           <div className="mx-auto flex max-w-6xl flex-col px-2 py-2">
             {items.map((it) => (
-              <button
+              <a
                 key={it.id}
-                type="button"
-                onClick={() => goTo(it.id)}
+                href={sectionHref(it.id, homeHref)}
+                onClick={(e) => {
+                  setOpen(false);
+                  followSectionClick(e, it.id, homeHref);
+                }}
                 className={`rounded-md px-3 py-2 text-left text-sm font-medium transition-colors ${panelTone}`}
               >
                 {it.label}
-              </button>
+              </a>
             ))}
             {blogHref && (
               <Link

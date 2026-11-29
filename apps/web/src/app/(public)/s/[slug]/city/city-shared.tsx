@@ -1,6 +1,7 @@
 import {
   WEEKDAYS,
   areaPagePath,
+  areaServedNames,
   cityFromPageSlug,
   dayHoursText,
   resolveAreaPages,
@@ -122,6 +123,16 @@ async function pageFaqs(
     generated.push({
       question: t('qHours', { name: only.name }),
       answer: t('aHours', { name: only.name, lines }),
+    });
+  }
+  // Zona cercana: se dice que no hay centro allí y cuál es el más cercano (D11).
+  if (page.kind === 'nearby') {
+    generated.push({
+      question: t('qNearby', { city: page.name }),
+      answer: t('aNearby', {
+        city: page.name,
+        names: page.facilities.map((f) => f.name).join(', '),
+      }),
     });
   }
   generated.push({ question: t('q3'), answer: t('a3') });
@@ -258,10 +269,7 @@ export async function CityPageBody({
   const min = minPrice(page);
   const base = data.customDomain ? `https://${data.customDomain}` : `${siteUrl()}/s/${slug}`;
   const pageUrl = `${base}/${areaPagePath(page.slug)}`;
-  const served = [
-    ...(page.kind === 'nearby' ? [page.name] : []),
-    ...(page.content?.nearbyAreas ?? []),
-  ];
+  const served = areaServedNames(page, page.content?.nearbyAreas ?? []);
   const faqLd = faqPageLd(faqs, `${pageUrl}#faq`);
   const jsonLd = {
     '@context': 'https://schema.org',

@@ -1,5 +1,8 @@
 import { upcomingExceptions } from '@storageos/shared';
 
+import { type PublicWebLocale } from './i18n/messages';
+import { grossPrice } from './price-format';
+
 import type { AreaPageFaq, DayHours, PublicLandingFacilityDto } from '@storageos/shared';
 
 const DAYS: [keyof PublicLandingFacilityDto['openingHours'], string][] = [
@@ -98,4 +101,31 @@ export function faqPageLd(faqs: AreaPageFaq[], id: string) {
           acceptedAnswer: { '@type': 'Answer', text: f.answer },
         })),
       };
+}
+
+/**
+ * Un `Offer` por tamaño con su precio al mes (IVA incluido), tal como se ve en
+ * la página. Sin tamaños, ninguno. El precio sale de los datos del local.
+ */
+export function localOffers(f: PublicLandingFacilityDto, locale: PublicWebLocale) {
+  const en = locale === 'en';
+  return f.unitTypes.map((u) => {
+    const price = Math.round(grossPrice(u) * 100) / 100;
+    return {
+      '@type': 'Offer',
+      name: `${en ? 'Storage unit' : 'Trastero'} ${u.name}${f.city ? ` ${en ? 'in' : 'en'} ${f.city}` : ''}`,
+      price,
+      priceCurrency: 'EUR',
+      priceSpecification: {
+        '@type': 'UnitPriceSpecification',
+        price,
+        priceCurrency: 'EUR',
+        unitCode: 'MON',
+        valueAddedTaxIncluded: true,
+      },
+      availability:
+        u.available > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+      ...(u.areaM2 ? { description: `${u.areaM2} m²` } : {}),
+    };
+  });
 }
