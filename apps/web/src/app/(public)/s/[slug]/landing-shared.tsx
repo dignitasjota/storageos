@@ -12,6 +12,7 @@ import { CorporateTemplate } from './corporate-template';
 import { EscaparateTemplate } from './escaparate-template';
 import { HtmlLang } from './html-lang';
 import { getPublicWebMessages, intlLocaleFor, type PublicWebLocale } from './i18n/messages';
+import { localBusinessFields, localOffers } from './local-business-ld';
 import { OnePageTemplate } from './onepage-template';
 import { OnePageMovilTemplate } from './onepagemovil-template';
 import { formatPrice, grossPrice, priceRangeString } from './price-format';
@@ -135,28 +136,22 @@ export function buildLandingJsonLd(data: PublicLandingDto, slug: string, locale:
     inLanguage: intlLocaleFor(locale),
   };
 
+  // Mismo nodo que la ficha del local (mismo `@id`, misma dirección, horario y
+  // oferta), para que Google no vea dos locales distintos.
   const selfStorages = data.facilities.map((f) => {
     const priceRange = priceRangeString(f.unitTypes, locale);
+    const pageUrl = f.publicSlug ? `${base}/${f.publicSlug}` : null;
+    const offers = localOffers(f, locale);
     return {
       '@type': 'SelfStorage',
-      '@id': `${base}${f.publicSlug ? `/${f.publicSlug}` : ''}#local-${f.id}`,
+      '@id': pageUrl ? `${pageUrl}#local` : `${base}#local-${f.id}`,
       name: `${data.tenantName} — ${f.name}`,
       parentOrganization: { '@id': orgId },
       ...(f.imageUrls.length > 0 ? { image: f.imageUrls } : {}),
-      ...(f.address || f.city
-        ? {
-            address: {
-              '@type': 'PostalAddress',
-              ...(f.address ? { streetAddress: f.address } : {}),
-              ...(f.city ? { addressLocality: f.city } : {}),
-              ...(f.postalCode ? { postalCode: f.postalCode } : {}),
-              addressCountry: 'ES',
-            },
-          }
-        : {}),
-      ...(f.contactPhone ? { telephone: f.contactPhone } : {}),
-      ...(f.contactEmail ? { email: f.contactEmail } : {}),
+      ...(pageUrl ? { url: pageUrl } : {}),
+      ...localBusinessFields(f),
       ...(priceRange ? { priceRange } : {}),
+      ...(offers.length > 0 ? { makesOffer: offers } : {}),
     };
   });
 

@@ -92,7 +92,7 @@
     "verifactuDeclaration": "Declaración Veri*Factu",
     "cookieSettings": "Configurar cookies",
     "ctaTitle": "¿Listo para ordenar tu negocio?",
-    "ctaSubtitle": "Prueba TrasterOS gratis durante 30 días, sin tarjeta y con tus datos importados.",
+    "ctaSubtitle": "Prueba TrasterOS gratis durante 30 días, sin tarjeta. Importa tus datos desde CSV o Excel.",
     "ctaPrimary": "Empieza gratis",
     "ctaSecondary": "Hablar con nosotros"
   },
@@ -103,10 +103,10 @@
     "primaryCta": "Probar 30 días gratis",
     "secondaryCta": "Pedir una demo",
     "badges": [
-      "Conforme a Veri*Factu y AEAT",
-      "Cobros por SEPA, tarjeta y Bizum",
+      "Veri*Factu, activable por negocio",
+      "Cobros por tarjeta, Bizum y SEPA*",
       "Trasteros, viviendas y varios propietarios",
-      "En español y multi-local",
+      "En español · Varios locales según plan*",
       "Cumple el RGPD"
     ],
     "features": {
@@ -122,14 +122,14 @@
       },
       "billing": {
         "title": "Facturación conforme (Veri*Factu)",
-        "description": "Facturación recurrente automática, facturas F1/F2, rectificativas y envío a la AEAT. Libro de IVA y modelos 303 y 347 listos para tu asesoría."
+        "description": "Facturación recurrente automática, facturas F1/F2, rectificativas y envío a la AEAT, con Veri*Factu activable en cada negocio. Libro de IVA y modelos 303 y 347 listos para tu asesoría."
       },
       "payments": {
         "title": "Cobros sin esfuerzo",
-        "description": "Tarjeta, domiciliación SEPA (remesas o GoCardless), Bizum y Redsys, reintentos de cobro, recargos por mora y conciliación bancaria Norma 43, también automática."
+        "description": "Tarjeta, Bizum y Redsys, reintentos de cobro y recargos por mora. Domiciliación SEPA y conciliación bancaria Norma 43, también automática*."
       },
       "access": {
-        "title": "Control de accesos",
+        "title": "Control de accesos*",
         "description": "PIN, QR y RFID, toque de queda por local, pases nocturnos de pago, apertura desde el móvil del inquilino y bloqueo automático al impago."
       },
       "portal": {
@@ -165,12 +165,16 @@
         "description": "Ficha a tu competencia y el sistema te sugiere el precio de cada tamaño y local según el mercado, tu ocupación y la demanda. Tú decides si lo aplicas."
       },
       "migration": {
-        "title": "Migración desde tu programa actual",
+        "title": "Importa tus datos desde tu programa actual",
         "description": "Importa inquilinos, trasteros, contratos y mandatos SEPA desde CSV o Excel, y activa en bloque los contratos que ya facturabas sin avisar a nadie."
       },
       "cameras": {
-        "title": "Cámaras, alarma y acceso facial",
+        "title": "Cámaras, alarma y acceso facial*",
         "description": "Eventos y capturas de tus cámaras y alarmas convertidos en incidencias, y acceso por reconocimiento facial como extra."
+      },
+      "collections": {
+        "title": "Gestión de impagos*",
+        "description": "Expedientes de impago con candado de acceso, requerimiento y plazos, desde la reclamación hasta la disposición del trastero, con evidencias en cada paso."
       }
     },
     "howItWorks": {
@@ -199,7 +203,7 @@
       "title": "Facturación conforme a la ley española",
       "description": "Emite facturas válidas y llega a tu asesoría sin fricción.",
       "points": [
-        "Sistema de facturación Veri*Factu con envío a la AEAT",
+        "Facturación Veri*Factu con envío a la AEAT, activable por negocio",
         "Facturas F1/F2, rectificativas y numeración encadenada con hash",
         "Operaciones exentas y no sujetas bien declaradas",
         "Retención de IRPF por contrato cuando el inquilino es una empresa",
@@ -213,24 +217,25 @@
       "points": [
         "Página por local con URL propia y datos estructurados (schema.org SelfStorage)",
         "Sitemap y metadatos automáticos para indexar en buscadores",
-        "Dominio propio y marca blanca para tu web pública",
+        "Dominio propio y marca blanca para tu web pública*",
         "Widget embebible para tu web actual y captación de leads"
       ]
     },
     "extras": {
-      "title": "Y mucho más, incluido",
+      "title": "Y mucho más",
       "subtitle": "Pensado para operar de forma profesional y cumplir con la normativa española.",
-      "multiLocal": "Multi-local y equipos con roles y permisos por local",
+      "multiLocal": "Varios locales y equipos con roles y permisos por local*",
       "fiscal": "Fiscalidad española: libro de IVA y modelos 303 y 347",
       "rgpd": "Seguridad: 2FA, registro de auditoría y cumplimiento RGPD",
       "reports": "Informes exportables en PDF y Excel",
-      "ai": "Asistente IA que responde sobre tus datos del negocio",
+      "ai": "Asistente IA que responde sobre tus datos del negocio*",
       "reservations": "Reservas online con pago y fianza, y move-out self-service",
       "dunning": "Reclamación de impagos automática (dunning) por email",
-      "messaging": "Avisos por email y WhatsApp a tus inquilinos",
+      "messaging": "Avisos por email y por WhatsApp a tus inquilinos*",
       "returns": "Recibos devueltos y contracargos en un solo listado",
       "waitlist": "Lista de espera y ofertas para los trasteros que llevan tiempo vacíos",
-      "deposits": "Fianzas, liquidación al terminar y expedientes de impago"
+      "deposits": "Fianzas, liquidación al terminar y expedientes de impago*",
+      "footnote": "* Complemento de pago aparte o función de un plan concreto. Los complementos, con su precio al mes, están en la página de precios."
     },
     "pricing": {
       "title": "Precios del programa de gestión de trasteros",
@@ -239,7 +244,7 @@
       "yearlyLabel": "o {yearly}€/año",
       "ivaNote": "IVA no incluido",
       "mostPopular": "Más popular",
-      "trialNote": "Prueba 30 días gratis. Sin tarjeta ni permanencia. Te migramos tus datos.",
+      "trialNote": "Prueba 30 días gratis. Sin tarjeta ni permanencia. Importa tus datos desde CSV o Excel.",
       "plans": [
         {
           "slug": "basic",
@@ -250,7 +255,7 @@
           "features": [
             "Pagas solo por los trasteros que tienes",
             "Hasta 50 trasteros · 1 local · 1 usuario",
-            "Contratos, inquilinos y facturación Veri*Factu",
+            "Contratos, inquilinos y facturación (Veri*Factu activable por negocio)",
             "Cobro con tarjeta y Bizum; domiciliación SEPA como extra"
           ]
         },
@@ -314,15 +319,15 @@
         },
         {
           "q": "¿Es compatible con Veri*Factu y la AEAT?",
-          "a": "Sí. TrasterOS emite facturas conforme a Veri*Factu con hash encadenado y envío a la AEAT, además del libro de IVA y los modelos 303 y 347 para tu asesoría."
+          "a": "Sí. TrasterOS genera las facturas con hash encadenado y el registro Veri*Factu, con envío a la AEAT. Veri*Factu se activa en cada negocio desde su configuración. Además tienes el libro de IVA y los modelos 303 y 347 para tu asesoría."
         },
         {
           "q": "¿Cómo cobro a mis inquilinos?",
-          "a": "Con facturación recurrente automática y cobro por tarjeta (Stripe), domiciliación SEPA, Bizum o Redsys. Incluye recargos por mora, conciliación bancaria Norma 43 y reclamación de impagos automática."
+          "a": "Con facturación recurrente automática y cobro por tarjeta (Stripe), Bizum o Redsys. Incluye recargos por mora y reclamación de impagos automática. La domiciliación SEPA y la conciliación bancaria Norma 43 van en los planes Pro y Administrador o son complementos de pago aparte*."
         },
         {
-          "q": "¿Puedo gestionar varios locales?",
-          "a": "Sí. TrasterOS es multi-local desde el primer día, con equipos, roles y permisos por local, y analítica consolidada o por establecimiento."
+          "q": "¿Puedo gestionar varios locales?*",
+          "a": "Sí, según tu plan: Basic incluye 1 local, Starter llega a 3 y Pro y Administrador no tienen límite. Los equipos tienen roles y permisos por local, y puedes ver la analítica consolidada o por establecimiento."
         },
         {
           "q": "¿Sirve para administradores que gestionan trasteros de varios propietarios?",
@@ -333,16 +338,16 @@
           "a": "Sí, con el extra Viviendas. Marcas un tipo de unidad como vivienda y su alquiler se factura exento de IVA, con un contrato de vivienda propio, el registro del depósito de la fianza en tu comunidad autónoma y la actualización anual de la renta."
         },
         {
-          "q": "¿Tiene control de accesos?",
-          "a": "Sí. Genera credenciales PIN, QR y RFID, aplica toque de queda por local, vende pases nocturnos, abre puertas en remoto y bloquea el acceso automáticamente cuando hay un impago."
+          "q": "¿Tiene control de accesos?*",
+          "a": "Sí, desde el plan Starter o como complemento de pago aparte. Genera credenciales PIN, QR y RFID, aplica toque de queda por local, vende pases nocturnos, abre puertas en remoto y bloquea el acceso automáticamente cuando hay un impago."
         },
         {
           "q": "¿Me ayuda a captar clientes por Google?",
-          "a": "Sí. Cada local tiene una página pública indexable con datos estructurados para SEO local, reserva online, dominio propio y un widget para tu web. Ideal para complementar tu ficha de Google Business."
+          "a": "Sí. Cada local tiene una página pública indexable con datos estructurados para SEO local, reserva online y un widget para tu web. Ideal para complementar tu ficha de Google Business. El dominio propio y las páginas de zona son complementos de pago aparte*."
         },
         {
-          "q": "¿Puedo migrar mis datos desde otro programa?",
-          "a": "Sí. Importas inquilinos, trasteros, contratos y mandatos SEPA desde CSV o Excel, con las cabeceras de tu programa anterior, y activas en bloque los contratos que ya estaban en marcha (con su fecha de alta original y sin enviar avisos a los inquilinos)."
+          "q": "¿Puedo traer mis datos desde otro programa?",
+          "a": "Sí, tú mismo: importas inquilinos, trasteros, contratos y mandatos SEPA desde CSV o Excel, con las cabeceras de tu programa anterior, y activas en bloque los contratos que ya estaban en marcha (con su fecha de alta original y sin enviar avisos a los inquilinos)."
         },
         {
           "q": "¿Hay prueba gratuita?",
@@ -364,7 +369,7 @@
           "description": "Uno o varios locales propios: plano, contratos, cobros automáticos, accesos y reserva online para llenar los trasteros libres.",
           "points": [
             "Facturación y cobros en automático",
-            "Control de accesos y portal del inquilino",
+            "Control de accesos* y portal del inquilino",
             "Web con reserva online por local"
           ],
           "cta": "Ver la solución para operadores"

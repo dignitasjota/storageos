@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Put, UseGuards } from '@nestjs/common';
 import {
+  SetCityPageSingleFacilitySchema,
   SetWebIndexingSchema,
   type AdminTenantWebIndexingDto,
   type AdminWebIndexingPreviewDto,
@@ -15,6 +16,7 @@ import { type AuthenticatedSuperAdmin, CurrentSuperAdmin } from './current-super
 import { RequireSuperadmin } from './require-superadmin.decorator';
 
 class SetWebIndexingDto extends createZodDto(SetWebIndexingSchema) {}
+class SetCityPageSingleFacilityDto extends createZodDto(SetCityPageSingleFacilitySchema) {}
 
 /**
  * Indexación en Google de las webs de los tenants. Leer: super admin y soporte
@@ -45,6 +47,20 @@ export class AdminWebIndexingController {
     @Body() input: SetWebIndexingDto,
   ): Promise<AdminTenantWebIndexingDto> {
     return this.service.set(id, input.mode, {
+      superAdminId: admin.sub,
+      ...(input.reason ? { reason: input.reason } : {}),
+    });
+  }
+
+  @RequireSuperadmin()
+  @AdminAudit('admin.tenant.city_page_single_facility_changed')
+  @Put('tenants/:id/city-page')
+  setCityPage(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: SetCityPageSingleFacilityDto,
+  ): Promise<AdminTenantWebIndexingDto> {
+    return this.service.setCityPageSingleFacility(id, input.enabled, {
       superAdminId: admin.sub,
       ...(input.reason ? { reason: input.reason } : {}),
     });

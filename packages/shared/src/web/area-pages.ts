@@ -115,9 +115,23 @@ export function areaPageSlug(input: { name: string; slug?: string | null | undef
  * zona cercana publicadas (con algún local que mostrar). `contents` son solo
  * las publicadas.
  */
+export interface ResolveAreaPagesOptions {
+  /**
+   * SEO web D1: con un solo local en toda la empresa, la página de su ciudad es
+   * la página con reserva (no redirige a la portada) y la ficha del local pasa
+   * a redirigir a ella. Por defecto `false`: el comportamiento de siempre.
+   */
+  cityPageForSingleFacility?: boolean | undefined;
+}
+
 export function resolveAreaPages<
   T extends { id: string; city: string | null; publicSlug: string | null },
->(facilities: T[], contents: PublicAreaPageContentDto[]): ResolvedAreaPage<T>[] {
+>(
+  facilities: T[],
+  contents: PublicAreaPageContentDto[],
+  options: ResolveAreaPagesOptions = {},
+): ResolvedAreaPage<T>[] {
+  const singleCityPage = options.cityPageForSingleFacility === true;
   const byCity = new Map<string, { name: string; facilities: T[] }>();
   for (const f of facilities) {
     const name = f.city?.trim();
@@ -131,7 +145,9 @@ export function resolveAreaPages<
 
   const cities: ResolvedAreaPage<T>[] = [...byCity.entries()].map(([slug, group]) => {
     const only = group.facilities[0];
-    const redirect: AreaPageRedirect | null = facilities.length === 1 ? { to: 'home' } : null;
+    // Un solo local: a la portada, salvo que el negocio tenga su página de ciudad (D1).
+    const redirect: AreaPageRedirect | null =
+      facilities.length === 1 && !singleCityPage ? { to: 'home' } : null;
     return {
       slug,
       name: group.name,
@@ -315,4 +331,17 @@ export function parseAreaPageDraft(text: string, kind: AreaPageKind): AreaPageDr
     seoTitle: clip(raw.seoTitle, 70),
     seoDescription: clip(raw.seoDescription, 200),
   };
+}
+
+/**
+ * Zonas que se declaran como área servida en los datos estructurados de la
+ * página. Una ciudad con local sí es área servida; una zona cercana sin local
+ * no se afirma como tal (D11): solo cuentan las zonas que el negocio declara
+ * («también damos servicio a»).
+ */
+export function areaServedNames(
+  page: { kind: AreaPageKind; name: string },
+  nearbyAreas: readonly string[],
+): string[] {
+  return [...(page.kind === 'city' ? [page.name] : []), ...nearbyAreas];
 }

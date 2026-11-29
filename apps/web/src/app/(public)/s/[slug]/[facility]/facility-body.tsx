@@ -1,13 +1,19 @@
 'use client';
 
-import { toEmbedVideoUrl } from '@storageos/shared';
+import { largestPresetFitting, toEmbedVideoUrl } from '@storageos/shared';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 
 import { AreaFaqs, AreaIntro } from '../area-content';
 import { trackEvent } from '../google-analytics';
-import { bookHref, cityPageHref, landingHref, type PublicWebLocale } from '../i18n/messages';
+import {
+  bookHref,
+  cityPageHref,
+  intlLocaleFor,
+  landingHref,
+  type PublicWebLocale,
+} from '../i18n/messages';
 import { FacilityMeta, UnitTypeList } from '../templates';
 
 import {
@@ -47,6 +53,97 @@ function FacilityVideo({ url, title }: { url: string; title: string }) {
     >
       {title}
     </a>
+  );
+}
+
+/** Dotaciones de seguridad y acceso que se enseñan en la guía de la página de ciudad. */
+const SECURITY_FEATURES: readonly string[] = ['24h', 'cctv'];
+
+/**
+ * Guía de la página de ciudad con un solo local: seguridad (solo con datos), qué
+ * cabe en cada tamaño (con los m² reales) y cómo se reserva. Cada bloque tiene
+ * su llamada a reservar.
+ */
+function CityGuide({
+  f,
+  city,
+  tenantName,
+  reserveHref,
+  brandColor,
+  locale,
+}: {
+  f: PublicFacilityLandingDto['facility'];
+  city: string;
+  tenantName: string;
+  reserveHref: string;
+  brandColor: string | null;
+  locale: PublicWebLocale;
+}) {
+  const t = useTranslations('publicWeb.city.guide');
+  const tf = useTranslations('publicWeb.features');
+  const tp = useTranslations('publicWeb.calculator.presets');
+  const tc = useTranslations('publicWeb.common');
+  const safety = f.features.filter((k) => SECURITY_FEATURES.includes(k));
+  const fits = f.unitTypes.flatMap((u) => {
+    if (!u.areaM2) return [];
+    const preset = largestPresetFitting(u.areaM2);
+    return preset ? [{ id: u.id, name: u.name, area: u.areaM2, key: preset.key }] : [];
+  });
+  const cta = (
+    <Link
+      href={reserveHref}
+      onClick={() => trackEvent('cta_reservar_click', { location: 'city_guide' })}
+      className="mt-4 inline-flex h-10 items-center rounded-md px-5 text-sm font-medium text-white shadow transition-opacity hover:opacity-90"
+      style={{ backgroundColor: brandColor ?? '#2563EB' }}
+    >
+      {tc('reserveNow')}
+    </Link>
+  );
+  return (
+    <>
+      {safety.length > 0 && (
+        <section className="mt-10">
+          <h2 className="text-xl font-semibold">{t('securityTitle')}</h2>
+          <p className="mt-2 text-sm text-muted-foreground">{t('securityIntro', { city })}</p>
+          <ul className="mt-3 flex flex-wrap gap-1.5">
+            {safety.map((key) => (
+              <li key={key} className="rounded-full border px-2.5 py-0.5 text-xs font-medium">
+                {tf(key)}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {fits.length > 0 && (
+        <section className="mt-10">
+          <h2 className="text-xl font-semibold">{t('capacityTitle')}</h2>
+          <p className="mt-2 text-sm text-muted-foreground">{t('capacityIntro')}</p>
+          <ul className="mt-3 space-y-1.5 text-sm">
+            {fits.map((x) => (
+              <li key={x.id}>
+                {t('capacityLine', {
+                  name: x.name,
+                  area: new Intl.NumberFormat(intlLocaleFor(locale), {
+                    maximumFractionDigits: 1,
+                  }).format(x.area),
+                  preset: tp(x.key),
+                })}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <section className="mt-10">
+        <h2 className="text-xl font-semibold">{t('processTitle', { tenantName })}</h2>
+        <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-sm">
+          <li>{t('step1')}</li>
+          <li>{t('step2')}</li>
+          <li>{t('step3')}</li>
+          <li>{t('step4')}</li>
+        </ol>
+        {cta}
+      </section>
+    </>
   );
 }
 
@@ -196,6 +293,22 @@ export function FacilityBody({
         locale={locale}
         site={{ tenantSlug: data.tenantSlug, customDomain: data.customDomain, facilities: [f] }}
       />
+
+      {asCityPage && (
+        <CityGuide
+          f={f}
+          city={cityName}
+          tenantName={data.tenantName}
+          brandColor={data.brandColor}
+          locale={locale}
+          reserveHref={bookHref(
+            data.tenantSlug,
+            locale,
+            { facilityId: f.id, facilitySlug: f.publicSlug },
+            data.customDomain,
+          )}
+        />
+      )}
 
       {faqs.length > 0 && (
         <AreaFaqs
