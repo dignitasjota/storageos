@@ -3604,6 +3604,27 @@ Cuarta PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, dec
 
 **No cubierto por los tests automáticos**: la redirección 308 y la canónica de las páginas de la web (Next.js) se comprueban a mano tras el despliegue, con los pasos de arriba. Los tests e2e cubren la API (qué página es cada una y qué sale en el sitemap) y las unitarias, la regla compartida.
 
+## 217. Nota de estrellas en los datos estructurados (fase 2, B8)
+
+Punto B8 de `docs/SEO_WEBS_PLAN.md`: la nota de estrellas (`aggregateRating`) de la web de cada negocio sale de todas sus valoraciones enviadas con estrellas, no de una selección.
+
+- **Regla** (decisión del dueño): la media de TODAS las valoraciones `submitted` con `rating` (1 a 5). Las valoraciones sin estrellas no entran. Solo se publica con al menos 5 valoraciones con estrellas (`MIN_AGGREGATE_RATING_COUNT`); con menos, no sale nada. La media se redondea a 1 decimal.
+- **Dónde está la cuenta**: `aggregateRatingFrom` en `packages/shared/src/web/aggregate-rating.ts` (función pura, con tests). `LandingService.loadAggregateRating` la alimenta con los `rating` del tenant.
+- **Dónde sale**: `PublicLandingDto.aggregateRating` (portada, `Organization.aggregateRating`) y `PublicFacilityLandingDto.aggregateRating` (ficha de local, `SelfStorage.aggregateRating`). Lleva `bestRating: 5` y `worstRating: 1`. Sin datos, no se emite nada.
+- **Opiniones visibles**: no cambian. Siguen siendo las NPS 9 y 10 con comentario que el equipo publica (`publishedOnWeb`), con el mismo bloque `review` de antes.
+- **Formulario**: la valoración se puede enviar sin estrellas (`rating` opcional en `SubmitReviewSchema` y en la página `/review/[token]`), y esas no cuentan en la media.
+- **Sin Web Premium también se emite**: la nota es un dato real de las valoraciones del negocio y no depende del plan; no requiere ninguna funcionalidad.
+
+**Qué comprobar tras desplegar** (con un negocio que tenga 5 o más valoraciones con estrellas):
+
+1. `https://<web>/` → en el JSON-LD de la portada, `Organization.aggregateRating` con `ratingValue` (1 decimal) y `ratingCount`.
+2. `https://<web>/<local>` → `SelfStorage.aggregateRating` con los mismos valores.
+3. Un negocio con 4 valoraciones con estrellas no lleva `aggregateRating`.
+
+**Rollback**: no hay migración ni datos nuevos. Quitar el bloque de `landing-shared.tsx` y `facility-shared.tsx` devuelve el JSON-LD anterior; la API puede seguir enviando el campo sin efecto.
+
+**No cubierto por los tests automáticos**: el JSON-LD real en el HTML (lo comprueban los e2e solo a nivel de API: `GET /public/landing/...` devuelve `aggregateRating`). Se valida a mano con la comprobación de los pasos de arriba y la herramienta de resultados enriquecidos de Google.
+
 ## 217. Webs de negocios: ficha y zonas (fase 2, PR 9)
 
 Novena PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, fase 2). Cambia la presentación de la ficha de local, de las zonas y la cabecera de las plantillas. **Sin migraciones ni variables nuevas.** No toca la web de TrasterOS ni el banner.

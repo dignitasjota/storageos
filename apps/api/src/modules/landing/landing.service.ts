@@ -5,6 +5,7 @@ import {
   decideWebIndexing,
   isReservedTenantSlug,
   RESOLVE_SUBDOMAIN_NOT_FOUND,
+  aggregateRatingFrom,
   subdomainServesWeb,
   type ResolveSubdomainDto,
   type WebIndexingMode,
@@ -47,6 +48,7 @@ import type { Env } from '../../config/env.schema';
 import type { RequestMeta } from '../auth/auth.service';
 import type { Prisma } from '@storageos/database';
 import type {
+  PublicAggregateRatingDto,
   PublicAreaPageContentDto,
   LeadDto,
   OpeningException,
@@ -423,6 +425,7 @@ export class LandingService {
     const sections = hasWebPremium
       ? parseWebSections(tenant.webSections)
       : { testimonials: false, faq: false, contact: false };
+    const aggregateRating = await this.loadAggregateRating(tenant.id);
     const [testimonials, faqs, activePromotion, latestPosts] = await Promise.all([
       sections.testimonials ? this.loadTestimonials(tenant.id) : Promise.resolve([]),
       sections.faq ? this.loadFaqs(tenant.id) : Promise.resolve([]),
@@ -476,6 +479,7 @@ export class LandingService {
         tenant.status !== 'suspended' &&
         (await this.webChatEnabled(tenant.id, tenant.webChatEnabled)),
       testimonials,
+      aggregateRating,
       faqs,
       faqEnabled: !hasWebPremium || sections.faq,
       contactEnabled: sections.contact,
@@ -614,6 +618,18 @@ export class LandingService {
             : (r.customer?.companyName ?? 'Cliente');
         return { author, comment: r.comment!.trim(), rating: r.rating };
       });
+  }
+
+  /**
+   * Nota de estrellas: TODAS las valoraciones enviadas con estrellas (sin
+   * escoger ninguna). Null si hay menos de 5 (regla de `aggregateRatingFrom`).
+   */
+  private async loadAggregateRating(tenantId: string): Promise<PublicAggregateRatingDto | null> {
+    const rows = await this.admin.review.findMany({
+      where: { tenantId, status: 'submitted', rating: { not: null } },
+      select: { rating: true },
+    });
+    return aggregateRatingFrom(rows.map((r) => r.rating));
   }
 
   /** FAQ publicadas del centro de ayuda del negocio. */
@@ -891,6 +907,7 @@ export class LandingService {
       adConversions: full.adConversions ?? false,
       whatsappNumber: full.whatsappNumber,
       webChatEnabled: full.webChatEnabled,
+      aggregateRating: full.aggregateRating,
       facility,
       ...(() => {
         const pages = resolveAreaPages(full.facilities, full.areaPages, {
