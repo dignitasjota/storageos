@@ -2,6 +2,7 @@
 
 import {
   AREA_PAGE_CITY_MIN_WORDS,
+  AREA_PAGE_H1_MAX,
   AREA_PAGE_MIN_WORDS,
   citySlug,
   wordCount,
@@ -13,6 +14,7 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useConfirm } from '@/components/confirm-provider';
+import { SeoVariablesHelp } from '@/components/seo/seo-variables-help';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -65,6 +67,7 @@ export function AreaPageDialog({
   const [faqs, setFaqs] = useState<AreaPageFaq[]>([]);
   const [seoTitle, setSeoTitle] = useState('');
   const [seoDescription, setSeoDescription] = useState('');
+  const [h1, setH1] = useState('');
   const [published, setPublished] = useState(true);
   // Lo que había al abrir: para avisar antes de cerrar con cambios sin guardar.
   const [baseline, setBaseline] = useState('');
@@ -90,6 +93,7 @@ export function AreaPageDialog({
       faqs: p?.faqs ?? [],
       seoTitle: p?.seoTitle ?? '',
       seoDescription: p?.seoDescription ?? '',
+      h1: p?.h1 ?? '',
       published: p?.isPublished ?? true,
     };
     setName(v.name);
@@ -101,6 +105,7 @@ export function AreaPageDialog({
     setFaqs(v.faqs);
     setSeoTitle(v.seoTitle);
     setSeoDescription(v.seoDescription);
+    setH1(v.h1);
     setPublished(v.published);
     setBaseline(JSON.stringify(Object.values(v)));
   }, [target]);
@@ -115,6 +120,7 @@ export function AreaPageDialog({
     faqs,
     seoTitle,
     seoDescription,
+    h1,
     published,
   ]);
   const dirty = baseline !== '' && snapshot !== baseline;
@@ -199,6 +205,7 @@ export function AreaPageDialog({
       faqs: faqs.filter((f) => f.question.trim() && f.answer.trim()),
       seoTitle: seoTitle.trim() || null,
       seoDescription: seoDescription.trim() || null,
+      h1: h1.trim() || null,
       isPublished: published,
     };
     try {
@@ -415,6 +422,22 @@ export function AreaPageDialog({
 
           <div className="space-y-1.5">
             <div className="flex justify-between text-sm">
+              <Label htmlFor="ap-h1">Título principal (H1)</Label>
+              <Counter value={h1} max={AREA_PAGE_H1_MAX} />
+            </div>
+            <Input
+              id="ap-h1"
+              value={h1}
+              onChange={(e) => setH1(e.target.value)}
+              placeholder={`Vacío = «Trasteros ${city ? 'en' : 'cerca de'} ${name || '…'}»`}
+            />
+            <p className="text-xs text-muted-foreground">
+              El título grande de la página. Que diga lo que se busca y que sea verdad: en una zona
+              sin local, no digas que tienes trasteros allí.
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <div className="flex justify-between text-sm">
               <Label htmlFor="ap-title">Título para Google</Label>
               <Counter value={seoTitle} max={70} />
             </div>
@@ -438,6 +461,7 @@ export function AreaPageDialog({
               placeholder="Vacío = se genera con tus precios y locales."
             />
           </div>
+          <SeoVariablesHelp />
 
           <label className="flex items-center gap-2 text-sm">
             <Checkbox checked={published} onCheckedChange={(v) => setPublished(v === true)} />
@@ -464,7 +488,8 @@ export function AreaPageDialog({
               (!city && chosenFacilities.length === 0) ||
               issues.length > 0 ||
               seoTitle.length > 70 ||
-              seoDescription.length > 200
+              seoDescription.length > 200 ||
+              h1.length > AREA_PAGE_H1_MAX
             }
           >
             {save.isPending && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}

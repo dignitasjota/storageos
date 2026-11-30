@@ -45,6 +45,10 @@ export function CityBody({
   const heading = near
     ? t('area.nearHeading', { city: page.name })
     : t('city.heading', { city: page.name });
+  // H1 propio del negocio (en español, con sus datos de hoy; SEO web F5).
+  const h1 = (locale === 'es' && page.content?.h1?.trim()) || heading;
+  // Un solo local (el de la ciudad o el más cercano): la reserva va a ese centro.
+  const only = page.facilities.length === 1 ? page.facilities[0] : null;
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-10 sm:py-14">
@@ -58,7 +62,7 @@ export function CityBody({
         <span className="mx-1.5">/</span>
         <span>{heading}</span>
       </nav>
-      <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">{heading}</h1>
+      <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">{h1}</h1>
       <p className="mt-3 text-lg text-muted-foreground">
         {near
           ? page.content?.nearestNote ||
@@ -75,7 +79,7 @@ export function CityBody({
       </p>
       <AreaIntro content={page.content} />
       <Link
-        href={bookHrefFor(data, locale)}
+        href={bookHrefFor(data, locale, only ? { facilityId: only.id } : undefined)}
         onClick={() => trackEvent('cta_reservar_click', { location: 'city_page' })}
         className="mt-6 inline-flex h-11 items-center rounded-md px-6 text-sm font-medium text-white shadow transition-opacity hover:opacity-90"
         style={{ backgroundColor: brand }}

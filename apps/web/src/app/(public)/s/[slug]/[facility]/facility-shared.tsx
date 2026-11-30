@@ -1,4 +1,4 @@
-import { cityFromPageSlug } from '@storageos/shared';
+import { cityFromPageSlug, fillFacilityTexts } from '@storageos/shared';
 import { notFound, permanentRedirect, redirect } from 'next/navigation';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
 
@@ -57,7 +57,8 @@ async function lookupFacility(
         : null;
     }
     if (!res.ok) throw new ApiUnavailableError(res.status);
-    return (await res.json()) as PublicFacilityLandingDto;
+    // Variables de dato real ({precio_desde}…) de sus textos (SEO web F6).
+    return fillFacilityTexts((await res.json()) as PublicFacilityLandingDto);
   } catch (err) {
     // Caído o sin respuesta: error (5xx), no «no existe» (404), para que los
     // buscadores no den de baja la web por una caída.
@@ -249,8 +250,8 @@ export async function buildFacilityMetadata(
   const cityRedirect = data.areaPage;
   if (cityRedirect) return { robots: { index: false, follow: true } };
   const f = data.facility;
-  // Los textos propios de la ciudad están en español.
-  const own = locale === 'es' ? data.areaPage?.content : null;
+  // Título y descripción propios de la ficha (en español; con sus datos de hoy, F5/F6).
+  const own = locale === 'es' ? f : null;
   const t = createTranslator({
     locale: intlLocaleFor(locale),
     messages: await getPublicWebMessages(locale),

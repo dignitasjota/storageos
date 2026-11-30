@@ -393,6 +393,8 @@ export class FacilitiesService {
         contactPhone: args.input.contactPhone?.trim() || null,
         contactEmail: args.input.contactEmail?.trim() || null,
         videoUrl: args.input.videoUrl?.trim() || null,
+        seoTitle: args.input.seoTitle?.trim() || null,
+        seoDescription: args.input.seoDescription?.trim() || null,
         ownerId: args.input.ownerId ?? null,
       };
       const created = await tx.facility.create({ data, include: FACILITY_INCLUDE });
@@ -490,6 +492,8 @@ export class FacilitiesService {
     set('contactPhone');
     set('contactEmail');
     set('videoUrl');
+    set('seoTitle');
+    set('seoDescription');
     set('isActive');
     // Solo si se tocan: un local antiguo a medias no impide cambiarle otra cosa.
     if (args.input.latitude !== undefined || args.input.longitude !== undefined) {
@@ -1107,6 +1111,8 @@ export class FacilitiesService {
         alt: ((f.imageAlts ?? {}) as Record<string, string>)[key] ?? null,
       })),
       videoUrl: f.videoUrl,
+      seoTitle: f.seoTitle,
+      seoDescription: f.seoDescription,
       isActive: f.isActive,
       preOpening: f.preOpening,
       openingDate: f.openingDate ? f.openingDate.toISOString().slice(0, 10) : null,

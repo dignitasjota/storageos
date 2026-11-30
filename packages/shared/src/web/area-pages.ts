@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { CITY_PAGE_PREFIX, citySlug } from './city-pages';
+import { fillSeoVariables, type SeoTextVariables } from './seo-variables';
 
 /**
  * Páginas de zona de la web del tenant (`/trasteros-en-<zona>`).
@@ -20,6 +21,8 @@ export const AREA_PAGE_MIN_WORDS = 120;
 /** Por debajo, el panel avisa de que la página de la ciudad no tiene texto propio. */
 export const AREA_PAGE_CITY_MIN_WORDS = 60;
 export const MAX_NEARBY_AREA_PAGES = 10;
+/** Título principal (H1) propio de una página de zona o ciudad (SEO web F5). */
+export const AREA_PAGE_H1_MAX = 90;
 
 const optionalText = (max: number) => z.string().trim().max(max).nullable().optional();
 
@@ -46,6 +49,8 @@ const AreaPageFields = z.object({
   faqs: z.array(AreaPageFaqSchema).max(8),
   seoTitle: optionalText(70),
   seoDescription: optionalText(200),
+  /** Título principal de la página (H1). Vacío = el generado («Trasteros en X»). */
+  h1: optionalText(AREA_PAGE_H1_MAX),
   isPublished: z.boolean(),
 });
 
@@ -72,6 +77,8 @@ export interface PublicAreaPageContentDto {
   faqs: AreaPageFaq[];
   seoTitle: string | null;
   seoDescription: string | null;
+  /** H1 propio (puede llevar variables de dato real), o null = el generado. */
+  h1?: string | null;
 }
 
 export type AreaPageKind = 'city' | 'nearby';
@@ -217,6 +224,7 @@ export interface AreaPageDto {
   faqs: AreaPageFaq[];
   seoTitle: string | null;
   seoDescription: string | null;
+  h1: string | null;
   isPublished: boolean;
   updatedAt: string;
 }
@@ -344,4 +352,32 @@ export function areaServedNames(
   nearbyAreas: readonly string[],
 ): string[] {
   return [...(page.kind === 'city' ? [page.name] : []), ...nearbyAreas];
+}
+
+/**
+ * Texto propio de una página de zona con sus variables de dato real puestas
+ * (`{precio_desde}`, `{horario}`, `{ciudad}`, `{local}`; SEO web F6). Una
+ * pregunta que queda sin pregunta o sin respuesta se quita.
+ */
+export function fillAreaContent(
+  content: PublicAreaPageContentDto,
+  vars: SeoTextVariables,
+): PublicAreaPageContentDto {
+  const fill = (t: string | null | undefined) => {
+    const v = fillSeoVariables(t ?? null, vars);
+    return v && v.trim() ? v : null;
+  };
+  return {
+    ...content,
+    nearestNote: fill(content.nearestNote),
+    intro: fill(content.intro),
+    faqs: content.faqs.flatMap((f) => {
+      const question = fill(f.question);
+      const answer = fill(f.answer);
+      return question && answer ? [{ question, answer }] : [];
+    }),
+    seoTitle: fill(content.seoTitle),
+    seoDescription: fill(content.seoDescription),
+    h1: fill(content.h1),
+  };
 }

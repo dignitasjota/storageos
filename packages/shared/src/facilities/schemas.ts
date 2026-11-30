@@ -149,6 +149,12 @@ export const CreateFacilitySchema = z.object({
     .regex(/^https?:\/\//i, 'El enlace tiene que empezar por https://')
     .optional()
     .or(z.literal('')),
+  /**
+   * Título y descripción para Google de la ficha del local (SEO web F5).
+   * Vacío = generados. Admiten variables de dato real (`{precio_desde}`…).
+   */
+  seoTitle: z.string().trim().max(70, 'Máximo 70 caracteres').optional().or(z.literal('')),
+  seoDescription: z.string().trim().max(200, 'Máximo 200 caracteres').optional().or(z.literal('')),
   contactPhone: z
     .string()
     .trim()

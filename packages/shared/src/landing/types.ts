@@ -61,6 +61,12 @@ export interface PublicLandingFacilityDto {
   preOpening: boolean;
   /** Fecha de apertura prevista, o null si aún no está fijada. */
   openingDate: string | null;
+  /**
+   * Título y descripción para Google de la ficha del local (Web Premium; null
+   * = generados). Pueden llevar variables de dato real (`{precio_desde}`…).
+   */
+  seoTitle?: string | null;
+  seoDescription?: string | null;
 }
 
 export interface PublicLandingDto {

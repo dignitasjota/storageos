@@ -2,6 +2,7 @@
 
 import { type WebSeo } from '@storageos/shared';
 
+import { SeoVariablesHelp } from '@/components/seo/seo-variables-help';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -154,6 +155,7 @@ export function WebSeoCard({
             </div>
           );
         })}
+        <SeoVariablesHelp />
       </CardContent>
     </Card>
   );
