@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { renderSitemap } from './sitemap-xml';
+import { latestDate, renderSitemap } from './sitemap-xml';
 
 describe('sitemap.xml', () => {
   it('pone los enlaces de idioma después de lastmod, changefreq y priority', () => {
@@ -24,5 +24,14 @@ describe('sitemap.xml', () => {
     const xml = renderSitemap([{ loc: 'https://x.es/a?b=1&c=2' }]);
     expect(xml).toContain('<loc>https://x.es/a?b=1&amp;c=2</loc>');
     expect(xml).not.toContain('xmlns:xhtml');
+  });
+});
+
+describe('latestDate', () => {
+  it('devuelve la más reciente e ignora vacías o inválidas', () => {
+    expect(latestDate(['2026-01-02T00:00:00.000Z', null, 'x', '2026-03-01'])).toBe(
+      '2026-03-01T00:00:00.000Z',
+    );
+    expect(latestDate([undefined, ''])).toBeUndefined();
   });
 });

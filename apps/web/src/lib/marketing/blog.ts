@@ -45,6 +45,28 @@ export async function fetchPlatformBlogPost(
 }
 
 /**
+ * Entrada del enlace de vista previa del panel (también un borrador), o null si
+ * caducó o no vale. Sin caché: el borrador cambia mientras se escribe.
+ */
+export async function fetchPlatformBlogPreview(
+  token: string,
+): Promise<PublicPlatformBlogPostDto | null> {
+  let res: Response;
+  try {
+    res = await fetch(`${SERVER_API_URL}/v1/platform-blog/preview/${encodeURIComponent(token)}`, {
+      headers: internalApiHeaders(),
+      signal: serverApiTimeout(),
+      cache: 'no-store',
+    });
+  } catch {
+    throw new ApiUnavailableError(0);
+  }
+  if (res.status === 404) return null;
+  if (!res.ok) throw new ApiUnavailableError(res.status);
+  return (await res.json()) as PublicPlatformBlogPostDto;
+}
+
+/**
  * Dirección actual de una entrada a la que se llega por una dirección antigua,
  * o null si no hay redirección. Caída de la API → error (5xx, no 404).
  */

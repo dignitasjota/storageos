@@ -29,8 +29,9 @@ import { fetchPlatformWebsite } from '@/lib/platform-website';
 import { PLATFORM_SHARE_IMAGE } from '@/lib/seo/share';
 
 const TITLE = 'Precios del software de gestión de trasteros | TrasterOS';
+// ≤160 caracteres: lo que Google enseña sin cortar (SEO M9).
 const DESCRIPTION =
-  'Precios claros para tu negocio de trasteros: desde 1 € por trastero al mes (mínimo 19 €) y planes por número de trasteros y locales. Prueba 30 días gratis, sin tarjeta ni permanencia.';
+  'Precios claros: desde 1 € por trastero al mes (mínimo 19 €) y planes por trasteros y locales. Prueba 30 días gratis, sin tarjeta ni permanencia.';
 
 export const metadata: Metadata = {
   title: { absolute: TITLE },
@@ -59,7 +60,7 @@ const BASE_PRICING_FAQ = [
   },
   {
     q: '¿Cómo funciona el plan Basic?',
-    a: 'Pagas 1 € al mes por cada trastero, con un mínimo de 19 €. Contamos los trasteros que tienes justo antes de cada cobro, sin prorrateos. Llega hasta 50 trasteros, 1 local y 1 usuario. Si más adelante necesitas otro usuario, lo añades como extra desde Configuración → Suscripción (10 € al mes).',
+    a: 'Pagas 1 € al mes por cada trastero, con un mínimo de 19 €. Contamos los trasteros que tienes antes de cada cobro (con la domiciliación y con Redsys, en el momento; con tarjeta por Stripe, esa misma mañana o la anterior), sin prorrateos. Llega hasta 50 trasteros, 1 local y 1 usuario. Si más adelante necesitas otro usuario, lo añades como extra desde Configuración → Suscripción (10 € al mes).',
   },
   {
     q: '¿Cómo funciona la prueba gratuita?',

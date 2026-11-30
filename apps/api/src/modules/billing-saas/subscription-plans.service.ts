@@ -55,7 +55,12 @@ export class SubscriptionPlansService {
     });
     const { includeVat } = await platformPricing(this.admin);
     const unitPrice = await this.extraUnitPrice();
-    return rows.map((r) => ({ ...this.toDto(r, unitPrice), pricesIncludeVat: includeVat }));
+    return rows.map((r) => ({
+      ...this.toDto(r, unitPrice),
+      pricesIncludeVat: includeVat,
+      // Para el `lastmod` de /precios en el sitemap de trasteros.pro.
+      updatedAt: r.updatedAt.toISOString(),
+    }));
   }
 
   /**

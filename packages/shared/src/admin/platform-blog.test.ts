@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { blogUpdatedDate, platformBlogSitemapUrls } from './platform-blog';
+import { blogCategorySlug } from '../blog/meta';
+
+import {
+  CreatePlatformBlogPostSchema,
+  blogUpdatedDate,
+  filterPlatformBlogByCategory,
+  platformBlogCategories,
+  platformBlogSitemapUrls,
+} from './platform-blog';
 
 describe('blogUpdatedDate', () => {
   it('no enseña la actualización si cae el mismo día (hora de Madrid)', () => {
@@ -36,5 +44,50 @@ describe('platformBlogSitemapUrls', () => {
         priority: 0.6,
       },
     ]);
+  });
+});
+
+describe('categorías del blog de TrasterOS', () => {
+  const posts = [
+    { slug: 'a', categories: ['Impagos', 'Gestión'] },
+    { slug: 'b', categories: ['gestion', 'Veri*Factu'] },
+    { slug: 'c', categories: [] },
+  ];
+
+  it('el slug no distingue mayúsculas ni acentos', () => {
+    expect(blogCategorySlug('Gestión')).toBe('gestion');
+    expect(blogCategorySlug(' Veri*Factu ')).toBe('veri-factu');
+    expect(blogCategorySlug('***')).toBe('');
+  });
+
+  it('agrupa por slug y ordena por uso', () => {
+    expect(platformBlogCategories(posts)).toEqual([
+      { name: 'Gestión', slug: 'gestion', count: 2 },
+      { name: 'Impagos', slug: 'impagos', count: 1 },
+      { name: 'Veri*Factu', slug: 'veri-factu', count: 1 },
+    ]);
+  });
+
+  it('filtra por categoría y sin categoría devuelve todas', () => {
+    expect(filterPlatformBlogByCategory(posts, 'gestion').map((p) => p.slug)).toEqual(['a', 'b']);
+    expect(filterPlatformBlogByCategory(posts, 'nada')).toEqual([]);
+    expect(filterPlatformBlogByCategory(posts, null)).toHaveLength(3);
+  });
+
+  it('el esquema admite hasta 3 categorías y una fecha programada con zona', () => {
+    const base = { title: 'T', contentMarkdown: 'Texto' };
+    expect(
+      CreatePlatformBlogPostSchema.safeParse({ ...base, categories: ['a', 'b', 'c', 'd'] }).success,
+    ).toBe(false);
+    expect(
+      CreatePlatformBlogPostSchema.safeParse({
+        ...base,
+        categories: ['a'],
+        publishAt: '2030-01-01T09:00:00+01:00',
+      }).success,
+    ).toBe(true);
+    expect(CreatePlatformBlogPostSchema.safeParse({ ...base, publishAt: 'mañana' }).success).toBe(
+      false,
+    );
   });
 });

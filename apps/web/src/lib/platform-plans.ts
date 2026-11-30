@@ -1,4 +1,4 @@
-import type { SubscriptionPlanDto } from '@storageos/shared';
+import { planLimitsLine, type SubscriptionPlanDto } from '@storageos/shared';
 
 import { SERVER_API_URL, internalApiHeaders, serverApiTimeout } from '@/lib/server-api';
 
@@ -12,7 +12,21 @@ export interface LandingPlanCopy {
   tagline: string;
   cta: string;
   highlight?: boolean;
+  /**
+   * Límites del plan sin catálogo (API caída). Con catálogo, la línea sale de
+   * `maxUnits`, `maxFacilities` y `maxUsers` del plan (panel admin → Planes).
+   */
+  limits?: string;
+  /** `{limites}` marca dónde va la línea de límites. */
   features: string[];
+}
+
+/** Marca de la línea de límites en `features`. */
+export const LIMITS_TOKEN = '{limites}';
+
+/** Pone la línea de límites donde está la marca (y la quita si no hay ninguna). */
+function withLimits(features: string[], limits: string | undefined): string[] {
+  return features.flatMap((f) => (f === LIMITS_TOKEN ? (limits ? [limits] : []) : [f]));
 }
 
 export interface LandingPlan extends LandingPlanCopy {
@@ -47,8 +61,8 @@ function formatPrice(n: number): string {
 }
 
 /**
- * Cruza las tarjetas de la portada con el catálogo: el precio y la anualidad
- * salen del plan con ese slug y un plan desactivado deja de mostrarse. Sin
+ * Cruza las tarjetas de la portada con el catálogo: el precio, la anualidad y
+ * los límites salen del plan con ese slug y un plan desactivado deja de mostrarse. Sin
  * catálogo (API caída) se usan los precios de los textos.
  */
 export function mergeLandingPlans(
@@ -60,13 +74,19 @@ export function mergeLandingPlans(
   for (const plan of copy) {
     const textPrice = Number.parseFloat(plan.price.replace(/[^\d.,]/g, '').replace(',', '.'));
     if (!catalog || !plan.slug) {
-      out.push({ ...plan, priceValue: textPrice });
+      out.push({
+        ...plan,
+        features: withLimits(plan.features, plan.limits),
+        priceValue: textPrice,
+      });
       continue;
     }
     const live = bySlug.get(plan.slug);
     if (!live) continue; // desactivado en el catálogo
     const merged: LandingPlan = {
       ...plan,
+      // Los límites, del catálogo: lo que la web promete es lo que el plan permite.
+      features: withLimits(plan.features, planLimitsLine(live)),
       price: formatPrice(live.priceMonthly),
       priceValue: live.priceMonthly,
     };

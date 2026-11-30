@@ -3867,3 +3867,44 @@ Primera PR de la fase 4 del plan de SEO de las webs de los negocios (`docs/SEO_W
 **Rollback**: revertir el commit. No hay datos que deshacer. Los pagos que estén en el TPV al desplegar vuelven a la dirección con la que salieron.
 
 **Pendiente (no entra en esta PR)**: medir el pago desde el área de clientes (no carga el GA4 del negocio) y los clics de email y «cómo llegar» en GA4 (la medición propia ya los cuenta).
+
+## 229. Web del SaaS: blog con categorías, vista previa y programación; `lastmod` y empresa en los datos estructurados; límites de los planes del catálogo (F4, M9 y M11)
+
+Restos del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`) que tocan solo la web de TrasterOS (trasteros.pro). No toca las webs de los negocios.
+
+- **Migración** `20270405100000_platform_blog_schedule_categories`: añade a `platform_blog_posts` las columnas `categories` (lista de texto, vacía por defecto) y `publish_at` (nula), y un índice parcial de las programadas. La tabla sigue siendo global con su `REVOKE`; no cambia ningún dato. Se aplica sola al arrancar el API (`migrate deploy`).
+- **Blog de TrasterOS (F4)**, panel admin → Plataforma → Blog de TrasterOS:
+  - **Categorías**: hasta 3 por entrada, separadas por comas. Salen en el listado, en la entrada (con enlace al filtro) y en los datos estructurados (`articleSection`). El blog tiene un filtro por categoría (`/blog?categoria=<categoría>`) que **no se indexa** y lleva la canónica a `/blog`: con pocas entradas, una página por categoría sería contenido repetido. Si más adelante hay muchas entradas, se puede decidir hacer páginas de categoría indexables.
+  - **Programar**: Borrador / Publicar ahora / Programar (día y hora de España). La programada sigue en borrador y la publica la tarea `blog.publish-scheduled` (la misma del blog de los negocios, **en el worker**, cada 5 minutos) con la fecha programada como fecha de publicación (si ya se había publicado antes, conserva la primera). La web tarda hasta un minuto más en enseñarla (caché).
+  - **Vista previa en la web**: botón del ojo en las entradas no publicadas (lista y diálogo). Abre `https://trasteros.pro/blog/<dirección>?preview=…`, un enlace firmado que vale **30 minutos**, con aviso arriba, `noindex, nofollow`, sin datos estructurados ni medición de origen. Enseña la versión guardada. El enlace lo genera el API con `WEB_BASE_URL`.
+- **`lastmod` real en el sitemap de trasteros.pro (M11)**: cada página lleva la fecha en que cambió lo que enseña; nunca la hora de la petición:
+  - páginas cuyo texto vive en el código (funcionalidades, soluciones, calculadora): la **fecha del despliegue** (`STORAGEOS_BUILD_TIME`, fijada en el build de la web por `next.config.mjs`; se puede pasar como variable de build si se quiere otra);
+  - portada: lo más reciente entre el despliegue, el último guardado de Web de TrasterOS y los planes; `/precios`: el despliegue, Web de TrasterOS y la última modificación de los planes;
+  - blog: la entrada más reciente modificada; cada entrada, su última modificación (como antes);
+  - legales: la fecha de guardado en Páginas legales (si sigue el texto de serie, la del despliegue); declaración responsable: la fecha de firma.
+  - Los sitemaps de las webs de los negocios no cambian en esta PR (la parte B de M11 sigue pendiente).
+- **`Organization` (M11)**: añade `legalName` y la dirección (calle, código postal, localidad y país) de **Facturación SaaS** (los datos del emisor, los mismos del aviso legal). Sin nombre legal no se ponen; sin dirección en Facturación SaaS se usa la del pie, como antes. Las redes siguen saliendo del pie de la web.
+- **Planes (M9)**:
+  - La línea de límites de cada tarjeta («Hasta 50 trasteros · 1 local · 1 usuario») sale del catálogo (panel admin → Planes: máximo de trasteros, locales y usuarios). Si el API no responde, se usa el texto de serie.
+  - Descripción de `/precios` para Google: 144 caracteres (antes 183).
+  - Cuándo se cuentan los trasteros de más del plan Basic, dicho como lo hace el sistema: con la remesa SEPA y Redsys, justo antes de cobrar; con Stripe y el pago a mano, la tarea de cada mañana (6:15, hora de España). Se corrige en la pregunta de `/precios` y en el panel admin → Planes (decía «unos días antes»).
+
+### Qué comprobar tras desplegar
+
+1. Migración aplicada y el worker desplegado con el API (la publicación programada corre en el worker).
+2. Panel admin → Blog de TrasterOS: crear una entrada con dos categorías y programarla para dentro de 10 minutos. Sale como «Programada» con la fecha. Pasados unos minutos, sale publicada en `https://trasteros.pro/blog` con sus categorías.
+3. En un borrador, el botón del ojo abre la vista previa con el aviso amarillo; el código fuente lleva `noindex, nofollow`. Pasados 30 minutos, el enlace da 404.
+4. `https://trasteros.pro/blog?categoria=<categoría>` filtra y lleva `noindex, follow` y la canónica a `/blog`.
+5. `https://trasteros.pro/sitemap.xml`: todas las páginas con `lastmod`; las de funcionalidades con la fecha del despliegue y la declaración responsable con la de su firma.
+6. Código fuente de la portada: el `Organization` lleva `legalName` y `address` si Facturación SaaS tiene el nombre legal y la dirección.
+7. Cambiar el máximo de usuarios de un plan en el panel admin → Planes: la tarjeta de la portada y de `/precios` lo refleja en un minuto.
+
+### Rollback
+
+- Código: revertir la PR. Las entradas programadas dejarían de publicarse solas (quedan en borrador) y las categorías no se enseñarían.
+- Base de datos: no hace falta tocar nada para revertir el código. Para quitarlo del todo, una migración nueva con `DROP INDEX platform_blog_posts_publish_at_idx` y `ALTER TABLE platform_blog_posts DROP COLUMN categories, DROP COLUMN publish_at` (nunca editar la migración ya aplicada).
+
+### Pendiente (no entra en esta PR)
+
+- Páginas de categoría indexables (decisión del dueño cuando haya más entradas).
+- `lastmod` real en los sitemaps de las webs de los negocios (parte B de M11).

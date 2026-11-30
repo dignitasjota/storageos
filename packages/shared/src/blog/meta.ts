@@ -31,6 +31,21 @@ export function normalizeBlogCategories(input: readonly string[]): string[] {
   return out;
 }
 
+/**
+ * Dirección de una categoría en el filtro del blog (`?categoria=<slug>`): sin
+ * acentos, en minúsculas y con guiones. Dos categorías que solo cambian en
+ * mayúsculas o acentos dan el mismo slug.
+ */
+export function blogCategorySlug(category: string): string {
+  return category
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+}
+
 /** Texto del campo del panel («Precios, Consejos») → lista limpia. */
 export function parseBlogCategoriesText(text: string): string[] {
   return normalizeBlogCategories(text.split(','));

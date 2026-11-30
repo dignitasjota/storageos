@@ -21,6 +21,8 @@ const FALLBACK: PlatformWebsiteDto = {
   footer: DEFAULT_PLATFORM_FOOTER,
   seo: { ...DEFAULT_PLATFORM_SEO, ogImageUrl: null },
   home: DEFAULT_PLATFORM_HOME_TEXTS,
+  updatedAt: null,
+  organization: null,
 };
 
 /**
@@ -44,6 +46,8 @@ export async function fetchPlatformWebsite(): Promise<PlatformWebsiteDto> {
         footer: data.footer ?? FALLBACK.footer,
         seo: { ...FALLBACK.seo, ...(data.seo ?? {}) },
         home: { ...FALLBACK.home, ...(data.home ?? {}) },
+        updatedAt: data.updatedAt ?? null,
+        organization: data.organization ?? null,
       };
     }
   } catch {

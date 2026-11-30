@@ -475,6 +475,15 @@ Una página «trasteros en Valencia» sin local allí debe ser una guía o landi
 
 **Fase 3, PR 12 (`feat/seo-saas-blog-calculator`)**: blog de TrasterOS (308 al cambiar la dirección, autor, fechas visibles y `lastmod` en el sitemap) y calculadora de rentabilidad con ejemplo resuelto. Detalle en `docs/DEPLOYMENT.md §216`. F4 queda parcial y M10 hecho.
 
+**Restos del SaaS (`feat/seo-saas-leftovers`, `docs/DEPLOYMENT.md §229`)**: cierra F4 (categorías con filtro no indexable, vista previa del borrador con enlace firmado de 30 minutos y publicación programada por la tarea `blog.publish-scheduled`), M9 (límites de las tarjetas desde el catálogo, descripción de `/precios` de 144 caracteres y el recuento de trasteros de más dicho como lo hace el sistema) y la parte C de M11 (`lastmod` real en el sitemap de trasteros.pro y `Organization` con nombre legal y dirección de Facturación SaaS). Migración `20270405100000_platform_blog_schedule_categories`.
+
+| Id      | Estado                                                      | Commit                                                                                                            |
+| ------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| F4      | hecho (páginas de categoría indexables: decisión del dueño) | rama `feat/seo-saas-leftovers`: categorías, vista previa y programación; el filtro `?categoria=` va con `noindex` |
+| M9      | hecho                                                       | rama `feat/seo-saas-leftovers`: `planLimitsLine` desde el catálogo, descripción ≤160, texto del recuento          |
+| M11 (C) | hecho                                                       | rama `feat/seo-saas-leftovers`: `lastmod` por página (despliegue, panel, planes, legales, blog) y `Organization`  |
+| M11 (B) | pendiente                                                   | sitemaps de las webs de los negocios (fuera de esta PR)                                                           |
+
 **Fase 1, PR 1 (`feat/seo-web-noindex-robots`)**: noindex en dominios propios y `robots.txt` sin rutas transaccionales, canónica sin barra, `/Blog` 404, `/l/es` 308, Googlebot en el `<head>` y marca del tenant en reserva, acceso y legales. Detalle y comprobaciones en `docs/DEPLOYMENT.md §212`.
 
 **Fase 1, PR 2 (`feat/seo-web-indexing`)**: control de indexación por tenant (D3): columna `tenants.web_indexing`, regla única `decideWebIndexing` para sitemap y `noindex`, suspendidos a 15 días, bajas fuera del índice y lista previa en el panel admin. Los textos legales siempre `noindex`. Detalle en `docs/DEPLOYMENT.md §213`.
