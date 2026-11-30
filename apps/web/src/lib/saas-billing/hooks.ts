@@ -87,6 +87,34 @@ export function useChangePlan() {
   });
 }
 
+// --- Baja con pago manual: pedirla o retirar la petición ---
+export function useRequestSaasCancel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { reason?: string }) =>
+      apiFetch<TenantSubscriptionDto>('/settings/saas-billing/cancel-request', {
+        method: 'POST',
+        json: input,
+      }),
+    onSuccess: (data) => {
+      qc.setQueryData(saasSubscriptionKey, data);
+    },
+  });
+}
+
+export function useWithdrawSaasCancel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<TenantSubscriptionDto>('/settings/saas-billing/cancel-request', {
+        method: 'DELETE',
+      }),
+    onSuccess: (data) => {
+      qc.setQueryData(saasSubscriptionKey, data);
+    },
+  });
+}
+
 // --- Facturas de plataforma + historial de pagos (lo que paga el tenant) ---
 export function useSaasInvoices() {
   return useQuery({

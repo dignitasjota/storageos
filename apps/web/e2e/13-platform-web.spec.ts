@@ -40,8 +40,63 @@ test.describe('Web de TrasterOS', () => {
     await expect(page.getByText(/127 trasteros alquilados/)).toBeVisible();
   });
 
-  test('una funcionalidad que no existe da 404', async ({ page }) => {
+  test('una funcionalidad que no existe da 404 en español con enlace a la portada', async ({
+    page,
+  }) => {
     const res = await page.goto('/funcionalidades/no-existe');
     expect(res?.status()).toBe(404);
+    await expect(page.getByText('Esta página no existe')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Ir a la portada' })).toHaveAttribute('href', '/');
+  });
+
+  test('el menú de la cabecera está en el HTML inicial (sin abrirlo)', async ({ request }) => {
+    const html = await (await request.get('/')).text();
+    expect(html).toContain('/funcionalidades/facturacion-veri-factu');
+    expect(html).toContain('/soluciones/administradores-de-trasteros');
+  });
+
+  test('las páginas interiores declaran imagen para redes y su propia url', async ({ page }) => {
+    await page.goto('/terminos');
+    await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', /\/terminos$/);
+    await expect(page.locator('meta[property="og:image"]')).toHaveAttribute(
+      'content',
+      /\/opengraph-image/,
+    );
+  });
+
+  // Banner de trasteros.pro: dos botones con el mismo peso, con o sin analítica.
+  test('el aviso de cookies ofrece «Solo necesarias» y «Aceptar todas»', async ({ page }) => {
+    await page.goto('/precios');
+    await expect(page.getByRole('button', { name: 'Solo necesarias' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Aceptar todas' })).toBeVisible();
+  });
+
+  test('con «Solo necesarias» no se guarda de dónde viene la visita', async ({ page }) => {
+    await page.goto('/precios?utm_source=test&utm_medium=cpc');
+    await expect(page.getByRole('button', { name: 'Solo necesarias' })).toBeVisible();
+    // Sin decisión tampoco se guarda: solo tras «Aceptar todas».
+    const antes = await page.evaluate(() =>
+      window.localStorage.getItem('storageos.attribution._platform'),
+    );
+    expect(antes).toBeNull();
+    await page.getByRole('button', { name: 'Solo necesarias' }).click();
+    await page.goto('/precios?utm_source=test&utm_medium=cpc');
+    await page.waitForLoadState('networkidle');
+    const rechazado = await page.evaluate(() =>
+      window.localStorage.getItem('storageos.attribution._platform'),
+    );
+    expect(rechazado).toBeNull();
+  });
+
+  test('con «Aceptar todas» sí se guarda el origen', async ({ page }) => {
+    await page.goto('/precios?utm_source=test&utm_medium=cpc');
+    await page.getByRole('button', { name: 'Aceptar todas' }).click();
+    await page.goto('/precios?utm_source=test&utm_medium=cpc');
+    // La anotación ocurre tras hidratar la página: se espera, no se lee al instante.
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.localStorage.getItem('storageos.attribution._platform')),
+      )
+      .not.toBeNull();
   });
 });

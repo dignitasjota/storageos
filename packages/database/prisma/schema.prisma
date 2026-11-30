@@ -514,6 +514,9 @@ model Tenant {
   /// usa la plantilla `default` y estos textos se ignoran.
   webTemplate                  String                @default("default") @map("web_template")
   webIndexing                  String                @default("auto") @map("web_indexing")
+  /// SEO web D1: con un solo local, `/trasteros-en-<ciudad>` es la página con reserva
+  /// (no redirige a la portada) y `/<local>` pasa a 308 a ella. Lo activa el super admin.
+  cityPageForSingleFacility    Boolean               @default(false) @map("city_page_for_single_facility")
   webHeadline                  String?               @map("web_headline")
   webAbout                     String?               @map("web_about")
   /// Secciones activables de la web pública (testimonios/FAQ/contacto). Flags jsonb.
@@ -1318,6 +1321,10 @@ model TenantSubscription {
   /// periodo efectivo = fecha de Stripe + estos días; así un pago manual se
   /// SUMA al cobro de Stripe en vez de pisarse.
   manualExtensionDays  Int                @default(0) @map("manual_extension_days")
+  /// Baja pedida con pago manual (transferencia/efectivo): se aplica al vencer
+  /// `currentPeriodEnd` si no ha pagado; un pago manual posterior la anula.
+  cancelRequestedAt    DateTime?          @map("cancel_requested_at") @db.Timestamptz(6)
+  cancelRequestReason  String?            @map("cancel_request_reason")
   /// Cómo se cobra la cuota de ESTE tenant: 'manual' | 'stripe' | 'sepa'.
   /// Fuente de verdad independiente de `stripeSubscriptionId != null` (antes
   /// era la única señal) — necesario porque un tenant puede estar en 'sepa'
@@ -6352,6 +6359,10 @@ model BlogPost {
   seoDescription  String?   @map("seo_description")
   /// Entradas relacionadas elegidas a mano (hasta 3), en orden.
   relatedPostIds  String[]  @default([]) @map("related_post_ids") @db.Uuid
+  /// Autor que se muestra en la entrada (opcional; sin él no se enseña nada).
+  authorName      String?   @map("author_name")
+  /// Categorías de la entrada (hasta 3, texto corto), en el orden en que se escribieron.
+  categories      String[]  @default([]) @map("categories")
   isPublished     Boolean   @default(false) @map("is_published")
   publishedAt     DateTime? @map("published_at") @db.Timestamptz(6)
   /// Publicación programada: un proceso la publica a esa hora.

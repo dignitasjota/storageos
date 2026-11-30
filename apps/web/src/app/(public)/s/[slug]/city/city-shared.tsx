@@ -1,6 +1,9 @@
 import {
+  WEEKDAYS,
   areaPagePath,
+  areaServedNames,
   cityFromPageSlug,
+  dayHoursText,
   resolveAreaPages,
   type AreaPageFaq,
   type PublicLandingDto,
@@ -46,7 +49,9 @@ export async function getCityPage(
   if (!city) return null;
   const data = await getLanding(slug);
   if (!data || data.webTemplate === 'external') return null;
-  const pages = resolveAreaPages(data.facilities, data.areaPages ?? []);
+  const pages = resolveAreaPages(data.facilities, data.areaPages ?? [], {
+    cityPageForSingleFacility: data.cityPageForSingleFacility === true,
+  });
   const page = pages.find((p) => p.slug === city);
   return page ? { data, page, pages } : null;
 }
@@ -94,6 +99,39 @@ async function pageFaqs(
         addresses: page.facilities
           .map((f) => [f.name, f.address].filter(Boolean).join(', '))
           .join('; '),
+      }),
+    });
+  }
+  // Con un solo local con horario, la pregunta de horario con sus datos reales.
+  const only = page.kind === 'city' && page.facilities.length === 1 ? page.facilities[0] : null;
+  const hours = only?.openingHours ?? null;
+  if (only && hours && WEEKDAYS.some((d) => hours[d] !== undefined)) {
+    const th = createTranslator({
+      locale: intlLocaleFor(locale),
+      messages,
+      namespace: 'publicWeb.hours',
+    });
+    const labels = { closed: th('closed'), allDay: th('allDay'), and: th('and') };
+    const dayNames = createTranslator({
+      locale: intlLocaleFor(locale),
+      messages,
+      namespace: 'publicWeb.hours',
+    });
+    const lines = WEEKDAYS.map(
+      (d) => `${dayNames(d)}: ${dayHoursText(hours[d] ?? null, labels)}`,
+    ).join('; ');
+    generated.push({
+      question: t('qHours', { name: only.name }),
+      answer: t('aHours', { name: only.name, lines }),
+    });
+  }
+  // Zona cercana: se dice que no hay centro allí y cuál es el más cercano (D11).
+  if (page.kind === 'nearby') {
+    generated.push({
+      question: t('qNearby', { city: page.name }),
+      answer: t('aNearby', {
+        city: page.name,
+        names: page.facilities.map((f) => f.name).join(', '),
       }),
     });
   }
@@ -231,10 +269,7 @@ export async function CityPageBody({
   const min = minPrice(page);
   const base = data.customDomain ? `https://${data.customDomain}` : `${siteUrl()}/s/${slug}`;
   const pageUrl = `${base}/${areaPagePath(page.slug)}`;
-  const served = [
-    ...(page.kind === 'nearby' ? [page.name] : []),
-    ...(page.content?.nearbyAreas ?? []),
-  ];
+  const served = areaServedNames(page, page.content?.nearbyAreas ?? []);
   const faqLd = faqPageLd(faqs, `${pageUrl}#faq`);
   const jsonLd = {
     '@context': 'https://schema.org',

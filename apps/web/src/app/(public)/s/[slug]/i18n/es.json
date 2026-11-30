@@ -26,7 +26,8 @@
       "whatsappButton": "Escríbenos por WhatsApp",
       "whatsappMessage": "Hola, vengo de vuestra web y quería información sobre un trastero.",
       "whatsappMessageFacility": "Hola, vengo de vuestra web y quería información sobre un trastero en {facility}.",
-      "hireThisSize": "Contratar"
+      "hireThisSize": "Contratar",
+      "reserveSize": "Reservar este tamaño"
     },
     "hours": {
       "title": "Horario",
@@ -552,6 +553,7 @@
       "readMore": "Leer más",
       "backToBlog": "Volver al blog",
       "publishedOn": "Publicado el {date}",
+      "byAuthor": "Por {name}",
       "relatedFacilitiesTitle": "Nuestros locales",
       "relatedPostsTitle": "Te puede interesar"
     },
@@ -982,12 +984,28 @@
       "a2": "Tenemos {count, plural, one {un centro} other {# centros}} en {city}: {addresses}.",
       "q3": "¿Puedo reservar el trastero online?",
       "a3": "Sí. Eliges el centro y el tamaño, reservas en unos minutos, firmas el contrato desde el móvil y pagas online.",
-      "otherCities": "Trasteros en otras ciudades"
+      "otherCities": "Trasteros en otras ciudades",
+      "qHours": "¿Cuál es el horario de {name}?",
+      "aHours": "Horario de {name}: {lines}.",
+      "guide": {
+        "securityTitle": "Seguridad y accesos",
+        "securityIntro": "Este centro en {city} cuenta con:",
+        "capacityTitle": "Qué cabe en cada tamaño",
+        "capacityIntro": "Orientativo, calculado con los metros cuadrados de cada trastero.",
+        "capacityLine": "{name} ({area} m²): para {preset}.",
+        "processTitle": "Cómo reservar en {tenantName}",
+        "step1": "Eliges centro y tamaño",
+        "step2": "Reservas online en unos minutos",
+        "step3": "Firmas el contrato desde el móvil",
+        "step4": "Pagas online y recibes tu acceso"
+      },
+      "qNearby": "¿Tenéis trasteros en {city}?",
+      "aNearby": "No tenemos centro en {city}. El más cercano es {names}, y en él puedes reservar online."
     },
     "area": {
       "nearHeading": "Trasteros cerca de {city}",
       "servedAreas": "También damos servicio a:",
-      "nearIntro": "El centro más cercano a {city}: {names}."
+      "nearIntro": "No tenemos centro en {city}. El más cercano es {names}."
     },
     "webChat": {
       "open": "Chatea con nosotros",

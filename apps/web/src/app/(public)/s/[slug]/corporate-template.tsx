@@ -87,7 +87,6 @@ export function CorporateTemplate({
   /** Con `children`: a dónde lleva el selector de idioma (esta página en el otro idioma). */
   otherLocaleHref?: string;
 }) {
-  const homeHref = children ? landingHref(data.tenantSlug, locale, data.customDomain) : undefined;
   const t = useTranslations('publicWeb.corporate');
   const tCommon = useTranslations('publicWeb.common');
   const tChrome = useTranslations('publicWeb.chrome');
@@ -149,7 +148,7 @@ export function CorporateTemplate({
     <div className="flex min-h-screen flex-col">
       <GoogleAnalyticsScript measurementId={data.googleAnalyticsId} site={data} />
       <OnePageNav
-        homeHref={homeHref}
+        homeHref={landingHref(data.tenantSlug, locale, data.customDomain)}
         languageSwitcher={
           <LanguageSwitcher
             tenantSlug={data.tenantSlug}

@@ -12,6 +12,7 @@ import { CorporateTemplate } from './corporate-template';
 import { EscaparateTemplate } from './escaparate-template';
 import { HtmlLang } from './html-lang';
 import { getPublicWebMessages, intlLocaleFor, type PublicWebLocale } from './i18n/messages';
+import { localBusinessFields, localOffers } from './local-business-ld';
 import { OnePageTemplate } from './onepage-template';
 import { OnePageMovilTemplate } from './onepagemovil-template';
 import { formatPrice, grossPrice, priceRangeString } from './price-format';
@@ -86,11 +87,10 @@ export function buildLandingJsonLd(data: PublicLandingDto, slug: string, locale:
   const base = data.customDomain ? `https://${data.customDomain}` : `${siteUrl()}/s/${slug}`;
   const orgId = `${base}/#organization`;
 
+  // Nota del negocio: todas sus valoraciones con estrellas (null si hay menos de 5).
   const rated = data.testimonials.filter(
     (t): t is typeof t & { rating: number } => t.rating != null,
   );
-  const avgRating =
-    rated.length > 0 ? rated.reduce((sum, t) => sum + t.rating, 0) / rated.length : null;
 
   const organization = {
     '@type': 'Organization',
@@ -98,12 +98,12 @@ export function buildLandingJsonLd(data: PublicLandingDto, slug: string, locale:
     name: data.tenantName,
     url: base,
     ...(data.logoUrl ? { logo: data.logoUrl } : {}),
-    ...(avgRating != null
+    ...(data.aggregateRating
       ? {
           aggregateRating: {
             '@type': 'AggregateRating',
-            ratingValue: Math.round(avgRating * 10) / 10,
-            reviewCount: rated.length,
+            ratingValue: data.aggregateRating.ratingValue,
+            reviewCount: data.aggregateRating.ratingCount,
             bestRating: 5,
             worstRating: 1,
           },
@@ -135,28 +135,22 @@ export function buildLandingJsonLd(data: PublicLandingDto, slug: string, locale:
     inLanguage: intlLocaleFor(locale),
   };
 
+  // Mismo nodo que la ficha del local (mismo `@id`, misma dirección, horario y
+  // oferta), para que Google no vea dos locales distintos.
   const selfStorages = data.facilities.map((f) => {
     const priceRange = priceRangeString(f.unitTypes, locale);
+    const pageUrl = f.publicSlug ? `${base}/${f.publicSlug}` : null;
+    const offers = localOffers(f, locale);
     return {
       '@type': 'SelfStorage',
-      '@id': `${base}${f.publicSlug ? `/${f.publicSlug}` : ''}#local-${f.id}`,
+      '@id': pageUrl ? `${pageUrl}#local` : `${base}#local-${f.id}`,
       name: `${data.tenantName} — ${f.name}`,
       parentOrganization: { '@id': orgId },
       ...(f.imageUrls.length > 0 ? { image: f.imageUrls } : {}),
-      ...(f.address || f.city
-        ? {
-            address: {
-              '@type': 'PostalAddress',
-              ...(f.address ? { streetAddress: f.address } : {}),
-              ...(f.city ? { addressLocality: f.city } : {}),
-              ...(f.postalCode ? { postalCode: f.postalCode } : {}),
-              addressCountry: 'ES',
-            },
-          }
-        : {}),
-      ...(f.contactPhone ? { telephone: f.contactPhone } : {}),
-      ...(f.contactEmail ? { email: f.contactEmail } : {}),
+      ...(pageUrl ? { url: pageUrl } : {}),
+      ...localBusinessFields(f),
       ...(priceRange ? { priceRange } : {}),
+      ...(offers.length > 0 ? { makesOffer: offers } : {}),
     };
   });
 

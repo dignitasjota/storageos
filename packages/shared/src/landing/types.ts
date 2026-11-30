@@ -5,6 +5,7 @@
 import type { PromotionDiscountTypeValue } from '../billing';
 import type { OpeningException, OpeningHours } from '../facilities';
 import type { WebContent, WebSeo } from '../web';
+import type { PublicAggregateRatingDto } from '../web/aggregate-rating';
 import type { AreaPageLinkDto, PublicAreaPageContentDto } from '../web/area-pages';
 export interface PublicLandingUnitTypeDto {
   id: string;
@@ -98,6 +99,11 @@ export interface PublicLandingDto {
   webHeroImageUrl: string | null;
   /** Foto del interior para el fondo difuminado de la portada (Web Premium), o null. */
   webHeroBackgroundUrl: string | null;
+  /**
+   * SEO web D1: con un solo local, la página `/trasteros-en-<ciudad>` es la
+   * página con reserva (la ficha del local redirige a ella). Lo activa el super admin.
+   */
+  cityPageForSingleFacility?: boolean;
   /** Texto propio de las páginas de zona (`/trasteros-en-<zona>`). Vacío sin `web_premium`. */
   areaPages: PublicAreaPageContentDto[];
   /** Enlaces a las páginas de zona para el pie de la web. */
@@ -109,6 +115,11 @@ export interface PublicLandingDto {
   whatsappNumber: string | null;
   /** Chat con IA para visitantes (con el asistente IA y sin apagar). */
   webChatEnabled: boolean;
+  /**
+   * Nota de estrellas del negocio (todas las valoraciones con estrellas), o null
+   * si hay menos de 5. Va al JSON-LD (`aggregateRating`).
+   */
+  aggregateRating: PublicAggregateRatingDto | null;
   /** Testimonios (reseñas NPS ≥ 9). Vacío si la sección está desactivada. */
   testimonials: PublicTestimonialDto[];
   /** Preguntas frecuentes publicadas. Vacío si la sección está desactivada. */
@@ -188,6 +199,8 @@ export interface PublicFacilityLandingDto {
   singleFacility: boolean;
   /** Enlaces a las páginas de zona para el pie de la web. */
   areaLinks: AreaPageLinkDto[];
+  /** Nota de estrellas del negocio (igual que en la portada), o null. */
+  aggregateRating: PublicAggregateRatingDto | null;
 }
 
 /** Entrada del blog en el listado público (`/s/<slug>/blog`). */
@@ -199,6 +212,8 @@ export interface PublicBlogPostSummaryDto {
   /** Texto alternativo de la portada (si no, el título). */
   coverImageAlt: string;
   publishedAt: string;
+  /** Categorías (hasta 3) que se muestran junto a la entrada. */
+  categories: string[];
 }
 
 /**
@@ -229,6 +244,8 @@ export interface PublicBlogListDto {
   googleAnalyticsId: string | null;
   posts: PublicBlogPostSummaryDto[];
   facilities: PublicBlogFacilityLinkDto[];
+  /** Zona horaria del negocio: las fechas de las entradas se muestran en ella. */
+  timezone: string;
 }
 
 /** Contenido completo de una entrada de blog (`/s/<slug>/blog/<postSlug>`). */
@@ -242,6 +259,9 @@ export interface PublicBlogPostContentDto {
   coverImageAlt: string;
   seoTitle: string | null;
   seoDescription: string | null;
+  /** Autor visible, o null (no se enseña y no va en los datos estructurados). */
+  authorName: string | null;
+  categories: string[];
   publishedAt: string;
   updatedAt: string;
 }
@@ -259,6 +279,8 @@ export interface PublicBlogPostDto {
   /** Measurement ID de Google Analytics 4 (`G-XXXXXXXXXX`), o null. */
   googleAnalyticsId: string | null;
   post: PublicBlogPostContentDto;
+  /** Zona horaria del negocio (fechas de la entrada). */
+  timezone: string;
   /** «Te puede interesar»: las elegidas a mano o, sin ninguna, las últimas. */
   related: PublicBlogPostSummaryDto[];
   facilities: PublicBlogFacilityLinkDto[];

@@ -6,7 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { blogImageFileName, parseBlogPostDraft } from '@storageos/shared';
+import { blogImageFileName, normalizeBlogCategories, parseBlogPostDraft } from '@storageos/shared';
 
 import { forgetOldSlug, forgetRedirectsTo, rememberOldSlug } from '../../common/web-slug-redirects';
 import { AiService } from '../ai/ai.service';
@@ -203,6 +203,8 @@ export class BlogService {
             seoTitle: input.seoTitle?.trim() || null,
             seoDescription: input.seoDescription?.trim() || null,
             coverImageAlt: input.coverImageAlt?.trim() || null,
+            authorName: input.authorName?.trim() || null,
+            categories: normalizeBlogCategories(input.categories ?? []),
             relatedPostIds: await this.checkRelated(tx, tenantId, input.relatedPostIds),
             isPublished,
             publishedAt: isPublished ? new Date() : null,
@@ -267,6 +269,12 @@ export class BlogService {
         }
         if (input.coverImageAlt !== undefined) {
           data.coverImageAlt = input.coverImageAlt?.trim() || null;
+        }
+        if (input.authorName !== undefined) {
+          data.authorName = input.authorName?.trim() || null;
+        }
+        if (input.categories !== undefined) {
+          data.categories = normalizeBlogCategories(input.categories);
         }
         if (input.relatedPostIds !== undefined) {
           data.relatedPostIds = await this.checkRelated(tx, tenantId, input.relatedPostIds, id);
@@ -509,6 +517,8 @@ export class BlogService {
       relatedPostIds: row.relatedPostIds,
       seoTitle: row.seoTitle,
       seoDescription: row.seoDescription,
+      authorName: row.authorName,
+      categories: row.categories,
       isPublished: row.isPublished,
       publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
       publishAt: row.publishAt ? row.publishAt.toISOString() : null,

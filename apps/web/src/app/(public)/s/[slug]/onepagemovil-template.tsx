@@ -33,7 +33,13 @@ import {
   landingHref,
 } from './i18n/messages';
 import { grossPrice } from './price-format';
-import { goToSection, goToTop } from './site-sections';
+import {
+  followSectionClick,
+  followTopClick,
+  goToSection,
+  goToTop,
+  sectionHref,
+} from './site-sections';
 import { StorageCalculator } from './storage-calculator';
 import {
   cities,
@@ -93,6 +99,7 @@ export function OnePageMovilTemplate({
   otherLocaleHref?: string;
 }) {
   const homeHref = children ? landingHref(data.tenantSlug, locale, data.customDomain) : undefined;
+  const landingLink = landingHref(data.tenantSlug, locale, data.customDomain);
   const t = useTranslations('publicWeb.onepagemovil');
   const tCommon = useTranslations('publicWeb.common');
   const tChrome = useTranslations('publicWeb.chrome');
@@ -192,11 +199,10 @@ export function OnePageMovilTemplate({
     <div className={`flex min-h-screen flex-col bg-background ${children ? '' : 'pb-20 md:pb-0'} `}>
       <GoogleAnalyticsScript measurementId={data.googleAnalyticsId} site={data} />
       <Header
-        homeHref={homeHref}
+        homeHref={landingLink}
         data={data}
         brand={brand}
         navItems={navItems}
-        onNavigate={goTo}
         phone={phone}
         bookHref={bookHref}
         portalHref={portalHref}
@@ -862,7 +868,6 @@ function Header({
   homeHref,
   brand,
   navItems,
-  onNavigate,
   phone,
   bookHref,
   portalHref,
@@ -872,10 +877,9 @@ function Header({
 }: {
   data: PublicLandingDto;
   /** Desde otra página: el logo lleva a la portada. */
-  homeHref?: string;
+  homeHref: string;
   brand: string;
   navItems: { id: string; label: string }[];
-  onNavigate: (id: string) => void;
   phone: string | null;
   bookHref: string;
   portalHref: string;
@@ -894,20 +898,15 @@ function Header({
     ? { backgroundColor: '#ffffff', color: brand }
     : { backgroundColor: brand, color: '#ffffff' };
 
-  function go(id: string) {
-    setOpen(false);
-    onNavigate(id);
-  }
-
   return (
     <header
       className={`sticky top-0 z-50 border-b backdrop-blur ${onBrand ? 'border-black/10 text-white' : 'bg-background/95'}`}
       style={onBrand ? { backgroundColor: brand } : undefined}
     >
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
-        <button
-          type="button"
-          onClick={() => goToTop(homeHref)}
+        <a
+          href={homeHref}
+          onClick={(e) => followTopClick(e, homeHref)}
           className="flex items-center font-semibold"
           aria-label={data.tenantName}
         >
@@ -923,7 +922,7 @@ function Header({
           ) : (
             <span className="text-lg">{data.tenantName}</span>
           )}
-        </button>
+        </a>
 
         <nav className="hidden items-center gap-1 lg:flex">
           {data.facilities.length > 1 && (
@@ -949,14 +948,17 @@ function Header({
           {navItems
             .filter((it) => it.id !== 'centros' || data.facilities.length <= 1)
             .map((it) => (
-              <button
+              <a
                 key={it.id}
-                type="button"
-                onClick={() => go(it.id)}
+                href={sectionHref(it.id, homeHref)}
+                onClick={(e) => {
+                  setOpen(false);
+                  followSectionClick(e, it.id, homeHref);
+                }}
                 className={`rounded-md px-3 py-2 text-sm font-medium ${onBrand ? 'text-white/85 hover:text-white' : 'text-muted-foreground hover:text-foreground'}`}
               >
                 {it.label}
-              </button>
+              </a>
             ))}
           {blogHref && (
             <Link
@@ -1009,14 +1011,17 @@ function Header({
         <nav className={`border-t lg:hidden ${onBrand ? 'bg-background text-foreground' : ''}`}>
           <div className="mx-auto flex max-w-6xl flex-col px-2 py-2">
             {navItems.map((it) => (
-              <button
+              <a
                 key={it.id}
-                type="button"
-                onClick={() => go(it.id)}
+                href={sectionHref(it.id, homeHref)}
+                onClick={(e) => {
+                  setOpen(false);
+                  followSectionClick(e, it.id, homeHref);
+                }}
                 className="rounded-md px-3 py-3 text-left text-base font-medium hover:bg-accent"
               >
                 {it.label}
-              </button>
+              </a>
             ))}
             {blogHref && (
               <Link

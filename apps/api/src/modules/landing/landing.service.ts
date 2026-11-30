@@ -5,6 +5,7 @@ import {
   decideWebIndexing,
   isReservedTenantSlug,
   RESOLVE_SUBDOMAIN_NOT_FOUND,
+  aggregateRatingFrom,
   subdomainServesWeb,
   type ResolveSubdomainDto,
   type WebIndexingMode,
@@ -47,6 +48,7 @@ import type { Env } from '../../config/env.schema';
 import type { RequestMeta } from '../auth/auth.service';
 import type { Prisma } from '@storageos/database';
 import type {
+  PublicAggregateRatingDto,
   PublicAreaPageContentDto,
   LeadDto,
   OpeningException,
@@ -81,6 +83,7 @@ const BLOG_SUMMARY_SELECT = {
   coverImageKey: true,
   coverImageAlt: true,
   publishedAt: true,
+  categories: true,
 } satisfies Prisma.BlogPostSelect;
 
 /**
@@ -422,6 +425,7 @@ export class LandingService {
     const sections = hasWebPremium
       ? parseWebSections(tenant.webSections)
       : { testimonials: false, faq: false, contact: false };
+    const aggregateRating = await this.loadAggregateRating(tenant.id);
     const [testimonials, faqs, activePromotion, latestPosts] = await Promise.all([
       sections.testimonials ? this.loadTestimonials(tenant.id) : Promise.resolve([]),
       sections.faq ? this.loadFaqs(tenant.id) : Promise.resolve([]),
@@ -461,10 +465,12 @@ export class LandingService {
           ? this.files.buildPublicUrl('public', tenant.webHeroBackgroundKey)
           : null,
       areaPages,
+      cityPageForSingleFacility: tenant.cityPageForSingleFacility,
       areaLinks: areaPageLinks(
         resolveAreaPages(
           facilities.map((f) => ({ id: f.id, city: f.city, publicSlug: f.publicSlug })),
           areaPages,
+          { cityPageForSingleFacility: tenant.cityPageForSingleFacility },
         ),
       ),
       whatsappNumber: await this.whatsappNumber(tenant.id),
@@ -473,6 +479,7 @@ export class LandingService {
         tenant.status !== 'suspended' &&
         (await this.webChatEnabled(tenant.id, tenant.webChatEnabled)),
       testimonials,
+      aggregateRating,
       faqs,
       faqEnabled: !hasWebPremium || sections.faq,
       contactEnabled: sections.contact,
@@ -611,6 +618,18 @@ export class LandingService {
             : (r.customer?.companyName ?? 'Cliente');
         return { author, comment: r.comment!.trim(), rating: r.rating };
       });
+  }
+
+  /**
+   * Nota de estrellas: TODAS las valoraciones enviadas con estrellas (sin
+   * escoger ninguna). Null si hay menos de 5 (regla de `aggregateRatingFrom`).
+   */
+  private async loadAggregateRating(tenantId: string): Promise<PublicAggregateRatingDto | null> {
+    const rows = await this.admin.review.findMany({
+      where: { tenantId, status: 'submitted', rating: { not: null } },
+      select: { rating: true },
+    });
+    return aggregateRatingFrom(rows.map((r) => r.rating));
   }
 
   /** FAQ publicadas del centro de ayuda del negocio. */
@@ -888,9 +907,12 @@ export class LandingService {
       adConversions: full.adConversions ?? false,
       whatsappNumber: full.whatsappNumber,
       webChatEnabled: full.webChatEnabled,
+      aggregateRating: full.aggregateRating,
       facility,
       ...(() => {
-        const pages = resolveAreaPages(full.facilities, full.areaPages);
+        const pages = resolveAreaPages(full.facilities, full.areaPages, {
+          cityPageForSingleFacility: full.cityPageForSingleFacility,
+        });
         const city = cityPageOfFacility(pages, facility.id);
         // Su ciudad solo tiene este local: la página de la ciudad muestra esta
         // ficha y la ficha redirige a ella.
@@ -1069,8 +1091,12 @@ export class LandingService {
         tags: true,
         webIndexing: true,
         canceledAt: true,
+        cityPageForSingleFacility: true,
       },
     });
+    const singleCityBySlug = new Map(
+      candidates.map((t) => [t.slug, t.cityPageForSingleFacility] as const),
+    );
     const tenants = candidates.filter(
       (t) =>
         decideWebIndexing({
@@ -1168,7 +1194,9 @@ export class LandingService {
           ...(() => {
             const own = facilitiesByTenant.get(t.slug) ?? [];
             const tenantId = own[0]?.tenantId;
-            const pages = resolveAreaPages(own, (tenantId && areaByTenant.get(tenantId)) || []);
+            const pages = resolveAreaPages(own, (tenantId && areaByTenant.get(tenantId)) || [], {
+              cityPageForSingleFacility: singleCityBySlug.get(t.slug) === true,
+            });
             // Con un solo local su ficha apunta a la portada, y la del único
             // local de una ciudad, a la página de la ciudad: no van al sitemap.
             const replaced = new Set(
@@ -1201,6 +1229,7 @@ export class LandingService {
     googleAnalyticsId: string | null;
     webTemplate: string;
     webHeaderBranded: boolean;
+    timezone: string;
   }> {
     const tenant = await this.admin.tenant.findUnique({
       where: { slug },
@@ -1208,6 +1237,7 @@ export class LandingService {
         id: true,
         name: true,
         slug: true,
+        timezone: true,
         deletedAt: true,
         portalBrandColor: true,
         portalLogoUrl: true,
@@ -1238,6 +1268,7 @@ export class LandingService {
           ? tenant.webTemplate
           : 'default',
       webHeaderBranded: tenant.webHeaderBranded,
+      timezone: tenant.timezone,
     };
   }
 
@@ -1305,6 +1336,7 @@ export class LandingService {
       googleAnalyticsId: tenant.googleAnalyticsId,
       facilities,
       posts: rows.map((r) => this.blogSummary(r)),
+      timezone: tenant.timezone,
     };
   }
 
@@ -1343,6 +1375,7 @@ export class LandingService {
       webHeaderBranded: tenant.webHeaderBranded,
       googleAnalyticsId: tenant.googleAnalyticsId,
       facilities,
+      timezone: tenant.timezone,
       post: {
         slug: row.slug,
         title: row.title,
@@ -1354,6 +1387,8 @@ export class LandingService {
         coverImageAlt: row.coverImageAlt || row.title,
         seoTitle: row.seoTitle,
         seoDescription: row.seoDescription,
+        authorName: row.authorName,
+        categories: row.categories,
         publishedAt: row.publishedAt!.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
       },
@@ -1403,6 +1438,7 @@ export class LandingService {
       coverImageAlt: r.coverImageAlt || r.title,
       // `isPublished:true` siempre trae `publishedAt` (se fija al publicar).
       publishedAt: r.publishedAt!.toISOString(),
+      categories: r.categories,
     };
   }
 

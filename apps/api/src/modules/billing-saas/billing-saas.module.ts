@@ -42,6 +42,8 @@ import { PlatformSepaSettingsService } from './platform-sepa/platform-sepa-setti
 import { PlatformSepaController } from './platform-sepa/platform-sepa.controller';
 import { SaasAddonsController } from './saas-addons.controller';
 import { SaasAddonsService } from './saas-addons.service';
+import { SaasCancelRequestCron } from './saas-cancel-request.cron';
+import { SaasCancelRequestService } from './saas-cancel-request.service';
 import { SubscriptionPlansController } from './subscription-plans.controller';
 import { SubscriptionPlansService } from './subscription-plans.service';
 
@@ -105,6 +107,8 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     PlatformDunningService,
     PlatformDunningCron,
     ExtraUnitsCron,
+    SaasCancelRequestService,
+    SaasCancelRequestCron,
     PlatformSepaAutoCron,
     PlatformSepaSettingsService,
     PlatformSepaMandateService,

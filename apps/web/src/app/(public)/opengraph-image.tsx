@@ -80,7 +80,7 @@ export default async function OpengraphImage() {
           color: '#eff6ff',
         }}
       >
-        <span>En español · Multi-local · Prueba 30 días gratis</span>
+        <span>En español · Prueba 30 días gratis</span>
       </div>
     </div>,
     { ...size },

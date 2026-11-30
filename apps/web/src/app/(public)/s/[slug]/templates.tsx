@@ -1,9 +1,11 @@
 'use client';
 
 import {
+  areaM2Label,
   dayHoursText,
   isOpenNow,
   mapEmbedUrl,
+  sortUnitTypesBySize,
   upcomingExceptions,
   WEEKDAYS,
 } from '@storageos/shared';
@@ -14,7 +16,13 @@ import { useLocale, useTranslations } from 'next-intl';
 
 import { ContactForm } from './contact-form';
 import { trackEvent } from './google-analytics';
-import { bookHrefFor, facilityHref, type BookSite, type PublicWebLocale } from './i18n/messages';
+import {
+  bookHrefFor,
+  facilityHref,
+  intlLocaleFor,
+  type BookSite,
+  type PublicWebLocale,
+} from './i18n/messages';
 import { grossPrice, formatPrice } from './price-format';
 import { promoBookMonths, promoOfferText } from './promo-offer';
 import { StorageCalculator } from './storage-calculator';
@@ -321,9 +329,10 @@ export function UnitTypeList({
   }
   return (
     <ul className="mt-4 grid gap-2 sm:grid-cols-2">
-      {f.unitTypes.map((unitType) => {
+      {sortUnitTypesBySize(f.unitTypes).map((unitType) => {
         const soldOut = unitType.available === 0;
         const urgent = isUrgentStock(unitType.available);
+        const area = areaM2Label(unitType.areaM2, intlLocaleFor(locale));
         return (
           <li
             key={unitType.id}
@@ -333,6 +342,7 @@ export function UnitTypeList({
           >
             <span>
               <span className="font-medium">{unitType.name}</span>
+              {area && <span className="ml-2 text-xs text-muted-foreground">{area}</span>}
               <span
                 className={`ml-2 text-xs ${
                   soldOut
@@ -364,11 +374,23 @@ export function UnitTypeList({
                 {t('notifyMe')}
               </Link>
             ) : (
-              <span className="font-semibold">
-                {t('from')} {formatPrice(grossPrice(unitType), locale)}
-                <span className="text-xs font-normal text-muted-foreground">
-                  {t('perMonthVatIncl')}
+              <span className="flex shrink-0 flex-col items-end gap-1">
+                <span className="font-semibold">
+                  {t('from')} {formatPrice(grossPrice(unitType), locale)}
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {t('perMonthVatIncl')}
+                  </span>
                 </span>
+                <Link
+                  href={bookHrefFor(site, locale, {
+                    facilityId: f.id,
+                    unitTypeId: unitType.id,
+                  })}
+                  onClick={() => trackEvent('cta_reservar_click', { location: 'unit_type_list' })}
+                  className="text-xs font-medium text-primary underline-offset-2 hover:underline"
+                >
+                  {t('reserveSize')}
+                </Link>
               </span>
             )}
           </li>

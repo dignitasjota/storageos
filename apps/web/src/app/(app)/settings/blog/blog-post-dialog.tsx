@@ -1,11 +1,14 @@
 'use client';
 
 import {
+  BLOG_AUTHOR_MAX_LENGTH,
+  BLOG_MAX_CATEGORIES,
   BLOG_WIDGETS,
   BLOG_WIDGET_LABELS,
   blogImageFileName,
   buttonBlock,
   comparisonBlock,
+  parseBlogCategoriesText,
   widgetBlock,
   type BlogPostDraftDto,
   type BlogPostDto,
@@ -99,6 +102,11 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
   const [coverImageAlt, setCoverImageAlt] = useState(post?.coverImageAlt ?? '');
   const [coverFileName, setCoverFileName] = useState('');
   const [relatedPostIds, setRelatedPostIds] = useState<string[]>(post?.relatedPostIds ?? []);
+  const [authorName, setAuthorName] = useState(post?.authorName ?? '');
+  const [categoriesText, setCategoriesText] = useState((post?.categories ?? []).join(', '));
+  // Validación mientras se escribe: las categorías se separan por comas (máximo 3).
+  const categoryList = parseBlogCategoriesText(categoriesText);
+  const categoriesTooMany = categoryList.length > BLOG_MAX_CATEGORIES;
   const timeZone = me.data?.tenant.timezone ?? 'Europe/Madrid';
   const initialSchedule = isoToZonedDateTime(post?.publishAt ?? null, timeZone);
   const [mode, setMode] = useState<BlogPublishMode>(
@@ -134,6 +142,8 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
     seoTitle !== (current?.seoTitle ?? '') ||
     seoDescription !== (current?.seoDescription ?? '') ||
     coverImageAlt !== (current?.coverImageAlt ?? '') ||
+    authorName !== (current?.authorName ?? '') ||
+    categoryList.join('|') !== (current?.categories ?? []).join('|') ||
     mode !== savedMode ||
     (mode === 'schedule' && scheduledIso !== (current?.publishAt ?? null)) ||
     relatedPostIds.join() !== (current?.relatedPostIds ?? []).join();
@@ -162,6 +172,8 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
       seoTitle,
       seoDescription,
       coverImageAlt,
+      authorName,
+      categories: categoryList,
       relatedPostIds: existing ? relatedPostIds.filter((id) => existing.has(id)) : relatedPostIds,
       isPublished: mode === 'now',
       // Programada: borrador hasta la fecha; en otro caso, sin programar.
@@ -305,6 +317,36 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
                   nueva, también desde Google y los enlaces que hayas compartido.
                 </p>
               )}
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label>Autor (opcional)</Label>
+                <Input
+                  value={authorName}
+                  onChange={(e) => setAuthorName(e.target.value)}
+                  maxLength={BLOG_AUTHOR_MAX_LENGTH}
+                  placeholder="Nombre que firma la entrada"
+                />
+                <p className="text-xs text-muted-foreground">Si lo dejas vacío, no se muestra.</p>
+              </div>
+              <div className="space-y-1">
+                <Label>Categorías (opcional)</Label>
+                <Input
+                  value={categoriesText}
+                  onChange={(e) => setCategoriesText(e.target.value)}
+                  placeholder="Precios, Consejos"
+                  aria-invalid={categoriesTooMany}
+                />
+                <p
+                  className={
+                    categoriesTooMany ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'
+                  }
+                >
+                  {categoriesTooMany
+                    ? `Son ${categoryList.length}: el máximo es ${BLOG_MAX_CATEGORIES}. Quita alguna.`
+                    : `Separadas por comas, máximo ${BLOG_MAX_CATEGORIES}.`}
+                </p>
+              </div>
             </div>
             <div className="space-y-1">
               <Label>Resumen</Label>
@@ -556,7 +598,13 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
           </Button>
           <Button
             onClick={submit}
-            disabled={pending || !title.trim() || !contentMarkdown.trim() || !scheduleOk}
+            disabled={
+              pending ||
+              !title.trim() ||
+              !contentMarkdown.trim() ||
+              !scheduleOk ||
+              categoriesTooMany
+            }
           >
             {pending && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
             {current ? 'Guardar' : 'Crear'}

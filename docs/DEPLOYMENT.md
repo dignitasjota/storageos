@@ -3481,6 +3481,27 @@ Segunda PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, de
 
 **Rollback**: no hay migración destructiva ni se borran datos. Poner el tenant en `on` o `auto` devuelve el comportamiento de la regla; revertir el commit deja la columna sin uso y todo vuelve a como estaba. Google tarda en reflejar los cambios de `noindex` y de sitemap.
 
+## 215. Web del SaaS: higiene SEO (fase 1, PR 7)
+
+Séptima PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, sección 3.2). Solo afecta a la web de trasteros.pro (la plataforma). No toca los negocios (`/s/…`, `/book/…`, subdominios ni dominios propios), ni títulos o precios del SaaS, ni el blog, ni los textos legales, ni ninguna URL pública existente.
+
+- **C3, menú en el HTML.** Los tres desplegables de escritorio (producto, soluciones, recursos) van montados y ocultos hasta que se abren, así que sus enlaces están en el HTML que lee Google. Se ven y se usan igual. El menú del móvil (panel lateral) sigue montándose al abrirlo.
+- **C5, email fuera de la URL.** El alta y el inicio de sesión dejan el email y la empresa en `sessionStorage` (`lib/auth/pending-verification`) y la página «Revisa tu correo» los lee de ahí; antes iban en `?email=…&tenantSlug=…`. `/verify-email-sent`, `/forgot-password-sent` y `/forgot-tenant` pasan a `noindex` (`WEB_NOINDEX_PREFIXES`). `/register?email=…` sigue leyendo esos parámetros si alguien enlaza así (no lo escribe nuestro código).
+- **C6, imagen para redes en interiores.** Precios, funcionalidades (y sus fichas), soluciones (y sus fichas), blog (y sus entradas sin portada), calculadora y legales declaran la imagen de `/opengraph-image` (la que se sube en el panel admin → Web de TrasterOS → SEO, o la genérica). Las legales ya no heredan la `og:url` de la portada: cada una declara la suya (`lib/seo/share.ts`).
+- **C7, rechazar cookies.** El aviso de trasteros.pro ofrece siempre dos botones con el mismo peso: «Solo necesarias» y «Aceptar todas», tenga o no Google Analytics. El origen de la visita (utm, referer) solo se guarda en el navegador, y solo se envía con el formulario o el registro, tras «Aceptar todas». Sin decisión tampoco se guarda. Regla en `visitOriginAllowed` (`@storageos/shared`). Los negocios (`/s/…`) no cambian.
+- **C8, 404 propia.** `app/not-found.tsx` muestra una página en español con la marca y un enlace a la portada. Las direcciones de los negocios (`/s/…`, `/book/…`, `/sign/…`, `/portal/…`, `/widget/…`… y los dominios propios) siguen con la página neutral de antes: el middleware pasa la ruta que pidió el navegador en `x-storageos-pathname` y `isTenantFacingPath` decide (`packages/shared/src/web/tenant-facing.ts`).
+
+**Qué comprobar tras desplegar**
+
+1. `https://trasteros.pro/precios` (y `/funcionalidades`, `/soluciones`, `/blog`, `/terminos`): `curl -s` y buscar `og:image` (apunta a `/opengraph-image`) y `og:url` propia (en `/terminos`, `https://trasteros.pro/terminos`, no la portada).
+2. `curl -s https://trasteros.pro/` (sin ejecutar JavaScript): el HTML debe traer los enlaces de los desplegables de «Producto», «Soluciones» y «Recursos» (p. ej. `/funcionalidades/…` o `/#func-…`), no solo los cuatro enlaces de la cabecera. En Search Console, «Ver código fuente» de la portada.
+3. `https://trasteros.pro/pagina-que-no-existe` → 404 en español con la marca y enlace «Ir a la portada».
+4. `https://trasteros.pro/s/<slug>/no-existe` y `https://<dominio propio>/no-existe` → siguen con la página neutral en inglés (no es un error: es lo que se dejó).
+5. Alta en trasteros.pro: tras «Crear cuenta», la URL de «Revisa tu correo» no lleva el email; la página muestra el email y permite reenviar.
+6. Sin elegir, o con «Solo necesarias», no aparece `storageos.attribution._platform` en localStorage tras una visita con `?utm_source=test`; con «Aceptar todas», sí aparece tras la siguiente página.
+
+**Rollback**: son cambios de cabeceras, metadatos, la página 404 y el consentimiento del navegador; no hay migraciones ni datos. Revertir los cinco commits de la PR devuelve el comportamiento anterior.
+
 ## 214. SEO web: subdominios de la plataforma (fase 1, PR 5)
 
 Quinta PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, decisión D4 y punto B5). Cada negocio tiene su dirección `<identificador>.trasteros.pro`, que **no se indexa**. Si el negocio tiene dominio propio verificado, esa dirección le redirige (308) a su dominio. Las direcciones antiguas `trasteros.pro/s/<identificador>` redirigen al mismo sitio.
@@ -3558,3 +3579,154 @@ Duodécima PR de la fase 3 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`,
 
 - Código: revertir la PR. Las direcciones antiguas dejarían de redirigir (404 como antes).
 - Base de datos: no hace falta quitar nada para revertir el código. Si se quiere borrar del todo, una migración nueva con `DROP TABLE platform_blog_slug_redirects` y `ALTER TABLE platform_blog_posts DROP COLUMN author_name` (nunca editar las migraciones ya aplicadas).
+
+## 217. Web del SaaS: textos comerciales (fase 2, PR 8)
+
+Corrige lo que la web de trasteros.pro prometía y el producto no cumple (informe de SEO, anexo C), según la decisión D10: lo que depende de un plan o de un complemento se marca con asterisco (\*) y la misma página explica que son complementos de pago aparte. Solo cambian textos y presentación; no hay migraciones ni cambios de API.
+
+**Cambios por punto**
+
+1. **«Y mucho más, incluido»** → «Y mucho más» (portada). Lo que depende de plan o extra lleva `*`: varios locales, asistente IA, WhatsApp, expedientes de impago, fianzas. Nota al pie (`landing.extras.footnote`) y bloque de complementos en `/precios`.
+2. **Multi-local**: se quita «desde el primer día». La pregunta de locales de `/precios` sale del catálogo de planes (`localsLimitSentence`): Basic 1 local, Starter 3, Pro y Administrador sin límite. La frase de la portada (FAQ) va escrita con esos mismos valores del seed.
+3. **Cobros**: SEPA y conciliación Norma 43 marcados con `*` (son de Pro y Administrador o complementos de 9 € y 6 €).
+4. **Web y SEO local**: plantillas, blog, landings y dominio propio con `*`; zonas = complemento de SEO local; asistente = IA. Se añaden preguntas que explican qué incluye cada plan.
+5. **Control de accesos**: «desde el plan Starter o como complemento de pago aparte» (FAQ y página).
+6. **Importación**: una sola promesa, la importación desde CSV o Excel con asistente. Fuera «te migramos», «te ayudamos a migrar» y «con tus datos importados». Se retira también «migración desde tu programa» como título de la funcionalidad (ahora «Importa tus datos desde tu programa actual»).
+7. **Conteo de trasteros**: «justo antes de cada cobro» (antes «unos días antes»).
+8. **«Cancela cuando quieras»**: sin cambios. Pendiente de confirmar (ver abajo).
+9. **Dahua y Akuvox**: «Controladoras Dahua probadas; otros terminales según modelo, por HTTP o MQTT». El reconocimiento facial queda como complemento de pago y en validación con terminales.
+10. **Veri\*Factu**: «activable por negocio» en la portada, la página de facturación, las preguntas y los planes. Pendiente de la asesoría.
+11. **Extras con precio**: `/precios` lista los complementos con su precio mensual. Los datos salen de `commercialExtras()` (shared), que lee el catálogo de código (`DEFAULT_SAAS_ADDONS`), no el de la base de datos: el panel admin puede cambiar precios y la web no los verá. **Falta un endpoint público de complementos** para leer el catálogo vivo; hasta entonces el dato puede desviarse.
+
+**Extra (C9)**: la gestión de impagos entra en el menú «Producto» (grupo Dinero) y en la portada, con la página `/funcionalidades/gestion-de-impagos`.
+
+**Tests**: vitest `packages/shared/src/web/commercial.test.ts` (6): lista de complementos sin los internos de plataforma, precios del catálogo, complementos solo de Basic, frase de límites de locales y unión de textos. Typecheck y lint de `apps/web` y `packages/shared` sin avisos, y `next build` de `apps/web` correcto. Sin e2e nuevo: la página `/precios` consume la API en servidor y no hay prueba de navegador en esta tanda.
+
+**Pendiente, no tocado**
+
+- **Asesoría** (fiscal y legal): fechas de Veri\*Factu («desde cuándo es obligatorio», FAQ de la funcionalidad), envío como representante, 303 y 347, retención de IRPF, exención de vivienda, «cumple el RGPD», «sin permanencia» con pago anual, y las páginas legales (C1).
+- **«Cancela cuando quieras» (8)**: confirmar con el dueño si la baja en autoservicio existe fuera de Stripe. Hasta entonces el texto queda igual.
+- **Títulos y H1 de la portada (propuestas del dueño)**: el H1 «Software de gestión de trasteros y self-storage» ya está en el código (`landing.heroTitle`). El `<title>` de la portada en código (`TITLE` de `page.tsx`) es «Software de gestión de trasteros y self-storage | TrasterOS»; la propuesta «Software de gestión y alquiler de trasteros | TrasterOS» no está en código. No se cambia en esta PR.
+- **Precio de los complementos**: si el panel admin cambia un precio, la web no lo refleja hasta que exista el endpoint público (ver 11).
+- **Blog, comparativas y páginas de negocio**: fuera del alcance de esta PR.
+
+## 216. SEO web: landing de ciudad con un solo local (fase 1, PR 4)
+
+Cuarta PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, decisión D1 y punto B7). Un negocio con un solo local puede tener su página de ciudad propia (`/trasteros-en-<ciudad>`) como página con reserva, en vez de que esa dirección redirija a la portada. Es una opción **por negocio** y viene **apagada**: no cambia ninguna URL de nadie hasta que el super admin la enciende.
+
+- **Migración** `20270401100000_city_page_single_facility`: añade `tenants.city_page_for_single_facility` (booleano, por defecto `false`). Solo añade la columna; ningún negocio cambia de valor.
+- **Regla** (`packages/shared/src/web/area-pages.ts`, `resolveAreaPages`, opción `cityPageForSingleFacility`). Con la opción apagada, igual que antes: `/trasteros-en-<ciudad>` redirige a la portada (308) y `/<local>` da 200 con canónica a la portada. Con la opción encendida, y solo con un local en toda la empresa:
+  - `/trasteros-en-<ciudad>` es la página con reserva, con canónica a sí misma, indexable según la regla de indexación de la PR 2 (`decideWebIndexing` vía `robots` de cada página).
+  - `/<local>` (la ficha del local) hace 308 a esa página.
+  - La portada conserva su canónica propia.
+  - El sitemap lleva la página de la ciudad y no la ficha redirigida. Los enlaces del pie apuntan a la ciudad.
+  - Con dos o más locales no cambia nada.
+- **Dónde se lee el ajuste**: la landing (`PublicLandingDto.cityPageForSingleFacility`, que usa la web para las páginas de ciudad), la ficha del local (`getFacilityBySlug`, que decide la redirección), el sitemap y el panel de páginas de zona (Configuración → SEO local). La web ya no decide nada por su cuenta: la redirección de la ficha se basa en `areaPage` que calcula la API.
+- **Cómo se activa (solo super admin)**: Tenants → ficha del negocio → pestaña General → «Indexación en Google» → casilla «Página de ciudad propia con un solo local». Soporte la ve pero no la cambia. Se audita en `audit_logs` y `super_admin_audit_logs` (`admin.tenant.city_page_single_facility_changed`). Endpoint: `PUT /admin/web-indexing/tenants/:id/city-page {enabled, reason?}`.
+- **Contenido de la página de ciudad con un solo local** (solo cuando el ajuste está encendido): la ficha del local con sus datos reales (dirección, teléfono, horario, mapa, fotos, vídeo y tamaños con precio), más una guía con tres bloques: «Seguridad y accesos» (solo si el local tiene las dotaciones 24 h o videovigilancia), «Qué cabe en cada tamaño» (el atajo más grande de la calculadora que cabe en los m² reales de cada trastero) y «Cómo reservar» (cuatro pasos fijos). Cada bloque lleva su botón de reserva. La pregunta de horario sale con los horarios del local. Sin datos, el bloque no sale. Los textos están en `publicWeb.city.guide` (es/en).
+- **Activación prevista**: solo GUÁRDALO (Mislata). Para los demás negocios se queda en «No».
+
+**Qué comprobar tras desplegar (con la casilla encendida en GUÁRDALO)**
+
+1. `https://guardalobox.es/trasteros-en-mislata`: 200, con reserva, `<link rel="canonical">` a sí misma y `<meta name="robots" content="index, follow">`.
+2. `https://guardalobox.es/mislata`: 308 a `https://guardalobox.es/trasteros-en-mislata`.
+3. `https://guardalobox.es/`: sigue con su canónica a sí misma y su contenido de portada.
+4. `https://guardalobox.es/sitemap.xml`: lleva `/trasteros-en-mislata` y no `/mislata`.
+5. Un negocio sin la casilla (p. ej. `jota`): `/trasteros-en-<ciudad>` sigue 308 a la portada, como antes.
+6. Con la casilla encendida, la cuenta de pruebas `jota` no se ve afectada (la indexación sigue en «No»).
+
+**Rollback**: desmarcar la casilla en la ficha del negocio. Vuelve la redirección a la portada, la canónica de la ciudad deja de ser la propia y la ficha deja de redirigir. No hay migración inversa ni se borran datos (la columna queda en `false`). Google tarda en reflejar el cambio; las 308 que ya estén en navegadores y en Google se quedan guardadas (es la razón por la que el cambio se hace con cuidado).
+
+**No cubierto por los tests automáticos**: la redirección 308 y la canónica de las páginas de la web (Next.js) se comprueban a mano tras el despliegue, con los pasos de arriba. Los tests e2e cubren la API (qué página es cada una y qué sale en el sitemap) y las unitarias, la regla compartida.
+
+## 217. Nota de estrellas en los datos estructurados (fase 2, B8)
+
+Punto B8 de `docs/SEO_WEBS_PLAN.md`: la nota de estrellas (`aggregateRating`) de la web de cada negocio sale de todas sus valoraciones enviadas con estrellas, no de una selección.
+
+- **Regla** (decisión del dueño): la media de TODAS las valoraciones `submitted` con `rating` (1 a 5). Las valoraciones sin estrellas no entran. Solo se publica con al menos 5 valoraciones con estrellas (`MIN_AGGREGATE_RATING_COUNT`); con menos, no sale nada. La media se redondea a 1 decimal.
+- **Dónde está la cuenta**: `aggregateRatingFrom` en `packages/shared/src/web/aggregate-rating.ts` (función pura, con tests). `LandingService.loadAggregateRating` la alimenta con los `rating` del tenant.
+- **Dónde sale**: `PublicLandingDto.aggregateRating` (portada, `Organization.aggregateRating`) y `PublicFacilityLandingDto.aggregateRating` (ficha de local, `SelfStorage.aggregateRating`). Lleva `bestRating: 5` y `worstRating: 1`. Sin datos, no se emite nada.
+- **Opiniones visibles**: no cambian. Siguen siendo las NPS 9 y 10 con comentario que el equipo publica (`publishedOnWeb`), con el mismo bloque `review` de antes.
+- **Formulario**: la valoración se puede enviar sin estrellas (`rating` opcional en `SubmitReviewSchema` y en la página `/review/[token]`), y esas no cuentan en la media.
+- **Sin Web Premium también se emite**: la nota es un dato real de las valoraciones del negocio y no depende del plan; no requiere ninguna funcionalidad.
+
+**Qué comprobar tras desplegar** (con un negocio que tenga 5 o más valoraciones con estrellas):
+
+1. `https://<web>/` → en el JSON-LD de la portada, `Organization.aggregateRating` con `ratingValue` (1 decimal) y `ratingCount`.
+2. `https://<web>/<local>` → `SelfStorage.aggregateRating` con los mismos valores.
+3. Un negocio con 4 valoraciones con estrellas no lleva `aggregateRating`.
+
+**Rollback**: no hay migración ni datos nuevos. Quitar el bloque de `landing-shared.tsx` y `facility-shared.tsx` devuelve el JSON-LD anterior; la API puede seguir enviando el campo sin efecto.
+
+**No cubierto por los tests automáticos**: el JSON-LD real en el HTML (lo comprueban los e2e solo a nivel de API: `GET /public/landing/...` devuelve `aggregateRating`). Se valida a mano con la comprobación de los pasos de arriba y la herramienta de resultados enriquecidos de Google.
+
+## 217. Webs de negocios: ficha y zonas (fase 2, PR 9)
+
+Novena PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, fase 2). Cambia la presentación de la ficha de local, de las zonas y la cabecera de las plantillas. **Sin migraciones ni variables nuevas.** No toca la web de TrasterOS ni el banner.
+
+- **Tamaños con m² y reserva (M3)**: la lista de tipos de trastero de la ficha y de las páginas de zona va ordenada de menor a mayor, con sus metros cuadrados y, para cada tamaño disponible, un enlace «Reservar este tamaño» a la reserva de ese local y tipo. Los agotados siguen con «Avísame». Los m² son los que ya trae la landing (`areaM2`, media de los trasteros disponibles); si un tipo no tiene medidas, no se escribe ninguna (`packages/shared/src/web/unit-type-sizes.ts`).
+- **Zonas sin local (D11)**: una zona cercana sin local dice «No tenemos centro en X. El más cercano es Y» y tiene una pregunta propia con esa respuesta. En los datos estructurados, la zona cercana **no** se declara como área servida por sí sola; solo cuentan la ciudad con local y las zonas que el negocio declara («también damos servicio a»).
+- **Portada y ficha del mismo local (B8)**: el `SelfStorage` de la portada tiene el mismo `@id` que la ficha del local (antes había dos), y ahora lleva `url`, horario, coordenadas, mapa, teléfono, correo y una oferta por tamaño con su precio (IVA incluido). Todo sale de los datos del local; no se inventa nada.
+- **Logo y menú de cabecera como enlaces (B10)**: en las plantillas Cabe, Trstrom, Una página móvil y Una página, el logo y los elementos del menú son enlaces con `href` (a la portada o a su sección). En la misma página bajan con scroll suave; desde otra página (una ficha, el blog) llevan a la portada.
+
+**Qué comprobar tras desplegar** (en un negocio con dos o más tipos de trastero y uno de ellos agotado):
+
+1. La ficha `…/<local>` lista los tamaños de menor a mayor, cada uno con su m² y «Reservar este tamaño»; el agotado sigue con «Avísame».
+2. Una página de zona cercana (`trasteros-en-<zona>` sin local) dice «No tenemos centro en …» y no afirma presencia.
+3. Ver el código fuente de la portada: el `SelfStorage` tiene `url`, `openingHoursSpecification`, `geo` (si hay coordenadas) y `makesOffer`, y su `@id` es el de la ficha del local.
+4. En la cabecera, el logo y los enlaces del menú son enlaces (se ven en el «Copiar enlace»); en la portada el clic baja a la sección sin recargar.
+
+**Rollback**: revertir el commit. No hay datos que deshacer.
+
+**Pendiente (no entra en esta PR)**: `aggregateRating` con las reseñas que el negocio escoge (B8, decisión del dueño); los ejemplos de capacidad finos de Cabe (1, 1,5 y 2,1 m² con el mismo texto, M3); los botones del pie y de contenido de las plantillas (B10, solo se cambió la cabecera); la página de Valencia (D11, la decide el dueño con datos ciertos).
+
+## 218. Baja solicitada con pago manual
+
+El tenant que paga el plan a mano (transferencia o efectivo) puede pedir la baja desde **Configuración → Suscripción**. No se da de baja al instante: sigue activo hasta el fin del periodo ya pagado. Si paga antes de esa fecha, la petición se anula sola; si la retira, sigue como antes. Los tenants de Stripe (cancelan en el portal de Stripe), de SEPA o Redsys, los exentos y los de prueba no pueden usarla. Los extras no cambian.
+
+Cambios:
+
+- **Migración** `20270402100000_saas_cancel_request`: dos columnas nulas en `tenant_subscriptions` (`cancel_requested_at`, `cancel_request_reason`). No cambia ningún estado al migrar.
+- **API** (`billing-saas`): `POST /settings/saas-billing/cancel-request` (body opcional `{reason}`) y `DELETE /settings/saas-billing/cancel-request`, con `billing:configure`. Errores: 400 `not_manual_billing`, `no_paid_plan`, `trial_not_paying`, `subscription_not_active`, `exempt_account`; 409 `cancel_request_exists`; 404 `no_cancel_request` al retirar. Reglas puras en `packages/shared/src/admin/saas-cancel-request.ts`.
+- **Cron** `saas-cancel-request.daily` (00:15, hora de Madrid, API, con `claimDailyCronRun`): aplica las peticiones cuyo periodo ya venció sin pago. La suscripción pasa a `cancelled`, el tenant a `cancelled` (con `canceled_at`, motivo `other`) y se para el cobro de sus extras a mano (mismo camino que una baja del super admin). Avisa a los propietarios por correo. Idempotente.
+- **Pago manual**: `recordManualPayment` que extiende el periodo anula la petición y deja rastro en `audit_logs` (`saas_billing.cancel_request_voided`). Un cobro puntual de un extra no la anula.
+- **Avisos**: al pedir la baja, notificación al super admin (`saas_cancel.requested`, también push). Al aplicarla, correo al tenant.
+- **Panel admin**: la ficha del tenant muestra la petición pendiente (solo lectura).
+- **Web**: tarjeta «Darme de baja» (con motivo opcional y confirmación) o «Baja solicitada» con «Retirar la petición». Solo para pago manual.
+
+### Qué comprobar tras desplegar
+
+1. Con un tenant de pago manual, pedir la baja: sigue con acceso y su fecha de fin no cambia; en `/admin/tenants/<id>?tab=payments` aparece la petición; el super admin recibe la notificación (y push si lo tiene activado).
+2. Pedir otra vez → aviso de que ya está pedida. Retirarla → vuelve a «Darme de baja».
+3. Un tenant de Stripe no ve la tarjeta de baja (su API responde 400 `not_manual_billing`).
+4. Tras una prueba con fecha vencida (`current_period_end` en el pasado en la base de datos de pruebas), el cron aplica la baja y el tenant queda `cancelled`.
+
+### Rollback
+
+- Código: revertir la PR. La petición pendiente deja de tener efecto; las bajas ya aplicadas se mantienen como bajas.
+- Base de datos: las columnas quedan sin uso; no hace falta migración inversa (`ALTER TABLE tenant_subscriptions DROP COLUMN cancel_requested_at, DROP COLUMN cancel_request_reason;` si se quiere limpiar).
+- Si el cron ya dio de baja a algún tenant por error, hay que devolverlo a mano desde su ficha en el panel admin: el cron solo actúa sobre peticiones pendientes, así que no vuelve a tocarlo.
+
+## 219. Blog del negocio: autor, categorías y fecha (fase 3, PR 11)
+
+Undécima PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, fase 3). Cambia cómo se ve el blog del negocio y lo que sabe Google de cada entrada. No cambia ninguna dirección ni ningún dato existente.
+
+- **Un solo H1 por página (B12)**: un `#` dentro del texto de una entrada se pinta como H2. El título de la entrada sigue siendo el único H1. Se hace en el marcado (`demoteBlogH1` en shared), así que el texto no cambia; los bloques de código no se tocan.
+- **Autor (F3)**: campo opcional por entrada (hasta 80 caracteres). Si está vacío, no se muestra nada ni va en los datos estructurados.
+- **Categorías (F3)**: hasta 3 etiquetas cortas (40 caracteres cada una). Se muestran en el listado y en la entrada. Al guardar se quitan las vacías y las repetidas (sin distinguir mayúsculas).
+- **Fecha visible (F3)**: la fecha de publicación sale en el listado y en la entrada, en la zona horaria del negocio (antes dependía de la del servidor).
+- **Datos estructurados**: `BlogPosting` lleva `author` (solo si hay autor), `articleSection` (con las categorías), `datePublished` y `dateModified`.
+- **Panel**: en Configuración → Web → Blog, el diálogo de la entrada tiene los campos Autor y Categorías. Con más de 3 categorías avisa y no deja guardar; el servidor también lo rechaza (400).
+
+**Migración**: `20270403100000_tenant_blog_meta` solo añade dos columnas a `blog_posts` (`author_name` nulo y `categories` vacío por defecto). No toca los datos. Se aplica con el resto de migraciones al arrancar el API (`migrate deploy`).
+
+**Qué comprobar tras desplegar** (en un negocio con Web Premium y al menos una entrada):
+
+1. Una entrada con un `#` en el texto se ve con el título en tamaño de subtítulo, y la página tiene un solo `h1` (el del título de la entrada).
+2. En el diálogo de una entrada, poner «Precios, Consejos, Guías, Otra» avisa de que son 4 y el botón Guardar no se activa.
+3. Una entrada con autor muestra «Por <autor>» debajo de la fecha, y el código fuente trae `"author":{"@type":"Person"…}`. Una sin autor no muestra nada y no trae el campo `author`.
+4. El listado muestra las categorías como etiquetas y la fecha de publicación en la hora del negocio.
+
+**Rollback**: revertir el commit. Las columnas nuevas se quedan vacías y no afectan a nada; no hay que borrarlas.
+
+**Pendiente (no entra en esta PR)**: el blog de TrasterOS (F4) y las páginas de categoría (no se han pedido). La fecha de «actualizado» no se enseña en la página; solo va en los datos estructurados (`dateModified`).

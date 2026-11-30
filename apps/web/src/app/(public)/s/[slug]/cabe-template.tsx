@@ -34,7 +34,7 @@ import {
 } from './i18n/messages';
 import { grossPrice } from './price-format';
 import { promoOfferText } from './promo-offer';
-import { goToSection, goToTop } from './site-sections';
+import { followSectionClick, followTopClick, goToSection, sectionHref } from './site-sections';
 import { StorageCalculator } from './storage-calculator';
 import {
   cities,
@@ -116,6 +116,7 @@ export function CabeTemplate({
   otherLocaleHref?: string;
 }) {
   const homeHref = children ? landingHref(data.tenantSlug, locale, data.customDomain) : undefined;
+  const landingLink = landingHref(data.tenantSlug, locale, data.customDomain);
   const t = useTranslations('publicWeb.cabe');
   const tCommon = useTranslations('publicWeb.common');
   const tFaq = useTranslations('publicWeb.faq');
@@ -227,11 +228,10 @@ export function CabeTemplate({
       )}
 
       <Header
-        homeHref={homeHref}
+        homeHref={landingLink}
         data={data}
         brand={brand}
         navItems={navItems}
-        onNavigate={goTo}
         bookHref={bookHref}
         portalHref={portalHref}
         languageSwitcher={
@@ -1238,7 +1238,6 @@ function Header({
   homeHref,
   brand,
   navItems,
-  onNavigate,
   bookHref,
   portalHref,
   languageSwitcher,
@@ -1246,10 +1245,9 @@ function Header({
 }: {
   data: PublicLandingDto;
   /** Desde otra página: el logo lleva a la portada. */
-  homeHref?: string;
+  homeHref: string;
   brand: string;
   navItems: { id: string; label: string }[];
-  onNavigate: (id: string) => void;
   bookHref: string;
   portalHref: string;
   /** Selector ES/EN. */
@@ -1264,11 +1262,6 @@ function Header({
     ? { backgroundColor: '#ffffff', color: brand }
     : { backgroundColor: brand, color: '#ffffff' };
 
-  function go(id: string) {
-    setOpen(false);
-    onNavigate(id);
-  }
-
   return (
     <header
       className={`sticky top-0 z-40 border-b backdrop-blur-md ${onBrand ? 'border-black/10 text-white' : 'border-slate-200 bg-white/95 dark:border-border dark:bg-background/95'}`}
@@ -1276,9 +1269,9 @@ function Header({
     >
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="flex h-20 items-center justify-between gap-3 sm:h-28">
-          <button
-            type="button"
-            onClick={() => goToTop(homeHref)}
+          <a
+            href={homeHref}
+            onClick={(e) => followTopClick(e, homeHref)}
             className="flex shrink-0 items-center gap-3"
           >
             {data.logoUrl ? (
@@ -1293,20 +1286,23 @@ function Header({
             ) : (
               <span className="text-2xl font-extrabold tracking-tight">{data.tenantName}</span>
             )}
-          </button>
+          </a>
 
           <nav
             className={`hidden items-center gap-6 text-sm font-bold xl:flex xl:gap-8 ${onBrand ? 'text-white' : 'text-slate-600 dark:text-muted-foreground'}`}
           >
             {navItems.map((it) => (
-              <button
+              <a
                 key={it.id}
-                type="button"
-                onClick={() => go(it.id)}
+                href={sectionHref(it.id, homeHref)}
+                onClick={(e) => {
+                  setOpen(false);
+                  followSectionClick(e, it.id, homeHref);
+                }}
                 className="transition-colors hover:opacity-80"
               >
                 {it.label}
-              </button>
+              </a>
             ))}
             {blogHref && (
               <Link href={blogHref} className="transition-colors hover:opacity-80">
@@ -1361,15 +1357,18 @@ function Header({
         >
           <div className="mx-auto flex max-w-7xl flex-col px-2 py-2">
             {navItems.map((it) => (
-              <button
+              <a
                 key={it.id}
-                type="button"
-                onClick={() => go(it.id)}
+                href={sectionHref(it.id, homeHref)}
+                onClick={(e) => {
+                  setOpen(false);
+                  followSectionClick(e, it.id, homeHref);
+                }}
                 className="flex items-center justify-between rounded-md px-3 py-3 text-left text-base font-bold hover:bg-slate-100 dark:hover:bg-muted"
               >
                 {it.label}
                 <ChevronDown className="h-4 w-4 -rotate-90 text-slate-400" />
-              </button>
+              </a>
             ))}
             {blogHref && (
               <Link

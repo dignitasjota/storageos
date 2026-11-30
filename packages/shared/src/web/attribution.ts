@@ -181,3 +181,12 @@ export function trafficSourceToUtm(s: TrafficSource | null): {
     ...(s.landing ? { landingPath: s.landing.slice(0, LANDING_PATH_MAX) } : {}),
   };
 }
+
+/**
+ * ¿Se puede guardar en el navegador de dónde viene la visita (utm, referer)?
+ * Solo si el visitante eligió «Aceptar todas». Sin decisión o con «Solo
+ * necesarias», no se guarda ni se envía con el formulario.
+ */
+export function visitOriginAllowed(consent: string | null): boolean {
+  return consent === 'all';
+}
