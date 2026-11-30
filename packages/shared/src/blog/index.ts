@@ -21,6 +21,10 @@ export interface BlogPostDto {
   seoTitle: string | null;
   /** Override de la meta description; si no, se deriva de `excerpt`. */
   seoDescription: string | null;
+  /** Autor visible de la entrada, o null (no se enseña nada). */
+  authorName: string | null;
+  /** Categorías (hasta 3), en el orden en que se escribieron. */
+  categories: string[];
   isPublished: boolean;
   publishedAt: string | null;
   /** Publicación programada (fecha y hora futuras), o null. */
@@ -40,6 +44,13 @@ export const CreateBlogPostSchema = z.object({
   seoTitle: optionalText(160),
   seoDescription: optionalText(300),
   coverImageAlt: optionalText(200),
+  /** Autor visible (opcional): se muestra en la entrada y en los datos estructurados. */
+  authorName: optionalText(80),
+  /** Hasta 3 categorías cortas (se quitan las repetidas al guardar). */
+  categories: z
+    .array(z.string().trim().min(1, 'Obligatorio').max(40, 'Máximo 40 caracteres'))
+    .max(3, 'Máximo 3 categorías')
+    .optional(),
   /** Hasta 3 entradas relacionadas; sin ninguna, la web enseña las últimas. */
   relatedPostIds: z.array(z.string().uuid()).max(3, 'Máximo 3 entradas').optional(),
   isPublished: z.boolean().optional(),
@@ -98,3 +109,4 @@ export type SetBlogPostCoverInput = z.infer<typeof SetBlogPostCoverSchema>;
 
 export * from './content';
 export * from './draft';
+export * from './meta';

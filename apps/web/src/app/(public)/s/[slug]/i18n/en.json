@@ -553,6 +553,7 @@
       "readMore": "Read more",
       "backToBlog": "Back to blog",
       "publishedOn": "Published on {date}",
+      "byAuthor": "By {name}",
       "relatedFacilitiesTitle": "Our locations",
       "relatedPostsTitle": "You may also like"
     },

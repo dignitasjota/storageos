@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  demoteBlogH1,
   splitBlogContent,
   BLOG_WIDGET_LABELS,
   type BlogComparisonColumn,
@@ -48,7 +49,8 @@ export function BlogContent({
           return (
             <MarkdownView
               key={i}
-              content={block.text}
+              // B12: el `#` se pinta como H2; la página ya tiene su H1 (el título).
+              content={demoteBlogH1(block.text)}
               resolveHref={resolve}
               siteOrigin={siteOrigin}
             />

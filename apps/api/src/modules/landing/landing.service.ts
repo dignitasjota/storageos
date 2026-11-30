@@ -81,6 +81,7 @@ const BLOG_SUMMARY_SELECT = {
   coverImageKey: true,
   coverImageAlt: true,
   publishedAt: true,
+  categories: true,
 } satisfies Prisma.BlogPostSelect;
 
 /**
@@ -1211,6 +1212,7 @@ export class LandingService {
     googleAnalyticsId: string | null;
     webTemplate: string;
     webHeaderBranded: boolean;
+    timezone: string;
   }> {
     const tenant = await this.admin.tenant.findUnique({
       where: { slug },
@@ -1218,6 +1220,7 @@ export class LandingService {
         id: true,
         name: true,
         slug: true,
+        timezone: true,
         deletedAt: true,
         portalBrandColor: true,
         portalLogoUrl: true,
@@ -1248,6 +1251,7 @@ export class LandingService {
           ? tenant.webTemplate
           : 'default',
       webHeaderBranded: tenant.webHeaderBranded,
+      timezone: tenant.timezone,
     };
   }
 
@@ -1315,6 +1319,7 @@ export class LandingService {
       googleAnalyticsId: tenant.googleAnalyticsId,
       facilities,
       posts: rows.map((r) => this.blogSummary(r)),
+      timezone: tenant.timezone,
     };
   }
 
@@ -1353,6 +1358,7 @@ export class LandingService {
       webHeaderBranded: tenant.webHeaderBranded,
       googleAnalyticsId: tenant.googleAnalyticsId,
       facilities,
+      timezone: tenant.timezone,
       post: {
         slug: row.slug,
         title: row.title,
@@ -1364,6 +1370,8 @@ export class LandingService {
         coverImageAlt: row.coverImageAlt || row.title,
         seoTitle: row.seoTitle,
         seoDescription: row.seoDescription,
+        authorName: row.authorName,
+        categories: row.categories,
         publishedAt: row.publishedAt!.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
       },
@@ -1413,6 +1421,7 @@ export class LandingService {
       coverImageAlt: r.coverImageAlt || r.title,
       // `isPublished:true` siempre trae `publishedAt` (se fija al publicar).
       publishedAt: r.publishedAt!.toISOString(),
+      categories: r.categories,
     };
   }
 

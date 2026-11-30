@@ -1,6 +1,6 @@
 'use client';
 
-import { splitBlogContent } from '@storageos/shared';
+import { blogPostingAuthor, splitBlogContent } from '@storageos/shared';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
@@ -25,6 +25,17 @@ import type {
 } from '@storageos/shared';
 
 import { safeJsonLd } from '@/lib/json-ld';
+
+/**
+ * Fecha de publicación en la zona horaria del negocio (como el resto de fechas
+ * de la web: el servidor puede estar en otra zona).
+ */
+function publishedLabel(iso: string, locale: PublicWebLocale, timeZone: string): string {
+  return new Date(iso).toLocaleDateString(intlLocaleFor(locale), {
+    dateStyle: 'long',
+    timeZone,
+  });
+}
 
 /** `BlogPosting` + `BreadcrumbList` de la entrada. */
 function buildBlogPostJsonLd(data: PublicBlogPostDto, slug: string, locale: PublicWebLocale) {
@@ -52,7 +63,11 @@ function buildBlogPostJsonLd(data: PublicBlogPostDto, slug: string, locale: Publ
           : {}),
         datePublished: data.post.publishedAt,
         dateModified: data.post.updatedAt,
-        author: { '@id': orgId },
+        // Solo si la entrada lleva autor: no se inventa uno.
+        ...(blogPostingAuthor(data.post.authorName)
+          ? { author: blogPostingAuthor(data.post.authorName) }
+          : {}),
+        ...(data.post.categories.length > 0 ? { articleSection: data.post.categories } : {}),
         publisher: { '@id': orgId },
         inLanguage: intlLocaleFor(locale),
       },
@@ -66,6 +81,23 @@ function buildBlogPostJsonLd(data: PublicBlogPostDto, slug: string, locale: Publ
       },
     ],
   };
+}
+
+/** Categorías de una entrada como etiquetas (sin enlace: no hay página de categoría). */
+function CategoryChips({ categories }: { categories: string[] }) {
+  if (categories.length === 0) return null;
+  return (
+    <ul className="mt-2 flex flex-wrap gap-1.5">
+      {categories.map((c) => (
+        <li
+          key={c}
+          className="rounded-full border px-2.5 py-0.5 text-xs font-medium text-muted-foreground"
+        >
+          {c}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /**
@@ -173,7 +205,6 @@ export function BlogListBody({
   locale: PublicWebLocale;
 }) {
   const t = useTranslations('publicWeb.blog');
-  const intlLocale = intlLocaleFor(locale);
   return (
     <div className="mx-auto max-w-3xl px-4 py-10 sm:py-14">
       <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">{t('title')}</h1>
@@ -205,13 +236,14 @@ export function BlogListBody({
                 )}
                 <div>
                   <p className="text-xs text-muted-foreground">
-                    {new Date(post.publishedAt).toLocaleDateString(intlLocale, {
-                      dateStyle: 'long',
-                    })}
+                    <time dateTime={post.publishedAt}>
+                      {publishedLabel(post.publishedAt, locale, data.timezone)}
+                    </time>
                   </p>
                   <h2 className="mt-1 text-xl font-semibold tracking-tight hover:underline">
                     {post.title}
                   </h2>
+                  <CategoryChips categories={post.categories} />
                   {post.excerpt && (
                     <p className="mt-2 text-sm text-muted-foreground">{post.excerpt}</p>
                   )}
@@ -267,12 +299,12 @@ export function BlogPostBody({
 
       <h1 className="mt-4 text-3xl font-bold tracking-tight sm:text-4xl">{p.title}</h1>
       <p className="mt-2 text-sm text-muted-foreground">
-        {t('publishedOn', {
-          date: new Date(p.publishedAt).toLocaleDateString(intlLocaleFor(locale), {
-            dateStyle: 'long',
-          }),
-        })}
+        <time dateTime={p.publishedAt}>
+          {t('publishedOn', { date: publishedLabel(p.publishedAt, locale, data.timezone) })}
+        </time>
+        {p.authorName && <span> · {t('byAuthor', { name: p.authorName })}</span>}
       </p>
+      <CategoryChips categories={p.categories} />
 
       {p.coverImageUrl && (
         <div className="relative mt-6 aspect-video w-full overflow-hidden rounded-md border">

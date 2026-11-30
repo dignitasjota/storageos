@@ -3650,3 +3650,27 @@ Cambios:
 - Código: revertir la PR. La petición pendiente deja de tener efecto; las bajas ya aplicadas se mantienen como bajas.
 - Base de datos: las columnas quedan sin uso; no hace falta migración inversa (`ALTER TABLE tenant_subscriptions DROP COLUMN cancel_requested_at, DROP COLUMN cancel_request_reason;` si se quiere limpiar).
 - Si el cron ya dio de baja a algún tenant por error, hay que devolverlo a mano desde su ficha en el panel admin: el cron solo actúa sobre peticiones pendientes, así que no vuelve a tocarlo.
+
+## 219. Blog del negocio: autor, categorías y fecha (fase 3, PR 11)
+
+Undécima PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, fase 3). Cambia cómo se ve el blog del negocio y lo que sabe Google de cada entrada. No cambia ninguna dirección ni ningún dato existente.
+
+- **Un solo H1 por página (B12)**: un `#` dentro del texto de una entrada se pinta como H2. El título de la entrada sigue siendo el único H1. Se hace en el marcado (`demoteBlogH1` en shared), así que el texto no cambia; los bloques de código no se tocan.
+- **Autor (F3)**: campo opcional por entrada (hasta 80 caracteres). Si está vacío, no se muestra nada ni va en los datos estructurados.
+- **Categorías (F3)**: hasta 3 etiquetas cortas (40 caracteres cada una). Se muestran en el listado y en la entrada. Al guardar se quitan las vacías y las repetidas (sin distinguir mayúsculas).
+- **Fecha visible (F3)**: la fecha de publicación sale en el listado y en la entrada, en la zona horaria del negocio (antes dependía de la del servidor).
+- **Datos estructurados**: `BlogPosting` lleva `author` (solo si hay autor), `articleSection` (con las categorías), `datePublished` y `dateModified`.
+- **Panel**: en Configuración → Web → Blog, el diálogo de la entrada tiene los campos Autor y Categorías. Con más de 3 categorías avisa y no deja guardar; el servidor también lo rechaza (400).
+
+**Migración**: `20270403100000_tenant_blog_meta` solo añade dos columnas a `blog_posts` (`author_name` nulo y `categories` vacío por defecto). No toca los datos. Se aplica con el resto de migraciones al arrancar el API (`migrate deploy`).
+
+**Qué comprobar tras desplegar** (en un negocio con Web Premium y al menos una entrada):
+
+1. Una entrada con un `#` en el texto se ve con el título en tamaño de subtítulo, y la página tiene un solo `h1` (el del título de la entrada).
+2. En el diálogo de una entrada, poner «Precios, Consejos, Guías, Otra» avisa de que son 4 y el botón Guardar no se activa.
+3. Una entrada con autor muestra «Por <autor>» debajo de la fecha, y el código fuente trae `"author":{"@type":"Person"…}`. Una sin autor no muestra nada y no trae el campo `author`.
+4. El listado muestra las categorías como etiquetas y la fecha de publicación en la hora del negocio.
+
+**Rollback**: revertir el commit. Las columnas nuevas se quedan vacías y no afectan a nada; no hay que borrarlas.
+
+**Pendiente (no entra en esta PR)**: el blog de TrasterOS (F4) y las páginas de categoría (no se han pedido). La fecha de «actualizado» no se enseña en la página; solo va en los datos estructurados (`dateModified`).
