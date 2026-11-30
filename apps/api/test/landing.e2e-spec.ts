@@ -44,6 +44,44 @@ describe('Landing pública por tenant (e2e)', () => {
     expect(fac.unitTypes[0].areaM2).toBe(6);
   });
 
+  it('/precios: fianza de cada tamaño y condiciones de baja y fianza del negocio', async () => {
+    const owner = await registerVerifiedUser(app, 'landing-prices');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    const fac = await createFacilityWithUnits(app, owner.accessToken, {
+      facilityName: 'Local Precios',
+      unitsCount: 1,
+      pricePerUnit: 50,
+    });
+
+    // Sin fianza configurada: 0; condiciones por defecto del negocio.
+    const before = await request(app.getHttpServer()).get(`/public/landing/${owner.slug}`);
+    const f0 = before.body.facilities.find((f: { id: string }) => f.id === fac.facilityId);
+    expect(f0.unitTypes[0].depositAmount).toBe(0);
+    expect(before.body.rentalConditions).toEqual({
+      moveOutEndOfMonth: true,
+      depositReturnDays: 15,
+    });
+
+    // Con fianza en el tamaño y otras condiciones del negocio.
+    await request(app.getHttpServer())
+      .patch(`/unit-types/${fac.unitTypeId}`)
+      .set(auth)
+      .send({ defaultDepositAmount: 80 })
+      .expect(200);
+    const admin = app.get(PrismaAdminService);
+    await admin.tenant.update({
+      where: { slug: owner.slug },
+      data: { moveOutEndOfMonth: false, depositReturnDays: 30 },
+    });
+    const after = await request(app.getHttpServer()).get(`/public/landing/${owner.slug}`);
+    const f1 = after.body.facilities.find((f: { id: string }) => f.id === fac.facilityId);
+    expect(f1.unitTypes[0].depositAmount).toBe(80);
+    expect(after.body.rentalConditions).toEqual({
+      moveOutEndOfMonth: false,
+      depositReturnDays: 30,
+    });
+  });
+
   it('cada local solo lista sus tamaños, con el precio del más barato disponible y su IVA', async () => {
     const owner = await registerVerifiedUser(app, 'landing-sizes');
     const auth = { Authorization: `Bearer ${owner.accessToken}` };

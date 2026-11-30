@@ -578,3 +578,11 @@ Una página «trasteros en Valencia» sin local allí debe ser una guía o landi
 | M1                       | hecho                               | `7b0f9f23` (Googlebot en `htmlLimitedBots`)                                         |
 | B11                      | parcial (sin el 404)                | `85872963` (reserva, acceso y legales); el 404 va con C8 (PR 7)                     |
 | B7                       | hecho (opción por negocio, apagada) | `a6877a0b` (página de ciudad propia con un solo local; `/<local>` → 308, D1)        |
+
+**Fase 1, PR 3 (`feat/seo-tenant-prices-contact`, commit `d30f356c`, `docs/DEPLOYMENT.md §220`)**: D2 y B6 (`/precios` y `/contacto` con página y contenido propios, código común para todas las plantillas) y el resto de B8 (la portada añade `currenciesAccepted` y las características del local, como su ficha). La foto (`image`) ya iba en la portada desde la PR 9.
+
+| Id  | Estado | Commit                                                                                                                        |
+| --- | ------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| D2  | hecho  | `d30f356c` (páginas propias con datos reales, canónica a sí mismas, en el sitemap, indexación como la portada)                |
+| B6  | hecho  | `d30f356c` (ya no son la portada bajando a una sección; H1, texto, tabla de precios, preguntas y datos estructurados propios) |
+| B8  | hecho  | `d30f356c` (`currenciesAccepted` y `amenityFeature` en la portada; el resto ya estaba en `7aa02a9c` y `3e555571`)             |

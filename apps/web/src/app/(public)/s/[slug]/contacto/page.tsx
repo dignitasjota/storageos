@@ -1,16 +1,17 @@
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 
-import { buildLandingMetadata, LandingPageBody } from '../landing-shared';
+import { buildLandingMetadata } from '../landing-shared';
+import { ContactPageBody } from '../section-pages';
 
 import type { Metadata } from 'next';
 
 import { isTenantSubdomainRequest } from '@/lib/seo/tenant-subdomain-request';
 
 /**
- * `/contacto` del dominio propio del tenant (dirección fija para campañas): la
- * web de una página, bajando sola a la sección. Solo en el dominio propio — en
- * la plataforma (`/s/<slug>/contacto`) no existe.
+ * `/contacto` de la web del negocio (SEO web D2): página propia con contenido
+ * propio. Solo en su dominio propio y su subdominio (la cabecera del
+ * middleware lo confirma); en la plataforma (`/s/<slug>/contacto`) no existe.
  */
 async function onCustomDomain(slug: string): Promise<boolean> {
   return (await headers()).get('x-storageos-tenant-slug') === slug;
@@ -28,5 +29,5 @@ export async function generateMetadata({
 export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   if (!(await onCustomDomain(slug))) notFound();
-  return <LandingPageBody slug={slug} locale="es" section="contacto" />;
+  return <ContactPageBody slug={slug} locale="es" />;
 }

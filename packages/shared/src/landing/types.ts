@@ -20,6 +20,11 @@ export interface PublicLandingUnitTypeDto {
   taxRate: number;
   /** Área representativa del tipo (m²), media de los trasteros disponibles. */
   areaM2: number | null;
+  /**
+   * Fianza por defecto del tamaño (sin IVA; 0 = sin fianza). Solo la manda la
+   * portada (la usa `/precios`); el resto de respuestas no la traen.
+   */
+  depositAmount?: number;
 }
 
 export interface PublicLandingFacilityDto {
@@ -132,6 +137,12 @@ export interface PublicLandingDto {
   /** Muestra el formulario de contacto (crea un lead). */
   contactEnabled: boolean;
   facilities: PublicLandingFacilityDto[];
+  /**
+   * Condiciones del contrato de trastero del negocio que se pueden publicar
+   * (las mismas de sus condiciones generales): baja a final de mes y plazo de
+   * devolución de la fianza. Las usa `/precios`.
+   */
+  rentalConditions?: { moveOutEndOfMonth: boolean; depositReturnDays: number };
   /** Promoción activa y usable ahora mismo (la más reciente), o null. */
   activePromotion: PublicActivePromotionDto | null;
   /** ¿Tiene al menos una entrada de blog publicada? Controla el enlace "Blog" del nav. */
