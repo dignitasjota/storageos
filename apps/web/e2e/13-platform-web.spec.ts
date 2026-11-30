@@ -99,4 +99,65 @@ test.describe('Web de TrasterOS', () => {
       )
       .not.toBeNull();
   });
+
+  // GA4 de trasteros.pro (fase 4, PR 16). El envío del formulario se responde
+  // aquí mismo (no se crea ningún lead) y `gtag` es una imitación que apunta en
+  // `dataLayer`: no sale nada a Google.
+  async function pedirDemo(page: import('@playwright/test').Page) {
+    await page.locator('#demo-portada-name').fill('Ana García');
+    await page.locator('#demo-portada-email').fill('ana@example.com');
+    await page
+      .locator('form', { has: page.locator('#demo-portada-name') })
+      .locator('input[type="checkbox"]')
+      .check();
+    await page.getByRole('button', { name: 'Pedir una demo' }).click();
+    await expect(page.getByText('¡Petición enviada!')).toBeVisible();
+  }
+
+  async function prepararGa4(page: import('@playwright/test').Page, consent: string | null) {
+    const google: string[] = [];
+    page.on('request', (r) => {
+      if (r.url().includes('googletagmanager.com')) google.push(r.url());
+    });
+    await page.route('**/googletagmanager.com/**', (r) => r.abort());
+    await page.route('**/v1/platform-contact', (r) =>
+      r.fulfill({ status: 201, contentType: 'application/json', body: '{"ok":true}' }),
+    );
+    await page.addInitScript((value) => {
+      if (value) window.localStorage.setItem('storageos.cookie-consent', value);
+      const w = window as unknown as { dataLayer: unknown[]; gtag: (...a: unknown[]) => void };
+      w.dataLayer = w.dataLayer || [];
+      w.gtag = function () {
+        w.dataLayer.push(arguments);
+      };
+    }, consent);
+    return google;
+  }
+
+  const eventos = (page: import('@playwright/test').Page) =>
+    page.evaluate(() =>
+      ((window as unknown as { dataLayer?: ArrayLike<unknown>[] }).dataLayer ?? [])
+        .map((a) => Array.from(a))
+        .filter((a) => a[0] === 'event'),
+    );
+
+  test('con «Solo necesarias» no se carga GA4 ni se manda el evento', async ({ page }) => {
+    const google = await prepararGa4(page, 'necessary');
+    await page.goto('/');
+    await pedirDemo(page);
+    await page.waitForTimeout(800);
+    expect(await eventos(page)).toEqual([]);
+    expect(google).toEqual([]);
+  });
+
+  test('con «Aceptar todas» el evento sale sin datos personales', async ({ page }) => {
+    await prepararGa4(page, 'all');
+    await page.goto('/');
+    await pedirDemo(page);
+    await expect.poll(async () => (await eventos(page)).length).toBe(1);
+    const [[, name, params]] = (await eventos(page)) as [string, string, Record<string, string>][];
+    expect(name).toBe('generate_lead');
+    expect(params).toMatchObject({ form: 'demo', place: 'portada' });
+    expect(JSON.stringify(params)).not.toMatch(/ana|garc|example|@/i);
+  });
 });

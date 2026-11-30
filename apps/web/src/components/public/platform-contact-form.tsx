@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { trackConversion } from '@/lib/marketing/track';
 import { salesCodeFields } from '@/lib/sales-code';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
@@ -66,6 +67,7 @@ export function PlatformContactForm({ config }: { config: PublicContactFormDto }
         }),
       });
       if (res.ok) {
+        trackConversion({ name: 'generate_lead', form: 'contact' });
         setStatus('sent');
         return;
       }

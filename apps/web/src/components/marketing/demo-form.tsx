@@ -62,7 +62,7 @@ export function DemoForm({ place }: { place: string }) {
         }),
       });
       if (res.ok) {
-        trackConversion('generate_lead', { form: 'demo', place });
+        trackConversion({ name: 'generate_lead', form: 'demo', place });
         setStatus('sent');
         return;
       }

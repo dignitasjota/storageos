@@ -38,7 +38,7 @@ function publishedLabel(iso: string, locale: PublicWebLocale, timeZone: string):
 }
 
 /** `BlogPosting` + `BreadcrumbList` de la entrada. */
-function buildBlogPostJsonLd(data: PublicBlogPostDto, slug: string, locale: PublicWebLocale) {
+function buildBlogPostJsonLd(data: PublicBlogPostDto, slug: string) {
   const tenantBase = data.customDomain ? `https://${data.customDomain}` : `${siteUrl()}/s/${slug}`;
   const orgId = `${tenantBase}/#organization`;
   const pageUrl = `${tenantBase}/blog/${data.post.slug}`;
@@ -69,7 +69,9 @@ function buildBlogPostJsonLd(data: PublicBlogPostDto, slug: string, locale: Publ
           : {}),
         ...(data.post.categories.length > 0 ? { articleSection: data.post.categories } : {}),
         publisher: { '@id': orgId },
-        inLanguage: intlLocaleFor(locale),
+        // El texto lo escribe el negocio en español (D6): también en `/l/en/blog/…`,
+        // cuya canónica es la entrada española.
+        inLanguage: 'es-ES',
       },
       {
         '@type': 'BreadcrumbList',
@@ -281,7 +283,7 @@ export function BlogPostBody({
 }) {
   const t = useTranslations('publicWeb.blog');
   const p = data.post;
-  const jsonLd = buildBlogPostJsonLd(data, slug, locale);
+  const jsonLd = buildBlogPostJsonLd(data, slug);
   const hasLocalesWidget = splitBlogContent(p.contentMarkdown).some(
     (b) => b.type === 'widget' && b.widget === 'locales',
   );

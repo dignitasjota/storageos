@@ -1,10 +1,17 @@
-import { LANDING_SECTION_PATHS, renderSitemap, type SitemapUrl } from '@storageos/shared';
+import {
+  LANDING_SECTION_PATHS,
+  renderSitemap,
+  tenantPageTranslated,
+  type SitemapUrl,
+} from '@storageos/shared';
 
-import { tenantSeoEntry } from '../shared';
+import { tenantSeoEntry, tenantSeoLanding } from '../shared';
 
 /**
  * sitemap.xml del dominio propio de un tenant: su portada, precios, contacto,
  * sus locales y su blog con las direcciones de su dominio (ver `shared.ts`).
+ * Solo lleva la versión inglesa (`hreflang`) de lo que está traducido (D6): el
+ * blog y las páginas de zona con texto propio del negocio, sin ella.
  */
 export async function GET(
   _req: Request,
@@ -25,6 +32,12 @@ export async function GET(
     es: `${base}${path}`,
     en: `${base}/l/en${path === '/' ? '' : path}`,
   });
+  // Una zona con texto propio (en español) no tiene versión inglesa. Sin los
+  // datos de la portada no se sabe: mejor sin versión inglesa que con una falsa.
+  const landing = await tenantSeoLanding(slug);
+  const cityTranslated = (city: string) =>
+    !!landing &&
+    tenantPageTranslated('area', (landing.areaPages ?? []).find((c) => c.slug === city) ?? null);
   const urls: SitemapUrl[] = [
     { loc: `${base}/`, lastmod, priority: 1, alternates: withEn('/') },
     ...LANDING_SECTION_PATHS.map((p) => ({
@@ -43,7 +56,9 @@ export async function GET(
       loc: `${base}/trasteros-en-${encodeURIComponent(c)}`,
       lastmod,
       priority: 0.8,
-      alternates: withEn(`/trasteros-en-${encodeURIComponent(c)}`),
+      ...(cityTranslated(c)
+        ? { alternates: withEn(`/trasteros-en-${encodeURIComponent(c)}`) }
+        : {}),
     })),
     ...(entry.promoSlugs ?? []).map((p) => ({
       loc: (entry.promoShortSlugs ?? []).includes(p)

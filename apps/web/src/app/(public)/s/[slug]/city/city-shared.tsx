@@ -7,6 +7,8 @@ import {
   fillAreaContent,
   resolveAreaPages,
   seoVariablesFor,
+  tenantLanguageLinks,
+  tenantPageTranslated,
   type AreaPageFaq,
   type PublicLandingDto,
   type ResolvedAreaPage,
@@ -206,15 +208,20 @@ export async function buildCityMetadata(
         : locale === 'en'
           ? `${page.facilities.length} storage locations of ${data.tenantName} in ${page.name}${price ? `, from ${price}/month (VAT incl.)` : ''}. Check sizes and availability and book online.`
           : `${page.facilities.length === 1 ? 'Un centro' : `${page.facilities.length} centros`} de ${data.tenantName} en ${page.name}${price ? `, desde ${price}/mes (IVA incl.)` : ''}. Consulta tamaños y disponibilidad y reserva online.`);
-  const es = cityPageHref(slug, page.slug, 'es', data.customDomain);
-  const en = cityPageHref(slug, page.slug, 'en', data.customDomain);
+  // Con texto propio del negocio (en español) no hay versión inglesa: la de
+  // `/l/en/...` lleva canónica a la española y ninguna lleva `hreflang` (D6).
+  const alternates = tenantLanguageLinks(
+    {
+      es: cityPageHref(slug, page.slug, 'es', data.customDomain),
+      en: cityPageHref(slug, page.slug, 'en', data.customDomain),
+    },
+    locale,
+    tenantPageTranslated('area', page.content),
+  );
   return {
     title: { absolute: title },
     description,
-    alternates: {
-      canonical: locale === 'en' ? en : es,
-      languages: { es, en, 'x-default': es },
-    },
+    alternates,
     // Una zona cercana sin texto propio suficiente no se indexa.
     robots: await tenantRobots(slug, page.indexable),
     openGraph: {

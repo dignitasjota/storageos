@@ -9,6 +9,7 @@ import { useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useVerifyEmail } from '@/lib/auth/hooks';
+import { trackConversion } from '@/lib/marketing/track';
 
 export function VerifyEmailContent({ token }: { token: string }) {
   const t = useTranslations('auth.verifyToken');
@@ -23,6 +24,7 @@ export function VerifyEmailContent({ token }: { token: string }) {
       { token },
       {
         onSuccess: () => {
+          trackConversion({ name: 'email_verified' });
           // Pequena pausa para que se vea el estado de exito.
           setTimeout(() => router.replace('/dashboard'), 600);
         },

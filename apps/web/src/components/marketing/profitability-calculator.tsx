@@ -198,7 +198,7 @@ function ReportForm({ input }: { input: ProfitabilityInput }) {
         }),
       });
       if (res.ok) {
-        trackConversion('generate_lead', { form: 'calculator' });
+        trackConversion({ name: 'generate_lead', form: 'calculator' });
         setStatus('sent');
         return;
       }
