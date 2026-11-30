@@ -20,6 +20,7 @@ import { PanelAppHead } from '@/components/pwa/panel-app-head';
 import { PwaRegister } from '@/components/pwa/pwa-register';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { AuthBootstrap } from '@/lib/auth/bootstrap';
+import { GlobalIntlProvider } from '@/lib/i18n/global-intl-provider';
 
 // El panel del staff es su propia PWA instalable (manifest distinto del portal
 // del inquilino, que tiene scope /portal). Comparten el mismo service worker.
@@ -38,31 +39,33 @@ export const viewport: Viewport = {
 
 export default function AppLayout({ children }: { children: ReactNode }) {
   return (
-    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
-      <PwaRegister />
-      <StaffNoTrack />
-      <AuthBootstrap>
-        <ConfirmProvider>
-          <PanelAppHead />
-          <RealtimeListener />
-          <AppLockGate>
-            <SidebarProvider>
-              <AppSidebar />
-              <SidebarInset className="bg-app">
-                <ImpersonationBanner />
-                <AppHeader />
-                <PlatformBanner />
-                <LegalAcceptanceBanner />
-                <HighlightedUpdateDialog />
-                <PaymentAlertBanner />
-                <VerifactuAlertBanner />
-                <TrialBanner />
-                <div className="flex-1">{children}</div>
-              </SidebarInset>
-            </SidebarProvider>
-          </AppLockGate>
-        </ConfirmProvider>
-      </AuthBootstrap>
-    </ThemeProvider>
+    <GlobalIntlProvider>
+      <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+        <PwaRegister />
+        <StaffNoTrack />
+        <AuthBootstrap>
+          <ConfirmProvider>
+            <PanelAppHead />
+            <RealtimeListener />
+            <AppLockGate>
+              <SidebarProvider>
+                <AppSidebar />
+                <SidebarInset className="bg-app">
+                  <ImpersonationBanner />
+                  <AppHeader />
+                  <PlatformBanner />
+                  <LegalAcceptanceBanner />
+                  <HighlightedUpdateDialog />
+                  <PaymentAlertBanner />
+                  <VerifactuAlertBanner />
+                  <TrialBanner />
+                  <div className="flex-1">{children}</div>
+                </SidebarInset>
+              </SidebarProvider>
+            </AppLockGate>
+          </ConfirmProvider>
+        </AuthBootstrap>
+      </ThemeProvider>
+    </GlobalIntlProvider>
   );
 }

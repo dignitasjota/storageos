@@ -9,18 +9,19 @@ import {
 import { notFound, redirect } from 'next/navigation';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
 
-import { CabeTemplate } from './cabe-template';
-import { CorporateTemplate } from './corporate-template';
-import { EscaparateTemplate } from './escaparate-template';
+import { isFramedTemplate } from './framed-template-names';
+import { FramedTemplate } from './framed-templates';
 import { HtmlLang } from './html-lang';
-import { getPublicWebMessages, intlLocaleFor, type PublicWebLocale } from './i18n/messages';
+import {
+  getPublicWebMessages,
+  intlLocaleFor,
+  publicWebClientMessages,
+  type PublicWebLocale,
+} from './i18n/messages';
 import { localBusinessFields, localOffers } from './local-business-ld';
-import { OnePageTemplate } from './onepage-template';
-import { OnePageMovilTemplate } from './onepagemovil-template';
 import { formatPrice, grossPrice, priceRangeString } from './price-format';
 import { LandingTemplate } from './templates';
 import { TenantWebChrome } from './tenant-web-chrome';
-import { TrstromTemplate } from './trstrom-template';
 import { WebChatWidget } from './web-chat-widget';
 import { WhatsappFloatButton } from './whatsapp-float-button';
 
@@ -434,27 +435,17 @@ export async function LandingPageBody({ slug, locale }: { slug: string; locale: 
   const jsonLd = buildLandingJsonLd(data, slug, locale, (key) => tFeatures(key));
 
   return (
-    <NextIntlClientProvider locale={intlLocaleFor(locale)} messages={messages}>
+    <NextIntlClientProvider
+      locale={intlLocaleFor(locale)}
+      messages={publicWebClientMessages(messages, data.webTemplate)}
+    >
       <HtmlLang locale={locale} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }} />
-      {data.webTemplate === 'onepage' ? (
-        // Plantilla «una página»: autocontenida (trae su propio menú + pie).
-        <OnePageTemplate data={data} locale={locale} />
-      ) : data.webTemplate === 'escaparate' ? (
-        // Plantilla «escaparate» multisección: también autocontenida.
-        <EscaparateTemplate data={data} locale={locale} />
-      ) : data.webTemplate === 'cabe' ? (
-        // Plantilla «Cabe»: autocontenida, estilo urbano y minimalista.
-        <CabeTemplate data={data} locale={locale} />
-      ) : data.webTemplate === 'trstrom' ? (
-        // Plantilla «Trstrom»: autocontenida, trasteros por centro.
-        <TrstromTemplate data={data} locale={locale} />
-      ) : data.webTemplate === 'onepagemovil' ? (
-        // Plantilla «OnePageMovil»: autocontenida, pensada para el móvil.
-        <OnePageMovilTemplate data={data} locale={locale} />
-      ) : data.webTemplate === 'corporate' ? (
-        // Plantilla «corporativa» (quiénes somos + soluciones): también autocontenida.
-        <CorporateTemplate data={data} locale={locale} />
+      {isFramedTemplate(data.webTemplate) ? (
+        // Plantillas con marco propio (Una página, Escaparate, Cabe, Trstrom,
+        // Una página móvil y Corporativa): traen su menú y su pie. Solo llega
+        // al navegador el código de la del negocio (`FramedTemplate`).
+        <FramedTemplate template={data.webTemplate} data={data} locale={locale} />
       ) : (
         <TenantWebChrome
           data={data}

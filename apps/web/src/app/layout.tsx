@@ -1,7 +1,7 @@
 import { GeistMono } from 'geist/font/mono';
 import { GeistSans } from 'geist/font/sans';
 import { NextIntlClientProvider } from 'next-intl';
-import { getLocale, getMessages } from 'next-intl/server';
+import { getLocale } from 'next-intl/server';
 
 import { Providers } from './providers';
 
@@ -81,7 +81,6 @@ export const viewport: Viewport = {
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const locale = await getLocale();
-  const messages = await getMessages();
 
   return (
     <html
@@ -90,7 +89,12 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       className={`${GeistSans.variable} ${GeistMono.variable}`}
     >
       <body className="min-h-screen bg-background font-sans antialiased">
-        <NextIntlClientProvider locale={locale} messages={messages} formats={formats}>
+        {/*
+          Sin los textos de la plataforma: los pone cada sección que los usa
+          (`GlobalIntlProvider`), así no viajan en el HTML de las webs de los
+          negocios, que llevan su propio catálogo (SEO web M5).
+        */}
+        <NextIntlClientProvider locale={locale} formats={formats}>
           <Providers>{children}</Providers>
         </NextIntlClientProvider>
       </body>
