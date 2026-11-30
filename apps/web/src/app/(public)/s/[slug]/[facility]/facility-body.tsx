@@ -150,18 +150,23 @@ function CityGuide({
 function FacilityHeading({
   f,
   tenantName,
+  own,
 }: {
   f: PublicFacilityLandingDto['facility'];
   tenantName: string;
+  /** H1 propio de la página de la ciudad (SEO web F5), ya con sus datos. */
+  own?: string | null;
 }) {
   const t = useTranslations('publicWeb.facility');
   return (
     <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">
-      {!f.city
-        ? t('headingDefault', { name: f.name })
-        : nameRedundant(f, tenantName)
-          ? t('headingCityOnly', { city: f.city })
-          : t('headingWithCity', { city: f.city, name: f.name })}
+      {own?.trim()
+        ? own.trim()
+        : !f.city
+          ? t('headingDefault', { name: f.name })
+          : nameRedundant(f, tenantName)
+            ? t('headingCityOnly', { city: f.city })
+            : t('headingWithCity', { city: f.city, name: f.name })}
     </h1>
   );
 }
@@ -181,7 +186,7 @@ export function FacilityBody({
    * La ficha se muestra en la página de su ciudad (es el único local): la
    * dirección es la de la ciudad y las preguntas son las de esa página.
    */
-  asCityPage?: { path: string; faqs: AreaPageFaq[] };
+  asCityPage?: { path: string; faqs: AreaPageFaq[]; h1?: string | null };
 }) {
   const t = useTranslations('publicWeb');
   const tt = t as unknown as PublicWebT;
@@ -231,7 +236,7 @@ export function FacilityBody({
         <span>{asCityPage ? t('city.heading', { city: cityName }) : f.name}</span>
       </nav>
 
-      <FacilityHeading f={f} tenantName={data.tenantName} />
+      <FacilityHeading f={f} tenantName={data.tenantName} own={asCityPage?.h1 ?? null} />
 
       {!ownIntro && <p className="mt-3 text-base leading-relaxed text-foreground/90">{intro}</p>}
 

@@ -3789,6 +3789,37 @@ Tercera PR de la fase 1 del plan de SEO de las webs de los negocios (`docs/SEO_W
 
 **Pendiente (no entra en esta PR)**: la página de Valencia (D11), el inglés del blog (PR 6), el H1 editable por el negocio y el preaviso de baja en días (es por contrato, no un dato del negocio).
 
+## 225. Webs de negocios: H1 editable, variables de dato real y página de Valencia (PR 10)
+
+Décima PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, F5, F6 y D11). No toca la web de TrasterOS, `/precios` ni `/contacto` (salvo que sus títulos propios ya admiten variables) ni el inglés.
+
+- **H1 propio en las páginas de zona y de ciudad (F5)**: campo «Título principal (H1)» en Configuración → Web pública → Páginas de zona (hasta 90 caracteres). Vacío = el de siempre («Trasteros en X» / «Trasteros cerca de X»). Con un solo local en la ciudad (la página muestra la ficha del local) también vale. Solo en español: en inglés se usa el generado, como el resto de textos propios.
+- **Título y descripción para Google de la ficha de cada local (F5)**: tarjeta «Textos para Google de la ficha» en la ficha del local → Ajustes (70 y 200 caracteres). Vacíos = los generados con localidad, tamaños y precio. Se usan con Web Premium, como los de la portada. Si la ciudad del local solo tiene ese local y la página de la ciudad no tiene título propio, la página de la ciudad usa los de la ficha.
+- **Variables de dato real (F6)**: en los títulos y descripciones de la portada (Configuración → Web → SEO), el titular y el «quiénes somos», los de la ficha de cada local y en los textos de las páginas de zona (H1, texto, nota del local más cercano, preguntas, título y descripción) se pueden escribir `{precio_desde}` (precio más bajo con IVA de los tamaños disponibles, «48,40 €»), `{horario}` (horario resumido del local: «lun.–vie. 09:00–20:00; sáb. 10:00–14:00»), `{ciudad}` y `{local}`. La web las sustituye al servir la página (cada 60 s, con la caché de la portada), así que el precio no se queda viejo. En la base de datos se guarda el texto con las variables. Funciones puras en `packages/shared/src/web/seo-variables.ts` (`fillSeoVariables`) y `seo-texts.ts`.
+  - Sin dato (todo agotado, local sin horario, varios locales para `{local}`): la variable se quita con lo que la acompaña («desde {precio_desde}/mes con el IVA incluido» entero, «en {ciudad}»; si esa palabra abre una frase de un texto con varias, la frase entera); si no va detrás de una de esas palabras, se quita el paréntesis, la frase o el trozo entre separadores (·, |, —, coma) que la contiene, con su etiqueta («Horario: {horario}»). Nunca quedan llaves. **Límites**: una frase única sin separadores y sin palabra de enlace delante («Abrimos {horario}») se queda sin la variable («Abrimos»), y «el de {local}» sin local deja «el»; conviene escribir «Horario: {horario}» o poner la variable tras «desde/en/de» y no tras un artículo.
+  - En una página de zona con varios locales, `{local}` y `{horario}` no tienen un dato único y se quitan; con uno solo (la ciudad con un local o la zona cercana con su centro más cercano), son los de ese local.
+  - Una pregunta de la zona que queda sin pregunta o sin respuesta al quitar variables no se muestra.
+- **Zona cercana (D11)**: el botón «Reservar» de una página de zona con un solo local lleva a la reserva de ese centro (antes, a la reserva general).
+
+**Migración**: `20270404100000_tenant_h1_variables` añade tres columnas nulas: `web_area_pages.h1`, `facilities.seo_title` y `facilities.seo_description`. No toca datos. Se aplica con el resto al arrancar el API (`migrate deploy`).
+
+**Cómo crear la página de Valencia (D11)** (GUÁRDALO, con «SEO local» y Web Premium):
+
+1. Configuración → Web pública → Páginas de zona → «Nueva zona cercana».
+2. Pueblo o zona: «Valencia» (dirección `/trasteros-en-valencia`). Locales que se muestran: solo Mislata.
+3. Rellenar «Local más cercano», «Título principal (H1)», «Título para Google», «Descripción para Google» y el «Texto de la página» con el borrador del informe de la PR (sin decir que hay trasteros en Valencia capital). El texto necesita **120 palabras o más** para ir a Google; el panel lo avisa.
+4. No poner «Valencia» en «Zonas cercanas a las que das servicio»: así no se declara como área servida en los datos estructurados.
+5. Guardar con «Publicar esta página» marcada.
+
+**Qué comprobar tras desplegar**:
+
+1. `https://guardalobox.es/trasteros-en-valencia`: H1 propio, el texto con el precio de hoy (no la variable), la pregunta «¿Tenéis trasteros en Valencia?» con la respuesta «No tenemos centro en Valencia. El más cercano es …», y «Reservar» lleva a `/reservar/mislata`. Código fuente: `index`, canónica a sí misma, y el `SelfStorage` de Mislata sin `areaServed` «Valencia».
+2. `https://guardalobox.es/sitemap.xml` lista `/trasteros-en-valencia` (si tiene 120 palabras o más).
+3. En la ficha de Mislata → Ajustes, poner un título con `{precio_desde}`: el `<title>` de la página de la ciudad (o de la ficha) enseña el precio real. Marcar todos los tamaños como no disponibles en una prueba: el título pierde «desde …» sin dejar llaves.
+4. En una página de zona, escribir un H1 y vaciarlo: vuelve el generado.
+
+**Rollback**: revertir el commit. Las columnas quedan sin uso y no afectan; si se quiere limpiar: `ALTER TABLE web_area_pages DROP COLUMN h1; ALTER TABLE facilities DROP COLUMN seo_title, DROP COLUMN seo_description;`. Un texto que ya lleve variables se vería con las llaves tras el rollback: quitarlas antes en el panel.
+
 ## 226. Webs de negocios: inglés (fase 1, PR 6)
 
 Sexta PR de la fase 1 del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, D6 y B9). **Sin migraciones ni variables nuevas, sin cambios en el API.** No toca la web de TrasterOS. Se aplica lo recomendado en D6; la alternativa (idiomas por negocio) no.

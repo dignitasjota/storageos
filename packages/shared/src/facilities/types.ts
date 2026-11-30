@@ -39,6 +39,9 @@ export interface FacilityDto {
   images: Array<{ key: string; url: string; alt: string | null }>;
   /** Vídeo (YouTube/Vimeo) para la landing pública del local. */
   videoUrl: string | null;
+  /** Título y descripción para Google de la ficha (vacío = generados). */
+  seoTitle: string | null;
+  seoDescription: string | null;
   isActive: boolean;
   /** Local en «próxima apertura» (admite reservas anticipadas). */
   preOpening: boolean;

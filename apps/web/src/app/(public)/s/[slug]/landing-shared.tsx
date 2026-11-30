@@ -3,6 +3,7 @@ import {
   faqInLanguage,
   type LandingSection,
   type PublicLandingDto,
+  fillLandingTexts,
   tenantPageUrl,
 } from '@storageos/shared';
 import { notFound, redirect } from 'next/navigation';
@@ -41,7 +42,8 @@ export async function getLanding(slug: string): Promise<PublicLandingDto | null>
     });
     if (res.status === 404) return null;
     if (!res.ok) throw new ApiUnavailableError(res.status);
-    return (await res.json()) as PublicLandingDto;
+    // Variables de dato real ({precio_desde}…) de los textos del negocio (SEO web F6).
+    return fillLandingTexts((await res.json()) as PublicLandingDto);
   } catch (err) {
     // Caído o sin respuesta: error (5xx), no «no existe» (404), para que los
     // buscadores no den de baja la web por una caída.

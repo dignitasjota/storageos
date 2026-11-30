@@ -222,6 +222,7 @@ export class AreaPagesService {
             faqs: input.faqs as Prisma.InputJsonValue,
             seoTitle: input.seoTitle ?? null,
             seoDescription: input.seoDescription ?? null,
+            h1: input.h1 || null,
             isPublished: input.isPublished,
           },
         });
@@ -279,6 +280,7 @@ export class AreaPagesService {
             ...(input.seoDescription !== undefined
               ? { seoDescription: input.seoDescription || null }
               : {}),
+            ...(input.h1 !== undefined ? { h1: input.h1 || null } : {}),
             ...(input.isPublished !== undefined ? { isPublished: input.isPublished } : {}),
           },
         });

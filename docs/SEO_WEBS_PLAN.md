@@ -594,3 +594,11 @@ Una página «trasteros en Valencia» sin local allí debe ser una guía o landi
 | D2  | hecho  | `d30f356c` (páginas propias con datos reales, canónica a sí mismas, en el sitemap, indexación como la portada)                |
 | B6  | hecho  | `d30f356c` (ya no son la portada bajando a una sección; H1, texto, tabla de precios, preguntas y datos estructurados propios) |
 | B8  | hecho  | `d30f356c` (`currenciesAccepted` y `amenityFeature` en la portada; el resto ya estaba en `7aa02a9c` y `3e555571`)             |
+
+**Fase 2, PR 10 (`feat/seo-tenant-h1-variables`, commit `18d6e386`, `docs/DEPLOYMENT.md §225`)**: F5 (H1 propio en las páginas de zona y de ciudad; título y descripción para Google de la ficha de cada local), F6 (variables `{precio_desde}`, `{horario}`, `{ciudad}` y `{local}` en los textos SEO y de zona, sustituidas al servir la página y quitadas limpias si no hay dato) y D11 (la página de Valencia se crea desde el panel como zona cercana con Mislata, H1 y texto propios, sin área servida; el botón «Reservar» de una zona con un solo local va a ese centro). Límite de F6: una frase única sin separadores ni palabra de enlace delante de la variable pierde solo la variable.
+
+| Id  | Estado                                                    | Commit                                                                                                     |
+| --- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| F5  | hecho                                                     | `18d6e386` (H1 de zona y ciudad ≤90; título y descripción de la ficha, con Web Premium)                    |
+| F6  | hecho                                                     | `18d6e386` (`fillSeoVariables` en shared; portada, titular, fichas y zonas; sin dato, se quita sin llaves) |
+| D11 | hecho en código (falta crear la página en el panel, §225) | `18d6e386` (zona cercana con H1 propio y reserva al centro más cercano; borrador del texto en el informe)  |

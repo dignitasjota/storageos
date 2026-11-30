@@ -28,6 +28,7 @@ import type {
 
 import { useConfirm } from '@/components/confirm-provider';
 import { DateSelect } from '@/components/month-year-select';
+import { SeoVariablesHelp } from '@/components/seo/seo-variables-help';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -64,9 +65,86 @@ export function FacilitySettingsTab({ facility }: { facility: FacilityDto }) {
       <CurfewCard facility={facility} />
       <FeaturesCard facility={facility} />
       <SlugCard facility={facility} />
+      <SeoCard facility={facility} />
       <ImagesCard facility={facility} />
       <VideoCard facility={facility} />
     </div>
+  );
+}
+
+/**
+ * Título y descripción para Google de la ficha del local (SEO web F5). Vacíos =
+ * los generados con la localidad, los tamaños y el precio. Admiten variables
+ * de dato real (F6). Se usan con Web Premium, como los de la portada.
+ */
+function SeoCard({ facility }: { facility: FacilityDto }) {
+  const update = useUpdateFacility();
+  const webPremium = useHasFeature('web_premium');
+  const [title, setTitle] = useState(facility.seoTitle ?? '');
+  const [description, setDescription] = useState(facility.seoDescription ?? '');
+  const dirty =
+    title.trim() !== (facility.seoTitle ?? '') ||
+    description.trim() !== (facility.seoDescription ?? '');
+
+  async function save() {
+    try {
+      await update.mutateAsync({
+        id: facility.id,
+        input: { seoTitle: title.trim(), seoDescription: description.trim() },
+      });
+      toast.success('Textos para Google guardados.');
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'Error');
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Textos para Google de la ficha</CardTitle>
+        <CardDescription>
+          Título y descripción que muestra Google para la página de este local. Déjalos vacíos para
+          que se generen con la localidad, los tamaños y el precio.
+          {!webPremium && ' Se usan con el extra Web Premium.'}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="space-y-1">
+          <div className="flex justify-between text-sm">
+            <Label htmlFor="facility-seo-title">Título</Label>
+            <span className={title.length > 60 ? 'text-amber-600' : 'text-muted-foreground'}>
+              {title.length}/70
+            </span>
+          </div>
+          <Input
+            id="facility-seo-title"
+            value={title}
+            maxLength={70}
+            placeholder="Trasteros en {ciudad} desde {precio_desde}/mes"
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </div>
+        <div className="space-y-1">
+          <div className="flex justify-between text-sm">
+            <Label htmlFor="facility-seo-description">Descripción</Label>
+            <span className={description.length > 160 ? 'text-amber-600' : 'text-muted-foreground'}>
+              {description.length}/200
+            </span>
+          </div>
+          <Textarea
+            id="facility-seo-description"
+            value={description}
+            maxLength={200}
+            rows={2}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </div>
+        <SeoVariablesHelp />
+        <Button onClick={save} disabled={update.isPending || !dirty}>
+          {update.isPending ? 'Guardando...' : 'Guardar'}
+        </Button>
+      </CardContent>
+    </Card>
   );
 }
 

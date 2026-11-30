@@ -1510,6 +1510,9 @@ model Facility {
   imageAlts           Json      @default("{}") @map("image_alts")
   /// URL de vídeo (YouTube/Vimeo) para la web pública del local.
   videoUrl            String?   @map("video_url")
+  /// Título y descripción para Google de la ficha del local (SEO web F5; null = generados).
+  seoTitle            String?   @map("seo_title")
+  seoDescription      String?   @map("seo_description")
   /// Local en «próxima apertura»: admite reservas anticipadas.
   preOpening          Boolean   @default(false) @map("pre_opening")
   /// Fecha de apertura prevista (opcional; se puede poner, cambiar o quitar).
@@ -6435,6 +6438,8 @@ model WebAreaPage {
   faqs           Json     @default("[]")
   seoTitle       String?  @map("seo_title")
   seoDescription String?  @map("seo_description")
+  /// Título principal (H1) propio de la página (SEO web F5); null = el generado.
+  h1             String?
   isPublished    Boolean  @default(true) @map("is_published")
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)

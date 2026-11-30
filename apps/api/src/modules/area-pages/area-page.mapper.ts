@@ -28,6 +28,7 @@ export function toAreaPageDto(r: WebAreaPage): AreaPageDto {
     faqs: parseAreaFaqs(r.faqs),
     seoTitle: r.seoTitle,
     seoDescription: r.seoDescription,
+    h1: r.h1,
     isPublished: r.isPublished,
     updatedAt: r.updatedAt.toISOString(),
   };
@@ -44,5 +45,6 @@ export function toAreaContent(r: WebAreaPage): PublicAreaPageContentDto {
     faqs: parseAreaFaqs(r.faqs),
     seoTitle: r.seoTitle,
     seoDescription: r.seoDescription,
+    h1: r.h1,
   };
 }

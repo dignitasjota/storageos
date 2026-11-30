@@ -361,6 +361,8 @@ export class LandingService {
           videoUrl: true,
           preOpening: true,
           openingDate: true,
+          seoTitle: true,
+          seoDescription: true,
         },
         orderBy: { name: 'asc' },
       }),
@@ -517,6 +519,9 @@ export class LandingService {
         videoUrl: f.videoUrl,
         preOpening: f.preOpening,
         openingDate: f.openingDate ? f.openingDate.toISOString().slice(0, 10) : null,
+        // Título y descripción propios de la ficha (Web Premium, como los de la portada).
+        seoTitle: hasWebPremium ? f.seoTitle : null,
+        seoDescription: hasWebPremium ? f.seoDescription : null,
         // Solo los tamaños que tiene ESTE local; los que tiene pero están
         // llenos salen con available:0 ("Agotado", con lista de espera).
         // Precio = el del trastero más barato disponible de ese tamaño (es el

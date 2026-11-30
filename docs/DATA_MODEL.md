@@ -1013,7 +1013,7 @@ Extra `whatsapp_business` (solo de venta aparte). Tablas de tenant con RLS; la g
 
 Extra `local_seo` (solo de venta aparte). Tablas de tenant con RLS.
 
-- **`web_area_pages`**: `slug` (único por tenant), `name`, `facility_ids` UUID[], `nearest_note`, `intro`, `nearby_areas` TEXT[], `faqs` jsonb, `seo_title`, `seo_description`, `is_published`. Las páginas de ciudad se generan solas; esta tabla guarda el texto propio y las zonas cercanas.
+- **`web_area_pages`**: `slug` (único por tenant), `name`, `facility_ids` UUID[], `nearest_note`, `intro`, `nearby_areas` TEXT[], `faqs` jsonb, `seo_title`, `seo_description`, `h1` (H1 propio, null = el generado), `is_published`. Los textos admiten variables de dato real (`{precio_desde}`, `{horario}`, `{ciudad}`, `{local}`) que la web sustituye al servir la página. Las páginas de ciudad se generan solas; esta tabla guarda el texto propio y las zonas cercanas.
 - `20261106100000_local_seo_courtesy`: override `local_seo` (`manual`) para los tenants con páginas de zona publicadas.
 - **`tenant_search_console`** (una por tenant): `site_url` (`sc-domain:…` o `https://…/`), `status` (pending/connected/error), `last_error`, `connected_at`, `last_synced_at`, `monthly_report` (por defecto sí), `last_report_month` (`AAAA-MM`, no se repite el informe).
 - **`search_console_rows`**: `date`, `query`, `page`, `clicks`, `impressions`, `position` (media del día) — búsquedas descargadas de Google; se guardan unos 16 meses.

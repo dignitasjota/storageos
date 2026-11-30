@@ -146,6 +146,76 @@ describe('Páginas de zona de la web (e2e)', () => {
     expect(del.body.pages).toHaveLength(1);
   });
 
+  it('H1 propio, variables y textos para Google de la ficha (F5, F6, D11 Valencia)', async () => {
+    const owner = await registerVerifiedUser(app, 'areah1');
+    const a = auth(owner.accessToken);
+    await setTenantFeatureOverride(owner.slug, 'local_seo', true);
+    const mislata = await facility(owner.accessToken, 'Centro Mislata', 'Mislata');
+    await facility(owner.accessToken, 'Centro Norte', 'Madrid');
+
+    // Ficha: título y descripción propios (con variables, se guardan tal cual).
+    const patched = await http()
+      .patch(`/facilities/${mislata.id}`)
+      .set(a)
+      .send({ seoTitle: 'Trasteros en {ciudad} desde {precio_desde}', seoDescription: '' });
+    expect(patched.status).toBe(200);
+    expect(patched.body).toMatchObject({
+      seoTitle: 'Trasteros en {ciudad} desde {precio_desde}',
+      seoDescription: null,
+    });
+    const tooLong = await http()
+      .patch(`/facilities/${mislata.id}`)
+      .set(a)
+      .send({ seoTitle: 'x'.repeat(71) });
+    expect(tooLong.status).toBe(400);
+    // En la web solo con Web Premium (como los textos de la portada).
+    const pick = async () =>
+      (await http().get(`/public/landing/${owner.slug}`)).body.facilities.find(
+        (f: { id: string }) => f.id === mislata.id,
+      );
+    expect((await pick()).seoTitle).toBeNull();
+    await setTenantFeatureOverride(owner.slug, 'web_premium', true);
+    expect((await pick()).seoTitle).toBe('Trasteros en {ciudad} desde {precio_desde}');
+
+    // Valencia: zona cercana sin local, con H1 propio y variables en el texto.
+    const valencia = await http()
+      .post('/settings/web/area-pages')
+      .set(a)
+      .send({
+        name: 'Valencia',
+        facilityIds: [mislata.id],
+        h1: 'Trasteros cerca de Valencia, en {local}',
+        intro: `Desde {precio_desde} al mes. ${words(130)}`,
+      });
+    expect(valencia.status).toBe(201);
+    const page = valencia.body.pages.find((p: { slug: string }) => p.slug === 'valencia');
+    expect(page.h1).toBe('Trasteros cerca de Valencia, en {local}');
+    expect(
+      valencia.body.overview.find((p: { slug: string }) => p.slug === 'valencia'),
+    ).toMatchObject({ kind: 'nearby', indexable: true });
+    const h1Long = await http()
+      .patch(`/settings/web/area-pages/${page.id}`)
+      .set(a)
+      .send({ h1: 'x'.repeat(91) });
+    expect(h1Long.status).toBe(400);
+    // Vaciar el H1 vuelve al generado.
+    const cleared = await http()
+      .patch(`/settings/web/area-pages/${page.id}`)
+      .set(a)
+      .send({ h1: '' });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.pages.find((p: { slug: string }) => p.slug === 'valencia').h1).toBeNull();
+    await http()
+      .patch(`/settings/web/area-pages/${page.id}`)
+      .set(a)
+      .send({ h1: 'Trasteros cerca de Valencia, en {local}' })
+      .expect(200);
+    const landing = await http().get(`/public/landing/${owner.slug}`);
+    expect(
+      landing.body.areaPages.find((p: { slug: string }) => p.slug === 'valencia'),
+    ).toMatchObject({ h1: 'Trasteros cerca de Valencia, en {local}', facilityIds: [mislata.id] });
+  });
+
   it('con un solo local la ficha apunta a la portada y no va al sitemap', async () => {
     const owner = await registerVerifiedUser(app, 'areasingle');
     await setTenantFeatureOverride(owner.slug, 'web_premium', true);

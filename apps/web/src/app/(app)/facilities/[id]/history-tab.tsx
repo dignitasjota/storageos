@@ -29,6 +29,8 @@ const FIELD_LABELS: Record<string, string> = {
   contactPhone: 'teléfono',
   contactEmail: 'email',
   videoUrl: 'vídeo',
+  seoTitle: 'título para Google',
+  seoDescription: 'descripción para Google',
   isActive: 'activo',
   ownerId: 'propietario',
   publicSlug: 'dirección web',

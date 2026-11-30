@@ -4,7 +4,9 @@ import {
   areaServedNames,
   cityFromPageSlug,
   dayHoursText,
+  fillAreaContent,
   resolveAreaPages,
+  seoVariablesFor,
   tenantLanguageLinks,
   tenantPageTranslated,
   type AreaPageFaq,
@@ -54,8 +56,23 @@ export async function getCityPage(
   const pages = resolveAreaPages(data.facilities, data.areaPages ?? [], {
     cityPageForSingleFacility: data.cityPageForSingleFacility === true,
   });
-  const page = pages.find((p) => p.slug === city);
-  return page ? { data, page, pages } : null;
+  const found = pages.find((p) => p.slug === city);
+  if (!found) return null;
+  // Variables de dato real del texto propio (F6): los datos de esta página.
+  const page = found.content
+    ? { ...found, content: fillAreaContent(found.content, pageVariables(found)) }
+    : found;
+  return { data, page, pages };
+}
+
+/**
+ * Datos de las variables de una página de zona: el precio más bajo de sus
+ * locales, la zona y, con un solo local (el de la ciudad o el más cercano), su
+ * nombre y su horario. Con varios locales, `{local}` y `{horario}` no tienen
+ * un dato único y se quitan.
+ */
+function pageVariables(page: AreaPage) {
+  return seoVariablesFor(page.facilities, { city: page.name });
 }
 
 /** A dónde lleva la dirección cuando no tiene página propia (un solo local: la portada). */
@@ -166,10 +183,13 @@ export async function buildCityMetadata(
     ? `${head} ${locale === 'en' ? 'from' : 'desde'} ${price}/${locale === 'en' ? 'month' : 'mes'} · ${data.tenantName}`
     : null;
   // Con el precio si cabe (Google corta hacia los 60 caracteres).
+  const sole = page.kind === 'city' && page.facilities.length === 1 ? page.facilities[0] : null;
+  // Sin texto propio de la página, el de la ficha del local (es la misma página, D1).
+  const soleOwn = locale === 'es' ? sole : null;
   const title =
     own?.seoTitle ||
+    soleOwn?.seoTitle ||
     (withPrice && withPrice.length <= 65 ? withPrice : `${head} · ${data.tenantName}`);
-  const sole = page.kind === 'city' && page.facilities.length === 1 ? page.facilities[0] : null;
   const t = createTranslator({
     locale: intlLocaleFor(locale),
     messages: await getPublicWebMessages(locale),
@@ -177,6 +197,7 @@ export async function buildCityMetadata(
   }) as unknown as PublicWebT;
   const description =
     own?.seoDescription ||
+    soleOwn?.seoDescription ||
     // Un solo local en la ciudad: su dirección, tamaños y precio.
     (sole
       ? facilityDescription(t, sole, data.tenantName, locale)
@@ -255,7 +276,11 @@ export async function CityPageBody({
             slug={slug}
             facilitySlug={sole.facility.publicSlug ?? areaPagePath(page.slug)}
             locale={locale}
-            asCityPage={{ path: areaPagePath(page.slug), faqs }}
+            asCityPage={{
+              path: areaPagePath(page.slug),
+              faqs,
+              h1: locale === 'es' ? (page.content?.h1 ?? null) : null,
+            }}
           />
         </TenantSiteChrome>
         <WhatsappFloatButton number={sole.whatsappNumber} facilityName={sole.facility.name} />
