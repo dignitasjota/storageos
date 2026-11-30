@@ -820,6 +820,9 @@ export class LandingService {
         updatedAt: true,
         tags: true,
         webIndexing: true,
+        googleAnalyticsId: true,
+        customDomain: true,
+        customDomainVerifiedAt: true,
       },
     });
     if (!tenant || tenant.deletedAt) {
@@ -864,6 +867,8 @@ export class LandingService {
         suspendedDays: tenant.status === 'suspended' ? this.suspendedDays(tenant) : null,
         mode: tenant.webIndexing as WebIndexingMode,
       }).indexable,
+      googleAnalyticsId: tenant.googleAnalyticsId,
+      customDomain: tenant.customDomainVerifiedAt ? tenant.customDomain : null,
     };
   }
 

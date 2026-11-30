@@ -1,6 +1,6 @@
 'use client';
 
-import { isOpenNow, mapEmbedUrl, WEEKDAYS } from '@storageos/shared';
+import { isOpenNow, mapEmbedUrl, WEEKDAYS, tenantSizeParams } from '@storageos/shared';
 import {
   ArrowRight,
   Bell,
@@ -264,7 +264,6 @@ export function TrstromTemplate({
                         href={whatsapp}
                         target="_blank"
                         rel="noopener noreferrer"
-                        onClick={() => trackEvent('whatsapp_click')}
                         className="inline-flex w-full items-center justify-center rounded-2xl border bg-card px-6 py-4 text-base font-bold transition hover:bg-muted sm:w-auto"
                       >
                         <WhatsAppIcon className="mr-2 h-5 w-5" style={{ color: brand }} />
@@ -783,7 +782,6 @@ export function TrstromTemplate({
               href={whatsapp}
               target="_blank"
               rel="noopener noreferrer"
-              onClick={() => trackEvent('whatsapp_click')}
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-muted px-3 py-3 text-xs font-bold"
             >
               <WhatsAppIcon className="h-4 w-4" style={{ color: brand }} /> WhatsApp
@@ -1085,7 +1083,11 @@ function UnitTypeCard({
         <Link
           href={href}
           onClick={() =>
-            !soldOut && trackEvent('cta_reservar_click', { location: 'unit_card_trstrom' })
+            !soldOut &&
+            trackEvent('cta_reservar_click', {
+              location: 'unit_card_trstrom',
+              ...tenantSizeParams(unit),
+            })
           }
           className="inline-flex w-full items-center justify-center rounded-xl px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:brightness-95"
           style={{ backgroundColor: soldOut ? '#262626' : brand }}

@@ -7,6 +7,7 @@ import {
   recommendStorageUnit,
   type PublicLandingDto,
   type StorageItemCategory,
+  tenantSizeParams,
 } from '@storageos/shared';
 import {
   Archive,
@@ -174,7 +175,7 @@ export function StorageCalculator({
     const name = recommendation?.name ?? null;
     if (name && name !== lastTracked.current) {
       lastTracked.current = name;
-      trackEvent('calculator_recommendation_shown', { unitType: name });
+      trackEvent('calculator_recommendation_shown', { unit_size: name });
     }
   }, [recommendation]);
 
@@ -278,7 +279,12 @@ export function StorageCalculator({
               facilityId: recommendation.facilityId,
               unitTypeId: recommendation.unitTypeId,
             })}
-            onClick={() => trackEvent('cta_reservar_click', { location: 'calculator' })}
+            onClick={() =>
+              trackEvent('cta_reservar_click', {
+                location: 'calculator',
+                ...tenantSizeParams(recommendation),
+              })
+            }
             className={`mt-3 inline-flex h-10 w-full items-center justify-center px-4 text-sm font-semibold text-white shadow transition-opacity hover:opacity-90 ${theme.button} ${upper}`}
             style={{ backgroundColor: brand }}
           >

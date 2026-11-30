@@ -1,6 +1,5 @@
 'use client';
 
-import { redactSecretPaths, type AreaPageLinkDto } from '@storageos/shared';
 import Link from 'next/link';
 import Script from 'next/script';
 import { useLocale, useTranslations } from 'next-intl';
@@ -8,7 +7,10 @@ import { useEffect, useState } from 'react';
 
 import { facilityHref, legalHref } from './i18n/messages';
 
+import type { AreaPageLinkDto } from '@storageos/shared';
+
 import { gaInitScript } from '@/lib/analytics/ga-init';
+import { setTenantAnalyticsActive } from '@/lib/analytics/tenant-track';
 import {
   readTenantConsent,
   TENANT_CONSENT_EVENT,
@@ -16,22 +18,8 @@ import {
   writeTenantConsent,
 } from '@/lib/tenant-consent';
 
-/**
- * Envía un evento de conversión a GA4 (`gtag('event', ...)`). No-op si el
- * tenant no configuró GA4 o el visitante no aceptó la analítica (sin
- * `window.gtag`) — llamar sin comprobar antes es siempre seguro.
- */
-export function trackEvent(name: string, params?: Record<string, string | number | boolean>): void {
-  if (typeof window === 'undefined') return;
-  const w = window as unknown as { gtag?: (...args: unknown[]) => void };
-  // En la firma del contrato, la dirección lleva el enlace secreto: se manda sin él.
-  const location = window.location.href;
-  const clean = redactSecretPaths(location);
-  w.gtag?.('event', name, {
-    ...(params ?? {}),
-    ...(clean !== location ? { page_location: clean } : {}),
-  });
-}
+/** Eventos de GA4 de la web del negocio (`lib/analytics/tenant-track.ts`). */
+export { trackEvent } from '@/lib/analytics/tenant-track';
 
 /** Lo mínimo de la web del tenant para el aviso de cookies y los enlaces legales. */
 export interface TenantSiteRef {
@@ -72,6 +60,12 @@ export function GoogleAnalyticsScript({
     window.addEventListener(CONSENT_EVENT, onChange);
     return () => window.removeEventListener(CONSENT_EVENT, onChange);
   }, [site.tenantSlug]);
+
+  // Los eventos del negocio solo salen con su GA4 cargado y con el permiso dado.
+  // (Una copia sin ID, p. ej. solo por las conversiones de anuncios, no lo toca.)
+  useEffect(() => {
+    if (measurementId) setTenantAnalyticsActive(consent === 'all');
+  }, [consent, measurementId]);
 
   if ((!measurementId && !site.adConversions) || consent === undefined) return null;
   if (consent === 'all') {

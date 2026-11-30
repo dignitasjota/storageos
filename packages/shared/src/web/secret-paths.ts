@@ -7,8 +7,12 @@
 export const SECRET_PATH_SOURCE =
   '/(sign/annex|sign|sepa-mandate|review|waitlist-confirm|unsubscribe|nps|invite|reset-password|verify-email/change|verify-email|security/enrolment|admin/reset-password)/[^/?#]+';
 
-/** Parámetros de la dirección que llevan un secreto (`?token=` del área de clientes). */
-export const SECRET_QUERY_SOURCE = '([?&](?:token|code)=)[^&#]*';
+/**
+ * Parámetros de la dirección que llevan un secreto: `?token=` del área de
+ * clientes, `?hold=` del trastero guardado de la lista de espera (con él se
+ * reserva ese trastero) y `?preview=` de la vista previa de una landing.
+ */
+export const SECRET_QUERY_SOURCE = '([?&](?:token|code|hold|preview)=)[^&#]*';
 
 /** La dirección sin los enlaces secretos. */
 export function redactSecretPaths(url: string): string {

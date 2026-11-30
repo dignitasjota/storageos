@@ -16,10 +16,23 @@ describe('enlaces secretos fuera de la analítica', () => {
       '/portal/consume?token=enlace&x=1',
     );
   });
+  it('quita el trastero guardado y la vista previa de una landing', () => {
+    expect(redactSecretPaths('https://garcia.es/reservar?hold=abc.def&facilityId=1')).toBe(
+      'https://garcia.es/reservar?hold=enlace&facilityId=1',
+    );
+    expect(redactSecretPaths('/book/garcia?utm_source=x&hold=tok')).toBe(
+      '/book/garcia?utm_source=x&hold=enlace',
+    );
+    expect(redactSecretPaths('/promo/verano?preview=eyJ.abc')).toBe('/promo/verano?preview=enlace');
+    expect(redactSecretPaths('/s/garcia/promo/verano?PREVIEW=x#a')).toBe(
+      '/s/garcia/promo/verano?PREVIEW=enlace#a',
+    );
+  });
   it('no toca el resto de páginas', () => {
     expect(redactSecretPaths('/s/garcia/local-norte')).toBe('/s/garcia/local-norte');
     expect(redactSecretPaths('/reservar?utm_source=google')).toBe('/reservar?utm_source=google');
     expect(redactSecretPaths('/blog/signos-de-humedad')).toBe('/blog/signos-de-humedad');
+    expect(redactSecretPaths('/reservar?threshold=1')).toBe('/reservar?threshold=1');
   });
   it('la analítica propia tampoco guarda el enlace', () => {
     expect(normalizeWebPath('/sign/abc123', 'garcia')).toBe('/sign/enlace');

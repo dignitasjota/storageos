@@ -1,5 +1,6 @@
 'use client';
 
+import { tenantSizeParams } from '@storageos/shared';
 import { Clock, CreditCard, Headset, KeyRound, Ruler, ShieldCheck } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -323,7 +324,10 @@ export function OnePageTemplate({
                                 waitlist: true,
                               })}
                               onClick={() =>
-                                trackEvent('waitlist_notify_click', { location: 'sizes_onepage' })
+                                trackEvent('waitlist_notify_click', {
+                                  location: 'sizes_onepage',
+                                  ...tenantSizeParams(unitType),
+                                })
                               }
                               className="mt-1 inline-block text-sm font-medium underline-offset-2 hover:underline"
                               style={{ color: brand }}
@@ -338,7 +342,10 @@ export function OnePageTemplate({
                               unitTypeId: unitType.unitTypeId,
                             })}
                             onClick={() =>
-                              trackEvent('cta_reservar_click', { location: 'sizes_onepage' })
+                              trackEvent('cta_reservar_click', {
+                                location: 'sizes_onepage',
+                                ...tenantSizeParams(unitType),
+                              })
                             }
                             className="mt-3 inline-flex h-9 items-center rounded-md px-4 text-sm font-medium text-white"
                             style={{ backgroundColor: brand }}

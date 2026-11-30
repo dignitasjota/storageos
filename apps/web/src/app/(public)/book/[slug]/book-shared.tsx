@@ -3,6 +3,8 @@
 import {
   FIRST_PAYMENT_MONTHS,
   bookCentroFromPath,
+  tenantAvailabilityParams,
+  tenantSizeParams,
   trafficSourceToUtm,
   type FirstPaymentMonths,
 } from '@storageos/shared';
@@ -238,7 +240,21 @@ export function BookPageBody({
     if (startedRef.current.has(k)) return;
     startedRef.current.add(k);
     trackWebEvent(slug, 'booking_start', undefined, { facilityId, unitTypeId });
-  }, [slug, facilityId, unitTypeId]);
+    // En Google Analytics, con el nombre del tamaño (sin él no se sabe cuál fue).
+    // Si viene ya elegido en la dirección, se espera a que cargue GA4.
+    const size = data?.facilities
+      .find((f) => f.id === facilityId)
+      ?.unitTypes.find((ut) => ut.id === unitTypeId);
+    trackEvent('size_selected', { place: 'booking', ...tenantSizeParams(size) }, { wait: true });
+  }, [slug, facilityId, unitTypeId, data]);
+
+  // Tamaños y precios a la vista: una vez por página (espera a que cargue GA4).
+  const availabilitySent = useRef(false);
+  useEffect(() => {
+    if (!data || availabilitySent.current) return;
+    availabilitySent.current = true;
+    trackEvent('availability_viewed', tenantAvailabilityParams(data.facilities), { wait: true });
+  }, [data]);
 
   // Email-first: en cuanto el visitante deja un email válido, guardamos un lead
   // (best-effort, sin bloquear) para no perderlo si abandona antes de completar.

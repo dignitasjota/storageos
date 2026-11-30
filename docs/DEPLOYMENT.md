@@ -3811,3 +3811,28 @@ Sexta PR de la fase 1 del plan de SEO de las webs de los negocios (`docs/SEO_WEB
 **Rollback**: revertir el commit. No hay datos que deshacer; Google tardará unas semanas en volver a tratar las versiones inglesas como propias.
 
 **Pendiente (no entra en esta PR)**: que el negocio escriba sus textos en inglés (idiomas por negocio, la alternativa de D6) y pasar `<html lang>` al servidor si un día el layout raíz se parte por zonas.
+
+## 227. Webs de negocios: eventos de GA4 (fase 4, PR 15)
+
+Primera PR de la fase 4 del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, B14 y la parte de los negocios de F7). **Sin migraciones ni variables nuevas.** No toca la web de TrasterOS (eso fue la PR 16, §223). Todo sigue saliendo **solo si el negocio tiene GA4 y el visitante pulsó «Aceptar todas»**, y sin datos personales: los textos pasan por `safeEventLabel` (fuera emails y números de seis cifras o más, como un teléfono o un documento) y la página va sin enlaces secretos.
+
+- **Llamar y WhatsApp desde un solo sitio**: `AttributionRecorder` (montado en todas las páginas de la web y en la reserva) mira el enlace pulsado y manda `phone_click` o `whatsapp_click` con `contact_method` (`phone` / `whatsapp`). Antes solo algunas plantillas mandaban `whatsapp_click` y nadie mandaba la llamada. El nombre y los parámetros salen de `tenantContactEvent` (shared); se quitan las llamadas sueltas de las plantillas para no contar dos veces.
+- **Pago completado en la vuelta de Redsys y Bizum**: `/pay/redsys/ok` carga el GA4 del negocio (con su aviso de cookies si aún no eligió) y manda `payment_completed` con `payment_method` (`card`, `bizum` o `redsys` si el TPV ofreció las suyas) y `payment_provider: redsys`. Ni importe, ni factura, ni número de operación. Una recarga o volver atrás no lo repiten. El pago con tarjeta por Stripe en la firma manda el mismo evento con `payment_provider: stripe`, y `payment_redirect` (salida al TPV) usa los mismos parámetros.
+- **La vuelta de Redsys es en la web del negocio**: `DS_MERCHANT_URLOK`/`URLKO` usan su dominio propio verificado si lo tiene (antes, siempre `trasteros.pro`), donde está el permiso de cookies del visitante, y llevan `&m=card|bizum`. La marca pública (`GET /public/landing/brand/:slug`) añade `googleAnalyticsId` y `customDomain`.
+- **Tamaño con nombre**: `size_selected` (`unit_size`, `place: booking`) al elegir local y tamaño en la reserva, y `unit_size` en los clics de «Reservar este tamaño» y «Avísame» de todas las plantillas, `/precios`, el blog y la calculadora (`calculator_recommendation_shown` pasa de `unitType` a `unit_size`).
+- **Disponibilidad vista**: `availability_viewed` (`facility_count`, `size_count`, `sizes_available`) una vez cuando la reserva enseña los tamaños y precios.
+- **`?hold=` y `?preview=` no llegan a GA4**: se cambian por `enlace` como `?token=` (`SECRET_QUERY_SOURCE`), en la carga de GA4 y en cada evento. Con `?hold=` se reserva el trastero guardado de la lista de espera.
+- Los eventos solo van al GA4 del negocio: si `gtag` es el de la web de TrasterOS (al llegar navegando desde ella) o el visitante retiró el permiso en esa visita, no se mandan.
+
+**Qué comprobar tras desplegar** (en GUÁRDALO, `guardalobox.es`, con la vista de depuración de GA4: Administrar → DebugView, abriendo la web con la extensión Google Analytics Debugger o con `?_dbg=1` según la configuración de la propiedad):
+
+1. Aceptar todas las cookies. Pulsar el teléfono y el botón de WhatsApp (cabecera, portada y barra del móvil): llegan `phone_click` y `whatsapp_click` con `contact_method`, **uno** por clic, sin el número.
+2. «Reservar este tamaño» en la portada o en `/precios`: `cta_reservar_click` con `unit_size`. En la reserva: `availability_viewed` al cargar y `size_selected` con el tamaño al elegirlo.
+3. Abrir `https://guardalobox.es/reservar?hold=prueba`: en DebugView, `page_location` lleva `hold=enlace`.
+4. Un pago de prueba con Bizum o tarjeta por Redsys: vuelve a `https://guardalobox.es/pay/redsys/ok?t=…&m=…` y llega `payment_completed` con `payment_method`. Recargar la página no lo repite.
+5. Con «Solo necesarias» no llega nada a GA4.
+6. En GA4, marcar como conversión (evento clave) `phone_click`, `whatsapp_click` y `payment_completed`, y crear las dimensiones personalizadas `unit_size`, `contact_method` y `payment_method` (ámbito evento) para verlas en los informes.
+
+**Rollback**: revertir el commit. No hay datos que deshacer. Los pagos que estén en el TPV al desplegar vuelven a la dirección con la que salieron.
+
+**Pendiente (no entra en esta PR)**: medir el pago desde el área de clientes (no carga el GA4 del negocio) y los clics de email y «cómo llegar» en GA4 (la medición propia ya los cuenta).

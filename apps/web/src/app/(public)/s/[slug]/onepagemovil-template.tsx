@@ -1,5 +1,6 @@
 'use client';
 
+import { tenantSizeParams } from '@storageos/shared';
 import {
   CalendarCheck,
   Cctv,
@@ -851,7 +852,11 @@ function UnitCardView({
       <Link
         href={href}
         onClick={() =>
-          !soldOut && trackEvent('cta_reservar_click', { location: 'unit_card_onepagemovil' })
+          !soldOut &&
+          trackEvent('cta_reservar_click', {
+            location: 'unit_card_onepagemovil',
+            ...tenantSizeParams(unit),
+          })
         }
         className="mt-4 inline-flex h-11 items-center justify-center rounded-full text-sm font-semibold text-white"
         style={{ backgroundColor: soldOut ? '#525252' : brand }}

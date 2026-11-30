@@ -258,10 +258,22 @@ export class RedsysService {
     }, tenantId);
     const order = orderRow.order;
 
-    const webBase = this.config.get('WEB_BASE_URL', { infer: true });
-    const tenantSlug =
-      (await this.admin.tenant.findUnique({ where: { id: tenantId }, select: { slug: true } }))
-        ?.slug ?? '';
+    const tenantRow = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { slug: true, customDomain: true, customDomainVerifiedAt: true },
+    });
+    const tenantSlug = tenantRow?.slug ?? '';
+    // La vuelta del pago, en la web del negocio (su dominio propio si lo tiene):
+    // ahí está el permiso de cookies del visitante y su Google Analytics mide el
+    // pago. `m` = cómo se pagó (tarjeta o Bizum), sin datos de la operación.
+    const webBase =
+      tenantRow?.customDomain && tenantRow.customDomainVerifiedAt
+        ? `https://${tenantRow.customDomain}`
+        : this.config.get('WEB_BASE_URL', { infer: true });
+    const returnMethod = orderRow.saveCard ? 'card' : orderRow.payMethod;
+    const returnQuery = `t=${encodeURIComponent(tenantSlug)}${
+      returnMethod === 'card' || returnMethod === 'bizum' ? `&m=${returnMethod}` : ''
+    }`;
     const apiBase = this.config.get('API_BASE_URL', { infer: true });
     const merchantParams: Record<string, string> = {
       // El importe SIEMPRE es el de `orderRow` (no el `amountCents` recién
@@ -276,8 +288,8 @@ export class RedsysService {
       DS_MERCHANT_TERMINAL: cfg.terminal,
       DS_MERCHANT_MERCHANTURL: `${apiBase}/webhooks/redsys`,
       // Con el negocio en la dirección: la página de vuelta lleva su marca.
-      DS_MERCHANT_URLOK: `${webBase}/pay/redsys/ok?t=${encodeURIComponent(tenantSlug)}`,
-      DS_MERCHANT_URLKO: `${webBase}/pay/redsys/ko?t=${encodeURIComponent(tenantSlug)}`,
+      DS_MERCHANT_URLOK: `${webBase}/pay/redsys/ok?${returnQuery}`,
+      DS_MERCHANT_URLKO: `${webBase}/pay/redsys/ko?${returnQuery}`,
       // El borrador de una reserva aún no tiene número: «Primer pago».
       DS_MERCHANT_PRODUCTDESCRIPTION: (pendingDraft
         ? extraNumbers.length
