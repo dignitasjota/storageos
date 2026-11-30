@@ -3481,7 +3481,7 @@ Segunda PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, de
 
 **Rollback**: no hay migración destructiva ni se borran datos. Poner el tenant en `on` o `auto` devuelve el comportamiento de la regla; revertir el commit deja la columna sin uso y todo vuelve a como estaba. Google tarda en reflejar los cambios de `noindex` y de sitemap.
 
-## 215. Web del SaaS: higiene SEO (fase 1, PR 7)
+## 214. Web del SaaS: higiene SEO (fase 1, PR 7)
 
 Séptima PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, sección 3.2). Solo afecta a la web de trasteros.pro (la plataforma). No toca los negocios (`/s/…`, `/book/…`, subdominios ni dominios propios), ni títulos o precios del SaaS, ni el blog, ni los textos legales, ni ninguna URL pública existente.
 
@@ -3502,7 +3502,7 @@ Séptima PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, s
 
 **Rollback**: son cambios de cabeceras, metadatos, la página 404 y el consentimiento del navegador; no hay migraciones ni datos. Revertir los cinco commits de la PR devuelve el comportamiento anterior.
 
-## 214. SEO web: subdominios de la plataforma (fase 1, PR 5)
+## 215. SEO web: subdominios de la plataforma (fase 1, PR 5)
 
 Quinta PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, decisión D4 y punto B5). Cada negocio tiene su dirección `<identificador>.trasteros.pro`, que **no se indexa**. Si el negocio tiene dominio propio verificado, esa dirección le redirige (308) a su dominio. Las direcciones antiguas `trasteros.pro/s/<identificador>` redirigen al mismo sitio.
 
@@ -3545,6 +3545,41 @@ El DNS comodín `*.trasteros.pro` ya apunta al servidor, pero el certificado no 
 - Base de datos: la columna `subdomain_ready_at` queda sin uso; no hace falta migración inversa.
 - Google tardará en reflejar los cambios de `noindex` y de sitemap.
 
+## 216. Web del SaaS: blog y calculadora (fase 3, PR 12)
+
+Duodécima PR de la fase 3 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, puntos F4 y M10): el blog de trasteros.pro y la calculadora de rentabilidad. Solo afecta a la web de TrasterOS; no toca los negocios, la portada ni las páginas legales.
+
+- **Migraciones**:
+  - `20270402100000_platform_blog_author`: añade `platform_blog_posts.author_name` (texto, opcional). Si está vacío no se enseña ningún autor.
+  - `20270402110000_platform_blog_slug_redirects`: tabla global `platform_blog_slug_redirects` (`old_slug` único, `target_id` con borrado en cascada) con `REVOKE` para `storageos_app`, como el resto de tablas globales. Sin datos.
+- **Direcciones antiguas**: al cambiar la dirección de una entrada, la antigua queda registrada y responde 308 a la nueva (`GET /v1/platform-blog/<antigua>/redirect` devuelve la actual; la web hace el 308 con `permanentRedirect`). Reglas:
+  - Si la entrada destino está despublicada, la antigua da 404 (no redirige a una página que tampoco se ve). Al volver a publicarla, vuelve a redirigir.
+  - Una entrada nueva que toma una dirección antigua deja de redirigir a otra.
+  - Borrar la entrada borra sus redirecciones.
+- **Autor y fechas**: la entrada enseña «Por <autor>» (si lo hay), «Publicada el …» y «Actualizada el …» solo si la última modificación cae en otro día (hora de Madrid). El campo autor está en el panel admin → Blog de TrasterOS.
+- **Sitemap**: solo entradas publicadas, con `lastmod` = última modificación (antes, la fecha de publicación).
+- **Calculadora** (`/calculadora-rentabilidad-trasteros`): ejemplo resuelto con cifras inventadas, marcadas como tales en la página (40 trasteros a 80 € sin IVA y 1.400 € de gastos al mes; tres escenarios de ocupación y el punto de equilibrio). Las cuentas salen de código, no están escritas a mano. Enlace a la guía «Cómo montar un negocio de trasteros» **solo si está publicada**; si no, enlaza al blog.
+
+### Qué comprobar tras desplegar
+
+1. Migraciones aplicadas (`migrate deploy`, como el resto).
+2. En el panel admin → Blog de TrasterOS, editar una entrada publicada, cambiar la dirección y guardar. Abrir la dirección antigua en `https://trasteros.pro/blog/<antigua>`: debe responder 308 a la nueva.
+3. `https://trasteros.pro/sitemap.xml`: las entradas publicadas con su `lastmod`; ninguna borrador.
+4. Una entrada con autor: «Por …» en la cabecera y `author` en el JSON-LD.
+5. `https://trasteros.pro/calculadora-rentabilidad-trasteros`: ejemplo con la tabla y el texto «cifras inventadas». Sin la guía publicada, el enlace va al blog.
+6. Las cuatro guías siguen en borrador: no aparecen en el blog ni en el sitemap hasta su revisión editorial.
+
+### Pendiente (no entra en esta PR)
+
+- **Categorías**: el panel no tiene campo para ellas; se decide después.
+- **Vista previa del borrador en su dirección pública**: el editor ya tiene la vista previa del Markdown; una URL privada para ver un borrador como lo vería el lector queda para después.
+- **Programación de publicaciones**: no se hace.
+
+### Rollback
+
+- Código: revertir la PR. Las direcciones antiguas dejarían de redirigir (404 como antes).
+- Base de datos: no hace falta quitar nada para revertir el código. Si se quiere borrar del todo, una migración nueva con `DROP TABLE platform_blog_slug_redirects` y `ALTER TABLE platform_blog_posts DROP COLUMN author_name` (nunca editar las migraciones ya aplicadas).
+
 ## 217. Web del SaaS: textos comerciales (fase 2, PR 8)
 
 Corrige lo que la web de trasteros.pro prometía y el producto no cumple (informe de SEO, anexo C), según la decisión D10: lo que depende de un plan o de un complemento se marca con asterisco (\*) y la misma página explica que son complementos de pago aparte. Solo cambian textos y presentación; no hay migraciones ni cambios de API.
@@ -3575,7 +3610,7 @@ Corrige lo que la web de trasteros.pro prometía y el producto no cumple (inform
 - **Precio de los complementos**: si el panel admin cambia un precio, la web no lo refleja hasta que exista el endpoint público (ver 11).
 - **Blog, comparativas y páginas de negocio**: fuera del alcance de esta PR.
 
-## 216. SEO web: landing de ciudad con un solo local (fase 1, PR 4)
+## 218. SEO web: landing de ciudad con un solo local (fase 1, PR 4)
 
 Cuarta PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, decisión D1 y punto B7). Un negocio con un solo local puede tener su página de ciudad propia (`/trasteros-en-<ciudad>`) como página con reserva, en vez de que esa dirección redirija a la portada. Es una opción **por negocio** y viene **apagada**: no cambia ninguna URL de nadie hasta que el super admin la enciende.
 
@@ -3604,7 +3639,7 @@ Cuarta PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, dec
 
 **No cubierto por los tests automáticos**: la redirección 308 y la canónica de las páginas de la web (Next.js) se comprueban a mano tras el despliegue, con los pasos de arriba. Los tests e2e cubren la API (qué página es cada una y qué sale en el sitemap) y las unitarias, la regla compartida.
 
-## 217. Nota de estrellas en los datos estructurados (fase 2, B8)
+## 219. Nota de estrellas en los datos estructurados (fase 2, B8)
 
 Punto B8 de `docs/SEO_WEBS_PLAN.md`: la nota de estrellas (`aggregateRating`) de la web de cada negocio sale de todas sus valoraciones enviadas con estrellas, no de una selección.
 
@@ -3625,7 +3660,7 @@ Punto B8 de `docs/SEO_WEBS_PLAN.md`: la nota de estrellas (`aggregateRating`) de
 
 **No cubierto por los tests automáticos**: el JSON-LD real en el HTML (lo comprueban los e2e solo a nivel de API: `GET /public/landing/...` devuelve `aggregateRating`). Se valida a mano con la comprobación de los pasos de arriba y la herramienta de resultados enriquecidos de Google.
 
-## 217. Webs de negocios: ficha y zonas (fase 2, PR 9)
+## 220. Webs de negocios: ficha y zonas (fase 2, PR 9)
 
 Novena PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, fase 2). Cambia la presentación de la ficha de local, de las zonas y la cabecera de las plantillas. **Sin migraciones ni variables nuevas.** No toca la web de TrasterOS ni el banner.
 
@@ -3645,7 +3680,7 @@ Novena PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, 
 
 **Pendiente (no entra en esta PR)**: `aggregateRating` con las reseñas que el negocio escoge (B8, decisión del dueño); los ejemplos de capacidad finos de Cabe (1, 1,5 y 2,1 m² con el mismo texto, M3); los botones del pie y de contenido de las plantillas (B10, solo se cambió la cabecera); la página de Valencia (D11, la decide el dueño con datos ciertos).
 
-## 218. Baja solicitada con pago manual
+## 221. Baja solicitada con pago manual
 
 El tenant que paga el plan a mano (transferencia o efectivo) puede pedir la baja desde **Configuración → Suscripción**. No se da de baja al instante: sigue activo hasta el fin del periodo ya pagado. Si paga antes de esa fecha, la petición se anula sola; si la retira, sigue como antes. Los tenants de Stripe (cancelan en el portal de Stripe), de SEPA o Redsys, los exentos y los de prueba no pueden usarla. Los extras no cambian.
 
@@ -3672,7 +3707,7 @@ Cambios:
 - Base de datos: las columnas quedan sin uso; no hace falta migración inversa (`ALTER TABLE tenant_subscriptions DROP COLUMN cancel_requested_at, DROP COLUMN cancel_request_reason;` si se quiere limpiar).
 - Si el cron ya dio de baja a algún tenant por error, hay que devolverlo a mano desde su ficha en el panel admin: el cron solo actúa sobre peticiones pendientes, así que no vuelve a tocarlo.
 
-## 219. Blog del negocio: autor, categorías y fecha (fase 3, PR 11)
+## 222. Blog del negocio: autor, categorías y fecha (fase 3, PR 11)
 
 Undécima PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, fase 3). Cambia cómo se ve el blog del negocio y lo que sabe Google de cada entrada. No cambia ninguna dirección ni ningún dato existente.
 
@@ -3696,7 +3731,7 @@ Undécima PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md
 
 **Pendiente (no entra en esta PR)**: el blog de TrasterOS (F4) y las páginas de categoría (no se han pedido). La fecha de «actualizado» no se enseña en la página; solo va en los datos estructurados (`dateModified`).
 
-## 220. Web del SaaS: eventos de GA4 (fase 4, PR 16)
+## 223. Web del SaaS: eventos de GA4 (fase 4, PR 16)
 
 Decimosexta PR del plan de SEO (`docs/SEO_WEBS_PLAN.md`, fase 4, F7 en su parte de la web de TrasterOS). Solo afecta a trasteros.pro; las webs de los negocios no cambian. Sin migración ni variables nuevas.
 
@@ -3726,3 +3761,30 @@ Ningún evento lleva email, nombre, empresa, teléfono ni enlaces: los parámetr
 **A vigilar**: GA4 cuenta las navegaciones dentro de la web («Cambios de página basados en el historial» de la medición mejorada) y puede usar como página de origen la dirección anterior tal cual. Comprobar en DebugView que el `page_view` de `/dashboard` tras verificar no lleva el token en `page_referrer`; si lo lleva, desactivar esa opción en GA4 → Flujos de datos → Medición mejorada.
 
 **Rollback**: revertir el commit; no hay datos que deshacer.
+
+## 224. Webs de negocios: /precios y /contacto propios (fase 1, PR 3)
+
+Tercera PR de la fase 1 del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, D2, B6 y lo que quedaba de B8). **Sin migraciones ni variables nuevas.** No toca la web de TrasterOS.
+
+- **`/precios` y `/contacto` con contenido propio (D2, B6)**: hasta ahora eran la portada bajando sola a una sección (casi la misma página que `/`). Ahora son páginas propias, con la cabecera y el pie de la plantilla del negocio (código común: valen para todas las plantillas):
+  - `/precios`: H1 «Precios de trasteros en <ciudad>», un texto hecho con sus datos (tamaños, m², precios, precio por m², cuántos tamaños quedan libres), cada local con sus tamaños de menor a mayor (m², precio al mes con el **IVA real del tipo**, «Exento de IVA» en viviendas, libres / «¡Quedan N!» / agotado, fianza si el tamaño la tiene) y «Reservar este tamaño» o «Avísame cuando haya», la promoción activa si la hay y las preguntas de precio que se pueden responder con datos (cuánto cuesta, IVA, fianza y su devolución, baja, agotados). Una pregunta sin su dato no sale: sin fianza en ningún tamaño no se habla de fianza; con viviendas no se dan las condiciones del contrato de trastero (`packages/shared/src/web/prices-page.ts`).
+  - `/contacto`: H1 «Contacta con <negocio>», cada local con dirección, teléfono, email, horario, mapa y cómo llegar, el botón de WhatsApp si el negocio lo tiene y el formulario si tiene la sección de contacto activa.
+  - Siguen existiendo solo en el dominio propio y en el subdominio del negocio (en `trasteros.pro/s/<slug>/precios` dan 404, como antes), con su canónica a sí mismas y en el sitemap del dominio. Los textos SEO propios (`webSeo.pricesTitle`, etc.) siguen mandando.
+  - Antes llevaban siempre `index`; ahora la misma decisión de indexación que la portada (D3/D4: subdominio, negocio sin indexar o de baja → `noindex`).
+  - Datos estructurados: el local es el **mismo nodo** que en la portada y su ficha (mismo `@id`) y aquí se le añade su `OfferCatalog` (en `/precios`) o su `contactPoint` (en `/contacto`), con `WebPage`/`ContactPage`, miga de pan y `FAQPage` con las preguntas que se ven.
+- **La landing manda dos datos más**: la fianza de cada tamaño (`unitTypes[].depositAmount`, la que pide la reserva online) y las condiciones del contrato de trastero que ya publican sus condiciones generales (`rentalConditions`: baja a final de mes y días para devolver la fianza).
+- **B8 (lo que faltaba)**: el `SelfStorage` de la portada añade `currenciesAccepted` y las características del local (`amenityFeature`), igual que su ficha. La foto (`image`) ya iba desde la PR 9.
+
+**Aviso a quien tenga anuncios**: las direcciones no cambian (`/precios` y `/contacto` siguen funcionando), pero ya no enseñan la portada entera: enseñan la tabla de precios o los datos de contacto. Si un anuncio contaba con ver toda la portada, conviene revisarlo.
+
+**Qué comprobar tras desplegar** (en GUÁRDALO, `guardalobox.es`):
+
+1. `https://guardalobox.es/precios`: H1 con la ciudad, el texto con precios y m², la lista de tamaños con su precio con IVA, la fianza donde la haya, «Reservar este tamaño» (lleva a la reserva con ese local y tamaño) y las preguntas de precio. Ya no baja sola a mitad de la portada.
+2. `https://guardalobox.es/contacto`: los datos de cada local con el mapa y el horario, y el formulario si la sección está activa.
+3. Código fuente de las dos: `<link rel="canonical">` a sí mismas, el `SelfStorage` con el mismo `@id` que la portada y `hasOfferCatalog` o `contactPoint`.
+4. `https://guardalobox.es/sitemap.xml` sigue listando `/precios` y `/contacto`; `https://guardalobox.es/l/en/precios` en inglés.
+5. En Search Console, pedir la indexación de `/precios` y `/contacto`.
+
+**Rollback**: revertir el commit. No hay datos que deshacer.
+
+**Pendiente (no entra en esta PR)**: la página de Valencia (D11), el inglés del blog (PR 6), el H1 editable por el negocio y el preaviso de baja en días (es por contrato, no un dato del negocio).

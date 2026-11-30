@@ -366,7 +366,13 @@ export class LandingService {
       }),
       this.admin.unitType.findMany({
         where: { tenantId: tenant.id, isActive: true },
-        select: { id: true, name: true, defaultPriceMonthly: true, propertyKind: true },
+        select: {
+          id: true,
+          name: true,
+          defaultPriceMonthly: true,
+          defaultDepositAmount: true,
+          propertyKind: true,
+        },
       }),
       this.admin.unit.groupBy({
         by: ['facilityId', 'unitTypeId'],
@@ -525,8 +531,15 @@ export class LandingService {
               minPriceByFacilityType.get(`${f.id}:${t.id}`) ?? Number(t.defaultPriceMonthly),
             taxRate: rentTax(t.propertyKind).taxRate,
             areaM2: areaByFacilityType.get(`${f.id}:${t.id}`) ?? null,
+            // La fianza que pide la reserva online (`/precios` la enseña).
+            depositAmount: Number(t.defaultDepositAmount),
           })),
       })),
+      // Las mismas que dicen sus condiciones generales (`/precios`).
+      rentalConditions: {
+        moveOutEndOfMonth: tenant.moveOutEndOfMonth,
+        depositReturnDays: tenant.depositReturnDays,
+      },
     };
   }
 

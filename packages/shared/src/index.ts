@@ -46,6 +46,7 @@ export * from './web/unit-type-sizes';
 export * from './web/area-pages';
 export * from './web/search-console';
 export * from './web/tenant-facing';
+export * from './web/prices-page';
 export * from './web/secret-paths';
 export * from './web/platform-events';
 export * from './web/legal';

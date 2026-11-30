@@ -5,7 +5,7 @@ import {
   tenantPageUrl,
 } from '@storageos/shared';
 import { notFound, redirect } from 'next/navigation';
-import { NextIntlClientProvider } from 'next-intl';
+import { createTranslator, NextIntlClientProvider } from 'next-intl';
 
 import { CabeTemplate } from './cabe-template';
 import { CorporateTemplate } from './corporate-template';
@@ -16,7 +16,6 @@ import { localBusinessFields, localOffers } from './local-business-ld';
 import { OnePageTemplate } from './onepage-template';
 import { OnePageMovilTemplate } from './onepagemovil-template';
 import { formatPrice, grossPrice, priceRangeString } from './price-format';
-import { ScrollToSection } from './scroll-to-section';
 import { LandingTemplate } from './templates';
 import { TenantWebChrome } from './tenant-web-chrome';
 import { TrstromTemplate } from './trstrom-template';
@@ -77,14 +76,30 @@ export function siteUrl(): string {
   ).replace(/\/$/, '');
 }
 
+/** Base de los `@id` del JSON-LD de la web del negocio (la misma en todas sus páginas). */
+export function ldBaseUrl(data: Pick<PublicLandingDto, 'customDomain'>, slug: string): string {
+  return data.customDomain ? `https://${data.customDomain}` : `${siteUrl()}/s/${slug}`;
+}
+
+/** `@id` del local: el de su ficha (`<ficha>#local`), o uno propio si no tiene ficha. */
+export function facilityLdId(base: string, f: PublicLandingDto['facilities'][number]): string {
+  return f.publicSlug ? `${base}/${f.publicSlug}#local` : `${base}#local-${f.id}`;
+}
+
 /**
  * Datos estructurados de la landing: `Organization` (con `aggregateRating`/
  * `review` reales de los testimonios NPS) + `WebSite` + un `SelfStorage` por
  * local + `FAQPage` si hay preguntas publicadas. Un `@graph` enlazado por
  * `@id`, no un array suelto.
  */
-export function buildLandingJsonLd(data: PublicLandingDto, slug: string, locale: PublicWebLocale) {
-  const base = data.customDomain ? `https://${data.customDomain}` : `${siteUrl()}/s/${slug}`;
+export function buildLandingJsonLd(
+  data: PublicLandingDto,
+  slug: string,
+  locale: PublicWebLocale,
+  /** Nombre de cada característica del local (24 h, climatizado…) en el idioma de la página. */
+  featureName?: (key: string) => string,
+) {
+  const base = ldBaseUrl(data, slug);
   const orgId = `${base}/#organization`;
 
   // Nota del negocio: todas sus valoraciones con estrellas (null si hay menos de 5).
@@ -143,13 +158,24 @@ export function buildLandingJsonLd(data: PublicLandingDto, slug: string, locale:
     const offers = localOffers(f, locale);
     return {
       '@type': 'SelfStorage',
-      '@id': pageUrl ? `${pageUrl}#local` : `${base}#local-${f.id}`,
+      '@id': facilityLdId(base, f),
       name: `${data.tenantName} — ${f.name}`,
       parentOrganization: { '@id': orgId },
       ...(f.imageUrls.length > 0 ? { image: f.imageUrls } : {}),
       ...(pageUrl ? { url: pageUrl } : {}),
       ...localBusinessFields(f),
       ...(priceRange ? { priceRange } : {}),
+      currenciesAccepted: 'EUR',
+      // Las mismas características que dice la ficha del local (mismo `@id`).
+      ...(featureName && f.features.length > 0
+        ? {
+            amenityFeature: f.features.map((key) => ({
+              '@type': 'LocationFeatureSpecification',
+              name: featureName(key),
+              value: true,
+            })),
+          }
+        : {}),
       ...(offers.length > 0 ? { makesOffer: offers } : {}),
     };
   });
@@ -241,7 +267,16 @@ export async function buildLandingMetadata(
     : subdomain
       ? tenantSubdomainOrigin(slug)
       : `/s/${slug}`;
-  if (section) return sectionMetadata(data, base, where, section, locale);
+  if (section) {
+    return sectionMetadata(
+      data,
+      base,
+      where,
+      section,
+      locale,
+      await tenantRobots(slug, true, subdomain),
+    );
+  }
   // Con dominio propio activo, el canonical apunta a él (versión canónica);
   // así la ruta `/s/<slug>` de la plataforma no compite por SEO.
   const canonical = locale === 'en' ? tenantPageUrl(base, 'l/en') : tenantPageUrl(base);
@@ -270,8 +305,9 @@ export async function buildLandingMetadata(
 }
 
 /**
- * Título y descripción propios de `/precios` y `/contacto` (direcciones fijas
- * para campañas) con su propia canónica; el contenido es la web de una página.
+ * Título y descripción propios de `/precios` y `/contacto` (SEO web D2): páginas
+ * con contenido propio y canónica a sí mismas. Los textos SEO que escribió el
+ * negocio mandan; si no, los generados con sus datos.
  */
 function sectionMetadata(
   data: PublicLandingDto,
@@ -279,6 +315,8 @@ function sectionMetadata(
   where: string,
   section: LandingSection,
   locale: PublicWebLocale,
+  /** La misma decisión de indexación que la portada (D3/D4). */
+  robots: { index: boolean; follow: boolean },
 ): Metadata {
   const prices = priceRangeString(
     data.facilities.flatMap((f) => f.unitTypes),
@@ -301,7 +339,9 @@ function sectionMetadata(
         ? `Sizes and prices of ${data.tenantName}'s storage units${inWhere}${
             prices ? ` (${prices})` : ''
           }, VAT included. Book online in minutes.`
-        : `Contact ${data.tenantName}${inWhere}: phone, address, opening hours and form.`;
+        : `Contact ${data.tenantName}${inWhere}: phone, address and opening hours${
+            data.contactEnabled ? ', and a contact form' : ''
+          }.`;
   } else {
     const en = where ? ` en ${where}` : '';
     title =
@@ -314,7 +354,9 @@ function sectionMetadata(
         ? `Tamaños y precios de los trasteros de ${data.tenantName}${en}${
             prices ? ` (${prices})` : ''
           }, con IVA incluido. Reserva online en minutos.`
-        : `Contacta con ${data.tenantName}${en}: teléfono, dirección, horario y formulario. Te respondemos lo antes posible.`;
+        : `Contacta con ${data.tenantName}${en}: teléfono, dirección y horario${
+            data.contactEnabled ? ', y formulario para escribirnos' : ''
+          }.`;
   }
   const description = customDescription ?? generatedDescription;
   const path = locale === 'en' ? `/l/en/${section}` : `/${section}`;
@@ -330,13 +372,14 @@ function sectionMetadata(
         'x-default': `${base}/${section}`,
       },
     },
-    robots: { index: true, follow: true },
+    robots,
     openGraph: {
       title,
       description,
       type: 'website',
       siteName: data.tenantName,
       locale: locale === 'en' ? 'en_GB' : 'es_ES',
+      url: `${base}${path}`,
     },
     twitter: { card: 'summary_large_image', title, description },
   };
@@ -347,16 +390,7 @@ function sectionMetadata(
  * lo comparten la ruta por defecto (`/s/[slug]`, español) y la ruta con
  * segmento de idioma (`/s/[slug]/l/[locale]`).
  */
-export async function LandingPageBody({
-  slug,
-  locale,
-  section,
-}: {
-  slug: string;
-  locale: PublicWebLocale;
-  /** `/precios` o `/contacto`: la misma web, bajando sola a esa sección. */
-  section?: LandingSection;
-}) {
+export async function LandingPageBody({ slug, locale }: { slug: string; locale: PublicWebLocale }) {
   const full = await getLanding(slug);
   if (!full) notFound();
   // El texto de las páginas de zona no viaja al navegador (solo sus enlaces).
@@ -380,14 +414,18 @@ export async function LandingPageBody({
 
   // Datos estructurados: Organization+AggregateRating/Review reales, WebSite,
   // un SelfStorage por local y FAQPage si hay preguntas publicadas.
-  const jsonLd = buildLandingJsonLd(data, slug, locale);
   const messages = await getPublicWebMessages(locale);
+  const tFeatures = createTranslator({
+    locale: intlLocaleFor(locale),
+    messages,
+    namespace: 'publicWeb.features',
+  }) as unknown as (key: string) => string;
+  const jsonLd = buildLandingJsonLd(data, slug, locale, (key) => tFeatures(key));
 
   return (
     <NextIntlClientProvider locale={intlLocaleFor(locale)} messages={messages}>
       <HtmlLang locale={locale} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }} />
-      {section && <ScrollToSection section={section} />}
       {data.webTemplate === 'onepage' ? (
         // Plantilla «una página»: autocontenida (trae su propio menú + pie).
         <OnePageTemplate data={data} locale={locale} />

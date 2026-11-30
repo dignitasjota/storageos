@@ -44,6 +44,26 @@ export async function fetchPlatformBlogPost(
   return (await res.json()) as PublicPlatformBlogPostDto;
 }
 
+/**
+ * Dirección actual de una entrada a la que se llega por una dirección antigua,
+ * o null si no hay redirección. Caída de la API → error (5xx, no 404).
+ */
+export async function fetchPlatformBlogRedirect(slug: string): Promise<string | null> {
+  let res: Response;
+  try {
+    res = await fetch(`${SERVER_API_URL}/v1/platform-blog/${encodeURIComponent(slug)}/redirect`, {
+      headers: internalApiHeaders(),
+      signal: serverApiTimeout(),
+      next: { revalidate: 60 },
+    });
+  } catch {
+    throw new ApiUnavailableError(0);
+  }
+  if (res.status === 404) return null;
+  if (!res.ok) throw new ApiUnavailableError(res.status);
+  return ((await res.json()) as { slug: string }).slug;
+}
+
 export function formatBlogDate(iso: string): string {
   return new Date(iso).toLocaleDateString('es-ES', {
     day: 'numeric',

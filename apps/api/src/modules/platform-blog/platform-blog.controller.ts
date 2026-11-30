@@ -51,6 +51,12 @@ export class PlatformBlogPublicController {
   get(@Param('slug') slug: string): Promise<PublicPlatformBlogPostDto> {
     return this.service.getPublished(slug);
   }
+
+  /** Dirección actual de una dirección antigua (308 en la web). 404 si no hay. */
+  @Get(':slug/redirect')
+  redirect(@Param('slug') slug: string): Promise<{ slug: string }> {
+    return this.service.redirectFor(slug);
+  }
 }
 
 /** Panel admin → Blog de TrasterOS. Leer: super admins; escribir: rol superadmin. */
