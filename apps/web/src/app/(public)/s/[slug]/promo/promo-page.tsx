@@ -1,8 +1,8 @@
 import { NextIntlClientProvider } from 'next-intl';
 
-import { getPublicWebMessages, intlLocaleFor } from '../i18n/messages';
+import { getPublicWebMessages, intlLocaleFor, publicWebClientMessages } from '../i18n/messages';
 import { siteUrl } from '../landing-shared';
-import { TenantSiteChrome } from '../tenant-site-chrome';
+import { siteChromeTemplate, TenantSiteChrome } from '../tenant-site-chrome';
 import { WebChatWidget } from '../web-chat-widget';
 import { WhatsappFloatButton } from '../whatsapp-float-button';
 
@@ -132,8 +132,13 @@ export function buildPromoMetadata(data: PublicPromoPageDto, slug: string): Meta
 export async function PromoPageView({ data }: { data: PublicPromoPageDto }) {
   const locale = 'es';
   const messages = await getPublicWebMessages(locale);
+  const clientMessages = publicWebClientMessages(
+    messages,
+    await siteChromeTemplate(data.site.tenantSlug),
+    'promo',
+  );
   return (
-    <NextIntlClientProvider locale={intlLocaleFor(locale)} messages={messages}>
+    <NextIntlClientProvider locale={intlLocaleFor(locale)} messages={clientMessages}>
       <TenantSiteChrome
         slug={data.site.tenantSlug}
         // Sin la portada, el marco común con el color de la landing.

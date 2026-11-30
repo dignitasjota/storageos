@@ -24,13 +24,14 @@ import {
   getPublicWebMessages,
   intlLocaleFor,
   landingHref,
+  publicWebClientMessages,
   type PublicWebLocale,
 } from '../i18n/messages';
 import { getLanding, siteUrl } from '../landing-shared';
 import { faqPageLd, localBusinessFields } from '../local-business-ld';
 import { formatPrice, grossPrice } from '../price-format';
 import { themeFor } from '../promo/promo-theme';
-import { TenantSiteChrome } from '../tenant-site-chrome';
+import { siteChromeTemplate, TenantSiteChrome } from '../tenant-site-chrome';
 import { WebChatWidget } from '../web-chat-widget';
 import { WhatsappFloatButton } from '../whatsapp-float-button';
 
@@ -250,6 +251,7 @@ export async function CityPageBody({
   if (target) permanentRedirect(target);
 
   const messages = await getPublicWebMessages(locale);
+  const clientMessages = publicWebClientMessages(messages, await siteChromeTemplate(slug));
   const faqs = await pageFaqs(data, page, locale);
 
   // Único local de la ciudad: la página muestra su ficha completa.
@@ -262,7 +264,7 @@ export async function CityPageBody({
       brandColor: themeFor(sole.webTemplate, sole.brandColor).accent,
     };
     return (
-      <NextIntlClientProvider locale={intlLocaleFor(locale)} messages={messages}>
+      <NextIntlClientProvider locale={intlLocaleFor(locale)} messages={clientMessages}>
         <TenantSiteChrome
           slug={slug}
           fallback={facilityData}
@@ -332,7 +334,7 @@ export async function CityPageBody({
     ],
   };
   return (
-    <NextIntlClientProvider locale={intlLocaleFor(locale)} messages={messages}>
+    <NextIntlClientProvider locale={intlLocaleFor(locale)} messages={clientMessages}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }} />
       <TenantSiteChrome
         slug={slug}

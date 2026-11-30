@@ -114,17 +114,28 @@ async function webTenant(template: string, extras: string[] = []): Promise<WebTe
   };
 }
 
-/** Abre la página y comprueba que se pinta sin errores. */
+/**
+ * Abre la página y comprueba que se pinta sin errores. Sin textos que falten:
+ * cada página manda al navegador solo los textos que usa (SEO web M5) y uno
+ * que se quite de más sale como `MISSING_MESSAGE` en la consola.
+ */
 async function openOk(page: Page, path: string): Promise<void> {
   const errors: string[] = [];
   const onError = (e: Error) => errors.push(e.message);
+  const onConsole = (m: { type(): string; text(): string }) => {
+    if (m.type() === 'error' && /MISSING_MESSAGE|INSUFFICIENT_PATH/.test(m.text())) {
+      errors.push(m.text());
+    }
+  };
   page.on('pageerror', onError);
+  page.on('console', onConsole);
   const res = await page.goto(path);
   expect(res?.status(), `${path} responde 200`).toBe(200);
   await expect(page.locator('h1').first()).toBeVisible();
   await page.waitForLoadState('load');
   page.off('pageerror', onError);
-  expect(errors, `${path} sin errores de JavaScript`).toEqual([]);
+  page.off('console', onConsole);
+  expect(errors, `${path} sin errores de JavaScript ni textos que falten`).toEqual([]);
 }
 
 test.describe('Web pública del tenant', () => {

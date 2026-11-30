@@ -1,3 +1,5 @@
+import { FRAMED_TEMPLATES } from '../framed-template-names';
+
 import type { AbstractIntlMessages } from 'next-intl';
 
 /**
@@ -32,6 +34,45 @@ export function intlLocaleFor(locale: PublicWebLocale): string {
 export async function getPublicWebMessages(locale: PublicWebLocale): Promise<AbstractIntlMessages> {
   const messages = locale === 'en' ? await import('./en.json') : await import('./es.json');
   return messages.default as unknown as AbstractIntlMessages;
+}
+
+/**
+ * Textos propios de las plantillas con marco propio: solo los usa su plantilla
+ * (`<plantilla>-template.tsx`). Las plantillas Estándar, Moderna e Industrial
+ * comparten `templates.tsx` y sus textos van siempre.
+ */
+const TEMPLATE_NAMESPACES = FRAMED_TEMPLATES;
+
+/** Textos de la reserva y la firma: esas páginas cargan el catálogo entero. */
+const FUNNEL_NAMESPACES = ['book', 'sign', 'funnel'] as const;
+
+/** Página de la web del negocio (para saber qué textos de página hacen falta). */
+export type PublicWebPageKind = 'site' | 'section' | 'promo';
+
+/**
+ * Lo que viaja al navegador en una página de la web del negocio (SEO web M5).
+ * El catálogo va entero en el HTML (`NextIntlClientProvider`), así que se
+ * quitan los textos que esa página no puede usar: los de las otras plantillas
+ * con marco propio, los de la reserva y la firma, y los de `/precios` y
+ * `/contacto` o de las landings de promoción fuera de esas páginas. Lo que se
+ * traduce en el servidor usa el catálogo entero, no este.
+ */
+export function publicWebClientMessages(
+  messages: AbstractIntlMessages,
+  template: string | null | undefined,
+  page: PublicWebPageKind = 'site',
+): AbstractIntlMessages {
+  const rest: AbstractIntlMessages = { ...messages };
+  delete rest.offlinePayment;
+  const publicWeb = { ...(rest.publicWeb as Record<string, unknown> | undefined) };
+  for (const ns of TEMPLATE_NAMESPACES) if (ns !== template) delete publicWeb[ns];
+  for (const ns of FUNNEL_NAMESPACES) delete publicWeb[ns];
+  if (page !== 'section') {
+    delete publicWeb.pricesPage;
+    delete publicWeb.contactPage;
+  }
+  if (page !== 'promo') delete publicWeb.promoLanding;
+  return { ...rest, publicWeb } as AbstractIntlMessages;
 }
 
 /**

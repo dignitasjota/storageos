@@ -4,6 +4,7 @@ import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 
 import { PwaRegister } from '@/components/pwa/pwa-register';
+import { GlobalIntlProvider } from '@/lib/i18n/global-intl-provider';
 
 // El panel del super admin es su propia PWA instalable (scope /admin), aparte
 // de la del equipo del tenant y la del inquilino. Comparten el service worker.
@@ -19,9 +20,9 @@ export const viewport: Viewport = {
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
   return (
-    <>
+    <GlobalIntlProvider>
       <PwaRegister />
       <AdminLayoutClient>{children}</AdminLayoutClient>
-    </>
+    </GlobalIntlProvider>
   );
 }
