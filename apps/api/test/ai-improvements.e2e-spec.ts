@@ -5,6 +5,7 @@ import request from 'supertest';
 import { FilesService } from '../src/modules/files/files.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { madridMonthStart } from './helpers/madrid-date';
 import { waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants, setTenantPlan } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -125,9 +126,9 @@ describe('Asistente IA y vaciado: mejoras (e2e)', () => {
       .send({ monthlyLimit: 2 })
       .expect(200);
     // Dos consultas el mes pasado y dos el anterior (a mitad de mes).
-    const now = new Date();
+    // Meses de Madrid, como cuenta el API las consultas.
     const midMonth = (back: number) =>
-      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 15, 12));
+      new Date(madridMonthStart(-back).getTime() + (14 * 24 + 12) * 3_600_000);
     await db.aiUsageEvent.createMany({
       data: [1, 1, 2, 2].map((back) => ({
         tenantId: owner.tenantId,

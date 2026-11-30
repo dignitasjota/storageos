@@ -8,6 +8,7 @@ import { UnitCessionsService } from '../src/modules/unit-cessions/unit-cessions.
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { scopedUser } from './helpers/scoped-user';
 import { cleanupTestTenants, setTenantFeatureOverride } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -23,9 +24,7 @@ const ADMIN_URL =
   process.env.DATABASE_ADMIN_URL ??
   'postgresql://storageos:storageos@localhost:5433/storageos?schema=public';
 const DAY = 86_400_000;
-const madridToday = () =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(new Date());
-const isoDay = (offset: number) => new Date(Date.now() + offset * DAY).toISOString().slice(0, 10);
+const isoDay = (offset: number) => madridToday(offset);
 
 describe('Trasteros cedidos (e2e)', () => {
   let app: INestApplication;

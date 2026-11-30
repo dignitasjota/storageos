@@ -3,6 +3,7 @@ import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { madridMonthStart } from './helpers/madrid-date';
 import { deleteAllMessages } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -81,9 +82,9 @@ describe('Admin MRR movements (e2e)', () => {
 
   it('detecta expansión entre dos snapshots del mismo tenant', async () => {
     const owner = await registerVerifiedUser(app, 'admin-mrr');
-    const now = new Date();
-    const m0 = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-    const m1 = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+    // Meses de Madrid, como los guarda el API.
+    const m0 = madridMonthStart();
+    const m1 = madridMonthStart(-1);
     // Mes anterior: 30 €; mes actual: 50 € → expansión 20 € (el tenant es trial,
     // así que captureMonth no lo toca y respeta estos snapshots).
     await adminClient.mrrSnapshot.create({

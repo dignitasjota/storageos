@@ -6,13 +6,14 @@ import { MarketingRenewalsCron } from '../src/modules/marketing/marketing-renewa
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { generalTermsHash } from './helpers/general-terms';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
 import type { INestApplication } from '@nestjs/common';
 
 function isoDate(daysFromNow: number): string {
-  return new Date(Date.now() + daysFromNow * 86_400_000).toISOString().slice(0, 10);
+  return madridToday(daysFromNow);
 }
 
 /**
@@ -257,7 +258,9 @@ describe('Canales de marketing (e2e)', () => {
     const created = await request(app.getHttpServer())
       .post('/marketing/channels')
       .set(auth)
-      .send({ type: 'real_estate_portal', name: 'Fotocasa Anual', renewsOn: isoDate(7) });
+      // 6 días en Madrid: dentro de la semana tanto para «Hoy» (días de Madrid) como
+      // para la tarea de avisos, que hoy cuenta los días en UTC.
+      .send({ type: 'real_estate_portal', name: 'Fotocasa Anual', renewsOn: isoDate(6) });
     expect(created.status).toBe(201);
 
     const today = await request(app.getHttpServer()).get('/dashboard/today').set(auth);

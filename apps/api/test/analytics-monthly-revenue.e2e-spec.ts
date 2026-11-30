@@ -3,6 +3,7 @@ import request from 'supertest';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice, ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
+import { madridYearMonth } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -38,8 +39,8 @@ describe('Analytics: ingresos por mes (e2e)', () => {
       .send({ amount: 121, methodType: 'bank_transfer' })
       .expect(200);
 
-    const now = new Date();
-    const curKey = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+    // El API agrupa por meses de Madrid (no de UTC).
+    const curKey = madridYearMonth();
 
     const res = await request(app.getHttpServer())
       .get('/analytics/monthly-revenue?months=6')
@@ -66,10 +67,7 @@ describe('Analytics: ingresos por mes (e2e)', () => {
 
     // Rango from/to (YYYY-MM): devuelve solo los meses del rango (inclusive) y
     // el mes actual sigue mostrando 121/121.
-    const fromKey = (() => {
-      const idx = now.getUTCFullYear() * 12 + now.getUTCMonth() - 2; // 3 meses (incluye actual)
-      return `${Math.floor(idx / 12)}-${String((idx % 12) + 1).padStart(2, '0')}`;
-    })();
+    const fromKey = madridYearMonth(-2); // 3 meses (incluye actual)
     const ranged = await request(app.getHttpServer())
       .get(`/analytics/monthly-revenue?from=${fromKey}&to=${curKey}`)
       .set(auth);

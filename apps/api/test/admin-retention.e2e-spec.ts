@@ -3,6 +3,7 @@ import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { madridMonthStart } from './helpers/madrid-date';
 import { deleteAllMessages } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -101,9 +102,9 @@ describe('Admin retention cohorts (e2e)', () => {
     const owner = await registerVerifiedUser(app, 'admin-ret-churn');
     // Alta hace 2 meses, baja hace 1 mes (createdAt/updatedAt por SQL para evitar
     // el @updatedAt automático de Prisma).
-    const now = new Date();
-    const created = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 15));
-    const churned = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15));
+    // Meses de Madrid, como los cuenta el API.
+    const created = new Date(madridMonthStart(-2).getTime() + 14 * 86_400_000);
+    const churned = new Date(madridMonthStart(-1).getTime() + 14 * 86_400_000);
     await adminClient.$executeRaw`
       UPDATE tenants SET created_at = ${created}, updated_at = ${churned}, status = 'cancelled'
       WHERE id = ${owner.tenantId}::uuid`;

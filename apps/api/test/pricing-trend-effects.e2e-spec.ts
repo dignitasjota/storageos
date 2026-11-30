@@ -4,6 +4,7 @@ import { PrismaAdminService } from '../src/modules/database/prisma-admin.service
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createCustomer } from './helpers/customer-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -140,7 +141,7 @@ describe('Tendencia del mercado y efecto de los cambios de precio (e2e)', () => 
       .send({
         customerId,
         unitId,
-        startDate: new Date().toISOString().slice(0, 10),
+        startDate: madridToday(),
         priceMonthly: 90,
       })
       .expect(201);

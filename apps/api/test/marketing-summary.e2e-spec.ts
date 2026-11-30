@@ -4,6 +4,7 @@ import { PrismaAdminService } from '../src/modules/database/prisma-admin.service
 import { MarketingSummaryService } from '../src/modules/marketing/summary/marketing-summary.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { madridMonthStart } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -159,14 +160,14 @@ describe('Resumen mensual de marketing (e2e)', () => {
       select: { id: true },
     });
     // Un contacto del mes pasado: hay algo que contar.
-    const now = new Date();
     await admin.lead.create({
       data: {
         tenantId: tenant.id,
         source: 'web',
         firstName: 'Ana',
         email: `ana-${Date.now()}@e2e.local`,
-        createdAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15, 12)),
+        // Mes pasado en Madrid, como lo cuenta el API.
+        createdAt: new Date(madridMonthStart(-1).getTime() + (14 * 24 + 12) * 3_600_000),
       },
     });
     await admin.user.updateMany({

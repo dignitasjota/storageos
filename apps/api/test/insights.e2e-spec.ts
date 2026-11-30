@@ -4,6 +4,7 @@ import request from 'supertest';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { deleteAllMessages } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -15,7 +16,7 @@ const ADMIN_URL =
   'postgresql://storageos:storageos@localhost:5433/storageos?schema=public';
 
 function isoDate(daysFromNow: number): string {
-  return new Date(Date.now() + daysFromNow * 86_400_000).toISOString().slice(0, 10);
+  return madridToday(daysFromNow);
 }
 
 describe('Insights: churn risk + pricing suggestions (e2e)', () => {

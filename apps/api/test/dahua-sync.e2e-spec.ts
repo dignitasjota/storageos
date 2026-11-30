@@ -6,6 +6,7 @@ import { StubSyncProvider } from '../src/modules/access/providers/stub-sync.prov
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants, setTenantPlan } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -59,17 +60,14 @@ describe('Dahua sync (Patrón B) con stub (e2e)', () => {
       .set(auth)
       .send({ customerType: 'individual', firstName: 'Noa', lastName: 'Ruiz', country: 'ES' });
     const customerId = customer.body.id as string;
-    const contract = await request(app.getHttpServer())
-      .post('/contracts')
-      .set(auth)
-      .send({
-        customerId,
-        unitId: unitIds[0],
-        startDate: new Date().toISOString().slice(0, 10),
-        priceMonthly: 50,
-        billingCycle: 'monthly',
-        cancellationNoticeDays: 30,
-      });
+    const contract = await request(app.getHttpServer()).post('/contracts').set(auth).send({
+      customerId,
+      unitId: unitIds[0],
+      startDate: madridToday(),
+      priceMonthly: 50,
+      billingCycle: 'monthly',
+      cancellationNoticeDays: 30,
+    });
     await request(app.getHttpServer())
       .post(`/contracts/${contract.body.id}/sign`)
       .set(auth)

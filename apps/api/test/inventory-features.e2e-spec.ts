@@ -7,6 +7,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { setTenantFeatureOverride } from './helpers/tenant-fixtures';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -151,8 +152,8 @@ describe('Funcionalidades de Inventario (e2e)', () => {
     ]);
 
     // Mantenimiento con fecha prevista y tarea; pasada la fecha sale en «Hoy».
-    const yesterday = new Date(Date.now() - DAY).toISOString().slice(0, 10);
-    const tomorrow = new Date(Date.now() + 2 * DAY).toISOString().slice(0, 10);
+    const yesterday = madridToday(-1);
+    const tomorrow = madridToday(2);
     const maint = await http()
       .post(`/units/${unitIds[1]}/change-status`)
       .set(auth)

@@ -6,6 +6,7 @@ import { PaymentPlansService } from '../src/modules/collections-ops/payment-plan
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
+import { madridYearMonth } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -97,7 +98,7 @@ describe('Cobros del mes, impagos y planes de pago (e2e)', () => {
     expect(arrears.body.rows[0].days).toBeGreaterThanOrEqual(39);
 
     // Cobros del mes: lo que vence este mes y lo cobrado.
-    const month = iso(now).slice(0, 7);
+    const month = madridYearMonth(); // el mes del negocio (Madrid)
     await http()
       .post(`/invoices/${recent.id}/mark-paid`)
       .set(auth)

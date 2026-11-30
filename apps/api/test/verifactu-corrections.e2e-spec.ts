@@ -16,6 +16,7 @@ import {
   waitForAeatStatus,
 } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
+import { madridYearMonthParts } from './helpers/madrid-date';
 import { cleanupTestTenants, enableVerifactu } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -192,7 +193,7 @@ describe('Veri*Factu: subsanación, anulación, renuncia e incidencias (e2e)', (
     );
 
     // Deja de contar en los libros; la otra sigue.
-    const year = new Date().getUTCFullYear();
+    const year = madridYearMonthParts().year;
     const book = await http()
       .get(`/fiscal/vat-book?from=${year}-01-01&to=${year}-12-31`)
       .set(auth)
@@ -267,7 +268,7 @@ describe('Veri*Factu: subsanación, anulación, renuncia e incidencias (e2e)', (
 
     const { owner, auth, issue } = await setup('vfrenun');
     await issue();
-    const year = new Date().getUTCFullYear();
+    const year = madridYearMonthParts().year;
     const scheduled = await http()
       .put('/billing/verifactu/settings')
       .set(auth)
@@ -338,7 +339,7 @@ describe('Veri*Factu: subsanación, anulación, renuncia e incidencias (e2e)', (
 
     // Programada otra vez y el año acaba sin ningún envío más.
     await http().put('/billing/verifactu/settings').set(auth).send({ enabled: false }).expect(200);
-    const year = new Date().getUTCFullYear();
+    const year = madridYearMonthParts().year;
     await admin.tenant.update({
       where: { id: owner.tenantId },
       data: { verifactuEndDate: new Date(`${year - 1}-12-31T00:00:00Z`) },

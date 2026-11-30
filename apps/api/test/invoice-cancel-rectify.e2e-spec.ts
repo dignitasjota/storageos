@@ -5,6 +5,7 @@ import { PrismaAdminService } from '../src/modules/database/prisma-admin.service
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
+import { madridYearMonthParts } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -91,7 +92,7 @@ describe('Anular factura emitida → rectificativa de abono (e2e)', () => {
     expect(pay.body.code).toBe('invoice_not_payable');
 
     // Sigue en el libro de IVA y la rectificativa resta: base neta 0.
-    const year = new Date().getUTCFullYear();
+    const year = madridYearMonthParts().year;
     const book = await http()
       .get(`/fiscal/vat-book?from=${year}-01-01&to=${year}-12-31`)
       .set(auth())
