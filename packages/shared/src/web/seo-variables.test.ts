@@ -52,6 +52,18 @@ describe('fillSeoVariables', () => {
     ).toBe('En Mislata.');
   });
 
+  it('sin precio, una frase que empieza por «Desde» se quita entera', () => {
+    expect(
+      fillSeoVariables('Cerca de Valencia. Desde {precio_desde}/mes y reserva online.', none),
+    ).toBe('Cerca de Valencia.');
+    expect(
+      fillSeoVariables(
+        'Hay varios tamaños, desde {precio_desde} al mes con el IVA incluido.',
+        none,
+      ),
+    ).toBe('Hay varios tamaños.');
+  });
+
   it('sin horario quita la frase que lo contiene', () => {
     expect(
       fillSeoVariables('Trasteros en {ciudad}. Nuestro horario es {horario}. Reserva online.', {

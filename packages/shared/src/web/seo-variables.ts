@@ -126,9 +126,26 @@ const CONNECTOR_BEFORE =
   /(^|[\s(])(?:a partir de|por solo|cerca de|junto a|desde|por|en|de|del|con|from|in|near|at)\s+$/i;
 // Lo que va detrás de un precio: «/mes», «al mes», «(IVA incl.)».
 const SUFFIX_AFTER =
-  /^(?:\s*\/\s*(?:mes|month)|\s+(?:al|a|per|por)\s+(?:mes|month))?(?:\s*\(\s*(?:IVA|VAT)\s+incl(?:uido|\.)?\s*\)|\s+(?:IVA|VAT)\s+incl(?:uido|\.)?)?/i;
+  /^(?:\s*\/\s*(?:mes|month)|\s+(?:al|a|per|por)\s+(?:mes|month))?(?:\s*\(\s*(?:IVA|VAT)\s+incl(?:uido|\.)?\s*\)|\s+(?:con\s+(?:el\s+)?)?(?:IVA|VAT)\s+incl(?:uido|\.)?)?/i;
 // Separadores de trozos dentro de una frase (título, H1): «·», «|», «—», « - », «,».
 const SEGMENT_SEP = /\s+[·|—–-]\s+|,\s*|;\s*/g;
+
+/**
+ * Frases del texto: acaban en «.», «!» o «?» seguidos de mayúscula o del final,
+ * o en un salto de línea. Así «(IVA incl.)» o «lun.–vie.» no cortan la frase.
+ */
+function splitSentences(text: string): { index: number; length: number }[] {
+  const out: { index: number; length: number }[] = [];
+  const end = /[.!?]+(?=\s+[\p{Lu}¿¡«"]|\s*$)\s*|\n+/gu;
+  let start = 0;
+  for (const m of text.matchAll(end)) {
+    const stop = m.index + m[0].length;
+    if (stop > start) out.push({ index: start, length: stop - start });
+    start = stop;
+  }
+  if (start < text.length) out.push({ index: start, length: text.length - start });
+  return out.filter((p) => text.slice(p.index, p.index + p.length).trim());
+}
 
 /** Quita la variable `[s, e)` y lo que la acompaña, sin dejar frases rotas. */
 function removeAt(text: string, s: number, e: number): string {
@@ -136,9 +153,15 @@ function removeAt(text: string, s: number, e: number): string {
   const end = e + (suffix?.[0].length ?? 0);
   const before = text.slice(0, s);
 
-  // 1. «desde {precio_desde}/mes», «en {ciudad}»: se va con su palabra.
+  const sentences = splitSentences(text);
+
+  // 1. «desde {precio_desde}/mes», «en {ciudad}»: se va con su palabra. Si la
+  //    palabra abre una frase de varias («Desde {precio_desde} y reserva…»), se
+  //    quita la frase entera (si no, quedaría «y reserva…»).
   const conn = CONNECTOR_BEFORE.exec(before);
-  if (conn) return before.slice(0, conn.index + (conn[1]?.length ?? 0)) + text.slice(end);
+  const keep = conn ? before.slice(0, conn.index + (conn[1]?.length ?? 0)) : '';
+  const opensSentence = conn != null && /(^|[.!?\n])\s*$/.test(keep);
+  if (conn && !(opensSentence && sentences.length > 1)) return keep + text.slice(end);
 
   // 2. Dentro de un paréntesis: el paréntesis entero.
   const open = before.lastIndexOf('(');
@@ -148,10 +171,9 @@ function removeAt(text: string, s: number, e: number): string {
   }
 
   // 3. Varias frases: la frase que la contiene.
-  const sentences = [...text.matchAll(/[^.!?\n]+(?:[.!?]+|\n+|$)/g)];
   if (sentences.length > 1) {
-    const hit = sentences.find((m) => s >= m.index && s < m.index + m[0].length);
-    if (hit) return text.slice(0, hit.index) + text.slice(hit.index + hit[0].length);
+    const hit = sentences.find((m) => s >= m.index && s < m.index + m.length);
+    if (hit) return text.slice(0, hit.index) + text.slice(hit.index + hit.length);
   }
 
   // 4. Una frase con trozos («Horario: {horario} · Mislata»): el trozo, con su
