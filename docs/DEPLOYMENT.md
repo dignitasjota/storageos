@@ -3788,3 +3788,26 @@ Tercera PR de la fase 1 del plan de SEO de las webs de los negocios (`docs/SEO_W
 **Rollback**: revertir el commit. No hay datos que deshacer.
 
 **Pendiente (no entra en esta PR)**: la página de Valencia (D11), el inglés del blog (PR 6), el H1 editable por el negocio y el preaviso de baja en días (es por contrato, no un dato del negocio).
+
+## 226. Webs de negocios: inglés (fase 1, PR 6)
+
+Sexta PR de la fase 1 del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, D6 y B9). **Sin migraciones ni variables nuevas, sin cambios en el API.** No toca la web de TrasterOS. Se aplica lo recomendado en D6; la alternativa (idiomas por negocio) no.
+
+- **Lo no traducido no se ofrece en inglés**: las entradas del blog, el listado del blog (títulos y resúmenes escritos en español) y las páginas de zona o de ciudad con texto propio del negocio (introducción, nota del centro más cercano o preguntas propias). Su dirección `/l/en/...` sigue funcionando para quien navega en inglés, pero su canónica es la española y ni la española ni la inglesa llevan `hreflang`. El sitemap del dominio solo anuncia la versión inglesa de lo traducido (las zonas con texto propio salen sin ella; si no se pueden cargar los datos de la portada, ninguna zona la lleva). Regla común en `packages/shared/src/web/tenant-languages.ts`.
+- **Lo traducido mantiene `hreflang` es/en**: la portada, `/precios`, `/contacto`, la ficha de cada local (todo con textos generados) y las páginas de ciudad sin texto propio. La reserva no cambia.
+- **Portada en inglés (`/l/en`)**: título generado en inglés con las localidades, el precio «desde» y el nombre, de 60 caracteres como mucho («Storage units in Mislata from €25/month · GUÁRDALO»). Antes salía el titular de la portada o el título SEO que el negocio escribe en español.
+- **Idioma del documento**: `lang="en-GB"` en todas las páginas inglesas, también con las plantillas con marco propio (Cabe, Trstrom, OnePageMovil, Onepage, Escaparate, Corporativa), donde faltaba en el blog, las fichas y las zonas, y se mantiene al navegar sin recargar. El HTML que manda el servidor sigue diciendo `es-ES` y lo corrige un script al empezar a pintar: ponerlo en el servidor obligaría al layout raíz a leer la petición y volvería dinámicas todas las páginas estáticas de la plataforma. Como señal del servidor, `/l/en…` responde con la cabecera `Content-Language: en-GB`.
+- El `BlogPosting` de las entradas declara `inLanguage: es-ES` (antes `en-GB` en `/l/en/blog/…`).
+
+**Qué comprobar tras desplegar** (en GUÁRDALO, `guardalobox.es`):
+
+1. Código fuente de `https://guardalobox.es/l/en/blog/<una entrada>`: `<link rel="canonical">` a `https://guardalobox.es/blog/<la entrada>` y ningún `<link rel="alternate" hreflang>`. La entrada española, igual (canónica a sí misma, sin `hreflang`).
+2. `https://guardalobox.es/l/en`: título en inglés de 60 caracteres como mucho, canónica a sí misma y `hreflang` es/en/x-default. En las herramientas del navegador, `document.documentElement.lang` es `en-GB` y la respuesta lleva `Content-Language: en-GB`.
+3. `https://guardalobox.es/l/en/precios` y la ficha de un local en inglés: canónica a sí mismas y `hreflang` es/en.
+4. Una página de zona con texto propio en inglés (`/l/en/trasteros-en-<zona>`): canónica a la española y sin `hreflang`.
+5. `https://guardalobox.es/sitemap.xml`: el blog sin versión inglesa; la portada, precios, contacto y locales con ella.
+6. En Search Console, las `/l/en/blog/…` irán pasando a «Página alternativa con etiqueta canónica adecuada». Es lo esperado.
+
+**Rollback**: revertir el commit. No hay datos que deshacer; Google tardará unas semanas en volver a tratar las versiones inglesas como propias.
+
+**Pendiente (no entra en esta PR)**: que el negocio escriba sus textos en inglés (idiomas por negocio, la alternativa de D6) y pasar `<html lang>` al servidor si un día el layout raíz se parte por zonas.

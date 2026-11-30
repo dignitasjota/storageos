@@ -182,6 +182,14 @@ const nextConfig = {
         source: '/widget/:path*',
         headers: [{ key: 'X-Frame-Options', value: 'ALLOWALL' }],
       },
+      // Idioma de la versión inglesa de la web de un negocio (SEO web D6): una
+      // señal del servidor además del `<html lang>` que corrige la página (el
+      // layout raíz no puede leer la petición sin volver dinámicas las páginas
+      // estáticas). En su dominio propio (`/l/en…`) y en la plataforma.
+      ...['/l/en', '/l/en/:path*', '/s/:slug/l/en', '/s/:slug/l/en/:path*'].map((source) => ({
+        source,
+        headers: [{ key: 'Content-Language', value: 'en-GB' }],
+      })),
       {
         // Todo el resto del panel. Excluimos /widget, /api/csp-report
         // (este ultimo no necesita las cabeceras y evitamos posibles

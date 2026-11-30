@@ -1,3 +1,4 @@
+import { tenantLanguageLinks, tenantPageTranslated } from '@storageos/shared';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { NextIntlClientProvider } from 'next-intl';
 
@@ -75,17 +76,22 @@ export async function getBlogPost(
   return found && 'movedTo' in found ? null : found;
 }
 
-/** `hreflang` alternates es/en + x-default para el listado del blog. */
-function listLanguageAlternates(
+/**
+ * Canónica del listado del blog (D6): lo escribe el negocio en español (títulos
+ * y resúmenes), así que la versión `/l/en/blog` no se ofrece como inglesa: su
+ * canónica es la española y no lleva `hreflang`.
+ */
+function listLanguageLinks(
   data: Pick<PublicBlogListDto, 'customDomain'>,
   slug: string,
-): Record<string, string> {
-  const base = data.customDomain ? `https://${data.customDomain}/blog` : `/s/${slug}/blog`;
-  return {
-    es: base,
-    en: data.customDomain ? `https://${data.customDomain}/l/en/blog` : `/s/${slug}/l/en/blog`,
-    'x-default': base,
-  };
+  locale: PublicWebLocale,
+) {
+  const root = data.customDomain ? `https://${data.customDomain}` : `/s/${slug}`;
+  return tenantLanguageLinks(
+    { es: `${root}/blog`, en: `${root}/l/en/blog` },
+    locale,
+    tenantPageTranslated('blog_list'),
+  );
 }
 
 export async function buildBlogListMetadata(
@@ -105,15 +111,11 @@ export async function buildBlogListMetadata(
     locale === 'en'
       ? `Storage tips and news from ${data.tenantName}.`
       : `Consejos y novedades sobre trasteros de ${data.tenantName}.`;
-  // El listado es de UN solo segmento (`/blog`) → funciona bajo dominio propio
-  // (el proxy de dominio propio reescribe rutas de un segmento).
-  const base = data.customDomain ? `https://${data.customDomain}/blog` : `/s/${slug}/blog`;
-  const canonical = locale === 'en' ? `${base.replace(/\/blog$/, '')}/l/en/blog` : base;
   return {
     // Sin la plantilla «· TrasterOS» del layout raíz: es la web del tenant.
     title: { absolute: title },
     description,
-    alternates: { canonical, languages: listLanguageAlternates(data, slug) },
+    alternates: listLanguageLinks(data, slug, locale),
     robots: await tenantRobots(slug, true, subdomain),
     openGraph: {
       title,
@@ -127,24 +129,23 @@ export async function buildBlogListMetadata(
 }
 
 /**
- * `hreflang` de la entrada, absolutos si hay dominio propio verificado (el
- * proxy de dominio propio reescribe `/blog/<postSlug>` — 2 segmentos).
+ * Canónica de la entrada (D6): el texto lo escribe el negocio en español, así
+ * que `/l/en/blog/<entrada>` no es una versión inglesa: canónica a la española
+ * y sin `hreflang`. Absolutas si hay dominio propio verificado (el proxy de
+ * dominio propio reescribe `/blog/<postSlug>`, 2 segmentos).
  */
-function postLanguageAlternates(
+function postLanguageLinks(
   data: Pick<PublicBlogPostDto, 'customDomain'>,
   slug: string,
   postSlug: string,
-): Record<string, string> {
-  const base = data.customDomain
-    ? `https://${data.customDomain}/blog/${postSlug}`
-    : `/s/${slug}/blog/${postSlug}`;
-  return {
-    es: base,
-    en: data.customDomain
-      ? `https://${data.customDomain}/l/en/blog/${postSlug}`
-      : `/s/${slug}/l/en/blog/${postSlug}`,
-    'x-default': base,
-  };
+  locale: PublicWebLocale,
+) {
+  const root = data.customDomain ? `https://${data.customDomain}` : `/s/${slug}`;
+  return tenantLanguageLinks(
+    { es: `${root}/blog/${postSlug}`, en: `${root}/l/en/blog/${postSlug}` },
+    locale,
+    tenantPageTranslated('blog_post'),
+  );
 }
 
 export async function buildBlogPostMetadata(
@@ -166,20 +167,11 @@ export async function buildBlogPostMetadata(
   const p = data.post;
   const title = p.seoTitle || `${p.title} · ${data.tenantName}`;
   const description = p.seoDescription || p.excerpt || `${p.title} · ${data.tenantName}`;
-  const base = data.customDomain
-    ? `https://${data.customDomain}/blog/${postSlug}`
-    : `/s/${slug}/blog/${postSlug}`;
-  const canonical =
-    locale === 'en'
-      ? data.customDomain
-        ? `https://${data.customDomain}/l/en/blog/${postSlug}`
-        : `/s/${slug}/l/en/blog/${postSlug}`
-      : base;
   return {
     // Sin la plantilla «· TrasterOS» del layout raíz: es la web del tenant.
     title: { absolute: title },
     description,
-    alternates: { canonical, languages: postLanguageAlternates(data, slug, postSlug) },
+    alternates: postLanguageLinks(data, slug, postSlug, locale),
     robots: await tenantRobots(slug, true, subdomain),
     openGraph: {
       title,
