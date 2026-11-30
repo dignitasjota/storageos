@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { detectTrafficSource, sourceFromReferrer, trafficSourceToUtm } from './attribution';
+import {
+  detectTrafficSource,
+  visitOriginAllowed,
+  sourceFromReferrer,
+  trafficSourceToUtm,
+} from './attribution';
 
 const own = ['trasteros-garcia.com', 'trasteros.pro'];
 const detect = (search: string, referrer = '') =>
@@ -113,5 +118,19 @@ describe('trafficSourceToUtm', () => {
       utmMedium: 'cpc',
     });
     expect(trafficSourceToUtm(null)).toEqual({});
+  });
+});
+
+describe('visitOriginAllowed (C7: el origen solo se guarda si se acepta)', () => {
+  it('no guarda nada si rechazó las cookies no necesarias', () => {
+    expect(visitOriginAllowed('necessary')).toBe(false);
+  });
+
+  it('no guarda nada mientras no haya elegido', () => {
+    expect(visitOriginAllowed(null)).toBe(false);
+  });
+
+  it('guarda el origen si aceptó todas', () => {
+    expect(visitOriginAllowed('all')).toBe(true);
   });
 });

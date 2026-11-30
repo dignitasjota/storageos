@@ -401,6 +401,16 @@ export default function AdminTenantDetailPage() {
                         </Badge>
                       }
                     />
+                    {t.subscription.cancelRequestedAt && (
+                      <p className="rounded-md border border-yellow-300 bg-yellow-50 px-3 py-2 text-xs text-yellow-900 dark:border-yellow-900/50 dark:bg-yellow-900/10 dark:text-yellow-200">
+                        Pidió la baja el{' '}
+                        {new Date(t.subscription.cancelRequestedAt).toLocaleDateString('es-ES')}
+                        {t.subscription.cancelRequestReason
+                          ? `: «${t.subscription.cancelRequestReason}»`
+                          : ''}
+                        . Se dará de baja al vencer el periodo si no paga antes.
+                      </p>
+                    )}
                     {canEdit && (
                       <>
                         <ChangePlanControl

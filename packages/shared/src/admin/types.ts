@@ -13,6 +13,7 @@ import type {
   AdminReconciliationInvoiceDto,
   AdminReconciliationPaymentDto,
 } from './metrics-insights';
+import type { SaasCancelRequestDto } from './saas-cancel-request';
 import type { SupportTicketWatcherDto } from './support';
 import type { EmailDnsRecordDto } from '../email-domains';
 import type { TenantFeature } from '../features';
@@ -178,6 +179,9 @@ export interface AdminTenantDto {
     stripeSubscriptionId: string | null;
     /** 'manual' | 'stripe' | 'sepa'. */
     billingMode: string;
+    /** Baja pedida por el tenant (pago manual), pendiente de aplicarse al vencer. */
+    cancelRequestedAt?: string | null;
+    cancelRequestReason?: string | null;
   } | null;
   /**
    * Propietario del tenant (el usuario que registró la cuenta). Solo se incluye
@@ -943,6 +947,8 @@ export interface TenantSubscriptionDto {
    * cambió pero el cupón no se pudo aplicar.
    */
   couponApplied?: boolean;
+  /** Baja pedida (solo pago manual). Null si no hay petición pendiente. */
+  cancelRequest?: SaasCancelRequestDto | null;
 }
 
 /** Respuesta de POST /settings/saas-billing/checkout y .../portal. */

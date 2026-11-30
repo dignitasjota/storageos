@@ -491,6 +491,25 @@ Una página «trasteros en Valencia» sin local allí debe ser una guía o landi
 | B8  | parcial (nota de estrellas hecha; resto de la ficha pendiente) | `3e555571` (aggregateRating en la portada y en la ficha de local, solo con 5 o más valoraciones con estrellas) |
 | B7  | hecho (opción por negocio, apagada)                            | `a6877a0b` (página de ciudad propia con un solo local; `/<local>` → 308, D1)                                   |
 
+**Fase 1, PR 7 (`feat/seo-saas-web-hygiene`)**: higiene SEO de la web de TrasterOS (trasteros.pro): C3 menú en el HTML, C5 email fuera de la URL y `noindex` en las páginas de acceso, C6 imagen para redes en las páginas interiores, C7 rechazar cookies impide guardar el origen y C8 404 propia en español. Detalle y comprobaciones en `docs/DEPLOYMENT.md §215`.
+
+| Id  | Estado                  | Commit                                                               |
+| --- | ----------------------- | -------------------------------------------------------------------- |
+| B1  | hecho                   | `bb3cf840` (noindex por cabecera en dominios propios y plataforma)   |
+| B2  | hecho                   | `bb3cf840` (robots sin rutas con noindex)                            |
+| B3  | hecho                   | `946dad2d` (canónica y hreflang sin barra final)                     |
+| B15 | hecho                   | `bcdb8626` (`/Blog` → 404; e2e en `landing-blog`)                    |
+| B16 | parcial (`/l/es` → 308) | `bf6aba5a`; resto pendiente (404 propia, `lastmod`, zonas, etc.)     |
+| B4  | hecho                   | `6b7f8b4c` (control `web_indexing` automático / sí / no, D3)         |
+| B13 | hecho                   | `6b7f8b4c` (suspendido 15 días o más y bajas fuera del índice)       |
+| M1  | hecho                   | `7b0f9f23` (Googlebot en `htmlLimitedBots`)                          |
+| B11 | hecho                   | `85872963` (reserva, acceso y legales); el 404 de C8 cierra el resto |
+| C3  | hecho                   | `a4ae1a1d` (desplegables de la cabecera en el HTML inicial)          |
+| C5  | hecho                   | `b396e12b` (email fuera de la URL; `noindex` en acceso)              |
+| C6  | hecho                   | `60b18cbc` (imagen para redes y `og:url` propia en interiores)       |
+| C7  | hecho                   | `bad5e726` (rechazar no guarda el origen en trasteros.pro)           |
+| C8  | hecho                   | `a3234949` (404 de la plataforma en español; negocios intactos)      |
+
 **Fase 2, PR 9 (`feat/seo-tenant-facility-zones`, commit `7aa02a9c`, `docs/DEPLOYMENT.md §217`)**: M3 (tamaños ordenados con m² y reserva por tamaño, con «Avísame» en agotados), D11 (zona cercana que dice que no hay centro y no se declara como área servida), B8 (un solo `@id` para el local y ficha completa en la portada: url, horario, coordenadas, mapa, oferta por tamaño) y B10 (logo y menú de cabecera como enlaces en Cabe, Trstrom, Una página móvil y Una página). Pendiente: `aggregateRating` con reseñas escogidas (B8, decisión del dueño); ejemplos finos de capacidad de Cabe (M3); botones del pie y de contenido (B10); la página de Valencia (D11, decisión del dueño con datos ciertos). **B6 no se toca en esta PR**: su alcance en el plan es `/precios` y `/contacto` (fase 1 / PR 3).
 
 | Id  | Estado                                                                       | Commit                                                                                           |

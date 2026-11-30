@@ -3481,6 +3481,27 @@ Segunda PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, de
 
 **Rollback**: no hay migración destructiva ni se borran datos. Poner el tenant en `on` o `auto` devuelve el comportamiento de la regla; revertir el commit deja la columna sin uso y todo vuelve a como estaba. Google tarda en reflejar los cambios de `noindex` y de sitemap.
 
+## 215. Web del SaaS: higiene SEO (fase 1, PR 7)
+
+Séptima PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, sección 3.2). Solo afecta a la web de trasteros.pro (la plataforma). No toca los negocios (`/s/…`, `/book/…`, subdominios ni dominios propios), ni títulos o precios del SaaS, ni el blog, ni los textos legales, ni ninguna URL pública existente.
+
+- **C3, menú en el HTML.** Los tres desplegables de escritorio (producto, soluciones, recursos) van montados y ocultos hasta que se abren, así que sus enlaces están en el HTML que lee Google. Se ven y se usan igual. El menú del móvil (panel lateral) sigue montándose al abrirlo.
+- **C5, email fuera de la URL.** El alta y el inicio de sesión dejan el email y la empresa en `sessionStorage` (`lib/auth/pending-verification`) y la página «Revisa tu correo» los lee de ahí; antes iban en `?email=…&tenantSlug=…`. `/verify-email-sent`, `/forgot-password-sent` y `/forgot-tenant` pasan a `noindex` (`WEB_NOINDEX_PREFIXES`). `/register?email=…` sigue leyendo esos parámetros si alguien enlaza así (no lo escribe nuestro código).
+- **C6, imagen para redes en interiores.** Precios, funcionalidades (y sus fichas), soluciones (y sus fichas), blog (y sus entradas sin portada), calculadora y legales declaran la imagen de `/opengraph-image` (la que se sube en el panel admin → Web de TrasterOS → SEO, o la genérica). Las legales ya no heredan la `og:url` de la portada: cada una declara la suya (`lib/seo/share.ts`).
+- **C7, rechazar cookies.** El aviso de trasteros.pro ofrece siempre dos botones con el mismo peso: «Solo necesarias» y «Aceptar todas», tenga o no Google Analytics. El origen de la visita (utm, referer) solo se guarda en el navegador, y solo se envía con el formulario o el registro, tras «Aceptar todas». Sin decisión tampoco se guarda. Regla en `visitOriginAllowed` (`@storageos/shared`). Los negocios (`/s/…`) no cambian.
+- **C8, 404 propia.** `app/not-found.tsx` muestra una página en español con la marca y un enlace a la portada. Las direcciones de los negocios (`/s/…`, `/book/…`, `/sign/…`, `/portal/…`, `/widget/…`… y los dominios propios) siguen con la página neutral de antes: el middleware pasa la ruta que pidió el navegador en `x-storageos-pathname` y `isTenantFacingPath` decide (`packages/shared/src/web/tenant-facing.ts`).
+
+**Qué comprobar tras desplegar**
+
+1. `https://trasteros.pro/precios` (y `/funcionalidades`, `/soluciones`, `/blog`, `/terminos`): `curl -s` y buscar `og:image` (apunta a `/opengraph-image`) y `og:url` propia (en `/terminos`, `https://trasteros.pro/terminos`, no la portada).
+2. `curl -s https://trasteros.pro/` (sin ejecutar JavaScript): el HTML debe traer los enlaces de los desplegables de «Producto», «Soluciones» y «Recursos» (p. ej. `/funcionalidades/…` o `/#func-…`), no solo los cuatro enlaces de la cabecera. En Search Console, «Ver código fuente» de la portada.
+3. `https://trasteros.pro/pagina-que-no-existe` → 404 en español con la marca y enlace «Ir a la portada».
+4. `https://trasteros.pro/s/<slug>/no-existe` y `https://<dominio propio>/no-existe` → siguen con la página neutral en inglés (no es un error: es lo que se dejó).
+5. Alta en trasteros.pro: tras «Crear cuenta», la URL de «Revisa tu correo» no lleva el email; la página muestra el email y permite reenviar.
+6. Sin elegir, o con «Solo necesarias», no aparece `storageos.attribution._platform` en localStorage tras una visita con `?utm_source=test`; con «Aceptar todas», sí aparece tras la siguiente página.
+
+**Rollback**: son cambios de cabeceras, metadatos, la página 404 y el consentimiento del navegador; no hay migraciones ni datos. Revertir los cinco commits de la PR devuelve el comportamiento anterior.
+
 ## 214. SEO web: subdominios de la plataforma (fase 1, PR 5)
 
 Quinta PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, decisión D4 y punto B5). Cada negocio tiene su dirección `<identificador>.trasteros.pro`, que **no se indexa**. Si el negocio tiene dominio propio verificado, esa dirección le redirige (308) a su dominio. Las direcciones antiguas `trasteros.pro/s/<identificador>` redirigen al mismo sitio.
@@ -3623,3 +3644,30 @@ Novena PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, 
 **Rollback**: revertir el commit. No hay datos que deshacer.
 
 **Pendiente (no entra en esta PR)**: `aggregateRating` con las reseñas que el negocio escoge (B8, decisión del dueño); los ejemplos de capacidad finos de Cabe (1, 1,5 y 2,1 m² con el mismo texto, M3); los botones del pie y de contenido de las plantillas (B10, solo se cambió la cabecera); la página de Valencia (D11, la decide el dueño con datos ciertos).
+
+## 218. Baja solicitada con pago manual
+
+El tenant que paga el plan a mano (transferencia o efectivo) puede pedir la baja desde **Configuración → Suscripción**. No se da de baja al instante: sigue activo hasta el fin del periodo ya pagado. Si paga antes de esa fecha, la petición se anula sola; si la retira, sigue como antes. Los tenants de Stripe (cancelan en el portal de Stripe), de SEPA o Redsys, los exentos y los de prueba no pueden usarla. Los extras no cambian.
+
+Cambios:
+
+- **Migración** `20270402100000_saas_cancel_request`: dos columnas nulas en `tenant_subscriptions` (`cancel_requested_at`, `cancel_request_reason`). No cambia ningún estado al migrar.
+- **API** (`billing-saas`): `POST /settings/saas-billing/cancel-request` (body opcional `{reason}`) y `DELETE /settings/saas-billing/cancel-request`, con `billing:configure`. Errores: 400 `not_manual_billing`, `no_paid_plan`, `trial_not_paying`, `subscription_not_active`, `exempt_account`; 409 `cancel_request_exists`; 404 `no_cancel_request` al retirar. Reglas puras en `packages/shared/src/admin/saas-cancel-request.ts`.
+- **Cron** `saas-cancel-request.daily` (00:15, hora de Madrid, API, con `claimDailyCronRun`): aplica las peticiones cuyo periodo ya venció sin pago. La suscripción pasa a `cancelled`, el tenant a `cancelled` (con `canceled_at`, motivo `other`) y se para el cobro de sus extras a mano (mismo camino que una baja del super admin). Avisa a los propietarios por correo. Idempotente.
+- **Pago manual**: `recordManualPayment` que extiende el periodo anula la petición y deja rastro en `audit_logs` (`saas_billing.cancel_request_voided`). Un cobro puntual de un extra no la anula.
+- **Avisos**: al pedir la baja, notificación al super admin (`saas_cancel.requested`, también push). Al aplicarla, correo al tenant.
+- **Panel admin**: la ficha del tenant muestra la petición pendiente (solo lectura).
+- **Web**: tarjeta «Darme de baja» (con motivo opcional y confirmación) o «Baja solicitada» con «Retirar la petición». Solo para pago manual.
+
+### Qué comprobar tras desplegar
+
+1. Con un tenant de pago manual, pedir la baja: sigue con acceso y su fecha de fin no cambia; en `/admin/tenants/<id>?tab=payments` aparece la petición; el super admin recibe la notificación (y push si lo tiene activado).
+2. Pedir otra vez → aviso de que ya está pedida. Retirarla → vuelve a «Darme de baja».
+3. Un tenant de Stripe no ve la tarjeta de baja (su API responde 400 `not_manual_billing`).
+4. Tras una prueba con fecha vencida (`current_period_end` en el pasado en la base de datos de pruebas), el cron aplica la baja y el tenant queda `cancelled`.
+
+### Rollback
+
+- Código: revertir la PR. La petición pendiente deja de tener efecto; las bajas ya aplicadas se mantienen como bajas.
+- Base de datos: las columnas quedan sin uso; no hace falta migración inversa (`ALTER TABLE tenant_subscriptions DROP COLUMN cancel_requested_at, DROP COLUMN cancel_request_reason;` si se quiere limpiar).
+- Si el cron ya dio de baja a algún tenant por error, hay que devolverlo a mano desde su ficha en el panel admin: el cron solo actúa sobre peticiones pendientes, así que no vuelve a tocarlo.

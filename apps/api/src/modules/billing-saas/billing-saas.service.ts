@@ -7,7 +7,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { normalizePlanFeatures } from '@storageos/shared';
+import { normalizePlanFeatures, saasCancelVoidedByPayment } from '@storageos/shared';
 import StripeSDK from 'stripe';
 
 import { AuditService } from '../auth/audit.service';
@@ -1430,6 +1430,8 @@ export class BillingSaasService {
     currentPeriodStart: Date;
     currentPeriodEnd: Date;
     cancelAtPeriodEnd: boolean;
+    cancelRequestedAt: Date | null;
+    cancelRequestReason: string | null;
     stripeCustomerId: string | null;
     stripeSubscriptionId: string | null;
     billingMode: string;
@@ -1473,6 +1475,13 @@ export class BillingSaasService {
       currentPeriodStart: row.currentPeriodStart.toISOString(),
       currentPeriodEnd: row.currentPeriodEnd.toISOString(),
       cancelAtPeriodEnd: row.cancelAtPeriodEnd,
+      cancelRequest: row.cancelRequestedAt
+        ? {
+            requestedAt: row.cancelRequestedAt.toISOString(),
+            reason: row.cancelRequestReason,
+            effectiveAt: row.currentPeriodEnd.toISOString(),
+          }
+        : null,
       billingExempt: row.tenant.billingExempt,
       stripeCustomerId: row.stripeCustomerId,
       stripeSubscriptionId: row.stripeSubscriptionId,
@@ -1570,6 +1579,7 @@ export class BillingSaasService {
     // cualquiera comprometiera su escritura → periodo extendido dos veces +
     // ingreso duplicado (el guard de dedup por SELECT no protege una carrera
     // real, solo reintentos separados por más de la duración de una tx).
+    let voidedCancelRequest = false;
     const { payment, couponAlreadyRecent } = await this.admin.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${args.tenantId}::text))`;
 
@@ -1679,7 +1689,14 @@ export class BillingSaasService {
           // moroso que aún no alcanza «ahora» → sigue past_due (impago).
           status: covered ? 'active' : 'past_due',
           manualExtensionDays: { increment: addedDays },
+          // Un pago posterior anula la baja pedida: el tenant sigue.
+          cancelRequestedAt: null,
+          cancelRequestReason: null,
         },
+      });
+      voidedCancelRequest = saasCancelVoidedByPayment({
+        extendsPeriod,
+        hadRequest: sub.cancelRequestedAt != null,
       });
       // Un pago que cubre el periodo activa el tenant: sale del periodo de
       // prueba (`trial`, ya está pagando) o del dunning (`suspended`, pago
@@ -1718,6 +1735,17 @@ export class BillingSaasService {
     }
     // Una propuesta de cuota con este plan queda aceptada al pagarla.
     if (extendsPeriod && !couponAlreadyRecent) await this.acceptQuoteOffers(args.tenantId);
+    if (voidedCancelRequest) {
+      await this.audit.write({
+        tenantId: args.tenantId,
+        userId: null,
+        action: 'saas_billing.cancel_request_voided',
+        entityType: 'TenantSubscription',
+        changes: { byPayment: payment.id },
+        ipAddress: null,
+        userAgent: null,
+      });
+    }
 
     // Factura del SaaS (best-effort; solo si la facturación está activada).
     await this.platformInvoices.issueForPaymentBestEffort(payment.id);

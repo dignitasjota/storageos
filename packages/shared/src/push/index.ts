@@ -95,6 +95,7 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'saas_payment.disputed': 'Contracargo de una suscripción',
   'saas_billing.subscription_ended': 'Una suscripción de Stripe ha terminado',
   'saas_billing.unresolved_webhook': 'Pago de Stripe sin tenant',
+  'saas_cancel.requested': 'Un tenant de pago manual pide darse de baja',
   'email.provider_rejected': 'El proveedor de correo rechaza envíos',
   feature_interest: 'Un tenant insiste en una función de pago',
   'security.brute_force': 'Posible ataque de fuerza bruta',
