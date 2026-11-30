@@ -1,6 +1,7 @@
+import { blogUpdatedDate } from '@storageos/shared';
 import Image from 'next/image';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
+import { notFound, permanentRedirect } from 'next/navigation';
 
 import type { Metadata } from 'next';
 
@@ -15,7 +16,11 @@ import {
 } from '@/components/marketing/blocks';
 import { StickyMobileCta } from '@/components/marketing/sticky-cta';
 import { PlatformAttribution } from '@/components/public/platform-attribution';
-import { fetchPlatformBlogPost, formatBlogDate } from '@/lib/marketing/blog';
+import {
+  fetchPlatformBlogPost,
+  fetchPlatformBlogRedirect,
+  formatBlogDate,
+} from '@/lib/marketing/blog';
 import { ORGANIZATION_ID, SITE_URL } from '@/lib/marketing/site';
 import { PLATFORM_SHARE_IMAGE } from '@/lib/seo/share';
 
@@ -57,9 +62,16 @@ export default async function PlatformBlogPostPage({
 }: {
   params: Promise<{ slug: string }>;
 }) {
-  const post = await fetchPlatformBlogPost((await params).slug);
-  if (!post) notFound();
+  const { slug } = await params;
+  const post = await fetchPlatformBlogPost(slug);
+  if (!post) {
+    // Dirección antigua de una entrada publicada: 308 a la actual.
+    const current = await fetchPlatformBlogRedirect(slug);
+    if (current) permanentRedirect(`/blog/${current}`);
+    notFound();
+  }
   const url = `${SITE_URL}/blog/${post.slug}`;
+  const updated = blogUpdatedDate(post.publishedAt, post.updatedAt);
   const crumbs = [
     { name: 'Inicio', href: '/' },
     { name: 'Blog', href: '/blog' },
@@ -82,7 +94,9 @@ export default async function PlatformBlogPostPage({
             datePublished: post.publishedAt,
             dateModified: post.updatedAt,
             inLanguage: 'es-ES',
-            author: { '@id': ORGANIZATION_ID },
+            author: post.authorName
+              ? { '@type': 'Person', name: post.authorName }
+              : { '@id': ORGANIZATION_ID },
             publisher: { '@id': ORGANIZATION_ID },
             isPartOf: { '@id': `${SITE_URL}/blog#blog` },
           },
@@ -96,8 +110,15 @@ export default async function PlatformBlogPostPage({
           </h1>
           {post.excerpt && <p className="mt-4 text-lg text-muted-foreground">{post.excerpt}</p>}
           <p className="mt-4 text-sm text-muted-foreground">
-            <time dateTime={post.publishedAt}>{formatBlogDate(post.publishedAt)}</time> ·{' '}
-            {post.readingMinutes} min de lectura
+            {post.authorName && <>Por {post.authorName} · </>}
+            Publicada el <time dateTime={post.publishedAt}>{formatBlogDate(post.publishedAt)}</time>
+            {updated && (
+              <>
+                {' '}
+                · Actualizada el <time dateTime={updated}>{formatBlogDate(updated)}</time>
+              </>
+            )}{' '}
+            · {post.readingMinutes} min de lectura
           </p>
         </header>
         {post.coverImageUrl && (

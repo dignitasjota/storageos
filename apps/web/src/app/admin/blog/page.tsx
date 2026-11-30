@@ -42,6 +42,7 @@ interface FormState {
   seoTitle: string;
   seoDescription: string;
   coverImageAlt: string;
+  authorName: string;
   isPublished: boolean;
 }
 
@@ -53,6 +54,7 @@ const EMPTY: FormState = {
   seoTitle: '',
   seoDescription: '',
   coverImageAlt: '',
+  authorName: '',
   isPublished: false,
 };
 
@@ -65,6 +67,7 @@ function toForm(p: PlatformBlogPostDto): FormState {
     seoTitle: p.seoTitle ?? '',
     seoDescription: p.seoDescription ?? '',
     coverImageAlt: p.coverImageAlt ?? '',
+    authorName: p.authorName ?? '',
     isPublished: p.isPublished,
   };
 }
@@ -203,6 +206,7 @@ function PostDialog({
       seoTitle: form.seoTitle.trim(),
       seoDescription: form.seoDescription.trim(),
       coverImageAlt: form.coverImageAlt.trim(),
+      authorName: form.authorName.trim(),
       isPublished: form.isPublished,
     };
     if (!input.title || !input.contentMarkdown.trim()) {
@@ -246,6 +250,16 @@ function PostDialog({
               value={form.title}
               maxLength={200}
               onChange={(e) => set('title', e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="pb-author">Autor (opcional)</Label>
+            <Input
+              id="pb-author"
+              value={form.authorName}
+              maxLength={120}
+              onChange={(e) => set('authorName', e.target.value)}
+              placeholder="Si lo dejas vacío, no se muestra ninguno"
             />
           </div>
           <div className="grid gap-4 sm:grid-cols-2">

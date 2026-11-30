@@ -9088,11 +9088,28 @@ model PlatformBlogPost {
   seoDescription  String?   @map("seo_description")
   isPublished     Boolean   @default(false) @map("is_published")
   publishedAt     DateTime? @map("published_at") @db.Timestamptz(6)
+  /// Nombre que aparece como autor en la entrada (opcional).
+  authorName      String?   @map("author_name")
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  slugRedirects   PlatformBlogSlugRedirect[]
 
   @@index([isPublished, publishedAt(sort: Desc)], map: "platform_blog_posts_published_idx")
   @@map("platform_blog_posts")
+}
+
+/// Direcciones antiguas de una entrada del blog de TrasterOS: al cambiar la
+/// dirección, la vieja responde 308 a la nueva. Global (sin tenant).
+model PlatformBlogSlugRedirect {
+  id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  oldSlug   String   @unique(map: "platform_blog_slug_redirects_old_slug_key") @map("old_slug")
+  targetId  String   @map("target_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  target PlatformBlogPost @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@index([targetId])
+  @@map("platform_blog_slug_redirects")
 }
 
 /// Lead del panel admin: alguien interesado en TrasterOS, desde el primer

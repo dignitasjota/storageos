@@ -3545,6 +3545,41 @@ El DNS comodín `*.trasteros.pro` ya apunta al servidor, pero el certificado no 
 - Base de datos: la columna `subdomain_ready_at` queda sin uso; no hace falta migración inversa.
 - Google tardará en reflejar los cambios de `noindex` y de sitemap.
 
+## 218. Web del SaaS: blog y calculadora (fase 3, PR 12)
+
+Duodécima PR de la fase 3 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, puntos F4 y M10): el blog de trasteros.pro y la calculadora de rentabilidad. Solo afecta a la web de TrasterOS; no toca los negocios, la portada ni las páginas legales.
+
+- **Migraciones**:
+  - `20270402100000_platform_blog_author`: añade `platform_blog_posts.author_name` (texto, opcional). Si está vacío no se enseña ningún autor.
+  - `20270402110000_platform_blog_slug_redirects`: tabla global `platform_blog_slug_redirects` (`old_slug` único, `target_id` con borrado en cascada) con `REVOKE` para `storageos_app`, como el resto de tablas globales. Sin datos.
+- **Direcciones antiguas**: al cambiar la dirección de una entrada, la antigua queda registrada y responde 308 a la nueva (`GET /v1/platform-blog/<antigua>/redirect` devuelve la actual; la web hace el 308 con `permanentRedirect`). Reglas:
+  - Si la entrada destino está despublicada, la antigua da 404 (no redirige a una página que tampoco se ve). Al volver a publicarla, vuelve a redirigir.
+  - Una entrada nueva que toma una dirección antigua deja de redirigir a otra.
+  - Borrar la entrada borra sus redirecciones.
+- **Autor y fechas**: la entrada enseña «Por <autor>» (si lo hay), «Publicada el …» y «Actualizada el …» solo si la última modificación cae en otro día (hora de Madrid). El campo autor está en el panel admin → Blog de TrasterOS.
+- **Sitemap**: solo entradas publicadas, con `lastmod` = última modificación (antes, la fecha de publicación).
+- **Calculadora** (`/calculadora-rentabilidad-trasteros`): ejemplo resuelto con cifras inventadas, marcadas como tales en la página (40 trasteros a 80 € sin IVA y 1.400 € de gastos al mes; tres escenarios de ocupación y el punto de equilibrio). Las cuentas salen de código, no están escritas a mano. Enlace a la guía «Cómo montar un negocio de trasteros» **solo si está publicada**; si no, enlaza al blog.
+
+### Qué comprobar tras desplegar
+
+1. Migraciones aplicadas (`migrate deploy`, como el resto).
+2. En el panel admin → Blog de TrasterOS, editar una entrada publicada, cambiar la dirección y guardar. Abrir la dirección antigua en `https://trasteros.pro/blog/<antigua>`: debe responder 308 a la nueva.
+3. `https://trasteros.pro/sitemap.xml`: las entradas publicadas con su `lastmod`; ninguna borrador.
+4. Una entrada con autor: «Por …» en la cabecera y `author` en el JSON-LD.
+5. `https://trasteros.pro/calculadora-rentabilidad-trasteros`: ejemplo con la tabla y el texto «cifras inventadas». Sin la guía publicada, el enlace va al blog.
+6. Las cuatro guías siguen en borrador: no aparecen en el blog ni en el sitemap hasta su revisión editorial.
+
+### Pendiente (no entra en esta PR)
+
+- **Categorías**: el panel no tiene campo para ellas; se decide después.
+- **Vista previa del borrador en su dirección pública**: el editor ya tiene la vista previa del Markdown; una URL privada para ver un borrador como lo vería el lector queda para después.
+- **Programación de publicaciones**: no se hace.
+
+### Rollback
+
+- Código: revertir la PR. Las direcciones antiguas dejarían de redirigir (404 como antes).
+- Base de datos: no hace falta quitar nada para revertir el código. Si se quiere borrar del todo, una migración nueva con `DROP TABLE platform_blog_slug_redirects` y `ALTER TABLE platform_blog_posts DROP COLUMN author_name` (nunca editar las migraciones ya aplicadas).
+
 ## 217. Web del SaaS: textos comerciales (fase 2, PR 8)
 
 Corrige lo que la web de trasteros.pro prometía y el producto no cumple (informe de SEO, anexo C), según la decisión D10: lo que depende de un plan o de un complemento se marca con asterisco (\*) y la misma página explica que son complementos de pago aparte. Solo cambian textos y presentación; no hay migraciones ni cambios de API.
