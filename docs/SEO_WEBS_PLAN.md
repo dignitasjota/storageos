@@ -308,12 +308,12 @@ En todas: comprobar en vivo tras desplegar, y que la web de otro tenant (`/s/cub
 
 **Fase 4 — seguimiento y medición** (2 PR)
 
-| Quién       | Qué                                                                                                                                                                                      |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PR 15 (B)   | GA4 del tenant: teléfono y WhatsApp desde un solo punto, pago completado en la vuelta de Redsys y Bizum, tamaño elegido, disponibilidad vista, `?hold=` y `?preview=` recortados         |
-| PR 16 (C)   | GA4 del SaaS: contacto, registro completado, correo verificado. La contratación del plan se sigue midiendo con el sistema propio                                                         |
-| Dueño       | Activar GA4 del SaaS (después de C5) y actualizar las políticas de cookies y privacidad. Marcar conversiones en GA4. Repetir la extracción de Search Console y SISTRIX a las 4–6 semanas |
-| Sistema SEO | Cada cambio, como actuación con URL, palabra, antes, después y fecha. Canibalización con el cruce consulta × página                                                                      |
+| Quién       | Qué                                                                                                                                                                                                 |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PR 15 (B)   | GA4 del tenant: teléfono y WhatsApp desde un solo punto, pago completado en la vuelta de Redsys y Bizum, tamaño elegido, disponibilidad vista, `?hold=` y `?preview=` recortados                    |
+| PR 16 (C)   | GA4 del SaaS: contacto, registro completado, correo verificado. La contratación del plan se sigue midiendo con el sistema propio. **Hecho** (`feat/seo-saas-ga4-events`, `docs/DEPLOYMENT.md §220`) |
+| Dueño       | Activar GA4 del SaaS (después de C5) y actualizar las políticas de cookies y privacidad. Marcar conversiones en GA4. Repetir la extracción de Search Console y SISTRIX a las 4–6 semanas            |
+| Sistema SEO | Cada cambio, como actuación con URL, palabra, antes, después y fecha. Canibalización con el cruce consulta × página                                                                                 |
 
 ## 12. Lo que no se ha podido comprobar
 
@@ -447,7 +447,7 @@ Coinciden con el producto: precios y límites de los cuatro planes, segundo usua
 - **D5 (noindex frente a robots)**: ok.
 - **D6 (inglés)**: ok.
 - **D7 (guía comparativa)**: ok, «Cómo elegir un programa de gestión de trasteros», sin nombrar competidores.
-- **D8 (título del SaaS)**: ok, el propuesto.
+- **D8 (título del SaaS)**: ok, el propuesto. **Cambio (2026-11-30)**: el dueño decide mantener el título actual de la portada («Software de gestión de trasteros y self-storage | TrasterOS»); no se cambia en el código ni en el panel.
 - **D9 (GUÁRDALO como caso de éxito)**: ok, sin mencionar que es del mismo dueño.
 - **D10 (promesas de la web del SaaS)**: no quitar nada de los extras; marcarlos con un asterisco (\*) y explicar más abajo, en la misma página, que son complementos de pago aparte (add-ons).
 - **D11 (Valencia)**: sí, crear una página orientada a la búsqueda «trasteros Valencia» para posicionar esa palabra clave, sin afirmar que haya trasteros en Valencia. Ver nota de D11 más abajo.
@@ -563,3 +563,11 @@ Una página «trasteros en Valencia» sin local allí debe ser una guía o landi
 | M1                       | hecho                               | `7b0f9f23` (Googlebot en `htmlLimitedBots`)                                         |
 | B11                      | parcial (sin el 404)                | `85872963` (reserva, acceso y legales); el 404 va con C8 (PR 7)                     |
 | B7                       | hecho (opción por negocio, apagada) | `a6877a0b` (página de ciudad propia con un solo local; `/<local>` → 308, D1)        |
+
+**Fase 4, PR 16 (`feat/seo-saas-ga4-events`, `docs/DEPLOYMENT.md §220`)**: eventos de GA4 de la web de TrasterOS. `generate_lead` (contacto, demo y calculadora, con `form`), `sign_up` (con `method: email` y `plan`) y `email_verified`. Solo con «Aceptar todas» y con el ID de GA4 configurado; los parámetros salen de `platformEventParams` (shared), que solo deja identificadores cortos y limpia la página de enlaces secretos y de datos personales. La carga de GA4 limpia también `?email=`, `?name=`, `?company=`… de la dirección (el enlace de una propuesta comercial los trae). La contratación del plan no se mide con GA4.
+
+| Id                | Estado                                 | Commit                 |
+| ----------------- | -------------------------------------- | ---------------------- |
+| F7 (parte SaaS)   | hecho                                  | `d122570a`             |
+| F7 (webs negocio) | pendiente                              | fuera de esta PR (B14) |
+| D8                | decidido: se mantiene el título actual | sin cambios de código  |

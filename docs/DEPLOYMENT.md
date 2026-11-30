@@ -3695,3 +3695,34 @@ Undécima PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md
 **Rollback**: revertir el commit. Las columnas nuevas se quedan vacías y no afectan a nada; no hay que borrarlas.
 
 **Pendiente (no entra en esta PR)**: el blog de TrasterOS (F4) y las páginas de categoría (no se han pedido). La fecha de «actualizado» no se enseña en la página; solo va en los datos estructurados (`dateModified`).
+
+## 220. Web del SaaS: eventos de GA4 (fase 4, PR 16)
+
+Decimosexta PR del plan de SEO (`docs/SEO_WEBS_PLAN.md`, fase 4, F7 en su parte de la web de TrasterOS). Solo afecta a trasteros.pro; las webs de los negocios no cambian. Sin migración ni variables nuevas.
+
+**Eventos** (solo si el visitante pulsa «Aceptar todas» en el aviso de cookies y hay un ID de GA4 configurado; si no, no se manda nada):
+
+| Evento           | Cuándo                                                                                 | Parámetros                                                                |
+| ---------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `generate_lead`  | Formulario enviado con éxito: contacto de la portada, demo o informe de la calculadora | `form` (`contact`, `demo`, `calculator`); en la demo, `place` (la página) |
+| `sign_up`        | Cuenta creada (antes de verificar el correo)                                           | `method: email`, `plan` (el plan elegido)                                 |
+| `email_verified` | Correo de la cuenta verificado                                                         | ninguno                                                                   |
+
+Ningún evento lleva email, nombre, empresa, teléfono ni enlaces: los parámetros pasan por `platformEventParams` (shared), que solo admite identificadores cortos, y la página se manda como `page_location` sin enlaces secretos (`/verify-email/<token>` → `/verify-email/enlace`) ni datos personales. La carga de GA4 también cambia por `x` los valores de `?email=`, `?name=`, `?company=`, `?phone=`… y cualquier valor con `@` (el enlace de una propuesta comercial a `/register` los trae). **La contratación del plan no se mide con GA4**: sigue con el sistema propio de la plataforma.
+
+**Qué configurar**:
+
+1. Panel admin → Web de TrasterOS → SEO de la web → «Google Analytics 4»: el ID de medición (`G-…`).
+2. Antes de activarlo, actualizar la Política de Cookies y la de Privacidad (Comunicación → Páginas legales): el texto por defecto dice que no hay cookies de analítica. Lo revisa la asesoría; esta PR no lo cambia.
+3. En GA4 → Administrar → Eventos clave: marcar `generate_lead` y `sign_up` (y, si interesa, `email_verified`). Los eventos aparecen en la lista cuando llega el primero (hasta 24 h).
+
+**Cómo probarlo** (vista de depuración, sin datos reales):
+
+1. Instalar la extensión «Google Analytics Debugger» o abrir trasteros.pro con `?gtm_debug=x`, y abrir GA4 → Administrar → DebugView.
+2. En una ventana privada, aceptar todas las cookies, enviar el formulario de contacto, registrarse con un email de prueba y abrir el enlace de verificación.
+3. En DebugView deben salir `generate_lead` (`form: contact`), `sign_up` (`method: email`, `plan`) y `email_verified`, y en ninguno el email ni el nombre. La `page_location` del evento de verificación debe terminar en `/verify-email/enlace`.
+4. Repetir eligiendo «Solo necesarias»: no debe cargarse `googletagmanager.com` (pestaña Red) ni salir ningún evento.
+
+**A vigilar**: GA4 cuenta las navegaciones dentro de la web («Cambios de página basados en el historial» de la medición mejorada) y puede usar como página de origen la dirección anterior tal cual. Comprobar en DebugView que el `page_view` de `/dashboard` tras verificar no lleva el token en `page_referrer`; si lo lleva, desactivar esa opción en GA4 → Flujos de datos → Medición mejorada.
+
+**Rollback**: revertir el commit; no hay datos que deshacer.
