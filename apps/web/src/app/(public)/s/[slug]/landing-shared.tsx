@@ -1,4 +1,5 @@
 import {
+  englishHomeTitle,
   faqInLanguage,
   type LandingSection,
   type PublicLandingDto,
@@ -248,7 +249,15 @@ export async function buildLandingMetadata(
     data.webHeadline && (headlineHasCity || !where)
       ? `${data.webHeadline} · ${data.tenantName}`
       : localTitle;
-  const title = seo.homeTitle ?? generatedTitle;
+  // En inglés, uno generado con datos reales (el titular de la portada y los
+  // textos SEO propios los escribe el negocio en español: D6).
+  const title = en
+    ? englishHomeTitle({
+        tenantName: data.tenantName,
+        cities: [...new Set(data.facilities.map((f) => f.city).filter(Boolean))] as string[],
+        fromPrice,
+      })
+    : (seo.homeTitle ?? generatedTitle);
   const pricePart = fromPrice
     ? en
       ? ` from ${fromPrice}/month (VAT incl.)`

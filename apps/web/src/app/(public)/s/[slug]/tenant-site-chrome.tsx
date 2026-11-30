@@ -1,6 +1,7 @@
 import { CabeTemplate } from './cabe-template';
 import { CorporateTemplate } from './corporate-template';
 import { EscaparateTemplate } from './escaparate-template';
+import { HtmlLang } from './html-lang';
 import { getLanding } from './landing-shared';
 import { OnePageTemplate } from './onepage-template';
 import { OnePageMovilTemplate } from './onepagemovil-template';
@@ -50,19 +51,33 @@ export async function TenantSiteChrome({
       children,
       ...(otherLocaleHref ? { otherLocaleHref } : {}),
     };
-    switch (landing.webTemplate) {
-      case 'cabe':
-        return <CabeTemplate {...props} />;
-      case 'trstrom':
-        return <TrstromTemplate {...props} />;
-      case 'onepagemovil':
-        return <OnePageMovilTemplate {...props} />;
-      case 'onepage':
-        return <OnePageTemplate {...props} />;
-      case 'escaparate':
-        return <EscaparateTemplate {...props} />;
-      case 'corporate':
-        return <CorporateTemplate {...props} />;
+    const framed = (() => {
+      switch (landing.webTemplate) {
+        case 'cabe':
+          return <CabeTemplate {...props} />;
+        case 'trstrom':
+          return <TrstromTemplate {...props} />;
+        case 'onepagemovil':
+          return <OnePageMovilTemplate {...props} />;
+        case 'onepage':
+          return <OnePageTemplate {...props} />;
+        case 'escaparate':
+          return <EscaparateTemplate {...props} />;
+        case 'corporate':
+          return <CorporateTemplate {...props} />;
+        default:
+          return null;
+      }
+    })();
+    if (framed) {
+      // Las plantillas con marco propio no ponen el idioma del documento (el
+      // marco genérico sí, en `TenantWebChrome`): en inglés, `lang="en-GB"`.
+      return (
+        <>
+          <HtmlLang locale={locale} />
+          {framed}
+        </>
+      );
     }
   }
   return (

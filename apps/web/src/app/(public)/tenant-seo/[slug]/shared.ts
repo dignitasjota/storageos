@@ -1,6 +1,6 @@
 import { headers } from 'next/headers';
 
-import type { PublicSitemapEntryDto } from '@storageos/shared';
+import type { PublicLandingDto, PublicSitemapEntryDto } from '@storageos/shared';
 
 import { SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 
@@ -20,6 +20,23 @@ export async function tenantSeoEntry(slug: string): Promise<PublicSitemapEntryDt
     const data = (await res.json()) as { entries: PublicSitemapEntryDto[] };
     const entry = data.entries.find((e) => e.tenantSlug === slug);
     return entry?.customDomain ? entry : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Datos de la portada del negocio para el sitemap (qué páginas de zona llevan
+ * texto propio en español y, por tanto, no tienen versión inglesa: D6). Null
+ * si no se pueden cargar: entonces las zonas van sin versión inglesa.
+ */
+export async function tenantSeoLanding(slug: string): Promise<PublicLandingDto | null> {
+  try {
+    const res = await fetch(`${SERVER_API_URL}/public/landing/${encodeURIComponent(slug)}`, {
+      headers: internalApiHeaders(),
+      next: { revalidate: 60 },
+    });
+    return res.ok ? ((await res.json()) as PublicLandingDto) : null;
   } catch {
     return null;
   }
