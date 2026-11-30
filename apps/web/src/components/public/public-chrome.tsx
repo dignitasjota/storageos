@@ -73,7 +73,7 @@ export function PublicChrome({
         footer={footer}
         analytics={Boolean(analyticsId)}
       />
-      <CookieBanner analytics={Boolean(analyticsId)} />
+      <CookieBanner />
       {analyticsId && <PlatformAnalytics measurementId={analyticsId} />}
     </div>
   );

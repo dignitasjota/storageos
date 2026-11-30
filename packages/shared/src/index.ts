@@ -45,6 +45,7 @@ export * from './web/city-pages';
 export * from './web/unit-type-sizes';
 export * from './web/area-pages';
 export * from './web/search-console';
+export * from './web/tenant-facing';
 export * from './web/secret-paths';
 export * from './web/legal';
 export * from './web/noindex';
