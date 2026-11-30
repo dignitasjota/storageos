@@ -8,6 +8,7 @@ import {
   sortUnitTypesBySize,
   upcomingExceptions,
   WEEKDAYS,
+  tenantSizeParams,
 } from '@storageos/shared';
 import { Clock, MapPin, MessageCircle, Navigation, Phone, Mail, Star, Quote } from 'lucide-react';
 import Image from 'next/image';
@@ -134,7 +135,6 @@ export function WhatsAppButton({ phone, tenantName }: { phone: string; tenantNam
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      onClick={() => trackEvent('whatsapp_click')}
       className="inline-flex items-center gap-1.5 text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300"
     >
       <MessageCircle className="h-4 w-4" /> {t('whatsapp')}
@@ -368,7 +368,12 @@ export function UnitTypeList({
                   unitTypeId: unitType.id,
                   waitlist: true,
                 })}
-                onClick={() => trackEvent('waitlist_notify_click', { location: 'unit_type_list' })}
+                onClick={() =>
+                  trackEvent('waitlist_notify_click', {
+                    location: 'unit_type_list',
+                    ...tenantSizeParams(unitType),
+                  })
+                }
                 className="shrink-0 text-xs font-medium text-primary underline-offset-2 hover:underline"
               >
                 {t('notifyMe')}
@@ -386,7 +391,12 @@ export function UnitTypeList({
                     facilityId: f.id,
                     unitTypeId: unitType.id,
                   })}
-                  onClick={() => trackEvent('cta_reservar_click', { location: 'unit_type_list' })}
+                  onClick={() =>
+                    trackEvent('cta_reservar_click', {
+                      location: 'unit_type_list',
+                      ...tenantSizeParams(unitType),
+                    })
+                  }
                   className="text-xs font-medium text-primary underline-offset-2 hover:underline"
                 >
                   {t('reserveSize')}

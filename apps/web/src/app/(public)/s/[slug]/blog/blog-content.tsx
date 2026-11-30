@@ -6,6 +6,7 @@ import {
   BLOG_WIDGET_LABELS,
   type BlogComparisonColumn,
   type BlogWidget,
+  tenantSizeParams,
 } from '@storageos/shared';
 import { ArrowRight, MapPin } from 'lucide-react';
 import Link from 'next/link';
@@ -222,7 +223,12 @@ function BlogUnitTypes({
                   unitTypeId: unitType.id,
                   waitlist: true,
                 })}
-                onClick={() => trackEvent('waitlist_notify_click', { location: 'blog' })}
+                onClick={() =>
+                  trackEvent('waitlist_notify_click', {
+                    location: 'blog',
+                    ...tenantSizeParams(unitType),
+                  })
+                }
                 className="shrink-0 text-xs font-medium text-primary underline-offset-2 hover:underline"
               >
                 {t('notifyMe')}
@@ -230,7 +236,12 @@ function BlogUnitTypes({
             ) : (
               <Link
                 href={bookHrefFor(site, locale, { facilityId: f.id, unitTypeId: unitType.id })}
-                onClick={() => trackEvent('cta_reservar_click', { location: 'blog_sizes' })}
+                onClick={() =>
+                  trackEvent('cta_reservar_click', {
+                    location: 'blog_sizes',
+                    ...tenantSizeParams(unitType),
+                  })
+                }
                 className="shrink-0 rounded-md px-3 py-1.5 text-xs font-semibold text-white"
                 style={{ backgroundColor: brand }}
               >

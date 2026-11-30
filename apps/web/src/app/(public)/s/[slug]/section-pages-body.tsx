@@ -1,6 +1,6 @@
 'use client';
 
-import { areaM2Label } from '@storageos/shared';
+import { areaM2Label, tenantSizeParams } from '@storageos/shared';
 import { MessageCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
@@ -118,7 +118,12 @@ function PriceRows({
                     unitTypeId: row.unitTypeId,
                     waitlist: true,
                   })}
-                  onClick={() => trackEvent('waitlist_notify_click', { location: 'prices_page' })}
+                  onClick={() =>
+                    trackEvent('waitlist_notify_click', {
+                      location: 'prices_page',
+                      ...tenantSizeParams(row),
+                    })
+                  }
                   className="inline-flex h-10 shrink-0 items-center rounded-md border px-4 text-sm font-medium transition-colors hover:bg-accent"
                 >
                   {t('notifyMe')}
@@ -129,7 +134,12 @@ function PriceRows({
                     facilityId: group.facilityId,
                     unitTypeId: row.unitTypeId,
                   })}
-                  onClick={() => trackEvent('cta_reservar_click', { location: 'prices_page' })}
+                  onClick={() =>
+                    trackEvent('cta_reservar_click', {
+                      location: 'prices_page',
+                      ...tenantSizeParams(row),
+                    })
+                  }
                   className="inline-flex h-10 shrink-0 items-center rounded-md px-4 text-sm font-medium text-white shadow transition-opacity hover:opacity-90"
                   style={{ backgroundColor: brand }}
                 >
@@ -243,7 +253,6 @@ export function ContactPageContent({
           )}`}
           target="_blank"
           rel="noopener noreferrer"
-          onClick={() => trackEvent('whatsapp_click')}
           className="mt-2 inline-flex h-11 items-center gap-2 rounded-md bg-[#25D366] px-5 text-sm font-medium text-white shadow transition-opacity hover:opacity-90"
         >
           <MessageCircle className="h-4 w-4" />

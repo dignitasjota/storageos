@@ -1,5 +1,6 @@
 'use client';
 
+import { tenantPaymentMethod } from '@storageos/shared';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
@@ -573,7 +574,10 @@ function BookingPayment({
   }, [portalToken]);
 
   async function payWithRedsys(payMethod?: RedsysPayMethod) {
-    trackEvent('payment_redirect', { method: payMethod === 'bizum' ? 'bizum' : 'redsys_card' });
+    trackEvent('payment_redirect', {
+      payment_method: tenantPaymentMethod(payMethod),
+      payment_provider: 'redsys',
+    });
     try {
       submitRedsysForm(
         await fetchPortalRedsysRedirect(
@@ -633,7 +637,7 @@ function BookingPayment({
       { method: 'POST', requiresAuth: false, headers: auth },
     );
     if (result.status === 'succeeded') {
-      trackEvent('payment_completed');
+      trackEvent('payment_completed', { payment_method: 'card', payment_provider: 'stripe' });
       setPaid(true);
       toast.success(t('paymentSuccessToast'));
     } else if (result.status === 'processing') {

@@ -1,5 +1,9 @@
 import { CheckCircle2 } from 'lucide-react';
+import { NextIntlClientProvider } from 'next-intl';
 
+import { RedsysPaidTracker } from './redsys-paid-tracker';
+
+import { getPublicWebMessages, intlLocaleFor } from '@/app/(public)/s/[slug]/i18n/messages';
 import { PortalReturnLink } from '@/components/public/portal-return-link';
 import { TenantMiniChrome } from '@/components/public/tenant-mini-chrome';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -8,11 +12,24 @@ import { fetchTenantBrand } from '@/lib/tenant-brand';
 export default async function RedsysOkPage({
   searchParams,
 }: {
-  searchParams: Promise<{ t?: string }>;
+  searchParams: Promise<{ t?: string; m?: string }>;
 }) {
-  const brand = await fetchTenantBrand((await searchParams).t);
+  const { t, m } = await searchParams;
+  const brand = await fetchTenantBrand(t);
+  // Con GA4 del negocio, se mide el pago completado (aviso de cookies incluido).
+  const messages = brand?.googleAnalyticsId ? await getPublicWebMessages('es') : null;
   return (
     <TenantMiniChrome brand={brand}>
+      {brand && messages && (
+        <NextIntlClientProvider locale={intlLocaleFor('es')} messages={messages}>
+          <RedsysPaidTracker
+            tenantSlug={brand.tenantSlug}
+            customDomain={brand.customDomain}
+            measurementId={brand.googleAnalyticsId}
+            method={m}
+          />
+        </NextIntlClientProvider>
+      )}
       <div className="flex flex-1 items-center justify-center p-4">
         <Card className="w-full max-w-md">
           <CardHeader>

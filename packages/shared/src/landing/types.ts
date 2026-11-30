@@ -379,4 +379,11 @@ export interface PublicTenantBrandDto {
   contactEmail: string | null;
   /** Cuenta de demostración: su web no se indexa ni entra en el sitemap. */
   noindex: boolean;
+  /**
+   * Google Analytics 4 de su web (`G-…`), o null. Lo usa la vuelta del pago
+   * con Redsys para medir el pago completado (solo con el permiso del visitante).
+   */
+  googleAnalyticsId: string | null;
+  /** Dominio propio verificado, o null (enlace a su política de cookies). */
+  customDomain: string | null;
 }

@@ -4,13 +4,17 @@ import { contactKindFromHref } from '@storageos/shared';
 import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';
 
+import { trackContactClick } from '@/lib/analytics/tenant-track';
 import { captureClickIds, recordVisit, trackWebEvent } from '@/lib/attribution';
 import { TENANT_CONSENT_EVENT } from '@/lib/tenant-consent';
 
 /**
  * Anota de dónde viene el visitante al entrar en la web del tenant, cada
  * página que ve y los clics de contacto (llamar, WhatsApp, email, cómo llegar),
- * sin tocar las plantillas: se miran los enlaces pulsados.
+ * sin tocar las plantillas: se miran los enlaces pulsados. Es también el único
+ * sitio que manda a Google Analytics los clics de llamar y de WhatsApp
+ * (`phone_click`, `whatsapp_click`), con los mismos parámetros en todas las
+ * plantillas, la ficha del local, el blog y la reserva.
  */
 export function AttributionRecorder({ slug }: { slug: string }) {
   const pathname = usePathname();
@@ -35,6 +39,7 @@ export function AttributionRecorder({ slug }: { slug: string }) {
       if (!href) return;
       const kind = contactKindFromHref(href);
       if (kind) trackWebEvent(slug, kind);
+      trackContactClick(href);
     };
     document.addEventListener('click', onClick, { capture: true });
     return () => document.removeEventListener('click', onClick, { capture: true });

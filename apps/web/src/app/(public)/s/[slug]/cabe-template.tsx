@@ -1,6 +1,6 @@
 'use client';
 
-import { isOpenNow, mapEmbedUrl, WEEKDAYS } from '@storageos/shared';
+import { isOpenNow, mapEmbedUrl, WEEKDAYS, tenantSizeParams } from '@storageos/shared';
 import {
   ArrowRight,
   Bell,
@@ -309,7 +309,6 @@ export function CabeTemplate({
                         href={whatsapp}
                         target="_blank"
                         rel="noopener noreferrer"
-                        onClick={() => trackEvent('whatsapp_click')}
                         className="inline-flex w-full items-center justify-center rounded-xl bg-slate-100 px-6 py-4 text-sm font-bold text-slate-800 transition hover:bg-slate-200 dark:bg-muted dark:text-foreground sm:w-auto"
                       >
                         <WhatsAppIcon className="mr-2 h-4 w-4" style={{ color: brand }} />
@@ -905,7 +904,6 @@ export function CabeTemplate({
               href={whatsapp}
               target="_blank"
               rel="noopener noreferrer"
-              onClick={() => trackEvent('whatsapp_click')}
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-100 px-3 py-3 text-xs font-bold text-slate-800 dark:bg-muted dark:text-foreground"
             >
               <WhatsAppIcon className="h-4 w-4" style={{ color: brand }} /> WhatsApp
@@ -1212,7 +1210,11 @@ function UnitTypeCard({
         <Link
           href={href}
           onClick={() =>
-            !soldOut && trackEvent('cta_reservar_click', { location: 'unit_card_cabe' })
+            !soldOut &&
+            trackEvent('cta_reservar_click', {
+              location: 'unit_card_cabe',
+              ...tenantSizeParams(unit),
+            })
           }
           className={`${PRIMARY_BTN} w-full px-4 py-3.5`}
           style={{ backgroundColor: soldOut ? '#1e293b' : brand }}
