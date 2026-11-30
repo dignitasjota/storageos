@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 
 import { FaviconCard } from './favicon-card';
 import { LogoField } from './logo-field';
+import { OgImageCard } from './og-image-card';
 
 import { SectionError } from '@/components/dashboard/section-state';
 import { Button } from '@/components/ui/button';
@@ -270,6 +271,8 @@ export default function BrandingSettingsPage() {
       </Card>
 
       <FaviconCard faviconUrl={branding.data?.faviconUrl ?? null} />
+
+      <OgImageCard ogImageUrl={branding.data?.ogImageUrl ?? null} />
 
       <Card>
         <CardHeader>

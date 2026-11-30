@@ -858,9 +858,13 @@
       "unitsSubtitle": "Monthly prices including VAT. Choose the format that best fits what you want to store.",
       "metres": "Metres",
       "ideal": {
-        "S": "Ideal for suitcases, clothes boxes, bikes or light archives.",
-        "M": "Perfect for a 1–2 bedroom flat, furniture, appliances and boxes.",
-        "L": "Suits renovations, business stock, machinery or moving a large home."
+        "xs": "For boxes, suitcases, documents or seasonal clothes.",
+        "s": "Ideal for suitcases, clothes boxes, a bike or light archives.",
+        "sm": "Fits a home storeroom: boxes, bikes, a mattress and some small furniture.",
+        "m1": "Perfect for the furniture and boxes of a 1-bedroom flat.",
+        "m2": "Perfect for a 2-bedroom flat, furniture, appliances and boxes.",
+        "l": "For a 3-bedroom flat, a renovation or a small business's stock.",
+        "xl": "Suits renovations, business stock, machinery or moving a large home."
       },
       "perMonth": "/month",
       "vatIncl": "VAT included",
@@ -1129,6 +1133,13 @@
       "viewFacility": "View the centre",
       "whatsappText": "Prefer to message us on WhatsApp?",
       "pricesLink": "See sizes and prices"
+    },
+    "notFound": {
+      "kicker": "Error 404",
+      "title": "This page doesn't exist",
+      "text": "The address you typed isn't available or has moved. Go back to {tenantName}'s home page or book your storage unit online.",
+      "home": "Go to the home page",
+      "book": "Book a storage unit"
     }
   },
   "offlinePayment": {

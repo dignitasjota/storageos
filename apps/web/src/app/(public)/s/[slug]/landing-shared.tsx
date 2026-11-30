@@ -52,6 +52,22 @@ export async function getLanding(slug: string): Promise<PublicLandingDto | null>
   }
 }
 
+/**
+ * Imagen para redes que subió el negocio (SEO web F9), para las páginas de su
+ * web que no tienen una propia. La portada la sirve `opengraph-image.tsx`; las
+ * demás páginas declaran su propio `openGraph` y no la heredan, así que la
+ * ponen con esto. Sin imagen subida no se pone nada (como hasta ahora).
+ */
+export function shareImages(url: string | null | undefined): { images?: { url: string }[] } {
+  return url ? { images: [{ url }] } : {};
+}
+
+/** `shareImages` para una página que no tiene a mano los datos de la portada. */
+export async function tenantShareImages(slug: string): Promise<{ images?: { url: string }[] }> {
+  const landing = await getLanding(slug).catch(() => null);
+  return shareImages(landing?.ogImageUrl);
+}
+
 export function landingCities(data: PublicLandingDto): string {
   const set = [...new Set(data.facilities.map((f) => f.city).filter(Boolean))] as string[];
   return set.join(', ');
@@ -311,6 +327,8 @@ export async function buildLandingMetadata(
       type: 'website',
       siteName: data.tenantName,
       locale: locale === 'en' ? 'en_GB' : 'es_ES',
+      // En español la sirve `opengraph-image.tsx` (este segmento); `/l/en` es otro.
+      ...(locale === 'en' ? shareImages(data.ogImageUrl) : {}),
     },
     twitter: { card: 'summary_large_image', title, description },
   };
@@ -392,6 +410,7 @@ function sectionMetadata(
       siteName: data.tenantName,
       locale: locale === 'en' ? 'en_GB' : 'es_ES',
       url: `${base}${path}`,
+      ...shareImages(data.ogImageUrl),
     },
     twitter: { card: 'summary_large_image', title, description },
   };

@@ -34,13 +34,7 @@ import {
   landingHref,
 } from './i18n/messages';
 import { grossPrice } from './price-format';
-import {
-  followSectionClick,
-  followTopClick,
-  goToSection,
-  goToTop,
-  sectionHref,
-} from './site-sections';
+import { followSectionClick, followTopClick, sectionHref } from './site-sections';
 import { StorageCalculator } from './storage-calculator';
 import {
   cities,
@@ -55,6 +49,8 @@ import {
 
 import type { PublicLandingDto } from '@storageos/shared';
 import type { LucideIcon } from 'lucide-react';
+
+import { logoImageProps } from '@/lib/images/logo';
 
 const SAAS_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://trasteros.pro';
 
@@ -99,7 +95,6 @@ export function OnePageMovilTemplate({
   /** Con `children`: a dónde lleva el selector de idioma (esta página en el otro idioma). */
   otherLocaleHref?: string;
 }) {
-  const homeHref = children ? landingHref(data.tenantSlug, locale, data.customDomain) : undefined;
   const landingLink = landingHref(data.tenantSlug, locale, data.customDomain);
   const t = useTranslations('publicWeb.onepagemovil');
   const tCommon = useTranslations('publicWeb.common');
@@ -185,10 +180,6 @@ export function OnePageMovilTemplate({
     ...(faqs.length > 0 ? [{ id: 'preguntas', label: t('nav.faq') }] : []),
     { id: 'contacto', label: t('nav.contact') },
   ];
-
-  function goTo(id: string) {
-    goToSection(id, homeHref);
-  }
 
   function facilityLink(f: PublicLandingDto['facilities'][number]): string {
     return f.publicSlug
@@ -355,14 +346,14 @@ export function OnePageMovilTemplate({
                             </li>
                           ))}
                         </ul>
-                        <button
-                          type="button"
-                          onClick={() => goTo('trasteros')}
+                        <a
+                          href={sectionHref('trasteros', landingLink)}
+                          onClick={(e) => followSectionClick(e, 'trasteros', landingLink)}
                           className="mt-4 inline-flex h-10 items-center rounded-full px-5 text-sm font-semibold text-white"
                           style={{ backgroundColor: brand }}
                         >
                           {t('usesCta')}
-                        </button>
+                        </a>
                       </div>
                     </details>
                   ))}
@@ -626,18 +617,24 @@ export function OnePageMovilTemplate({
       <footer className="bg-neutral-900 text-white/80">
         <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 text-sm sm:grid-cols-3">
           <div className="space-y-2">
-            {data.logoUrl ? (
-              <Image
-                unoptimized
-                src={data.logoUrl}
-                alt={data.tenantName}
-                width={140}
-                height={32}
-                className="h-8 w-auto object-contain brightness-0 invert"
-              />
-            ) : (
-              <p className="text-base font-semibold text-white">{data.tenantName}</p>
-            )}
+            <a
+              href={landingLink}
+              onClick={(e) => followTopClick(e, landingLink)}
+              className="block w-fit"
+            >
+              {data.logoUrl ? (
+                <Image
+                  {...logoImageProps(data.logoUrl)}
+                  src={data.logoUrl}
+                  alt={data.tenantName}
+                  width={140}
+                  height={32}
+                  className="h-8 w-auto object-contain brightness-0 invert"
+                />
+              ) : (
+                <span className="block text-base font-semibold text-white">{data.tenantName}</span>
+              )}
+            </a>
             {phone && (
               <a href={`tel:${phone}`} className="block hover:text-white">
                 {phone}
@@ -665,13 +662,13 @@ export function OnePageMovilTemplate({
             <p className="mb-2 font-semibold text-white">{t('footerLinks')}</p>
             <ul className="space-y-1">
               <li>
-                <button
-                  type="button"
-                  onClick={() => goToTop(homeHref)}
+                <a
+                  href={landingLink}
+                  onClick={(e) => followTopClick(e, landingLink)}
                   className="hover:text-white"
                 >
                   {t('footerHome')}
-                </button>
+                </a>
               </li>
               <li>
                 <Link href={bookHref} className="hover:text-white">
@@ -679,13 +676,13 @@ export function OnePageMovilTemplate({
                 </Link>
               </li>
               <li>
-                <button
-                  type="button"
-                  onClick={() => goTo('preguntas')}
+                <a
+                  href={sectionHref('preguntas', landingLink)}
+                  onClick={(e) => followSectionClick(e, 'preguntas', landingLink)}
                   className="hover:text-white"
                 >
                   {tFaq('title')}
-                </button>
+                </a>
               </li>
               {blogHref && (
                 <li>
@@ -917,7 +914,7 @@ function Header({
         >
           {data.logoUrl ? (
             <Image
-              unoptimized
+              {...logoImageProps(data.logoUrl)}
               src={data.logoUrl}
               alt={data.tenantName}
               width={130}

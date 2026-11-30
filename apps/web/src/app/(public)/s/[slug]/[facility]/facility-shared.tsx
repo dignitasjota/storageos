@@ -12,7 +12,7 @@ import {
   publicWebClientMessages,
   type PublicWebLocale,
 } from '../i18n/messages';
-import { siteUrl } from '../landing-shared';
+import { siteUrl, tenantShareImages } from '../landing-shared';
 import { faqPageLd, localBusinessFields, localOffers } from '../local-business-ld';
 import { priceRangeString } from '../price-format';
 import {
@@ -22,6 +22,7 @@ import {
   PromoPageView,
 } from '../promo/promo-page';
 import { themeFor } from '../promo/promo-theme';
+import { tenantNotFoundMetadata } from '../tenant-not-found';
 import { siteChromeTemplate, TenantSiteChrome } from '../tenant-site-chrome';
 import { WebChatWidget } from '../web-chat-widget';
 import { WhatsappFloatButton } from '../whatsapp-float-button';
@@ -241,10 +242,7 @@ export async function buildFacilityMetadata(
     if (city) return city;
     const promo = await shortPathPromo(slug, facilitySlug, locale, onCustomDomain);
     if (promo && 'page' in promo) return buildPromoMetadata(promo.page, slug);
-    return {
-      title: locale === 'en' ? 'Not found' : 'No encontrado',
-      robots: { index: false },
-    };
+    return tenantNotFoundMetadata(slug, locale);
   }
   // Único local de su ciudad: la buena es la página de la ciudad (redirige).
   // La ficha redirige a la página de su ciudad (si la tiene): no se indexa.
@@ -288,14 +286,15 @@ export async function buildFacilityMetadata(
     description,
     alternates: { canonical, languages: languageAlternates(data, slug, facilitySlug) },
     robots: await tenantRobots(slug, true, subdomain),
-    // Sin `opengraph-image.tsx` propio para este segmento: hereda el del
-    // tenant en `/s/[slug]/opengraph-image.tsx` (convención de Next).
+    // La imagen de `/s/[slug]/opengraph-image.tsx` no llega aquí (este
+    // `openGraph` sustituye al de la portada): la que subió el negocio, si la hay.
     openGraph: {
       title,
       description,
       type: 'website',
       siteName: data.tenantName,
       locale: locale === 'en' ? 'en_GB' : 'es_ES',
+      ...(await tenantShareImages(slug)),
     },
     twitter: { card: 'summary_large_image', title, description },
   };

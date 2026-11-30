@@ -614,3 +614,13 @@ Una página «trasteros en Valencia» sin local allí debe ser una guía o landi
 | F5  | hecho                                                     | `18d6e386` (H1 de zona y ciudad ≤90; título y descripción de la ficha, con Web Premium)                    |
 | F6  | hecho                                                     | `18d6e386` (`fillSeoVariables` en shared; portada, titular, fichas y zonas; sin dato, se quita sin llaves) |
 | D11 | hecho en código (falta crear la página en el panel, §225) | `18d6e386` (zona cercana con H1 propio y reserva al centro más cercano; borrador del texto en el informe)  |
+
+**Restos de las fases 2 y 4 (`feat/seo-tenant-leftovers`, `docs/DEPLOYMENT.md §230`)**: F9 (imagen para redes que sube el negocio en Configuración → Marca y SEO, usada en la portada y en las páginas sin imagen propia; 404 con la cabecera y el pie de su web, enlaces a la portada y a la reserva y código 404), lo que faltaba de B10 (logo y menú del pie y botones de contenido como `<a href>`; el nombre del pie enlaza a la portada en todas las plantillas), M4 (Cabe y Trstrom con los tamaños de todos los centros en el HTML), lo que faltaba de M3 (siete tramos de capacidad en Cabe) y lo que faltaba de M5 (logos subidos optimizados con `next/image`, comprobados a ojo en las nueve plantillas; las webs de los negocios ya no descargan el marco de trasteros.pro: unos 112 KB menos de JS, 38 KB comprimidos). Migración `20270406100000_tenant_web_og_image`.
+
+| Id  | Estado                                                                              | Commit                                                     |
+| --- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| F9  | hecho                                                                               | ver la rama `feat/seo-tenant-leftovers`                    |
+| B10 | hecho (pie y botones; enlazar `/precios` y `/contacto` desde el pie queda al dueño) | ver la rama `feat/seo-tenant-leftovers` (y `7aa02a9c`)     |
+| M3  | hecho                                                                               | ver la rama `feat/seo-tenant-leftovers` (y `7aa02a9c`)     |
+| M4  | hecho                                                                               | ver la rama `feat/seo-tenant-leftovers`                    |
+| M5  | hecho                                                                               | ver la rama `feat/seo-tenant-leftovers` (y la de la PR 13) |

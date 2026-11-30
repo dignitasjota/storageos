@@ -1,7 +1,7 @@
 import { NextIntlClientProvider } from 'next-intl';
 
 import { getPublicWebMessages, intlLocaleFor, publicWebClientMessages } from '../i18n/messages';
-import { siteUrl } from '../landing-shared';
+import { shareImages, siteUrl } from '../landing-shared';
 import { siteChromeTemplate, TenantSiteChrome } from '../tenant-site-chrome';
 import { WebChatWidget } from '../web-chat-widget';
 import { WhatsappFloatButton } from '../whatsapp-float-button';
@@ -122,7 +122,8 @@ export function buildPromoMetadata(data: PublicPromoPageDto, slug: string): Meta
       type: 'website',
       siteName: site.tenantName,
       locale: 'es_ES',
-      ...(promo.heroImageUrl ? { images: [promo.heroImageUrl] } : {}),
+      // La foto de la landing o, sin ella, la imagen para redes del negocio (F9).
+      ...(promo.heroImageUrl ? { images: [promo.heroImageUrl] } : shareImages(site.ogImageUrl)),
     },
     twitter: { card: 'summary_large_image', title, description },
   };
