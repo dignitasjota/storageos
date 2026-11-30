@@ -3695,3 +3695,30 @@ Undécima PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md
 **Rollback**: revertir el commit. Las columnas nuevas se quedan vacías y no afectan a nada; no hay que borrarlas.
 
 **Pendiente (no entra en esta PR)**: el blog de TrasterOS (F4) y las páginas de categoría (no se han pedido). La fecha de «actualizado» no se enseña en la página; solo va en los datos estructurados (`dateModified`).
+
+## 220. Webs de negocios: /precios y /contacto propios (fase 1, PR 3)
+
+Tercera PR de la fase 1 del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, D2, B6 y lo que quedaba de B8). **Sin migraciones ni variables nuevas.** No toca la web de TrasterOS.
+
+- **`/precios` y `/contacto` con contenido propio (D2, B6)**: hasta ahora eran la portada bajando sola a una sección (casi la misma página que `/`). Ahora son páginas propias, con la cabecera y el pie de la plantilla del negocio (código común: valen para todas las plantillas):
+  - `/precios`: H1 «Precios de trasteros en <ciudad>», un texto hecho con sus datos (tamaños, m², precios, precio por m², cuántos tamaños quedan libres), cada local con sus tamaños de menor a mayor (m², precio al mes con el **IVA real del tipo**, «Exento de IVA» en viviendas, libres / «¡Quedan N!» / agotado, fianza si el tamaño la tiene) y «Reservar este tamaño» o «Avísame cuando haya», la promoción activa si la hay y las preguntas de precio que se pueden responder con datos (cuánto cuesta, IVA, fianza y su devolución, baja, agotados). Una pregunta sin su dato no sale: sin fianza en ningún tamaño no se habla de fianza; con viviendas no se dan las condiciones del contrato de trastero (`packages/shared/src/web/prices-page.ts`).
+  - `/contacto`: H1 «Contacta con <negocio>», cada local con dirección, teléfono, email, horario, mapa y cómo llegar, el botón de WhatsApp si el negocio lo tiene y el formulario si tiene la sección de contacto activa.
+  - Siguen existiendo solo en el dominio propio y en el subdominio del negocio (en `trasteros.pro/s/<slug>/precios` dan 404, como antes), con su canónica a sí mismas y en el sitemap del dominio. Los textos SEO propios (`webSeo.pricesTitle`, etc.) siguen mandando.
+  - Antes llevaban siempre `index`; ahora la misma decisión de indexación que la portada (D3/D4: subdominio, negocio sin indexar o de baja → `noindex`).
+  - Datos estructurados: el local es el **mismo nodo** que en la portada y su ficha (mismo `@id`) y aquí se le añade su `OfferCatalog` (en `/precios`) o su `contactPoint` (en `/contacto`), con `WebPage`/`ContactPage`, miga de pan y `FAQPage` con las preguntas que se ven.
+- **La landing manda dos datos más**: la fianza de cada tamaño (`unitTypes[].depositAmount`, la que pide la reserva online) y las condiciones del contrato de trastero que ya publican sus condiciones generales (`rentalConditions`: baja a final de mes y días para devolver la fianza).
+- **B8 (lo que faltaba)**: el `SelfStorage` de la portada añade `currenciesAccepted` y las características del local (`amenityFeature`), igual que su ficha. La foto (`image`) ya iba desde la PR 9.
+
+**Aviso a quien tenga anuncios**: las direcciones no cambian (`/precios` y `/contacto` siguen funcionando), pero ya no enseñan la portada entera: enseñan la tabla de precios o los datos de contacto. Si un anuncio contaba con ver toda la portada, conviene revisarlo.
+
+**Qué comprobar tras desplegar** (en GUÁRDALO, `guardalobox.es`):
+
+1. `https://guardalobox.es/precios`: H1 con la ciudad, el texto con precios y m², la lista de tamaños con su precio con IVA, la fianza donde la haya, «Reservar este tamaño» (lleva a la reserva con ese local y tamaño) y las preguntas de precio. Ya no baja sola a mitad de la portada.
+2. `https://guardalobox.es/contacto`: los datos de cada local con el mapa y el horario, y el formulario si la sección está activa.
+3. Código fuente de las dos: `<link rel="canonical">` a sí mismas, el `SelfStorage` con el mismo `@id` que la portada y `hasOfferCatalog` o `contactPoint`.
+4. `https://guardalobox.es/sitemap.xml` sigue listando `/precios` y `/contacto`; `https://guardalobox.es/l/en/precios` en inglés.
+5. En Search Console, pedir la indexación de `/precios` y `/contacto`.
+
+**Rollback**: revertir el commit. No hay datos que deshacer.
+
+**Pendiente (no entra en esta PR)**: la página de Valencia (D11), el inglés del blog (PR 6), el H1 editable por el negocio y el preaviso de baja en días (es por contrato, no un dato del negocio).
