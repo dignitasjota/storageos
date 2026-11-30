@@ -3186,6 +3186,8 @@ export class AdminTenantsService {
       currentPeriodEnd: Date | null;
       stripeSubscriptionId: string | null;
       billingMode: string;
+      cancelRequestedAt?: Date | null;
+      cancelRequestReason?: string | null;
       plan: { slug: string; name: string } | null;
     };
     _count: { users: number; customers: number; contracts: number; facilities: number };
@@ -3236,6 +3238,10 @@ export class AdminTenantsService {
               : null,
             stripeSubscriptionId: row.subscription.stripeSubscriptionId,
             billingMode: row.subscription.billingMode,
+            cancelRequestedAt: row.subscription.cancelRequestedAt
+              ? row.subscription.cancelRequestedAt.toISOString()
+              : null,
+            cancelRequestReason: row.subscription.cancelRequestReason ?? null,
           }
         : null,
     };
