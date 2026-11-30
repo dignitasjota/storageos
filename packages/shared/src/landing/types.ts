@@ -204,6 +204,8 @@ export interface PublicBlogPostSummaryDto {
   /** Texto alternativo de la portada (si no, el título). */
   coverImageAlt: string;
   publishedAt: string;
+  /** Categorías (hasta 3) que se muestran junto a la entrada. */
+  categories: string[];
 }
 
 /**
@@ -234,6 +236,8 @@ export interface PublicBlogListDto {
   googleAnalyticsId: string | null;
   posts: PublicBlogPostSummaryDto[];
   facilities: PublicBlogFacilityLinkDto[];
+  /** Zona horaria del negocio: las fechas de las entradas se muestran en ella. */
+  timezone: string;
 }
 
 /** Contenido completo de una entrada de blog (`/s/<slug>/blog/<postSlug>`). */
@@ -247,6 +251,9 @@ export interface PublicBlogPostContentDto {
   coverImageAlt: string;
   seoTitle: string | null;
   seoDescription: string | null;
+  /** Autor visible, o null (no se enseña y no va en los datos estructurados). */
+  authorName: string | null;
+  categories: string[];
   publishedAt: string;
   updatedAt: string;
 }
@@ -264,6 +271,8 @@ export interface PublicBlogPostDto {
   /** Measurement ID de Google Analytics 4 (`G-XXXXXXXXXX`), o null. */
   googleAnalyticsId: string | null;
   post: PublicBlogPostContentDto;
+  /** Zona horaria del negocio (fechas de la entrada). */
+  timezone: string;
   /** «Te puede interesar»: las elegidas a mano o, sin ninguna, las últimas. */
   related: PublicBlogPostSummaryDto[];
   facilities: PublicBlogFacilityLinkDto[];

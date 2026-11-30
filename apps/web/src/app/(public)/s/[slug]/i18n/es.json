@@ -553,6 +553,7 @@
       "readMore": "Leer más",
       "backToBlog": "Volver al blog",
       "publishedOn": "Publicado el {date}",
+      "byAuthor": "Por {name}",
       "relatedFacilitiesTitle": "Nuestros locales",
       "relatedPostsTitle": "Te puede interesar"
     },

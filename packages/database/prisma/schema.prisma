@@ -6359,6 +6359,10 @@ model BlogPost {
   seoDescription  String?   @map("seo_description")
   /// Entradas relacionadas elegidas a mano (hasta 3), en orden.
   relatedPostIds  String[]  @default([]) @map("related_post_ids") @db.Uuid
+  /// Autor que se muestra en la entrada (opcional; sin él no se enseña nada).
+  authorName      String?   @map("author_name")
+  /// Categorías de la entrada (hasta 3, texto corto), en el orden en que se escribieron.
+  categories      String[]  @default([]) @map("categories")
   isPublished     Boolean   @default(false) @map("is_published")
   publishedAt     DateTime? @map("published_at") @db.Timestamptz(6)
   /// Publicación programada: un proceso la publica a esa hora.

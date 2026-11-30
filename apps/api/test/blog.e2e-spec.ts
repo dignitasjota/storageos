@@ -133,6 +133,69 @@ describe('Blog del tenant (e2e)', () => {
     expect(ghost.status).toBe(404);
   });
 
+  it('autor y categorías: se guardan, se limpian y salen en la web pública', async () => {
+    const owner = await registerVerifiedUser(app, 'blog-meta');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    await setTenantFeatureOverride(owner.slug, 'web_premium', true);
+
+    // Más de 3 categorías → 400 (el panel lo avisa antes; el servidor lo garantiza).
+    const tooMany = await request(app.getHttpServer())
+      .post('/blog-posts')
+      .set(auth)
+      .send({ title: 'Con cuatro', contentMarkdown: 'Texto', categories: ['a', 'b', 'c', 'd'] });
+    expect(tooMany.status).toBe(400);
+
+    // Sin autor ni categorías: null y [] (la web no enseña nada).
+    const bare = await request(app.getHttpServer())
+      .post('/blog-posts')
+      .set(auth)
+      .send({ title: 'Sin autor', contentMarkdown: 'Texto' });
+    expect(bare.status).toBe(201);
+    expect(bare.body.authorName).toBeNull();
+    expect(bare.body.categories).toEqual([]);
+
+    // Con autor y categorías repetidas: se limpian y se conserva el orden.
+    const created = await request(app.getHttpServer())
+      .post('/blog-posts')
+      .set(auth)
+      .send({
+        title: 'Con autor',
+        contentMarkdown: '# Título\n\nTexto',
+        authorName: '  Ana Ruiz ',
+        categories: ['Precios', 'precios', ' Consejos '],
+        isPublished: true,
+      });
+    expect(created.status).toBe(201);
+    expect(created.body.authorName).toBe('Ana Ruiz');
+    expect(created.body.categories).toEqual(['Precios', 'Consejos']);
+
+    // Editar: vaciar el autor y cambiar categorías.
+    const edited = await request(app.getHttpServer())
+      .patch(`/blog-posts/${created.body.id as string}`)
+      .set(auth)
+      .send({ authorName: '', categories: ['Guías'] });
+    expect(edited.status).toBe(200);
+    expect(edited.body.authorName).toBeNull();
+    expect(edited.body.categories).toEqual(['Guías']);
+
+    // La web pública trae los mismos datos y la zona horaria del negocio.
+    const list = await request(app.getHttpServer()).get(`/public/landing/${owner.slug}/blog`);
+    expect(list.status).toBe(200);
+    expect(list.body.timezone).toBeTruthy();
+    const summary = (list.body.posts as { slug: string; categories: string[] }[]).find(
+      (p) => p.slug === 'con-autor',
+    );
+    expect(summary?.categories).toEqual(['Guías']);
+
+    const detail = await request(app.getHttpServer()).get(
+      `/public/landing/${owner.slug}/blog/con-autor`,
+    );
+    expect(detail.status).toBe(200);
+    expect(detail.body.post.authorName).toBeNull();
+    expect(detail.body.post.categories).toEqual(['Guías']);
+    expect(detail.body.timezone).toBe(list.body.timezone);
+  });
+
   it('exige sesión', async () => {
     const res = await request(app.getHttpServer()).get('/blog-posts');
     expect(res.status).toBe(401);
