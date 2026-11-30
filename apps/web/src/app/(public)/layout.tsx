@@ -3,8 +3,21 @@ import { headers } from 'next/headers';
 import type { ReactNode } from 'react';
 
 import { PublicChrome } from '@/components/public/public-chrome';
+import { GlobalIntlProvider } from '@/lib/i18n/global-intl-provider';
 import { fetchPlatformBlogPosts } from '@/lib/marketing/blog';
 import { fetchPlatformWebsite } from '@/lib/platform-website';
+
+/**
+ * ¿Es la web de un negocio (portada, locales, blog… y su reserva)? Llevan su
+ * propio catálogo de textos y su propio marco: los de la plataforma no hacen
+ * falta. En su dominio propio o subdominio lo marca el middleware al reescribir
+ * la ruta; en la plataforma, la dirección que pidió el navegador.
+ */
+function isTenantSite(h: Awaited<ReturnType<typeof headers>>): boolean {
+  if (h.get('x-storageos-tenant-public') === '1') return true;
+  const path = h.get('x-storageos-pathname') ?? '';
+  return path.startsWith('/s/') || path.startsWith('/book/');
+}
 
 export default async function PublicLayout({ children }: { children: ReactNode }) {
   const h = await headers();
@@ -13,7 +26,7 @@ export default async function PublicLayout({ children }: { children: ReactNode }
   const [website, posts] = forcedBare
     ? [null, []]
     : await Promise.all([fetchPlatformWebsite(), fetchPlatformBlogPosts()]);
-  return (
+  const chrome = (
     <PublicChrome
       forcedBare={forcedBare}
       logoUrl={website?.logoUrl ?? null}
@@ -25,4 +38,7 @@ export default async function PublicLayout({ children }: { children: ReactNode }
       {children}
     </PublicChrome>
   );
+  // Los textos de la plataforma (unos 50 KB) solo donde se usan: en la web de
+  // un negocio ocupaban casi la mitad del HTML sin servir para nada (SEO web M5).
+  return isTenantSite(h) ? chrome : <GlobalIntlProvider>{chrome}</GlobalIntlProvider>;
 }

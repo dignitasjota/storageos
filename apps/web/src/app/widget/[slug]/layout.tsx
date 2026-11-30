@@ -1,5 +1,7 @@
 import { type ReactNode } from 'react';
 
+import { GlobalIntlProvider } from '@/lib/i18n/global-intl-provider';
+
 /**
  * Layout aislado del widget: sin nav, sin sidebar, sin auth. Pensado
  * para embebido en iframe en webs externas. Permite todo origen como
@@ -13,8 +15,10 @@ export const metadata = {
 
 export default function WidgetLayout({ children }: { children: ReactNode }) {
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <div className="mx-auto max-w-md p-4">{children}</div>
-    </div>
+    <GlobalIntlProvider>
+      <div className="min-h-screen bg-background text-foreground">
+        <div className="mx-auto max-w-md p-4">{children}</div>
+      </div>
+    </GlobalIntlProvider>
   );
 }

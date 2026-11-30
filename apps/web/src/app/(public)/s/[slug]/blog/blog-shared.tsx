@@ -7,10 +7,11 @@ import {
   blogPostHref,
   getPublicWebMessages,
   intlLocaleFor,
+  publicWebClientMessages,
   type PublicWebLocale,
 } from '../i18n/messages';
 import { getLanding } from '../landing-shared';
-import { TenantSiteChrome } from '../tenant-site-chrome';
+import { siteChromeTemplate, TenantSiteChrome } from '../tenant-site-chrome';
 
 import { BlogListBody, BlogPostBody } from './blog-body';
 
@@ -201,9 +202,10 @@ export async function BlogListPageBody({
   const data = await getBlogList(slug);
   if (!data) notFound();
   const messages = await getPublicWebMessages(locale);
+  const clientMessages = publicWebClientMessages(messages, await siteChromeTemplate(slug));
   // La misma cabecera y el mismo pie que la portada.
   return (
-    <NextIntlClientProvider locale={intlLocaleFor(locale)} messages={messages}>
+    <NextIntlClientProvider locale={intlLocaleFor(locale)} messages={clientMessages}>
       <TenantSiteChrome
         slug={slug}
         fallback={data}
@@ -238,10 +240,11 @@ export async function BlogPostPageBody({
   const data = found;
   if (!data) notFound();
   const messages = await getPublicWebMessages(locale);
+  const clientMessages = publicWebClientMessages(messages, landing?.webTemplate ?? null);
   // La misma cabecera y el mismo pie que la portada; los datos de la portada
   // también alimentan los widgets del post.
   return (
-    <NextIntlClientProvider locale={intlLocaleFor(locale)} messages={messages}>
+    <NextIntlClientProvider locale={intlLocaleFor(locale)} messages={clientMessages}>
       <TenantSiteChrome
         slug={slug}
         fallback={data}

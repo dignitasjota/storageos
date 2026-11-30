@@ -3,9 +3,14 @@ import { notFound } from 'next/navigation';
 import { NextIntlClientProvider } from 'next-intl';
 import { cache } from 'react';
 
-import { getPublicWebMessages, intlLocaleFor, legalHref } from './i18n/messages';
+import {
+  getPublicWebMessages,
+  intlLocaleFor,
+  legalHref,
+  publicWebClientMessages,
+} from './i18n/messages';
 import { MeasurementChoice } from './measurement-choice';
-import { TenantSiteChrome } from './tenant-site-chrome';
+import { siteChromeTemplate, TenantSiteChrome } from './tenant-site-chrome';
 
 import type { PublicLegalDocDto, TenantLegalDoc } from '@storageos/shared';
 import type { Metadata } from 'next';
@@ -60,8 +65,9 @@ export async function LegalPageBody({ slug, doc }: { slug: string; doc: TenantLe
   const data = await getLegalDoc(slug, doc);
   if (!data) notFound();
   const messages = await getPublicWebMessages('es');
+  const clientMessages = publicWebClientMessages(messages, await siteChromeTemplate(slug));
   return (
-    <NextIntlClientProvider locale={intlLocaleFor('es')} messages={messages}>
+    <NextIntlClientProvider locale={intlLocaleFor('es')} messages={clientMessages}>
       <TenantSiteChrome
         slug={slug}
         fallback={data}

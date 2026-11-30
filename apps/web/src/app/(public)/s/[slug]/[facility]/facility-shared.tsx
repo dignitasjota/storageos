@@ -9,6 +9,7 @@ import {
   getPublicWebMessages,
   intlLocaleFor,
   landingHref,
+  publicWebClientMessages,
   type PublicWebLocale,
 } from '../i18n/messages';
 import { siteUrl } from '../landing-shared';
@@ -21,7 +22,7 @@ import {
   PromoPageView,
 } from '../promo/promo-page';
 import { themeFor } from '../promo/promo-theme';
-import { TenantSiteChrome } from '../tenant-site-chrome';
+import { siteChromeTemplate, TenantSiteChrome } from '../tenant-site-chrome';
 import { WebChatWidget } from '../web-chat-widget';
 import { WhatsappFloatButton } from '../whatsapp-float-button';
 
@@ -347,9 +348,10 @@ export async function FacilityPageBody({
   // El color de la plantilla si el negocio no ha elegido uno (como la portada).
   const data = { ...raw, brandColor: themeFor(raw.webTemplate, raw.brandColor).accent };
   const messages = await getPublicWebMessages(locale);
+  const clientMessages = publicWebClientMessages(messages, await siteChromeTemplate(slug));
 
   return (
-    <NextIntlClientProvider locale={intlLocaleFor(locale)} messages={messages}>
+    <NextIntlClientProvider locale={intlLocaleFor(locale)} messages={clientMessages}>
       <TenantSiteChrome
         slug={slug}
         fallback={data}

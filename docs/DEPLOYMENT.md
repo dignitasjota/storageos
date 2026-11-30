@@ -3867,3 +3867,34 @@ Primera PR de la fase 4 del plan de SEO de las webs de los negocios (`docs/SEO_W
 **Rollback**: revertir el commit. No hay datos que deshacer. Los pagos que estén en el TPV al desplegar vuelven a la dirección con la que salieron.
 
 **Pendiente (no entra en esta PR)**: medir el pago desde el área de clientes (no carga el GA4 del negocio) y los clics de email y «cómo llegar» en GA4 (la medición propia ya los cuenta).
+
+## 228. Webs de negocios: peso de las páginas (fase 4, PR 13)
+
+M5 del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`). **Sin migraciones, sin variables nuevas y nada que tocar en Portainer**: basta con redesplegar la imagen de la web (y las del API y el worker, que se construyen con la misma librería compartida). No cambia nada visible: mismos textos, SEO, eventos de GA4, enlaces de reserva, dominio propio y versión `/l/en`.
+
+- **Sin los textos de la plataforma en las webs de los negocios**: el layout raíz ya no mete en el HTML el catálogo de textos del panel y de trasteros.pro (`messages/es.json`, unos 50 KB). Lo ponen las secciones que lo usan (`GlobalIntlProvider`: panel, panel admin, widget y las páginas públicas de TrasterOS). Las webs de los negocios (`/s/…` y la reserva, en su dominio propio, subdominio o la plataforma) solo llevan su catálogo.
+- **De su catálogo, solo lo que usa la página** (`publicWebClientMessages`): ya iba solo el idioma de la página; ahora además se quitan los textos de las otras plantillas con marco propio, los de la reserva y la firma, los de `/precios` y `/contacto` fuera de esas páginas y los de las landings de promoción fuera de ellas. Lo que se traduce en el servidor sigue usando el catálogo entero.
+- **Solo el código de la plantilla del negocio**: las seis plantillas con marco propio (Cabe, Trstrom, Una página móvil, Una página, Escaparate y Corporativa) se cargan con `next/dynamic` desde un componente cliente (`FramedTemplate`): cada una va en su fichero y el navegador solo descarga el de la plantilla elegida (5-10 KB comprimidos). Se siguen pintando en el servidor.
+- **La librería compartida, solo lo que se usa**: `@storageos/shared` se compila además en ESM (`dist/esm`, condición `webpack` de `exports`, `sideEffects: false`), así el empaquetador de la web deja fuera los módulos que no usa. El API y el worker siguen cargando la versión CommonJS de siempre (`require`). Afecta a toda la web, también al panel: `/dashboard` pasa de 611 a 366 kB de JS inicial, `/login` de 434 a 192 kB.
+
+Medido con `next build` y la web servida contra un API simulado (las nueve plantillas), antes → después:
+
+|                                                         | Antes                  | Después                                |
+| ------------------------------------------------------- | ---------------------- | -------------------------------------- |
+| JS inicial de `/s/[slug]` (tabla de `next build`)       | 453 kB                 | 199 kB                                 |
+| JS inicial de la ficha `/s/[slug]/[facility]`           | 466 kB                 | 216 kB                                 |
+| JS que descarga la portada (sin comprimir / comprimido) | 1.812 / 531 KB         | 940 / 293 KB + 5-10 KB de su plantilla |
+| HTML de la portada (Estándar)                           | 180 KB (42 comprimido) | 108 KB (20)                            |
+| HTML de la portada (Cabe, Trstrom)                      | 197 KB (46)            | 129 KB (26)                            |
+| HTML de la ficha de un local                            | 137-141 KB (37-38)     | 65-72 KB (15-18)                       |
+
+**Qué comprobar tras desplegar** (en `guardalobox.es` y en otra web con otra plantilla):
+
+1. La portada, `/mislata`, `/precios`, `/contacto`, el blog, una landing de promoción y `/l/en` se ven igual que antes, sin textos raros del tipo `publicWeb.algo` y sin errores en la consola del navegador.
+2. En las herramientas del navegador (pestaña Red, filtrar JS), la portada descarga alrededor de 300 KB comprimidos de JS y solo un fichero de plantilla.
+3. El panel del negocio (Resumen, Configuración), el panel admin, el widget y la portada de trasteros.pro con sus textos de siempre.
+4. Reservar desde la web y firmar: igual que antes.
+
+**Rollback**: revertir el commit y redesplegar la web, el API y el worker. No hay datos que deshacer.
+
+**Pendiente (no entra en esta PR)**: optimizar con `next/image` los logos subidos (hoy van sin optimizar porque pueden estar en cualquier dominio; con un logo subido al almacenamiento de la plataforma se podría, pero hay que revisar a ojo en las nueve plantillas que la compresión no emborrone los logos con texto). Y el marco de la plataforma (`PublicChrome` con su cabecera, pie y aviso de cookies) sigue descargándose en las webs de los negocios aunque no se pinta.

@@ -3,7 +3,12 @@ import { notFound, redirect } from 'next/navigation';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
 
 import { HtmlLang } from './html-lang';
-import { getPublicWebMessages, intlLocaleFor, type PublicWebLocale } from './i18n/messages';
+import {
+  getPublicWebMessages,
+  intlLocaleFor,
+  publicWebClientMessages,
+  type PublicWebLocale,
+} from './i18n/messages';
 import { facilityLdId, getLanding, ldBaseUrl } from './landing-shared';
 import { faqPageLd, localBusinessFields, localOffers } from './local-business-ld';
 import { themeFor } from './promo/promo-theme';
@@ -156,7 +161,10 @@ function SectionFrame({
   children: ReactNode;
 }) {
   return (
-    <NextIntlClientProvider locale={intlLocaleFor(locale)} messages={messages}>
+    <NextIntlClientProvider
+      locale={intlLocaleFor(locale)}
+      messages={publicWebClientMessages(messages, data.webTemplate, 'section')}
+    >
       <HtmlLang locale={locale} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }} />
       <TenantSiteChrome

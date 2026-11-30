@@ -585,6 +585,12 @@ Una página «trasteros en Valencia» sin local allí debe ser una guía o landi
 | --- | ------ | ---------------------------------------- |
 | B14 | hecho  | ver la rama `feat/seo-tenant-ga4-events` |
 
+**Fase 4, PR 13 (`feat/seo-tenant-page-weight`, `docs/DEPLOYMENT.md §228`)**: M5, peso de las páginas de las webs de los negocios. Sin los textos de la plataforma en su HTML (el layout raíz ya no los mete; los pone cada sección que los usa) y, de su catálogo, solo los del idioma, la plantilla y la página; solo el código de la plantilla elegida (`FramedTemplate` con `next/dynamic`); y `@storageos/shared` en ESM con `sideEffects: false` para la web (el API y el worker siguen con CommonJS). La portada pasa de 453 a 199 kB de JS inicial y su HTML de 180 a 108 KB (Estándar); la ficha de un local, de unos 139 a unos 67 KB.
+
+| Id  | Estado                                    | Commit                                                                                  |
+| --- | ----------------------------------------- | --------------------------------------------------------------------------------------- |
+| M5  | parcial (logos subidos sin optimizar aún) | ver la rama `feat/seo-tenant-page-weight` (catálogos, plantillas y librería compartida) |
+
 **Fase 4, PR 16 (`feat/seo-saas-ga4-events`, `docs/DEPLOYMENT.md §223`)**: eventos de GA4 de la web de TrasterOS. `generate_lead` (contacto, demo y calculadora, con `form`), `sign_up` (con `method: email` y `plan`) y `email_verified`. Solo con «Aceptar todas» y con el ID de GA4 configurado; los parámetros salen de `platformEventParams` (shared), que solo deja identificadores cortos y limpia la página de enlaces secretos y de datos personales. La carga de GA4 limpia también `?email=`, `?name=`, `?company=`… de la dirección (el enlace de una propuesta comercial los trae). La contratación del plan no se mide con GA4.
 
 | Id                | Estado                                 | Commit                    |

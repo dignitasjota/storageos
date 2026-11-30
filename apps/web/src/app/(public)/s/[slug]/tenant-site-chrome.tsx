@@ -1,17 +1,23 @@
-import { CabeTemplate } from './cabe-template';
-import { CorporateTemplate } from './corporate-template';
-import { EscaparateTemplate } from './escaparate-template';
+import { isFramedTemplate } from './framed-template-names';
+import { FramedTemplate } from './framed-templates';
 import { HtmlLang } from './html-lang';
 import { getLanding } from './landing-shared';
-import { OnePageTemplate } from './onepage-template';
-import { OnePageMovilTemplate } from './onepagemovil-template';
 import { TenantWebChrome } from './tenant-web-chrome';
-import { TrstromTemplate } from './trstrom-template';
 
 import type { PublicWebLocale } from './i18n/messages';
 import type { ComponentProps, ReactNode } from 'react';
 
 type Brand = ComponentProps<typeof TenantWebChrome>['data'];
+
+/**
+ * Plantilla con la que `TenantSiteChrome` pintará el marco de la página (la de
+ * la portada; null si no se puede cargar). La usa cada página para mandar al
+ * navegador solo los textos de esa plantilla (`publicWebClientMessages`).
+ */
+export async function siteChromeTemplate(slug: string): Promise<string | null> {
+  const landing = await getLanding(slug).catch(() => null);
+  return landing?.webTemplate ?? null;
+}
 
 /**
  * La misma cabecera y el mismo pie que la portada del tenant, para las páginas
@@ -51,31 +57,13 @@ export async function TenantSiteChrome({
       children,
       ...(otherLocaleHref ? { otherLocaleHref } : {}),
     };
-    const framed = (() => {
-      switch (landing.webTemplate) {
-        case 'cabe':
-          return <CabeTemplate {...props} />;
-        case 'trstrom':
-          return <TrstromTemplate {...props} />;
-        case 'onepagemovil':
-          return <OnePageMovilTemplate {...props} />;
-        case 'onepage':
-          return <OnePageTemplate {...props} />;
-        case 'escaparate':
-          return <EscaparateTemplate {...props} />;
-        case 'corporate':
-          return <CorporateTemplate {...props} />;
-        default:
-          return null;
-      }
-    })();
-    if (framed) {
+    if (isFramedTemplate(landing.webTemplate)) {
       // Las plantillas con marco propio no ponen el idioma del documento (el
       // marco genérico sí, en `TenantWebChrome`): en inglés, `lang="en-GB"`.
       return (
         <>
           <HtmlLang locale={locale} />
-          {framed}
+          <FramedTemplate template={landing.webTemplate} {...props} />
         </>
       );
     }
