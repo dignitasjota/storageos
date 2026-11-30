@@ -3481,7 +3481,7 @@ Segunda PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, de
 
 **Rollback**: no hay migración destructiva ni se borran datos. Poner el tenant en `on` o `auto` devuelve el comportamiento de la regla; revertir el commit deja la columna sin uso y todo vuelve a como estaba. Google tarda en reflejar los cambios de `noindex` y de sitemap.
 
-## 215. Web del SaaS: higiene SEO (fase 1, PR 7)
+## 214. Web del SaaS: higiene SEO (fase 1, PR 7)
 
 Séptima PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, sección 3.2). Solo afecta a la web de trasteros.pro (la plataforma). No toca los negocios (`/s/…`, `/book/…`, subdominios ni dominios propios), ni títulos o precios del SaaS, ni el blog, ni los textos legales, ni ninguna URL pública existente.
 
@@ -3502,7 +3502,7 @@ Séptima PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, s
 
 **Rollback**: son cambios de cabeceras, metadatos, la página 404 y el consentimiento del navegador; no hay migraciones ni datos. Revertir los cinco commits de la PR devuelve el comportamiento anterior.
 
-## 214. SEO web: subdominios de la plataforma (fase 1, PR 5)
+## 215. SEO web: subdominios de la plataforma (fase 1, PR 5)
 
 Quinta PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, decisión D4 y punto B5). Cada negocio tiene su dirección `<identificador>.trasteros.pro`, que **no se indexa**. Si el negocio tiene dominio propio verificado, esa dirección le redirige (308) a su dominio. Las direcciones antiguas `trasteros.pro/s/<identificador>` redirigen al mismo sitio.
 
@@ -3545,7 +3545,7 @@ El DNS comodín `*.trasteros.pro` ya apunta al servidor, pero el certificado no 
 - Base de datos: la columna `subdomain_ready_at` queda sin uso; no hace falta migración inversa.
 - Google tardará en reflejar los cambios de `noindex` y de sitemap.
 
-## 218. Web del SaaS: blog y calculadora (fase 3, PR 12)
+## 216. Web del SaaS: blog y calculadora (fase 3, PR 12)
 
 Duodécima PR de la fase 3 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, puntos F4 y M10): el blog de trasteros.pro y la calculadora de rentabilidad. Solo afecta a la web de TrasterOS; no toca los negocios, la portada ni las páginas legales.
 
@@ -3610,7 +3610,7 @@ Corrige lo que la web de trasteros.pro prometía y el producto no cumple (inform
 - **Precio de los complementos**: si el panel admin cambia un precio, la web no lo refleja hasta que exista el endpoint público (ver 11).
 - **Blog, comparativas y páginas de negocio**: fuera del alcance de esta PR.
 
-## 216. SEO web: landing de ciudad con un solo local (fase 1, PR 4)
+## 218. SEO web: landing de ciudad con un solo local (fase 1, PR 4)
 
 Cuarta PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, decisión D1 y punto B7). Un negocio con un solo local puede tener su página de ciudad propia (`/trasteros-en-<ciudad>`) como página con reserva, en vez de que esa dirección redirija a la portada. Es una opción **por negocio** y viene **apagada**: no cambia ninguna URL de nadie hasta que el super admin la enciende.
 
@@ -3639,7 +3639,7 @@ Cuarta PR de la fase 1 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`, dec
 
 **No cubierto por los tests automáticos**: la redirección 308 y la canónica de las páginas de la web (Next.js) se comprueban a mano tras el despliegue, con los pasos de arriba. Los tests e2e cubren la API (qué página es cada una y qué sale en el sitemap) y las unitarias, la regla compartida.
 
-## 217. Nota de estrellas en los datos estructurados (fase 2, B8)
+## 219. Nota de estrellas en los datos estructurados (fase 2, B8)
 
 Punto B8 de `docs/SEO_WEBS_PLAN.md`: la nota de estrellas (`aggregateRating`) de la web de cada negocio sale de todas sus valoraciones enviadas con estrellas, no de una selección.
 
@@ -3660,7 +3660,7 @@ Punto B8 de `docs/SEO_WEBS_PLAN.md`: la nota de estrellas (`aggregateRating`) de
 
 **No cubierto por los tests automáticos**: el JSON-LD real en el HTML (lo comprueban los e2e solo a nivel de API: `GET /public/landing/...` devuelve `aggregateRating`). Se valida a mano con la comprobación de los pasos de arriba y la herramienta de resultados enriquecidos de Google.
 
-## 217. Webs de negocios: ficha y zonas (fase 2, PR 9)
+## 220. Webs de negocios: ficha y zonas (fase 2, PR 9)
 
 Novena PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, fase 2). Cambia la presentación de la ficha de local, de las zonas y la cabecera de las plantillas. **Sin migraciones ni variables nuevas.** No toca la web de TrasterOS ni el banner.
 
@@ -3680,7 +3680,7 @@ Novena PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, 
 
 **Pendiente (no entra en esta PR)**: `aggregateRating` con las reseñas que el negocio escoge (B8, decisión del dueño); los ejemplos de capacidad finos de Cabe (1, 1,5 y 2,1 m² con el mismo texto, M3); los botones del pie y de contenido de las plantillas (B10, solo se cambió la cabecera); la página de Valencia (D11, la decide el dueño con datos ciertos).
 
-## 218. Baja solicitada con pago manual
+## 221. Baja solicitada con pago manual
 
 El tenant que paga el plan a mano (transferencia o efectivo) puede pedir la baja desde **Configuración → Suscripción**. No se da de baja al instante: sigue activo hasta el fin del periodo ya pagado. Si paga antes de esa fecha, la petición se anula sola; si la retira, sigue como antes. Los tenants de Stripe (cancelan en el portal de Stripe), de SEPA o Redsys, los exentos y los de prueba no pueden usarla. Los extras no cambian.
 
@@ -3707,7 +3707,7 @@ Cambios:
 - Base de datos: las columnas quedan sin uso; no hace falta migración inversa (`ALTER TABLE tenant_subscriptions DROP COLUMN cancel_requested_at, DROP COLUMN cancel_request_reason;` si se quiere limpiar).
 - Si el cron ya dio de baja a algún tenant por error, hay que devolverlo a mano desde su ficha en el panel admin: el cron solo actúa sobre peticiones pendientes, así que no vuelve a tocarlo.
 
-## 219. Blog del negocio: autor, categorías y fecha (fase 3, PR 11)
+## 222. Blog del negocio: autor, categorías y fecha (fase 3, PR 11)
 
 Undécima PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, fase 3). Cambia cómo se ve el blog del negocio y lo que sabe Google de cada entrada. No cambia ninguna dirección ni ningún dato existente.
 
@@ -3731,7 +3731,38 @@ Undécima PR del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md
 
 **Pendiente (no entra en esta PR)**: el blog de TrasterOS (F4) y las páginas de categoría (no se han pedido). La fecha de «actualizado» no se enseña en la página; solo va en los datos estructurados (`dateModified`).
 
-## 220. Webs de negocios: /precios y /contacto propios (fase 1, PR 3)
+## 223. Web del SaaS: eventos de GA4 (fase 4, PR 16)
+
+Decimosexta PR del plan de SEO (`docs/SEO_WEBS_PLAN.md`, fase 4, F7 en su parte de la web de TrasterOS). Solo afecta a trasteros.pro; las webs de los negocios no cambian. Sin migración ni variables nuevas.
+
+**Eventos** (solo si el visitante pulsa «Aceptar todas» en el aviso de cookies y hay un ID de GA4 configurado; si no, no se manda nada):
+
+| Evento           | Cuándo                                                                                 | Parámetros                                                                |
+| ---------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `generate_lead`  | Formulario enviado con éxito: contacto de la portada, demo o informe de la calculadora | `form` (`contact`, `demo`, `calculator`); en la demo, `place` (la página) |
+| `sign_up`        | Cuenta creada (antes de verificar el correo)                                           | `method: email`, `plan` (el plan elegido)                                 |
+| `email_verified` | Correo de la cuenta verificado                                                         | ninguno                                                                   |
+
+Ningún evento lleva email, nombre, empresa, teléfono ni enlaces: los parámetros pasan por `platformEventParams` (shared), que solo admite identificadores cortos, y la página se manda como `page_location` sin enlaces secretos (`/verify-email/<token>` → `/verify-email/enlace`) ni datos personales. La carga de GA4 también cambia por `x` los valores de `?email=`, `?name=`, `?company=`, `?phone=`… y cualquier valor con `@` (el enlace de una propuesta comercial a `/register` los trae). **La contratación del plan no se mide con GA4**: sigue con el sistema propio de la plataforma.
+
+**Qué configurar**:
+
+1. Panel admin → Web de TrasterOS → SEO de la web → «Google Analytics 4»: el ID de medición (`G-…`).
+2. Antes de activarlo, actualizar la Política de Cookies y la de Privacidad (Comunicación → Páginas legales): el texto por defecto dice que no hay cookies de analítica. Lo revisa la asesoría; esta PR no lo cambia.
+3. En GA4 → Administrar → Eventos clave: marcar `generate_lead` y `sign_up` (y, si interesa, `email_verified`). Los eventos aparecen en la lista cuando llega el primero (hasta 24 h).
+
+**Cómo probarlo** (vista de depuración, sin datos reales):
+
+1. Instalar la extensión «Google Analytics Debugger» o abrir trasteros.pro con `?gtm_debug=x`, y abrir GA4 → Administrar → DebugView.
+2. En una ventana privada, aceptar todas las cookies, enviar el formulario de contacto, registrarse con un email de prueba y abrir el enlace de verificación.
+3. En DebugView deben salir `generate_lead` (`form: contact`), `sign_up` (`method: email`, `plan`) y `email_verified`, y en ninguno el email ni el nombre. La `page_location` del evento de verificación debe terminar en `/verify-email/enlace`.
+4. Repetir eligiendo «Solo necesarias»: no debe cargarse `googletagmanager.com` (pestaña Red) ni salir ningún evento.
+
+**A vigilar**: GA4 cuenta las navegaciones dentro de la web («Cambios de página basados en el historial» de la medición mejorada) y puede usar como página de origen la dirección anterior tal cual. Comprobar en DebugView que el `page_view` de `/dashboard` tras verificar no lleva el token en `page_referrer`; si lo lleva, desactivar esa opción en GA4 → Flujos de datos → Medición mejorada.
+
+**Rollback**: revertir el commit; no hay datos que deshacer.
+
+## 224. Webs de negocios: /precios y /contacto propios (fase 1, PR 3)
 
 Tercera PR de la fase 1 del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`, D2, B6 y lo que quedaba de B8). **Sin migraciones ni variables nuevas.** No toca la web de TrasterOS.
 

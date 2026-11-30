@@ -36,6 +36,7 @@ import { Label } from '@/components/ui/label';
 import { ApiError, apiFetch } from '@/lib/auth/api';
 import { useRegister } from '@/lib/auth/hooks';
 import { savePendingVerification } from '@/lib/auth/pending-verification';
+import { trackConversion } from '@/lib/marketing/track';
 import { forgetSalesCode, rememberSalesCode, storedSalesCode } from '@/lib/sales-code';
 
 /** Datos que trae el enlace de una propuesta (email, empresa y nombre). */
@@ -237,6 +238,11 @@ export function RegisterForm({
     try {
       const res = await register.mutateAsync(payload);
       savePendingVerification({ email: payload.email, tenantSlug: res.tenant.slug });
+      trackConversion({
+        name: 'sign_up',
+        method: 'email',
+        ...(planSlug ? { plan: planSlug } : {}),
+      });
       router.replace('/verify-email-sent');
     } catch (err) {
       if (err instanceof ApiError) {

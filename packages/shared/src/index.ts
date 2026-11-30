@@ -48,6 +48,7 @@ export * from './web/search-console';
 export * from './web/tenant-facing';
 export * from './web/prices-page';
 export * from './web/secret-paths';
+export * from './web/platform-events';
 export * from './web/legal';
 export * from './web/noindex';
 export * from './web/tenant-url';

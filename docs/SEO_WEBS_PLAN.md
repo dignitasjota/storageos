@@ -35,7 +35,7 @@ Tipos: **A** contenido o ajuste que el dueño cambia en un panel · **B** códig
 | D10 | Qué promete la web del SaaS         | Una sola promesa de migración; quitar «incluido» de lo que es de plan o extra; matizar lo no validado (Akuvox, facial, «desde el primer día»)                                                                                                                                            | Mantener los textos y asumir el riesgo                                                                                       | **Hecho en PR 8 (`7120214e`).** |
 | D11 | Valencia y poblaciones              | Sin página de Valencia por ahora: «Mislata (Valencia)» en la portada. Primero Xirivella y Quart. Paterna, solo con datos ciertos                                                                                                                                                         | Página «cerca de Valencia» ya                                                                                                |
 
-**Estado de D4 y B5 (fase 1, PR 5, `docs/DEPLOYMENT.md §214`).** D4 implementada: cada negocio tiene `<slug>.trasteros.pro` (noindex, fuera de todos los sitemaps); con dominio propio verificado redirige 308 a él; `trasteros.pro/s/<slug>` redirige 308 al dominio propio o al subdominio; en un dominio propio `/s/<otro>` y `/book/<otro>` dan 404. B5 cerrado con el mismo cambio. Commit de implementación: 87bd7fe0.
+**Estado de D4 y B5 (fase 1, PR 5, `docs/DEPLOYMENT.md §215`).** D4 implementada: cada negocio tiene `<slug>.trasteros.pro` (noindex, fuera de todos los sitemaps); con dominio propio verificado redirige 308 a él; `trasteros.pro/s/<slug>` redirige 308 al dominio propio o al subdominio; en un dominio propio `/s/<otro>` y `/book/<otro>` dan 404. B5 cerrado con el mismo cambio. Commit de implementación: 87bd7fe0.
 
 ## 1. Arquitectura SEO actual
 
@@ -308,12 +308,12 @@ En todas: comprobar en vivo tras desplegar, y que la web de otro tenant (`/s/cub
 
 **Fase 4 — seguimiento y medición** (2 PR)
 
-| Quién       | Qué                                                                                                                                                                                      |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PR 15 (B)   | GA4 del tenant: teléfono y WhatsApp desde un solo punto, pago completado en la vuelta de Redsys y Bizum, tamaño elegido, disponibilidad vista, `?hold=` y `?preview=` recortados         |
-| PR 16 (C)   | GA4 del SaaS: contacto, registro completado, correo verificado. La contratación del plan se sigue midiendo con el sistema propio                                                         |
-| Dueño       | Activar GA4 del SaaS (después de C5) y actualizar las políticas de cookies y privacidad. Marcar conversiones en GA4. Repetir la extracción de Search Console y SISTRIX a las 4–6 semanas |
-| Sistema SEO | Cada cambio, como actuación con URL, palabra, antes, después y fecha. Canibalización con el cruce consulta × página                                                                      |
+| Quién       | Qué                                                                                                                                                                                                 |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PR 15 (B)   | GA4 del tenant: teléfono y WhatsApp desde un solo punto, pago completado en la vuelta de Redsys y Bizum, tamaño elegido, disponibilidad vista, `?hold=` y `?preview=` recortados                    |
+| PR 16 (C)   | GA4 del SaaS: contacto, registro completado, correo verificado. La contratación del plan se sigue midiendo con el sistema propio. **Hecho** (`feat/seo-saas-ga4-events`, `docs/DEPLOYMENT.md §223`) |
+| Dueño       | Activar GA4 del SaaS (después de C5) y actualizar las políticas de cookies y privacidad. Marcar conversiones en GA4. Repetir la extracción de Search Console y SISTRIX a las 4–6 semanas            |
+| Sistema SEO | Cada cambio, como actuación con URL, palabra, antes, después y fecha. Canibalización con el cruce consulta × página                                                                                 |
 
 ## 12. Lo que no se ha podido comprobar
 
@@ -447,14 +447,14 @@ Coinciden con el producto: precios y límites de los cuatro planes, segundo usua
 - **D5 (noindex frente a robots)**: ok.
 - **D6 (inglés)**: ok.
 - **D7 (guía comparativa)**: ok, «Cómo elegir un programa de gestión de trasteros», sin nombrar competidores.
-- **D8 (título del SaaS)**: ok, el propuesto.
+- **D8 (título del SaaS)**: ok, el propuesto. **Cambio (2026-11-30)**: el dueño decide mantener el título actual de la portada («Software de gestión de trasteros y self-storage | TrasterOS»); no se cambia en el código ni en el panel.
 - **D9 (GUÁRDALO como caso de éxito)**: ok, sin mencionar que es del mismo dueño.
 - **D10 (promesas de la web del SaaS)**: no quitar nada de los extras; marcarlos con un asterisco (\*) y explicar más abajo, en la misma página, que son complementos de pago aparte (add-ons).
 - **D11 (Valencia)**: sí, crear una página orientada a la búsqueda «trasteros Valencia» para posicionar esa palabra clave, sin afirmar que haya trasteros en Valencia. Ver nota de D11 más abajo.
 
 ### Nota de D1
 
-**Estado de D1 y B7 (fase 1, PR 4, `docs/DEPLOYMENT.md §216`).** Implementada como opción por negocio, apagada por defecto: `tenants.city_page_for_single_facility`. Con la casilla encendida, `/trasteros-en-<ciudad>` es la página con reserva (canónica a sí misma), `/<local>` hace 308 a ella y la portada conserva su canónica. Solo se enciende para GUÁRDALO. Commit de implementación: a6877a0b.
+**Estado de D1 y B7 (fase 1, PR 4, `docs/DEPLOYMENT.md §218`).** Implementada como opción por negocio, apagada por defecto: `tenants.city_page_for_single_facility`. Con la casilla encendida, `/trasteros-en-<ciudad>` es la página con reserva (canónica a sí misma), `/<local>` hace 308 a ella y la portada conserva su canónica. Solo se enciende para GUÁRDALO. Commit de implementación: a6877a0b.
 
 Decisión: la landing de reserva es `/trasteros-en-mislata`, con canónica a sí misma; `/mislata` redirige 308 a ella. Consecuencias:
 
@@ -473,7 +473,7 @@ Una página «trasteros en Valencia» sin local allí debe ser una guía o landi
 
 ## Estado de la implementación
 
-**Fase 3, PR 12 (`feat/seo-saas-blog-calculator`)**: blog de TrasterOS (308 al cambiar la dirección, autor, fechas visibles y `lastmod` en el sitemap) y calculadora de rentabilidad con ejemplo resuelto. Detalle en `docs/DEPLOYMENT.md §218`. F4 queda parcial y M10 hecho.
+**Fase 3, PR 12 (`feat/seo-saas-blog-calculator`)**: blog de TrasterOS (308 al cambiar la dirección, autor, fechas visibles y `lastmod` en el sitemap) y calculadora de rentabilidad con ejemplo resuelto. Detalle en `docs/DEPLOYMENT.md §216`. F4 queda parcial y M10 hecho.
 
 **Fase 1, PR 1 (`feat/seo-web-noindex-robots`)**: noindex en dominios propios y `robots.txt` sin rutas transaccionales, canónica sin barra, `/Blog` 404, `/l/es` 308, Googlebot en el `<head>` y marca del tenant en reserva, acceso y legales. Detalle y comprobaciones en `docs/DEPLOYMENT.md §212`.
 
@@ -506,7 +506,7 @@ Una página «trasteros en Valencia» sin local allí debe ser una guía o landi
 | B8  | parcial (nota de estrellas hecha; resto de la ficha pendiente) | `3e555571` (aggregateRating en la portada y en la ficha de local, solo con 5 o más valoraciones con estrellas)                                                                                                                                                                                                                      |
 | B7  | hecho (opción por negocio, apagada)                            | `a6877a0b` (página de ciudad propia con un solo local; `/<local>` → 308, D1)                                                                                                                                                                                                                                                        |
 
-**Fase 1, PR 7 (`feat/seo-saas-web-hygiene`)**: higiene SEO de la web de TrasterOS (trasteros.pro): C3 menú en el HTML, C5 email fuera de la URL y `noindex` en las páginas de acceso, C6 imagen para redes en las páginas interiores, C7 rechazar cookies impide guardar el origen y C8 404 propia en español. Detalle y comprobaciones en `docs/DEPLOYMENT.md §215`.
+**Fase 1, PR 7 (`feat/seo-saas-web-hygiene`)**: higiene SEO de la web de TrasterOS (trasteros.pro): C3 menú en el HTML, C5 email fuera de la URL y `noindex` en las páginas de acceso, C6 imagen para redes en las páginas interiores, C7 rechazar cookies impide guardar el origen y C8 404 propia en español. Detalle y comprobaciones en `docs/DEPLOYMENT.md §214`.
 
 | Id  | Estado                  | Commit                                                               |
 | --- | ----------------------- | -------------------------------------------------------------------- |
@@ -525,7 +525,7 @@ Una página «trasteros en Valencia» sin local allí debe ser una guía o landi
 | C7  | hecho                   | `bad5e726` (rechazar no guarda el origen en trasteros.pro)           |
 | C8  | hecho                   | `a3234949` (404 de la plataforma en español; negocios intactos)      |
 
-**Fase 2, PR 9 (`feat/seo-tenant-facility-zones`, commit `7aa02a9c`, `docs/DEPLOYMENT.md §217`)**: M3 (tamaños ordenados con m² y reserva por tamaño, con «Avísame» en agotados), D11 (zona cercana que dice que no hay centro y no se declara como área servida), B8 (un solo `@id` para el local y ficha completa en la portada: url, horario, coordenadas, mapa, oferta por tamaño) y B10 (logo y menú de cabecera como enlaces en Cabe, Trstrom, Una página móvil y Una página). Pendiente: `aggregateRating` con reseñas escogidas (B8, decisión del dueño); ejemplos finos de capacidad de Cabe (M3); botones del pie y de contenido (B10); la página de Valencia (D11, decisión del dueño con datos ciertos). **B6 no se toca en esta PR**: su alcance en el plan es `/precios` y `/contacto` (fase 1 / PR 3).
+**Fase 2, PR 9 (`feat/seo-tenant-facility-zones`, commit `7aa02a9c`, `docs/DEPLOYMENT.md §220`)**: M3 (tamaños ordenados con m² y reserva por tamaño, con «Avísame» en agotados), D11 (zona cercana que dice que no hay centro y no se declara como área servida), B8 (un solo `@id` para el local y ficha completa en la portada: url, horario, coordenadas, mapa, oferta por tamaño) y B10 (logo y menú de cabecera como enlaces en Cabe, Trstrom, Una página móvil y Una página). Pendiente: `aggregateRating` con reseñas escogidas (B8, decisión del dueño); ejemplos finos de capacidad de Cabe (M3); botones del pie y de contenido (B10); la página de Valencia (D11, decisión del dueño con datos ciertos). **B6 no se toca en esta PR**: su alcance en el plan es `/precios` y `/contacto` (fase 1 / PR 3).
 
 | Id  | Estado                                                                       | Commit                                                                                           |
 | --- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
@@ -579,7 +579,15 @@ Una página «trasteros en Valencia» sin local allí debe ser una guía o landi
 | B11                      | parcial (sin el 404)                | `85872963` (reserva, acceso y legales); el 404 va con C8 (PR 7)                     |
 | B7                       | hecho (opción por negocio, apagada) | `a6877a0b` (página de ciudad propia con un solo local; `/<local>` → 308, D1)        |
 
-**Fase 1, PR 3 (`feat/seo-tenant-prices-contact`, commit `d30f356c`, `docs/DEPLOYMENT.md §220`)**: D2 y B6 (`/precios` y `/contacto` con página y contenido propios, código común para todas las plantillas) y el resto de B8 (la portada añade `currenciesAccepted` y las características del local, como su ficha). La foto (`image`) ya iba en la portada desde la PR 9.
+**Fase 4, PR 16 (`feat/seo-saas-ga4-events`, `docs/DEPLOYMENT.md §223`)**: eventos de GA4 de la web de TrasterOS. `generate_lead` (contacto, demo y calculadora, con `form`), `sign_up` (con `method: email` y `plan`) y `email_verified`. Solo con «Aceptar todas» y con el ID de GA4 configurado; los parámetros salen de `platformEventParams` (shared), que solo deja identificadores cortos y limpia la página de enlaces secretos y de datos personales. La carga de GA4 limpia también `?email=`, `?name=`, `?company=`… de la dirección (el enlace de una propuesta comercial los trae). La contratación del plan no se mide con GA4.
+
+| Id                | Estado                                 | Commit                 |
+| ----------------- | -------------------------------------- | ---------------------- |
+| F7 (parte SaaS)   | hecho                                  | `d122570a`             |
+| F7 (webs negocio) | pendiente                              | fuera de esta PR (B14) |
+| D8                | decidido: se mantiene el título actual | sin cambios de código  |
+
+**Fase 1, PR 3 (`feat/seo-tenant-prices-contact`, commit `d30f356c`, `docs/DEPLOYMENT.md §224`)**: D2 y B6 (`/precios` y `/contacto` con página y contenido propios, código común para todas las plantillas) y el resto de B8 (la portada añade `currenciesAccepted` y las características del local, como su ficha). La foto (`image`) ya iba en la portada desde la PR 9.
 
 | Id  | Estado | Commit                                                                                                                        |
 | --- | ------ | ----------------------------------------------------------------------------------------------------------------------------- |
