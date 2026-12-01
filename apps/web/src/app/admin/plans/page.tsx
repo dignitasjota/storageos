@@ -417,7 +417,8 @@ export default function PlansPage() {
               />
               <p className="text-xs text-muted-foreground">
                 Con un número, los trasteros que pasen se cobran al precio del extra «Trasteros de
-                más», fijados unos días antes de cada cobro.
+                más», contados justo antes de cada cobro por remesa SEPA o Redsys; con Stripe y el
+                pago a mano, cada mañana a las 6:15.
               </p>
             </div>
             <div className="col-span-2 space-y-1.5">

@@ -7,9 +7,10 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { SaasAddonsService } from './saas-addons.service';
 
 /**
- * Cada mañana, antes de preparar remesas y cobros: fija los trasteros de más
- * del plan Basic de las suscripciones que cobran en los próximos 7 días. Corre
- * en el API (ligero) y se reserva para que con varias réplicas no se repita.
+ * Cada mañana, antes de preparar remesas y cobros: pone al día los trasteros de
+ * más de todas las cuentas por trastero (con Stripe, es lo que cobra la próxima
+ * factura; la remesa SEPA y Redsys los vuelven a contar justo antes de cobrar).
+ * Corre en el API (ligero) y se reserva para que con varias réplicas no se repita.
  */
 @Injectable()
 export class ExtraUnitsCron {

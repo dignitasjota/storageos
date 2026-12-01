@@ -889,6 +889,8 @@ export interface SupportTicketMessageDto {
 export interface SubscriptionPlanDto {
   /** Solo en el catálogo público: los precios incluyen el IVA (true) o son +IVA (false). */
   pricesIncludeVat?: boolean;
+  /** Solo en el catálogo público: última modificación del plan (ISO). */
+  updatedAt?: string;
   id: string;
   slug: string;
   name: string;
@@ -1368,6 +1370,24 @@ export interface PlatformWebsiteDto {
   seo: PlatformSeoDto;
   /** Textos propios de la portada; null en cada campo = el texto de serie. */
   home: PlatformHomeTextsInput;
+  /** Última vez que se guardaron estos ajustes (ISO); null si nunca. */
+  updatedAt: string | null;
+  /**
+   * Datos de la empresa para los datos estructurados (`Organization`): los de
+   * Facturación SaaS (emisor de las facturas). null si no hay nombre legal.
+   */
+  organization: PlatformOrganizationDto | null;
+}
+
+/** Empresa que está detrás de TrasterOS (de los ajustes de Facturación SaaS). */
+export interface PlatformOrganizationDto {
+  legalName: string;
+  /** Calle y número; null si no se ha rellenado. */
+  streetAddress: string | null;
+  postalCode: string | null;
+  locality: string | null;
+  /** Código de país ISO (ES). */
+  country: string;
 }
 
 export interface PlatformSeoDto extends UpdatePlatformSeoInput {

@@ -65,3 +65,30 @@ export function localsLimitSentence(
   });
   return parts.length === 0 ? '' : `${joinSpanish(parts)}.`;
 }
+
+/**
+ * Línea de límites de la tarjeta de un plan, a partir del catálogo (null = sin
+ * límite): «Hasta 50 trasteros · 1 local · 1 usuario», «Hasta 1.000 trasteros ·
+ * locales y usuarios sin límite».
+ */
+export function planLimitsLine(plan: {
+  maxUnits: number | null;
+  maxFacilities: number | null;
+  maxUsers: number | null;
+}): string {
+  const n = (v: number) => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const units =
+    plan.maxUnits === null ? 'Trasteros sin límite' : `Hasta ${n(plan.maxUnits)} trasteros`;
+  if (plan.maxFacilities === null && plan.maxUsers === null) {
+    return `${units} · locales y usuarios sin límite`;
+  }
+  const facilities =
+    plan.maxFacilities === null
+      ? 'locales sin límite'
+      : `${n(plan.maxFacilities)} ${plan.maxFacilities === 1 ? 'local' : 'locales'}`;
+  const users =
+    plan.maxUsers === null
+      ? 'usuarios sin límite'
+      : `${n(plan.maxUsers)} ${plan.maxUsers === 1 ? 'usuario' : 'usuarios'}`;
+  return `${units} · ${facilities} · ${users}`;
+}

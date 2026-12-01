@@ -14,6 +14,22 @@ export interface SitemapUrl {
   alternates?: Record<string, string>;
 }
 
+/**
+ * La fecha más reciente de las que se conocen (ISO), o `undefined` si no hay
+ * ninguna válida. Para el `lastmod` de una página que depende de varias cosas
+ * (el despliegue, lo guardado en el panel, el catálogo…): nunca «ahora».
+ */
+export function latestDate(dates: readonly (string | null | undefined)[]): string | undefined {
+  let best: number | null = null;
+  for (const d of dates) {
+    if (!d) continue;
+    const t = Date.parse(d);
+    if (Number.isNaN(t)) continue;
+    if (best === null || t > best) best = t;
+  }
+  return best === null ? undefined : new Date(best).toISOString();
+}
+
 export function escapeXml(s: string): string {
   return s
     .replace(/&/g, '&amp;')

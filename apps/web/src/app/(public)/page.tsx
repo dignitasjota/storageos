@@ -530,7 +530,7 @@ async function PlatformJsonLd({
   faq: { q: string; a: string }[];
   plans: LandingPlanCopy[];
 }) {
-  const [{ seo, footer }, catalog] = await Promise.all([
+  const [{ seo, footer, organization: legal }, catalog] = await Promise.all([
     fetchPlatformWebsite(),
     fetchPublicPlans(),
   ]);
@@ -538,10 +538,24 @@ async function PlatformJsonLd({
   const orgName = seo.organizationName || 'TrasterOS';
   const sameAs = Object.values(footer.social).filter((u) => u);
   const valid = prices.filter((p) => Number.isFinite(p));
+  // Dirección: la de Facturación SaaS (con código postal y localidad) y, si no
+  // hay, la del pie de la web. Sin ninguna, no se pone el campo.
+  const address = legal?.streetAddress
+    ? {
+        '@type': 'PostalAddress',
+        streetAddress: legal.streetAddress,
+        ...(legal.postalCode ? { postalCode: legal.postalCode } : {}),
+        ...(legal.locality ? { addressLocality: legal.locality } : {}),
+        addressCountry: legal.country,
+      }
+    : footer.address
+      ? { '@type': 'PostalAddress', streetAddress: footer.address, addressCountry: 'ES' }
+      : null;
   const organization = {
     '@type': 'Organization',
     '@id': `${SITE_URL}/#organization`,
     name: orgName,
+    ...(legal?.legalName ? { legalName: legal.legalName } : {}),
     url: SITE_URL,
     logo: `${SITE_URL}/icon-512.png`,
     description:
@@ -559,15 +573,7 @@ async function PlatformJsonLd({
           },
         }
       : {}),
-    ...(footer.address
-      ? {
-          address: {
-            '@type': 'PostalAddress',
-            streetAddress: footer.address,
-            addressCountry: 'ES',
-          },
-        }
-      : {}),
+    ...(address ? { address } : {}),
   };
   const jsonLd = {
     '@context': 'https://schema.org',

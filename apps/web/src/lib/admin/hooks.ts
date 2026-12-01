@@ -16,6 +16,7 @@ import type {
   BlogCoverUploadResponseDto,
   CreatePlatformBlogPostInput,
   PlatformBlogPostDto,
+  PlatformBlogPreviewDto,
   CreateTodaySnoozeInput,
   TodayBatchInput,
   TodayFailedJobsInput,
@@ -3497,6 +3498,16 @@ export function useSavePlatformBlogPost() {
         { method: id ? 'PATCH' : 'POST', json: input },
       ),
     onSuccess: () => void qc.invalidateQueries({ queryKey: PLATFORM_BLOG_KEY }),
+  });
+}
+
+/** Enlace temporal (30 min) para ver una entrada como el lector, aunque sea un borrador. */
+export function usePlatformBlogPreviewLink() {
+  return useMutation({
+    mutationFn: (id: string) =>
+      adminApiFetch<PlatformBlogPreviewDto>(`/admin/platform/blog/${id}/preview`, {
+        method: 'POST',
+      }),
   });
 }
 

@@ -1,3 +1,8 @@
+import {
+  filterPlatformBlogByCategory,
+  platformBlogCategories,
+  type PlatformBlogCategory,
+} from '@storageos/shared';
 import Image from 'next/image';
 import Link from 'next/link';
 
@@ -19,7 +24,7 @@ const TITLE = 'Blog sobre la gestión de trasteros y self-storage | TrasterOS';
 const DESCRIPTION =
   'Guías para gestionar un negocio de trasteros: cómo montarlo, Veri*Factu, impagos, control de accesos, precios y captación de clientes.';
 
-export const metadata: Metadata = {
+const BASE_METADATA: Metadata = {
   title: { absolute: TITLE },
   description: DESCRIPTION,
   alternates: { canonical: '/blog' },
@@ -34,13 +39,49 @@ export const metadata: Metadata = {
   },
 };
 
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+/** Categoría pedida en `?categoria=<slug>` (solo si alguna entrada publicada la tiene). */
+async function selectedCategory(
+  searchParams: SearchParams,
+  categories: PlatformBlogCategory[],
+): Promise<{ requested: boolean; category: PlatformBlogCategory | null }> {
+  const v = (await searchParams).categoria;
+  const slug = (Array.isArray(v) ? v[0] : v)?.trim();
+  if (!slug) return { requested: false, category: null };
+  return { requested: true, category: categories.find((c) => c.slug === slug) ?? null };
+}
+
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: SearchParams;
+}): Promise<Metadata> {
+  const { requested, category } = await selectedCategory(
+    searchParams,
+    platformBlogCategories(await fetchPlatformBlogPosts()),
+  );
+  if (!requested) return BASE_METADATA;
+  // El filtro por categoría es una vista del listado: canónica al blog y sin indexar
+  // (con pocas entradas, una página por categoría sería contenido duplicado).
+  return {
+    ...BASE_METADATA,
+    title: { absolute: `${category ? `${category.name} · ` : ''}${TITLE}` },
+    robots: { index: false, follow: true },
+  };
+}
+
 const CRUMBS = [
   { name: 'Inicio', href: '/' },
   { name: 'Blog', href: '/blog' },
 ];
 
-export default async function PlatformBlogPage() {
-  const posts = await fetchPlatformBlogPosts();
+export default async function PlatformBlogPage({ searchParams }: { searchParams: SearchParams }) {
+  const all = await fetchPlatformBlogPosts();
+  const categories = platformBlogCategories(all);
+  const { requested, category } = await selectedCategory(searchParams, categories);
+  // Categoría que no existe: el listado entero (sin romper enlaces viejos).
+  const posts = category ? filterPlatformBlogByCategory(all, category.slug) : all;
   return (
     <>
       <PlatformAttribution />
@@ -68,6 +109,44 @@ export default async function PlatformBlogPage() {
             trasteros.
           </p>
         </div>
+
+        {categories.length > 0 && (
+          <nav
+            aria-label="Categorías del blog"
+            className="mt-8 flex flex-wrap justify-center gap-2"
+          >
+            <Link
+              href="/blog"
+              aria-current={!category ? 'page' : undefined}
+              className={`rounded-full border px-3 py-1 text-sm ${
+                !category
+                  ? 'border-primary bg-primary text-primary-foreground'
+                  : 'text-muted-foreground hover:border-primary hover:text-primary'
+              }`}
+            >
+              Todas
+            </Link>
+            {categories.map((c) => (
+              <Link
+                key={c.slug}
+                href={`/blog?categoria=${c.slug}`}
+                aria-current={category?.slug === c.slug ? 'page' : undefined}
+                className={`rounded-full border px-3 py-1 text-sm ${
+                  category?.slug === c.slug
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'text-muted-foreground hover:border-primary hover:text-primary'
+                }`}
+              >
+                {c.name} ({c.count})
+              </Link>
+            ))}
+          </nav>
+        )}
+        {requested && !category && (
+          <p className="mt-4 text-center text-sm text-muted-foreground">
+            Esa categoría no tiene entradas: te enseñamos todas.
+          </p>
+        )}
 
         {posts.length === 0 ? (
           <p className="mt-12 text-center text-muted-foreground">
@@ -98,6 +177,11 @@ export default async function PlatformBlogPage() {
                   </h2>
                   {p.excerpt && (
                     <p className="mt-2 line-clamp-3 text-sm text-muted-foreground">{p.excerpt}</p>
+                  )}
+                  {p.categories.length > 0 && (
+                    <p className="mt-3 text-xs font-medium text-primary">
+                      {p.categories.join(' · ')}
+                    </p>
                   )}
                   <p className="mt-auto pt-4 text-xs text-muted-foreground">
                     {formatBlogDate(p.publishedAt)} · {p.readingMinutes} min de lectura

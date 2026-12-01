@@ -1,15 +1,24 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { blogImageFileName, readingMinutes } from '@storageos/shared';
+import { ConfigService } from '@nestjs/config';
+import { blogImageFileName, normalizeBlogCategories, readingMinutes } from '@storageos/shared';
 
+import {
+  PROMO_PREVIEW_TTL_MS,
+  buildPromoPreviewToken,
+  verifyPromoPreviewToken,
+} from '../../common/marketing/promo-preview-token';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
 
+import { platformBlogPreviewKey } from './platform-blog-preview';
 import { redirectDestination } from './platform-blog-redirect';
 
+import type { Env } from '../../config/env.schema';
 import type { PlatformBlogPost, Prisma } from '@storageos/database';
 import type {
   CreatePlatformBlogPostInput,
   PlatformBlogPostDto,
+  PlatformBlogPreviewDto,
   PublicPlatformBlogPostDto,
   PublicPlatformBlogPostSummaryDto,
   UpdatePlatformBlogPostInput,
@@ -26,6 +35,18 @@ function slugify(s: string): string {
     .slice(0, 100);
 }
 
+/** La fecha programada debe ser futura (con un minuto de margen). */
+function scheduledDate(iso: string): Date {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime()) || at.getTime() <= Date.now() + 60_000) {
+    throw new BadRequestException({
+      code: 'publish_at_in_past',
+      message: 'La fecha y hora de publicación deben ser futuras.',
+    });
+  }
+  return at;
+}
+
 /** Prefijo de las portadas en el bucket público (`platform/blog/<id>/…`). */
 const COVER_OWNER = 'platform';
 
@@ -40,13 +61,19 @@ export class PlatformBlogService {
   constructor(
     private readonly admin: PrismaAdminService,
     private readonly files: FilesService,
+    private readonly config: ConfigService<Env, true>,
   ) {}
 
   // ── Panel admin ─────────────────────────────────────────────────────────
 
   async list(): Promise<PlatformBlogPostDto[]> {
     const rows = await this.admin.platformBlogPost.findMany({
-      orderBy: [{ isPublished: 'asc' }, { publishedAt: 'desc' }, { createdAt: 'desc' }],
+      orderBy: [
+        { isPublished: 'asc' },
+        { publishAt: { sort: 'asc', nulls: 'last' } },
+        { publishedAt: 'desc' },
+        { createdAt: 'desc' },
+      ],
     });
     return rows.map((r) => this.toDto(r));
   }
@@ -57,7 +84,9 @@ export class PlatformBlogService {
 
   async create(input: CreatePlatformBlogPostInput): Promise<PlatformBlogPostDto> {
     const slug = await this.freeSlug(slugify(input.slug?.trim() || input.title));
-    const publish = input.isPublished === true;
+    // Programada: queda en borrador hasta la fecha.
+    const publishAt = input.publishAt ? scheduledDate(input.publishAt) : null;
+    const publish = !publishAt && input.isPublished === true;
     const row = await this.admin.$transaction(async (tx) => {
       // Una entrada nueva que toma una dirección antigua deja de redirigir a otra.
       await tx.platformBlogSlugRedirect.deleteMany({ where: { oldSlug: slug } });
@@ -71,8 +100,10 @@ export class PlatformBlogService {
           seoDescription: input.seoDescription?.trim() || null,
           coverImageAlt: input.coverImageAlt?.trim() || null,
           authorName: input.authorName?.trim() || null,
+          categories: normalizeBlogCategories(input.categories ?? []),
           isPublished: publish,
           publishedAt: publish ? new Date() : null,
+          publishAt,
         },
       });
     });
@@ -82,6 +113,19 @@ export class PlatformBlogService {
   async update(id: string, input: UpdatePlatformBlogPostInput): Promise<PlatformBlogPostDto> {
     const existing = await this.findOrThrow(id);
     const data: Prisma.PlatformBlogPostUpdateInput = {};
+    const willBePublished = input.isPublished ?? existing.isPublished;
+    if (input.publishAt) {
+      if (willBePublished) {
+        throw new BadRequestException({
+          code: 'blog_post_already_published',
+          message: 'La entrada ya está publicada. Despublícala si quieres programarla.',
+        });
+      }
+      data.publishAt = scheduledDate(input.publishAt);
+    } else if (input.publishAt === null || input.isPublished === true) {
+      // Cancelar la programación, o publicar ya (deja de estar programada).
+      data.publishAt = null;
+    }
     if (input.title !== undefined) data.title = input.title.trim();
     if (input.slug !== undefined) {
       const base = slugify(input.slug?.trim() || existing.title);
@@ -94,6 +138,9 @@ export class PlatformBlogService {
       data.seoDescription = input.seoDescription?.trim() || null;
     if (input.coverImageAlt !== undefined) data.coverImageAlt = input.coverImageAlt?.trim() || null;
     if (input.authorName !== undefined) data.authorName = input.authorName?.trim() || null;
+    if (input.categories !== undefined) {
+      data.categories = normalizeBlogCategories(input.categories);
+    }
     if (input.isPublished !== undefined) {
       data.isPublished = input.isPublished;
       // La fecha de publicación se fija la primera vez y no se mueve al
@@ -129,6 +176,42 @@ export class PlatformBlogService {
     const slug = redirectDestination({ oldSlug, target: redirect?.target ?? null });
     if (!slug) throw new NotFoundException({ code: 'post_not_found', message: 'No existe' });
     return { slug };
+  }
+
+  /**
+   * Enlace para ver la entrada (también en borrador o programada) como la vería
+   * el lector. Firmado y válido 30 minutos; la página no se indexa.
+   */
+  async previewLink(id: string): Promise<PlatformBlogPreviewDto> {
+    const post = await this.findOrThrow(id);
+    const expires = Date.now() + PROMO_PREVIEW_TTL_MS;
+    const token = buildPromoPreviewToken(this.previewKey(), post.id, expires);
+    const base = this.config.get('WEB_BASE_URL', { infer: true }).replace(/\/+$/, '');
+    return {
+      url: `${base}/blog/${post.slug}?preview=${encodeURIComponent(token)}`,
+      expiresAt: new Date(expires).toISOString(),
+    };
+  }
+
+  /** La entrada del enlace de vista previa (aunque no esté publicada). 404 si caducó o no vale. */
+  async getPreview(token: string): Promise<PublicPlatformBlogPostDto> {
+    const id = verifyPromoPreviewToken(this.previewKey(), token);
+    const row = id ? await this.admin.platformBlogPost.findUnique({ where: { id } }) : null;
+    if (!row) {
+      throw new NotFoundException({
+        code: 'preview_expired',
+        message: 'El enlace de vista previa ha caducado o no es válido.',
+      });
+    }
+    return {
+      ...(await this.toPublic(row)),
+      preview: true,
+      previewState: row.isPublished ? 'published' : row.publishAt ? 'scheduled' : 'draft',
+    };
+  }
+
+  private previewKey(): Buffer {
+    return platformBlogPreviewKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
   }
 
   async remove(id: string): Promise<void> {
@@ -206,6 +289,10 @@ export class PlatformBlogService {
       where: { slug, isPublished: true },
     });
     if (!row) throw new NotFoundException({ code: 'post_not_found', message: 'No existe' });
+    return this.toPublic(row);
+  }
+
+  private async toPublic(row: PlatformBlogPost): Promise<PublicPlatformBlogPostDto> {
     const related = await this.admin.platformBlogPost.findMany({
       where: { isPublished: true, id: { not: row.id } },
       orderBy: { publishedAt: 'desc' },
@@ -258,8 +345,10 @@ export class PlatformBlogService {
       seoTitle: row.seoTitle,
       seoDescription: row.seoDescription,
       authorName: row.authorName,
+      categories: row.categories,
       isPublished: row.isPublished,
       publishedAt: row.publishedAt?.toISOString() ?? null,
+      publishAt: row.publishAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
@@ -273,7 +362,9 @@ export class PlatformBlogService {
       coverImageUrl: this.coverUrl(row),
       coverImageAlt: row.coverImageAlt || row.title,
       authorName: row.authorName,
-      publishedAt: (row.publishedAt ?? row.createdAt).toISOString(),
+      categories: row.categories,
+      // En la vista previa de un borrador, la fecha programada o la de hoy.
+      publishedAt: (row.publishedAt ?? row.publishAt ?? row.createdAt).toISOString(),
       updatedAt: row.updatedAt.toISOString(),
       readingMinutes: readingMinutes(row.contentMarkdown),
     };
