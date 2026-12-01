@@ -1,5 +1,6 @@
 import request from 'supertest';
 
+import { madridYearMonthParts } from './helpers/madrid-date';
 import { cleanupSuperAdmins, seedSuperAdmin } from './helpers/super-admin';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -44,8 +45,8 @@ describe('Admin: export contable CSV de facturas SaaS (e2e)', () => {
     expect(body).toContain('Total');
     expect(body).toContain('Estado');
 
-    // Sin `year` → cae al año actual (200 + filename del año en curso).
-    const current = new Date().getUTCFullYear();
+    // Sin `year` → cae al año actual en Madrid (200 + filename del año en curso).
+    const current = madridYearMonthParts().year;
     const res2 = await request(app.getHttpServer()).get('/admin/platform-billing/export').set(auth);
     expect(res2.status).toBe(200);
     expect(res2.headers['content-disposition']).toContain(`facturas-saas-${current}.csv`);

@@ -3898,3 +3898,14 @@ Medido con `next build` y la web servida contra un API simulado (las nueve plant
 **Rollback**: revertir el commit y redesplegar la web, el API y el worker. No hay datos que deshacer.
 
 **Pendiente (no entra en esta PR)**: optimizar con `next/image` los logos subidos (hoy van sin optimizar porque pueden estar en cualquier dominio; con un logo subido al almacenamiento de la plataforma se podría, pero hay que revisar a ojo en las nueve plantillas que la compresión no emborrone los logos con texto). Y el marco de la plataforma (`PublicChrome` con su cabecera, pie y aviso de cookies) sigue descargándose en las webs de los negocios aunque no se pinta.
+
+## 231. Fechas del negocio en hora de Madrid en cuatro sitios del API
+
+Cuatro cálculos del API usaban el día o el mes en UTC donde el resto del sistema usa la zona del negocio (`tenant.timezone`, o Madrid para la plataforma). Entre las 00:00 de Madrid y las 00:00 UTC (22:00-24:00 UTC) daban un día o un mes distinto:
+
+- **Informe «Resumen del mes»**: pedía un mes de historial de menos y faltaba «Ocupación al cerrar». Ahora cuenta los meses desde el mes en curso del negocio (`occupancyMonthsBack`).
+- **Reserva antes de la apertura**: el vencimiento de la primera mensualidad (3 días la online, 15 la del panel) se contaba desde hoy en UTC y la factura se fecha con el día del negocio. Ahora los dos usan el día del negocio.
+- **Aviso de renovación de los canales de marketing**: contaba los 7 días en UTC y «Hoy» en la zona del negocio; ahora el aviso usa la zona de cada negocio (`renewalDaysLeft`), también para pasar a la fecha siguiente las renovaciones vencidas.
+- **Menores**: la exportación CSV de facturas de suscripción sin año toma el año de Madrid (el de la numeración) y el informe mensual de SEO local toma el mes anterior en la zona del negocio (`seoReportMonth`), también en el envío del día 3.
+
+**No hay que tocar nada**: sin migración ni variables. Se despliegan el API y el worker como siempre.
