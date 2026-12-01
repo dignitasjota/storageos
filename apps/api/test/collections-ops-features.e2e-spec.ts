@@ -5,14 +5,12 @@ import { PrismaAdminService } from '../src/modules/database/prisma-admin.service
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice, ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
 import type { INestApplication } from '@nestjs/common';
 import type { ArrearsDto, DebtorPaymentResultDto, MonthCollectionsDto } from '@storageos/shared';
-
-const DAY = 86_400_000;
-const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 /** El mes en curso y el anterior, en la hora de España (`AAAA-MM`). */
 function months(): { month: string; prev: string } {
@@ -42,20 +40,20 @@ describe('Cobros del mes y Deudores: mejoras (e2e)', () => {
     return id;
   }
 
-  /** Factura emitida con vencimiento en `due` (vencida si es anterior a hoy). */
+  /** Factura emitida con vencimiento en `due` (vencida si es anterior a hoy en Madrid). */
   async function dueOn(customerId: string, unitPrice: number, due: string): Promise<string> {
     const id = await issued(customerId, unitPrice);
     await admin.invoice.update({
       where: { id },
       data: {
         dueDate: new Date(`${due}T00:00:00Z`),
-        ...(due < iso(new Date()) ? { status: 'overdue' } : {}),
+        ...(due < madridToday() ? { status: 'overdue' } : {}),
       },
     });
     return id;
   }
 
-  const ago = (days: number) => iso(new Date(Date.now() - days * DAY));
+  const ago = (days: number) => madridToday(-days);
 
   beforeAll(async () => {
     await cleanupTestTenants();

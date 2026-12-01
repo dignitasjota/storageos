@@ -5,6 +5,7 @@ import request from 'supertest';
 import { BusinessReminderNoticesService } from '../src/modules/business-reminders/business-reminder-notices.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { madridAt, madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants, setTenantPlan } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -14,28 +15,10 @@ import type { INestApplication } from '@nestjs/common';
 const ADMIN_URL =
   process.env.DATABASE_ADMIN_URL ??
   'postgresql://storageos:storageos@localhost:5433/storageos?schema=public';
-const DAY = 86_400_000;
-const isoDay = (offset: number) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(
-    new Date(Date.now() + offset * DAY),
-  );
+const isoDay = (offset: number) => madridToday(offset);
 
-/** Un instante de hoy en que en Madrid son las 9. */
-function nineInMadrid(): Date {
-  const base = new Date();
-  base.setUTCMinutes(10, 0, 0);
-  for (let h = 0; h < 24; h += 1) {
-    const d = new Date(base);
-    d.setUTCHours(h);
-    const local = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Europe/Madrid',
-      hour: '2-digit',
-      hourCycle: 'h23',
-    }).format(d);
-    if (Number(local) === 9) return d;
-  }
-  throw new Error('sin hora');
-}
+/** Un instante de hoy en que en Madrid son las 9 (el día de Madrid, no el de UTC). */
+const nineInMadrid = (): Date => madridAt(9, 10);
 
 describe('Vencimientos del negocio (e2e)', () => {
   let app: INestApplication;

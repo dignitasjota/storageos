@@ -5,6 +5,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -20,10 +21,7 @@ const ADMIN_URL =
   'postgresql://storageos:storageos@localhost:5433/storageos?schema=public';
 const DAY = 86_400_000;
 // Día de calendario en Madrid (la zona del tenant de prueba).
-const isoDay = (offset: number) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(
-    new Date(Date.now() + offset * DAY),
-  );
+const isoDay = (offset: number) => madridToday(offset);
 
 describe('Revisión de «Hoy» (e2e)', () => {
   let app: INestApplication;

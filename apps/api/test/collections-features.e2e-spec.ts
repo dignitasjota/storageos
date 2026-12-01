@@ -9,6 +9,7 @@ import { JOB_DUNNING_PROCESS_INVOICE } from '../src/modules/queues/queues.module
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants, setTenantPlan } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -26,10 +27,7 @@ const ADMIN_URL =
 
 const DAY = 86_400_000;
 /** El día de hoy (o dentro de `n` días) en la hora de España. */
-const madridDay = (n = 0) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(
-    new Date(Date.now() + n * DAY),
-  );
+const madridDay = (n = 0) => madridToday(n);
 
 /** Espera a que se cumpla algo que hace un escuchador de eventos. */
 async function eventually(check: () => Promise<boolean>, ms = 5000): Promise<void> {

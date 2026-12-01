@@ -36,6 +36,36 @@ export function madridDate(offsetDays = 0, now: Date = new Date()): Date {
   return new Date(Date.UTC(year, month - 1, day) + offsetDays * DAY_MS);
 }
 
+/**
+ * El instante en que en Madrid son las `hour:minute` del día de hoy (más
+ * `offsetDays` días). Sirve para llamar a los crons que miran la hora local
+ * del negocio («a las 8 de Madrid») sin depender de la hora a la que corre la
+ * prueba: buscar la hora sobre el día UTC da el día anterior entre las 00:00
+ * de Madrid y las 00:00 UTC. Tiene en cuenta el cambio de hora; una hora que
+ * ese día no existe (las 2:30 del último domingo de marzo) lanza un error.
+ */
+export function madridAt(hour: number, minute = 0, offsetDays = 0, now: Date = new Date()): Date {
+  const day = madridDate(offsetDays, now);
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Madrid',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+  const want = `${day.toISOString().slice(0, 10)}, ${String(hour).padStart(2, '0')}:${String(
+    minute,
+  ).padStart(2, '0')}`;
+  // Madrid va 1 h (invierno) o 2 h (verano) por delante de UTC.
+  for (const offsetHours of [1, 2]) {
+    const candidate = new Date(day.getTime() + ((hour - offsetHours) * 60 + minute) * 60_000);
+    if (fmt.format(candidate) === want) return candidate;
+  }
+  throw new Error(`En Madrid no existen las ${want}`);
+}
+
 /** Año y mes (1-12) de hoy en Madrid. */
 export function madridYearMonthParts(now: Date = new Date()): { year: number; month: number } {
   const { year, month } = madridParts(now);

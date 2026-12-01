@@ -10,6 +10,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridAt, madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -19,10 +20,7 @@ const ADMIN_URL =
   process.env.DATABASE_ADMIN_URL ??
   'postgresql://storageos:storageos@localhost:5433/storageos?schema=public';
 const DAY = 86_400_000;
-const isoDay = (offset: number) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(
-    new Date(Date.now() + offset * DAY),
-  );
+const isoDay = (offset: number) => madridToday(offset);
 const ids = (list: { items: { id: string }[] }) => list.items.map((i) => i.id);
 
 describe('Revisión de «Hoy» del panel del tenant (e2e)', () => {
@@ -279,21 +277,9 @@ describe('Revisión de «Hoy» del panel del tenant (e2e)', () => {
     });
     const customerId = await createCustomer(app, owner.accessToken);
     await issuedInvoice(owner.accessToken, customerId, -4);
-    const base = new Date();
-    base.setUTCMinutes(5, 0, 0);
-    const at = (hour: number) => {
-      for (let h = 0; h < 24; h += 1) {
-        const d = new Date(base);
-        d.setUTCHours(h);
-        const local = new Intl.DateTimeFormat('en-GB', {
-          timeZone: 'Europe/Madrid',
-          hour: '2-digit',
-          hourCycle: 'h23',
-        }).format(d);
-        if (Number(local) === hour) return d;
-      }
-      throw new Error('hora no encontrada');
-    };
+    // Las horas de hoy en Madrid (buscarlas sobre el día UTC daba el día
+    // anterior entre las 00:00 de Madrid y las 00:00 UTC).
+    const at = (hour: number) => madridAt(hour, 5);
     const service = app.get(DailySummaryService);
 
     await service.sendDue(at(14));

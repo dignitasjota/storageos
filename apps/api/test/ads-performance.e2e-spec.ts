@@ -5,6 +5,7 @@ import { PrismaAdminService } from '../src/modules/database/prisma-admin.service
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { generalTermsHash } from './helpers/general-terms';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -13,10 +14,7 @@ import type { AdPerformanceDto } from '@storageos/shared';
 
 // Días en hora de España, como el servicio: en UTC, entre las 00:00 y las 01:00
 // (o 02:00 en verano) de Madrid «hoy» sería ayer y los contactos quedarían fuera.
-const day = (offset: number) =>
-  new Date(Date.now() + offset * 86_400_000).toLocaleDateString('sv-SE', {
-    timeZone: 'Europe/Madrid',
-  });
+const day = (offset: number) => madridToday(offset);
 
 describe('Rendimiento de los anuncios (e2e)', () => {
   let app: INestApplication;
