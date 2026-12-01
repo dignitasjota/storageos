@@ -52,6 +52,8 @@ export const UpdateReservationSettingsSchema = z.object({
   waitlistHoldHours: z.number().int().min(12).max(168).optional(),
   /** Días en cola antes de preguntar si sigue buscando (0 = no se pregunta). */
   waitlistStaleDays: z.number().int().min(0).max(365).optional(),
+  /** Horas para firmar y pagar un trastero adicional contratado desde el área de clientes. */
+  portalUnitPaymentHours: z.number().int().min(24).max(168).optional(),
 });
 export type UpdateReservationSettingsInput = z.infer<typeof UpdateReservationSettingsSchema>;
 
@@ -59,6 +61,7 @@ export interface ReservationSettingsDto {
   signalPolicy: ReservationSignalPolicy;
   waitlistHoldHours: number;
   waitlistStaleDays: number;
+  portalUnitPaymentHours: number;
 }
 
 // --- Reservas ------------------------------------------------------------------

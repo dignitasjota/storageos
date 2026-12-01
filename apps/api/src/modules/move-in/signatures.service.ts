@@ -1037,7 +1037,7 @@ export class SignaturesService {
       where: { id: unit.facilityId },
       select: { timezone: true },
     });
-    return this.coupons.quoteFirstPayment(args.tenantId, {
+    const quote = await this.coupons.quoteFirstPayment(args.tenantId, {
       monthlyPrice: Number(unit.basePriceMonthly),
       months: args.months,
       unitTypeId: unit.unitTypeId,
@@ -1054,6 +1054,8 @@ export class SignaturesService {
         .toISOString()
         .slice(0, 10),
     });
+    // Plazo para firmar y pagar: lo elige el negocio y se enseña antes de contratar.
+    return { ...quote, paymentHoldHours: await this.portalUnitPaymentHours(args.tenantId) };
   }
 
   async bookForExistingCustomer(args: {
@@ -1188,11 +1190,14 @@ export class SignaturesService {
     }
     // El inquilino firma en la página del contrato (lee las condiciones, firma
     // y paga, como en la reserva online). Si no firma y paga en plazo, el cron
-    // cancela el borrador y libera el trastero.
+    // cancela el borrador y libera el trastero. El plazo lo elige el negocio
+    // (Reservas → Ajustes) y queda en el contrato, que lo dice en su texto.
+    const holdHours = await this.portalUnitPaymentHours(tenantId);
     await this.admin.contract.update({
       where: { id: contract.id },
       data: {
-        firstPaymentDeadline: new Date(Date.now() + BOOKING_HOLD_HOURS * 3_600_000),
+        firstPaymentDeadline: new Date(Date.now() + holdHours * 3_600_000),
+        paymentHoldHours: holdHours,
       },
     });
     const { token } = await this.generateSigningToken(contract.id);
@@ -1202,6 +1207,15 @@ export class SignaturesService {
       invoiceId: null,
       portalToken: await this.mintPortalToken(tenantId, customerId),
     };
+  }
+
+  /** Horas que da el negocio para firmar y pagar un trastero del área de clientes. */
+  async portalUnitPaymentHours(tenantId: string): Promise<number> {
+    const t = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { portalUnitPaymentHours: true },
+    });
+    return t?.portalUnitPaymentHours ?? BOOKING_HOLD_HOURS;
   }
 
   /**

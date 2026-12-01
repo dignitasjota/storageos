@@ -498,6 +498,8 @@ model Tenant {
   accessCutDays           Int      @default(14) @map("access_cut_days")
   /// Horas que se guarda un trastero a quien recibe el aviso de la lista de espera.
   waitlistHoldHours       Int      @default(48) @map("waitlist_hold_hours")
+  /// Horas para firmar y pagar un trastero adicional contratado desde el área de clientes.
+  portalUnitPaymentHours  Int      @default(72) @map("portal_unit_payment_hours")
   /// Días en cola antes de preguntar «¿Sigues buscando?» (0 = no se pregunta).
   waitlistStaleDays       Int      @default(90) @map("waitlist_stale_days")
   /// Señal cobrada de una reserva que se cae: `refund` o `keep`.
@@ -2174,6 +2176,8 @@ model Contract {
   /// Marca cuándo se emitió el aviso "vence pronto" (idempotencia del cron).
   endingSoonNotifiedAt   DateTime?             @map("ending_soon_notified_at") @db.Timestamptz(6)
   firstPaymentDeadline   DateTime?             @map("first_payment_deadline") @db.Timestamptz(6)
+  /// Horas del plazo para pagar con que se creó (lo dice el contrato). Null = el de la reserva online.
+  paymentHoldHours       Int?                  @map("payment_hold_hours")
   endDateBeforeEnding    DateTime?             @map("end_date_before_ending") @db.Date
   offlinePaymentMethod   String?               @map("offline_payment_method")
   offlinePaymentChosenAt DateTime?             @map("offline_payment_chosen_at") @db.Timestamptz(6)

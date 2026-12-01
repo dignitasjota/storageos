@@ -280,7 +280,8 @@ export const MODULE_SETTINGS: SettingsNavItem[] = [
   {
     href: '/reservations?settings=1',
     label: 'Reservas y lista de espera',
-    description: 'Qué pasa con la señal, cuánto se guarda un trastero y cuándo limpiar la cola.',
+    description:
+      'Qué pasa con la señal, cuánto se guarda un trastero, cuándo limpiar la cola y el plazo para pagar un trastero contratado desde el área de clientes.',
     permission: 'settings:manage',
   },
   {
