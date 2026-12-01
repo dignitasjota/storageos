@@ -1,6 +1,7 @@
 import { ArrowRight, Check } from 'lucide-react';
 import Link from 'next/link';
 
+import type { SubscriptionPlanDto } from '@storageos/shared';
 import type { Metadata } from 'next';
 
 import {
@@ -14,6 +15,8 @@ import {
   breadcrumbLd,
   faqPageLd,
 } from '@/components/marketing/blocks';
+import { LinkedText } from '@/components/marketing/linked-text';
+import { PlanAvailability } from '@/components/marketing/plan-availability';
 import { StickyMobileCta } from '@/components/marketing/sticky-cta';
 import { PlatformAttribution } from '@/components/public/platform-attribution';
 import { marketingPageHref, relatedPages, type MarketingPage } from '@/lib/marketing/pages';
@@ -43,8 +46,17 @@ export function marketingMetadata(page: MarketingPage): Metadata {
   };
 }
 
-/** Página de una funcionalidad o de un tipo de cliente. */
-export function MarketingPageView({ page }: { page: MarketingPage }) {
+/**
+ * Página de una funcionalidad o de un tipo de cliente. `plans` es el catálogo
+ * público de planes (para «En qué plan está»); null si no se pudo cargar.
+ */
+export function MarketingPageView({
+  page,
+  plans = null,
+}: {
+  page: MarketingPage;
+  plans?: SubscriptionPlanDto[] | null;
+}) {
   const path = marketingPageHref(page);
   const crumbs = [
     { name: 'Inicio', href: '/' },
@@ -86,7 +98,9 @@ export function MarketingPageView({ page }: { page: MarketingPage }) {
             <h1 className="text-balance text-3xl font-semibold tracking-tight md:text-5xl">
               {page.h1}
             </h1>
-            <p className="mt-4 text-pretty text-lg text-muted-foreground">{page.lead}</p>
+            <p className="mt-4 text-pretty text-lg text-muted-foreground">
+              <LinkedText text={page.lead} />
+            </p>
             <ul
               className={`mt-6 grid gap-2 text-sm sm:grid-cols-2 ${page.shot ? '' : 'mx-auto max-w-2xl text-left'}`}
             >
@@ -101,7 +115,13 @@ export function MarketingPageView({ page }: { page: MarketingPage }) {
               <CtaButtons center={!page.shot} />
             </div>
           </div>
-          {page.shot && <ProductShot shot={page.shot} priority />}
+          {page.shot && (
+            <ProductShot
+              shot={page.shot}
+              {...(page.shotAlt ? { alt: page.shotAlt } : {})}
+              priority
+            />
+          )}
         </div>
       </section>
 
@@ -113,13 +133,17 @@ export function MarketingPageView({ page }: { page: MarketingPage }) {
           >
             <h2 className="text-xl font-semibold tracking-tight md:text-2xl">{s.title}</h2>
             <div>
-              <p className="leading-relaxed text-muted-foreground">{s.text}</p>
+              <p className="leading-relaxed text-muted-foreground">
+                <LinkedText text={s.text} />
+              </p>
               {s.points && (
                 <ul className="mt-4 space-y-2 text-sm">
                   {s.points.map((p) => (
                     <li key={p} className="flex items-start gap-2">
                       <Check className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
-                      <span>{p}</span>
+                      <span>
+                        <LinkedText text={p} />
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -128,6 +152,8 @@ export function MarketingPageView({ page }: { page: MarketingPage }) {
           </section>
         ))}
       </div>
+
+      <PlanAvailability page={page} plans={plans} />
 
       <section className="container py-12" aria-labelledby="faq-title">
         <div className="mx-auto max-w-3xl">

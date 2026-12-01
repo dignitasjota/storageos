@@ -6,8 +6,15 @@
  * (también como datos estructurados) y enlaces a las relacionadas.
  */
 
+import type { TenantFeature } from '@storageos/shared';
+
 export type ScreenshotKey = 'dashboard' | 'plan' | 'invoice' | 'portal' | 'booking';
 
+/**
+ * Los textos (`lead`, `text` y `points`) admiten enlaces internos con la marca
+ * `[texto](/ruta)` (SEO web M8). Las preguntas no: van tal cual a los datos
+ * estructurados.
+ */
 export interface MarketingSection {
   title: string;
   text: string;
@@ -33,6 +40,22 @@ export interface MarketingPage {
   faqs: { q: string; a: string }[];
   related: string[];
   shot?: ScreenshotKey;
+  /** Texto alternativo de la captura en esta página (si no, el genérico de la captura). */
+  shotAlt?: string;
+  /**
+   * En qué plan está lo que describe la página (SEO web M8). Lo dice el
+   * catálogo de planes y complementos, nunca un texto fijo:
+   * - `base`: lo principal va en todos los planes (por defecto, sí).
+   * - `baseLabel`: cómo se llama eso principal (si no, `navTitle`).
+   * - `features`: las funciones que dependen del plan o de un complemento.
+   * - `localsLimit`: añade cuántos locales admite cada plan.
+   */
+  plans?: {
+    base?: boolean;
+    baseLabel?: string;
+    features?: TenantFeature[];
+    localsLimit?: boolean;
+  };
 }
 
 export const FEATURE_PAGES: MarketingPage[] = [
@@ -55,7 +78,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     sections: [
       {
         title: 'Facturas recurrentes sin hojas de cálculo',
-        text: 'Cada contrato genera su factura del mes con el alquiler, el seguro si lo tiene y los descuentos o meses gratis pactados. La primera factura se prorratea según el día de entrada y los pagos de varios meses por adelantado se facturan de una vez.',
+        text: 'Cada [contrato](/funcionalidades/contratos-firma-electronica) genera su factura del mes con el alquiler, el seguro si lo tiene y los descuentos o meses gratis pactados. La primera factura se prorratea según el día de entrada y los pagos de varios meses por adelantado se facturan de una vez.',
         points: [
           'Emisión automática el día que elijas, o revisión previa de los borradores',
           'Series de facturación propias y numeración correlativa por año',
@@ -75,7 +98,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
       },
       {
         title: 'Todo lo que pide tu asesoría',
-        text: 'El libro registro de facturas expedidas, los modelos 303 y 347 y una exportación en Excel o CSV con facturas, cobros y fianzas por separado. También puedes copiar las facturas a Holded si tu asesoría trabaja con él.',
+        text: 'El libro registro de facturas expedidas, los modelos 303 y 347 y una exportación en Excel o CSV con facturas, [cobros](/funcionalidades/cobros-sepa-tarjeta-bizum) y fianzas por separado. También puedes copiar las facturas a Holded si tu asesoría trabaja con él.',
         points: [
           'IVA por tipo, operaciones exentas y no sujetas bien declaradas',
           'Retención de IRPF cuando el inquilino es una empresa que la practica',
@@ -103,6 +126,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     ],
     related: ['cobros-sepa-tarjeta-bizum', 'gestion-de-impagos', 'contratos-firma-electronica'],
     shot: 'invoice',
+    plans: { base: true },
   },
   {
     slug: 'cobros-sepa-tarjeta-bizum',
@@ -136,7 +160,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
       },
       {
         title: 'Reintentos, recargos y caja',
-        text: 'Si un cobro falla, el sistema lo reintenta los días que configures antes de pasar al calendario de reclamación. Puedes aplicar recargos por mora, registrar pagos en efectivo o transferencia y cerrar la caja del día.',
+        text: 'Si un cobro falla, el sistema lo reintenta los días que configures antes de pasar al [calendario de reclamación](/funcionalidades/gestion-de-impagos). Puedes aplicar recargos por mora, registrar pagos en efectivo o transferencia y cerrar la caja del día.',
         points: [
           'Reintentos automáticos con espera entre intentos',
           'Cierre de caja diario por local',
@@ -145,7 +169,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
       },
       {
         title: 'Conciliación bancaria*',
-        text: 'Sube el extracto Norma 43 de tu banco y los ingresos se casan con sus facturas. Los que tienen el número de factura en el concepto se pueden conciliar solos.',
+        text: 'Sube el extracto Norma 43 de tu banco y los ingresos se casan con sus [facturas](/funcionalidades/facturacion-veri-factu). Los que tienen el número de factura en el concepto se pueden conciliar solos.',
       },
     ],
     faqs: [
@@ -163,6 +187,14 @@ export const FEATURE_PAGES: MarketingPage[] = [
       },
     ],
     related: ['gestion-de-impagos', 'facturacion-veri-factu', 'portal-del-inquilino'],
+    shot: 'invoice',
+    shotAlt:
+      'Ficha de una factura de trastero cobrada por domiciliación, con la opción de marcarla como devuelta por el banco',
+    plans: {
+      base: true,
+      baseLabel: 'Tarjeta, Bizum, transferencia y reintentos de cobro',
+      features: ['sepa', 'bank_reconciliation'],
+    },
   },
   {
     slug: 'control-de-accesos',
@@ -183,7 +215,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     sections: [
       {
         title: 'Las formas de abrir que prefieras',
-        text: 'Cada inquilino recibe su código al pagar la primera cuota y lo tiene siempre en su área de clientes, con su código QR. Puedes darle tarjetas o llaveros, accesos extra para familiares o empleados y códigos de un solo uso para visitas.',
+        text: 'Cada inquilino recibe su código al pagar la primera cuota y lo tiene siempre en su [área de clientes](/funcionalidades/portal-del-inquilino), con su código QR. Puedes darle tarjetas o llaveros, accesos extra para familiares o empleados y códigos de un solo uso para visitas.',
         points: [
           'Apertura desde el móvil del inquilino',
           'Reconocimiento facial, como complemento de pago*',
@@ -196,7 +228,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
       },
       {
         title: 'Impagos: el acceso se corta y vuelve solo',
-        text: 'Si lo pactas en el contrato, el acceso se suspende el día que marque tu calendario de reclamación y se reactiva en cuanto el inquilino paga. Al terminar el contrato se retiran todas sus credenciales, también las de las tarjetas.',
+        text: 'Si lo pactas en el contrato, el acceso se suspende el día que marque tu [calendario de reclamación](/funcionalidades/gestion-de-impagos) y se reactiva en cuanto el inquilino paga. Al terminar el contrato se retiran todas sus credenciales, también las de las tarjetas.',
       },
       {
         title: 'Con conexión o sin ella',
@@ -227,6 +259,9 @@ export const FEATURE_PAGES: MarketingPage[] = [
       },
     ],
     related: ['gestion-de-impagos', 'portal-del-inquilino', 'reserva-online'],
+    shot: 'portal',
+    shotAlt: 'Área de clientes en el móvil con el código de acceso a la puerta del inquilino',
+    plans: { base: false, features: ['access_control', 'cameras', 'facial_access'] },
   },
   {
     slug: 'reserva-online',
@@ -247,7 +282,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     sections: [
       {
         title: 'De la búsqueda al trastero, sin llamadas',
-        text: 'El cliente elige local, tamaño y fecha de entrada, ve el precio con IVA y deja sus datos. Firma el contrato desde el móvil, paga con tarjeta o Bizum y recibe su código de acceso. El trastero queda guardado mientras completa la reserva y se libera solo si no la termina.',
+        text: 'El cliente elige local, tamaño y fecha de entrada, ve el precio con IVA y deja sus datos. Firma [el contrato desde el móvil](/funcionalidades/contratos-firma-electronica), [paga con tarjeta o Bizum](/funcionalidades/cobros-sepa-tarjeta-bizum) y recibe su código de acceso. El trastero queda guardado mientras completa la reserva y se libera solo si no la termina.',
         points: [
           'Recordatorio a quien empieza la reserva y no la termina',
           'Transferencia, pago en el local o domiciliación si las activas',
@@ -279,6 +314,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     ],
     related: ['web-y-seo-local', 'contratos-firma-electronica', 'cobros-sepa-tarjeta-bizum'],
     shot: 'booking',
+    plans: { base: true },
   },
   {
     slug: 'contratos-firma-electronica',
@@ -309,7 +345,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
         title: 'Todo lo que pasa después',
         text: 'La fianza se guarda y se liquida al terminar, con lo que se devuelve o se retiene y el motivo. Las renovaciones, las subidas de precio con preaviso, los traslados de trastero y las bajas quedan en el historial del contrato.',
         points: [
-          'Baja solicitada desde el área de clientes con el preaviso pactado',
+          'Baja solicitada desde el [área de clientes](/funcionalidades/portal-del-inquilino) con el preaviso pactado',
           'Subida anual de cuotas con aviso a cada inquilino',
           'Desistimiento a distancia con su formulario',
         ],
@@ -330,6 +366,10 @@ export const FEATURE_PAGES: MarketingPage[] = [
       },
     ],
     related: ['reserva-online', 'facturacion-veri-factu', 'portal-del-inquilino'],
+    shot: 'booking',
+    shotAlt:
+      'Reserva online de un trastero en el móvil: primer paso con los datos y el precio; el segundo es la firma del contrato',
+    plans: { base: true },
   },
   {
     slug: 'gestion-de-impagos',
@@ -350,7 +390,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     sections: [
       {
         title: 'Un calendario que se cumple solo',
-        text: 'Decides qué pasa cada día desde el vencimiento: el primer aviso, el segundo con recargo, el corte del acceso y el aviso legal. El sistema lo ejecuta y deja constancia de cada paso, y lo detiene si hay un cobro en curso o un plan de pagos al día.',
+        text: 'Decides qué pasa cada día desde el vencimiento: el primer aviso, el segundo con recargo, [el corte del acceso](/funcionalidades/control-de-accesos) y el aviso legal. El sistema lo ejecuta y deja constancia de cada paso, y lo detiene si hay un cobro en curso o un plan de pagos al día.',
       },
       {
         title: 'Deudores de un vistazo',
@@ -358,7 +398,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
       },
       {
         title: 'Expedientes cuando la deuda sigue',
-        text: 'Si la deuda continúa, abres un expediente con los pasos que recoja tu contrato: requerimiento por escrito con su plazo, candado en el trastero, resolución del contrato y, solo por el cauce legal, lo que ocurre con los bienes. Cada paso guarda sus fechas y documentos.',
+        text: 'Si la deuda continúa, abres un expediente con los pasos que recoja tu contrato: requerimiento por escrito con su plazo, candado en el trastero, resolución del [contrato](/funcionalidades/contratos-firma-electronica) y, solo por el cauce legal, lo que ocurre con los bienes. Cada paso guarda sus fechas y documentos.',
       },
     ],
     faqs: [
@@ -376,6 +416,14 @@ export const FEATURE_PAGES: MarketingPage[] = [
       },
     ],
     related: ['cobros-sepa-tarjeta-bizum', 'control-de-accesos', 'contratos-firma-electronica'],
+    shot: 'dashboard',
+    shotAlt:
+      'Resumen del panel de TrasterOS con lo pendiente de cobro, lo vencido y la caja del mes',
+    plans: {
+      base: true,
+      baseLabel: 'Calendario de reclamación, avisos y planes de pago',
+      features: ['collections', 'access_control'],
+    },
   },
   {
     slug: 'web-y-seo-local',
@@ -396,7 +444,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     sections: [
       {
         title: 'Una página por local y por ciudad',
-        text: 'Cada local tiene su página con dirección, horario, mapa, fotos, tamaños y precios, y la información que Google usa para los negocios locales. Si tienes varios locales en una ciudad, se crea la página de esa ciudad, y puedes añadir textos propios para las zonas cercanas.',
+        text: 'Cada local tiene su página con dirección, horario, mapa, fotos, tamaños y precios, y la información que Google usa para los negocios locales. Si tienes [varios locales](/soluciones/operadores-self-storage) en una ciudad, se crea la página de esa ciudad, y puedes añadir textos propios para las zonas cercanas.',
         points: [
           'Título, descripción y preguntas frecuentes con la localidad',
           'Mapa del sitio y datos estructurados automáticos',
@@ -405,7 +453,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
       },
       {
         title: 'Tu marca y tu dominio*',
-        text: 'Elige una plantilla, sube tu logo y tus fotos y publica la web bajo tu propio dominio. Si ya tienes una web, enlaza la reserva online desde ella o inserta el formulario de contacto.',
+        text: 'Elige una plantilla, sube tu logo y tus fotos y publica la web bajo tu propio dominio. Si ya tienes una web, enlaza la [reserva online](/funcionalidades/reserva-online) desde ella o inserta el formulario de contacto.',
       },
       {
         title: 'Para captar más*',
@@ -431,6 +479,14 @@ export const FEATURE_PAGES: MarketingPage[] = [
       },
     ],
     related: ['reserva-online', 'plano-de-trasteros', 'portal-del-inquilino'],
+    shot: 'booking',
+    shotAlt:
+      'Reserva online desde la web de un negocio de trasteros, en el móvil, con el precio con IVA',
+    plans: {
+      base: true,
+      baseLabel: 'Web con una página por local, precios y reserva online',
+      features: ['web_premium', 'custom_domain', 'local_seo', 'whatsapp_business'],
+    },
   },
   {
     slug: 'portal-del-inquilino',
@@ -451,11 +507,11 @@ export const FEATURE_PAGES: MarketingPage[] = [
     sections: [
       {
         title: 'Todo lo de su trastero en un sitio',
-        text: 'El inquilino entra con un enlace a su correo o con contraseña y ve sus contratos, sus facturas y cuánto debe. Puede pagar con tarjeta o Bizum, cambiar su tarjeta o domiciliar el pago, y descargar sus facturas del año.',
+        text: 'El inquilino entra con un enlace a su correo o con contraseña y ve sus contratos, sus facturas y cuánto debe. Puede [pagar con tarjeta o Bizum](/funcionalidades/cobros-sepa-tarjeta-bizum), cambiar su tarjeta o domiciliar el pago, y descargar sus facturas del año.',
       },
       {
         title: 'Acceso al centro desde el móvil',
-        text: 'Tiene siempre su PIN y su código QR, incluso sin conexión, puede abrir la puerta con un botón si está conectada y comprar un pase nocturno o crear accesos para familiares.',
+        text: 'Tiene siempre su PIN y su código QR, incluso sin conexión, puede [abrir la puerta](/funcionalidades/control-de-accesos) con un botón si está conectada y comprar un pase nocturno o crear accesos para familiares.',
       },
       {
         title: 'Gestiones sin llamarte',
@@ -479,6 +535,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     ],
     related: ['control-de-accesos', 'cobros-sepa-tarjeta-bizum', 'reserva-online'],
     shot: 'portal',
+    plans: { base: true },
   },
   {
     slug: 'plano-de-trasteros',
@@ -503,7 +560,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
       },
       {
         title: 'Ocupación e ingresos',
-        text: 'El resumen muestra la ocupación física y económica, los ingresos del mes, lo pendiente de cobro, las altas y bajas y la previsión. Puedes compararlo por local y por tamaño.',
+        text: 'El resumen muestra la ocupación física y económica, los ingresos del mes, [lo pendiente de cobro](/funcionalidades/gestion-de-impagos), las altas y bajas y la previsión. Puedes compararlo por local y por tamaño.',
       },
       {
         title: 'Precios con datos',
@@ -522,6 +579,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
     ],
     related: ['web-y-seo-local', 'facturacion-veri-factu', 'reserva-online'],
     shot: 'plan',
+    plans: { base: true },
   },
 ];
 
@@ -535,7 +593,7 @@ export const SOLUTION_PAGES: MarketingPage[] = [
     metaDescription:
       'Programa para operadores de self-storage con uno o varios locales: plano, reserva online, contratos, cobros automáticos, Veri*Factu y control de accesos.',
     h1: 'Software para operadores de self-storage',
-    lead: 'Tanto si abres tu primer local como si tienes varios, TrasterOS se encarga del día a día: la reserva, el contrato, el cobro, el acceso y la factura, para que tú te dediques a llenar los trasteros.',
+    lead: 'Tanto si abres tu primer local como si tienes varios, TrasterOS se encarga del día a día: [la reserva](/funcionalidades/reserva-online), [el contrato](/funcionalidades/contratos-firma-electronica), [el cobro](/funcionalidades/cobros-sepa-tarjeta-bizum), [el acceso](/funcionalidades/control-de-accesos) y [la factura](/funcionalidades/facturacion-veri-factu), para que tú te dediques a llenar los trasteros.',
     highlights: [
       'Funciona sin personal en el local',
       'Uno o varios locales en la misma cuenta',
@@ -549,7 +607,7 @@ export const SOLUTION_PAGES: MarketingPage[] = [
       },
       {
         title: 'Varios locales, un solo panel',
-        text: 'Cada local con su plano, sus precios, su horario y su equipo. Compara la ocupación y los ingresos de cada uno, y da a cada empleado acceso solo a los locales que lleva.',
+        text: 'Cada local con [su plano](/funcionalidades/plano-de-trasteros), sus precios, su horario y su equipo. Compara la ocupación y los ingresos de cada uno, y da a cada empleado acceso solo a los locales que lleva.',
       },
       {
         title: 'Empieza sin perder lo que tienes',
@@ -568,6 +626,12 @@ export const SOLUTION_PAGES: MarketingPage[] = [
     ],
     related: ['reserva-online', 'control-de-accesos', 'cobros-sepa-tarjeta-bizum'],
     shot: 'dashboard',
+    plans: {
+      base: true,
+      baseLabel: 'Reserva online, contratos, cobros, facturas y área de clientes',
+      features: ['access_control'],
+      localsLimit: true,
+    },
   },
   {
     slug: 'administradores-de-trasteros',
@@ -588,7 +652,7 @@ export const SOLUTION_PAGES: MarketingPage[] = [
     sections: [
       {
         title: 'Cada local, de su propietario',
-        text: 'Asigna cada local a su propietario y sus contratos facturan a su nombre, con su NIF, su serie y su cadena de Veri*Factu. Puedes enviar como representante con tu certificado o con el del propietario.',
+        text: 'Asigna cada local a su propietario y sus contratos facturan a su nombre, con su NIF, su serie y su cadena de [Veri*Factu](/funcionalidades/facturacion-veri-factu). Puedes enviar como representante con tu certificado o con el del propietario.',
       },
       {
         title: 'Liquidaciones en un clic',
@@ -610,6 +674,10 @@ export const SOLUTION_PAGES: MarketingPage[] = [
       },
     ],
     related: ['facturacion-veri-factu', 'trasteros-y-viviendas', 'cobros-sepa-tarjeta-bizum'],
+    shot: 'dashboard',
+    shotAlt:
+      'Resumen del panel de TrasterOS con la ocupación, los ingresos y los cobros de un local',
+    plans: { base: false, features: ['multi_owner', 'housing'] },
   },
   {
     slug: 'trasteros-y-viviendas',
@@ -630,7 +698,7 @@ export const SOLUTION_PAGES: MarketingPage[] = [
     sections: [
       {
         title: 'Cada inmueble con sus reglas',
-        text: 'Marca un tipo como vivienda y sus facturas salen exentas de IVA con su mención legal, con su propia plantilla de contrato. Los trasteros siguen con su IVA y sus condiciones.',
+        text: 'Marca un tipo como vivienda y sus facturas salen exentas de IVA con su mención legal, con su propia [plantilla de contrato](/funcionalidades/contratos-firma-electronica). Los trasteros siguen con su IVA y sus condiciones.',
       },
       {
         title: 'Las obligaciones de la vivienda',
@@ -638,7 +706,7 @@ export const SOLUTION_PAGES: MarketingPage[] = [
       },
       {
         title: 'El mismo día a día',
-        text: 'Domiciliación, recordatorios, área de clientes, incidencias y documentos funcionan igual que con los trasteros.',
+        text: '[Domiciliación](/funcionalidades/cobros-sepa-tarjeta-bizum), recordatorios, [área de clientes](/funcionalidades/portal-del-inquilino), incidencias y documentos funcionan igual que con los trasteros.',
       },
     ],
     faqs: [
@@ -656,6 +724,7 @@ export const SOLUTION_PAGES: MarketingPage[] = [
       'contratos-firma-electronica',
       'facturacion-veri-factu',
     ],
+    plans: { base: false, features: ['housing', 'multi_owner'] },
   },
 ];
 
