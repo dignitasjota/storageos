@@ -1110,8 +1110,11 @@ export class LandingService {
         facilities: { some: { deletedAt: null, isActive: true } },
       },
       select: {
+        id: true,
         slug: true,
         updatedAt: true,
+        createdAt: true,
+        webContentUpdatedAt: true,
         customDomain: true,
         customDomainVerifiedAt: true,
         status: true,
@@ -1144,6 +1147,7 @@ export class LandingService {
           publicSlug: true,
           city: true,
           tenantId: true,
+          updatedAt: true,
           tenant: { select: { slug: true } },
         },
       }),
@@ -1160,10 +1164,12 @@ export class LandingService {
           startsAt: true,
           endsAt: true,
           tenantId: true,
+          updatedAt: true,
           tenant: { select: { slug: true } },
         },
       }),
     ]);
+    const lastmods = await this.sitemapLastmods(tenants, facilities);
     const bySlug = new Map<string, string[]>();
     const facilitiesByTenant = new Map<
       string,
@@ -1193,11 +1199,15 @@ export class LandingService {
     }
     const promosByTenant = new Map<string, string[]>();
     const shortPromosByTenant = new Map<string, string[]>();
+    const promoDates = new Map<string, Record<string, string>>();
     for (const p of promos) {
       if (!promoLandingIsLive(p) || !(await hasPremium(p.tenantId))) continue;
       const list = promosByTenant.get(p.tenant.slug) ?? [];
       list.push(p.slug);
       promosByTenant.set(p.tenant.slug, list);
+      const dates = promoDates.get(p.tenant.slug) ?? {};
+      dates[p.slug] = maxDate(p.updatedAt, lastmods.web.get(p.tenantId)).toISOString();
+      promoDates.set(p.tenant.slug, dates);
       if (p.shortPath) {
         const short = shortPromosByTenant.get(p.tenant.slug) ?? [];
         short.push(p.slug);
@@ -1229,10 +1239,37 @@ export class LandingService {
             const replaced = new Set(
               pages.flatMap((p) => (p.soleFacility?.publicSlug ? [p.soleFacility.publicSlug] : [])),
             );
+            const facilitySlugs =
+              own.length > 1 ? (bySlug.get(t.slug) ?? []).filter((s) => !replaced.has(s)) : [];
+            const indexable = pages.filter((p) => p.indexable);
+            const web = lastmods.web.get(t.id);
+            const facilityDate = (f: { id: string }) => lastmods.facility.get(f.id) ?? web;
+            const areaDates = lastmods.area.get(t.id);
             return {
-              facilitySlugs:
-                own.length > 1 ? (bySlug.get(t.slug) ?? []).filter((s) => !replaced.has(s)) : [],
-              citySlugs: pages.filter((p) => p.indexable).map((p) => p.slug),
+              facilitySlugs,
+              citySlugs: indexable.map((p) => p.slug),
+              // `lastmod` real de cada página (SEO web M11): la fecha en que
+              // cambió lo que enseña, nunca la de la petición.
+              lastmods: {
+                site: (lastmods.site.get(t.id) ?? t.createdAt).toISOString(),
+                contact: (lastmods.contact.get(t.id) ?? t.createdAt).toISOString(),
+                facilities: Object.fromEntries(
+                  own
+                    .filter((f) => f.publicSlug && facilitySlugs.includes(f.publicSlug))
+                    .map((f) => [f.publicSlug!, (facilityDate(f) ?? t.createdAt).toISOString()]),
+                ),
+                cities: Object.fromEntries(
+                  indexable.map((p) => [
+                    p.slug,
+                    maxDate(
+                      areaDates?.get(p.slug),
+                      web,
+                      ...p.facilities.map(facilityDate),
+                    ).toISOString(),
+                  ]),
+                ),
+                promos: promoDates.get(t.slug) ?? {},
+              },
             };
           })(),
           blogPostSlugs: posts.map((p) => p.slug),
@@ -1243,6 +1280,95 @@ export class LandingService {
         };
       }),
     };
+  }
+
+  /**
+   * Fechas del último cambio de lo que enseña cada página de la web de los
+   * negocios del sitemap (SEO web M11), sin la hora de la petición:
+   * - `web`: ajustes, marca, textos y FAQ del negocio (`web_content_updated_at`,
+   *   y la última pregunta frecuente guardada); sin cambios, la fecha de alta.
+   * - `facility`: la ficha de un local (sus datos, sus trasteros —precio y
+   *   disponibilidad— y los tamaños del negocio) y lo anterior.
+   * - `site` (portada y /precios): lo anterior de todos sus locales, también de
+   *   los borrados o desactivados (dejan de salir).
+   * - `contact`: la web y los datos de sus locales (dirección, horario, contacto).
+   * - `area`: la fecha de cada página de zona con texto propio.
+   */
+  private async sitemapLastmods(
+    tenants: { id: string; createdAt: Date; webContentUpdatedAt: Date | null }[],
+    facilities: { id: string; tenantId: string; updatedAt: Date }[],
+  ): Promise<{
+    web: Map<string, Date>;
+    site: Map<string, Date>;
+    contact: Map<string, Date>;
+    facility: Map<string, Date>;
+    area: Map<string, Map<string, Date>>;
+  }> {
+    const tenantIds = tenants.map((t) => t.id);
+    const ids = new Set(tenantIds);
+    const own = facilities.filter((f) => ids.has(f.tenantId));
+    const [allFacilities, unitTypes, units, faqs, areas] = await Promise.all([
+      this.admin.facility.groupBy({
+        by: ['tenantId'],
+        where: { tenantId: { in: tenantIds } },
+        _max: { updatedAt: true },
+      }),
+      this.admin.unitType.groupBy({
+        by: ['tenantId'],
+        where: { tenantId: { in: tenantIds } },
+        _max: { updatedAt: true },
+      }),
+      this.admin.unit.groupBy({
+        by: ['facilityId'],
+        where: { facilityId: { in: own.map((f) => f.id) } },
+        _max: { updatedAt: true },
+      }),
+      this.admin.faqEntry.groupBy({
+        by: ['tenantId'],
+        where: { tenantId: { in: tenantIds } },
+        _max: { updatedAt: true },
+      }),
+      this.admin.webAreaPage.findMany({
+        where: { tenantId: { in: tenantIds } },
+        select: { tenantId: true, slug: true, updatedAt: true },
+      }),
+    ]);
+    const byTenant = (rows: { tenantId: string; _max: { updatedAt: Date | null } }[]) =>
+      new Map(rows.map((r) => [r.tenantId, r._max.updatedAt] as const));
+    const facilityMax = byTenant(allFacilities);
+    const unitTypeMax = byTenant(unitTypes);
+    const faqMax = byTenant(faqs);
+    const unitMax = new Map(units.map((r) => [r.facilityId, r._max.updatedAt] as const));
+
+    const web = new Map<string, Date>();
+    const site = new Map<string, Date>();
+    const contact = new Map<string, Date>();
+    for (const t of tenants) {
+      const w = maxDate(t.webContentUpdatedAt ?? t.createdAt, faqMax.get(t.id));
+      web.set(t.id, w);
+      contact.set(t.id, maxDate(w, facilityMax.get(t.id)));
+    }
+    const facility = new Map<string, Date>();
+    for (const f of own) {
+      const d = maxDate(
+        web.get(f.tenantId),
+        f.updatedAt,
+        unitMax.get(f.id),
+        unitTypeMax.get(f.tenantId),
+      );
+      facility.set(f.id, d);
+      site.set(f.tenantId, maxDate(site.get(f.tenantId), d));
+    }
+    for (const t of tenants) {
+      site.set(t.id, maxDate(site.get(t.id), contact.get(t.id), unitTypeMax.get(t.id)));
+    }
+    const area = new Map<string, Map<string, Date>>();
+    for (const a of areas) {
+      const m = area.get(a.tenantId) ?? new Map<string, Date>();
+      m.set(a.slug, a.updatedAt);
+      area.set(a.tenantId, m);
+    }
+    return { web, site, contact, facility, area };
   }
 
   /** Tenant + marca, exige la feature `web_premium` — usado por el blog público. */
@@ -1494,4 +1620,11 @@ export class LandingService {
     });
     return latest.map((r) => this.blogSummary(r));
   }
+}
+
+/** La fecha más reciente de las que hay (para el `lastmod` del sitemap, SEO M11). */
+function maxDate(...dates: (Date | null | undefined)[]): Date {
+  let best: Date | null = null;
+  for (const d of dates) if (d && (!best || d > best)) best = d;
+  return best ?? new Date(0);
 }

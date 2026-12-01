@@ -179,9 +179,13 @@ export class TenantSettingsService {
     if (Object.keys(changes).length === 0) return this.profileDto(tenant);
     const updated = await this.admin.tenant.update({
       where: { id: args.tenantId },
-      data: Object.fromEntries(
-        Object.entries(changes).map(([k, v]) => [k, v.to]),
-      ) as Prisma.TenantUpdateInput,
+      data: {
+        ...(Object.fromEntries(
+          Object.entries(changes).map(([k, v]) => [k, v.to]),
+        ) as Prisma.TenantUpdateInput),
+        // El nombre y el contacto salen en su web (lastmod del sitemap, SEO M11).
+        webContentUpdatedAt: new Date(),
+      },
     });
     await this.audit.write({
       tenantId: args.tenantId,
@@ -531,7 +535,7 @@ export class TenantSettingsService {
     });
     const updated = await this.admin.tenant.update({
       where: { id: args.tenantId },
-      data: { webFaviconKey: key },
+      data: { webFaviconKey: key, webContentUpdatedAt: new Date() },
     });
     // El favicon que deja de usarse se borra del almacenamiento.
     if (before?.webFaviconKey && before.webFaviconKey !== key) {
@@ -595,7 +599,7 @@ export class TenantSettingsService {
     });
     const updated = await this.admin.tenant.update({
       where: { id: args.tenantId },
-      data: { webOgImageKey: key },
+      data: { webOgImageKey: key, webContentUpdatedAt: new Date() },
     });
     // La imagen que deja de usarse se borra del almacenamiento.
     if (before?.webOgImageKey && before.webOgImageKey !== key) {
@@ -658,6 +662,7 @@ export class TenantSettingsService {
       data: {
         portalLogoKey: key,
         portalLogoUrl: key ? this.files.buildPublicUrl('public', key) : null,
+        webContentUpdatedAt: new Date(),
       },
     });
     // El logo subido que deja de usarse se borra del almacenamiento.
@@ -892,7 +897,10 @@ export class TenantSettingsService {
     let updated = tenant;
     if (Object.keys(data).length > 0) {
       try {
-        updated = await this.admin.tenant.update({ where: { id: args.tenantId }, data });
+        updated = await this.admin.tenant.update({
+          where: { id: args.tenantId },
+          data: { ...data, webContentUpdatedAt: new Date() },
+        });
       } catch (err) {
         // Otra cuenta ha tomado el dominio entre la comprobación y el guardado.
         if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
@@ -1108,7 +1116,10 @@ export class TenantSettingsService {
       where: { id: args.tenantId },
       select: { webHeroImageKey: true, webHeroBackgroundKey: true },
     });
-    await this.admin.tenant.update({ where: { id: args.tenantId }, data: { [field]: key } });
+    await this.admin.tenant.update({
+      where: { id: args.tenantId },
+      data: { [field]: key, webContentUpdatedAt: new Date() },
+    });
     const previous = before?.[field] ?? null;
     if (previous && previous !== key) {
       await this.files.deleteObjects('public', [previous]).catch(() => undefined);
@@ -1286,7 +1297,10 @@ export class TenantSettingsService {
       data.webSeo = parseWebSeo(merged) as unknown as Prisma.InputJsonValue;
     }
     if (Object.keys(data).length > 0) {
-      await this.admin.tenant.update({ where: { id: args.tenantId }, data });
+      await this.admin.tenant.update({
+        where: { id: args.tenantId },
+        data: { ...data, webContentUpdatedAt: new Date() },
+      });
       await this.audit.write({
         tenantId: args.tenantId,
         userId: args.actorUserId,

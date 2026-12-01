@@ -532,6 +532,9 @@ model Tenant {
   /// Textos legales propios de la web (`legalNotice`, `privacy`, `cookies`, Markdown).
   /// Vacío = se generan con los datos de facturación del tenant.
   webLegal                     Json                  @default("{}") @map("web_legal")
+  /// Último cambio de lo que enseña su web (ajustes, marca, textos, FAQ, zonas):
+  /// el `lastmod` del sitemap de su dominio (SEO web M11). null = sin cambios guardados.
+  webContentUpdatedAt          DateTime?             @map("web_content_updated_at") @db.Timestamptz(6)
   /// SEO técnico de la web pública (`/s/<slug>`), sin gating por `web_premium`
   /// (es la base de cualquier plan): contenido de la etiqueta HTML de
   /// verificación de Google Search Console + Measurement ID de Google

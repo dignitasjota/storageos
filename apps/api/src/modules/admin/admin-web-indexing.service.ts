@@ -109,7 +109,8 @@ export class AdminWebIndexingService {
     if (t.cityPageForSingleFacility !== enabled) {
       await this.admin.tenant.update({
         where: { id: tenantId },
-        data: { cityPageForSingleFacility: enabled },
+        // Cambia qué páginas tiene su web (lastmod del sitemap, SEO M11).
+        data: { cityPageForSingleFacility: enabled, webContentUpdatedAt: new Date() },
       });
       await this.audit.write({
         tenantId,

@@ -58,6 +58,8 @@ export * from './web/tenant-url';
 export * from './web/tenant-languages';
 export * from './web/aggregate-rating';
 export * from './web/commercial';
+export * from './web/plan-availability';
+export * from './web/inline-links';
 export * from './accounting';
 export * from './notifications';
 export * from './reviews';

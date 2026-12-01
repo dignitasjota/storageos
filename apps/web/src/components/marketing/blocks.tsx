@@ -42,14 +42,17 @@ export function CtaButtons({
 /** Captura del producto: en un marco de navegador o, si es del móvil, de teléfono. */
 export function ProductShot({
   shot,
+  alt,
   priority = false,
   className = '',
 }: {
   shot: ScreenshotKey;
+  /** Texto alternativo propio de la página (si no, el de la captura). */
+  alt?: string;
   priority?: boolean;
   className?: string;
 }) {
-  const s = SCREENSHOTS[shot];
+  const s = { ...SCREENSHOTS[shot], ...(alt ? { alt } : {}) };
   if (s.mobile) {
     return (
       <div

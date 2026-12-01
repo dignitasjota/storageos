@@ -123,7 +123,14 @@ export class FaqService {
 
   async remove(tenantId: string, id: string): Promise<void> {
     await this.findOrThrow(tenantId, id);
-    await this.prisma.withTenant((tx) => tx.faqEntry.delete({ where: { id } }), tenantId);
+    // Una pregunta borrada no deja fecha: cuenta como cambio de la web (lastmod, SEO M11).
+    await this.prisma.withTenant(async (tx) => {
+      await tx.faqEntry.delete({ where: { id } });
+      await tx.tenant.update({
+        where: { id: tenantId },
+        data: { webContentUpdatedAt: new Date() },
+      });
+    }, tenantId);
   }
 
   private async findOrThrow(
