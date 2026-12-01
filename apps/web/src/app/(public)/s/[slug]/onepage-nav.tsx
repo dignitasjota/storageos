@@ -8,6 +8,8 @@ import { useState, type ReactNode } from 'react';
 
 import { followSectionClick, followTopClick, sectionHref } from './site-sections';
 
+import { logoImageProps } from '@/lib/images/logo';
+
 export interface OnePageNavItem {
   id: string;
   label: string;
@@ -74,7 +76,7 @@ export function OnePageNav({
         >
           {logoUrl ? (
             <Image
-              unoptimized
+              {...logoImageProps(logoUrl)}
               src={logoUrl}
               alt={tenantName}
               width={120}

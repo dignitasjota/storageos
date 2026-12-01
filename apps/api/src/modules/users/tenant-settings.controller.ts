@@ -10,8 +10,10 @@ import {
   type TenantProfileResponse,
   type TenantSecuritySettingsResponse,
   RequestTenantFaviconUploadSchema,
+  RequestTenantOgImageUploadSchema,
   RequestTenantLogoUploadSchema,
   SetTenantFaviconSchema,
+  SetTenantOgImageSchema,
   SetTenantLogoSchema,
   UpdateContractTemplateSchema,
   UpdateTenantAccessSettingsSchema,
@@ -63,6 +65,8 @@ class UpdateContractTemplateDto extends createZodDto(UpdateContractTemplateSchem
 class UpdateWebSettingsDto extends createZodDto(UpdateWebSettingsSchema) {}
 class RequestTenantFaviconUploadDto extends createZodDto(RequestTenantFaviconUploadSchema) {}
 class SetTenantFaviconDto extends createZodDto(SetTenantFaviconSchema) {}
+class RequestTenantOgImageUploadDto extends createZodDto(RequestTenantOgImageUploadSchema) {}
+class SetTenantOgImageDto extends createZodDto(SetTenantOgImageSchema) {}
 class RequestWebHeroUploadDto extends createZodDto(RequestWebHeroUploadSchema) {}
 class SetWebHeroImageDto extends createZodDto(SetWebHeroImageSchema) {}
 class RequestTenantLogoUploadDto extends createZodDto(RequestTenantLogoUploadSchema) {}
@@ -249,6 +253,33 @@ export class TenantSettingsController {
     @Req() req: Request,
   ): Promise<TenantBrandingResponse> {
     return this.settings.setFavicon({
+      tenantId: user.tenantId,
+      actorUserId: user.sub,
+      key: body.key,
+      meta: extractMeta(req),
+    });
+  }
+
+  /** URL firmada para subir la imagen para redes de la web pública (JPG o PNG). */
+  @RequirePermission('settings:manage')
+  @Post('branding/og-image-upload-url')
+  @HttpCode(HttpStatus.OK)
+  requestOgImageUpload(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: RequestTenantOgImageUploadDto,
+  ): Promise<TenantFaviconUploadDto> {
+    return this.settings.requestOgImageUpload(user.tenantId, body.mimeType);
+  }
+
+  /** Fija la imagen para redes subida (o la quita con `{ key: null }`). */
+  @RequirePermission('settings:manage')
+  @Put('branding/og-image')
+  setOgImage(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: SetTenantOgImageDto,
+    @Req() req: Request,
+  ): Promise<TenantBrandingResponse> {
+    return this.settings.setOgImage({
       tenantId: user.tenantId,
       actorUserId: user.sub,
       key: body.key,

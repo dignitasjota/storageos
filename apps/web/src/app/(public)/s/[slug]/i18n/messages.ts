@@ -72,6 +72,8 @@ export function publicWebClientMessages(
     delete publicWeb.contactPage;
   }
   if (page !== 'promo') delete publicWeb.promoLanding;
+  // La página 404 del negocio se traduce entera en el servidor.
+  delete publicWeb.notFound;
   return { ...rest, publicWeb } as AbstractIntlMessages;
 }
 

@@ -858,9 +858,13 @@
       "unitsSubtitle": "Precios mensuales con IVA incluido. Elige el formato que mejor se adapta a lo que vas a guardar.",
       "metres": "Metros",
       "ideal": {
-        "S": "Ideal para maletas, cajas de ropa, bicicletas o archivo ligero.",
-        "M": "Perfecto para un piso de 1 o 2 habitaciones, muebles, electrodomésticos y cajas.",
-        "L": "Apto para reformas, stock de negocio, maquinaria o la mudanza de una vivienda grande."
+        "xs": "Para cajas, maletas, documentos o la ropa de temporada.",
+        "s": "Ideal para maletas, cajas de ropa, una bicicleta o archivo ligero.",
+        "sm": "Cabe lo de un trastero de casa: cajas, bicicletas, un colchón y algún mueble pequeño.",
+        "m1": "Perfecto para los muebles y las cajas de un piso de 1 habitación.",
+        "m2": "Perfecto para un piso de 2 habitaciones, muebles, electrodomésticos y cajas.",
+        "l": "Para un piso de 3 habitaciones, una reforma o el stock de un pequeño negocio.",
+        "xl": "Apto para reformas, stock de negocio, maquinaria o la mudanza de una vivienda grande."
       },
       "perMonth": "/mes",
       "vatIncl": "IVA incluido",
@@ -1129,6 +1133,13 @@
       "viewFacility": "Ver el centro",
       "whatsappText": "¿Prefieres escribirnos por WhatsApp?",
       "pricesLink": "Ver tamaños y precios"
+    },
+    "notFound": {
+      "kicker": "Error 404",
+      "title": "Esta página no existe",
+      "text": "La dirección que has escrito no está disponible o se ha movido. Vuelve a la portada de {tenantName} o reserva tu trastero online.",
+      "home": "Ir a la portada",
+      "book": "Reservar un trastero"
     }
   },
   "offlinePayment": {

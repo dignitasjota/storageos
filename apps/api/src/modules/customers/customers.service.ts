@@ -83,7 +83,12 @@ export class CustomersService {
   ) {}
 
   async list(tenantId: string, filters: ListFilters): Promise<CustomerDto[]> {
-    const where: Prisma.CustomerWhereInput = { ...customerScopeWhere(filters.facilityScope) };
+    // El cliente que representa a un propietario (facturas de honorarios del
+    // plan Administrador) no es un inquilino: fuera de la lista.
+    const where: Prisma.CustomerWhereInput = {
+      ...customerScopeWhere(filters.facilityScope),
+      ownerId: null,
+    };
     if (!filters.includeDeleted) where.deletedAt = null;
     if (filters.search) {
       // Por palabras: «Juan García» encuentra a quien tiene «Juan» en un campo y

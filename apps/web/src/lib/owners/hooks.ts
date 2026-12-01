@@ -5,14 +5,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AeatCredentialMetadata } from '@/lib/billing/verifactu-hooks';
 import type {
   CreateOwnerInput,
+  IssueOwnerFeeInvoiceInput,
   OwnerDto,
   OwnerStatementDto,
+  OwnerStatementFormat,
   SaveOwnerStatementInput,
   UpdateOwnerInput,
   OwnersOverviewDto,
 } from '@storageos/shared';
 
-import { apiFetch } from '@/lib/auth/api';
+import { apiFetch, apiFetchBlob } from '@/lib/auth/api';
 import { useHasFeature } from '@/lib/auth/hooks';
 
 export const ownersKey = ['owners'] as const;
@@ -130,5 +132,52 @@ export function useSaveOwnerStatement(ownerId: string) {
         json: input,
       }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['owners', ownerId, 'statements'] }),
+  });
+}
+
+/**
+ * Descarga la liquidación en PDF o Excel: la guardada (con `statementId`) o la
+ * vista previa del periodo.
+ */
+export async function downloadOwnerStatement(args: {
+  ownerId: string;
+  format: OwnerStatementFormat;
+  statementId?: string | null;
+  from: string;
+  to: string;
+  ownerName: string;
+}): Promise<void> {
+  const base = `/owners/${args.ownerId}/statements`;
+  const path = args.statementId
+    ? `${base}/${args.statementId}/${args.format}`
+    : `${base}/preview/${args.format}?from=${args.from}&to=${args.to}`;
+  const blob = await apiFetchBlob(path);
+  const who = args.ownerName
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `liquidacion-${who || 'propietario'}-${args.from}_${args.to}.${args.format}`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+/** Factura de los honorarios del negocio al propietario, desde una liquidación guardada. */
+export function useIssueOwnerFeeInvoice(ownerId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ statementId, ...input }: IssueOwnerFeeInvoiceInput & { statementId: string }) =>
+      apiFetch<OwnerStatementDto>(`/owners/${ownerId}/statements/${statementId}/fee-invoice`, {
+        method: 'POST',
+        json: input,
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['owners', ownerId, 'statements'] });
+      void qc.invalidateQueries({ queryKey: ['invoices'] });
+    },
   });
 }

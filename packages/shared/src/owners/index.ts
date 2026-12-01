@@ -121,4 +121,25 @@ export interface OwnerStatementDto {
   expenseLines: OwnerStatementExpenseLine[];
   sentAt: string | null;
   sentTo: string | null;
+  /** Factura de honorarios del negocio al propietario (solo liquidaciones guardadas). */
+  feeInvoice: OwnerStatementFeeInvoiceRef | null;
 }
+
+/** La factura de honorarios emitida desde una liquidación. */
+export interface OwnerStatementFeeInvoiceRef {
+  id: string;
+  invoiceNumber: string;
+  total: number;
+  status: string;
+}
+
+/** Emitir la factura de honorarios de una liquidación guardada. */
+export const IssueOwnerFeeInvoiceSchema = z.object({
+  /** Enviarle al propietario el enlace de la factura por correo. */
+  notify: z.boolean().default(true),
+});
+export type IssueOwnerFeeInvoiceInput = z.infer<typeof IssueOwnerFeeInvoiceSchema>;
+
+/** Formatos de descarga de una liquidación. */
+export const OwnerStatementFormatEnum = z.enum(['pdf', 'xlsx']);
+export type OwnerStatementFormat = z.infer<typeof OwnerStatementFormatEnum>;

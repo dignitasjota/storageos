@@ -472,6 +472,10 @@ export class LandingService {
         hasWebPremium && tenant.webHeroBackgroundKey
           ? this.files.buildPublicUrl('public', tenant.webHeroBackgroundKey)
           : null,
+      // Imagen para redes: todos los planes (como el favicon). SEO web F9.
+      ogImageUrl: tenant.webOgImageKey
+        ? this.files.buildPublicUrl('public', tenant.webOgImageKey)
+        : null,
       areaPages,
       cityPageForSingleFacility: tenant.cityPageForSingleFacility,
       areaLinks: areaPageLinks(
