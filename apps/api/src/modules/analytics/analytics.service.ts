@@ -626,7 +626,7 @@ export class AnalyticsService {
       const timezone = await tenantTimezone(tx, tenantId);
       const { year, month } = currentYearMonth(timezone);
       const [total, withActiveContract, newThisMonth] = await Promise.all([
-        tx.customer.count({ where: { deletedAt: null, isTest: false, ...inScope } }),
+        tx.customer.count({ where: { deletedAt: null, isTest: false, ownerId: null, ...inScope } }),
         tx.customer.count({
           where: {
             deletedAt: null,

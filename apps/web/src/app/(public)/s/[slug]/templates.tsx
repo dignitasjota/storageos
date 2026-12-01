@@ -30,6 +30,8 @@ import { StorageCalculator } from './storage-calculator';
 
 import type { DayHours, OpeningException, OpeningHours, PublicLandingDto } from '@storageos/shared';
 
+import { logoImageProps } from '@/lib/images/logo';
+
 export { formatPrice, priceRangeString } from './price-format';
 
 export function cities(data: PublicLandingDto): string {
@@ -429,7 +431,7 @@ function DefaultTemplate({ data, locale }: TplProps) {
       <header className="mb-10 text-center">
         {data.logoUrl && (
           <Image
-            unoptimized
+            {...logoImageProps(data.logoUrl)}
             src={data.logoUrl}
             alt={data.tenantName}
             width={200}
@@ -478,7 +480,7 @@ function ModernTemplate({ data, locale }: TplProps) {
       >
         {data.logoUrl && (
           <Image
-            unoptimized
+            {...logoImageProps(data.logoUrl)}
             src={data.logoUrl}
             alt={data.tenantName}
             width={220}
@@ -532,7 +534,7 @@ function IndustrialTemplate({ data, locale }: TplProps) {
         <div className="mx-auto max-w-4xl">
           {data.logoUrl && (
             <Image
-              unoptimized
+              {...logoImageProps(data.logoUrl)}
               src={data.logoUrl}
               alt={data.tenantName}
               width={170}

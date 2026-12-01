@@ -1,11 +1,13 @@
 'use client';
 
-import { Loader2, Send } from 'lucide-react';
+import { FileSpreadsheet, FileText, Loader2, Receipt, Send } from 'lucide-react';
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
-import type { OwnerDto } from '@storageos/shared';
+import type { OwnerDto, OwnerStatementDto, OwnerStatementFormat } from '@storageos/shared';
 
+import { useConfirm } from '@/components/confirm-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -25,6 +27,8 @@ import {
 import { ApiError } from '@/lib/auth/api';
 import { formatDate } from '@/lib/format';
 import {
+  downloadOwnerStatement,
+  useIssueOwnerFeeInvoice,
   useOwnerStatementPreview,
   useOwnerStatements,
   useSaveOwnerStatement,
@@ -57,7 +61,51 @@ export function OwnerStatementDialog({ owner, onClose }: { owner: OwnerDto; onCl
   const preview = useOwnerStatementPreview(owner.id, month.from, month.to);
   const history = useOwnerStatements(owner.id);
   const save = useSaveOwnerStatement(owner.id);
+  const feeInvoice = useIssueOwnerFeeInvoice(owner.id);
+  const ask = useConfirm();
+  const [downloading, setDownloading] = useState<string | null>(null);
   const s = preview.data;
+
+  async function download(
+    format: OwnerStatementFormat,
+    statement: Pick<OwnerStatementDto, 'id' | 'periodStart' | 'periodEnd'>,
+  ) {
+    const key = `${statement.id ?? 'preview'}-${format}`;
+    setDownloading(key);
+    try {
+      await downloadOwnerStatement({
+        ownerId: owner.id,
+        format,
+        statementId: statement.id,
+        from: statement.periodStart,
+        to: statement.periodEnd,
+        ownerName: owner.legalName,
+      });
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo descargar.');
+    } finally {
+      setDownloading(null);
+    }
+  }
+
+  async function issueFeeInvoice(h: OwnerStatementDto) {
+    if (!h.id) return;
+    const total = h.feeBase + h.feeVat;
+    if (
+      !(await ask({
+        title: `¿Emitir la factura de honorarios de ${eur(total)}?`,
+        description: `La emite tu empresa a ${owner.legalName} (${eur(h.feeBase)} + IVA) y queda cobrada: ya está descontada de la liquidación.${owner.email ? ` Le enviaremos el enlace a ${owner.email}.` : ''}`,
+        confirmLabel: 'Emitir factura',
+      }))
+    )
+      return;
+    try {
+      const res = await feeInvoice.mutateAsync({ statementId: h.id, notify: true });
+      toast.success(`Factura ${res.feeInvoice?.invoiceNumber ?? ''} emitida.`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo emitir la factura.');
+    }
+  }
 
   async function send(sendEmail: boolean) {
     try {
@@ -148,6 +196,24 @@ export function OwnerStatementDialog({ owner, onClose }: { owner: OwnerDto; onCl
               </div>
             )}
             <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={downloading !== null}
+                onClick={() => void download('pdf', s)}
+              >
+                <FileText className="mr-1 size-4" />
+                PDF
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={downloading !== null}
+                onClick={() => void download('xlsx', s)}
+              >
+                <FileSpreadsheet className="mr-1 size-4" />
+                Excel
+              </Button>
               <Button variant="outline" disabled={save.isPending} onClick={() => void send(false)}>
                 Guardar sin enviar
               </Button>
@@ -171,18 +237,61 @@ export function OwnerStatementDialog({ owner, onClose }: { owner: OwnerDto; onCl
           <div className="space-y-2 border-t pt-3">
             <p className="text-sm font-medium">Enviadas y guardadas</p>
             {(history.data ?? []).map((h) => (
-              <div key={h.id} className="flex items-center justify-between gap-2 text-sm">
+              <div
+                key={h.id}
+                className="flex flex-wrap items-center justify-between gap-2 border-b pb-2 text-sm last:border-0"
+              >
                 <span>
                   {h.periodStart.split('-').reverse().join('/')} –{' '}
                   {h.periodEnd.split('-').reverse().join('/')}
+                  <span className="ml-2 tabular-nums">{eur(h.net)}</span>
                 </span>
-                <span className="flex items-center gap-2">
-                  <span className="tabular-nums">{eur(h.net)}</span>
+                <span className="flex flex-wrap items-center gap-1.5">
                   {h.sentAt ? (
                     <Badge variant="secondary">Enviada {formatDate(h.sentAt)}</Badge>
                   ) : (
                     <Badge variant="outline">Sin enviar</Badge>
                   )}
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-8"
+                    aria-label="Descargar en PDF"
+                    title="Descargar en PDF"
+                    disabled={downloading !== null}
+                    onClick={() => void download('pdf', h)}
+                  >
+                    <FileText className="size-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-8"
+                    aria-label="Descargar en Excel"
+                    title="Descargar en Excel"
+                    disabled={downloading !== null}
+                    onClick={() => void download('xlsx', h)}
+                  >
+                    <FileSpreadsheet className="size-4" />
+                  </Button>
+                  {h.feeInvoice && !['cancelled', 'rectified'].includes(h.feeInvoice.status) ? (
+                    <Link
+                      href={`/invoices/${h.feeInvoice.id}`}
+                      className="text-xs text-primary hover:underline"
+                    >
+                      Factura {h.feeInvoice.invoiceNumber}
+                    </Link>
+                  ) : h.feeBase > 0 ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={feeInvoice.isPending}
+                      onClick={() => void issueFeeInvoice(h)}
+                    >
+                      <Receipt className="mr-1 size-4" />
+                      Emitir factura de honorarios
+                    </Button>
+                  ) : null}
                 </span>
               </div>
             ))}
