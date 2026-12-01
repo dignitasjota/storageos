@@ -409,38 +409,22 @@ Automatiza los tres pasos imperativos del arranque:
 
 ---
 
-## 6C. Despliegue automático en cada merge (webhook de Portainer)
+## 6C. Redespliegue tras cada merge (manual en Portainer)
 
-Para no tener que entrar a Portainer a redeplegar a mano tras cada merge a
-`main`, hay un workflow de GitHub Actions (`.github/workflows/deploy.yml`) que
-dispara un **webhook de redeploy** del stack **cuando «Imágenes Docker (GHCR)»
-termina bien** (es decir, con las tres imágenes nuevas ya subidas). Portainer
-las descarga y vuelve a arrancar los contenedores; no compila nada.
+Desde la #1041 **no hay redespliegue automático**: se quitó el workflow
+`.github/workflows/deploy.yml` y el secreto `PORTAINER_WEBHOOK_URL` ya no se usa
+(si sigue guardado en GitHub, se puede borrar).
 
-`main` está protegida (solo avanza con los 4 checks en verde), así que cuando el
-workflow se dispara el código ya pasó CI + E2E.
+Cada merge a `main` sigue compilando y subiendo las imágenes
+(«Imágenes Docker (GHCR)», `images.yml`). Para ponerlas en producción:
 
-### Configuración (una sola vez)
-
-1. **Crea el webhook en Portainer**: abre el **stack** → pestaña/sección
-   **Webhooks** → **Create stack webhook** (o, en versiones nuevas, el icono de
-   webhook junto a "Update the stack"). Copia la URL, con forma
-   `https://<tu-portainer>/api/stacks/webhooks/<uuid>`.
-2. **Guarda la URL en GitHub**: repo → **Settings → Secrets and variables →
-   Actions → New repository secret**:
-   - Name: `PORTAINER_WEBHOOK_URL`
-   - Value: la URL del paso 1.
-3. Listo. En el próximo merge a `main`, cuando terminen las imágenes, el job
-   **Deploy (Portainer)** hará `POST` a esa URL y Portainer redeplegará. Sin el secret, el workflow no falla:
-   registra un aviso y termina (no-op), así que puedes mergear este cambio antes
-   de configurarlo.
-
-### Verificación
-
-- Tras un merge, en GitHub → pestaña **Actions** → workflow **Deploy
-  (Portainer)** debe salir en verde con "✅ Redeploy disparado".
-- En Portainer, el stack debe mostrar un redeploy reciente; cuando termine,
-  recarga el panel con **Ctrl/Cmd + Shift + R**.
+1. En GitHub → **Actions**, comprueba que «Imágenes Docker (GHCR)» terminó en
+   verde para el commit que quieres desplegar.
+2. En Portainer, abre el **stack** → **Update the stack** con **Re-pull image**
+   activado (las imágenes van con `pull_policy: always`). Portainer descarga
+   las imágenes nuevas y reinicia los contenedores; no compila nada.
+3. Las migraciones se aplican solas al arrancar el API.
+4. Recarga el panel con **Ctrl/Cmd + Shift + R**.
 
 ### Si el web sigue saliendo viejo
 
