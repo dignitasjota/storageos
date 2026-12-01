@@ -285,11 +285,10 @@ describe('Reservas antes de la apertura (e2e)', () => {
   it('plazo vencido, arranque tras un fallo y reservas sin firmar al abrir', async () => {
     const ctx = await setup('prereview', addDays(today(), 40));
     const signed = await bookAndPay(ctx);
-    // Reserva online: la primera mensualidad vence a los 3 días.
+    // Reserva online: la primera mensualidad vence a los 3 días (de hoy en Madrid,
+    // el mismo día con que se emite la factura).
     const inv = await admin.invoice.findUniqueOrThrow({ where: { id: signed.invoiceId } });
-    expect(inv.dueDate?.toISOString().slice(0, 10)).toBe(
-      addDays(new Date().toISOString().slice(0, 10), 3),
-    );
+    expect(inv.dueDate?.toISOString().slice(0, 10)).toBe(addDays(today(), 3));
     // Sin empezar: ni baja ni renovación (se cancela como reserva).
     const endRes = await request(app.getHttpServer())
       .post(`/contracts/${signed.contractId}/request-end`)
@@ -315,12 +314,23 @@ describe('Reservas antes de la apertura (e2e)', () => {
       })
       .expect(201);
 
-    // Plazo vencido: se avisa una vez.
+    // El día límite es hoy (en la hora del local): aún no ha vencido.
     await admin.contract.update({
       where: { id: signed.contractId },
-      data: { preOpeningDeadline: new Date(`${addDays(today(), -2)}T00:00:00Z`) },
+      data: { preOpeningDeadline: new Date(`${today()}T00:00:00Z`) },
     });
     const service = app.get(PreOpeningService);
+    await service.runDue();
+    expect(
+      (await admin.contract.findUniqueOrThrow({ where: { id: signed.contractId } }))
+        .preOpeningDeadlineNotifiedAt,
+    ).toBeNull();
+
+    // Plazo vencido (el día límite fue ayer en el local): se avisa una vez.
+    await admin.contract.update({
+      where: { id: signed.contractId },
+      data: { preOpeningDeadline: new Date(`${addDays(today(), -1)}T00:00:00Z`) },
+    });
     expect((await service.runDue()).expired).toBeGreaterThanOrEqual(1);
     let c = await admin.contract.findUniqueOrThrow({ where: { id: signed.contractId } });
     expect(c.preOpeningDeadlineNotifiedAt).not.toBeNull();

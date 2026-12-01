@@ -7,6 +7,7 @@ import { WebChatWeeklyCron } from '../src/modules/web-chat/web-chat-weekly.cron'
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { generalTermsHash } from './helpers/general-terms';
+import { madridToday } from './helpers/madrid-date';
 import { scopedUser } from './helpers/scoped-user';
 import { cleanupTestTenants, setTenantPlan } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -33,7 +34,7 @@ describe('Chat de la web: mejoras (e2e)', () => {
   let db: PrismaClient;
   const http = () => request(app.getHttpServer());
   const visitor = () => `v-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const tomorrow = () => new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const tomorrow = () => madridToday(1);
   const post = (slug: string, path: string, body: Record<string, unknown>) =>
     http().post(`/public/landing/${slug}/${path}`).set('User-Agent', UA).send(body);
   /** Algunos avisos se crean sin esperar a la respuesta: se cuentan cuando llegan. */

@@ -252,9 +252,10 @@
           "price": "19€",
           "tagline": "Para un local pequeño",
           "cta": "Empezar 30 días gratis",
+          "limits": "Hasta 50 trasteros · 1 local · 1 usuario",
           "features": [
             "Pagas solo por los trasteros que tienes",
-            "Hasta 50 trasteros · 1 local · 1 usuario",
+            "{limites}",
             "Contratos, inquilinos y facturación (Veri*Factu activable por negocio)",
             "Cobro con tarjeta y Bizum; domiciliación SEPA como extra"
           ]
@@ -267,8 +268,9 @@
           "tagline": "Para operadores en marcha",
           "highlight": true,
           "cta": "Empezar 30 días gratis",
+          "limits": "Hasta 200 trasteros · 3 locales · 10 usuarios",
           "features": [
-            "Hasta 200 trasteros · 3 locales · 10 usuarios",
+            "{limites}",
             "Todo lo de Basic, y además:",
             "Control de accesos (PIN/QR/RFID)",
             "Subidas de precio (ECRI), seguros y automatizaciones",
@@ -282,8 +284,9 @@
           "yearly": 1490,
           "tagline": "Todo incluido para crecer",
           "cta": "Empezar 30 días gratis",
+          "limits": "Hasta 1.000 trasteros · locales y usuarios sin límite",
           "features": [
-            "Hasta 1.000 trasteros · locales y usuarios sin límite",
+            "{limites}",
             "Todo lo de Starter, y además:",
             "Asistente IA + chatbot del portal",
             "Domiciliación SEPA + conciliación bancaria (N43)",
@@ -297,8 +300,9 @@
           "yearly": 3490,
           "tagline": "Para gestores de cartera de varios propietarios",
           "cta": "Empezar 30 días gratis",
+          "limits": "Hasta 1.500 trasteros · locales y usuarios sin límite",
           "features": [
-            "Hasta 1.500 trasteros · locales y usuarios sin límite",
+            "{limites}",
             "Todo lo de Pro, y además:",
             "Varios propietarios: cada local, de su dueño",
             "Facturas emitidas a nombre de cada propietario (Veri*Factu)",

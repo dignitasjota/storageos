@@ -6,14 +6,14 @@ import { AiToolsService, type AiToolContext } from '../src/modules/ai/ai-tools.s
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday, madridYearMonth } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
 import type { INestApplication } from '@nestjs/common';
 
-function isoDate(daysFromNow: number): string {
-  return new Date(Date.now() + daysFromNow * 86_400_000).toISOString().slice(0, 10);
-}
+// Días en hora de Madrid, como los cuenta el API.
+const isoDate = (daysFromNow: number): string => madridToday(daysFromNow);
 
 /**
  * Herramientas de solo lectura añadidas al asistente IA: devuelven los datos
@@ -132,7 +132,7 @@ describe('Asistente IA — herramientas de negocio (e2e)', () => {
     expect(leads.bySource.idealista).toBe(1);
     const revenue = await run(all, 'get_monthly_revenue', { months: 99 });
     expect(revenue.months).toHaveLength(12);
-    expect(revenue.months[11].month).toBe(new Date().toISOString().slice(0, 7));
+    expect(revenue.months[11].month).toBe(madridYearMonth());
 
     // Sin el permiso de gastos (rol staff personalizado), la herramienta no se ofrece.
     const noExpenses = {

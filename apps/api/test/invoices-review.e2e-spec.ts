@@ -7,6 +7,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice, ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridMonthStart } from './helpers/madrid-date';
 import { extractToken, waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -221,15 +222,11 @@ describe('Revisión de facturas (e2e)', () => {
       data: { pendingCreditAmount: 5, pendingCreditReason: 'Señal de la reserva' },
     });
     const jobs = app.get(BillingJobsService);
-    const now = new Date();
+    // El mes en curso en Madrid, como lo factura la recurrente.
     const period = {
       tenantId: owner.tenantId,
-      periodStart: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
-        .toISOString()
-        .slice(0, 10),
-      periodEnd: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0))
-        .toISOString()
-        .slice(0, 10),
+      periodStart: madridMonthStart().toISOString().slice(0, 10),
+      periodEnd: new Date(madridMonthStart(1).getTime() - 86_400_000).toISOString().slice(0, 10),
     };
     await jobs.processGenerateRecurring(period);
     const drafts = await admin.invoice.findMany({

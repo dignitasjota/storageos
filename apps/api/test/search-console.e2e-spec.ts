@@ -1,6 +1,7 @@
 import request from 'supertest';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { madridMonthStart } from './helpers/madrid-date';
 import {
   cleanupTestTenants,
   setTenantFeatureOverride,
@@ -106,8 +107,8 @@ describe('Search Console (e2e)', () => {
       .send({ siteUrl: `sc-domain:${owner.slug}.es` })
       .expect(200);
 
-    const now = new Date();
-    const prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+    // El mes pasado en hora de Madrid (la zona del negocio), como el informe.
+    const prev = madridMonthStart(-1);
     const daysInPrev = new Date(
       Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth() + 1, 0),
     ).getUTCDate();

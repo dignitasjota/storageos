@@ -35,6 +35,7 @@ export function BlogPublishFields({
   onTime,
   timeZone,
   scheduledIso,
+  zoneNote,
 }: {
   mode: BlogPublishMode;
   onMode: (m: BlogPublishMode) => void;
@@ -45,6 +46,8 @@ export function BlogPublishFields({
   timeZone: string;
   /** El instante elegido (null si falta el día o no es válido). */
   scheduledIso: string | null;
+  /** Texto de la zona horaria (por defecto, «En la hora de tu negocio (…)»). */
+  zoneNote?: string;
 }) {
   const past = mode === 'schedule' && scheduledIso && new Date(scheduledIso) <= new Date();
   return (
@@ -88,7 +91,7 @@ export function BlogPublishFields({
             </Select>
           </div>
           <p className="text-xs text-muted-foreground">
-            En la hora de tu negocio ({timeZone}).
+            {zoneNote ?? `En la hora de tu negocio (${timeZone}).`}
             {scheduledIso && !past
               ? ` Se publicará el ${formatZonedDateTime(scheduledIso, timeZone)}.`
               : ''}

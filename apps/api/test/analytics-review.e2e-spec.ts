@@ -5,6 +5,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridMonthStart } from './helpers/madrid-date';
 import { extractToken, waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -65,9 +66,8 @@ describe('Revisión de Analítica (e2e)', () => {
     const owner = await registerVerifiedUser(app, 'anchurn');
     const auth = { Authorization: `Bearer ${owner.accessToken}` };
     const { unitIds } = await createFacilityWithUnits(app, owner.accessToken, { unitsCount: 4 });
-    const lastMonth = new Date(
-      Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 1, 10),
-    );
+    // Día 10 del mes pasado en Madrid (el API cuenta los meses en esa zona).
+    const lastMonth = new Date(madridMonthStart(-1).getTime() + 9 * DAY);
     const longAgo = new Date('2025-01-01T00:00:00Z');
 
     // 4 contratos firmados hace tiempo: uno sigue, uno termina el mes pasado,

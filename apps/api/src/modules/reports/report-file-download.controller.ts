@@ -7,6 +7,8 @@ import { readReportFileToken, reportFileKey } from '../../common/report-file-tok
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
 
+import { reportFileName } from './report-file-name';
+
 import type { Env } from '../../config/env.schema';
 import type { Response } from 'express';
 
@@ -35,18 +37,23 @@ export class ReportFileDownloadController {
     if (!found) throw gone;
     const run = await this.admin.reportRun.findFirst({
       where: { id: found.runId, tenantId: found.tenantId, status: 'done' },
-      select: { downloadUrl: true, format: true, generatorCode: true, createdAt: true },
+      select: {
+        downloadUrl: true,
+        format: true,
+        generatorCode: true,
+        createdAt: true,
+        tenant: { select: { timezone: true } },
+      },
     });
     const objectKey = run?.downloadUrl
       ? this.files.keyFromPublicUrl('reports', run.downloadUrl)
       : null;
     if (!run || !objectKey) throw gone;
-    const ext = run.format === 'xlsx' ? 'xlsx' : 'pdf';
     const url = await this.files.getPresignedGetUrl(
       'reports',
       objectKey,
       300,
-      `informe-${run.createdAt.toISOString().slice(0, 10)}.${ext}`,
+      reportFileName('informe', run.createdAt, run.tenant.timezone, run.format),
     );
     res.redirect(302, url);
   }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_SAAS_ADDONS } from '../admin/default-addons';
 
-import { commercialExtras, joinSpanish, localsLimitSentence } from './commercial';
+import { commercialExtras, joinSpanish, localsLimitSentence, planLimitsLine } from './commercial';
 
 describe('commercialExtras', () => {
   it('no lista los complementos internos de la plataforma', () => {
@@ -60,5 +60,22 @@ describe('joinSpanish', () => {
     expect(joinSpanish(['a'])).toBe('a');
     expect(joinSpanish(['a', 'b'])).toBe('a y b');
     expect(joinSpanish(['a', 'b', 'c'])).toBe('a, b y c');
+  });
+});
+
+describe('planLimitsLine', () => {
+  it('escribe los límites del catálogo', () => {
+    expect(planLimitsLine({ maxUnits: 50, maxFacilities: 1, maxUsers: 1 })).toBe(
+      'Hasta 50 trasteros · 1 local · 1 usuario',
+    );
+    expect(planLimitsLine({ maxUnits: 200, maxFacilities: 3, maxUsers: 10 })).toBe(
+      'Hasta 200 trasteros · 3 locales · 10 usuarios',
+    );
+    expect(planLimitsLine({ maxUnits: 1000, maxFacilities: null, maxUsers: null })).toBe(
+      'Hasta 1.000 trasteros · locales y usuarios sin límite',
+    );
+    expect(planLimitsLine({ maxUnits: null, maxFacilities: 5, maxUsers: null })).toBe(
+      'Trasteros sin límite · 5 locales · usuarios sin límite',
+    );
   });
 });

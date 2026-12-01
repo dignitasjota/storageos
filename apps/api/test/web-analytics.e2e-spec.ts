@@ -3,6 +3,7 @@ import request from 'supertest';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { generalTermsHash } from './helpers/general-terms';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -78,7 +79,7 @@ describe('Analítica propia de la web (e2e)', () => {
         category: 'marketing',
         description: 'Anuncios de Instagram',
         amount: 50,
-        expenseDate: new Date().toISOString().slice(0, 10),
+        expenseDate: madridToday(),
         marketingChannelId: channel.body.id,
       })
       .expect(201);
@@ -142,7 +143,7 @@ describe('Analítica propia de la web (e2e)', () => {
       unitsCount: 1,
       pricePerUnit: 100,
     });
-    const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    const tomorrow = madridToday(1);
     const booking = await http()
       .post(`/public/move-in/book/${owner.slug}`)
       .send({

@@ -23,6 +23,7 @@ import { JOB_REPORTS_GENERATE, QUEUE_REPORTS } from '../queues/queues.module';
 import { dayLabel } from './generators/report-helpers';
 import { PdfRenderer } from './renderers/pdf-renderer';
 import { XlsxRenderer } from './renderers/xlsx-renderer';
+import { reportFileName } from './report-file-name';
 
 import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import type { AnalyticsScope } from '../analytics/analytics-scope';
@@ -383,13 +384,21 @@ export class ReportsService {
   async getSignedDownloadUrl(user: Viewer, id: string): Promise<{ url: string }> {
     const row = await this.findVisible(user, id);
     const generator = this.generators.get(row.generatorCode);
-    const ext = row.format === 'xlsx' ? 'xlsx' : 'pdf';
     const key =
       row.downloadUrl && row.status === 'done'
         ? this.files.keyFromPublicUrl('reports', row.downloadUrl)
         : null;
+    const timezone = await this.prisma.withTenant(
+      (tx) => tenantTimezone(tx, user.tenantId),
+      user.tenantId,
+    );
     // Con nombre propio y como descarga (no depende de abrir otra pestaña).
-    const filename = `${fileSlug(generator?.name ?? 'informe')}-${row.createdAt.toISOString().slice(0, 10)}.${ext}`;
+    const filename = reportFileName(
+      fileSlug(generator?.name ?? 'informe'),
+      row.createdAt,
+      timezone,
+      row.format,
+    );
     const url = key ? await this.files.getPresignedGetUrl('reports', key, 300, filename) : null;
     if (!url) {
       throw new NotFoundException({

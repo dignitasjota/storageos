@@ -7,6 +7,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice, ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday, madridYearMonthParts } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -147,7 +148,7 @@ describe('Portal del inquilino: mejoras (e2e)', () => {
     const portal = {
       Authorization: `Bearer ${await portalSession(owner.accessToken, customerId)}`,
     };
-    const year = new Date().getFullYear();
+    const year = madridYearMonthParts().year;
     const zip = await http().get(`/portal/me/invoices/annual?year=${year}`).set(portal).expect(200);
     expect(zip.body.invoices).toBe(1);
     expect(zip.body.url).toContain('http');
@@ -242,7 +243,7 @@ describe('Portal del inquilino: mejoras (e2e)', () => {
     const portal = {
       Authorization: `Bearer ${await portalSession(owner.accessToken, customerId)}`,
     };
-    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    const day = (n: number) => madridToday(n);
     // Sin baja pedida no se puede cambiar la fecha.
     const early = await http()
       .post(`/portal/me/contracts/${id}/move-out-date`)

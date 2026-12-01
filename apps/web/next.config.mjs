@@ -146,6 +146,11 @@ function filesPublicOrigin() {
 const nextConfig = {
   reactStrictMode: true,
   transpilePackages: ['@storageos/ui'],
+  // Fecha del despliegue, fija en el build: es el `lastmod` del sitemap de las
+  // páginas cuyo texto vive en el código (nunca la hora de cada petición).
+  env: {
+    STORAGEOS_BUILD_TIME: process.env.STORAGEOS_BUILD_TIME ?? new Date().toISOString(),
+  },
   // Bots que deben recibir `<title>`, descripción, robots y canónica en el
   // `<head>` (y no en el `<body>` con el resto del streaming). Next trae una
   // lista por defecto sin Googlebot: sin esto Google leía esos metadatos en el

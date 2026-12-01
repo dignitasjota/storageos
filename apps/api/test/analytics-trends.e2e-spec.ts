@@ -10,6 +10,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridDate, madridMonthStart, madridToday, madridYearMonth } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -66,8 +67,8 @@ describe('Tendencias de Analítica (e2e)', () => {
     const { unitIds } = await createFacilityWithUnits(app, owner.accessToken, { unitsCount: 4 });
     // Fechas ancladas al mes (no «hace N días»): la retención a 3 meses solo se
     // calcula cuando ya han pasado 3 meses desde el fin del mes de alta.
-    const now = new Date();
-    const fourMonthsAgo = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 2));
+    // Meses de Madrid, como los cuenta el API.
+    const fourMonthsAgo = new Date(madridMonthStart(-5).getTime() + DAY);
     await db.unit.updateMany({
       where: { id: { in: unitIds } },
       data: { createdAt: fourMonthsAgo },
@@ -91,7 +92,7 @@ describe('Tendencias de Analítica (e2e)', () => {
       data: { signedAt: fourMonthsAgo },
     });
     // Baja al empezar hace dos meses: seguía hace tres y no llegó a los 3 meses.
-    const monthAgo = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 1));
+    const monthAgo = madridMonthStart(-2);
     await db.contract.update({ where: { id: b }, data: { status: 'ended', endedAt: monthAgo } });
     await db.unit.update({ where: { id: unitIds[1]! }, data: { status: 'available' } });
 
@@ -118,8 +119,8 @@ describe('Tendencias de Analítica (e2e)', () => {
     });
     expect(occ.rows[0]).toMatchObject({ total: 4, occupied: 1, available: 3, fee: 60 });
 
-    const from = new Date(Date.now() - 100 * DAY).toISOString().slice(0, 10);
-    const to = new Date().toISOString().slice(0, 10);
+    const from = madridToday(-100);
+    const to = madridToday();
     const outs = await app.get(MoveOutsPeriodGenerator).run({
       tenantId: owner.tenantId,
       params: { from, to },
@@ -163,7 +164,7 @@ describe('Tendencias de Analítica (e2e)', () => {
         contractId,
         invoiceNumber: `BRK-${Date.now()}`,
         status: 'paid',
-        issueDate: today,
+        issueDate: madridDate(),
         subtotal: 60,
         taxAmount: 12.6,
         total: 72.6,
@@ -219,7 +220,7 @@ describe('Tendencias de Analítica (e2e)', () => {
 
     const report = await app.get(CollectionsMonthGenerator).run({
       tenantId: owner.tenantId,
-      params: { month: ymOf(today) },
+      params: { month: madridYearMonth() },
       scope: ALL_FACILITIES,
       timezone: 'Europe/Madrid',
     });

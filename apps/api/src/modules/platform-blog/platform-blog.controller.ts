@@ -19,6 +19,7 @@ import {
   UpdatePlatformBlogPostSchema,
   type BlogCoverUploadResponseDto,
   type PlatformBlogPostDto,
+  type PlatformBlogPreviewDto,
   type PublicPlatformBlogPostDto,
   type PublicPlatformBlogPostSummaryDto,
 } from '@storageos/shared';
@@ -45,6 +46,12 @@ export class PlatformBlogPublicController {
   @Get()
   list(): Promise<PublicPlatformBlogPostSummaryDto[]> {
     return this.service.listPublished();
+  }
+
+  /** Vista previa de un borrador con el enlace firmado del panel (30 min). */
+  @Get('preview/:token')
+  preview(@Param('token') token: string): Promise<PublicPlatformBlogPostDto> {
+    return this.service.getPreview(token);
   }
 
   @Get(':slug')
@@ -99,6 +106,13 @@ export class PlatformBlogAdminController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async remove(@Param('id', new ParseUUIDPipe()) id: string): Promise<void> {
     await this.service.remove(id);
+  }
+
+  /** Enlace temporal para ver la entrada como el lector, aunque no esté publicada. */
+  @Post(':id/preview')
+  @HttpCode(HttpStatus.OK)
+  preview(@Param('id', new ParseUUIDPipe()) id: string): Promise<PlatformBlogPreviewDto> {
+    return this.service.previewLink(id);
   }
 
   @RequireSuperadmin()

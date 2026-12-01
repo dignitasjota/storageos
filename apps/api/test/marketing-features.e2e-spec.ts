@@ -10,6 +10,7 @@ import { MarketingRenewalsCron } from '../src/modules/marketing/marketing-renewa
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { generalTermsHash } from './helpers/general-terms';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants, setTenantFeatureOverride } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -50,7 +51,7 @@ describe('Marketing: mejoras (e2e)', () => {
   let app: INestApplication;
   let db: PrismaClient;
   const http = () => request(app.getHttpServer());
-  const tomorrow = () => new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const tomorrow = () => madridToday(1);
 
   beforeAll(async () => {
     await cleanupTestTenants();

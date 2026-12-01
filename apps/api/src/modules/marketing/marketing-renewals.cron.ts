@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 
 import { claimDailyCronRun } from '../../common/cron-claim';
 import { todayInTimezone } from '../../common/format';
+import { MARKETING_RENEWAL_SOON_DAYS, renewalDaysLeft } from '../../common/marketing/renewal-soon';
 import { addMonthsUtc } from '../billing-saas/platform-due';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -18,9 +19,10 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
  * campaña con fecha fija…):
  * 1. Un canal que se renueva cada N meses y ya pasó su fecha pasa a la
  *    siguiente (sin esto se quedaba en el pasado y no volvía a avisar).
- * 2. Avisa a quien ve Marketing cuando faltan 7 días o menos para renovar, una
- *    vez por fecha (aunque el cron no corriera justo el día −7, o el canal se
- *    creara con menos de 7 días de margen).
+ * 2. Avisa a quien ve Marketing cuando faltan `MARKETING_RENEWAL_SOON_DAYS` (7)
+ *    días o menos para renovar (los mismos que «Hoy»), una vez por fecha
+ *    (aunque el cron no corriera justo el día −7, o el canal se creara con
+ *    menos de 7 días de margen).
  * Solo canales activos de negocios en marcha. Ligero y sin BullMQ → corre en
  * el API (patrón `claimDailyCronRun`).
  *
@@ -177,21 +179,31 @@ export class MarketingRenewalsCron {
 
   /** Avanza las fechas vencidas y avisa de las próximas. Devuelve los avisos enviados. */
   async run(now = new Date()): Promise<number> {
-    const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    const horizon = new Date(today.getTime() + 7 * 86_400_000);
+    // Cada negocio cuenta los días en su zona horaria (como «Hoy»). La consulta
+    // abre un día a cada lado del día UTC y después se filtra con el de cada uno.
+    const utcToday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const todayOf = (tz: string | null) => todayInTimezone(tz || 'Europe/Madrid', now);
     const liveTenant = { deletedAt: null, status: { not: 'cancelled' as const } };
 
-    const overdue = await this.admin.marketingChannel.findMany({
-      where: {
-        deletedAt: null,
-        status: 'active',
-        renewalMonths: { not: null },
-        renewsOn: { lt: today },
-        tenant: liveTenant,
-      },
-      select: { id: true, renewsOn: true, renewalMonths: true },
-    });
+    const overdue = (
+      await this.admin.marketingChannel.findMany({
+        where: {
+          deletedAt: null,
+          status: 'active',
+          renewalMonths: { not: null },
+          renewsOn: { lt: new Date(utcToday.getTime() + 86_400_000) },
+          tenant: liveTenant,
+        },
+        select: {
+          id: true,
+          renewsOn: true,
+          renewalMonths: true,
+          tenant: { select: { timezone: true } },
+        },
+      })
+    ).filter((c) => c.renewsOn! < todayOf(c.tenant.timezone));
     for (const c of overdue) {
+      const today = todayOf(c.tenant.timezone);
       // Siempre desde la fecha original: del 31 de enero, al 28 de febrero y al 31 de marzo.
       let steps = 1;
       let next = addMonthsUtc(c.renewsOn!, c.renewalMonths!);
@@ -206,23 +218,28 @@ export class MarketingRenewalsCron {
       });
     }
 
-    const due = await this.admin.marketingChannel.findMany({
-      where: {
-        deletedAt: null,
-        status: 'active',
-        renewsOn: { gte: today, lte: horizon },
-        tenant: liveTenant,
-      },
-      select: {
-        id: true,
-        tenantId: true,
-        name: true,
-        facilityId: true,
-        renewsOn: true,
-        renewalNotifiedOn: true,
-        tenant: { select: { timezone: true } },
-      },
-    });
+    const due = (
+      await this.admin.marketingChannel.findMany({
+        where: {
+          deletedAt: null,
+          status: 'active',
+          renewsOn: {
+            gte: new Date(utcToday.getTime() - 86_400_000),
+            lte: new Date(utcToday.getTime() + (MARKETING_RENEWAL_SOON_DAYS + 1) * 86_400_000),
+          },
+          tenant: liveTenant,
+        },
+        select: {
+          id: true,
+          tenantId: true,
+          name: true,
+          facilityId: true,
+          renewsOn: true,
+          renewalNotifiedOn: true,
+          tenant: { select: { timezone: true } },
+        },
+      })
+    ).filter((c) => renewalDaysLeft(c.renewsOn!, todayOf(c.tenant.timezone)) !== null);
     let sent = 0;
     // Lo que trajo cada canal en los últimos 90 días, por negocio (una consulta por negocio).
     const results = new Map<string, Map<string, { leads: number; won: number }>>();
@@ -255,7 +272,7 @@ export class MarketingRenewalsCron {
         data: { renewalNotifiedOn: c.renewsOn },
       });
       if (claimed.count === 0) continue;
-      const days = Math.round((c.renewsOn!.getTime() - today.getTime()) / 86_400_000);
+      const days = renewalDaysLeft(c.renewsOn!, todayOf(c.tenant.timezone)) ?? 0;
       const got = (await resultsOf(c.tenantId, c.tenant.timezone || 'Europe/Madrid')).get(c.id);
       try {
         await this.notifications.createForPermission(c.tenantId, 'marketing:read', {

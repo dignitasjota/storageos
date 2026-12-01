@@ -1,8 +1,9 @@
-import { blogUpdatedDate } from '@storageos/shared';
+import { blogCategorySlug, blogUpdatedDate } from '@storageos/shared';
 import Image from 'next/image';
 import Link from 'next/link';
 import { notFound, permanentRedirect } from 'next/navigation';
 
+import type { PublicPlatformBlogPostDto } from '@storageos/shared';
 import type { Metadata } from 'next';
 
 import { ArticleMarkdown } from '@/components/marketing/article-markdown';
@@ -18,17 +19,38 @@ import { StickyMobileCta } from '@/components/marketing/sticky-cta';
 import { PlatformAttribution } from '@/components/public/platform-attribution';
 import {
   fetchPlatformBlogPost,
+  fetchPlatformBlogPreview,
   fetchPlatformBlogRedirect,
   formatBlogDate,
 } from '@/lib/marketing/blog';
 import { ORGANIZATION_ID, SITE_URL } from '@/lib/marketing/site';
 import { PLATFORM_SHARE_IMAGE } from '@/lib/seo/share';
 
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+/** Token de la vista previa (`?preview=`), si lo hay. */
+async function previewToken(searchParams: SearchParams): Promise<string | undefined> {
+  const v = (await searchParams).preview;
+  const token = Array.isArray(v) ? v[0] : v;
+  return token?.trim() || undefined;
+}
+
 export async function generateMetadata({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams: SearchParams;
 }): Promise<Metadata> {
+  const token = await previewToken(searchParams);
+  if (token) {
+    // Vista previa de un borrador: nunca se indexa ni se sigue.
+    const draft = await fetchPlatformBlogPreview(token);
+    return {
+      title: { absolute: `Vista previa: ${draft?.title ?? 'no disponible'} | TrasterOS` },
+      robots: { index: false, follow: false },
+    };
+  }
   const post = await fetchPlatformBlogPost((await params).slug);
   if (!post) return { title: 'No encontrado', robots: { index: false } };
   const title = post.seoTitle || `${post.title} | TrasterOS`;
@@ -59,10 +81,18 @@ export async function generateMetadata({
 
 export default async function PlatformBlogPostPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams: SearchParams;
 }) {
   const { slug } = await params;
+  const token = await previewToken(searchParams);
+  if (token) {
+    const draft = await fetchPlatformBlogPreview(token);
+    if (!draft) notFound();
+    return <PostView post={draft} preview />;
+  }
   const post = await fetchPlatformBlogPost(slug);
   if (!post) {
     // Dirección antigua de una entrada publicada: 308 a la actual.
@@ -70,6 +100,10 @@ export default async function PlatformBlogPostPage({
     if (current) permanentRedirect(`/blog/${current}`);
     notFound();
   }
+  return <PostView post={post} preview={false} />;
+}
+
+function PostView({ post, preview }: { post: PublicPlatformBlogPostDto; preview: boolean }) {
   const url = `${SITE_URL}/blog/${post.slug}`;
   const updated = blogUpdatedDate(post.publishedAt, post.updatedAt);
   const crumbs = [
@@ -80,28 +114,39 @@ export default async function PlatformBlogPostPage({
 
   return (
     <>
-      <PlatformAttribution />
-      <JsonLd
-        graph={[
-          breadcrumbLd(crumbs),
-          {
-            '@type': 'BlogPosting',
-            '@id': `${url}#article`,
-            mainEntityOfPage: url,
-            headline: post.title,
-            ...(post.excerpt ? { description: post.excerpt } : {}),
-            ...(post.coverImageUrl ? { image: [post.coverImageUrl] } : {}),
-            datePublished: post.publishedAt,
-            dateModified: post.updatedAt,
-            inLanguage: 'es-ES',
-            author: post.authorName
-              ? { '@type': 'Person', name: post.authorName }
-              : { '@id': ORGANIZATION_ID },
-            publisher: { '@id': ORGANIZATION_ID },
-            isPartOf: { '@id': `${SITE_URL}/blog#blog` },
-          },
-        ]}
-      />
+      {preview && (
+        <div className="border-b bg-amber-50 px-4 py-2 text-center text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+          {post.previewState === 'published'
+            ? 'Vista previa de una entrada publicada.'
+            : 'Vista previa: esta entrada aún no está publicada.'}{' '}
+          Solo la ve quien tenga este enlace (caduca en 30 minutos) y Google no la indexa.
+        </div>
+      )}
+      {!preview && <PlatformAttribution />}
+      {!preview && (
+        <JsonLd
+          graph={[
+            breadcrumbLd(crumbs),
+            {
+              '@type': 'BlogPosting',
+              '@id': `${url}#article`,
+              mainEntityOfPage: url,
+              headline: post.title,
+              ...(post.excerpt ? { description: post.excerpt } : {}),
+              ...(post.coverImageUrl ? { image: [post.coverImageUrl] } : {}),
+              datePublished: post.publishedAt,
+              dateModified: post.updatedAt,
+              inLanguage: 'es-ES',
+              ...(post.categories.length > 0 ? { articleSection: post.categories } : {}),
+              author: post.authorName
+                ? { '@type': 'Person', name: post.authorName }
+                : { '@id': ORGANIZATION_ID },
+              publisher: { '@id': ORGANIZATION_ID },
+              isPartOf: { '@id': `${SITE_URL}/blog#blog` },
+            },
+          ]}
+        />
+      )}
       <article className="container max-w-3xl py-12 md:py-16">
         <Breadcrumbs items={crumbs} />
         <header className="mt-6">
@@ -111,8 +156,15 @@ export default async function PlatformBlogPostPage({
           {post.excerpt && <p className="mt-4 text-lg text-muted-foreground">{post.excerpt}</p>}
           <p className="mt-4 text-sm text-muted-foreground">
             {post.authorName && <>Por {post.authorName} · </>}
-            Publicada el <time dateTime={post.publishedAt}>{formatBlogDate(post.publishedAt)}</time>
-            {updated && (
+            {post.previewState === 'draft' ? (
+              <>Borrador, sin fecha de publicación</>
+            ) : (
+              <>
+                {post.previewState === 'scheduled' ? 'Se publicará el ' : 'Publicada el '}
+                <time dateTime={post.publishedAt}>{formatBlogDate(post.publishedAt)}</time>
+              </>
+            )}
+            {!preview && updated && (
               <>
                 {' '}
                 · Actualizada el <time dateTime={updated}>{formatBlogDate(updated)}</time>
@@ -120,6 +172,20 @@ export default async function PlatformBlogPostPage({
             )}{' '}
             · {post.readingMinutes} min de lectura
           </p>
+          {post.categories.length > 0 && (
+            <ul className="mt-3 flex flex-wrap gap-2" aria-label="Categorías">
+              {post.categories.map((c) => (
+                <li key={c}>
+                  <Link
+                    href={`/blog?categoria=${blogCategorySlug(c)}`}
+                    className="rounded-full border px-3 py-1 text-xs text-muted-foreground hover:border-primary hover:text-primary"
+                  >
+                    {c}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
         </header>
         {post.coverImageUrl && (
           <div className="relative mt-8 aspect-[16/9] w-full overflow-hidden rounded-2xl border bg-muted">

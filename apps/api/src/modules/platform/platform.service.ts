@@ -55,8 +55,26 @@ export class PlatformService {
   private static readonly LOGO_PREFIX = 'platform/logo/';
 
   async getWebsite(): Promise<PlatformWebsiteDto> {
-    const row = await this.admin.platformWebsite.findFirst();
+    const [row, billing] = await Promise.all([
+      this.admin.platformWebsite.findFirst(),
+      this.admin.platformBillingSettings.findFirst({
+        select: { legalName: true, address: true, city: true, postalCode: true, country: true },
+      }),
+    ]);
+    const clean = (v: string | null | undefined) => v?.trim() || null;
+    const legalName = clean(billing?.legalName);
     return {
+      updatedAt: row?.updatedAt.toISOString() ?? null,
+      // Solo lo que ya es público en el aviso legal; sin nombre legal, nada.
+      organization: legalName
+        ? {
+            legalName,
+            streetAddress: clean(billing?.address),
+            postalCode: clean(billing?.postalCode),
+            locality: clean(billing?.city),
+            country: billing?.country || 'ES',
+          }
+        : null,
       logoUrl: row?.logoKey ? this.files.buildPublicUrl('public', row.logoKey) : null,
       // Sin email de destino el formulario no se muestra (los mensajes no llegarían).
       contactForm:

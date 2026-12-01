@@ -7,6 +7,7 @@ import { SalesAssignmentService } from '../src/modules/admin/sales/sales-assignm
 import { BillingSaasService } from '../src/modules/billing-saas/billing-saas.service';
 import { CommunicationsService } from '../src/modules/communications/communications.service';
 
+import { madridYearMonthParts } from './helpers/madrid-date';
 import { extractToken, waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants, uniqueTestIds } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -833,7 +834,7 @@ describe('Comerciales (e2e)', () => {
       const series = await db.invoiceSeries.findFirstOrThrow({
         where: { tenantId: demoId, isDefault: true },
       });
-      const year = new Date().getUTCFullYear();
+      const year = madridYearMonthParts().year;
       const lastNumber = await db.invoice.count({
         where: {
           tenantId: demoId,
