@@ -3,6 +3,7 @@ import request from 'supertest';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -106,7 +107,7 @@ describe('Puesta en marcha del tenant (e2e)', () => {
       .send({
         facilityId,
         unitTypeId,
-        startDate: new Date().toISOString().slice(0, 10),
+        startDate: madridToday(),
         customer: {
           firstName: 'Ana',
           lastName: 'Web',

@@ -7,6 +7,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { generalTermsHash } from './helpers/general-terms';
+import { madridToday } from './helpers/madrid-date';
 import { waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -95,7 +96,7 @@ describe('Recuperación de reservas abandonadas (e2e)', () => {
       .send({
         facilityId: facility.id,
         unitTypeId: facility.unitTypes[0].id,
-        startDate: new Date().toISOString().slice(0, 10),
+        startDate: madridToday(),
         customer: {
           phone: '600000000',
           documentNumber: '12345678Z',

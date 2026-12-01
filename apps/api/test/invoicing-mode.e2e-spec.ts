@@ -6,6 +6,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { fakeHolded } from './helpers/fake-holded';
+import { madridYearMonthParts } from './helpers/madrid-date';
 import { cleanupTestTenants, enableVerifactu } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -210,7 +211,7 @@ describe('Modo de emisión de facturas (e2e)', () => {
       .set(auth)
       .send({ mode: 'app' })
       .expect(200);
-    const nextYear = new Date().getUTCFullYear() + 1;
+    const nextYear = madridYearMonthParts().year + 1;
     expect(later.body).toMatchObject({
       mode: 'holded',
       pendingMode: 'app',

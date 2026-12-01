@@ -5,6 +5,7 @@ import { AutomationsService } from '../src/modules/automations/automations.servi
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -65,7 +66,7 @@ describe('Automatizaciones que ya no aplican al ejecutarse (e2e)', () => {
       .send({
         customerId,
         unitId: unitIds[0],
-        startDate: new Date().toISOString().slice(0, 10),
+        startDate: madridToday(),
         endDate,
         priceMonthly: 50,
         discountAmount: 0,

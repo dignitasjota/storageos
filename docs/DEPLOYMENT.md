@@ -3939,3 +3939,14 @@ Restos del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`) que tocan solo la w
 
 - Páginas de categoría indexables (decisión del dueño cuando haya más entradas).
 - `lastmod` real en los sitemaps de las webs de los negocios (parte B de M11).
+
+## 231. Fechas del negocio en hora de Madrid en cuatro sitios del API
+
+Cuatro cálculos del API usaban el día o el mes en UTC donde el resto del sistema usa la zona del negocio (`tenant.timezone`, o Madrid para la plataforma). Entre las 00:00 de Madrid y las 00:00 UTC (22:00-24:00 UTC) daban un día o un mes distinto:
+
+- **Informe «Resumen del mes»**: pedía un mes de historial de menos y faltaba «Ocupación al cerrar». Ahora cuenta los meses desde el mes en curso del negocio (`occupancyMonthsBack`).
+- **Reserva antes de la apertura**: el vencimiento de la primera mensualidad (3 días la online, 15 la del panel) se contaba desde hoy en UTC y la factura se fecha con el día del negocio. Ahora los dos usan el día del negocio.
+- **Aviso de renovación de los canales de marketing**: contaba los 7 días en UTC y «Hoy» en la zona del negocio; ahora el aviso usa la zona de cada negocio (`renewalDaysLeft`), también para pasar a la fecha siguiente las renovaciones vencidas.
+- **Menores**: la exportación CSV de facturas de suscripción sin año toma el año de Madrid (el de la numeración) y el informe mensual de SEO local toma el mes anterior en la zona del negocio (`seoReportMonth`), también en el envío del día 3.
+
+**No hay que tocar nada**: sin migración ni variables. Se despliegan el API y el worker como siempre.

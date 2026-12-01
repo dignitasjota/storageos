@@ -10,6 +10,7 @@ import {
 } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
+import { todayInTimezone } from '../../common/format';
 import { escapeHtml as esc } from '../../common/tenant-email-layout';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { AreaPagesService } from '../area-pages/area-pages.service';
@@ -22,6 +23,17 @@ import { seoAdvancedReplaces } from './seo-advanced-overlap';
 import type { Env } from '../../config/env.schema';
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+/**
+ * Mes que cubre el informe automático (el anterior al de hoy en la zona del
+ * negocio): el 1 a las 00:30 en Madrid ya es el mes nuevo, aunque en UTC no.
+ */
+export function seoReportMonth(timeZone: string | null | undefined, now = new Date()): string {
+  const today = todayInTimezone(timeZone || 'Europe/Madrid', now)
+    .toISOString()
+    .slice(0, 10);
+  return previousMonthRange(today).from.slice(0, 7);
+}
+
 const fmt = (n: number | null, digits = 1) =>
   n == null ? '—' : n.toLocaleString('es-ES', { maximumFractionDigits: digits });
 
@@ -47,10 +59,17 @@ export class SeoReportService {
     if (month && !MONTH_RE.test(month)) {
       throw new BadRequestException({ code: 'invalid_month', message: 'Mes no válido (AAAA-MM)' });
     }
-    const today = new Date().toISOString().slice(0, 10);
-    const range = month
-      ? previousMonthRange(shiftDate(`${month}-01`, 32).slice(0, 8) + '01')
-      : previousMonthRange(today);
+    const target =
+      month ??
+      seoReportMonth(
+        (
+          await this.admin.tenant.findUnique({
+            where: { id: tenantId },
+            select: { timezone: true },
+          })
+        )?.timezone,
+      );
+    const range = previousMonthRange(shiftDate(`${target}-01`, 32).slice(0, 8) + '01');
     const prev = previousMonthRange(range.from);
     const [rows, dayRows, settings] = await Promise.all([
       this.prisma.withTenant(
@@ -207,16 +226,17 @@ export class SeoReportService {
 
   /** Cron mensual: tenants con Search Console, el informe activado y el extra. */
   async sendDueAll(): Promise<{ tenants: number; sent: number }> {
-    const month = previousMonthRange(new Date().toISOString().slice(0, 10)).from.slice(0, 7);
-    const rows = await this.admin.tenantSearchConsole.findMany({
-      where: {
-        status: { in: ['connected', 'error'] },
-        monthlyReport: true,
-        OR: [{ lastReportMonth: null }, { lastReportMonth: { not: month } }],
-        tenant: { deletedAt: null, status: { notIn: ['cancelled', 'suspended'] } },
-      },
-      select: { tenantId: true },
-    });
+    // El mes de cada negocio, en su zona horaria.
+    const rows = (
+      await this.admin.tenantSearchConsole.findMany({
+        where: {
+          status: { in: ['connected', 'error'] },
+          monthlyReport: true,
+          tenant: { deletedAt: null, status: { notIn: ['cancelled', 'suspended'] } },
+        },
+        select: { tenantId: true, lastReportMonth: true, tenant: { select: { timezone: true } } },
+      })
+    ).filter((r) => r.lastReportMonth !== seoReportMonth(r.tenant.timezone));
     let sent = 0;
     for (const { tenantId } of rows) {
       if (!(await tenantHasFeature(this.admin, tenantId, 'local_seo'))) continue;

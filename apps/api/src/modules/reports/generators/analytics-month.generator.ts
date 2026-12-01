@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
+import { todayInTimezone } from '../../../common/format';
 import { AnalyticsTrendsService } from '../../analytics/analytics-trends.service';
 import { AnalyticsService } from '../../analytics/analytics.service';
 
@@ -9,6 +10,22 @@ import type { ReportGenerator, ReportGeneratorContext, ReportResult } from './ty
 
 function ym(date: Date): string {
   return date.toISOString().slice(0, 7);
+}
+
+/**
+ * Meses de historial de ocupación que hacen falta para llegar a `prevStart`
+ * (día 1 del mes anterior al del informe) desde el mes en curso del negocio,
+ * ambos incluidos. El mes en curso es el de la zona del negocio, como el que usa
+ * la ocupación mes a mes: a las 00:30 del día 1 en Madrid ya es el mes nuevo.
+ */
+export function occupancyMonthsBack(prevStart: Date, timeZone: string, now = new Date()): number {
+  const today = todayInTimezone(timeZone, now);
+  return (
+    (today.getUTCFullYear() - prevStart.getUTCFullYear()) * 12 +
+    today.getUTCMonth() -
+    prevStart.getUTCMonth() +
+    1
+  );
 }
 
 function pct(fraction: number, decimals = 1): string {
@@ -76,12 +93,7 @@ export class AnalyticsMonthGenerator implements ReportGenerator {
     });
     // Las facturas, solo las del propio negocio (como Analítica por defecto).
     const own = { ...ctx.scope, issuer: null };
-    const now = new Date();
-    const monthsBack =
-      (now.getUTCFullYear() - prevStart.getUTCFullYear()) * 12 +
-      now.getUTCMonth() -
-      prevStart.getUTCMonth() +
-      1;
+    const monthsBack = occupancyMonthsBack(prevStart, ctx.timezone);
 
     const [revenue, churn, leads, leadsPrev, history] = await Promise.all([
       this.analytics.getMonthlyRevenue(ctx.tenantId, { from: prev, to: month }, own),

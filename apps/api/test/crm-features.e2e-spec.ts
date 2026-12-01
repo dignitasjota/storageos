@@ -7,6 +7,7 @@ import { LeadCrmService } from '../src/modules/leads/lead-crm.service';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -22,7 +23,7 @@ const ADMIN_URL =
   'postgresql://storageos:storageos@localhost:5433/storageos?schema=public';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const DAY = 86_400_000;
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => madridToday();
 
 describe('Funcionalidades del CRM (e2e)', () => {
   let app: INestApplication;

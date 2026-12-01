@@ -5,6 +5,7 @@ import { MarketingRenewalsCron } from '../src/modules/marketing/marketing-renewa
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { extractToken, waitForEmail } from './helpers/mailpit';
 import { scopedUser } from './helpers/scoped-user';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
@@ -12,8 +13,7 @@ import { createTestApp } from './helpers/test-app.factory';
 
 import type { INestApplication } from '@nestjs/common';
 
-const isoDate = (daysFromNow: number) =>
-  new Date(Date.now() + daysFromNow * 86_400_000).toISOString().slice(0, 10);
+const isoDate = (daysFromNow: number) => madridToday(daysFromNow);
 
 /**
  * Revisión de Marketing (PR 2): canales, rendimiento, anuncios y renovaciones.

@@ -3,6 +3,7 @@ import request from 'supertest';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice, ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
+import { madridYearMonthParts } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -33,9 +34,8 @@ describe('Informes fiscales (libro IVA + 303 + 347) (e2e)', () => {
     });
     await request(app.getHttpServer()).post(`/invoices/${invoiceId}/issue`).set(auth).expect(200);
 
-    const now = new Date();
-    const year = now.getUTCFullYear();
-    const quarter = Math.floor(now.getUTCMonth() / 3) + 1;
+    const { year, month } = madridYearMonthParts();
+    const quarter = Math.floor((month - 1) / 3) + 1;
 
     // --- Libro de IVA emitido ---
     const book = await request(app.getHttpServer())
@@ -98,8 +98,7 @@ describe('Informes fiscales (libro IVA + 303 + 347) (e2e)', () => {
     const invoiceId = created.body.id as string;
     await request(app.getHttpServer()).post(`/invoices/${invoiceId}/issue`).set(auth).expect(200);
 
-    const now = new Date();
-    const year = now.getUTCFullYear();
+    const { year } = madridYearMonthParts();
 
     const res = await request(app.getHttpServer())
       .get(`/fiscal/accounting-export?from=${year}-01-01&to=${year}-12-31`)

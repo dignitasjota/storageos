@@ -8,6 +8,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridDate, madridYearMonth } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -77,10 +78,8 @@ describe('Mejoras de Analítica (e2e)', () => {
     // Una factura vencida de A y otra cobrada a los 10 días.
     const tenant = await db.tenant.findUniqueOrThrow({ where: { slug: owner.slug } });
     const seriesId = await ensureDefaultSeries(app, owner.accessToken);
-    const today = new Date();
-    const issue = new Date(
-      Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()) - 40 * DAY,
-    );
+    // Días en hora de Madrid, como los cuenta el API.
+    const issue = madridDate(-40);
     const base = {
       tenantId: tenant.id,
       seriesId,
@@ -210,7 +209,7 @@ describe('Mejoras de Analítica (e2e)', () => {
     });
 
     // Resumen del mes en PDF: las cifras del mes frente al anterior.
-    const ym = today.toISOString().slice(0, 7);
+    const ym = madridYearMonth();
     const result = await app.get(AnalyticsMonthGenerator).run({
       tenantId: tenant.id,
       params: { month: ym },
