@@ -381,7 +381,13 @@ model Tenant {
   anonymizeScheduledBy         String?               @map("anonymize_scheduled_by") @db.Uuid
   /// Salida de la prueba (a pago, a Free o de baja). La pone un disparador en SQL.
   trialEndedAt                 DateTime?             @map("trial_ended_at") @db.Timestamptz(6)
+  /// Espejo del antiguo interruptor: verdadero cuando `twoFactorScope` cubre a
+  /// propietarios y gestores. Manda `twoFactorScope`.
   requireTwoFactorForManagers  Boolean               @default(false) @map("require_two_factor_for_managers")
+  /// A quién se exige la verificación en dos pasos: none | managers | all.
+  twoFactorScope               String                @default("none") @map("two_factor_scope")
+  /// Roles a medida a los que también se exige.
+  twoFactorRequiredRoleIds     String[]              @default([]) @map("two_factor_required_role_ids") @db.Uuid
   /// Si true, al emitir una factura se intenta cobrar automaticamente al
   /// metodo de pago predeterminado del cliente (cola BullMQ `payments`).
   autoChargeOnIssue            Boolean               @default(false) @map("auto_charge_on_issue")
@@ -532,6 +538,9 @@ model Tenant {
   /// Textos legales propios de la web (`legalNotice`, `privacy`, `cookies`, Markdown).
   /// Vacío = se generan con los datos de facturación del tenant.
   webLegal                     Json                  @default("{}") @map("web_legal")
+  /// Último cambio de lo que enseña su web (ajustes, marca, textos, FAQ, zonas):
+  /// el `lastmod` del sitemap de su dominio (SEO web M11). null = sin cambios guardados.
+  webContentUpdatedAt          DateTime?             @map("web_content_updated_at") @db.Timestamptz(6)
   /// SEO técnico de la web pública (`/s/<slug>`), sin gating por `web_premium`
   /// (es la base de cualquier plan): contenido de la etiqueta HTML de
   /// verificación de Google Search Console + Measurement ID de Google

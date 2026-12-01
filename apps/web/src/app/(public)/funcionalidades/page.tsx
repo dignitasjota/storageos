@@ -7,6 +7,7 @@ import {
   JsonLd,
   breadcrumbLd,
 } from '@/components/marketing/blocks';
+import { LinkedText } from '@/components/marketing/linked-text';
 import { MarketingPageGrid } from '@/components/marketing/marketing-page';
 import { StickyMobileCta } from '@/components/marketing/sticky-cta';
 import { PlatformAttribution } from '@/components/public/platform-attribution';
@@ -50,8 +51,7 @@ export default function FeaturesIndexPage() {
             Funcionalidades del software de gestión de trasteros
           </h1>
           <p className="mt-4 text-lg text-muted-foreground">
-            Todo lo que necesita un negocio de self-storage, de la reserva al cobro, en un solo
-            programa en la nube.
+            <LinkedText text="Todo lo que necesita un negocio de self-storage, de la reserva al cobro, en un solo [programa para gestionar trasteros](/) en la nube. Mira qué incluye cada [plan](/precios)." />
           </p>
         </div>
         <div className="mt-10">

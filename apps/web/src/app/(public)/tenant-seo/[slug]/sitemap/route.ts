@@ -12,6 +12,11 @@ import { tenantSeoEntry, tenantSeoLanding } from '../shared';
  * sus locales y su blog con las direcciones de su dominio (ver `shared.ts`).
  * Solo lleva la versión inglesa (`hreflang`) de lo que está traducido (D6): el
  * blog y las páginas de zona con texto propio del negocio, sin ella.
+ *
+ * `lastmod` (SEO web M11): la fecha en que cambió lo que enseña cada página,
+ * que calcula el API (`entry.lastmods`). No se usa la del despliegue: cambiaría
+ * todas las webs de todos los negocios cada vez que se publica código. Con un
+ * API anterior, la fecha del negocio de siempre.
  */
 export async function GET(
   _req: Request,
@@ -21,13 +26,12 @@ export async function GET(
   const entry = await tenantSeoEntry(slug);
   if (!entry?.customDomain) return new Response('Not found', { status: 404 });
   const base = `https://${entry.customDomain}`;
-  const lastmod = entry.updatedAt;
+  const lastmod = entry.lastmods?.site ?? entry.updatedAt;
+  const dates = entry.lastmods;
   const posts =
     entry.blogPosts ?? entry.blogPostSlugs.map((slug) => ({ slug, updatedAt: entry.updatedAt }));
-  const latestPost = posts.reduce(
-    (max, p) => (p.updatedAt > max ? p.updatedAt : max),
-    entry.updatedAt,
-  );
+  // El índice del blog cambia cuando cambia alguna de sus entradas.
+  const latestPost = posts.reduce((max, p) => (p.updatedAt > max ? p.updatedAt : max), '');
   const withEn = (path: string) => ({
     es: `${base}${path}`,
     en: `${base}/l/en${path === '/' ? '' : path}`,
@@ -42,19 +46,19 @@ export async function GET(
     { loc: `${base}/`, lastmod, priority: 1, alternates: withEn('/') },
     ...LANDING_SECTION_PATHS.map((p) => ({
       loc: `${base}/${p}`,
-      lastmod,
+      lastmod: p === 'contacto' ? (dates?.contact ?? lastmod) : lastmod,
       priority: 0.8,
       alternates: withEn(`/${p}`),
     })),
     ...entry.facilitySlugs.map((f) => ({
       loc: `${base}/${encodeURIComponent(f)}`,
-      lastmod,
+      lastmod: dates?.facilities[f] ?? lastmod,
       priority: 0.8,
       alternates: withEn(`/${encodeURIComponent(f)}`),
     })),
     ...(entry.citySlugs ?? []).map((c) => ({
       loc: `${base}/trasteros-en-${encodeURIComponent(c)}`,
-      lastmod,
+      lastmod: dates?.cities[c] ?? lastmod,
       priority: 0.8,
       ...(cityTranslated(c)
         ? { alternates: withEn(`/trasteros-en-${encodeURIComponent(c)}`) }
@@ -64,7 +68,7 @@ export async function GET(
       loc: (entry.promoShortSlugs ?? []).includes(p)
         ? `${base}/${encodeURIComponent(p)}`
         : `${base}/promo/${encodeURIComponent(p)}`,
-      lastmod,
+      lastmod: dates?.promos[p] ?? lastmod,
       priority: 0.7,
     })),
     ...(posts.length > 0 ? [{ loc: `${base}/blog`, lastmod: latestPost, priority: 0.6 }] : []),

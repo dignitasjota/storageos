@@ -14,7 +14,7 @@ const ADMIN_URL =
   'postgresql://storageos:storageos@localhost:5433/storageos?schema=public';
 
 /**
- * Activa el flag `requireTwoFactorForManagers` para un tenant. Lo hacemos
+ * Activa la regla «propietarios y gestores» para un tenant. Lo hacemos
  * por SQL directo (cliente admin) para evitar tener que crear un segundo
  * owner solo para mutar el flag desde el endpoint.
  */
@@ -23,7 +23,7 @@ async function setForce2faFlag(tenantId: string, value: boolean): Promise<void> 
   try {
     await admin.tenant.update({
       where: { id: tenantId },
-      data: { requireTwoFactorForManagers: value },
+      data: { requireTwoFactorForManagers: value, twoFactorScope: value ? 'managers' : 'none' },
     });
   } finally {
     await admin.$disconnect();

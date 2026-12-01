@@ -409,38 +409,22 @@ Automatiza los tres pasos imperativos del arranque:
 
 ---
 
-## 6C. Despliegue automático en cada merge (webhook de Portainer)
+## 6C. Redespliegue tras cada merge (manual en Portainer)
 
-Para no tener que entrar a Portainer a redeplegar a mano tras cada merge a
-`main`, hay un workflow de GitHub Actions (`.github/workflows/deploy.yml`) que
-dispara un **webhook de redeploy** del stack **cuando «Imágenes Docker (GHCR)»
-termina bien** (es decir, con las tres imágenes nuevas ya subidas). Portainer
-las descarga y vuelve a arrancar los contenedores; no compila nada.
+Desde la #1041 **no hay redespliegue automático**: se quitó el workflow
+`.github/workflows/deploy.yml` y el secreto `PORTAINER_WEBHOOK_URL` ya no se usa
+(si sigue guardado en GitHub, se puede borrar).
 
-`main` está protegida (solo avanza con los 4 checks en verde), así que cuando el
-workflow se dispara el código ya pasó CI + E2E.
+Cada merge a `main` sigue compilando y subiendo las imágenes
+(«Imágenes Docker (GHCR)», `images.yml`). Para ponerlas en producción:
 
-### Configuración (una sola vez)
-
-1. **Crea el webhook en Portainer**: abre el **stack** → pestaña/sección
-   **Webhooks** → **Create stack webhook** (o, en versiones nuevas, el icono de
-   webhook junto a "Update the stack"). Copia la URL, con forma
-   `https://<tu-portainer>/api/stacks/webhooks/<uuid>`.
-2. **Guarda la URL en GitHub**: repo → **Settings → Secrets and variables →
-   Actions → New repository secret**:
-   - Name: `PORTAINER_WEBHOOK_URL`
-   - Value: la URL del paso 1.
-3. Listo. En el próximo merge a `main`, cuando terminen las imágenes, el job
-   **Deploy (Portainer)** hará `POST` a esa URL y Portainer redeplegará. Sin el secret, el workflow no falla:
-   registra un aviso y termina (no-op), así que puedes mergear este cambio antes
-   de configurarlo.
-
-### Verificación
-
-- Tras un merge, en GitHub → pestaña **Actions** → workflow **Deploy
-  (Portainer)** debe salir en verde con "✅ Redeploy disparado".
-- En Portainer, el stack debe mostrar un redeploy reciente; cuando termine,
-  recarga el panel con **Ctrl/Cmd + Shift + R**.
+1. En GitHub → **Actions**, comprueba que «Imágenes Docker (GHCR)» terminó en
+   verde para el commit que quieres desplegar.
+2. En Portainer, abre el **stack** → **Update the stack** con **Re-pull image**
+   activado (las imágenes van con `pull_policy: always`). Portainer descarga
+   las imágenes nuevas y reinicia los contenedores; no compila nada.
+3. Las migraciones se aplican solas al arrancar el API.
+4. Recarga el panel con **Ctrl/Cmd + Shift + R**.
 
 ### Si el web sigue saliendo viejo
 
@@ -3974,6 +3958,24 @@ Cuatro cálculos del API usaban el día o el mes en UTC donde el resto del siste
 
 **No hay que tocar nada**: sin migración ni variables. Se despliegan el API y el worker como siempre.
 
+## 232. Webs: `lastmod` real en los sitemaps de los negocios y «En qué plan está» en trasteros.pro
+
+M11 (parte de las webs de los negocios) y M8 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`). **Una migración (se aplica sola), sin variables nuevas y nada que tocar en Portainer**: redesplegar api, worker y web.
+
+- **Migración `20270409100000_tenant_web_content_updated_at`**: `tenants.web_content_updated_at`, la fecha del último cambio de lo que enseña la web de cada negocio. Se rellena con `updated_at` (lo único que se sabía); a partir de ahí la marcan los ajustes de la web, la marca (color, logo, dominio), el nombre y el contacto, el favicon, las fotos de la portada, borrar una pregunta frecuente o una página de zona y, en el panel admin, la página de ciudad con un solo local.
+- **`lastmod` de `https://<dominio>/sitemap.xml`** (`GET /public/landing/sitemap` → `lastmods` de cada negocio): portada y `/precios`, la web más sus locales (también los borrados o apagados), sus trasteros (precio y disponibilidad) y sus tamaños; `/contacto`, la web y los datos de los locales; la ficha de cada local, la suya, la de sus trasteros y la de los tamaños; las ciudades y zonas, su texto propio y sus locales; las landings, la suya; el blog, cada entrada. Antes todas llevaban `tenants.updated_at`, que cambia con cualquier tarea (informes, avisos…). No se usa la fecha del despliegue (lo hace el sitemap de trasteros.pro): cambiaría todas las webs de todos los negocios cada vez que se publica código. Los textos legales no van en el sitemap (siempre `noindex`) y `/s/<slug>` tampoco (D4), así que no llevan fecha.
+- **trasteros.pro, páginas de funcionalidades y soluciones**: bloque «En qué plan está» antes de las preguntas, sacado del catálogo público de planes (sus funciones, panel admin → Planes) y de los complementos (`featureAvailability` en shared): qué planes lo incluyen y en cuáles es complemento y por cuánto. Si el API no responde, no sale (mejor nada que un plan equivocado). Capturas de las que ya había en 11 de las 12 páginas, con texto alternativo propio de cada una (la de viviendas no tiene ninguna que encaje). Enlaces internos dentro del texto con la marca `[texto](/ruta)` (solo rutas internas) y, en `/funcionalidades`, a la portada y a `/precios`.
+
+**Qué comprobar tras desplegar**:
+
+1. `https://guardalobox.es/sitemap.xml`: cada URL con su `lastmod` y sin que cambie al recargar. Cambiar algo de la web en el panel (Configuración → Web) y, tras una hora (caché del sitemap), la portada, los locales y el contacto llevan la fecha nueva; cambiar el precio de un trastero de un local cambia su ficha, la portada y `/precios`, no el contacto.
+2. En trasteros.pro, `/funcionalidades/control-de-accesos` y `/soluciones/operadores-self-storage`: el bloque «En qué plan está» dice lo mismo que la tabla de `/precios`; cambiar las funciones de un plan en el panel admin lo cambia también aquí (al minuto).
+3. Las capturas nuevas (cobros, accesos, contratos, impagos, web, administradores) se ven bien en escritorio y móvil, y los enlaces del texto llevan a su página.
+
+**Rollback**: revertir los commits y redesplegar. La columna nueva puede quedarse (nadie más la usa).
+
+Subir o quitar la imagen para redes de un negocio (#1056) también marca `web_content_updated_at`. **Pendiente**: una captura para viviendas (no hay ninguna que encaje).
+
 ## 233. Fechas del negocio en hora de Madrid: los tres casos pendientes
 
 Lo que quedó apuntado en el apartado 231:
@@ -3997,6 +3999,26 @@ Desde la ficha de un propietario → «Liquidación»:
 **Comprobar tras desplegar**: en un negocio con propietarios, descargar el PDF y el Excel de una liquidación; enviarla y abrir el enlace del correo sin sesión; emitir la factura de honorarios y ver que aparece en Facturas (cobrada, a nombre del propietario) y que el propietario no aparece en Inquilinos.
 
 **Para la asesoría**: (1) que la factura de honorarios se dé por cobrada por compensación con la liquidación (forma de pago «otro»); (2) si algún propietario es persona física que actúa como empresario y debe retener IRPF sobre los honorarios (hoy la factura no lleva retención); (3) el tipo de IVA (21 %) de los honorarios de administración.
+
+## 236. Verificación en dos pasos obligatoria para más roles
+
+Hasta ahora el negocio solo podía exigir la verificación en dos pasos a propietarios y gestores (un interruptor). Ahora, en **Configuración → Seguridad**, el propietario elige:
+
+- **A nadie**, **a propietarios y gestores** (lo de antes) o **a todo el equipo**.
+- Y además, **roles a medida concretos** (por ejemplo, «Cobros»): quien tenga uno de ellos también tendrá que activarla. Con «A todo el equipo» no hace falta elegir roles.
+
+Funciona igual que antes: quien esté incluido y no la tenga la activa al entrar (enrolment forzoso) o, si ya estaba dentro, al renovarse la sesión; mientras la regla se lo exija no puede quitársela. «Propietarios y gestores» incluye a quien tenga el rol de propietario o gestor y también a quien tenga un rol a medida cuyo rol base sea propietario o gestor (por ejemplo, un «Encargado» con base gestor), sin tener que marcarlo; los roles a medida marcados se suman a cualquiera de las opciones. No hay plazo de gracia (tampoco lo había). En **Usuarios**, la columna «Dos pasos» y el aviso de arriba marcan a quien la regla nueva se la exige y aún no la tiene. Solo el **propietario** puede cambiarla (un rol a medida con `settings:manage` recibe 403 `owner_only`) y queda en el registro de actividad.
+
+**Migración** `20270421100000_two_factor_policy` (se aplica sola al arrancar el API): añade `tenants.two_factor_scope` (`none`|`managers`|`all`, por defecto `none`) y `tenants.two_factor_required_role_ids` (`UUID[]`). **Conserva lo que había**: los negocios con el interruptor activo pasan a «propietarios y gestores». La columna antigua `require_two_factor_for_managers` se queda como espejo (verdadera cuando la regla cubre a propietarios y gestores) para poder volver a una imagen anterior sin perder la regla; el API ya no la lee.
+
+**Compatibilidad del API**: `GET/PATCH /settings/tenant/security` siguen aceptando y devolviendo `requireTwoFactorForManagers` (ver `docs/API.md`).
+
+**No hay que tocar nada más**: sin variables nuevas. Se despliegan el API y la web.
+
+### Rollback
+
+- Código: revertir la PR. La imagen anterior lee la columna antigua, que sigue al día: los negocios con «propietarios y gestores» o «todo el equipo» quedarían con la regla de propietarios y gestores; lo de los roles a medida dejaría de aplicarse.
+- Base de datos: no hace falta tocar nada. Para quitarlo del todo, una migración nueva con `ALTER TABLE tenants DROP CONSTRAINT tenants_two_factor_scope_check, DROP COLUMN two_factor_scope, DROP COLUMN two_factor_required_role_ids` (nunca editar la migración ya aplicada).
 
 ## 237. Franjas horarias de acceso hasta las 24:00
 

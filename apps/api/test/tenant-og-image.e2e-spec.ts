@@ -1,3 +1,4 @@
+import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
@@ -6,12 +7,17 @@ import { createTestApp } from './helpers/test-app.factory';
 
 import type { INestApplication } from '@nestjs/common';
 
+const ADMIN_URL =
+  process.env.DATABASE_ADMIN_URL ??
+  'postgresql://storageos:storageos@localhost:5433/storageos?schema=public';
+
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
 const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
 
 /** Imagen para redes (Open Graph) de la web del tenant (SEO web F9). */
 describe('Imagen para redes de la web del tenant (e2e)', () => {
   let app: INestApplication;
+  const db = new PrismaClient({ datasources: { db: { url: ADMIN_URL } } });
 
   beforeAll(async () => {
     await cleanupTestTenants();
@@ -21,6 +27,7 @@ describe('Imagen para redes de la web del tenant (e2e)', () => {
   afterAll(async () => {
     await app.close();
     await cleanupTestTenants();
+    await db.$disconnect();
   });
 
   const http = () => request(app.getHttpServer());
@@ -51,9 +58,16 @@ describe('Imagen para redes de la web del tenant (e2e)', () => {
     const key = await upload(auth, 'image/jpeg', JPG);
     expect(key.startsWith(`${owner.tenantId}/og-image/`)).toBe(true);
     expect(key.endsWith('.jpg')).toBe(true);
+    const changedAt = () =>
+      db.tenant
+        .findUniqueOrThrow({ where: { id: owner.tenantId }, select: { webContentUpdatedAt: true } })
+        .then((t) => t.webContentUpdatedAt?.getTime() ?? 0);
+    const before = await changedAt();
     const set = await http().put('/settings/tenant/branding/og-image').set(auth).send({ key });
     expect(set.status).toBe(200);
     expect(set.body.ogImageUrl).toContain(key);
+    // Cambia la web: el sitemap debe llevar la fecha nueva (M11).
+    expect(await changedAt()).toBeGreaterThan(before);
 
     // PNG también vale; la anterior se sustituye.
     const pngKey = await upload(auth, 'image/png', PNG);

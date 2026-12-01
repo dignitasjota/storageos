@@ -324,6 +324,11 @@ export class AreaPagesService {
     const row = await this.prisma.withTenant(async (tx) => {
       const found = await this.findOrThrow(tx, tenantId, id);
       await tx.webAreaPage.delete({ where: { id } });
+      // La portada enlaza sus zonas: quitar una cambia la web (lastmod, SEO M11).
+      await tx.tenant.update({
+        where: { id: tenantId },
+        data: { webContentUpdatedAt: new Date() },
+      });
       return found;
     }, tenantId);
     await this.audit.write({

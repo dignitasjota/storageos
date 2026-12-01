@@ -862,14 +862,25 @@
     },
     "policy": {
       "title": "Verificación en dos pasos obligatoria",
-      "description": "Exige la verificación en dos pasos a los propietarios y gestores de tu empresa.",
-      "detail": "Con la regla activada, los propietarios y gestores que aún no tengan la verificación en dos pasos tendrán que activarla para seguir usando el panel: se les pedirá al entrar y, si ya estaban dentro, en unos minutos, cuando se renueve su sesión. Mientras la regla esté activada, no podrán quitársela. Al resto del equipo no le afecta.",
+      "description": "Elige a quién de tu equipo se le exige la verificación en dos pasos.",
+      "detail": "Quien esté incluido y aún no la tenga tendrá que activarla para seguir usando el panel: se le pedirá al entrar y, si ya estaba dentro, en unos minutos, cuando se renueve su sesión. Mientras la regla se lo exija, no podrá quitársela.",
       "on": "Activada",
       "off": "Desactivada",
-      "enableCta": "Activar la regla",
-      "disableCta": "Desactivar la regla",
-      "enabledNotice": "Regla activada. Los propietarios y gestores sin verificación en dos pasos tendrán que activarla.",
-      "disabledNotice": "Regla desactivada."
+      "scopeLabel": "¿A quién se le exige?",
+      "scopeNone": "A nadie",
+      "scopeNoneHint": "Cada persona decide si la activa en su perfil.",
+      "scopeManagers": "A propietarios y gestores",
+      "scopeManagersHint": "Quien tiene el rol de propietario o de gestor.",
+      "scopeAll": "A todo el equipo",
+      "scopeAllHint": "Todas las personas con acceso al panel, sea cual sea su rol.",
+      "rolesLabel": "Además, a quien tenga estos roles a medida",
+      "rolesHint": "Útil, por ejemplo, para exigirla a quien cobra o ve los datos de los inquilinos.",
+      "rolesEmpty": "No tienes roles a medida. Puedes crearlos en «Roles».",
+      "rolesAll": "Con «A todo el equipo» ya se exige a todos los roles.",
+      "ownerOnly": "Solo el propietario puede cambiar esta regla.",
+      "save": "Guardar",
+      "saved": "Regla guardada.",
+      "summary": "Ahora se exige a: {who}."
     }
   },
   "enrolment": {

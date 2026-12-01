@@ -16,8 +16,8 @@ interface EnrolmentPageProps {
 
 /**
  * Pagina publica para el enrolment 2FA forzoso. Se renderiza cuando el
- * tenant tiene `requireTwoFactorForManagers=true` y el usuario (owner|manager)
- * intenta hacer login sin tener 2FA configurado.
+ * negocio exige la verificación en dos pasos a esta persona (propietarios y
+ * gestores, todo el equipo o su rol a medida) e intenta entrar sin tenerla.
  *
  * No tiene `JwtAuthGuard`: la autenticacion la aporta el `enrolmentToken`
  * de la URL, que el backend valido al emitirlo en el login.

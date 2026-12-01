@@ -4,6 +4,7 @@ import type { Metadata } from 'next';
 
 import { MarketingPageView, marketingMetadata } from '@/components/marketing/marketing-page';
 import { SOLUTION_PAGES, findMarketingPage } from '@/lib/marketing/pages';
+import { fetchPublicPlans } from '@/lib/platform-plans';
 
 export function generateStaticParams() {
   return SOLUTION_PAGES.map((p) => ({ slug: p.slug }));
@@ -23,5 +24,6 @@ export async function generateMetadata({
 export default async function SolutionPage({ params }: { params: Promise<{ slug: string }> }) {
   const page = findMarketingPage('solution', (await params).slug);
   if (!page) notFound();
-  return <MarketingPageView page={page} />;
+  // «En qué plan está» sale del catálogo público de planes (SEO web M8).
+  return <MarketingPageView page={page} plans={await fetchPublicPlans()} />;
 }

@@ -154,7 +154,8 @@ export class TenantSettingsController {
   }
 
   /**
-   * Activa o desactiva la obligacion de 2FA para owners y managers.
+   * Elige a quién exige el negocio la verificación en dos pasos (solo el
+   * propietario: lo comprueba el servicio).
    *
    * Importante: al activar el flag NO se cierran sesiones existentes. Los
    * usuarios sin 2FA que ya estuvieran logueados pueden seguir trabajando
@@ -171,6 +172,7 @@ export class TenantSettingsController {
     return this.settings.updateSecurity({
       tenantId: user.tenantId,
       actorUserId: user.sub,
+      actorRole: user.role,
       input,
       meta: extractMeta(req),
     });
