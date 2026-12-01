@@ -490,6 +490,8 @@ export class CampaignsService {
     }
     if (segment.locale) and.push({ locale: segment.locale });
     if (segment.excludeDebtors) and.push(noDebtWhere());
+    // Los propietarios (clientes de las facturas de honorarios) no son inquilinos.
+    and.push({ ownerId: null });
 
     const customers = await this.prisma.withTenant(
       (tx) =>

@@ -1,4 +1,10 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   NON_CASH_PAYMENT_METHODS,
   OWNER_FEE_VAT_PCT,
@@ -8,7 +14,8 @@ import {
 } from '@storageos/shared';
 
 import { formatEur, zonedDayStart, zonedNextDayStart } from '../../common/format';
-import { addAmounts, subtractAmounts } from '../../common/money';
+import { addAmounts, subtractAmounts, toCents } from '../../common/money';
+import { ownerStatementKey, ownerStatementPdfUrl } from '../../common/owner-statement-token';
 import { escapeHtml, tenantEmailShell } from '../../common/tenant-email-layout';
 import { AuditService } from '../auth/audit.service';
 import { PrismaService } from '../database/prisma.service';
@@ -16,7 +23,20 @@ import { EmailService } from '../email/email.service';
 
 import { OwnersService } from './owners.service';
 
+import type { Env } from '../../config/env.schema';
 import type { OwnerStatement, Prisma } from '@storageos/database';
+
+/** La liquidación guardada con su factura de honorarios (si la hay). */
+type StatementRow = OwnerStatement & {
+  feeInvoice: { id: string; invoiceNumber: string; total: Prisma.Decimal; status: string } | null;
+};
+
+/** Una factura de honorarios en estos estados ya no cuenta (se puede emitir otra). */
+export const VOID_INVOICE_STATUSES = new Set(['cancelled', 'rectified']);
+
+const FEE_INVOICE_SELECT = {
+  feeInvoice: { select: { id: true, invoiceNumber: true, total: true, status: true } },
+} as const;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const day = (d: Date) => d.toISOString().slice(0, 10);
@@ -65,6 +85,7 @@ export class OwnerStatementsService {
     private readonly owners: OwnersService,
     private readonly email: EmailService,
     private readonly audit: AuditService,
+    private readonly config: ConfigService<Env, true>,
   ) {}
 
   async compute(
@@ -223,6 +244,7 @@ export class OwnerStatementsService {
       expenseLines,
       sentAt: null,
       sentTo: null,
+      feeInvoice: null,
     };
   }
 
@@ -241,6 +263,32 @@ export class OwnerStatementsService {
       throw new BadRequestException({
         code: 'owner_without_email',
         message: 'Pon el email del propietario para enviarle la liquidación',
+      });
+    }
+    // Con la factura de honorarios ya emitida, recalcular la liquidación con
+    // otros honorarios dejaría la factura descuadrada: hay que anularla o
+    // rectificarla antes.
+    const previous = await this.prisma.withTenant(
+      (tx) =>
+        tx.ownerStatement.findFirst({
+          where: {
+            ownerId: args.ownerId,
+            periodStart: new Date(`${args.from}T00:00:00.000Z`),
+            periodEnd: new Date(`${args.to}T00:00:00.000Z`),
+          },
+          include: FEE_INVOICE_SELECT,
+        }),
+      args.tenantId,
+    );
+    if (
+      previous?.feeInvoice &&
+      !VOID_INVOICE_STATUSES.has(previous.feeInvoice.status) &&
+      (toCents(Number(previous.feeBase)) !== toCents(dto.feeBase) ||
+        toCents(Number(previous.feeVat)) !== toCents(dto.feeVat))
+    ) {
+      throw new ConflictException({
+        code: 'statement_fee_invoiced',
+        message: `Esta liquidación ya tiene su factura de honorarios (${previous.feeInvoice.invoiceNumber}) y los honorarios han cambiado: anula o rectifica la factura antes de volver a guardarla`,
       });
     }
     const detail: Detail = {
@@ -279,6 +327,7 @@ export class OwnerStatementsService {
             ...values,
           },
           update: values,
+          include: FEE_INVOICE_SELECT,
         }),
       args.tenantId,
     );
@@ -292,7 +341,18 @@ export class OwnerStatementsService {
           }),
         args.tenantId,
       );
-      const { subject, html, text } = renderStatementEmail(dto, tenant.name);
+      // El correo no admite adjuntos: lleva un enlace firmado al PDF.
+      const pdfUrl = ownerStatementPdfUrl(
+        this.config.get('API_BASE_URL', { infer: true }),
+        ownerStatementKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true })),
+        args.tenantId,
+        row.id,
+      );
+      const { subject, html, text } = renderStatementEmail(
+        { ...dto, feeInvoice: this.toDto(row, owner).feeInvoice },
+        tenant.name,
+        pdfUrl,
+      );
       await this.email.sendRendered({
         to: owner.email,
         tenantId: args.tenantId,
@@ -309,6 +369,7 @@ export class OwnerStatementsService {
           tx.ownerStatement.update({
             where: { id: row.id },
             data: { sentAt: new Date(), sentTo: owner.email },
+            include: FEE_INVOICE_SELECT,
           }),
         args.tenantId,
       );
@@ -332,14 +393,39 @@ export class OwnerStatementsService {
           where: { ownerId },
           orderBy: { periodStart: 'desc' },
           take: 36,
+          include: FEE_INVOICE_SELECT,
         }),
       tenantId,
     );
     return rows.map((r) => this.toDto(r, owner));
   }
 
-  private toDto(
-    r: OwnerStatement,
+  /** Una liquidación guardada del propietario (404 si no es suya). */
+  async findSaved(
+    tenantId: string,
+    ownerId: string,
+    statementId: string,
+  ): Promise<OwnerStatementDto> {
+    const owner = await this.owners.findOrThrow(tenantId, ownerId);
+    const row = await this.prisma.withTenant(
+      (tx) =>
+        tx.ownerStatement.findFirst({
+          where: { id: statementId, ownerId },
+          include: FEE_INVOICE_SELECT,
+        }),
+      tenantId,
+    );
+    if (!row) {
+      throw new NotFoundException({
+        code: 'statement_not_found',
+        message: 'Liquidación no encontrada',
+      });
+    }
+    return this.toDto(row, owner);
+  }
+
+  toDto(
+    r: StatementRow,
     owner: { legalName: string; taxId: string; ibanLast4: string | null },
   ): OwnerStatementDto {
     const d = r.detail as unknown as Detail;
@@ -365,6 +451,14 @@ export class OwnerStatementsService {
       expenseLines: d.expenseLines,
       sentAt: r.sentAt?.toISOString() ?? null,
       sentTo: r.sentTo,
+      feeInvoice: r.feeInvoice
+        ? {
+            id: r.feeInvoice.id,
+            invoiceNumber: r.feeInvoice.invoiceNumber,
+            total: Number(r.feeInvoice.total),
+            status: r.feeInvoice.status,
+          }
+        : null,
     };
   }
 }
@@ -373,6 +467,8 @@ export class OwnerStatementsService {
 export function renderStatementEmail(
   s: OwnerStatementDto,
   tenantName: string,
+  /** Enlace firmado al PDF (el correo no lleva adjuntos). */
+  pdfUrl?: string,
 ): { subject: string; html: string; text: string } {
   const eur = (n: number) => formatEur(n);
   const period = `${s.periodStart.split('-').reverse().join('/')} – ${s.periodEnd.split('-').reverse().join('/')}`;
@@ -412,6 +508,7 @@ export function renderStatementEmail(
     `<p>Hola, ${escapeHtml(s.ownerName)}:</p>`,
     `<p>Te enviamos la liquidación de tus inmuebles del periodo ${escapeHtml(period)}.</p>`,
     `<table style="border-collapse:collapse;font-size:14px">${table}</table>`,
+    pdfUrl ? `<p><a href="${escapeHtml(pdfUrl)}">Descargar la liquidación en PDF</a></p>` : '',
     s.ownerIbanLast4
       ? `<p>Te lo transferimos a tu cuenta terminada en ${escapeHtml(s.ownerIbanLast4)}.</p>`
       : '',
@@ -433,6 +530,7 @@ export function renderStatementEmail(
     `Liquidación del periodo ${period}.`,
     '',
     ...rows.map(([label, amount]) => `${label}: ${eur(amount)}`),
+    ...(pdfUrl ? ['', `Descarga la liquidación en PDF: ${pdfUrl}`] : []),
     ...(s.ownerIbanLast4
       ? ['', `Te lo transferimos a tu cuenta terminada en ${s.ownerIbanLast4}.`]
       : []),

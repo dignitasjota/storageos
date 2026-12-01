@@ -914,6 +914,7 @@ Variable de entorno booleana (default `true`).
 - `invoices.owner_id` e `invoice_series.owner_id` (FK RESTRICT): el propietario es el emisor. La cadena Veri\*Factu es por emisor: índice único `invoices_tenant_chain_seq` sobre `(tenant_id, COALESCE(owner_id, 0…), chain_seq)`.
 - `tenant_aeat_credentials.owner_id`: certificado propio del propietario (si no tiene, se usa el del tenant como representante).
 - **`owner_statements`** (RLS): foto de cada liquidación guardada o enviada (cobrado, devuelto, honorarios + IVA, gastos, retención, neto, pendiente, `detail` jsonb, `sent_at`/`sent_to`); única por propietario y periodo.
+- `owner_statements.fee_invoice_id` (FK a `invoices` SET NULL, índice único parcial) y `customers.owner_id` (FK a `owners` SET NULL, índice único parcial: uno por propietario) (2026-12-01, migración `20270410100000_owner_statement_fee_invoice`): la factura de honorarios del negocio al propietario y el cliente que lo representa. Ese cliente no cuenta como inquilino: fuera de la lista de Inquilinos, del buscador, de las cifras de inquilinos (Analítica y panel admin), de las audiencias de campañas y de los correos automáticos al inquilino.
 
 ### Web de TrasterOS (`20261013100000` – `20261014100000`)
 

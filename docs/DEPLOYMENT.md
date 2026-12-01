@@ -3960,3 +3960,17 @@ Lo que quedó apuntado en el apartado 231:
 - **Renovaciones de los canales de marketing**: «Hoy» y el aviso diario usan la misma constante de 7 días (`MARKETING_RENEWAL_SOON_DAYS`, en `common/marketing/renewal-soon.ts`).
 
 **No hay que tocar nada**: sin migración ni variables. Se despliegan el API y el worker como siempre.
+
+## 235. Plan Administrador v2: liquidación en PDF y Excel y factura de honorarios
+
+Desde la ficha de un propietario → «Liquidación»:
+
+- **PDF y Excel**: la vista previa de un periodo y cada liquidación guardada se descargan en PDF (Puppeteer, como el cierre de caja; se genera al pedirlo, no se guarda) y en Excel (hojas «Liquidación», «Cobros» y «Gastos»), con la marca del negocio (nombre, razón social, NIF y domicilio fiscal, color y logo subido).
+- **Correo de la liquidación**: además del resumen, lleva «Descargar la liquidación en PDF», un enlace firmado sin sesión (`/v1/public/owner-statements/<id>.<firma>/pdf`, no caduca, como el de las facturas). El envío de correos no admite adjuntos.
+- **Factura de honorarios**: botón «Emitir factura de honorarios» en una liquidación guardada. La emite **el negocio** (no el propietario) a un cliente de tipo empresa con los datos fiscales del propietario, que se crea o actualiza solo y **no cuenta como inquilino** (fuera de la lista de Inquilinos, del buscador, de las cifras, de las campañas y de los correos automáticos al inquilino). Base = honorarios de la liquidación, IVA del 21 %, sin local. Sigue el modo de emisión del negocio (en la app con Veri\*Factu o en Holded). Queda **cobrada** («Descontada de la liquidación», forma de pago «otro»): el importe ya se restó de lo transferido. El propietario recibe un correo con el enlace de la factura. Una por liquidación; si se anula o rectifica entera, se puede emitir otra. Con la factura viva, volver a guardar esa liquidación con otros honorarios da 409 (hay que anular o rectificar la factura antes).
+
+**Migración** `20270410100000_owner_statement_fee_invoice` (se aplica sola): `customers.owner_id` y `owner_statements.fee_invoice_id`, las dos con índice único parcial. Sin variables nuevas (usa `API_BASE_URL` y `MASTER_ENCRYPTION_KEY`, ya presentes). Se despliegan el API, el worker y la web.
+
+**Comprobar tras desplegar**: en un negocio con propietarios, descargar el PDF y el Excel de una liquidación; enviarla y abrir el enlace del correo sin sesión; emitir la factura de honorarios y ver que aparece en Facturas (cobrada, a nombre del propietario) y que el propietario no aparece en Inquilinos.
+
+**Para la asesoría**: (1) que la factura de honorarios se dé por cobrada por compensación con la liquidación (forma de pago «otro»); (2) si algún propietario es persona física que actúa como empresario y debe retener IRPF sobre los honorarios (hoy la factura no lleva retención); (3) el tipo de IVA (21 %) de los honorarios de administración.

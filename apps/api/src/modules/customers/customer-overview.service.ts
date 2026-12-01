@@ -101,7 +101,7 @@ export class CustomerOverviewService {
         followups,
       ] = await Promise.all([
         tx.customer.findMany({
-          where: { deletedAt: null, ...customerScopeWhere(scope) },
+          where: { deletedAt: null, ownerId: null, ...customerScopeWhere(scope) },
           select: {
             id: true,
             isTest: true,

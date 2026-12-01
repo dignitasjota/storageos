@@ -102,7 +102,7 @@ export class AdminTrialsOpsService {
       }),
       this.admin.customer.groupBy({
         by: ['tenantId'],
-        where: { ...scope, deletedAt: null, isTest: false },
+        where: { ...scope, deletedAt: null, isTest: false, ownerId: null },
         _count: { _all: true },
       }),
       this.admin.contract.groupBy({
