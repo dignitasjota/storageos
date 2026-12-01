@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { isValidIban, normalizeIban } from '../sepa';
 import { isReservedTenantSlug, RESERVED_TENANT_SLUG_MESSAGE } from '../web/subdomain';
 
+import { TWO_FACTOR_POLICY_MAX_ROLES, TwoFactorPolicyScopeEnum } from './two-factor-policy';
+
 /**
  * Regla de slug: solo minusculas, digitos y guiones simples. Sin guion al
  * inicio o al final, sin guiones consecutivos. Longitud 3-63 (limite de
@@ -175,7 +177,7 @@ export const Challenge2faSchema = z
 export type Challenge2faInput = z.infer<typeof Challenge2faSchema>;
 
 // ============================================================================
-// 2FA enrolment forzoso (politica `requireTwoFactorForManagers`)
+// 2FA enrolment forzoso (regla de 2FA del negocio)
 // ============================================================================
 
 /**
@@ -204,14 +206,31 @@ export type Enrol2faRequiredVerifyInput = z.infer<typeof Enrol2faRequiredVerifyS
 // ============================================================================
 
 /**
- * PATCH /settings/tenant/security — body. Solo rol `owner`. Activa o
- * desactiva la obligacion de 2FA para owners y managers. Al activar NO se
- * cierran sesiones existentes; los usuarios sin 2FA seran redirigidos al
- * enrolment forzoso en su proximo login.
+ * PATCH /settings/tenant/security — body. Solo el propietario. Elige a quién
+ * exige el negocio la verificación en dos pasos: `twoFactorScope` (nadie,
+ * propietarios y gestores, todo el equipo) y, además, roles a medida
+ * concretos (`twoFactorRoleIds`). Se acepta todavía el antiguo
+ * `requireTwoFactorForManagers` (true = propietarios y gestores, false =
+ * nadie; no toca los roles a medida). Al activar NO se cierran sesiones: quien
+ * no la tenga la activará al entrar o al renovarse su sesión.
  */
-export const UpdateTenantSecuritySettingsSchema = z.object({
-  requireTwoFactorForManagers: z.boolean(),
-});
+export const UpdateTenantSecuritySettingsSchema = z
+  .object({
+    requireTwoFactorForManagers: z.boolean().optional(),
+    twoFactorScope: TwoFactorPolicyScopeEnum.optional(),
+    twoFactorRoleIds: z
+      .array(z.string().uuid())
+      .max(TWO_FACTOR_POLICY_MAX_ROLES)
+      .transform((ids) => [...new Set(ids)])
+      .optional(),
+  })
+  .refine(
+    (v) =>
+      v.requireTwoFactorForManagers !== undefined ||
+      v.twoFactorScope !== undefined ||
+      v.twoFactorRoleIds !== undefined,
+    { message: 'Indica a quién se exige la verificación en dos pasos', path: ['twoFactorScope'] },
+  );
 export type UpdateTenantSecuritySettingsInput = z.infer<typeof UpdateTenantSecuritySettingsSchema>;
 
 /** Zona horaria IANA válida (la comprueba el motor de Intl del entorno). */

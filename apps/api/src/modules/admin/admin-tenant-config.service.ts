@@ -1,5 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { describeTwoFactorPolicy, twoFactorPolicyActive } from '@storageos/shared';
 
+import { tenantTwoFactorPolicy } from '../../common/two-factor-policy';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import type {
@@ -319,12 +321,27 @@ export class AdminTenantConfigService {
 
     // --- Seguridad e integraciones ---
     const security: AdminTenantConfigItemDto[] = [];
+    const twoFactorPolicy = tenantTwoFactorPolicy(tenant);
     security.push(
-      tenant.requireTwoFactorForManagers
-        ? on('2FA obligatorio para propietarios y gestores')
+      twoFactorPolicyActive(twoFactorPolicy)
+        ? on(
+            '2FA obligatorio',
+            describeTwoFactorPolicy(
+              twoFactorPolicy,
+              twoFactorPolicy.roleIds.length > 0
+                ? (
+                    await this.admin.tenantRole.findMany({
+                      where: { tenantId, id: { in: [...twoFactorPolicy.roleIds] } },
+                      select: { name: true },
+                      orderBy: { name: 'asc' },
+                    })
+                  ).map((r) => r.name)
+                : [],
+            ),
+          )
         : managers > 0 && users2fa === 0
-          ? warn('2FA obligatorio para propietarios y gestores', 'No (nadie lo usa)')
-          : off('2FA obligatorio para propietarios y gestores', 'No'),
+          ? warn('2FA obligatorio', 'No (nadie lo usa)')
+          : off('2FA obligatorio', 'No'),
     );
     security.push(on('Usuarios con 2FA', `${users2fa}`));
     security.push(

@@ -10,8 +10,10 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
+import { twoFactorRequiredFor } from '@storageos/shared';
 
 import { escapeHtml } from '../../common/tenant-email-layout';
+import { tenantTwoFactorPolicy, TWO_FACTOR_POLICY_SELECT } from '../../common/two-factor-policy';
 import { AuditService } from '../auth/audit.service';
 import { SessionsService } from '../auth/sessions.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -593,7 +595,7 @@ export class UsersService {
     }
     const target = await this.admin.user.findFirst({
       where: { id: args.targetUserId, tenantId: args.tenantId },
-      include: { tenant: { select: { name: true, requireTwoFactorForManagers: true } } },
+      include: { tenant: { select: { name: true, ...TWO_FACTOR_POLICY_SELECT } } },
     });
     if (!target) {
       throw new NotFoundException({ message: 'Usuario no encontrado', code: 'user_not_found' });
@@ -632,9 +634,7 @@ export class UsersService {
       ipAddress: args.meta.ipAddress ?? null,
       userAgent: args.meta.userAgent ?? null,
     });
-    const mustEnrol =
-      target.tenant.requireTwoFactorForManagers &&
-      (target.role === 'owner' || target.role === 'manager');
+    const mustEnrol = twoFactorRequiredFor(tenantTwoFactorPolicy(target.tenant), target);
     const next = mustEnrol
       ? 'Al volver a entrar te pediremos que la actives otra vez con tu móvil nuevo.'
       : 'Puedes volver a activarla cuando quieras en Configuración → Perfil.';

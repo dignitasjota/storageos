@@ -6,8 +6,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { verify as argonVerify } from '@node-rs/argon2';
+import { twoFactorRequiredFor } from '@storageos/shared';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { tenantTwoFactorPolicy, TWO_FACTOR_POLICY_SELECT } from '../../common/two-factor-policy';
 import { AuditService } from '../auth/audit.service';
 import { AuthService, type RequestMeta } from '../auth/auth.service';
 import { TokensService } from '../auth/tokens.service';
@@ -155,20 +157,18 @@ export class TwoFactorService {
         code: 'not_enabled',
       });
     }
-    // Con la política del negocio activa, un propietario o gestor no puede
-    // quitársela: se quedaría fuera del panel en la siguiente renovación.
-    if (user.role === 'owner' || user.role === 'manager') {
-      const tenant = await this.admin.tenant.findUnique({
-        where: { id: user.tenantId },
-        select: { requireTwoFactorForManagers: true },
+    // Si la regla del negocio se la exige, no puede quitársela: se quedaría
+    // fuera del panel en la siguiente renovación.
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: user.tenantId },
+      select: TWO_FACTOR_POLICY_SELECT,
+    });
+    if (tenant && twoFactorRequiredFor(tenantTwoFactorPolicy(tenant), user)) {
+      throw new BadRequestException({
+        message:
+          'Tu empresa exige la verificación en dos pasos a tu rol. Para quitarla, primero el propietario tiene que cambiar esa regla en Configuración → Seguridad.',
+        code: 'two_factor_required_by_policy',
       });
-      if (tenant?.requireTwoFactorForManagers) {
-        throw new BadRequestException({
-          message:
-            'Tu empresa exige la verificación en dos pasos a propietarios y gestores. Para quitarla, primero hay que desactivar esa regla en Configuración → Seguridad.',
-          code: 'two_factor_required_by_policy',
-        });
-      }
     }
     const passwordOk = await argonVerify(user.passwordHash, input.currentPassword);
     if (!passwordOk) {
@@ -312,7 +312,7 @@ export class TwoFactorService {
   /**
    * Inicia el setup 2FA forzoso desde un `enrolmentToken` (publico, sin
    * JwtAuthGuard). El token prueba que el usuario ya supero el password
-   * check del login y es owner|manager bajo politica `requireTwoFactorForManagers`.
+   * check del login y la regla de 2FA del negocio se la exige.
    *
    * Persiste el secret cifrado en `users.two_factor_pending_secret` y
    * devuelve el URI otpauth para el QR + el secret base32 para entrada

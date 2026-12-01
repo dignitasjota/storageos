@@ -97,7 +97,7 @@ export function useChallenge2fa() {
 }
 
 // ============================================================================
-// Enrolment forzoso (politica `requireTwoFactorForManagers`)
+// Enrolment forzoso (regla de 2FA del negocio)
 // ============================================================================
 
 export function useEnrol2faRequiredSetup() {

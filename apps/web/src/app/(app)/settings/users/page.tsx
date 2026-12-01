@@ -1,5 +1,6 @@
 'use client';
 
+import { describeTwoFactorPolicy, twoFactorRequiredFor } from '@storageos/shared';
 import { MoreHorizontal } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
@@ -135,7 +136,7 @@ export default function UsersSettingsPage() {
   async function handleResetTwoFactor(user: UserDetailDto) {
     const ok = await ask({
       title: `¿Quitar la verificación en dos pasos a ${user.fullName}?`,
-      description: requires2fa
+      description: requires2fa(user)
         ? 'Úsalo si ha perdido el móvil. Se cierran sus sesiones y sus códigos de recuperación dejan de valer. Como tu empresa la exige, al volver a entrar tendrá que activarla otra vez. Le avisamos por correo.'
         : 'Úsalo si ha perdido el móvil. Se cierran sus sesiones y sus códigos de recuperación dejan de valer. Podrá volver a activarla en su perfil. Le avisamos por correo.',
       confirmLabel: 'Quitar',
@@ -184,9 +185,14 @@ export default function UsersSettingsPage() {
 
   const canReadSettings = useHasPermission('settings:read');
   const security = useTenantSecuritySettings(canReadSettings);
-  const requires2fa = security.data?.requireTwoFactorForManagers === true;
+  // Regla del negocio: a quién se exige la verificación en dos pasos.
+  const twoFactorPolicy = security.data
+    ? { scope: security.data.twoFactorScope, roleIds: security.data.twoFactorRoleIds }
+    : null;
+  const requires2fa = (u: UserDetailDto) =>
+    !!twoFactorPolicy && twoFactorRequiredFor(twoFactorPolicy, u);
   const missing2fa = (users.data ?? []).filter(
-    (u) => u.isActive && !u.twoFactorEnabled && (u.role === 'owner' || u.role === 'manager'),
+    (u) => u.isActive && !u.twoFactorEnabled && requires2fa(u),
   );
 
   // Sin aceptar: pendientes, caducadas y revocadas a mano en los últimos 30 días
@@ -213,7 +219,7 @@ export default function UsersSettingsPage() {
     return (
       <span
         className={
-          requires2fa && (u.role === 'owner' || u.role === 'manager')
+          requires2fa(u)
             ? 'text-xs font-medium text-amber-700 dark:text-amber-300'
             : 'text-xs text-muted-foreground'
         }
@@ -365,10 +371,14 @@ export default function UsersSettingsPage() {
         </p>
       )}
 
-      {requires2fa && missing2fa.length > 0 && (
+      {twoFactorPolicy && missing2fa.length > 0 && (
         <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-200">
-          Exiges la verificación en dos pasos a propietarios y gestores, pero{' '}
-          {missing2fa.map((u) => u.fullName).join(', ')}{' '}
+          Exiges la verificación en dos pasos a{' '}
+          {describeTwoFactorPolicy(
+            twoFactorPolicy,
+            (security.data?.twoFactorRoles ?? []).map((r) => r.name),
+          )}
+          , pero {missing2fa.map((u) => u.fullName).join(', ')}{' '}
           {missing2fa.length === 1 ? 'aún no la tiene' : 'aún no la tienen'}: tendrán que activarla
           para seguir usando el panel.
         </p>
