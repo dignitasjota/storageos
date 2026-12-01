@@ -38,11 +38,10 @@ según lo que use el cliente.
 
 ## Fase 1 — Imprescindibles para operar (lista roja)
 
-### 1. Despliegue automático en cada merge → `DEPLOYMENT.md §6C`
+### 1. Redespliegue tras cada merge → `DEPLOYMENT.md §6B`
 
-- [ ] Crear un **webhook de redeploy** del stack en Portainer.
-- [ ] Guardar su URL como secret de GitHub Actions: `PORTAINER_WEBHOOK_URL`.
-- [ ] Verificar: un merge a `main` reconstruye y sirve el código nuevo (sin esto, riesgo de servir el frontend viejo por cache del `COPY`).
+- [ ] Desde el 2026-11-29 (#1041) no hay redespliegue automático (se quitó `deploy.yml`): tras cada merge a `main`, cuando termine «Imágenes Docker (GHCR)», pulsar «Update the stack» con «Re-pull image» en Portainer.
+- [ ] Verificar: tras redesplegar, se sirve el código nuevo (las imágenes llevan la etiqueta `sha-<commit>`).
 
 ### 2. Bootstrap: planes + super admin → `DEPLOYMENT.md §7`
 
