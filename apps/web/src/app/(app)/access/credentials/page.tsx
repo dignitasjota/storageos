@@ -2,6 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
+  ACCESS_WINDOW_END_OF_DAY,
   type AccessCredentialDto,
   type AccessCredentialStatusValue,
   type AccessCredentialWithSecretDto,
@@ -14,6 +15,7 @@ import {
   type SuspendCredentialInput,
   SuspendCredentialSchema,
   type UpdateCredentialInput,
+  isValidAccessWindowRange,
 } from '@storageos/shared';
 import { type ColumnDef } from '@tanstack/react-table';
 import {
@@ -135,7 +137,7 @@ function suspendLabel(reason: string): string {
 }
 
 function windowsAreValid(windows: AccessWindow[]): boolean {
-  return windows.every((w) => w.days.length > 0 && w.start < w.end);
+  return windows.every((w) => w.days.length > 0 && isValidAccessWindowRange(w.start, w.end));
 }
 
 /** El alcance elegido, listo para enviar al API. */
@@ -1247,12 +1249,19 @@ function AccessWindowsEditor({
               className="h-9 rounded-md border border-input bg-background px-2 text-sm"
             />
             <span className="text-sm text-muted-foreground">a</span>
-            <input
-              type="time"
-              value={w.end}
-              onChange={(e) => update(i, { end: e.target.value })}
-              className="h-9 rounded-md border border-input bg-background px-2 text-sm"
-            />
+            {w.end === ACCESS_WINDOW_END_OF_DAY ? (
+              // El campo `time` no admite 24:00: se muestra como texto.
+              <span className="flex h-9 items-center rounded-md border border-input bg-muted px-2 text-sm">
+                24:00
+              </span>
+            ) : (
+              <input
+                type="time"
+                value={w.end}
+                onChange={(e) => update(i, { end: e.target.value })}
+                className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+              />
+            )}
             <Button
               type="button"
               variant="ghost"
@@ -1264,10 +1273,19 @@ function AccessWindowsEditor({
               <Trash2 className="size-4" />
             </Button>
           </div>
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Checkbox
+              checked={w.end === ACCESS_WINDOW_END_OF_DAY}
+              onCheckedChange={(v) =>
+                update(i, { end: v === true ? ACCESS_WINDOW_END_OF_DAY : '23:00' })
+              }
+            />
+            Hasta el final del día (24:00)
+          </label>
           {w.days.length === 0 && (
             <p className="text-xs text-destructive">Elige al menos un día.</p>
           )}
-          {w.start >= w.end && (
+          {!isValidAccessWindowRange(w.start, w.end) && (
             <p className="text-xs text-destructive">
               La hora de fin tiene que ser posterior a la de inicio. Para una franja que pasa de
               medianoche, añade dos.

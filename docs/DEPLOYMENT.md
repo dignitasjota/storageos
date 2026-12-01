@@ -4035,3 +4035,12 @@ Funciona igual que antes: quien esté incluido y no la tenga la activa al entrar
 
 - Código: revertir la PR. La imagen anterior lee la columna antigua, que sigue al día: los negocios con «propietarios y gestores» o «todo el equipo» quedarían con la regla de propietarios y gestores; lo de los roles a medida dejaría de aplicarse.
 - Base de datos: no hace falta tocar nada. Para quitarlo del todo, una migración nueva con `ALTER TABLE tenants DROP CONSTRAINT tenants_two_factor_scope_check, DROP COLUMN two_factor_scope, DROP COLUMN two_factor_required_role_ids` (nunca editar la migración ya aplicada).
+
+## 237. Franjas horarias de acceso hasta las 24:00
+
+Las franjas de acceso por credencial son [inicio, fin) y el fin no admitía `24:00`: una franja de «todo el día» (`00:00`–`23:59`) dejaba sin acceso el último minuto. Ahora el fin admite `24:00` (solo como fin) y en Accesos → Credenciales cada franja tiene la casilla «Hasta el final del día (24:00)».
+
+- **Migración** `20270406120000_access_window_end_of_day` (solo datos): las franjas guardadas con fin `23:59` pasan a `24:00`. Se aplica sola al desplegar.
+- El toque de queda del local no cambia: admite cruzar medianoche y `00:00` como fin ya significa «hasta medianoche».
+
+**No hay que tocar nada**: se despliegan el API y la web como siempre.

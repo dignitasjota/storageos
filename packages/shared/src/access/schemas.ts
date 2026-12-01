@@ -55,17 +55,38 @@ export type AccessResultValue = z.infer<typeof AccessResultEnum>;
 const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Hora HH:MM');
 
 /**
+ * Hora de fin que significa «hasta el final del día». Solo vale como fin: la
+ * franja es [inicio, fin) y con `23:59` el último minuto quedaba fuera.
+ */
+export const ACCESS_WINDOW_END_OF_DAY = '24:00';
+
+const HHMM_END = z
+  .string()
+  .regex(/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/, 'Hora HH:MM (o 24:00 para el final del día)');
+
+const hhmmToMin = (hhmm: string): number => {
+  const [h, m] = hhmm.split(':');
+  return Number(h) * 60 + Number(m);
+};
+
+/** ¿El rango [start, end) es válido? `end` admite `24:00` (= 1440 minutos). */
+export function isValidAccessWindowRange(start: string, end: string): boolean {
+  return hhmmToMin(start) < hhmmToMin(end);
+}
+
+/**
  * Una franja horaria permitida para una credencial: días de la semana
  * (0=domingo … 6=sábado) + rango [start, end). No cruza medianoche (para el
- * bloqueo nocturno está el toque de queda del local); `start` < `end`.
+ * bloqueo nocturno está el toque de queda del local); `start` < `end`. El fin
+ * puede ser `24:00` para incluir hasta el último minuto del día.
  */
 export const AccessWindowSchema = z
   .object({
     days: z.array(z.number().int().min(0).max(6)).min(1).max(7),
     start: HHMM,
-    end: HHMM,
+    end: HHMM_END,
   })
-  .refine((v) => v.start < v.end, {
+  .refine((v) => isValidAccessWindowRange(v.start, v.end), {
     message: 'La hora de inicio debe ser anterior a la de fin',
     path: ['end'],
   });
@@ -82,11 +103,6 @@ export function accessWindowsFrom(raw: unknown): AccessWindow[] {
   const parsed = AccessAllowedHoursSchema.safeParse(raw);
   return parsed.success ? parsed.data.windows : [];
 }
-
-const hhmmToMin = (hhmm: string): number => {
-  const [h, m] = hhmm.split(':');
-  return Number(h) * 60 + Number(m);
-};
 
 /**
  * ¿El momento (día 0-6 + minutos desde medianoche) cae dentro de alguna

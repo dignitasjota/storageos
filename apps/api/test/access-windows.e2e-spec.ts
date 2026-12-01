@@ -61,17 +61,17 @@ describe('Ventanas horarias por credencial (e2e)', () => {
     });
     const apiKey = device.body.revealedApiKey as string;
 
-    // Una franja acaba como muy tarde a las 23:59 y el fin no cuenta: de 23:58
-    // a medianoche ninguna puede contener «ahora» (y el día cambiaría entre la
-    // franja y la comprobación). Se espera a que sea el día siguiente.
+    // De 23:58 a medianoche el día puede cambiar entre crear la franja y
+    // comprobarla: se espera a que sea el día siguiente.
     while (nowInMadrid().minutes >= 1438) await new Promise((r) => setTimeout(r, 5_000));
     const { weekday, minutes } = nowInMadrid();
     // Los tests corren a CUALQUIER hora → la franja debe contener "ahora"
     // (start inclusive, end exclusivo). En el borde de medianoche (minuto 0) el
     // start debe poder ser 00:00 → `Math.max(0, ...)` (antes era `max(1, ...)`,
     // que dejaba fuera el minuto 0 y hacía flakear el test a medianoche en CI).
+    // El fin admite 24:00 (1440): a las 23:59 la franja sigue conteniendo "ahora".
     const lo = Math.max(0, minutes - 30);
-    const hi = Math.min(1439, minutes + 30);
+    const hi = Math.min(1440, minutes + 30);
 
     // Credencial con una franja que CUBRE ahora (hoy).
     const inside = await request(app.getHttpServer())
@@ -139,4 +139,55 @@ describe('Ventanas horarias por credencial (e2e)', () => {
       .expect(400);
     // Margen para la espera de antes de medianoche.
   }, 180_000);
+
+  it('admite 24:00 como fin («todo el día») y no como inicio', async () => {
+    const owner = await registerVerifiedUser(app, 'windowseod');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+
+    const facility = await request(app.getHttpServer())
+      .post('/facilities')
+      .set(auth)
+      .send({ name: 'Local Todo el día', country: 'ES' });
+    const customer = await request(app.getHttpServer())
+      .post('/customers')
+      .set(auth)
+      .send({ customerType: 'individual', firstName: 'Todo', lastName: 'Día', country: 'ES' });
+    const device = await request(app.getHttpServer()).post('/access/devices').set(auth).send({
+      facilityId: facility.body.id,
+      type: 'gate',
+      name: 'Puerta',
+      hardwareId: 'win-dev-eod',
+    });
+    const apiKey = device.body.revealedApiKey as string;
+
+    const allDay = await request(app.getHttpServer())
+      .post('/access/credentials')
+      .set(auth)
+      .send({
+        allFacilities: true,
+        customerId: customer.body.id,
+        method: 'pin',
+        allowedHours: {
+          windows: [{ days: [0, 1, 2, 3, 4, 5, 6], start: '00:00', end: '24:00' }],
+        },
+      });
+    expect(allDay.status).toBe(201);
+    expect(allDay.body.allowedHours.windows[0].end).toBe('24:00');
+    const res = await request(app.getHttpServer())
+      .post('/access/verify')
+      .set('X-Device-Key', apiKey)
+      .send({ method: 'pin', credential: allDay.body.revealedSecret, deviceId: 'win-dev-eod' });
+    expect(res.body.allowed).toBe(true);
+
+    await request(app.getHttpServer())
+      .post('/access/credentials')
+      .set(auth)
+      .send({
+        allFacilities: true,
+        customerId: customer.body.id,
+        method: 'pin',
+        allowedHours: { windows: [{ days: [1], start: '24:00', end: '24:00' }] },
+      })
+      .expect(400);
+  });
 });
