@@ -319,6 +319,23 @@ export interface PublicSitemapEntryDto {
   /** Ciudades con página propia (`/trasteros-en-<ciudad>`). */
   citySlugs: string[];
   /**
+   * `lastmod` real de cada página (SEO web M11): la fecha en que cambió lo que
+   * enseña (ajustes y textos de la web, locales, trasteros, tamaños, preguntas
+   * frecuentes, zonas), nunca la de la petición. Falta si el API es anterior.
+   */
+  lastmods?: {
+    /** Portada y `/precios`. */
+    site: string;
+    /** `/contacto`. */
+    contact: string;
+    /** Ficha de cada local, por su `publicSlug`. */
+    facilities: Record<string, string>;
+    /** Página de cada ciudad o zona, por su slug. */
+    cities: Record<string, string>;
+    /** Landing de promoción, por su slug. */
+    promos: Record<string, string>;
+  };
+  /**
    * Dominio propio verificado, o null. Con dominio, la web va en el sitemap de
    * su dominio (`https://<dominio>/sitemap.xml`), no en el de la plataforma.
    */
