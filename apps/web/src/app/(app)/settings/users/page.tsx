@@ -190,7 +190,12 @@ export default function UsersSettingsPage() {
     ? { scope: security.data.twoFactorScope, roleIds: security.data.twoFactorRoleIds }
     : null;
   const requires2fa = (u: UserDetailDto) =>
-    !!twoFactorPolicy && twoFactorRequiredFor(twoFactorPolicy, u);
+    !!twoFactorPolicy &&
+    twoFactorRequiredFor(twoFactorPolicy, {
+      role: u.role,
+      tenantRoleId: u.tenantRoleId,
+      tenantRoleBaseRole: u.tenantRoleBaseRole ?? null,
+    });
   const missing2fa = (users.data ?? []).filter(
     (u) => u.isActive && !u.twoFactorEnabled && requires2fa(u),
   );

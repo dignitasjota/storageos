@@ -9,7 +9,11 @@ import { verify as argonVerify } from '@node-rs/argon2';
 import { twoFactorRequiredFor } from '@storageos/shared';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
-import { tenantTwoFactorPolicy, TWO_FACTOR_POLICY_SELECT } from '../../common/two-factor-policy';
+import {
+  tenantTwoFactorPolicy,
+  twoFactorSubjectOf,
+  TWO_FACTOR_POLICY_SELECT,
+} from '../../common/two-factor-policy';
 import { AuditService } from '../auth/audit.service';
 import { AuthService, type RequestMeta } from '../auth/auth.service';
 import { TokensService } from '../auth/tokens.service';
@@ -163,7 +167,13 @@ export class TwoFactorService {
       where: { id: user.tenantId },
       select: TWO_FACTOR_POLICY_SELECT,
     });
-    if (tenant && twoFactorRequiredFor(tenantTwoFactorPolicy(tenant), user)) {
+    if (
+      tenant &&
+      twoFactorRequiredFor(
+        tenantTwoFactorPolicy(tenant),
+        await twoFactorSubjectOf(this.admin, user),
+      )
+    ) {
       throw new BadRequestException({
         message:
           'Tu empresa exige la verificación en dos pasos a tu rol. Para quitarla, primero el propietario tiene que cambiar esa regla en Configuración → Seguridad.',

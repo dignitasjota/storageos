@@ -144,6 +144,41 @@ describe('Regla de 2FA por roles (e2e)', () => {
     expect(refresh.body.code).toBe('two_factor_enrolment_required');
   });
 
+  it('«propietarios y gestores» incluye un rol a medida con base de gestor sin marcarlo', async () => {
+    const owner = await registerVerifiedUser(app, 'tfp-base');
+    const encargado = await http()
+      .post('/settings/roles')
+      .set(auth(owner.accessToken))
+      .send({ name: 'Encargado', permissions: [], baseRole: 'manager' })
+      .expect(201);
+    await http()
+      .patch('/settings/tenant/security')
+      .set(auth(owner.accessToken))
+      .send({ twoFactorScope: 'managers', twoFactorRoleIds: [] })
+      .expect(200);
+
+    // Empleado (staff) con el rol a medida «Encargado» (base gestor): se le exige.
+    await admin.user.update({
+      where: { id: owner.userId },
+      data: { role: 'staff', tenantRoleId: encargado.body.id as string },
+    });
+    const res = await login(owner);
+    expect(res.status).toBe(200);
+    expect(res.body.requires2faEnrolment).toBe(true);
+    const refresh = await http().post('/auth/refresh').set('Cookie', owner.refreshCookie);
+    expect(refresh.status).toBe(403);
+    expect(refresh.body.code).toBe('two_factor_enrolment_required');
+
+    // Con la regla en «a nadie», ese mismo rol entra sin ella.
+    await admin.tenant.update({
+      where: { id: owner.tenantId },
+      data: { twoFactorScope: 'none', requireTwoFactorForManagers: false },
+    });
+    const free = await login(owner);
+    expect(typeof free.body.accessToken).toBe('string');
+    expect(free.body.requires2faEnrolment).toBeUndefined();
+  });
+
   it('el antiguo interruptor sigue valiendo y no toca los roles elegidos', async () => {
     const owner = await registerVerifiedUser(app, 'tfp-legacy');
     const role = await createRole(owner.accessToken, 'Caja');

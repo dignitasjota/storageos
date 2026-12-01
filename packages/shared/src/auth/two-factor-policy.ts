@@ -5,7 +5,8 @@ import { z } from 'zod';
  *
  * - `none`: a nadie (salvo los roles a medida elegidos en `roleIds`).
  * - `managers`: a propietarios y gestores (lo que antes era
- *   `requireTwoFactorForManagers = true`).
+ *   `requireTwoFactorForManagers = true`), por su rol base o por el rol base
+ *   de su rol a medida.
  * - `all`: a todo el equipo.
  *
  * Con `none` o `managers` se pueden añadir roles a medida concretos
@@ -34,7 +35,11 @@ export interface TwoFactorPolicy {
 export interface TwoFactorPolicySubject {
   role: string;
   tenantRoleId?: string | null;
+  /** Rol base del rol a medida (`tenant_roles.base_role`), si tiene uno. */
+  tenantRoleBaseRole?: string | null;
 }
+
+const MANAGER_ROLES: readonly string[] = ['owner', 'manager'];
 
 /** ¿La regla del negocio exige la verificación en dos pasos a esta persona? */
 export function twoFactorRequiredFor(
@@ -42,7 +47,13 @@ export function twoFactorRequiredFor(
   subject: TwoFactorPolicySubject,
 ): boolean {
   if (policy.scope === 'all') return true;
-  if (policy.scope === 'managers' && (subject.role === 'owner' || subject.role === 'manager')) {
+  // «Propietarios y gestores» cuenta el rol base de la persona y el del rol a
+  // medida que tenga (un rol «Encargado» con base gestor también entra).
+  if (
+    policy.scope === 'managers' &&
+    (MANAGER_ROLES.includes(subject.role) ||
+      (!!subject.tenantRoleBaseRole && MANAGER_ROLES.includes(subject.tenantRoleBaseRole)))
+  ) {
     return true;
   }
   return !!subject.tenantRoleId && policy.roleIds.includes(subject.tenantRoleId);

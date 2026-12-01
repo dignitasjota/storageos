@@ -9,6 +9,11 @@ export interface UserDetailDto {
   role: UserRole;
   /** Rol personalizado del tenant asignado (null = solo rol enum). */
   tenantRoleId: string | null;
+  /**
+   * Rol base del rol personalizado (`tenant_roles.base_role`); null sin rol
+   * personalizado. Lo usa la regla de 2FA «propietarios y gestores».
+   */
+  tenantRoleBaseRole?: UserRole | null;
   /** Permisos por local: locales asignados ([] = ve todos los locales). */
   facilityIds: string[];
   isActive: boolean;

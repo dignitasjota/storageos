@@ -27,6 +27,24 @@ describe('regla de la verificación en dos pasos', () => {
     expect(twoFactorRequiredFor(p, { role: 'readonly', tenantRoleId: ROLE_A })).toBe(false);
   });
 
+  it('propietarios y gestores: también un rol a medida con base de gestor o propietario', () => {
+    const managers = { scope: 'managers' as const, roleIds: [] };
+    const none = { scope: 'none' as const, roleIds: [] };
+    const encargado = { role: 'staff', tenantRoleId: ROLE_A, tenantRoleBaseRole: 'manager' };
+    expect(twoFactorRequiredFor(managers, encargado)).toBe(true);
+    expect(twoFactorRequiredFor(none, encargado)).toBe(false);
+    expect(twoFactorRequiredFor(managers, { role: 'readonly', tenantRoleBaseRole: 'owner' })).toBe(
+      true,
+    );
+    expect(
+      twoFactorRequiredFor(managers, {
+        role: 'staff',
+        tenantRoleId: ROLE_B,
+        tenantRoleBaseRole: 'staff',
+      }),
+    ).toBe(false);
+  });
+
   it('todo el equipo: a cualquiera', () => {
     const p = { scope: 'all' as const, roleIds: [] };
     expect(twoFactorRequiredFor(p, { role: 'readonly' })).toBe(true);

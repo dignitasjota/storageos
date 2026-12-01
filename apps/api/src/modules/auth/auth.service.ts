@@ -32,7 +32,11 @@ import {
 import { verifyAgainstDummyHash } from '../../common/security/dummy-password';
 import { recordTeamActivityDay } from '../../common/team-activity';
 import { liveOverrideWhere } from '../../common/tenant-features';
-import { tenantTwoFactorPolicy, TWO_FACTOR_POLICY_SELECT } from '../../common/two-factor-policy';
+import {
+  tenantTwoFactorPolicy,
+  twoFactorSubjectOf,
+  TWO_FACTOR_POLICY_SELECT,
+} from '../../common/two-factor-policy';
 import { BUILTIN_TEMPLATES } from '../communications/builtin-templates';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -355,7 +359,12 @@ export class AuthService {
     // gestores, todo el equipo o roles a medida concretos). Si se le exige a
     // esta persona y no la tiene, NO emitimos tokens; devolvemos un
     // `enrolmentToken` para forzar el setup.
-    if (twoFactorRequiredFor(tenantTwoFactorPolicy(tenant), user)) {
+    if (
+      twoFactorRequiredFor(
+        tenantTwoFactorPolicy(tenant),
+        await twoFactorSubjectOf(this.admin, user),
+      )
+    ) {
       const role = user.role as UserRole;
       const { token: enrolmentToken, expiresIn } = await this.tokens.sign2faEnrolmentRequired(
         user.id,
@@ -514,7 +523,13 @@ export class AuthService {
         where: { id: result.tenantId },
         select: TWO_FACTOR_POLICY_SELECT,
       });
-      if (tenant && twoFactorRequiredFor(tenantTwoFactorPolicy(tenant), user)) {
+      if (
+        tenant &&
+        twoFactorRequiredFor(
+          tenantTwoFactorPolicy(tenant),
+          await twoFactorSubjectOf(this.admin, user),
+        )
+      ) {
         await this.sessions.revoke({
           tenantId: result.tenantId,
           sessionId: result.session.id,

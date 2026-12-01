@@ -226,6 +226,7 @@ export class UsersService {
           orderBy: [{ role: 'asc' }, { fullName: 'asc' }],
           include: {
             facilities: { where: { facility: { deletedAt: null } }, select: { facilityId: true } },
+            tenantRole: { select: { baseRole: true } },
           },
         }),
       tenantId,
@@ -240,6 +241,7 @@ export class UsersService {
           where: { id: userId },
           include: {
             facilities: { where: { facility: { deletedAt: null } }, select: { facilityId: true } },
+            tenantRole: { select: { baseRole: true } },
           },
         }),
       tenantId,
@@ -595,7 +597,10 @@ export class UsersService {
     }
     const target = await this.admin.user.findFirst({
       where: { id: args.targetUserId, tenantId: args.tenantId },
-      include: { tenant: { select: { name: true, ...TWO_FACTOR_POLICY_SELECT } } },
+      include: {
+        tenant: { select: { name: true, ...TWO_FACTOR_POLICY_SELECT } },
+        tenantRole: { select: { baseRole: true } },
+      },
     });
     if (!target) {
       throw new NotFoundException({ message: 'Usuario no encontrado', code: 'user_not_found' });
@@ -634,7 +639,11 @@ export class UsersService {
       ipAddress: args.meta.ipAddress ?? null,
       userAgent: args.meta.userAgent ?? null,
     });
-    const mustEnrol = twoFactorRequiredFor(tenantTwoFactorPolicy(target.tenant), target);
+    const mustEnrol = twoFactorRequiredFor(tenantTwoFactorPolicy(target.tenant), {
+      role: target.role,
+      tenantRoleId: target.tenantRoleId,
+      tenantRoleBaseRole: target.tenantRole?.baseRole ?? null,
+    });
     const next = mustEnrol
       ? 'Al volver a entrar te pediremos que la actives otra vez con tu móvil nuevo.'
       : 'Puedes volver a activarla cuando quieras en Configuración → Perfil.';
@@ -659,7 +668,12 @@ export class UsersService {
 
   // ============================= helpers ===================================
 
-  private toDetail(user: User & { facilities?: { facilityId: string }[] }): UserDetailDto {
+  private toDetail(
+    user: User & {
+      facilities?: { facilityId: string }[];
+      tenantRole?: { baseRole: string } | null;
+    },
+  ): UserDetailDto {
     return {
       id: user.id,
       email: user.email,
@@ -667,6 +681,10 @@ export class UsersService {
       phone: user.phone,
       role: user.role as UserRole,
       tenantRoleId: user.tenantRoleId,
+      // Solo cuando se ha cargado el rol a medida (lista y ficha).
+      ...(user.tenantRole !== undefined
+        ? { tenantRoleBaseRole: (user.tenantRole?.baseRole as UserRole | undefined) ?? null }
+        : {}),
       facilityIds: user.facilities?.map((f) => f.facilityId) ?? [],
       isActive: user.isActive,
       emailVerifiedAt: user.emailVerifiedAt ? user.emailVerifiedAt.toISOString() : null,
