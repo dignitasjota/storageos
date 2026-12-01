@@ -66,8 +66,9 @@ describe('Ventanas horarias por credencial (e2e)', () => {
     // (start inclusive, end exclusivo). En el borde de medianoche (minuto 0) el
     // start debe poder ser 00:00 → `Math.max(0, ...)` (antes era `max(1, ...)`,
     // que dejaba fuera el minuto 0 y hacía flakear el test a medianoche en CI).
+    // El fin admite 24:00 (1440): a las 23:59 la franja sigue conteniendo "ahora".
     const lo = Math.max(0, minutes - 30);
-    const hi = Math.min(1439, minutes + 30);
+    const hi = Math.min(1440, minutes + 30);
 
     // Credencial con una franja que CUBRE ahora (hoy).
     const inside = await request(app.getHttpServer())
@@ -131,6 +132,57 @@ describe('Ventanas horarias por credencial (e2e)', () => {
         customerId: customer.body.id,
         method: 'pin',
         allowedHours: { windows: [{ days: [1], start: '20:00', end: '08:00' }] },
+      })
+      .expect(400);
+  });
+
+  it('admite 24:00 como fin («todo el día») y no como inicio', async () => {
+    const owner = await registerVerifiedUser(app, 'windowseod');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+
+    const facility = await request(app.getHttpServer())
+      .post('/facilities')
+      .set(auth)
+      .send({ name: 'Local Todo el día', country: 'ES' });
+    const customer = await request(app.getHttpServer())
+      .post('/customers')
+      .set(auth)
+      .send({ customerType: 'individual', firstName: 'Todo', lastName: 'Día', country: 'ES' });
+    const device = await request(app.getHttpServer()).post('/access/devices').set(auth).send({
+      facilityId: facility.body.id,
+      type: 'gate',
+      name: 'Puerta',
+      hardwareId: 'win-dev-eod',
+    });
+    const apiKey = device.body.revealedApiKey as string;
+
+    const allDay = await request(app.getHttpServer())
+      .post('/access/credentials')
+      .set(auth)
+      .send({
+        allFacilities: true,
+        customerId: customer.body.id,
+        method: 'pin',
+        allowedHours: {
+          windows: [{ days: [0, 1, 2, 3, 4, 5, 6], start: '00:00', end: '24:00' }],
+        },
+      });
+    expect(allDay.status).toBe(201);
+    expect(allDay.body.allowedHours.windows[0].end).toBe('24:00');
+    const res = await request(app.getHttpServer())
+      .post('/access/verify')
+      .set('X-Device-Key', apiKey)
+      .send({ method: 'pin', credential: allDay.body.revealedSecret, deviceId: 'win-dev-eod' });
+    expect(res.body.allowed).toBe(true);
+
+    await request(app.getHttpServer())
+      .post('/access/credentials')
+      .set(auth)
+      .send({
+        allFacilities: true,
+        customerId: customer.body.id,
+        method: 'pin',
+        allowedHours: { windows: [{ days: [1], start: '24:00', end: '24:00' }] },
       })
       .expect(400);
   });

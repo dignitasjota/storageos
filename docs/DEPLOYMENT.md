@@ -3960,3 +3960,12 @@ Lo que quedó apuntado en el apartado 231:
 - **Renovaciones de los canales de marketing**: «Hoy» y el aviso diario usan la misma constante de 7 días (`MARKETING_RENEWAL_SOON_DAYS`, en `common/marketing/renewal-soon.ts`).
 
 **No hay que tocar nada**: sin migración ni variables. Se despliegan el API y el worker como siempre.
+
+## 237. Franjas horarias de acceso hasta las 24:00
+
+Las franjas de acceso por credencial son [inicio, fin) y el fin no admitía `24:00`: una franja de «todo el día» (`00:00`–`23:59`) dejaba sin acceso el último minuto. Ahora el fin admite `24:00` (solo como fin) y en Accesos → Credenciales cada franja tiene la casilla «Hasta el final del día (24:00)».
+
+- **Migración** `20270406120000_access_window_end_of_day` (solo datos): las franjas guardadas con fin `23:59` pasan a `24:00`. Se aplica sola al desplegar.
+- El toque de queda del local no cambia: admite cruzar medianoche y `00:00` como fin ya significa «hasta medianoche».
+
+**No hay que tocar nada**: se despliegan el API y la web como siempre.
