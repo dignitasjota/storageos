@@ -285,11 +285,10 @@ describe('Reservas antes de la apertura (e2e)', () => {
   it('plazo vencido, arranque tras un fallo y reservas sin firmar al abrir', async () => {
     const ctx = await setup('prereview', addDays(today(), 40));
     const signed = await bookAndPay(ctx);
-    // Reserva online: la primera mensualidad vence a los 3 días.
+    // Reserva online: la primera mensualidad vence a los 3 días (de hoy en Madrid,
+    // el mismo día con que se emite la factura).
     const inv = await admin.invoice.findUniqueOrThrow({ where: { id: signed.invoiceId } });
-    expect(inv.dueDate?.toISOString().slice(0, 10)).toBe(
-      addDays(new Date().toISOString().slice(0, 10), 3),
-    );
+    expect(inv.dueDate?.toISOString().slice(0, 10)).toBe(addDays(today(), 3));
     // Sin empezar: ni baja ni renovación (se cancela como reserva).
     const endRes = await request(app.getHttpServer())
       .post(`/contracts/${signed.contractId}/request-end`)

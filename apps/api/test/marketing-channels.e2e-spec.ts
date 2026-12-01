@@ -258,9 +258,8 @@ describe('Canales de marketing (e2e)', () => {
     const created = await request(app.getHttpServer())
       .post('/marketing/channels')
       .set(auth)
-      // 6 días en Madrid: dentro de la semana tanto para «Hoy» (días de Madrid) como
-      // para la tarea de avisos, que hoy cuenta los días en UTC.
-      .send({ type: 'real_estate_portal', name: 'Fotocasa Anual', renewsOn: isoDate(6) });
+      // 7 días en Madrid: el límite de la semana, para «Hoy» y para la tarea de avisos.
+      .send({ type: 'real_estate_portal', name: 'Fotocasa Anual', renewsOn: isoDate(7) });
     expect(created.status).toBe(201);
 
     const today = await request(app.getHttpServer()).get('/dashboard/today').set(auth);
