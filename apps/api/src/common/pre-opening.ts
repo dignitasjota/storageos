@@ -1,3 +1,5 @@
+import { todayInTimezone } from './format';
+
 import type { ContractPreOpeningDto } from '@storageos/shared';
 
 /**
@@ -15,6 +17,19 @@ export function isPendingPreOpening(c: {
   preOpeningStartedAt: Date | null;
 }): boolean {
   return c.preOpening && !c.preOpeningStartedAt;
+}
+
+/**
+ * ¿Ha vencido ya el plazo de apertura de una reserva? `deadline` es una columna
+ * DATE (medianoche UTC del día límite): vence al acabar ese día en la hora del
+ * local (`timezone`), no a las 00:00 UTC.
+ */
+export function preOpeningDeadlinePassed(
+  deadline: Date,
+  timezone: string,
+  now: Date = new Date(),
+): boolean {
+  return todayInTimezone(timezone, now).getTime() > deadline.getTime();
 }
 
 /** Datos de la reserva anticipada para los DTO (null si el contrato no lo es). */

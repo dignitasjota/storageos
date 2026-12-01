@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 
 import { claimDailyCronRun } from '../../common/cron-claim';
 import { todayInTimezone } from '../../common/format';
+import { MARKETING_RENEWAL_SOON_DAYS, renewalDaysLeft } from '../../common/marketing/renewal-soon';
 import { addMonthsUtc } from '../billing-saas/platform-due';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -13,27 +14,15 @@ const shiftDay = (day: string, n: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** Días de margen con que se avisa de una renovación (los mismos que «Hoy»). */
-export const RENEWAL_SOON_DAYS = 7;
-
-/**
- * Días que faltan para renovar (`renewsOn`, columna DATE) contando desde el día
- * de hoy del negocio (`today`, de `todayInTimezone`), o null si no toca avisar
- * (ya pasó o queda más de `RENEWAL_SOON_DAYS`).
- */
-export function renewalDaysLeft(renewsOn: Date, today: Date): number | null {
-  const days = Math.round((renewsOn.getTime() - today.getTime()) / 86_400_000);
-  return days >= 0 && days <= RENEWAL_SOON_DAYS ? days : null;
-}
-
 /**
  * Cron diario de las renovaciones de los canales (suscripción a un portal,
  * campaña con fecha fija…):
  * 1. Un canal que se renueva cada N meses y ya pasó su fecha pasa a la
  *    siguiente (sin esto se quedaba en el pasado y no volvía a avisar).
- * 2. Avisa a quien ve Marketing cuando faltan 7 días o menos para renovar, una
- *    vez por fecha (aunque el cron no corriera justo el día −7, o el canal se
- *    creara con menos de 7 días de margen).
+ * 2. Avisa a quien ve Marketing cuando faltan `MARKETING_RENEWAL_SOON_DAYS` (7)
+ *    días o menos para renovar (los mismos que «Hoy»), una vez por fecha
+ *    (aunque el cron no corriera justo el día −7, o el canal se creara con
+ *    menos de 7 días de margen).
  * Solo canales activos de negocios en marcha. Ligero y sin BullMQ → corre en
  * el API (patrón `claimDailyCronRun`).
  *
@@ -236,7 +225,7 @@ export class MarketingRenewalsCron {
           status: 'active',
           renewsOn: {
             gte: new Date(utcToday.getTime() - 86_400_000),
-            lte: new Date(utcToday.getTime() + (RENEWAL_SOON_DAYS + 1) * 86_400_000),
+            lte: new Date(utcToday.getTime() + (MARKETING_RENEWAL_SOON_DAYS + 1) * 86_400_000),
           },
           tenant: liveTenant,
         },
