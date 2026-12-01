@@ -3,6 +3,7 @@ import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { madridYearMonth } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -204,8 +205,7 @@ describe('Negocio del super admin: funcionalidades (e2e)', () => {
   });
 
   it('informe mensual en JSON y CSV', async () => {
-    const now = new Date();
-    const month = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+    const month = madridYearMonth();
     const json = (
       await http().get(`/admin/business/monthly-report?month=${month}`).set(auth).expect(200)
     ).body;

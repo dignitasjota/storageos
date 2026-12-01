@@ -10,6 +10,7 @@ import { createDraftInvoice } from './helpers/billing-fixtures';
 import { signedContractFor } from './helpers/contract-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { scopedUser } from './helpers/scoped-user';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -358,7 +359,7 @@ describe('Revisión de leads, seguimientos y oportunidades (e2e)', () => {
       .send({
         facilityId: facility.id,
         unitTypeId: facility.unitTypes[0].id,
-        startDate: new Date().toISOString().slice(0, 10),
+        startDate: madridToday(),
         customer: {
           firstName: 'Reserva',
           lastName: 'Online',

@@ -2,6 +2,7 @@ import request from 'supertest';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -67,7 +68,7 @@ describe('Dashboard: bandeja «Hoy» (e2e)', () => {
       lastName: 'Ente',
       email: 'cli-today@x.com',
     });
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = madridToday();
     await request(app.getHttpServer())
       .post(`/customers/${customer.body.id}/followups`)
       .set(auth)

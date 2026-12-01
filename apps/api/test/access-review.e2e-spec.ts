@@ -7,6 +7,7 @@ import { PrismaAdminService } from '../src/modules/database/prisma-admin.service
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { signedContractFor } from './helpers/contract-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -165,7 +166,7 @@ describe('Revisión de accesos', () => {
     await http()
       .post(`/contracts/${contractId}/end`)
       .set(auth(owner.accessToken))
-      .send({ endDate: new Date().toISOString().slice(0, 10) })
+      .send({ endDate: madridToday() })
       .expect((res) => expect([200, 201]).toContain(res.status));
 
     // El listener corre en segundo plano.

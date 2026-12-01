@@ -12,6 +12,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { generalTermsHash } from './helpers/general-terms';
+import { madridToday, madridYearMonthParts } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -63,7 +64,7 @@ describe('Primera factura de la reserva online al cobrar (e2e)', () => {
       .send({
         facilityId: facility.id,
         unitTypeId: facility.unitTypes[0].id,
-        startDate: new Date().toISOString().slice(0, 10),
+        startDate: madridToday(),
         customer: {
           phone: '600000000',
           documentNumber: '12345678Z',
@@ -139,7 +140,7 @@ describe('Primera factura de la reserva online al cobrar (e2e)', () => {
     const dto = await http().get(`/invoices/${draft.id}`).set(auth).expect(200);
     expect(dto.body).toMatchObject({ status: 'draft', issueOnPayment: true });
     expect(dto.body.amountPending).toBeGreaterThan(0);
-    const year = new Date().getFullYear();
+    const year = madridYearMonthParts().year;
     const before = await http()
       .get(`/fiscal/vat-book?from=${year}-01-01&to=${year}-12-31`)
       .set(auth)
@@ -235,7 +236,7 @@ describe('Primera factura de la reserva online al cobrar (e2e)', () => {
     expect(contract.status).toBe('cancelled');
 
     // Fuera de la exportación para la asesoría (nunca fue una factura).
-    const today = new Date().toISOString().slice(0, 10);
+    const today = madridToday();
     const exp = await http()
       .get(`/fiscal/accountant-export?from=${today}&to=${today}`)
       .set(auth)

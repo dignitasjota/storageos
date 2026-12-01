@@ -5,6 +5,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridMonthStart } from './helpers/madrid-date';
 import { extractToken, waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -234,8 +235,8 @@ describe('Revisión de Analítica, 2 (e2e)', () => {
         taxId: 'B12345674',
       },
     });
-    const today = new Date();
-    const issueDate = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
+    // Día 1 del mes en curso en Madrid, que es como agrupa el API.
+    const issueDate = madridMonthStart();
     for (const [ownerId, total] of [
       [null, 121],
       [prop.id, 242],
