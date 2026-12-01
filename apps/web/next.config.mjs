@@ -126,6 +126,22 @@ function imagesConfig() {
   };
 }
 
+/**
+ * Origen del almacenamiento público (`MINIO_PUBLIC_URL`), o '' si no se conoce
+ * al construir. Lo usan los logos de las webs de los negocios: los subidos (en
+ * ese origen) se optimizan con `next/image`; los pegados (cualquier dominio),
+ * no (`src/lib/images/logo.ts`).
+ */
+function filesPublicOrigin() {
+  const raw = process.env.MINIO_PUBLIC_URL;
+  if (!raw) return '';
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return '';
+  }
+}
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -170,9 +186,10 @@ const nextConfig = {
   // (MinIO), cuyo dominio (`MINIO_PUBLIC_URL`) cambia por despliegue. Si se
   // conoce al construir (argumento de build del Dockerfile), `next/image` las
   // sirve redimensionadas a cada pantalla y en AVIF/WebP; si no, se sirven tal
-  // cual. Los logos (pueden estar en cualquier dominio) van siempre sin
-  // optimizar (`unoptimized` en cada `<Image>`).
+  // cual. Los logos subidos también se optimizan; los pegados (pueden estar en
+  // cualquier dominio) van sin optimizar (`logoImageProps`).
   images: imagesConfig(),
+  env: { STORAGEOS_FILES_ORIGIN: filesPublicOrigin() },
   // En el build de Docker el root del monorepo esta dos niveles arriba
   // de apps/web; lo declaramos explicitamente para que el tracer de
   // archivos del standalone funcione correctamente con pnpm workspaces.

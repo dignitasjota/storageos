@@ -72,6 +72,43 @@ export function useRemoveTenantFavicon() {
   });
 }
 
+/** Sube la imagen para redes de la web (URL firmada → PUT directo al bucket → fijar la clave). */
+export function useUploadTenantOgImage() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (file: File) => {
+      const mimeType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+      const up = await apiFetch<TenantFaviconUploadDto>(
+        '/settings/tenant/branding/og-image-upload-url',
+        { method: 'POST', json: { mimeType } },
+      );
+      const put = await fetch(up.uploadUrl, {
+        method: 'PUT',
+        headers: up.requiredHeaders,
+        body: file,
+      });
+      if (!put.ok) throw new Error('upload_failed');
+      return apiFetch<TenantBrandingResponse>('/settings/tenant/branding/og-image', {
+        method: 'PUT',
+        json: { key: up.key },
+      });
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: brandingKey }),
+  });
+}
+
+export function useRemoveTenantOgImage() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<TenantBrandingResponse>('/settings/tenant/branding/og-image', {
+        method: 'PUT',
+        json: { key: null },
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: brandingKey }),
+  });
+}
+
 /** Sube el logo (URL firmada → PUT directo al bucket → fijar la clave). */
 export function useUploadTenantLogo() {
   const qc = useQueryClient();

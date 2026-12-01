@@ -35,19 +35,3 @@ export function followTopClick(event: MouseEvent<HTMLAnchorElement>, homeHref: s
   event.preventDefault();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
-
-/** Desde otra página: `goTo` lleva a la sección de la portada (se conserva por si un botón de contenido lo usa). */
-export function goToSection(id: string, homeHref?: string): void {
-  const el = document.getElementById(id);
-  if (el) {
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    return;
-  }
-  if (homeHref) window.location.assign(`${homeHref}#${id}`);
-}
-
-/** El logo: arriba del todo en la portada, a la portada desde otra página. */
-export function goToTop(homeHref?: string): void {
-  if (homeHref) window.location.assign(homeHref);
-  else window.scrollTo({ top: 0, behavior: 'smooth' });
-}

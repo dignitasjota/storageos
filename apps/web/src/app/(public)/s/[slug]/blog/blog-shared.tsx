@@ -10,7 +10,8 @@ import {
   publicWebClientMessages,
   type PublicWebLocale,
 } from '../i18n/messages';
-import { getLanding } from '../landing-shared';
+import { getLanding, tenantShareImages } from '../landing-shared';
+import { tenantNotFoundMetadata } from '../tenant-not-found';
 import { siteChromeTemplate, TenantSiteChrome } from '../tenant-site-chrome';
 
 import { BlogListBody, BlogPostBody } from './blog-body';
@@ -101,12 +102,7 @@ export async function buildBlogListMetadata(
   subdomain = false,
 ): Promise<Metadata> {
   const data = await getBlogList(slug);
-  if (!data) {
-    return {
-      title: locale === 'en' ? 'Not found' : 'No encontrado',
-      robots: { index: false },
-    };
-  }
+  if (!data) return tenantNotFoundMetadata(slug, locale);
   const title = `Blog · ${data.tenantName}`;
   const description =
     locale === 'en'
@@ -124,6 +120,7 @@ export async function buildBlogListMetadata(
       type: 'website',
       siteName: data.tenantName,
       locale: locale === 'en' ? 'en_GB' : 'es_ES',
+      ...(await tenantShareImages(slug)),
     },
     twitter: { card: 'summary_large_image', title, description },
   };
@@ -159,13 +156,10 @@ export async function buildBlogPostMetadata(
   // Dirección antigua: la página redirige (308); no se indexa.
   if (found && 'movedTo' in found) return { robots: { index: false, follow: true } };
   const data = found;
-  if (!data) {
-    return {
-      title: locale === 'en' ? 'Not found' : 'No encontrado',
-      robots: { index: false },
-    };
-  }
+  if (!data) return tenantNotFoundMetadata(slug, locale);
   const p = data.post;
+  // Sin foto de portada, la imagen para redes que subió el negocio (SEO web F9).
+  const fallback = p.coverImageUrl ? {} : await tenantShareImages(slug);
   const title = p.seoTitle || `${p.title} · ${data.tenantName}`;
   const description = p.seoDescription || p.excerpt || `${p.title} · ${data.tenantName}`;
   return {
@@ -180,12 +174,14 @@ export async function buildBlogPostMetadata(
       type: 'article',
       siteName: data.tenantName,
       locale: locale === 'en' ? 'en_GB' : 'es_ES',
-      ...(p.coverImageUrl ? { images: [{ url: p.coverImageUrl, alt: p.coverImageAlt }] } : {}),
+      ...(p.coverImageUrl
+        ? { images: [{ url: p.coverImageUrl, alt: p.coverImageAlt }] }
+        : fallback),
       publishedTime: p.publishedAt,
       modifiedTime: p.updatedAt,
     },
     twitter: {
-      card: p.coverImageUrl ? 'summary_large_image' : 'summary',
+      card: p.coverImageUrl || fallback.images ? 'summary_large_image' : 'summary',
       title,
       description,
     },

@@ -3940,6 +3940,29 @@ Restos del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`) que tocan solo la w
 - Páginas de categoría indexables (decisión del dueño cuando haya más entradas).
 - `lastmod` real en los sitemaps de las webs de los negocios (parte B de M11).
 
+## 230. Webs de negocios: imagen para redes, 404 con su marca y restos del plan SEO
+
+Restos del plan de SEO de las webs de los negocios (`docs/SEO_WEBS_PLAN.md`: F9, B10, M3, M4 y lo que quedaba de M5). **Una migración** (`20270406100000_tenant_web_og_image`: columna `tenants.web_og_image_key`, se aplica sola al arrancar el API). **Sin variables nuevas ni nada que tocar en Portainer**: hay que redesplegar el API, el worker y la web. No toca la web de TrasterOS.
+
+- **Imagen para redes elegida por el negocio (F9)**: tarjeta «Imagen para redes» en Configuración → Marca y SEO (todos los planes, como el favicon). JPG o PNG, máx. 5 MB, recomendado 1200 × 630 (se recorta por los bordes); se comprime en el navegador. Rutas `POST /settings/tenant/branding/og-image-upload-url` y `PUT /settings/tenant/branding/og-image` (`settings:manage`; clave de su carpeta `<tenant>/og-image/`, bytes reales comprobados, la anterior se borra, queda en el registro de actividad). La portada la sirve en `opengraph-image` (1200 × 630); las demás páginas sin imagen propia (ficha del local, ciudad y zona, `/precios`, `/contacto`, `/l/en`, blog, entradas sin portada y landings sin foto) la declaran también. Sin imagen subida todo queda como antes (la generada con su nombre, color y logo en la portada).
+- **404 con la marca del negocio (F9)**: una dirección que no existe en su web (dominio propio, subdominio o `/s/<slug>/…`) enseña la cabecera y el pie de su plantilla, «Esta página no existe» y enlaces a su portada y a la reserva, en el idioma de la dirección (`/l/en/…` en inglés), con código **404**, `noindex` y título «Página no encontrada · <negocio>». Sin Google Analytics en esa página. Si no se sabe de qué negocio es o la web es externa, la 404 neutral de siempre; la de trasteros.pro no cambia.
+- **Enlaces HTML de verdad en el pie y en los botones (B10)**: el logo del pie y su menú (Cabe, Trstrom, Una página móvil), «Ver trasteros» de cada centro, el aviso de la promoción y «Ver trasteros disponibles» de los usos son ahora `<a href>` a la sección de la portada (en la portada siguen bajando con scroll; desde el blog llevan a la portada). En el resto de plantillas, el nombre del negocio del pie («© 2026 <negocio>») enlaza a la portada. Mismo aspecto.
+- **Tamaños de todos los centros en el HTML (M4)**: con varios locales, Cabe y Trstrom pintan los tamaños de todos (los de los centros no elegidos, ocultos hasta pulsar su pestaña). La interacción no cambia.
+- **Ejemplos de capacidad más finos en Cabe (M3)**: siete tramos por m² (menos de 1,25; 1,75; 3; hasta 5; 7; 10; y más) en vez de tres; 1, 1,5 y 2,1 m² ya no comparten texto.
+- **Logos subidos optimizados (M5)**: los logos subidos al almacenamiento de la plataforma se sirven con `next/image` (AVIF/WebP, a su tamaño, calidad 90); los pegados (otro dominio) siguen tal cual. Se comprobó a ojo en las nueve plantillas con un logo con texto (cabecera y pie, pantalla de alta densidad): sin diferencias visibles frente al original. Necesita `MINIO_PUBLIC_URL` al construir la web (ya está en `images.yml`); sin ella, como antes.
+- **Sin el marco de trasteros.pro en las webs de los negocios (M5)**: su layout ya no monta `PublicChrome` (cabecera, pie y aviso de cookies de la plataforma, que ahí nunca se pintaban), así que su código no se descarga: unos 112 KB menos de JS sin comprimir (38 KB comprimidos) en cada página. El JS inicial que cuenta `next build` no cambia (199 kB la portada, 216 kB la ficha), porque el layout lo sigue importando para las páginas de la plataforma.
+
+**Qué comprobar tras desplegar** (en `guardalobox.es` y en otra web con otra plantilla):
+
+1. `https://guardalobox.es/no-existe` y `https://guardalobox.es/l/en/no-existe`: la cabecera y el pie de la web, «Esta página no existe» (o en inglés), enlaces a la portada y a la reserva; en las herramientas del navegador, código 404.
+2. Subir una imagen en Configuración → Marca y SEO → «Imagen para redes» y pasar la portada y `/mislata` por el depurador de Facebook (Sharing Debugger) o de LinkedIn (Post Inspector): sale la imagen subida (las redes guardan la anterior unos días; el depurador la vuelve a leer).
+3. Código fuente de la portada: el pie lleva `<a href="…">` al logo y a las secciones; con varios locales (Cabe o Trstrom), los tamaños de todos los centros están en el HTML.
+4. Pestaña Red del navegador en la portada: el logo llega desde `/_next/image` (si está subido) y no se descarga el código de la cabecera de trasteros.pro.
+
+**Rollback**: revertir el commit y redesplegar. La columna nueva puede quedarse (nadie la lee sin el código).
+
+**Pendiente**: que el menú del pie lleve a `/precios` y `/contacto` (las páginas propias) en vez de a las secciones de la portada en el dominio propio; cambia a dónde llega quien pulsa, así que lo decide el dueño.
+
 ## 231. Fechas del negocio en hora de Madrid en cuatro sitios del API
 
 Cuatro cálculos del API usaban el día o el mes en UTC donde el resto del sistema usa la zona del negocio (`tenant.timezone`, o Madrid para la plataforma). Entre las 00:00 de Madrid y las 00:00 UTC (22:00-24:00 UTC) daban un día o un mes distinto:

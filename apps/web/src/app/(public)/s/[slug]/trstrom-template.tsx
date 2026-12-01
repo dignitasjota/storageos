@@ -19,7 +19,7 @@ import {
 import Image from 'next/image';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
-import { useState, type ReactNode } from 'react';
+import { useState, type MouseEvent, type ReactNode } from 'react';
 
 import { ContactForm } from './contact-form';
 import { GoogleAnalyticsScript, TenantLegalLinks, trackEvent } from './google-analytics';
@@ -35,7 +35,7 @@ import {
 } from './i18n/messages';
 import { grossPrice } from './price-format';
 import { promoOfferText } from './promo-offer';
-import { followSectionClick, followTopClick, goToSection, sectionHref } from './site-sections';
+import { followSectionClick, followTopClick, sectionHref } from './site-sections';
 import { StorageCalculator } from './storage-calculator';
 import {
   cities,
@@ -48,6 +48,8 @@ import {
 } from './templates';
 
 import type { PublicLandingDto } from '@storageos/shared';
+
+import { logoImageProps } from '@/lib/images/logo';
 
 const SAAS_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://trasteros.pro';
 
@@ -94,7 +96,6 @@ export function TrstromTemplate({
   /** Con `children`: a dónde lleva el selector de idioma (esta página en el otro idioma). */
   otherLocaleHref?: string;
 }) {
-  const homeHref = children ? landingHref(data.tenantSlug, locale, data.customDomain) : undefined;
   const landingLink = landingHref(data.tenantSlug, locale, data.customDomain);
   const t = useTranslations('publicWeb.trstrom');
   const tCommon = useTranslations('publicWeb.common');
@@ -155,13 +156,10 @@ export function TrstromTemplate({
   const facilityForUnits =
     data.facilities.find((f) => f.id === selectedFacility) ?? data.facilities[0];
 
-  function goTo(id: string) {
-    goToSection(id, homeHref);
-  }
-
-  function showUnitsOf(facilityId: string) {
+  /** «Ver trasteros» de un centro: elige su pestaña y baja a los tamaños. */
+  function showUnitsOf(event: MouseEvent<HTMLAnchorElement>, facilityId: string) {
     setSelectedFacility(facilityId);
-    goTo('trasteros');
+    followSectionClick(event, 'trasteros', landingLink);
   }
 
   return (
@@ -184,13 +182,13 @@ export function TrstromTemplate({
             <span className="rounded bg-white/25 px-2 py-0.5 font-mono text-xs font-bold uppercase tracking-wider">
               {t('promoCode', { code: promo.code })}
             </span>
-            <button
-              type="button"
-              onClick={() => goTo('trasteros')}
+            <a
+              href={sectionHref('trasteros', landingLink)}
+              onClick={(e) => followSectionClick(e, 'trasteros', landingLink)}
               className="ml-1 font-semibold underline underline-offset-2 hover:opacity-90"
             >
               {t('promoCta')} →
-            </button>
+            </a>
           </div>
         </aside>
       )}
@@ -386,7 +384,8 @@ export function TrstromTemplate({
                     index={i}
                     total={data.facilities.length}
                     brand={brand}
-                    onShowUnits={() => showUnitsOf(f.id)}
+                    unitsHref={sectionHref('trasteros', landingLink)}
+                    onShowUnits={(e) => showUnitsOf(e, f.id)}
                   />
                 ))}
               </div>
@@ -421,26 +420,37 @@ export function TrstromTemplate({
                   })}
                 </div>
               )}
-              {facilityForUnits && facilityForUnits.unitTypes.length > 0 ? (
-                <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-                  {[...facilityForUnits.unitTypes]
-                    .sort((a, b) => (a.areaM2 ?? a.priceMonthly) - (b.areaM2 ?? b.priceMonthly))
-                    .map((u) => (
-                      <UnitTypeCard
-                        key={u.id}
-                        unit={u}
-                        facilityId={facilityForUnits.id}
-                        brand={brand}
-                        locale={locale}
-                        site={data}
-                      />
-                    ))}
-                </div>
-              ) : (
+              {/* Los tamaños de TODOS los centros van en el HTML (los no elegidos,
+                  ocultos): así Google los ve aunque no se pulse la pestaña (SEO web M4). */}
+              {data.facilities.length === 0 && (
                 <p className="rounded-2xl border bg-card px-4 py-10 text-center text-muted-foreground">
                   {t('noUnits')}
                 </p>
               )}
+              {data.facilities.map((f) => (
+                <div key={f.id} hidden={f.id !== facilityForUnits?.id}>
+                  {f.unitTypes.length > 0 ? (
+                    <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                      {[...f.unitTypes]
+                        .sort((a, b) => (a.areaM2 ?? a.priceMonthly) - (b.areaM2 ?? b.priceMonthly))
+                        .map((u) => (
+                          <UnitTypeCard
+                            key={u.id}
+                            unit={u}
+                            facilityId={f.id}
+                            brand={brand}
+                            locale={locale}
+                            site={data}
+                          />
+                        ))}
+                    </div>
+                  ) : (
+                    <p className="rounded-2xl border bg-card px-4 py-10 text-center text-muted-foreground">
+                      {t('noUnits')}
+                    </p>
+                  )}
+                </div>
+              ))}
             </div>
           </section>
 
@@ -664,10 +674,14 @@ export function TrstromTemplate({
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 gap-10 border-b border-neutral-800 pb-12 md:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-4 lg:col-span-2">
-              <div className="flex items-center gap-3">
+              <a
+                href={landingLink}
+                onClick={(e) => followTopClick(e, landingLink)}
+                className="flex items-center gap-3"
+              >
                 {data.logoUrl ? (
                   <Image
-                    unoptimized
+                    {...logoImageProps(data.logoUrl)}
                     src={data.logoUrl}
                     alt={data.tenantName}
                     width={120}
@@ -679,7 +693,7 @@ export function TrstromTemplate({
                     {data.tenantName}
                   </span>
                 )}
-              </div>
+              </a>
               <p className="max-w-sm text-xs leading-relaxed">
                 {where ? t('footerTextCity', { where }) : t('footerText')}
               </p>
@@ -703,13 +717,13 @@ export function TrstromTemplate({
               <ul className="space-y-2 text-xs">
                 {navItems.map((it) => (
                   <li key={it.id}>
-                    <button
-                      type="button"
-                      onClick={() => goTo(it.id)}
+                    <a
+                      href={sectionHref(it.id, landingLink)}
+                      onClick={(e) => followSectionClick(e, it.id, landingLink)}
                       className="transition-colors hover:text-white"
                     >
                       {it.label}
-                    </button>
+                    </a>
                   </li>
                 ))}
                 {blogHref && (
@@ -835,13 +849,16 @@ function FacilityCard({
   index,
   total,
   brand,
+  unitsHref,
   onShowUnits,
 }: {
   f: Facility;
   index: number;
   total: number;
   brand: string;
-  onShowUnits: () => void;
+  /** Enlace de «Ver trasteros» (la sección de tamaños de la portada). */
+  unitsHref: string;
+  onShowUnits: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const t = useTranslations('publicWeb.trstrom');
   const tHours = useTranslations('publicWeb.hours');
@@ -936,14 +953,14 @@ function FacilityCard({
             <FacilityExtras f={f} className="border-t pt-3" />
           </div>
           <div className="flex flex-wrap gap-2 pt-6">
-            <button
-              type="button"
+            <a
+              href={unitsHref}
               onClick={onShowUnits}
               className="flex-1 rounded-xl px-4 py-2.5 text-center text-sm font-bold text-white transition hover:brightness-95"
               style={{ backgroundColor: brand }}
             >
               {t('viewUnits')}
-            </button>
+            </a>
             {f.contactPhone && (
               <a
                 href={`tel:${f.contactPhone}`}
@@ -1151,7 +1168,7 @@ function Header({
           >
             {data.logoUrl ? (
               <Image
-                unoptimized
+                {...logoImageProps(data.logoUrl)}
                 src={data.logoUrl}
                 alt={data.tenantName}
                 width={120}

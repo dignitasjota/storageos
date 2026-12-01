@@ -5,8 +5,9 @@
  * trasteros, se le activa el extra (como super admin) y se abren su portada,
  * la ficha del local y la versión en inglés. Se comprueba que la página
  * responde 200, sin errores de JavaScript, con el nombre del negocio, un
- * precio y el enlace de reserva. Con la primera, además, el blog y una
- * landing de promoción.
+ * precio, el enlace de reserva y un enlace a la portada en el pie, y que una
+ * dirección que no existe da su 404 con la marca del negocio. Con la primera,
+ * además, el blog y una landing de promoción.
  *
  * Es la red que faltaba: dos plantillas estuvieron dando 500 meses sin que
  * ningún test lo viera (los e2e del API no pintan la web).
@@ -138,6 +139,35 @@ async function openOk(page: Page, path: string): Promise<void> {
   expect(errors, `${path} sin errores de JavaScript ni textos que falten`).toEqual([]);
 }
 
+/**
+ * Una dirección que no existe en la web del negocio: su propia 404 (SEO web F9)
+ * con el código 404, su marca y enlaces a su portada y a la reserva.
+ */
+async function openNotFound(page: Page, path: string, t: WebTenant): Promise<void> {
+  const errors: string[] = [];
+  const onError = (e: Error) => errors.push(e.message);
+  const onConsole = (m: { type(): string; text(): string }) => {
+    if (m.type() === 'error' && /MISSING_MESSAGE|INSUFFICIENT_PATH/.test(m.text())) {
+      errors.push(m.text());
+    }
+  };
+  page.on('pageerror', onError);
+  page.on('console', onConsole);
+  const res = await page.goto(path);
+  expect(res?.status(), `${path} responde 404`).toBe(404);
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Esta página no existe' }),
+  ).toBeVisible();
+  await expect(page.getByText(t.name).first()).toBeVisible();
+  await expect(page.locator(`a[href="/s/${t.slug}"]`).first()).toBeAttached();
+  await expect(page.locator(`a[href*="/book/${t.slug}"]`).first()).toBeAttached();
+  await expect(page).toHaveTitle(`Página no encontrada · ${t.name}`);
+  await page.waitForLoadState('load');
+  page.off('pageerror', onError);
+  page.off('console', onConsole);
+  expect(errors, `${path} sin errores de JavaScript ni textos que falten`).toEqual([]);
+}
+
 test.describe('Web pública del tenant', () => {
   for (const template of TEMPLATES) {
     test(`plantilla ${template}: portada, local e inglés`, async ({ page }) => {
@@ -147,6 +177,15 @@ test.describe('Web pública del tenant', () => {
       await expect(page.getByText(t.name).first()).toBeVisible();
       await expect(page.getByText(/€/).first()).toBeVisible();
       await expect(page.locator(`a[href*="/book/${t.slug}"]`).first()).toBeAttached();
+      // El pie enlaza a la portada con un enlace HTML de verdad (SEO web B10).
+      await expect(page.locator(`footer a[href="/s/${t.slug}"]`).first()).toBeAttached();
+      // Imagen para redes: la de la web del negocio (sin subir, la generada).
+      await expect(page.locator('meta[property="og:image"]').first()).toHaveAttribute(
+        'content',
+        /\/s\/[^/]+\/opengraph-image/,
+      );
+
+      await openNotFound(page, `/s/${t.slug}/no-existe-${template}`, t);
 
       await openOk(page, `/s/${t.slug}/${t.facilitySlug}`);
       await expect(page.getByText('Local Centro').first()).toBeVisible();
@@ -197,6 +236,59 @@ test.describe('Web pública del tenant', () => {
         });
         await openOk(page, `/s/${t.slug}/promo/verano`);
         await expect(page.getByText('Un mes gratis este verano').first()).toBeVisible();
+      }
+    });
+  }
+
+  for (const template of ['cabe', 'trstrom'] as const) {
+    test(`plantilla ${template}: los tamaños de todos los centros van en el HTML`, async ({
+      page,
+    }) => {
+      const t = await webTenant(template);
+      // Segundo centro con un tamaño propio (taquilla de 1 m²).
+      const second = await api<{ id: string }>('/facilities', t.token, {
+        method: 'POST',
+        body: {
+          name: 'Local Norte',
+          city: 'Valencia',
+          address: 'Calle Norte 2',
+          country: 'ES',
+          timezone: 'Europe/Madrid',
+        },
+      });
+      const locker = await api<{ id: string }>('/unit-types', t.token, {
+        method: 'POST',
+        body: { name: 'Taquilla', defaultPriceMonthly: 15, color: '#33aa66' },
+      });
+      await api('/units', t.token, {
+        method: 'POST',
+        body: {
+          facilityId: second.id,
+          unitTypeId: locker.id,
+          code: 'T1',
+          widthM: 1,
+          depthM: 1,
+          heightM: 1,
+          basePriceMonthly: 15,
+        },
+      });
+
+      await openOk(page, `/s/${t.slug}`);
+      // Pestaña del primer centro elegida: la taquilla del segundo está en el
+      // HTML (para Google), pero oculta hasta pulsar su pestaña (SEO web M4).
+      const lockerTitle = page.locator('#trasteros h3', { hasText: 'Taquilla' });
+      await expect(lockerTitle).toBeAttached();
+      await expect(lockerTitle).toBeHidden();
+      await page
+        .locator('#trasteros')
+        .getByRole('button', { name: /Local Norte/ })
+        .click();
+      await expect(lockerTitle).toBeVisible();
+      if (template === 'cabe') {
+        // Ejemplos de capacidad finos (SEO web M3): 1 m² no dice lo mismo que 6 m².
+        await expect(
+          page.getByText('Para cajas, maletas, documentos o la ropa de temporada.'),
+        ).toBeVisible();
       }
     });
   }

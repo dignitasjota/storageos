@@ -18,6 +18,8 @@ import { PRICES_ANCHOR } from './site-links';
 import type { PublicWebLocale } from './i18n/messages';
 import type { ReactNode } from 'react';
 
+import { logoImageProps } from '@/lib/images/logo';
+
 const SAAS_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://trasteros.pro';
 const SAAS_NAME = 'TrasterOS';
 
@@ -159,7 +161,7 @@ export async function TenantWebChrome({
           <Link href={home} className="flex min-w-0 shrink items-center gap-2 font-semibold">
             {data.logoUrl ? (
               <Image
-                unoptimized
+                {...logoImageProps(data.logoUrl)}
                 src={data.logoUrl}
                 alt={data.tenantName}
                 width={logo.width}
@@ -237,7 +239,10 @@ export async function TenantWebChrome({
       >
         <div className="mx-auto flex max-w-5xl flex-col gap-2 px-4 py-6 text-xs sm:flex-row sm:items-center sm:justify-between">
           <p>
-            © {year} {data.tenantName}
+            © {year} {/* Enlace a la portada desde el pie (SEO web B10). */}
+            <Link href={home} className="transition hover:underline">
+              {data.tenantName}
+            </Link>
           </p>
           <TenantLegalLinks site={data} analytics={!!googleAnalyticsId} />
           <div className="flex items-center gap-4">
