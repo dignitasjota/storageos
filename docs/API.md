@@ -1784,12 +1784,14 @@ Respuesta de `POST /auth/login` cuando aplica el forzado:
 
 ### Endpoints — Configuracion de seguridad del tenant
 
-| Metodo | Ruta                        | Auth | Roles | Descripcion                                                                                                |
-| ------ | --------------------------- | ---- | ----- | ---------------------------------------------------------------------------------------------------------- |
-| GET    | `/settings/tenant/security` | SI   | owner | Lee `{ requireTwoFactorForManagers }`                                                                      |
-| PATCH  | `/settings/tenant/security` | SI   | owner | Body `{requireTwoFactorForManagers}`. Emite audit `tenant.security.require_2fa_changed`                    |
-| GET    | `/settings/tenant/billing`  | SI   | —     | Lee `{ autoChargeOnIssue }`                                                                                |
-| PATCH  | `/settings/tenant/billing`  | SI   | owner | Body `{autoChargeOnIssue}`. Cobro automatico al emitir factura. Audit `tenant.billing.auto_charge_changed` |
+| Metodo | Ruta                        | Auth | Roles           | Descripcion                                                                                                                                                                                                                                            |
+| ------ | --------------------------- | ---- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| GET    | `/settings/tenant/security` | SI   | `settings:read` | Lee `{ twoFactorScope, twoFactorRoleIds, twoFactorRoles, requireTwoFactorForManagers }` (ver abajo)                                                                                                                                                    |
+| PATCH  | `/settings/tenant/security` | SI   | owner           | Body `{twoFactorScope?, twoFactorRoleIds?, requireTwoFactorForManagers?}`. Solo el propietario (403 `owner_only`, aunque un rol a medida tenga `settings:manage`). Audit `tenant.security.require_2fa_changed` con `changes.scope` y `changes.roleIds` |
+| GET    | `/settings/tenant/billing`  | SI   | —               | Lee `{ autoChargeOnIssue }`                                                                                                                                                                                                                            |
+| PATCH  | `/settings/tenant/billing`  | SI   | owner           | Body `{autoChargeOnIssue}`. Cobro automatico al emitir factura. Audit `tenant.billing.auto_charge_changed`                                                                                                                                             |
+
+**Regla de verificación en dos pasos (2026-12-01).** `twoFactorScope` = `none` (a nadie) · `managers` (propietarios y gestores: por el rol de la persona o por el rol base —`tenant_roles.base_role`— de su rol a medida) · `all` (todo el equipo); `twoFactorRoleIds` = roles a medida (`tenant_roles`) a los que también se exige (máx. 50; repetidos se quitan; con `all` se guardan vacíos; uno de otro negocio o inexistente → 400 `role_not_found`; uno borrado deja de salir). `requireTwoFactorForManagers` se mantiene por compatibilidad: en la respuesta es `twoFactorScope != 'none'`; en el body, `true` = `managers` y `false` = `none` sin tocar los roles (si llega también `twoFactorScope`, manda este). Se aplica igual en el login (`requires2faEnrolment`), al renovar (403 `two_factor_enrolment_required`) y al quitarse la 2FA (400 `two_factor_required_by_policy`). Función compartida `twoFactorRequiredFor(policy, {role, tenantRoleId, tenantRoleBaseRole})` en `@storageos/shared`. `UserDetailDto` gana `tenantRoleBaseRole` (opcional; lo traen `GET /users` y la ficha).
 
 ### Endpoints — Brute-force scan + super admin audit log
 
@@ -1808,12 +1810,12 @@ Acciones registradas en `super_admin_audit_logs`:
 
 ### Codigos `code` (Fase 12)
 
-| `code`                                 | Cuando                                                                   |
-| -------------------------------------- | ------------------------------------------------------------------------ |
-| `two_factor_enrolment_required`        | Login con rol privilegiado y `require_two_factor_for_managers=true`.     |
-| `enrolment_token_invalid`              | `enrolmentToken` caducado o firma invalida.                              |
-| `enrolment_already_completed`          | El user ya activo 2FA antes de consumir el token.                        |
-| `tenant_security_settings_not_allowed` | Cualquier role distinto de `owner` que toca `/settings/tenant/security`. |
+| `code`                                 | Cuando                                                                           |
+| -------------------------------------- | -------------------------------------------------------------------------------- |
+| `two_factor_enrolment_required`        | Renovar la sesión sin 2FA cuando la regla del negocio se la exige a esa persona. |
+| `enrolment_token_invalid`              | `enrolmentToken` caducado o firma invalida.                                      |
+| `enrolment_already_completed`          | El user ya activo 2FA antes de consumir el token.                                |
+| `tenant_security_settings_not_allowed` | Cualquier role distinto de `owner` que toca `/settings/tenant/security`.         |
 
 ## Robustez tecnica + F2 + sustitucion (Fase 13)
 

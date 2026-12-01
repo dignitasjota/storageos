@@ -17,6 +17,7 @@ import {
   isDisallowedIp,
   isIpLiteralHostname,
   isWebTemplate,
+  legacyRequireTwoFactorForManagers,
   parseExternalSiteUrl,
   parseWebContent,
   parseWebSeo,
@@ -33,6 +34,7 @@ import {
 
 import { recordDomainCleanup } from '../../common/domain-cleanup';
 import { liveOverrideWhere } from '../../common/tenant-features';
+import { tenantTwoFactorPolicy } from '../../common/two-factor-policy';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
@@ -51,6 +53,8 @@ import type {
   TenantReviewsSettingsResponse,
   TenantProfileResponse,
   TenantSecuritySettingsResponse,
+  TwoFactorPolicy,
+  TwoFactorPolicyScope,
   UpdateTenantProfileInput,
   UpdateTenantAccessSettingsInput,
   UpdateTenantBillingSettingsInput,
@@ -208,31 +212,95 @@ export class TenantSettingsService {
     if (!tenant || tenant.deletedAt) {
       throw new NotFoundException('Tenant no encontrado');
     }
+    return this.securityDto(tenantId, tenantTwoFactorPolicy(tenant));
+  }
+
+  /**
+   * Respuesta de la regla de 2FA. Los roles a medida borrados se quedan fuera
+   * (ya nadie los tiene: la FK de `users.tenant_role_id` los deja en null).
+   */
+  private async securityDto(
+    tenantId: string,
+    policy: TwoFactorPolicy,
+  ): Promise<TenantSecuritySettingsResponse> {
+    const roles =
+      policy.roleIds.length === 0
+        ? []
+        : await this.admin.tenantRole.findMany({
+            where: { tenantId, id: { in: [...policy.roleIds] } },
+            select: { id: true, name: true },
+            orderBy: { name: 'asc' },
+          });
     return {
-      requireTwoFactorForManagers: tenant.requireTwoFactorForManagers,
+      twoFactorScope: policy.scope,
+      twoFactorRoleIds: roles.map((r) => r.id),
+      twoFactorRoles: roles,
+      requireTwoFactorForManagers: legacyRequireTwoFactorForManagers(policy.scope),
     };
   }
 
+  /**
+   * Cambia a quién se exige la verificación en dos pasos. Solo el propietario
+   * (un rol a medida con `settings:manage` no basta). Acepta todavía el
+   * antiguo `requireTwoFactorForManagers` (true = propietarios y gestores,
+   * false = nadie), que no toca los roles a medida.
+   */
   async updateSecurity(args: {
     tenantId: string;
     actorUserId: string;
+    actorRole: string;
     input: UpdateTenantSecuritySettingsInput;
     meta: RequestMeta;
   }): Promise<TenantSecuritySettingsResponse> {
+    if (args.actorRole !== 'owner') {
+      throw new ForbiddenException({
+        message: 'Solo el propietario puede cambiar a quién se exige la verificación en dos pasos',
+        code: 'owner_only',
+      });
+    }
     const tenant = await this.admin.tenant.findUnique({ where: { id: args.tenantId } });
     if (!tenant || tenant.deletedAt) {
       throw new NotFoundException('Tenant no encontrado');
     }
-    const prev = tenant.requireTwoFactorForManagers;
-    const next = args.input.requireTwoFactorForManagers;
+    const prev = tenantTwoFactorPolicy(tenant);
+    const { input } = args;
+    const scope: TwoFactorPolicyScope =
+      input.twoFactorScope ??
+      (input.requireTwoFactorForManagers === undefined
+        ? prev.scope
+        : input.requireTwoFactorForManagers
+          ? 'managers'
+          : 'none');
+    let roleIds = input.twoFactorRoleIds ?? [...prev.roleIds];
+    if (input.twoFactorRoleIds !== undefined && roleIds.length > 0) {
+      const found = await this.admin.tenantRole.findMany({
+        where: { tenantId: args.tenantId, id: { in: roleIds } },
+        select: { id: true },
+      });
+      if (found.length !== roleIds.length) {
+        throw new BadRequestException({
+          message: 'Alguno de los roles elegidos no existe en tu empresa',
+          code: 'role_not_found',
+        });
+      }
+    }
+    // Con «todo el equipo» los roles a medida sobran: ya se exige a todos.
+    if (scope === 'all') roleIds = [];
+    const next: TwoFactorPolicy = { scope, roleIds };
 
-    if (prev === next) {
-      return { requireTwoFactorForManagers: next };
+    const sameRoles =
+      prev.roleIds.length === roleIds.length && roleIds.every((id) => prev.roleIds.includes(id));
+    if (prev.scope === scope && sameRoles) {
+      return this.securityDto(args.tenantId, next);
     }
 
-    const updated = await this.admin.tenant.update({
+    await this.admin.tenant.update({
       where: { id: args.tenantId },
-      data: { requireTwoFactorForManagers: next },
+      data: {
+        twoFactorScope: scope,
+        twoFactorRequiredRoleIds: roleIds,
+        requireTwoFactorForManagers: legacyRequireTwoFactorForManagers(scope),
+      },
     });
 
     await this.audit.write({
@@ -241,12 +309,15 @@ export class TenantSettingsService {
       action: 'tenant.security.require_2fa_changed',
       entityType: 'Tenant',
       entityId: args.tenantId,
-      changes: { from: prev, to: next },
+      changes: {
+        scope: { from: prev.scope, to: scope },
+        roleIds: { from: [...prev.roleIds], to: roleIds },
+      },
       ipAddress: args.meta.ipAddress ?? null,
       userAgent: args.meta.userAgent ?? null,
     });
 
-    return { requireTwoFactorForManagers: updated.requireTwoFactorForManagers };
+    return this.securityDto(args.tenantId, next);
   }
 
   private billingDto(tenant: {

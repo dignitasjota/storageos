@@ -3999,3 +3999,23 @@ Desde la ficha de un propietario → «Liquidación»:
 **Comprobar tras desplegar**: en un negocio con propietarios, descargar el PDF y el Excel de una liquidación; enviarla y abrir el enlace del correo sin sesión; emitir la factura de honorarios y ver que aparece en Facturas (cobrada, a nombre del propietario) y que el propietario no aparece en Inquilinos.
 
 **Para la asesoría**: (1) que la factura de honorarios se dé por cobrada por compensación con la liquidación (forma de pago «otro»); (2) si algún propietario es persona física que actúa como empresario y debe retener IRPF sobre los honorarios (hoy la factura no lleva retención); (3) el tipo de IVA (21 %) de los honorarios de administración.
+
+## 236. Verificación en dos pasos obligatoria para más roles
+
+Hasta ahora el negocio solo podía exigir la verificación en dos pasos a propietarios y gestores (un interruptor). Ahora, en **Configuración → Seguridad**, el propietario elige:
+
+- **A nadie**, **a propietarios y gestores** (lo de antes) o **a todo el equipo**.
+- Y además, **roles a medida concretos** (por ejemplo, «Cobros»): quien tenga uno de ellos también tendrá que activarla. Con «A todo el equipo» no hace falta elegir roles.
+
+Funciona igual que antes: quien esté incluido y no la tenga la activa al entrar (enrolment forzoso) o, si ya estaba dentro, al renovarse la sesión; mientras la regla se lo exija no puede quitársela. «Propietarios y gestores» incluye a quien tenga el rol de propietario o gestor y también a quien tenga un rol a medida cuyo rol base sea propietario o gestor (por ejemplo, un «Encargado» con base gestor), sin tener que marcarlo; los roles a medida marcados se suman a cualquiera de las opciones. No hay plazo de gracia (tampoco lo había). En **Usuarios**, la columna «Dos pasos» y el aviso de arriba marcan a quien la regla nueva se la exige y aún no la tiene. Solo el **propietario** puede cambiarla (un rol a medida con `settings:manage` recibe 403 `owner_only`) y queda en el registro de actividad.
+
+**Migración** `20270421100000_two_factor_policy` (se aplica sola al arrancar el API): añade `tenants.two_factor_scope` (`none`|`managers`|`all`, por defecto `none`) y `tenants.two_factor_required_role_ids` (`UUID[]`). **Conserva lo que había**: los negocios con el interruptor activo pasan a «propietarios y gestores». La columna antigua `require_two_factor_for_managers` se queda como espejo (verdadera cuando la regla cubre a propietarios y gestores) para poder volver a una imagen anterior sin perder la regla; el API ya no la lee.
+
+**Compatibilidad del API**: `GET/PATCH /settings/tenant/security` siguen aceptando y devolviendo `requireTwoFactorForManagers` (ver `docs/API.md`).
+
+**No hay que tocar nada más**: sin variables nuevas. Se despliegan el API y la web.
+
+### Rollback
+
+- Código: revertir la PR. La imagen anterior lee la columna antigua, que sigue al día: los negocios con «propietarios y gestores» o «todo el equipo» quedarían con la regla de propietarios y gestores; lo de los roles a medida dejaría de aplicarse.
+- Base de datos: no hace falta tocar nada. Para quitarlo del todo, una migración nueva con `ALTER TABLE tenants DROP CONSTRAINT tenants_two_factor_scope_check, DROP COLUMN two_factor_scope, DROP COLUMN two_factor_required_role_ids` (nunca editar la migración ya aplicada).

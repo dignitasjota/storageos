@@ -22,6 +22,7 @@ import {
   permissionsForRole,
   RESERVED_TENANT_SLUG_MESSAGE,
   resolvePlanFeatures,
+  twoFactorRequiredFor,
 } from '@storageos/shared';
 
 import {
@@ -31,6 +32,11 @@ import {
 import { verifyAgainstDummyHash } from '../../common/security/dummy-password';
 import { recordTeamActivityDay } from '../../common/team-activity';
 import { liveOverrideWhere } from '../../common/tenant-features';
+import {
+  tenantTwoFactorPolicy,
+  twoFactorSubjectOf,
+  TWO_FACTOR_POLICY_SELECT,
+} from '../../common/two-factor-policy';
 import { BUILTIN_TEMPLATES } from '../communications/builtin-templates';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -349,10 +355,16 @@ export class AuthService {
       };
     }
 
-    // Fase 12A.1: politica `requireTwoFactorForManagers`. Si el tenant exige
-    // 2FA y el user es owner|manager pero no lo tiene activo, NO emitimos
-    // tokens; devolvemos un `enrolmentToken` para forzar el setup.
-    if (tenant.requireTwoFactorForManagers && (user.role === 'owner' || user.role === 'manager')) {
+    // Regla de la verificación en dos pasos del negocio (propietarios y
+    // gestores, todo el equipo o roles a medida concretos). Si se le exige a
+    // esta persona y no la tiene, NO emitimos tokens; devolvemos un
+    // `enrolmentToken` para forzar el setup.
+    if (
+      twoFactorRequiredFor(
+        tenantTwoFactorPolicy(tenant),
+        await twoFactorSubjectOf(this.admin, user),
+      )
+    ) {
       const role = user.role as UserRole;
       const { token: enrolmentToken, expiresIn } = await this.tokens.sign2faEnrolmentRequired(
         user.id,
@@ -504,14 +516,20 @@ export class AuthService {
     }
 
     // La política de verificación en dos pasos también se aplica al renovar:
-    // si el negocio la exige y este propietario o gestor no la tiene, la
-    // sesión no continúa hasta que la active.
-    if ((user.role === 'owner' || user.role === 'manager') && !user.twoFactorEnabled) {
+    // si el negocio se la exige a esta persona y no la tiene, la sesión no
+    // continúa hasta que la active.
+    if (!user.twoFactorEnabled) {
       const tenant = await this.admin.tenant.findUnique({
         where: { id: result.tenantId },
-        select: { requireTwoFactorForManagers: true },
+        select: TWO_FACTOR_POLICY_SELECT,
       });
-      if (tenant?.requireTwoFactorForManagers) {
+      if (
+        tenant &&
+        twoFactorRequiredFor(
+          tenantTwoFactorPolicy(tenant),
+          await twoFactorSubjectOf(this.admin, user),
+        )
+      ) {
         await this.sessions.revoke({
           tenantId: result.tenantId,
           sessionId: result.session.id,

@@ -1,6 +1,7 @@
 import type { SubscriptionStatus, TenantStatus, UserRole } from './enums';
 import type { Permission } from './permissions';
 import type { TenantFeature } from '../features';
+import type { TwoFactorPolicyScope } from './two-factor-policy';
 
 /**
  * Representacion publica de un usuario para el frontend. Nunca incluye
@@ -113,9 +114,8 @@ export interface LoginRequires2faResponse {
 }
 
 /**
- * Respuesta de `POST /auth/login` cuando el tenant tiene
- * `requireTwoFactorForManagers` activo y el user (owner|manager) no tiene
- * 2FA configurado. NO emite tokens: el frontend debe redirigir al usuario
+ * Respuesta de `POST /auth/login` cuando la regla de 2FA del negocio se la
+ * exige al user (por su rol base o su rol a medida) y no la tiene configurada. NO emite tokens: el frontend debe redirigir al usuario
  * a la pagina de enrolment forzoso con este `enrolmentToken`.
  */
 export interface LoginRequires2faEnrolmentResponse {
@@ -147,12 +147,20 @@ export interface TwoFactorStatusResponse {
 }
 
 /**
- * Estado de la politica de seguridad del tenant. El owner puede leerlo y
- * mutarlo desde `/settings/security`. Por ahora solo expone el flag
- * `requireTwoFactorForManagers`; en el futuro alojaremos aqui otras
- * politicas (longitud minima de contrasena, etc).
+ * Estado de la politica de seguridad del tenant (`/settings/tenant/security`).
+ * El propietario elige a quién se exige la verificación en dos pasos.
  */
 export interface TenantSecuritySettingsResponse {
+  /** A quién se exige: nadie, propietarios y gestores o todo el equipo. */
+  twoFactorScope: TwoFactorPolicyScope;
+  /** Roles a medida a los que también se exige (solo los que existen). */
+  twoFactorRoleIds: string[];
+  /** Los mismos roles con su nombre, para enseñarlos. */
+  twoFactorRoles: { id: string; name: string }[];
+  /**
+   * Compatibilidad con el antiguo interruptor: verdadero cuando la regla
+   * cubre a propietarios y gestores (`twoFactorScope` distinto de `none`).
+   */
   requireTwoFactorForManagers: boolean;
 }
 
