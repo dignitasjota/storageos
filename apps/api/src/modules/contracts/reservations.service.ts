@@ -133,12 +133,14 @@ export class ReservationsService {
         reservationSignalPolicy: true,
         waitlistHoldHours: true,
         waitlistStaleDays: true,
+        portalUnitPaymentHours: true,
       },
     });
     return {
       signalPolicy: t.reservationSignalPolicy as ReservationSignalPolicy,
       waitlistHoldHours: t.waitlistHoldHours,
       waitlistStaleDays: t.waitlistStaleDays,
+      portalUnitPaymentHours: t.portalUnitPaymentHours,
     };
   }
 
@@ -148,13 +150,15 @@ export class ReservationsService {
     input: UpdateReservationSettingsInput;
     meta: RequestMeta;
   }): Promise<ReservationSettingsDto> {
-    const { signalPolicy, waitlistHoldHours, waitlistStaleDays } = args.input;
+    const { signalPolicy, waitlistHoldHours, waitlistStaleDays, portalUnitPaymentHours } =
+      args.input;
     await this.admin.tenant.update({
       where: { id: args.tenantId },
       data: {
         ...(signalPolicy ? { reservationSignalPolicy: signalPolicy } : {}),
         ...(waitlistHoldHours !== undefined ? { waitlistHoldHours } : {}),
         ...(waitlistStaleDays !== undefined ? { waitlistStaleDays } : {}),
+        ...(portalUnitPaymentHours !== undefined ? { portalUnitPaymentHours } : {}),
       },
     });
     await this.audit.write({

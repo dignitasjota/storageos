@@ -3960,3 +3960,19 @@ Lo que quedó apuntado en el apartado 231:
 - **Renovaciones de los canales de marketing**: «Hoy» y el aviso diario usan la misma constante de 7 días (`MARKETING_RENEWAL_SOON_DAYS`, en `common/marketing/renewal-soon.ts`).
 
 **No hay que tocar nada**: sin migración ni variables. Se despliegan el API y el worker como siempre.
+
+## 234. Área de clientes: plazo para pagar un trastero adicional, aviso push de fin de contrato y prueba del recorrido
+
+- **Plazo para firmar y pagar un trastero adicional** contratado desde el área de clientes: lo elige cada negocio en **Reservas → Ajustes** («Horas para pagar un trastero contratado desde el área de clientes», 24-168 h, 72 por defecto). El contrato guarda las horas con que se creó (`contracts.payment_hold_hours`) y su texto las dice («Si no se recibe en las 24 horas siguientes…»); la caducidad (`expireUnpaidBookings`) ya usaba la fecha límite. El resumen antes de contratar lo enseña al inquilino. La reserva online de la web no cambia: sigue con sus 72 h (`BOOKING_HOLD_HOURS`).
+- **Aviso push «Tu contrato vence pronto»** al inquilino: ahora en su idioma (español o inglés, según su área de clientes) y abriendo directamente sus contratos (`/portal/consume?tab=contratos`). Sigue saliendo una sola vez por contrato y solo si el contrato está activo y sin renovación automática.
+- **Prueba en navegador** del recorrido real del área de clientes (`apps/web/e2e/14-portal-journey.spec.ts`): enlace del equipo, Inicio, Contratos, Facturas, Accesos, recarga con la sesión guardada y cierre de sesión, sin errores de página.
+
+### Despliegue
+
+- **Migración** `20270412100000_portal_unit_payment_hours` (se aplica sola): `tenants.portal_unit_payment_hours` (entero, 72 por defecto, entre 24 y 168) y `contracts.payment_hold_hours` (entero, nulo = el de la reserva online). Sin variables nuevas.
+- Se despliegan api, worker y web juntos (el aviso push lo manda el worker al pasar el cron `contracts.ending-soon`).
+
+### Rollback
+
+- Código: revertir la PR. Los trasteros adicionales volverían a guardarse 72 h y el push volvería a salir solo en español.
+- Base de datos: no hace falta tocarla para revertir el código. Para quitarlo del todo, una migración nueva con `ALTER TABLE tenants DROP COLUMN portal_unit_payment_hours` y `ALTER TABLE contracts DROP COLUMN payment_hold_hours` (nunca editar la migración ya aplicada).

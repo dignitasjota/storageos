@@ -296,6 +296,11 @@ export interface FirstPaymentQuoteDto {
   promotion?: WebPromotionDto | null;
   /** El descuento es por venir recomendado por otro inquilino. */
   referralFriend?: boolean;
+  /**
+   * Horas para firmar y pagar antes de que el trastero se libere (trastero
+   * adicional del área de clientes: lo elige el negocio).
+   */
+  paymentHoldHours?: number;
 }
 
 /** Resumen del primer pago en la reserva online (antes de crearla). */

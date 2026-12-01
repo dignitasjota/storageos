@@ -385,6 +385,7 @@ const TERMS_SELECT = {
   preOpeningDateConfirmed: true,
   preOpeningStartedAt: true,
   firstPaymentDeadline: true,
+  paymentHoldHours: true,
   startDate: true,
   endDate: true,
   autoRenew: true,
@@ -654,8 +655,9 @@ export async function composeContractTerms(
       : null,
     returnedPaymentFee,
     withdrawalFormTo,
-    // Reserva online: el contrato entra en vigor con el primer pago.
-    paymentHoldHours: c.firstPaymentDeadline ? BOOKING_HOLD_HOURS : null,
+    // Reserva online: el contrato entra en vigor con el primer pago. El trastero
+    // adicional del área de clientes lleva el plazo que eligió el negocio.
+    paymentHoldHours: c.firstPaymentDeadline ? (c.paymentHoldHours ?? BOOKING_HOLD_HOURS) : null,
     preOpening:
       c.preOpening && !c.preOpeningStartedAt
         ? {

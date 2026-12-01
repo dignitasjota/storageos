@@ -524,7 +524,8 @@
         "preOpeningNotice": "Este local aún no ha abierto. Reservas el trastero ahora y tu alquiler empieza el día de apertura; hasta entonces no tienes acceso ni cuotas.",
         "summaryPreOpeningRent": "Primera mensualidad (desde la apertura)",
         "summaryPreOpeningNote": "Cubre tu primer mes desde el día de apertura. Después, la cuota mensual. Puedes cancelar sin coste en los 14 días siguientes a la reserva.",
-        "signNext": "Al continuar verás el contrato completo para leerlo, firmarlo y pagar."
+        "signNext": "Al continuar verás el contrato completo para leerlo, firmarlo y pagar.",
+        "holdHours": "Tienes {hours} horas para firmar y pagar; si no, el trastero vuelve a quedar libre."
       },
       "waitlist": {
         "title": "Lista de espera",

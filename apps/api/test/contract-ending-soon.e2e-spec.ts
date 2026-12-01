@@ -140,6 +140,9 @@ describe('Cron contract_ending_soon (e2e)', () => {
     }
     spy.mockRestore();
     expect(calls.map((c) => c[1])).toEqual([noRenew]);
-    expect(calls[0]![2]).toMatchObject({ title: 'Tu contrato vence pronto', url: '/portal/login' });
+    expect(calls[0]![2]).toMatchObject({
+      title: 'Tu contrato vence pronto',
+      url: '/portal/consume?tab=contratos',
+    });
   });
 });

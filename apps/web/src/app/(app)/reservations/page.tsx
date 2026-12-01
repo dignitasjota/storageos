@@ -637,6 +637,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [policy, setPolicy] = useState<ReservationSignalPolicy | undefined>();
   const [hours, setHours] = useState('');
   const [stale, setStale] = useState('');
+  const [portalHours, setPortalHours] = useState('');
   const current = settings.data;
 
   async function submit() {
@@ -645,6 +646,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         ...(policy ? { signalPolicy: policy } : {}),
         ...(hours ? { waitlistHoldHours: Number(hours) } : {}),
         ...(stale ? { waitlistStaleDays: Number(stale) } : {}),
+        ...(portalHours ? { portalUnitPaymentHours: Number(portalHours) } : {}),
       });
       toast.success('Ajustes guardados.');
       onClose();
@@ -657,7 +659,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Reservas y lista de espera</DialogTitle>
+          <DialogTitle>Reservas, lista de espera y área de clientes</DialogTitle>
         </DialogHeader>
         <div className="space-y-3">
           <div>
@@ -701,6 +703,23 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
             />
             <p className="mt-1 text-xs text-muted-foreground">
               Con 0 no se pregunta. Quien no responde en 14 días sale de la cola.
+            </p>
+          </div>
+          <div>
+            <Label htmlFor="portal-hours">
+              Horas para pagar un trastero contratado desde el área de clientes
+            </Label>
+            <Input
+              id="portal-hours"
+              type="number"
+              min={24}
+              max={168}
+              value={portalHours || String(current?.portalUnitPaymentHours ?? '')}
+              onChange={(e) => setPortalHours(e.target.value)}
+            />
+            <p className="mt-1 text-xs text-muted-foreground">
+              Entre 24 y 168 horas. Si el inquilino no firma y paga en ese plazo, el trastero vuelve
+              a quedar libre. La reserva online de tu web siempre guarda el trastero 72 horas.
             </p>
           </div>
         </div>

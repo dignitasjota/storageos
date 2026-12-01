@@ -262,9 +262,10 @@ export class PushService {
   }
 
   /**
-   * Contrato que vence en ≤30 días (cron `contracts.ending-soon`). Solo se avisa
-   * si sigue activo y sin renovación automática: con la baja ya pedida o con
-   * renovación automática el aviso confundiría al inquilino.
+   * Contrato que vence en ≤30 días (cron `contracts.ending-soon`, que lo emite
+   * una sola vez por contrato). Solo se avisa si sigue activo y sin renovación
+   * automática: con la baja ya pedida o con renovación automática el aviso
+   * confundiría al inquilino. En su idioma y con enlace a sus contratos.
    */
   @OnEvent(DOMAIN_EVENTS.contract_ending_soon, { async: true, promisify: true })
   async onContractEndingSoon(p: DomainEventPayload): Promise<void> {
@@ -277,18 +278,20 @@ export class PushService {
       endDate?: unknown;
     };
     if (status !== 'active' || autoRenew === true) return;
-    const unit = nested(p.scope, 'unit', 'code');
-    const when =
-      typeof endDate === 'string' && endDate
-        ? new Date(`${endDate}T00:00:00Z`).toLocaleDateString('es-ES', { timeZone: 'UTC' })
-        : null;
-    await this.sendToCustomer(p.tenantId, p.customerId, {
-      title: 'Tu contrato vence pronto',
-      body: `${unit ? `El alquiler del trastero ${unit}` : 'Tu alquiler'} termina${
-        when ? ` el ${when}` : ' en breve'
-      }. Si quieres seguir, contacta con tu gestor desde el portal.`,
-      url: '/portal/login',
+    const customer = await this.admin.customer.findFirst({
+      where: { id: p.customerId, tenantId: p.tenantId, deletedAt: null },
+      select: { locale: true },
     });
+    if (!customer) return;
+    await this.sendToCustomer(
+      p.tenantId,
+      p.customerId,
+      contractEndingSoonPush({
+        locale: customer.locale,
+        unitCode: nested(p.scope, 'unit', 'code') ?? null,
+        endDate: typeof endDate === 'string' && endDate ? endDate : null,
+      }),
+    );
   }
 
   // --- Listeners: cerramos el loop cuando el staff resuelve algo del inquilino ---
@@ -328,4 +331,41 @@ function nested(scope: Record<string, unknown>, a: string, b: string): string | 
     if (typeof v === 'string') return v;
   }
   return undefined;
+}
+
+/**
+ * Texto del aviso «tu contrato vence pronto» en el idioma del inquilino
+ * (`es` o `en`). Abre sus contratos en el área de clientes.
+ */
+export function contractEndingSoonPush(args: {
+  locale: string | null | undefined;
+  unitCode: string | null;
+  endDate: string | null;
+}): PushPayload {
+  const en = args.locale === 'en';
+  const when = args.endDate
+    ? new Date(`${args.endDate}T00:00:00Z`).toLocaleDateString(en ? 'en-GB' : 'es-ES', {
+        timeZone: 'UTC',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      })
+    : null;
+  const url = '/portal/consume?tab=contratos';
+  if (en) {
+    return {
+      title: 'Your contract ends soon',
+      body: `${args.unitCode ? `Your rental of unit ${args.unitCode}` : 'Your rental'} ends ${
+        when ? `on ${when}` : 'soon'
+      }. If you want to stay, contact us from your customer area.`,
+      url,
+    };
+  }
+  return {
+    title: 'Tu contrato vence pronto',
+    body: `${args.unitCode ? `El alquiler del trastero ${args.unitCode}` : 'Tu alquiler'} termina${
+      when ? ` el ${when}` : ' en breve'
+    }. Si quieres seguir, escríbenos desde tu área de clientes.`,
+    url,
+  };
 }

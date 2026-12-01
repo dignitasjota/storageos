@@ -524,7 +524,8 @@
         "preOpeningNotice": "This facility has not opened yet. You book the unit now and your rental starts on opening day; until then there is no access and no monthly fees.",
         "summaryPreOpeningRent": "First month (from opening day)",
         "summaryPreOpeningNote": "Covers your first month from opening day. After that, the monthly fee. You can cancel free of charge within 14 days of booking.",
-        "signNext": "Next you will see the full contract to read, sign and pay."
+        "signNext": "Next you will see the full contract to read, sign and pay.",
+        "holdHours": "You have {hours} hours to sign and pay; after that the unit becomes available again."
       },
       "waitlist": {
         "title": "Waiting list",

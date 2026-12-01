@@ -427,7 +427,12 @@ export function AdditionalUnitCard({ session }: { session: PortalSessionDto }) {
                 </p>
               </div>
             )}
-            <p className="text-xs text-muted-foreground">{t('signNext')}</p>
+            <p className="text-xs text-muted-foreground">
+              {t('signNext')}
+              {quote?.paymentHoldHours
+                ? ` ${t('holdHours', { hours: quote.paymentHoldHours })}`
+                : ''}
+            </p>
           </div>
           <DialogFooter>
             <Button onClick={confirmBooking} disabled={booking}>
