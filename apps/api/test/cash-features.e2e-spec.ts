@@ -3,18 +3,15 @@ import request from 'supertest';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice, ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
 import type { INestApplication } from '@nestjs/common';
 import type { CashClosureDto, CashDaySummaryDto, TodayExtrasDto } from '@storageos/shared';
 
-const DAY = 86_400_000;
 /** El día de hoy (o el de hace `n` días) en la hora de España. */
-const madridDay = (n = 0) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(
-    new Date(Date.now() - n * DAY),
-  );
+const madridDay = (n = 0) => madridToday(-n);
 
 /**
  * Mejoras de la caja: fondo, cambio y retiradas cuentan en el esperado; el día

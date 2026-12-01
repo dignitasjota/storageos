@@ -5,6 +5,7 @@ import { PrismaAdminService } from '../src/modules/database/prisma-admin.service
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice, ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { futureCollectionDate } from './helpers/platform-sepa';
 import { reachCollectionDate } from './helpers/sepa';
 import { cleanupTestTenants, setTenantPlan } from './helpers/tenant-fixtures';
@@ -20,13 +21,10 @@ import type {
 
 const CREDITOR_IBAN = 'ES9121000418450200051332';
 const DEBTOR_IBAN = 'ES7921000813610123456789';
-const DAY = 86_400_000;
 
 /** `dd/mm/aaaa` de hoy menos `n` días (hora de España). */
 function esDay(n = 0): string {
-  const iso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(
-    new Date(Date.now() - n * DAY),
-  );
+  const iso = madridToday(-n);
   return iso.split('-').reverse().join('/');
 }
 

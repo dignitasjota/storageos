@@ -61,6 +61,10 @@ describe('Ventanas horarias por credencial (e2e)', () => {
     });
     const apiKey = device.body.revealedApiKey as string;
 
+    // Una franja acaba como muy tarde a las 23:59 y el fin no cuenta: de 23:58
+    // a medianoche ninguna puede contener «ahora» (y el día cambiaría entre la
+    // franja y la comprobación). Se espera a que sea el día siguiente.
+    while (nowInMadrid().minutes >= 1438) await new Promise((r) => setTimeout(r, 5_000));
     const { weekday, minutes } = nowInMadrid();
     // Los tests corren a CUALQUIER hora → la franja debe contener "ahora"
     // (start inclusive, end exclusivo). En el borde de medianoche (minuto 0) el
@@ -133,5 +137,6 @@ describe('Ventanas horarias por credencial (e2e)', () => {
         allowedHours: { windows: [{ days: [1], start: '20:00', end: '08:00' }] },
       })
       .expect(400);
-  });
+    // Margen para la espera de antes de medianoche.
+  }, 180_000);
 });

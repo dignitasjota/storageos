@@ -7,6 +7,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { extractToken, waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -24,10 +25,7 @@ const ADMIN_URL =
 const DAY = 86_400_000;
 // Día de calendario en la zona del local de prueba (Europe/Madrid): entre las
 // 00:00 y las 02:00 el día UTC va por detrás y «hoy» no casaría.
-const isoDay = (offset: number) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(
-    new Date(Date.now() + offset * DAY),
-  );
+const isoDay = (offset: number) => madridToday(offset);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe('Funcionalidades de la Operativa (e2e)', () => {

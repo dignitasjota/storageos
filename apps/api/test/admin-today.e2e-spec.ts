@@ -3,6 +3,7 @@ import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -231,7 +232,7 @@ describe('Admin «Hoy» (e2e)', () => {
     const madrid = (d: Date) =>
       new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(d);
     const today = madrid(new Date());
-    const future = madrid(new Date(Date.now() + 10 * 86_400_000));
+    const future = madridToday(10);
     await request(app.getHttpServer())
       .post(`/admin/tenants/${owner.tenantId}/followups`)
       .set(auth)

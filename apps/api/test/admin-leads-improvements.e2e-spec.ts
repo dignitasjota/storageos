@@ -7,6 +7,7 @@ import { AdminQuoteService } from '../src/modules/admin/admin-quote.service';
 import { PlatformLeadSequencesService } from '../src/modules/admin/leads/core/platform-lead-sequences.service';
 import { PlatformLeadsService } from '../src/modules/admin/leads/platform-leads.service';
 
+import { madridToday } from './helpers/madrid-date';
 import { deleteAllMessages, waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -513,9 +514,7 @@ describe('Mejoras de los leads del panel admin (e2e)', () => {
       .set(auth())
       .send({ action: 'move', ids, status: 'interested' })
       .expect(200);
-    const tomorrow = new Date(Date.now() + DAY).toLocaleDateString('sv-SE', {
-      timeZone: 'Europe/Madrid',
-    });
+    const tomorrow = madridToday(1);
     await http()
       .post('/admin/leads/bulk')
       .set(auth())
