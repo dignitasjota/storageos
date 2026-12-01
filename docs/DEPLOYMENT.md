@@ -3898,3 +3898,21 @@ Medido con `next build` y la web servida contra un API simulado (las nueve plant
 **Rollback**: revertir el commit y redesplegar la web, el API y el worker. No hay datos que deshacer.
 
 **Pendiente (no entra en esta PR)**: optimizar con `next/image` los logos subidos (hoy van sin optimizar porque pueden estar en cualquier dominio; con un logo subido al almacenamiento de la plataforma se podría, pero hay que revisar a ojo en las nueve plantillas que la compresión no emborrone los logos con texto). Y el marco de la plataforma (`PublicChrome` con su cabecera, pie y aviso de cookies) sigue descargándose en las webs de los negocios aunque no se pinta.
+
+## 232. Webs: `lastmod` real en los sitemaps de los negocios y «En qué plan está» en trasteros.pro
+
+M11 (parte de las webs de los negocios) y M8 del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`). **Una migración (se aplica sola), sin variables nuevas y nada que tocar en Portainer**: redesplegar api, worker y web.
+
+- **Migración `20270409100000_tenant_web_content_updated_at`**: `tenants.web_content_updated_at`, la fecha del último cambio de lo que enseña la web de cada negocio. Se rellena con `updated_at` (lo único que se sabía); a partir de ahí la marcan los ajustes de la web, la marca (color, logo, dominio), el nombre y el contacto, el favicon, las fotos de la portada, borrar una pregunta frecuente o una página de zona y, en el panel admin, la página de ciudad con un solo local.
+- **`lastmod` de `https://<dominio>/sitemap.xml`** (`GET /public/landing/sitemap` → `lastmods` de cada negocio): portada y `/precios`, la web más sus locales (también los borrados o apagados), sus trasteros (precio y disponibilidad) y sus tamaños; `/contacto`, la web y los datos de los locales; la ficha de cada local, la suya, la de sus trasteros y la de los tamaños; las ciudades y zonas, su texto propio y sus locales; las landings, la suya; el blog, cada entrada. Antes todas llevaban `tenants.updated_at`, que cambia con cualquier tarea (informes, avisos…). No se usa la fecha del despliegue (lo hace el sitemap de trasteros.pro): cambiaría todas las webs de todos los negocios cada vez que se publica código. Los textos legales no van en el sitemap (siempre `noindex`) y `/s/<slug>` tampoco (D4), así que no llevan fecha.
+- **trasteros.pro, páginas de funcionalidades y soluciones**: bloque «En qué plan está» antes de las preguntas, sacado del catálogo público de planes (sus funciones, panel admin → Planes) y de los complementos (`featureAvailability` en shared): qué planes lo incluyen y en cuáles es complemento y por cuánto. Si el API no responde, no sale (mejor nada que un plan equivocado). Capturas de las que ya había en 11 de las 12 páginas, con texto alternativo propio de cada una (la de viviendas no tiene ninguna que encaje). Enlaces internos dentro del texto con la marca `[texto](/ruta)` (solo rutas internas) y, en `/funcionalidades`, a la portada y a `/precios`.
+
+**Qué comprobar tras desplegar**:
+
+1. `https://guardalobox.es/sitemap.xml`: cada URL con su `lastmod` y sin que cambie al recargar. Cambiar algo de la web en el panel (Configuración → Web) y, tras una hora (caché del sitemap), la portada, los locales y el contacto llevan la fecha nueva; cambiar el precio de un trastero de un local cambia su ficha, la portada y `/precios`, no el contacto.
+2. En trasteros.pro, `/funcionalidades/control-de-accesos` y `/soluciones/operadores-self-storage`: el bloque «En qué plan está» dice lo mismo que la tabla de `/precios`; cambiar las funciones de un plan en el panel admin lo cambia también aquí (al minuto).
+3. Las capturas nuevas (cobros, accesos, contratos, impagos, web, administradores) se ven bien en escritorio y móvil, y los enlaces del texto llevan a su página.
+
+**Rollback**: revertir los commits y redesplegar. La columna nueva puede quedarse (nadie más la usa).
+
+**Pendiente**: la imagen para redes de las webs de los negocios (#1056) también debería marcar `web_content_updated_at` al subirla (se añade al fusionar las dos). Una captura para viviendas (no hay ninguna que encaje).

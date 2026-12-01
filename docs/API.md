@@ -999,7 +999,7 @@ ALLOWALL` en la ruta `/widget/[slug]` del Next.
 | POST   | `/public/widget/:slug/leads`          | NO   | 5/min/IP  | Crea lead `source=widget` con honeypot anti-bot                                                   |
 | GET    | `/public/landing/:slug`               | NO   | 60/min/IP | Landing SEO: empresa + locales (dirección/contacto) + disponibilidad/precio. Alimenta `/s/[slug]` |
 | GET    | `/public/landing/:slug/:facilitySlug` | NO   | 60/min/IP | Landing SEO de un local concreto (por `publicSlug`). Alimenta `/s/[slug]/[facility]`              |
-| GET    | `/public/landing/sitemap`             | NO   | 30/min/IP | URLs indexables (tenants activos + slugs de locales). Alimenta `app/sitemap.ts`                   |
+| GET    | `/public/landing/sitemap`             | NO   | 30/min/IP | URLs indexables y `lastmods` (fecha real de cada página, SEO M11) para el sitemap del dominio     |
 
 **Web pública (2026-10-17)**:
 

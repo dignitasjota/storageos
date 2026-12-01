@@ -984,6 +984,7 @@ Extra `whatsapp_business` (solo de venta aparte). Tablas de tenant con RLS; la g
 ### Web del tenant (`20261027100000` – `20261028100000`)
 
 - `tenants.web_favicon_key` (favicon de la web pública) y `tenants.web_legal` (aviso legal, privacidad y cookies).
+- `tenants.web_content_updated_at` (SEO web M11): último cambio de lo que enseña la web del negocio (ajustes, marca, textos, FAQ, zonas); con las fechas de sus locales, trasteros y tamaños da el `lastmod` de su sitemap.
 
 ### Panel super admin (`20261029100000` – `20261029140000`)
 
