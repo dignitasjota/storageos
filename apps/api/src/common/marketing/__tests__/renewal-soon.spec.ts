@@ -1,5 +1,5 @@
-import { todayInTimezone } from '../../../common/format';
-import { RENEWAL_SOON_DAYS, renewalDaysLeft } from '../marketing-renewals.cron';
+import { todayInTimezone } from '../../format';
+import { MARKETING_RENEWAL_SOON_DAYS, renewalDaysLeft } from '../renewal-soon';
 
 const day = (s: string) => new Date(`${s}T00:00:00Z`);
 
@@ -7,7 +7,7 @@ describe('renewalDaysLeft', () => {
   it('avisa de 0 a 7 días', () => {
     const today = day('2026-11-30');
     expect(renewalDaysLeft(day('2026-11-30'), today)).toBe(0);
-    expect(renewalDaysLeft(day('2026-12-07'), today)).toBe(RENEWAL_SOON_DAYS);
+    expect(renewalDaysLeft(day('2026-12-07'), today)).toBe(MARKETING_RENEWAL_SOON_DAYS);
     expect(renewalDaysLeft(day('2026-12-08'), today)).toBeNull();
     expect(renewalDaysLeft(day('2026-11-29'), today)).toBeNull();
   });
@@ -17,5 +17,11 @@ describe('renewalDaysLeft', () => {
     const today = todayInTimezone('Europe/Madrid', new Date('2026-11-30T23:30:00Z'));
     expect(renewalDaysLeft(day('2026-12-08'), today)).toBe(7);
     expect(renewalDaysLeft(day('2026-11-30'), today)).toBeNull();
+  });
+});
+
+describe('MARKETING_RENEWAL_SOON_DAYS', () => {
+  it('«Hoy» y el aviso diario usan la misma constante', () => {
+    expect(MARKETING_RENEWAL_SOON_DAYS).toBe(7);
   });
 });

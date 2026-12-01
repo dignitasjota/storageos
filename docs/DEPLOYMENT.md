@@ -3909,3 +3909,13 @@ Cuatro cálculos del API usaban el día o el mes en UTC donde el resto del siste
 - **Menores**: la exportación CSV de facturas de suscripción sin año toma el año de Madrid (el de la numeración) y el informe mensual de SEO local toma el mes anterior en la zona del negocio (`seoReportMonth`), también en el envío del día 3.
 
 **No hay que tocar nada**: sin migración ni variables. Se despliegan el API y el worker como siempre.
+
+## 233. Fechas del negocio en hora de Madrid: los tres casos pendientes
+
+Lo que quedó apuntado en el apartado 231:
+
+- **Nombre del informe descargado** (desde el panel y desde el enlace del correo): la fecha del nombre (`informe-AAAA-MM-DD.xlsx`) es el día en que se pidió en la zona del negocio, no en UTC (`reportFileName`).
+- **Plazo de apertura vencido de una reserva antes de la apertura**: el aviso al inquilino y al equipo sale al acabar el día límite en la hora del local (`preOpeningDeadlinePassed`, una sola función); la consulta del cron toma los plazos de hasta hoy en UTC y los ordena del más antiguo al más nuevo.
+- **Renovaciones de los canales de marketing**: «Hoy» y el aviso diario usan la misma constante de 7 días (`MARKETING_RENEWAL_SOON_DAYS`, en `common/marketing/renewal-soon.ts`).
+
+**No hay que tocar nada**: sin migración ni variables. Se despliegan el API y el worker como siempre.

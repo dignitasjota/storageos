@@ -216,8 +216,10 @@ describe('Negocio del super admin: revisión (e2e)', () => {
     ).body;
     const redsysBefore = before.bySource.find((s: { source: string }) => s.source === 'redsys');
 
-    // Dentro del mes en curso aunque sea día 1 (la ventana empieza el día 1 del mes).
-    const failedAt = new Date(Date.now() - 3 * 3_600_000);
+    // Dentro del mes en curso también el día 1: la ventana empieza a las 00:00
+    // de Madrid del día 1, así que «hace 3 horas» caía en el mes anterior
+    // de madrugada. Dos intentos en los últimos minutos, antes del pago.
+    const failedAt = new Date(Date.now() - 2 * 60_000);
     await db.platformRedsysOrder.createMany({
       data: [
         {
@@ -234,7 +236,7 @@ describe('Negocio del super admin: revisión (e2e)', () => {
           amountCents: 7900,
           status: 'failed',
           kind: 'auto',
-          createdAt: new Date(failedAt.getTime() + 3_600_000),
+          createdAt: new Date(failedAt.getTime() + 60_000),
         },
       ],
     });

@@ -314,12 +314,23 @@ describe('Reservas antes de la apertura (e2e)', () => {
       })
       .expect(201);
 
-    // Plazo vencido: se avisa una vez.
+    // El día límite es hoy (en la hora del local): aún no ha vencido.
     await admin.contract.update({
       where: { id: signed.contractId },
-      data: { preOpeningDeadline: new Date(`${addDays(today(), -2)}T00:00:00Z`) },
+      data: { preOpeningDeadline: new Date(`${today()}T00:00:00Z`) },
     });
     const service = app.get(PreOpeningService);
+    await service.runDue();
+    expect(
+      (await admin.contract.findUniqueOrThrow({ where: { id: signed.contractId } }))
+        .preOpeningDeadlineNotifiedAt,
+    ).toBeNull();
+
+    // Plazo vencido (el día límite fue ayer en el local): se avisa una vez.
+    await admin.contract.update({
+      where: { id: signed.contractId },
+      data: { preOpeningDeadline: new Date(`${addDays(today(), -1)}T00:00:00Z`) },
+    });
     expect((await service.runDue()).expired).toBeGreaterThanOrEqual(1);
     let c = await admin.contract.findUniqueOrThrow({ where: { id: signed.contractId } });
     expect(c.preOpeningDeadlineNotifiedAt).not.toBeNull();

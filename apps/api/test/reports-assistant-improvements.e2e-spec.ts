@@ -168,6 +168,16 @@ describe('Mejoras de Informes y Asistente IA (e2e)', () => {
     );
     expect(sheet.getRow(1).getCell(1).value).toBe(tenant.name);
     expect(sheet.getRow(2).getCell(1).font?.color?.argb).toBe('FFAA3300');
+
+    // El nombre del fichero lleva el día del negocio (Madrid), no el de UTC.
+    await withAdminDb((db) =>
+      db.reportRun.update({
+        where: { id: run.body.id },
+        data: { createdAt: new Date('2026-11-30T23:30:00Z') },
+      }),
+    );
+    const dl = await http().get(`/reports/${run.body.id}/download`).set(b.auth).expect(200);
+    expect(decodeURIComponent(dl.body.url)).toMatch(/-2026-12-01\.xlsx/);
   });
 
   it('informes programados: llegan por correo con un enlace que descarga', async () => {
@@ -203,8 +213,16 @@ describe('Mejoras de Informes y Asistente IA (e2e)', () => {
     expect(await app.get(ReportSchedulesService).runDue()).toBe(1);
     const mail = await waitForEmail(recipient, { subjectIncludes: 'Facturas emitidas' });
     const link = /\/v1\/public\/report-files\/([\w.-]+)/.exec(mail.Text ?? '')![1]!;
+    // Pedido a las 23:30 UTC del 30-11: en Madrid ya es 1-12 y así se llama el fichero.
+    await withAdminDb((db) =>
+      db.reportRun.updateMany({
+        where: { tenantId: b.owner.tenantId },
+        data: { createdAt: new Date('2026-11-30T23:30:00Z') },
+      }),
+    );
     const res = await http().get(`/public/report-files/${link}`).expect(302);
     expect(res.headers.location).toContain('X-Amz-Signature');
+    expect(decodeURIComponent(res.headers.location as string)).toContain('informe-2026-12-01.xlsx');
     await http().get(`/public/report-files/${link}x`).expect(404);
 
     const list = await http().get('/reports/schedules').set(b.auth).expect(200);

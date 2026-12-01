@@ -9,6 +9,7 @@ import {
 } from '../../common/facility-scope';
 import { formatEur, todayInTimezone } from '../../common/format';
 import { leadScopeWhere } from '../../common/lead-scope';
+import { MARKETING_RENEWAL_SOON_DAYS } from '../../common/marketing/renewal-soon';
 import { CONFIRMED_START_WHERE } from '../../common/pre-opening';
 import { nextPriceChange, pendingPriceChanges } from '../../common/price-changes';
 import { NO_PAYMENT_IN_FLIGHT, PAYABLE_INVOICE_WHERE } from '../../common/sepa-remittance-guard';
@@ -25,7 +26,6 @@ import type { Permission, TodayDto, TodayItemDto, TenantTodaySnoozeKind } from '
 const OUT_OF_SERVICE_DAYS = 7;
 const SOON_DAYS = 30; // contratos que vencen pronto
 const RESERVATION_SOON_DAYS = 7;
-const MARKETING_RENEWAL_SOON_DAYS = 7;
 /** Locales que abren en estos días o menos salen en «Hoy». */
 const PRE_OPENING_SOON_DAYS = 7;
 const TAKE = 8;
