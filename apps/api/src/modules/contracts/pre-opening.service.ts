@@ -5,7 +5,7 @@ import { addMonthsYmd, preOpeningCancelOutcome } from '@storageos/shared';
 import { assertFacilityAllowed } from '../../common/facility-scope';
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
 import { subtractAmounts } from '../../common/money';
-import { isPendingPreOpening } from '../../common/pre-opening';
+import { isPendingPreOpening, preOpeningDeadlinePassed } from '../../common/pre-opening';
 import { AuditService } from '../auth/audit.service';
 import { DOMAIN_EVENTS } from '../automations/domain-events';
 import { InvoicesService } from '../billing/invoices.service';
@@ -237,10 +237,14 @@ export class PreOpeningService {
         preOpening: true,
         preOpeningStartedAt: null,
         preOpeningDeadlineNotifiedAt: null,
-        preOpeningDeadline: { lt: new Date() },
+        // Prefiltro: ninguna zona va más de un día por delante de UTC, así que un
+        // plazo vencido en la hora del local es, como mucho, de hoy en UTC. Lo
+        // que decide es `preOpeningDeadlinePassed` con la zona de cada local.
+        preOpeningDeadline: { lte: todayInTimezone('UTC') },
         status: { in: ['active', 'ending'] },
         deletedAt: null,
       },
+      orderBy: { preOpeningDeadline: 'asc' },
       select: {
         id: true,
         tenantId: true,
@@ -260,8 +264,12 @@ export class PreOpeningService {
     });
     let sent = 0;
     for (const c of rows) {
-      const today = ymd(todayInTimezone(c.unit.facility.timezone));
-      if (!c.preOpeningDeadline || today <= ymd(c.preOpeningDeadline)) continue;
+      if (
+        !c.preOpeningDeadline ||
+        !preOpeningDeadlinePassed(c.preOpeningDeadline, c.unit.facility.timezone)
+      ) {
+        continue;
+      }
       const claim = await this.admin.contract.updateMany({
         where: { id: c.id, preOpeningDeadlineNotifiedAt: null },
         data: { preOpeningDeadlineNotifiedAt: new Date() },

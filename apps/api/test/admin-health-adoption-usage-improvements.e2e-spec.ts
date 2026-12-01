@@ -7,6 +7,7 @@ import { TenantHealthService } from '../src/modules/admin/tenant-health.service'
 import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { madridMonthStart } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -494,9 +495,8 @@ describe('Salud, Adopción y Uso del super admin: mejoras (e2e)', () => {
 
   it('evolución del uso y previsión del almacenamiento por tendencia', async () => {
     const owner = await payingTenant('hauevol');
-    const now = new Date();
-    const monthStart = (back: number) =>
-      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1));
+    // Meses de Madrid, como los guarda el API.
+    const monthStart = (back: number) => madridMonthStart(-back);
     const MB = 1024 * 1024;
     await db.tenantStorageUsageHistory.createMany({
       data: [2, 1, 0].map((back) => ({

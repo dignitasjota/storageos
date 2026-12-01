@@ -475,6 +475,15 @@ Una página «trasteros en Valencia» sin local allí debe ser una guía o landi
 
 **Fase 3, PR 12 (`feat/seo-saas-blog-calculator`)**: blog de TrasterOS (308 al cambiar la dirección, autor, fechas visibles y `lastmod` en el sitemap) y calculadora de rentabilidad con ejemplo resuelto. Detalle en `docs/DEPLOYMENT.md §216`. F4 queda parcial y M10 hecho.
 
+**Restos del SaaS (`feat/seo-saas-leftovers`, `docs/DEPLOYMENT.md §229`)**: cierra F4 (categorías con filtro no indexable, vista previa del borrador con enlace firmado de 30 minutos y publicación programada por la tarea `blog.publish-scheduled`), M9 (límites de las tarjetas desde el catálogo, descripción de `/precios` de 144 caracteres y el recuento de trasteros de más dicho como lo hace el sistema) y la parte C de M11 (`lastmod` real en el sitemap de trasteros.pro y `Organization` con nombre legal y dirección de Facturación SaaS). Migración `20270405100000_platform_blog_schedule_categories`.
+
+| Id      | Estado                                                      | Commit                                                                                                            |
+| ------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| F4      | hecho (páginas de categoría indexables: decisión del dueño) | rama `feat/seo-saas-leftovers`: categorías, vista previa y programación; el filtro `?categoria=` va con `noindex` |
+| M9      | hecho                                                       | rama `feat/seo-saas-leftovers`: `planLimitsLine` desde el catálogo, descripción ≤160, texto del recuento          |
+| M11 (C) | hecho                                                       | rama `feat/seo-saas-leftovers`: `lastmod` por página (despliegue, panel, planes, legales, blog) y `Organization`  |
+| M11 (B) | pendiente                                                   | sitemaps de las webs de los negocios (fuera de esta PR)                                                           |
+
 **Fase 1, PR 1 (`feat/seo-web-noindex-robots`)**: noindex en dominios propios y `robots.txt` sin rutas transaccionales, canónica sin barra, `/Blog` 404, `/l/es` 308, Googlebot en el `<head>` y marca del tenant en reserva, acceso y legales. Detalle y comprobaciones en `docs/DEPLOYMENT.md §212`.
 
 **Fase 1, PR 2 (`feat/seo-web-indexing`)**: control de indexación por tenant (D3): columna `tenants.web_indexing`, regla única `decideWebIndexing` para sitemap y `noindex`, suspendidos a 15 días, bajas fuera del índice y lista previa en el panel admin. Los textos legales siempre `noindex`. Detalle en `docs/DEPLOYMENT.md §213`.
@@ -615,10 +624,20 @@ Una página «trasteros en Valencia» sin local allí debe ser una guía o landi
 | F6  | hecho                                                     | `18d6e386` (`fillSeoVariables` en shared; portada, titular, fichas y zonas; sin dato, se quita sin llaves) |
 | D11 | hecho en código (falta crear la página en el panel, §225) | `18d6e386` (zona cercana con H1 propio y reserva al centro más cercano; borrador del texto en el informe)  |
 
+**Restos de las fases 2 y 4 (`feat/seo-tenant-leftovers`, `docs/DEPLOYMENT.md §230`)**: F9 (imagen para redes que sube el negocio en Configuración → Marca y SEO, usada en la portada y en las páginas sin imagen propia; 404 con la cabecera y el pie de su web, enlaces a la portada y a la reserva y código 404), lo que faltaba de B10 (logo y menú del pie y botones de contenido como `<a href>`; el nombre del pie enlaza a la portada en todas las plantillas), M4 (Cabe y Trstrom con los tamaños de todos los centros en el HTML), lo que faltaba de M3 (siete tramos de capacidad en Cabe) y lo que faltaba de M5 (logos subidos optimizados con `next/image`, comprobados a ojo en las nueve plantillas; las webs de los negocios ya no descargan el marco de trasteros.pro: unos 112 KB menos de JS, 38 KB comprimidos). Migración `20270406100000_tenant_web_og_image`.
+
+| Id  | Estado                                                                              | Commit                                                     |
+| --- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| F9  | hecho                                                                               | ver la rama `feat/seo-tenant-leftovers`                    |
+| B10 | hecho (pie y botones; enlazar `/precios` y `/contacto` desde el pie queda al dueño) | ver la rama `feat/seo-tenant-leftovers` (y `7aa02a9c`)     |
+| M3  | hecho                                                                               | ver la rama `feat/seo-tenant-leftovers` (y `7aa02a9c`)     |
+| M4  | hecho                                                                               | ver la rama `feat/seo-tenant-leftovers`                    |
+| M5  | hecho                                                                               | ver la rama `feat/seo-tenant-leftovers` (y la de la PR 13) |
+
 **Fase 4, sobras 2 (`feat/seo-leftovers-2`, `docs/DEPLOYMENT.md §232`)**: M11 en las webs de los negocios y M8 en trasteros.pro. `lastmod` real en `https://<dominio>/sitemap.xml`: el API calcula la fecha de cada página (`PublicSitemapEntryDto.lastmods`) con la columna nueva `tenants.web_content_updated_at` (ajustes, marca, textos, FAQ, zonas) y las fechas de sus locales, trasteros y tamaños, de sus páginas de zona y de sus landings; nunca la de la petición ni la del despliegue. En trasteros.pro, cada página de funcionalidad o solución dice en qué plan está lo que describe, desde el catálogo público de planes y el de complementos (`featureAvailability`, shared), lleva una captura de las que ya había (11 de 12; la de viviendas no tiene ninguna que encaje) y enlaces internos dentro del texto (`[texto](/ruta)`).
 
 | Id                    | Estado                             | Commit                             |
 | --------------------- | ---------------------------------- | ---------------------------------- |
 | M8                    | hecho (sin captura para viviendas) | ver la rama `feat/seo-leftovers-2` |
 | M11 (webs de negocio) | hecho                              | ver la rama `feat/seo-leftovers-2` |
-| M11 (trasteros.pro)   | en #1055                           | `feat/seo-saas-leftovers`          |
+| M11 (trasteros.pro)   | hecho (#1055)                      | `feat/seo-saas-leftovers`          |

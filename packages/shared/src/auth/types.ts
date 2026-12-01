@@ -229,6 +229,8 @@ export interface TenantBrandingResponse {
   googleAnalyticsId: string | null;
   /** Favicon de la web pública (subido al bucket público), o null = el de TrasterOS. */
   faviconUrl: string | null;
+  /** Imagen para redes de la web pública (subida), o null = la generada. */
+  ogImageUrl: string | null;
 }
 
 /** URL firmada para subir el favicon de la web del tenant. */

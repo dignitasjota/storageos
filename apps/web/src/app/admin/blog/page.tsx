@@ -1,10 +1,19 @@
 'use client';
 
-import { type CreatePlatformBlogPostInput, type PlatformBlogPostDto } from '@storageos/shared';
-import { ExternalLink, ImagePlus, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import {
+  BLOG_MAX_CATEGORIES,
+  parseBlogCategoriesText,
+  type CreatePlatformBlogPostInput,
+  type PlatformBlogPostDto,
+} from '@storageos/shared';
+import { Eye, ExternalLink, ImagePlus, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import {
+  BlogPublishFields,
+  type BlogPublishMode,
+} from '@/app/(app)/settings/blog/blog-publish-fields';
 import { AdminError } from '@/components/admin/admin-error';
 import { useConfirm } from '@/components/confirm-provider';
 import { ArticleMarkdown } from '@/components/marketing/article-markdown';
@@ -24,6 +33,7 @@ import { Textarea } from '@/components/ui/textarea';
 import {
   useAdminPlatformBlogPosts,
   useDeletePlatformBlogPost,
+  usePlatformBlogPreviewLink,
   useRemovePlatformBlogCover,
   useSavePlatformBlogPost,
   useUploadPlatformBlogCover,
@@ -31,6 +41,14 @@ import {
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
 import { formatDate } from '@/lib/format';
+import {
+  formatZonedDateTime,
+  isoToZonedDateTime,
+  zonedDateTimeToIso,
+} from '@/lib/promo-landings/dates';
+
+/** El blog de TrasterOS se programa en la hora de España. */
+const TIME_ZONE = 'Europe/Madrid';
 
 const SITE = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://trasteros.pro').replace(/\/$/, '');
 
@@ -43,7 +61,11 @@ interface FormState {
   seoDescription: string;
   coverImageAlt: string;
   authorName: string;
-  isPublished: boolean;
+  /** Categorías separadas por comas (máximo 3). */
+  categoriesText: string;
+  mode: BlogPublishMode;
+  scheduleDate: string;
+  scheduleTime: string;
 }
 
 const EMPTY: FormState = {
@@ -55,10 +77,14 @@ const EMPTY: FormState = {
   seoDescription: '',
   coverImageAlt: '',
   authorName: '',
-  isPublished: false,
+  categoriesText: '',
+  mode: 'draft',
+  scheduleDate: '',
+  scheduleTime: '09:00',
 };
 
 function toForm(p: PlatformBlogPostDto): FormState {
+  const schedule = isoToZonedDateTime(p.publishAt, TIME_ZONE);
   return {
     title: p.title,
     slug: p.slug,
@@ -68,8 +94,29 @@ function toForm(p: PlatformBlogPostDto): FormState {
     seoDescription: p.seoDescription ?? '',
     coverImageAlt: p.coverImageAlt ?? '',
     authorName: p.authorName ?? '',
-    isPublished: p.isPublished,
+    categoriesText: p.categories.join(', '),
+    mode: p.isPublished ? 'now' : p.publishAt ? 'schedule' : 'draft',
+    scheduleDate: schedule.date,
+    scheduleTime: schedule.time || '09:00',
   };
+}
+
+/** Abre la entrada en la web como la vería el lector (enlace de 30 minutos, sin publicarla). */
+function usePreview() {
+  const link = usePlatformBlogPreviewLink();
+  async function open(id: string) {
+    // La pestaña se abre ya (en el clic) para que el navegador no la bloquee.
+    const tab = window.open('', '_blank');
+    try {
+      const { url } = await link.mutateAsync(id);
+      if (tab) tab.location.href = url;
+      else window.open(url, '_blank', 'noopener');
+    } catch (err) {
+      tab?.close();
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo abrir la vista previa.');
+    }
+  }
+  return { open, pending: link.isPending };
 }
 
 /** Blog de trasteros.pro: guías para captar a quien busca cómo gestionar trasteros. */
@@ -78,6 +125,7 @@ export default function AdminPlatformBlogPage() {
   const canEdit = useIsSuperadmin();
   const posts = useAdminPlatformBlogPosts();
   const remove = useDeletePlatformBlogPost();
+  const preview = usePreview();
   const [editing, setEditing] = useState<PlatformBlogPostDto | 'new' | null>(null);
 
   async function onDelete(p: PlatformBlogPostDto) {
@@ -126,16 +174,36 @@ export default function AdminPlatformBlogPage() {
                     <p className="font-medium">{p.title}</p>
                     {p.isPublished ? (
                       <Badge>Publicada</Badge>
+                    ) : p.publishAt ? (
+                      <Badge variant="secondary">Programada</Badge>
                     ) : (
                       <Badge variant="outline">Borrador</Badge>
                     )}
                   </div>
                   <p className="mt-0.5 truncate text-xs text-muted-foreground">
                     /blog/{p.slug}
-                    {p.publishedAt ? ` · publicada el ${formatDate(p.publishedAt)}` : ''}
+                    {p.isPublished && p.publishedAt
+                      ? ` · publicada el ${formatDate(p.publishedAt)}`
+                      : ''}
+                    {!p.isPublished && p.publishAt
+                      ? ` · se publica el ${formatZonedDateTime(p.publishAt, TIME_ZONE)}`
+                      : ''}
+                    {p.categories.length > 0 ? ` · ${p.categories.join(', ')}` : ''}
                   </p>
                 </div>
                 <div className="flex shrink-0 gap-1">
+                  {!p.isPublished && (
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label="Vista previa en la web"
+                      title="Vista previa en la web"
+                      disabled={preview.pending}
+                      onClick={() => void preview.open(p.id)}
+                    >
+                      <Eye className="size-4" />
+                    </Button>
+                  )}
                   {p.isPublished && (
                     <Button asChild size="icon" variant="ghost" aria-label="Ver en la web">
                       <a href={`${SITE}/blog/${p.slug}`} target="_blank" rel="noopener noreferrer">
@@ -194,10 +262,27 @@ function PostDialog({
   const [form, setForm] = useState<FormState>(post ? toForm(post) : EMPTY);
   const [current, setCurrent] = useState<PlatformBlogPostDto | null>(post);
   const [preview, setPreview] = useState(false);
+  const webPreview = usePreview();
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) =>
     setForm((f) => ({ ...f, [k]: v }));
+  const categoryList = parseBlogCategoriesText(form.categoriesText);
+  const categoriesTooMany = categoryList.length > BLOG_MAX_CATEGORIES;
+  const scheduledIso =
+    form.mode === 'schedule'
+      ? zonedDateTimeToIso(form.scheduleDate, form.scheduleTime, TIME_ZONE)
+      : null;
+  const scheduleOk =
+    form.mode !== 'schedule' || (!!scheduledIso && new Date(scheduledIso).getTime() > Date.now());
 
   async function onSave() {
+    if (categoriesTooMany) {
+      toast.error(`Máximo ${BLOG_MAX_CATEGORIES} categorías.`);
+      return;
+    }
+    if (!scheduleOk) {
+      toast.error('Elige un día y una hora futuros para programarla.');
+      return;
+    }
     const input: CreatePlatformBlogPostInput = {
       title: form.title.trim(),
       slug: form.slug.trim(),
@@ -207,7 +292,10 @@ function PostDialog({
       seoDescription: form.seoDescription.trim(),
       coverImageAlt: form.coverImageAlt.trim(),
       authorName: form.authorName.trim(),
-      isPublished: form.isPublished,
+      categories: categoryList,
+      isPublished: form.mode === 'now',
+      // Programada: borrador hasta la fecha; en otro caso, sin programar.
+      publishAt: form.mode === 'schedule' ? scheduledIso : null,
     };
     if (!input.title || !input.contentMarkdown.trim()) {
       toast.error('Pon el título y el texto.');
@@ -217,7 +305,13 @@ function PostDialog({
       const saved = await save.mutateAsync({ ...(current ? { id: current.id } : {}), input });
       setCurrent(saved);
       setForm(toForm(saved));
-      toast.success(saved.isPublished ? 'Guardada y publicada.' : 'Guardada como borrador.');
+      toast.success(
+        saved.isPublished
+          ? 'Guardada y publicada.'
+          : saved.publishAt
+            ? `Programada para el ${formatZonedDateTime(saved.publishAt, TIME_ZONE)}.`
+            : 'Guardada como borrador.',
+      );
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo guardar.');
     }
@@ -252,15 +346,34 @@ function PostDialog({
               onChange={(e) => set('title', e.target.value)}
             />
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="pb-author">Autor (opcional)</Label>
-            <Input
-              id="pb-author"
-              value={form.authorName}
-              maxLength={120}
-              onChange={(e) => set('authorName', e.target.value)}
-              placeholder="Si lo dejas vacío, no se muestra ninguno"
-            />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="pb-author">Autor (opcional)</Label>
+              <Input
+                id="pb-author"
+                value={form.authorName}
+                maxLength={120}
+                onChange={(e) => set('authorName', e.target.value)}
+                placeholder="Si lo dejas vacío, no se muestra ninguno"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="pb-categories">Categorías (opcional)</Label>
+              <Input
+                id="pb-categories"
+                value={form.categoriesText}
+                onChange={(e) => set('categoriesText', e.target.value)}
+                placeholder="Impagos, Veri*Factu"
+                aria-invalid={categoriesTooMany}
+              />
+              <p
+                className={`text-xs ${categoriesTooMany ? 'text-destructive' : 'text-muted-foreground'}`}
+              >
+                {categoriesTooMany
+                  ? `Son ${categoryList.length}: el máximo es ${BLOG_MAX_CATEGORIES}. Quita alguna.`
+                  : `Separadas por comas, máximo ${BLOG_MAX_CATEGORIES}. Salen en la entrada y como filtro del blog.`}
+              </p>
+            </div>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
@@ -406,23 +519,46 @@ function PostDialog({
             )}
           </div>
 
-          <label className="flex items-center gap-2 text-sm font-medium">
-            <input
-              type="checkbox"
-              checked={form.isPublished}
-              onChange={(e) => set('isPublished', e.target.checked)}
-            />
-            Publicada (se ve en trasteros.pro/blog y en el mapa del sitio)
-          </label>
+          <BlogPublishFields
+            mode={form.mode}
+            onMode={(m) => set('mode', m)}
+            date={form.scheduleDate}
+            time={form.scheduleTime}
+            onDate={(d) => set('scheduleDate', d)}
+            onTime={(t) => set('scheduleTime', t)}
+            timeZone={TIME_ZONE}
+            scheduledIso={scheduledIso}
+            zoneNote="En la hora de España (Madrid)."
+          />
+          <p className="text-xs text-muted-foreground">
+            Publicada, se ve en trasteros.pro/blog y en el mapa del sitio.
+          </p>
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            Cerrar
-          </Button>
-          <Button onClick={() => void onSave()} disabled={!canEdit || save.isPending}>
-            {save.isPending && <Loader2 className="mr-2 size-4 animate-spin" />}
-            Guardar
-          </Button>
+        <DialogFooter className="gap-2 sm:justify-between">
+          {current && !current.isPublished ? (
+            <Button
+              variant="outline"
+              disabled={webPreview.pending}
+              onClick={() => void webPreview.open(current.id)}
+            >
+              <Eye className="mr-2 size-4" />
+              Vista previa en la web
+            </Button>
+          ) : (
+            <span />
+          )}
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={onClose}>
+              Cerrar
+            </Button>
+            <Button
+              onClick={() => void onSave()}
+              disabled={!canEdit || save.isPending || categoriesTooMany || !scheduleOk}
+            >
+              {save.isPending && <Loader2 className="mr-2 size-4 animate-spin" />}
+              Guardar
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>

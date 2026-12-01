@@ -35,6 +35,7 @@ import {
 import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { todayInTimezone } from '../../common/format';
 import { AdminAudit } from '../admin/admin-audit.decorator';
 import { AdminGuard } from '../admin/admin.guard';
 import { RequireSuperadmin } from '../admin/require-superadmin.decorator';
@@ -142,7 +143,8 @@ export class PlatformInvoicesController {
   @RequireSuperadmin()
   async exportInvoices(@Res() res: Response, @Query('year') year?: string): Promise<void> {
     const parsed = Number.parseInt(year ?? '', 10);
-    const current = new Date().getUTCFullYear();
+    // Sin año, el de hoy en Madrid (el mismo con que se numeran las facturas).
+    const current = todayInTimezone('Europe/Madrid').getUTCFullYear();
     const y = Number.isInteger(parsed) && parsed >= 2020 && parsed <= 2100 ? parsed : current;
     const csv = await this.service.exportCsvForYear(y);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');

@@ -5,6 +5,7 @@ import { PrismaAdminService } from '../src/modules/database/prisma-admin.service
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
+import { madridYearMonthParts } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -146,10 +147,10 @@ describe('Rectificativas netas y abono por reembolso (e2e)', () => {
       .set(auth)
       .expect(200);
     expect(book.body.totals.base).toBe(300);
-    const now = new Date();
-    const q = Math.floor(now.getUTCMonth() / 3) + 1;
+    const { year, month } = madridYearMonthParts();
+    const q = Math.floor((month - 1) / 3) + 1;
     const m303 = await http()
-      .get(`/fiscal/model-303?year=${now.getUTCFullYear()}&quarter=${q}`)
+      .get(`/fiscal/model-303?year=${year}&quarter=${q}`)
       .set(auth)
       .expect(200);
     expect(m303.body.totalBase).toBe(300);

@@ -6,13 +6,14 @@ import { MarketingRenewalsCron } from '../src/modules/marketing/marketing-renewa
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { generalTermsHash } from './helpers/general-terms';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
 import type { INestApplication } from '@nestjs/common';
 
 function isoDate(daysFromNow: number): string {
-  return new Date(Date.now() + daysFromNow * 86_400_000).toISOString().slice(0, 10);
+  return madridToday(daysFromNow);
 }
 
 /**
@@ -257,6 +258,7 @@ describe('Canales de marketing (e2e)', () => {
     const created = await request(app.getHttpServer())
       .post('/marketing/channels')
       .set(auth)
+      // 7 días en Madrid: el límite de la semana, para «Hoy» y para la tarea de avisos.
       .send({ type: 'real_estate_portal', name: 'Fotocasa Anual', renewsOn: isoDate(7) });
     expect(created.status).toBe(201);
 

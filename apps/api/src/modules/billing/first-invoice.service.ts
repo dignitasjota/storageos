@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { firstMonthCents, firstMonthPlan, rentTax } from '@storageos/shared';
 
+import { todayInTimezone } from '../../common/format';
 import { toCents } from '../../common/money';
 import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -135,6 +136,7 @@ export class FirstInvoiceService {
         include: {
           unit: { select: { id: true, unitType: { select: { propertyKind: true } } } },
           insurancePlan: { select: { name: true, taxRate: true } },
+          tenant: { select: { timezone: true } },
           couponRedemptions: {
             take: 1,
             include: { coupon: { select: { code: true } } },
@@ -369,9 +371,13 @@ export class FirstInvoiceService {
       // Vence con el plazo del negocio desde la emisión (lo pone `issue`).
       // Reserva anticipada: se paga para reservar. La online (con plazo de pago,
       // a las 72 h se cancela sola) vence a los 3 días; la firmada en el panel,
-      // a los 15 (si no, entraba en impagos a los pocos días).
+      // a los 15 (si no, entraba en impagos a los pocos días). Desde hoy en la
+      // zona del negocio, el mismo día con que `issue` fecha la factura.
       const dueDate = preOpening
-        ? addDays(new Date(), contract.firstPaymentDeadline ? 3 : 15)
+        ? addDays(
+            todayInTimezone(contract.tenant.timezone || 'Europe/Madrid'),
+            contract.firstPaymentDeadline ? 3 : 15,
+          )
         : null;
       invoice = await this.invoices
         .create({

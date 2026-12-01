@@ -4,6 +4,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { generalTermsHash } from './helpers/general-terms';
+import { madridToday } from './helpers/madrid-date';
 import { deleteAllMessages } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -125,7 +126,7 @@ describe('Área de clientes: contratos pendientes de firmar (e2e)', () => {
       .send({
         facilityId: fac.facilityId,
         unitTypeId: fac.unitTypeId,
-        startDate: new Date().toISOString().slice(0, 10),
+        startDate: madridToday(),
         customer: {
           firstName: 'Bea',
           lastName: 'López',

@@ -17,6 +17,7 @@ import {
 } from './i18n/messages';
 import { OnePageNav, type OnePageNavItem } from './onepage-nav';
 import { grossPrice } from './price-format';
+import { followTopClick } from './site-sections';
 import { StorageCalculator } from './storage-calculator';
 import {
   cities,
@@ -34,6 +35,8 @@ import {
 import type { PublicLandingDto, PublicLandingFacilityDto } from '@storageos/shared';
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
+
+import { logoImageProps } from '@/lib/images/logo';
 
 const SAAS_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://trasteros.pro';
 
@@ -222,7 +225,7 @@ export function OnePageTemplate({
           >
             {data.logoUrl && (
               <Image
-                unoptimized
+                {...logoImageProps(data.logoUrl)}
                 src={data.logoUrl}
                 alt={data.tenantName}
                 width={220}
@@ -475,7 +478,17 @@ export function OnePageTemplate({
       <footer className="border-t border-border/60">
         <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
           <p>
-            © {new Date().getUTCFullYear()} {data.tenantName}
+            © {new Date().getUTCFullYear()}{' '}
+            {/* Enlace a la portada desde el pie (SEO web B10): el blog y las páginas internas lo usan. */}
+            <a
+              href={landingHref(data.tenantSlug, locale, data.customDomain)}
+              onClick={(e) =>
+                followTopClick(e, landingHref(data.tenantSlug, locale, data.customDomain))
+              }
+              className="transition hover:text-foreground"
+            >
+              {data.tenantName}
+            </a>
           </p>
           <TenantLegalLinks site={data} analytics={!!data.googleAnalyticsId} />
           <div className="flex items-center gap-4">

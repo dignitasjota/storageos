@@ -23,6 +23,8 @@ import {
   parseWebSections,
   resolvePlanFeatures,
   TENANT_FAVICON_MIME_TYPES,
+  TENANT_OG_IMAGE_MAX_BYTES,
+  TENANT_OG_IMAGE_MIME_TYPES,
   TENANT_LOGO_MAX_BYTES,
   TENANT_LOGO_MIME_TYPES,
   WEB_HERO_MAX_BYTES,
@@ -474,6 +476,7 @@ export class TenantSettingsService {
     googleSiteVerification: string | null;
     googleAnalyticsId: string | null;
     webFaviconKey: string | null;
+    webOgImageKey: string | null;
   }): TenantBrandingResponse {
     return {
       portalBrandColor: tenant.portalBrandColor,
@@ -487,6 +490,9 @@ export class TenantSettingsService {
       googleAnalyticsId: tenant.googleAnalyticsId,
       faviconUrl: tenant.webFaviconKey
         ? this.files.buildPublicUrl('public', tenant.webFaviconKey)
+        : null,
+      ogImageUrl: tenant.webOgImageKey
+        ? this.files.buildPublicUrl('public', tenant.webOgImageKey)
         : null,
     };
   }
@@ -539,6 +545,70 @@ export class TenantSettingsService {
       tenantId: args.tenantId,
       userId: args.actorUserId,
       action: key ? 'tenant.favicon_set' : 'tenant.favicon_removed',
+      entityType: 'Tenant',
+      entityId: args.tenantId,
+      changes: { key },
+      ipAddress: args.meta.ipAddress ?? null,
+      userAgent: args.meta.userAgent ?? null,
+    });
+    return this.toBrandingResponse(updated);
+  }
+
+  /** URL firmada para subir la imagen para redes de la web (JPG o PNG) al bucket público. */
+  async requestOgImageUpload(tenantId: string, mimeType: string): Promise<TenantFaviconUploadDto> {
+    const ext = mimeType === 'image/png' ? 'png' : 'jpg';
+    const key = `${tenantId}/og-image/${randomUUID()}.${ext}`;
+    const { uploadUrl } = await this.files.getPresignedPutUrl({
+      bucket: 'public',
+      key,
+      contentType: mimeType,
+    });
+    return { uploadUrl, key, requiredHeaders: { 'Content-Type': mimeType } };
+  }
+
+  /**
+   * Fija (o quita, con `null`) la imagen para redes de la web pública (SEO web
+   * F9). Sin ella, las redes ven la generada con el nombre, el color y el logo.
+   */
+  async setOgImage(args: {
+    tenantId: string;
+    actorUserId: string;
+    key: string | null;
+    meta: RequestMeta;
+  }): Promise<TenantBrandingResponse> {
+    const { key } = args;
+    if (key) {
+      if (!key.startsWith(`${args.tenantId}/og-image/`) || key.includes('..')) {
+        throw new BadRequestException({
+          code: 'invalid_og_image_key',
+          message: 'Imagen para redes no válida',
+        });
+      }
+      // Los bytes reales (la URL firmada no fija el tipo): JPG o PNG, máx. 5 MB.
+      await this.files.assertObjectMimeType(
+        'public',
+        key,
+        TENANT_OG_IMAGE_MIME_TYPES,
+        TENANT_OG_IMAGE_MAX_BYTES,
+        { mustExist: true },
+      );
+    }
+    const before = await this.admin.tenant.findUnique({
+      where: { id: args.tenantId },
+      select: { webOgImageKey: true },
+    });
+    const updated = await this.admin.tenant.update({
+      where: { id: args.tenantId },
+      data: { webOgImageKey: key, webContentUpdatedAt: new Date() },
+    });
+    // La imagen que deja de usarse se borra del almacenamiento.
+    if (before?.webOgImageKey && before.webOgImageKey !== key) {
+      await this.files.deleteObjects('public', [before.webOgImageKey]).catch(() => undefined);
+    }
+    await this.audit.write({
+      tenantId: args.tenantId,
+      userId: args.actorUserId,
+      action: key ? 'tenant.og_image_set' : 'tenant.og_image_removed',
       entityType: 'Tenant',
       entityId: args.tenantId,
       changes: { key },

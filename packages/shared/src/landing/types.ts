@@ -111,6 +111,11 @@ export interface PublicLandingDto {
   /** Foto del interior para el fondo difuminado de la portada (Web Premium), o null. */
   webHeroBackgroundUrl: string | null;
   /**
+   * Imagen para redes (Open Graph) que subió el negocio, o null: entonces se usa
+   * la generada con su nombre, color y logo (SEO web F9).
+   */
+  ogImageUrl?: string | null;
+  /**
    * SEO web D1: con un solo local, la página `/trasteros-en-<ciudad>` es la
    * página con reserva (la ficha del local redirige a ella). Lo activa el super admin.
    */
