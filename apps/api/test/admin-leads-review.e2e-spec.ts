@@ -6,6 +6,7 @@ import { currentMrrByTenant } from '../src/common/saas-metrics';
 import { PlatformLeadsService } from '../src/modules/admin/leads/platform-leads.service';
 import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
 
+import { madridToday } from './helpers/madrid-date';
 import { deleteAllMessages } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -27,10 +28,7 @@ const EMAILS = {
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 const stamp = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-const madridDay = (offsetDays = 0) =>
-  new Date(Date.now() + offsetDays * DAY).toLocaleDateString('sv-SE', {
-    timeZone: 'Europe/Madrid',
-  });
+const madridDay = (offsetDays = 0) => madridToday(offsetDays);
 
 /**
  * Revisión de los leads del panel admin: CSV sin fórmulas, duplicados al

@@ -18,7 +18,7 @@ import {
 import Image from 'next/image';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
-import { useState, type ReactNode } from 'react';
+import { useState, type MouseEvent, type ReactNode } from 'react';
 
 import { ContactForm } from './contact-form';
 import { GoogleAnalyticsScript, TenantLegalLinks, trackEvent } from './google-analytics';
@@ -34,7 +34,7 @@ import {
 } from './i18n/messages';
 import { grossPrice } from './price-format';
 import { promoOfferText } from './promo-offer';
-import { followSectionClick, followTopClick, goToSection, sectionHref } from './site-sections';
+import { followSectionClick, followTopClick, sectionHref } from './site-sections';
 import { StorageCalculator } from './storage-calculator';
 import {
   cities,
@@ -48,6 +48,8 @@ import {
 
 import type { PublicLandingDto } from '@storageos/shared';
 
+import { logoImageProps } from '@/lib/images/logo';
+
 const SAAS_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://trasteros.pro';
 
 /** Icono fijo por posición de las tarjetas de ventajas. */
@@ -57,12 +59,21 @@ type Facility = PublicLandingDto['facilities'][number];
 type UnitType = Facility['unitTypes'][number];
 type Item = { title: string; text: string };
 
-/** Formato S / M / L orientativo por los m². */
-function sizeOf(areaM2: number | null): 'S' | 'M' | 'L' | null {
-  if (areaM2 == null) return null;
-  if (areaM2 < 3) return 'S';
-  if (areaM2 <= 7) return 'M';
-  return 'L';
+/**
+ * Qué cabe, orientativo, según los m² (SEO web M3). Más fino que S/M/L: un
+ * negocio con trasteros de 1, 1,5 y 2,1 m² no debe repetir el mismo texto en
+ * los tres.
+ */
+type Capacity = 'xs' | 's' | 'sm' | 'm1' | 'm2' | 'l' | 'xl';
+function capacityOf(areaM2: number | null): Capacity | null {
+  if (areaM2 == null || areaM2 <= 0) return null;
+  if (areaM2 < 1.25) return 'xs';
+  if (areaM2 < 1.75) return 's';
+  if (areaM2 < 3) return 'sm';
+  if (areaM2 <= 5) return 'm1';
+  if (areaM2 <= 7) return 'm2';
+  if (areaM2 <= 10) return 'l';
+  return 'xl';
 }
 
 /**
@@ -115,7 +126,6 @@ export function CabeTemplate({
   /** Con `children`: a dónde lleva el selector de idioma (esta página en el otro idioma). */
   otherLocaleHref?: string;
 }) {
-  const homeHref = children ? landingHref(data.tenantSlug, locale, data.customDomain) : undefined;
   const landingLink = landingHref(data.tenantSlug, locale, data.customDomain);
   const t = useTranslations('publicWeb.cabe');
   const tCommon = useTranslations('publicWeb.common');
@@ -187,13 +197,10 @@ export function CabeTemplate({
   const facilityForUnits =
     data.facilities.find((f) => f.id === selectedFacility) ?? data.facilities[0];
 
-  function goTo(id: string) {
-    goToSection(id, homeHref);
-  }
-
-  function showUnitsOf(facilityId: string) {
+  /** «Ver trasteros» de un centro: elige su pestaña y baja a los tamaños. */
+  function showUnitsOf(event: MouseEvent<HTMLAnchorElement>, facilityId: string) {
     setSelectedFacility(facilityId);
-    goTo('trasteros');
+    followSectionClick(event, 'trasteros', landingLink);
   }
 
   return (
@@ -216,13 +223,13 @@ export function CabeTemplate({
             <span className="rounded bg-white/20 px-2 py-0.5 font-mono font-bold">
               {promo.code}
             </span>
-            <button
-              type="button"
-              onClick={() => goTo('trasteros')}
+            <a
+              href={sectionHref('trasteros', landingLink)}
+              onClick={(e) => followSectionClick(e, 'trasteros', landingLink)}
               className="ml-1 font-bold underline underline-offset-4 hover:text-white/80"
             >
               {t('promoCta')} →
-            </button>
+            </a>
           </div>
         </div>
       )}
@@ -480,7 +487,8 @@ export function CabeTemplate({
                     key={f.id}
                     f={f}
                     brand={brand}
-                    onShowUnits={() => showUnitsOf(f.id)}
+                    unitsHref={sectionHref('trasteros', landingLink)}
+                    onShowUnits={(e) => showUnitsOf(e, f.id)}
                   />
                 ))}
               </div>
@@ -518,26 +526,37 @@ export function CabeTemplate({
                   })}
                 </div>
               )}
-              {facilityForUnits && facilityForUnits.unitTypes.length > 0 ? (
-                <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-                  {[...facilityForUnits.unitTypes]
-                    .sort((a, b) => (a.areaM2 ?? a.priceMonthly) - (b.areaM2 ?? b.priceMonthly))
-                    .map((u) => (
-                      <UnitTypeCard
-                        key={u.id}
-                        unit={u}
-                        facilityId={facilityForUnits.id}
-                        brand={brand}
-                        locale={locale}
-                        site={data}
-                      />
-                    ))}
-                </div>
-              ) : (
+              {/* Los tamaños de TODOS los centros van en el HTML (los no elegidos,
+                  ocultos): así Google los ve aunque no se pulse la pestaña (SEO web M4). */}
+              {data.facilities.length === 0 && (
                 <p className="rounded-3xl border border-slate-200 bg-neutral-50 px-4 py-10 text-center text-slate-500 dark:border-border dark:bg-muted/40">
                   {t('noUnits')}
                 </p>
               )}
+              {data.facilities.map((f) => (
+                <div key={f.id} hidden={f.id !== facilityForUnits?.id}>
+                  {f.unitTypes.length > 0 ? (
+                    <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+                      {[...f.unitTypes]
+                        .sort((a, b) => (a.areaM2 ?? a.priceMonthly) - (b.areaM2 ?? b.priceMonthly))
+                        .map((u) => (
+                          <UnitTypeCard
+                            key={u.id}
+                            unit={u}
+                            facilityId={f.id}
+                            brand={brand}
+                            locale={locale}
+                            site={data}
+                          />
+                        ))}
+                    </div>
+                  ) : (
+                    <p className="rounded-3xl border border-slate-200 bg-neutral-50 px-4 py-10 text-center text-slate-500 dark:border-border dark:bg-muted/40">
+                      {t('noUnits')}
+                    </p>
+                  )}
+                </div>
+              ))}
             </div>
           </section>
 
@@ -776,10 +795,14 @@ export function CabeTemplate({
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 gap-10 border-b border-slate-800 pb-12 md:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-4 lg:col-span-2">
-              <div className="flex items-center gap-3">
+              <a
+                href={landingLink}
+                onClick={(e) => followTopClick(e, landingLink)}
+                className="flex items-center gap-3"
+              >
                 {data.logoUrl ? (
                   <Image
-                    unoptimized
+                    {...logoImageProps(data.logoUrl)}
                     src={data.logoUrl}
                     alt={data.tenantName}
                     width={264}
@@ -791,7 +814,7 @@ export function CabeTemplate({
                     {data.tenantName}
                   </span>
                 )}
-              </div>
+              </a>
               <p className="max-w-sm leading-relaxed">
                 {where ? t('footerTextCity', { where }) : t('footerText')}
               </p>
@@ -825,13 +848,13 @@ export function CabeTemplate({
               <ul className="space-y-2">
                 {navItems.map((it) => (
                   <li key={it.id}>
-                    <button
-                      type="button"
-                      onClick={() => goTo(it.id)}
+                    <a
+                      href={sectionHref(it.id, landingLink)}
+                      onClick={(e) => followSectionClick(e, it.id, landingLink)}
                       className="transition-colors hover:text-white"
                     >
                       {it.label}
-                    </button>
+                    </a>
                   </li>
                 ))}
                 {blogHref && (
@@ -957,11 +980,14 @@ function SectionHeading({
 function FacilityCard({
   f,
   brand,
+  unitsHref,
   onShowUnits,
 }: {
   f: Facility;
   brand: string;
-  onShowUnits: () => void;
+  /** Enlace de «Ver trasteros» (la sección de tamaños de la portada). */
+  unitsHref: string;
+  onShowUnits: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const t = useTranslations('publicWeb.cabe');
   const tHours = useTranslations('publicWeb.hours');
@@ -1042,14 +1068,14 @@ function FacilityCard({
             <FacilityExtras f={f} className="border-t border-slate-100 pt-3 dark:border-border" />
           </div>
           <div className="flex flex-wrap gap-2 pt-6">
-            <button
-              type="button"
+            <a
+              href={unitsHref}
               onClick={onShowUnits}
               className={`${PRIMARY_BTN} flex-1 px-4 py-3`}
               style={{ backgroundColor: brand }}
             >
               {t('viewUnits')}
-            </button>
+            </a>
             {f.contactPhone && (
               <a
                 href={`tel:${f.contactPhone}`}
@@ -1116,7 +1142,7 @@ function UnitTypeCard({
   const tCommon = useTranslations('publicWeb.common');
   const soldOut = unit.available <= 0;
   const few = !soldOut && unit.available <= 2;
-  const size = sizeOf(unit.areaM2);
+  const size = capacityOf(unit.areaM2);
   const href = buildBookHrefFor(site, locale, {
     facilityId,
     unitTypeId: unit.id,
@@ -1278,7 +1304,7 @@ function Header({
           >
             {data.logoUrl ? (
               <Image
-                unoptimized
+                {...logoImageProps(data.logoUrl)}
                 src={data.logoUrl}
                 alt={data.tenantName}
                 width={264}

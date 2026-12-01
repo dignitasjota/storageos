@@ -44,6 +44,7 @@ export class SearchService {
         tx.customer.findMany({
           where: {
             deletedAt: null,
+            ownerId: null,
             OR: [
               { firstName: contains },
               { lastName: contains },

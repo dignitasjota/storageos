@@ -4,6 +4,7 @@ import request from 'supertest';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { extractToken, waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -17,8 +18,7 @@ const ADMIN_URL =
 
 /** Hoy (AAAA-MM-DD) en Madrid, desplazado `days` días. */
 function madridDay(days = 0): string {
-  const d = new Date(Date.now() + days * 86_400_000);
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(d);
+  return madridToday(days);
 }
 
 describe('Mejoras de Configuración: equipo y protección de datos (e2e)', () => {

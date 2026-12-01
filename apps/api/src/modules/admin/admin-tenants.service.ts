@@ -207,7 +207,7 @@ export class AdminTenantsService {
         _count: {
           select: {
             users: { where: { isActive: true } },
-            customers: { where: { deletedAt: null, isTest: false } },
+            customers: { where: { deletedAt: null, isTest: false, ownerId: null } },
             contracts: { where: LIVE_CONTRACT_WHERE },
             facilities: { where: { deletedAt: null } },
           },
@@ -250,7 +250,7 @@ export class AdminTenantsService {
         _count: {
           select: {
             users: { where: { isActive: true } },
-            customers: { where: { deletedAt: null, isTest: false } },
+            customers: { where: { deletedAt: null, isTest: false, ownerId: null } },
             contracts: { where: LIVE_CONTRACT_WHERE },
             facilities: { where: { deletedAt: null } },
           },
@@ -1332,7 +1332,7 @@ export class AdminTenantsService {
     }
     const [customers, activeContracts] = await Promise.all([
       this.admin.customer.findMany({
-        where: { tenantId, deletedAt: null, isTest: false },
+        where: { tenantId, deletedAt: null, isTest: false, ownerId: null },
         include: { _count: { select: { contracts: { where: { deletedAt: null } } } } },
         orderBy: { createdAt: 'desc' },
         take: ADMIN_CUSTOMERS_LIMIT,
@@ -2545,7 +2545,7 @@ export class AdminTenantsService {
     await this.saasBilling.stopChargingForAnonymize(tenantId);
     // Los inquilinos que cuenta el aviso: los mismos que la vista previa.
     const liveCustomers = await this.admin.customer.count({
-      where: { tenantId, deletedAt: null, isTest: false },
+      where: { tenantId, deletedAt: null, isTest: false, ownerId: null },
     });
 
     const counts = await this.admin.$transaction(async (tx) => {

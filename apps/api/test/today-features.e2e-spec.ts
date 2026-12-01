@@ -7,6 +7,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridAt, madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -20,28 +21,10 @@ import type { INestApplication } from '@nestjs/common';
 const ADMIN_URL =
   process.env.DATABASE_ADMIN_URL ??
   'postgresql://storageos:storageos@localhost:5433/storageos?schema=public';
-const DAY = 86_400_000;
-const isoDay = (offset: number) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(
-    new Date(Date.now() + offset * DAY),
-  );
+const isoDay = (offset: number) => madridToday(offset);
 
-/** Un instante de hoy en que en Madrid son las 8. */
-function eightInMadrid(): Date {
-  const base = new Date();
-  base.setUTCMinutes(10, 0, 0);
-  for (let h = 0; h < 24; h += 1) {
-    const d = new Date(base);
-    d.setUTCHours(h);
-    const local = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Europe/Madrid',
-      hour: '2-digit',
-      hourCycle: 'h23',
-    }).format(d);
-    if (Number(local) === 8) return d;
-  }
-  throw new Error('sin hora');
-}
+/** Un instante de hoy en que en Madrid son las 8 (el día de Madrid, no el de UTC). */
+const eightInMadrid = (): Date => madridAt(8, 10);
 
 describe('Funcionalidades de «Hoy» (e2e)', () => {
   let app: INestApplication;

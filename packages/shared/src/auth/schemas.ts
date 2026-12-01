@@ -340,6 +340,20 @@ export const SetTenantFaviconSchema = z.object({ key: z.string().min(1).max(300)
 export type SetTenantFaviconInput = z.infer<typeof SetTenantFaviconSchema>;
 
 /**
+ * Imagen para redes (Open Graph) de la web del tenant (SEO web F9). JPG o PNG
+ * (sin WebP: el generador de la imagen de 1200×630 no lo lee). Máx. 5 MB.
+ */
+export const TENANT_OG_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png'] as const;
+export const TENANT_OG_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const RequestTenantOgImageUploadSchema = z.object({
+  mimeType: z.enum(TENANT_OG_IMAGE_MIME_TYPES),
+});
+export type RequestTenantOgImageUploadInput = z.infer<typeof RequestTenantOgImageUploadSchema>;
+/** `null` quita la imagen (vuelve la generada con el nombre, el color y el logo). */
+export const SetTenantOgImageSchema = z.object({ key: z.string().min(1).max(300).nullable() });
+export type SetTenantOgImageInput = z.infer<typeof SetTenantOgImageSchema>;
+
+/**
  * Formatos admitidos para el logo subido. Sin SVG (se sirve desde el dominio de
  * ficheros) ni WebP (el generador de iconos de la app no lo lee).
  */

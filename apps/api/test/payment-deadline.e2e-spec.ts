@@ -6,6 +6,7 @@ import { SignaturesService } from '../src/modules/move-in/signatures.service';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -21,9 +22,7 @@ const ADMIN_URL =
 const DAY = 86_400_000;
 
 function day(offset: number): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(
-    new Date(Date.now() + offset * DAY),
-  );
+  return madridToday(offset);
 }
 
 describe('Ampliar el plazo para firmar y pagar (e2e)', () => {

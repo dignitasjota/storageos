@@ -88,17 +88,64 @@ async function logoDataUrl(url: string): Promise<string | null> {
   }
 }
 
+/** Tipos y tamaño de la imagen para redes que sube el negocio (los que admite la API). */
+const OG_TYPES = ['image/png', 'image/jpeg'];
+const OG_MAX_BYTES = 5 * 1024 * 1024;
+
+/**
+ * La imagen para redes que subió el negocio (SEO web F9), incrustada. La URL la
+ * construye nuestra API con una clave de su carpeta en el almacenamiento de la
+ * plataforma (no la escribe el negocio), así que no hace falta la comprobación
+ * de DNS de los logos pegados. Sin redirecciones, con tiempo y tamaño máximos:
+ * cualquier problema → la imagen generada de siempre.
+ */
+async function uploadedOgDataUrl(url: string): Promise<string | null> {
+  try {
+    const res = await fetch(url, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const type = (res.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+    if (!OG_TYPES.includes(type)) return null;
+    const declared = Number(res.headers.get('content-length') ?? '0');
+    if (declared > OG_MAX_BYTES) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > OG_MAX_BYTES) return null;
+    return `data:${type};base64,${buf.toString('base64')}`;
+  } catch {
+    return null;
+  }
+}
+
 function cities(data: PublicLandingDto): string {
   const set = [...new Set(data.facilities.map((f) => f.city).filter(Boolean))] as string[];
   return set.join(', ');
 }
 
-// Imagen Open Graph / Twitter (1200x630) por tenant: usa su nombre, color y
-// logo (white-label) en vez de la marca de TrasterOS — así el enlace
+// Imagen Open Graph / Twitter (1200x630) por tenant: la que subió el negocio
+// o, sin ella, una con su nombre, color y logo (white-label) en vez de la marca de TrasterOS — así el enlace
 // compartido en redes/WhatsApp muestra el negocio del tenant, no el nuestro.
 export default async function OpengraphImage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const data = await getLanding(slug);
+  // Imagen elegida por el negocio (Configuración → Marca y SEO), recortada a
+  // 1200×630 como hace la de la plataforma. Vale para la portada y para todas
+  // las páginas de su web que no tienen una propia.
+  const uploaded = data?.ogImageUrl ? await uploadedOgDataUrl(data.ogImageUrl) : null;
+  if (uploaded) {
+    return new ImageResponse(
+      <img
+        src={uploaded}
+        alt=""
+        width={size.width}
+        height={size.height}
+        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+      />,
+      { ...size },
+    );
+  }
   const brand = data?.brandColor ?? DEFAULT_BRAND_COLOR;
   const name = data?.tenantName ?? 'Trasteros';
   const where = data ? cities(data) : '';

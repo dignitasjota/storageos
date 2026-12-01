@@ -9,6 +9,7 @@ import { registerVerifiedUser } from './helpers/auth-flow';
 import { signedContractFor } from './helpers/contract-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -29,8 +30,7 @@ const DAY = 86_400_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function today(offsetDays = 0): string {
-  const d = new Date(Date.now() + offsetDays * DAY);
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(d);
+  return madridToday(offsetDays);
 }
 
 describe('Mejoras de leads, seguimientos y oportunidades (e2e)', () => {

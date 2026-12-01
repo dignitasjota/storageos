@@ -7,7 +7,7 @@ import { SalesAssignmentService } from '../src/modules/admin/sales/sales-assignm
 import { BillingSaasService } from '../src/modules/billing-saas/billing-saas.service';
 import { CommunicationsService } from '../src/modules/communications/communications.service';
 
-import { madridYearMonthParts } from './helpers/madrid-date';
+import { madridToday, madridYearMonthParts } from './helpers/madrid-date';
 import { extractToken, waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants, uniqueTestIds } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -434,9 +434,7 @@ describe('Comerciales (e2e)', () => {
     expect(await db.platformLeadFollowup.count({ where: { leadId, status: 'pending' } })).toBe(0);
     // Con «No interesado», la fecha elegida es la de volver a intentarlo: queda
     // archivado (sin recordatorios) hasta ese día.
-    const inAWeek = new Date(Date.now() + 7 * 86_400_000).toLocaleDateString('sv-SE', {
-      timeZone: 'Europe/Madrid',
-    });
+    const inAWeek = madridToday(7);
     await http()
       .post(`/admin/sales/accounts/${leadId}/outcome`)
       .set(auth(repAToken))

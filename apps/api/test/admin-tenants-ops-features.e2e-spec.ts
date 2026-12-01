@@ -3,6 +3,7 @@ import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { madridToday } from './helpers/madrid-date';
 import { deleteAllMessages } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -18,7 +19,7 @@ const REP_EMAIL = 'rep-ops-features@storageos.local';
 const DAY = 86_400_000;
 
 const madridDay = (d = new Date()) => d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Madrid' });
-const plusDays = (n: number) => madridDay(new Date(Date.now() + n * DAY));
+const plusDays = (n: number) => madridToday(n);
 
 describe('Seguimientos, Trials, En riesgo y Oportunidades: mejoras (e2e)', () => {
   let app: INestApplication;

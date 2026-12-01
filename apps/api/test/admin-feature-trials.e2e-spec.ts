@@ -5,6 +5,7 @@ import request from 'supertest';
 import { FeatureExpiryService } from '../src/modules/admin/feature-expiry.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { madridToday } from './helpers/madrid-date';
 import { deleteAllMessages } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -169,9 +170,7 @@ describe('Admin: pruebas gratis de extras y cortesías con fecha (e2e)', () => {
   it('una cortesía con fecha caduca al acabar ese día y sale en «Hoy»', async () => {
     const { tenant } = await setup('ftcourt');
     const admin = { Authorization: `Bearer ${token}` };
-    const until = new Date(Date.now() + 3 * DAY).toLocaleDateString('sv-SE', {
-      timeZone: 'Europe/Madrid',
-    });
+    const until = madridToday(3);
     const res = await request(app.getHttpServer())
       .put(`/admin/tenants/${tenant.id}/features`)
       .set(admin)

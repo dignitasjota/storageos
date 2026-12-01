@@ -27,7 +27,7 @@ import {
   publicWebClientMessages,
   type PublicWebLocale,
 } from '../i18n/messages';
-import { getLanding, siteUrl } from '../landing-shared';
+import { getLanding, shareImages, siteUrl } from '../landing-shared';
 import { faqPageLd, localBusinessFields } from '../local-business-ld';
 import { formatPrice, grossPrice } from '../price-format';
 import { themeFor } from '../promo/promo-theme';
@@ -231,6 +231,7 @@ export async function buildCityMetadata(
       type: 'website',
       siteName: data.tenantName,
       locale: locale === 'en' ? 'en_GB' : 'es_ES',
+      ...shareImages(data.ogImageUrl),
     },
   };
 }
