@@ -1908,10 +1908,14 @@ model Customer {
   billingEmail          String?      @map("billing_email")
   /// Días para pagar sus facturas; null = los del negocio (`tenants.invoice_due_days`).
   invoiceDueDays        Int?         @map("invoice_due_days")
+  /// Plan Administrador: cliente que representa a un propietario (facturas de
+  /// honorarios). No cuenta como inquilino. Único por propietario (índice parcial).
+  ownerId               String?      @map("owner_id") @db.Uuid
   createdAt             DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt             DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   tenant             Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  owner              Owner?                @relation("CustomerOwner", fields: [ownerId], references: [id], onDelete: SetNull)
   platformTenant     Tenant?               @relation("CustomerPlatformTenant", fields: [platformTenantId], references: [id], onDelete: SetNull)
   mergedInto         Customer?             @relation("CustomerMergedInto", fields: [mergedIntoCustomerId], references: [id], onDelete: SetNull)
   mergedCustomers    Customer[]            @relation("CustomerMergedInto")
@@ -2898,6 +2902,7 @@ model Invoice {
   @@map("invoices")
   referralRewards Referral[] @relation("ReferralRewardInvoice")
   reservationDeposits Reservation[] @relation("ReservationDepositInvoice")
+  ownerStatementsFee OwnerStatement[] @relation("OwnerStatementFeeInvoice")
 }
 
 /// Linea de factura. `unit_price` snapshot del precio aplicado tras
@@ -8494,6 +8499,7 @@ model Owner {
   verifactuSubmissions VerifactuSubmission[]
   verifactuRecords VerifactuRecord[]
   statements OwnerStatement[]
+  customers  Customer[] @relation("CustomerOwner")
 
   @@unique([tenantId, taxId])
   @@index([tenantId])
@@ -8519,11 +8525,14 @@ model OwnerStatement {
   sentAt          DateTime? @map("sent_at") @db.Timestamptz(6)
   sentTo          String?   @map("sent_to")
   createdByUserId String?   @map("created_by_user_id") @db.Uuid
+  /// Factura de honorarios del negocio al propietario (una por liquidación).
+  feeInvoiceId    String?   @map("fee_invoice_id") @db.Uuid
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  owner  Owner  @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  owner      Owner    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  feeInvoice Invoice? @relation("OwnerStatementFeeInvoice", fields: [feeInvoiceId], references: [id], onDelete: SetNull)
 
   @@unique([ownerId, periodStart, periodEnd], map: "owner_statements_period_key")
   @@index([tenantId, ownerId], map: "owner_statements_tenant_idx")

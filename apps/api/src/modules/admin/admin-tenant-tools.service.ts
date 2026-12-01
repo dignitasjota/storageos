@@ -168,7 +168,9 @@ export class AdminTenantToolsService {
     await this.tenantOrThrow(tenantId);
     const [customers, users, activeContracts, invoicesKept, sub, mandate, connect] =
       await Promise.all([
-        this.admin.customer.count({ where: { tenantId, deletedAt: null, isTest: false } }),
+        this.admin.customer.count({
+          where: { tenantId, deletedAt: null, isTest: false, ownerId: null },
+        }),
         this.admin.user.count({ where: { tenantId } }),
         this.admin.contract.count({
           where: { tenantId, deletedAt: null, status: { in: ['active', 'ending'] } },

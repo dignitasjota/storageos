@@ -40,5 +40,34 @@ describe('liquidación al propietario', () => {
     expect(mail.html).not.toContain('<Hijos>');
     expect(mail.text).toContain('A transferir: 803,20');
     expect(mail.text).toContain('terminada en 1332');
+    expect(mail.html).not.toContain('Descargar la liquidación');
+  });
+
+  it('el correo lleva el enlace al PDF (no admite adjuntos)', () => {
+    const s = {
+      ownerName: 'Ana',
+      periodStart: '2026-10-01',
+      periodEnd: '2026-10-31',
+      collected: 0,
+      refunded: 0,
+      feeType: 'fixed',
+      feeValue: 0,
+      feeBase: 0,
+      feeVat: 0,
+      expenses: 0,
+      withholding: 0,
+      net: 0,
+      pending: 0,
+      ownerIbanLast4: null,
+      payments: [],
+      expenseLines: [],
+    } as unknown as OwnerStatementDto;
+    const mail = renderStatementEmail(
+      s,
+      'Gestiones SL',
+      'https://api.x/v1/public/owner-statements/a.b/pdf',
+    );
+    expect(mail.html).toContain('href="https://api.x/v1/public/owner-statements/a.b/pdf"');
+    expect(mail.text).toContain('https://api.x/v1/public/owner-statements/a.b/pdf');
   });
 });

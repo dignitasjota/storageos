@@ -394,7 +394,12 @@ export class TenantHealthService {
     const ticketStale = new Date(now - 48 * 60 * 60 * 1000);
     const prevMonth = monthIndexDate(madridMonthIndex(at) - 1);
     const scope: { tenantId?: string } = tenantId ? { tenantId } : {};
-    const realCustomer: Prisma.CustomerWhereInput = { ...scope, deletedAt: null, isTest: false };
+    const realCustomer: Prisma.CustomerWhereInput = {
+      ...scope,
+      deletedAt: null,
+      isTest: false,
+      ownerId: null,
+    };
     const liveCustomer: Prisma.CustomerWhereInput = {
       ...realCustomer,
       contracts: { some: { status: { in: ['active', 'ending'] }, deletedAt: null } },
