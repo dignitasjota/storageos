@@ -12,6 +12,7 @@ import { SeoCrawlFetcher } from './crawler/seo-crawl-fetcher';
 import { SeoCrawlCron } from './crawler/seo-crawl.cron';
 import { SeoCrawlProcessor } from './crawler/seo-crawl.processor';
 import { SeoCrawlerService } from './crawler/seo-crawler.service';
+import { SeoDeployCheckService } from './crawler/seo-deploy-check.service';
 import { SeoDiagnosticsEngineService } from './diagnostics/seo-diagnostics-engine.service';
 import { SeoGa4Cron } from './ga4/seo-ga4.cron';
 import { SeoGa4Service } from './ga4/seo-ga4.service';
@@ -117,6 +118,8 @@ import type { Env } from '../../config/env.schema';
     SeoPageSpeedService,
     SeoCrawlFetcher,
     SeoCrawlerService,
+    // Revisión 2 (funcionalidad 6): la web tras cada despliegue.
+    SeoDeployCheckService,
     // PR 12: GA4 del tráfico orgánico (el mismo cliente que Marketing).
     Ga4Client,
     SeoGa4Service,
@@ -161,6 +164,7 @@ import type { Env } from '../../config/env.schema';
     SeoPageSpeedService,
     SeoCrawlFetcher,
     SeoCrawlerService,
+    SeoDeployCheckService,
     SeoGa4Service,
     SeoAiVisibilityService,
   ],

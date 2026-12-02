@@ -10036,6 +10036,7 @@ model SeoProject {
   ga4LandingDaily   SeoGa4LandingDaily[]
   annotationDismissals SeoAnnotationDismissal[]
   sistrixImports       SeoSistrixImport[]
+  deployChecks         SeoDeployCheck[]
 
   @@map("seo_projects")
 }
@@ -11153,6 +11154,8 @@ model SeoCrawlIssue {
   /// new · reviewed · fixed · ok
   status          String    @default("new")
   notes           String?
+  /// Lo hace la web a propósito (va aparte y no avisa); el motivo, en `data.intended`.
+  intended        Boolean   @default(false)
   active          Boolean   @default(true)
   firstSeenAt     DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz(6)
   lastSeenAt      DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(6)
@@ -11172,6 +11175,39 @@ model SeoCrawlIssue {
   @@index([projectId, urlKey], map: "seo_crawl_issues_url_idx")
   @@index([tenantId], map: "seo_crawl_issues_tenant_idx")
   @@map("seo_crawl_issues")
+}
+
+/// Versión desplegada ya vista por el worker (global, sin RLS; REVOKE al rol de la app).
+model SeoDeployVersion {
+  version    String   @id
+  detectedAt DateTime @default(now()) @map("detected_at") @db.Timestamptz(6)
+  projects   Int      @default(0)
+
+  @@map("seo_deploy_versions")
+}
+
+/// Comprobación corta de una web vigilada tras un despliegue (una por proyecto y versión).
+model SeoDeployCheck {
+  id         String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId   String?   @map("tenant_id") @db.Uuid
+  projectId  String    @map("project_id") @db.Uuid
+  version    String
+  /// queued · running · done · failed
+  status     String    @default("queued")
+  results    Json?
+  problems   Json      @default("[]")
+  error      String?
+  startedAt  DateTime? @map("started_at") @db.Timestamptz(6)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  project SeoProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, version], map: "seo_deploy_checks_project_version_key")
+  @@index([projectId, createdAt(sort: Desc)], map: "seo_deploy_checks_project_idx")
+  @@index([tenantId], map: "seo_deploy_checks_tenant_idx")
+  @@map("seo_deploy_checks")
 }
 
 /// Conversación con el asistente de SEO (PR 11), de una persona y un proyecto.

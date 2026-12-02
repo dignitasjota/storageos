@@ -606,17 +606,75 @@ describe('revisión 2: rastreo de las webs de TrasterOS', () => {
       page('/', {
         links: [`${H}/reservar/mislata?unitTypeId=1`, `${H}/privacidad`, `${H}/l/en/blog/x`],
       }),
-      page('/reservar/mislata?unitTypeId=1', { noindex: true, nofollow: true }),
+      page('/reservar/mislata?unitTypeId=1', {
+        noindex: true,
+        nofollow: true,
+        canonical: `${H}/reservar/mislata`,
+      }),
       page('/privacidad', { noindex: true }),
       page('/l/en/blog/x', { canonical: `${H}/blog/x` }),
       page('/precios', { noindex: true }),
     ];
     const { issues } = analyzeSeoCrawl({ pages, homeKey: HOME, sitemapFound: true });
-    expect(typesOf(issues, '/reservar/mislata?unitTypeId=1')).toEqual([]);
-    expect(typesOf(issues, '/privacidad')).toEqual([]);
-    expect(typesOf(issues, '/l/en/blog/x')).toEqual([]);
+    const real = issues.filter((i) => !i.intended);
+    expect(typesOf(real, '/reservar/mislata?unitTypeId=1')).toEqual([]);
+    expect(typesOf(real, '/privacidad')).toEqual([]);
+    expect(typesOf(real, '/l/en/blog/x')).toEqual([]);
     // Una página que debería salir en Google y lleva «noindex» sí lo es.
-    expect(typesOf(issues, '/precios')).toContain('noindex');
+    expect(typesOf(real, '/precios')).toContain('noindex');
+    // Lo intencionado va aparte, con su motivo y gravedad baja.
+    const intended = issues.filter((i) => i.intended);
+    expect(typesOf(intended, '/reservar/mislata?unitTypeId=1').sort()).toEqual([
+      'canonical_other',
+      'nofollow',
+      'noindex',
+    ]);
+    expect(typesOf(intended, '/privacidad')).toEqual(['noindex']);
+    expect(typesOf(intended, '/l/en/blog/x')).toEqual(['canonical_other']);
+    expect(intended.every((i) => i.severity === 'low' && !!i.intended)).toBe(true);
+    expect(intended.find((i) => i.url.endsWith('/privacidad'))?.intended).toMatch(/legales/);
+  });
+
+  it('la web entera no indexable a propósito: su «noindex» (también en la portada) es intencionado', () => {
+    const pages = [
+      page('/', { noindex: true, links: [`${H}/precios`] }),
+      page('/precios', { noindex: true }),
+    ];
+    const { issues } = analyzeSeoCrawl({
+      pages,
+      homeKey: HOME,
+      sitemapFound: false,
+      siteNoindexReason: 'el negocio está marcado como no indexable',
+    });
+    const noindex = issues.filter((i) => i.type === 'noindex');
+    expect(noindex).toHaveLength(2);
+    expect(noindex.every((i) => i.intended === 'el negocio está marcado como no indexable')).toBe(
+      true,
+    );
+  });
+
+  it('un enlace a /s/<negocio> que redirige a la web del negocio es lo esperado (D4)', () => {
+    const pages = [
+      page('/', { links: [`${H}/s/guardalo`, `${H}/vieja`] }),
+      page('/s/guardalo', {
+        status: 308,
+        finalUrl: 'https://guardalobox.es/',
+        redirectChain: ['https://guardalobox.es/'],
+        isHtml: false,
+      }),
+      page('/vieja', {
+        status: 301,
+        finalUrl: `${H}/precios`,
+        redirectChain: [`${H}/precios`],
+        isHtml: false,
+      }),
+      page('/precios'),
+    ];
+    const { issues } = analyzeSeoCrawl({ pages, homeKey: HOME, sitemapFound: true });
+    const s = issues.find((i) => i.type === 'redirected_link' && i.url.endsWith('/s/guardalo'));
+    const v = issues.find((i) => i.type === 'redirected_link' && i.url.endsWith('/vieja'));
+    expect(s?.intended).toMatch(/D4/);
+    expect(v?.intended ?? null).toBeNull();
   });
 
   it('una portada que redirige a otra web es una incidencia alta', () => {

@@ -16,6 +16,7 @@ import { seoFmtInt } from './opportunities';
 import { normalizeSeoKeyword } from './sistrix';
 
 import type { SeoAlertCandidate } from './alerts';
+import type { SeoDeployCheckDto } from './deploy-check';
 import type { SeoUrlIndexStatusDto } from './inspection';
 
 /**
@@ -852,6 +853,12 @@ export interface SeoCrawlIssueCandidate {
   severity: SeoSeverity;
   detail: string;
   data: Record<string, unknown>;
+  /**
+   * Lo que la web hace a propósito (reserva sin indexar, legales, otro idioma
+   * con la canónica española, la web del negocio marcada como no indexable…):
+   * se guarda aparte, con el motivo, y no cuenta ni avisa. Null = incidencia.
+   */
+  intended?: string | null;
 }
 
 export interface SeoCrawlAnalysis {
@@ -884,7 +891,7 @@ function hostOf(url: string | null): string {
 export function seoIntentionalIndexing(
   url: string,
   canonical: string | null = null,
-): { noindex: boolean; canonicalOther: boolean } {
+): { noindex: boolean; canonicalOther: boolean; reason: string | null } {
   const m = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*([^#]*)/i.exec(url.trim());
   const rest = m ? m[1] || '/' : url.trim();
   const q = rest.indexOf('?');
@@ -896,7 +903,8 @@ export function seoIntentionalIndexing(
   const lower = path.toLowerCase();
   const legal = (TENANT_LEGAL_DOCS as readonly string[]).some((d) => lower === `/${d}`);
   const category = /^\/blog\/?$/.test(lower) && /(^|&)categoria=/.test(query);
-  const noindex = isNoindexPath(lower) || legal || category;
+  const privatePath = isNoindexPath(lower);
+  const noindex = privatePath || legal || category;
   // D6: la versión en otro idioma declara como canónica la española.
   const canonPath = canonical
     ? (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*([^?#]*)/i.exec(canonical.trim())?.[1] ?? canonical)
@@ -904,10 +912,30 @@ export function seoIntentionalIndexing(
         .toLowerCase()
         .replace(/\/+$/, '') || '/'
     : null;
-  const canonicalOther =
-    category ||
-    (localized && canonPath !== null && canonPath === (lower.replace(/\/+$/, '') || '/'));
-  return { noindex, canonicalOther };
+  const langCanonical =
+    localized && canonPath !== null && canonPath === (lower.replace(/\/+$/, '') || '/');
+  const canonicalOther = category || langCanonical;
+  const reason = legal
+    ? 'los textos legales del negocio no se indexan nunca'
+    : category
+      ? 'el blog filtrado por categoría apunta al blog entero'
+      : privatePath
+        ? 'reserva, área de clientes y acceso no se indexan (D5)'
+        : langCanonical
+          ? 'la versión en otro idioma sin traducir declara como canónica la española (D6)'
+          : null;
+  return { noindex, canonicalOther, reason };
+}
+
+/**
+ * La dirección `/s/<negocio>/…` de la plataforma redirige siempre a la web del
+ * negocio (su dominio propio o su subdominio, D4): un enlace a ella que
+ * redirige es lo esperado.
+ */
+export function seoIntendedRedirect(url: string): boolean {
+  const m = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*([^?#]*)/i.exec(url.trim());
+  const path = m ? m[1] || '/' : url.trim();
+  return /^\/s\/[^/]+(?:\/|$)/i.test(path);
 }
 
 const isOk = (p: SeoCrawlPageFacts) => p.status !== null && p.status >= 200 && p.status < 300;
@@ -990,6 +1018,12 @@ export function analyzeSeoCrawl(input: {
   sitemapErrors?: readonly { url: string; error: string }[];
   /** Páginas con impresiones del sitio que el rastreo no pidió. */
   unreached?: readonly { url: string; impressions: number }[];
+  /**
+   * La web entera lleva «noindex» a propósito (el negocio está marcado como no
+   * indexable, es la demostración, está de baja… `decideWebIndexing`; o es un
+   * subdominio de la plataforma): el motivo. Su «noindex» es intencionado.
+   */
+  siteNoindexReason?: string | null;
 }): SeoCrawlAnalysis {
   const pages = input.pages;
   const byKey = new Map(pages.map((p) => [p.key, p]));
@@ -1010,14 +1044,17 @@ export function analyzeSeoCrawl(input: {
     detail: string,
     data: Record<string, unknown> = {},
     severity?: SeoSeverity,
+    intended: string | null = null,
   ) =>
     out.push({
       type,
       url: p.url,
       key: `${type}|${p.key}`,
-      severity: severity ?? SEO_CRAWL_ISSUES[type].severity,
+      // Lo intencionado va aparte y con gravedad baja (no cuenta ni avisa).
+      severity: intended ? 'low' : (severity ?? SEO_CRAWL_ISSUES[type].severity),
       detail,
-      data,
+      data: intended ? { ...data, intended } : data,
+      intended,
     });
   const important = (key: string) => key === input.homeKey || targets.has(key);
   const pick = (key: string, normal: SeoSeverity): SeoSeverity =>
@@ -1085,8 +1122,22 @@ export function analyzeSeoCrawl(input: {
     // o en una URL objetivo, o si está en el mapa del sitio.
     const intended = seoIntentionalIndexing(p.url, p.canonical);
     const intendedNoindex = intended.noindex && !important(p.key);
-    if (p.noindex && !(intendedNoindex && !p.inSitemap)) {
-      if (p.inSitemap) {
+    // Por qué este «noindex» es a propósito (null = es una incidencia): una ruta
+    // privada, un legal… fuera del mapa del sitio, o la web entera no indexable.
+    const noindexReason = p.inSitemap
+      ? null
+      : (input.siteNoindexReason ?? (intendedNoindex ? intended.reason : null));
+    if (p.noindex) {
+      if (noindexReason) {
+        add(
+          'noindex',
+          p,
+          `Tiene «noindex» a propósito: ${noindexReason}.`,
+          {},
+          'low',
+          noindexReason,
+        );
+      } else if (p.inSitemap) {
         add('sitemap_noindex', p, 'Tiene «noindex» y está en el mapa del sitio.', {}, 'high');
       } else {
         add(
@@ -1100,8 +1151,20 @@ export function analyzeSeoCrawl(input: {
         );
       }
     }
-    if (p.nofollow && !intendedNoindex)
-      add('nofollow', p, 'Tiene «nofollow»: Google no sigue sus enlaces.');
+    if (p.nofollow) {
+      if (intendedNoindex && intended.reason) {
+        add(
+          'nofollow',
+          p,
+          `Tiene «nofollow» a propósito: ${intended.reason}.`,
+          {},
+          'low',
+          intended.reason,
+        );
+      } else {
+        add('nofollow', p, 'Tiene «nofollow»: Google no sigue sus enlaces.');
+      }
+    }
 
     // Contenido (solo en las páginas que pueden salir en Google).
     if (!p.noindex) {
@@ -1139,7 +1202,18 @@ export function analyzeSeoCrawl(input: {
       const ck = normalizeSeoUrl(p.canonical);
       const target = byKey.get(ck);
       if (ck !== p.key) {
-        if (!(intended.canonicalOther && !important(p.key))) {
+        // Otra versión a propósito (D6, categoría) o una página que tampoco se indexa
+        // a propósito (la reserva con sus parámetros apunta a la reserva sin ellos).
+        if ((intended.canonicalOther || (intendedNoindex && p.noindex)) && !important(p.key)) {
+          add(
+            'canonical_other',
+            p,
+            `Declara como canónica ${p.canonical} a propósito: ${intended.reason ?? 'es otra versión de la misma página'}.`,
+            { canonical: p.canonical },
+            'low',
+            intended.reason ?? 'es otra versión de la misma página',
+          );
+        } else {
           add('canonical_other', p, `Declara como canónica otra página: ${p.canonical}.`, {
             canonical: p.canonical,
           });
@@ -1282,11 +1356,16 @@ export function analyzeSeoCrawl(input: {
         'high',
       );
     } else if (isRedirect(t)) {
+      const why = seoIntendedRedirect(t.url)
+        ? 'las direcciones /s/<negocio> redirigen a la web del negocio (D4)'
+        : null;
       add(
         'redirected_link',
         t,
         `${seoFmtInt(sources.length)} enlace(s) internos apuntan a esta dirección, que redirige a ${t.finalUrl ?? '—'}: ${from}.`,
         { ...data, finalUrl: t.finalUrl },
+        undefined,
+        why,
       );
     }
   }
@@ -1700,6 +1779,10 @@ export interface SeoCrawlOverviewDto {
     bySeverity: Record<SeoSeverity, number>;
     byType: Partial<Record<SeoCrawlIssueType, number>>;
   };
+  /** Lo que la web hace a propósito y no es incidencia (aparte, sin alerta). */
+  intended: number;
+  /** Última comprobación tras un despliegue (null si no hay ninguna). */
+  deployCheck: SeoDeployCheckDto | null;
   userAgent: string;
 }
 
@@ -1722,6 +1805,8 @@ export interface SeoCrawlIssueDto {
   data: Record<string, unknown>;
   status: SeoDiagnosticStatus;
   notes: string | null;
+  /** Lo hace la web a propósito (va aparte y no avisa); el motivo, en `data.intended`. */
+  intended: boolean;
   /** Sigue en el último rastreo. */
   active: boolean;
   /** Apareció (o volvió) en el último rastreo. */

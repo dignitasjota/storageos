@@ -2950,6 +2950,8 @@ export class AdminTenantsService {
       await tx.seoCrawlIssue.deleteMany({ where: { tenantId } });
       await tx.seoCrawlPage.deleteMany({ where: { tenantId } });
       await tx.seoCrawl.deleteMany({ where: { tenantId } });
+      // SEO Avanzado: comprobaciones de la web tras cada despliegue (URL y respuestas).
+      await tx.seoDeployCheck.deleteMany({ where: { tenantId } });
       // SEO Avanzado: alertas, informes (sus destinatarios) y conversiones por página de entrada.
       await tx.seoAlert.deleteMany({ where: { tenantId } });
       await tx.seoReport.deleteMany({ where: { tenantId } });

@@ -49,7 +49,9 @@ jobs:
           - service: api
             build_args: ''
           - service: worker
-            build_args: ''
+            # La versión desplegada: el worker comprueba las webs tras cada despliegue.
+            build_args: |
+              APP_VERSION=${{ github.sha }}
           - service: web
             build_args: |
               NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL }}

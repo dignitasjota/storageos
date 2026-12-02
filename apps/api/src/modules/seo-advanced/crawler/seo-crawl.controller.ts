@@ -30,6 +30,7 @@ import {
   type SeoCrawlPageListDto,
   type SeoCrawlSettings,
   type SeoCrawlStartResultDto,
+  type SeoDeployCheckDto,
   type SeoDiagnosticStatus,
   type SeoSeverity,
 } from '@storageos/shared';
@@ -55,6 +56,7 @@ import {
   type SeoCrawlPageQuery,
 } from './seo-crawl-views.service';
 import { SeoCrawlerService } from './seo-crawler.service';
+import { SeoDeployCheckService } from './seo-deploy-check.service';
 
 class CrawlSettingsDto extends createZodDto(UpdateSeoCrawlSettingsSchema) {}
 class UpdateIssueDto extends createZodDto(UpdateSeoDiagnosticSchema) {}
@@ -91,7 +93,7 @@ export function parseCrawlIssueQuery(q: Q): SeoCrawlIssueQuery {
     severity: oneOf<SeoSeverity>(q.severity, SEO_SEVERITIES, 'gravedad'),
     type: oneOf<SeoCrawlIssueType>(q.type, SEO_CRAWL_ISSUE_TYPES, 'tipo'),
     group: oneOf<SeoCrawlIssueGroup>(q.group, SEO_CRAWL_ISSUE_GROUPS, 'grupo'),
-    view: oneOf(q.view, ['open', 'resolved', 'all'] as const, 'vista'),
+    view: oneOf(q.view, ['open', 'intended', 'resolved', 'all'] as const, 'vista'),
     status: oneOf<SeoDiagnosticStatus>(q.status, SEO_DIAGNOSTIC_STATUSES, 'estado'),
     onlyNew: q.onlyNew === 'true' || q.onlyNew === '1',
     search: q.search?.trim().slice(0, 200) || undefined,
@@ -125,6 +127,7 @@ export class SeoAdvancedCrawlController {
     private readonly projects: SeoProjectsService,
     private readonly crawler: SeoCrawlerService,
     private readonly views: SeoCrawlViewsService,
+    private readonly deployChecks: SeoDeployCheckService,
   ) {}
 
   private projectId(user: AuthenticatedUser): Promise<string> {
@@ -142,6 +145,21 @@ export class SeoAdvancedCrawlController {
   @HttpCode(200)
   async start(@CurrentUser() user: AuthenticatedUser): Promise<SeoCrawlStartResultDto> {
     return this.crawler.start(user.tenantId, await this.projectId(user), { userId: user.sub });
+  }
+
+  /** Comprobaciones de la web tras cada despliegue (las 20 últimas). */
+  @RequirePermission('analytics:read')
+  @Get('deploy-checks')
+  async deployCheckList(@CurrentUser() user: AuthenticatedUser): Promise<SeoDeployCheckDto[]> {
+    return this.deployChecks.list(user.tenantId, await this.projectId(user));
+  }
+
+  /** «Comprobar ahora»: el mismo rastreo corto que tras un despliegue. */
+  @RequirePermission('settings:manage')
+  @Post('deploy-checks')
+  @HttpCode(200)
+  async deployCheckNow(@CurrentUser() user: AuthenticatedUser): Promise<SeoDeployCheckDto> {
+    return this.deployChecks.checkNow(user.tenantId, await this.projectId(user));
   }
 
   @RequirePermission('settings:manage')
@@ -224,7 +242,21 @@ export class AdminSeoCrawlController {
   constructor(
     private readonly crawler: SeoCrawlerService,
     private readonly views: SeoCrawlViewsService,
+    private readonly deployChecks: SeoDeployCheckService,
   ) {}
+
+  @Get('deploy-checks')
+  deployCheckList(@Param('id', ParseUUIDPipe) id: string): Promise<SeoDeployCheckDto[]> {
+    return this.deployChecks.list(undefined, id);
+  }
+
+  @Post('deploy-checks')
+  @RequireSuperadmin()
+  @AdminAudit('admin.seo.deploy_check_started')
+  @HttpCode(200)
+  deployCheckNow(@Param('id', ParseUUIDPipe) id: string): Promise<SeoDeployCheckDto> {
+    return this.deployChecks.checkNow(null, id);
+  }
 
   @Get()
   overview(@Param('id', ParseUUIDPipe) id: string): Promise<SeoCrawlOverviewDto> {

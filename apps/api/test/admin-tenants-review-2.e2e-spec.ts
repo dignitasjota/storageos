@@ -116,6 +116,7 @@ const TREATED_ON_ANONYMIZE = [
   'seo_crawl_issues',
   'seo_crawl_pages',
   'seo_crawls',
+  'seo_deploy_checks',
   'seo_domain_keywords',
   'seo_domain_metrics',
   'seo_domain_opportunities',
