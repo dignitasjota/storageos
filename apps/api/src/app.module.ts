@@ -62,6 +62,7 @@ import { FeatureInterestModule } from './modules/feature-interest/feature-intere
 import { FilesModule } from './modules/files/files.module';
 import { FiscalModule } from './modules/fiscal/fiscal.module';
 import { FollowupsModule } from './modules/followups/followups.module';
+import { Ga4MeasurementModule } from './modules/ga4-measurement/ga4-measurement.module';
 import { HealthModule } from './modules/health/health.module';
 import { HelpTopicsModule } from './modules/help-topics/help-topics.module';
 import { ImportsModule } from './modules/imports/imports.module';
@@ -244,6 +245,7 @@ import type { Options as PinoHttpOptions } from 'pino-http';
     AutomationsModule,
     LeadsModule,
     MarketingModule,
+    Ga4MeasurementModule,
     WidgetModule,
     OperationsModule,
     FollowupsModule,

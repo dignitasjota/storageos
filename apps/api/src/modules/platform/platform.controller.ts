@@ -24,6 +24,7 @@ import {
   SetPlatformLogoSchema,
   UpdatePlatformFooterSchema,
   UpdatePlatformSeoSchema,
+  SetPlatformGa4ApiSecretSchema,
   type LegalDocumentDto,
   type LegalFillDataDto,
   type LegalVersionDto,
@@ -62,6 +63,7 @@ class RequestLogoUploadDto extends createZodDto(RequestPlatformLogoUploadSchema)
 class SetLogoDto extends createZodDto(SetPlatformLogoSchema) {}
 class UpdateFooterDto extends createZodDto(UpdatePlatformFooterSchema) {}
 class UpdateSeoDto extends createZodDto(UpdatePlatformSeoSchema) {}
+class SetGa4ApiSecretDto extends createZodDto(SetPlatformGa4ApiSecretSchema) {}
 
 function parseSlug(slug: string): LegalSlug {
   const parsed = LegalSlugEnum.safeParse(slug);
@@ -211,6 +213,14 @@ export class PlatformAdminController {
   @Put('website/seo')
   updateSeo(@Body() body: UpdateSeoDto): Promise<PlatformWebsiteDto> {
     return this.service.updateSeo(body);
+  }
+
+  /** Clave de Measurement Protocol del GA4 de trasteros.pro (`''` la quita; nunca se devuelve). */
+  @RequireSuperadmin()
+  @AdminAudit('admin.platform.website_ga4_secret_updated')
+  @Put('website/ga4-api-secret')
+  setGa4ApiSecret(@Body() body: SetGa4ApiSecretDto): Promise<PlatformWebsiteDto> {
+    return this.service.setGa4ApiSecret(body.secret);
   }
 
   @RequireSuperadmin()

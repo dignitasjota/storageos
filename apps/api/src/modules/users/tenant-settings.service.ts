@@ -32,7 +32,9 @@ import {
   WEB_HERO_MIME_TYPES,
 } from '@storageos/shared';
 
+import { CryptoService } from '../../common/crypto/crypto.service';
 import { recordDomainCleanup } from '../../common/domain-cleanup';
+import { tenantServerConversionActive } from '../../common/ga4-server-conversion';
 import { liveOverrideWhere } from '../../common/tenant-features';
 import { tenantTwoFactorPolicy } from '../../common/two-factor-policy';
 import { AuditService } from '../auth/audit.service';
@@ -108,6 +110,7 @@ export class TenantSettingsService {
     private readonly audit: AuditService,
     private readonly config: ConfigService<Env, true>,
     private readonly files: FilesService,
+    private readonly crypto: CryptoService,
   ) {}
 
   /**
@@ -536,7 +539,8 @@ export class TenantSettingsService {
     return this.toBrandingResponse(tenant);
   }
 
-  private toBrandingResponse(tenant: {
+  private async toBrandingResponse(tenant: {
+    id: string;
     portalBrandColor: string | null;
     webHeaderBranded: boolean;
     portalLogoUrl: string | null;
@@ -546,9 +550,10 @@ export class TenantSettingsService {
     customDomainPausedVerifiedAt?: Date | null;
     googleSiteVerification: string | null;
     googleAnalyticsId: string | null;
+    ga4ApiSecretEncrypted: string | null;
     webFaviconKey: string | null;
     webOgImageKey: string | null;
-  }): TenantBrandingResponse {
+  }): Promise<TenantBrandingResponse> {
     return {
       portalBrandColor: tenant.portalBrandColor,
       webHeaderBranded: tenant.webHeaderBranded,
@@ -559,6 +564,8 @@ export class TenantSettingsService {
       customDomainPaused: !!tenant.customDomainPausedVerifiedAt && !tenant.customDomainVerifiedAt,
       googleSiteVerification: tenant.googleSiteVerification,
       googleAnalyticsId: tenant.googleAnalyticsId,
+      ga4ApiSecretConfigured: !!tenant.ga4ApiSecretEncrypted,
+      ga4ServerConversion: await tenantServerConversionActive(this.admin, tenant),
       faviconUrl: tenant.webFaviconKey
         ? this.files.buildPublicUrl('public', tenant.webFaviconKey)
         : null,
@@ -919,6 +926,22 @@ export class TenantSettingsService {
       }
       data.googleAnalyticsId = id || null;
     }
+    if (input.ga4ApiSecret !== undefined) {
+      const secret = input.ga4ApiSecret.trim();
+      if (secret) {
+        // Medir el pago desde el servidor es de Web Premium (quitarla, siempre).
+        if (!(await this.hasFeature(args.tenantId, 'web_premium'))) {
+          throw new ForbiddenException({
+            code: 'feature_not_in_plan',
+            message: 'Medir el pago desde el servidor está incluido en Web Premium',
+            details: { requiredFeature: 'web_premium' },
+          });
+        }
+        data.ga4ApiSecretEncrypted = this.crypto.encryptString(secret, args.tenantId);
+      } else {
+        data.ga4ApiSecretEncrypted = null;
+      }
+    }
 
     if (input.customDomain !== undefined) {
       const domain = input.customDomain.trim().toLowerCase();
@@ -1004,7 +1027,10 @@ export class TenantSettingsService {
       action: 'tenant.branding.settings_changed',
       entityType: 'Tenant',
       entityId: args.tenantId,
-      changes: data as unknown as Prisma.InputJsonValue,
+      // La clave de Measurement Protocol no se guarda en el registro: solo si se puso o se quitó.
+      changes: ('ga4ApiSecretEncrypted' in data
+        ? { ...data, ga4ApiSecretEncrypted: data.ga4ApiSecretEncrypted ? 'set' : 'removed' }
+        : data) as unknown as Prisma.InputJsonValue,
       ipAddress: args.meta.ipAddress ?? null,
       userAgent: args.meta.userAgent ?? null,
     });

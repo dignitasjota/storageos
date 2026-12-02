@@ -629,6 +629,17 @@ export class BookingService {
       throw err;
     }
 
+    // Google Analytics del visitante (solo si aceptó la analítica): el primer
+    // pago se manda desde el servidor a su GA4 (Measurement Protocol).
+    if (input.ga4) {
+      await this.admin.contract
+        .update({
+          where: { id: contract.id },
+          data: { ga4ClientId: input.ga4.clientId, ga4SessionId: input.ga4.sessionId ?? null },
+        })
+        .catch(() => undefined);
+    }
+
     // Marketing: el contacto con este email (o uno nuevo) queda enlazado a la
     // reserva. Se da por ganado al firmar (antes se ganaba al reservar, aunque
     // luego caducara) y conserva su primer origen: el de un presupuesto o el de

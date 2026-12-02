@@ -17,6 +17,11 @@ import {
   UpdatePlatformSeoSchema,
 } from '@storageos/shared';
 
+import { CryptoService } from '../../common/crypto/crypto.service';
+import {
+  PLATFORM_GA4_MP_AAD,
+  platformServerEventsActive,
+} from '../../common/ga4-server-conversion';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
 
@@ -48,6 +53,7 @@ export class PlatformService {
     private readonly admin: PrismaAdminService,
     private readonly files: FilesService,
     private readonly events: EventEmitter2,
+    private readonly crypto: CryptoService,
   ) {}
 
   // ---- web de TrasterOS: logo ----
@@ -83,6 +89,9 @@ export class PlatformService {
       seo: {
         ...PlatformService.parseSeo(row?.seo),
         ogImageUrl: row?.ogImageKey ? this.files.buildPublicUrl('public', row.ogImageKey) : null,
+        // `sign_up` y `email_verified` los manda el servidor (el navegador no los repite).
+        ga4ServerEvents: platformServerEventsActive(row),
+        ga4ApiSecretConfigured: !!row?.ga4ApiSecretEncrypted,
       },
       home: PlatformService.parseHome(row?.home),
     };
@@ -117,6 +126,15 @@ export class PlatformService {
     if (raw == null) return DEFAULT_PLATFORM_SEO;
     const parsed = UpdatePlatformSeoSchema.safeParse(raw);
     return parsed.success ? parsed.data : DEFAULT_PLATFORM_SEO;
+  }
+
+  /** Clave de Measurement Protocol del GA4 de trasteros.pro (cifrada; `''` la quita). */
+  async setGa4ApiSecret(secret: string): Promise<PlatformWebsiteDto> {
+    const value = secret.trim();
+    await this.upsertWebsite({
+      ga4ApiSecretEncrypted: value ? this.crypto.encryptString(value, PLATFORM_GA4_MP_AAD) : null,
+    });
+    return this.getWebsite();
   }
 
   async updateSeo(input: UpdatePlatformSeoInput): Promise<PlatformWebsiteDto> {
