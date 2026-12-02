@@ -232,6 +232,22 @@ export class SeoAdvancedImprovementsController {
     );
   }
 
+  /** Confirma varias propuestas (p. ej. la carga inicial del plan de las webs). */
+  @RequirePermission('settings:manage')
+  @Post('annotations/proposals/confirm-many')
+  @HttpCode(HttpStatus.OK)
+  async confirmMany(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: unknown,
+  ): Promise<{ confirmed: number; skipped: number }> {
+    return this.annotations.confirmMany(
+      user.tenantId,
+      await this.projectId(user),
+      parse(DismissSeoAnnotationSchema, body).sourceRefs,
+      { userId: user.sub },
+    );
+  }
+
   @RequirePermission('settings:manage')
   @Post('annotations/proposals/dismiss')
   @HttpCode(HttpStatus.NO_CONTENT)
@@ -427,6 +443,23 @@ export class AdminSeoImprovementsController {
     @Body() body: { sourceRef?: string },
   ): Promise<SeoSiteChangeDto> {
     return this.annotations.confirm(null, id, body?.sourceRef ?? '', { superAdminId });
+  }
+
+  @Post('annotations/proposals/confirm-many')
+  @RequireSuperadmin()
+  @AdminAudit('admin.seo.annotations_confirmed')
+  @HttpCode(HttpStatus.OK)
+  confirmMany(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentSuperAdmin('sub') superAdminId: string,
+    @Body() body: unknown,
+  ): Promise<{ confirmed: number; skipped: number }> {
+    return this.annotations.confirmMany(
+      null,
+      id,
+      parse(DismissSeoAnnotationSchema, body).sourceRefs,
+      { superAdminId },
+    );
   }
 
   @Post('annotations/proposals/dismiss')

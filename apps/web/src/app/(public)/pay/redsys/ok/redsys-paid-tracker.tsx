@@ -31,7 +31,9 @@ function alreadyCounted(ref: string | undefined): boolean {
  * volver atrás o volver a abrir la dirección no lo repiten (`r`, de un solo
  * uso). Si el visitante acepta las cookies estando en la página, se manda
  * entonces. El origen de la visita no se pierde: el TPV no cuenta como fuente
- * (`ignore_referrer`).
+ * (`ignore_referrer`). Si el negocio tiene la clave de Measurement Protocol,
+ * el pago lo manda el servidor al confirmarse (`serverConversion`) y aquí no
+ * se repite: la página solo mide la visita.
  */
 export function RedsysPaidTracker({
   tenantSlug,
@@ -40,6 +42,7 @@ export function RedsysPaidTracker({
   method,
   context,
   returnRef,
+  serverConversion = false,
 }: {
   tenantSlug: string;
   customDomain: string | null;
@@ -47,9 +50,11 @@ export function RedsysPaidTracker({
   method: string | undefined;
   context: string | undefined;
   returnRef: string | undefined;
+  /** El primer pago lo manda el servidor (no se cuenta dos veces). */
+  serverConversion?: boolean;
 }) {
   useEffect(() => {
-    if (!measurementId) return;
+    if (!measurementId || serverConversion) return;
     if (tenantPaymentContext(context) !== 'booking') return;
     const nav = performance.getEntriesByType('navigation')[0] as
       | PerformanceNavigationTiming
@@ -61,7 +66,7 @@ export function RedsysPaidTracker({
       { payment_method: tenantPaymentMethod(method), payment_provider: 'redsys' },
       { wait: true },
     );
-  }, [measurementId, method, context, returnRef]);
+  }, [measurementId, method, context, returnRef, serverConversion]);
 
   return (
     <GoogleAnalyticsScript

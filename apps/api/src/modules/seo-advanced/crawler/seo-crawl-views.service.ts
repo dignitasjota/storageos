@@ -29,15 +29,21 @@ import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { SeoProjectsService, type SeoOwner } from '../seo-projects.service';
 import { SeoTechnicalReadService } from '../technical/seo-technical-read.service';
 
-import { crawlDto, crawlIssueDto, crawlPageDto, type CrawlRow } from './seo-crawl-dto';
+import {
+  crawlDto,
+  crawlIssueDto,
+  crawlPageDto,
+  deployCheckDto,
+  type CrawlRow,
+} from './seo-crawl-dto';
 import { SeoCrawlerService } from './seo-crawler.service';
 
 export interface SeoCrawlIssueQuery {
   severity?: SeoSeverity | undefined;
   type?: SeoCrawlIssueType | undefined;
   group?: SeoCrawlIssueGroup | undefined;
-  /** open (pendientes que siguen saliendo, por defecto) · resolved · all */
-  view?: 'open' | 'resolved' | 'all' | undefined;
+  /** open (pendientes que siguen saliendo, por defecto) · intended (a propósito) · resolved · all */
+  view?: 'open' | 'intended' | 'resolved' | 'all' | undefined;
   status?: SeoDiagnosticStatus | undefined;
   onlyNew?: boolean | undefined;
   search?: string | undefined;
@@ -119,11 +125,18 @@ export class SeoCrawlViewsService {
         where: { projectId, status: 'done' },
         orderBy: { createdAt: 'desc' },
       }));
-    const open = await this.admin.seoCrawlIssue.groupBy({
-      by: ['severity', 'type'],
-      where: { projectId, active: true, status: { in: ['new', 'reviewed'] } },
-      _count: { _all: true },
-    });
+    const [open, intended, deployCheck] = await Promise.all([
+      this.admin.seoCrawlIssue.groupBy({
+        by: ['severity', 'type'],
+        where: { projectId, active: true, intended: false, status: { in: ['new', 'reviewed'] } },
+        _count: { _all: true },
+      }),
+      this.admin.seoCrawlIssue.count({ where: { projectId, active: true, intended: true } }),
+      this.admin.seoDeployCheck.findFirst({
+        where: { projectId },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
     const bySeverity = Object.fromEntries(SEO_SEVERITIES.map((s) => [s, 0])) as Record<
       SeoSeverity,
       number
@@ -140,6 +153,8 @@ export class SeoCrawlViewsService {
       last: last ? dto(last) : null,
       history: history.map(dto),
       open: { bySeverity, byType },
+      intended,
+      deployCheck: deployCheck ? deployCheckDto(deployCheck) : null,
       userAgent: SEO_CRAWLER_USER_AGENT,
     };
   }
@@ -156,12 +171,14 @@ export class SeoCrawlViewsService {
     return {
       projectId,
       ...(view === 'open'
-        ? { active: true, status: q.status ?? { in: ['new', 'reviewed'] } }
-        : view === 'resolved'
-          ? { active: false, ...(q.status ? { status: q.status } : {}) }
-          : q.status
-            ? { status: q.status }
-            : {}),
+        ? { active: true, intended: false, status: q.status ?? { in: ['new', 'reviewed'] } }
+        : view === 'intended'
+          ? { active: true, intended: true, ...(q.status ? { status: q.status } : {}) }
+          : view === 'resolved'
+            ? { active: false, ...(q.status ? { status: q.status } : {}) }
+            : q.status
+              ? { status: q.status }
+              : {}),
       ...(q.severity ? { severity: q.severity } : {}),
       ...(q.type ? { type: q.type } : types ? { type: { in: types } } : {}),
       ...(q.search ? { url: { contains: q.search, mode: 'insensitive' as const } } : {}),

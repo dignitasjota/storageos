@@ -39,11 +39,13 @@ import {
   waMeNumber,
 } from '@storageos/shared';
 
+import { tenantServerConversionActive } from '../../common/ga4-server-conversion';
 import { adConversionsEnabled } from '../../common/marketing/ad-conversions-enabled';
 import {
   promoPreviewKey,
   verifyPromoPreviewToken,
 } from '../../common/marketing/promo-preview-token';
+import { tenantSubdomainReady } from '../../common/platform-subdomains';
 import { tenantHasFeature, liveOverrideWhere } from '../../common/tenant-features';
 import { bookingReady, tenantReadiness, webPublished } from '../../common/tenant-readiness';
 import { toAreaContent } from '../area-pages/area-page.mapper';
@@ -454,7 +456,11 @@ export class LandingService {
     const sections = hasWebPremium
       ? parseWebSections(tenant.webSections)
       : { testimonials: false, faq: false, contact: false };
-    const aggregateRating = await this.loadAggregateRating(tenant.id);
+    // La nota sigue el interruptor de la sección de opiniones: si el negocio la
+    // oculta, no se ve ni va al JSON-LD. Sin Web Premium no hay interruptor
+    // (como las preguntas frecuentes): se ve.
+    const ratingVisible = !hasWebPremium || sections.testimonials;
+    const aggregateRating = ratingVisible ? await this.loadAggregateRating(tenant.id) : null;
     const [testimonials, faqs, activePromotion, latestPosts] = await Promise.all([
       sections.testimonials ? this.loadTestimonials(tenant.id) : Promise.resolve([]),
       sections.faq ? this.loadFaqs(tenant.id) : Promise.resolve([]),
@@ -475,6 +481,7 @@ export class LandingService {
       brandColor: tenant.portalBrandColor,
       logoUrl: tenant.portalLogoUrl,
       customDomain: tenant.customDomainVerifiedAt ? tenant.customDomain : null,
+      subdomainReady: await tenantSubdomainReady(this.admin, tenant),
       googleReviewUrl: tenant.googleReviewUrl,
       googleSiteVerification: tenant.googleSiteVerification,
       googleAnalyticsId: tenant.googleAnalyticsId,
@@ -664,12 +671,14 @@ export class LandingService {
   }
 
   /**
-   * Nota de estrellas: TODAS las valoraciones enviadas con estrellas (sin
-   * escoger ninguna). Null si hay menos de 5 (regla de `aggregateRatingFrom`).
+   * Nota de estrellas: TODAS las valoraciones enviadas con estrellas cuyo
+   * autor dio permiso para publicarlas (sin que el negocio escoja ninguna). Se
+   * ve en la web (portada y ficha) y solo entonces va al JSON-LD. Null si hay
+   * menos de 5 (regla de `aggregateRatingFrom`).
    */
   private async loadAggregateRating(tenantId: string): Promise<PublicAggregateRatingDto | null> {
     const rows = await this.admin.review.findMany({
-      where: { tenantId, status: 'submitted', rating: { not: null } },
+      where: { tenantId, status: 'submitted', rating: { not: null }, publishConsent: true },
       select: { rating: true },
     });
     return aggregateRatingFrom(rows.map((r) => r.rating));
@@ -851,8 +860,10 @@ export class LandingService {
         tags: true,
         webIndexing: true,
         googleAnalyticsId: true,
+        ga4ApiSecretEncrypted: true,
         customDomain: true,
         customDomainVerifiedAt: true,
+        subdomainReadyAt: true,
       },
     });
     if (!tenant || tenant.deletedAt) {
@@ -898,7 +909,10 @@ export class LandingService {
         mode: tenant.webIndexing as WebIndexingMode,
       }).indexable,
       googleAnalyticsId: tenant.googleAnalyticsId,
+      // El primer pago lo manda el servidor: la vuelta del pago no lo repite.
+      serverConversion: await tenantServerConversionActive(this.admin, tenant),
       customDomain: tenant.customDomainVerifiedAt ? tenant.customDomain : null,
+      subdomainReady: await tenantSubdomainReady(this.admin, tenant),
     };
   }
 
@@ -948,6 +962,7 @@ export class LandingService {
       brandColor: full.brandColor,
       logoUrl: full.logoUrl,
       customDomain: full.customDomain,
+      subdomainReady: full.subdomainReady ?? false,
       webTemplate: full.webTemplate,
       webHeaderBranded: full.webHeaderBranded,
       hasBlog: full.hasBlog,
@@ -956,6 +971,7 @@ export class LandingService {
       whatsappNumber: full.whatsappNumber,
       webChatEnabled: full.webChatEnabled,
       aggregateRating: full.aggregateRating,
+      googleReviewUrl: full.googleReviewUrl,
       facility,
       ...(() => {
         const pages = resolveAreaPages(full.facilities, full.areaPages, {
@@ -1018,9 +1034,10 @@ export class LandingService {
         redirectHost || serves
           ? await this.replacedFacilities(tenant.id, tenant.cityPageForSingleFacility)
           : {},
-      // Proxy Host y certificado hechos (panel admin → Subdominios). Hasta
-      // entonces `/s/<slug>` no redirige al subdominio.
-      ready: tenant.subdomainReadyAt !== null,
+      // Proxy Host y certificado hechos (panel admin → Subdominios) o
+      // subdominios comodín activos (§239). Hasta entonces `/s/<slug>` no
+      // redirige al subdominio.
+      ready: await tenantSubdomainReady(this.admin, tenant),
     };
   }
 
@@ -1444,6 +1461,7 @@ export class LandingService {
     brandColor: string | null;
     logoUrl: string | null;
     customDomain: string | null;
+    subdomainReady: boolean;
     googleAnalyticsId: string | null;
     webTemplate: string;
     webHeaderBranded: boolean;
@@ -1465,6 +1483,7 @@ export class LandingService {
         portalLogoUrl: true,
         customDomain: true,
         customDomainVerifiedAt: true,
+        subdomainReadyAt: true,
         googleAnalyticsId: true,
         webTemplate: true,
         webHeaderBranded: true,
@@ -1483,6 +1502,7 @@ export class LandingService {
       brandColor: tenant.portalBrandColor,
       logoUrl: tenant.portalLogoUrl,
       customDomain: tenant.customDomainVerifiedAt ? tenant.customDomain : null,
+      subdomainReady: await tenantSubdomainReady(this.admin, tenant),
       googleAnalyticsId: tenant.googleAnalyticsId,
       // El blog ya exige Web Premium: la plantilla elegida vale tal cual (salvo `external`).
       webTemplate:
@@ -1648,6 +1668,7 @@ export class LandingService {
       brandColor: tenant.brandColor,
       logoUrl: tenant.logoUrl,
       customDomain: tenant.customDomain,
+      subdomainReady: tenant.subdomainReady,
       webTemplate: tenant.webTemplate,
       webHeaderBranded: tenant.webHeaderBranded,
       googleAnalyticsId: tenant.googleAnalyticsId,
@@ -1693,6 +1714,7 @@ export class LandingService {
       brandColor: tenant.brandColor,
       logoUrl: tenant.logoUrl,
       customDomain: tenant.customDomain,
+      subdomainReady: tenant.subdomainReady,
       webTemplate: tenant.webTemplate,
       webHeaderBranded: tenant.webHeaderBranded,
       googleAnalyticsId: tenant.googleAnalyticsId,

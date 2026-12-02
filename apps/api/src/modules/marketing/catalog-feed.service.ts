@@ -2,6 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { rentTax } from '@storageos/shared';
 
+import { wildcardSubdomainsActive } from '../../common/platform-subdomains';
+import { tenantPublicUrl } from '../../common/tenant-web-origin';
+import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
 
@@ -52,6 +55,7 @@ export class CatalogFeedService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly admin: PrismaAdminService,
     private readonly files: FilesService,
     config: ConfigService<Env, true>,
   ) {
@@ -115,7 +119,12 @@ export class CatalogFeedService {
       const [tenant, facilities, unitTypes, grouped] = await Promise.all([
         tx.tenant.findUnique({
           where: { id: tenantId },
-          select: { slug: true, customDomain: true, customDomainVerifiedAt: true },
+          select: {
+            slug: true,
+            customDomain: true,
+            customDomainVerifiedAt: true,
+            subdomainReadyAt: true,
+          },
         }),
         tx.facility.findMany({
           where: {
@@ -181,24 +190,23 @@ export class CatalogFeedService {
           minPriceByPair.set(key, Number(g._min.basePriceMonthly));
       }
 
-      const ownDomain =
-        tenant?.customDomain && tenant.customDomainVerifiedAt ? tenant.customDomain : null;
       /**
-       * Reserva con el local y el tamaño ya elegidos: en el dominio propio
-       * `/reservar/<local>`, en la plataforma `/book/<negocio>`.
+       * Reserva con el local y el tamaño ya elegidos (`tenantWebAddress`): en su
+       * web `/reservar/<local>`, en la plataforma `/book/<negocio>`.
        */
+      const wildcard = await wildcardSubdomainsActive(this.admin);
       const bookingUrlFor = (f: { id: string; publicSlug: string | null }, unitTypeId: string) => {
         if (!tenant) return this.webBaseUrl;
-        if (ownDomain) {
-          const path = f.publicSlug ? `/reservar/${f.publicSlug}` : '/reservar';
-          const qs = new URLSearchParams({
-            ...(f.publicSlug ? {} : { facilityId: f.id }),
+        return tenantPublicUrl(
+          this.webBaseUrl,
+          { ...tenant, wildcardSubdomains: wildcard },
+          {
+            kind: 'book',
+            facilityId: f.id,
+            facilitySlug: f.publicSlug,
             unitTypeId,
-          });
-          return `https://${ownDomain}${path}?${qs.toString()}`;
-        }
-        const qs = new URLSearchParams({ facilityId: f.id, unitTypeId });
-        return `${this.webBaseUrl.replace(/\/$/, '')}/book/${tenant.slug}?${qs.toString()}`;
+          },
+        );
       };
 
       const rows: CatalogFeedRow[] = [];

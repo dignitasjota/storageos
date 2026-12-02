@@ -1,4 +1,4 @@
-import { proposalFromAudit } from '../improvements/seo-annotations.service';
+import { proposalFromAudit, websPlanScopeOf } from '../improvements/seo-annotations.service';
 import { buildMovers, moverWeight, type SerpRow } from '../improvements/seo-competition.logic';
 import {
   parseCompetitorsCsv,
@@ -332,5 +332,88 @@ describe('CSV de SISTRIX (revisión 2)', () => {
     expect(decodeCsvBuffer(Buffer.from(text, 'latin1'))).toBe(text);
     const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]);
     expect(decodeCsvBuffer(utf16)).toBe(text);
+  });
+});
+
+describe('anotaciones de la web conectada con SEO Avanzado (revisión 2)', () => {
+  const at = new Date('2026-12-02T10:00:00Z');
+  it('el H1 de la portada, el dominio propio y las landings se proponen', () => {
+    const h1 = proposalFromAudit({
+      id: 'h1',
+      action: 'tenant.web_settings.changed',
+      occurredAt: at,
+      entityId: 't',
+      changes: { webHeadline: 'Trasteros en Mislata' },
+    });
+    expect(h1).toMatchObject({
+      type: 'content',
+      title: 'Cambio del H1 de la portada',
+      urls: ['/'],
+    });
+    const on = proposalFromAudit({
+      id: 'd1',
+      action: 'admin.tenant.custom_domain_verified',
+      occurredAt: at,
+      entityId: 't',
+      changes: { customDomain: 'guardalobox.es' },
+    });
+    expect(on).toMatchObject({
+      type: 'redirect',
+      title: 'Dominio propio activado: guardalobox.es',
+    });
+    const off = proposalFromAudit({
+      id: 'd2',
+      action: 'tenant.custom_domain_released',
+      occurredAt: at,
+      entityId: 't',
+      changes: { customDomain: 'guardalobox.es' },
+    });
+    expect(off?.title).toContain('Dominio propio quitado');
+    const landing = proposalFromAudit({
+      id: 'l1',
+      action: 'promo_landing.published',
+      occurredAt: at,
+      entityId: 'l',
+      changes: { name: 'Verano', slug: 'verano', isActive: true },
+    });
+    expect(landing).toMatchObject({ type: 'new_page', urls: ['/promo/verano'] });
+    expect(
+      proposalFromAudit({
+        id: 'l2',
+        action: 'promo_landing.created',
+        occurredAt: at,
+        entityId: 'l',
+        changes: { name: 'Borrador', slug: 'b', isActive: false },
+      }),
+    ).toBeNull();
+  });
+
+  it('la carga inicial del plan toca a trasteros.pro y a GUÁRDALO, y a nadie más', () => {
+    expect(
+      websPlanScopeOf({ tenantId: null, tenantSlug: null, primaryDomain: 'www.trasteros.pro' }, [
+        'https://trasteros.pro',
+      ]),
+    ).toBe('saas');
+    expect(
+      websPlanScopeOf({ tenantId: 't', tenantSlug: 'guardalo', primaryDomain: 'guardalobox.es' }, [
+        'https://trasteros.pro',
+      ]),
+    ).toBe('tenant');
+    expect(
+      websPlanScopeOf({ tenantId: null, tenantSlug: null, primaryDomain: 'guardalobox.es' }, [
+        'https://trasteros.pro',
+      ]),
+    ).toBe('tenant');
+    expect(
+      websPlanScopeOf({ tenantId: 't2', tenantSlug: 'otro', primaryDomain: 'otro.es' }, [
+        'https://trasteros.pro',
+      ]),
+    ).toBeNull();
+    // Un negocio con el dominio de la plataforma como principal no es el proyecto del SaaS.
+    expect(
+      websPlanScopeOf({ tenantId: 't3', tenantSlug: 'x', primaryDomain: 'trasteros.pro' }, [
+        'https://trasteros.pro',
+      ]),
+    ).toBeNull();
   });
 });

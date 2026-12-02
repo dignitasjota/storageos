@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { sanitizeLandingPath } from '../communications/schemas';
 import { isValidIban, normalizeIban } from '../sepa';
+import { Ga4ApiSecretSchema, Ga4ClientContextSchema } from '../web/ga4-measurement';
 import { isReservedTenantSlug, RESERVED_TENANT_SLUG_MESSAGE } from '../web/subdomain';
 
 import { TWO_FACTOR_POLICY_MAX_ROLES, TwoFactorPolicyScopeEnum } from './two-factor-policy';
@@ -75,6 +76,12 @@ export const RegisterSchema = z.object({
   salesCodeFrom: z.enum(['link', 'typed']).optional(),
   /** Plan con el que empieza la prueba (sus límites valen desde el primer día). */
   planSlug: z.enum(REGISTER_PLAN_SLUGS).optional(),
+  /**
+   * Identificador de GA4 de trasteros.pro de este navegador (solo con
+   * «Aceptar todas»): el alta y la verificación del correo se mandan desde el
+   * servidor (cuentan aunque el correo se confirme en otro navegador).
+   */
+  ga4: Ga4ClientContextSchema.optional(),
 });
 export type RegisterInput = z.infer<typeof RegisterSchema>;
 
@@ -429,6 +436,12 @@ export const UpdateTenantBrandingSchema = z.object({
     .regex(/^G-[A-Za-z0-9]{4,}$/, 'Formato G-XXXXXXXXXX')
     .optional()
     .or(z.literal('')),
+  /**
+   * Clave secreta de la API de Measurement Protocol de su GA4 (el primer pago
+   * se manda desde el servidor). Se guarda cifrada y no se devuelve; `''` la
+   * quita. Solo con Web Premium.
+   */
+  ga4ApiSecret: Ga4ApiSecretSchema.optional(),
 });
 export type UpdateTenantBrandingInput = z.infer<typeof UpdateTenantBrandingSchema>;
 

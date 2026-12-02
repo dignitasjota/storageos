@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { calendarDate } from '../common/calendar-date';
 import { AdClickIdsSchema, utmFields } from '../communications/schemas';
 import { FirstPaymentMonthsSchema } from '../coupons';
+import { Ga4ClientContextSchema } from '../web/ga4-measurement';
 
 const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Formato YYYY-MM-DD');
 
@@ -38,6 +39,11 @@ export const PublicSignSubmitSchema = z
      * dentro de ese plazo (400 `immediate_start_required`).
      */
     immediateStart: z.boolean().optional(),
+    /**
+     * Identificador de GA4 del navegador que firma (solo con «Aceptar todas»):
+     * el primer pago se manda desde el servidor a su Google Analytics.
+     */
+    ga4: Ga4ClientContextSchema.optional(),
   })
   .refine((v) => (v.method === 'drawn' ? !!v.signatureImage : !!v.typedSignature?.trim()), {
     message: 'Falta la firma',
@@ -87,6 +93,11 @@ export const PublicBookingSchema = z.object({
   /** `utm_content`: el id de la landing de promoción desde la que se reserva. */
   utmContent: z.string().trim().max(120).optional(),
   clickIds: AdClickIdsSchema.optional(),
+  /**
+   * Identificador de GA4 del navegador que reserva (solo con «Aceptar todas»):
+   * el primer pago se manda desde el servidor a su Google Analytics.
+   */
+  ga4: Ga4ClientContextSchema.optional(),
 });
 export type PublicBookingInput = z.infer<typeof PublicBookingSchema>;
 

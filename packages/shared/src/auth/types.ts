@@ -235,6 +235,10 @@ export interface TenantBrandingResponse {
   googleSiteVerification: string | null;
   /** Measurement ID de Google Analytics 4 (`G-XXXXXXXXXX`), o null. */
   googleAnalyticsId: string | null;
+  /** Hay clave de Measurement Protocol guardada (nunca se devuelve). */
+  ga4ApiSecretConfigured: boolean;
+  /** El primer pago se manda desde el servidor: ID + clave + Web Premium. */
+  ga4ServerConversion: boolean;
   /** Favicon de la web pública (subido al bucket público), o null = el de TrasterOS. */
   faviconUrl: string | null;
   /** Imagen para redes de la web pública (subida), o null = la generada. */

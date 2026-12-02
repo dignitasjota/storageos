@@ -1,4 +1,7 @@
+import { areaPagePath } from '@storageos/shared';
+
 import { FRAMED_TEMPLATES } from '../framed-template-names';
+import { webUrl } from '../site-url';
 
 import type { AbstractIntlMessages } from 'next-intl';
 
@@ -78,21 +81,19 @@ export function publicWebClientMessages(
 }
 
 /**
- * URL del flujo de reserva de un tenant, respetando el idioma actual del
- * visitante — español (por defecto) va a la ruta desnuda `/book/[slug]`, el
- * resto de idiomas al segmento reservado `/book/[slug]/l/[locale]` (mismo
- * patrón que `/s/[slug]/l/[locale]`).
+ * URL del flujo de reserva de un tenant, respetando el idioma del visitante
+ * (`tenantWebAddress`, shared): con su web en un host (dominio propio
+ * verificado o subdominio) va a `https://<host>/reservar[/<local>]`, absoluta
+ * para que funcione también desde otra página; si no, a `/book/<slug>`.
  *
- * Con dominio propio verificado (`customDomain`), la reserva vive en ese
- * dominio con una dirección sin el tenant: `https://<dominio>/reservar` o, con
- * un local elegido, `https://<dominio>/reservar/<publicSlug>` (+ `/l/<idioma>`).
- * Es absoluta para que funcione también desde `trasteros.pro/s/<slug>`.
+ * `customDomain` es el host por el que se sirve su web (dominio propio o
+ * subdominio: los datos de la página ya lo traen así), o null.
  *
  * `params.facilityId`/`unitTypeId` (opcionales) preseleccionan la elección
  * que el visitante ya hizo en la calculadora, la ficha de un local o el
- * listado — evita que tenga que repetirla en el formulario de reserva. En el
- * dominio propio el local va en la ruta (`facilitySlug`) y solo si no tiene
- * slug público se pasa por `facilityId`.
+ * listado — evita que tenga que repetirla en el formulario de reserva. En su
+ * web el local va en la ruta (`facilitySlug`) y solo si no tiene slug público
+ * se pasa por `facilityId`.
  */
 export function bookHref(
   tenantSlug: string,
@@ -110,29 +111,7 @@ export function bookHref(
   },
   customDomain?: string | null,
 ): string {
-  const localeSuffix =
-    locale === DEFAULT_PUBLIC_WEB_LOCALE ? '' : `/${PUBLIC_WEB_LOCALE_SEGMENT}/${locale}`;
-  const qs = new URLSearchParams();
-  let base: string;
-  if (customDomain) {
-    const centro = params?.facilityId && params.facilitySlug ? params.facilitySlug : null;
-    base = `https://${customDomain}/reservar${centro ? `/${encodeURIComponent(centro)}` : ''}${localeSuffix}`;
-    if (params?.facilityId && !centro) qs.set('facilityId', params.facilityId);
-  } else {
-    base = `/book/${encodeURIComponent(tenantSlug)}${localeSuffix}`;
-    if (params?.facilityId) qs.set('facilityId', params.facilityId);
-  }
-  if (params?.facilityId && params.unitTypeId) qs.set('unitTypeId', params.unitTypeId);
-  // Tipo agotado: abre la lista de espera de la reserva con esa elección.
-  if (params?.facilityId && params.waitlist) {
-    qs.set('waitlist', '1');
-    return `${base}?${qs.toString()}#waitlist`;
-  }
-  if (params?.coupon) qs.set('coupon', params.coupon);
-  if (params?.months && params.months > 1) qs.set('months', String(params.months));
-  for (const [k, v] of Object.entries(params?.utm ?? {})) qs.set(k, v);
-  const query = qs.toString();
-  return query ? `${base}?${query}` : base;
+  return webUrl(tenantSlug, customDomain, { kind: 'book', ...params }, locale).href;
 }
 
 /** Lo mínimo de la web del tenant que necesita `bookHrefFor`. */
@@ -143,8 +122,8 @@ export interface BookSite {
 }
 
 /**
- * `bookHref` con el dominio propio y el slug público del local sacados de los
- * datos de la web: en el dominio propio da `/reservar/<centro>`.
+ * `bookHref` con el host y el slug público del local sacados de los datos de la
+ * web: en su web da `/reservar/<centro>`.
  */
 export function bookHrefFor(
   site: BookSite,
@@ -176,70 +155,41 @@ export function signHref(token: string, locale: PublicWebLocale): string {
 }
 
 /**
- * URL de la home (landing) del tenant, respetando el idioma actual y, si
- * tiene un dominio propio VERIFICADO (`resolveCustomDomainRoute` ya sabe
- * reescribir sus rutas de 1 segmento), la forma corta bajo ese dominio en
- * vez de `/s/<slug>`.
+ * Portada de la web del tenant en el idioma actual (`tenantWebAddress`):
+ * `https://<host>/` con su web en un host (dominio propio o subdominio), si no
+ * `/s/<slug>`.
  */
 export function landingHref(
   tenantSlug: string,
   locale: PublicWebLocale,
   customDomain?: string | null,
 ): string {
-  if (customDomain) {
-    return locale === DEFAULT_PUBLIC_WEB_LOCALE
-      ? `https://${customDomain}`
-      : `https://${customDomain}/${PUBLIC_WEB_LOCALE_SEGMENT}/${locale}`;
-  }
-  const encoded = encodeURIComponent(tenantSlug);
-  return locale === DEFAULT_PUBLIC_WEB_LOCALE
-    ? `/s/${encoded}`
-    : `/s/${encoded}/${PUBLIC_WEB_LOCALE_SEGMENT}/${locale}`;
+  return webUrl(tenantSlug, customDomain, { kind: 'home' }, locale).href;
 }
 
-/** URL del listado del blog del tenant, respetando el idioma actual y el dominio propio (ver `landingHref`). */
+/** Listado del blog del tenant (ver `landingHref`). */
 export function blogHref(
   tenantSlug: string,
   locale: PublicWebLocale,
   customDomain?: string | null,
 ): string {
-  if (customDomain) {
-    return locale === DEFAULT_PUBLIC_WEB_LOCALE
-      ? `https://${customDomain}/blog`
-      : `https://${customDomain}/${PUBLIC_WEB_LOCALE_SEGMENT}/${locale}/blog`;
-  }
-  const encoded = encodeURIComponent(tenantSlug);
-  return locale === DEFAULT_PUBLIC_WEB_LOCALE
-    ? `/s/${encoded}/blog`
-    : `/s/${encoded}/${PUBLIC_WEB_LOCALE_SEGMENT}/${locale}/blog`;
+  return webUrl(tenantSlug, customDomain, { kind: 'blog' }, locale).href;
 }
 
-/** URL de una entrada del blog del tenant, respetando el idioma actual y el dominio propio (ver `landingHref`). */
+/** Entrada del blog del tenant (ver `landingHref`). */
 export function blogPostHref(
   tenantSlug: string,
   postSlug: string,
   locale: PublicWebLocale,
   customDomain?: string | null,
 ): string {
-  const encodedPost = encodeURIComponent(postSlug);
-  if (customDomain) {
-    return locale === DEFAULT_PUBLIC_WEB_LOCALE
-      ? `https://${customDomain}/blog/${encodedPost}`
-      : `https://${customDomain}/${PUBLIC_WEB_LOCALE_SEGMENT}/${locale}/blog/${encodedPost}`;
-  }
-  const encodedTenant = encodeURIComponent(tenantSlug);
-  return locale === DEFAULT_PUBLIC_WEB_LOCALE
-    ? `/s/${encodedTenant}/blog/${encodedPost}`
-    : `/s/${encodedTenant}/${PUBLIC_WEB_LOCALE_SEGMENT}/${locale}/blog/${encodedPost}`;
+  return webUrl(tenantSlug, customDomain, { kind: 'post', slug: postSlug }, locale).href;
 }
 
 /**
- * URL de la ficha pública de un local del tenant, respetando el idioma
- * actual y, si tiene un dominio propio verificado, la forma corta
- * `https://<dominio>/<local>` en vez de `/s/<slug>/<local>` — el middleware
- * (`resolveCustomDomainRoute`) ya reescribe internamente esa ruta de 1
- * segmento hacia `/s/<slug>/<local>`, así que enlazar directamente a la
- * forma corta es válido y evita que se vea/comparta la URL larga.
+ * Página de un segmento de la web del tenant por su dirección (ficha de un
+ * local, página de ciudad o de zona), sin más cálculo. Para enlazar la página
+ * pública de un local (la de su ciudad si la sustituye, D1), `facilityPageHref`.
  */
 export function facilityHref(
   tenantSlug: string,
@@ -247,16 +197,7 @@ export function facilityHref(
   locale: PublicWebLocale,
   customDomain?: string | null,
 ): string {
-  const encodedFacility = encodeURIComponent(facilitySlug);
-  if (customDomain) {
-    return locale === DEFAULT_PUBLIC_WEB_LOCALE
-      ? `https://${customDomain}/${encodedFacility}`
-      : `https://${customDomain}/${PUBLIC_WEB_LOCALE_SEGMENT}/${locale}/${encodedFacility}`;
-  }
-  const encodedTenant = encodeURIComponent(tenantSlug);
-  return locale === DEFAULT_PUBLIC_WEB_LOCALE
-    ? `/s/${encodedTenant}/${encodedFacility}`
-    : `/s/${encodedTenant}/${PUBLIC_WEB_LOCALE_SEGMENT}/${locale}/${encodedFacility}`;
+  return webUrl(tenantSlug, customDomain, { kind: 'page', slug: facilitySlug }, locale).href;
 }
 
 /** Página legal de la web del tenant (aviso legal, privacidad, cookies, condiciones). */
@@ -265,17 +206,15 @@ export function legalHref(
   doc: 'aviso-legal' | 'privacidad' | 'cookies' | 'condiciones-contratacion',
   customDomain?: string | null,
 ): string {
-  return customDomain
-    ? `https://${customDomain}/${doc}`
-    : `/s/${encodeURIComponent(tenantSlug)}/${doc}`;
+  return webUrl(tenantSlug, customDomain, { kind: 'legal', doc }).href;
 }
 
-/** Página de una ciudad (`/trasteros-en-<ciudad>`), con el idioma y el dominio propio. */
+/** Página de una ciudad (`/trasteros-en-<ciudad>`), con el idioma y el host. */
 export function cityPageHref(
   tenantSlug: string,
   citySlug: string,
   locale: PublicWebLocale,
   customDomain?: string | null,
 ): string {
-  return facilityHref(tenantSlug, `trasteros-en-${citySlug}`, locale, customDomain);
+  return facilityHref(tenantSlug, areaPagePath(citySlug), locale, customDomain);
 }

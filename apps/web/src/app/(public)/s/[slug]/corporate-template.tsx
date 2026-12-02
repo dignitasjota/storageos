@@ -30,6 +30,7 @@ import {
 } from './i18n/messages';
 import { OnePageNav, type OnePageNavItem } from './onepage-nav';
 import { grossPrice } from './price-format';
+import { RatingSummary } from './rating-summary';
 import { TenantFooterLinks } from './site-footer-links';
 import { followTopClick } from './site-sections';
 import { StorageCalculator } from './storage-calculator';
@@ -195,6 +196,15 @@ export function CorporateTemplate({
               {data.webHeadline || trasterosLabel}
             </h1>
             <p className="mx-auto mt-4 max-w-xl text-lg opacity-95">{heroSubtitle}</p>
+            {/* Nota media real de sus clientes (y el enlace a Google). */}
+            {data.aggregateRating && (
+              <RatingSummary
+                rating={data.aggregateRating}
+                googleReviewUrl={data.googleReviewUrl}
+                tone="onDark"
+                className="mt-4"
+              />
+            )}
             <div className="mt-8 flex flex-wrap justify-center gap-3">
               <Link
                 href={bookHref}

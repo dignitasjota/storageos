@@ -53,7 +53,7 @@ test.describe('Super admin + impersonación', () => {
     // visible (grupo colapsado), abrimos su grupo primero.
     const tenantsLink = page.getByRole('link', { name: 'Tenants', exact: true });
     if (!(await tenantsLink.isVisible().catch(() => false))) {
-      await page.getByRole('button', { name: 'Tenants' }).click();
+      await page.getByRole('button', { name: 'Tenants', exact: true }).click();
     }
     await tenantsLink.click();
     await expect(page).toHaveURL(/\/admin\/tenants$/, { timeout: 10_000 });

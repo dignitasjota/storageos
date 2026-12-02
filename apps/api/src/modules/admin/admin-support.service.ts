@@ -210,7 +210,9 @@ export class AdminSupportService {
       where: { id: userId },
       data: { emailVerifiedAt: new Date() },
     });
-    if (user.role === 'owner') this.events.emit(TENANT_OWNER_VERIFIED, { tenantId });
+    if (user.role === 'owner') {
+      this.events.emit(TENANT_OWNER_VERIFIED, { tenantId, source: 'admin' });
+    }
     await this.trace(tenantId, userId, 'admin.user.email_verified_manually', meta, {});
   }
 

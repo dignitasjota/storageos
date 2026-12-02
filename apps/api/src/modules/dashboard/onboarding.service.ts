@@ -3,8 +3,10 @@ import { ConfigService } from '@nestjs/config';
 import { ONBOARDING_SKIPPABLE_STEPS, VERIFACTU_MANDATORY_FROM } from '@storageos/shared';
 
 import { formatDateLong } from '../../common/format';
+import { withWildcardSubdomains } from '../../common/platform-subdomains';
 import { tenantFeatures } from '../../common/tenant-features';
 import { bookingReady, tenantReadiness, webPublished } from '../../common/tenant-readiness';
+import { tenantPublicUrl } from '../../common/tenant-web-origin';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 
@@ -98,6 +100,7 @@ export class OnboardingService {
             slug: true,
             customDomain: true,
             customDomainVerifiedAt: true,
+            subdomainReadyAt: true,
             portalLogoUrl: true,
             portalBrandColor: true,
             contractClauses: true,
@@ -339,10 +342,12 @@ export class OnboardingService {
     ];
     return {
       web: {
-        url:
-          t?.customDomain && t.customDomainVerifiedAt
-            ? `https://${t.customDomain}`
-            : `${this.webBaseUrl}/s/${t?.slug ?? ''}`,
+        // La dirección real de su web (dominio propio, subdominio listo o /s/<slug>).
+        url: t
+          ? tenantPublicUrl(this.webBaseUrl, await withWildcardSubdomains(this.admin, t), {
+              kind: 'home',
+            })
+          : `${this.webBaseUrl}/s/`,
         published: webPublished(readiness),
         bookable: bookingReady(readiness),
         missing,

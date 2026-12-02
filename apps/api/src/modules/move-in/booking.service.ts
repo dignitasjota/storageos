@@ -17,6 +17,7 @@ import {
   withLeadChannel,
 } from '../../common/marketing/lead-channel';
 import { BOOKING_HOLD_HOURS } from '../../common/online-booking';
+import { tenantSubdomainReady } from '../../common/platform-subdomains';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { bookingReady, tenantReadiness } from '../../common/tenant-readiness';
 import { noLiveReservationWhere } from '../../common/unit-holds';
@@ -203,6 +204,7 @@ export class BookingService {
         (await tenantHasFeature(this.admin, tenant.id, 'ai_assistant')),
       customDomain:
         tenant.customDomain && tenant.customDomainVerifiedAt ? tenant.customDomain : null,
+      subdomainReady: await tenantSubdomainReady(this.admin, tenant),
       referralEnabled: tenant.referralEnabled,
       facilities: facilities
         .map((f) => ({
@@ -627,6 +629,17 @@ export class BookingService {
         await this.admin.customer.delete({ where: { id: customerId } }).catch(() => undefined);
       }
       throw err;
+    }
+
+    // Google Analytics del visitante (solo si aceptó la analítica): el primer
+    // pago se manda desde el servidor a su GA4 (Measurement Protocol).
+    if (input.ga4) {
+      await this.admin.contract
+        .update({
+          where: { id: contract.id },
+          data: { ga4ClientId: input.ga4.clientId, ga4SessionId: input.ga4.sessionId ?? null },
+        })
+        .catch(() => undefined);
     }
 
     // Marketing: el contacto con este email (o uno nuevo) queda enlazado a la

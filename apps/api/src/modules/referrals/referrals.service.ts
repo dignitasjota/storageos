@@ -6,6 +6,7 @@ import { OnEvent } from '@nestjs/event-emitter';
 
 import { customerScopeWhere } from '../../common/customer-scope';
 import { formatEur } from '../../common/format';
+import { withWildcardSubdomains } from '../../common/platform-subdomains';
 import { tenantBookingUrl } from '../../common/portal-url';
 import {
   type BookingExpiredPayload,
@@ -602,6 +603,7 @@ export class ReferralsService {
         slug: true,
         customDomain: true,
         customDomainVerifiedAt: true,
+        subdomainReadyAt: true,
         referralEnabled: true,
         referralRewardType: true,
         referralRewardValue: true,
@@ -611,7 +613,10 @@ export class ReferralsService {
     });
     if (!tenant?.referralEnabled) return null;
     const code = await this.ensureCode(tenantId, customerId);
-    const booking = tenantBookingUrl(this.config.get('WEB_BASE_URL', { infer: true }), tenant);
+    const booking = tenantBookingUrl(
+      this.config.get('WEB_BASE_URL', { infer: true }),
+      await withWildcardSubdomains(this.admin, tenant),
+    );
     return {
       code,
       shareUrl: `${booking}?ref=${encodeURIComponent(code)}`,

@@ -118,6 +118,12 @@ ENV PUPPETEER_SKIP_DOWNLOAD=true \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
     NODE_ENV=production
 
+# Versión desplegada (el commit, lo pone images.yml). Con ella el worker detecta
+# un despliegue nuevo y comprueba las webs vigiladas por SEO Avanzado. Va aquí
+# abajo para no invalidar la caché de las capas anteriores.
+ARG APP_VERSION=""
+ENV APP_VERSION=$APP_VERSION
+
 RUN groupadd --system --gid 1001 nodejs \
  && useradd  --system --uid 1001 --gid nodejs --create-home --home-dir /home/worker worker
 

@@ -194,7 +194,15 @@ export function useAnnotationActions(scope: ImprovementScope) {
       }),
     onSuccess: refresh,
   });
-  return { confirm, dismiss };
+  const confirmMany = useMutation({
+    mutationFn: (sourceRefs: string[]) =>
+      fetcher<{ confirmed: number; skipped: number }>(
+        `${base}/annotations/proposals/confirm-many`,
+        { method: 'POST', json: { sourceRefs } },
+      ),
+    onSuccess: refresh,
+  });
+  return { confirm, confirmMany, dismiss };
 }
 
 // ---------------------------------------------- CSV de SISTRIX

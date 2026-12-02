@@ -1,7 +1,8 @@
 import { NextIntlClientProvider } from 'next-intl';
 
 import { getPublicWebMessages, intlLocaleFor, publicWebClientMessages } from '../i18n/messages';
-import { shareImages, siteUrl } from '../landing-shared';
+import { shareImages } from '../landing-shared';
+import { webUrl } from '../site-url';
 import { siteChromeTemplate, TenantSiteChrome } from '../tenant-site-chrome';
 import { WebChatWidget } from '../web-chat-widget';
 import { WhatsappFloatButton } from '../whatsapp-float-button';
@@ -12,7 +13,7 @@ import { themeFor } from './promo-theme';
 import type { PublicPromoPageDto } from '@storageos/shared';
 import type { Metadata } from 'next';
 
-import { isTenantSubdomainRequest, withSubdomainHost } from '@/lib/seo/tenant-subdomain-request';
+import { isTenantSubdomainRequest, withPublicHost } from '@/lib/seo/tenant-subdomain-request';
 import { ApiUnavailableError, SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 import { tenantRobots } from '@/lib/tenant-favicon';
 
@@ -55,7 +56,7 @@ export async function lookupPromo(
   }
   if (res.ok) {
     const page = (await res.json()) as PublicPromoPageDto;
-    return { page: { ...page, site: await withSubdomainHost(slug, page.site) } };
+    return { page: { ...page, site: await withPublicHost(slug, page.site) } };
   }
   if (res.status === 404) {
     const body = (await res.json().catch(() => null)) as {
@@ -94,13 +95,13 @@ export function movedPromoHref(
   return q ? `${path}?${q}` : path;
 }
 
-/** Dirección canónica: la corta si la tiene y hay dominio propio. */
+/** Dirección canónica (`tenantWebAddress`): la corta si la tiene y su web está en un host. */
 export function promoUrl(data: PublicPromoPageDto, slug: string): string {
-  if (data.site.customDomain) {
-    const base = `https://${data.site.customDomain}`;
-    return data.promo.shortPath ? `${base}/${data.promo.slug}` : `${base}/promo/${data.promo.slug}`;
-  }
-  return `${siteUrl()}/s/${slug}/promo/${data.promo.slug}`;
+  return webUrl(slug, data.site.customDomain, {
+    kind: 'promo',
+    slug: data.promo.slug,
+    shortPath: data.promo.shortPath,
+  }).url;
 }
 
 export async function buildPromoMetadata(

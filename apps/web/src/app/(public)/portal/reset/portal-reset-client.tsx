@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ApiError, apiFetch } from '@/lib/auth/api';
 import { isInstalledApp } from '@/lib/pwa/installed';
+import { tenantWebHomeHref } from '@/lib/seo/tenant-subdomain';
 
 const PORTAL_SESSION_KEY = 'storageos.portal.session';
 const PORTAL_LOCALE_KEY = 'storageos.portal.locale';
@@ -123,9 +124,7 @@ export function PortalResetClient({ initialBrand }: { initialBrand: PublicTenant
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-3">
           {brand ? (
             <Link
-              href={
-                brand.customDomain ? `https://${brand.customDomain}/` : `/s/${brand.tenantSlug}`
-              }
+              href={tenantWebHomeHref(brand)}
               className="flex items-center gap-2 font-semibold"
               aria-label={brand.tenantName}
             >

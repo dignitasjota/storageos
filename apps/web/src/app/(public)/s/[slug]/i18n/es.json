@@ -27,7 +27,11 @@
       "whatsappMessage": "Hola, vengo de vuestra web y quería información sobre un trastero.",
       "whatsappMessageFacility": "Hola, vengo de vuestra web y quería información sobre un trastero en {facility}.",
       "hireThisSize": "Contratar",
-      "reserveSize": "Reservar este tamaño"
+      "reserveSize": "Reservar este tamaño",
+      "ratingValue": "{value} de 5",
+      "ratingCount": "{count, plural, one {# valoración} other {# valoraciones}}",
+      "ratingLabel": "Nota media de nuestros clientes: {value} de 5, con {count, plural, one {# valoración} other {# valoraciones}}",
+      "ratingGoogle": "Ver las reseñas en Google"
     },
     "hours": {
       "title": "Horario",

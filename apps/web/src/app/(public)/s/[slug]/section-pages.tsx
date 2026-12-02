@@ -14,6 +14,7 @@ import { faqPageLd, localBusinessFields, localOffers } from './local-business-ld
 import { themeFor } from './promo/promo-theme';
 import { ContactPageContent, PricesPageContent } from './section-pages-body';
 import { contactPageTexts, pricesPageTexts, type SectionT } from './section-pages-text';
+import { webUrl } from './site-url';
 import { TenantSiteChrome } from './tenant-site-chrome';
 import { WebChatWidget } from './web-chat-widget';
 import { WhatsappFloatButton } from './whatsapp-float-button';
@@ -33,9 +34,6 @@ import { safeJsonLd } from '@/lib/json-ld';
 type Section = 'precios' | 'contacto';
 
 /** Dirección absoluta de la sección (la de la canónica). */
-function sectionUrl(base: string, section: Section, locale: PublicWebLocale): string {
-  return locale === 'en' ? `${base}/l/en/${section}` : `${base}/${section}`;
-}
 
 /**
  * Datos estructurados de `/precios` y `/contacto`. Cada local es el MISMO nodo
@@ -51,7 +49,7 @@ export function buildSectionJsonLd(
 ) {
   const base = ldBaseUrl(data, slug);
   const orgId = `${base}/#organization`;
-  const pageUrl = sectionUrl(base, section, locale);
+  const pageUrl = webUrl(slug, data.customDomain, { kind: 'section', section }, locale).url;
   const en = locale === 'en';
   const facilities = data.facilities.filter(
     (f) => section === 'contacto' || f.unitTypes.length > 0,

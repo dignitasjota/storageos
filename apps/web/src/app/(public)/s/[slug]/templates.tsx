@@ -21,6 +21,7 @@ import { trackEvent } from './google-analytics';
 import { bookHrefFor, intlLocaleFor, type BookSite, type PublicWebLocale } from './i18n/messages';
 import { grossPrice, formatPrice } from './price-format';
 import { promoBookMonths, promoOfferText } from './promo-offer';
+import { RatingSummary } from './rating-summary';
 import { StorageCalculator } from './storage-calculator';
 import { whatsAppHref } from './whatsapp-link';
 
@@ -831,11 +832,12 @@ export function ExtraSections({ data, locale }: TplProps) {
     <>
       <StorageCalculator data={data} brand={brandOf(data)} locale={locale} />
       <TestimonialsSection data={data} locale={locale} />
-      {data.googleReviewUrl && (
-        <div className="mt-4 flex justify-center">
-          <GoogleReviewBadge url={data.googleReviewUrl} />
-        </div>
-      )}
+      {/* Nota media visible (la misma que su JSON-LD) y el enlace a Google. */}
+      <RatingSummary
+        rating={data.aggregateRating}
+        googleReviewUrl={data.googleReviewUrl}
+        className="mt-6"
+      />
       <FaqSection data={data} locale={locale} />
       <ContactSection data={data} locale={locale} />
     </>

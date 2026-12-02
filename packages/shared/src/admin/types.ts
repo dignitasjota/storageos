@@ -1400,6 +1400,13 @@ export interface PlatformOrganizationDto {
 export interface PlatformSeoDto extends UpdatePlatformSeoInput {
   /** Imagen para compartir en redes (1200×630); null = la generada con la marca. */
   ogImageUrl: string | null;
+  /**
+   * `sign_up` y `email_verified` se mandan desde el servidor (ID de GA4 +
+   * clave de Measurement Protocol): el navegador ya no los manda.
+   */
+  ga4ServerEvents?: boolean;
+  /** Hay clave de Measurement Protocol guardada (nunca se devuelve el valor). */
+  ga4ApiSecretConfigured?: boolean;
 }
 
 export interface PlatformContactSettingsDto extends PublicContactFormDto {

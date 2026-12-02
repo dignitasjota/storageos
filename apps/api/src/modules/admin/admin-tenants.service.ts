@@ -2930,6 +2930,8 @@ export class AdminTenantsService {
       await tx.ga4SourceRow.deleteMany({ where: { tenantId } });
       await tx.ga4PageRow.deleteMany({ where: { tenantId } });
       await tx.tenantGa4.deleteMany({ where: { tenantId } });
+      // GA4 por el servidor: los envíos guardados (identificador del navegador).
+      await tx.ga4MeasurementEvent.deleteMany({ where: { tenantId } });
       await tx.searchConsoleRow.deleteMany({ where: { tenantId } });
       await tx.searchConsoleDay.deleteMany({ where: { tenantId } });
       await tx.searchConsoleDevice.deleteMany({ where: { tenantId } });
@@ -2948,6 +2950,8 @@ export class AdminTenantsService {
       await tx.seoCrawlIssue.deleteMany({ where: { tenantId } });
       await tx.seoCrawlPage.deleteMany({ where: { tenantId } });
       await tx.seoCrawl.deleteMany({ where: { tenantId } });
+      // SEO Avanzado: comprobaciones de la web tras cada despliegue (URL y respuestas).
+      await tx.seoDeployCheck.deleteMany({ where: { tenantId } });
       // SEO Avanzado: alertas, informes (sus destinatarios) y conversiones por página de entrada.
       await tx.seoAlert.deleteMany({ where: { tenantId } });
       await tx.seoReport.deleteMany({ where: { tenantId } });
@@ -3037,6 +3041,9 @@ export class AdminTenantsService {
           accountantEmail: null,
           accountantReportFrequency: 'off',
           aiOwnApiKeyEncrypted: null,
+          ga4ApiSecretEncrypted: null,
+          signupGa4ClientId: null,
+          signupGa4SessionId: null,
           remindersIcsTokenHash: null,
           remindersIcsTokenEncrypted: null,
           billingLegalName: null,

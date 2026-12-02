@@ -10,7 +10,7 @@ import {
   type PublicWebLocale,
 } from '@/app/(public)/s/[slug]/i18n/messages';
 import { NOINDEX_ROBOTS, tenantPageMetadata } from '@/lib/seo/tenant-metadata';
-import { withSubdomainHost } from '@/lib/seo/tenant-subdomain-request';
+import { withPublicHost } from '@/lib/seo/tenant-subdomain-request';
 import { SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 
 const API_URL = SERVER_API_URL;
@@ -38,7 +38,7 @@ export async function getBookingAvailability(
     if (res.ok) {
       const data = (await res.json()) as BookingAvailabilityDto;
       // En su subdominio, las direcciones de la web van con ese host (no `/s/<slug>`).
-      return { data: await withSubdomainHost(slug, data), error: null };
+      return { data: await withPublicHost(slug, data), error: null };
     }
     const body = (await res.json().catch(() => null)) as {
       code?: string;
