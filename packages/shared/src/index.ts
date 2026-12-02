@@ -52,6 +52,7 @@ export * from './web/prices-page';
 export * from './web/secret-paths';
 export * from './web/platform-events';
 export * from './web/tenant-events';
+export * from './web/ga4-measurement';
 export * from './web/legal';
 export * from './web/noindex';
 export * from './web/tenant-url';

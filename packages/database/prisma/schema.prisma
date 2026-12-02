@@ -336,6 +336,11 @@ model Tenant {
   signupUtmMedium   String?  @map("signup_utm_medium")
   signupUtmCampaign String?  @map("signup_utm_campaign")
   signupLandingPath String?  @map("signup_landing_path")
+  /// GA4 de trasteros.pro del navegador del alta (solo con «Aceptar todas»):
+  /// el servidor manda `sign_up` y `email_verified` (Measurement Protocol).
+  signupGa4ClientId  String?  @map("signup_ga4_client_id")
+  signupGa4SessionId String?  @map("signup_ga4_session_id")
+  ga4MeasurementEvents        Ga4MeasurementEvent[]
   businessReminders           BusinessReminder[]
   businessReminderCompletions BusinessReminderCompletion[]
   businessReminderNotices     BusinessReminderNotice[]
@@ -549,6 +554,9 @@ model Tenant {
   /// Analytics 4 (`G-XXXXXXX`) para medir tráfico. Ambos opcionales.
   googleSiteVerification       String?               @map("google_site_verification")
   googleAnalyticsId            String?               @map("google_analytics_id")
+  /// Clave secreta de la API de Measurement Protocol de su GA4 (cifrada, AAD =
+  /// tenant): el servidor manda el pago completado. Solo con Web Premium.
+  ga4ApiSecretEncrypted        String?               @map("ga4_api_secret_encrypted")
   /// Web «externa»: URL donde el tenant ya aloja su propia web (fuera de
   /// TrasterOS). Con `webTemplate='external'` y dominio propio verificado, se
   /// sirve vía proxy inverso bajo `customDomain` (nunca almacenamos su contenido).
@@ -2176,6 +2184,10 @@ model Contract {
   /// Marca cuándo se emitió el aviso "vence pronto" (idempotencia del cron).
   endingSoonNotifiedAt   DateTime?             @map("ending_soon_notified_at") @db.Timestamptz(6)
   firstPaymentDeadline   DateTime?             @map("first_payment_deadline") @db.Timestamptz(6)
+  /// GA4 del navegador que reservó o firmó desde la web (solo con «Aceptar
+  /// todas»): el primer pago se manda desde el servidor (Measurement Protocol).
+  ga4ClientId            String?               @map("ga4_client_id")
+  ga4SessionId           String?               @map("ga4_session_id")
   /// Horas del plazo para pagar con que se creó (lo dice el contrato). Null = el de la reserva online.
   paymentHoldHours       Int?                  @map("payment_hold_hours")
   endDateBeforeEnding    DateTime?             @map("end_date_before_ending") @db.Date
@@ -8621,6 +8633,8 @@ model PlatformWebsite {
   ogImageKey          String?  @map("og_image_key")
   /// Textos de la portada (titular, subtítulo, nota y preguntas); null = los de serie.
   home                Json?
+  /// Clave secreta de Measurement Protocol del GA4 de trasteros.pro (cifrada).
+  ga4ApiSecretEncrypted String? @map("ga4_api_secret_encrypted")
   /// Último cambio de lo que se ve en la web (no el ID de GA4, ni los códigos
   /// de verificación, ni el email del formulario): `lastmod` de la portada.
   contentUpdatedAt    DateTime? @map("content_updated_at") @db.Timestamptz(6)
@@ -11378,4 +11392,39 @@ model SeoApiSample {
   createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@map("seo_api_samples")
+}
+
+/// Eventos de GA4 que manda el servidor (Measurement Protocol): el primer pago
+/// de una contratación hecha desde la web de un negocio (`destination` =
+/// `tenant`, a su GA4) y el alta y la verificación del correo en trasteros.pro
+/// (`platform`). Uno por `(destination, event_name, dedupe_key)`: la fila es la
+/// reserva atómica. Tabla global (REVOKE): solo la usa el servidor.
+model Ga4MeasurementEvent {
+  id            String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  /// `tenant` = GA4 del negocio; `platform` = GA4 de trasteros.pro.
+  destination   String
+  /// Negocio del evento (el del GA4 o el que se dio de alta).
+  tenantId      String?   @map("tenant_id") @db.Uuid
+  eventName     String    @map("event_name")
+  /// `transaction_id` estable (id de la contratación o del negocio).
+  dedupeKey     String    @map("dedupe_key")
+  clientId      String    @map("client_id")
+  sessionId     String?   @map("session_id")
+  params        Json      @default("{}")
+  /// pending | sending | sent | failed | skipped
+  status        String    @default("pending")
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  claimedAt     DateTime? @map("claimed_at") @db.Timestamptz(6)
+  sentAt        DateTime? @map("sent_at") @db.Timestamptz(6)
+  lastError     String?   @map("last_error")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([destination, eventName, dedupeKey], map: "ga4_measurement_events_dedupe_key")
+  @@index([status, nextAttemptAt], map: "ga4_measurement_events_due_idx")
+  @@index([tenantId], map: "ga4_measurement_events_tenant_id_idx")
+  @@map("ga4_measurement_events")
 }
