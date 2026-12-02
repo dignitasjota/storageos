@@ -65,6 +65,26 @@ export function MarkdownView({
           strong: ({ children }) => (
             <strong className="font-semibold text-foreground">{children}</strong>
           ),
+          // Imagen del texto: ancho completo como mucho, perezosa y con su pie si lo tiene
+          // (el título de `![alt](url "pie")`). Con <span> para que sea válido dentro de <p>.
+          img: ({ src, alt, title }) =>
+            typeof src === 'string' && src ? (
+              <span className="my-6 block">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={src}
+                  alt={alt ?? ''}
+                  loading="lazy"
+                  decoding="async"
+                  className="mx-auto h-auto max-w-full rounded-lg"
+                />
+                {title ? (
+                  <span className="mt-2 block text-center text-xs text-muted-foreground">
+                    {title}
+                  </span>
+                ) : null}
+              </span>
+            ) : null,
           a: ({ href, children }) => (
             <a
               href={href}

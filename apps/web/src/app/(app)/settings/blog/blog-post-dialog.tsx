@@ -16,6 +16,7 @@ import {
 } from '@storageos/shared';
 import {
   Columns3,
+  Image as ImageIcon,
   ImagePlus,
   Link2,
   Loader2,
@@ -28,7 +29,11 @@ import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { BlogAiDraft } from './blog-ai-draft';
-import { InsertComparisonDialog, InsertTargetDialog } from './blog-insert-dialogs';
+import {
+  InsertComparisonDialog,
+  InsertImageDialog,
+  InsertTargetDialog,
+} from './blog-insert-dialogs';
 import { BlogPublishFields, type BlogPublishMode } from './blog-publish-fields';
 
 import { BlogContent } from '@/app/(public)/s/[slug]/blog/blog-content';
@@ -118,6 +123,7 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
   const [saved, setSaved] = useState<BlogPostDto | null>(null);
   const [insert, setInsert] = useState<{ kind: 'link' | 'button'; text: string } | null>(null);
   const [comparisonOpen, setComparisonOpen] = useState(false);
+  const [imageOpen, setImageOpen] = useState(false);
 
   const current = saved ?? post ?? null;
   const scheduledIso =
@@ -381,6 +387,14 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
                   type="button"
                   variant="outline"
                   size="sm"
+                  onClick={() => setImageOpen(true)}
+                >
+                  <ImageIcon className="mr-1 h-4 w-4" /> Imagen
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
                   onClick={() => insertText(`\n${TABLE_TEMPLATE}\n`, true)}
                 >
                   <Table2 className="mr-1 h-4 w-4" /> Tabla
@@ -611,6 +625,13 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
           </Button>
         </DialogFooter>
 
+        {imageOpen && (
+          <InsertImageDialog
+            open
+            onOpenChange={setImageOpen}
+            onInsert={(markdown) => insertText(markdown, true)}
+          />
+        )}
         {comparisonOpen && (
           <InsertComparisonDialog
             open

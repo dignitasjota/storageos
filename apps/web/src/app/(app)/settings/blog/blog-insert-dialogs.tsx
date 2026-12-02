@@ -415,3 +415,76 @@ export function InsertComparisonDialog({
     </Dialog>
   );
 }
+
+/** Texto de Markdown de una imagen: `![alt](url "pie")`, con alt y pie saneados. */
+export function imageMarkdown(url: string, alt: string, caption: string): string {
+  const safeAlt = alt.replace(/[[\]\n]/g, ' ').trim();
+  const safeCaption = caption.replace(/["\n]/g, ' ').trim();
+  return `![${safeAlt}](${url}${safeCaption ? ` "${safeCaption}"` : ''})`;
+}
+
+/** «Insertar imagen»: subir un fichero o pegar su dirección, con texto alternativo y pie. */
+export function InsertImageDialog({
+  open,
+  onOpenChange,
+  onInsert,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onInsert: (markdown: string) => void;
+}) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [alt, setAlt] = useState('');
+  const [caption, setCaption] = useState('');
+  const ready = Boolean(url) && alt.trim().length > 0;
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Insertar imagen</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4">
+          <ColumnImage value={url} onChange={setUrl} />
+          <div className="space-y-1">
+            <Label htmlFor="blog-image-alt">Descripción de la imagen</Label>
+            <Input
+              id="blog-image-alt"
+              value={alt}
+              maxLength={150}
+              placeholder="Ej.: Trastero de 6 m² con estanterías"
+              onChange={(e) => setAlt(e.target.value)}
+            />
+            <p className="text-xs text-muted-foreground">
+              Obligatoria: la leen Google y quien usa un lector de pantalla.
+            </p>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="blog-image-caption">Pie de foto (opcional)</Label>
+            <Input
+              id="blog-image-caption"
+              value={caption}
+              maxLength={200}
+              onChange={(e) => setCaption(e.target.value)}
+            />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            Cancelar
+          </Button>
+          <Button
+            type="button"
+            disabled={!ready}
+            onClick={() => {
+              if (!url) return;
+              onInsert(imageMarkdown(url, alt, caption));
+              onOpenChange(false);
+            }}
+          >
+            Insertar
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
