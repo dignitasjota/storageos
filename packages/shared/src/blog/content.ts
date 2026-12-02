@@ -8,7 +8,14 @@
  *   `[[calculadora]]`, `[[tamanos]]` o `[[locales]]`.
  * - Comparativa: entre `[[comparativa]]` y `[[/comparativa]]`, una línea por
  *   columna (de 2 a 4) con `imagen | título | subtítulo`.
+ * - Vídeo: una línea sola con `[[video: https://youtu.be/…]]` (YouTube o Vimeo).
+ * - Preguntas frecuentes: entre `[[preguntas]]` y `[[/preguntas]]`; cada
+ *   pregunta empieza con `? ` en su línea y las líneas siguientes son su respuesta.
+ * - Recuadro destacado: entre `[[destacado: consejo|aviso|oferta]]` y
+ *   `[[/destacado]]`, con Markdown dentro.
  */
+
+import { toEmbedVideoUrl } from '../web/embeds';
 
 export const BLOG_WEB_SECTIONS = [
   'precios',
@@ -72,7 +79,37 @@ export type BlogContentBlock =
   | { type: 'markdown'; text: string }
   | { type: 'button'; label: string; href: string }
   | { type: 'widget'; widget: BlogWidget }
-  | { type: 'comparison'; columns: BlogComparisonColumn[] };
+  | { type: 'comparison'; columns: BlogComparisonColumn[] }
+  /** `url` es la que escribió el negocio; `embedUrl`, la única que va en el iframe. */
+  | { type: 'video'; url: string; embedUrl: string }
+  | { type: 'faq'; items: BlogFaqItem[] }
+  | { type: 'callout'; kind: BlogCalloutKind; text: string };
+
+/** Pregunta frecuente de una entrada: la respuesta admite Markdown. */
+export interface BlogFaqItem {
+  question: string;
+  answer: string;
+}
+
+/** Preguntas por bloque: más no se leen bien en un acordeón (ni las quiere Google). */
+export const BLOG_FAQ_MAX_ITEMS = 20;
+export const BLOG_FAQ_QUESTION_MAX = 200;
+export const BLOG_FAQ_ANSWER_MAX = 2000;
+
+export const BLOG_CALLOUT_KINDS = ['consejo', 'aviso', 'oferta'] as const;
+export type BlogCalloutKind = (typeof BLOG_CALLOUT_KINDS)[number];
+export const BLOG_CALLOUT_LABELS: Record<BlogCalloutKind, string> = {
+  consejo: 'Consejo',
+  aviso: 'Aviso',
+  oferta: 'Oferta',
+};
+export const BLOG_CALLOUT_TEXT_MAX = 3000;
+
+/**
+ * Líneas que puede ocupar un bloque con cierre (`[[/…]]`): su cierre se busca
+ * como mucho hasta ahí, así un bloque sin cerrar no recorre todo el texto.
+ */
+const BLOCK_MAX_LINES = 400;
 
 /** Columna de una comparativa: imagen (https o vacía), título y subtítulo. */
 export interface BlogComparisonColumn {
@@ -107,6 +144,58 @@ function parseComparison(lines: string[]): BlogComparisonColumn[] | null {
     : null;
 }
 
+const FAQ_OPEN_RE = /^\[\[\s*preguntas\s*\]\]$/i;
+const FAQ_CLOSE_RE = /^\[\[\s*\/\s*preguntas\s*\]\]$/i;
+const CALLOUT_OPEN_RE = /^\[\[\s*destacado\s*(?::\s*([a-z]+)\s*)?\]\]$/i;
+const CALLOUT_CLOSE_RE = /^\[\[\s*\/\s*destacado\s*\]\]$/i;
+
+/** Línea de cierre de un bloque abierto en `start` (dentro del límite), o -1. */
+function findClose(lines: string[], start: number, close: RegExp): number {
+  const last = Math.min(lines.length - 1, start + BLOCK_MAX_LINES);
+  for (let j = start + 1; j <= last; j++) {
+    if (close.test(lines[j]!.trim())) return j;
+  }
+  return -1;
+}
+
+/**
+ * Las líneas de dentro de `[[preguntas]]`: cada `? pregunta` abre un par y lo
+ * que sigue (hasta la siguiente) es su respuesta. Null si algo no encaja:
+ * texto antes de la primera pregunta, una pregunta sin respuesta, ninguna
+ * pregunta o más de las admitidas.
+ */
+export function parseBlogFaq(lines: string[]): BlogFaqItem[] | null {
+  const items: { question: string; answer: string[] }[] = [];
+  for (const line of lines) {
+    const q = /^\s*\?\s*(.*)$/.exec(line);
+    if (q) {
+      const question = q[1]!.trim();
+      if (!question || items.length >= BLOG_FAQ_MAX_ITEMS) return null;
+      items.push({ question: question.slice(0, BLOG_FAQ_QUESTION_MAX), answer: [] });
+      continue;
+    }
+    const current = items[items.length - 1];
+    if (!current) {
+      if (line.trim()) return null;
+      continue;
+    }
+    current.answer.push(line);
+  }
+  const out: BlogFaqItem[] = [];
+  for (const item of items) {
+    const answer = item.answer.join('\n').trim();
+    if (!answer) return null;
+    out.push({ question: item.question, answer: answer.slice(0, BLOG_FAQ_ANSWER_MAX) });
+  }
+  return out.length > 0 ? out : null;
+}
+
+function calloutKind(raw: string | undefined): BlogCalloutKind | null {
+  if (!raw) return 'consejo';
+  const k = raw.toLowerCase();
+  return (BLOG_CALLOUT_KINDS as readonly string[]).includes(k) ? (k as BlogCalloutKind) : null;
+}
+
 const BLOCK_RE = /^\[\[\s*([a-zA-Zñáéíóú]+)\s*(?::\s*(.*?))?\s*\]\]$/;
 
 function widgetName(name: string): BlogWidget | null {
@@ -133,11 +222,39 @@ export function splitBlogContent(markdown: string): BlogContentBlock[] {
     const line = lines[i]!;
     if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
     if (!inFence && COMPARISON_OPEN_RE.test(line.trim())) {
-      const close = lines.findIndex((l, j) => j > i && COMPARISON_CLOSE_RE.test(l.trim()));
+      const close = findClose(lines, i, COMPARISON_CLOSE_RE);
       const columns = close > i ? parseComparison(lines.slice(i + 1, close)) : null;
       if (columns) {
         flush();
         out.push({ type: 'comparison', columns });
+        i = close;
+        continue;
+      }
+    }
+    if (!inFence && FAQ_OPEN_RE.test(line.trim())) {
+      const close = findClose(lines, i, FAQ_CLOSE_RE);
+      const items = close > i ? parseBlogFaq(lines.slice(i + 1, close)) : null;
+      if (items) {
+        flush();
+        out.push({ type: 'faq', items });
+        i = close;
+        continue;
+      }
+    }
+    const callout = inFence ? null : CALLOUT_OPEN_RE.exec(line.trim());
+    if (callout) {
+      const kind = calloutKind(callout[1]);
+      const close = kind ? findClose(lines, i, CALLOUT_CLOSE_RE) : -1;
+      const text =
+        close > i
+          ? lines
+              .slice(i + 1, close)
+              .join('\n')
+              .trim()
+          : '';
+      if (kind && text && !text.includes('[[')) {
+        flush();
+        out.push({ type: 'callout', kind, text: text.slice(0, BLOG_CALLOUT_TEXT_MAX) });
         i = close;
         continue;
       }
@@ -151,6 +268,14 @@ export function splitBlogContent(markdown: string): BlogContentBlock[] {
         if (label && href && (parseWebLink(href) || isExternalHref(href))) {
           flush();
           out.push({ type: 'button', label: label.slice(0, 80), href });
+          continue;
+        }
+      } else if (name === 'video' || name === 'vídeo') {
+        const url = arg.trim();
+        const embedUrl = toEmbedVideoUrl(url, { privacy: true });
+        if (embedUrl) {
+          flush();
+          out.push({ type: 'video', url: url.slice(0, 500), embedUrl });
           continue;
         }
       } else {
@@ -184,6 +309,39 @@ export function comparisonBlock(columns: BlogComparisonColumn[]): string {
     ...columns.map((c) => `${clean(c.imageUrl)} | ${clean(c.title)} | ${clean(c.subtitle)}`),
     '[[/comparativa]]',
   ].join('\n');
+}
+
+/** Bloque de vídeo para el Markdown. */
+export function videoBlock(url: string): string {
+  return `[[video: ${url.replace(/[\s\]]/g, '')}]]`;
+}
+
+/** Texto de un bloque de preguntas (una línea `? pregunta` y su respuesta debajo). */
+export function faqBlock(items: BlogFaqItem[]): string {
+  const oneLine = (v: string) => v.replace(/\s+/g, ' ').trim();
+  return [
+    '[[preguntas]]',
+    ...items.flatMap((it, i) => [
+      ...(i > 0 ? [''] : []),
+      `? ${oneLine(it.question)}`,
+      // Una línea de la respuesta que empezara por «?» se leería como otra pregunta.
+      ...it.answer
+        .trim()
+        .split('\n')
+        .map((l) => l.replace(/^(\s*)\?/, '$1¿')),
+    ]),
+    '[[/preguntas]]',
+  ].join('\n');
+}
+
+/** Texto de un recuadro destacado. */
+export function calloutBlock(kind: BlogCalloutKind, text: string): string {
+  return `[[destacado: ${kind}]]\n${text.trim().replace(/\[\[/g, '[ [')}\n[[/destacado]]`;
+}
+
+/** Preguntas de todos los bloques `[[preguntas]]` de una entrada (para el `FAQPage`). */
+export function blogFaqItems(markdown: string): BlogFaqItem[] {
+  return splitBlogContent(markdown).flatMap((b) => (b.type === 'faq' ? b.items : []));
 }
 
 /** Nombre de fichero para Google: sin tildes, minúsculas y guiones, sin extensión. */

@@ -236,6 +236,8 @@ export interface PublicBlogPostSummaryDto {
   publishedAt: string;
   /** Categorías (hasta 3) que se muestran junto a la entrada. */
   categories: string[];
+  /** Minutos de lectura (falta si el API es anterior). */
+  readingMinutes?: number;
 }
 
 /**
@@ -290,6 +292,8 @@ export interface PublicBlogPostContentDto {
   /** Autor visible, o null (no se enseña y no va en los datos estructurados). */
   authorName: string | null;
   categories: string[];
+  /** Índice de subtítulos al principio (falta si el API es anterior: se enseña). */
+  showToc?: boolean;
   publishedAt: string;
   updatedAt: string;
 }
