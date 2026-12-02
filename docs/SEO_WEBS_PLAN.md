@@ -479,8 +479,8 @@ Una página «trasteros en Valencia» sin local allí debe ser una guía o landi
 - **Contenido**: un solo `@id` y `url` por local (B8 cerrado también con D1); nota de estrellas fuera del JSON-LD hasta que se vea (M3 de esta revisión); `/precios` y `/contacto` enlazadas desde el pie del dominio propio (D2); imagen para redes en `<web>/share_image` en todas las páginas; metadatos y 404 con la marca del negocio; variables de dato real sin frases rotas y con aviso en el panel.
 - **trasteros.pro**: imagen para redes que responde, blog sin copias viejas, textos que dicen lo que hace el producto, catálogo público de complementos, `lastmod` por página con la fecha de su texto (nunca la del despliegue: corrige M11 C), `noindex` en todas las páginas con la indexación apagada y sin el JavaScript del panel en las páginas públicas.
 - **Medición (F7, B14)**: la vuelta de Redsys y GoCardless a la web desde la que se paga, sin `Ds_*`; `payment_completed` solo en el primer pago de una contratación; GA4 se para al retirar el permiso o entrar al panel; enlaces secretos fuera de GA4 al cambiar de idioma; el equipo no cuenta.
-- **SEO Avanzado**: los 21 medios del informe 6 y M5 (proyecto sin `/s/<slug>` como dominio principal; aviso «sin dominio propio no sale en Google»).
-- **Pendiente** (ver §238): la nota de estrellas visible, la «función única de direcciones», varios menores de SEO Avanzado y lo que necesita infraestructura (certificado comodín de los subdominios).
+- **SEO Avanzado**: los 21 medios y los 59 menores del informe 6 y M5 (proyecto sin `/s/<slug>` como dominio principal; aviso «sin dominio propio no sale en Google»).
+- **Pendiente** (ver §238): la nota de estrellas visible, la «función única de direcciones», la 404 de páginas dinámicas con el HTML vacío (limitación de Next 15) y lo que necesita infraestructura (certificado comodín de los subdominios).
 
 **Fase 3, PR 12 (`feat/seo-saas-blog-calculator`)**: blog de TrasterOS (308 al cambiar la dirección, autor, fechas visibles y `lastmod` en el sitemap) y calculadora de rentabilidad con ejemplo resuelto. Detalle en `docs/DEPLOYMENT.md §216`. F4 queda parcial y M10 hecho.
 

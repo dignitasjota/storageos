@@ -3979,3 +3979,6 @@ Detalle y despliegue en `docs/DEPLOYMENT.md §238`.
   - `POST sistrix-imports` con la conexión de SISTRIX de la plataforma → 400 `seo_csv_platform_pool`.
   - «Enviármelo ahora» de los informes: máx. 3 por hora (429).
   - `SeoWorkspaceDto.hasCustomDomain`: sin dominio propio, el proyecto nace sin dominio principal (no se propone `/s/<slug>`).
+  - Cursor o dominio repetido en las consultas → 400 `invalid_query` (antes 500).
+  - Notificaciones nuevas del negocio: `seo.auto_start` y `seo.domain_released`.
+- GA4: guardar un ID de medición que ya usa otro negocio (`PATCH /settings/tenant/branding {googleAnalyticsId}`) ya no da 400 `ga4_measurement_id_taken`; la conexión de la propiedad responde 400 `ga4_measurement_id_shared`.

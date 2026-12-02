@@ -4121,6 +4121,9 @@ El sitemap de trasteros.pro **ya no usa la fecha del despliegue** (con varios de
 - Los tenants que usan la conexión de SISTRIX de la plataforma no pueden importar CSV de SISTRIX (400 `seo_csv_platform_pool`). El CSV acepta UTF-16, UTF-8 y Windows-1252.
 - Informes: los fallidos se reintentan (máx. 4); «Enviármelo ahora», máx. 3 por hora.
 - Anotaciones propuestas, quién sube y baja, marca, competidores por ruta, zonas, tandas rotatorias, alerta de visibilidad en IA, cobertura, rastreador bloqueado (401/403/429 = «sin respuesta»), canibalización con pocas impresiones e «IA ampliada» para quien solo tiene SEO Avanzado: los 21 medios del informe de la revisión. Cambiar el título o la descripción SEO de un local no propone anotación.
+- **Google Analytics (Marketing y SEO Avanzado)**: guardar en Configuración un ID de medición de GA4 que ya usa otro negocio **ahora se acepta** (antes 400 `ga4_measurement_id_taken`); el bloqueo pasa a la conexión de la propiedad (`ga4_measurement_id_shared`: escribir a soporte).
+- **Avisos nuevos** en las notificaciones del negocio: `seo.auto_start` (lo que el arranque automático ha encendido) y `seo.domain_released` (un dominio deja de ser «propio» del proyecto porque ya no es suyo).
+- Los 59 menores del informe (CSV de SISTRIX, lotes, zonas, pantallas que decían «sin datos» mientras cargaban, tandas de SISTRIX que se atascaban, alertas, rastreos que se reintentan, asistente y briefs, subdominios de negocios tratados como de fuera de la plataforma, reglas propias de indexación al día…) y la clave de SISTRIX fuera de los registros (`api_key` en la limpieza de los logs).
 
 ### Qué comprobar tras desplegar
 
@@ -4133,6 +4136,7 @@ El sitemap de trasteros.pro **ya no usa la fecha del despliegue** (con varios de
 7. Con «Solo necesarias» o tras retirar el permiso, no llega nada a GA4; desde el panel, «Ver mi web» no cuenta como visita.
 8. `/precios` de trasteros.pro: en las herramientas del navegador (Red), no se descarga `app/(app)/layout-*.js`.
 9. SEO Avanzado de un negocio sin dominio propio: el aviso y ningún dominio principal `/s/<negocio>/`. En el panel admin → SEO → Integraciones, «Probar la API» pide autorizar los créditos.
+10. Marketing → Google Analytics de un negocio: guardar un ID de medición repetido se acepta y la conexión de la propiedad avisa con `ga4_measurement_id_shared`.
 
 ### Rollback
 
@@ -4142,7 +4146,6 @@ Revertir la PR y redesplegar api, worker y web. La columna `platform_website.con
 
 - **404 con el HTML vacío**: cuando una página dinámica llama a `notFound()` (una entrada del blog, un local o una funcionalidad que no existen), Next 15 responde con su «error shell» (`<html id="__next_error__">`, sin `lang` ni `<h1>`; se pinta con JavaScript). El código es 404 y lleva `noindex` y el título correcto, que es lo que usa Google. Probado sin éxito con una frontera `not-found.tsx` dentro del layout público (empeoraba el título). Las direcciones que no casan con ninguna ruta sí salen completas.
 - La nota de estrellas visible en la web (y entonces, de vuelta en el JSON-LD) y la «función única de direcciones» (PR aparte).
-- Varios menores de SEO Avanzado (ver el informe de la revisión): línea de título antes de la cabecera del CSV, «Descartarlos todos» sin confirmación, páginas en el móvil cortadas a 50, índice `lower(query)`, estados de carga que se pintan como «sin datos»…
 - La ficha del local se sigue pidiendo con caché de 60 s: borrar un local o cambiar su dirección puede servir la copia anterior un rato (la entrada del blog ya va sin caché).
 - En un negocio sin dominio propio (subdominio), el texto de los legales generados menciona la dirección `trasteros.pro/s/<negocio>`, que redirige (la escribe el API en el texto).
 - `/s/<slug>/` con barra final y la ficha de un local sustituida por su ciudad (D1) siguen haciendo dos saltos desde `trasteros.pro/s/<slug>/…` (los quita Next o la página, no el middleware).
