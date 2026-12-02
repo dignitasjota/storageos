@@ -58,6 +58,15 @@ describe('resolveCustomDomainRoute', () => {
     expect(RESERVED_FACILITY_SLUGS.has('promo')).toBe(true);
   });
 
+  it('la imagen para redes (/share_image) la sirve la plataforma, también con web externa', () => {
+    for (const opts of [undefined, { externalSite: true }]) {
+      expect(resolveCustomDomainRoute('/share_image', SLUG, opts)).toEqual({
+        action: 'rewrite',
+        path: '/s/garcia/share_image',
+      });
+    }
+  });
+
   it('los enlaces cortos de los carteles (/g/…) los sirve la plataforma, también con web externa', () => {
     expect(resolveCustomDomainRoute('/g/abc123', SLUG)).toEqual({ action: 'next' });
     expect(resolveCustomDomainRoute('/g/abc123', SLUG, { externalSite: true })).toEqual({

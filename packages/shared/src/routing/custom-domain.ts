@@ -218,6 +218,14 @@ export function resolveCustomDomainRoute(
     return { action: 'rewrite', path: `/s/${slug}/${legalParts[0]}` };
   }
 
+  // Imagen para redes de la web del negocio (`og:image` de la portada, las
+  // landings y los legales): la genera la plataforma, también con web externa
+  // (si no, las landings y los legales servidos aquí apuntaban a una imagen
+  // que el proxy pedía a la web externa).
+  if (pathname === '/share_image') {
+    return { action: 'rewrite', path: `/s/${slug}/share_image` };
+  }
+
   if (externalSite) {
     // Cualquier otra ruta (raíz, ficheros, rutas anidadas) → proxy hacia la
     // web externa del tenant.
