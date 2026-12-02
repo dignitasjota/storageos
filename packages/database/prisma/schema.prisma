@@ -10907,6 +10907,8 @@ model SeoReport {
   recipients              String[]  @default([])
   pdfKey                  String?   @map("pdf_key")
   error                   String?
+  /// Intentos de envío del programado (un fallo se reintenta, como mucho 4).
+  attempts                Int       @default(1)
   requestedByUserId       String?   @map("requested_by_user_id") @db.Uuid
   requestedBySuperAdminId String?   @map("requested_by_super_admin_id") @db.Uuid
   sentAt                  DateTime? @map("sent_at") @db.Timestamptz(6)

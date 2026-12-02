@@ -483,6 +483,25 @@ describe('SEO Avanzado: conversiones, alertas e informes (e2e)', () => {
     expect(cron[0]).toMatchObject({ status: 'sent', kind: 'weekly' });
     expect(cron[0]?.recipients.sort()).toEqual([EXTRA_EMAIL, SUPER_EMAIL].sort());
 
+    // Un informe que falló (correo caído) se reintenta al cabo de una hora, y no
+    // se vuelve a mandar a quien ya lo recibió.
+    await withAdminDb((db) =>
+      db.seoReport.update({
+        where: { id: cron[0]!.id },
+        data: {
+          status: 'failed',
+          recipients: [SUPER_EMAIL],
+          createdAt: new Date(Date.now() - 2 * 3600_000),
+        },
+      }),
+    );
+    await reports.sendDueAll('weekly');
+    const retried = await withAdminDb((db) =>
+      db.seoReport.findUnique({ where: { id: cron[0]!.id } }),
+    );
+    expect(retried).toMatchObject({ status: 'sent', attempts: 2 });
+    expect(retried?.recipients.sort()).toEqual([EXTRA_EMAIL, SUPER_EMAIL].sort());
+
     const list = await http().get(base).set(asSupport());
     expect(list.status).toBe(200);
     expect(list.body.items[0]).toMatchObject({ hasPdf: true, status: 'sent' });
