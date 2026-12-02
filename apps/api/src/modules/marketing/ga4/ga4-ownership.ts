@@ -28,6 +28,18 @@ export async function ga4OwnershipProblem(
         'Antes, pon el ID de medición de Google Analytics de tu web (G-…) en Configuración → Marca y SEO: sirve para comprobar que la propiedad es tuya.',
     };
   }
+  // El de la plataforma nunca prueba nada (quien lo guardó antes de que se
+  // bloqueara al guardar lo conservaba).
+  const platform = await admin.platformWebsite.findFirst({ select: { seo: true } });
+  const platformId = String(
+    (platform?.seo as { ga4MeasurementId?: string } | null)?.ga4MeasurementId ?? '',
+  ).toUpperCase();
+  if (platformId && measurementId === platformId) {
+    return {
+      code: 'ga4_measurement_id_shared',
+      message: `El ID de medición ${measurementId} es el de la web de TrasterOS, no el de tu web: pon el de tu propia propiedad en Configuración → Marca y SEO.`,
+    };
+  }
   const shared = await admin.tenant.count({
     where: {
       id: { not: tenantId },

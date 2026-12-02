@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { isValidTimeZone } from '../auth/schemas';
+import { sanitizeLandingPath } from '../communications/schemas';
 import { TenantFeatures } from '../features';
 import { MESSAGE_MAX_ATTACHMENTS, MessageAttachmentSchema } from '../messages';
 
@@ -1075,7 +1076,12 @@ export const SubmitPlatformContactSchema = z
     utmMedium: z.string().trim().max(120).optional(),
     utmCampaign: z.string().trim().max(120).optional(),
     /** Primera página que vio el visitante (la ruta). */
-    landingPath: z.string().trim().max(300).optional(),
+    landingPath: z
+      .string()
+      .trim()
+      .max(300)
+      .optional()
+      .transform((v) => sanitizeLandingPath(v)),
     /** Código del comercial (de su enlace o escrito a mano). */
     salesCode: z.string().trim().max(40).optional(),
   })

@@ -12,6 +12,7 @@ import {
 
 import {
   GoogleApiError,
+  isGoogleTransient,
   GoogleServiceAccount,
 } from '../../../common/google/google-service-account';
 
@@ -78,6 +79,9 @@ export class Ga4Client {
       });
       return null;
     } catch (err) {
+      // Un 403 de límite de uso es pasajero: no es «sin acceso» (se lanza y lo trata
+      // quien llama como un fallo de Google que se reintenta).
+      if (isGoogleTransient(err)) throw err;
       if (err instanceof GoogleApiError && [400, 403, 404].includes(err.status)) return err.message;
       throw err;
     }

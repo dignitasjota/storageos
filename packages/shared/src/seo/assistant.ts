@@ -381,6 +381,16 @@ const fmtPos = (n: number | null) => (n == null ? '—' : n.toFixed(1).replace('
 export const SEO_AI_DRAFT_NOTICE =
   'Generado con IA: revísalo antes de usarlo. Comprueba precios, horarios y cualquier dato del negocio, y no lo publiques sin leerlo.';
 
+/** Texto de fuera dentro del Markdown: sin que pueda formar enlaces, tablas ni HTML. */
+function mdText(value: string): string {
+  return value.replace(/[\\`*_{}[\]()#+!|<>~]/g, (c) => `\\${c}`).replace(/\s+/g, ' ');
+}
+
+/** Una URL de fuera como código: se lee, pero no se vuelve un enlace. */
+function mdUrl(value: string): string {
+  return `\`${value.replace(/[`\s]/g, '')}\``;
+}
+
 /** El brief entero en Markdown (para editar, copiar y exportar). */
 export function seoBriefMarkdown(
   s: SeoBriefStructure,
@@ -395,8 +405,8 @@ export function seoBriefMarkdown(
     `- **Intención:** ${s.intent}`,
     `- **Objetivo:** ${s.objective}`,
   );
-  if (s.targetUrl) out.push(`- **URL objetivo:** ${s.targetUrl}`);
-  else if (s.proposedUrl) out.push(`- **URL nueva propuesta:** ${s.proposedUrl}`);
+  if (s.targetUrl) out.push(`- **URL objetivo:** ${mdUrl(s.targetUrl)}`);
+  else if (s.proposedUrl) out.push(`- **URL nueva propuesta:** ${mdUrl(s.proposedUrl)}`);
   out.push('');
   if (s.keywords.length > 0) {
     out.push(
@@ -413,7 +423,7 @@ export function seoBriefMarkdown(
             ? 'SISTRIX'
             : 'Palabra seguida';
       out.push(
-        `| ${k.keyword} | ${fmtInt(k.clicks)} | ${fmtInt(k.impressions)} | ${fmtPos(k.position)} | ${origin} |`,
+        `| ${mdText(k.keyword)} | ${fmtInt(k.clicks)} | ${fmtInt(k.impressions)} | ${fmtPos(k.position)} | ${origin} |`,
       );
     }
     out.push('');
@@ -424,7 +434,7 @@ export function seoBriefMarkdown(
   out.push('');
   if (s.questions.length > 0) {
     out.push('## Preguntas que hace la gente', '');
-    for (const q of s.questions) out.push(`- ${q}`);
+    for (const q of s.questions) out.push(`- ${mdText(q)}`);
     out.push('');
   }
   if (s.faqs.length > 0) {
@@ -454,7 +464,7 @@ export function seoBriefMarkdown(
       `Según SISTRIX${s.serpDate ? ` (${s.serpDate})` : ''}. Solo dominio y URL: no se ha descargado su contenido.`,
       '',
     );
-    for (const r of s.serp) out.push(`${r.position}. ${r.domain} — ${r.url}`);
+    for (const r of s.serp) out.push(`${r.position}. ${mdText(r.domain)} — ${mdUrl(r.url)}`);
     out.push('');
   }
   out.push('## Propuestas de título y descripción', '');
