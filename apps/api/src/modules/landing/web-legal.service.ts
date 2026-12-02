@@ -15,6 +15,7 @@ import {
 } from '@storageos/shared';
 
 import { adConversionsEnabled } from '../../common/marketing/ad-conversions-enabled';
+import { wildcardSubdomainsActive } from '../../common/platform-subdomains';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { tenantWebOrigin } from '../../common/tenant-web-origin';
 import { AuditService } from '../auth/audit.service';
@@ -181,7 +182,10 @@ export class WebLegalService {
     // La dirección pública real de la web: dominio propio verificado,
     // subdominio listo o, si no, la de la plataforma (`/s/<slug>`). Antes, sin
     // dominio propio salía siempre `/s/<slug>`, que redirige al subdominio.
-    const origin = tenantWebOrigin(base, t);
+    const origin = tenantWebOrigin(base, {
+      ...t,
+      wildcardSubdomains: await wildcardSubdomainsActive(this.admin),
+    });
     const websiteUrl = origin === new URL(base).origin ? `${origin}/s/${t.slug}` : origin;
     return {
       holder: {

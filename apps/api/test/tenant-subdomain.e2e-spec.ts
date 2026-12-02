@@ -249,6 +249,140 @@ describe('Subdominios de la plataforma (e2e)', () => {
     expect(res.body).toMatchObject({ ok: false, status: null });
   });
 
+  describe('subdominios comodín (§239)', () => {
+    const setWildcard = (token: string, wildcardEnabled: boolean) =>
+      request(app.getHttpServer())
+        .put('/admin/subdomains/settings')
+        .set({ Authorization: `Bearer ${token}` })
+        .send({ wildcardEnabled });
+
+    afterAll(async () => {
+      // El ajuste es global: se deja como estaba para el resto de suites.
+      await withAdminDb((db) =>
+        db.platformSubdomainSettings.updateMany({
+          data: { wildcardEnabled: false, wildcardEnabledAt: null },
+        }),
+      );
+    });
+
+    it('desactivado por defecto; soporte lo lee pero no lo cambia ni lo prueba', async () => {
+      const read = await request(app.getHttpServer())
+        .get('/admin/subdomains/settings')
+        .set({ Authorization: `Bearer ${supportToken}` });
+      expect(read.status).toBe(200);
+      expect(read.body).toMatchObject({
+        wildcardEnabled: false,
+        wildcardEnabledAt: null,
+        platformHost: 'localhost:3000',
+      });
+
+      const denied = await setWildcard(supportToken, true);
+      expect(denied.status).toBe(403);
+      expect(denied.body.code).toBe('insufficient_super_admin_role');
+      const probe = await request(app.getHttpServer())
+        .post('/admin/subdomains/wildcard-check')
+        .set({ Authorization: `Bearer ${supportToken}` });
+      expect(probe.status).toBe(403);
+
+      const bad = await request(app.getHttpServer())
+        .put('/admin/subdomains/settings')
+        .set({ Authorization: `Bearer ${superToken}` })
+        .send({ wildcardEnabled: 'sí' });
+      expect(bad.status).toBe(400);
+    });
+
+    it('«Probar» pide un subdominio inventado y guarda el resultado (en tests no sale a la red)', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/admin/subdomains/wildcard-check')
+        .set({ Authorization: `Bearer ${superToken}` });
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+      expect(res.body.status).toBe(404);
+      expect(res.body.host).toMatch(/^check-[0-9a-f]{12}\.localhost:3000$/);
+      const settings = await request(app.getHttpServer())
+        .get('/admin/subdomains/settings')
+        .set({ Authorization: `Bearer ${superToken}` });
+      expect(settings.body.lastCheck).toMatchObject({ host: res.body.host, ok: true, status: 404 });
+    });
+
+    it('activo: todo subdominio cuenta como listo y la cola queda vacía; apagado, vuelve todo', async () => {
+      const owner = await registerVerifiedUser(app, 'sub-wild');
+      createdIds.push(owner.tenantId);
+      await createFacilityWithUnits(app, owner.accessToken, { facilityName: 'Local Comodin' });
+      const pendingIds = async () =>
+        (
+          (
+            await request(app.getHttpServer())
+              .get('/admin/subdomains')
+              .set({ Authorization: `Bearer ${superToken}` })
+          ).body as { tenantId: string }[]
+        ).map((e) => e.tenantId);
+      const legalNotice = async () =>
+        (
+          await request(app.getHttpServer())
+            .get(`/public/landing/${owner.slug}/legal/aviso-legal`)
+            .expect(200)
+        ).body.markdown as string;
+
+      expect((await resolve(owner.slug)).body.ready).toBe(false);
+      expect(await pendingIds()).toContain(owner.tenantId);
+      expect(await legalNotice()).toContain(`/s/${owner.slug}`);
+
+      const on = await setWildcard(superToken, true);
+      expect(on.status).toBe(200);
+      expect(on.body.wildcardEnabled).toBe(true);
+      expect(on.body.wildcardEnabledAt).not.toBeNull();
+
+      // Sin marcar «Hecho»: listo igualmente.
+      expect((await resolve(owner.slug)).body.ready).toBe(true);
+      expect(await pendingIds()).toEqual([]);
+      const today = await request(app.getHttpServer())
+        .get('/admin/today')
+        .query({ fresh: 1 })
+        .set({ Authorization: `Bearer ${superToken}` });
+      expect(today.status).toBe(200);
+      expect(today.body.subdomainsPending).toEqual([]);
+      // La dirección pública de los legales pasa al subdominio.
+      const notice = await legalNotice();
+      expect(notice).toContain(`http://${owner.slug}.localhost:3000`);
+      expect(notice).not.toContain(`/s/${owner.slug}`);
+      // El subdominio inexistente sigue sin encontrarse.
+      expect((await resolve('no-existe-comodin-zz')).body).toMatchObject({
+        found: false,
+        ready: false,
+      });
+
+      const audit = await withAdminDb((db) =>
+        db.superAdminAuditLog.findFirst({
+          where: { action: 'admin.platform.subdomain_wildcard_changed' },
+          orderBy: { occurredAt: 'desc' },
+        }),
+      );
+      expect(audit?.changes).toMatchObject({ wildcardEnabled: true });
+
+      // Volver a activarlo no deja otra entrada.
+      const before = await withAdminDb((db) =>
+        db.superAdminAuditLog.count({
+          where: { action: 'admin.platform.subdomain_wildcard_changed' },
+        }),
+      );
+      await setWildcard(superToken, true).expect(200);
+      expect(
+        await withAdminDb((db) =>
+          db.superAdminAuditLog.count({
+            where: { action: 'admin.platform.subdomain_wildcard_changed' },
+          }),
+        ),
+      ).toBe(before);
+
+      const off = await setWildcard(superToken, false);
+      expect(off.body).toMatchObject({ wildcardEnabled: false, wildcardEnabledAt: null });
+      expect((await resolve(owner.slug)).body.ready).toBe(false);
+      expect(await pendingIds()).toContain(owner.tenantId);
+      expect(await legalNotice()).toContain(`/s/${owner.slug}`);
+    });
+  });
+
   it('sin sesión de administrador: 401', async () => {
     await request(app.getHttpServer()).get('/admin/subdomains').expect(401);
   });

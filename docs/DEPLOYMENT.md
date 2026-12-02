@@ -4150,3 +4150,56 @@ Revertir la PR y redesplegar api, worker y web. La columna `platform_website.con
 - La nota de estrellas visible en la web (y entonces, de vuelta en el JSON-LD) y la «función única de direcciones» (PR aparte).
 - La ficha del local se sigue pidiendo con caché de 60 s: borrar un local o cambiar su dirección puede servir la copia anterior un rato (la entrada del blog ya va sin caché).
 - El certificado comodín de los subdominios (infraestructura) y `email_verified`/pago sin prueba de pago en GA4 (necesitan medición en el servidor).
+
+## 239. Subdominios comodín (`*.trasteros.pro`)
+
+Hasta ahora cada subdominio `<identificador>.trasteros.pro` necesitaba su Proxy Host y su certificado en Nginx Proxy Manager (§215), uno por negocio, con el límite de Let's Encrypt de 50 certificados por semana. Con un **certificado comodín** (`*.trasteros.pro`, desafío DNS) y **un solo Proxy Host comodín**, todos los subdominios responden a la vez, también los de los negocios que se den de alta mañana.
+
+La infraestructura se hace **a mano** (el código no tiene acceso a la API del proxy ni a la del DNS). El código solo añade un ajuste global en el panel admin, «Subdominios comodín», que dice a la aplicación que ya puede contar con todos los subdominios.
+
+### Qué hace el código
+
+- **Migración** `20270426110000_platform_subdomain_wildcard`: tabla global `platform_subdomain_settings` (un registro, desactivado; REVOKE a la app) con el ajuste y la última prueba. Se aplica sola con el despliegue. Sin variables de entorno nuevas.
+- **Panel admin → Dominios propios → «Subdominios de la plataforma» → «Subdominios comodín»**: estado, **Probar** y **Activar/Desactivar** (las dos acciones, solo superadmin; soporte lo ve). Cambiarlo queda en el registro del super admin (`admin.platform.subdomain_wildcard_changed`).
+- **Activo**: todo subdominio de un negocio existente cuenta como listo, esté o no marcado «Hecho». En concreto: `resolve-subdomain` responde `ready: true`, así que `trasteros.pro/s/<identificador>…` redirige (308) al subdominio; la vuelta del TPV y de GoCardless, los textos legales («esta web») y cualquier dirección pública del negocio usan el subdominio; la cola «Subdominios pendientes» y el apartado de «Hoy» quedan vacíos. El CORS ya admitía cualquier subdominio de un negocio existente.
+- **Desactivado** (por defecto): todo sigue como en §215 (solo cuentan los marcados «Hecho»). La marca «Hecho» de cada negocio no se borra al activar ni al desactivar.
+- **Probar**: pide `https://check-<aleatorio>.trasteros.pro/` (un subdominio que no es de nadie), sin seguir redirecciones y con 8 s de límite. Sale bien si responde nuestra web con un certificado válido: su 404 neutral con la cabecera `X-Robots-Tag: noindex`. Un fallo de certificado, un tiempo de espera, una redirección, un 5xx o una página que no es la nuestra (la de bienvenida del proxy, por ejemplo) salen como fallo con el motivo. El resultado queda guardado y se ve en el panel.
+- El cambio llega a la aplicación en unos segundos: el API guarda el ajuste 30 s y el middleware del web, cada resolución 60 s.
+
+### Pasos (en este orden)
+
+1. **DNS comodín.** En el proveedor de DNS de `trasteros.pro`, un registro `A` (y `AAAA` si el servidor tiene IPv6) para `*` → la IP del servidor, en el mismo modo que el de `trasteros.pro` (en Cloudflare, «Solo DNS», nube gris, salvo que todo el dominio vaya con el proxy de Cloudflare). §215 dice que ya existe: comprobarlo con `dig +short prueba-123.trasteros.pro` (debe dar la IP del servidor). Los nombres que ya tienen su propio registro (`api`, `www`, `files`…) no cambian: un registro concreto gana al comodín.
+2. **Credenciales de la API del DNS** para el desafío DNS de Let's Encrypt.
+   - **Cloudflare**: My Profile → API Tokens → Create Token → plantilla «Edit zone DNS», limitado a la zona `trasteros.pro` (permiso Zone → DNS → Edit). Copiar el token (solo se ve una vez).
+   - **Otros proveedores**: Nginx Proxy Manager trae los complementos de certbot de muchos (OVH, Hetzner, IONOS, DigitalOcean, Route 53, Gandi, Namecheap…); al elegir el proveedor en el paso 3, el propio formulario muestra el formato de las credenciales que pide. Darle solo permiso sobre los registros DNS de esta zona. Si el proveedor no está en la lista, lo más sencillo es pasar el DNS de `trasteros.pro` a Cloudflare (gratis); emitir el certificado fuera y subirlo como «Custom» funciona, pero entonces no se renueva solo.
+3. **Certificado comodín en Nginx Proxy Manager.** SSL Certificates → Add SSL Certificate → Let's Encrypt.
+   - Domain Names: `*.trasteros.pro` (se puede añadir también `trasteros.pro`, aunque ya tenga el suyo).
+   - Email de contacto, activar **Use a DNS Challenge**, elegir el proveedor (Cloudflare) y pegar las credenciales (`dns_cloudflare_api_token = <token>`). Propagation Seconds: dejar el valor por defecto o subirlo a 60 si el primer intento falla porque el registro aún no se ve.
+   - Aceptar las condiciones y guardar. Debe salir el certificado con caducidad a 90 días; NPM lo renueva solo con esas mismas credenciales (no borrarlas del proveedor).
+4. **Proxy Host comodín.** Hosts → Proxy Hosts → Add Proxy Host.
+   - Domain Names: `*.trasteros.pro`.
+   - Scheme `http`, Forward Hostname `web`, Forward Port `3000`, Block Common Exploits activado (igual que los de §215).
+   - Pestaña SSL: elegir el certificado comodín del paso 3, Force SSL y HTTP/2.
+   - Guardar. Los Proxy Hosts con nombre exacto (`trasteros.pro`, `api.trasteros.pro`, `files.trasteros.pro`, Grafana, los subdominios de negocios creados a mano) siguen ganando al comodín: no hay que tocarlos. Los de negocios creados a mano según §215 pueden quedarse o borrarse más adelante (si se borran, el comodín los cubre).
+5. **Desplegar el código** (api y web; la migración se aplica sola).
+6. **Probar.** Panel admin → Dominios propios → «Subdominios comodín» → **Probar**. Tiene que decir «Responde la web con certificado válido (404…)». Desde fuera, lo mismo: `curl -sI https://prueba-$RANDOM.trasteros.pro/` → `HTTP/2 404` con `x-robots-tag: noindex, nofollow`, sin error de certificado. Si falla, el motivo dice qué revisar (DNS, certificado o Proxy Host).
+7. **Activar.** En la misma tarjeta, **Activar** (pide confirmación; si no hay una prueba correcta en la última hora, la advertencia es más seria). A partir de aquí, la lista de pendientes queda vacía.
+
+### Qué comprobar tras activar
+
+1. Un negocio sin dominio propio y sin «Hecho»: `https://<identificador>.trasteros.pro/` sirve su web con `X-Robots-Tag: noindex, nofollow`, y `https://trasteros.pro/s/<identificador>/precios` hace un 308 a `https://<identificador>.trasteros.pro/precios`.
+2. Un negocio nuevo, dado de alta después de activar: lo mismo, sin hacer nada en el proxy.
+3. Un negocio con dominio propio verificado: su subdominio hace un 308 a su dominio (como antes).
+4. Desde el subdominio, empezar una reserva y mandar el formulario de contacto: sin errores de CORS en la consola. Un pago de prueba vuelve al subdominio.
+5. Aviso legal de un negocio sin dominio propio: «esta web» es `https://<identificador>.trasteros.pro`.
+6. Panel admin → «Hoy»: sin «Subdominios por crear en el proxy».
+
+### Volver atrás
+
+- **Desactivar** en la misma tarjeta devuelve el comportamiento de §215 en menos de un minuto. **No desactivar después de quitar el Proxy Host comodín** (ni quitarlo con el ajuste activo): los navegadores guardan los 308 de `trasteros.pro/s/<identificador>` al subdominio, y quien ya pasó por ellos seguiría yendo al subdominio. Por eso, si hay que retirar la infraestructura, primero se desactiva, y el Proxy Host y el certificado comodín se dejan funcionando un tiempo (no molestan).
+- Código: revertir la PR. La tabla `platform_subdomain_settings` queda sin uso; no hace falta migración inversa.
+
+### Límites
+
+- El certificado comodín cubre un solo nivel: `garcia.trasteros.pro` sí, `a.garcia.trasteros.pro` no (la aplicación tampoco sirve varios niveles).
+- Let's Encrypt: un solo certificado para todos los subdominios, así que desaparece el límite semanal de §215.

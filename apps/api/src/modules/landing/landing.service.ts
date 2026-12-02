@@ -38,6 +38,7 @@ import {
   promoPreviewKey,
   verifyPromoPreviewToken,
 } from '../../common/marketing/promo-preview-token';
+import { tenantSubdomainReady } from '../../common/platform-subdomains';
 import { tenantHasFeature, liveOverrideWhere } from '../../common/tenant-features';
 import { bookingReady, tenantReadiness, webPublished } from '../../common/tenant-readiness';
 import { toAreaContent } from '../area-pages/area-page.mapper';
@@ -1010,9 +1011,10 @@ export class LandingService {
         redirectHost || serves
           ? await this.replacedFacilities(tenant.id, tenant.cityPageForSingleFacility)
           : {},
-      // Proxy Host y certificado hechos (panel admin → Subdominios). Hasta
-      // entonces `/s/<slug>` no redirige al subdominio.
-      ready: tenant.subdomainReadyAt !== null,
+      // Proxy Host y certificado hechos (panel admin → Subdominios) o
+      // subdominios comodín activos (§239). Hasta entonces `/s/<slug>` no
+      // redirige al subdominio.
+      ready: await tenantSubdomainReady(this.admin, tenant),
     };
   }
 

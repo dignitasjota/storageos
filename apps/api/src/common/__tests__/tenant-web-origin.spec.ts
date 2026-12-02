@@ -29,6 +29,24 @@ describe('tenantWebOrigin (vuelta del pago y de la domiciliación)', () => {
     );
   });
 
+  it('con el comodín activo, el subdominio cuenta como listo sin marcarlo', () => {
+    expect(tenantWebOrigin(PLATFORM, { ...base, wildcardSubdomains: true })).toBe(
+      'https://garcia.trasteros.pro',
+    );
+    expect(tenantWebOrigin(PLATFORM, { ...base, wildcardSubdomains: false })).toBe(
+      'https://trasteros.pro',
+    );
+    // El dominio propio verificado sigue mandando.
+    expect(
+      tenantWebOrigin(PLATFORM, {
+        ...base,
+        customDomain: 'garcia.es',
+        customDomainVerifiedAt: new Date(),
+        wildcardSubdomains: true,
+      }),
+    ).toBe('https://garcia.es');
+  });
+
   it('acepta el origen del navegador solo si es de este negocio', () => {
     const verified = { ...base, customDomain: 'garcia.es', customDomainVerifiedAt: new Date() };
     expect(tenantWebOrigin(PLATFORM, base, 'https://garcia.trasteros.pro')).toBe(
