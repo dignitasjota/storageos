@@ -54,6 +54,37 @@ describe('Textos legales de la web del tenant (e2e)', () => {
     expect(notice.body.markdown).toContain('Trasteros Legal SL');
     expect(notice.body.markdown).toContain('B12345674');
     expect(notice.body.markdown).toContain('Calle Mayor 1, 46001 Valencia');
+    // La dirección de la web es la pública real: la de la plataforma (`/s/<slug>`)
+    // mientras no tenga otra; el subdominio cuando está listo; el dominio propio
+    // verificado si lo tiene (antes, sin dominio propio, siempre `/s/<slug>`).
+    const base = (process.env.WEB_BASE_URL ?? '').replace(/\/$/, '');
+    expect(notice.body.markdown).toContain(`${base}/s/${owner.slug}`);
+    const prisma = app.get(PrismaAdminService);
+    await prisma.tenant.update({
+      where: { id: owner.tenantId },
+      data: { subdomainReadyAt: new Date() },
+    });
+    const onSubdomain = await http()
+      .get(`/public/landing/${owner.slug}/legal/aviso-legal`)
+      .expect(200);
+    const sub = new URL(base);
+    expect(onSubdomain.body.markdown).toContain(`${sub.protocol}//${owner.slug}.${sub.host}`);
+    expect(onSubdomain.body.markdown).not.toContain(`/s/${owner.slug}`);
+    await prisma.tenant.update({
+      where: { id: owner.tenantId },
+      data: {
+        customDomain: `${owner.slug}-legal.example`,
+        customDomainVerifiedAt: new Date(),
+      },
+    });
+    const onDomain = await http()
+      .get(`/public/landing/${owner.slug}/legal/aviso-legal`)
+      .expect(200);
+    expect(onDomain.body.markdown).toContain(`https://${owner.slug}-legal.example`);
+    await prisma.tenant.update({
+      where: { id: owner.tenantId },
+      data: { customDomain: null, customDomainVerifiedAt: null, subdomainReadyAt: null },
+    });
     const cookies = await http().get(`/public/landing/${owner.slug}/legal/cookies`).expect(200);
     expect(cookies.body.markdown).toContain('Google Analytics');
     await http().get(`/public/landing/${owner.slug}/legal/otro`).expect(404);

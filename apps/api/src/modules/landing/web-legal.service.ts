@@ -16,6 +16,7 @@ import {
 
 import { adConversionsEnabled } from '../../common/marketing/ad-conversions-enabled';
 import { tenantHasFeature } from '../../common/tenant-features';
+import { tenantWebOrigin } from '../../common/tenant-web-origin';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -37,6 +38,7 @@ const TENANT_SELECT = {
   portalLogoUrl: true,
   customDomain: true,
   customDomainVerifiedAt: true,
+  subdomainReadyAt: true,
   googleAnalyticsId: true,
   webChatEnabled: true,
   moveOutEndOfMonth: true,
@@ -175,8 +177,12 @@ export class WebLegalService {
     ]
       .filter((x) => x && x.trim())
       .join(', ');
-    const domain = this.customDomain(t);
     const base = this.config.get('WEB_BASE_URL', { infer: true }).replace(/\/$/, '');
+    // La dirección pública real de la web: dominio propio verificado,
+    // subdominio listo o, si no, la de la plataforma (`/s/<slug>`). Antes, sin
+    // dominio propio salía siempre `/s/<slug>`, que redirige al subdominio.
+    const origin = tenantWebOrigin(base, t);
+    const websiteUrl = origin === new URL(base).origin ? `${origin}/s/${t.slug}` : origin;
     return {
       holder: {
         name: t.billingLegalName?.trim() || t.name,
@@ -185,7 +191,7 @@ export class WebLegalService {
         email: t.billingEmail ?? facility?.contactEmail ?? null,
         phone: facility?.contactPhone ?? null,
       },
-      websiteUrl: domain ? `https://${domain}` : `${base}/s/${t.slug}`,
+      websiteUrl,
       analytics: !!t.googleAnalyticsId,
       adConversions: await adConversionsEnabled(this.admin, t.id),
       whatsapp: !!whatsapp?.enabled,
