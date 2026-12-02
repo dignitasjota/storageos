@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
+  blogCampaign,
   computeProfitability,
   renderAdminEmail,
   type PlatformContactKind,
@@ -106,6 +107,19 @@ export class PlatformContactService {
     if (kind === 'contact' && settings.contactShowPhone && settings.contactRequirePhone && !phone) {
       throw new BadRequestException({ code: 'phone_required', message: 'Indica tu teléfono' });
     }
+    // Formulario corto de una entrada del blog: solo de una publicada; el
+    // contacto lleva la entrada como campaña y, si la visita no traía primera
+    // página, la entrada.
+    const post =
+      kind === 'blog'
+        ? await this.admin.platformBlogPost.findFirst({
+            where: { slug: input.postSlug ?? '', isPublished: true },
+            select: { slug: true, title: true },
+          })
+        : null;
+    if (kind === 'blog' && !post) {
+      throw new NotFoundException({ code: 'post_not_found', message: 'No existe' });
+    }
     const calculator =
       kind === 'calculator' && input.calculator
         ? { input: input.calculator, result: computeProfitability(input.calculator) }
@@ -114,11 +128,25 @@ export class PlatformContactService {
     const text =
       kind === 'demo'
         ? note || 'Quiere ver una demo de TrasterOS.'
-        : calculator
-          ? [calculatorSummary(calculator.input, calculator.result), note]
+        : post
+          ? [
+              `Solicitud desde la entrada del blog «${post.title}».`,
+              input.acceptsMarketing
+                ? 'Acepta recibir novedades y ofertas de TrasterOS.'
+                : 'No ha pedido recibir novedades ni ofertas.',
+              note,
+            ]
               .filter(Boolean)
               .join('\n\n')
-          : note;
+          : calculator
+            ? [calculatorSummary(calculator.input, calculator.result), note]
+                .filter(Boolean)
+                .join('\n\n')
+            : note;
+    const utmSource = input.utmSource?.trim() || (post ? 'blog' : null);
+    const utmMedium = input.utmMedium?.trim() || (post ? 'cta' : null);
+    const utmCampaign = post ? blogCampaign(post.slug) : input.utmCampaign?.trim() || null;
+    const landingPath = input.landingPath?.trim() || (post ? `/blog/${post.slug}` : null);
     const message = await this.admin.platformContactMessage.create({
       data: {
         name: input.name,
@@ -131,10 +159,10 @@ export class PlatformContactService {
         ipAddress,
         kind,
         // De dónde vino y su primera página (SEO Avanzado cuenta las de Google).
-        utmSource: input.utmSource?.trim() || null,
-        utmMedium: input.utmMedium?.trim() || null,
-        utmCampaign: input.utmCampaign?.trim() || null,
-        landingPath: input.landingPath?.trim() || null,
+        utmSource,
+        utmMedium,
+        utmCampaign,
+        landingPath,
       },
     });
 
@@ -177,9 +205,9 @@ export class PlatformContactService {
         units: message.units,
         profile: message.profile,
         message: message.message,
-        utmSource: input.utmSource?.trim() || null,
-        utmMedium: input.utmMedium?.trim() || null,
-        utmCampaign: input.utmCampaign?.trim() || null,
+        utmSource,
+        utmMedium,
+        utmCampaign,
         salesCode: input.salesCode?.trim() || null,
       } satisfies PlatformLeadInboundEvent)
       .catch((err: unknown) =>
@@ -468,6 +496,7 @@ const KIND_TITLES: Record<PlatformContactKind, string> = {
   contact: 'Contacto desde la web',
   demo: 'Petición de demo',
   calculator: 'Calculadora de rentabilidad',
+  blog: 'Contacto desde el blog',
 };
 
 const eur = (n: number) =>
@@ -553,6 +582,7 @@ export function renderContactEmail(
     contact: 'Nuevo mensaje desde el formulario de contacto de la web.',
     demo: 'Alguien pide una demo de TrasterOS desde la web.',
     calculator: 'Alguien ha usado la calculadora de rentabilidad y ha pedido el informe.',
+    blog: 'Alguien ha dejado sus datos en una entrada del blog de TrasterOS.',
   }[kind];
   const present = rows.filter((r): r is [string, string] => Boolean(r[1]));
   const html = [

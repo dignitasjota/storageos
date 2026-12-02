@@ -10,15 +10,23 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import {
+  ConfirmBlogImageSchema,
   CreatePlatformBlogPostSchema,
+  PlatformBlogSettingsSchema,
+  RequestBlogImageUploadSchema,
   RequestPlatformBlogCoverSchema,
   SetPlatformBlogCoverSchema,
   UpdatePlatformBlogPostSchema,
   type BlogCoverUploadResponseDto,
+  type BlogImageDto,
   type PlatformBlogPostDto,
+  type PlatformBlogSettings,
+  type PlatformBlogStatsDto,
   type PlatformBlogPreviewDto,
   type PublicPlatformBlogPostDto,
   type PublicPlatformBlogPostSummaryDto,
@@ -36,6 +44,9 @@ class CreatePostDto extends createZodDto(CreatePlatformBlogPostSchema) {}
 class UpdatePostDto extends createZodDto(UpdatePlatformBlogPostSchema) {}
 class CoverUploadDto extends createZodDto(RequestPlatformBlogCoverSchema) {}
 class SetCoverDto extends createZodDto(SetPlatformBlogCoverSchema) {}
+class ImageUploadDto extends createZodDto(RequestBlogImageUploadSchema) {}
+class ConfirmImageDto extends createZodDto(ConfirmBlogImageSchema) {}
+class SettingsDto extends createZodDto(PlatformBlogSettingsSchema) {}
 
 /** Entradas publicadas del blog de trasteros.pro. */
 @Public()
@@ -59,6 +70,18 @@ export class PlatformBlogPublicController {
     return this.service.getPublished(slug);
   }
 
+  /**
+   * Clic en una llamada a la acción de una entrada (solo se suma uno al día;
+   * sin datos de quien hace clic). Siempre 204, también si la entrada no existe.
+   */
+  @Post(':slug/cta-click')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  async ctaClick(@Param('slug') slug: string): Promise<void> {
+    if (!/^[a-z0-9][a-z0-9-]{0,119}$/.test(slug)) return;
+    await this.service.recordCtaClick(slug);
+  }
+
   /** Dirección actual de una dirección antigua (308 en la web). 404 si no hay. */
   @Get(':slug/redirect')
   redirect(@Param('slug') slug: string): Promise<{ slug: string }> {
@@ -76,6 +99,45 @@ export class PlatformBlogAdminController {
   @Get()
   list(): Promise<PlatformBlogPostDto[]> {
     return this.service.list();
+  }
+
+  /** Tarjeta del final de las entradas y barra fija del móvil. */
+  @Get('settings')
+  settings(): Promise<PlatformBlogSettings> {
+    return this.service.getSettings();
+  }
+
+  @RequireSuperadmin()
+  @AdminAudit('admin.platform.blog_settings_updated')
+  @Put('settings')
+  updateSettings(@Body() body: SettingsDto): Promise<PlatformBlogSettings> {
+    return this.service.updateSettings(body);
+  }
+
+  /** Clics, formularios y altas de cada entrada (30 o 90 días). */
+  @Get('stats')
+  stats(@Query('days') days?: string): Promise<PlatformBlogStatsDto> {
+    return this.service.stats(days === '90' ? 90 : 30);
+  }
+
+  /** Imagen dentro del texto: se puede subir antes de guardar la entrada. */
+  @RequireSuperadmin()
+  @Post('images/upload-url')
+  @HttpCode(HttpStatus.OK)
+  async imageUploadUrl(@Body() body: ImageUploadDto): Promise<BlogCoverUploadResponseDto> {
+    const { uploadUrl, key, expiresIn } = await this.service.requestImageUpload({
+      mimeType: body.mimeType,
+      sizeBytes: body.sizeBytes,
+      ...(body.fileName ? { fileName: body.fileName } : {}),
+    });
+    return { uploadUrl, key, expiresIn, requiredHeaders: { 'Content-Type': body.mimeType } };
+  }
+
+  @RequireSuperadmin()
+  @Post('images/confirm')
+  @HttpCode(HttpStatus.OK)
+  confirmImage(@Body() body: ConfirmImageDto): Promise<BlogImageDto> {
+    return this.service.confirmImage(body.key);
   }
 
   @Get(':id')
