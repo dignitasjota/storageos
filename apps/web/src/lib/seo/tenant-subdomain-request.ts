@@ -1,7 +1,7 @@
-import { TENANT_SUBDOMAIN_HEADER } from '@storageos/shared';
+import { TENANT_SUBDOMAIN_HEADER, tenantWebHostOf } from '@storageos/shared';
 import { headers } from 'next/headers';
 
-import { tenantSubdomainHost } from './tenant-subdomain';
+import { siteUrl } from '@/app/(public)/s/[slug]/site-url';
 
 /**
  * ¿La página se pide por el subdominio `<slug>.<plataforma>` del negocio? El
@@ -19,18 +19,24 @@ export async function isTenantSubdomainRequest(): Promise<boolean> {
 }
 
 /**
- * Datos de la web de un negocio con el host por el que se está viendo: en su
- * subdominio (sin dominio propio), `customDomain` pasa a ser ese subdominio.
- * Así los enlaces internos, canónicas, `hreflang` y datos estructurados salen
- * con `https://<slug>.<plataforma>/…` en vez de `/s/<slug>/…`, que en el
- * subdominio redirige con un 308 en cada clic (y el menú no bajaba a la
- * sección: comparaba `/s/<slug>` con `/`). En `trasteros.pro/s/<slug>` y en el
- * dominio propio no cambia nada.
+ * Datos de la web de un negocio con el host por el que vive su web
+ * (`tenantWebAddress`, shared): sin dominio propio, `customDomain` pasa a ser
+ * su subdominio cuando está listo (lo dice el API, también con el comodín) o
+ * cuando la petición ya llegó por él. Así los enlaces internos, canónicas,
+ * `hreflang` y datos estructurados salen con `https://<slug>.<plataforma>/…`
+ * en vez de `/s/<slug>/…`, que en ese caso redirige con un 308. Con dominio
+ * propio, o sin subdominio listo en `trasteros.pro/s/<slug>`, no cambia nada.
  */
-export async function withSubdomainHost<T extends { customDomain: string | null }>(
-  slug: string,
-  data: T,
-): Promise<T> {
-  if (data.customDomain || !(await isTenantSubdomainRequest())) return data;
-  return { ...data, customDomain: tenantSubdomainHost(slug) };
+export async function withPublicHost<
+  T extends { customDomain: string | null; subdomainReady?: boolean | undefined },
+>(slug: string, data: T): Promise<T> {
+  if (data.customDomain) return data;
+  const ready = data.subdomainReady === true || (await isTenantSubdomainRequest());
+  const host = tenantWebHostOf({
+    slug,
+    customDomain: null,
+    subdomainReady: ready,
+    platformUrl: siteUrl(),
+  });
+  return host ? { ...data, customDomain: host } : data;
 }

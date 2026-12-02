@@ -4,7 +4,9 @@ import { swapLocaleSuffix, urlHasSecret } from '@storageos/shared';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 
-import { PUBLIC_WEB_LOCALE_SEGMENT, type PublicWebLocale } from './messages';
+import { webUrl } from '../site-url';
+
+import { type PublicWebLocale } from './messages';
 
 const LOCALE_LABEL: Record<PublicWebLocale, string> = { es: 'ES', en: 'EN' };
 
@@ -12,9 +14,9 @@ const LOCALE_LABEL: Record<PublicWebLocale, string> = { es: 'ES', en: 'EN' };
 const SUFFIX_LOCALE_PAGE = /^\/(?:book|sign|reservar)(?:\/|$)/;
 
 /**
- * Construye la URL de la otra versión de idioma para el mismo local/landing.
- * Si el tenant tiene un dominio propio verificado, usa la forma corta bajo
- * ese dominio (`https://<dominio>[/l/en][/<local>]`) en vez de `/s/<slug>`.
+ * URL de la otra versión de idioma para el mismo local o la portada
+ * (`tenantWebAddress`): en el host de su web (dominio propio o subdominio) o
+ * en `/s/<slug>`.
  */
 function hrefFor(
   locale: PublicWebLocale,
@@ -22,15 +24,12 @@ function hrefFor(
   facilitySlug?: string,
   customDomain?: string | null,
 ): string {
-  const suffix = facilitySlug ? `/${facilitySlug}` : '';
-  if (customDomain) {
-    const base = `https://${customDomain}`;
-    if (locale === 'es') return `${base}${suffix}`;
-    return `${base}/${PUBLIC_WEB_LOCALE_SEGMENT}/${locale}${suffix}`;
-  }
-  const base = `/s/${tenantSlug}`;
-  if (locale === 'es') return `${base}${suffix}`;
-  return `${base}/${PUBLIC_WEB_LOCALE_SEGMENT}/${locale}${suffix}`;
+  return webUrl(
+    tenantSlug,
+    customDomain,
+    facilitySlug ? { kind: 'page', slug: facilitySlug } : { kind: 'home' },
+    locale,
+  ).href;
 }
 
 /**

@@ -1,10 +1,10 @@
+import { areaPagePath, type AreaPageFaq, type PublicFacilityLandingDto } from '@storageos/shared';
+
 import { facilityLdRef } from '../facility-links';
-import { cityPageHref, intlLocaleFor, type PublicWebLocale } from '../i18n/messages';
+import { intlLocaleFor, type PublicWebLocale } from '../i18n/messages';
 import { faqPageLd, localBusinessFields, localOffers } from '../local-business-ld';
 import { priceRangeString } from '../price-format';
-import { siteUrl } from '../site-url';
-
-import type { AreaPageFaq, PublicFacilityLandingDto } from '@storageos/shared';
+import { webBaseUrl, webUrl } from '../site-url';
 
 /**
  * Datos estructurados de la ficha de local: `Organization`+`WebSite`, el
@@ -34,7 +34,7 @@ export function buildFacilityJsonLd(
     featureNames?: string[];
   } = {},
 ) {
-  const tenantBase = data.customDomain ? `https://${data.customDomain}` : `${siteUrl()}/s/${slug}`;
+  const tenantBase = webBaseUrl(slug, data.customDomain);
   const orgId = `${tenantBase}/#organization`;
   const ref = facilityLdRef(tenantBase, pagePath, data.facility.id);
   const pageUrl = ref.url ?? tenantBase;
@@ -90,7 +90,12 @@ export function buildFacilityJsonLd(
   // Con un solo local la página del local es la portada: sin migas.
   const cityUrl =
     data.cityPage && !opts.pageName
-      ? cityPageHref(data.tenantSlug, data.cityPage.slug, locale, data.customDomain)
+      ? webUrl(
+          data.tenantSlug,
+          data.customDomain,
+          { kind: 'page', slug: areaPagePath(data.cityPage.slug) },
+          locale,
+        ).url
       : null;
   const crumbs = [
     { name: data.tenantName, item: tenantBase },
@@ -100,7 +105,7 @@ export function buildFacilityJsonLd(
             name: en
               ? `Storage units in ${data.cityPage.name}`
               : `Trasteros en ${data.cityPage.name}`,
-            item: cityUrl.startsWith('http') ? cityUrl : `${siteUrl()}${cityUrl}`,
+            item: cityUrl,
           },
         ]
       : []),

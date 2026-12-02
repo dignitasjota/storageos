@@ -9,6 +9,7 @@ import {
   landingHref,
   type PublicWebLocale,
 } from './i18n/messages';
+import { webUrl } from './site-url';
 
 /** Sección de trasteros y precios de la portada de cada plantilla. */
 export const PRICES_ANCHOR: Record<string, string> = {
@@ -72,23 +73,21 @@ export function resolveSiteHref(href: string, ctx: SiteLinkContext): string {
     case 'post':
       return blogPostHref(slug, link.slug, locale, customDomain);
     case 'promo':
-      return customDomain
-        ? `https://${customDomain}/promo/${link.slug}`
-        : `/s/${encodeURIComponent(slug)}/promo/${link.slug}`;
+      return webUrl(slug, customDomain, { kind: 'promo', slug: link.slug }).href;
   }
   return home;
 }
 
 /**
- * `/precios` o `/contacto` del dominio propio (páginas propias, SEO web D2). En
- * la plataforma no existen: allí se enlaza la sección de la portada.
+ * `/precios` o `/contacto` de la web en un host (dominio propio o subdominio:
+ * páginas propias, SEO web D2). En `/s/<slug>` no existen: allí se enlaza la
+ * sección de la portada.
  */
 export function sectionPageHref(
   customDomain: string,
   section: 'precios' | 'contacto',
   locale: PublicWebLocale,
 ): string {
-  return locale === 'en'
-    ? `https://${customDomain}/l/en/${section}`
-    : `https://${customDomain}/${section}`;
+  // El host ya va resuelto: el identificador no se usa en la dirección.
+  return webUrl('', customDomain, { kind: 'section', section }, locale).href;
 }

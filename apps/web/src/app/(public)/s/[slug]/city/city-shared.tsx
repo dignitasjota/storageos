@@ -27,17 +27,11 @@ import {
   publicWebClientMessages,
   type PublicWebLocale,
 } from '../i18n/messages';
-import {
-  facilityLdId,
-  fitDescription,
-  fitTitle,
-  getLanding,
-  shareImages,
-  siteUrl,
-} from '../landing-shared';
+import { facilityLdId, fitDescription, fitTitle, getLanding, shareImages } from '../landing-shared';
 import { faqPageLd, localBusinessFields } from '../local-business-ld';
 import { formatPrice, grossPrice, pricedTypes } from '../price-format';
 import { themeFor } from '../promo/promo-theme';
+import { webBaseUrl, webUrl } from '../site-url';
 import { siteChromeTemplate, TenantSiteChrome } from '../tenant-site-chrome';
 import { WebChatWidget } from '../web-chat-widget';
 import { WhatsappFloatButton } from '../whatsapp-float-button';
@@ -234,8 +228,10 @@ export async function buildCityMetadata(
   // `/l/en/...` lleva canónica a la española y ninguna lleva `hreflang` (D6).
   const alternates = tenantLanguageLinks(
     {
-      es: cityPageHref(slug, page.slug, 'es', data.customDomain),
-      en: cityPageHref(slug, page.slug, 'en', data.customDomain),
+      es: webUrl(slug, data.customDomain, { kind: 'page', slug: areaPagePath(page.slug) }, 'es')
+        .url,
+      en: webUrl(slug, data.customDomain, { kind: 'page', slug: areaPagePath(page.slug) }, 'en')
+        .url,
     },
     locale,
     tenantPageTranslated('area', page.content),
@@ -334,7 +330,7 @@ export async function CityPageBody({
   // El texto de las demás páginas no viaja al navegador.
   const site = { ...data, areaPages: [] };
   const min = minPrice(page);
-  const base = data.customDomain ? `https://${data.customDomain}` : `${siteUrl()}/s/${slug}`;
+  const base = webBaseUrl(slug, data.customDomain);
   const pageUrl = `${base}/${areaPagePath(page.slug)}`;
   const served = areaServedNames(page, page.content?.nearbyAreas ?? []);
   const faqLd = faqPageLd(faqs, `${pageUrl}#faq`);

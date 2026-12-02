@@ -4,7 +4,8 @@ import {
   type LandingSection,
   type PublicLandingDto,
   fillLandingTexts,
-  tenantPageUrl,
+  tenantWebLanguages,
+  type TenantWebPage,
 } from '@storageos/shared';
 import { notFound, redirect } from 'next/navigation';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
@@ -21,7 +22,7 @@ import {
 } from './i18n/messages';
 import { localBusinessFields, localOffers } from './local-business-ld';
 import { formatPrice, fromPriceOf, priceRangeString } from './price-format';
-import { siteUrl } from './site-url';
+import { siteUrl, webBaseUrl, webSiteOf, webUrl } from './site-url';
 import { LandingTemplate } from './templates';
 import { TenantWebChrome } from './tenant-web-chrome';
 import { WebChatWidget } from './web-chat-widget';
@@ -30,8 +31,7 @@ import { WhatsappFloatButton } from './whatsapp-float-button';
 import type { Metadata } from 'next';
 
 import { safeJsonLd } from '@/lib/json-ld';
-import { tenantSubdomainOrigin } from '@/lib/seo/tenant-subdomain';
-import { withSubdomainHost } from '@/lib/seo/tenant-subdomain-request';
+import { withPublicHost } from '@/lib/seo/tenant-subdomain-request';
 import { ApiUnavailableError, SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 import { tenantRobots } from '@/lib/tenant-favicon';
 
@@ -48,7 +48,7 @@ export async function getLanding(slug: string): Promise<PublicLandingDto | null>
     if (!res.ok) throw new ApiUnavailableError(res.status);
     // Variables de dato real ({precio_desde}…) de los textos del negocio (SEO web F6).
     // En su subdominio, las direcciones de la web van con ese host (no `/s/<slug>`).
-    return await withSubdomainHost(slug, fillLandingTexts((await res.json()) as PublicLandingDto));
+    return await withPublicHost(slug, fillLandingTexts((await res.json()) as PublicLandingDto));
   } catch (err) {
     // Caído o sin respuesta: error (5xx), no «no existe» (404), para que los
     // buscadores no den de baja la web por una caída.
@@ -65,13 +65,10 @@ export async function getLanding(slug: string): Promise<PublicLandingDto | null>
 export function shareImages(
   site: Pick<PublicLandingDto, 'tenantSlug' | 'customDomain' | 'tenantName'>,
 ): { images: { url: string; width: number; height: number; alt: string }[] } {
-  const base = site.customDomain
-    ? `https://${site.customDomain}`
-    : `${siteUrl()}/s/${encodeURIComponent(site.tenantSlug)}`;
   return {
     images: [
       {
-        url: `${base}/share_image`,
+        url: webUrl(site.tenantSlug, site.customDomain, { kind: 'shareImage' }).url,
         // El tamaño de `share-image.tsx`.
         width: 1200,
         height: 630,
@@ -132,7 +129,7 @@ export { siteUrl };
 
 /** Base de los `@id` del JSON-LD de la web del negocio (la misma en todas sus páginas). */
 export function ldBaseUrl(data: Pick<PublicLandingDto, 'customDomain'>, slug: string): string {
-  return data.customDomain ? `https://${data.customDomain}` : `${siteUrl()}/s/${slug}`;
+  return webBaseUrl(slug, data.customDomain);
 }
 
 /**
@@ -253,19 +250,13 @@ export function buildLandingJsonLd(
   };
 }
 
-/** `hreflang` alternates es/en + x-default, absolutos si hay dominio propio. */
+/** `hreflang` es/en + x-default de una página de la web (`tenantWebAddress`). */
 function languageAlternates(
   data: Pick<PublicLandingDto, 'customDomain'>,
   slug: string,
+  page: TenantWebPage = { kind: 'home' },
 ): Record<string, string> {
-  const base = data.customDomain ? `https://${data.customDomain}` : `/s/${slug}`;
-  // Sin barra final: `/s/<slug>/` redirige a `/s/<slug>` y una alternativa que
-  // redirige no vale para indexar (`tenantPageUrl`).
-  return {
-    es: tenantPageUrl(base),
-    en: tenantPageUrl(base, 'l/en'),
-    'x-default': tenantPageUrl(base),
-  };
+  return tenantWebLanguages(webSiteOf(slug, data.customDomain), page) ?? {};
 }
 
 export async function buildLandingMetadata(
@@ -335,24 +326,19 @@ export async function buildLandingMetadata(
     describe(pricePart).length <= DESCRIPTION_MAX ? describe(pricePart) : describe(''),
   );
   const description = seo.homeDescription ?? generatedDescription;
-  const base = data.customDomain
-    ? `https://${data.customDomain}`
-    : subdomain
-      ? tenantSubdomainOrigin(slug)
-      : `/s/${slug}`;
   if (section) {
     return sectionMetadata(
       data,
-      base,
+      slug,
       where,
       section,
       locale,
       await tenantRobots(slug, true, subdomain),
     );
   }
-  // Con dominio propio activo, el canonical apunta a él (versión canónica);
-  // así la ruta `/s/<slug>` de la plataforma no compite por SEO.
-  const canonical = locale === 'en' ? tenantPageUrl(base, 'l/en') : tenantPageUrl(base);
+  // La dirección pública de la web (dominio propio, subdominio listo o
+  // `/s/<slug>`): la ruta de la plataforma no compite por SEO.
+  const canonical = webUrl(slug, data.customDomain, { kind: 'home' }, locale).url;
   return {
     // Sin la plantilla «· TrasterOS» del layout raíz: es la web del tenant.
     title: { absolute: title },
@@ -384,7 +370,7 @@ export async function buildLandingMetadata(
  */
 function sectionMetadata(
   data: PublicLandingDto,
-  base: string,
+  slug: string,
   where: string,
   section: LandingSection,
   locale: PublicWebLocale,
@@ -438,19 +424,15 @@ function sectionMetadata(
           }.`;
   }
   const description = customDescription ?? fitDescription(generatedDescription);
-  const path = locale === 'en' ? `/l/en/${section}` : `/${section}`;
+  const page: TenantWebPage = { kind: 'section', section };
+  // Solo se piden en la web del negocio en un host (el middleware no las sirve
+  // en `/s/<slug>`); si no, la portada.
+  const url = webUrl(slug, data.customDomain, page, locale).url;
   return {
     // Sin la plantilla «· TrasterOS» del layout raíz: es la web del tenant.
     title: { absolute: title },
     description,
-    alternates: {
-      canonical: `${base}${path}`,
-      languages: {
-        es: `${base}/${section}`,
-        en: `${base}/l/en/${section}`,
-        'x-default': `${base}/${section}`,
-      },
-    },
+    alternates: { canonical: url, languages: languageAlternates(data, slug, page) },
     robots,
     openGraph: {
       title,
@@ -458,7 +440,7 @@ function sectionMetadata(
       type: 'website',
       siteName: data.tenantName,
       locale: locale === 'en' ? 'en_GB' : 'es_ES',
-      url: `${base}${path}`,
+      url,
       ...shareImages(data),
     },
     twitter: { card: 'summary_large_image', title, description, ...shareImages(data) },

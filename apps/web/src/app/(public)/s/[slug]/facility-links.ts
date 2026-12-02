@@ -1,11 +1,13 @@
 import { facilityPagePath } from '@storageos/shared';
 
-import { facilityHref, landingHref, type PublicWebLocale } from './i18n/messages';
+import { facilityHref, type PublicWebLocale } from './i18n/messages';
+import { webAddress } from './site-url';
 
 /**
  * Dirección pública de cada local de la web del negocio: la que se enlaza y la
- * que va en `url` y `@id` de los datos estructurados. Puro (sin `'use client'`):
- * lo usan las páginas del servidor y las plantillas del navegador.
+ * que va en `url` y `@id` de los datos estructurados. Delega en la función única
+ * de direcciones (`tenantWebAddress`, shared). Puro (sin `'use client'`): lo
+ * usan las páginas del servidor y las plantillas del navegador.
  *
  * El local cuya ciudad tiene página propia que lo sustituye (único de la ciudad,
  * o D1) se enlaza a `/trasteros-en-<ciudad>`; con un solo local en todo el
@@ -42,11 +44,20 @@ export function facilityPageHref(
   f: LinkFacility,
   locale: PublicWebLocale,
 ): string | null {
-  const path = facilityPath(site, f);
-  if (path === null) return null;
-  return path === ''
-    ? landingHref(site.tenantSlug, locale, site.customDomain)
-    : facilityHref(site.tenantSlug, path, locale, site.customDomain);
+  const own = site.facilities.find((x) => x.id === f.id) ?? f;
+  return (
+    webAddress(
+      site.tenantSlug,
+      site.customDomain,
+      {
+        kind: 'facility',
+        facility: own,
+        facilities: site.facilities,
+        cityPageForSingleFacility: site.cityPageForSingleFacility === true,
+      },
+      locale,
+    )?.href ?? null
+  );
 }
 
 /** Enlace a un local por su `publicSlug` (los `web:local/<slug>` del blog). */
