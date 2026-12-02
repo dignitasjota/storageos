@@ -58,6 +58,7 @@ const TREATED_ON_ANONYMIZE = [
   'email_suppressions',
   'email_verification_tokens',
   'expense_suppliers',
+  'ga4_measurement_events',
   'ga4_page_rows',
   'ga4_source_rows',
   'gocardless_settings',
