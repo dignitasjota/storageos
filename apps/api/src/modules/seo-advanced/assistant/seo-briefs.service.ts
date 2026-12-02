@@ -620,7 +620,10 @@ export class SeoBriefsService {
       }
       const post = {
         title: structure.h1 || row.title,
-        contentMarkdown: row.contentEdited ? row.contentMarkdown : seoBriefBlogDraft(structure),
+        // Siempre el esquema (aviso, secciones y preguntas): el brief editado lleva la
+        // tabla de búsquedas, las URL de la competencia y notas internas, que no son
+        // del artículo y era fácil publicarlas sin limpiar.
+        contentMarkdown: seoBriefBlogDraft(structure),
         excerpt: structure.objective.slice(0, 300),
         ...(proposal
           ? {
@@ -638,11 +641,15 @@ export class SeoBriefsService {
           });
         }
         const created = await this.blog.create(project.tenantId, post, actor.userId ?? null);
-        data.blogPostId = created.id;
+        await this.claimDraft(row.id, { blogPostId: created.id }, () =>
+          this.admin.blogPost.delete({ where: { id: created.id } }),
+        );
         blogLink = `/settings/blog?post=${created.id}`;
       } else {
         const created = await this.platformBlog.create(post);
-        data.platformBlogPostId = created.id;
+        await this.claimDraft(row.id, { platformBlogPostId: created.id }, () =>
+          this.admin.platformBlogPost.delete({ where: { id: created.id } }),
+        );
         blogLink = `/admin/blog?post=${created.id}`;
       }
     }
@@ -673,6 +680,28 @@ export class SeoBriefsService {
     if (row.status === 'draft') data.status = 'in_progress';
     const updated = await this.admin.seoContentBrief.update({ where: { id: row.id }, data });
     return { brief: this.toDto(updated), blogLink, taskId };
+  }
+
+  /**
+   * Enlaza el borrador al brief solo si aún no tenía uno (atómico): con dos clics
+   * a la vez, el segundo borra el suyo y da 409 (antes quedaban dos borradores).
+   */
+  private async claimDraft(
+    briefId: string,
+    link: { blogPostId: string } | { platformBlogPostId: string },
+    undo: () => Promise<unknown>,
+  ): Promise<void> {
+    const res = await this.admin.seoContentBrief.updateMany({
+      where: { id: briefId, blogPostId: null, platformBlogPostId: null },
+      data: link,
+    });
+    if (res.count === 0) {
+      await undo().catch(() => undefined);
+      throw new ConflictException({
+        code: 'seo_brief_draft_exists',
+        message: 'Este brief ya tiene su entrada en el blog.',
+      });
+    }
   }
 
   private notFound() {

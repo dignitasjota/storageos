@@ -794,8 +794,9 @@ export class SeoProjectsService {
     property: string,
     role: SeoDomainRole,
   ) {
-    return this.db(owner, (tx) =>
-      tx.seoProjectDomain.create({
+    return this.db(owner, async (tx) => {
+      await this.lockLimits(tx, owner, projectId, role);
+      return tx.seoProjectDomain.create({
         data: {
           tenantId: owner,
           projectId,
@@ -803,8 +804,26 @@ export class SeoProjectsService {
           role,
           gscProperty: property,
         },
-      }),
-    );
+      });
+    });
+  }
+
+  /**
+   * Candado del proyecto y límites otra vez dentro de la transacción: dos altas a
+   * la vez podían pasar las dos la comprobación y dejar un secundario de más.
+   */
+  private async lockLimits(
+    tx: Prisma.TransactionClient,
+    owner: SeoOwner,
+    projectId: string,
+    role: SeoDomainRole,
+  ): Promise<void> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`seo-project-domains:${projectId}`}))`;
+    const current = await tx.seoProjectDomain.findMany({
+      where: { projectId },
+      select: { role: true },
+    });
+    this.assertRoleAllowed(owner, current, role);
   }
 
   /**
@@ -903,6 +922,7 @@ export class SeoProjectsService {
     const domain = seoDomainOfProperty(property);
     return this.db(owner, async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`seo-domain:${domain}`}))`;
+      await this.lockLimits(tx, owner, projectId, role);
       if (await this.domainTakenAnywhere(owner, projectId, property)) {
         throw new ConflictException({
           code: 'seo_property_taken',
@@ -922,19 +942,62 @@ export class SeoProjectsService {
     });
   }
 
+  /** Aviso y rastro al negocio al que se le quita un dominio de su proyecto. */
+  private async noticeReleased(
+    h: { id: string; tenantId: string | null; domain: string; projectId: string },
+    reason: 'owner_connected' | 'no_longer_owner',
+  ): Promise<void> {
+    if (!h.tenantId) return;
+    this.logger.warn(`[seo] ${h.domain}: se quita del proyecto ${h.projectId} (${reason})`);
+    await this.admin.notification
+      .create({
+        data: {
+          tenantId: h.tenantId,
+          type: 'seo.domain_released',
+          title: `${h.domain} ya no está en tu SEO Avanzado`,
+          body:
+            reason === 'owner_connected'
+              ? 'El negocio dueño de esa web la ha conectado en su cuenta. Se ha quitado de tu proyecto con lo descargado.'
+              : 'Esa web ya no es de tu negocio en TrasterOS y su nuevo dueño la ha conectado. Se ha quitado de tu proyecto con lo descargado.',
+          link: '/seo-advanced',
+        },
+      })
+      .catch(() => undefined);
+    await this.admin.auditLog
+      .create({
+        data: {
+          tenantId: h.tenantId,
+          userId: null,
+          action: 'seo.domain_released',
+          entityType: 'SeoProjectDomain',
+          entityId: h.id,
+          changes: { domain: h.domain, reason },
+        },
+      })
+      .catch(() => undefined);
+  }
+
   /**
    * Quita de los proyectos de otros negocios esta web cuando la tienen solo como
    * secundario externo (`gsc_access`) y quien la añade es su dueño verificado.
    */
   private async releaseExternalHolders(owner: string, property: string): Promise<void> {
     const domain = seoDomainOfProperty(property);
-    await this.admin.seoProjectDomain.deleteMany({
-      where: {
-        verification: 'gsc_access',
-        tenantId: { not: null, notIn: [owner] },
-        OR: [{ domain }, { gscProperty: { equals: property, mode: 'insensitive' } }],
-      },
+    const where = {
+      verification: 'gsc_access' as const,
+      tenantId: { not: null, notIn: [owner] },
+      OR: [{ domain }, { gscProperty: { equals: property, mode: 'insensitive' as const } }],
+    };
+    const holders = await this.admin.seoProjectDomain.findMany({
+      where,
+      select: { id: true, tenantId: true, domain: true, projectId: true },
     });
+    if (holders.length === 0) return;
+    await this.admin.seoProjectDomain.deleteMany({
+      where: { id: { in: holders.map((h) => h.id) } },
+    });
+    // Antes desaparecía sin decir nada: queda el aviso y el rastro a quien lo tenía.
+    for (const h of holders) await this.noticeReleased(h, 'owner_connected');
   }
 
   /**
@@ -960,7 +1023,7 @@ export class SeoProjectsService {
             : []),
         ],
       },
-      select: { id: true, tenantId: true, verification: true, projectId: true },
+      select: { id: true, tenantId: true, verification: true, projectId: true, domain: true },
       take: 10,
     });
     let taken = false;
@@ -973,9 +1036,7 @@ export class SeoProjectsService {
         !(await this.ownProperty(r.tenantId, property))
       ) {
         await this.admin.seoProjectDomain.delete({ where: { id: r.id } }).catch(() => undefined);
-        this.logger.warn(
-          `[seo] ${property}: se quita del proyecto ${r.projectId} (su negocio ya no es el dueño)`,
-        );
+        await this.noticeReleased(r, 'no_longer_owner');
         continue;
       }
       taken = true;
@@ -1021,6 +1082,10 @@ export class SeoProjectsService {
 
   private async toDto(row: ProjectRow): Promise<SeoProjectDto> {
     const tenant = row.tenantId ? (await this.tenantNames([row.tenantId])).get(row.tenantId) : null;
+    // Un proyecto migrado de «SEO local» de un negocio sin el extra no se descarga
+    // cada día: no está «con retraso», está parado (antes salía como retraso).
+    const syncing =
+      !row.tenantId || (await tenantHasFeature(this.admin, row.tenantId, 'seo_advanced'));
     const activeRuns = row.domains.flatMap((d) => d.runs);
     const runDtos = new Map(
       (
@@ -1067,7 +1132,7 @@ export class SeoProjectsService {
           lastSyncedAt: d.lastSyncedAt?.toISOString() ?? null,
           dataUntil: dateOnly(d.dataUntil),
           dataDelayDays: delay,
-          delayed: delay !== null && delay > SEO_GSC_DELAY_DAYS,
+          delayed: syncing && delay !== null && delay > SEO_GSC_DELAY_DAYS,
           initialDone: !!d.initialDoneAt,
           verification: d.verification as SeoDomainVerification,
           activeRun: active ? (runDtos.get(active.id) ?? null) : null,

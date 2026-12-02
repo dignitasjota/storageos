@@ -312,11 +312,22 @@ export class SeoCrawlerService {
     for (const p of projects) {
       const settings = this.settingsOf(p);
       if (!settings.weeklyEnabled) continue;
+      // Un rastreo que falló pronto no cuenta como «el de esta semana»: se reintenta
+      // en las horas siguientes (dentro de las 24 h del día programado), como mucho
+      // 3 veces, en vez de esperar a la semana siguiente.
       const last = await this.admin.seoCrawl.findFirst({
-        where: { projectId: p.id },
+        where: { projectId: p.id, status: { not: 'failed' } },
         orderBy: { createdAt: 'desc' },
         select: { createdAt: true },
       });
+      const recentFailures = await this.admin.seoCrawl.count({
+        where: {
+          projectId: p.id,
+          status: 'failed',
+          createdAt: { gte: new Date(now.getTime() - 24 * 3600_000) },
+        },
+      });
+      if (recentFailures >= 3) continue;
       if (
         !seoCrawlDue({
           settings,
@@ -481,6 +492,9 @@ export class SeoCrawlerService {
         continue;
       }
       if (this.pause(settings) > 0) await sleep(this.pause(settings));
+      // Latido también al leer los mapas: con 20 mapas lentos se pasaba de los 3
+      // minutos sin señal y otro proceso se quedaba con el mismo rastreo.
+      if (!(await this.beat(crawlId, 0, urls.size))) return null;
       const res = await this.fetcher.fetch(u, {
         allowHost,
         accept: 'application/xml,text/xml;q=0.9,*/*;q=0.5',
@@ -586,6 +600,8 @@ export class SeoCrawlerService {
           pages: urls.size,
           outOfScope,
           errors,
+          // Leído entero: sin errores (ni `.gz`), sin mapas por leer y sin el tope.
+          complete: errors.length === 0 && queue.length === 0 && urls.size < cap,
         } as unknown as Prisma.InputJsonValue,
         heartbeatAt: new Date(),
       },
@@ -984,12 +1000,15 @@ export class SeoCrawlerService {
     const sitemaps = (crawl.sitemaps ?? {}) as {
       urls?: string[];
       errors?: { url: string; error: string }[];
+      complete?: boolean;
     };
+    await this.beat(crawlId, crawl.pagesCrawled, crawl.pagesFound);
     const analysis = analyzeSeoCrawl({
       pages: facts,
       homeKey: normalizeSeoUrl(site.startUrl),
       targetKeys,
       sitemapFound: (sitemaps.urls ?? []).length > 0,
+      sitemapComplete: sitemaps.complete !== false,
       sitemapErrors: sitemaps.errors ?? [],
       unreached,
     });
@@ -1008,6 +1027,7 @@ export class SeoCrawlerService {
       issues: issuesByUrl.get(r.urlKey) ?? 0,
     }));
     for (let i = 0; i < updates.length; i += 1000) {
+      await this.beat(crawlId, crawl.pagesCrawled, crawl.pagesFound);
       const chunk = updates.slice(i, i + 1000);
       await this.admin.$executeRaw(Prisma.sql`
         UPDATE seo_crawl_pages p SET depth = x.depth, inlinks = x.inlinks, issues = x.issues

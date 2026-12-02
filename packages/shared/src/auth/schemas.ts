@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { sanitizeLandingPath } from '../communications/schemas';
 import { isValidIban, normalizeIban } from '../sepa';
 import { isReservedTenantSlug, RESERVED_TENANT_SLUG_MESSAGE } from '../web/subdomain';
 
@@ -62,7 +63,12 @@ export const RegisterSchema = z.object({
   utmMedium: z.string().trim().max(120).optional(),
   utmCampaign: z.string().trim().max(120).optional(),
   /** Primera página que vio en trasteros.pro (la ruta; cuenta las altas desde Google). */
-  landingPath: z.string().trim().max(300).optional(),
+  landingPath: z
+    .string()
+    .trim()
+    .max(300)
+    .optional()
+    .transform((v) => sanitizeLandingPath(v)),
   /** Código de comercial: del enlace o el QR del comercial, o escrito a mano. */
   salesCode: z.string().trim().max(40).optional(),
   /** `link` si lo puso el enlace del comercial; `typed` si lo escribió el cliente. */

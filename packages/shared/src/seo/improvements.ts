@@ -256,6 +256,8 @@ export interface SeoPageDevicesDto {
   from: string;
   to: string;
   total: number;
+  /** Páginas que van peor en móvil (todas, no solo las de la lista). */
+  worseCount: number;
   items: SeoPageDeviceRowDto[];
   /** La URL de PageSpeed para medir la página en móvil se arma en la web. */
   hasData: boolean;
@@ -428,20 +430,31 @@ export const SEO_API_PROBE_METHODS = [
   'domain.kwcount.seo',
   'keyword.seo.metrics',
   'keyword.seo',
+  'domain.visibilityindex',
+  'links.linktargets',
 ] as const;
 export type SeoApiProbeMethod = (typeof SEO_API_PROBE_METHODS)[number];
 export const SEO_API_PROBE_LABELS: Record<SeoApiProbeMethod, string> = {
   'domain.kwcount.seo': 'Palabras de un dominio (1 crédito)',
   'keyword.seo.metrics': 'Métricas de una palabra (5 créditos)',
   'keyword.seo': 'Resultados de Google de una palabra (10 créditos)',
+  'domain.visibilityindex': 'Visibilidad con historial, 12 semanas (hasta 12 créditos)',
+  'links.linktargets': 'Páginas más enlazadas de un dominio (hasta 10 créditos)',
 };
 
-/** Créditos que gasta, como mucho, cada consulta de prueba. */
+/** Créditos que gasta, como mucho, cada consulta de prueba (la estimación de la tanda). */
 export const SEO_API_PROBE_COST: Record<SeoApiProbeMethod, number> = {
   'domain.kwcount.seo': 1,
   'keyword.seo.metrics': 5,
   'keyword.seo': 10,
+  'domain.visibilityindex': 12,
+  'links.linktargets': 10,
 };
+
+/** ¿La prueba va por dominio (y no por búsqueda)? */
+export function seoApiProbeByDomain(method: SeoApiProbeMethod): boolean {
+  return method !== 'keyword.seo.metrics' && method !== 'keyword.seo';
+}
 
 export const ProbeSistrixApiSchema = z.object({
   method: z.enum(SEO_API_PROBE_METHODS).default('domain.kwcount.seo'),

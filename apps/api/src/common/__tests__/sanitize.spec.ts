@@ -29,6 +29,10 @@ describe('sanitizeUrl', () => {
       'https://oauth2.googleapis.com/token?client_secret=x&refresh_token=y',
       `https://oauth2.googleapis.com/token?client_secret=${REDACTED}&refresh_token=${REDACTED}`,
     ],
+    [
+      'https://api.sistrix.com/domain.kwcount.seo?api_key=abc123&domain=x.es&format=json',
+      `https://api.sistrix.com/domain.kwcount.seo?api_key=${REDACTED}&domain=x.es&format=json`,
+    ],
     ['/sign/abc.def123/l/en', `/sign/${REDACTED}/l/en`],
     ['/v1/customers?search=ana&cursor=abc', '/v1/customers?search=ana&cursor=abc'],
     ['/health', '/health'],

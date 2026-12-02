@@ -65,12 +65,14 @@ export class SeoYearAgoService {
     }
     const yearFrom = seoShiftYears(from, -1);
     const yearTo = seoShiftYears(to, -1);
+    // Igualdad exacta (Google da las búsquedas en minúsculas y la oportunidad
+    // guarda la búsqueda tal cual): así usa el índice (dominio, cruce, búsqueda, fecha).
     const sums = async (a: string, b: string) => {
       const [r] = await this.admin.$queryRaw<SumsRow[]>(Prisma.sql`
         SELECT SUM(clicks)::float8 AS c, SUM(impressions)::float8 AS i,
           SUM(position * impressions)::float8 AS w, SUM(position)::float8 AS ps, COUNT(*)::float8 AS n
         FROM seo_gsc_metrics
-        WHERE domain_id = ${opp.domainId}::uuid AND grain = 'query' AND lower(query) = ${opp.query}
+        WHERE domain_id = ${opp.domainId}::uuid AND grain = 'query' AND query = ${opp.query}
           AND date BETWEEN ${a}::date AND ${b}::date`);
       return seoTotalsFromSums({
         clicks: Number(r?.c ?? 0),

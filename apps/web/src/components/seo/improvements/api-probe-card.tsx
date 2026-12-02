@@ -4,6 +4,7 @@ import {
   SEO_API_PROBE_COST,
   SEO_API_PROBE_LABELS,
   SEO_API_PROBE_METHODS,
+  seoApiProbeByDomain,
   type SeoApiProbeMethod,
   type SeoSistrixApiDto,
 } from '@storageos/shared';
@@ -14,6 +15,7 @@ import { toast } from 'sonner';
 import { seoErrorMessage } from '../seo-errors';
 
 import { useConfirm } from '@/components/confirm-provider';
+import { SectionError } from '@/components/dashboard/section-state';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -47,7 +49,7 @@ export function SistrixApiProbeCard({ api, canEdit }: { api: SeoSistrixApiDto; c
   const [keyword, setKeyword] = useState('trasteros valencia');
   const [open, setOpen] = useState<string | null>(null);
   const [authorized, setAuthorized] = useState(false);
-  const target = (method === 'domain.kwcount.seo' ? domain : keyword).trim();
+  const target = (seoApiProbeByDomain(method) ? domain : keyword).trim();
 
   if (!api.hasKey || !api.enabled) return null;
 
@@ -62,7 +64,7 @@ export function SistrixApiProbeCard({ api, canEdit }: { api: SeoSistrixApiDto; c
       const res = await probe.mutateAsync({
         method,
         authorizedCredits: COST[method],
-        ...(method === 'domain.kwcount.seo' ? { domain: target } : { keyword: target }),
+        ...(seoApiProbeByDomain(method) ? { domain: target } : { keyword: target }),
       });
       setAuthorized(false);
       if (res.outcome === 'error') toast.error(res.message);
@@ -104,13 +106,13 @@ export function SistrixApiProbeCard({ api, canEdit }: { api: SeoSistrixApiDto; c
               </div>
               <div className="space-y-1">
                 <Label htmlFor="probe-target">
-                  {method === 'domain.kwcount.seo' ? 'Dominio' : 'Búsqueda'}
+                  {seoApiProbeByDomain(method) ? 'Dominio' : 'Búsqueda'}
                 </Label>
                 <Input
                   id="probe-target"
-                  value={method === 'domain.kwcount.seo' ? domain : keyword}
+                  value={seoApiProbeByDomain(method) ? domain : keyword}
                   onChange={(e) =>
-                    method === 'domain.kwcount.seo'
+                    seoApiProbeByDomain(method)
                       ? setDomain(e.target.value)
                       : setKeyword(e.target.value)
                   }
@@ -139,7 +141,11 @@ export function SistrixApiProbeCard({ api, canEdit }: { api: SeoSistrixApiDto; c
         )}
         <div className="space-y-1.5">
           <p className="text-sm font-medium">Muestras guardadas</p>
-          {(samples.data ?? []).length === 0 ? (
+          {samples.isError ? (
+            <SectionError onRetry={() => void samples.refetch()} />
+          ) : samples.isLoading ? (
+            <p className="text-sm text-muted-foreground">Cargando…</p>
+          ) : (samples.data ?? []).length === 0 ? (
             <p className="text-sm text-muted-foreground">Aún no hay ninguna.</p>
           ) : (
             <ul className="divide-y rounded-md border">

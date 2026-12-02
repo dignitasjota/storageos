@@ -467,12 +467,18 @@ export class SeoSistrixService {
     // Un campo vacío no se manda a SISTRIX: se usa el ejemplo de siempre.
     const domain = input.domain?.trim() || 'trasteros.pro';
     const keyword = input.keyword?.trim() || 'trasteros valencia';
+    // Las dos últimas sirven para medir lo que de verdad cuestan las consultas de
+    // las tandas con historial y de enlaces (antes, sin confirmar).
     const params: Record<string, string> =
       input.method === 'domain.kwcount.seo'
         ? { domain: domain.toLowerCase(), country }
-        : input.method === 'keyword.seo'
-          ? { kw: keyword.toLowerCase(), country, num: '10' }
-          : { kw: keyword.toLowerCase(), country };
+        : input.method === 'domain.visibilityindex'
+          ? { domain: domain.toLowerCase(), country, history: 'true', num: '12' }
+          : input.method === 'links.linktargets'
+            ? { domain: domain.toLowerCase(), num: '10' }
+            : input.method === 'keyword.seo'
+              ? { kw: keyword.toLowerCase(), country, num: '10' }
+              : { kw: keyword.toLowerCase(), country };
     const estimate = estimateApiCallCredits(input.method, params);
     if (!input.authorizedCredits || input.authorizedCredits < estimate) {
       throw new BadRequestException({
@@ -569,6 +575,20 @@ export class SeoSistrixService {
     provider?: string | undefined;
     projectId?: string | undefined;
   }): Promise<SeoSistrixRequestsPageDto> {
+    // De la URL: un parámetro repetido llega como lista y un cursor mal escrito
+    // daba 500 en Prisma.
+    const one = (v: unknown): string | undefined =>
+      typeof v === 'string' && v.trim() ? v.trim() : undefined;
+    const cursor = one(query.cursor);
+    if (
+      (query.cursor !== undefined && !cursor) ||
+      (cursor && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cursor)) ||
+      (query.status !== undefined && !one(query.status)) ||
+      (query.provider !== undefined && !one(query.provider))
+    ) {
+      throw new BadRequestException({ code: 'invalid_query', message: 'Filtro no válido.' });
+    }
+    query = { ...query, cursor, status: one(query.status), provider: one(query.provider) };
     const take = 50;
     const rows = await this.admin.seoApiRequest.findMany({
       where: {

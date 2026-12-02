@@ -292,6 +292,18 @@ export class AiService {
     tenantId: string,
     input: TestTenantAiSettingsInput = {},
   ): Promise<TenantAiTestDto> {
+    // Como al guardar: probar claves desde nuestro servidor solo con el asistente o
+    // con SEO Avanzado (antes, cualquier negocio).
+    if (
+      !(await tenantHasFeature(this.admin, tenantId, 'ai_assistant')) &&
+      !(await tenantHasFeature(this.admin, tenantId, 'seo_advanced'))
+    ) {
+      throw new ForbiddenException({
+        code: 'feature_not_in_plan',
+        message: 'El asistente IA no está en tu plan.',
+        details: { requiredFeature: 'ai_assistant' },
+      });
+    }
     const saved = await this.quota.ownKey(tenantId);
     const own = input.apiKey
       ? {

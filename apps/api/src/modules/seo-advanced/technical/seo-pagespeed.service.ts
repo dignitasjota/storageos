@@ -4,6 +4,7 @@ import { Prisma } from '@storageos/database';
 import {
   SEO_PAGESPEED_HISTORY_MAX,
   SEO_PAGESPEED_STRATEGIES,
+  madridToday,
   seoAbsoluteUrl,
   seoInspectionUrlKey,
   selectSeoPageSpeedUrls,
@@ -18,6 +19,7 @@ import {
 } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
+import { zonedDayStart } from '../../../common/format';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { JOB_SEO_PAGESPEED, QUEUE_SEO_PAGESPEED } from '../../queues/queue-names';
 import { seoProjectEligible } from '../reports/seo-eligible';
@@ -125,26 +127,32 @@ export class SeoPageSpeedService {
   ): Promise<SeoPageSpeedRunDto[]> {
     const t = await this.inspection.target(owner, projectId, input.url);
     const strategies = input.strategies ?? [...SEO_PAGESPEED_STRATEGIES];
-    // Tope por proyecto y día: la clave de Google es de toda la plataforma.
-    const since = new Date(Date.now() - 24 * 3600_000);
-    const today = await this.admin.seoPageSpeedRun.count({
-      where: { projectId, trigger: 'manual', createdAt: { gte: since } },
-    });
-    if (today + strategies.length > SEO_PAGESPEED_DAILY_MANUAL) {
-      throw new BadRequestException({
-        code: 'seo_pagespeed_daily_limit',
-        message: `Has llegado al máximo de ${SEO_PAGESPEED_DAILY_MANUAL} mediciones al día de este proyecto. Vuelve mañana.`,
+    // Tope por proyecto y día (de España, no 24 horas rodantes): la clave de Google
+    // es de toda la plataforma. Contar y apuntar van bajo un candado del proyecto
+    // para que una ráfaga de peticiones no pase del tope.
+    const since = zonedDayStart(madridToday());
+    await this.admin.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`seo-psi:${projectId}`}))`;
+      const today = await tx.seoPageSpeedRun.count({
+        where: { projectId, trigger: 'manual', createdAt: { gte: since } },
       });
-    }
-    await this.enqueue(
-      t.project.tenantId,
-      projectId,
-      t.domain.id,
-      [t.url],
-      strategies,
-      'manual',
-      actor,
-    );
+      if (today + strategies.length > SEO_PAGESPEED_DAILY_MANUAL) {
+        throw new BadRequestException({
+          code: 'seo_pagespeed_daily_limit',
+          message: `Has llegado al máximo de ${SEO_PAGESPEED_DAILY_MANUAL} mediciones al día de este proyecto. Vuelve mañana.`,
+        });
+      }
+      await this.enqueue(
+        t.project.tenantId,
+        projectId,
+        t.domain.id,
+        [t.url],
+        strategies,
+        'manual',
+        actor,
+        tx,
+      );
+    });
     const rows = await this.admin.seoPageSpeedRun.findMany({
       where: {
         projectId,
@@ -166,6 +174,7 @@ export class SeoPageSpeedService {
     strategies: SeoPageSpeedStrategy[],
     trigger: SeoTechnicalTrigger,
     actor: SeoActor = {},
+    client: Pick<Prisma.TransactionClient, 'seoPageSpeedRun'> = this.admin,
   ): Promise<number> {
     const data = urls.flatMap((url) =>
       strategies.map((strategy) => ({
@@ -182,7 +191,7 @@ export class SeoPageSpeedService {
     );
     if (data.length === 0) return 0;
     // Una URL y estrategia que ya espera no se duplica (índice parcial).
-    const res = await this.admin.seoPageSpeedRun.createMany({ data, skipDuplicates: true });
+    const res = await client.seoPageSpeedRun.createMany({ data, skipDuplicates: true });
     return res.count;
   }
 

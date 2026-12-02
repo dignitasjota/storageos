@@ -268,6 +268,22 @@ export function sistrixWeekStart(at: Date = new Date()): string {
   return addDays(p.date, -p.weekday);
 }
 
+/** Cuándo empieza la semana de créditos siguiente (lunes 00:05 de Madrid). */
+export function sistrixNextWeekAt(at: Date = new Date()): Date {
+  return madridInstant(addDays(sistrixWeekStart(at), 7), 0, 5);
+}
+
+/**
+ * ¿El error de `credits` es de la clave (no se reintenta cada hora) o de otra
+ * cosa (un fallo de SISTRIX, una respuesta rara: se reintenta más tarde)?
+ */
+export function sistrixKeyRejected(code: string | null, message: string): boolean {
+  if (code && /key|auth|401|403/i.test(code)) return true;
+  return /api.?key|clave|unauthori[sz]ed|not (valid|authorized)|invalid key|forbidden/i.test(
+    message,
+  );
+}
+
 // ------------------------------------------------------------------ esquemas
 
 const frequencies = z.object(

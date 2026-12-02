@@ -212,7 +212,8 @@ function Evolution({ scope }: { scope: ImprovementScope }) {
       })),
     [evo.data],
   );
-  const rows = keywords.data ?? [];
+  // Solo las palabras que se siguen: las inactivas no tienen muestras nuevas.
+  const rows = (keywords.data ?? []).filter((k) => k.isActive);
   return (
     <div className="space-y-3">
       <div className="grid gap-2 sm:grid-cols-2">
@@ -249,6 +250,8 @@ function Evolution({ scope }: { scope: ImprovementScope }) {
         </p>
       ) : evo.isError ? (
         <SectionError onRetry={() => void evo.refetch()} />
+      ) : evo.isLoading || !evo.data ? (
+        <p className="text-sm text-muted-foreground">Cargando…</p>
       ) : chart.length === 0 || chart.every((c) => c.rival === null && c.mine === null) ? (
         <p className="text-sm text-muted-foreground">
           Ninguno de los dos sale en las muestras guardadas.
@@ -319,7 +322,7 @@ function Evolution({ scope }: { scope: ImprovementScope }) {
 export function SeoCompetitionPanel({ scope }: { scope: ImprovementScope }) {
   const [tab, setTab] = useState<'movers' | 'groups' | 'evolution'>('movers');
   const tabs = [
-    { id: 'movers', label: 'Esta semana' },
+    { id: 'movers', label: 'Últimos cambios' },
     { id: 'groups', label: 'Por grupo de palabras' },
     { id: 'evolution', label: 'Evolución' },
   ] as const;
