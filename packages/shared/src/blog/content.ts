@@ -18,6 +18,14 @@
  *   `todos` o el slug de un local), `[[reservar: Botón | <id del tamaño> | <local|todos>]]`,
  *   `[[cupon: CODIGO]]`, `[[contactar]]` o `[[contactar: <local>]]` y
  *   `[[formulario]]` o `[[formulario: Título]]`.
+ *
+ * El blog de trasteros.pro (`site: 'platform'`) usa la misma sintaxis con sus
+ * propios destinos y bloques: los enlaces son rutas de la web (`/precios`,
+ * `/register`…) o externos; la tarjeta enseña el precio «desde» de los planes
+ * (`todos` = el plan más barato o el slug de un plan); `[[alta: Botón | plan]]`
+ * lleva al registro con ese plan; `[[planes]]` y `[[calculadora]]` (la de
+ * rentabilidad) son sus widgets; no hay `reservar`, `contactar`, `tamanos` ni
+ * `locales`.
  */
 
 import { toEmbedVideoUrl } from '../web/embeds';
@@ -71,6 +79,28 @@ export function isExternalHref(href: string | null | undefined): boolean {
   return !!href && /^https?:\/\//i.test(href);
 }
 
+/** Blog del negocio (su web) o de trasteros.pro (la plataforma). */
+export type BlogSite = 'tenant' | 'platform';
+
+export interface BlogContentOptions {
+  /** Por defecto, el blog del negocio. */
+  site?: BlogSite;
+}
+
+/** Ruta de la propia web (`/precios`, `/#contacto`, `/funcionalidades/x`); nunca `//otra-web`. */
+const SITE_PATH_RE = /^\/(?![/\\])[A-Za-z0-9\-._~/?#=&%+]*$/;
+
+/** Ruta interna de trasteros.pro aceptada en un enlace, botón o tarjeta. */
+export function isSitePathHref(href: string | null | undefined): boolean {
+  return !!href && href.length <= 300 && SITE_PATH_RE.test(href);
+}
+
+/** Destino válido de un botón o una tarjeta según el blog. */
+export function isBlogCtaHref(href: string | null | undefined, site: BlogSite = 'tenant'): boolean {
+  if (isExternalHref(href)) return true;
+  return site === 'platform' ? isSitePathHref(href) : !!parseWebLink(href);
+}
+
 export const BLOG_WIDGETS = ['calculadora', 'tamanos', 'locales'] as const;
 export type BlogWidget = (typeof BLOG_WIDGETS)[number];
 
@@ -80,10 +110,22 @@ export const BLOG_WIDGET_LABELS: Record<BlogWidget, string> = {
   locales: 'Locales',
 };
 
+/** Widgets del blog de trasteros.pro: la calculadora de rentabilidad y la tabla de planes. */
+export const PLATFORM_BLOG_WIDGETS = ['calculadora', 'planes'] as const;
+export type PlatformBlogWidget = (typeof PLATFORM_BLOG_WIDGETS)[number];
+
+export const PLATFORM_BLOG_WIDGET_LABELS: Record<PlatformBlogWidget, string> = {
+  calculadora: 'Calculadora de rentabilidad',
+  planes: 'Planes y precios',
+};
+
 export type BlogContentBlock =
   | { type: 'markdown'; text: string }
   | { type: 'button'; label: string; href: string }
   | { type: 'widget'; widget: BlogWidget }
+  | { type: 'platform_widget'; widget: PlatformBlogWidget }
+  /** Alta en TrasterOS con un plan elegido (solo en el blog de trasteros.pro). */
+  | { type: 'signup'; label: string; plan: string | null }
   | { type: 'comparison'; columns: BlogComparisonColumn[] }
   /** `url` es la que escribió el negocio; `embedUrl`, la única que va en el iframe. */
   | { type: 'video'; url: string; embedUrl: string }
@@ -234,12 +276,14 @@ function facilityArg(raw: string | undefined): string | null | undefined {
 }
 
 /** Una línea de llamada a la acción, o null si no lo es o está mal escrita. */
-function parseCtaBlock(name: string, arg: string): BlogCtaBlock | null {
+function parseCtaBlock(name: string, arg: string, site: BlogSite): BlogCtaBlock | null {
   const parts = arg.split('|').map((x) => x.trim());
+  // En trasteros.pro no hay locales ni tamaños que reservar ni contacto del negocio.
+  if (site === 'platform' && (name === 'reservar' || name === 'contactar')) return null;
   switch (name) {
     case 'tarjeta': {
       const [title = '', text = '', label = '', href = '', price = ''] = parts;
-      if (!title || !label || !(parseWebLink(href) || isExternalHref(href))) return null;
+      if (!title || !label || !isBlogCtaHref(href, site)) return null;
       const p = price.toLowerCase();
       const priceScope =
         !p || p === 'no' ? null : p === 'todos' ? '*' : SLUG_RE.test(p) ? p : undefined;
@@ -285,12 +329,32 @@ function widgetName(name: string): BlogWidget | null {
   return (BLOG_WIDGETS as readonly string[]).includes(n) ? (n as BlogWidget) : null;
 }
 
+function platformWidgetName(name: string): PlatformBlogWidget | null {
+  const n = name.toLowerCase();
+  return (PLATFORM_BLOG_WIDGETS as readonly string[]).includes(n)
+    ? (n as PlatformBlogWidget)
+    : null;
+}
+
+/** `[[alta: Botón | plan]]` (plan vacío o `todos`: sin plan elegido). */
+function parseSignupBlock(arg: string): BlogContentBlock | null {
+  const [label = '', plan = ''] = arg.split('|').map((x) => x.trim());
+  const p = plan.toLowerCase();
+  if (!label) return null;
+  if (p && p !== 'todos' && !SLUG_RE.test(p)) return null;
+  return { type: 'signup', label: label.slice(0, 60), plan: p && p !== 'todos' ? p : null };
+}
+
 /**
  * Parte el Markdown en trozos de texto, botones y widgets. Un bloque solo
  * cuenta en una línea propia (fuera de bloques de código); si está mal
  * escrito se queda como texto.
  */
-export function splitBlogContent(markdown: string): BlogContentBlock[] {
+export function splitBlogContent(
+  markdown: string,
+  opts: BlogContentOptions = {},
+): BlogContentBlock[] {
+  const site: BlogSite = opts.site ?? 'tenant';
   const out: BlogContentBlock[] = [];
   let buffer: string[] = [];
   let inFence = false;
@@ -347,14 +411,21 @@ export function splitBlogContent(markdown: string): BlogContentBlock[] {
       const arg = m[2] ?? '';
       if (name === 'boton' || name === 'botón') {
         const [label, href] = arg.split('|').map((x) => x.trim());
-        if (label && href && (parseWebLink(href) || isExternalHref(href))) {
+        if (label && href && isBlogCtaHref(href, site)) {
           flush();
           out.push({ type: 'button', label: label.slice(0, 80), href });
           continue;
         }
-      } else if (parseCtaBlock(name, arg)) {
+      } else if (site === 'platform' && name === 'alta') {
+        const signup = parseSignupBlock(arg);
+        if (signup) {
+          flush();
+          out.push(signup);
+          continue;
+        }
+      } else if (parseCtaBlock(name, arg, site)) {
         flush();
-        out.push(parseCtaBlock(name, arg)!);
+        out.push(parseCtaBlock(name, arg, site)!);
         continue;
       } else if (name === 'video' || name === 'vídeo') {
         const url = arg.trim();
@@ -362,6 +433,13 @@ export function splitBlogContent(markdown: string): BlogContentBlock[] {
         if (embedUrl) {
           flush();
           out.push({ type: 'video', url: url.slice(0, 500), embedUrl });
+          continue;
+        }
+      } else if (site === 'platform') {
+        const widget = platformWidgetName(name);
+        if (widget && !arg) {
+          flush();
+          out.push({ type: 'platform_widget', widget });
           continue;
         }
       } else {
@@ -383,8 +461,16 @@ export function buttonBlock(label: string, href: string): string {
   return `[[boton: ${label.replace(/[|\]]/g, '').trim()} | ${href}]]`;
 }
 
-export function widgetBlock(widget: BlogWidget): string {
+export function widgetBlock(widget: BlogWidget | PlatformBlogWidget): string {
   return `[[${widget}]]`;
+}
+
+/** Botón de alta en TrasterOS (blog de trasteros.pro), con un plan o sin él. */
+export function signupBlock(label: string, plan: string | null): string {
+  return `[[alta: ${label
+    .replace(/[|\]\n]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()} | ${plan ?? 'todos'}]]`;
 }
 
 /** Texto de una comparativa para el Markdown (quita los `|` de los textos). */
@@ -422,8 +508,10 @@ export function ctaBlock(block: BlogCtaBlock): string {
 }
 
 /** Códigos de cupón que se anuncian en una entrada (para comprobar cuáles valen). */
-export function blogCouponCodes(markdown: string): string[] {
-  const codes = splitBlogContent(markdown).flatMap((b) => (b.type === 'coupon' ? [b.code] : []));
+export function blogCouponCodes(markdown: string, opts: BlogContentOptions = {}): string[] {
+  const codes = splitBlogContent(markdown, opts).flatMap((b) =>
+    b.type === 'coupon' ? [b.code] : [],
+  );
   return [...new Set(codes)].slice(0, 10);
 }
 
@@ -461,8 +549,8 @@ export function calloutBlock(kind: BlogCalloutKind, text: string): string {
 }
 
 /** Preguntas de todos los bloques `[[preguntas]]` de una entrada (para el `FAQPage`). */
-export function blogFaqItems(markdown: string): BlogFaqItem[] {
-  return splitBlogContent(markdown).flatMap((b) => (b.type === 'faq' ? b.items : []));
+export function blogFaqItems(markdown: string, opts: BlogContentOptions = {}): BlogFaqItem[] {
+  return splitBlogContent(markdown, opts).flatMap((b) => (b.type === 'faq' ? b.items : []));
 }
 
 /** Nombre de fichero para Google: sin tildes, minúsculas y guiones, sin extensión. */

@@ -1,7 +1,9 @@
 import { z } from 'zod';
 
+import { isBlogCtaHref } from '../blog/content';
 import { BLOG_CATEGORY_MAX_LENGTH, BLOG_MAX_CATEGORIES, blogCategorySlug } from '../blog/meta';
 
+import type { PublicBlogCouponDto } from '../blog/cta';
 import type { SitemapUrl } from '../web/sitemap-xml';
 
 /**
@@ -23,6 +25,8 @@ export interface PlatformBlogPostDto {
   authorName: string | null;
   /** Categorías (hasta 3), en el orden en que se escribieron. */
   categories: string[];
+  /** Índice «En este artículo» al principio (si tiene 3 subtítulos o más). */
+  showToc: boolean;
   isPublished: boolean;
   publishedAt: string | null;
   /** Publicación programada (fecha y hora futuras), o null. */
@@ -62,6 +66,12 @@ export interface PublicPlatformBlogPostDto extends PublicPlatformBlogPostSummary
   seoTitle: string | null;
   seoDescription: string | null;
   related: PublicPlatformBlogPostSummaryDto[];
+  /** Índice de subtítulos al principio (falta si el API es anterior: se enseña). */
+  showToc?: boolean;
+  /** Cupones de la entrada que se pueden usar ahora (los demás no se enseñan). */
+  coupons?: PublicBlogCouponDto[];
+  /** Llamada a la acción final y barra del móvil (faltan si el API es anterior). */
+  blogSettings?: PlatformBlogSettings;
   /** true solo en la vista previa del panel (la página va con `noindex`). */
   preview?: boolean;
   /** Solo en la vista previa: si ya está publicada, programada o en borrador. */
@@ -91,6 +101,8 @@ export const CreatePlatformBlogPostSchema = z.object({
     )
     .max(BLOG_MAX_CATEGORIES, `Máximo ${BLOG_MAX_CATEGORIES} categorías`)
     .optional(),
+  /** Enseñar el índice de subtítulos (por defecto, sí). */
+  showToc: z.boolean().optional(),
   isPublished: z.boolean().optional(),
   /**
    * Programar la publicación (instante futuro, con zona). La entrada queda en
@@ -122,6 +134,77 @@ export const SetPlatformBlogCoverSchema = z.object({
   coverImageKey: z.string().min(1).max(300).nullable(),
 });
 export type SetPlatformBlogCoverInput = z.infer<typeof SetPlatformBlogCoverSchema>;
+
+// ── Llamadas a la acción del blog de trasteros.pro ──────────────────────────
+
+const platformCtaHref = z
+  .string()
+  .trim()
+  .max(300)
+  .refine(
+    (v) => isBlogCtaHref(v, 'platform'),
+    'Destino no válido (una ruta como /register o https://…)',
+  );
+
+/** Tarjeta que sale al final de todas las entradas (si no acaban ya en una). */
+export const PlatformBlogEndCtaSchema = z.object({
+  enabled: z.boolean(),
+  title: z.string().trim().min(1, 'Obligatorio').max(120),
+  text: z.string().trim().max(300),
+  buttonLabel: z.string().trim().min(1, 'Obligatorio').max(60),
+  href: platformCtaHref,
+});
+export type PlatformBlogEndCta = z.infer<typeof PlatformBlogEndCtaSchema>;
+
+export const PlatformBlogSettingsSchema = z.object({
+  endCta: PlatformBlogEndCtaSchema,
+  /** Barra fija abajo en el móvil («Probar gratis» y «Pedir demo») al bajar por la entrada. */
+  mobileBar: z.boolean(),
+});
+export type PlatformBlogSettings = z.infer<typeof PlatformBlogSettingsSchema>;
+
+export const DEFAULT_PLATFORM_BLOG_SETTINGS: PlatformBlogSettings = {
+  endCta: {
+    enabled: true,
+    title: 'Prueba TrasterOS 30 días gratis',
+    text: 'Reserva online, contratos con firma electrónica, cobros automáticos y facturación Veri*Factu en un solo programa. Sin tarjeta ni permanencia.',
+    buttonLabel: 'Probar gratis',
+    href: '/register',
+  },
+  // Apagada hasta que se active: cambia el aspecto de las entradas en el móvil.
+  mobileBar: false,
+};
+
+/** Ajustes guardados (jsonb) → completos; lo que falte o no valga, el de por defecto. */
+export function parsePlatformBlogSettings(raw: unknown): PlatformBlogSettings {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const end = PlatformBlogEndCtaSchema.safeParse({
+    ...DEFAULT_PLATFORM_BLOG_SETTINGS.endCta,
+    ...((r.endCta && typeof r.endCta === 'object' ? r.endCta : {}) as object),
+  });
+  return {
+    endCta: end.success ? end.data : DEFAULT_PLATFORM_BLOG_SETTINGS.endCta,
+    mobileBar:
+      typeof r.mobileBar === 'boolean' ? r.mobileBar : DEFAULT_PLATFORM_BLOG_SETTINGS.mobileBar,
+  };
+}
+
+/** Lo que ha traído una entrada del blog de trasteros.pro en un periodo. */
+export interface PlatformBlogPostStatsDto {
+  postId: string;
+  slug: string;
+  /** Clics en sus llamadas a la acción (medición propia, sin datos personales). */
+  ctaClicks: number;
+  /** Formularios (blog, demo, contacto, calculadora) que salieron de la entrada. */
+  leads: number;
+  /** Cuentas creadas que salieron de la entrada. */
+  signups: number;
+}
+
+export interface PlatformBlogStatsDto {
+  days: number;
+  posts: PlatformBlogPostStatsDto[];
+}
 
 /** Minutos de lectura (unas 200 palabras por minuto, mínimo uno). */
 export function readingMinutes(markdown: string): number {
