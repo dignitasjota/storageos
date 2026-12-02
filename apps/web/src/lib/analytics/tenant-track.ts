@@ -15,8 +15,26 @@ type Gtag = (...args: unknown[]) => void;
  */
 let tenantAnalyticsOn = false;
 
+/**
+ * Eventos con `wait` que salieron antes de que el visitante diera permiso
+ * (el aviso de cookies sigue abierto): se mandan si acepta estando en la
+ * página y se descartan si elige «Solo necesarias».
+ */
+let pending: (() => void)[] = [];
+const MAX_PENDING = 10;
+
 export function setTenantAnalyticsActive(on: boolean): void {
   tenantAnalyticsOn = on;
+  if (on && pending.length > 0) {
+    const queued = pending;
+    pending = [];
+    for (const send of queued) send();
+  }
+}
+
+/** Eligió «Solo necesarias»: lo que esperaba su permiso no se manda. */
+export function discardPendingTenantEvents(): void {
+  pending = [];
 }
 
 function gtagOf(): Gtag | undefined {
@@ -35,7 +53,9 @@ const WAIT_STEPS = 20;
  * teléfonos) y la página va sin enlaces secretos ni datos personales.
  *
  * `wait`: para los eventos que salen al cargar (disponibilidad vista, pago
- * completado), espera unos segundos a que cargue GA4; si no llega, se descarta.
+ * completado), espera unos segundos a que cargue GA4. Si el visitante aún no
+ * ha elegido en el aviso de cookies, el evento espera a que acepte (mientras
+ * siga en la página); si elige «Solo necesarias», se descarta.
  */
 export function trackEvent(
   name: string,
@@ -56,7 +76,17 @@ export function trackEvent(
       gtag('event', name, payload);
       return;
     }
-    if (!opts.wait || ++tries > WAIT_STEPS) return;
+    if (!opts.wait) return;
+    if (!tenantAnalyticsOn) {
+      // Sin permiso todavía: espera a que lo dé (o se descarta).
+      if (pending.length < MAX_PENDING) {
+        tries = 0;
+        pending.push(send);
+      }
+      return;
+    }
+    // Con permiso, a que termine de cargar `gtag.js`.
+    if (++tries > WAIT_STEPS) return;
     window.setTimeout(send, WAIT_STEP_MS);
   };
   send();

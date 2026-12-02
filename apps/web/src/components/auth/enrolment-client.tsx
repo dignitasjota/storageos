@@ -22,6 +22,7 @@ import {
   FormMessage,
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
+import { navigateOutOfMeasurement } from '@/lib/analytics/ga-guard';
 import { ApiError } from '@/lib/auth/api';
 import { useEnrol2faRequiredSetup, useEnrol2faRequiredVerify } from '@/lib/two-factor/hooks';
 
@@ -134,7 +135,7 @@ export function EnrolmentClient({ enrolmentToken }: EnrolmentClientProps) {
   }
 
   function handleFinish() {
-    router.replace('/dashboard');
+    navigateOutOfMeasurement(router, '/dashboard');
   }
 
   if (tokenInvalid) {
