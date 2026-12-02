@@ -69,13 +69,13 @@ describe('robots.txt no bloquea nada que lleve noindex (B2 / D5)', () => {
   it('robots de la plataforma: solo bloquea la API cuando está indexable', () => {
     const rules = platformRobotsRules(true);
     expect(rules.disallow).toEqual(['/api/']);
-    expect(rules.allow).toEqual(['/', '/s/']);
+    expect(rules.allow).toEqual(['/']);
   });
 
-  it('robots de la plataforma apagada: bloquea la raíz y deja /s/', () => {
+  it('robots de la plataforma apagada: bloquea todo salvo la portada (lee su noindex) y /s/', () => {
     const rules = platformRobotsRules(false);
     expect(rules.disallow).toEqual(['/', '/api/']);
-    expect(rules.allow).toEqual(['/s/']);
+    expect(rules.allow).toEqual(['/$', '/s/']);
   });
 
   it('robots del dominio propio: ninguna ruta con noindex en Disallow', () => {

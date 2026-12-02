@@ -2,6 +2,7 @@ import {
   LANDING_SECTION_PATHS,
   renderSitemap,
   tenantPageTranslated,
+  withLanguageUrls,
   type SitemapUrl,
 } from '@storageos/shared';
 
@@ -10,8 +11,9 @@ import { tenantSeoEntry, tenantSeoLanding } from '../shared';
 /**
  * sitemap.xml del dominio propio de un tenant: su portada, precios, contacto,
  * sus locales y su blog con las direcciones de su dominio (ver `shared.ts`).
- * Solo lleva la versión inglesa (`hreflang`) de lo que está traducido (D6): el
- * blog y las páginas de zona con texto propio del negocio, sin ella.
+ * Solo lleva la versión inglesa de lo que está traducido (D6): el blog y las
+ * páginas de zona con texto propio del negocio, sin ella. Cada versión inglesa
+ * es una entrada propia, con sus `hreflang` (Google pide una por idioma).
  *
  * `lastmod` (SEO web M11): la fecha en que cambió lo que enseña cada página,
  * que calcula el API (`entry.lastmods`). No se usa la del despliegue: cambiaría
@@ -78,11 +80,11 @@ export async function GET(
       priority: 0.5,
     })),
   ];
-  const body = renderSitemap(urls);
+  const body = renderSitemap(withLanguageUrls(urls));
   return new Response(body, {
     headers: {
       'Content-Type': 'application/xml; charset=utf-8',
-      'Cache-Control': 'public, max-age=3600',
+      'Cache-Control': 'public, max-age=300',
     },
   });
 }

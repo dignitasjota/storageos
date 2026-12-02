@@ -119,18 +119,28 @@ export class LandingService {
       where: { slug },
       select: { id: true, deletedAt: true },
     });
-    if (!tenant || tenant.deletedAt || !(await this.hasWebPremium(tenant.id))) {
-      throw new NotFoundException({ code: 'promo_not_available', message: 'No encontrado' });
+    // «No existe» (`promo_not_found`: la web da 404) no es lo mismo que «existe
+    // pero ya no se sirve» (`promo_not_available`: la web lleva a la portada).
+    // Antes, sin Web Premium, cualquier dirección inventada llevaba a la portada
+    // con un 307 y Google la trataba como un 404 encubierto.
+    if (!tenant || tenant.deletedAt) {
+      throw new NotFoundException({ code: 'promo_not_found', message: 'No encontrado' });
     }
     const promo = await this.admin.promoLanding.findUnique({
       where: { tenantId_slug: { tenantId: tenant.id, slug: promoSlug.toLowerCase() } },
       include: { coupon: true },
     });
-    if (!promo) await this.throwIfPromoMoved(tenant.id, promoSlug.toLowerCase());
+    if (!promo) {
+      await this.throwIfPromoMoved(tenant.id, promoSlug.toLowerCase());
+      throw new NotFoundException({ code: 'promo_not_found', message: 'No encontrado' });
+    }
     // Por la dirección corta (`/<nombre>`) solo valen las landings que la tienen
     // activada; el resto de direcciones de un segmento son otras páginas.
-    if (viaShortPath && !promo?.shortPath) {
+    if (viaShortPath && !promo.shortPath) {
       throw new NotFoundException({ code: 'promo_not_found', message: 'No encontrado' });
+    }
+    if (!(await this.hasWebPremium(tenant.id))) {
+      throw new NotFoundException({ code: 'promo_not_available', message: 'No encontrado' });
     }
     // Un enlace de vista previa abre también los borradores (y fuera de fechas).
     const preview =
@@ -140,7 +150,7 @@ export class LandingService {
         promoPreviewKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true })),
         previewToken,
       ) === promo.id;
-    if (!promo || (!preview && !promoLandingIsLive(promo))) {
+    if (!preview && !promoLandingIsLive(promo)) {
       throw new NotFoundException({ code: 'promo_not_available', message: 'No encontrado' });
     }
     const now = new Date();
@@ -970,6 +980,7 @@ export class LandingService {
         deletedAt: true,
         customDomain: true,
         customDomainVerifiedAt: true,
+        subdomainReadyAt: true,
       },
     });
     if (!tenant || tenant.deletedAt) return RESOLVE_SUBDOMAIN_NOT_FOUND;
@@ -987,6 +998,9 @@ export class LandingService {
       tenantSlug: name,
       redirectHost,
       serves: subdomainServesWeb({ webPublished: webPublished(readiness), status: tenant.status }),
+      // Proxy Host y certificado hechos (panel admin → Subdominios). Hasta
+      // entonces `/s/<slug>` no redirige al subdominio.
+      ready: tenant.subdomainReadyAt !== null,
     };
   }
 
@@ -1098,12 +1112,18 @@ export class LandingService {
     }
   }
 
-  async sitemap(): Promise<PublicSitemapDto> {
+  /**
+   * `onlySlug`: solo ese negocio (el `sitemap.xml` de su dominio propio, que no
+   * tiene que esperar a que se recalcule el de todos: SEO web, menor 6).
+   */
+  async sitemap(onlySlug?: string): Promise<PublicSitemapDto> {
     // Mismo criterio que la web (`decideWebIndexing`): publicada (cuenta verificada
     // y local activo), modo no «off» y, en automático, negocio activo o en prueba y
     // no demo. Con el modo automático, el resultado es el de siempre.
+    const only = onlySlug?.trim().toLowerCase();
     const candidates = await this.admin.tenant.findMany({
       where: {
+        ...(only ? { slug: only } : {}),
         deletedAt: null,
         webIndexing: { not: 'off' },
         users: { some: { emailVerifiedAt: { not: null } } },
@@ -1138,10 +1158,11 @@ export class LandingService {
         }).inSitemap,
     );
     if (tenants.length === 0) return { entries: [] };
+    const scope = only ? { tenantId: { in: tenants.map((t) => t.id) } } : {};
 
     const [facilities, blogPosts, promos] = await Promise.all([
       this.admin.facility.findMany({
-        where: { deletedAt: null, isActive: true },
+        where: { ...scope, deletedAt: null, isActive: true },
         select: {
           id: true,
           publicSlug: true,
@@ -1152,11 +1173,11 @@ export class LandingService {
         },
       }),
       this.admin.blogPost.findMany({
-        where: { isPublished: true },
+        where: { ...scope, isPublished: true },
         select: { slug: true, updatedAt: true, tenantId: true, tenant: { select: { slug: true } } },
       }),
       this.admin.promoLanding.findMany({
-        where: { indexable: true, isActive: true },
+        where: { ...scope, indexable: true, isActive: true },
         select: {
           slug: true,
           shortPath: true,

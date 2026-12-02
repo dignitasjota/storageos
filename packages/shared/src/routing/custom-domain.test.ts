@@ -36,7 +36,7 @@ describe('resolveCustomDomainRoute', () => {
       action: 'rewrite',
       path: '/s/garcia/l/en/blog/mudanza',
     });
-    expect(r('/l/en/a/b')).toEqual({ action: 'next' });
+    expect(r('/l/en/a/b')).toEqual({ action: 'rewrite', path: '/s/garcia/l/en/a/b' });
   });
 
   it('raíz → reescribe a la landing del tenant', () => {
@@ -176,8 +176,21 @@ describe('resolveCustomDomainRoute', () => {
     }
   });
 
-  it('rutas multi-segmento no reconocidas pasan tal cual', () => {
-    expect(resolveCustomDomainRoute('/algo/profundo/aqui', SLUG)).toEqual({ action: 'next' });
+  it('rutas multi-segmento no reconocidas: 404 del negocio, nunca una página de la plataforma', () => {
+    expect(resolveCustomDomainRoute('/algo/profundo/aqui', SLUG)).toEqual({
+      action: 'rewrite',
+      path: '/s/garcia/algo/profundo/aqui',
+    });
+    // Páginas de TrasterOS que antes se pintaban bajo el dominio del cliente.
+    for (const p of [
+      '/funcionalidades/control-de-accesos',
+      '/soluciones/operadores-self-storage',
+      '/tenant-site/otro/pagina',
+      '/tenant-seo/otro/sitemap',
+    ]) {
+      const route = resolveCustomDomainRoute(p, SLUG);
+      expect(route).toEqual({ action: 'rewrite', path: `/s/garcia${p}` });
+    }
   });
 
   it('RESERVED_FACILITY_SLUGS: los que vienen de un prefijo real nunca resuelven como página de local', () => {

@@ -84,10 +84,11 @@ export class LandingController {
 
   // `sitemap` y `resolve-domain` se declaran antes que `:slug` para que el
   // param no los capture.
+  // `?slug=`: solo ese negocio (el `sitemap.xml` y el `robots.txt` de su dominio propio).
   @Get('sitemap')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
-  sitemap(): Promise<PublicSitemapDto> {
-    return this.landing.sitemap();
+  sitemap(@Query('slug') slug?: string): Promise<PublicSitemapDto> {
+    return this.landing.sitemap(slug || undefined);
   }
 
   /** Resolución dominio propio → tenant, que consume el middleware del web. */

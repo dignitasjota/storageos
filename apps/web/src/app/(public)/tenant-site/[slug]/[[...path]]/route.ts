@@ -158,6 +158,8 @@ function pinnedLookup(address: string, family: number): LookupFunction {
 interface ProxiedResponse {
   status: number;
   contentType: string | null;
+  /** `Location` de una redirección del upstream. */
+  location: string | null;
   body: Buffer;
 }
 
@@ -215,6 +217,7 @@ function fetchPinned(
             contentType: Array.isArray(contentTypeHeader)
               ? (contentTypeHeader[0] ?? null)
               : (contentTypeHeader ?? null),
+            location: res.headers.location ?? null,
             body: Buffer.concat(chunks),
           });
         });
@@ -234,6 +237,33 @@ function notAvailable(status: number): NextResponse {
   });
 }
 
+/** Saltos de redirección del upstream que se siguen por dentro (solo «añade la barra final»). */
+const MAX_INTERNAL_HOPS = 3;
+
+/**
+ * Ruta de nuestro dominio que corresponde a una URL del upstream, o null si la
+ * URL es de otro sitio o queda fuera de la ruta base de la web externa. Sin la
+ * barra final: Next la quita con un 308 y entraríamos en bucle con una web
+ * (WordPress) que la añade.
+ */
+function ownPathFor(target: URL, base: URL): string | null {
+  if (target.hostname.toLowerCase() !== base.hostname.toLowerCase()) return null;
+  const basePath = base.pathname.endsWith('/') ? base.pathname : `${base.pathname}/`;
+  const full = target.pathname.endsWith('/') ? target.pathname : `${target.pathname}/`;
+  if (!full.startsWith(basePath)) return null;
+  const rest = target.pathname.slice(basePath.length - 1).replace(/\/+$/, '');
+  return rest === '' ? '/' : rest;
+}
+
+/** ¿Solo cambia la barra final? (`/pagina` → `/pagina/`). */
+function onlyTrailingSlash(from: URL, to: URL): boolean {
+  return (
+    from.hostname.toLowerCase() === to.hostname.toLowerCase() &&
+    from.pathname.replace(/\/+$/, '') === to.pathname.replace(/\/+$/, '') &&
+    from.search === to.search
+  );
+}
+
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ slug: string; path?: string[] }> },
@@ -242,6 +272,11 @@ export async function GET(
 
   // Petición que ya viene de este proxy: la web externa apunta a nosotros.
   if (req.headers.get(PROXY_HOP_HEADER)) return notAvailable(508);
+
+  // Solo se sirve en el dominio propio de ESE negocio: el middleware reescribe
+  // aquí con su cabecera. Pedido directamente (en trasteros.pro o en el dominio
+  // de otro negocio), no existe.
+  if (req.headers.get('x-storageos-tenant-slug') !== slug) return notAvailable(404);
 
   const site = await fetchExternalSite(slug);
   if (!site) return notAvailable(404);
@@ -269,19 +304,53 @@ export async function GET(
   }
 
   let upstream: ProxiedResponse;
+  let current = upstreamUrl;
   try {
     upstream = await fetchPinned(
-      upstreamUrl,
+      current,
       safe.pinnedAddress,
       safe.pinnedFamily,
       req.headers.get('accept') ?? '*/*',
     );
+    // Una web que solo añade la barra final (lo normal en WordPress): se sigue
+    // por dentro, porque Next quita esa barra antes de llegar aquí.
+    for (let hop = 0; hop < MAX_INTERNAL_HOPS; hop++) {
+      if (upstream.status < 300 || upstream.status >= 400 || !upstream.location) break;
+      const next = new URL(upstream.location, current);
+      if (!onlyTrailingSlash(current, next)) break;
+      current = next;
+      upstream = await fetchPinned(
+        current,
+        safe.pinnedAddress,
+        safe.pinnedFamily,
+        req.headers.get('accept') ?? '*/*',
+      );
+    }
   } catch {
     return notAvailable(502);
   }
 
-  if (upstream.status >= 300 && upstream.status < 400) return notAvailable(502);
-  if (upstream.status < 200 || upstream.status >= 300) return notAvailable(404);
+  if (upstream.status >= 300 && upstream.status < 400) {
+    if (!upstream.location) return notAvailable(502);
+    let target: URL;
+    try {
+      target = new URL(upstream.location, current);
+    } catch {
+      return notAvailable(502);
+    }
+    // Redirección dentro de su web: a la ruta equivalente de su dominio, con el
+    // mismo código (301/302/307/308) para que los buscadores la entiendan.
+    const own = ownPathFor(target, new URL(base));
+    const location = own ? `${own}${target.search}` : target.toString();
+    return new NextResponse(null, {
+      status: upstream.status,
+      headers: { location, 'content-security-policy': SANDBOX_CSP },
+    });
+  }
+  // Un error de su servidor es «no disponible» (5xx: Google vuelve), no «no
+  // existe» (404: Google retira la página).
+  if (upstream.status >= 500) return notAvailable(502);
+  if (upstream.status < 200 || upstream.status >= 300) return notAvailable(upstream.status);
 
   // `Buffer` no es un `BodyInit` válido para TS (`.buffer` puede tipar como
   // `ArrayBuffer | SharedArrayBuffer`) — se copia a un `Uint8Array` plano.

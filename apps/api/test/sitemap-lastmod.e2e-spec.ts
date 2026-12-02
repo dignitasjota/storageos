@@ -137,4 +137,22 @@ describe('lastmod del sitemap de las webs de los negocios (e2e)', () => {
       new Date('2026-03-01').getTime(),
     );
   });
+  it('con ?slug= solo ese negocio, igual que su entrada en el de todos', async () => {
+    const owner = await registerVerifiedUser(app, 'lastmod-one');
+    await createFacilityWithUnits(app, owner.accessToken, { facilityName: 'Uno', unitsCount: 1 });
+    const other = await registerVerifiedUser(app, 'lastmod-other');
+    await createFacilityWithUnits(app, other.accessToken, { facilityName: 'Otro', unitsCount: 1 });
+
+    const all = (await http().get('/public/landing/sitemap')).body.entries.find(
+      (e: PublicSitemapEntryDto) => e.tenantSlug === owner.slug,
+    );
+    const one = await http().get('/public/landing/sitemap').query({ slug: owner.slug });
+    expect(one.status).toBe(200);
+    expect(one.body.entries).toHaveLength(1);
+    expect(one.body.entries[0]).toEqual(all);
+
+    // Un negocio que no existe o no va al sitemap: lista vacía.
+    const none = await http().get('/public/landing/sitemap').query({ slug: 'no-existe-zz' });
+    expect(none.body.entries).toEqual([]);
+  });
 });

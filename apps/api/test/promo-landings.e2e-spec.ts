@@ -181,7 +181,19 @@ describe('Landings de promoción (e2e)', () => {
     expect(pub.body.promo.coupon).toBeNull();
 
     await setTenantFeatureOverride(owner.slug, 'web_premium', false);
-    expect((await http().get(`/public/landing/${owner.slug}/promo/local-nuevo`)).status).toBe(404);
+    const gone = await http().get(`/public/landing/${owner.slug}/promo/local-nuevo`);
+    expect(gone.status).toBe(404);
+    // Existe pero ya no se sirve: la web lleva a la portada.
+    expect(gone.body.code).toBe('promo_not_available');
+    // Una dirección que nunca existió es «no existe» (la web da 404, no un 307
+    // a la portada), con o sin Web Premium, también por la dirección corta.
+    for (const query of [{}, { via: 'short' }]) {
+      const missing = await http()
+        .get(`/public/landing/${owner.slug}/promo/no-existe-nunca`)
+        .query(query);
+      expect(missing.status).toBe(404);
+      expect(missing.body.code).toBe('promo_not_found');
+    }
   });
 
   it('enlaces por origen, enlace corto a la landing y visitas', async () => {

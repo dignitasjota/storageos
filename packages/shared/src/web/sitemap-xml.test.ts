@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { latestDate, renderSitemap } from './sitemap-xml';
+import { latestDate, renderSitemap, withLanguageUrls } from './sitemap-xml';
 
 describe('sitemap.xml', () => {
   it('pone los enlaces de idioma después de lastmod, changefreq y priority', () => {
@@ -33,5 +33,29 @@ describe('latestDate', () => {
       '2026-03-01T00:00:00.000Z',
     );
     expect(latestDate([undefined, ''])).toBeUndefined();
+  });
+});
+
+describe('withLanguageUrls', () => {
+  it('añade una entrada propia por cada versión en otro idioma, con los mismos hreflang', () => {
+    const urls = withLanguageUrls([
+      {
+        loc: 'https://x.es/precios',
+        lastmod: '2026-11-01',
+        priority: 0.8,
+        alternates: { es: 'https://x.es/precios', en: 'https://x.es/l/en/precios' },
+      },
+      { loc: 'https://x.es/blog/a', lastmod: '2026-11-02' },
+    ]);
+    expect(urls.map((u) => u.loc)).toEqual([
+      'https://x.es/precios',
+      'https://x.es/l/en/precios',
+      'https://x.es/blog/a',
+    ]);
+    expect(urls[1]).toMatchObject({
+      lastmod: '2026-11-01',
+      priority: 0.8,
+      alternates: { es: 'https://x.es/precios', en: 'https://x.es/l/en/precios' },
+    });
   });
 });

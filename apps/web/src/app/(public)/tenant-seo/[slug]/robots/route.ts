@@ -17,7 +17,7 @@ export async function GET(
   return new Response(tenantRobotsTxt(`https://${entry.customDomain}/sitemap.xml`), {
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': 'public, max-age=3600',
+      'Cache-Control': 'public, max-age=300',
     },
   });
 }

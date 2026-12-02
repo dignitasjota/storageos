@@ -1,3 +1,4 @@
+import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 
 import { buildFacilityMetadata, FacilityPageBody } from '../../../[facility]/facility-shared';
@@ -28,5 +29,15 @@ export default async function FacilityLandingLocalePage({
   // El idioma por defecto ya vive en la ruta desnuda `/s/[slug]/[facility]` —
   // evita contenido duplicado indexable en `/l/es/[facility]`.
   if (locale === DEFAULT_PUBLIC_WEB_LOCALE) await redirectToDefaultLocale(slug, `/${facility}`);
-  return <FacilityPageBody slug={slug} facilitySlug={facility} locale={locale} />;
+  // Por su dominio propio o subdominio: la dirección antigua de un local
+  // redirige a la nueva de ese mismo host en un salto (no vía `/s/<slug>`).
+  const onCustomDomain = (await headers()).get('x-storageos-tenant-slug') === slug;
+  return (
+    <FacilityPageBody
+      slug={slug}
+      facilitySlug={facility}
+      locale={locale}
+      onCustomDomain={onCustomDomain}
+    />
+  );
 }
