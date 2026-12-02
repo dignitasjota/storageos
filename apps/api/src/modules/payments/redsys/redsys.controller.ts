@@ -116,8 +116,11 @@ export class RedsysController {
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() body: RedsysRedirectBody,
   ): Promise<RedsysRedirectDto> {
+    // Cobro lanzado por el equipo desde el panel: vuelve a la factura (no a la
+    // web del negocio ni cuenta como pago de un cliente en su Google Analytics).
     return this.redsys.createRedirect(user.tenantId, id, {
       ...(body.payMethod ? { payMethod: body.payMethod } : {}),
+      returnTo: 'staff',
     });
   }
 }

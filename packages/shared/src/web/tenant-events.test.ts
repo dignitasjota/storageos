@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  gaCookieDomains,
+  gaCookieNames,
+  measurementNeedsFullLoad,
   safeEventLabel,
+  staffCookieDomain,
+  swapLocaleSuffix,
   tenantAvailabilityParams,
   tenantContactEvent,
   tenantEventParams,
+  tenantPaymentContext,
   tenantPaymentMethod,
   tenantSizeParams,
+  urlHasSecret,
 } from './tenant-events';
 
 describe('eventos de GA4 de la web del negocio', () => {
@@ -54,6 +61,64 @@ describe('eventos de GA4 de la web del negocio', () => {
     expect(safeEventLabel('12345678Z')).toBeUndefined();
     expect(safeEventLabel('Trastero 2x3 de 6 m²')).toBe('Trastero 2x3 de 6 m²');
     expect(safeEventLabel('x'.repeat(150))).toHaveLength(100);
+  });
+
+  it('las medidas y los nombres de landing sí pasan; documentos y cuentas no', () => {
+    expect(safeEventLabel('4.00 - 5.00 m²')).toBe('4.00 - 5.00 m²');
+    expect(safeEventLabel('Trastero 2.5 - 3.75 m2')).toBe('Trastero 2.5 - 3.75 m2');
+    expect(safeEventLabel('XL 10-15-20 m2')).toBe('XL 10-15-20 m2');
+    expect(safeEventLabel('black-friday-2026-11')).toBe('black-friday-2026-11');
+    expect(safeEventLabel('+34 600111222')).toBeUndefined();
+    expect(safeEventLabel('X1234567L')).toBeUndefined();
+    expect(safeEventLabel('mi dni 1234567-Z')).toBeUndefined();
+    expect(safeEventLabel('ES91 2100 0418 4502 0005 1332')).toBeUndefined();
+  });
+
+  it('solo el primer pago de una contratación es una venta', () => {
+    expect(tenantPaymentContext('booking')).toBe('booking');
+    expect(tenantPaymentContext('invoice')).toBe('invoice');
+    expect(tenantPaymentContext(null)).toBe('invoice');
+    expect(tenantPaymentContext('BOOKING')).toBe('invoice');
+  });
+
+  it('carga completa al salir de una página con secreto o entrar en una privada', () => {
+    expect(urlHasSecret('https://g.es/sign/abc')).toBe(true);
+    expect(urlHasSecret('https://g.es/pay/redsys/ok?t=g&Ds_Signature=x')).toBe(true);
+    expect(urlHasSecret('https://g.es/reservar?utm_source=google')).toBe(false);
+    expect(measurementNeedsFullLoad('https://g.es/sign/abc', 'https://g.es/precios')).toBe(true);
+    expect(measurementNeedsFullLoad('https://g.es/', 'https://g.es/sign/abc/l/en')).toBe(true);
+    expect(measurementNeedsFullLoad('https://g.es/', 'https://g.es/portal/login')).toBe(true);
+    expect(measurementNeedsFullLoad('https://trasteros.pro/login', '/dashboard')).toBe(true);
+    expect(measurementNeedsFullLoad('https://trasteros.pro/', '/login')).toBe(false);
+    expect(measurementNeedsFullLoad('https://trasteros.pro/', '/admin/login')).toBe(true);
+    expect(measurementNeedsFullLoad('https://trasteros.pro/', '/administradores')).toBe(false);
+    expect(measurementNeedsFullLoad('https://g.es/', 'https://g.es/l/en/precios')).toBe(false);
+    expect(measurementNeedsFullLoad('https://g.es/', '/blog/signos-de-humedad')).toBe(false);
+  });
+
+  it('cambia el idioma al final de la ruta', () => {
+    expect(swapLocaleSuffix('/sign/tok', 'en')).toBe('/sign/tok/l/en');
+    expect(swapLocaleSuffix('/sign/tok/l/en', 'es')).toBe('/sign/tok');
+    expect(swapLocaleSuffix('/reservar/mislata', 'en')).toBe('/reservar/mislata/l/en');
+    expect(swapLocaleSuffix('/book/garcia/l/en/', 'es')).toBe('/book/garcia');
+    expect(swapLocaleSuffix('/reservar/l/en', 'en')).toBe('/reservar/l/en');
+  });
+
+  it('cookies de GA4 y sus dominios', () => {
+    expect(gaCookieNames('G-ABC123')).toEqual(['_ga', '_ga_ABC123']);
+    expect(gaCookieDomains('garcia.trasteros.pro')).toEqual([
+      'garcia.trasteros.pro',
+      'trasteros.pro',
+    ]);
+    expect(gaCookieDomains('localhost')).toEqual([]);
+    expect(gaCookieDomains('127.0.0.1')).toEqual([]);
+  });
+
+  it('la marca del equipo vale en la plataforma y sus subdominios', () => {
+    expect(staffCookieDomain('trasteros.pro', 'trasteros.pro')).toBe('.trasteros.pro');
+    expect(staffCookieDomain('garcia.trasteros.pro', 'trasteros.pro')).toBe('.trasteros.pro');
+    expect(staffCookieDomain('guardalobox.es', 'trasteros.pro')).toBeNull();
+    expect(staffCookieDomain('localhost', 'localhost:3000')).toBeNull();
   });
 
   it('limpia los parámetros', () => {

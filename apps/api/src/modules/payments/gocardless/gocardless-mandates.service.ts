@@ -1,6 +1,8 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { tenantWebOrigin } from '../../../common/tenant-web-origin';
+import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { PrismaService } from '../../database/prisma.service';
 import { PaymentMethodsService } from '../payment-methods.service';
 
@@ -38,13 +40,21 @@ export class GoCardlessMandatesService {
     private readonly paymentMethods: PaymentMethodsService,
     private readonly prisma: PrismaService,
     private readonly config: ConfigService<Env, true>,
+    private readonly admin: PrismaAdminService,
   ) {}
 
-  /** Inicia el flujo de autorización del mandato. `returnPath` es la ruta del frontend de retorno. */
+  /**
+   * Inicia el flujo de autorización del mandato. `returnPath` es la ruta del
+   * frontend de retorno. Con `returnWeb` (área de clientes), la vuelta va a la
+   * web del negocio, en el origen desde el que lo pidió si es suyo (dominio
+   * propio, subdominio o la plataforma): ahí tiene su sesión y lo que guardó
+   * el navegador para completarlo. Sin él (panel del equipo), a la plataforma.
+   */
   async startFlow(args: {
     tenantId: string;
     customerId: string;
     returnPath: string;
+    returnWeb?: { origin?: string | null };
   }): Promise<GoCardlessMandateStartDto> {
     const resolved = await this.requireEnabled(args.tenantId);
     await this.requireCustomer(args.tenantId, args.customerId);
@@ -54,7 +64,20 @@ export class GoCardlessMandatesService {
       resolved.environment,
       { [METADATA_CUSTOMER_KEY]: args.customerId },
     );
-    const webBase = this.config.get('WEB_BASE_URL', { infer: true });
+    const platformBase = this.config.get('WEB_BASE_URL', { infer: true });
+    let webBase = platformBase;
+    if (args.returnWeb) {
+      const tenant = await this.admin.tenant.findUnique({
+        where: { id: args.tenantId },
+        select: {
+          slug: true,
+          customDomain: true,
+          customDomainVerifiedAt: true,
+          subdomainReadyAt: true,
+        },
+      });
+      if (tenant) webBase = tenantWebOrigin(platformBase, tenant, args.returnWeb.origin);
+    }
     const { authorisationUrl } = await this.client.createBillingRequestFlow(
       resolved.accessToken,
       resolved.environment,

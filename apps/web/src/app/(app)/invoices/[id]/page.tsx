@@ -31,7 +31,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { EditDraftDialog } from './edit-draft-dialog';
@@ -267,6 +267,27 @@ export default function InvoiceDetailPage() {
     canCharge ? (invoice.data?.customerId ?? undefined) : undefined,
   );
   const chargeable = (methods.data ?? []).some((m) => m.type === 'card' || m.type === 'sepa_debit');
+
+  // Vuelta del TPV de Redsys tras cobrar desde aquí (`?redsys=ok|ko`): se
+  // avisa y se quita de la dirección.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const result = url.searchParams.get('redsys');
+    if (result !== 'ok' && result !== 'ko') return;
+    if (result === 'ok') {
+      toast.success(
+        'Pago con tarjeta hecho. La factura se marcará como pagada al confirmarlo el banco.',
+      );
+    } else {
+      toast.error('El pago con tarjeta no se ha completado. No se ha hecho ningún cargo.');
+    }
+    url.searchParams.delete('redsys');
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${url.pathname}${url.search}${url.hash}`,
+    );
+  }, []);
 
   const [paidOpen, setPaidOpen] = useState(false);
   const [paidAmount, setPaidAmount] = useState(0);

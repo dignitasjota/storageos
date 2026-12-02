@@ -54,6 +54,12 @@ describe('eventos de GA4 de la web de TrasterOS', () => {
     for (const value of Object.values(params)) expect(value).not.toMatch(PERSONAL);
   });
 
+  it('quita el nombre del inquilino del enlace del asistente', () => {
+    expect(cleanPageUrl('/assistant?about=customer:1&label=Laura+Mart%C3%ADn')).toBe(
+      '/assistant?about=customer:1&label=x',
+    );
+  });
+
   it('quita cualquier valor con forma de email aunque el parámetro se llame de otra forma', () => {
     expect(cleanPageUrl('/x?utm_source=a&contacto=ana@garcia.es#y')).toBe(
       '/x?utm_source=a&contacto=x#y',

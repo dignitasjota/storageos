@@ -35,6 +35,7 @@ import { UnsavedChangesBar } from '@/components/unsaved-changes-bar';
 import { ApiError } from '@/lib/auth/api';
 import { useMe } from '@/lib/auth/hooks';
 import { useTenantBranding } from '@/lib/branding/hooks';
+import { withStaffNoTrack } from '@/lib/tenant-consent';
 import { runSaveSteps, useUnsavedChangesGuard } from '@/lib/unsaved-changes';
 import {
   useUpdateWebSettings,
@@ -227,7 +228,7 @@ export default function WebSettingsPage() {
         </div>
         {slug && (
           <Button asChild variant="outline" size="sm">
-            <a href={`/s/${slug}`} target="_blank" rel="noreferrer">
+            <a href={withStaffNoTrack(`/s/${slug}`)} target="_blank" rel="noreferrer">
               <ExternalLink className="mr-1 h-4 w-4" /> Ver mi web
             </a>
           </Button>

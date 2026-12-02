@@ -5,14 +5,22 @@
  * ni a los informes. Se cambia el enlace por `enlace`.
  */
 export const SECRET_PATH_SOURCE =
-  '/(sign/annex|sign|sepa-mandate|review|waitlist-confirm|unsubscribe|nps|invite|reset-password|verify-email/change|verify-email|security/enrolment|admin/reset-password)/[^/?#]+';
+  '/(sign/annex|sign|sepa-mandate|review|waitlist-confirm|unsubscribe|baja-novedades|nps|invite|reset-password|verify-email/change|verify-email|security/enrolment|admin/reset-password)/[^/?#]+';
 
 /**
  * Parámetros de la dirección que llevan un secreto: `?token=` del área de
  * clientes, `?hold=` del trastero guardado de la lista de espera (con él se
- * reserva ese trastero) y `?preview=` de la vista previa de una landing.
+ * reserva ese trastero), `?preview=` de la vista previa de una landing y los
+ * `Ds_*` con los que vuelve el TPV de Redsys si el banco tiene activados los
+ * «parámetros en las URLs» (`Ds_MerchantParameters` lleva el importe, el
+ * pedido, la tarjeta enmascarada y la referencia de la tarjeta guardada).
  */
-export const SECRET_QUERY_SOURCE = '([?&](?:token|code|hold|preview)=)[^&#]*';
+export const SECRET_QUERY_SOURCE = '([?&](?:token|code|hold|preview|ds_[a-z0-9_]+)=)[^&#]*';
+
+/** Parámetros con los que vuelve el TPV de Redsys (`Ds_Signature`, `Ds_MerchantParameters`…). */
+export function isRedsysReturnParam(name: string): boolean {
+  return /^ds_[a-z0-9_]+$/i.test(name);
+}
 
 /** La dirección sin los enlaces secretos. */
 export function redactSecretPaths(url: string): string {

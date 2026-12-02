@@ -585,6 +585,9 @@ function BookingPayment({
           invoice.id,
           payMethod,
           payMethod !== 'bizum' && !!redsys?.cardOnFileEnabled && saveCard,
+          undefined,
+          undefined,
+          locale,
         ),
       );
     } catch (err) {

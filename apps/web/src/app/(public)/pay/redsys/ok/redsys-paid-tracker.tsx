@@ -1,41 +1,73 @@
 'use client';
 
-import { tenantPaymentMethod } from '@storageos/shared';
+import { tenantPaymentContext, tenantPaymentMethod } from '@storageos/shared';
 import { useEffect } from 'react';
 
 import { GoogleAnalyticsScript, trackEvent } from '@/app/(public)/s/[slug]/google-analytics';
 
+/** La vuelta viene del TPV: su dirección no es una fuente de tráfico. */
+const GA_CONFIG = { ignore_referrer: 'true' };
+
+const SEEN_PREFIX = 'storageos.redsys.return.';
+
+/** ¿Ya se contó esta vuelta (`r`) en este navegador? Si no, la marca. */
+function alreadyCounted(ref: string | undefined): boolean {
+  if (!ref || !/^[a-f0-9]{8,32}$/.test(ref)) return false;
+  try {
+    if (window.localStorage.getItem(SEEN_PREFIX + ref)) return true;
+    window.localStorage.setItem(SEEN_PREFIX + ref, String(Date.now()));
+  } catch {
+    // Sin almacenamiento: vale con mirar el tipo de navegación.
+  }
+  return false;
+}
+
 /**
  * Vuelta del pago con Redsys o Bizum: carga el Google Analytics del negocio
- * (solo con el permiso del visitante; sin él se ve el aviso de cookies) y
- * manda `payment_completed` con la forma de pago. Sin importe, factura ni
- * nada de la operación. Una recarga o volver atrás no lo repiten.
+ * (solo con el permiso del visitante; sin él se ve el aviso de cookies) y,
+ * si es el primer pago de una contratación (`c=booking`, lo decide el API),
+ * manda `payment_completed` con la forma de pago. Las cuotas y otras facturas
+ * no cuentan. Sin importe, factura ni nada de la operación. Una recarga,
+ * volver atrás o volver a abrir la dirección no lo repiten (`r`, de un solo
+ * uso). Si el visitante acepta las cookies estando en la página, se manda
+ * entonces. El origen de la visita no se pierde: el TPV no cuenta como fuente
+ * (`ignore_referrer`).
  */
 export function RedsysPaidTracker({
   tenantSlug,
   customDomain,
   measurementId,
   method,
+  context,
+  returnRef,
 }: {
   tenantSlug: string;
   customDomain: string | null;
   measurementId: string | null;
   method: string | undefined;
+  context: string | undefined;
+  returnRef: string | undefined;
 }) {
   useEffect(() => {
     if (!measurementId) return;
+    if (tenantPaymentContext(context) !== 'booking') return;
     const nav = performance.getEntriesByType('navigation')[0] as
       | PerformanceNavigationTiming
       | undefined;
     if (nav && nav.type !== 'navigate') return;
+    if (alreadyCounted(returnRef)) return;
     trackEvent(
       'payment_completed',
       { payment_method: tenantPaymentMethod(method), payment_provider: 'redsys' },
       { wait: true },
     );
-  }, [measurementId, method]);
+  }, [measurementId, method, context, returnRef]);
 
   return (
-    <GoogleAnalyticsScript measurementId={measurementId} site={{ tenantSlug, customDomain }} />
+    <GoogleAnalyticsScript
+      measurementId={measurementId}
+      site={{ tenantSlug, customDomain }}
+      gaConfig={GA_CONFIG}
+    />
   );
 }

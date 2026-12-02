@@ -71,10 +71,11 @@ export function platformEventParams(
 
 /**
  * Parámetros de la dirección con datos personales: el enlace de una propuesta
- * comercial lleva `/register?email=…&company=…&name=…`. Se cambian por `x`.
+ * comercial lleva `/register?email=…&company=…&name=…` y el del asistente del
+ * panel `?label=<nombre del inquilino>`. Se cambian por `x`.
  */
 export const PERSONAL_QUERY_SOURCE =
-  '([?&](?:email|name|nombre|phone|telefono|company|empresa)=)[^&#]*';
+  '([?&](?:email|name|nombre|phone|telefono|company|empresa|label)=)[^&#]*';
 /** Cualquier valor con forma de email (`@` o `%40`), se llame como se llame el parámetro. */
 export const EMAIL_QUERY_SOURCE = '([?&][^=&#]+=)[^&#]*(?:@|%40)[^&#]*';
 

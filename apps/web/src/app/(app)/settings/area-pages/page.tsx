@@ -18,6 +18,7 @@ import { useAreaPages, useDeleteAreaPage } from '@/lib/area-pages/hooks';
 import { ApiError } from '@/lib/auth/api';
 import { useHasPermission, useMe } from '@/lib/auth/hooks';
 import { useTenantBranding } from '@/lib/branding/hooks';
+import { withStaffNoTrack } from '@/lib/tenant-consent';
 
 function Status({ p }: { p: AreaPageOverviewDto }) {
   if (p.redirect?.to === 'home') return <Badge variant="secondary">Lleva a la portada</Badge>;
@@ -128,7 +129,7 @@ export default function AreaPagesPage() {
         <div className="flex shrink-0 gap-1">
           {!p.redirect && (
             <Button asChild variant="ghost" size="icon" aria-label="Abrir" title="Abrir">
-              <a href={urlOf(p.slug)} target="_blank" rel="noopener noreferrer">
+              <a href={withStaffNoTrack(urlOf(p.slug))} target="_blank" rel="noopener noreferrer">
                 <ExternalLink className="h-4 w-4" />
               </a>
             </Button>

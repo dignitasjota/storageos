@@ -20,6 +20,7 @@ import {
   FormMessage,
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
+import { navigateOutOfMeasurement } from '@/lib/analytics/ga-guard';
 import { ApiError } from '@/lib/auth/api';
 import { useLogin } from '@/lib/auth/hooks';
 import { lastTenantSlug, rememberTenantSlug } from '@/lib/auth/last-tenant';
@@ -72,6 +73,12 @@ export function LoginForm() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /**
+   * Entrar en el panel (o en la activación de la verificación en dos pasos):
+   * con carga completa si el Google Analytics de trasteros.pro está cargado.
+   */
+  const leaveTo = (target: string) => navigateOutOfMeasurement(router, target);
+
   async function onSubmit(values: LoginInput) {
     try {
       const result = await login.mutateAsync(values);
@@ -80,14 +87,14 @@ export function LoginForm() {
       if ('requires2faEnrolment' in result) {
         // El tenant exige 2FA y el user no lo tiene activo. Redirigimos a la
         // pagina publica de enrolment con el token en la URL.
-        router.replace(`/security/enrolment/${result.enrolmentToken}`);
+        leaveTo(`/security/enrolment/${result.enrolmentToken}`);
         return;
       }
       if ('requires2fa' in result) {
         setPendingToken(result.pendingToken);
         return;
       }
-      router.replace(next && next.startsWith('/') ? next : '/dashboard');
+      leaveTo(next && next.startsWith('/') ? next : '/dashboard');
     } catch (err) {
       // Limpiar password tras cualquier fallo: estandar de UX seguro.
       form.setValue('password', '');
@@ -131,7 +138,7 @@ export function LoginForm() {
     return (
       <ChallengeStep
         pendingToken={pendingToken}
-        onSuccess={() => router.replace(next && next.startsWith('/') ? next : '/dashboard')}
+        onSuccess={() => leaveTo(next && next.startsWith('/') ? next : '/dashboard')}
         onExpired={() => {
           setPendingToken(null);
           form.setValue('password', '');

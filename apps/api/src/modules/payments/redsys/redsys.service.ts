@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+
 import {
   BadRequestException,
   ConflictException,
@@ -12,6 +14,7 @@ import {
   PAYABLE_INVOICE_WHERE,
   assertNotInSepaRemittance,
 } from '../../../common/sepa-remittance-guard';
+import { tenantWebOrigin } from '../../../common/tenant-web-origin';
 import { InvoicesService } from '../../billing/invoices.service';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { PrismaService } from '../../database/prisma.service';
@@ -65,6 +68,15 @@ export class RedsysService {
       extraInvoiceIds?: string[];
       /** Paga solo esta parte (la cuota de un plan de pago), sin su fianza. */
       amountCents?: number;
+      /**
+       * Dónde vuelve el TPV. `web` (por defecto): la web del negocio, en el
+       * origen que diga `returnOrigin` si es suyo. `staff`: el cobro lo lanza el
+       * equipo desde el panel y vuelve a la factura, en la plataforma.
+       */
+      returnTo?: 'web' | 'staff';
+      returnOrigin?: string | null;
+      /** Idioma de la página de vuelta. */
+      locale?: 'es' | 'en';
     },
   ): Promise<RedsysRedirectDto> {
     const expectedCustomerId = opts?.expectedCustomerId;
@@ -260,20 +272,43 @@ export class RedsysService {
 
     const tenantRow = await this.admin.tenant.findUnique({
       where: { id: tenantId },
-      select: { slug: true, customDomain: true, customDomainVerifiedAt: true },
+      select: {
+        slug: true,
+        customDomain: true,
+        customDomainVerifiedAt: true,
+        subdomainReadyAt: true,
+      },
     });
     const tenantSlug = tenantRow?.slug ?? '';
-    // La vuelta del pago, en la web del negocio (su dominio propio si lo tiene):
-    // ahí está el permiso de cookies del visitante y su Google Analytics mide el
-    // pago. `m` = cómo se pagó (tarjeta o Bizum), sin datos de la operación.
-    const webBase =
-      tenantRow?.customDomain && tenantRow.customDomainVerifiedAt
-        ? `https://${tenantRow.customDomain}`
-        : this.config.get('WEB_BASE_URL', { infer: true });
-    const returnMethod = orderRow.saveCard ? 'card' : orderRow.payMethod;
-    const returnQuery = `t=${encodeURIComponent(tenantSlug)}${
-      returnMethod === 'card' || returnMethod === 'bizum' ? `&m=${returnMethod}` : ''
-    }`;
+    const platformBase = this.config.get('WEB_BASE_URL', { infer: true });
+    let urlOk: string;
+    let urlKo: string;
+    if (opts?.returnTo === 'staff') {
+      // Cobro desde el panel: vuelve a la factura, sin medir nada.
+      const invoicePage = `${platformBase.replace(/\/+$/, '')}/invoices/${invoiceId}`;
+      urlOk = `${invoicePage}?redsys=ok`;
+      urlKo = `${invoicePage}?redsys=ko`;
+    } else {
+      // La vuelta del pago, en la web del negocio y en el mismo origen desde el
+      // que se pagó (dominio propio, subdominio o la plataforma): ahí está el
+      // permiso de cookies del visitante, su sesión del área de clientes y su
+      // Google Analytics mide el pago. Sin datos de la operación:
+      // `m` = cómo se pagó (tarjeta o Bizum); `c` = `booking` si es el primer
+      // pago de una contratación (lo único que cuenta como venta) o `invoice`;
+      // `r` = identificador de un solo uso para no contar dos veces la misma
+      // vuelta; `l` = idioma.
+      const webBase = tenantRow
+        ? tenantWebOrigin(platformBase, tenantRow, opts?.returnOrigin)
+        : platformBase.replace(/\/+$/, '');
+      const returnMethod = orderRow.saveCard ? 'card' : orderRow.payMethod;
+      const params = new URLSearchParams({ t: tenantSlug });
+      if (returnMethod === 'card' || returnMethod === 'bizum') params.set('m', returnMethod);
+      params.set('c', pendingDraft ? 'booking' : 'invoice');
+      params.set('r', randomBytes(8).toString('hex'));
+      if (opts?.locale === 'en') params.set('l', 'en');
+      urlOk = `${webBase}/pay/redsys/ok?${params.toString()}`;
+      urlKo = `${webBase}/pay/redsys/ko?${params.toString()}`;
+    }
     const apiBase = this.config.get('API_BASE_URL', { infer: true });
     const merchantParams: Record<string, string> = {
       // El importe SIEMPRE es el de `orderRow` (no el `amountCents` recién
@@ -288,8 +323,8 @@ export class RedsysService {
       DS_MERCHANT_TERMINAL: cfg.terminal,
       DS_MERCHANT_MERCHANTURL: `${apiBase}/webhooks/redsys`,
       // Con el negocio en la dirección: la página de vuelta lleva su marca.
-      DS_MERCHANT_URLOK: `${webBase}/pay/redsys/ok?${returnQuery}`,
-      DS_MERCHANT_URLKO: `${webBase}/pay/redsys/ko?${returnQuery}`,
+      DS_MERCHANT_URLOK: urlOk,
+      DS_MERCHANT_URLKO: urlKo,
       // El borrador de una reserva aún no tiene número: «Primer pago».
       DS_MERCHANT_PRODUCTDESCRIPTION: (pendingDraft
         ? extraNumbers.length
