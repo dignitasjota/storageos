@@ -34,13 +34,18 @@ export function normalizeBlogCategories(input: readonly string[]): string[] {
 /**
  * Dirección de una categoría en el filtro del blog (`?categoria=<slug>`): sin
  * acentos, en minúsculas y con guiones. Dos categorías que solo cambian en
- * mayúsculas o acentos dan el mismo slug.
+ * mayúsculas o acentos dan el mismo slug. `+`, `#` y `&` se escriben con
+ * letras para que «C++», «C#» o «I+D» no se queden en «c» o «i-d». Una
+ * categoría hecha solo de signos da un slug vacío: no tiene filtro.
  */
 export function blogCategorySlug(category: string): string {
   return category
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
+    .replace(/\+/g, '-mas-')
+    .replace(/#/g, '-sharp-')
+    .replace(/&/g, '-y-')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 60);
