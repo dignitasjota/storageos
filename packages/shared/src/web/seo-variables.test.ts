@@ -143,6 +143,21 @@ describe('fillSeoVariables: casos de la revisión 2', () => {
     expect(fillSeoVariables('Trasteros {local}', none)).toBe('Trasteros');
   });
 
+  it('un local por abrir no tiene {horario}', () => {
+    const wd = { open: '09:00', close: '20:00' };
+    expect(
+      seoVariablesFor([
+        {
+          name: 'A',
+          city: 'Mislata',
+          preOpening: true,
+          openingHours: { mon: wd, tue: wd, wed: wd, thu: wd, fri: wd, sat: null, sun: null },
+          unitTypes: [],
+        },
+      ]).horario,
+    ).toBeNull();
+  });
+
   it('un tamaño a 0 € no da precio', () => {
     expect(
       seoVariablesFor([

@@ -320,7 +320,15 @@ export const UpdateTenantReviewsSettingsSchema = z.object({
   reviewsAutoRequest: z.boolean().optional(),
   reviewRequestDelayDays: z.number().int().min(1).max(180).optional(),
   /** Link "deja tu reseña" en Google Business Profile (vacío = desactivado). */
-  googleReviewUrl: z.string().trim().url().max(500).optional().or(z.literal('')),
+  googleReviewUrl: z
+    .string()
+    .trim()
+    .url()
+    .max(500)
+    // Solo https: se enlaza en la web pública del negocio.
+    .refine((u) => u.startsWith('https://'), 'El enlace debe empezar por https://')
+    .optional()
+    .or(z.literal('')),
   /** Recordar a los 7 días a quien no ha respondido. */
   reviewsReminderEnabled: z.boolean().optional(),
   /** Pedir una valoración al año a los inquilinos que siguen. */

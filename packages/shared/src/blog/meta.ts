@@ -87,14 +87,15 @@ export function demoteBlogH1(markdown: string): string {
       continue;
     }
     // Título subrayado con `===`: su línea anterior (si es texto) pasa a `##`.
-    if (/^=+\s*$/.test(line) && out.length > 0) {
+    if (/^ {0,3}=+\s*$/.test(line) && out.length > 0) {
       const prev = out[out.length - 1] ?? '';
       if (prev.trim() && !/^\s*(#|[-*+]\s|\d+\.\s|>|\|)/.test(prev)) {
         out[out.length - 1] = `## ${prev.trim()}`;
         continue;
       }
     }
-    out.push(line.replace(/^#(?=\s)/, '##'));
+    // Hasta tres espacios delante siguen siendo un título en Markdown.
+    out.push(line.replace(/^( {0,3})#(?=\s|$)/, '$1##'));
   }
   return out.join('\n');
 }

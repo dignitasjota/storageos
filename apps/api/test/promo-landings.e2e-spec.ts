@@ -180,8 +180,19 @@ describe('Landings de promoción (e2e)', () => {
     expect(pub.status).toBe(200);
     expect(pub.body.promo.coupon).toBeNull();
 
+    // Una dirección que no existe es «no encontrada» (la web da 404), no «apagada».
+    const missing = await http().get(`/public/landing/${owner.slug}/promo/no-existe`);
+    expect(missing.status).toBe(404);
+    expect(missing.body.code).toBe('promo_not_found');
+
     await setTenantFeatureOverride(owner.slug, 'web_premium', false);
-    expect((await http().get(`/public/landing/${owner.slug}/promo/local-nuevo`)).status).toBe(404);
+    const off = await http().get(`/public/landing/${owner.slug}/promo/local-nuevo`);
+    expect(off.status).toBe(404);
+    // Existe, pero el negocio ya no tiene Web Premium: como una apagada (la web va a la portada).
+    expect(off.body.code).toBe('promo_not_available');
+    // Sin Web Premium, una dirección inventada sigue siendo «no encontrada».
+    const missingOff = await http().get(`/public/landing/${owner.slug}/promo/wp-admin`);
+    expect(missingOff.body.code).toBe('promo_not_found');
   });
 
   it('enlaces por origen, enlace corto a la landing y visitas', async () => {

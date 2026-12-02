@@ -103,6 +103,8 @@ interface VariableFacility {
   city: string | null;
   openingHours?: OpeningHours | null;
   features?: readonly string[];
+  /** Local en «próxima apertura»: aún no tiene horario que anunciar. */
+  preOpening?: boolean;
   unitTypes: { available: number; priceMonthly: number; taxRate?: number }[];
 }
 
@@ -130,7 +132,10 @@ export function seoVariablesFor(
   const city = opts.city?.trim() || (cities.length === 1 ? cities[0] : null) || null;
   return {
     precio_desde: prices.length > 0 ? formatEuroEs(Math.min(...prices)) : null,
-    horario: local ? openingHoursLineEs(local.openingHours, local.features ?? []) : null,
+    horario:
+      local && !local.preOpening
+        ? openingHoursLineEs(local.openingHours, local.features ?? [])
+        : null,
     ciudad: city,
     local: local?.name ?? null,
   };

@@ -5,6 +5,7 @@ import {
   areaServedNames,
   cityPageOfFacility,
   cityPageReplacingFacility,
+  facilityPagePath,
   parseAreaPageDraft,
   resolveAreaPages,
   wordCount,
@@ -175,5 +176,34 @@ describe('areaServedNames (D11: sin afirmar presencia)', () => {
       'Mislata',
       'Xirivella',
     ]);
+  });
+});
+
+describe('facilityPagePath (dirección pública del local)', () => {
+  const mislata = { id: 'a', city: 'Mislata', publicSlug: 'mislata' };
+  const valencia1 = { id: 'b', city: 'Valencia', publicSlug: 'valencia-centro' };
+  const valencia2 = { id: 'c', city: 'Valencia', publicSlug: 'valencia-puerto' };
+
+  it('un solo local sin página de ciudad: la portada', () => {
+    expect(facilityPagePath(mislata, [mislata])).toBe('');
+  });
+
+  it('un solo local con la página de ciudad (D1): la página de la ciudad', () => {
+    expect(facilityPagePath(mislata, [mislata], { cityPageForSingleFacility: true })).toBe(
+      'trasteros-en-mislata',
+    );
+  });
+
+  it('único local de su ciudad entre varios: la página de la ciudad', () => {
+    expect(facilityPagePath(mislata, [mislata, valencia1, valencia2])).toBe('trasteros-en-mislata');
+  });
+
+  it('varios locales en la ciudad: su ficha', () => {
+    expect(facilityPagePath(valencia1, [mislata, valencia1, valencia2])).toBe('valencia-centro');
+  });
+
+  it('sin ficha pública: null', () => {
+    const sinSlug = { id: 'd', city: 'Valencia', publicSlug: null };
+    expect(facilityPagePath(sinSlug, [valencia1, sinSlug])).toBeNull();
   });
 });
