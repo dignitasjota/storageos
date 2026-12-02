@@ -164,6 +164,64 @@ describe('Blog público de la landing (e2e)', () => {
     expect(ghost.status).toBe(404);
   });
 
+  it('índice, bloques nuevos y minutos de lectura', async () => {
+    const owner = await registerVerifiedUser(app, 'blog-pub-toc');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    await setTenantFeatureOverride(owner.slug, 'web_premium', true);
+
+    const content = [
+      '## Uno',
+      'palabra '.repeat(450).trim(),
+      '## Dos',
+      '[[video: https://youtu.be/abc123]]',
+      '[[destacado: aviso]]',
+      'Ojo con la humedad.',
+      '[[/destacado]]',
+      '## Tres',
+      '[[preguntas]]',
+      '? ¿Hay fianza?',
+      'Sí, un mes.',
+      '[[/preguntas]]',
+    ].join('\n');
+    const created = await request(app.getHttpServer())
+      .post('/blog-posts')
+      .set(auth)
+      .send({ title: 'Con índice', contentMarkdown: content, isPublished: true, showToc: false });
+    expect(created.status).toBe(201);
+    expect(created.body.showToc).toBe(false);
+    // El texto se guarda tal cual, con los bloques.
+    expect(created.body.contentMarkdown).toBe(content);
+
+    const post = await request(app.getHttpServer()).get(
+      `/public/landing/${owner.slug}/blog/${created.body.slug}`,
+    );
+    expect(post.status).toBe(200);
+    expect(post.body.post.showToc).toBe(false);
+
+    const list = await request(app.getHttpServer()).get(`/public/landing/${owner.slug}/blog`);
+    // 450 palabras de texto + subtítulos, recuadro y pregunta: unos 2 minutos.
+    expect(list.body.posts[0].readingMinutes).toBe(2);
+
+    // Sin enviarlo no cambia; se vuelve a activar a mano.
+    const same = await request(app.getHttpServer())
+      .patch(`/blog-posts/${created.body.id}`)
+      .set(auth)
+      .send({ title: 'Con índice (2)' });
+    expect(same.body.showToc).toBe(false);
+    const on = await request(app.getHttpServer())
+      .patch(`/blog-posts/${created.body.id}`)
+      .set(auth)
+      .send({ showToc: true });
+    expect(on.body.showToc).toBe(true);
+
+    // Por defecto, con índice.
+    const plain = await request(app.getHttpServer())
+      .post('/blog-posts')
+      .set(auth)
+      .send({ title: 'Sin decir nada', contentMarkdown: 'Texto.' });
+    expect(plain.body.showToc).toBe(true);
+  });
+
   it('sitemap: incluye los slugs de las entradas publicadas', async () => {
     const owner = await registerVerifiedUser(app, 'blog-pub-sitemap');
     const auth = { Authorization: `Bearer ${owner.accessToken}` };

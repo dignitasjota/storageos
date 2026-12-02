@@ -6386,6 +6386,8 @@ model BlogPost {
   authorName      String?   @map("author_name")
   /// Categorías de la entrada (hasta 3, texto corto), en el orden en que se escribieron.
   categories      String[]  @default([]) @map("categories")
+  /// Índice «En este artículo» al principio (si la entrada tiene 3 subtítulos o más).
+  showToc         Boolean   @default(true) @map("show_toc")
   isPublished     Boolean   @default(false) @map("is_published")
   publishedAt     DateTime? @map("published_at") @db.Timestamptz(6)
   /// Publicación programada: un proceso la publica a esa hora.

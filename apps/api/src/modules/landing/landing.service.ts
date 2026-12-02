@@ -6,6 +6,7 @@ import {
   isReservedTenantSlug,
   RESOLVE_SUBDOMAIN_NOT_FOUND,
   aggregateRatingFrom,
+  blogReadingMinutes,
   subdomainServesWeb,
   type ResolveSubdomainDto,
   type WebIndexingMode,
@@ -86,6 +87,8 @@ const BLOG_SUMMARY_SELECT = {
   coverImageAlt: true,
   publishedAt: true,
   categories: true,
+  // Para los minutos de lectura del listado.
+  contentMarkdown: true,
 } satisfies Prisma.BlogPostSelect;
 
 /**
@@ -1612,6 +1615,7 @@ export class LandingService {
         seoDescription: row.seoDescription,
         authorName: row.authorName,
         categories: row.categories,
+        showToc: row.showToc,
         publishedAt: row.publishedAt!.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
       },
@@ -1662,6 +1666,7 @@ export class LandingService {
       // `isPublished:true` siempre trae `publishedAt` (se fija al publicar).
       publishedAt: r.publishedAt!.toISOString(),
       categories: r.categories,
+      readingMinutes: blogReadingMinutes(r.contentMarkdown),
     };
   }
 

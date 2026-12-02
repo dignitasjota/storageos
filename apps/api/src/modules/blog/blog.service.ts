@@ -205,6 +205,7 @@ export class BlogService {
             coverImageAlt: input.coverImageAlt?.trim() || null,
             authorName: input.authorName?.trim() || null,
             categories: normalizeBlogCategories(input.categories ?? []),
+            showToc: input.showToc ?? true,
             relatedPostIds: await this.checkRelated(tx, tenantId, input.relatedPostIds),
             isPublished,
             publishedAt: isPublished ? new Date() : null,
@@ -276,6 +277,7 @@ export class BlogService {
         if (input.categories !== undefined) {
           data.categories = normalizeBlogCategories(input.categories);
         }
+        if (input.showToc !== undefined) data.showToc = input.showToc;
         if (input.relatedPostIds !== undefined) {
           data.relatedPostIds = await this.checkRelated(tx, tenantId, input.relatedPostIds, id);
         }
@@ -519,6 +521,7 @@ export class BlogService {
       seoDescription: row.seoDescription,
       authorName: row.authorName,
       categories: row.categories,
+      showToc: row.showToc,
       isPublished: row.isPublished,
       publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
       publishAt: row.publishAt ? row.publishAt.toISOString() : null,

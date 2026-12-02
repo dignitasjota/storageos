@@ -53,6 +53,9 @@ Reglas:
 - Usa SOLO los datos que te dan (locales, ciudades, tamaños, precios). No inventes servicios, ofertas, horarios ni precios.
 - contentMarkdown: entre 500 y 900 palabras en Markdown, con subtítulos (##), listas cuando ayuden y párrafos cortos. No pongas el título como encabezado (#): ya sale aparte.
 - Cuando encaje, añade en una línea propia [[tamanos]] (tabla de tamaños y precios reales) o [[calculadora]] (calculadora de espacio). Como mucho una vez cada uno.
+- Si ayuda, un consejo importante en un recuadro, en líneas propias: [[destacado: consejo]], el texto (una o dos frases) y [[/destacado]]. Usa «aviso» en vez de «consejo» para una advertencia. No uses «oferta»: no inventes promociones. Como mucho dos recuadros.
+- Termina con 3 a 5 preguntas frecuentes sobre el tema, en líneas propias: [[preguntas]], cada pregunta en su línea empezando por «? » con la respuesta (una o dos frases) en la línea siguiente, una línea en blanco entre pares, y [[/preguntas]].
+- No añadas vídeos ni imágenes.
 - Usa las palabras clave de forma natural, sin repetirlas en exceso.
 - title: como máximo 70 caracteres. excerpt: una o dos frases (máximo 300 caracteres).
 - seoTitle: como máximo 60 caracteres. seoDescription: como máximo 155 caracteres, con una llamada a la acción.
