@@ -981,6 +981,12 @@ export function analyzeSeoCrawl(input: {
   /** URL objetivo de las palabras seguidas (claves normalizadas). */
   targetKeys?: ReadonlySet<string>;
   sitemapFound: boolean;
+  /**
+   * Se leyó el mapa entero (sin errores, sin `.gz`, sin pasar de los topes). Si
+   * no, no se marca «fuera del mapa del sitio»: la página puede estar en lo que
+   * no se leyó. Sin dato, se da por entero.
+   */
+  sitemapComplete?: boolean;
   sitemapErrors?: readonly { url: string; error: string }[];
   /** Páginas con impresiones del sitio que el rastreo no pidió. */
   unreached?: readonly { url: string; impressions: number }[];
@@ -1323,8 +1329,9 @@ export function analyzeSeoCrawl(input: {
       add('sitemap_blocked', p, 'robots.txt no deja leerla a Google y está en el mapa del sitio.');
   }
 
-  // Con impresiones en Google y fuera del mapa del sitio (solo si el sitio tiene mapa).
-  if (input.sitemapFound) {
+  // Con impresiones en Google y fuera del mapa del sitio (solo si el sitio tiene
+  // mapa y se leyó entero).
+  if (input.sitemapFound && input.sitemapComplete !== false) {
     for (const p of pages) {
       if (p.inSitemap || !p.inScope || p.impressions <= 0 || p.noindex || p.robotsBlocked) continue;
       if (isError(p) || isRedirect(p) || !p.isHtml) continue;

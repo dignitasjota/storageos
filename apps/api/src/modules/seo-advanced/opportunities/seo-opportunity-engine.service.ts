@@ -79,6 +79,8 @@ const sums = (
  */
 /** Días tras darla por hecha en que una oportunidad que sigue detectándose vuelve como nueva. */
 export const DONE_RETURN_DAYS = 60;
+/** Días que una «hecha» tiene que dejar de detectarse para que su vuelta cuente como recaída. */
+const DONE_GONE_DAYS = 14;
 
 @Injectable()
 export class SeoOpportunityEngineService {
@@ -589,11 +591,16 @@ export class SeoOpportunityEngineService {
         // forma clara (los puntos del ajuste, sin pasar nunca de 100: con 85 descartada
         // haría falta 105), y una «hecha» si el problema reaparece: dejó de detectarse
         // y vuelve, o lleva detectándose más de `DONE_RETURN_DAYS` días tras darla por hecha.
+        // Una descartada tiene que subir de verdad (una con 100 ya no volvía «subiendo»
+        // al seguir en 100), y una hecha que solo dejó de detectarse un día (en el
+        // borde de un umbral) no vuelve: tiene que haber faltado `DONE_GONE_DAYS`.
         const back = (rec: Prisma.Sql) => Prisma.sql`(
           (seo_opportunities.status = 'dismissed'
+            AND ${rec}.score > COALESCE(seo_opportunities.dismissed_score, 0)
             AND ${rec}.score >= LEAST(100, COALESCE(seo_opportunities.dismissed_score, 0) + ${t.reappearPoints}))
           OR (seo_opportunities.status = 'done'
-            AND (NOT seo_opportunities.active
+            AND ((NOT seo_opportunities.active
+                  AND seo_opportunities.last_seen_at < ${now}::timestamptz - make_interval(days => ${DONE_GONE_DAYS}::int))
               OR seo_opportunities.resolved_at < ${now}::timestamptz - make_interval(days => ${DONE_RETURN_DAYS}::int)))
         )`;
         const returned = back(Prisma.raw('EXCLUDED'));
