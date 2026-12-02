@@ -655,11 +655,16 @@ export class SistrixSyncService {
         data: { progress: progress as unknown as object, itemsTotal: progress.items.length },
       });
     }
+    // La fecha de la muestra de la tanda (la del inicio, en hora de España): las
+    // filas de la visibilidad en IA se fechan con ella aunque la tanda acabe otro
+    // día o salga de la caché, y la alerta compara la misma fecha.
+    const runStartedAt = run.startedAt ?? new Date();
+    const runSampleDay = madridToday(runStartedAt);
     await this.admin.seoSyncRun.updateMany({
       where: { id: runId, status: { in: ['queued', 'running'] } },
       data: {
         status: 'running',
-        startedAt: run.startedAt ?? new Date(),
+        startedAt: runStartedAt,
         pausedReason: null,
         pausedUntil: null,
       },
@@ -727,7 +732,7 @@ export class SistrixSyncService {
         lastError = res.message;
       } else {
         try {
-          await this.store(project, pool, item, res);
+          await this.store(project, pool, item, res, runSampleDay);
           item.status = 'done';
           credits = res.credits;
           // Una respuesta de la caché no cambia por quién se sirvió la tanda.
@@ -842,6 +847,7 @@ export class SistrixSyncService {
     pool: SeoPool,
     item: RunItem,
     res: Extract<FetchResult, { kind: 'data' }>,
+    runSampleDay?: string,
   ): Promise<void> {
     if (!res.data) return;
     const data: SistrixData = res.data;
@@ -849,7 +855,9 @@ export class SistrixSyncService {
     const country = q.country.toLowerCase();
     const provider = res.provider;
     const fetchedAt = res.fetchedAt;
-    const sampleDate = day(madridToday(fetchedAt));
+    const sampleDate = day(
+      q.op.startsWith('ai_') && runSampleDay ? runSampleDay : madridToday(fetchedAt),
+    );
     switch (data.op) {
       case 'visindex':
       case 'kwcount':

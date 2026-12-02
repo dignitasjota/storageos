@@ -156,7 +156,7 @@ export class SistrixApiClient {
     const result: McpToolResult = stubMcpResult(map.tool, args);
     const payload = parseMcpResult(result);
     // La API cobra por dato devuelto: uno por fila, cinco por palabra en las métricas.
-    const rows = payload.kind === 'payload' ? countRows(payload.value) : 0;
+    const rows = payload.kind === 'payload' ? (countRows(payload.value) ?? 1) : 0;
     const credits = method === 'keyword.seo.metrics' ? 5 : rows;
     return { payload, credits };
   }
