@@ -232,7 +232,7 @@ describe('Blog público de la landing (e2e)', () => {
     const defaults = await http().get('/blog-posts/settings').set(auth);
     expect(defaults.status).toBe(200);
     expect(defaults.body.endCta).toMatchObject({ enabled: true, href: 'web:reservar' });
-    expect(defaults.body.mobileBar).toBe(true);
+    expect(defaults.body.mobileBar).toBe(false);
     const bad = await http()
       .put('/blog-posts/settings')
       .set(auth)
@@ -249,10 +249,10 @@ describe('Blog público de la landing (e2e)', () => {
           buttonLabel: 'Ver precios',
           href: 'web:precios',
         },
-        mobileBar: false,
+        mobileBar: true,
       });
     expect(saved.status).toBe(200);
-    expect(saved.body.mobileBar).toBe(false);
+    expect(saved.body.mobileBar).toBe(true);
 
     await http()
       .post('/coupons')
@@ -287,7 +287,7 @@ describe('Blog público de la landing (e2e)', () => {
     // Solo el cupón que se puede usar, con su resumen.
     expect(post.body.coupons).toEqual([{ code: 'BLOG10', summary: '10 %' }]);
     expect(post.body.blogSettings).toMatchObject({
-      mobileBar: false,
+      mobileBar: true,
       endCta: { title: 'Tu trastero', href: 'web:precios' },
     });
 

@@ -99,9 +99,9 @@ describe('llamadas a la acción', () => {
 describe('ajustes del blog', () => {
   it('completa lo que falta y descarta lo que no vale', () => {
     expect(parseBlogSettings(null)).toEqual(DEFAULT_BLOG_SETTINGS);
-    expect(parseBlogSettings({ mobileBar: false, endCta: { enabled: false } })).toEqual({
+    expect(parseBlogSettings({ mobileBar: true, endCta: { enabled: false } })).toEqual({
       endCta: { ...DEFAULT_BLOG_SETTINGS.endCta, enabled: false },
-      mobileBar: false,
+      mobileBar: true,
     });
     expect(parseBlogSettings({ endCta: { href: 'javascript:x' } }).endCta).toEqual(
       DEFAULT_BLOG_SETTINGS.endCta,

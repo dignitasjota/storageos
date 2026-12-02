@@ -41,7 +41,8 @@ export const DEFAULT_BLOG_SETTINGS: BlogSettings = {
     buttonLabel: 'Reserva online',
     href: 'web:reservar',
   },
-  mobileBar: true,
+  /** Barra fija del móvil: apagada hasta que el negocio la active (cambia el aspecto de su web). */
+  mobileBar: false,
 };
 
 /** Ajustes guardados (jsonb) → ajustes completos; lo que falte o no valga, el de por defecto. */
