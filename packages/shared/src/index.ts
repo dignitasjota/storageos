@@ -55,6 +55,7 @@ export * from './web/tenant-events';
 export * from './web/legal';
 export * from './web/noindex';
 export * from './web/tenant-url';
+export * from './web/tenant-web-address';
 export * from './web/tenant-languages';
 export * from './web/aggregate-rating';
 export * from './web/commercial';

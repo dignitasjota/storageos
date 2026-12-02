@@ -1,11 +1,24 @@
-import { tenantSubdomainOf } from '@storageos/shared';
+import {
+  tenantSubdomainOf,
+  tenantWebOriginOf,
+  tenantWebUrl,
+  type TenantWebLocale,
+  type TenantWebPage,
+  type TenantWebSite,
+} from '@storageos/shared';
 
 /** Lo que hace falta del negocio para saber dónde vive su web. */
 export interface TenantWebRef {
   slug: string;
   customDomain: string | null;
   customDomainVerifiedAt: Date | null;
-  subdomainReadyAt: Date | null;
+  /** «Hecho» en panel admin → Subdominios. Sin seleccionar, se toma como no listo. */
+  subdomainReadyAt?: Date | null;
+  /**
+   * Subdominios comodín activos en la plataforma (todos los subdominios están
+   * listos). Lo pone quien carga el negocio; sin él, solo cuenta el «Hecho».
+   */
+  subdomainWildcard?: boolean;
 }
 
 function originOf(url: string): URL | null {
@@ -14,6 +27,42 @@ function originOf(url: string): URL | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * ¿El subdominio `<slug>.<plataforma>` del negocio responde? Es la única regla
+ * del API para las direcciones de su web: «Hecho» en el panel o comodín activo.
+ */
+export function isTenantSubdomainReady(tenant: TenantWebRef): boolean {
+  return tenant.subdomainWildcard === true || (tenant.subdomainReadyAt ?? null) !== null;
+}
+
+/** Los datos de la web del negocio para `tenantWebAddress` (shared). */
+export function tenantWebSite(platformBaseUrl: string, tenant: TenantWebRef): TenantWebSite {
+  return {
+    slug: tenant.slug,
+    customDomain:
+      tenant.customDomain && tenant.customDomainVerifiedAt
+        ? tenant.customDomain.toLowerCase()
+        : null,
+    subdomainReady: isTenantSubdomainReady(tenant),
+    platformUrl: platformBaseUrl,
+  };
+}
+
+/**
+ * Dirección pública absoluta de una página de la web del negocio (dominio
+ * propio verificado, subdominio listo o `<plataforma>/s/<slug>`): la que va en
+ * correos, mensajes de WhatsApp, el catálogo para portales y los legales. Si
+ * la página no existe ahí (p. ej. `/precios` sin dominio propio), la portada.
+ */
+export function tenantPublicUrl(
+  platformBaseUrl: string,
+  tenant: TenantWebRef,
+  page: TenantWebPage,
+  locale: TenantWebLocale = 'es',
+): string {
+  return tenantWebUrl(tenantWebSite(platformBaseUrl, tenant), page, locale).url;
 }
 
 /**
@@ -34,14 +83,15 @@ export function tenantWebOrigin(
 ): string {
   const platform = originOf(platformBaseUrl);
   const platformOrigin = platform ? platform.origin : platformBaseUrl.replace(/\/+$/, '');
-  const customDomain =
-    tenant.customDomain && tenant.customDomainVerifiedAt ? tenant.customDomain.toLowerCase() : null;
+  const site = tenantWebSite(platformBaseUrl, tenant);
 
   const asked = requested ? originOf(requested) : null;
   if (asked && (asked.protocol === 'https:' || asked.protocol === 'http:')) {
     const origin = asked.origin;
     if (origin === platformOrigin) return origin;
-    if (asked.protocol === 'https:' && customDomain && asked.host === customDomain) return origin;
+    if (asked.protocol === 'https:' && site.customDomain && asked.host === site.customDomain) {
+      return origin;
+    }
     // El subdominio usa el mismo protocolo que la plataforma (http en desarrollo).
     if (
       platform &&
@@ -52,9 +102,5 @@ export function tenantWebOrigin(
     }
   }
 
-  if (customDomain) return `https://${customDomain}`;
-  if (tenant.subdomainReadyAt && platform) {
-    return `${platform.protocol}//${tenant.slug}.${platform.host}`;
-  }
-  return platformOrigin;
+  return platform ? tenantWebOriginOf(site) : platformOrigin;
 }

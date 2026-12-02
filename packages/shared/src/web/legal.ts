@@ -566,6 +566,8 @@ export interface PublicLegalDocDto {
   brandColor: string | null;
   logoUrl: string | null;
   customDomain: string | null;
+  /** Subdominio del negocio listo (ver `tenantWebAddress`). */
+  subdomainReady?: boolean;
   googleAnalyticsId: string | null;
   doc: TenantLegalDoc;
   title: string;

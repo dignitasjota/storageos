@@ -40,6 +40,7 @@ import {
 } from '../../common/marketing/promo-preview-token';
 import { tenantHasFeature, liveOverrideWhere } from '../../common/tenant-features';
 import { bookingReady, tenantReadiness, webPublished } from '../../common/tenant-readiness';
+import { isTenantSubdomainReady } from '../../common/tenant-web-origin';
 import { toAreaContent } from '../area-pages/area-page.mapper';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
@@ -467,6 +468,7 @@ export class LandingService {
       brandColor: tenant.portalBrandColor,
       logoUrl: tenant.portalLogoUrl,
       customDomain: tenant.customDomainVerifiedAt ? tenant.customDomain : null,
+      subdomainReady: isTenantSubdomainReady(tenant),
       googleReviewUrl: tenant.googleReviewUrl,
       googleSiteVerification: tenant.googleSiteVerification,
       googleAnalyticsId: tenant.googleAnalyticsId,
@@ -845,6 +847,7 @@ export class LandingService {
         googleAnalyticsId: true,
         customDomain: true,
         customDomainVerifiedAt: true,
+        subdomainReadyAt: true,
       },
     });
     if (!tenant || tenant.deletedAt) {
@@ -891,6 +894,7 @@ export class LandingService {
       }).indexable,
       googleAnalyticsId: tenant.googleAnalyticsId,
       customDomain: tenant.customDomainVerifiedAt ? tenant.customDomain : null,
+      subdomainReady: isTenantSubdomainReady(tenant),
     };
   }
 
@@ -940,6 +944,7 @@ export class LandingService {
       brandColor: full.brandColor,
       logoUrl: full.logoUrl,
       customDomain: full.customDomain,
+      subdomainReady: full.subdomainReady ?? false,
       webTemplate: full.webTemplate,
       webHeaderBranded: full.webHeaderBranded,
       hasBlog: full.hasBlog,
@@ -1436,6 +1441,7 @@ export class LandingService {
     brandColor: string | null;
     logoUrl: string | null;
     customDomain: string | null;
+    subdomainReady: boolean;
     googleAnalyticsId: string | null;
     webTemplate: string;
     webHeaderBranded: boolean;
@@ -1453,6 +1459,7 @@ export class LandingService {
         portalLogoUrl: true,
         customDomain: true,
         customDomainVerifiedAt: true,
+        subdomainReadyAt: true,
         googleAnalyticsId: true,
         webTemplate: true,
         webHeaderBranded: true,
@@ -1471,6 +1478,7 @@ export class LandingService {
       brandColor: tenant.portalBrandColor,
       logoUrl: tenant.portalLogoUrl,
       customDomain: tenant.customDomainVerifiedAt ? tenant.customDomain : null,
+      subdomainReady: isTenantSubdomainReady(tenant),
       googleAnalyticsId: tenant.googleAnalyticsId,
       // El blog ya exige Web Premium: la plantilla elegida vale tal cual (salvo `external`).
       webTemplate:
@@ -1554,6 +1562,7 @@ export class LandingService {
       brandColor: tenant.brandColor,
       logoUrl: tenant.logoUrl,
       customDomain: tenant.customDomain,
+      subdomainReady: tenant.subdomainReady,
       webTemplate: tenant.webTemplate,
       webHeaderBranded: tenant.webHeaderBranded,
       googleAnalyticsId: tenant.googleAnalyticsId,
@@ -1594,6 +1603,7 @@ export class LandingService {
       brandColor: tenant.brandColor,
       logoUrl: tenant.logoUrl,
       customDomain: tenant.customDomain,
+      subdomainReady: tenant.subdomainReady,
       webTemplate: tenant.webTemplate,
       webHeaderBranded: tenant.webHeaderBranded,
       googleAnalyticsId: tenant.googleAnalyticsId,

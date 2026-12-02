@@ -25,6 +25,7 @@ import { Queue } from 'bullmq';
 
 import { assertFacilityAllowed, assertWholeBusiness } from '../../common/facility-scope';
 import { todayInTimezone, zonedDayStart, zonedNextDayStart } from '../../common/format';
+import { tenantPublicUrl, type TenantWebRef } from '../../common/tenant-web-origin';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { QUEUE_BILLING } from '../queues/queues.module';
@@ -60,15 +61,34 @@ const CHANNEL_INCLUDE = {
       name: true,
       slug: true,
       shortPath: true,
-      tenant: { select: { slug: true, customDomain: true, customDomainVerifiedAt: true } },
+      tenant: {
+        select: {
+          slug: true,
+          customDomain: true,
+          customDomainVerifiedAt: true,
+          subdomainReadyAt: true,
+        },
+      },
     },
   },
-  tenant: { select: { slug: true, customDomain: true, customDomainVerifiedAt: true } },
+  tenant: {
+    select: {
+      slug: true,
+      customDomain: true,
+      customDomainVerifiedAt: true,
+      subdomainReadyAt: true,
+    },
+  },
 } satisfies Prisma.MarketingChannelInclude;
 
 type ChannelRow = Prisma.MarketingChannelGetPayload<{ include: typeof CHANNEL_INCLUDE }>;
 
 const WEB_BASE_URL_FALLBACK = 'https://trasteros.pro';
+
+/** Dirección de la plataforma (`WEB_BASE_URL`). */
+function webBase(): string {
+  return process.env.WEB_BASE_URL || WEB_BASE_URL_FALLBACK;
+}
 
 /** Quien abre un enlace corto (lo manda el servidor del web). */
 export interface ShortLinkVisitor {
@@ -99,23 +119,19 @@ function linkSource(channel: LinkChannel, fallback: string): string {
 
 /** Dirección de una landing de promoción con las variables de seguimiento del canal. */
 function promoLandingUrl(
-  tenant: { slug: string; customDomain: string | null; customDomainVerifiedAt: Date | null },
+  tenant: TenantWebRef,
   slug: string,
   source: string,
   type: MarketingChannelType,
   shortPath = false,
 ): string {
-  const ownDomain = !!(tenant.customDomain && tenant.customDomainVerifiedAt);
-  const base = ownDomain
-    ? `https://${tenant.customDomain}`
-    : `${(process.env.WEB_BASE_URL || WEB_BASE_URL_FALLBACK).replace(/\/$/, '')}/s/${tenant.slug}`;
   const utm = new URLSearchParams({
     utm_source: source,
     utm_medium: promoUtmMedium(type),
     utm_campaign: promoCampaign(slug),
   });
-  // Con dominio propio y dirección corta, el enlace usa `/<nombre>`.
-  return `${base}${ownDomain && shortPath ? '' : '/promo'}/${slug}?${utm.toString()}`;
+  // Con dominio propio (o subdominio) y dirección corta, el enlace usa `/<nombre>`.
+  return `${tenantPublicUrl(webBase(), tenant, { kind: 'promo', slug, shortPath })}?${utm.toString()}`;
 }
 
 const EASY_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -132,14 +148,8 @@ function easyCode(length: number): string {
  * Dirección de la web del negocio con el origen y la campaña del canal: para
  * pegar en un anuncio, un portal o la biografía de Instagram.
  */
-function trackingUrl(
-  tenant: { slug: string; customDomain: string | null; customDomainVerifiedAt: Date | null },
-  channel: LinkChannel,
-): string {
-  const base =
-    tenant.customDomain && tenant.customDomainVerifiedAt
-      ? `https://${tenant.customDomain}/`
-      : `${(process.env.WEB_BASE_URL || WEB_BASE_URL_FALLBACK).replace(/\/$/, '')}/s/${tenant.slug}`;
+function trackingUrl(tenant: TenantWebRef, channel: LinkChannel): string {
+  const base = tenantPublicUrl(webBase(), tenant, { kind: 'home' });
   const utm = new URLSearchParams({
     utm_source: linkSource(channel, 'web'),
     utm_medium: promoUtmMedium(channel.type as MarketingChannelType),
@@ -528,6 +538,7 @@ export class MarketingChannelsService {
             slug: true,
             customDomain: true,
             customDomainVerifiedAt: true,
+            subdomainReadyAt: true,
             deletedAt: true,
             status: true,
           },
@@ -576,10 +587,7 @@ export class MarketingChannelsService {
       utm_medium: promoUtmMedium(channel.type as MarketingChannelType),
       utm_campaign: channel.id,
     });
-    const base =
-      channel.tenant.customDomain && channel.tenant.customDomainVerifiedAt
-        ? `https://${channel.tenant.customDomain}/reservar`
-        : `${(process.env.WEB_BASE_URL || WEB_BASE_URL_FALLBACK).replace(/\/$/, '')}/book/${channel.tenant.slug}`;
+    const base = tenantPublicUrl(webBase(), channel.tenant, { kind: 'book' });
     return { targetUrl: `${base}?${utm.toString()}` };
   }
 

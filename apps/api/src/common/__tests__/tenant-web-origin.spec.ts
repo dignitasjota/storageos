@@ -1,4 +1,5 @@
-import { tenantWebOrigin } from '../tenant-web-origin';
+import { tenantBookingUrl } from '../portal-url';
+import { tenantPublicUrl, tenantWebOrigin } from '../tenant-web-origin';
 
 const base = {
   slug: 'garcia',
@@ -59,5 +60,46 @@ describe('tenantWebOrigin (vuelta del pago y de la domiciliación)', () => {
     expect(tenantWebOrigin('http://localhost:3000', base, 'https://garcia.localhost:3000')).toBe(
       'http://localhost:3000',
     );
+  });
+});
+
+describe('tenantPublicUrl (correos y mensajes que enlazan a la web)', () => {
+  const PLATFORM = 'https://trasteros.pro';
+
+  it('la misma dirección que la web: dominio propio, subdominio listo o /s/<slug>', () => {
+    expect(tenantPublicUrl(PLATFORM, base, { kind: 'home' })).toBe(
+      'https://trasteros.pro/s/garcia',
+    );
+    expect(
+      tenantPublicUrl(PLATFORM, { ...base, subdomainReadyAt: new Date() }, { kind: 'blog' }),
+    ).toBe('https://garcia.trasteros.pro/blog');
+    // El comodín hace listo cualquier subdominio.
+    expect(tenantPublicUrl(PLATFORM, { ...base, subdomainWildcard: true }, { kind: 'book' })).toBe(
+      'https://garcia.trasteros.pro/reservar',
+    );
+    expect(
+      tenantPublicUrl(
+        PLATFORM,
+        { ...base, customDomain: 'Garcia.es', customDomainVerifiedAt: new Date() },
+        { kind: 'legal', doc: 'privacidad' },
+      ),
+    ).toBe('https://garcia.es/privacidad');
+    // `/precios` no existe en la plataforma: la portada.
+    expect(tenantPublicUrl(PLATFORM, base, { kind: 'section', section: 'precios' })).toBe(
+      'https://trasteros.pro/s/garcia',
+    );
+  });
+
+  it('la reserva con el local y el tamaño', () => {
+    expect(tenantBookingUrl(PLATFORM, base, { facilityId: 'f1', unitTypeId: 't1' })).toBe(
+      'https://trasteros.pro/book/garcia?facilityId=f1&unitTypeId=t1',
+    );
+    expect(
+      tenantBookingUrl(
+        PLATFORM,
+        { ...base, customDomain: 'garcia.es', customDomainVerifiedAt: new Date() },
+        { facilityId: 'f1' },
+      ),
+    ).toBe('https://garcia.es/reservar?facilityId=f1');
   });
 });

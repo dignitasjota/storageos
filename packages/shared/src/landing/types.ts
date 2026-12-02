@@ -77,6 +77,11 @@ export interface PublicLandingDto {
   logoUrl: string | null;
   /** Dominio propio activo (verificado), o null → canonical al dominio custom. */
   customDomain: string | null;
+  /**
+   * El subdominio `<slug>.<plataforma>` del negocio responde («Hecho» en el panel
+   * o subdominios comodín): sin dominio propio, su web vive ahí (`tenantWebAddress`).
+   */
+  subdomainReady?: boolean;
   /** Enlace a las reseñas de Google del negocio (insignia de confianza), o null. */
   googleReviewUrl: string | null;
   /** Contenido de la meta tag de verificación de Google Search Console, o null. */
@@ -198,6 +203,11 @@ export interface PublicFacilityLandingDto {
   brandColor: string | null;
   logoUrl: string | null;
   customDomain: string | null;
+  /**
+   * El subdominio `<slug>.<plataforma>` del negocio responde («Hecho» en el panel
+   * o subdominios comodín): sin dominio propio, su web vive ahí (`tenantWebAddress`).
+   */
+  subdomainReady?: boolean;
   /** Plantilla de la web (las subpáginas toman su aspecto). */
   webTemplate: string;
   /** Cabecera con el color de la marca (y el botón «Reservar» en blanco). */
@@ -264,6 +274,11 @@ export interface PublicBlogListDto {
   brandColor: string | null;
   logoUrl: string | null;
   customDomain: string | null;
+  /**
+   * El subdominio `<slug>.<plataforma>` del negocio responde («Hecho» en el panel
+   * o subdominios comodín): sin dominio propio, su web vive ahí (`tenantWebAddress`).
+   */
+  subdomainReady?: boolean;
   /** Plantilla de la web (las subpáginas toman su aspecto). */
   webTemplate: string;
   /** Cabecera con el color de la marca (y el botón «Reservar» en blanco). */
@@ -300,6 +315,11 @@ export interface PublicBlogPostDto {
   brandColor: string | null;
   logoUrl: string | null;
   customDomain: string | null;
+  /**
+   * El subdominio `<slug>.<plataforma>` del negocio responde («Hecho» en el panel
+   * o subdominios comodín): sin dominio propio, su web vive ahí (`tenantWebAddress`).
+   */
+  subdomainReady?: boolean;
   /** Plantilla de la web (las subpáginas toman su aspecto). */
   webTemplate: string;
   /** Cabecera con el color de la marca (y el botón «Reservar» en blanco). */
@@ -414,4 +434,9 @@ export interface PublicTenantBrandDto {
   googleAnalyticsId: string | null;
   /** Dominio propio verificado, o null (enlace a su política de cookies). */
   customDomain: string | null;
+  /**
+   * El subdominio `<slug>.<plataforma>` del negocio responde («Hecho» en el panel
+   * o subdominios comodín): sin dominio propio, su web vive ahí (`tenantWebAddress`).
+   */
+  subdomainReady?: boolean;
 }
