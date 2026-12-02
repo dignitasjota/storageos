@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { wildcardSubdomainsActive } from '../../../common/platform-subdomains';
 import { tenantWebOrigin } from '../../../common/tenant-web-origin';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { PrismaService } from '../../database/prisma.service';
@@ -76,7 +77,13 @@ export class GoCardlessMandatesService {
           subdomainReadyAt: true,
         },
       });
-      if (tenant) webBase = tenantWebOrigin(platformBase, tenant, args.returnWeb.origin);
+      if (tenant) {
+        webBase = tenantWebOrigin(
+          platformBase,
+          { ...tenant, wildcardSubdomains: await wildcardSubdomainsActive(this.admin) },
+          args.returnWeb.origin,
+        );
+      }
     }
     const { authorisationUrl } = await this.client.createBillingRequestFlow(
       resolved.accessToken,

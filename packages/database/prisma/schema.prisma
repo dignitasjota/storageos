@@ -8566,6 +8566,24 @@ model PlatformFounderOffer {
   @@map("platform_founder_offer")
 }
 
+/// Subdominios comodín de la plataforma (`*.trasteros.pro`). Un único registro.
+/// Activo: todo subdominio de un negocio existente cuenta como listo (ver
+/// `subdomainIsReady` en shared). Tabla global (REVOKE a la app).
+model PlatformSubdomainSettings {
+  id                String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  wildcardEnabled   Boolean   @default(false) @map("wildcard_enabled")
+  wildcardEnabledAt DateTime? @map("wildcard_enabled_at") @db.Timestamptz(6)
+  updatedById       String?   @map("updated_by_id") @db.Uuid
+  lastCheckHost     String?   @map("last_check_host")
+  lastCheckOk       Boolean?  @map("last_check_ok")
+  lastCheckStatus   Int?      @map("last_check_status")
+  lastCheckDetail   String?   @map("last_check_detail")
+  lastCheckAt       DateTime? @map("last_check_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("platform_subdomain_settings")
+}
+
 /// Guías de «Cómo funciona» editadas desde el panel admin. Con el id de una
 /// guía del código la cambia u oculta; con otro id es una guía nueva. Si
 /// `title` es null, el contenido es el de la guía del código.

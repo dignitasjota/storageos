@@ -1,4 +1,4 @@
-import { tenantSubdomainOf } from '@storageos/shared';
+import { subdomainIsReady, tenantSubdomainOf } from '@storageos/shared';
 
 /** Lo que hace falta del negocio para saber dónde vive su web. */
 export interface TenantWebRef {
@@ -6,6 +6,11 @@ export interface TenantWebRef {
   customDomain: string | null;
   customDomainVerifiedAt: Date | null;
   subdomainReadyAt: Date | null;
+  /**
+   * Subdominios comodín activos (`wildcardSubdomainsActive`): todo subdominio
+   * cuenta como listo aunque no se haya marcado «Hecho».
+   */
+  wildcardSubdomains?: boolean;
 }
 
 function originOf(url: string): URL | null {
@@ -25,7 +30,8 @@ function originOf(url: string): URL | null {
  * `requested` es el origen que dice el navegador. Solo se acepta si es de este
  * negocio: su dominio propio verificado, su subdominio (`<slug>.<plataforma>`)
  * o la propia plataforma (`WEB_BASE_URL`). Si no llega o no vale, el que le
- * toca: dominio propio verificado, subdominio listo o la plataforma.
+ * toca: dominio propio verificado, subdominio listo (marcado «Hecho» o con el
+ * comodín activo) o la plataforma.
  */
 export function tenantWebOrigin(
   platformBaseUrl: string,
@@ -53,7 +59,10 @@ export function tenantWebOrigin(
   }
 
   if (customDomain) return `https://${customDomain}`;
-  if (tenant.subdomainReadyAt && platform) {
+  if (
+    platform &&
+    subdomainIsReady({ readyAt: tenant.subdomainReadyAt, wildcard: tenant.wildcardSubdomains })
+  ) {
     return `${platform.protocol}//${tenant.slug}.${platform.host}`;
   }
   return platformOrigin;
