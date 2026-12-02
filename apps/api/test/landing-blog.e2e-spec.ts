@@ -140,6 +140,9 @@ describe('Blog público de la landing (e2e)', () => {
       name: 'Local del blog',
       city: 'Sevilla',
       fromPriceMonthly: 60.5, // 50 * 1.21 IVA incl.
+      // Un solo local en el negocio: su página pública es la portada (la ficha
+      // lleva la canónica a la portada), así el blog no enlaza a otra dirección.
+      pagePath: '',
     });
 
     const detail = await request(app.getHttpServer()).get(
