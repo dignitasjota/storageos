@@ -17,6 +17,7 @@ import {
   withLeadChannel,
 } from '../../common/marketing/lead-channel';
 import { BOOKING_HOLD_HOURS } from '../../common/online-booking';
+import { tenantSubdomainReady } from '../../common/platform-subdomains';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { bookingReady, tenantReadiness } from '../../common/tenant-readiness';
 import { noLiveReservationWhere } from '../../common/unit-holds';
@@ -203,6 +204,7 @@ export class BookingService {
         (await tenantHasFeature(this.admin, tenant.id, 'ai_assistant')),
       customDomain:
         tenant.customDomain && tenant.customDomainVerifiedAt ? tenant.customDomain : null,
+      subdomainReady: await tenantSubdomainReady(this.admin, tenant),
       referralEnabled: tenant.referralEnabled,
       facilities: facilities
         .map((f) => ({

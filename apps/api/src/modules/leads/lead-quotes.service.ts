@@ -18,6 +18,8 @@ import { formatEur, todayInTimezone } from '../../common/format';
 import { leadReplyAddress } from '../../common/lead-reply-address';
 import { leadScopeWhere } from '../../common/lead-scope';
 import { CUSTOMER_CONTRACT_WHERE } from '../../common/online-booking';
+import { withWildcardSubdomains } from '../../common/platform-subdomains';
+import { tenantPublicUrl, type TenantWebRef } from '../../common/tenant-web-origin';
 import { AuditService, type AuditEntry } from '../auth/audit.service';
 import { CommunicationsService } from '../communications/communications.service';
 import { CouponsService } from '../coupons/coupons.service';
@@ -65,7 +67,13 @@ export class LeadQuotesService {
     const [tenant, facility, unit, plan] = await Promise.all([
       this.admin.tenant.findUniqueOrThrow({
         where: { id: tenantId },
-        select: { name: true, slug: true, customDomain: true, customDomainVerifiedAt: true },
+        select: {
+          name: true,
+          slug: true,
+          customDomain: true,
+          customDomainVerifiedAt: true,
+          subdomainReadyAt: true,
+        },
       }),
       this.admin.facility.findFirst({
         where: { id: input.facilityId, tenantId, deletedAt: null },
@@ -153,7 +161,7 @@ export class LeadQuotesService {
     );
 
     const couponOk = quote.coupon?.valid ? quote.coupon.code : undefined;
-    const bookUrl = this.bookUrl(tenant, {
+    const bookUrl = this.bookUrl(await withWildcardSubdomains(this.admin, tenant), {
       facilityId: input.facilityId,
       facilitySlug: unit.facility.publicSlug,
       unitTypeId: input.unitTypeId,
@@ -448,7 +456,7 @@ export class LeadQuotesService {
   }
 
   private bookUrl(
-    tenant: { slug: string; customDomain: string | null; customDomainVerifiedAt: Date | null },
+    tenant: TenantWebRef,
     p: {
       facilityId: string;
       facilitySlug: string | null;
@@ -457,21 +465,18 @@ export class LeadQuotesService {
       coupon?: string | undefined;
     },
   ): string {
-    const qs = new URLSearchParams();
-    let base: string;
-    if (tenant.customDomain && tenant.customDomainVerifiedAt) {
-      base = `https://${tenant.customDomain}/reservar${p.facilitySlug ? `/${encodeURIComponent(p.facilitySlug)}` : ''}`;
-      if (!p.facilitySlug) qs.set('facilityId', p.facilityId);
-    } else {
-      base = `${this.config.get<string>('WEB_BASE_URL') ?? 'http://localhost:3000'}/book/${encodeURIComponent(tenant.slug)}`;
-      qs.set('facilityId', p.facilityId);
-    }
-    qs.set('unitTypeId', p.unitTypeId);
-    if (p.coupon) qs.set('coupon', p.coupon);
-    if (p.months > 1) qs.set('months', String(p.months));
-    qs.set('utm_source', 'presupuesto');
-    qs.set('utm_medium', 'email');
-    qs.set('utm_campaign', 'presupuesto');
-    return `${base}?${qs.toString()}`;
+    return tenantPublicUrl(
+      this.config.get<string>('WEB_BASE_URL') ?? 'http://localhost:3000',
+      tenant,
+      {
+        kind: 'book',
+        facilityId: p.facilityId,
+        facilitySlug: p.facilitySlug,
+        unitTypeId: p.unitTypeId,
+        months: p.months,
+        coupon: p.coupon,
+        utm: { utm_source: 'presupuesto', utm_medium: 'email', utm_campaign: 'presupuesto' },
+      },
+    );
   }
 }
