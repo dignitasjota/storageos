@@ -30,6 +30,24 @@ describe('tenantWebOrigin (vuelta del pago y de la domiciliación)', () => {
     );
   });
 
+  it('con el comodín activo, el subdominio cuenta como listo sin marcarlo', () => {
+    expect(tenantWebOrigin(PLATFORM, { ...base, wildcardSubdomains: true })).toBe(
+      'https://garcia.trasteros.pro',
+    );
+    expect(tenantWebOrigin(PLATFORM, { ...base, wildcardSubdomains: false })).toBe(
+      'https://trasteros.pro',
+    );
+    // El dominio propio verificado sigue mandando.
+    expect(
+      tenantWebOrigin(PLATFORM, {
+        ...base,
+        customDomain: 'garcia.es',
+        customDomainVerifiedAt: new Date(),
+        wildcardSubdomains: true,
+      }),
+    ).toBe('https://garcia.es');
+  });
+
   it('acepta el origen del navegador solo si es de este negocio', () => {
     const verified = { ...base, customDomain: 'garcia.es', customDomainVerifiedAt: new Date() };
     expect(tenantWebOrigin(PLATFORM, base, 'https://garcia.trasteros.pro')).toBe(
@@ -74,7 +92,7 @@ describe('tenantPublicUrl (correos y mensajes que enlazan a la web)', () => {
       tenantPublicUrl(PLATFORM, { ...base, subdomainReadyAt: new Date() }, { kind: 'blog' }),
     ).toBe('https://garcia.trasteros.pro/blog');
     // El comodín hace listo cualquier subdominio.
-    expect(tenantPublicUrl(PLATFORM, { ...base, subdomainWildcard: true }, { kind: 'book' })).toBe(
+    expect(tenantPublicUrl(PLATFORM, { ...base, wildcardSubdomains: true }, { kind: 'book' })).toBe(
       'https://garcia.trasteros.pro/reservar',
     );
     expect(

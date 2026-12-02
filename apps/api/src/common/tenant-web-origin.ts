@@ -1,4 +1,5 @@
 import {
+  subdomainIsReady,
   tenantSubdomainOf,
   tenantWebOriginOf,
   tenantWebUrl,
@@ -15,10 +16,11 @@ export interface TenantWebRef {
   /** «Hecho» en panel admin → Subdominios. Sin seleccionar, se toma como no listo. */
   subdomainReadyAt?: Date | null;
   /**
-   * Subdominios comodín activos en la plataforma (todos los subdominios están
-   * listos). Lo pone quien carga el negocio; sin él, solo cuenta el «Hecho».
+   * Subdominios comodín activos (`wildcardSubdomainsActive`): todo subdominio
+   * cuenta como listo aunque no se haya marcado «Hecho». Lo pone quien carga el
+   * negocio; sin él, solo cuenta el «Hecho».
    */
-  subdomainWildcard?: boolean;
+  wildcardSubdomains?: boolean;
 }
 
 function originOf(url: string): URL | null {
@@ -34,7 +36,10 @@ function originOf(url: string): URL | null {
  * del API para las direcciones de su web: «Hecho» en el panel o comodín activo.
  */
 export function isTenantSubdomainReady(tenant: TenantWebRef): boolean {
-  return tenant.subdomainWildcard === true || (tenant.subdomainReadyAt ?? null) !== null;
+  return subdomainIsReady({
+    readyAt: tenant.subdomainReadyAt,
+    wildcard: tenant.wildcardSubdomains,
+  });
 }
 
 /** Los datos de la web del negocio para `tenantWebAddress` (shared). */
@@ -74,7 +79,8 @@ export function tenantPublicUrl(
  * `requested` es el origen que dice el navegador. Solo se acepta si es de este
  * negocio: su dominio propio verificado, su subdominio (`<slug>.<plataforma>`)
  * o la propia plataforma (`WEB_BASE_URL`). Si no llega o no vale, el que le
- * toca: dominio propio verificado, subdominio listo o la plataforma.
+ * toca: dominio propio verificado, subdominio listo (marcado «Hecho» o con el
+ * comodín activo) o la plataforma.
  */
 export function tenantWebOrigin(
   platformBaseUrl: string,

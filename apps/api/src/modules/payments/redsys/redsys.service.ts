@@ -10,6 +10,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 
 import { toCents } from '../../../common/money';
+import { wildcardSubdomainsActive } from '../../../common/platform-subdomains';
 import {
   PAYABLE_INVOICE_WHERE,
   assertNotInSepaRemittance,
@@ -298,7 +299,11 @@ export class RedsysService {
       // `r` = identificador de un solo uso para no contar dos veces la misma
       // vuelta; `l` = idioma.
       const webBase = tenantRow
-        ? tenantWebOrigin(platformBase, tenantRow, opts?.returnOrigin)
+        ? tenantWebOrigin(
+            platformBase,
+            { ...tenantRow, wildcardSubdomains: await wildcardSubdomainsActive(this.admin) },
+            opts?.returnOrigin,
+          )
         : platformBase.replace(/\/+$/, '');
       const returnMethod = orderRow.saveCard ? 'card' : orderRow.payMethod;
       const params = new URLSearchParams({ t: tenantSlug });

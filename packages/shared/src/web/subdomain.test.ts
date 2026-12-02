@@ -7,8 +7,11 @@ import {
   legacySiteTarget,
   replacedFacilityPath,
   RESERVED_TENANT_SLUGS,
+  subdomainIsReady,
   subdomainRedirectTarget,
   tenantSubdomainOf,
+  UpdateSubdomainSettingsSchema,
+  WILDCARD_CHECK_PREFIX,
 } from './subdomain';
 
 const PLATFORM = 'trasteros.pro';
@@ -182,5 +185,31 @@ describe('replacedFacilityPath (un salto a la página de la ciudad, D1)', () => 
     expect(replacedFacilityPath('/blog/mislata', map)).toBe('/blog/mislata');
     expect(replacedFacilityPath('/mislata', undefined)).toBe('/mislata');
     expect(replacedFacilityPath('/constructor', {})).toBe('/constructor');
+  });
+});
+
+describe('subdominio listo (comodín)', () => {
+  it('sin comodín, solo cuenta el «Hecho» del panel', () => {
+    expect(subdomainIsReady({ readyAt: null, wildcard: false })).toBe(false);
+    expect(subdomainIsReady({ readyAt: undefined, wildcard: undefined })).toBe(false);
+    expect(subdomainIsReady({ readyAt: new Date(), wildcard: false })).toBe(true);
+    expect(subdomainIsReady({ readyAt: '2026-12-01T10:00:00.000Z', wildcard: null })).toBe(true);
+  });
+
+  it('con el comodín activo, todos los subdominios están listos', () => {
+    expect(subdomainIsReady({ readyAt: null, wildcard: true })).toBe(true);
+    expect(subdomainIsReady({ readyAt: new Date(), wildcard: true })).toBe(true);
+  });
+
+  it('el subdominio de prueba nunca es de un negocio reservado ni de la plataforma', () => {
+    const host = `${WILDCARD_CHECK_PREFIX}0a1b2c3d4e5f.${PLATFORM}`;
+    expect(tenantSubdomainOf(host, PLATFORM)).toBe('check-0a1b2c3d4e5f');
+    expect(isReservedTenantSlug('check-0a1b2c3d4e5f')).toBe(false);
+  });
+
+  it('el ajuste solo admite un booleano', () => {
+    expect(UpdateSubdomainSettingsSchema.safeParse({ wildcardEnabled: true }).success).toBe(true);
+    expect(UpdateSubdomainSettingsSchema.safeParse({ wildcardEnabled: 'sí' }).success).toBe(false);
+    expect(UpdateSubdomainSettingsSchema.safeParse({}).success).toBe(false);
   });
 });

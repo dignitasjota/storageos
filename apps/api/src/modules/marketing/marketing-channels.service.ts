@@ -25,6 +25,7 @@ import { Queue } from 'bullmq';
 
 import { assertFacilityAllowed, assertWholeBusiness } from '../../common/facility-scope';
 import { todayInTimezone, zonedDayStart, zonedNextDayStart } from '../../common/format';
+import { wildcardSubdomainsActive } from '../../common/platform-subdomains';
 import { tenantPublicUrl, type TenantWebRef } from '../../common/tenant-web-origin';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -298,6 +299,7 @@ export class MarketingChannelsService {
         orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
       });
       const conflicts = await this.conflicts(tx);
+      const wildcard = await wildcardSubdomainsActive(this.admin);
       const spent = viewer.cost
         ? await spentThisMonth(
             tx,
@@ -306,7 +308,7 @@ export class MarketingChannelsService {
           )
         : new Map<string, number>();
       return rows.map((r) =>
-        this.toDto(r, conflicts.get(r.id) ?? null, viewer, spent.get(r.id) ?? 0),
+        this.toDto(r, conflicts.get(r.id) ?? null, viewer, spent.get(r.id) ?? 0, wildcard),
       );
     }, tenantId);
   }
@@ -361,7 +363,13 @@ export class MarketingChannelsService {
         },
         include: CHANNEL_INCLUDE,
       });
-      return this.toDto(row, (await this.conflicts(tx)).get(row.id) ?? null, viewer, 0);
+      return this.toDto(
+        row,
+        (await this.conflicts(tx)).get(row.id) ?? null,
+        viewer,
+        0,
+        await wildcardSubdomainsActive(this.admin),
+      );
     }, tenantId);
   }
 
@@ -466,6 +474,7 @@ export class MarketingChannelsService {
         (await this.conflicts(tx)).get(row.id) ?? null,
         viewer,
         spent.get(row.id) ?? 0,
+        await wildcardSubdomainsActive(this.admin),
       );
     }, tenantId);
   }
@@ -570,11 +579,15 @@ export class MarketingChannelsService {
         .catch(() => undefined);
     }
 
+    const tenant = {
+      ...channel.tenant,
+      wildcardSubdomains: await wildcardSubdomainsActive(this.admin),
+    };
     // Canal ligado a una landing de promoción: el enlace corto / QR lleva allí.
     if (channel.promoLanding) {
       return {
         targetUrl: promoLandingUrl(
-          channel.tenant,
+          tenant,
           channel.promoLanding.slug,
           linkSource(channel, 'web'),
           channel.type as MarketingChannelType,
@@ -587,7 +600,7 @@ export class MarketingChannelsService {
       utm_medium: promoUtmMedium(channel.type as MarketingChannelType),
       utm_campaign: channel.id,
     });
-    const base = tenantPublicUrl(webBase(), channel.tenant, { kind: 'book' });
+    const base = tenantPublicUrl(webBase(), tenant, { kind: 'book' });
     return { targetUrl: `${base}?${utm.toString()}` };
   }
 
@@ -1147,6 +1160,8 @@ export class MarketingChannelsService {
     sourceConflictWith: string | null = null,
     viewer: MarketingViewer = FULL_MARKETING_VIEWER,
     spent = 0,
+    /** Subdominios comodín activos (`wildcardSubdomainsActive`). */
+    wildcard = false,
   ): MarketingChannelDto {
     // Con dominio propio verificado, el enlace corto va con él (queda mejor en
     // un cartel): `guardalobox.es/g/<código>` en vez de `trasteros.pro/g/…`.
@@ -1166,14 +1181,14 @@ export class MarketingChannelsService {
       promoLandingName: r.promoLanding?.name ?? null,
       landingUrl: r.promoLanding
         ? promoLandingUrl(
-            r.promoLanding.tenant,
+            { ...r.promoLanding.tenant, wildcardSubdomains: wildcard },
             r.promoLanding.slug,
             linkSource(r, 'web'),
             r.type as MarketingChannelType,
             r.promoLanding.shortPath,
           )
         : null,
-      trackingUrl: trackingUrl(r.tenant, r),
+      trackingUrl: trackingUrl({ ...r.tenant, wildcardSubdomains: wildcard }, r),
       type: r.type as MarketingChannelType,
       name: r.name,
       status: r.status as MarketingChannelStatus,

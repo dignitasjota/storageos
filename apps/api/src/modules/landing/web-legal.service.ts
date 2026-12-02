@@ -16,12 +16,9 @@ import {
 } from '@storageos/shared';
 
 import { adConversionsEnabled } from '../../common/marketing/ad-conversions-enabled';
+import { tenantSubdomainReady, wildcardSubdomainsActive } from '../../common/platform-subdomains';
 import { tenantHasFeature } from '../../common/tenant-features';
-import {
-  isTenantSubdomainReady,
-  tenantPublicUrl,
-  tenantWebSite,
-} from '../../common/tenant-web-origin';
+import { tenantPublicUrl, tenantWebSite } from '../../common/tenant-web-origin';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -80,7 +77,7 @@ export class WebLegalService {
       brandColor: tenant.portalBrandColor,
       logoUrl: tenant.portalLogoUrl,
       customDomain: this.customDomain(tenant),
-      subdomainReady: isTenantSubdomainReady(tenant),
+      subdomainReady: await tenantSubdomainReady(this.admin, tenant),
       googleAnalyticsId: tenant.googleAnalyticsId,
       doc,
       title: TENANT_LEGAL_TITLES[doc],
@@ -103,10 +100,11 @@ export class WebLegalService {
     return {
       title: TENANT_LEGAL_TITLES[doc],
       markdown,
-      url: tenantPublicUrl(this.config.get('WEB_BASE_URL', { infer: true }), tenant, {
-        kind: 'legal',
-        doc,
-      }),
+      url: tenantPublicUrl(
+        this.config.get('WEB_BASE_URL', { infer: true }),
+        { ...tenant, wildcardSubdomains: await wildcardSubdomainsActive(this.admin) },
+        { kind: 'legal', doc },
+      ),
     };
   }
 
@@ -188,7 +186,10 @@ export class WebLegalService {
     // subdominio listo o, si no, la de la plataforma (`/s/<slug>`). Antes, sin
     // dominio propio salía siempre `/s/<slug>`, que redirige al subdominio.
     const websiteUrl = tenantWebBaseUrl(
-      tenantWebSite(this.config.get('WEB_BASE_URL', { infer: true }), t),
+      tenantWebSite(this.config.get('WEB_BASE_URL', { infer: true }), {
+        ...t,
+        wildcardSubdomains: await wildcardSubdomainsActive(this.admin),
+      }),
     );
     return {
       holder: {

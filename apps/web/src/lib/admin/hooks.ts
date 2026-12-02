@@ -127,6 +127,8 @@ import type {
   RetentionPlaybookResultDto,
   AdminCustomDomainDto,
   AdminSubdomainCheckDto,
+  AdminSubdomainSettingsDto,
+  WildcardCheckResultDto,
   AdminTenantSubdomainDto,
   AssignAddonInput,
   SaasAddonDto,
@@ -1367,6 +1369,46 @@ export function useCheckSubdomain() {
   return useMutation({
     mutationFn: (tenantId: string) =>
       adminApiFetch<AdminSubdomainCheckDto>(`/admin/subdomains/${tenantId}/check`),
+  });
+}
+
+/** Ajuste global «Subdominios comodín activos» y la última prueba. */
+export function useSubdomainSettings() {
+  return useQuery({
+    queryKey: ['admin', 'subdomains', 'settings'],
+    queryFn: () => adminApiFetch<AdminSubdomainSettingsDto>('/admin/subdomains/settings'),
+  });
+}
+
+/** Activa o apaga los subdominios comodín. Solo superadmin. */
+export function useSetSubdomainWildcard() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (wildcardEnabled: boolean) =>
+      adminApiFetch<AdminSubdomainSettingsDto>('/admin/subdomains/settings', {
+        method: 'PUT',
+        json: { wildcardEnabled },
+      }),
+    onSuccess: (data) => {
+      qc.setQueryData(['admin', 'subdomains', 'settings'], data);
+      void qc.invalidateQueries({ queryKey: ['admin', 'subdomains'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'today'] });
+    },
+  });
+}
+
+/** Prueba el comodín con un subdominio inventado. Solo superadmin. */
+export function useCheckSubdomainWildcard() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      adminApiFetch<WildcardCheckResultDto>('/admin/subdomains/wildcard-check', {
+        method: 'POST',
+        json: {},
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'subdomains', 'settings'] });
+    },
   });
 }
 

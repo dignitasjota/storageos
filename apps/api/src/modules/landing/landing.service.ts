@@ -38,9 +38,9 @@ import {
   promoPreviewKey,
   verifyPromoPreviewToken,
 } from '../../common/marketing/promo-preview-token';
+import { tenantSubdomainReady } from '../../common/platform-subdomains';
 import { tenantHasFeature, liveOverrideWhere } from '../../common/tenant-features';
 import { bookingReady, tenantReadiness, webPublished } from '../../common/tenant-readiness';
-import { isTenantSubdomainReady } from '../../common/tenant-web-origin';
 import { toAreaContent } from '../area-pages/area-page.mapper';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
@@ -468,7 +468,7 @@ export class LandingService {
       brandColor: tenant.portalBrandColor,
       logoUrl: tenant.portalLogoUrl,
       customDomain: tenant.customDomainVerifiedAt ? tenant.customDomain : null,
-      subdomainReady: isTenantSubdomainReady(tenant),
+      subdomainReady: await tenantSubdomainReady(this.admin, tenant),
       googleReviewUrl: tenant.googleReviewUrl,
       googleSiteVerification: tenant.googleSiteVerification,
       googleAnalyticsId: tenant.googleAnalyticsId,
@@ -894,7 +894,7 @@ export class LandingService {
       }).indexable,
       googleAnalyticsId: tenant.googleAnalyticsId,
       customDomain: tenant.customDomainVerifiedAt ? tenant.customDomain : null,
-      subdomainReady: isTenantSubdomainReady(tenant),
+      subdomainReady: await tenantSubdomainReady(this.admin, tenant),
     };
   }
 
@@ -1015,9 +1015,10 @@ export class LandingService {
         redirectHost || serves
           ? await this.replacedFacilities(tenant.id, tenant.cityPageForSingleFacility)
           : {},
-      // Proxy Host y certificado hechos (panel admin → Subdominios). Hasta
-      // entonces `/s/<slug>` no redirige al subdominio.
-      ready: tenant.subdomainReadyAt !== null,
+      // Proxy Host y certificado hechos (panel admin → Subdominios) o
+      // subdominios comodín activos (§239). Hasta entonces `/s/<slug>` no
+      // redirige al subdominio.
+      ready: await tenantSubdomainReady(this.admin, tenant),
     };
   }
 
@@ -1478,7 +1479,7 @@ export class LandingService {
       brandColor: tenant.portalBrandColor,
       logoUrl: tenant.portalLogoUrl,
       customDomain: tenant.customDomainVerifiedAt ? tenant.customDomain : null,
-      subdomainReady: isTenantSubdomainReady(tenant),
+      subdomainReady: await tenantSubdomainReady(this.admin, tenant),
       googleAnalyticsId: tenant.googleAnalyticsId,
       // El blog ya exige Web Premium: la plantilla elegida vale tal cual (salvo `external`).
       webTemplate:

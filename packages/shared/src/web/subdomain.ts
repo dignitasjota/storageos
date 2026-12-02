@@ -218,3 +218,52 @@ export const SetSubdomainReadySchema = z.object({
   ready: z.boolean(),
 });
 export type SetSubdomainReadyInput = z.infer<typeof SetSubdomainReadySchema>;
+
+/**
+ * ¿El subdominio `<slug>.<plataforma>` de un negocio está listo (Proxy Host y
+ * certificado)? Con los subdominios comodín activos (un solo certificado
+ * `*.<plataforma>` y un Proxy Host comodín, `docs/DEPLOYMENT.md §239`), todos
+ * lo están; si no, solo los marcados «Hecho» en el panel admin
+ * (`subdomain_ready_at`). Es la única regla: la usan `resolve-subdomain`, la
+ * vuelta de los pagos, los legales y cualquier dirección pública del negocio.
+ */
+export function subdomainIsReady(input: {
+  readyAt: Date | string | null | undefined;
+  wildcard: boolean | null | undefined;
+}): boolean {
+  return input.wildcard === true || (input.readyAt !== null && input.readyAt !== undefined);
+}
+
+/**
+ * Prefijo de los subdominios inventados con que se prueba el comodín
+ * (`check-<aleatorio>.<plataforma>`). Ningún negocio tiene ese identificador:
+ * la web responde su 404 neutral con `noindex`, que es justo lo que se busca.
+ */
+export const WILDCARD_CHECK_PREFIX = 'check-';
+
+/** Última comprobación del comodín hecha desde el panel. */
+export interface WildcardCheckResultDto {
+  /** Subdominio inventado que se pidió (`check-3f9a….trasteros.pro`). */
+  host: string;
+  /** Respondió nuestra web (TLS válido y su 404 con `noindex`). */
+  ok: boolean;
+  status: number | null;
+  detail: string;
+  checkedAt: string;
+}
+
+/** Ajuste global «Subdominios comodín activos» (panel admin, solo superadmin). */
+export interface AdminSubdomainSettingsDto {
+  wildcardEnabled: boolean;
+  /** Cuándo se activó por última vez; null si nunca o si está desactivado. */
+  wildcardEnabledAt: string | null;
+  updatedAt: string;
+  /** Raíz de la plataforma (`trasteros.pro`), para el texto del panel. */
+  platformHost: string;
+  lastCheck: WildcardCheckResultDto | null;
+}
+
+export const UpdateSubdomainSettingsSchema = z.object({
+  wildcardEnabled: z.boolean(),
+});
+export type UpdateSubdomainSettingsInput = z.infer<typeof UpdateSubdomainSettingsSchema>;
