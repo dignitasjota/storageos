@@ -76,6 +76,11 @@ export interface TenantLegalContext {
   websiteUrl: string;
   /** Tiene Google Analytics configurado. */
   analytics: boolean;
+  /**
+   * Manda el primer pago a Google Analytics desde el servidor (Measurement
+   * Protocol), con el identificador de GA4 guardado si se aceptaron las cookies.
+   */
+  serverConversion?: boolean;
   /** Devuelve los contratos a Google Ads o a Meta (clic del anuncio con consentimiento). */
   adConversions?: boolean;
   /** Tiene el botón o el asistente de WhatsApp Business. */
@@ -219,7 +224,11 @@ Las cookies son pequeños archivos que la web guarda en tu navegador para funcio
 - **Medición propia de visitas:** un identificador aleatorio que se guarda en tu navegador (almacenamiento local, no es de terceros) durante un máximo de 13 meses, y de dónde llegaste a la web (por ejemplo, un anuncio o una red social) durante 30 días. Sirve para contar las visitas y saber qué campañas funcionan, sin datos personales y sin compartirlo con nadie. Deja de usarse si eliges «Solo necesarias» en el aviso de cookies o pulsas «No medir mis visitas» al final de esta página.${
     ctx.analytics
       ? `
-- **Analítica (Google Analytics):** nos dicen cuántas personas visitan la web, qué páginas ven y qué hacen en ella (por ejemplo, si pulsan para llamar o escribir, en qué paso de la reserva se quedan o si completan el pago), de forma agregada y sin tus datos de contacto. Solo se activan si las aceptas en el aviso de cookies. Proveedor: Google Ireland Ltd.`
+- **Analítica (Google Analytics):** nos dicen cuántas personas visitan la web, qué páginas ven y qué hacen en ella (por ejemplo, si pulsan para llamar o escribir, en qué paso de la reserva se quedan o si completan el pago), de forma agregada y sin tus datos de contacto. Solo se activan si las aceptas en el aviso de cookies. Proveedor: Google Ireland Ltd.${
+          ctx.serverConversion
+            ? ' Si las aceptas, guardamos también el identificador que Google Analytics asigna a tu navegador para comunicarle desde nuestro servidor, cuando se confirma, el pago de tu reserva. No se envían tu nombre, email, teléfono ni importes. Ese identificador se borra a los 90 días.'
+            : ''
+        }`
       : ''
   }${
     ctx.adConversions

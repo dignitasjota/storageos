@@ -15,6 +15,7 @@ import {
   type WebLegalSettingsDto,
 } from '@storageos/shared';
 
+import { tenantServerConversionActive } from '../../common/ga4-server-conversion';
 import { adConversionsEnabled } from '../../common/marketing/ad-conversions-enabled';
 import { tenantSubdomainReady, wildcardSubdomainsActive } from '../../common/platform-subdomains';
 import { tenantHasFeature } from '../../common/tenant-features';
@@ -42,6 +43,7 @@ const TENANT_SELECT = {
   customDomainVerifiedAt: true,
   subdomainReadyAt: true,
   googleAnalyticsId: true,
+  ga4ApiSecretEncrypted: true,
   webChatEnabled: true,
   moveOutEndOfMonth: true,
   depositReturnDays: true,
@@ -201,6 +203,7 @@ export class WebLegalService {
       },
       websiteUrl,
       analytics: !!t.googleAnalyticsId,
+      serverConversion: await tenantServerConversionActive(this.admin, t),
       adConversions: await adConversionsEnabled(this.admin, t.id),
       whatsapp: !!whatsapp?.enabled,
       webChat,
