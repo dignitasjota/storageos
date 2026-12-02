@@ -4153,8 +4153,9 @@ Revertir la PR y redesplegar api, worker y web. La columna `platform_website.con
 
 ## 241. Editor del blog de los negocios: formato, imágenes, vídeo, preguntas, índice y recuadros
 
-Mejoras del editor de las entradas del blog de cada negocio (Configuración → Web pública → Blog) y de cómo se ven en su web. **Una migración** (se aplica sola al arrancar el API), **sin variables nuevas** y nada que tocar en Portainer. Hay que redesplegar **api y web juntos** (la web lee `showToc` y `readingMinutes`; con un API anterior, el índice sale siempre y el listado no enseña los minutos).
+Mejoras del editor de las entradas del blog de cada negocio (Configuración → Web pública → Blog) y de cómo se ven en su web. **Dos migraciones** (se aplican solas al arrancar el API), **sin variables nuevas** y nada que tocar en Portainer. Hay que redesplegar **api y web juntos** (la web lee `showToc`, `readingMinutes`, `blogSettings` y `coupons`; con un API anterior, el índice sale siempre, el listado no enseña los minutos, no sale la llamada a la acción final ni los cupones).
 
+- **Migración `20270428100000_blog_settings`**: `tenants.blog_settings` (JSONB, null = los de por defecto): la llamada a la acción del final de todas las entradas y la barra fija del móvil. **Con el valor por defecto las dos salen ya en todos los negocios con blog** («¿Necesitas un trastero?» → reserva); cada negocio las cambia o apaga en Configuración → Web pública → Blog.
 - **Migración `20270427100000_blog_show_toc`**: `blog_posts.show_toc` (BOOLEAN, por defecto `true`). Las entradas que ya existen enseñan el índice si tienen 3 subtítulos de nivel 2 o más.
 - **CSP**: `frame-src` admite `https://www.youtube-nocookie.com` (los vídeos de las entradas se insertan sin cookies hasta que se reproducen; Vimeo con `dnt=1`).
 - **Bloques nuevos en el texto** (en líneas propias; mal escritos se quedan como texto):
@@ -4164,6 +4165,14 @@ Mejoras del editor de las entradas del blog de cada negocio (Configuración → 
 - **Índice «En este artículo»** al principio de las entradas con 3 subtítulos `##` o más (plegado en el móvil). Los subtítulos ganan un `id` estable (el texto sin acentos y con guiones). Se quita por entrada con la casilla «Mostrar índice».
 - **Minutos de lectura** junto a la fecha, en la entrada y en el listado del blog (solo cuenta el texto, no la sintaxis de los bloques ni los widgets).
 - **Editor**: barra de formato (negrita, cursiva, subtítulos, listas, cita; ⌘B y ⌘I), arrastrar o pegar imágenes (se suben y piden la descripción), y copia de lo escrito en el navegador que se ofrece recuperar al volver a abrir la entrada; salir de la página con cambios sin guardar avisa.
-- El borrador con IA propone recuadros destacados y preguntas frecuentes.
+- El borrador con IA propone recuadros destacados, preguntas frecuentes y una tarjeta de llamada a la acción.
+- **Llamadas a la acción** (menú «Llamada a la acción» del editor), en líneas propias:
+  - `[[tarjeta: Título | Frase | Botón | destino | precio]]`: destino `web:…` o https; precio `no`, `todos` o el slug de un local («desde X €/mes» con IVA, el trastero disponible más barato);
+  - `[[reservar: Botón | <id del tamaño> | <local|todos>]]`: reserva con local y tamaño elegidos; agotado, «Avísame cuando haya» (lista de espera);
+  - `[[cupon: CODIGO]]`: con «Copiar» y «Reservar con este cupón»; solo sale si el cupón está activo, en fecha y con usos (la entrada pública trae `coupons` con código y resumen);
+  - `[[contactar]]` / `[[contactar: <local>]]`: WhatsApp (si el negocio tiene el botón de WhatsApp) y llamar (teléfono del local);
+  - `[[formulario]]` / `[[formulario: Título]]`: nombre y teléfono o email → `POST /public/landing/:slug/blog/:postSlug/lead` (5 por minuto), contacto con origen `blog`, campaña `blog-<entrada>` y aviso al equipo como los de la web.
+- **Medición**: cada clic en una llamada a la acción manda `blog_cta_click` a GA4 (`post_slug`, `cta_type`, `destination`; solo con consentimiento) y un evento propio `cta_click` (no cuenta como visita ni como clic de contacto). Si la visita no traía origen, la entrada pasa a serlo (`blog` / `cta` / `blog-<entrada>`); un origen anterior (Google, un anuncio…) no se pisa. Si conviene, marcar `blog_cta_click` como evento clave en GA4.
+- **Lo que trae cada entrada** en el listado del blog (30 o 90 días): visitas, clics en botones, contactos y reservas (por la campaña `blog-<entrada>` o porque entraron a la web por ella).
 
 **Comprobar tras desplegar**: una entrada con un vídeo de YouTube se ve (si sale en blanco, la CSP del proxy no deja pasar `youtube-nocookie.com`) y la prueba de resultados enriquecidos de Google lee el `FAQPage` de una entrada con preguntas.
