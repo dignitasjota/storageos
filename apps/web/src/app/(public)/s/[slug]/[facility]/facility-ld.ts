@@ -1,4 +1,9 @@
-import { areaPagePath, type AreaPageFaq, type PublicFacilityLandingDto } from '@storageos/shared';
+import {
+  aggregateRatingLd,
+  areaPagePath,
+  type AreaPageFaq,
+  type PublicFacilityLandingDto,
+} from '@storageos/shared';
 
 import { facilityLdRef } from '../facility-links';
 import { intlLocaleFor, type PublicWebLocale } from '../i18n/messages';
@@ -46,6 +51,8 @@ export function buildFacilityJsonLd(
     name: data.tenantName,
     url: tenantBase,
     ...(data.logoUrl ? { logo: data.logoUrl } : {}),
+    // La nota media del negocio se ve en la ficha (`RatingSummary`): va donde se ve.
+    ...aggregateRatingLd(data.aggregateRating),
   };
 
   const website = {

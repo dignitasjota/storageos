@@ -1,4 +1,5 @@
 import {
+  aggregateRatingLd,
   englishHomeTitle,
   faqInLanguage,
   type LandingSection,
@@ -154,8 +155,9 @@ const TEMPLATES_WITHOUT_FAQS: readonly string[] = ['escaparate'];
  * Datos estructurados de la landing: `Organization` (con las opiniones que se
  * ven en la página) + `WebSite` + un `SelfStorage` por local + `FAQPage` si hay
  * preguntas publicadas y la plantilla las pinta. Un `@graph` enlazado por
- * `@id`, no un array suelto. La nota media no va: no se ve en la página y
- * Google no da estrellas a un negocio por las opiniones de su propia web.
+ * `@id`, no un array suelto. La nota media va porque se ve en la portada
+ * (`RatingSummary`), aunque Google no dé estrellas a un negocio por las
+ * valoraciones de su propia web.
  */
 export function buildLandingJsonLd(
   data: PublicLandingDto,
@@ -178,6 +180,8 @@ export function buildLandingJsonLd(
     name: data.tenantName,
     url: base,
     ...(data.logoUrl ? { logo: data.logoUrl } : {}),
+    // La nota media se ve en la portada de todas las plantillas (`RatingSummary`).
+    ...aggregateRatingLd(data.aggregateRating),
     ...(rated.length > 0
       ? {
           review: rated.map((t) => ({

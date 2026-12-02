@@ -14,6 +14,7 @@ import {
   landingHref,
   type PublicWebLocale,
 } from '../i18n/messages';
+import { RatingSummary } from '../rating-summary';
 import { FacilityMeta, UnitTypeList } from '../templates';
 
 import { buildFacilityJsonLd, facilityPagePathOf } from './facility-ld';
@@ -251,6 +252,14 @@ export function FacilityBody({
       {!ownIntro && <p className="mt-3 text-base leading-relaxed text-foreground/90">{intro}</p>}
 
       <FacilityMeta f={f} tenantName={data.tenantName} />
+
+      {/* Nota media visible (la misma que su JSON-LD) y el enlace a Google. */}
+      <RatingSummary
+        rating={data.aggregateRating}
+        googleReviewUrl={data.googleReviewUrl}
+        align="start"
+        className="mt-4"
+      />
 
       <AreaIntro content={data.areaPage?.content ?? null} />
 

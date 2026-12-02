@@ -233,6 +233,8 @@ export interface PublicFacilityLandingDto {
   areaLinks: AreaPageLinkDto[];
   /** Nota de estrellas del negocio (igual que en la portada), o null. */
   aggregateRating: PublicAggregateRatingDto | null;
+  /** Enlace a las reseñas de Google del negocio (junto a la nota), o null. */
+  googleReviewUrl?: string | null;
 }
 
 /** Entrada del blog en el listado público (`/s/<slug>/blog`). */

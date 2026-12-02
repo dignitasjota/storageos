@@ -9,7 +9,8 @@ import type { INestApplication } from '@nestjs/common';
 
 /**
  * Nota de estrellas (`aggregateRating`) de la landing: TODAS las valoraciones
- * enviadas con estrellas, solo con 5 o más, y sin cambiar las opiniones visibles.
+ * enviadas con estrellas y con permiso de publicación, solo con 5 o más, y sin
+ * cambiar las opiniones visibles.
  */
 describe('Landing: nota de estrellas (e2e)', () => {
   let app: INestApplication;
@@ -30,6 +31,7 @@ describe('Landing: nota de estrellas (e2e)', () => {
     tag: string,
     index: number,
     rating: number | null,
+    publishConsent = true,
   ): Promise<void> {
     const customer = await request(app.getHttpServer())
       .post('/customers')
@@ -48,7 +50,7 @@ describe('Landing: nota de estrellas (e2e)', () => {
       .send({ customerId: customer.body.id, channel: 'email' });
     expect(req.status).toBe(201);
     const token = (req.body.reviewUrl as string).split('/review/')[1] ?? '';
-    const body: Record<string, unknown> = { npsScore: 9 };
+    const body: Record<string, unknown> = { npsScore: 9, publishConsent };
     if (rating !== null) body.rating = rating;
     const sent = await request(app.getHttpServer()).post(`/public/reviews/${token}`).send(body);
     expect(sent.status).toBe(201);
@@ -99,5 +101,22 @@ describe('Landing: nota de estrellas (e2e)', () => {
     );
     expect(facRes.status).toBe(200);
     expect(facRes.body.aggregateRating).toEqual({ ratingValue: 4.6, ratingCount: 5 });
+  });
+
+  it('las valoraciones sin permiso de publicación no cuentan', async () => {
+    const owner = await registerVerifiedUser(app, 'rating-consent');
+    await createFacilityWithUnits(app, owner.accessToken, { facilityName: 'Local Tres' });
+    // 4 con permiso y 3 sin él: no llega a 5.
+    for (let i = 0; i < 4; i += 1) await submitReview(owner.accessToken, 'consent', i, 5);
+    for (let i = 0; i < 3; i += 1) {
+      await submitReview(owner.accessToken, 'consent', 10 + i, 1, false);
+    }
+    const res = await request(app.getHttpServer()).get(`/public/landing/${owner.slug}`);
+    expect(res.status).toBe(200);
+    expect(res.body.aggregateRating).toBeNull();
+    // Con la quinta con permiso, la media es solo de las que lo dieron.
+    await submitReview(owner.accessToken, 'consent', 20, 4);
+    const again = await request(app.getHttpServer()).get(`/public/landing/${owner.slug}`);
+    expect(again.body.aggregateRating).toEqual({ ratingValue: 4.8, ratingCount: 5 });
   });
 });

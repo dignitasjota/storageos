@@ -658,12 +658,14 @@ export class LandingService {
   }
 
   /**
-   * Nota de estrellas: TODAS las valoraciones enviadas con estrellas (sin
-   * escoger ninguna). Null si hay menos de 5 (regla de `aggregateRatingFrom`).
+   * Nota de estrellas: TODAS las valoraciones enviadas con estrellas cuyo
+   * autor dio permiso para publicarlas (sin que el negocio escoja ninguna). Se
+   * ve en la web (portada y ficha) y solo entonces va al JSON-LD. Null si hay
+   * menos de 5 (regla de `aggregateRatingFrom`).
    */
   private async loadAggregateRating(tenantId: string): Promise<PublicAggregateRatingDto | null> {
     const rows = await this.admin.review.findMany({
-      where: { tenantId, status: 'submitted', rating: { not: null } },
+      where: { tenantId, status: 'submitted', rating: { not: null }, publishConsent: true },
       select: { rating: true },
     });
     return aggregateRatingFrom(rows.map((r) => r.rating));
@@ -953,6 +955,7 @@ export class LandingService {
       whatsappNumber: full.whatsappNumber,
       webChatEnabled: full.webChatEnabled,
       aggregateRating: full.aggregateRating,
+      googleReviewUrl: full.googleReviewUrl,
       facility,
       ...(() => {
         const pages = resolveAreaPages(full.facilities, full.areaPages, {
