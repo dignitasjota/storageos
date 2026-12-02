@@ -970,6 +970,7 @@ export class LandingService {
         deletedAt: true,
         customDomain: true,
         customDomainVerifiedAt: true,
+        subdomainReadyAt: true,
       },
     });
     if (!tenant || tenant.deletedAt) return RESOLVE_SUBDOMAIN_NOT_FOUND;
@@ -987,6 +988,9 @@ export class LandingService {
       tenantSlug: name,
       redirectHost,
       serves: subdomainServesWeb({ webPublished: webPublished(readiness), status: tenant.status }),
+      // Proxy Host y certificado hechos (panel admin → Subdominios). Hasta
+      // entonces `/s/<slug>` no redirige al subdominio.
+      ready: tenant.subdomainReadyAt !== null,
     };
   }
 
