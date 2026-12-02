@@ -438,10 +438,13 @@ export class SeoOpportunityEngineService {
       }[]
     >(Prisma.sql`
       WITH latest AS (
-        SELECT domain, MAX(sample_date) AS d FROM seo_domain_keywords
+        -- La última muestra de cada origen: una importación parcial de hoy no
+        -- tapa la muestra completa de SISTRIX (se suman las dos).
+        SELECT domain, (provider = 'manual_import') AS manual, MAX(sample_date) AS d
+        FROM seo_domain_keywords
         WHERE tenant_id IS NOT DISTINCT FROM ${input.pool}::uuid AND country = ${input.country}
           AND domain = ANY(${input.competitors}::text[])
-        GROUP BY domain
+        GROUP BY domain, (provider = 'manual_import')
       ), own_q AS (
         SELECT DISTINCT query FROM seo_gsc_metrics
         WHERE domain_id = ANY(${input.ownDomainIds}::uuid[]) AND grain = 'query'
@@ -456,6 +459,7 @@ export class SeoOpportunityEngineService {
         MAX(k.fetched_at) AS fetched, MAX(k.sample_date) AS sample
       FROM seo_domain_keywords k
       JOIN latest l ON l.domain = k.domain AND l.d = k.sample_date
+        AND l.manual = (k.provider = 'manual_import')
       LEFT JOIN own_q ON own_q.query = lower(k.keyword)
       LEFT JOIN own_s ON own_s.keyword = lower(k.keyword)
       WHERE k.tenant_id IS NOT DISTINCT FROM ${input.pool}::uuid AND k.country = ${input.country}

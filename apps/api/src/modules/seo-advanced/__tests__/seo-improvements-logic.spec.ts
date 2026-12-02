@@ -305,3 +305,32 @@ describe('CSV de SISTRIX', () => {
     expect(() => parseDomainKeywordsCsv(big)).toThrow(/más de/);
   });
 });
+
+describe('CSV de SISTRIX (revisión 2)', () => {
+  it('posiciones con «.0» o «,0» valen; con decimales o enormes, no', async () => {
+    const { toInt } = await import('../improvements/sistrix-csv.parser');
+    expect(toInt('10.0')).toBe(10);
+    expect(toInt('3,0')).toBe(3);
+    expect(toInt('1,5')).toBeNull();
+    expect(toInt('9999999999999')).toBeNull();
+    expect(toInt('')).toBeNull();
+  });
+  it('resultados de una búsqueda: sin posiciones repetidas y avisa si el fichero es de palabras', () => {
+    const r = parseSerpCsv(
+      'Posición;Dominio;URL\n1;a.es;https://a.es/\n1;b.es;https://b.es/\n2;c.es;',
+    );
+    expect(r.rows.map((x) => x.position)).toEqual([1, 2]);
+    expect(r.skipped).toBe(1);
+    expect(() =>
+      parseSerpCsv('Keyword;Position;URL\nuno;1;https://a.es/\ndos;1;https://a.es/x'),
+    ).toThrow(SistrixCsvError);
+  });
+  it('la codificación se detecta (UTF-8, UTF-16 y Latin-1)', async () => {
+    const { decodeCsvBuffer } = await import('../improvements/seo-sistrix-csv.service');
+    const text = 'Keyword;Posición\ntrasteros logroño;3';
+    expect(decodeCsvBuffer(Buffer.from(text, 'utf8'))).toBe(text);
+    expect(decodeCsvBuffer(Buffer.from(text, 'latin1'))).toBe(text);
+    const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]);
+    expect(decodeCsvBuffer(utf16)).toBe(text);
+  });
+});

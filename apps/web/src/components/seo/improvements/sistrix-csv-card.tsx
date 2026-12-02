@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 import { seoErrorMessage } from '../seo-errors';
 
 import { useConfirm } from '@/components/confirm-provider';
+import { SectionError } from '@/components/dashboard/section-state';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -32,7 +33,7 @@ import {
   useSistrixImports,
   type ImprovementScope,
 } from '@/lib/seo-advanced/improvement-hooks';
-import { useSistrixCompetitors } from '@/lib/seo-advanced/sistrix-hooks';
+import { useSistrixCompetitors, useSistrixKeywords } from '@/lib/seo-advanced/sistrix-hooks';
 
 const HELP: Record<SeoSistrixCsvKind, string> = {
   domain_keywords:
@@ -58,6 +59,8 @@ export function SeoSistrixCsvCard({
   domains: string[];
 }) {
   const competitors = useSistrixCompetitors(scope);
+  const tracked = useSistrixKeywords(scope);
+  const trackedWords = (tracked.data ?? []).filter((k) => k.isActive).map((k) => k.keyword);
   const domains = [...new Set([...ownDomains, ...(competitors.data ?? []).map((c) => c.domain)])];
   const confirm = useConfirm();
   const history = useSistrixImports(scope);
@@ -88,10 +91,14 @@ export function SeoSistrixCsvCard({
     if (f && f.size > SEO_SISTRIX_CSV_MAX_BYTES) {
       toast.error('El fichero pesa más de 5 MB.');
       if (input.current) input.current.value = '';
+      // Sin dejar activo el fichero anterior: el campo se ve vacío.
+      setFile(null);
       return;
     }
     setFile(f);
   };
+  const keywordTracked =
+    !keyword.trim() || trackedWords.some((w) => w.toLowerCase() === keyword.trim().toLowerCase());
   const look = async () => {
     try {
       setResult(await preview.mutateAsync(payload()));
@@ -166,7 +173,14 @@ export function SeoSistrixCsvCard({
               {kind === 'domain_keywords' && (
                 <div className="space-y-1">
                   <Label>De qué dominio</Label>
-                  <Select value={domain} onValueChange={setDomain}>
+                  <Select
+                    value={domain}
+                    onValueChange={(v) => {
+                      setDomain(v);
+                      // La vista previa era de otro dominio.
+                      setResult(null);
+                    }}
+                  >
                     <SelectTrigger aria-label="Dominio">
                       <SelectValue placeholder="Elige un dominio" />
                     </SelectTrigger>
@@ -185,10 +199,25 @@ export function SeoSistrixCsvCard({
                   <Label htmlFor="csv-keyword">Búsqueda</Label>
                   <Input
                     id="csv-keyword"
+                    list="csv-keyword-tracked"
                     value={keyword}
-                    onChange={(e) => setKeyword(e.target.value)}
+                    onChange={(e) => {
+                      setKeyword(e.target.value);
+                      setResult(null);
+                    }}
                     placeholder="trasteros valencia"
                   />
+                  <datalist id="csv-keyword-tracked">
+                    {trackedWords.map((w) => (
+                      <option key={w} value={w} />
+                    ))}
+                  </datalist>
+                  {!keywordTracked && (
+                    <p className="text-xs text-amber-700 dark:text-amber-400">
+                      No es una palabra que sigues: lo importado no saldrá en «Cómo se mueve la
+                      competencia» hasta que la sigas.
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -249,7 +278,11 @@ export function SeoSistrixCsvCard({
         )}
         <div className="space-y-1.5">
           <p className="text-sm font-medium">Importaciones hechas</p>
-          {(history.data ?? []).length === 0 ? (
+          {history.isError ? (
+            <SectionError onRetry={() => void history.refetch()} />
+          ) : history.isLoading ? (
+            <Loader2 className="size-5 animate-spin text-muted-foreground" />
+          ) : (history.data ?? []).length === 0 ? (
             <p className="text-sm text-muted-foreground">Aún no has importado nada.</p>
           ) : (
             <ul className="divide-y rounded-md border">
@@ -264,6 +297,7 @@ export function SeoSistrixCsvCard({
                     <p className="text-xs text-muted-foreground">
                       {i.filename} · {formatCount(i.rows)} filas · importación manual del{' '}
                       {formatDateTime(i.createdAt)}
+                      {i.createdBy ? ` · ${i.createdBy}` : ''}
                     </p>
                   </div>
                   {canEdit && (
