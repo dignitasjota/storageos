@@ -17,8 +17,9 @@ import {
 } from '@/components/marketing/blocks';
 import { PlatformAttribution } from '@/components/public/platform-attribution';
 import { fetchPlatformBlogPosts, formatBlogDate } from '@/lib/marketing/blog';
+import { platformCoreLd } from '@/lib/marketing/organization-ld';
 import { ORGANIZATION_ID, SITE_URL } from '@/lib/marketing/site';
-import { PLATFORM_SHARE_IMAGE } from '@/lib/seo/share';
+import { shareMetadata } from '@/lib/seo/share';
 
 const TITLE = 'Blog sobre la gestión de trasteros y self-storage | TrasterOS';
 const DESCRIPTION =
@@ -28,15 +29,7 @@ const BASE_METADATA: Metadata = {
   title: { absolute: TITLE },
   description: DESCRIPTION,
   alternates: { canonical: '/blog' },
-  openGraph: {
-    type: 'website',
-    url: `${SITE_URL}/blog`,
-    images: [{ url: PLATFORM_SHARE_IMAGE, alt: 'TrasterOS' }],
-    title: TITLE,
-    description: DESCRIPTION,
-    siteName: 'TrasterOS',
-    locale: 'es_ES',
-  },
+  ...shareMetadata({ path: '/blog', title: TITLE, description: DESCRIPTION }),
 };
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
@@ -77,7 +70,9 @@ const CRUMBS = [
 ];
 
 export default async function PlatformBlogPage({ searchParams }: { searchParams: SearchParams }) {
-  const all = await fetchPlatformBlogPosts();
+  // Si el API no responde, error (5xx): Next sigue sirviendo la última copia
+  // buena en vez de un «Muy pronto» con 200 que Google tomaría por real.
+  const [all, core] = await Promise.all([fetchPlatformBlogPosts(), platformCoreLd()]);
   const categories = platformBlogCategories(all);
   const { requested, category } = await selectedCategory(searchParams, categories);
   // Categoría que no existe: el listado entero (sin romper enlaces viejos).
@@ -87,6 +82,7 @@ export default async function PlatformBlogPage({ searchParams }: { searchParams:
       <PlatformAttribution />
       <JsonLd
         graph={[
+          ...core,
           breadcrumbLd(CRUMBS),
           {
             '@type': 'Blog',

@@ -1,7 +1,7 @@
 import { blogCategorySlug, blogUpdatedDate } from '@storageos/shared';
 import Image from 'next/image';
 import Link from 'next/link';
-import { notFound, permanentRedirect } from 'next/navigation';
+import { notFound, permanentRedirect, redirect } from 'next/navigation';
 
 import type { PublicPlatformBlogPostDto } from '@storageos/shared';
 import type { Metadata } from 'next';
@@ -23,8 +23,9 @@ import {
   fetchPlatformBlogRedirect,
   formatBlogDate,
 } from '@/lib/marketing/blog';
+import { platformCoreLd } from '@/lib/marketing/organization-ld';
 import { ORGANIZATION_ID, SITE_URL } from '@/lib/marketing/site';
-import { PLATFORM_SHARE_IMAGE } from '@/lib/seo/share';
+import { PLATFORM_SHARE_IMAGE, PLATFORM_SHARE_IMAGE_URL, shareTwitter } from '@/lib/seo/share';
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
@@ -52,7 +53,11 @@ export async function generateMetadata({
     };
   }
   const post = await fetchPlatformBlogPost((await params).slug);
-  if (!post) return { title: 'No encontrado', robots: { index: false } };
+  // El mismo título que la 404 de la plataforma (`app/not-found.tsx`): con otro,
+  // la pestaña cambiaba de nombre al cargar la página.
+  if (!post) {
+    return { title: { absolute: 'Página no encontrada · TrasterOS' }, robots: { index: false } };
+  }
   const title = post.seoTitle || `${post.title} | TrasterOS`;
   const description = post.seoDescription || post.excerpt || undefined;
   const url = `${SITE_URL}/blog/${post.slug}`;
@@ -75,7 +80,11 @@ export async function generateMetadata({
           : { url: PLATFORM_SHARE_IMAGE, alt: 'TrasterOS' },
       ],
     },
-    twitter: { card: 'summary_large_image', title, ...(description ? { description } : {}) },
+    twitter: shareTwitter({
+      title,
+      ...(description ? { description } : {}),
+      ...(post.coverImageUrl ? { image: post.coverImageUrl } : {}),
+    }),
   };
 }
 
@@ -90,8 +99,12 @@ export default async function PlatformBlogPostPage({
   const token = await previewToken(searchParams);
   if (token) {
     const draft = await fetchPlatformBlogPreview(token);
-    if (!draft) notFound();
-    return <PostView post={draft} preview />;
+    if (draft) return <PostView post={draft} preview core={[]} />;
+    // Enlace de vista previa caducado de una entrada ya publicada: a la
+    // entrada (sin `preview`), no un 404. Temporal: la dirección con el token
+    // nunca es la buena.
+    if (await fetchPlatformBlogPost(slug)) redirect(`/blog/${slug}`);
+    notFound();
   }
   const post = await fetchPlatformBlogPost(slug);
   if (!post) {
@@ -100,10 +113,19 @@ export default async function PlatformBlogPostPage({
     if (current) permanentRedirect(`/blog/${current}`);
     notFound();
   }
-  return <PostView post={post} preview={false} />;
+  return <PostView post={post} preview={false} core={await platformCoreLd()} />;
 }
 
-function PostView({ post, preview }: { post: PublicPlatformBlogPostDto; preview: boolean }) {
+function PostView({
+  post,
+  preview,
+  core,
+}: {
+  post: PublicPlatformBlogPostDto;
+  preview: boolean;
+  /** Empresa y sitio (`platformCoreLd`): `author` y `publisher` apuntan a ellos. */
+  core: Record<string, unknown>[];
+}) {
   const url = `${SITE_URL}/blog/${post.slug}`;
   const updated = blogUpdatedDate(post.publishedAt, post.updatedAt);
   const crumbs = [
@@ -126,14 +148,27 @@ function PostView({ post, preview }: { post: PublicPlatformBlogPostDto; preview:
       {!preview && (
         <JsonLd
           graph={[
+            ...core,
             breadcrumbLd(crumbs),
+            {
+              // El blog del que forma parte (`isPartOf`), en la misma página.
+              '@type': 'Blog',
+              '@id': `${SITE_URL}/blog#blog`,
+              url: `${SITE_URL}/blog`,
+              name: 'Blog de TrasterOS',
+              inLanguage: 'es-ES',
+              publisher: { '@id': ORGANIZATION_ID },
+            },
             {
               '@type': 'BlogPosting',
               '@id': `${url}#article`,
               mainEntityOfPage: url,
               headline: post.title,
-              ...(post.excerpt ? { description: post.excerpt } : {}),
-              ...(post.coverImageUrl ? { image: [post.coverImageUrl] } : {}),
+              ...(post.excerpt || post.seoDescription
+                ? { description: post.excerpt || post.seoDescription }
+                : {}),
+              // Sin portada, la imagen para redes de la web (Google la pide).
+              image: [post.coverImageUrl ?? PLATFORM_SHARE_IMAGE_URL],
               datePublished: post.publishedAt,
               dateModified: post.updatedAt,
               inLanguage: 'es-ES',
@@ -174,16 +209,26 @@ function PostView({ post, preview }: { post: PublicPlatformBlogPostDto; preview:
           </p>
           {post.categories.length > 0 && (
             <ul className="mt-3 flex flex-wrap gap-2" aria-label="Categorías">
-              {post.categories.map((c) => (
-                <li key={c}>
-                  <Link
-                    href={`/blog?categoria=${blogCategorySlug(c)}`}
-                    className="rounded-full border px-3 py-1 text-xs text-muted-foreground hover:border-primary hover:text-primary"
-                  >
-                    {c}
-                  </Link>
-                </li>
-              ))}
+              {post.categories.map((c) => {
+                const slug = blogCategorySlug(c);
+                return (
+                  <li key={c}>
+                    {slug ? (
+                      <Link
+                        href={`/blog?categoria=${slug}`}
+                        className="rounded-full border px-3 py-1 text-xs text-muted-foreground hover:border-primary hover:text-primary"
+                      >
+                        {c}
+                      </Link>
+                    ) : (
+                      // Una categoría hecha solo de signos no tiene filtro.
+                      <span className="rounded-full border px-3 py-1 text-xs text-muted-foreground">
+                        {c}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </header>
