@@ -29,6 +29,8 @@ export const SEO_ALERT_TYPES = [
   'crawl_critical',
   // PR 12: visibilidad en buscadores de IA.
   'ai_visibility_lost',
+  // Revisión 2 (funcionalidad 6): la web tras cada despliegue.
+  'deploy_check',
 ] as const;
 export type SeoAlertType = (typeof SEO_ALERT_TYPES)[number];
 export const SeoAlertTypeEnum = z.enum(SEO_ALERT_TYPES);
@@ -49,6 +51,7 @@ export const SEO_ALERT_TYPE_LABELS: Record<SeoAlertType, string> = {
   crawl_errors: 'Páginas que dan error nuevas',
   crawl_critical: 'Portada o URL objetivo con «noindex» o sin responder',
   ai_visibility_lost: 'Dejas de salir en los buscadores de IA',
+  deploy_check: 'La web cambia tras un despliegue',
 };
 
 export const SEO_ALERT_SEVERITIES = ['high', 'medium', 'low'] as const;

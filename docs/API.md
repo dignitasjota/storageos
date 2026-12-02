@@ -3985,3 +3985,26 @@ Detalle y despliegue en `docs/DEPLOYMENT.md §238`.
   - Cursor o dominio repetido en las consultas → 400 `invalid_query` (antes 500).
   - Notificaciones nuevas del negocio: `seo.auto_start` y `seo.domain_released`.
 - GA4: guardar un ID de medición que ya usa otro negocio (`PATCH /settings/tenant/branding {googleAnalyticsId}`) ya no da 400 `ga4_measurement_id_taken`; la conexión de la propiedad responde 400 `ga4_measurement_id_shared`.
+
+### Webs: funcionalidades de la segunda revisión del SEO (2026-12-02)
+
+Detalle y despliegue en `docs/DEPLOYMENT.md §239` (comodín) y `§240`.
+
+- **Subdominios comodín** (panel admin, `AdminGuard`):
+  - `GET /admin/subdomains/settings` → `AdminSubdomainSettingsDto` (ajuste y última prueba; cualquier rol del panel).
+  - `PUT /admin/subdomains/settings {wildcardEnabled}` (superadmin; auditado `admin.platform.subdomain_wildcard_changed`).
+  - `POST /admin/subdomains/wildcard-check` (superadmin): pide `https://check-<12 hex>.<plataforma>/` sin seguir redirecciones (8 s); sale bien si responde nuestro 404 con `X-Robots-Tag: noindex`.
+  - Con el comodín activo, `GET /public/landing/resolve-subdomain` da `ready: true` para cualquier negocio existente y `GET /admin/subdomains` devuelve `[]`.
+- **Direcciones**: `subdomainReady` en `PublicLandingDto`, `PublicFacilityLandingDto`, blog (lista y entrada), `PublicLegalDocDto`, `PublicTenantBrandDto` y `BookingAvailabilityDto` (comodín incluido). `PublicFacilityLandingDto.googleReviewUrl`.
+- **Nota de valoraciones**: `aggregateRating` (portada y ficha) solo con 5 o más valoraciones con estrellas y permiso de publicación, y con la sección de opiniones encendida si el negocio tiene Web Premium; si no, `null`.
+- **Pago medido en el servidor (GA4 Measurement Protocol)**:
+  - `PATCH /settings/tenant/branding {ga4ApiSecret}` (`''` la quita; ponerla exige Web Premium, 403 `feature_not_in_plan`). Nunca se devuelve: `TenantBrandingResponse.ga4ApiSecretConfigured` y `ga4ServerConversion`.
+  - `PUT /admin/platform/website/ga4-api-secret {secret}` (superadmin, auditado). `PlatformSeoDto.ga4ServerEvents` y `ga4ApiSecretConfigured` (también en `GET /platform-website`, sin el valor).
+  - `PublicTenantBrandDto.serverConversion` y `ContractSignViewDto.serverConversion`: con ellos, el navegador no manda `payment_completed`.
+  - `ga4: { clientId, sessionId? }` opcional en `POST /public/move-in/book/:slug`, `POST /public/move-in/sign/:token` y `POST /auth/register` (solo con «Aceptar todas»).
+  - Eventos: `payment_completed` (`transaction_id` = huella HMAC de la contratación, `payment_method`, `payment_provider`, `unit_size`, `session_id`; sin importe ni datos personales), `sign_up` (`method`, `plan`) y `email_verified` (no con la activación manual desde el panel admin).
+- **SEO Avanzado**:
+  - `GET …/crawl/issues?view=intended`; `SeoCrawlIssueDto.intended`, `SeoCrawlOverviewDto.intended` y `.deployCheck`.
+  - `GET|POST /seo-advanced/crawl/deploy-checks` (`settings:manage` para lanzar) y `GET|POST /admin/seo/projects/:id/crawl/deploy-checks` (lanzar: superadmin, solo proyectos de la plataforma, auditado).
+  - Alerta `deploy_check` (aviso `seo.deploy_check`).
+  - `POST …/annotations/proposals/confirm-many` (negocio y admin, este auditado): apunta las propuestas de la carga inicial del plan de SEO de las webs.

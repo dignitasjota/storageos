@@ -24,6 +24,7 @@ import { DunningModule } from '../../api/src/modules/dunning/dunning.module';
 import { EmailModule } from '../../api/src/modules/email/email.module';
 import { EmailDomainsModule } from '../../api/src/modules/email-domains/email-domains.module';
 import { FilesModule } from '../../api/src/modules/files/files.module';
+import { Ga4MeasurementModule } from '../../api/src/modules/ga4-measurement/ga4-measurement.module';
 import { IntegrationsModule } from '../../api/src/modules/integrations/integrations.module';
 import { InventoryModule } from '../../api/src/modules/inventory/inventory.module';
 import { MaintenanceModule } from '../../api/src/modules/maintenance/maintenance.module';
@@ -168,6 +169,8 @@ import type { Options as PinoHttpOptions } from 'pino-http';
     ReviewsModule,
     // MarketingModule: cron diario de sincronización de gasto (Google Ads/Meta Ads).
     MarketingModule,
+    // Ga4MeasurementModule: primer pago y altas a GA4 por el servidor + reintentos.
+    Ga4MeasurementModule,
     RentIncreasesModule,
     // MrrModule: cron mensual de snapshot de MRR (para los MRR movements).
     MrrModule,

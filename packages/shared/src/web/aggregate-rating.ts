@@ -35,3 +35,32 @@ export function aggregateRatingFrom(
     ratingCount: valid.length,
   };
 }
+
+/**
+ * `aggregateRating` del JSON-LD (schema.org `AggregateRating`). Solo va en las
+ * páginas que enseñan la nota (portada y ficha, `RatingSummary`): Google pide
+ * que la valoración marcada esté a la vista. `ratingCount`, no `reviewCount`:
+ * cuenta valoraciones con estrellas, no reseñas escritas.
+ */
+export function aggregateRatingLd(rating: PublicAggregateRatingDto | null | undefined):
+  | {
+      aggregateRating: {
+        '@type': 'AggregateRating';
+        ratingValue: number;
+        ratingCount: number;
+        bestRating: 5;
+        worstRating: 1;
+      };
+    }
+  | Record<string, never> {
+  if (!rating || rating.ratingCount < MIN_AGGREGATE_RATING_COUNT) return {};
+  return {
+    aggregateRating: {
+      '@type': 'AggregateRating',
+      ratingValue: rating.ratingValue,
+      ratingCount: rating.ratingCount,
+      bestRating: 5,
+      worstRating: 1,
+    },
+  };
+}

@@ -34,6 +34,7 @@ import {
   landingHref,
 } from './i18n/messages';
 import { grossPrice } from './price-format';
+import { RatingSummary } from './rating-summary';
 import { TenantFooterLinks } from './site-footer-links';
 import { followSectionClick, followTopClick, sectionHref } from './site-sections';
 import { StorageCalculator } from './storage-calculator';
@@ -236,6 +237,16 @@ export function OnePageMovilTemplate({
                 {data.webHeadline || headlineFallback}
               </h1>
               <p className="mt-4 max-w-lg text-lg opacity-95">{heroSubtitle}</p>
+              {/* Nota media real de sus clientes (y el enlace a Google). */}
+              {data.aggregateRating && (
+                <RatingSummary
+                  rating={data.aggregateRating}
+                  googleReviewUrl={data.googleReviewUrl}
+                  tone="onDark"
+                  align="start"
+                  className="mt-4"
+                />
+              )}
               <Link
                 href={bookHref}
                 onClick={() => trackEvent('cta_reservar_click', { location: 'hero_onepagemovil' })}

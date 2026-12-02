@@ -21,7 +21,7 @@ import {
 } from '../i18n/messages';
 import { themeFor } from '../promo/promo-theme';
 import { resolveSiteHref } from '../site-links';
-import { siteUrl } from '../site-url';
+import { webBaseUrl, webUrl } from '../site-url';
 
 import { BlogContent } from './blog-content';
 import { BlogMobileBar } from './blog-cta';
@@ -49,9 +49,9 @@ function publishedLabel(iso: string, locale: PublicWebLocale, timeZone: string):
 
 /** `Blog` (con sus entradas) + `BreadcrumbList` del listado del blog. */
 function buildBlogListJsonLd(data: PublicBlogListDto, slug: string, name: string) {
-  const tenantBase = data.customDomain ? `https://${data.customDomain}` : `${siteUrl()}/s/${slug}`;
+  const tenantBase = webBaseUrl(slug, data.customDomain);
   const orgId = `${tenantBase}/#organization`;
-  const pageUrl = `${tenantBase}/blog`;
+  const pageUrl = webUrl(slug, data.customDomain, { kind: 'blog' }).url;
   return {
     '@context': 'https://schema.org',
     '@graph': [
@@ -65,8 +65,8 @@ function buildBlogListJsonLd(data: PublicBlogListDto, slug: string, name: string
         inLanguage: 'es-ES',
         blogPost: data.posts.map((p) => ({
           '@type': 'BlogPosting',
-          '@id': `${pageUrl}/${p.slug}#post`,
-          url: `${pageUrl}/${p.slug}`,
+          '@id': `${webUrl(slug, data.customDomain, { kind: 'post', slug: p.slug }).url}#post`,
+          url: webUrl(slug, data.customDomain, { kind: 'post', slug: p.slug }).url,
           headline: p.title,
           ...(p.excerpt ? { description: p.excerpt } : {}),
           datePublished: p.publishedAt,
@@ -85,9 +85,9 @@ function buildBlogListJsonLd(data: PublicBlogListDto, slug: string, name: string
 
 /** `BlogPosting` + `BreadcrumbList` de la entrada. */
 function buildBlogPostJsonLd(data: PublicBlogPostDto, slug: string) {
-  const tenantBase = data.customDomain ? `https://${data.customDomain}` : `${siteUrl()}/s/${slug}`;
+  const tenantBase = webBaseUrl(slug, data.customDomain);
   const orgId = `${tenantBase}/#organization`;
-  const pageUrl = `${tenantBase}/blog/${data.post.slug}`;
+  const pageUrl = webUrl(slug, data.customDomain, { kind: 'post', slug: data.post.slug }).url;
   // Exactamente las preguntas que se ven en la entrada (todas en un solo FAQPage).
   const faq = blogFaqItems(data.post.contentMarkdown);
 
@@ -442,7 +442,7 @@ export function BlogPostBody({
             post: { slug: p.slug, title: p.title },
             coupons: data.coupons ?? [],
             resolve: (href) => resolveSiteHref(href, landing ? { ...ctx, site: landing } : ctx),
-            siteOrigin: data.customDomain ? `https://${data.customDomain}` : null,
+            siteOrigin: data.customDomain ? webBaseUrl(slug, data.customDomain) : null,
           }}
         />
       )}

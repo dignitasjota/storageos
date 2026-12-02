@@ -138,6 +138,11 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.platform.website_logo_updated': { label: 'Logo de la web' },
     'admin.platform.website_og_image_updated': { label: 'Imagen para redes' },
     'admin.platform.website_seo_updated': { label: 'SEO de la web' },
+    'admin.platform.subdomain_wildcard_changed': {
+      label: 'Subdominios comodín',
+      tone: 'destructive',
+    },
+    'admin.tenant.subdomain_ready_changed': { label: 'Subdominio marcado como creado' },
     'admin.platform.contact_settings_updated': { label: 'Ajustes del formulario' },
     'admin.platform.contact_message_handled': { label: 'Mensaje de la web atendido' },
     'admin.platform.contact_message_replied': { label: 'Mensaje de la web respondido' },

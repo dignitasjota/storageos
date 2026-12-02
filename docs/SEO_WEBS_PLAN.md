@@ -650,3 +650,14 @@ Una página «trasteros en Valencia» sin local allí debe ser una guía o landi
 | M8                    | hecho (sin captura para viviendas) | ver la rama `feat/seo-leftovers-2` |
 | M11 (webs de negocio) | hecho                              | ver la rama `feat/seo-leftovers-2` |
 | M11 (trasteros.pro)   | hecho (#1055)                      | `feat/seo-saas-leftovers`          |
+
+**Segunda revisión del SEO: funcionalidades (`feat/seo-func-integracion`, `docs/DEPLOYMENT.md §239` y `§240`)**: las seis propuestas de la revisión, en una PR sobre la de arreglos (#1067).
+
+| Funcionalidad                                        | Estado                                                                                                                                               |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Prueba de SEO en la CI                            | hecho (`apps/web/e2e/15-seo.spec.ts`, job «Smoke E2E»)                                                                                               |
+| 2. Subdominios comodín                               | hecho en código; la infraestructura (DNS, certificado y Proxy Host comodín) la hace el dueño siguiendo §239                                          |
+| 3. Función única de direcciones                      | hecho (`tenantWebAddress`, shared); quedan fuera los enlaces de firma, el login del área de clientes en correos y los botones «ver tu web» del panel |
+| 4. Pago medido en el servidor (Measurement Protocol) | hecho; falta poner las claves en GA4 y en los paneles (§240)                                                                                         |
+| 5. Nota de valoraciones visible                      | hecho (sigue el interruptor de la sección de opiniones)                                                                                              |
+| 6. SEO Avanzado conectado con las webs               | hecho; falta apuntar la carga inicial en los proyectos de trasteros.pro y GUÁRDALO (§240)                                                            |

@@ -27,7 +27,11 @@
       "whatsappMessage": "Hi, I'm coming from your website and I'd like information about a storage unit.",
       "whatsappMessageFacility": "Hi, I'm coming from your website and I'd like information about a storage unit at {facility}.",
       "hireThisSize": "Book",
-      "reserveSize": "Book this size"
+      "reserveSize": "Book this size",
+      "ratingValue": "{value} out of 5",
+      "ratingCount": "{count, plural, one {# review} other {# reviews}}",
+      "ratingLabel": "Average rating from our customers: {value} out of 5, from {count, plural, one {# review} other {# reviews}}",
+      "ratingGoogle": "See our Google reviews"
     },
     "hours": {
       "title": "Hours",

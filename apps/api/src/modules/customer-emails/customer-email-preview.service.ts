@@ -13,6 +13,7 @@ import {
 import { Queue } from 'bullmq';
 
 import { toCents } from '../../common/money';
+import { withWildcardSubdomains } from '../../common/platform-subdomains';
 import { tenantBookingUrl, tenantPortalLoginUrl } from '../../common/portal-url';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { AuditService } from '../auth/audit.service';
@@ -176,6 +177,7 @@ export class CustomerEmailPreviewService {
         slug: true,
         customDomain: true,
         customDomainVerifiedAt: true,
+        subdomainReadyAt: true,
         portalLogoUrl: true,
         portalBrandColor: true,
         transferIban: true,
@@ -234,7 +236,9 @@ export class CustomerEmailPreviewService {
       transferIban: tenant.transferIban,
       creditorName: real.sepa?.creditorName ?? tenant.billingLegalName ?? tenant.name,
       creditorId: real.sepa?.creditorId ?? 'ES97ZZZB12345678',
-      bookingUrl: tenantBookingUrl(webBase, tenant, { facilityId: real.facility?.id ?? null }),
+      bookingUrl: tenantBookingUrl(webBase, await withWildcardSubdomains(this.admin, tenant), {
+        facilityId: real.facility?.id ?? null,
+      }),
       portalUrl,
       now: new Date(),
     };

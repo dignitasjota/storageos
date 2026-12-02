@@ -22,6 +22,7 @@ import {
 import { invoiceDownloadKey, invoiceDownloadUrl } from '../../common/invoice-download-token';
 import { loadInvoicePaymentHint } from '../../common/invoice-payment-hint';
 import { isPendingOnlineBookingInvoice } from '../../common/online-booking';
+import { withWildcardSubdomains } from '../../common/platform-subdomains';
 import { tenantBookingUrl, tenantPortalLoginUrl } from '../../common/portal-url';
 import { issueSigningToken, tenantSignUrl } from '../../common/signing-link';
 import { tenantHasFeature } from '../../common/tenant-features';
@@ -195,7 +196,12 @@ export class CustomerEmailsService {
         }),
         this.admin.tenant.findUnique({
           where: { id: p.tenantId },
-          select: { slug: true, customDomain: true, customDomainVerifiedAt: true },
+          select: {
+            slug: true,
+            customDomain: true,
+            customDomainVerifiedAt: true,
+            subdomainReadyAt: true,
+          },
         }),
         // Factura ya numerada que se ha anulado con su rectificativa.
         this.admin.invoice.count({
@@ -215,10 +221,14 @@ export class CustomerEmailsService {
           facilityName: contract.unit.facility.name,
           signed: contract.signedAt !== null,
           invoiceCancelled: voided > 0,
-          bookingUrl: tenantBookingUrl(this.config.get('WEB_BASE_URL', { infer: true }), tenant, {
-            facilityId: contract.unit.facility.id,
-            unitTypeId: contract.unit.unitTypeId,
-          }),
+          bookingUrl: tenantBookingUrl(
+            this.config.get('WEB_BASE_URL', { infer: true }),
+            await withWildcardSubdomains(this.admin, tenant),
+            {
+              facilityId: contract.unit.facility.id,
+              unitTypeId: contract.unit.unitTypeId,
+            },
+          ),
         },
         contractId: p.contractId,
       });

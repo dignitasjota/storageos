@@ -12,6 +12,8 @@ import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { rentTax } from '@storageos/shared';
 
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
+import { withWildcardSubdomains } from '../../common/platform-subdomains';
+import { tenantPublicUrl } from '../../common/tenant-web-origin';
 import {
   noLiveReservationWhere,
   releaseReservedUnit,
@@ -831,13 +833,23 @@ export class WaitlistService {
 
     const tenant = await this.admin.tenant.findUnique({
       where: { id: tenantId },
-      select: { slug: true, customDomain: true, customDomainVerifiedAt: true },
+      select: {
+        slug: true,
+        customDomain: true,
+        customDomainVerifiedAt: true,
+        subdomainReadyAt: true,
+      },
     });
-    const bookBase =
-      tenant?.customDomain && tenant.customDomainVerifiedAt
-        ? `https://${tenant.customDomain}/reservar`
-        : `${this.config.get('WEB_BASE_URL', { infer: true })}/book/${tenant?.slug ?? ''}`;
-    const link = `${bookBase}?facilityId=${entry.facilityId}&unitTypeId=${entry.unitTypeId}&hold=${holdToken}`;
+    // La reserva en la web del negocio (`tenantWebAddress`), con el local y el
+    // tamaño elegidos y el trastero guardado para esta persona.
+    const bookUrl = tenant
+      ? tenantPublicUrl(
+          this.config.get('WEB_BASE_URL', { infer: true }),
+          await withWildcardSubdomains(this.admin, tenant),
+          { kind: 'book', facilityId: entry.facilityId, unitTypeId: entry.unitTypeId },
+        )
+      : `${this.config.get('WEB_BASE_URL', { infer: true })}/book/?facilityId=${entry.facilityId}&unitTypeId=${entry.unitTypeId}`;
+    const link = `${bookUrl}&hold=${holdToken}`;
 
     // Email al cliente en espera (best-effort).
     const subject = `Ya hay un ${entry.unitType.name} disponible en ${entry.facility.name}`;

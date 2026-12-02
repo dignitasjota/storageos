@@ -28,6 +28,11 @@ export interface ContractSignViewDto {
   logoUrl: string | null;
   /** Measurement ID de Google Analytics 4 (`G-XXXXXXXXXX`), o null. */
   googleAnalyticsId: string | null;
+  /**
+   * El primer pago se manda a Google Analytics desde el servidor (Measurement
+   * Protocol): el navegador no lo manda (no se cuenta dos veces).
+   */
+  serverConversion?: boolean;
   /** Lo que se paga al activar (meses del primer pago, cupón, IVA y fianza). */
   firstPayment: FirstPaymentQuoteDto;
   /** SHA-256 del texto mostrado: se devuelve al firmar para detectar cambios. */
@@ -181,6 +186,11 @@ export interface BookingAvailabilityDto {
   webChatEnabled: boolean;
   /** Dominio propio verificado (enlace a la privacidad del chat), o null. */
   customDomain: string | null;
+  /**
+   * El subdominio `<slug>.<plataforma>` del negocio responde («Hecho» en el panel
+   * o subdominios comodín): sin dominio propio, su web vive ahí (`tenantWebAddress`).
+   */
+  subdomainReady?: boolean;
   /** Programa de referidos encendido: la reserva pide el código de quien recomienda. */
   referralEnabled: boolean;
   facilities: {

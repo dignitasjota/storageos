@@ -1,10 +1,12 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { UNIT_HOLD_LABELS } from '@storageos/shared';
+import { tenantWebAddress, UNIT_HOLD_LABELS } from '@storageos/shared';
 
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
 import { todayInTimezone, zonedDayStart } from '../../common/format';
 import { assertUuid } from '../../common/pagination';
+import { withWildcardSubdomains } from '../../common/platform-subdomains';
+import { tenantPublicUrl, tenantWebSite, type TenantWebRef } from '../../common/tenant-web-origin';
 import { describeUnitHold } from '../../common/unit-holds';
 import {
   contractWhere,
@@ -23,6 +25,7 @@ import {
   testRunUnits,
   unitCounts,
 } from '../analytics/business-metrics';
+import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 
 import { FacilityFloorsService } from './facility-floors.service';
@@ -58,6 +61,7 @@ function customerName(c: {
 export class FacilityInsightsService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly admin: PrismaAdminService,
     private readonly floors: FacilityFloorsService,
     private readonly config: ConfigService<Env, true>,
   ) {}
@@ -199,7 +203,7 @@ export class FacilityInsightsService {
       async (tx) => {
         const facility = await tx.facility.findFirst({
           where: { id: facilityId, deletedAt: null },
-          select: { publicSlug: true, isActive: true },
+          select: { id: true, city: true, publicSlug: true, isActive: true },
         });
         if (!facility) {
           throw new NotFoundException({
@@ -234,7 +238,15 @@ export class FacilityInsightsService {
               slug: true,
               customDomain: true,
               customDomainVerifiedAt: true,
+              subdomainReadyAt: true,
+              cityPageForSingleFacility: true,
               externalSiteUrl: true,
+              // Los locales de la web: con ellos se sabe si su ciudad sustituye
+              // a la ficha (D1) o si es la portada (un solo local).
+              facilities: {
+                where: { deletedAt: null, isActive: true },
+                select: { id: true, city: true, publicSlug: true },
+              },
             },
           }),
           tx.unit.findMany({
@@ -330,7 +342,10 @@ export class FacilityInsightsService {
       byType.set(u.unitTypeId, row);
     }
     return {
-      publicUrl: this.publicUrl(data.tenant, data.facility),
+      publicUrl: this.publicUrl(
+        await withWildcardSubdomains(this.admin, data.tenant),
+        data.facility,
+      ),
       byType: [...byType.values()]
         .map((t) => ({ ...t, avgPrice: round2((prices.get(t.unitTypeId) ?? 0) / t.total) }))
         .sort((a, b) => a.name.localeCompare(b.name, 'es')),
@@ -351,24 +366,37 @@ export class FacilityInsightsService {
     };
   }
 
-  /** Su página en la web, con el dominio propio si está activo. */
+  /**
+   * Su página en la web (`tenantWebAddress`): la de su ciudad si la sustituye,
+   * la portada con un solo local o su ficha, en el dominio propio, el
+   * subdominio o `/s/<slug>`.
+   */
   private publicUrl(
-    tenant: {
-      slug: string;
-      customDomain: string | null;
-      customDomainVerifiedAt: Date | null;
+    tenant: TenantWebRef & {
       externalSiteUrl: string | null;
+      cityPageForSingleFacility: boolean;
+      facilities: { id: string; city: string | null; publicSlug: string | null }[];
     },
-    facility: { publicSlug: string | null; isActive: boolean },
+    facility: { id: string; city: string | null; publicSlug: string | null; isActive: boolean },
   ): string | null {
     if (!facility.publicSlug || !facility.isActive) return null;
-    if (tenant.customDomain && tenant.customDomainVerifiedAt) {
-      // Con web externa, `/<local>` es de esa web: lo nuestro en ese dominio es la reserva.
-      const path = tenant.externalSiteUrl ? `reservar/${facility.publicSlug}` : facility.publicSlug;
-      return `https://${tenant.customDomain}/${path}`;
+    const base = this.config.get('WEB_BASE_URL', { infer: true });
+    // Con web externa, `/<local>` es de esa web: lo nuestro en ese dominio es la reserva.
+    if (tenant.externalSiteUrl && tenant.customDomain && tenant.customDomainVerifiedAt) {
+      return tenantPublicUrl(base, tenant, {
+        kind: 'book',
+        facilityId: facility.id,
+        facilitySlug: facility.publicSlug,
+      });
     }
-    const base = this.config.get('WEB_BASE_URL', { infer: true }).replace(/\/$/, '');
-    return `${base}/s/${tenant.slug}/${facility.publicSlug}`;
+    return (
+      tenantWebAddress(tenantWebSite(base, tenant), {
+        kind: 'facility',
+        facility,
+        facilities: tenant.facilities,
+        cityPageForSingleFacility: tenant.cityPageForSingleFacility,
+      })?.url ?? null
+    );
   }
 
   /** Quién del equipo ve este local: los que lo tienen asignado y los que ven todos. */

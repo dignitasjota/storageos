@@ -3,13 +3,9 @@ import { notFound } from 'next/navigation';
 import { NextIntlClientProvider } from 'next-intl';
 import { cache } from 'react';
 
-import {
-  getPublicWebMessages,
-  intlLocaleFor,
-  legalHref,
-  publicWebClientMessages,
-} from './i18n/messages';
+import { getPublicWebMessages, intlLocaleFor, publicWebClientMessages } from './i18n/messages';
 import { MeasurementChoice } from './measurement-choice';
+import { webUrl } from './site-url';
 import { siteChromeTemplate, TenantSiteChrome } from './tenant-site-chrome';
 
 import type { PublicLegalDocDto, TenantLegalDoc } from '@storageos/shared';
@@ -17,7 +13,7 @@ import type { Metadata } from 'next';
 
 import { MarkdownView } from '@/components/public/markdown-view';
 import { tenantPageMetadata } from '@/lib/seo/tenant-metadata';
-import { withSubdomainHost } from '@/lib/seo/tenant-subdomain-request';
+import { withPublicHost } from '@/lib/seo/tenant-subdomain-request';
 import { SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 
 /**
@@ -39,7 +35,7 @@ const getLegalDoc = cache(async function getLegalDoc(
         : { headers: internalApiHeaders(), next: { revalidate: 300 } },
     );
     if (!res.ok) return null;
-    return await withSubdomainHost(slug, (await res.json()) as PublicLegalDocDto);
+    return await withPublicHost(slug, (await res.json()) as PublicLegalDocDto);
   } catch {
     return null;
   }
@@ -55,7 +51,7 @@ export async function buildLegalMetadata(slug: string, doc: TenantLegalDoc): Pro
       title,
       description: `${data.title} de ${data.tenantName}.`,
     }),
-    alternates: { canonical: legalHref(slug, doc, data.customDomain) },
+    alternates: { canonical: webUrl(slug, data.customDomain, { kind: 'legal', doc }).url },
     // Páginas de obligado cumplimiento: se pueden seguir, no hace falta indexarlas.
     robots: legalDocRobots(),
   };

@@ -127,6 +127,8 @@ import type {
   RetentionPlaybookResultDto,
   AdminCustomDomainDto,
   AdminSubdomainCheckDto,
+  AdminSubdomainSettingsDto,
+  WildcardCheckResultDto,
   AdminTenantSubdomainDto,
   AssignAddonInput,
   SaasAddonDto,
@@ -1370,6 +1372,46 @@ export function useCheckSubdomain() {
   });
 }
 
+/** Ajuste global «Subdominios comodín activos» y la última prueba. */
+export function useSubdomainSettings() {
+  return useQuery({
+    queryKey: ['admin', 'subdomains', 'settings'],
+    queryFn: () => adminApiFetch<AdminSubdomainSettingsDto>('/admin/subdomains/settings'),
+  });
+}
+
+/** Activa o apaga los subdominios comodín. Solo superadmin. */
+export function useSetSubdomainWildcard() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (wildcardEnabled: boolean) =>
+      adminApiFetch<AdminSubdomainSettingsDto>('/admin/subdomains/settings', {
+        method: 'PUT',
+        json: { wildcardEnabled },
+      }),
+    onSuccess: (data) => {
+      qc.setQueryData(['admin', 'subdomains', 'settings'], data);
+      void qc.invalidateQueries({ queryKey: ['admin', 'subdomains'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'today'] });
+    },
+  });
+}
+
+/** Prueba el comodín con un subdominio inventado. Solo superadmin. */
+export function useCheckSubdomainWildcard() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      adminApiFetch<WildcardCheckResultDto>('/admin/subdomains/wildcard-check', {
+        method: 'POST',
+        json: {},
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'subdomains', 'settings'] });
+    },
+  });
+}
+
 // --- Add-ons facturables del SaaS ---
 export function useAdminAddons() {
   return useQuery({
@@ -2455,6 +2497,19 @@ export function useUpdatePlatformSeo() {
       adminApiFetch<PlatformWebsiteDto>('/admin/platform/website/seo', {
         method: 'PUT',
         json: input,
+      }),
+    onSuccess: (data) => qc.setQueryData(['admin', 'platform', 'website'], data),
+  });
+}
+
+/** Clave de Measurement Protocol del GA4 de trasteros.pro (`''` la quita). */
+export function useSetPlatformGa4ApiSecret() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (secret: string) =>
+      adminApiFetch<PlatformWebsiteDto>('/admin/platform/website/ga4-api-secret', {
+        method: 'PUT',
+        json: { secret },
       }),
     onSuccess: (data) => qc.setQueryData(['admin', 'platform', 'website'], data),
   });

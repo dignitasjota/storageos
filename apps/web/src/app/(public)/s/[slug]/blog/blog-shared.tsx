@@ -11,6 +11,7 @@ import {
   type PublicWebLocale,
 } from '../i18n/messages';
 import { fitDescription, fitTitle, getLanding, tenantShareImages } from '../landing-shared';
+import { webUrl } from '../site-url';
 import { tenantNotFoundMetadata } from '../tenant-not-found';
 import { siteChromeTemplate, TenantSiteChrome } from '../tenant-site-chrome';
 
@@ -19,7 +20,7 @@ import { BlogListBody, BlogPostBody } from './blog-body';
 import type { PublicBlogListDto, PublicBlogPostDto } from '@storageos/shared';
 import type { Metadata } from 'next';
 
-import { withSubdomainHost } from '@/lib/seo/tenant-subdomain-request';
+import { withPublicHost } from '@/lib/seo/tenant-subdomain-request';
 import { ApiUnavailableError, SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 import { tenantRobots } from '@/lib/tenant-favicon';
 
@@ -33,7 +34,7 @@ export async function getBlogList(slug: string): Promise<PublicBlogListDto | nul
     });
     if (res.status === 404) return null;
     if (!res.ok) throw new ApiUnavailableError(res.status);
-    return await withSubdomainHost(slug, (await res.json()) as PublicBlogListDto);
+    return await withPublicHost(slug, (await res.json()) as PublicBlogListDto);
   } catch (err) {
     // Caído o sin respuesta: error (5xx), no «no existe» (404), para que los
     // buscadores no den de baja la web por una caída.
@@ -66,7 +67,7 @@ async function lookupBlogPost(
         : null;
     }
     if (!res.ok) throw new ApiUnavailableError(res.status);
-    return await withSubdomainHost(slug, (await res.json()) as PublicBlogPostDto);
+    return await withPublicHost(slug, (await res.json()) as PublicBlogPostDto);
   } catch (err) {
     // Caído o sin respuesta: error (5xx), no «no existe» (404), para que los
     // buscadores no den de baja la web por una caída.
@@ -92,9 +93,11 @@ function listLanguageLinks(
   slug: string,
   locale: PublicWebLocale,
 ) {
-  const root = data.customDomain ? `https://${data.customDomain}` : `/s/${slug}`;
   return tenantLanguageLinks(
-    { es: `${root}/blog`, en: `${root}/l/en/blog` },
+    {
+      es: webUrl(slug, data.customDomain, { kind: 'blog' }, 'es').url,
+      en: webUrl(slug, data.customDomain, { kind: 'blog' }, 'en').url,
+    },
     locale,
     tenantPageTranslated('blog_list'),
   );
@@ -152,9 +155,12 @@ function postLanguageLinks(
   postSlug: string,
   locale: PublicWebLocale,
 ) {
-  const root = data.customDomain ? `https://${data.customDomain}` : `/s/${slug}`;
+  const page = { kind: 'post', slug: postSlug } as const;
   return tenantLanguageLinks(
-    { es: `${root}/blog/${postSlug}`, en: `${root}/l/en/blog/${postSlug}` },
+    {
+      es: webUrl(slug, data.customDomain, page, 'es').url,
+      en: webUrl(slug, data.customDomain, page, 'en').url,
+    },
     locale,
     tenantPageTranslated('blog_post'),
   );

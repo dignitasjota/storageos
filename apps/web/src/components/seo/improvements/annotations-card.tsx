@@ -31,10 +31,12 @@ export function SeoAnnotationProposalsCard({
   canEdit: boolean;
 }) {
   const data = useAnnotationProposals(scope);
-  const { confirm, dismiss } = useAnnotationActions(scope);
+  const { confirm, confirmMany, dismiss } = useAnnotationActions(scope);
   const ask = useConfirm();
   const items = data.data?.items ?? [];
-  // Sin propuestas (o en la plataforma, que no tiene registro de actividad), la tarjeta no ocupa sitio.
+  // La carga inicial del plan de SEO de las webs (PR #1037–#1067).
+  const planRefs = items.filter((i) => i.sourceRef.startsWith('pr:')).map((i) => i.sourceRef);
+  // Sin propuestas, la tarjeta no ocupa sitio.
   if (data.isError) return <SectionError onRetry={() => void data.refetch()} />;
   if (data.isLoading || items.length === 0) return null;
 
@@ -69,6 +71,36 @@ export function SeoAnnotationProposalsCard({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-2">
+        {canEdit && planRefs.length > 1 && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="mr-2"
+            disabled={confirmMany.isPending}
+            onClick={async () => {
+              const sure = await ask({
+                title: `¿Apuntar las ${planRefs.length} PR del plan de SEO de las webs?`,
+                description:
+                  'Se apuntan como actuaciones con la fecha en que se fusionó cada una (el despliegue puede ser algo después), para ver el antes y el después.',
+                confirmLabel: 'Apuntarlas',
+              });
+              if (!sure) return;
+              try {
+                const r = await confirmMany.mutateAsync(planRefs);
+                toast.success(`${r.confirmed} actuaciones apuntadas`);
+              } catch (err) {
+                toast.error(seoErrorMessage(err));
+              }
+            }}
+          >
+            {confirmMany.isPending ? (
+              <Loader2 className="mr-1 size-4 animate-spin" aria-hidden />
+            ) : (
+              <Check className="mr-1 size-4" aria-hidden />
+            )}
+            Apuntar las {planRefs.length} del plan de SEO de las webs
+          </Button>
+        )}
         {canEdit && items.length > 1 && (
           <Button
             variant="ghost"

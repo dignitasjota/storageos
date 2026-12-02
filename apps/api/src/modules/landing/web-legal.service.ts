@@ -7,6 +7,7 @@ import {
   TENANT_LEGAL_DOCS,
   TENANT_LEGAL_FIELD,
   TENANT_LEGAL_TITLES,
+  tenantWebBaseUrl,
   type PublicLegalDocDto,
   type TenantLegalContext,
   type TenantLegalDoc,
@@ -14,9 +15,11 @@ import {
   type WebLegalSettingsDto,
 } from '@storageos/shared';
 
+import { tenantServerConversionActive } from '../../common/ga4-server-conversion';
 import { adConversionsEnabled } from '../../common/marketing/ad-conversions-enabled';
+import { tenantSubdomainReady, wildcardSubdomainsActive } from '../../common/platform-subdomains';
 import { tenantHasFeature } from '../../common/tenant-features';
-import { tenantWebOrigin } from '../../common/tenant-web-origin';
+import { tenantPublicUrl, tenantWebSite } from '../../common/tenant-web-origin';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -40,6 +43,7 @@ const TENANT_SELECT = {
   customDomainVerifiedAt: true,
   subdomainReadyAt: true,
   googleAnalyticsId: true,
+  ga4ApiSecretEncrypted: true,
   webChatEnabled: true,
   moveOutEndOfMonth: true,
   depositReturnDays: true,
@@ -75,6 +79,7 @@ export class WebLegalService {
       brandColor: tenant.portalBrandColor,
       logoUrl: tenant.portalLogoUrl,
       customDomain: this.customDomain(tenant),
+      subdomainReady: await tenantSubdomainReady(this.admin, tenant),
       googleAnalyticsId: tenant.googleAnalyticsId,
       doc,
       title: TENANT_LEGAL_TITLES[doc],
@@ -94,12 +99,14 @@ export class WebLegalService {
     if (!tenant || tenant.deletedAt) throw new NotFoundException('Tenant no encontrado');
     const custom = parseWebLegal(tenant.webLegal)[TENANT_LEGAL_FIELD[doc]];
     const markdown = custom ?? buildTenantLegalDoc(doc, await this.context(tenant));
-    const domain = this.customDomain(tenant);
-    const base = this.config.get('WEB_BASE_URL', { infer: true }).replace(/\/$/, '');
     return {
       title: TENANT_LEGAL_TITLES[doc],
       markdown,
-      url: domain ? `https://${domain}/${doc}` : `${base}/s/${tenant.slug}/${doc}`,
+      url: tenantPublicUrl(
+        this.config.get('WEB_BASE_URL', { infer: true }),
+        { ...tenant, wildcardSubdomains: await wildcardSubdomainsActive(this.admin) },
+        { kind: 'legal', doc },
+      ),
     };
   }
 
@@ -177,12 +184,15 @@ export class WebLegalService {
     ]
       .filter((x) => x && x.trim())
       .join(', ');
-    const base = this.config.get('WEB_BASE_URL', { infer: true }).replace(/\/$/, '');
     // La dirección pública real de la web: dominio propio verificado,
     // subdominio listo o, si no, la de la plataforma (`/s/<slug>`). Antes, sin
     // dominio propio salía siempre `/s/<slug>`, que redirige al subdominio.
-    const origin = tenantWebOrigin(base, t);
-    const websiteUrl = origin === new URL(base).origin ? `${origin}/s/${t.slug}` : origin;
+    const websiteUrl = tenantWebBaseUrl(
+      tenantWebSite(this.config.get('WEB_BASE_URL', { infer: true }), {
+        ...t,
+        wildcardSubdomains: await wildcardSubdomainsActive(this.admin),
+      }),
+    );
     return {
       holder: {
         name: t.billingLegalName?.trim() || t.name,
@@ -193,6 +203,7 @@ export class WebLegalService {
       },
       websiteUrl,
       analytics: !!t.googleAnalyticsId,
+      serverConversion: await tenantServerConversionActive(this.admin, t),
       adConversions: await adConversionsEnabled(this.admin, t.id),
       whatsapp: !!whatsapp?.enabled,
       webChat,

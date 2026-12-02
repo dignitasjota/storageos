@@ -5,6 +5,7 @@ import {
 } from '@storageos/shared';
 
 import { readConsent } from '@/components/public/cookie-consent';
+import { platformGa4State } from '@/lib/analytics/ga4-context';
 
 type Gtag = (...args: unknown[]) => void;
 
@@ -29,6 +30,14 @@ const WAIT_STEPS = 20;
 export function trackConversion(event: PlatformEvent): void {
   if (typeof window === 'undefined') return;
   if (readConsent() !== 'all') return;
+  // El alta y la verificación del correo los manda el servidor (Measurement
+  // Protocol) cuando la plataforma tiene su clave: no se cuentan dos veces.
+  if (
+    (event.name === 'sign_up' || event.name === 'email_verified') &&
+    platformGa4State()?.serverEvents
+  ) {
+    return;
+  }
   const params = platformEventParams(event, {
     href: window.location.href,
     referrer: document.referrer,

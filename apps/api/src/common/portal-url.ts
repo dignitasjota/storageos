@@ -1,3 +1,5 @@
+import { tenantPublicUrl, type TenantWebRef } from './tenant-web-origin';
+
 /**
  * Login del área de clientes de un tenant: bajo su dominio propio verificado
  * (ya resuelve el tenant) o bajo la plataforma con `?slug=`.
@@ -13,21 +15,18 @@ export function tenantPortalLoginUrl(
 }
 
 /**
- * Reserva online del tenant: `/reservar` en su dominio propio verificado o
- * `/book/<slug>` en la plataforma, con el local y el tamaño ya elegidos.
+ * Reserva online del tenant con el local y el tamaño ya elegidos: `/reservar`
+ * en su dominio propio verificado o su subdominio listo, `/book/<slug>` en la
+ * plataforma (`tenantWebAddress`, la misma regla que la web).
  */
 export function tenantBookingUrl(
   webBaseUrl: string,
-  tenant: { slug: string; customDomain: string | null; customDomainVerifiedAt: Date | null },
+  tenant: TenantWebRef,
   params: { facilityId?: string | null; unitTypeId?: string | null } = {},
 ): string {
-  const base =
-    tenant.customDomain && tenant.customDomainVerifiedAt
-      ? `https://${tenant.customDomain}/reservar`
-      : `${webBaseUrl}/book/${encodeURIComponent(tenant.slug)}`;
-  const qs = new URLSearchParams();
-  if (params.facilityId) qs.set('facilityId', params.facilityId);
-  if (params.unitTypeId) qs.set('unitTypeId', params.unitTypeId);
-  const query = qs.toString();
-  return query ? `${base}?${query}` : base;
+  return tenantPublicUrl(webBaseUrl, tenant, {
+    kind: 'book',
+    ...(params.facilityId ? { facilityId: params.facilityId } : {}),
+    ...(params.unitTypeId ? { unitTypeId: params.unitTypeId } : {}),
+  });
 }

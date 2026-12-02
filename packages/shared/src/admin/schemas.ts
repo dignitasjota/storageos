@@ -4,6 +4,7 @@ import { isValidTimeZone } from '../auth/schemas';
 import { sanitizeLandingPath } from '../communications/schemas';
 import { TenantFeatures } from '../features';
 import { MESSAGE_MAX_ATTACHMENTS, MessageAttachmentSchema } from '../messages';
+import { Ga4ApiSecretSchema } from '../web/ga4-measurement';
 
 import { AddonPriceTiersSchema } from './catalog';
 import { ProfitabilityInputSchema } from './profitability';
@@ -1531,6 +1532,13 @@ export const UpdatePlatformSeoSchema = z.object({
   organizationName: z.string().trim().max(120),
 });
 export type UpdatePlatformSeoInput = z.infer<typeof UpdatePlatformSeoSchema>;
+
+/**
+ * Clave secreta de la API de Measurement Protocol del GA4 de trasteros.pro
+ * (`sign_up` y `email_verified` se mandan desde el servidor). `''` la quita.
+ */
+export const SetPlatformGa4ApiSecretSchema = z.object({ secret: Ga4ApiSecretSchema });
+export type SetPlatformGa4ApiSecretInput = z.infer<typeof SetPlatformGa4ApiSecretSchema>;
 
 export const DEFAULT_PLATFORM_SEO: UpdatePlatformSeoInput = {
   title: '',

@@ -1,22 +1,25 @@
-/**
- * Origen del subdominio `<slug>.<plataforma>` de un negocio, p. ej.
- * `https://garcia.trasteros.pro`. Sin dependencias de servidor: lo usan también
- * los componentes compartidos (SEO web D4).
- */
-export function tenantSubdomainOrigin(slug: string): string {
-  try {
-    const site = new URL(process.env.NEXT_PUBLIC_SITE_URL ?? 'https://trasteros.pro');
-    return `${site.protocol}//${slug}.${site.host}`;
-  } catch {
-    return `https://${slug}.trasteros.pro`;
-  }
-}
+import { tenantWebUrl } from '@storageos/shared';
 
-/** Host del subdominio de un negocio (`garcia.trasteros.pro`), sin protocolo. */
-export function tenantSubdomainHost(slug: string): string {
-  try {
-    return `${slug}.${new URL(process.env.NEXT_PUBLIC_SITE_URL ?? 'https://trasteros.pro').host}`;
-  } catch {
-    return `${slug}.trasteros.pro`;
-  }
+import { siteUrl } from '@/app/(public)/s/[slug]/site-url';
+
+/**
+ * Portada de la web de un negocio a partir de los datos públicos de su marca
+ * (`tenantWebAddress`, shared): dominio propio verificado, subdominio listo
+ * (también con el comodín) o `/s/<slug>`. La usa el logo del área de clientes,
+ * que se ve en la plataforma o en su dominio y lleva a la web sin redirecciones.
+ */
+export function tenantWebHomeHref(brand: {
+  tenantSlug: string;
+  customDomain: string | null;
+  subdomainReady?: boolean | undefined;
+}): string {
+  return tenantWebUrl(
+    {
+      slug: brand.tenantSlug,
+      customDomain: brand.customDomain,
+      subdomainReady: brand.subdomainReady === true,
+      platformUrl: siteUrl(),
+    },
+    { kind: 'home' },
+  ).href;
 }

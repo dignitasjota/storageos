@@ -361,6 +361,12 @@ const envSchemaBase = z.object({
    * plataformas (desarrollo). En tests siempre simulado.
    */
   AD_CONVERSIONS_MODE: z.enum(['stub', 'live']).optional(),
+  /**
+   * Conversiones a GA4 por el Measurement Protocol (primer pago de las webs de
+   * los negocios y altas de trasteros.pro): `stub` = sin llamar a Google
+   * (desarrollo). En tests siempre simulado.
+   */
+  GA4_MP_MODE: z.enum(['stub', 'live']).optional(),
 
   // --- Notificaciones push (Web Push / VAPID) ---
   // Sin claves, el push queda desactivado (no-op). Generar con

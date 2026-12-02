@@ -33,6 +33,7 @@ import { bookHrefFor, type PublicWebLocale } from '../i18n/messages';
 import { formatPrice, grossPrice, pricedTypes } from '../price-format';
 import { softAccent, themeFor, type PromoTheme } from '../promo/promo-theme';
 import { resolveSiteHref, type SiteLinkContext } from '../site-links';
+import { webBaseUrl } from '../site-url';
 import { StorageCalculator } from '../storage-calculator';
 
 import {
@@ -86,7 +87,8 @@ export function BlogContent({
   // pública (la de su ciudad si la sustituye), sin pasar por una redirección.
   const resolve = (href: string) =>
     resolveSiteHref(href, landing ? { ...ctx, site: landing } : ctx);
-  const siteOrigin = ctx.customDomain ? `https://${ctx.customDomain}` : null;
+  // Origen de la web en su host (dominio propio o subdominio), o null en `/s/<slug>`.
+  const siteOrigin = ctx.customDomain ? webBaseUrl(ctx.tenantSlug, ctx.customDomain) : null;
   const cta: BlogCtaContext = { ctx, theme, landing, post, coupons, resolve, siteOrigin };
   const endsWithCard = blocks[blocks.length - 1]?.type === 'cta_card';
   return (
