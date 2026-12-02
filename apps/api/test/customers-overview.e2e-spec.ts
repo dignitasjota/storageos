@@ -4,6 +4,7 @@ import request from 'supertest';
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { madridToday } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -17,6 +18,8 @@ const ADMIN_URL =
 describe('Inquilinos: visión y estado de cuenta (e2e)', () => {
   let app: INestApplication;
   let db: PrismaClient;
+  /** Seguimiento a un mes vista: una fecha fija acaba siendo pasada (y se rechaza). */
+  const followupDue = madridToday(30);
 
   beforeAll(async () => {
     await cleanupTestTenants();
@@ -86,7 +89,7 @@ describe('Inquilinos: visión y estado de cuenta (e2e)', () => {
     await http()
       .post(`/customers/${ana.body.id}/followups`)
       .set(auth)
-      .send({ title: 'Llamar por la deuda', dueDate: '2026-12-01' })
+      .send({ title: 'Llamar por la deuda', dueDate: followupDue })
       .expect(201);
 
     const list = await http().get('/customers/overview').set(auth).expect(200);
@@ -98,7 +101,7 @@ describe('Inquilinos: visión y estado de cuenta (e2e)', () => {
       payVia: null,
       overdue: 50,
       overdueSince: '2026-02-10',
-      nextFollowup: { title: 'Llamar por la deuda', dueDate: '2026-12-01' },
+      nextFollowup: { title: 'Llamar por la deuda', dueDate: followupDue },
     });
     expect(rowAna.units).toHaveLength(1);
     const rowLead = list.body.find((r: { id: string }) => r.id === lead.body.id);

@@ -86,6 +86,10 @@ jobs:
       MINIO_ACCESS_KEY: ci-minio-access
       MINIO_SECRET_KEY: ci-minio-secret-dev-only
       NEXT_PUBLIC_API_URL: http://localhost:3001
+      # Origen público de la plataforma (como en producción): las canónicas de
+      # trasteros.pro apuntan a esta web y el middleware la distingue de los
+      # dominios propios (prueba de SEO, 15-seo.spec.ts).
+      NEXT_PUBLIC_SITE_URL: http://localhost:3000
 
     steps:
       - uses: actions/checkout@v4

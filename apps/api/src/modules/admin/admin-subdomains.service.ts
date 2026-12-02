@@ -1,13 +1,25 @@
+import { randomBytes } from 'node:crypto';
+
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { WILDCARD_CHECK_PREFIX } from '@storageos/shared';
 
+import {
+  forgetWildcardSubdomains,
+  wildcardSubdomainsActive,
+} from '../../common/platform-subdomains';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { SuperAdminAuditService } from './super-admin-audit.service';
 
 import type { Env } from '../../config/env.schema';
-import type { AdminSubdomainCheckDto, AdminTenantSubdomainDto } from '@storageos/shared';
+import type {
+  AdminSubdomainCheckDto,
+  AdminSubdomainSettingsDto,
+  AdminTenantSubdomainDto,
+  WildcardCheckResultDto,
+} from '@storageos/shared';
 
 interface ActionMeta {
   superAdminId: string;
@@ -16,6 +28,7 @@ interface ActionMeta {
 }
 
 const READY_ACTION = 'admin.tenant.subdomain_ready_changed';
+const WILDCARD_ACTION = 'admin.platform.subdomain_wildcard_changed';
 const CHECK_TIMEOUT_MS = 8_000;
 
 /**
@@ -26,6 +39,10 @@ const CHECK_TIMEOUT_MS = 8_000;
  *
  * Pendiente = `subdomain_ready_at` nulo, en un negocio activo, en prueba o
  * suspendido (un dado de baja no necesita subdominio).
+ *
+ * Con los subdominios comodín activos (un certificado `*.<plataforma>` y un
+ * Proxy Host comodín, `docs/DEPLOYMENT.md §239`) no hay nada pendiente: todos
+ * cuentan como listos y la cola queda vacía.
  */
 @Injectable()
 export class AdminSubdomainsService {
@@ -57,8 +74,9 @@ export class AdminSubdomainsService {
     }));
   }
 
-  /** Subdominios pendientes de configurar en el proxy. */
+  /** Subdominios pendientes de configurar en el proxy (ninguno con el comodín activo). */
   async list(): Promise<AdminTenantSubdomainDto[]> {
+    if (await wildcardSubdomainsActive(this.admin)) return [];
     const rows = await this.admin.tenant.findMany({
       where: {
         deletedAt: null,
@@ -123,6 +141,119 @@ export class AdminSubdomainsService {
     });
   }
 
+  /** Ajuste global de los subdominios comodín (con la última prueba). */
+  async getSettings(): Promise<AdminSubdomainSettingsDto> {
+    const row = await this.settingsRow();
+    return {
+      wildcardEnabled: row.wildcardEnabled,
+      wildcardEnabledAt: row.wildcardEnabledAt?.toISOString() ?? null,
+      updatedAt: row.updatedAt.toISOString(),
+      platformHost: this.platformUrl().host,
+      lastCheck:
+        row.lastCheckAt && row.lastCheckHost
+          ? {
+              host: row.lastCheckHost,
+              ok: row.lastCheckOk === true,
+              status: row.lastCheckStatus,
+              detail: row.lastCheckDetail ?? '',
+              checkedAt: row.lastCheckAt.toISOString(),
+            }
+          : null,
+    };
+  }
+
+  /**
+   * Activa o apaga los subdominios comodín. Activo: todo subdominio de un
+   * negocio cuenta como listo (redirecciones de `/s/<slug>`, vuelta de pagos,
+   * legales…). No exige haber probado antes: la prueba es una ayuda del panel.
+   * Auditado en el registro del super admin.
+   */
+  async setWildcard(enabled: boolean, meta: ActionMeta): Promise<AdminSubdomainSettingsDto> {
+    const row = await this.settingsRow();
+    if (row.wildcardEnabled !== enabled) {
+      await this.admin.platformSubdomainSettings.update({
+        where: { id: row.id },
+        data: {
+          wildcardEnabled: enabled,
+          wildcardEnabledAt: enabled ? new Date() : null,
+          updatedById: meta.superAdminId,
+        },
+      });
+      forgetWildcardSubdomains();
+      await this.superAdminAudit.record({
+        superAdminId: meta.superAdminId,
+        action: WILDCARD_ACTION,
+        targetType: 'platform',
+        targetId: null,
+        targetTenantId: null,
+        changes: {
+          wildcardEnabled: enabled,
+          platformHost: this.platformUrl().host,
+          lastCheckOk: row.lastCheckOk,
+          lastCheckAt: row.lastCheckAt?.toISOString() ?? null,
+        },
+        ipAddress: meta.ipAddress ?? null,
+        userAgent: meta.userAgent ?? null,
+      });
+    }
+    return this.getSettings();
+  }
+
+  /**
+   * Prueba el comodín: pide `https://check-<aleatorio>.<plataforma>/` (un
+   * subdominio que no existe), sin seguir redirecciones y con límite de
+   * tiempo, y dice si responde nuestra web. Solo hosts de la plataforma: el
+   * host lo construye esta función. En tests no sale a la red.
+   */
+  async checkWildcard(): Promise<WildcardCheckResultDto> {
+    const url = this.platformUrl();
+    const label = `${WILDCARD_CHECK_PREFIX}${randomBytes(6).toString('hex')}`;
+    const host = `${label}.${url.host}`;
+    // En producción la plataforma va por https; en desarrollo se usa su protocolo.
+    const protocol = url.protocol === 'http:' ? 'http:' : 'https:';
+    let result: { ok: boolean; status: number | null; detail: string };
+    if (process.env.NODE_ENV === 'test') {
+      result = describeWildcardStatus(404, 'noindex, nofollow');
+    } else {
+      try {
+        const res = await fetch(`${protocol}//${host}/`, {
+          redirect: 'manual',
+          signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+        });
+        result = describeWildcardStatus(res.status, res.headers.get('x-robots-tag'));
+      } catch (err) {
+        this.logger.warn(`Prueba del comodín en ${host} sin respuesta: ${String(err)}`);
+        result = {
+          ok: false,
+          status: null,
+          detail:
+            'No responde o el certificado no vale para ese subdominio: revisa el registro DNS comodín, el certificado comodín y el Proxy Host comodín en Nginx Proxy Manager.',
+        };
+      }
+    }
+    const checkedAt = new Date();
+    const row = await this.settingsRow();
+    await this.admin.platformSubdomainSettings.update({
+      where: { id: row.id },
+      data: {
+        lastCheckHost: host,
+        lastCheckOk: result.ok,
+        lastCheckStatus: result.status,
+        lastCheckDetail: result.detail,
+        lastCheckAt: checkedAt,
+      },
+    });
+    return { host, ...result, checkedAt: checkedAt.toISOString() };
+  }
+
+  /** El único registro del ajuste (la migración lo crea; si faltara, se crea). */
+  private async settingsRow() {
+    const row = await this.admin.platformSubdomainSettings.findFirst({
+      orderBy: { updatedAt: 'asc' },
+    });
+    return row ?? this.admin.platformSubdomainSettings.create({ data: {} });
+  }
+
   /**
    * Pide el subdominio y dice si responde. Solo lectura. En tests no sale a la
    * red: un identificador que contiene `nodns` simula un subdominio sin
@@ -160,6 +291,45 @@ export class AdminSubdomainsService {
       };
     }
   }
+}
+
+/**
+ * Lectura de la prueba del comodín: un subdominio inventado tiene que llegar a
+ * NUESTRA web (certificado válido y su 404 neutral con `noindex`). Otro código o
+ * una respuesta sin esa cabecera = el proxy no lo envía a la web.
+ */
+export function describeWildcardStatus(
+  status: number,
+  robots: string | null,
+): { ok: boolean; status: number; detail: string } {
+  const ours = (robots ?? '').toLowerCase().includes('noindex');
+  if (status === 404 && ours) {
+    return {
+      ok: true,
+      status,
+      detail:
+        'Responde la web con certificado válido (404 de un negocio que no existe, como debe). El comodín funciona.',
+    };
+  }
+  if (status >= 500) {
+    return {
+      ok: false,
+      status,
+      detail: `Responde ${status}: el proxy llega a algo, pero da error. Revisa el Proxy Host comodín (web:3000).`,
+    };
+  }
+  if (status >= 300 && status < 400) {
+    return {
+      ok: false,
+      status,
+      detail: `Responde ${status} (redirección): el Proxy Host comodín no apunta a la web (web:3000) o fuerza otra dirección.`,
+    };
+  }
+  return {
+    ok: false,
+    status,
+    detail: `Responde ${status}, pero no es la web de TrasterOS (falta su cabecera noindex). Revisa a dónde envía el Proxy Host comodín.`,
+  };
 }
 
 /** Lectura de un código HTTP del subdominio para el panel. */

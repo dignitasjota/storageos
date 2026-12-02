@@ -9,6 +9,9 @@ import {
   type SeoCrawlStatus,
   type SeoCrawlStopReason,
   type SeoCrawlTrigger,
+  type SeoDeployCheckDto,
+  type SeoDeployCheckResult,
+  type SeoDeployProblem,
   type SeoDiagnosticStatus,
   type SeoSeverity,
 } from '@storageos/shared';
@@ -18,6 +21,7 @@ import type { Prisma } from '@storageos/database';
 export type CrawlRow = Prisma.SeoCrawlGetPayload<object>;
 export type CrawlPageRow = Prisma.SeoCrawlPageGetPayload<object>;
 export type CrawlIssueRow = Prisma.SeoCrawlIssueGetPayload<object>;
+export type DeployCheckRow = Prisma.SeoDeployCheckGetPayload<object>;
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 
@@ -71,6 +75,7 @@ export function crawlIssueDto(r: CrawlIssueRow, lastCrawlId: string | null): Seo
     data: (r.data ?? {}) as Record<string, unknown>,
     status: r.status as SeoDiagnosticStatus,
     notes: r.notes,
+    intended: r.intended,
     active: r.active,
     isNew: r.active && !!lastCrawlId && r.appearedCrawlId === lastCrawlId,
     returnedAt: iso(r.returnedAt),
@@ -98,5 +103,20 @@ export function crawlPageDto(r: CrawlPageRow): SeoCrawlPageDto {
     source: r.source as SeoCrawlSource,
     issues: r.issues,
     error: r.error,
+  };
+}
+
+/** Una comprobación tras un despliegue para la pantalla. */
+export function deployCheckDto(r: DeployCheckRow): SeoDeployCheckDto {
+  const results = r.results as SeoDeployCheckResult | null;
+  return {
+    id: r.id,
+    version: r.version,
+    status: r.status,
+    createdAt: r.createdAt.toISOString(),
+    finishedAt: iso(r.finishedAt),
+    error: r.error,
+    checkedUrls: results?.pages?.length ?? 0,
+    problems: Array.isArray(r.problems) ? (r.problems as unknown as SeoDeployProblem[]) : [],
   };
 }

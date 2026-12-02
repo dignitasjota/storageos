@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { CONSENT_EVENT, readConsent, type CookieConsent } from '@/components/public/cookie-consent';
 import { useGaGuard } from '@/lib/analytics/ga-guard';
 import { gaInitScript } from '@/lib/analytics/ga-init';
+import { setPlatformGa4State } from '@/lib/analytics/ga4-context';
 import { isStaffBrowser } from '@/lib/tenant-consent';
 
 /**
@@ -16,7 +17,14 @@ import { isStaffBrowser } from '@/lib/tenant-consent';
  * (`useGaGuard`); los enlaces que llevan al panel o a una página con un enlace
  * secreto se abren con carga completa.
  */
-export function PlatformAnalytics({ measurementId }: { measurementId: string }) {
+export function PlatformAnalytics({
+  measurementId,
+  serverEvents = false,
+}: {
+  measurementId: string;
+  /** `sign_up` y `email_verified` los manda el servidor (el navegador no los repite). */
+  serverEvents?: boolean;
+}) {
   const [allowed, setAllowed] = useState(false);
   const [staff, setStaff] = useState(false);
 
@@ -31,6 +39,11 @@ export function PlatformAnalytics({ measurementId }: { measurementId: string }) 
 
   const active = allowed && !staff;
   useGaGuard(measurementId, active);
+  // El alta (registro) lee de aquí el ID para guardar el identificador de GA4.
+  useEffect(() => {
+    setPlatformGa4State({ measurementId, serverEvents });
+    return () => setPlatformGa4State(null);
+  }, [measurementId, serverEvents]);
 
   if (!active) return null;
   return (

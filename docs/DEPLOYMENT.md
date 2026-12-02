@@ -4150,3 +4150,117 @@ Revertir la PR y redesplegar api, worker y web. La columna `platform_website.con
 - La nota de estrellas visible en la web (y entonces, de vuelta en el JSON-LD) y la «función única de direcciones» (PR aparte).
 - La ficha del local se sigue pidiendo con caché de 60 s: borrar un local o cambiar su dirección puede servir la copia anterior un rato (la entrada del blog ya va sin caché).
 - El certificado comodín de los subdominios (infraestructura) y `email_verified`/pago sin prueba de pago en GA4 (necesitan medición en el servidor).
+
+## 239. Subdominios comodín (`*.trasteros.pro`)
+
+Hasta ahora cada subdominio `<identificador>.trasteros.pro` necesitaba su Proxy Host y su certificado en Nginx Proxy Manager (§215), uno por negocio, con el límite de Let's Encrypt de 50 certificados por semana. Con un **certificado comodín** (`*.trasteros.pro`, desafío DNS) y **un solo Proxy Host comodín**, todos los subdominios responden a la vez, también los de los negocios que se den de alta mañana.
+
+La infraestructura se hace **a mano** (el código no tiene acceso a la API del proxy ni a la del DNS). El código solo añade un ajuste global en el panel admin, «Subdominios comodín», que dice a la aplicación que ya puede contar con todos los subdominios.
+
+### Qué hace el código
+
+- **Migración** `20270426110000_platform_subdomain_wildcard`: tabla global `platform_subdomain_settings` (un registro, desactivado; REVOKE a la app) con el ajuste y la última prueba. Se aplica sola con el despliegue. Sin variables de entorno nuevas.
+- **Panel admin → Dominios propios → «Subdominios de la plataforma» → «Subdominios comodín»**: estado, **Probar** y **Activar/Desactivar** (las dos acciones, solo superadmin; soporte lo ve). Cambiarlo queda en el registro del super admin (`admin.platform.subdomain_wildcard_changed`).
+- **Activo**: todo subdominio de un negocio existente cuenta como listo, esté o no marcado «Hecho». En concreto: `resolve-subdomain` responde `ready: true`, así que `trasteros.pro/s/<identificador>…` redirige (308) al subdominio; la vuelta del TPV y de GoCardless, los textos legales («esta web») y cualquier dirección pública del negocio usan el subdominio; la cola «Subdominios pendientes» y el apartado de «Hoy» quedan vacíos. El CORS ya admitía cualquier subdominio de un negocio existente.
+- **Desactivado** (por defecto): todo sigue como en §215 (solo cuentan los marcados «Hecho»). La marca «Hecho» de cada negocio no se borra al activar ni al desactivar.
+- **Probar**: pide `https://check-<aleatorio>.trasteros.pro/` (un subdominio que no es de nadie), sin seguir redirecciones y con 8 s de límite. Sale bien si responde nuestra web con un certificado válido: su 404 neutral con la cabecera `X-Robots-Tag: noindex`. Un fallo de certificado, un tiempo de espera, una redirección, un 5xx o una página que no es la nuestra (la de bienvenida del proxy, por ejemplo) salen como fallo con el motivo. El resultado queda guardado y se ve en el panel.
+- El cambio llega a la aplicación en unos segundos: el API guarda el ajuste 30 s y el middleware del web, cada resolución 60 s.
+
+### Pasos (en este orden)
+
+1. **DNS comodín.** En el proveedor de DNS de `trasteros.pro`, un registro `A` (y `AAAA` si el servidor tiene IPv6) para `*` → la IP del servidor, en el mismo modo que el de `trasteros.pro` (en Cloudflare, «Solo DNS», nube gris, salvo que todo el dominio vaya con el proxy de Cloudflare). §215 dice que ya existe: comprobarlo con `dig +short prueba-123.trasteros.pro` (debe dar la IP del servidor). Los nombres que ya tienen su propio registro (`api`, `www`, `files`…) no cambian: un registro concreto gana al comodín.
+2. **Credenciales de la API del DNS** para el desafío DNS de Let's Encrypt.
+   - **Cloudflare**: My Profile → API Tokens → Create Token → plantilla «Edit zone DNS», limitado a la zona `trasteros.pro` (permiso Zone → DNS → Edit). Copiar el token (solo se ve una vez).
+   - **Otros proveedores**: Nginx Proxy Manager trae los complementos de certbot de muchos (OVH, Hetzner, IONOS, DigitalOcean, Route 53, Gandi, Namecheap…); al elegir el proveedor en el paso 3, el propio formulario muestra el formato de las credenciales que pide. Darle solo permiso sobre los registros DNS de esta zona. Si el proveedor no está en la lista, lo más sencillo es pasar el DNS de `trasteros.pro` a Cloudflare (gratis); emitir el certificado fuera y subirlo como «Custom» funciona, pero entonces no se renueva solo.
+3. **Certificado comodín en Nginx Proxy Manager.** SSL Certificates → Add SSL Certificate → Let's Encrypt.
+   - Domain Names: `*.trasteros.pro` (se puede añadir también `trasteros.pro`, aunque ya tenga el suyo).
+   - Email de contacto, activar **Use a DNS Challenge**, elegir el proveedor (Cloudflare) y pegar las credenciales (`dns_cloudflare_api_token = <token>`). Propagation Seconds: dejar el valor por defecto o subirlo a 60 si el primer intento falla porque el registro aún no se ve.
+   - Aceptar las condiciones y guardar. Debe salir el certificado con caducidad a 90 días; NPM lo renueva solo con esas mismas credenciales (no borrarlas del proveedor).
+4. **Proxy Host comodín.** Hosts → Proxy Hosts → Add Proxy Host.
+   - Domain Names: `*.trasteros.pro`.
+   - Scheme `http`, Forward Hostname `web`, Forward Port `3000`, Block Common Exploits activado (igual que los de §215).
+   - Pestaña SSL: elegir el certificado comodín del paso 3, Force SSL y HTTP/2.
+   - Guardar. Los Proxy Hosts con nombre exacto (`trasteros.pro`, `api.trasteros.pro`, `files.trasteros.pro`, Grafana, los subdominios de negocios creados a mano) siguen ganando al comodín: no hay que tocarlos. Los de negocios creados a mano según §215 pueden quedarse o borrarse más adelante (si se borran, el comodín los cubre).
+5. **Desplegar el código** (api y web; la migración se aplica sola).
+6. **Probar.** Panel admin → Dominios propios → «Subdominios comodín» → **Probar**. Tiene que decir «Responde la web con certificado válido (404…)». Desde fuera, lo mismo: `curl -sI https://prueba-$RANDOM.trasteros.pro/` → `HTTP/2 404` con `x-robots-tag: noindex, nofollow`, sin error de certificado. Si falla, el motivo dice qué revisar (DNS, certificado o Proxy Host).
+7. **Activar.** En la misma tarjeta, **Activar** (pide confirmación; si no hay una prueba correcta en la última hora, la advertencia es más seria). A partir de aquí, la lista de pendientes queda vacía.
+
+### Qué comprobar tras activar
+
+1. Un negocio sin dominio propio y sin «Hecho»: `https://<identificador>.trasteros.pro/` sirve su web con `X-Robots-Tag: noindex, nofollow`, y `https://trasteros.pro/s/<identificador>/precios` hace un 308 a `https://<identificador>.trasteros.pro/precios`.
+2. Un negocio nuevo, dado de alta después de activar: lo mismo, sin hacer nada en el proxy.
+3. Un negocio con dominio propio verificado: su subdominio hace un 308 a su dominio (como antes).
+4. Desde el subdominio, empezar una reserva y mandar el formulario de contacto: sin errores de CORS en la consola. Un pago de prueba vuelve al subdominio.
+5. Aviso legal de un negocio sin dominio propio: «esta web» es `https://<identificador>.trasteros.pro`.
+6. Panel admin → «Hoy»: sin «Subdominios por crear en el proxy».
+
+### Volver atrás
+
+- **Desactivar** en la misma tarjeta devuelve el comportamiento de §215 en menos de un minuto. **No desactivar después de quitar el Proxy Host comodín** (ni quitarlo con el ajuste activo): los navegadores guardan los 308 de `trasteros.pro/s/<identificador>` al subdominio, y quien ya pasó por ellos seguiría yendo al subdominio. Por eso, si hay que retirar la infraestructura, primero se desactiva, y el Proxy Host y el certificado comodín se dejan funcionando un tiempo (no molestan).
+- Código: revertir la PR. La tabla `platform_subdomain_settings` queda sin uso; no hace falta migración inversa.
+
+### Límites
+
+- El certificado comodín cubre un solo nivel: `garcia.trasteros.pro` sí, `a.garcia.trasteros.pro` no (la aplicación tampoco sirve varios niveles).
+- Let's Encrypt: un solo certificado para todos los subdominios, así que desaparece el límite semanal de §215.
+
+## 240. Funcionalidades de la segunda revisión del SEO (2026-12-02)
+
+Una sola PR con cinco funcionalidades sobre los arreglos de §238, más la prueba de SEO en la CI. La §239 (subdominios comodín) es parte de esta misma PR.
+
+### Qué trae
+
+1. **Prueba de SEO en la CI** (`apps/web/e2e/15-seo.spec.ts`, en el job «Smoke E2E»): ver abajo.
+2. **Subdominios comodín**: ajuste global del panel admin (§239).
+3. **Función única de direcciones** de la web del negocio (`tenantWebAddress` en `packages/shared/src/web/tenant-web-address.ts`): enlaces del marco y de las nueve plantillas, reserva, canónicas, `hreflang`, JSON-LD, `og:url`, migas, sitemap del dominio, legales, correos y vuelta de los pagos salen de ella, con la prioridad dominio propio > subdominio listo (también con el comodín) > `/s/<slug>`. Los datos públicos (`PublicLandingDto`, ficha, blog, legales, marca, disponibilidad de la reserva) llevan `subdomainReady`. Ningún enlace interno ni dato para Google apunta a una dirección que redirige.
+4. **Nota de valoraciones visible** en la portada y la ficha de las nueve plantillas: media y número de valoraciones con estrellas y permiso de publicación (mínimo 5), y «Ver las reseñas en Google» si el negocio tiene el enlace. Sigue el interruptor de la sección de opiniones (Configuración → Web): si el negocio con Web Premium la oculta, no sale la nota ni el `aggregateRating`; sin Web Premium (no hay interruptor) se ve. Cabe y Trstrom ya no pintan cinco estrellas fijas.
+5. **Pago medido en el servidor (GA4 Measurement Protocol)**: el primer pago de una contratación hecha desde la web con «Aceptar todas» llega a GA4 como `payment_completed` desde el servidor, por cualquier vía (tarjeta, Bizum, Redsys, Stripe, GoCardless, transferencia o efectivo registrado), una sola vez; y en trasteros.pro, `sign_up` y `email_verified`.
+6. **SEO Avanzado conectado con las webs**: lo intencionado del rastreo va aparte, comprobación tras cada despliegue, actuaciones propuestas desde los cambios de la web y carga inicial del plan de SEO de las webs.
+
+### Migraciones (se aplican solas)
+
+- `20270426100000_seo_deploy_checks`: `seo_crawl_issues.intended`, `seo_deploy_versions` (global, REVOKE) y `seo_deploy_checks` (RLS).
+- `20270426110000_platform_subdomain_wildcard`: `platform_subdomain_settings` (global, REVOKE; desactivado).
+- `20270426130000_ga4_measurement_protocol`: `tenants.ga4_api_secret_encrypted`, `tenants.signup_ga4_client_id/signup_ga4_session_id`, `contracts.ga4_client_id/ga4_session_id`, `platform_website.ga4_api_secret_encrypted` y `ga4_measurement_events` (global, REVOKE).
+
+### Variables
+
+- `GA4_MP_MODE` (opcional, `stub|live`): en producción no se pone (llama a Google). Con `NODE_ENV=test` o `stub`, no sale nada a la red.
+- `APP_VERSION`: la pone la imagen del worker al compilarse (`images.yml` pasa `${{ github.sha }}` como argumento de build y el `Dockerfile` del worker la deja en `ENV`). **No se pone en Portainer.** Sin ella (desarrollo) no hay comprobación tras el despliegue.
+
+### Pasos
+
+1. Fusionar la PR: `images.yml` compila api, worker (con `APP_VERSION`) y web. Redesplegar los tres juntos (el listener del pago está en el API y en el worker; los reintentos y la comprobación tras el despliegue, en el worker).
+2. **Subdominios comodín**: nada cambia hasta seguir §239 (infraestructura → Probar → Activar).
+3. **GA4 de trasteros.pro**: en GA4 → Administrador → Flujos de datos → la web → **Secretos de la API de Measurement Protocol → Crear**; pegar el valor en panel admin → Web de TrasterOS → SEO → «Clave de la API de Measurement Protocol». Marcar `sign_up` como evento clave (y `email_verified` si se quiere seguir). Con la clave puesta, el navegador deja de mandar esos dos eventos (no se cuentan dos veces). La activación manual del correo desde el panel admin no cuenta como `email_verified`.
+4. **GA4 de cada negocio con Web Premium**: lo mismo en su propiedad, y la clave en Configuración → Marca y SEO → «Pago medido desde el servidor» (cifrada, no se vuelve a ver). Marcar `payment_completed` como evento clave (ya lo era si se medía desde el navegador). Con la clave, la vuelta de Redsys y el pago de la firma dejan de mandar `payment_completed` desde el navegador.
+   - `transaction_id` es una huella (HMAC) de la contratación, no su id; estable, así que GA4 la deduplica.
+   - Un primer pago de 0 € (cupón) cuenta, con `payment_method: none`. Las devoluciones no se restan. El trastero adicional contratado desde el área de clientes no se mide desde el servidor (el área de clientes no carga GA4).
+   - La política de cookies del negocio lo explica sola cuando la clave está activa (identificador de GA4 guardado 90 días, sin datos personales ni importes). La de trasteros.pro está en `/admin/legal`: añadir al apartado de Google Analytics «Si aceptas las cookies de analítica, guardamos el identificador que Google Analytics asigna a tu navegador para comunicarle desde nuestro servidor, cuando se confirma, el alta y la verificación del correo. No se envían tu nombre, email, teléfono ni importes. Ese identificador se borra a los 90 días.»
+5. **SEO Avanzado**: en el proyecto de trasteros.pro (panel admin) y en el de GUÁRDALO (`guardalo`), pulsar «Apuntar las N del plan de SEO de las webs» para medir el antes y el después de las PR #1037–#1067 (se ofrecen como propuestas; la fecha es la de la fusión, el despliegue manual puede ser posterior).
+
+### Prueba de SEO en la CI
+
+`apps/web/e2e/15-seo.spec.ts` corre con los demás smoke tests (el último) contra el build de producción del job, sin abrir el navegador: peticiones HTTP al servidor web con la cabecera `Host` de cada web, como Googlebot. El job pasa ahora `NEXT_PUBLIC_SITE_URL=http://localhost:3000` (como en producción: la plataforma conoce su origen y lo distingue de los dominios propios).
+
+Crea un negocio con Web Premium, dos locales, una entrada del blog y dominio propio verificado (activado con `force`), y comprueba en él y en trasteros.pro:
+
+- páginas clave (portada, `/precios`, `/contacto`, inglés, entrada del blog, fichas; en trasteros.pro portada, `/precios`, `/funcionalidades`, `/blog`): 200 sin redirección, un `<title>` y una descripción, indexable, un solo `<h1>`, JSON-LD válido sin `@id` repetidos (uno por local), canónica absoluta que responde 200, se apunta a sí misma y es indexable, `og:url` igual a la canónica, `hreflang` con retorno y `og:image` que responde con una imagen;
+- `robots.txt` con su `Sitemap:` y `sitemap.xml` válido, sin rutas privadas, con `lastmod` válido, no futuro y estable entre dos peticiones, y cada URL (en trasteros.pro, las suyas y cinco de negocios) 200 e indexable;
+- rastreo corto (dos niveles) sin enlaces internos rotos ni que redirijan;
+- 404 de verdad con `noindex`;
+- `/s/<negocio>` con dominio propio, un solo 308 a su dominio;
+- una entrada del blog de la plataforma despublicada da 404 al momento y sale del sitemap.
+
+Tarda unos segundos (2,5 s en local con el build de producción; las 6 pruebas y la preparación de datos). Si falla, el mensaje dice qué URL y qué regla.
+
+### Qué comprobar tras desplegar
+
+1. Una web de negocio sin dominio propio con el comodín apagado: los enlaces y la canónica son `/s/<slug>/…`; con «Hecho» o el comodín activo, el subdominio. Con dominio propio, todo en `https://<dominio>`. En ninguna, enlaces internos que redirijan (mirar el pie y la reserva).
+2. GUÁRDALO: con 5 valoraciones o más con estrellas y la sección de opiniones encendida, la nota en la portada y en `/mislata` (o su ciudad) y `aggregateRating` en el código fuente; apagando la sección, desaparecen las dos.
+3. Una reserva de prueba desde una web con la clave puesta y «Aceptar todas», pagada por transferencia registrada en el panel: en GA4 → Informes → Tiempo real, un `payment_completed` atribuido a la visita a los pocos minutos (DebugView no muestra los eventos del servidor). En la base, `ga4_measurement_events` sin filas `failed` (un fallo se reintenta 5 veces, de 5 a 80 minutos).
+4. Panel admin → SEO → proyecto de trasteros.pro → Rastreo: a los 2 minutos del despliegue, una comprobación con la versión nueva; sin alerta `deploy_check` si nada empeoró. La vista «A propósito» lista lo intencionado (reserva, legales, otro idioma con canónica española…).
+
+### Rollback
+
+Revertir la PR y redesplegar api, worker y web. Las tablas nuevas pueden quedarse (nadie las lee sin el código); las claves de Measurement Protocol guardadas no se usan.

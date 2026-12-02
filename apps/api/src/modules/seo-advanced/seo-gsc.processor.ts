@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 
 import {
+  JOB_SEO_DEPLOY_CHECK,
   JOB_SEO_GA4,
   JOB_SEO_GSC_SYNC,
   JOB_SEO_INSPECTIONS,
@@ -11,6 +12,7 @@ import {
   QUEUE_SEO,
 } from '../queues/queue-names';
 
+import { SeoDeployCheckService } from './crawler/seo-deploy-check.service';
 import { SeoDiagnosticsEngineService } from './diagnostics/seo-diagnostics-engine.service';
 import { SeoGa4Service } from './ga4/seo-ga4.service';
 import { SeoOpportunityEngineService } from './opportunities/seo-opportunity-engine.service';
@@ -36,11 +38,17 @@ export class SeoGscProcessor extends WorkerHost {
     private readonly inspection: SeoInspectionService,
     private readonly pagespeed: SeoPageSpeedService,
     private readonly ga4: SeoGa4Service,
+    private readonly deployCheck: SeoDeployCheckService,
   ) {
     super();
   }
 
-  async process(job: Job<{ runId?: string; projectId?: string }>): Promise<void> {
+  async process(job: Job<{ runId?: string; projectId?: string; checkId?: string }>): Promise<void> {
+    // La web tras un despliegue (funcionalidad 6).
+    if (job.name === JOB_SEO_DEPLOY_CHECK && job.data.checkId) {
+      await this.deployCheck.run(job.data.checkId);
+      return;
+    }
     if (job.name === JOB_SEO_OPPORTUNITIES && job.data.projectId) {
       await this.opportunities.recalculate(job.data.projectId);
       // El diagnóstico (canibalización e indexación) sale de los mismos datos.

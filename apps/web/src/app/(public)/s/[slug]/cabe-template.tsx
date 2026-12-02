@@ -34,6 +34,7 @@ import {
 } from './i18n/messages';
 import { grossPrice } from './price-format';
 import { promoOfferText } from './promo-offer';
+import { RatingSummary } from './rating-summary';
 import { TenantFooterLinks } from './site-footer-links';
 import { followSectionClick, followTopClick, sectionHref } from './site-sections';
 import { StorageCalculator } from './storage-calculator';
@@ -320,21 +321,13 @@ export function CabeTemplate({
                       </a>
                     )}
                   </div>
-                  {data.googleReviewUrl && (
-                    <div className="flex items-center justify-center gap-3 pt-2 lg:justify-start">
-                      <span className="text-sm font-bold tracking-widest text-amber-500">
-                        ★★★★★
-                      </span>
-                      <a
-                        href={data.googleReviewUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-xs font-bold text-slate-600 underline underline-offset-4 hover:opacity-80 dark:text-muted-foreground"
-                      >
-                        {t('googleReviews')}
-                      </a>
-                    </div>
-                  )}
+                  {/* Nota media real (o solo el enlace a Google): sin estrellas inventadas. */}
+                  <RatingSummary
+                    rating={data.aggregateRating}
+                    googleReviewUrl={data.googleReviewUrl}
+                    className="pt-2 lg:justify-start"
+                    linkClassName="text-xs font-bold text-slate-600 underline dark:text-muted-foreground"
+                  />
                 </div>
 
                 <div className="relative lg:col-span-5">

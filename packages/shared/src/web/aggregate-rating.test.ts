@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { aggregateRatingFrom, MIN_AGGREGATE_RATING_COUNT } from './aggregate-rating';
+import {
+  aggregateRatingFrom,
+  aggregateRatingLd,
+  MIN_AGGREGATE_RATING_COUNT,
+} from './aggregate-rating';
 
 describe('aggregateRatingFrom', () => {
   it('no publica nada con menos de 5 valoraciones con estrellas', () => {
@@ -27,5 +31,24 @@ describe('aggregateRatingFrom', () => {
 
   it('ignora valores fuera de 1-5', () => {
     expect(aggregateRatingFrom([5, 5, 5, 5, 5, 0, 6])).toEqual({ ratingValue: 5, ratingCount: 5 });
+  });
+});
+
+describe('aggregateRatingLd (solo donde se ve la nota)', () => {
+  it('sin nota o con menos de 5, nada', () => {
+    expect(aggregateRatingLd(null)).toEqual({});
+    expect(aggregateRatingLd({ ratingValue: 5, ratingCount: 4 })).toEqual({});
+  });
+
+  it('con nota, AggregateRating con ratingCount (no reviewCount)', () => {
+    expect(aggregateRatingLd({ ratingValue: 4.6, ratingCount: 23 })).toEqual({
+      aggregateRating: {
+        '@type': 'AggregateRating',
+        ratingValue: 4.6,
+        ratingCount: 23,
+        bestRating: 5,
+        worstRating: 1,
+      },
+    });
   });
 });

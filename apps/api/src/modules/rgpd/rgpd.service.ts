@@ -701,6 +701,11 @@ export class RgpdService {
         where: { contract: { customerId } },
         data: { ipAddress: null, userAgent: null, sentTo: null },
       });
+      // Identificador de Google Analytics de su navegador (reserva desde la web).
+      await tx.contract.updateMany({
+        where: { customerId, ga4ClientId: { not: null } },
+        data: { ga4ClientId: null, ga4SessionId: null },
+      });
       await tx.legalDocAcceptance.updateMany({
         where: { customerId },
         data: { ipAddress: null, userAgent: null },

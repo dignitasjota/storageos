@@ -8,13 +8,24 @@ import {
 
 import { parseSeoHtml, resolveSeoHref } from '../crawler/seo-html';
 
-/** Lo que tarda algo (ms). Con las expresiones antiguas cada caso tardaba de segundos a horas. */
+/**
+ * Lo que tarda algo (ms de CPU de este proceso, el mejor de tres intentos). Con
+ * las expresiones antiguas cada caso tardaba de segundos a horas. Se mide la CPU
+ * y no el reloj, y se queda con el mejor intento, para que la carga de otras
+ * pruebas en paralelo (la CI ejecuta varias suites a la vez) no lo haga fallar.
+ */
 function ms(fn: () => unknown): number {
-  const t = Date.now();
-  fn();
-  return Date.now() - t;
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < 3; i += 1) {
+    const start = process.cpuUsage();
+    fn();
+    const used = process.cpuUsage(start);
+    best = Math.min(best, (used.user + used.system) / 1000);
+    if (best < FAST / 4) break;
+  }
+  return best;
 }
-const FAST = 800;
+const FAST = 1500;
 
 describe('Entradas hostiles del rastreador: terminan en milisegundos', () => {
   it('mapa del sitio con <loc> sin cerrar y mil espacios', () => {

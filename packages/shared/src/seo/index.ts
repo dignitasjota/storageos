@@ -18,6 +18,8 @@ export * from './alerts';
 export * from './reports';
 export * from './inspection';
 export * from './crawler';
+export * from './deploy-check';
+export * from './webs-plan-changes';
 export * from './assistant';
 export * from './ga4';
 export * from './ai-visibility';

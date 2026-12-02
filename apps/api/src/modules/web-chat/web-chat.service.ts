@@ -33,6 +33,9 @@ import {
   type WebChatRole,
   type WebChatSettingsDto,
   type WebChatStatsDto,
+  tenantWebOriginOf,
+  tenantWebUrl,
+  type TenantWebSite,
 } from '@storageos/shared';
 
 import { TtlCache } from '../../common/cache/ttl-cache';
@@ -702,7 +705,7 @@ export class WebChatService {
       landing,
       faqs,
       instructions: await this.instructionsOf(tenant),
-      bookingUrl: this.bookingUrl(tenant.slug, landing?.customDomain ?? null),
+      bookingUrl: this.bookingUrl(tenant.slug, landing),
       contact,
       canSaveContact: !conversation.leadId,
       // Sin datos fiscales o sin forma de cobro la reserva fallaría al final.
@@ -1021,7 +1024,7 @@ export class WebChatService {
       landing,
       faqs,
       instructions: await this.instructionsOf(tenant),
-      bookingUrl: this.bookingUrl(tenant.slug, landing?.customDomain ?? null),
+      bookingUrl: this.bookingUrl(tenant.slug, landing),
       contact: this.contactOf(tenant, landing),
       canSaveContact: true,
       bookingsEnabled: tenant.webChatBookingsEnabled && !!landing,
@@ -1405,7 +1408,7 @@ export class WebChatService {
     });
     // La reserva online ya avisa al equipo (`booking.created`): sin un segundo aviso.
     const url = booked.signingToken
-      ? `${this.publicBase(args.landing.customDomain)}/sign/${booked.signingToken}`
+      ? `${this.publicBase(args.landing.tenantSlug, args.landing)}/sign/${booked.signingToken}`
       : null;
     const message = t.booked(
       target.unitTypeName,
@@ -1590,10 +1593,13 @@ export class WebChatService {
     });
     const money = (n: number) => formatEur(n, args.lang === 'en' ? 'en' : 'es');
     const facility = args.landing.facilities.find((f) => f.id === target.facilityId);
-    const custom = args.landing.customDomain;
-    const url = custom
-      ? `https://${custom}/reservar${facility?.publicSlug ? `/${facility.publicSlug}` : ''}?unitTypeId=${target.unitTypeId}${quote.coupon?.valid ? `&coupon=${quote.coupon.code}` : ''}`
-      : `${this.publicBase(null)}/book/${args.tenant.slug}?facilityId=${target.facilityId}&unitTypeId=${target.unitTypeId}${quote.coupon?.valid ? `&coupon=${quote.coupon.code}` : ''}`;
+    const url = tenantWebUrl(this.webSite(args.tenant.slug, args.landing), {
+      kind: 'book',
+      facilityId: target.facilityId,
+      facilitySlug: facility?.publicSlug ?? null,
+      unitTypeId: target.unitTypeId,
+      ...(quote.coupon?.valid ? { coupon: quote.coupon.code } : {}),
+    }).url;
     try {
       await this.communications.enqueue({
         tenantId: args.tenant.id,
@@ -1767,14 +1773,35 @@ export class WebChatService {
     };
   }
 
-  private bookingUrl(slug: string, customDomain: string | null): string {
-    if (customDomain) return `https://${customDomain}/reservar`;
-    return `${this.publicBase(null)}/book/${slug}`;
+  /**
+   * Datos de la web del negocio para sus direcciones (`tenantWebAddress`): el
+   * dominio propio verificado o el subdominio listo, si no la plataforma.
+   */
+  private webSite(
+    slug: string,
+    landing: Pick<PublicLandingDto, 'customDomain' | 'subdomainReady'> | null,
+  ): TenantWebSite {
+    return {
+      slug,
+      customDomain: landing?.customDomain ?? null,
+      subdomainReady: landing?.subdomainReady === true,
+      platformUrl: this.config.get('WEB_BASE_URL', { infer: true }),
+    };
   }
 
-  private publicBase(customDomain: string | null): string {
-    if (customDomain) return `https://${customDomain}`;
-    return this.config.get('WEB_BASE_URL', { infer: true }).replace(/\/+$/, '');
+  private bookingUrl(
+    slug: string,
+    landing: Pick<PublicLandingDto, 'customDomain' | 'subdomainReady'> | null,
+  ): string {
+    return tenantWebUrl(this.webSite(slug, landing), { kind: 'book' }).url;
+  }
+
+  /** Origen de la web del negocio (enlace de firma de la reserva). */
+  private publicBase(
+    slug: string,
+    landing: Pick<PublicLandingDto, 'customDomain' | 'subdomainReady'> | null,
+  ): string {
+    return tenantWebOriginOf(this.webSite(slug, landing));
   }
 
   /**

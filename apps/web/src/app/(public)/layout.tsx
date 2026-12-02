@@ -60,6 +60,7 @@ export default async function PublicLayout({ children }: { children: ReactNode }
       hasBlog={posts === null || posts.length > 0}
       footer={website.footer ?? null}
       analyticsId={website.seo.ga4MeasurementId || null}
+      analyticsServerEvents={website.seo.ga4ServerEvents === true}
     >
       {children}
     </PublicChrome>

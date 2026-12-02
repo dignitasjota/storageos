@@ -17,6 +17,7 @@ import { Textarea } from '@/components/ui/textarea';
 import {
   useAdminPlatformWebsite,
   useResetPlatformOgImage,
+  useSetPlatformGa4ApiSecret,
   useUpdatePlatformSeo,
   useUploadPlatformOgImage,
 } from '@/lib/admin/hooks';
@@ -283,6 +284,12 @@ export function SeoCard() {
           </p>
         </div>
 
+        <Ga4SecretField
+          canEdit={canEdit}
+          configured={data?.seo.ga4ApiSecretConfigured === true}
+          active={data?.seo.ga4ServerEvents === true}
+        />
+
         <div className="space-y-1">
           <Label htmlFor="seo-org">Nombre de la empresa (datos para Google)</Label>
           <Input
@@ -328,5 +335,83 @@ export function SeoCard() {
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * Clave de Measurement Protocol del GA4 de trasteros.pro: con ella, el alta
+ * (`sign_up`) y la verificación del correo (`email_verified`) se mandan desde
+ * el servidor (cuentan aunque el correo se confirme en otro navegador). Se
+ * guarda cifrada y no se vuelve a enseñar.
+ */
+function Ga4SecretField({
+  canEdit,
+  configured,
+  active,
+}: {
+  canEdit: boolean;
+  configured: boolean;
+  active: boolean;
+}) {
+  const save = useSetPlatformGa4ApiSecret();
+  const [secret, setSecret] = useState('');
+
+  async function onSave(value: string) {
+    try {
+      await save.mutateAsync(value);
+      setSecret('');
+      toast.success(value ? 'Clave guardada.' : 'Clave quitada.');
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo guardar la clave.');
+    }
+  }
+
+  return (
+    <div className="space-y-1">
+      <Label htmlFor="seo-ga4-secret">
+        Clave de la API de Measurement Protocol
+        {configured && (
+          <span className="ml-2 text-xs font-normal text-muted-foreground">
+            {active ? '· Activa' : '· Guardada (falta el ID de GA4)'}
+          </span>
+        )}
+      </Label>
+      <div className="flex max-w-md flex-wrap gap-2">
+        <Input
+          id="seo-ga4-secret"
+          type="password"
+          autoComplete="off"
+          value={secret}
+          placeholder={configured ? 'Guardada · escribe otra para cambiarla' : 'Pega la clave'}
+          className="min-w-0 flex-1 font-mono"
+          disabled={!canEdit}
+          onChange={(e) => setSecret(e.target.value)}
+        />
+        <Button
+          type="button"
+          variant="outline"
+          disabled={!canEdit || !secret.trim() || save.isPending}
+          onClick={() => void onSave(secret.trim())}
+        >
+          Guardar clave
+        </Button>
+        {configured && (
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={!canEdit || save.isPending}
+            onClick={() => void onSave('')}
+          >
+            Quitar
+          </Button>
+        )}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Con ella, el alta (<code>sign_up</code>) y la verificación del correo (
+        <code>email_verified</code>) se mandan desde el servidor, de quien aceptó las cookies al
+        registrarse; el navegador ya no los manda. En Google Analytics: Administrador → Flujos de
+        datos → la web → Secretos de la API de Measurement Protocol → Crear.
+      </p>
+    </div>
   );
 }

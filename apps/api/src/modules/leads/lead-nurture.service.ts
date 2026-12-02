@@ -5,6 +5,8 @@ import { LEAD_NURTURE_SOURCES, rentTax } from '@storageos/shared';
 
 import { formatEur } from '../../common/format';
 import { leadReplyAddress } from '../../common/lead-reply-address';
+import { withWildcardSubdomains } from '../../common/platform-subdomains';
+import { tenantPublicUrl, type TenantWebRef } from '../../common/tenant-web-origin';
 import { DOMAIN_EVENTS } from '../automations/domain-events';
 import { CommunicationsService } from '../communications/communications.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -15,14 +17,6 @@ const DAY = 86_400_000;
 /** Días desde el paso anterior para el 2.º y el 3.º correo (2 y 7 desde que llegó). */
 const NEXT_STEP_DAYS: Record<number, number> = { 1: 2, 2: 5 };
 const MAX_STEP = 3;
-
-type Tenant = {
-  id: string;
-  name: string;
-  slug: string;
-  customDomain: string | null;
-  customDomainVerifiedAt: Date | null;
-};
 
 /**
  * Secuencia automática para los contactos que llegan por la web (opcional,
@@ -95,6 +89,7 @@ export class LeadNurtureService {
         slug: true,
         customDomain: true,
         customDomainVerifiedAt: true,
+        subdomainReadyAt: true,
         leadNurtureEnabled: true,
       },
     });
@@ -130,7 +125,7 @@ export class LeadNurtureService {
 
     const name = lead.firstName ?? lead.companyName ?? '';
     const hello = `Hola${name ? ` ${name}` : ''}:`;
-    const bookUrl = this.bookUrl(tenant);
+    const bookUrl = this.bookUrl(await withWildcardSubdomains(this.admin, tenant));
     const replyTo = await leadReplyAddress(
       this.admin,
       this.config.get<string>('INBOUND_EMAIL_DOMAIN'),
@@ -226,12 +221,14 @@ export class LeadNurtureService {
       );
   }
 
-  private bookUrl(tenant: Tenant): string {
-    const qs = 'utm_source=correo&utm_medium=email&utm_campaign=bienvenida';
-    if (tenant.customDomain && tenant.customDomainVerifiedAt) {
-      return `https://${tenant.customDomain}/reservar?${qs}`;
-    }
-    const web = this.config.get<string>('WEB_BASE_URL') ?? 'http://localhost:3000';
-    return `${web}/book/${encodeURIComponent(tenant.slug)}?${qs}`;
+  private bookUrl(tenant: TenantWebRef): string {
+    return tenantPublicUrl(
+      this.config.get<string>('WEB_BASE_URL') ?? 'http://localhost:3000',
+      tenant,
+      {
+        kind: 'book',
+        utm: { utm_source: 'correo', utm_medium: 'email', utm_campaign: 'bienvenida' },
+      },
+    );
   }
 }

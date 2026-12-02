@@ -25,6 +25,7 @@ import {
 
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { todayInTimezone } from '../../common/format';
+import { tenantServerConversionActive } from '../../common/ga4-server-conversion';
 import { BOOKING_HOLD_HOURS } from '../../common/online-booking';
 import { paymentDeadlineMax } from '../../common/payment-deadline';
 import { isPendingPreOpening, preOpeningDto } from '../../common/pre-opening';
@@ -385,6 +386,7 @@ export class SignaturesService {
         portalBrandColor: true,
         portalLogoUrl: true,
         googleAnalyticsId: true,
+        ga4ApiSecretEncrypted: true,
         offlineCashEnabled: true,
       },
     });
@@ -424,6 +426,9 @@ export class SignaturesService {
       brandColor: tenant?.portalBrandColor ?? null,
       logoUrl: tenant?.portalLogoUrl ?? null,
       googleAnalyticsId: tenant?.googleAnalyticsId ?? null,
+      serverConversion: tenant
+        ? await tenantServerConversionActive(this.admin, { id: contract.tenantId, ...tenant })
+        : false,
       firstPayment: await this.firstPaymentOf(contract.id, propertyKind),
       generalTerms: await this.generalTerms.toAccept(contract.tenantId, contract.id),
       preOpening: preOpeningDto(contract),
@@ -797,6 +802,17 @@ export class SignaturesService {
     // Se guarda la aceptación ANTES de firmar: si después falla la firma, el
     // contrato sigue en borrador; nunca queda firmado sin ella.
     await this.acceptGeneralTerms(contract, input.generalTermsHash, meta);
+
+    // Google Analytics de quien firma (solo con «Aceptar todas»): el primer
+    // pago se manda desde el servidor. No pisa el de la reserva.
+    if (input.ga4) {
+      await this.admin.contract
+        .updateMany({
+          where: { id: contract.id, ga4ClientId: null },
+          data: { ga4ClientId: input.ga4.clientId, ga4SessionId: input.ga4.sessionId ?? null },
+        })
+        .catch(() => undefined);
+    }
 
     await this.contracts.sign({
       tenantId: contract.tenantId,

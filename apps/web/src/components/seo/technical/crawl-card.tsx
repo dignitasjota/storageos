@@ -5,10 +5,13 @@ import {
   SEO_CRAWL_ISSUE_GROUP_LABELS,
   SEO_CRAWL_RANGES,
   SEO_CRAWL_STATUS_LABELS,
+  SEO_DEPLOY_PROBLEM_LABELS,
   SEO_SEVERITY_LABELS,
   SEO_WEEKDAY_LABELS,
+  seoDeployVersionLabel,
   type SeoCrawlDto,
   type SeoCrawlSettings,
+  type SeoDeployCheckDto,
 } from '@storageos/shared';
 import { Download, Info, Link2, Loader2, Radar, Settings2, Square } from 'lucide-react';
 import { useState } from 'react';
@@ -55,6 +58,7 @@ import {
   useCrawlPages,
   useSeoCrawl,
   useStartCrawl,
+  useStartDeployCheck,
   useUpdateCrawlSettings,
 } from '@/lib/seo-advanced/technical-hooks';
 import { cn } from '@/lib/utils';
@@ -254,6 +258,14 @@ export function SeoCrawlCard({ scope, canEdit }: { scope: TechnicalScope; canEdi
               {(data.settings.pauseMs / 1000).toLocaleString('es-ES')} s. Se identifica como{' '}
               <code className="break-all">{data.userAgent}</code>.
             </p>
+            {data.intended > 0 && (
+              <p className="text-xs text-muted-foreground">
+                {formatCount(data.intended)}{' '}
+                {data.intended === 1 ? 'cosa que tu web hace' : 'cosas que tu web hace'} a propósito
+                (reserva, legales, otro idioma…): van aparte, en «A propósito», y no avisan.
+              </p>
+            )}
+            <DeployCheckBox scope={scope} canEdit={canEdit} check={data.deployCheck} />
 
             {data.last && (
               <Tabs value={tab} onValueChange={setTab}>
@@ -300,6 +312,93 @@ export function SeoCrawlCard({ scope, canEdit }: { scope: TechnicalScope; canEdi
         onOpenUrl={setPageUrl}
       />
     </Card>
+  );
+}
+
+// ------------------------------------------------- tras cada despliegue
+
+function DeployCheckBox({
+  scope,
+  canEdit,
+  check,
+}: {
+  scope: TechnicalScope;
+  canEdit: boolean;
+  check: SeoDeployCheckDto | null;
+}) {
+  const start = useStartDeployCheck(scope);
+  const run = async () => {
+    try {
+      await start.mutateAsync();
+      toast.success('Comprobación en marcha: tarda menos de un minuto');
+    } catch (err) {
+      toast.error(seoErrorMessage(err));
+    }
+  };
+  const busy = check?.status === 'queued' || check?.status === 'running';
+  return (
+    <div className="space-y-2 rounded-md border p-3 text-sm">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <p className="font-medium">Comprobación tras cada despliegue</p>
+          <p className="text-xs text-muted-foreground">
+            Cada vez que se publica una versión nueva de TrasterOS revisamos la portada, precios,
+            contacto, un local y lo primero del mapa del sitio, y te avisamos si algo deja de salir
+            en Google, da error o desaparece del mapa.
+          </p>
+        </div>
+        {canEdit && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            onClick={() => void run()}
+            disabled={start.isPending || busy}
+          >
+            {start.isPending || busy ? (
+              <Loader2 className="mr-1 size-4 animate-spin" aria-hidden />
+            ) : (
+              <Radar className="mr-1 size-4" aria-hidden />
+            )}
+            Comprobar ahora
+          </Button>
+        )}
+      </div>
+      {!check ? (
+        <p className="text-xs text-muted-foreground">Aún no hay ninguna comprobación.</p>
+      ) : busy ? (
+        <p className="text-xs text-muted-foreground">Comprobando…</p>
+      ) : check.status === 'failed' ? (
+        <p className="text-xs text-red-700 dark:text-red-300">
+          La última comprobación falló: {check.error ?? 'sin detalle'}
+        </p>
+      ) : check.problems.length === 0 ? (
+        <p className="text-xs text-emerald-700 dark:text-emerald-300">
+          Última comprobación ({seoDeployVersionLabel(check.version)},{' '}
+          {check.finishedAt ? formatDateTime(check.finishedAt) : '—'}): todo bien en{' '}
+          {formatCount(check.checkedUrls)} páginas.
+        </p>
+      ) : (
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-red-700 dark:text-red-300">
+            Última comprobación ({seoDeployVersionLabel(check.version)},{' '}
+            {check.finishedAt ? formatDateTime(check.finishedAt) : '—'}):{' '}
+            {formatCount(check.problems.length)}{' '}
+            {check.problems.length === 1 ? 'problema' : 'problemas'}
+          </p>
+          <ul className="space-y-1 text-xs">
+            {check.problems.slice(0, 10).map((p, i) => (
+              <li key={`${p.kind}-${i}`} className="break-words">
+                <Badge variant="outline" className={SEVERITY_TONE[p.severity]}>
+                  {SEO_DEPLOY_PROBLEM_LABELS[p.kind]}
+                </Badge>{' '}
+                <span className="break-all">{p.url}</span> — {p.detail}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -379,6 +478,7 @@ function IssuesPanel({
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="open">Pendientes</SelectItem>
+            <SelectItem value="intended">A propósito</SelectItem>
             <SelectItem value="resolved">Resueltas</SelectItem>
             <SelectItem value="all">Todas</SelectItem>
           </SelectContent>
@@ -414,10 +514,19 @@ function IssuesPanel({
         <p className="py-4 text-center text-sm text-muted-foreground">
           {filters.view === 'open'
             ? 'Nada pendiente con estos filtros.'
-            : 'Ninguna con estos filtros.'}
+            : filters.view === 'intended'
+              ? 'Nada que la web haga a propósito con estos filtros.'
+              : 'Ninguna con estos filtros.'}
         </p>
       ) : (
         <>
+          {filters.view === 'intended' && (
+            <p className="text-xs text-muted-foreground">
+              Lo que tu web hace a propósito (la reserva y el área de clientes sin indexar, los
+              textos legales, las páginas en otro idioma con la canónica en español…). No es una
+              incidencia ni avisa: se enseña para que sepas que el rastreador lo ha visto.
+            </p>
+          )}
           {q.data.total > q.data.items.length && (
             <p className="text-xs text-muted-foreground">
               Se enseñan {formatCount(q.data.items.length)} de {formatCount(q.data.total)}. Filtra o

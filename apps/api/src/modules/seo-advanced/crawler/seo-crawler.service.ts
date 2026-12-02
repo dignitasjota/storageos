@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto';
 
 import { InjectQueue } from '@nestjs/bullmq';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@storageos/database';
 import {
   SEO_CRAWLER_ROBOTS_TOKEN,
+  SEO_WEBS_PLAN_SAAS_HOSTS,
   SEO_CRAWL_KEEP,
   SEO_CRAWL_MAX_SITEMAPS,
   SEO_SEVERITIES,
@@ -52,6 +54,9 @@ import {
 import { crawlDto, type CrawlRow } from './seo-crawl-dto';
 import { CRAWL_ERROR_TEXT, SeoCrawlFetcher, type CrawlFetchResult } from './seo-crawl-fetcher';
 import { parseSeoHtml, seoRobotsDirectives } from './seo-html';
+import { seoSiteNoindexReason } from './seo-web-rules';
+
+import type { Env } from '../../../config/env.schema';
 
 const sha1 = (s: string) => createHash('sha1').update(s).digest('hex');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -128,7 +133,14 @@ export class SeoCrawlerService {
     private readonly fetcher: SeoCrawlFetcher,
     private readonly opportunities: SeoOpportunityScheduler,
     @InjectQueue(QUEUE_SEO_CRAWL) private readonly queue: Queue,
+    private readonly config: ConfigService<Env, true>,
   ) {}
+
+  /** Hosts de la web de la plataforma (sus subdominios nunca se indexan: D4). */
+  platformHosts(): string[] {
+    const web = this.config.get('WEB_BASE_URL', { infer: true }) ?? '';
+    return [web, ...SEO_WEBS_PLAN_SAAS_HOSTS].filter(Boolean);
+  }
 
   /** Pausa entre peticiones que manda sobre la de los ajustes (en pruebas, 0). */
   pauseOverrideMs: number | null = process.env.NODE_ENV === 'test' ? 0 : null;
@@ -1003,6 +1015,13 @@ export class SeoCrawlerService {
       complete?: boolean;
     };
     await this.beat(crawlId, crawl.pagesCrawled, crawl.pagesFound);
+    // La web entera sin indexar a propósito (D3, o un subdominio de la plataforma).
+    const siteNoindexReason = await seoSiteNoindexReason(
+      this.admin,
+      project,
+      site.host,
+      this.platformHosts(),
+    );
     const analysis = analyzeSeoCrawl({
       pages: facts,
       homeKey: normalizeSeoUrl(site.startUrl),
@@ -1011,12 +1030,14 @@ export class SeoCrawlerService {
       sitemapComplete: sitemaps.complete !== false,
       sitemapErrors: sitemaps.errors ?? [],
       unreached,
+      siteNoindexReason,
     });
     const now = new Date();
 
-    // Profundidad, enlaces que llegan e incidencias de cada página.
+    // Profundidad, enlaces que llegan e incidencias de cada página (sin lo intencionado).
     const issuesByUrl = new Map<string, number>();
     for (const i of analysis.issues) {
+      if (i.intended) continue;
       const k = normalizeSeoUrl(i.url);
       issuesByUrl.set(k, (issuesByUrl.get(k) ?? 0) + 1);
     }
@@ -1065,29 +1086,33 @@ export class SeoCrawlerService {
       url_key: normalizeSeoUrl(c.url),
       detail: c.detail.slice(0, 2000),
       data: c.data,
+      intended: !!c.intended,
     }));
     const result = await this.admin.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`seo-crawl:${project.id}`}::text))`;
+        // Lo intencionado no cuenta como incidencia nueva, resuelta ni que sigue.
         const before = await tx.seoCrawlIssue.findMany({
-          where: { projectId: project.id, active: true },
+          where: { projectId: project.id, active: true, intended: false },
           select: { key: true },
         });
         if (records.length > 0) {
           await tx.$executeRaw(Prisma.sql`
             INSERT INTO seo_crawl_issues (
-              tenant_id, project_id, key, type, severity, url, url_key, detail, data,
+              tenant_id, project_id, key, type, severity, url, url_key, detail, data, intended,
               status, active, first_seen_at, last_seen_at, first_crawl_id, last_crawl_id,
               appeared_crawl_id, created_at, updated_at
             )
             SELECT ${project.tenantId}::uuid, ${project.id}::uuid, x.key, x.type, x.severity, x.url,
-              x.url_key, x.detail, x.data, 'new', true, ${now}, ${now}, ${crawlId}::uuid,
+              x.url_key, x.detail, x.data, x.intended, 'new', true, ${now}, ${now}, ${crawlId}::uuid,
               ${crawlId}::uuid, ${crawlId}::uuid, ${now}, ${now}
             FROM jsonb_to_recordset(${JSON.stringify(records)}::jsonb) AS x(
-              key text, type text, severity text, url text, url_key text, detail text, data jsonb
+              key text, type text, severity text, url text, url_key text, detail text, data jsonb,
+              intended boolean
             )
             ON CONFLICT (project_id, key) DO UPDATE SET
               severity = EXCLUDED.severity,
+              intended = EXCLUDED.intended,
               url = EXCLUDED.url,
               url_key = EXCLUDED.url_key,
               detail = EXCLUDED.detail,
@@ -1120,7 +1145,7 @@ export class SeoCrawlerService {
               OR (${reliable} AND NOT (url_key = ANY(${errored}::text[]))))`);
         return compareSeoCrawlIssues(
           new Set(before.map((b) => b.key)),
-          new Set(records.map((r) => r.key)),
+          new Set(records.filter((r) => !r.intended).map((r) => r.key)),
         );
       },
       { timeout: 120_000 },
@@ -1131,7 +1156,12 @@ export class SeoCrawlerService {
       number
     >;
     const byType: Partial<Record<SeoCrawlIssueType, number>> = {};
+    let intended = 0;
     for (const i of analysis.issues) {
+      if (i.intended) {
+        intended++;
+        continue;
+      }
       bySeverity[i.severity]++;
       byType[i.type] = (byType[i.type] ?? 0) + 1;
     }
@@ -1146,7 +1176,7 @@ export class SeoCrawlerService {
         stopReason,
         errors,
         pagesCrawled: rows.filter((r) => r.status !== null || r.error !== null).length,
-        summary: { bySeverity, byType, ...result } as unknown as Prisma.InputJsonValue,
+        summary: { bySeverity, byType, intended, ...result } as unknown as Prisma.InputJsonValue,
       },
     });
     // Las alertas se revisan antes (la hora siguiente) y las oportunidades se recalculan.
