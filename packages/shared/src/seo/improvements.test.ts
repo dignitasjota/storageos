@@ -115,3 +115,46 @@ describe('lote de palabras', () => {
     expect(BatchUpdateSeoKeywordsSchema.safeParse({ ids: [], priority: 1 }).success).toBe(false);
   });
 });
+
+describe('revisión 2: zonas, marca y clave de la zona', () => {
+  it('una coma separa zonas y «valencia» no casa «valenciana»', async () => {
+    const m = await import('./improvements');
+    expect(m.detectSeoArea('trasteros mislata, valencia', ['Mislata'])).toBe('Mislata');
+    expect(m.detectSeoArea('trasteros mislata-centro', ['Mislata'])).toBe('Mislata');
+    const re = new RegExp(m.seoAreaWordRegex('Valencia')!);
+    expect(re.test('trasteros valencia centro')).toBe(true);
+    expect(re.test('comunidad valenciana trasteros')).toBe(false);
+  });
+  it('la clave de «zona sin página» es la zona, no su mejor búsqueda', async () => {
+    const m = await import('./improvements');
+    expect(m.seoZoneOpportunityKey('guardalobox.es', 'Mislata')).toBe(
+      m.seoZoneOpportunityKey('guardalobox.es', 'mislata'),
+    );
+  });
+  it('una sola definición de marca, sin tildes', async () => {
+    const { isBrandQuery } = await import('../web/search-console');
+    const m = await import('./improvements');
+    expect(isBrandQuery('guardalo mislata', ['Guárdalo'])).toBe(true);
+    expect(isBrandQuery('guárdalo trasteros', ['guardalo'])).toBe(true);
+    expect(m.isSeoBrandQuery('guardalo mislata', ['Guárdalo'])).toBe(true);
+  });
+  it('lote: URL objetivo completa e intención del catálogo', async () => {
+    const { BatchUpdateSeoKeywordsSchema } = await import('./improvements');
+    const id = '00000000-0000-4000-8000-000000000001';
+    expect(
+      BatchUpdateSeoKeywordsSchema.safeParse({ ids: [id], targetUrl: '/precios' }).success,
+    ).toBe(false);
+    expect(
+      BatchUpdateSeoKeywordsSchema.safeParse({ ids: [id], targetUrl: 'javascript:alert(1)' })
+        .success,
+    ).toBe(false);
+    expect(BatchUpdateSeoKeywordsSchema.safeParse({ ids: [id], intent: 'loquesea' }).success).toBe(
+      false,
+    );
+    expect(
+      BatchUpdateSeoKeywordsSchema.safeParse({ ids: [id], targetUrl: 'https://x.es/precios' })
+        .success,
+    ).toBe(true);
+    expect(BatchUpdateSeoKeywordsSchema.safeParse({ ids: [id], targetUrl: '' }).success).toBe(true);
+  });
+});

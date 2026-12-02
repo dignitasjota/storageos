@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { expectedCtr, isBrandQuery } from '../web/search-console';
 
-import { SEO_AREA_GAP_MIN_IMPRESSIONS } from './improvements';
+import { SEO_AREA_GAP_MIN_IMPRESSIONS, seoZoneOpportunityKey } from './improvements';
 import {
   normalizeSeoKeyword,
   type SeoDataOriginDto,
@@ -1269,13 +1269,14 @@ export function detectSeoOpportunities(
     if (!norm || g.hasPage || g.impressions < SEO_AREA_GAP_MIN_IMPRESSIONS) continue;
     const kw = keywords.get(norm);
     const row = queryRows.get(norm);
-    add(
-      build('zone_no_page', norm, {
-        gsc: row ? gscOf(row) : null,
-        sistrix: sistrixOfKeyword(kw),
-        zoneGap: { area: g.area, impressions: g.impressions, queries: g.queries },
-      }),
-    );
+    // La clave es la zona: si cambia su mejor búsqueda, sigue siendo la misma
+    // oportunidad (conserva descarte, notas, responsable y tareas).
+    const c = build('zone_no_page', norm, {
+      gsc: row ? gscOf(row) : null,
+      sistrix: sistrixOfKeyword(kw),
+      zoneGap: { area: g.area, impressions: g.impressions, queries: g.queries },
+    });
+    add({ ...c, key: seoZoneOpportunityKey(input.domain, g.area) });
   }
 
   return [...out.values()].sort((a, b) => b.score - a.score || a.query.localeCompare(b.query));

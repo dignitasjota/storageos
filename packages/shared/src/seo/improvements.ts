@@ -93,8 +93,14 @@ export interface SeoBrandSplitDto {
 
 export const UpdateSeoLocalAreasSchema = z.object({
   areas: z
-    .array(z.string().trim().min(2).max(80))
-    .max(60)
+    .array(
+      z
+        .string()
+        .trim()
+        .min(2, 'Cada zona necesita al menos 2 letras.')
+        .max(80, 'Una zona puede tener como mucho 80 caracteres.'),
+    )
+    .max(60, 'Como mucho 60 zonas por proyecto.')
     .transform((list) => {
       const seen = new Set<string>();
       const out: string[] = [];
@@ -109,18 +115,26 @@ export const UpdateSeoLocalAreasSchema = z.object({
 });
 export type UpdateSeoLocalAreasInput = z.infer<typeof UpdateSeoLocalAreasSchema>;
 
+/** Texto de una búsqueda o zona por palabras: sin tildes, y comas y signos como espacios. */
+function areaWords(value: string): string {
+  return seoPlainText(value)
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
 /**
  * La zona que nombra una búsqueda («trasteros mislata» → «Mislata»). Compara
- * sin tildes ni mayúsculas y por palabras enteras; si dos zonas casan, la más
+ * sin tildes ni mayúsculas y por palabras enteras (una coma o un guion separan
+ * palabras: «mislata, valencia» nombra Mislata); si dos zonas casan, la más
  * larga («Valencia» frente a «Ciudad de Valencia»).
  */
 export function detectSeoArea(query: string, areas: readonly string[]): string | null {
-  const q = ` ${seoPlainText(query)} `;
+  const q = ` ${areaWords(query)} `;
   let best: string | null = null;
   for (const area of areas) {
-    const a = seoPlainText(area);
+    const a = areaWords(area);
     if (!a) continue;
-    if (q.includes(` ${a} `) && (best === null || a.length > seoPlainText(best).length)) {
+    if (q.includes(` ${a} `) && (best === null || a.length > areaWords(best).length)) {
       best = area;
     }
   }
@@ -133,6 +147,23 @@ export function seoAreaLikePatterns(area: string): string[] {
   const plain = seoPlainText(area);
   const raw = area.trim().toLowerCase();
   return [...new Set([esc(plain), esc(raw)])];
+}
+
+/**
+ * Expresión regular de Postgres (`~`) que casa la zona como palabras enteras
+ * sobre el texto sin tildes («valencia» no casa «valenciana»). Lineal: solo
+ * alternativas fijas, sin repeticiones anidadas.
+ */
+export function seoAreaWordRegex(area: string): string | null {
+  const words = areaWords(area);
+  if (!words) return null;
+  const body = words.split(' ').join('[^a-z0-9]+');
+  return `(^|[^a-z0-9])${body}([^a-z0-9]|$)`;
+}
+
+/** Clave de la oportunidad «zona sin página»: una por zona (no por su mejor búsqueda). */
+export function seoZoneOpportunityKey(domain: string, area: string): string {
+  return `zone_no_page|${domain}|zona:${areaWords(area)}`;
 }
 
 export type SeoAreaSuggestionSource = 'facility' | 'area_page';
