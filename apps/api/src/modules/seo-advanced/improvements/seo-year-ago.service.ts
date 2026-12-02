@@ -9,7 +9,7 @@ import {
 } from '@storageos/shared';
 
 import { PrismaAdminService } from '../../database/prisma-admin.service';
-import { syncedUntilOf } from '../seo-coverage';
+import { syncedCoverageOf } from '../seo-coverage';
 import { SeoProjectsService, type SeoOwner } from '../seo-projects.service';
 
 const dateOnly = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
@@ -106,7 +106,7 @@ export class SeoYearAgoService {
         from: yearFrom,
         to: yearTo,
         daysWithData: siteDays,
-        syncedUntil: await syncedUntilOf(this.admin, [opp.domainId]),
+        ...(await syncedCoverageOf(this.admin, [opp.domainId])),
       });
     const current = await sums(from, to);
     if (!covered) {

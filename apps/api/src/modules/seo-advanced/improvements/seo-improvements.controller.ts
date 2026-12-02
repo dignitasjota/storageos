@@ -18,9 +18,10 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
+  AcceptSeoSuggestedUrlsSchema,
   BatchUpdateSeoKeywordsSchema,
   DismissSeoAnnotationSchema,
-  RenameSeoKeywordGroupSchema,
+  RenameSeoKeywordGroupBodySchema,
   SEO_SISTRIX_CSV_KINDS,
   SEO_SISTRIX_CSV_MAX_BYTES,
   UpdateSeoLocalAreasSchema,
@@ -303,8 +304,15 @@ export class SeoAdvancedImprovementsController {
   @RequirePermission('settings:manage')
   @Post('keywords-batch/accept-suggested-urls')
   @HttpCode(HttpStatus.OK)
-  async acceptUrls(@CurrentUser() user: AuthenticatedUser): Promise<SeoBatchResultDto> {
-    return this.batch.acceptSuggestedUrls(user.tenantId, await this.projectId(user));
+  async acceptUrls(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: unknown,
+  ): Promise<SeoBatchResultDto> {
+    return this.batch.acceptSuggestedUrls(
+      user.tenantId,
+      await this.projectId(user),
+      parse(AcceptSeoSuggestedUrlsSchema, body),
+    );
   }
 
   @RequirePermission('settings:manage')
@@ -312,15 +320,10 @@ export class SeoAdvancedImprovementsController {
   @HttpCode(HttpStatus.OK)
   async renameGroup(
     @CurrentUser() user: AuthenticatedUser,
-    @Body() body: { from?: string; to?: string },
+    @Body() body: unknown,
   ): Promise<SeoBatchResultDto> {
-    const { name } = parse(RenameSeoKeywordGroupSchema, { name: body?.to });
-    return this.batch.renameGroup(
-      user.tenantId,
-      await this.projectId(user),
-      body?.from ?? '',
-      name,
-    );
+    const { from, to } = parse(RenameSeoKeywordGroupBodySchema, body);
+    return this.batch.renameGroup(user.tenantId, await this.projectId(user), from, to);
   }
 
   // ------------------------------------------------ año anterior
@@ -416,6 +419,7 @@ export class AdminSeoImprovementsController {
 
   @Post('annotations/proposals/confirm')
   @RequireSuperadmin()
+  @AdminAudit('admin.seo.annotation_confirmed')
   @HttpCode(HttpStatus.OK)
   confirm(
     @Param('id', ParseUUIDPipe) id: string,
@@ -427,6 +431,7 @@ export class AdminSeoImprovementsController {
 
   @Post('annotations/proposals/dismiss')
   @RequireSuperadmin()
+  @AdminAudit('admin.seo.annotations_dismissed')
   @HttpCode(HttpStatus.NO_CONTENT)
   async dismiss(@Param('id', ParseUUIDPipe) id: string, @Body() body: unknown): Promise<void> {
     await this.annotations.dismiss(null, id, parse(DismissSeoAnnotationSchema, body).sourceRefs);
@@ -464,6 +469,7 @@ export class AdminSeoImprovementsController {
 
   @Delete('sistrix-imports/:importId')
   @RequireSuperadmin()
+  @AdminAudit('admin.seo.sistrix_csv_deleted')
   @HttpCode(HttpStatus.NO_CONTENT)
   async removeImport(
     @Param('id', ParseUUIDPipe) id: string,
@@ -474,6 +480,7 @@ export class AdminSeoImprovementsController {
 
   @Patch('keywords-batch')
   @RequireSuperadmin()
+  @AdminAudit('admin.seo.keywords_batch_updated')
   batchUpdate(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: unknown,
@@ -483,20 +490,25 @@ export class AdminSeoImprovementsController {
 
   @Post('keywords-batch/accept-suggested-urls')
   @RequireSuperadmin()
+  @AdminAudit('admin.seo.suggested_urls_accepted')
   @HttpCode(HttpStatus.OK)
-  acceptUrls(@Param('id', ParseUUIDPipe) id: string): Promise<SeoBatchResultDto> {
-    return this.batch.acceptSuggestedUrls(null, id);
+  acceptUrls(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+  ): Promise<SeoBatchResultDto> {
+    return this.batch.acceptSuggestedUrls(null, id, parse(AcceptSeoSuggestedUrlsSchema, body));
   }
 
   @Post('keyword-groups/rename')
   @RequireSuperadmin()
+  @AdminAudit('admin.seo.keyword_group_renamed')
   @HttpCode(HttpStatus.OK)
   renameGroup(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() body: { from?: string; to?: string },
+    @Body() body: unknown,
   ): Promise<SeoBatchResultDto> {
-    const { name } = parse(RenameSeoKeywordGroupSchema, { name: body?.to });
-    return this.batch.renameGroup(null, id, body?.from ?? '', name);
+    const { from, to } = parse(RenameSeoKeywordGroupBodySchema, body);
+    return this.batch.renameGroup(null, id, from, to);
   }
 
   @Get('opportunities/:opportunityId/year-ago')

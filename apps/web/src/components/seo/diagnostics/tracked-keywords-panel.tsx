@@ -453,15 +453,17 @@ export function TrackedKeywordsPanel({
               )}
               <AcceptSuggestedUrlsButton
                 scope={scope}
-                count={
-                  (d?.items ?? []).filter(
+                days={days}
+                domainId={domainId}
+                items={(d?.items ?? [])
+                  .filter(
                     (k) =>
                       k.isActive &&
                       !k.targetUrl &&
                       k.targetStatus === 'no_target' &&
                       !!k.suggestedUrl,
-                  ).length
-                }
+                  )
+                  .map((k) => ({ id: k.id, keyword: k.keyword, url: k.suggestedUrl ?? '' }))}
               />
             </div>
           </form>

@@ -10,6 +10,7 @@ import { SectionError } from '@/components/dashboard/section-state';
 import { SeoAssistantPanel } from '@/components/seo/assistant/assistant-panel';
 import { SeoBriefsCard } from '@/components/seo/assistant/briefs-card';
 import { SeoAiProvider } from '@/components/seo/assistant/seo-ai-context';
+import { CustomDomainNotice } from '@/components/seo/custom-domain-notice';
 import { SeoDiagnosticsCard } from '@/components/seo/diagnostics/diagnostics-card';
 import { SeoGa4ConnectionCard } from '@/components/seo/ga4/ga4-connection-card';
 import { SeoGa4PagesCard } from '@/components/seo/ga4/ga4-pages-card';
@@ -133,6 +134,7 @@ export default function SeoAdvancedPage() {
     return (
       <div className="space-y-6 px-4 py-4 sm:px-6 sm:py-6">
         {header}
+        <CustomDomainNotice hasCustomDomain={workspace.data.hasCustomDomain} what="SEO Avanzado" />
         <Card>
           <CardContent className="flex flex-col items-center gap-4 py-10 text-center">
             <span className="flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
@@ -174,6 +176,7 @@ export default function SeoAdvancedPage() {
   return (
     <div className="space-y-6 px-4 py-4 sm:px-6 sm:py-6">
       {header}
+      <CustomDomainNotice hasCustomDomain={workspace.data.hasCustomDomain} what="SEO Avanzado" />
       <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         <span className="font-medium text-foreground">{project.name}</span>
         <span>· {SEO_STRATEGY_LABELS[project.strategy]}</span>

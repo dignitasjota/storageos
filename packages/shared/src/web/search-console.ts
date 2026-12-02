@@ -389,10 +389,27 @@ export function expectedCtr(position: number): number {
   return 0.01;
 }
 
-/** ¿Es una búsqueda con la marca? (contiene alguna de sus palabras). */
-export function isBrandQuery(query: string, terms: string[]): boolean {
-  const q = query.toLowerCase();
-  return terms.some((t) => t.trim().length >= 2 && q.includes(t.trim().toLowerCase()));
+/** Minúsculas y sin tildes (para comparar la marca como lo hace el panel). */
+function plainBrandText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * ¿Es una búsqueda con la marca? (contiene alguna de sus palabras). Sin
+ * distinguir tildes ni mayúsculas: «guardalo mislata» es de marca con el
+ * término «Guárdalo», igual que en el panel de SEO Avanzado (`isSeoBrandQuery`).
+ */
+export function isBrandQuery(query: string, terms: readonly string[]): boolean {
+  const q = plainBrandText(query);
+  return terms.some((t) => {
+    const term = plainBrandText(t);
+    return term.length >= 2 && q.includes(term);
+  });
 }
 
 /** Lunes de la semana de una fecha `YYYY-MM-DD`. */

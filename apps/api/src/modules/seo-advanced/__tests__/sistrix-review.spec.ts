@@ -165,6 +165,59 @@ describe('Tandas de SISTRIX: rotación y trozos', () => {
   });
 });
 
+describe('Tandas de SISTRIX: las palabras sin datos no acaparan las tandas', () => {
+  it('lo pedido (aunque viniera vacío) pasa al final y la siguiente tanda pide palabras nuevas', async () => {
+    const { sistrixQueryHash } = await import('../sistrix/sistrix-normalizer');
+    const words = Array.from({ length: 150 }, (_, i) => ({
+      keywordId: `k${i}`,
+      keyword: { keyword: `palabra ${i}`, country: 'ES' },
+    }));
+    const asked = new Map<string, Date>();
+    const admin = {
+      seoProjectKeyword: { findMany: async () => words },
+      // SISTRIX no tiene datos de ninguna: no se guarda ninguna fila.
+      seoSerpResult: { groupBy: async () => [] },
+      seoKeywordMetric: { groupBy: async () => [] },
+      seoApiRequest: {
+        groupBy: async () =>
+          [...asked.entries()].map(([queryHash, at]) => ({ queryHash, _max: { createdAt: at } })),
+      },
+    };
+    const svc = new SistrixSyncService(
+      admin as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    const project = {
+      id: 'p',
+      tenantId: null,
+      country: 'ES',
+      brandTerms: [],
+      aiVisibilitySettings: {},
+      domains: [{ domain: 'x.es', role: 'primary' }],
+      competitors: [],
+    };
+    const seen = new Set<string>();
+    const fresh: number[] = [];
+    for (let batch = 0; batch < 3; batch++) {
+      const plan = await svc.planItems(project as never, 'serp', 60, 0);
+      fresh.push(plan.items.filter((i) => !seen.has(i.keywordId!)).length);
+      for (const i of plan.items) {
+        seen.add(i.keywordId!);
+        // El registro anota la consulta (vacía) con su huella.
+        asked.set(sistrixQueryHash(i.q), new Date(Date.now() + batch * 1000));
+      }
+    }
+    expect(fresh).toEqual([60, 60, 30]);
+    expect(seen.size).toBe(150);
+  });
+});
+
 describe('Cliente MCP real: un 401 llega como 401 (para poder renovar)', () => {
   afterEach(() => jest.restoreAllMocks());
 

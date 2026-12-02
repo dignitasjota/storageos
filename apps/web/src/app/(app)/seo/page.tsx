@@ -32,6 +32,7 @@ import type { SeoTotalsDto } from '@storageos/shared';
 import { Can } from '@/components/auth/can';
 import { useConfirm } from '@/components/confirm-provider';
 import { SectionError } from '@/components/dashboard/section-state';
+import { CustomDomainNotice } from '@/components/seo/custom-domain-notice';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -276,8 +277,8 @@ function ConnectCard() {
             </li>
             <li>
               Escribe aquí tu propiedad tal como sale en Search Console y pulsa «Conectar». Tiene
-              que ser tu web en TrasterOS: tu dominio propio (<code>sc-domain:tudominio.es</code>) o
-              tu dirección en la plataforma (la que acaba en <code>/s/tu-identificador/</code>).
+              que ser tu dominio propio (<code>sc-domain:tudominio.es</code>): tu dirección en la
+              plataforma solo redirige y Google no la indexa.
             </li>
           </ol>
         )}
@@ -481,6 +482,9 @@ export default function SeoPage() {
           <p className="text-sm text-muted-foreground">
             Cómo te encuentra la gente en Google: búsquedas, posición y clics de cada página.
           </p>
+        </div>
+        <div className="w-full">
+          <CustomDomainNotice what="Posiciones en Google" />
         </div>
         {hasSite && (
           <div className="flex gap-1">

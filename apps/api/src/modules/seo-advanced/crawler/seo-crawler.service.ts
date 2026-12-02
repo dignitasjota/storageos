@@ -15,6 +15,7 @@ import {
   parseSeoSitemap,
   seoCrawlDue,
   seoCrawlExcluded,
+  seoCrawlBlockedStatus,
   seoCrawlInSite,
   seoCrawlSettingsOf,
   seoCrawlSiteOf,
@@ -56,6 +57,10 @@ const sha1 = (s: string) => createHash('sha1').update(s).digest('hex');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Un rastreo «en curso» sin señal desde hace esto se puede retomar (el proceso murió). */
 const STALE_MS = 3 * 60_000;
+/** Mapas del sitio en cola como mucho (un índice enorme no desborda nada). */
+const MAX_SITEMAP_QUEUE = 1000;
+/** Caracteres de enlaces internos que se guardan por página (entre todos). */
+const MAX_LINK_CHARS_PER_PAGE = 200_000;
 /** Respuestas seguidas de «para» (429, 5xx o sin respuesta) tras las que se corta el rastreo. */
 const MAX_PUSHBACK = 15;
 /** Días de Search Console para las páginas con impresiones. */
@@ -502,7 +507,11 @@ export class SeoCrawlerService {
       files.push(u);
       const parsed = parseSeoSitemap(res.body);
       if (parsed.index) {
-        queue.push(...parsed.urls);
+        // Sin `push(...lista)`: un índice con cientos de miles de mapas desborda la pila.
+        for (const x of parsed.urls) {
+          if (queue.length >= MAX_SITEMAP_QUEUE) break;
+          queue.push(x);
+        }
         continue;
       }
       for (const x of parsed.urls) {
@@ -792,7 +801,15 @@ export class SeoCrawlerService {
       if (seoCrawlInSite(l.href, site)) internal.push(l.href);
       else external++;
     }
-    const links = [...new Set(internal)].slice(0, 1000);
+    // Tope por enlace (2.000, en el lector) y por página entre todos: 1.000
+    // enlaces y 200.000 caracteres (antes, hasta 4 MB por fila).
+    const links: string[] = [];
+    let chars = 0;
+    for (const l of new Set(internal)) {
+      if (links.length >= 1000 || chars + l.length > MAX_LINK_CHARS_PER_PAGE) break;
+      links.push(l);
+      chars += l.length;
+    }
     return {
       status,
       finalStatus: res.finalStatus,
@@ -887,7 +904,40 @@ export class SeoCrawlerService {
     state: CrawlState,
     stopReason: 'max_pages' | 'max_time' | null,
   ): Promise<void> {
-    const rows = await this.admin.seoCrawlPage.findMany({ where: { crawlId } });
+    // Solo las columnas que hacen falta (sin `link_keys`, que repite `links`).
+    const rows = await this.admin.seoCrawlPage.findMany({
+      where: { crawlId },
+      select: {
+        id: true,
+        url: true,
+        urlKey: true,
+        source: true,
+        inScope: true,
+        status: true,
+        finalStatus: true,
+        finalUrl: true,
+        redirectChain: true,
+        error: true,
+        responseMs: true,
+        isHtml: true,
+        robotsBlocked: true,
+        googleBlocked: true,
+        title: true,
+        description: true,
+        h1: true,
+        canonical: true,
+        noindex: true,
+        nofollow: true,
+        hreflang: true,
+        jsonLdTypes: true,
+        jsonLdInvalid: true,
+        imagesTotal: true,
+        imagesWithoutAlt: true,
+        links: true,
+        inSitemap: true,
+        impressions: true,
+      },
+    });
     const facts: SeoCrawlPageFacts[] = rows.map((r) => ({
       url: r.url,
       key: r.urlKey,
@@ -967,12 +1017,26 @@ export class SeoCrawlerService {
     }
 
     // Incidencias: comparación con el rastreo anterior y ciclo de vida.
-    const responded = rows.filter((r) => r.status !== null).map((r) => r.urlKey);
-    const errored = rows.filter((r) => r.status === null && !r.robotsBlocked).map((r) => r.urlKey);
+    // Un 401/403/429 es el servidor bloqueando al rastreador: cuenta como «sin respuesta».
+    const blocked = (r: { status: number | null }) => seoCrawlBlockedStatus(r.status);
+    const responded = rows.filter((r) => r.status !== null && !blocked(r)).map((r) => r.urlKey);
+    const errored = rows
+      .filter((r) => (r.status === null || blocked(r)) && !r.robotsBlocked)
+      .map((r) => r.urlKey);
+    // La portada tiene que responder (2xx, o redirigir dentro del proyecto): si la
+    // web bloquea al agente o lleva a otra web, el rastreo no ha visto nada.
+    const homeKey = normalizeSeoUrl(site.startUrl);
+    const home = rows.find((r) => r.urlKey === homeKey);
+    const homeOk =
+      !home ||
+      (home.status !== null &&
+        !blocked(home) &&
+        home.status < 400 &&
+        !(home.status >= 300 && home.finalUrl && !seoCrawlInSite(home.finalUrl, site)));
     // Un rastreo que llegó al final con la web respondiendo (menos de la mitad de
     // las páginas sin respuesta) es fiable para dar por arreglado lo que no sale.
     const reliable =
-      stopReason === null && (rows.length === 0 || errored.length / rows.length < 0.5);
+      stopReason === null && homeOk && (rows.length === 0 || errored.length / rows.length < 0.5);
     const records = analysis.issues.map((c) => ({
       key: sha1(c.key),
       type: c.type,

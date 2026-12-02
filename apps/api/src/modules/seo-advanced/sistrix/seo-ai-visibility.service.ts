@@ -174,8 +174,12 @@ export class SeoAiVisibilityService {
     const latestDate = dates[0] ?? null;
     const previousDate = dates[1] ?? null;
     const trackedKeys = new Set(settings.trackedPrompts.map(seoAiPromptKey));
+    // Tras una tanda que pidió tus prompts y no trajo ninguno, lo anterior ya
+    // no es lo actual (la pérdida total se ve, no se tapa con la consulta vieja).
+    const run = own.length ? await this.lastOwnRun(projectId, own) : null;
+    const lostAll = !!run && run.includesOwn && (!latestDate || latestDate < run.date);
     const latestOwnRows: PromptRow[] = [];
-    for (const s of own) {
+    for (const s of lostAll ? [] : own) {
       const byDate = bySubject.get(`${s.subjectType}|${s.subject}`);
       const d = byDate ? [...byDate.keys()].sort().reverse()[0] : undefined;
       if (d) latestOwnRows.push(...(byDate!.get(d) ?? []));
@@ -300,8 +304,9 @@ export class SeoAiVisibilityService {
 
     return {
       country: SEO_AI_COUNTRY,
-      latestDate,
-      previousDate,
+      // Tras la pérdida total, la última consulta es la de la tanda (sin prompts).
+      latestDate: lostAll && run ? run.date : latestDate,
+      previousDate: lostAll ? latestDate : previousDate,
       subjects: subjectDtos,
       ownPrompts,
       gaps,
@@ -330,6 +335,45 @@ export class SeoAiVisibilityService {
     return settings;
   }
 
+  /**
+   * La última tanda terminada sin fallos y si pidió los prompts propios (en una
+   * vuelta repartida en varias tandas, la última puede no llevarlos).
+   */
+  private async lastOwnRun(
+    projectId: string,
+    own: Subject[],
+  ): Promise<{ date: string; includesOwn: boolean } | null> {
+    const lastRun = await this.admin.seoSyncRun.findFirst({
+      where: { projectId, dataType: 'ai_visibility', status: { in: ['done', 'failed'] } },
+      orderBy: { finishedAt: 'desc' },
+      select: {
+        status: true,
+        itemsFailed: true,
+        finishedAt: true,
+        startedAt: true,
+        progress: true,
+      },
+    });
+    if (!lastRun || lastRun.status !== 'done' || lastRun.itemsFailed > 0 || !lastRun.finishedAt) {
+      return null;
+    }
+    const domains = new Set(own.filter((o) => o.subjectType === 'domain').map((o) => o.subject));
+    const hasBrand = own.some((o) => o.subjectType === 'brand');
+    const items =
+      (
+        lastRun.progress as {
+          items?: { q?: { op?: string; domain?: string; brands?: string[] } }[];
+        } | null
+      )?.items ?? [];
+    const includesOwn = items.some(
+      (i) =>
+        i.q?.op === 'ai_prompts' &&
+        ((!!i.q.domain && domains.has(i.q.domain)) || (hasBrand && !!i.q.brands?.length)),
+    );
+    // La fecha de la muestra es la del inicio de la tanda (así se fechan sus filas).
+    return { date: madridToday(lastRun.startedAt ?? lastRun.finishedAt), includesOwn };
+  }
+
   /** Alerta «Dejas de salir en los buscadores de IA» (PR 8): la última consulta frente a la anterior. */
   async lostAlert(projectId: string, minLost: number): Promise<SeoAlertCandidate | null> {
     const ctx = await this.context(undefined, projectId);
@@ -337,25 +381,28 @@ export class SeoAiVisibilityService {
     // La muestra se fecha por la tanda, no por las filas: la última tanda tiene
     // que haber terminado sin ninguna consulta fallida (si una de las dos
     // consultas propias falló, «lo perdido» sería solo lo que no llegó).
-    const lastRun = await this.admin.seoSyncRun.findFirst({
-      where: { projectId, dataType: 'ai_visibility', status: { in: ['done', 'failed'] } },
-      orderBy: { finishedAt: 'desc' },
-      select: { status: true, itemsFailed: true, finishedAt: true },
-    });
-    if (!lastRun || lastRun.status !== 'done' || lastRun.itemsFailed > 0 || !lastRun.finishedAt) {
-      return null;
-    }
-    const byDate = this.ownByDate(ctx.own, await this.promptsBySubject(ctx.pool, ctx.own));
-    const runDate = madridToday(lastRun.finishedAt);
+    const run = await this.lastOwnRun(projectId, ctx.own);
+    if (!run) return null;
+    const bySubject = await this.promptsBySubject(ctx.pool, ctx.own);
+    const byDate = this.ownByDate(ctx.own, bySubject);
     const dates = [...byDate.keys()].sort().reverse();
     // Si SISTRIX no devolvió nada en la última consulta (los dos sujetos sin
     // prompts), no hay fila de esa fecha: es la pérdida total, no «sin cambios».
-    const latestDate = dates[0] && dates[0] >= runDate ? dates[0] : runDate;
+    // Solo si esa tanda pidió de verdad los prompts propios.
+    const latestDate =
+      dates[0] && dates[0] >= run.date ? dates[0] : run.includesOwn ? run.date : dates[0];
+    if (!latestDate) return null;
     const previousDate = latestDate === dates[0] ? dates[1] : dates[0];
     if (!previousDate) return null;
     // Una lista cortada por el límite pedido no sirve para comparar: son
-    // subconjuntos de los prompts, no todos.
-    const cut = (date: string) => (byDate.get(date) ?? []).length >= SEO_AI_PROMPTS_LIMIT;
+    // subconjuntos de los prompts, no todos. Se mira cada sujeto por separado
+    // (dominio y marca suman, pero el límite es de cada consulta).
+    const cut = (date: string) =>
+      ctx.own.some(
+        (s) =>
+          (bySubject.get(`${s.subjectType}|${s.subject}`)?.get(date) ?? []).length >=
+          SEO_AI_PROMPTS_LIMIT,
+      );
     if (cut(latestDate) || cut(previousDate)) return null;
     return seoAiVisibilityLostAlert({
       projectId,

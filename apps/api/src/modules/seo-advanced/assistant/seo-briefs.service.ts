@@ -719,19 +719,20 @@ export function buildSeoBriefPrompt(args: {
   const { project, info, page } = args;
   const strategy =
     SEO_STRATEGY_LABELS[project.strategy as keyof typeof SEO_STRATEGY_LABELS] ?? project.strategy;
+  // Una intención que no es del catálogo no se pasa tal cual (texto libre).
   const intent = info.intentHint
     ? (SEO_KEYWORD_INTENT_LABELS[info.intentHint as keyof typeof SEO_KEYWORD_INTENT_LABELS] ??
-      info.intentHint)
+      seoUntrusted(info.intentHint, 40))
     : null;
   return [
-    `Proyecto: ${project.name} · estrategia ${strategy}${
-      project.targetLocation ? ` · zona objetivo ${project.targetLocation}` : ''
+    `Proyecto: ${seoUntrusted(project.name, 120)} · estrategia ${strategy}${
+      project.targetLocation ? ` · zona objetivo ${seoUntrusted(project.targetLocation, 120)}` : ''
     }.`,
     `Origen del brief: ${info.source} — ${seoUntrusted(info.label, 300)}.`,
     info.note ? `Nota: ${seoUntrusted(info.note, 500)}` : '',
     intent ? `Intención indicada: ${intent}.` : '',
     info.targetUrl
-      ? `URL objetivo: ${info.targetUrl}`
+      ? `URL objetivo: ${seoUntrusted(info.targetUrl, 300)}`
       : 'Sin URL objetivo: hay que proponer una nueva.',
     page
       ? `Hoy la página tiene: título ${seoUntrusted(page.title) || '(vacío)'}; descripción ${

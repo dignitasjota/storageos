@@ -10,11 +10,12 @@ import {
 import { SeoGscSyncService, type SeoSyncActor } from '../seo-gsc-sync.service';
 import { SistrixApiClient } from '../sistrix/sistrix-api.client';
 import { type SeoPool, SistrixConnectionsService } from '../sistrix/sistrix-connections.service';
-import { SistrixDataError } from '../sistrix/sistrix-errors';
+import { SistrixBudgetError, SistrixDataError } from '../sistrix/sistrix-errors';
 import { SistrixMcpClient } from '../sistrix/sistrix-mcp.client';
 import {
   type SistrixOutcome,
   type SistrixQuery,
+  estimateApiCallCredits,
   normalizeSistrix,
   parseMcpResult,
   toApiCall,
@@ -119,8 +120,13 @@ export class SistrixApiProvider implements SeoQueryProvider {
     const conn = await this.connections.find(pool, 'sistrix_api');
     const key = this.connections.apiKeyOf(conn);
     if (!conn || !key) throw new SistrixDataError('No hay clave de API de SISTRIX', 'no_key');
+    // Lo que puede costar se reserva antes de llamar, solo si cabe (atómico).
+    const estimate = estimateApiCallCredits(call.method, call.params);
+    if (!(await this.connections.reserveSpent(conn.id, estimate))) {
+      throw new SistrixBudgetError();
+    }
     const res = await this.api.call(key, call.method, call.params);
-    await this.connections.addSpent(conn.id, res.credits);
+    await this.connections.settleSpent(conn.id, estimate, res.credits);
     return {
       outcome: normalizeSistrix(q.op, res.payload),
       credits: res.credits,

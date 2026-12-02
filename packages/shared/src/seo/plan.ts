@@ -201,6 +201,8 @@ export function seoSiteChangeWindowState(input: {
   lastDataDate: string | null;
   /** Hasta qué día se ha descargado Search Console (los días sin fila son días a cero). */
   syncedUntil?: string | null;
+  /** Desde qué día hay datos de la API (antes, quizá un Excel con huecos). */
+  syncedSince?: string | null;
   /** Días con datos del dominio (cruce `site`) en cada ventana. */
   daysWithDataBefore: number;
   daysWithDataAfter: number;
@@ -226,6 +228,7 @@ export function seoSiteChangeWindowState(input: {
     to: range.beforeTo,
     daysWithData: input.daysWithDataBefore,
     syncedUntil: input.syncedUntil ?? null,
+    ...(input.syncedSince !== undefined ? { syncedSince: input.syncedSince } : {}),
   });
   const after = seoPeriodCovered({
     firstDate: input.firstDataDate,
@@ -233,6 +236,7 @@ export function seoSiteChangeWindowState(input: {
     to: range.afterTo,
     daysWithData: input.daysWithDataAfter,
     syncedUntil: input.syncedUntil ?? null,
+    ...(input.syncedSince !== undefined ? { syncedSince: input.syncedSince } : {}),
   });
   return { status: before && after ? 'ready' : 'incomplete', availableOn, daysLeft: null };
 }

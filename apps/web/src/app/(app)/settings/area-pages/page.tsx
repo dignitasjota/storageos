@@ -11,6 +11,7 @@ import { AreaPageDialog, type AreaPageTarget } from './area-page-dialog';
 
 import { useConfirm } from '@/components/confirm-provider';
 import { SectionError } from '@/components/dashboard/section-state';
+import { CustomDomainNotice } from '@/components/seo/custom-domain-notice';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -173,6 +174,7 @@ export default function AreaPagesPage() {
         title="Páginas de zona"
         description="Las páginas «trasteros en <ciudad>» de tu web, que es lo que más se busca en Google. Ponles texto propio: es lo que las diferencia. Incluido en el extra SEO local."
       />
+      <CustomDomainNotice what="Las páginas de zona" />
 
       {data.isLoading ? (
         <div className="flex justify-center py-10">

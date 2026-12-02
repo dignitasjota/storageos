@@ -320,6 +320,11 @@ export interface SeoWorkspaceDto {
   limits: typeof SEO_TENANT_LIMITS;
   /** Dominio de su web (para proponerlo como principal). */
   suggestedProperty: string | null;
+  /**
+   * Tiene dominio propio verificado. Sin él no hay web que Google indexe (la
+   * dirección en la plataforma solo redirige): el panel lo avisa.
+   */
+  hasCustomDomain: boolean;
 }
 
 /** Propiedad de Search Console a la que tiene acceso la cuenta de servicio. */

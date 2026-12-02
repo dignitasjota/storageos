@@ -45,6 +45,12 @@ export function buildMovers(input: {
   rows: readonly SerpRow[];
   domains: readonly TrackedDomain[];
   keywords: ReadonlyMap<string, { keyword: string; group: string | null }>;
+  /**
+   * Fechas de muestra de cada palabra (de la más reciente a la más antigua),
+   * aunque en esa muestra no salga ningún dominio seguido. Con ellas, salir
+   * del top (o entrar) en una búsqueda sin competidores seguidos sí se ve.
+   */
+  sampleDates?: ReadonlyMap<string, readonly string[]>;
 }): {
   items: SeoCompetitionMoverDto[];
   withoutHistory: number;
@@ -63,14 +69,31 @@ export function buildMovers(input: {
   let to: string | null = null;
   for (const [keywordId, meta] of input.keywords) {
     const rows = byKeyword.get(keywordId) ?? [];
-    const now = rows.filter((r) => r.rank === 1);
-    const before = rows.filter((r) => r.rank === 2);
-    if (now.length === 0 || before.length === 0) {
-      withoutHistory++;
-      continue;
+    let now: SerpRow[];
+    let before: SerpRow[];
+    let nowDate: string;
+    let beforeDate: string;
+    const dates = input.sampleDates?.get(keywordId);
+    if (input.sampleDates) {
+      // «Hay dos muestras» lo deciden las fechas, no las filas que llegan.
+      if (!dates || dates.length < 2) {
+        withoutHistory++;
+        continue;
+      }
+      nowDate = dates[0]!;
+      beforeDate = dates[1]!;
+      now = rows.filter((r) => r.sampleDate === nowDate);
+      before = rows.filter((r) => r.sampleDate === beforeDate);
+    } else {
+      now = rows.filter((r) => r.rank === 1);
+      before = rows.filter((r) => r.rank === 2);
+      if (now.length === 0 || before.length === 0) {
+        withoutHistory++;
+        continue;
+      }
+      nowDate = now[0]!.sampleDate;
+      beforeDate = before[0]!.sampleDate;
     }
-    const nowDate = now[0]!.sampleDate;
-    const beforeDate = before[0]!.sampleDate;
     if (to === null || nowDate > to) to = nowDate;
     if (from === null || beforeDate < from) from = beforeDate;
     for (const d of input.domains) {

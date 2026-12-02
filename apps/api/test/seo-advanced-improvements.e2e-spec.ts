@@ -451,7 +451,15 @@ describe('SEO Avanzado: mejoras (e2e)', () => {
       .set(asSuper())
       .send({ method: 'domain.kwcount.seo' });
     expect(res.status).toBe(400);
-    expect(['sistrix_api_not_ready', 'sistrix_api_not_authorized']).toContain(res.body.code);
+    // Sin la casilla «Autorizo gastar hasta N créditos», ni se mira la conexión.
+    expect(res.body.details).toBeTruthy();
+    expect(res.body.code).toBeUndefined();
+    const unready = await http()
+      .post('/admin/seo/sistrix/api/probe')
+      .set(asSuper())
+      .send({ method: 'domain.kwcount.seo', authorizedCredits: 1 });
+    expect(unready.status).toBe(400);
+    expect(['sistrix_api_not_ready', 'sistrix_api_budget']).toContain(unready.body.code);
   });
 
   it('el evento de dominio conectado hace que arranque solo el rastreo y la medición', async () => {
@@ -548,6 +556,58 @@ describe('SEO Avanzado: mejoras (e2e)', () => {
     expect((await http().patch('/seo-advanced/keywords-batch').set(A).send({ ids })).status).toBe(
       400,
     );
+    // URL objetivo e intención se validan como en la edición de una palabra.
+    for (const bad of [
+      { targetUrl: '/precios' },
+      { targetUrl: 'javascript:alert(1)' },
+      { intent: 'loquesea' },
+    ]) {
+      expect(
+        (
+          await http()
+            .patch('/seo-advanced/keywords-batch')
+            .set(A)
+            .send({ ids, ...bad })
+        ).status,
+      ).toBe(400);
+    }
+    expect(
+      (
+        await http()
+          .patch('/seo-advanced/keywords-batch')
+          .set(A)
+          .send({ ids, targetUrl: 'https://e2e.example/precios' })
+      ).body.updated,
+    ).toBe(2);
+    // Renombrar al mismo nombre no borra el grupo; un «from» que no es texto da 400.
+    expect(
+      (
+        await http()
+          .post('/seo-advanced/keyword-groups/rename')
+          .set(A)
+          .send({ from: 'Renombrado', to: 'Renombrado' })
+      ).body.updated,
+    ).toBe(0);
+    expect(
+      await withAdminDb((db) => db.seoKeywordGroup.count({ where: { name: 'Renombrado' } })),
+    ).toBeGreaterThan(0);
+    expect(
+      (
+        await http()
+          .post('/seo-advanced/keyword-groups/rename')
+          .set(A)
+          .send({ from: { not: 'x' }, to: 'Otro' })
+      ).status,
+    ).toBe(400);
+    // Aceptar las URL propuestas solo toca los ids enviados.
+    expect(
+      (
+        await http()
+          .post('/seo-advanced/keywords-batch/accept-suggested-urls')
+          .set(A)
+          .send({ ids: [ids[0]], days: 28 })
+      ).status,
+    ).toBe(200);
 
     // Anotaciones: el registro de actividad de A propone, B no ve nada.
     const log = (action: string, changes: object) =>

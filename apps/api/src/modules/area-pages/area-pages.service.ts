@@ -298,6 +298,23 @@ export class AreaPagesService {
     const changes: Record<string, unknown> = {};
     if (before.isPublished !== after.isPublished) changes.isPublished = after.isPublished;
     if (before.slug !== after.slug) changes.slug = { from: before.slug, to: after.slug };
+    // Texto, H1 o título de la página: SEO Avanzado lo propone como actuación.
+    const seoEdited =
+      before.seoTitle !== after.seoTitle || before.seoDescription !== after.seoDescription;
+    const contentEdited =
+      before.intro !== after.intro ||
+      before.h1 !== after.h1 ||
+      JSON.stringify(before.faqs) !== JSON.stringify(after.faqs);
+    if (Object.keys(changes).length === 0 && (seoEdited || contentEdited)) {
+      await this.audit.write({
+        tenantId,
+        userId,
+        action: 'area_page.content_changed',
+        entityType: 'AreaPage',
+        entityId: id,
+        changes: { name: after.name, slug: after.slug, seo: seoEdited, content: contentEdited },
+      });
+    }
     if (Object.keys(changes).length > 0) {
       await this.audit.write({
         tenantId,

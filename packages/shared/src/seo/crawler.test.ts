@@ -591,3 +591,70 @@ describe('con impresiones y fuera del mapa del sitio', () => {
     expect(noMap.issues.some((i) => i.type === 'not_in_sitemap')).toBe(false);
   });
 });
+
+describe('revisión 2: rastreo de las webs de TrasterOS', () => {
+  it('robots.txt con un «\\r» suelto y miles de «#» se lee en poco tiempo', () => {
+    const line = `Disallow: /x ${'#'.repeat(200_000)}\rx`;
+    const t0 = Date.now();
+    const r = parseSeoRobotsTxt(`User-agent: *\n${line}\nDisallow: /y\n`);
+    expect(Date.now() - t0).toBeLessThan(500);
+    expect(r.groups[0]?.rules.map((x) => x.pattern)).toContain('/y');
+  });
+
+  it('lo que la web hace a propósito no es una incidencia (reserva, legales, otro idioma)', () => {
+    const pages = [
+      page('/', {
+        links: [`${H}/reservar/mislata?unitTypeId=1`, `${H}/privacidad`, `${H}/l/en/blog/x`],
+      }),
+      page('/reservar/mislata?unitTypeId=1', { noindex: true, nofollow: true }),
+      page('/privacidad', { noindex: true }),
+      page('/l/en/blog/x', { canonical: `${H}/blog/x` }),
+      page('/precios', { noindex: true }),
+    ];
+    const { issues } = analyzeSeoCrawl({ pages, homeKey: HOME, sitemapFound: true });
+    expect(typesOf(issues, '/reservar/mislata?unitTypeId=1')).toEqual([]);
+    expect(typesOf(issues, '/privacidad')).toEqual([]);
+    expect(typesOf(issues, '/l/en/blog/x')).toEqual([]);
+    // Una página que debería salir en Google y lleva «noindex» sí lo es.
+    expect(typesOf(issues, '/precios')).toContain('noindex');
+  });
+
+  it('una portada que redirige a otra web es una incidencia alta', () => {
+    const { issues } = analyzeSeoCrawl({
+      pages: [
+        page('/', {
+          status: 308,
+          finalStatus: null,
+          finalUrl: 'https://guardalo.trasteros.pro/',
+          redirectChain: ['https://guardalo.trasteros.pro/'],
+          isHtml: false,
+        }),
+      ],
+      homeKey: HOME,
+      sitemapFound: true,
+    });
+    expect(issues).toContainEqual(
+      expect.objectContaining({ type: 'home_redirect_out', severity: 'high' }),
+    );
+  });
+
+  it('un 403 o un 429 no es un enlace roto ni un error del mapa del sitio', () => {
+    const { issues } = analyzeSeoCrawl({
+      pages: [
+        page('/', { links: [`${H}/a`] }),
+        page('/a', { status: 403, isHtml: false, inSitemap: true }),
+      ],
+      homeKey: HOME,
+      sitemapFound: true,
+    });
+    const types = typesOf(issues, '/a');
+    expect(types).not.toContain('broken_link');
+    expect(types).not.toContain('sitemap_error');
+    expect(types).toContain('fetch_failed');
+  });
+
+  it('el mapa del sitio cuenta también las versiones en otro idioma (xhtml:link)', () => {
+    const xml = `<urlset><url><loc>${H}/precios</loc><xhtml:link rel="alternate" hreflang="en" href="${H}/l/en/precios"/></url></urlset>`;
+    expect(parseSeoSitemap(xml).urls).toEqual([`${H}/precios`, `${H}/l/en/precios`]);
+  });
+});

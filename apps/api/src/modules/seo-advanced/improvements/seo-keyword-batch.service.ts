@@ -1,5 +1,9 @@
 import { ConflictException, Injectable } from '@nestjs/common';
-import { type BatchUpdateSeoKeywordsInput, type SeoBatchResultDto } from '@storageos/shared';
+import {
+  type AcceptSeoSuggestedUrlsInput,
+  type BatchUpdateSeoKeywordsInput,
+  type SeoBatchResultDto,
+} from '@storageos/shared';
 
 import { isUniqueViolation } from '../../../common/prisma-errors';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
@@ -39,11 +43,28 @@ export class SeoKeywordBatchService {
     return { updated: res.count };
   }
 
-  /** Pone como URL objetivo la que Google propone en las palabras que no tienen una. */
-  async acceptSuggestedUrls(owner: SeoOwner, projectId: string): Promise<SeoBatchResultDto> {
-    const data = await this.diagnostics.trackedKeywords(owner, projectId, { days: 90 });
+  /**
+   * Pone como URL objetivo la que Google propone en las palabras que no tienen
+   * una. Se calcula con el mismo periodo y dominio que la pantalla y, si llegan
+   * los `ids`, solo en esas palabras: se guarda justo lo que se ha visto.
+   */
+  async acceptSuggestedUrls(
+    owner: SeoOwner,
+    projectId: string,
+    input: AcceptSeoSuggestedUrlsInput = {},
+  ): Promise<SeoBatchResultDto> {
+    const data = await this.diagnostics.trackedKeywords(owner, projectId, {
+      days: input.days ?? 28,
+      domainId: input.domainId,
+    });
+    const only = input.ids ? new Set(input.ids) : null;
     const todo = data.items.filter(
-      (k) => k.isActive && !k.targetUrl && k.targetStatus === 'no_target' && !!k.suggestedUrl,
+      (k) =>
+        (!only || only.has(k.id)) &&
+        k.isActive &&
+        !k.targetUrl &&
+        k.targetStatus === 'no_target' &&
+        !!k.suggestedUrl,
     );
     let updated = 0;
     for (const k of todo) {
@@ -64,6 +85,8 @@ export class SeoKeywordBatchService {
     to: string,
   ): Promise<SeoBatchResultDto> {
     const project = await this.projects.resolveProject(owner, projectId);
+    // Mismo nombre: no hay nada que hacer (antes borraba el grupo).
+    if (from === to) return { updated: 0 };
     const res = await this.admin.seoProjectKeyword.updateMany({
       where: { projectId, groupName: from },
       data: { groupName: to },

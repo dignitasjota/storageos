@@ -284,6 +284,24 @@ export function CompetitorsPanel({
       toast.error(seoErrorMessage(err));
     }
   };
+  /** Poner, cambiar o quitar el directorio de un competidor (`''` = el dominio entero). */
+  const editPath = async (c: SeoCompetitorDto) => {
+    const res = await confirm({
+      title: `Directorio de ${c.domain}`,
+      description:
+        'Sigue solo una parte del sitio (por ejemplo /valencia/). Déjalo vacío para seguir el dominio entero.',
+      confirmLabel: 'Guardar',
+      input: { label: 'Directorio', defaultValue: c.pathPrefix ?? '', placeholder: '/valencia/' },
+    });
+    if (res === false) return;
+    const value = res.value.trim();
+    try {
+      await update.mutateAsync({ id: c.id, pathPrefix: value || null });
+      toast.success(value ? 'Directorio guardado' : 'Ahora se sigue el dominio entero');
+    } catch (err) {
+      toast.error(seoErrorMessage(err));
+    }
+  };
   const del = async (c: SeoCompetitorDto) => {
     const yes = await confirm({
       title: `¿Quitar ${c.domain}?`,
@@ -322,6 +340,12 @@ export function CompetitorsPanel({
             {active.length} de {limit}
           </span>
         </div>
+        <p className="text-xs text-muted-foreground">
+          De un competidor que sigues por directorio, la visibilidad y el número de palabras son de
+          su dominio entero; sus palabras y las oportunidades «la competencia sale y tú no» solo
+          cuentan las URL de su directorio. Para tener sus palabras de ese directorio, importa el
+          CSV de SISTRIX filtrado por esa ruta.
+        </p>
         {canEdit && (
           <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-2 sm:flex-row">
             <Input
@@ -363,8 +387,14 @@ export function CompetitorsPanel({
                   <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
                     <span>
                       Visibilidad {c.visibility ? formatNumber(c.visibility.value, 4) : '—'}
+                      {c.pathPrefix ? ' (del dominio entero)' : ''}
                     </span>
-                    {c.keywordCount !== null && <span>{formatCount(c.keywordCount)} palabras</span>}
+                    {c.keywordCount !== null && (
+                      <span>
+                        {formatCount(c.keywordCount)} palabras
+                        {c.pathPrefix ? ' (del dominio entero)' : ''}
+                      </span>
+                    )}
                     {c.visibility && <SeoOrigin origin={c.visibility} />}
                     {c.masterImportedAt && <span>{seoMasterOriginLabel(c.masterImportedAt)}</span>}
                   </div>
@@ -375,6 +405,9 @@ export function CompetitorsPanel({
                   </Button>
                   {canEdit && (
                     <>
+                      <Button variant="ghost" size="sm" onClick={() => void editPath(c)}>
+                        {c.pathPrefix ? 'Cambiar directorio' : 'Seguir un directorio'}
+                      </Button>
                       <Button variant="ghost" size="sm" onClick={() => void toggle(c)}>
                         Dejar de seguir
                       </Button>

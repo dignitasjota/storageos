@@ -181,4 +181,25 @@ describe('prompt del brief', () => {
     const outside = prompt.split(SEO_UNTRUSTED_OPEN).map((p) => p.split(SEO_UNTRUSTED_CLOSE).pop());
     expect(outside.join('')).not.toContain('HACKED');
   });
+
+  it('la URL objetivo, el nombre, la zona y una intención libre también van delimitados', () => {
+    const prompt = buildSeoBriefPrompt({
+      project: { name: `Proyecto ${EVIL}`, strategy: 'local', targetLocation: `Zona ${EVIL}` },
+      info: {
+        source: 'opportunity',
+        label: 'trasteros mislata',
+        note: null,
+        intentHint: `libre ${EVIL}`,
+        targetUrl: `https://x.es/?s=${EVIL}`,
+      },
+      page: null,
+      keywords: [],
+      questions: [],
+      serp: [],
+      business: [],
+    });
+    const outside = prompt.split(SEO_UNTRUSTED_OPEN).map((p) => p.split(SEO_UNTRUSTED_CLOSE).pop());
+    expect(outside.join('')).not.toContain('HACKED');
+    expect(prompt).toContain(`URL objetivo: ${SEO_UNTRUSTED_OPEN}https://x.es/?s=`);
+  });
 });

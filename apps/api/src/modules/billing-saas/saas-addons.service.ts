@@ -640,8 +640,11 @@ export class SaasAddonsService {
     ]);
     const owned = new Set(summary.addons.map((a) => a.addonId));
     const { planFeatures, billingExempt, planSlug } = await this.planContext(tenantId);
-    // Las consultas extra del asistente solo tienen sentido con el asistente.
-    const hasAi = await tenantHasFeature(this.admin, tenantId, 'ai_assistant');
+    // Las consultas extra del asistente solo tienen sentido con el asistente
+    // del panel o con SEO Avanzado (su asistente gasta las mismas consultas).
+    const hasAi =
+      (await tenantHasFeature(this.admin, tenantId, 'ai_assistant')) ||
+      (await tenantHasFeature(this.admin, tenantId, 'seo_advanced'));
     const notOwned = catalog.filter(
       (a) =>
         !owned.has(a.id) &&
