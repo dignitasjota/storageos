@@ -1008,9 +1008,24 @@ export function seoDiagnosticSettingsOf(stored: unknown): {
   const rules = Array.isArray(s.indexRules)
     ? s.indexRules.filter((r): r is string => typeof r === 'string' && r.trim().length > 0)
     : null;
+  // Reglas por defecto nuevas (de después de guardar las propias): se añaden. Sin
+  // la foto de entonces (guardadas antes de existir), solo las de acceso y
+  // privadas, que nadie quiere en Google (las páginas de #1037).
+  const base = Array.isArray(s.indexRulesBase)
+    ? new Set(s.indexRulesBase.filter((r): r is string => typeof r === 'string'))
+    : null;
+  const added = rules
+    ? SEO_DEFAULT_INDEX_RULES.filter(
+        (r) =>
+          !rules.includes(r) &&
+          (base
+            ? !base.has(r)
+            : seoIndexRuleCategory(r) === 'login' || seoIndexRuleCategory(r) === 'private'),
+      )
+    : [];
   return {
     cannibalization: seoCannibalizationThresholdsOf(s.cannibalization),
-    indexRules: rules ?? [...SEO_DEFAULT_INDEX_RULES],
+    indexRules: rules ? [...rules, ...added] : [...SEO_DEFAULT_INDEX_RULES],
     customIndexRules: rules !== null,
   };
 }

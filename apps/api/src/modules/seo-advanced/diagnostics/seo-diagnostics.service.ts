@@ -241,6 +241,11 @@ export class SeoDiagnosticsService {
             : current.customIndexRules
               ? { indexRules: current.indexRules }
               : {}),
+          // Las reglas por defecto de cuando se guardaron: las que se añadan después
+          // a las de por defecto entran solas en las propias.
+          ...(input.indexRules !== undefined || current.customIndexRules
+            ? { indexRulesBase: [...SEO_DEFAULT_INDEX_RULES] }
+            : {}),
         };
     await this.admin.seoProject.update({
       where: { id: projectId },
