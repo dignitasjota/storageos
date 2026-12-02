@@ -8,6 +8,7 @@ import type { OnboardingDto, OnboardingStepDto } from '@storageos/shared';
 
 import { apiFetch } from '@/lib/auth/api';
 import { useHasPermission } from '@/lib/auth/hooks';
+import { withStaffNoTrack } from '@/lib/tenant-consent';
 
 /** Puesta en marcha del tenant: solo quien puede hacer los pasos (propietario y gestor). */
 export function useOnboarding() {
@@ -37,7 +38,12 @@ export function WebStatusNote({ web }: { web: OnboardingDto['web'] }) {
     return (
       <p className="text-sm text-muted-foreground">
         Tu web está publicada y acepta reservas online:{' '}
-        <a href={web.url} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+        <a
+          href={withStaffNoTrack(web.url)}
+          target="_blank"
+          rel="noreferrer"
+          className="text-primary hover:underline"
+        >
           abrirla
         </a>
         .
