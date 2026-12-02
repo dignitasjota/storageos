@@ -183,6 +183,29 @@ describe('canibalización', () => {
     expect(c!.switches).toBe(0);
   });
 
+  it('con 1-3 impresiones al día, dos páginas que conviven no son un conflicto alto', () => {
+    // 2 contra 1 es ruido, no una alternancia de Google.
+    const rows: SeoDailyPageRow[] = [];
+    for (let k = 1; k <= 28; k++) {
+      const aWins = k % 2 === 1;
+      rows.push({ date: d(k), page: `${BASE}/a`, clicks: 0, impressions: aWins ? 2 : 1 });
+      rows.push({ date: d(k), page: `${BASE}/b`, clicks: 0, impressions: aWins ? 1 : 3 });
+    }
+    const c = analyzeSeoCannibalization({
+      query: 'trasteros mislata',
+      brandTerms: [],
+      pages: [
+        { page: `${BASE}/a`, clicks: 2, impressions: 42, position: 5 },
+        { page: `${BASE}/b`, clicks: 2, impressions: 56, position: 7 },
+      ],
+      daily: rows,
+      targetUrl: null,
+      thresholds: T,
+    });
+    expect(c?.kind).not.toBe('conflict');
+    expect(c?.switches ?? 0).toBe(0);
+  });
+
   it('dos páginas que se reparten sin alternarse: reparto (no conflicto)', () => {
     const c = analyzeSeoCannibalization({
       query: 'guardamuebles valencia',

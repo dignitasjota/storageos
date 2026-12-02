@@ -281,6 +281,9 @@ export function seoDailyWinners(
  * páginas salen a la vez y casi empatadas no es una «alternancia»: es
  * convivencia (dos resultados propios en la misma búsqueda).
  */
+/** Ventaja mínima en impresiones de la ganadora clara de un día. */
+export const SEO_CLEAR_WINNER_MIN_GAP = 3;
+
 export function seoClearDailyWinners(
   rows: readonly SeoDailyPageRow[],
   keys: ReadonlySet<string>,
@@ -302,7 +305,12 @@ export function seoClearDailyWinners(
     const sorted = [...day.values()].sort((a, b) => b.i - a.i || b.c - a.c);
     const first = sorted[0]!;
     const second = sorted[1];
-    if (!second || first.i >= second.i * 2) out.push({ date, page: first.page });
+    // Ganadora clara: sola, o con el doble de impresiones y al menos
+    // SEO_CLEAR_WINNER_MIN_GAP más (con 1-3 impresiones al día, «el doble» es
+    // ruido: 2 contra 1 no es que Google alterne).
+    if (!second || (first.i >= second.i * 2 && first.i - second.i >= SEO_CLEAR_WINNER_MIN_GAP)) {
+      out.push({ date, page: first.page });
+    }
   }
   return out;
 }
