@@ -12,10 +12,13 @@ import { SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 export async function tenantSeoEntry(slug: string): Promise<PublicSitemapEntryDto | null> {
   if ((await headers()).get('x-storageos-tenant-slug') !== slug) return null;
   try {
-    const res = await fetch(`${SERVER_API_URL}/public/landing/sitemap`, {
-      headers: internalApiHeaders(),
-      next: { revalidate: 3600 },
-    });
+    // Solo este negocio, con la caché corta de sus páginas (60 s): activar el
+    // dominio o pasar a «No indexar» se nota enseguida en `robots.txt` y en el
+    // sitemap, sin esperar a recalcular el de todos los negocios.
+    const res = await fetch(
+      `${SERVER_API_URL}/public/landing/sitemap?slug=${encodeURIComponent(slug)}`,
+      { headers: internalApiHeaders(), next: { revalidate: 60 } },
+    );
     if (!res.ok) return null;
     const data = (await res.json()) as { entries: PublicSitemapEntryDto[] };
     const entry = data.entries.find((e) => e.tenantSlug === slug);

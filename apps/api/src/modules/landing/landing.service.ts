@@ -1102,12 +1102,18 @@ export class LandingService {
     }
   }
 
-  async sitemap(): Promise<PublicSitemapDto> {
+  /**
+   * `onlySlug`: solo ese negocio (el `sitemap.xml` de su dominio propio, que no
+   * tiene que esperar a que se recalcule el de todos: SEO web, menor 6).
+   */
+  async sitemap(onlySlug?: string): Promise<PublicSitemapDto> {
     // Mismo criterio que la web (`decideWebIndexing`): publicada (cuenta verificada
     // y local activo), modo no «off» y, en automático, negocio activo o en prueba y
     // no demo. Con el modo automático, el resultado es el de siempre.
+    const only = onlySlug?.trim().toLowerCase();
     const candidates = await this.admin.tenant.findMany({
       where: {
+        ...(only ? { slug: only } : {}),
         deletedAt: null,
         webIndexing: { not: 'off' },
         users: { some: { emailVerifiedAt: { not: null } } },
@@ -1142,10 +1148,11 @@ export class LandingService {
         }).inSitemap,
     );
     if (tenants.length === 0) return { entries: [] };
+    const scope = only ? { tenantId: { in: tenants.map((t) => t.id) } } : {};
 
     const [facilities, blogPosts, promos] = await Promise.all([
       this.admin.facility.findMany({
-        where: { deletedAt: null, isActive: true },
+        where: { ...scope, deletedAt: null, isActive: true },
         select: {
           id: true,
           publicSlug: true,
@@ -1156,11 +1163,11 @@ export class LandingService {
         },
       }),
       this.admin.blogPost.findMany({
-        where: { isPublished: true },
+        where: { ...scope, isPublished: true },
         select: { slug: true, updatedAt: true, tenantId: true, tenant: { select: { slug: true } } },
       }),
       this.admin.promoLanding.findMany({
-        where: { indexable: true, isActive: true },
+        where: { ...scope, indexable: true, isActive: true },
         select: {
           slug: true,
           shortPath: true,

@@ -129,11 +129,28 @@ async function main(): Promise<void> {
   const prisma = new PrismaClient({ datasourceUrl: url });
   try {
     for (const data of PLANS) {
-      await prisma.subscriptionPlan.upsert({
+      const features = data.tenantFeatures as string[];
+      const existing = await prisma.subscriptionPlan.findUnique({
         where: { slug: data.slug },
-        update: { tenantFeatures: data.tenantFeatures as string[] },
-        create: data,
+        select: { tenantFeatures: true },
       });
+      if (!existing) {
+        await prisma.subscriptionPlan.create({ data });
+        continue;
+      }
+      // Solo se escribe si las funciones cambian: un `update` sin cambios renueva
+      // `updated_at` y la portada y /precios cambiaban de `lastmod` en el
+      // sitemap en cada despliegue.
+      const current = Array.isArray(existing.tenantFeatures)
+        ? (existing.tenantFeatures as string[])
+        : [];
+      const same = current.length === features.length && current.every((f, i) => f === features[i]);
+      if (!same) {
+        await prisma.subscriptionPlan.update({
+          where: { slug: data.slug },
+          data: { tenantFeatures: features },
+        });
+      }
     }
     console.info(`[bootstrap] planes OK: ${PLANS.map((p) => p.slug).join(', ')}`);
 

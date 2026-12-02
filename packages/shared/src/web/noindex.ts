@@ -63,7 +63,9 @@ export function isNoindexPath(pathname: string): boolean {
 
 /**
  * `robots.txt` de la plataforma. Si la indexación de la plataforma está
- * apagada, se bloquea todo salvo las webs de los tenants (`/s/`).
+ * apagada (antes del lanzamiento), se bloquea todo salvo la portada (`/$`, para
+ * que Google lea su `noindex`: la regla más larga gana) y las webs de los
+ * negocios que aún no tienen subdominio configurado (`/s/`, se sirven ahí).
  */
 export function platformRobotsRules(indexable: boolean): {
   userAgent: string;
@@ -72,8 +74,8 @@ export function platformRobotsRules(indexable: boolean): {
 } {
   const privateRules = [...ROBOTS_PRIVATE_PATHS];
   return indexable
-    ? { userAgent: '*', allow: ['/', '/s/'], disallow: privateRules }
-    : { userAgent: '*', allow: ['/s/'], disallow: ['/', ...privateRules] };
+    ? { userAgent: '*', allow: ['/'], disallow: privateRules }
+    : { userAgent: '*', allow: ['/$', '/s/'], disallow: ['/', ...privateRules] };
 }
 
 /**

@@ -1,4 +1,5 @@
 import {
+  PLATFORM_CODE_TEXTS_UPDATED_ON,
   VERIFACTU_DECLARATIONS,
   latestDate,
   platformBlogSitemapUrls,
@@ -15,10 +16,11 @@ import { fetchPlatformWebsite } from '@/lib/platform-website';
 
 /** URL pública del sitio (para URLs absolutas en el sitemap). */
 function siteUrl(): string {
+  // `||` y no `??`: el `ARG` del Dockerfile deja la variable vacía si no se pasa.
   return (
-    process.env.NEXT_PUBLIC_SITE_URL ??
-    process.env.NEXT_PUBLIC_WEB_URL ??
-    'http://localhost:3000'
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    process.env.NEXT_PUBLIC_WEB_URL ||
+    'https://trasteros.pro'
   ).replace(/\/$/, '');
 }
 
@@ -29,16 +31,20 @@ function siteUrl(): string {
  */
 export const revalidate = 3600;
 
-/** Fecha del despliegue (la fija `next.config.mjs` en el build). */
-const BUILD_TIME = process.env.STORAGEOS_BUILD_TIME;
+/**
+ * Fecha de los textos que viven en el código (ver `PLATFORM_CODE_TEXTS_UPDATED_ON`).
+ * Antes era la del despliegue, que además nunca llegaba (`next.config.mjs` tenía
+ * dos claves `env` y la segunda pisaba a la primera).
+ */
+const CODE_TEXTS = PLATFORM_CODE_TEXTS_UPDATED_ON;
 
 /**
  * Página legal: la fecha en que se guardó el texto en el panel; si sigue el de
- * serie (sin guardar), la del despliegue, que es cuando ese texto cambia.
+ * serie (sin guardar), la de los textos del código.
  */
 async function legalLastmod(slug: LegalSlug): Promise<string | undefined> {
   const doc = await fetchLegalDoc(slug);
-  return latestDate([doc.updatedAt ?? BUILD_TIME]);
+  return latestDate([doc.updatedAt ?? CODE_TEXTS]);
 }
 
 export async function GET(): Promise<Response> {
@@ -53,13 +59,13 @@ export async function GET(): Promise<Response> {
     legalLastmod('data-deletion'),
   ]);
   // `lastmod` real de cada página (SEO M11): la fecha en que cambió lo que
-  // enseña (el código, en el despliegue; lo que se guarda en el panel; el
-  // catálogo de planes; las entradas del blog). Nunca «ahora».
-  const deployed = latestDate([BUILD_TIME]);
+  // enseña (los textos del código; lo que se guarda en el panel; el catálogo
+  // de planes; las entradas del blog). Nunca «ahora» ni la del despliegue.
+  const deployed = latestDate([CODE_TEXTS]);
   // La portada y /precios enseñan textos y ajustes del panel (Web de TrasterOS).
-  const site = latestDate([BUILD_TIME, website.updatedAt]);
+  const site = latestDate([CODE_TEXTS, website.updatedAt]);
   const prices = latestDate([site, ...(plans ?? []).map((p) => p.updatedAt)]);
-  const blog = latestDate([BUILD_TIME, ...blogPosts.map((p) => p.updatedAt)]);
+  const blog = latestDate([CODE_TEXTS, ...blogPosts.map((p) => p.updatedAt)]);
   const declaration = latestDate(VERIFACTU_DECLARATIONS.map((d) => d.signedOn));
   const at = (lastmod: string | undefined) => (lastmod ? { lastmod } : {});
   const urls: SitemapUrl[] = [
