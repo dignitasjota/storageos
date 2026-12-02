@@ -33,6 +33,7 @@ import {
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { platformGa4Context } from '@/lib/analytics/ga4-context';
 import { ApiError, apiFetch } from '@/lib/auth/api';
 import { useRegister } from '@/lib/auth/hooks';
 import { savePendingVerification } from '@/lib/auth/pending-verification';
@@ -228,10 +229,13 @@ export function RegisterForm({
 
   async function onSubmit(values: RegisterInput) {
     const code = normalizeSalesCode(salesCode);
+    // Con «Aceptar todas»: el servidor manda el alta y la verificación a GA4.
+    const ga4 = platformGa4Context();
     const payload: RegisterInput = {
       ...values,
       tenantSlug: values.tenantSlug?.trim() || undefined,
       ...platformTrafficFields(),
+      ...(ga4 ? { ga4 } : {}),
       ...(code ? { salesCode: code, salesCodeFrom: salesCodeFromLink ? 'link' : 'typed' } : {}),
       ...(planSlug ? { planSlug: planSlug as RegisterPlanSlug } : {}),
     };

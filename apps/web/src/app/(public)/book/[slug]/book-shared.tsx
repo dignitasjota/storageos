@@ -36,6 +36,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { tenantGa4Context } from '@/lib/analytics/ga4-context';
 import { currentClickIds, currentTrafficSource, trackWebEvent, visitorId } from '@/lib/attribution';
 import { ApiError, apiFetch } from '@/lib/auth/api';
 
@@ -284,6 +285,8 @@ export function BookPageBody({
 
   async function submit() {
     setSubmitting(true);
+    // Con «Aceptar todas»: el servidor manda el primer pago a su Google Analytics.
+    const ga4 = tenantGa4Context(data?.tenantSlug ?? slug, data?.googleAnalyticsId);
     try {
       const res = await apiFetch<BookingResultDto>(`/public/move-in/book/${slug}`, {
         method: 'POST',
@@ -304,6 +307,7 @@ export function BookPageBody({
           visitorId: visitorId(),
           ...utm,
           ...(currentClickIds(slug) ? { clickIds: currentClickIds(slug) } : {}),
+          ...(ga4 ? { ga4 } : {}),
         },
       });
       trackEvent('book_submitted');

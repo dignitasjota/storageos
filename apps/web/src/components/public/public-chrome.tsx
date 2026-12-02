@@ -33,6 +33,7 @@ export function PublicChrome({
   hasBlog = false,
   footer = null,
   analyticsId = null,
+  analyticsServerEvents = false,
 }: {
   children: ReactNode;
   forcedBare?: boolean;
@@ -46,6 +47,8 @@ export function PublicChrome({
   footer?: UpdatePlatformFooterInput | null;
   /** Google Analytics 4 de la web (solo se carga con el consentimiento). */
   analyticsId?: string | null;
+  /** `sign_up` y `email_verified` los manda el servidor (Measurement Protocol). */
+  analyticsServerEvents?: boolean;
 }) {
   const pathname = usePathname();
   const bare =
@@ -74,7 +77,9 @@ export function PublicChrome({
         analytics={Boolean(analyticsId)}
       />
       <CookieBanner />
-      {analyticsId && <PlatformAnalytics measurementId={analyticsId} />}
+      {analyticsId && (
+        <PlatformAnalytics measurementId={analyticsId} serverEvents={analyticsServerEvents} />
+      )}
     </div>
   );
 }
