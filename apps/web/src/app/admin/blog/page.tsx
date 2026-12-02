@@ -2,24 +2,34 @@
 
 import {
   BLOG_MAX_CATEGORIES,
+  BLOG_TOC_MIN_H2,
+  blogHeadingsByBlock,
+  blogReadingMinutes,
   parseBlogCategoriesText,
   type CreatePlatformBlogPostInput,
   type PlatformBlogPostDto,
+  type PlatformBlogPostStatsDto,
 } from '@storageos/shared';
 import { Eye, ExternalLink, ImagePlus, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+
+import { PlatformBlogExtraTools, PlatformInsertTargetDialog } from './platform-blog-editor-tools';
+import { PlatformBlogSettingsCard } from './platform-blog-settings-card';
 
 import {
   BlogPublishFields,
   type BlogPublishMode,
 } from '@/app/(app)/settings/blog/blog-publish-fields';
 import { AdminError } from '@/components/admin/admin-error';
+import { BlogDraftOffer } from '@/components/blog/blog-draft-offer';
+import { BlogMarkdownEditor } from '@/components/blog/blog-markdown-editor';
 import { useConfirm } from '@/components/confirm-provider';
-import { ArticleMarkdown } from '@/components/marketing/article-markdown';
+import { PLATFORM_BLOG, PlatformBlogContent } from '@/components/marketing/platform-blog-content';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -34,23 +44,42 @@ import {
   useAdminPlatformBlogPosts,
   useDeletePlatformBlogPost,
   usePlatformBlogPreviewLink,
+  usePlatformBlogSettings,
+  usePlatformBlogStats,
   useRemovePlatformBlogCover,
   useSavePlatformBlogPost,
   useUploadPlatformBlogCover,
+  useUploadPlatformBlogImage,
 } from '@/lib/admin/hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
+import {
+  blogDraftKey,
+  clearBlogDraft,
+  useBlogDraftBackup,
+  type BlogDraftFields,
+  type BlogEditorDraft,
+} from '@/lib/blog/editor-draft';
 import { formatDate } from '@/lib/format';
 import {
   formatZonedDateTime,
   isoToZonedDateTime,
   zonedDateTimeToIso,
 } from '@/lib/promo-landings/dates';
+import { useUnsavedChangesGuard } from '@/lib/unsaved-changes';
 
 /** El blog de TrasterOS se programa en la hora de España. */
 const TIME_ZONE = 'Europe/Madrid';
 
 const SITE = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://trasteros.pro').replace(/\/$/, '');
+
+/** Tabla de ejemplo que inserta el botón «Tabla». */
+const TABLE_TEMPLATE = [
+  '| Concepto | Hoja de cálculo | TrasterOS |',
+  '| --- | --- | --- |',
+  '| Cobros | A mano cada mes | Automáticos |',
+  '| Facturas | Sin Veri*Factu | Con Veri*Factu |',
+].join('\n');
 
 interface FormState {
   title: string;
@@ -63,6 +92,7 @@ interface FormState {
   authorName: string;
   /** Categorías separadas por comas (máximo 3). */
   categoriesText: string;
+  showToc: boolean;
   mode: BlogPublishMode;
   scheduleDate: string;
   scheduleTime: string;
@@ -78,6 +108,7 @@ const EMPTY: FormState = {
   coverImageAlt: '',
   authorName: '',
   categoriesText: '',
+  showToc: true,
   mode: 'draft',
   scheduleDate: '',
   scheduleTime: '09:00',
@@ -95,6 +126,7 @@ function toForm(p: PlatformBlogPostDto): FormState {
     coverImageAlt: p.coverImageAlt ?? '',
     authorName: p.authorName ?? '',
     categoriesText: p.categories.join(', '),
+    showToc: p.showToc,
     mode: p.isPublished ? 'now' : p.publishAt ? 'schedule' : 'draft',
     scheduleDate: schedule.date,
     scheduleTime: schedule.time || '09:00',
@@ -127,6 +159,9 @@ export default function AdminPlatformBlogPage() {
   const remove = useDeletePlatformBlogPost();
   const preview = usePreview();
   const [editing, setEditing] = useState<PlatformBlogPostDto | 'new' | null>(null);
+  const [statsDays, setStatsDays] = useState<30 | 90>(30);
+  const stats = usePlatformBlogStats(statsDays);
+  const statsBy = new Map((stats.data?.posts ?? []).map((st) => [st.postId, st]));
 
   async function onDelete(p: PlatformBlogPostDto) {
     if (
@@ -150,14 +185,36 @@ export default function AdminPlatformBlogPage() {
           <h1 className="text-2xl font-semibold tracking-tight">Blog de TrasterOS</h1>
           <p className="text-sm text-muted-foreground">
             Guías en trasteros.pro/blog para quien busca cómo montar o gestionar un negocio de
-            trasteros. Solo se ven las publicadas; cada una lleva un botón para probar TrasterOS y
-            pedir una demo.
+            trasteros. Solo se ven las publicadas; al final de cada una sale la tarjeta de abajo y
+            la sección para pedir una demo.
           </p>
         </div>
         <Button size="sm" onClick={() => setEditing('new')} disabled={!canEdit}>
           <Plus className="mr-1 size-4" />
           Nueva entrada
         </Button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span>Lo que trae cada entrada en los últimos</span>
+        <div className="flex gap-1" role="group" aria-label="Periodo">
+          {([30, 90] as const).map((d) => (
+            <Button
+              key={d}
+              type="button"
+              size="sm"
+              variant={statsDays === d ? 'default' : 'outline'}
+              className="h-7 px-2 text-xs"
+              aria-pressed={statsDays === d}
+              onClick={() => setStatsDays(d)}
+            >
+              {d} días
+            </Button>
+          ))}
+        </div>
+        <span>
+          (las visitas están en Google Analytics: trasteros.pro no tiene medición propia de páginas)
+        </span>
       </div>
 
       {posts.isLoading ? (
@@ -190,6 +247,7 @@ export default function AdminPlatformBlogPage() {
                       : ''}
                     {p.categories.length > 0 ? ` · ${p.categories.join(', ')}` : ''}
                   </p>
+                  {p.isPublished && <PostStats stats={statsBy.get(p.id) ?? null} />}
                 </div>
                 <div className="flex shrink-0 gap-1">
                   {!p.isPublished && (
@@ -235,6 +293,8 @@ export default function AdminPlatformBlogPage() {
         </div>
       )}
 
+      <PlatformBlogSettingsCard canEdit={canEdit} />
+
       {editing && (
         <PostDialog
           key={editing === 'new' ? 'new' : editing.id}
@@ -247,6 +307,43 @@ export default function AdminPlatformBlogPage() {
   );
 }
 
+/** Clics, formularios y altas de una entrada (las visitas están en Google Analytics). */
+function PostStats({ stats }: { stats: PlatformBlogPostStatsDto | null }) {
+  if (!stats) return null;
+  return (
+    <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      {(
+        [
+          ['Clics en botones', stats.ctaClicks],
+          ['Formularios', stats.leads],
+          ['Altas', stats.signups],
+        ] as const
+      ).map(([label, value]) => (
+        <div key={label} className="flex gap-1">
+          <dt>{label}:</dt>
+          <dd className="font-medium text-foreground">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Lo que se copia en el navegador de una entrada (sin la hora). */
+function draftFieldsOf(f: FormState, contentMarkdown: string): BlogDraftFields {
+  return {
+    title: f.title,
+    slug: f.slug,
+    excerpt: f.excerpt,
+    contentMarkdown,
+    seoTitle: f.seoTitle,
+    seoDescription: f.seoDescription,
+    coverImageAlt: f.coverImageAlt,
+    authorName: f.authorName,
+    categoriesText: f.categoriesText,
+    showToc: f.showToc,
+  };
+}
+
 function PostDialog({
   post,
   canEdit,
@@ -256,12 +353,18 @@ function PostDialog({
   canEdit: boolean;
   onClose: () => void;
 }) {
+  const ask = useConfirm();
   const save = useSavePlatformBlogPost();
   const upload = useUploadPlatformBlogCover();
+  const uploadImage = useUploadPlatformBlogImage();
   const removeCover = useRemovePlatformBlogCover();
-  const [form, setForm] = useState<FormState>(post ? toForm(post) : EMPTY);
+  const settings = usePlatformBlogSettings();
+  const initial = post ? toForm(post) : EMPTY;
+  const [form, setForm] = useState<FormState>(initial);
+  // El texto va aparte: el editor lo cambia con funciones (imágenes que se suben…).
+  const [contentMarkdown, setContentMarkdown] = useState(initial.contentMarkdown);
   const [current, setCurrent] = useState<PlatformBlogPostDto | null>(post);
-  const [preview, setPreview] = useState(false);
+  const [uploading, setUploading] = useState(0);
   const webPreview = usePreview();
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) =>
     setForm((f) => ({ ...f, [k]: v }));
@@ -273,6 +376,62 @@ function PostDialog({
       : null;
   const scheduleOk =
     form.mode !== 'schedule' || (!!scheduledIso && new Date(scheduledIso).getTime() > Date.now());
+  const readMinutes = blogReadingMinutes(contentMarkdown, PLATFORM_BLOG);
+  const h2Count = blogHeadingsByBlock(contentMarkdown, PLATFORM_BLOG)
+    .flat()
+    .filter((h) => h.level === 2).length;
+
+  const savedForm = current ? toForm(current) : EMPTY;
+  const savedFields = draftFieldsOf(savedForm, savedForm.contentMarkdown);
+  const fields = draftFieldsOf(form, contentMarkdown);
+  const dirty =
+    canEdit &&
+    (JSON.stringify(fields) !== JSON.stringify(savedFields) ||
+      form.mode !== savedForm.mode ||
+      (form.mode === 'schedule' && scheduledIso !== (current?.publishAt ?? null)));
+  const draftKey = blogDraftKey(current?.id, 'platform');
+  // Salir de la página (o recargarla) con cambios sin guardar también avisa.
+  useUnsavedChangesGuard(dirty);
+  const initialFields = draftFieldsOf(initial, initial.contentMarkdown);
+  const backup = useBlogDraftBackup({
+    open: canEdit,
+    draftKey,
+    initialKey: blogDraftKey(post?.id, 'platform'),
+    saved: initialFields,
+    fields,
+    dirty,
+  });
+
+  function recoverDraft(d: BlogEditorDraft) {
+    setForm((f) => ({
+      ...f,
+      title: d.title,
+      slug: d.slug,
+      excerpt: d.excerpt,
+      seoTitle: d.seoTitle,
+      seoDescription: d.seoDescription,
+      coverImageAlt: d.coverImageAlt,
+      authorName: d.authorName,
+      categoriesText: d.categoriesText,
+      showToc: d.showToc,
+    }));
+    setContentMarkdown(d.contentMarkdown);
+    backup.dismiss();
+  }
+
+  async function requestClose() {
+    if (dirty && !save.isPending) {
+      const ok = await ask({
+        title: '¿Cerrar sin guardar?',
+        description: 'Perderás los cambios que no has guardado.',
+        confirmLabel: 'Cerrar sin guardar',
+        destructive: true,
+      });
+      if (!ok) return;
+      clearBlogDraft(draftKey);
+    }
+    onClose();
+  }
 
   async function onSave() {
     if (categoriesTooMany) {
@@ -287,12 +446,13 @@ function PostDialog({
       title: form.title.trim(),
       slug: form.slug.trim(),
       excerpt: form.excerpt.trim(),
-      contentMarkdown: form.contentMarkdown,
+      contentMarkdown,
       seoTitle: form.seoTitle.trim(),
       seoDescription: form.seoDescription.trim(),
       coverImageAlt: form.coverImageAlt.trim(),
       authorName: form.authorName.trim(),
       categories: categoryList,
+      showToc: form.showToc,
       isPublished: form.mode === 'now',
       // Programada: borrador hasta la fecha; en otro caso, sin programar.
       publishAt: form.mode === 'schedule' ? scheduledIso : null,
@@ -303,8 +463,11 @@ function PostDialog({
     }
     try {
       const saved = await save.mutateAsync({ ...(current ? { id: current.id } : {}), input });
+      clearBlogDraft(draftKey, blogDraftKey(saved.id, 'platform'));
       setCurrent(saved);
-      setForm(toForm(saved));
+      const next = toForm(saved);
+      setForm(next);
+      setContentMarkdown(next.contentMarkdown);
       toast.success(
         saved.isPublished
           ? 'Guardada y publicada.'
@@ -331,208 +494,263 @@ function PostDialog({
   const seoDescLength = (form.seoDescription || form.excerpt).length;
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+    <Dialog open onOpenChange={(o) => !o && void requestClose()}>
+      <DialogContent className="max-h-[90vh] max-w-6xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{current ? 'Editar entrada' : 'Nueva entrada'}</DialogTitle>
         </DialogHeader>
-        <div className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="pb-title">Título (H1)</Label>
-            <Input
-              id="pb-title"
-              value={form.title}
-              maxLength={200}
-              onChange={(e) => set('title', e.target.value)}
-            />
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="pb-author">Autor (opcional)</Label>
-              <Input
-                id="pb-author"
-                value={form.authorName}
-                maxLength={120}
-                onChange={(e) => set('authorName', e.target.value)}
-                placeholder="Si lo dejas vacío, no se muestra ninguno"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="pb-categories">Categorías (opcional)</Label>
-              <Input
-                id="pb-categories"
-                value={form.categoriesText}
-                onChange={(e) => set('categoriesText', e.target.value)}
-                placeholder="Impagos, Veri*Factu"
-                aria-invalid={categoriesTooMany}
-              />
-              <p
-                className={`text-xs ${categoriesTooMany ? 'text-destructive' : 'text-muted-foreground'}`}
-              >
-                {categoriesTooMany
-                  ? `Son ${categoryList.length}: el máximo es ${BLOG_MAX_CATEGORIES}. Quita alguna.`
-                  : `Separadas por comas, máximo ${BLOG_MAX_CATEGORIES}. Salen en la entrada y como filtro del blog.`}
-              </p>
-            </div>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="pb-slug">Dirección</Label>
-              <Input
-                id="pb-slug"
-                value={form.slug}
-                maxLength={120}
-                onChange={(e) => set('slug', e.target.value)}
-                placeholder="Se genera del título"
-              />
-              <p className="text-xs text-muted-foreground">trasteros.pro/blog/{form.slug || '…'}</p>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="pb-alt">Texto alternativo de la portada</Label>
-              <Input
-                id="pb-alt"
-                value={form.coverImageAlt}
-                maxLength={200}
-                onChange={(e) => set('coverImageAlt', e.target.value)}
-                placeholder="Si no, el título"
-              />
-            </div>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="pb-excerpt">Entradilla</Label>
-            <Textarea
-              id="pb-excerpt"
-              rows={2}
-              value={form.excerpt}
-              maxLength={500}
-              onChange={(e) => set('excerpt', e.target.value)}
-              placeholder="Una o dos frases: salen bajo el título y en el listado"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <Label htmlFor="pb-content">Texto (Markdown)</Label>
-              <Button size="sm" variant="ghost" onClick={() => setPreview((v) => !v)}>
-                {preview ? 'Editar' : 'Vista previa'}
-              </Button>
-            </div>
-            {preview ? (
-              <div className="max-h-[50vh] overflow-y-auto rounded-md border p-4">
-                <ArticleMarkdown content={form.contentMarkdown} />
-              </div>
-            ) : (
-              <Textarea
-                id="pb-content"
-                rows={16}
-                value={form.contentMarkdown}
-                maxLength={80_000}
-                onChange={(e) => set('contentMarkdown', e.target.value)}
-                className="font-mono text-sm"
-              />
-            )}
-            <p className="text-xs text-muted-foreground">
-              Usa «## » para los apartados y enlaza otras páginas con su dirección (por ejemplo, [la
-              calculadora](/calculadora-rentabilidad-trasteros)).
-            </p>
-          </div>
-
-          <div className="space-y-3 rounded-lg border p-4">
-            <p className="text-sm font-medium">Google</p>
-            <div className="space-y-1.5">
-              <Label htmlFor="pb-seo-title">Título para Google</Label>
-              <Input
-                id="pb-seo-title"
-                value={form.seoTitle}
-                maxLength={160}
-                onChange={(e) => set('seoTitle', e.target.value)}
-                placeholder={`${form.title || 'Título'} | TrasterOS`}
-              />
-              <p
-                className={`text-xs ${seoTitleLength > 65 ? 'text-amber-600' : 'text-muted-foreground'}`}
-              >
-                {seoTitleLength} caracteres (Google muestra unos 60)
-              </p>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="pb-seo-desc">Descripción para Google</Label>
-              <Textarea
-                id="pb-seo-desc"
-                rows={2}
-                value={form.seoDescription}
-                maxLength={300}
-                onChange={(e) => set('seoDescription', e.target.value)}
-                placeholder="Si no, la entradilla"
-              />
-              <p
-                className={`text-xs ${seoDescLength > 160 ? 'text-amber-600' : 'text-muted-foreground'}`}
-              >
-                {seoDescLength} caracteres (Google muestra unos 155)
-              </p>
-            </div>
-          </div>
-
-          <div className="space-y-2 rounded-lg border p-4">
-            <p className="text-sm font-medium">Portada</p>
-            {!current ? (
-              <p className="text-xs text-muted-foreground">
-                Guarda la entrada para subir la portada.
-              </p>
-            ) : (
-              <div className="flex flex-wrap items-center gap-3">
-                {current.coverImageUrl && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={current.coverImageUrl}
-                    alt=""
-                    className="h-20 w-36 rounded-md border object-cover"
-                  />
-                )}
-                <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-primary">
-                  <ImagePlus className="size-4" aria-hidden />
-                  {current.coverImageUrl ? 'Cambiar' : 'Subir imagen'} (JPG, PNG o WebP, 5 MB)
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    className="sr-only"
-                    disabled={!canEdit || upload.isPending}
-                    onChange={(e) => void onCover(e.target.files?.[0])}
-                  />
-                </label>
-                {current.coverImageUrl && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={!canEdit || removeCover.isPending}
-                    onClick={() =>
-                      void removeCover
-                        .mutateAsync(current.id)
-                        .then(setCurrent)
-                        .catch(() => toast.error('No se pudo quitar.'))
-                    }
-                  >
-                    Quitar
-                  </Button>
-                )}
-                {upload.isPending && <Loader2 className="size-4 animate-spin" />}
-              </div>
-            )}
-          </div>
-
-          <BlogPublishFields
-            mode={form.mode}
-            onMode={(m) => set('mode', m)}
-            date={form.scheduleDate}
-            time={form.scheduleTime}
-            onDate={(d) => set('scheduleDate', d)}
-            onTime={(t) => set('scheduleTime', t)}
-            timeZone={TIME_ZONE}
-            scheduledIso={scheduledIso}
-            zoneNote="En la hora de España (Madrid)."
+        {backup.offer && (
+          <BlogDraftOffer
+            draft={backup.offer}
+            onRecover={recoverDraft}
+            onDiscard={backup.discard}
           />
-          <p className="text-xs text-muted-foreground">
-            Publicada, se ve en trasteros.pro/blog y en el mapa del sitio.
+        )}
+        {!canEdit && (
+          <p className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
+            Solo lectura: las entradas las escribe y publica el rol superadmin.
           </p>
+        )}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <fieldset disabled={!canEdit} className="min-w-0 space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="pb-title">Título (H1)</Label>
+              <Input
+                id="pb-title"
+                value={form.title}
+                maxLength={200}
+                onChange={(e) => set('title', e.target.value)}
+              />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="pb-author">Autor (opcional)</Label>
+                <Input
+                  id="pb-author"
+                  value={form.authorName}
+                  maxLength={120}
+                  onChange={(e) => set('authorName', e.target.value)}
+                  placeholder="Si lo dejas vacío, no se muestra ninguno"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="pb-categories">Categorías (opcional)</Label>
+                <Input
+                  id="pb-categories"
+                  value={form.categoriesText}
+                  onChange={(e) => set('categoriesText', e.target.value)}
+                  placeholder="Impagos, Veri*Factu"
+                  aria-invalid={categoriesTooMany}
+                />
+                <p
+                  className={`text-xs ${categoriesTooMany ? 'text-destructive' : 'text-muted-foreground'}`}
+                >
+                  {categoriesTooMany
+                    ? `Son ${categoryList.length}: el máximo es ${BLOG_MAX_CATEGORIES}. Quita alguna.`
+                    : `Separadas por comas, máximo ${BLOG_MAX_CATEGORIES}. Salen en la entrada y como filtro del blog.`}
+                </p>
+              </div>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="pb-slug">Dirección</Label>
+                <Input
+                  id="pb-slug"
+                  value={form.slug}
+                  maxLength={120}
+                  onChange={(e) => set('slug', e.target.value)}
+                  placeholder="Se genera del título"
+                />
+                <p className="text-xs text-muted-foreground">
+                  trasteros.pro/blog/{form.slug || '…'}
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="pb-alt">Texto alternativo de la portada</Label>
+                <Input
+                  id="pb-alt"
+                  value={form.coverImageAlt}
+                  maxLength={200}
+                  onChange={(e) => set('coverImageAlt', e.target.value)}
+                  placeholder="Si no, el título"
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="pb-excerpt">Entradilla</Label>
+              <Textarea
+                id="pb-excerpt"
+                rows={2}
+                value={form.excerpt}
+                maxLength={500}
+                onChange={(e) => set('excerpt', e.target.value)}
+                placeholder="Una o dos frases: salen bajo el título y en el listado"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="pb-content">Texto (Markdown)</Label>
+              <BlogMarkdownEditor
+                id="pb-content"
+                value={contentMarkdown}
+                onChange={setContentMarkdown}
+                uploadImage={(file) => uploadImage.mutateAsync(file)}
+                maxLength={80_000}
+                tableTemplate={TABLE_TEMPLATE}
+                placeholder={'## Apartado\n\nTexto con **negrita**, listas y enlaces.'}
+                disabled={!canEdit}
+                onUploadingChange={setUploading}
+                renderTargetDialog={({ kind, initialText, onClose: close, onInsert }) => (
+                  <PlatformInsertTargetDialog
+                    kind={kind}
+                    initialText={initialText}
+                    currentPostId={current?.id}
+                    onClose={close}
+                    onInsert={onInsert}
+                  />
+                )}
+                extraTools={({ insertText }) => (
+                  <PlatformBlogExtraTools insertText={insertText} currentPostId={current?.id} />
+                )}
+                help={
+                  <>
+                    Puedes arrastrar o pegar imágenes en el texto. Los botones, tarjetas, planes, la
+                    calculadora, vídeos, preguntas y recuadros van en líneas propias. Enlaza otras
+                    páginas con su dirección (por ejemplo, [la
+                    calculadora](/calculadora-rentabilidad-trasteros)). Lectura estimada:{' '}
+                    {readMinutes} min.
+                  </>
+                }
+              />
+              <label className="flex items-start gap-2 pt-1 text-sm">
+                <Checkbox
+                  className="mt-0.5"
+                  checked={form.showToc}
+                  onCheckedChange={(v) => set('showToc', v === true)}
+                />
+                <span>
+                  Mostrar índice al principio
+                  <span className="block text-xs text-muted-foreground">
+                    Sale con {BLOG_TOC_MIN_H2} subtítulos (##) o más; ahora tiene {h2Count}.
+                  </span>
+                </span>
+              </label>
+            </div>
+
+            <div className="space-y-3 rounded-lg border p-4">
+              <p className="text-sm font-medium">Google</p>
+              <div className="space-y-1.5">
+                <Label htmlFor="pb-seo-title">Título para Google</Label>
+                <Input
+                  id="pb-seo-title"
+                  value={form.seoTitle}
+                  maxLength={160}
+                  onChange={(e) => set('seoTitle', e.target.value)}
+                  placeholder={`${form.title || 'Título'} | TrasterOS`}
+                />
+                <p
+                  className={`text-xs ${seoTitleLength > 65 ? 'text-amber-600' : 'text-muted-foreground'}`}
+                >
+                  {seoTitleLength} caracteres (Google muestra unos 60)
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="pb-seo-desc">Descripción para Google</Label>
+                <Textarea
+                  id="pb-seo-desc"
+                  rows={2}
+                  value={form.seoDescription}
+                  maxLength={300}
+                  onChange={(e) => set('seoDescription', e.target.value)}
+                  placeholder="Si no, la entradilla"
+                />
+                <p
+                  className={`text-xs ${seoDescLength > 160 ? 'text-amber-600' : 'text-muted-foreground'}`}
+                >
+                  {seoDescLength} caracteres (Google muestra unos 155)
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2 rounded-lg border p-4">
+              <p className="text-sm font-medium">Portada</p>
+              {!current ? (
+                <p className="text-xs text-muted-foreground">
+                  Guarda la entrada para subir la portada.
+                </p>
+              ) : (
+                <div className="flex flex-wrap items-center gap-3">
+                  {current.coverImageUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={current.coverImageUrl}
+                      alt=""
+                      className="h-20 w-36 rounded-md border object-cover"
+                    />
+                  )}
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-primary">
+                    <ImagePlus className="size-4" aria-hidden />
+                    {current.coverImageUrl ? 'Cambiar' : 'Subir imagen'} (JPG, PNG o WebP, 5 MB)
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="sr-only"
+                      disabled={!canEdit || upload.isPending}
+                      onChange={(e) => void onCover(e.target.files?.[0])}
+                    />
+                  </label>
+                  {current.coverImageUrl && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={!canEdit || removeCover.isPending}
+                      onClick={() =>
+                        void removeCover
+                          .mutateAsync(current.id)
+                          .then(setCurrent)
+                          .catch(() => toast.error('No se pudo quitar.'))
+                      }
+                    >
+                      Quitar
+                    </Button>
+                  )}
+                  {upload.isPending && <Loader2 className="size-4 animate-spin" />}
+                </div>
+              )}
+            </div>
+
+            <BlogPublishFields
+              mode={form.mode}
+              onMode={(m) => set('mode', m)}
+              date={form.scheduleDate}
+              time={form.scheduleTime}
+              onDate={(d) => set('scheduleDate', d)}
+              onTime={(t) => set('scheduleTime', t)}
+              timeZone={TIME_ZONE}
+              scheduledIso={scheduledIso}
+              zoneNote="En la hora de España (Madrid)."
+            />
+            <p className="text-xs text-muted-foreground">
+              Publicada, se ve en trasteros.pro/blog y en el mapa del sitio.
+            </p>
+          </fieldset>
+
+          <div className="min-w-0 space-y-1">
+            <Label className="text-muted-foreground">Vista previa</Label>
+            <div className="max-h-[75vh] overflow-y-auto rounded-md border p-4">
+              {contentMarkdown.trim() ? (
+                <PlatformBlogContent
+                  markdown={contentMarkdown}
+                  showToc={form.showToc}
+                  endCta={settings.data?.endCta ?? null}
+                />
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Escribe el texto para ver la vista previa.
+                </p>
+              )}
+            </div>
+          </div>
         </div>
         <DialogFooter className="gap-2 sm:justify-between">
           {current && !current.isPublished ? (
@@ -548,12 +766,14 @@ function PostDialog({
             <span />
           )}
           <div className="flex gap-2">
-            <Button variant="outline" onClick={onClose}>
+            <Button variant="outline" onClick={() => void requestClose()}>
               Cerrar
             </Button>
             <Button
               onClick={() => void onSave()}
-              disabled={!canEdit || save.isPending || categoriesTooMany || !scheduleOk}
+              disabled={
+                !canEdit || save.isPending || uploading > 0 || categoriesTooMany || !scheduleOk
+              }
             >
               {save.isPending && <Loader2 className="mr-2 size-4 animate-spin" />}
               Guardar

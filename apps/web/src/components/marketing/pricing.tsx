@@ -20,8 +20,12 @@ export async function loadLandingPlans(): Promise<{
   return { plans: mergeLandingPlans(copy, catalog), includesVat: catalogIncludesVat(catalog) };
 }
 
-/** Tarjetas de precios con el cambio mensual / anual. */
-export async function PricingSection() {
+/** Las tarjetas de los planes ya preparadas (las usan `/precios`, la portada y el blog). */
+export async function loadPricingViews(): Promise<{
+  plans: PricingPlanView[];
+  vatNote: string;
+  mostPopular: string;
+}> {
   const t = await getTranslations('landing');
   const { plans, includesVat } = await loadLandingPlans();
   const views: PricingPlanView[] = plans.map((p) => ({
@@ -35,11 +39,15 @@ export async function PricingSection() {
     yearly: p.yearly ?? null,
     perUnit: p.perUnit ?? null,
   }));
-  return (
-    <PricingCards
-      plans={views}
-      vatNote={includesVat === false ? t('pricing.ivaNote') : t('pricing.ivaIncludedNote')}
-      mostPopular={t('pricing.mostPopular')}
-    />
-  );
+  return {
+    plans: views,
+    vatNote: includesVat === false ? t('pricing.ivaNote') : t('pricing.ivaIncludedNote'),
+    mostPopular: t('pricing.mostPopular'),
+  };
+}
+
+/** Tarjetas de precios con el cambio mensual / anual. */
+export async function PricingSection() {
+  const { plans, vatNote, mostPopular } = await loadPricingViews();
+  return <PricingCards plans={plans} vatNote={vatNote} mostPopular={mostPopular} />;
 }

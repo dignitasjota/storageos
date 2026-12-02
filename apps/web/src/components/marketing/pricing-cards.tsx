@@ -34,10 +34,16 @@ export function PricingCards({
   plans,
   vatNote,
   mostPopular,
+  compact = false,
+  onCta,
 }: {
   plans: PricingPlanView[];
   vatNote: string;
   mostPopular: string;
+  /** Sin la lista de funciones (dentro de una entrada del blog). */
+  compact?: boolean;
+  /** Clic en el botón de un plan (medición del blog). */
+  onCta?: (href: string) => void;
 }) {
   const hasYearly = plans.some((p) => p.yearly && p.monthly > 0);
   const [yearly, setYearly] = useState(false);
@@ -77,7 +83,9 @@ export function PricingCards({
           </div>
         </div>
       )}
-      <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <div
+        className={`grid items-start gap-4 ${compact ? 'sm:grid-cols-2' : 'md:grid-cols-2 xl:grid-cols-4'}`}
+      >
         {plans.map((plan) => {
           const showYearly = yearly && plan.yearly !== null && plan.monthly > 0;
           const saving =
@@ -138,16 +146,21 @@ export function PricingCards({
                 )}
               </CardHeader>
               <CardContent className="space-y-4">
-                <ul className="space-y-2">
-                  {plan.features.map((f) => (
-                    <li key={f} className="flex items-start gap-2 text-sm">
-                      <Check className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
-                      <span>{f}</span>
-                    </li>
-                  ))}
-                </ul>
+                {!compact && (
+                  <ul className="space-y-2">
+                    {plan.features.map((f) => (
+                      <li key={f} className="flex items-start gap-2 text-sm">
+                        <Check className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
+                        <span>{f}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <Button asChild className="w-full" variant={plan.highlight ? 'default' : 'outline'}>
-                  <Link href={plan.slug ? `/register?plan=${plan.slug}` : '/register'}>
+                  <Link
+                    href={plan.slug ? `/register?plan=${plan.slug}` : '/register'}
+                    onClick={() => onCta?.(plan.slug ? `/register?plan=${plan.slug}` : '/register')}
+                  >
                     {plan.cta}
                   </Link>
                 </Button>
