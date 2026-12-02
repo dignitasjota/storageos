@@ -178,13 +178,15 @@ export function apiCreditsToCount(
   const estimate = estimateApiCallCredits(method, params);
   if (method === 'keyword.seo.metrics') return estimate;
   const rows = countRows(parsed.payload.value);
+  // Forma desconocida (sin lista que contar): lo estimado, no 1.
+  if (rows === null) return estimate;
   return Math.max(1, Math.min(estimate, rows));
 }
 
-function countRows(value: unknown): number {
+function countRows(value: unknown): number | null {
   if (Array.isArray(value)) return value.length;
   if (value && typeof value === 'object') {
     for (const v of Object.values(value)) if (Array.isArray(v)) return v.length;
   }
-  return 1;
+  return null;
 }

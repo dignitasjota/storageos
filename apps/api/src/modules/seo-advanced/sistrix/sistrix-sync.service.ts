@@ -33,8 +33,8 @@ import { type SeoPool, SistrixConnectionsService } from './sistrix-connections.s
 import { SistrixDataError } from './sistrix-errors';
 import { type FetchResult, SistrixFetchService } from './sistrix-fetch.service';
 import { SistrixMcpClient } from './sistrix-mcp.client';
+import { sistrixQueryHash, type SistrixData, type SistrixQuery } from './sistrix-normalizer';
 
-import type { SistrixData, SistrixQuery } from './sistrix-normalizer';
 import type { Env } from '../../../config/env.schema';
 import type { Prisma } from '@storageos/database';
 
@@ -402,11 +402,7 @@ export class SistrixSyncService {
         take: project.tenantId ? SEO_TENANT_LIMITS.keywords : SEO_PLATFORM_KEYWORD_LIMIT,
       });
       // Primero las que llevan más tiempo sin consulta o nunca la tuvieron.
-      const last = await this.lastQueried(
-        project,
-        dataType,
-        rows.map((r) => r.keywordId),
-      );
+      const last = await this.lastQueried(project, dataType, rows);
       return rows
         .map((r, i) => ({ r, i, at: last.get(r.keywordId) ?? 0 }))
         .sort((a, b) => a.at - b.at || a.i - b.i)
@@ -535,29 +531,62 @@ export class SistrixSyncService {
     return { groups, rotates };
   }
 
-  /** Cuándo se consultó por última vez cada palabra (ms; nunca = sin entrada). */
+  /**
+   * Cuándo se consultó por última vez cada palabra (ms; nunca = sin entrada).
+   * Cuenta también las consultas que SISTRIX devolvió vacías o con error (por el
+   * registro de peticiones): si no, una palabra sin datos seguía como «nunca
+   * consultada» y acaparaba cada tanda, y las de detrás no se pedían nunca.
+   */
   private async lastQueried(
     project: ProjectRow,
     dataType: SeoSistrixDataType,
-    keywordIds: string[],
+    rows: { keywordId: string; keyword: { keyword: string; country: string } }[],
   ): Promise<Map<string, number>> {
     const out = new Map<string, number>();
-    if (keywordIds.length === 0) return out;
+    if (rows.length === 0) return out;
+    const keywordIds = rows.map((r) => r.keywordId);
     const tenantId = poolOfProject(project);
+    const bump = (id: string, at: Date | null | undefined) => {
+      if (!at) return;
+      out.set(id, Math.max(out.get(id) ?? 0, at.getTime()));
+    };
     if (dataType === 'serp') {
-      const rows = await this.admin.seoSerpResult.groupBy({
+      const found = await this.admin.seoSerpResult.groupBy({
         by: ['keywordId'],
         where: { tenantId, keywordId: { in: keywordIds } },
         _max: { fetchedAt: true },
       });
-      for (const r of rows) if (r._max.fetchedAt) out.set(r.keywordId, r._max.fetchedAt.getTime());
+      for (const r of found) bump(r.keywordId, r._max.fetchedAt);
     } else {
-      const rows = await this.admin.seoKeywordMetric.groupBy({
+      const found = await this.admin.seoKeywordMetric.groupBy({
         by: ['keywordId'],
         where: { tenantId, keywordId: { in: keywordIds } },
         _max: { fetchedAt: true },
       });
-      for (const r of rows) if (r._max.fetchedAt) out.set(r.keywordId, r._max.fetchedAt.getTime());
+      for (const r of found) bump(r.keywordId, r._max.fetchedAt);
+    }
+    // La consulta de cada palabra (la misma huella que la tanda) en el registro.
+    const hashOf = new Map<string, string>();
+    for (const r of rows) {
+      const country = r.keyword.country.toLowerCase();
+      const q: SistrixQuery =
+        dataType === 'serp'
+          ? { op: 'serp', keyword: r.keyword.keyword, country, limit: 10 }
+          : { op: 'metrics', keyword: r.keyword.keyword, country };
+      hashOf.set(sistrixQueryHash(q), r.keywordId);
+    }
+    const logged = await this.admin.seoApiRequest.groupBy({
+      by: ['queryHash'],
+      where: {
+        tenantId,
+        queryHash: { in: [...hashOf.keys()] },
+        status: { in: ['ok', 'empty', 'error', 'cached'] },
+      },
+      _max: { createdAt: true },
+    });
+    for (const r of logged) {
+      const id = hashOf.get(r.queryHash);
+      if (id) bump(id, r._max.createdAt);
     }
     return out;
   }
