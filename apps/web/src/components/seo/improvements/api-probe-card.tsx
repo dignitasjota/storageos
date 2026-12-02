@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 import { seoErrorMessage } from '../seo-errors';
 
 import { useConfirm } from '@/components/confirm-provider';
+import { SectionError } from '@/components/dashboard/section-state';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -139,7 +140,11 @@ export function SistrixApiProbeCard({ api, canEdit }: { api: SeoSistrixApiDto; c
         )}
         <div className="space-y-1.5">
           <p className="text-sm font-medium">Muestras guardadas</p>
-          {(samples.data ?? []).length === 0 ? (
+          {samples.isError ? (
+            <SectionError onRetry={() => void samples.refetch()} />
+          ) : samples.isLoading ? (
+            <p className="text-sm text-muted-foreground">Cargando…</p>
+          ) : (samples.data ?? []).length === 0 ? (
             <p className="text-sm text-muted-foreground">Aún no hay ninguna.</p>
           ) : (
             <ul className="divide-y rounded-md border">

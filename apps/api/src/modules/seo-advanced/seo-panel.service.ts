@@ -475,6 +475,7 @@ export class SeoPanelService {
         from: range.from,
         to: range.to,
         total: 0,
+        worseCount: 0,
         items: [],
         hasData: false,
       };
@@ -532,6 +533,7 @@ export class SeoPanelService {
       from: ctx.range.from,
       to: ctx.range.to,
       total: filtered.length,
+      worseCount: all.filter((r) => r.worseOnMobile).length,
       items: filtered.slice(0, Math.min(Math.max(q.limit ?? 50, 1), 200)),
       hasData: rows.length > 0,
     };

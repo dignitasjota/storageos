@@ -256,6 +256,8 @@ export interface SeoPageDevicesDto {
   from: string;
   to: string;
   total: number;
+  /** Páginas que van peor en móvil (todas, no solo las de la lista). */
+  worseCount: number;
   items: SeoPageDeviceRowDto[];
   /** La URL de PageSpeed para medir la página en móvil se arma en la web. */
   hasData: boolean;

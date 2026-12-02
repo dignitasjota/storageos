@@ -569,6 +569,20 @@ export class SeoSistrixService {
     provider?: string | undefined;
     projectId?: string | undefined;
   }): Promise<SeoSistrixRequestsPageDto> {
+    // De la URL: un parámetro repetido llega como lista y un cursor mal escrito
+    // daba 500 en Prisma.
+    const one = (v: unknown): string | undefined =>
+      typeof v === 'string' && v.trim() ? v.trim() : undefined;
+    const cursor = one(query.cursor);
+    if (
+      (query.cursor !== undefined && !cursor) ||
+      (cursor && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cursor)) ||
+      (query.status !== undefined && !one(query.status)) ||
+      (query.provider !== undefined && !one(query.provider))
+    ) {
+      throw new BadRequestException({ code: 'invalid_query', message: 'Filtro no válido.' });
+    }
+    query = { ...query, cursor, status: one(query.status), provider: one(query.provider) };
     const take = 50;
     const rows = await this.admin.seoApiRequest.findMany({
       where: {

@@ -247,6 +247,13 @@ export class SeoCompetitionService {
     domainRaw: string,
     projectKeywordId: string,
   ): Promise<SeoCompetitionEvolutionDto> {
+    // `?domain=a&domain=b` llega como lista: se queda con el primero (antes, 500).
+    const rawValue: unknown = domainRaw;
+    domainRaw = Array.isArray(rawValue)
+      ? String(rawValue[0] ?? '')
+      : typeof rawValue === 'string'
+        ? rawValue
+        : '';
     const ctx = await this.context(owner, projectId);
     const pk = await this.admin.seoProjectKeyword.findFirst({
       where: { id: projectKeywordId, projectId },

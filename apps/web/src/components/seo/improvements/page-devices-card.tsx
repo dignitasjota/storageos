@@ -39,7 +39,7 @@ export function SeoPageDevicesCard({
     params.period !== 'custom' || (!!params.from && !!params.to),
   );
   const d = data.data;
-  const worse = d?.items.filter((i) => i.worseOnMobile).length ?? 0;
+  const worse = d?.worseCount ?? 0;
   return (
     <Card>
       <CardHeader>
@@ -80,6 +80,9 @@ export function SeoPageDevicesCard({
               {worse > 0
                 ? `${worse} página${worse === 1 ? '' : 's'} va${worse === 1 ? '' : 'n'} claramente peor en móvil.`
                 : 'Ninguna va claramente peor en móvil.'}
+              {d.total > d.items.length
+                ? ` Se ven las ${d.items.length} primeras de ${formatCount(d.total)} (primero las que van peor y las de más impresiones en móvil).`
+                : ''}
             </p>
             <ul className="divide-y rounded-md border">
               {d.items.map((r) => (
