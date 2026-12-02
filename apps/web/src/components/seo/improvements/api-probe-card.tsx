@@ -4,6 +4,7 @@ import {
   SEO_API_PROBE_COST,
   SEO_API_PROBE_LABELS,
   SEO_API_PROBE_METHODS,
+  seoApiProbeByDomain,
   type SeoApiProbeMethod,
   type SeoSistrixApiDto,
 } from '@storageos/shared';
@@ -48,7 +49,7 @@ export function SistrixApiProbeCard({ api, canEdit }: { api: SeoSistrixApiDto; c
   const [keyword, setKeyword] = useState('trasteros valencia');
   const [open, setOpen] = useState<string | null>(null);
   const [authorized, setAuthorized] = useState(false);
-  const target = (method === 'domain.kwcount.seo' ? domain : keyword).trim();
+  const target = (seoApiProbeByDomain(method) ? domain : keyword).trim();
 
   if (!api.hasKey || !api.enabled) return null;
 
@@ -63,7 +64,7 @@ export function SistrixApiProbeCard({ api, canEdit }: { api: SeoSistrixApiDto; c
       const res = await probe.mutateAsync({
         method,
         authorizedCredits: COST[method],
-        ...(method === 'domain.kwcount.seo' ? { domain: target } : { keyword: target }),
+        ...(seoApiProbeByDomain(method) ? { domain: target } : { keyword: target }),
       });
       setAuthorized(false);
       if (res.outcome === 'error') toast.error(res.message);
@@ -105,13 +106,13 @@ export function SistrixApiProbeCard({ api, canEdit }: { api: SeoSistrixApiDto; c
               </div>
               <div className="space-y-1">
                 <Label htmlFor="probe-target">
-                  {method === 'domain.kwcount.seo' ? 'Dominio' : 'Búsqueda'}
+                  {seoApiProbeByDomain(method) ? 'Dominio' : 'Búsqueda'}
                 </Label>
                 <Input
                   id="probe-target"
-                  value={method === 'domain.kwcount.seo' ? domain : keyword}
+                  value={seoApiProbeByDomain(method) ? domain : keyword}
                   onChange={(e) =>
-                    method === 'domain.kwcount.seo'
+                    seoApiProbeByDomain(method)
                       ? setDomain(e.target.value)
                       : setKeyword(e.target.value)
                   }

@@ -40,6 +40,9 @@ export class SistrixCron implements OnApplicationBootstrap {
       const hour = new Date().toISOString().slice(11, 13);
       if (!(await claimDailyCronRun(this.admin, `seo.sistrix-schedule:${hour}`))) return;
       await this.sync.resumeWaiting();
+      const orphans = await this.sync.requeueOrphans();
+      if (orphans > 0)
+        this.logger.log(`SISTRIX: ${orphans} tanda(s) sin trabajo vuelven a la cola`);
       const res = await this.sync.scheduleDue();
       if (res.enqueued > 0) this.logger.log(`SISTRIX: ${res.enqueued} tanda(s) en la cola`);
     } catch (err) {

@@ -467,12 +467,18 @@ export class SeoSistrixService {
     // Un campo vacío no se manda a SISTRIX: se usa el ejemplo de siempre.
     const domain = input.domain?.trim() || 'trasteros.pro';
     const keyword = input.keyword?.trim() || 'trasteros valencia';
+    // Las dos últimas sirven para medir lo que de verdad cuestan las consultas de
+    // las tandas con historial y de enlaces (antes, sin confirmar).
     const params: Record<string, string> =
       input.method === 'domain.kwcount.seo'
         ? { domain: domain.toLowerCase(), country }
-        : input.method === 'keyword.seo'
-          ? { kw: keyword.toLowerCase(), country, num: '10' }
-          : { kw: keyword.toLowerCase(), country };
+        : input.method === 'domain.visibilityindex'
+          ? { domain: domain.toLowerCase(), country, history: 'true', num: '12' }
+          : input.method === 'links.linktargets'
+            ? { domain: domain.toLowerCase(), num: '10' }
+            : input.method === 'keyword.seo'
+              ? { kw: keyword.toLowerCase(), country, num: '10' }
+              : { kw: keyword.toLowerCase(), country };
     const estimate = estimateApiCallCredits(input.method, params);
     if (!input.authorizedCredits || input.authorizedCredits < estimate) {
       throw new BadRequestException({
