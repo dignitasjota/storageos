@@ -40,7 +40,7 @@ import {
 import { CSV_BOM, csvCell, csvLineCell } from '../../../common/csv';
 import { todayInTimezone, zonedDayStart } from '../../../common/format';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
-import { syncedUntilOf } from '../seo-coverage';
+import { syncedCoverageOf } from '../seo-coverage';
 import { SeoProjectsService, type ProjectRow, type SeoOwner } from '../seo-projects.service';
 
 import { assertPlanLinks, loadPlanSource, personNames, resolveDomainId } from './seo-plan-links';
@@ -710,7 +710,10 @@ export class SeoSiteChangesService {
     overlapsOf: (days: number) => SeoSiteChangeWindowDto['overlaps'],
   ): Promise<SeoSiteChangeWindowDto[]> {
     const bounds = domainId ? await boundsOf(domainId) : { first: null, last: null };
-    const syncedUntil = domainId ? await syncedUntilOf(this.admin, [domainId]) : null;
+    const coverage = domainId
+      ? await syncedCoverageOf(this.admin, [domainId])
+      : { syncedUntil: null, syncedSince: null };
+    const syncedUntil = coverage.syncedUntil;
     const maxRange = seoSiteChangeRange(date, MAX_WINDOW);
     // Días con datos del dominio (cruce `site`), para saber si la ventana está completa.
     const siteDays = new Set<string>();
@@ -745,6 +748,7 @@ export class SeoSiteChangesService {
           firstDataDate: bounds.first,
           lastDataDate: bounds.last,
           syncedUntil,
+          syncedSince: coverage.syncedSince,
           daysWithDataBefore: count(range.beforeFrom, range.beforeTo),
           daysWithDataAfter: count(range.afterFrom, range.afterTo),
         }),
@@ -778,7 +782,7 @@ export class SeoSiteChangesService {
         from,
         to,
         daysWithData: n,
-        syncedUntil,
+        ...coverage,
       });
     };
     const labelOf = new Map<string, string>();

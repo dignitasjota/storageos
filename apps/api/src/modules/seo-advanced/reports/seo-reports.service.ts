@@ -43,7 +43,7 @@ import { EmailService } from '../../email/email.service';
 import { FilesService } from '../../files/files.service';
 import { SeoGa4Service } from '../ga4/seo-ga4.service';
 import { SeoSiteChangesService } from '../plan/seo-site-changes.service';
-import { syncedUntilOf } from '../seo-coverage';
+import { syncedCoverageOf, syncedUntilOf } from '../seo-coverage';
 import { SeoProjectsService, type ProjectRow, type SeoOwner } from '../seo-projects.service';
 import { SeoAiVisibilityService } from '../sistrix/seo-ai-visibility.service';
 import { poolOfProject } from '../sistrix/sistrix-sync.service';
@@ -266,13 +266,13 @@ export class SeoReportsService {
       days(period.from, period.to),
       days(period.previousFrom, period.previousTo),
     ]);
-    const syncedUntil = await syncedUntilOf(this.admin, ids);
+    const coverage = await syncedCoverageOf(this.admin, ids);
     const complete = seoPeriodCovered({
       firstDate: first,
       from: period.from,
       to: period.to,
       daysWithData: curDays,
-      syncedUntil,
+      ...coverage,
     });
     const comparable =
       complete &&
@@ -281,7 +281,7 @@ export class SeoReportsService {
         from: period.previousFrom,
         to: period.previousTo,
         daysWithData: prevDays,
-        syncedUntil,
+        ...coverage,
       });
 
     // Lo que trae Google (de `seo_conversions_daily`).

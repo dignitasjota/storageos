@@ -243,7 +243,14 @@ export class SeoPanelService {
     // Solo se compara si hay datos de casi todos los días de ese periodo (un hueco
     // entre lo importado y lo de la API daría una variación falsa).
     const covers = (from: string, to: string, rows: number) =>
-      seoPeriodCovered({ firstDate: bounds.first, from, to, daysWithData: rows, syncedUntil });
+      seoPeriodCovered({
+        firstDate: bounds.first,
+        from,
+        to,
+        daysWithData: rows,
+        syncedUntil,
+        syncedSince: dateOnly(domain.detailSince),
+      });
     const previous = seoComparison(
       current,
       seoTotalsFromSums(prev),

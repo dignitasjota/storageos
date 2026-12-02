@@ -165,6 +165,12 @@ export function seoPeriodCovered(input: {
    * no un hueco. Sin este dato (sin descargar o importado) se exige el 90 %.
    */
   syncedUntil?: string | null;
+  /**
+   * Desde qué día descargó la API (`detail_since`). El atajo de `syncedUntil`
+   * solo vale desde ahí: antes, los días pueden venir de un Excel importado con
+   * huecos hasta lo de la API. Sin pasarlo, el comportamiento de antes.
+   */
+  syncedSince?: string | null;
 }): boolean {
   if (!input.firstDate || input.firstDate > input.from) return false;
   const total =
@@ -174,7 +180,13 @@ export function seoPeriodCovered(input: {
   if (total <= 0) return false;
   // Los últimos días tampoco son de fiar: Google los termina de dar 2 o 3 días
   // tarde, y un día sin fila allí puede ser un día aún sin datos.
-  if (input.syncedUntil && input.to <= shiftDate(input.syncedUntil, -SEO_COVERAGE_FINAL_DAYS)) {
+  const shortcutApplies =
+    input.syncedSince === undefined || (!!input.syncedSince && input.from >= input.syncedSince);
+  if (
+    shortcutApplies &&
+    input.syncedUntil &&
+    input.to <= shiftDate(input.syncedUntil, -SEO_COVERAGE_FINAL_DAYS)
+  ) {
     return true;
   }
   return input.daysWithData >= Math.ceil(total * SEO_MIN_PERIOD_COVERAGE);

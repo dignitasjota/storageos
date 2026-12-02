@@ -28,7 +28,7 @@ import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { SeoGa4Service } from '../ga4/seo-ga4.service';
 import { SeoZonesService } from '../improvements/seo-zones.service';
 import { SeoConversionsService } from '../reports/seo-conversions.service';
-import { syncedUntilOf } from '../seo-coverage';
+import { syncedCoverageOf } from '../seo-coverage';
 import { poolOfProject } from '../sistrix/sistrix-sync.service';
 import { SeoTechnicalReadService } from '../technical/seo-technical-read.service';
 
@@ -296,7 +296,7 @@ export class SeoOpportunityEngineService {
         from: range.previousFrom,
         to: range.previousTo,
         daysWithData: prevRows,
-        syncedUntil: await syncedUntilOf(this.admin, [domainId]),
+        ...(await syncedCoverageOf(this.admin, [domainId])),
       }),
       hasData: true,
     };
