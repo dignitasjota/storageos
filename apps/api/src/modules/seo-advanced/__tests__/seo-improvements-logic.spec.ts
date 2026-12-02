@@ -62,6 +62,34 @@ describe('competencia: quién sube y quién baja', () => {
     expect(moverWeight(dir)).toBe(20);
   });
 
+  it('salir del top en una búsqueda sin competidores seguidos se ve (con las fechas de muestra)', () => {
+    const sampleDates = new Map([
+      ['k1', ['2026-11-24', '2026-11-17']],
+      ['k2', ['2026-11-24']],
+    ]);
+    // En la última muestra no sale ningún dominio seguido: no llega ninguna fila suya.
+    const left = buildMovers({
+      domains,
+      keywords,
+      rows: [row('k1', 2, 8, 'guardalo.es')],
+      sampleDates,
+    });
+    expect(left.withoutHistory).toBe(1);
+    expect(left.items).toEqual([
+      expect.objectContaining({ domain: 'guardalo.es', previous: 8, current: null }),
+    ]);
+    // Y al revés: entra de nuevo.
+    const entered = buildMovers({
+      domains,
+      keywords,
+      rows: [row('k1', 1, 6, 'guardalo.es')],
+      sampleDates,
+    });
+    expect(entered.items).toEqual([
+      expect.objectContaining({ domain: 'guardalo.es', previous: null, current: 6 }),
+    ]);
+  });
+
   it('un competidor de un directorio solo cuenta lo que cuelga de su ruta', () => {
     const r = buildMovers({
       domains,
