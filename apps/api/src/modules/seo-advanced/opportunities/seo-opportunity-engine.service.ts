@@ -21,6 +21,7 @@ import {
   type SeoOpportunitySistrixRow,
   type SeoOpportunityThresholds,
   type SeoProviderKey,
+  seoUrlInPath,
 } from '@storageos/shared';
 
 import { PrismaAdminService } from '../../database/prisma-admin.service';
@@ -139,6 +140,12 @@ export class SeoOpportunityEngineService {
               ownDomainIds: domains.map((x) => x.id),
               ownDomains: domains.map((x) => x.domain),
               competitors: project.competitors.filter((c) => c.isActive).map((c) => c.domain),
+              // Un competidor de un directorio solo cuenta en las URL de su ruta.
+              pathPrefixes: new Map(
+                project.competitors
+                  .filter((c) => c.isActive && c.pathPrefix)
+                  .map((c) => [c.domain, c.pathPrefix as string]),
+              ),
               maxPosition: thresholds.keywordGapMaxPosition,
             })
           : [];
@@ -413,6 +420,8 @@ export class SeoOpportunityEngineService {
     ownDomainIds: string[];
     ownDomains: string[];
     competitors: string[];
+    /** Directorio de los competidores que se siguen por ruta (dominio → `/ruta/`). */
+    pathPrefixes?: ReadonlyMap<string, string>;
     maxPosition: number;
   }): Promise<SeoOpportunityGapRow[]> {
     if (input.competitors.length === 0) return [];
@@ -457,6 +466,8 @@ export class SeoOpportunityEngineService {
       LIMIT ${MAX_GAP_ROWS}`);
     const byKeyword = new Map<string, SeoOpportunityGapRow>();
     for (const r of rows) {
+      // Las palabras generales del dominio de un portal no son de su directorio.
+      if (!seoUrlInPath(r.url, input.pathPrefixes?.get(r.domain) ?? null)) continue;
       const origin = {
         provider: r.provider as SeoProviderKey,
         fetchedAt: new Date(r.fetched).toISOString(),
