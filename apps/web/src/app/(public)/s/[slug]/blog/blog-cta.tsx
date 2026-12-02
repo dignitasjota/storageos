@@ -8,7 +8,7 @@ import {
   type PublicBlogCouponDto,
   type PublicLandingDto,
 } from '@storageos/shared';
-import { ArrowRight, Check, Copy, MessageCircle, Phone, Tag } from 'lucide-react';
+import { ArrowRight, MessageCircle, Phone } from 'lucide-react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
@@ -16,9 +16,18 @@ import { useEffect, useState } from 'react';
 import { trackEvent } from '../google-analytics';
 import { bookHref, bookHrefFor, legalHref, type PublicWebLocale } from '../i18n/messages';
 import { formatPrice, grossPrice, pricedTypes } from '../price-format';
-import { softAccent, type PromoTheme } from '../promo/promo-theme';
+import { type PromoTheme } from '../promo/promo-theme';
 import { type SiteLinkContext } from '../site-links';
 
+import {
+  BlogCouponView,
+  BlogCtaBox,
+  BlogCtaCardView,
+  BlogMobileBarShell,
+  blogCtaButtonClass,
+  blogCtaOutlineButtonClass,
+  useBlogMobileBarVisible,
+} from '@/components/blog/blog-cta-ui';
 import { EmailTypoHint } from '@/components/email-typo-hint';
 import {
   currentClickIds,
@@ -110,11 +119,8 @@ function CtaLink({
   );
 }
 
-const btn = (theme: PromoTheme) =>
-  `inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-90 ${theme.button} ${theme.upper ? 'uppercase tracking-wide' : ''}`;
-
-const outlineBtn = (theme: PromoTheme) =>
-  `inline-flex items-center justify-center gap-2 border px-5 py-3 text-sm font-semibold transition-colors hover:bg-muted/50 ${theme.button}`;
+const btn = (theme: PromoTheme) => blogCtaButtonClass(theme);
+const outlineBtn = (theme: PromoTheme) => blogCtaOutlineButtonClass(theme);
 
 /** Precio «desde» con IVA del trastero disponible más barato (de un local o de toda la web). */
 function fromPrice(landing: PublicLandingDto | null, scope: string | null): number | null {
@@ -144,14 +150,7 @@ export function BlogCtaBlockView({ block, c }: { block: BlogCtaBlock; c: BlogCta
 }
 
 function CardBox({ c, children }: { c: BlogCtaContext; children: React.ReactNode }) {
-  return (
-    <div
-      className={`border p-5 sm:p-6 ${c.theme.radius}`}
-      style={{ borderColor: c.theme.accent, backgroundColor: softAccent(c.theme, 0.06) }}
-    >
-      {children}
-    </div>
-  );
+  return <BlogCtaBox theme={c.theme}>{children}</BlogCtaBox>;
 }
 
 /** Tarjeta: título, frase, «desde X €/mes» opcional y un botón. */
@@ -168,15 +167,12 @@ export function BlogCtaCard({
   const locale: PublicWebLocale = c.ctx.locale;
   const price = fromPrice(c.landing, block.price);
   return (
-    <CardBox c={c}>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <p
-            className={`text-lg font-semibold text-foreground ${c.theme.upper ? 'uppercase tracking-wide' : ''}`}
-          >
-            {block.title}
-          </p>
-          {block.text && <p className="mt-1 text-sm text-foreground/80">{block.text}</p>}
+    <BlogCtaCardView
+      theme={c.theme}
+      title={block.title}
+      text={block.text}
+      extra={
+        <>
           {price !== null && (
             <p className="mt-2 text-sm text-muted-foreground">
               {t('ctaFrom')}{' '}
@@ -189,7 +185,9 @@ export function BlogCtaCard({
           {!c.landing && block.price && (
             <p className="mt-2 text-xs text-muted-foreground">{t('ctaPricePreview')}</p>
           )}
-        </div>
+        </>
+      }
+      action={
         <CtaLink
           c={c}
           href={block.href}
@@ -200,8 +198,8 @@ export function BlogCtaCard({
           {block.label}
           <ArrowRight className="h-4 w-4" aria-hidden />
         </CtaLink>
-      </div>
-    </CardBox>
+      }
+    />
   );
 }
 
@@ -279,52 +277,20 @@ function BlogBookSize({
 function BlogCoupon({ code, c }: { code: string; c: BlogCtaContext }) {
   const t = useTranslations('publicWeb.blog');
   const locale: PublicWebLocale = c.ctx.locale;
-  const [copied, setCopied] = useState(false);
   const coupon = c.coupons?.find((x) => x.code === code) ?? null;
   if (c.coupons && !coupon) return null;
   const href = c.landing
     ? bookHrefFor(c.landing, locale, { coupon: code })
     : bookHref(c.ctx.tenantSlug, locale, { coupon: code }, c.ctx.customDomain);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      /* sin portapapeles: el código se ve igualmente */
-    }
-    trackBlogCta(c, 'coupon', 'copy');
-  }
   return (
-    <CardBox c={c}>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <p className="flex items-center gap-2 text-sm font-semibold text-foreground">
-            <Tag className="h-4 w-4" style={{ color: c.theme.accent }} aria-hidden />
-            {coupon ? t('couponTitle', { summary: coupon.summary }) : t('couponPreview')}
-          </p>
-          <p className="mt-2 flex flex-wrap items-center gap-2">
-            <code
-              className={`border border-dashed px-3 py-1.5 font-mono text-base font-bold tracking-wider ${c.theme.button}`}
-              style={{ borderColor: c.theme.accent }}
-            >
-              {code}
-            </code>
-            <button
-              type="button"
-              onClick={() => void copy()}
-              className="inline-flex items-center gap-1 text-sm font-medium underline-offset-2 hover:underline"
-              aria-live="polite"
-            >
-              {copied ? (
-                <Check className="h-4 w-4" aria-hidden />
-              ) : (
-                <Copy className="h-4 w-4" aria-hidden />
-              )}
-              {copied ? t('couponCopied') : t('couponCopy')}
-            </button>
-          </p>
-        </div>
+    <BlogCouponView
+      theme={c.theme}
+      code={code}
+      title={coupon ? t('couponTitle', { summary: coupon.summary }) : t('couponPreview')}
+      copyLabel={t('couponCopy')}
+      copiedLabel={t('couponCopied')}
+      onCopy={() => trackBlogCta(c, 'coupon', 'copy')}
+      action={
         <CtaLink
           c={c}
           href={href}
@@ -335,8 +301,8 @@ function BlogCoupon({ code, c }: { code: string; c: BlogCtaContext }) {
           {t('couponBook')}
           <ArrowRight className="h-4 w-4" aria-hidden />
         </CtaLink>
-      </div>
-    </CardBox>
+      }
+    />
   );
 }
 
@@ -596,7 +562,7 @@ export function BlogMobileBar({
 }) {
   const t = useTranslations('publicWeb.blog');
   const locale: PublicWebLocale = c.ctx.locale;
-  const [visible, setVisible] = useState(false);
+  const visible = useBlogMobileBarVisible(articleId);
   const [consentPending, setConsentPending] = useState(cookieBanner);
 
   useEffect(() => {
@@ -606,24 +572,6 @@ export function BlogMobileBar({
     window.addEventListener(TENANT_CONSENT_EVENT, check);
     return () => window.removeEventListener(TENANT_CONSENT_EVENT, check);
   }, [cookieBanner, c.ctx.tenantSlug]);
-
-  useEffect(() => {
-    const onScroll = () => {
-      const el = document.getElementById(articleId);
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const read = (window.innerHeight - rect.top) / Math.max(1, rect.height);
-      // Pasado el 30 % y sin haber llegado al final de la entrada.
-      setVisible(read > 0.3 && rect.bottom > window.innerHeight * 0.95);
-    };
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onScroll);
-    return () => {
-      window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', onScroll);
-    };
-  }, [articleId]);
 
   const book = c.landing
     ? bookHrefFor(c.landing, locale)
@@ -635,37 +583,30 @@ export function BlogMobileBar({
     : null;
   const show = visible && !consentPending;
   return (
-    <div
-      aria-hidden={!show}
-      className={`fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 p-3 pb-[calc(0.75rem_+_env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.08)] backdrop-blur transition-transform duration-200 md:hidden ${
-        show ? 'translate-y-0' : 'pointer-events-none translate-y-full'
-      }`}
-    >
-      <div className="flex gap-2">
-        <Link
-          href={book}
+    <BlogMobileBarShell show={show}>
+      <Link
+        href={book}
+        tabIndex={show ? 0 : -1}
+        onClick={() => trackBlogCta(c, 'end', book)}
+        className={`${btn(c.theme)} flex-1`}
+        style={{ backgroundColor: c.theme.accent }}
+      >
+        {t('mobileBarBook')}
+      </Link>
+      {whatsapp && (
+        <a
+          href={whatsapp}
+          target="_blank"
+          rel="noopener noreferrer"
           tabIndex={show ? 0 : -1}
-          onClick={() => trackBlogCta(c, 'end', book)}
-          className={`${btn(c.theme)} flex-1`}
-          style={{ backgroundColor: c.theme.accent }}
+          onClick={() => trackBlogCta(c, 'contact', whatsapp)}
+          aria-label={t('contactWhatsapp')}
+          className={`${btn(c.theme)} bg-[#1f8f4e]`}
         >
-          {t('mobileBarBook')}
-        </Link>
-        {whatsapp && (
-          <a
-            href={whatsapp}
-            target="_blank"
-            rel="noopener noreferrer"
-            tabIndex={show ? 0 : -1}
-            onClick={() => trackBlogCta(c, 'contact', whatsapp)}
-            aria-label={t('contactWhatsapp')}
-            className={`${btn(c.theme)} bg-[#1f8f4e]`}
-          >
-            <MessageCircle className="h-4 w-4" aria-hidden />
-            <span className="sr-only sm:not-sr-only">{t('contactWhatsapp')}</span>
-          </a>
-        )}
-      </div>
-    </div>
+          <MessageCircle className="h-4 w-4" aria-hidden />
+          <span className="sr-only sm:not-sr-only">{t('contactWhatsapp')}</span>
+        </a>
+      )}
+    </BlogMobileBarShell>
   );
 }
