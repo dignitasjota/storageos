@@ -145,6 +145,10 @@ function filesPublicOrigin() {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // La barra final la quita el middleware (con un 308, como Next): así
+  // `trasteros.pro/s/<slug>/` va en un solo salto a la web del negocio en vez
+  // de dos (Next la quitaba antes de que el middleware viera la petición).
+  skipTrailingSlashRedirect: true,
   transpilePackages: ['@storageos/ui'],
   // Bots que deben recibir `<title>`, descripción, robots y canónica en el
   // `<head>` (y no en el `<body>` con el resto del streaming). Es la lista de

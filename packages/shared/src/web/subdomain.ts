@@ -153,6 +153,12 @@ export interface ResolveSubdomainDto {
    * sirviendo la web (un 308 a un subdominio sin certificado rompería la web).
    */
   ready: boolean;
+  /**
+   * Locales cuya ficha sustituye la página de su ciudad (único local de la
+   * ciudad o D1): `publicSlug` → `trasteros-en-<ciudad>`. Para redirigir en un
+   * solo salto a la página final. Un API anterior no lo manda: `{}`.
+   */
+  replacedFacilities?: Record<string, string>;
 }
 
 export const RESOLVE_SUBDOMAIN_NOT_FOUND: ResolveSubdomainDto = {
@@ -161,7 +167,29 @@ export const RESOLVE_SUBDOMAIN_NOT_FOUND: ResolveSubdomainDto = {
   redirectHost: null,
   serves: false,
   ready: false,
+  replacedFacilities: {},
 };
+
+/**
+ * Ruta de la web de un negocio con la ficha de un local cambiada por la página
+ * de su ciudad cuando esta la sustituye (`/mislata` → `/trasteros-en-mislata`,
+ * también en `/l/<idioma>/…`). El resto, igual. Lo usa el middleware para
+ * redirigir de una vez a la página final.
+ */
+export function replacedFacilityPath(
+  path: string,
+  replaced: Record<string, string> | undefined,
+): string {
+  if (!replaced) return path;
+  const parts = path.split('/').filter(Boolean);
+  const localeParts = parts[0] === 'l' && parts.length === 3 ? 2 : 0;
+  if (parts.length !== localeParts + 1) return path;
+  const target = Object.prototype.hasOwnProperty.call(replaced, parts[localeParts]!)
+    ? replaced[parts[localeParts]!]
+    : undefined;
+  if (!target) return path;
+  return `/${[...parts.slice(0, localeParts), target].join('/')}`;
+}
 
 /** Dato de la lista del panel admin: un subdominio que falta por configurar. */
 export interface AdminTenantSubdomainDto {

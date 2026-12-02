@@ -4,6 +4,7 @@ import {
   isReservedTenantSlug,
   legacySiteRest,
   legacySiteTarget,
+  replacedFacilityPath,
   RESOLVE_SUBDOMAIN_NOT_FOUND,
   type ResolveSubdomainDto,
   resolveCustomDomainRoute,
@@ -240,6 +241,9 @@ async function subdomainResponse(req: NextRequest, slug: string): Promise<NextRe
   // `/s/<slug>…` en el propio subdominio: la ruta limpia (sin pasar por `/s/`).
   const ownLegacy = parts[0] === 's' && parts[1] === slug;
   const cleanPath = ownLegacy ? (legacySiteRest(pathname, slug) ?? '/') : pathname;
+  // Al redirigir (al dominio propio o desde `/s/<slug>`), la ficha que sustituye
+  // su ciudad (D1) va directa a la página de la ciudad: un salto y no dos.
+  const finalPath = replacedFacilityPath(cleanPath, info?.replacedFacilities);
   // Aislamiento (D4): el subdominio solo sirve la web de SU negocio.
   const foreign = (parts[0] === 's' || parts[0] === 'book') && !!parts[1] && parts[1] !== slug;
   let res: NextResponse;
@@ -253,7 +257,7 @@ async function subdomainResponse(req: NextRequest, slug: string): Promise<NextRe
   } else if (info.redirectHost) {
     const target = subdomainRedirectTarget({
       customDomain: info.redirectHost,
-      pathname: cleanPath,
+      pathname: finalPath,
       search,
     });
     res = NextResponse.redirect(new URL(target.path, `https://${target.host}`), 308);
@@ -262,7 +266,7 @@ async function subdomainResponse(req: NextRequest, slug: string): Promise<NextRe
   } else if (ownLegacy) {
     const hostHeader = req.headers.get('host') ?? `${slug}.${PLATFORM_HOST ?? ''}`;
     res = NextResponse.redirect(
-      new URL(`${cleanPath}${search}`, `${PLATFORM_PROTOCOL}//${hostHeader}`),
+      new URL(`${finalPath}${search}`, `${PLATFORM_PROTOCOL}//${hostHeader}`),
       308,
     );
   } else {
@@ -295,16 +299,24 @@ async function subdomainResponse(req: NextRequest, slug: string): Promise<NextRe
  * está configurado (sin Proxy Host ni certificado, el 308 rompería la web:
  * `/s/<slug>` la sigue sirviendo).
  */
-async function legacySiteRedirect(req: NextRequest): Promise<NextResponse | null> {
-  const { pathname, search } = req.nextUrl;
+async function legacySiteRedirect(
+  req: NextRequest,
+  pathname = req.nextUrl.pathname,
+): Promise<NextResponse | null> {
+  const { search } = req.nextUrl;
   const slug = pathname.split('/')[2] ?? '';
   if (!slug || !PLATFORM_HOST || isReservedTenantSlug(slug)) return null;
   const info = await resolveSubdomainCached(slug);
   if (!info) return serviceUnavailable();
   if (!info.found) return null;
   if (!info.redirectHost && !info.ready) return null;
+  const rest = legacySiteRest(pathname, slug);
+  if (rest === null) return null;
+  // La ficha de un local que sustituye su ciudad (D1) va directa a la página
+  // de la ciudad: un salto y no dos (subdominio y, de ahí, la ciudad).
+  const finalRest = replacedFacilityPath(rest, info.replacedFacilities);
   const target = legacySiteTarget({
-    pathname,
+    pathname: `/s/${slug}${finalRest === '/' ? '' : finalRest}`,
     search,
     slug,
     customDomain: info.redirectHost,
@@ -384,6 +396,26 @@ function platformProtection(req: NextRequest): NextResponse {
 export async function middleware(req: NextRequest): Promise<NextResponse> {
   const host = (req.headers.get('host') ?? '').toLowerCase();
   const { pathname, search } = req.nextUrl;
+
+  // --- Barra final: aquí y no en Next (`skipTrailingSlashRedirect`) ---
+  // Next la quitaba antes del middleware con su propio 308, así que
+  // `trasteros.pro/s/<slug>/` hacía dos saltos (quitar la barra y, después, al
+  // subdominio o dominio propio). Ahora `/s/<slug>/…/` va en uno a su web final
+  // y el resto, como antes, a la misma dirección sin barra.
+  if (pathname.length > 1 && pathname.endsWith('/')) {
+    // Barras repetidas (y `\`) en una: `//otro.example/` no puede acabar en un
+    // 308 a `//otro.example`, que el navegador leería como otro host.
+    const stripped = pathname.replace(/[\\/]+/g, '/').replace(/\/+$/, '') || '/';
+    if (stripped.startsWith('/s/') && (!host || isPlatformHost(host))) {
+      const moved = await legacySiteRedirect(req, stripped);
+      if (moved) return moved;
+    }
+    // Mismo host y protocolo con el que llegó al proxy (`X-Forwarded-Proto`):
+    // detrás de él la petición llega por http, y un `http://` sería otro salto.
+    const proto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+    const base = `${proto ? `${proto}:` : req.nextUrl.protocol}//${host || req.nextUrl.host}`;
+    return NextResponse.redirect(new URL(`${stripped}${search}`, base), 308);
+  }
 
   // --- Subdominio `<slug>.<plataforma>` de un negocio (SEO web D4) ---
   const subdomainSlug = host && PLATFORM_HOST ? tenantSubdomainOf(host, PLATFORM_HOST) : null;

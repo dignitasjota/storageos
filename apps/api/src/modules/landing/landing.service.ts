@@ -16,6 +16,7 @@ import {
   cityPageReplacingFacility,
   resolveAreaPages,
   facilityPagePath,
+  cityFromPageSlug,
   couponSummary,
   effectiveFeaturesFromList,
   promoLandingIsLive,
@@ -983,6 +984,7 @@ export class LandingService {
         customDomain: true,
         customDomainVerifiedAt: true,
         subdomainReadyAt: true,
+        cityPageForSingleFacility: true,
       },
     });
     if (!tenant || tenant.deletedAt) return RESOLVE_SUBDOMAIN_NOT_FOUND;
@@ -995,15 +997,47 @@ export class LandingService {
         ? tenant.customDomain
         : null;
     const readiness = await tenantReadiness(this.admin, tenant.id);
+    const serves = subdomainServesWeb({
+      webPublished: webPublished(readiness),
+      status: tenant.status,
+    });
     return {
       found: true,
       tenantSlug: name,
       redirectHost,
-      serves: subdomainServesWeb({ webPublished: webPublished(readiness), status: tenant.status }),
+      serves,
+      replacedFacilities:
+        redirectHost || serves
+          ? await this.replacedFacilities(tenant.id, tenant.cityPageForSingleFacility)
+          : {},
       // Proxy Host y certificado hechos (panel admin → Subdominios). Hasta
       // entonces `/s/<slug>` no redirige al subdominio.
       ready: tenant.subdomainReadyAt !== null,
     };
+  }
+
+  /**
+   * Locales cuya ficha sustituye la página de su ciudad (único local de la
+   * ciudad o D1): `publicSlug` → `trasteros-en-<ciudad>`. El middleware lo usa
+   * para que `trasteros.pro/s/<slug>/<local>` y el subdominio vayan en un solo
+   * salto a la página final (antes, al subdominio o dominio propio y de ahí, a
+   * la ciudad).
+   */
+  private async replacedFacilities(
+    tenantId: string,
+    cityPageForSingleFacility: boolean,
+  ): Promise<Record<string, string>> {
+    const all = await this.admin.facility.findMany({
+      where: { tenantId, deletedAt: null, isActive: true },
+      select: { id: true, publicSlug: true, city: true },
+    });
+    const out: Record<string, string> = {};
+    for (const f of all) {
+      if (!f.publicSlug) continue;
+      const path = facilityPagePath(f, all, { cityPageForSingleFacility });
+      if (path && path !== f.publicSlug && cityFromPageSlug(path)) out[f.publicSlug] = path;
+    }
+    return out;
   }
 
   /**

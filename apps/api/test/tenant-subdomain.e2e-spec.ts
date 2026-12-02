@@ -118,6 +118,19 @@ describe('Subdominios de la plataforma (e2e)', () => {
       serves: true,
       // Sin Proxy Host ni certificado aún: `/s/<slug>` no debe redirigir a él.
       ready: false,
+      // Un solo local, sin la opción D1: su ficha no la sustituye la ciudad.
+      replacedFacilities: {},
+    });
+    // Con D1 (página de ciudad para el único local), el middleware recibe la
+    // ficha que sustituye su ciudad, para redirigir en un solo salto.
+    await withAdminDb((db) =>
+      db.tenant.update({
+        where: { id: owner.tenantId },
+        data: { cityPageForSingleFacility: true },
+      }),
+    );
+    expect((await resolve(owner.slug)).body.replacedFacilities).toEqual({
+      'local-sub': 'trasteros-en-madrid',
     });
     createdIds.push(owner.tenantId);
   });

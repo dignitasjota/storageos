@@ -5,6 +5,7 @@ import {
   isReservedTenantSlug,
   legacySiteRest,
   legacySiteTarget,
+  replacedFacilityPath,
   RESERVED_TENANT_SLUGS,
   subdomainRedirectTarget,
   tenantSubdomainOf,
@@ -166,5 +167,20 @@ describe('subdomainServesWeb (igual que un dominio propio)', () => {
       });
       expect(subdomainServesWeb({ webPublished: true, status })).toBe(live.indexable);
     }
+  });
+});
+
+describe('replacedFacilityPath (un salto a la página de la ciudad, D1)', () => {
+  const map = { mislata: 'trasteros-en-mislata' };
+  it('cambia la ficha sustituida, también en inglés', () => {
+    expect(replacedFacilityPath('/mislata', map)).toBe('/trasteros-en-mislata');
+    expect(replacedFacilityPath('/l/en/mislata', map)).toBe('/l/en/trasteros-en-mislata');
+  });
+  it('deja igual el resto', () => {
+    expect(replacedFacilityPath('/', map)).toBe('/');
+    expect(replacedFacilityPath('/paterna', map)).toBe('/paterna');
+    expect(replacedFacilityPath('/blog/mislata', map)).toBe('/blog/mislata');
+    expect(replacedFacilityPath('/mislata', undefined)).toBe('/mislata');
+    expect(replacedFacilityPath('/constructor', {})).toBe('/constructor');
   });
 });
