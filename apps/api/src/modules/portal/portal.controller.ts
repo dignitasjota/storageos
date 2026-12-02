@@ -32,6 +32,7 @@ import {
   PortalRenewSessionSchema,
   PortalResetPasswordSchema,
   PortalGoCardlessMandateCompleteSchema,
+  PortalGoCardlessMandateStartSchema,
   type PaymentMethodDto,
   type PortalChargeResultDto,
   type PortalAnnexDto,
@@ -166,6 +167,7 @@ class PortalSetPasswordDto extends createZodDto(PortalSetPasswordSchema) {}
 class PortalResetPasswordDto extends createZodDto(PortalResetPasswordSchema) {}
 class PortalRenewSessionDto extends createZodDto(PortalRenewSessionSchema) {}
 class PortalRegisterPaymentMethodDto extends createZodDto(PortalRegisterPaymentMethodSchema) {}
+class PortalGoCardlessMandateStartDto extends createZodDto(PortalGoCardlessMandateStartSchema) {}
 class PortalGoCardlessMandateCompleteDto extends createZodDto(
   PortalGoCardlessMandateCompleteSchema,
 ) {}
@@ -1504,9 +1506,10 @@ export class PortalController {
   @HttpCode(HttpStatus.OK)
   async startMyGoCardlessMandate(
     @Headers('authorization') auth: string | undefined,
+    @Body() body: PortalGoCardlessMandateStartDto,
   ): Promise<GoCardlessMandateStartDto> {
     const { customerId, tenantId } = await this.requirePortalSession(auth);
-    return this.portal.startMyGoCardlessMandate(tenantId, customerId);
+    return this.portal.startMyGoCardlessMandate(tenantId, customerId, body.returnOrigin);
   }
 
   @Public()
@@ -1639,6 +1642,8 @@ export class PortalController {
       ...(body.saveCard ? { saveCard: true } : {}),
       ...(body.extraInvoiceIds?.length ? { extraInvoiceIds: body.extraInvoiceIds } : {}),
       ...(installmentCents ? { amountCents: installmentCents } : {}),
+      ...(body.returnOrigin ? { returnOrigin: body.returnOrigin } : {}),
+      ...(body.locale ? { locale: body.locale } : {}),
     });
   }
 

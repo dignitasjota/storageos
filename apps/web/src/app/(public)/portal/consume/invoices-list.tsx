@@ -163,6 +163,7 @@ export function InvoicesList({
           method !== 'bizum' && saveCard,
           extra.map((x) => x.id),
           installment,
+          locale,
         ),
       );
     } catch (err) {

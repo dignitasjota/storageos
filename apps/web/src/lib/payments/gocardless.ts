@@ -78,6 +78,8 @@ export function startGoCardlessMandatePortal(
   return apiFetch<GoCardlessMandateStartDto>('/portal/me/gocardless/mandate/start', {
     method: 'POST',
     ...portalAuth(portalToken),
+    // GoCardless vuelve a esta misma web: aquí está lo guardado para completarlo.
+    json: typeof window !== 'undefined' ? { returnOrigin: window.location.origin } : {},
   });
 }
 

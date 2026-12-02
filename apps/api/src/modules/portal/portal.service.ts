@@ -203,12 +203,16 @@ export class PortalService {
   async startMyGoCardlessMandate(
     tenantId: string,
     customerId: string,
+    returnOrigin?: string | null,
   ): Promise<GoCardlessMandateStartDto> {
     await this.requireCustomer(tenantId, customerId);
+    // GoCardless vuelve a la web del negocio en la que está el inquilino (su
+    // sesión y lo que guardó el navegador para completarlo van por origen).
     return this.goCardlessMandates.startFlow({
       tenantId,
       customerId,
       returnPath: '/portal/gocardless/complete',
+      returnWeb: { origin: returnOrigin ?? null },
     });
   }
 
