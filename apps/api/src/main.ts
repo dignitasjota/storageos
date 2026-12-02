@@ -7,6 +7,7 @@ import { VersioningType } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { tenantSubdomainOf } from '@storageos/shared';
 import cookieParser from 'cookie-parser';
 import { json, raw, type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
@@ -14,7 +15,7 @@ import { Logger } from 'nestjs-pino';
 import { cleanupOpenApiDoc } from 'nestjs-zod';
 
 import { AppModule } from './app.module';
-import { createCorsOrigin } from './common/cors-origin';
+import { createCorsOrigin, createTenantHostCheck } from './common/cors-origin';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { configureTrustProxy } from './common/http/trust-proxy';
 import { legacyRedirectHandler } from './common/middleware/legacy-redirect.middleware';
@@ -58,16 +59,37 @@ async function bootstrap() {
   app.use('/webhooks/whatsapp', raw({ type: () => true }));
   app.use(cookieParser());
   // CORS dinámico: orígenes fijos + dominios propios de tenant verificados
-  // (white-label), resueltos con caché en memoria (TTL 5 min).
+  // (white-label) + subdominios `<slug>.<plataforma>` de negocios que existen
+  // (SEO web D4), resueltos con caché en memoria (TTL 5 min).
   const adminPrisma = app.get(PrismaAdminService);
+  let platformHost: string | null = null;
+  try {
+    platformHost = new URL(config.get('WEB_BASE_URL', { infer: true })).host.toLowerCase();
+  } catch {
+    platformHost = null;
+  }
   app.enableCors({
-    origin: createCorsOrigin(config.get('ALLOWED_ORIGINS', { infer: true }), async (host) => {
-      const t = await adminPrisma.tenant.findFirst({
-        where: { customDomain: host, customDomainVerifiedAt: { not: null }, deletedAt: null },
-        select: { id: true },
-      });
-      return t !== null;
-    }),
+    origin: createCorsOrigin(
+      config.get('ALLOWED_ORIGINS', { infer: true }),
+      createTenantHostCheck({
+        platformHost,
+        subdomainOf: tenantSubdomainOf,
+        isVerifiedCustomDomain: async (host) => {
+          const t = await adminPrisma.tenant.findFirst({
+            where: { customDomain: host, customDomainVerifiedAt: { not: null }, deletedAt: null },
+            select: { id: true },
+          });
+          return t !== null;
+        },
+        tenantSlugExists: async (slug) => {
+          const t = await adminPrisma.tenant.findFirst({
+            where: { slug, deletedAt: null },
+            select: { id: true },
+          });
+          return t !== null;
+        },
+      }),
+    ),
     credentials: true,
   });
 

@@ -1,4 +1,8 @@
-import { CORS_ORIGIN_MAX_CACHE_ENTRIES, createCorsOrigin } from '../cors-origin';
+import {
+  CORS_ORIGIN_MAX_CACHE_ENTRIES,
+  createCorsOrigin,
+  createTenantHostCheck,
+} from '../cors-origin';
 
 type Cb = (err: Error | null, allow?: boolean) => void;
 
@@ -87,4 +91,60 @@ describe('createCorsOrigin', () => {
     },
     15_000,
   );
+});
+
+describe('createTenantHostCheck (subdominios y dominios propios)', () => {
+  const subdomainOf = (host: string, platform: string): string | null => {
+    const suffix = `.${platform}`;
+    if (!host.endsWith(suffix)) return null;
+    const label = host.slice(0, -suffix.length);
+    return label && !label.includes('.') ? label : null;
+  };
+
+  it('el subdominio de un negocio que existe se permite por CORS', async () => {
+    const tenantSlugExists = jest.fn().mockResolvedValue(true);
+    const isVerifiedCustomDomain = jest.fn();
+    const cors = createCorsOrigin(
+      ['https://trasteros.pro'],
+      createTenantHostCheck({
+        platformHost: 'trasteros.pro',
+        subdomainOf,
+        isVerifiedCustomDomain,
+        tenantSlugExists,
+      }),
+    );
+    expect(await call(cors, 'https://garcia.trasteros.pro')).toBe(true);
+    expect(tenantSlugExists).toHaveBeenCalledWith('garcia');
+    expect(isVerifiedCustomDomain).not.toHaveBeenCalled();
+  });
+
+  it('el subdominio de un negocio que no existe se rechaza', async () => {
+    const cors = createCorsOrigin(
+      [],
+      createTenantHostCheck({
+        platformHost: 'trasteros.pro',
+        subdomainOf,
+        isVerifiedCustomDomain: jest.fn(),
+        tenantSlugExists: jest.fn().mockResolvedValue(false),
+      }),
+    );
+    expect(await call(cors, 'https://nadie.trasteros.pro')).toBe(false);
+  });
+
+  it('un dominio ajeno a la plataforma se mira como dominio propio', async () => {
+    const isVerifiedCustomDomain = jest.fn().mockResolvedValue(true);
+    const tenantSlugExists = jest.fn();
+    const cors = createCorsOrigin(
+      [],
+      createTenantHostCheck({
+        platformHost: 'trasteros.pro',
+        subdomainOf,
+        isVerifiedCustomDomain,
+        tenantSlugExists,
+      }),
+    );
+    expect(await call(cors, 'https://guardalobox.es')).toBe(true);
+    expect(isVerifiedCustomDomain).toHaveBeenCalledWith('guardalobox.es');
+    expect(tenantSlugExists).not.toHaveBeenCalled();
+  });
 });

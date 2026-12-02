@@ -61,3 +61,25 @@ export function createCorsOrigin(
       .catch(() => cb(null, false));
   };
 }
+
+/**
+ * Comprobación de un host para CORS: la web de un negocio llama al API desde su
+ * dominio propio verificado o desde su subdominio `<slug>.<plataforma>` (SEO web
+ * D4). Para el subdominio basta con que el negocio exista: si tiene dominio
+ * propio, el subdominio redirige y no llega a llamar; si su web no se sirve, la
+ * llamada no hace daño (el API comprueba cada recurso por su cuenta).
+ */
+export function createTenantHostCheck(input: {
+  /** Host de la plataforma (`trasteros.pro`), o null si no se conoce. */
+  platformHost: string | null;
+  /** Identificador del negocio si `host` es su subdominio (`tenantSubdomainOf`). */
+  subdomainOf: (host: string, platformHost: string) => string | null;
+  isVerifiedCustomDomain: (host: string) => Promise<boolean>;
+  tenantSlugExists: (slug: string) => Promise<boolean>;
+}): (host: string) => Promise<boolean> {
+  return async (host) => {
+    const slug = input.platformHost ? input.subdomainOf(host, input.platformHost) : null;
+    if (slug) return input.tenantSlugExists(slug);
+    return input.isVerifiedCustomDomain(host);
+  };
+}
