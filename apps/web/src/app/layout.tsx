@@ -1,5 +1,6 @@
 import { GeistMono } from 'geist/font/mono';
 import { GeistSans } from 'geist/font/sans';
+import { headers } from 'next/headers';
 import { getLocale } from 'next-intl/server';
 
 import { Providers } from './providers';
@@ -71,12 +72,22 @@ export const viewport: Viewport = {
   ],
 };
 
+/**
+ * Versión inglesa de la web de un negocio (`/l/en/…`, también en su dominio
+ * propio o subdominio y en la reserva): el `<html lang>` va en inglés desde el
+ * servidor. Antes salía `es-ES` y lo corregía un script en el navegador. Leer la
+ * petición aquí no cambia nada: casi todas las páginas ya son dinámicas (el
+ * layout público y el panel la leen).
+ */
+const ENGLISH_PATH = /(^|\/)l\/en(\/|$)/;
+
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const [locale, intl] = await Promise.all([getLocale(), intlClientConfig()]);
+  const [locale, intl, h] = await Promise.all([getLocale(), intlClientConfig(), headers()]);
+  const lang = ENGLISH_PATH.test(h.get('x-storageos-pathname') ?? '') ? 'en-GB' : locale;
 
   return (
     <html
-      lang={locale}
+      lang={lang}
       suppressHydrationWarning
       className={`${GeistSans.variable} ${GeistMono.variable}`}
     >

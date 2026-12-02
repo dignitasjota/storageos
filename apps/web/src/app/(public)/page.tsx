@@ -39,6 +39,7 @@ import {
   type LandingPlanCopy,
 } from '@/lib/platform-plans';
 import { fetchPlatformWebsite } from '@/lib/platform-website';
+import { shareMetadata } from '@/lib/seo/share';
 
 const TITLE = 'Software de gestión de trasteros y self-storage | TrasterOS';
 /** Descripción por defecto (≈155 caracteres: lo que Google muestra sin cortar). */
@@ -80,15 +81,10 @@ export async function generateMetadata(): Promise<Metadata> {
     alternates: { canonical: '/' },
     ...(seo.indexable ? {} : { robots: { index: false, follow: false } }),
     verification,
-    openGraph: {
-      type: 'website',
-      url: SITE_URL,
-      title,
-      description,
-      siteName: 'TrasterOS',
-      locale: 'es_ES',
-    },
-    twitter: { card: 'summary_large_image', title, description },
+    // La imagen se declara aquí: `app/opengraph-image.tsx` solo se aplica al
+    // segmento raíz, y la portada (dentro de `(public)`) declara su propio
+    // `openGraph`, que la sustituía entera (salía sin `og:image`).
+    ...shareMetadata({ path: '', title, description }),
   };
 }
 
