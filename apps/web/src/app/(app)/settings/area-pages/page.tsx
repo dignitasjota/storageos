@@ -11,6 +11,7 @@ import { AreaPageDialog, type AreaPageTarget } from './area-page-dialog';
 
 import { useConfirm } from '@/components/confirm-provider';
 import { SectionError } from '@/components/dashboard/section-state';
+import { CustomDomainNotice } from '@/components/seo/custom-domain-notice';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -18,6 +19,7 @@ import { useAreaPages, useDeleteAreaPage } from '@/lib/area-pages/hooks';
 import { ApiError } from '@/lib/auth/api';
 import { useHasPermission, useMe } from '@/lib/auth/hooks';
 import { useTenantBranding } from '@/lib/branding/hooks';
+import { withStaffNoTrack } from '@/lib/tenant-consent';
 
 function Status({ p }: { p: AreaPageOverviewDto }) {
   if (p.redirect?.to === 'home') return <Badge variant="secondary">Lleva a la portada</Badge>;
@@ -128,7 +130,7 @@ export default function AreaPagesPage() {
         <div className="flex shrink-0 gap-1">
           {!p.redirect && (
             <Button asChild variant="ghost" size="icon" aria-label="Abrir" title="Abrir">
-              <a href={urlOf(p.slug)} target="_blank" rel="noopener noreferrer">
+              <a href={withStaffNoTrack(urlOf(p.slug))} target="_blank" rel="noopener noreferrer">
                 <ExternalLink className="h-4 w-4" />
               </a>
             </Button>
@@ -172,6 +174,7 @@ export default function AreaPagesPage() {
         title="Páginas de zona"
         description="Las páginas «trasteros en <ciudad>» de tu web, que es lo que más se busca en Google. Ponles texto propio: es lo que las diferencia. Incluido en el extra SEO local."
       />
+      <CustomDomainNotice what="Las páginas de zona" />
 
       {data.isLoading ? (
         <div className="flex justify-center py-10">

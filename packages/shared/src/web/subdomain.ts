@@ -89,12 +89,18 @@ export function tenantSubdomainOf(host: string, platformHost: string): string | 
 /**
  * Resto de la ruta de un `/s/<slug>…` (`/s/guardalo/aviso-legal` → `/aviso-legal`,
  * `/s/guardalo` → `/`), o null si la ruta no es de ese negocio. Quita la barra
- * final, salvo en la raíz.
+ * final, salvo en la raíz, y junta las barras repetidas.
  */
 export function legacySiteRest(pathname: string, slug: string): string | null {
   const prefix = `/s/${slug}`;
   if (pathname !== prefix && !pathname.startsWith(`${prefix}/`)) return null;
-  const rest = pathname.slice(prefix.length).replace(/\/+$/, '');
+  // Barras repetidas (y `\`, que el navegador trata como `/`) se juntan en una:
+  // `/s/garcia//evil.example` no puede acabar en un 308 a `//evil.example`, que
+  // el navegador leería como otro host.
+  const rest = pathname
+    .slice(prefix.length)
+    .replace(/[\\/]+/g, '/')
+    .replace(/\/+$/, '');
   return rest === '' ? '/' : rest;
 }
 
@@ -139,8 +145,20 @@ export interface ResolveSubdomainDto {
   tenantSlug: string | null;
   /** Dominio propio verificado al que redirige el subdominio (308), o null. */
   redirectHost: string | null;
-  /** La web se sirve en el subdominio (publicada, negocio activo o en prueba). */
+  /** La web se sirve en el subdominio (publicada y el negocio no está de baja). */
   serves: boolean;
+  /**
+   * El subdominio está configurado (Proxy Host y certificado): `subdomain_ready_at`
+   * no nulo. Hasta entonces `trasteros.pro/s/<slug>` no redirige a él y sigue
+   * sirviendo la web (un 308 a un subdominio sin certificado rompería la web).
+   */
+  ready: boolean;
+  /**
+   * Locales cuya ficha sustituye la página de su ciudad (único local de la
+   * ciudad o D1): `publicSlug` → `trasteros-en-<ciudad>`. Para redirigir en un
+   * solo salto a la página final. Un API anterior no lo manda: `{}`.
+   */
+  replacedFacilities?: Record<string, string>;
 }
 
 export const RESOLVE_SUBDOMAIN_NOT_FOUND: ResolveSubdomainDto = {
@@ -148,7 +166,30 @@ export const RESOLVE_SUBDOMAIN_NOT_FOUND: ResolveSubdomainDto = {
   tenantSlug: null,
   redirectHost: null,
   serves: false,
+  ready: false,
+  replacedFacilities: {},
 };
+
+/**
+ * Ruta de la web de un negocio con la ficha de un local cambiada por la página
+ * de su ciudad cuando esta la sustituye (`/mislata` → `/trasteros-en-mislata`,
+ * también en `/l/<idioma>/…`). El resto, igual. Lo usa el middleware para
+ * redirigir de una vez a la página final.
+ */
+export function replacedFacilityPath(
+  path: string,
+  replaced: Record<string, string> | undefined,
+): string {
+  if (!replaced) return path;
+  const parts = path.split('/').filter(Boolean);
+  const localeParts = parts[0] === 'l' && parts.length === 3 ? 2 : 0;
+  if (parts.length !== localeParts + 1) return path;
+  const target = Object.prototype.hasOwnProperty.call(replaced, parts[localeParts]!)
+    ? replaced[parts[localeParts]!]
+    : undefined;
+  if (!target) return path;
+  return `/${[...parts.slice(0, localeParts), target].join('/')}`;
+}
 
 /** Dato de la lista del panel admin: un subdominio que falta por configurar. */
 export interface AdminTenantSubdomainDto {

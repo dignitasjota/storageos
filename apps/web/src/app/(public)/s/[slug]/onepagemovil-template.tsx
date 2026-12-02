@@ -21,19 +21,20 @@ import { useTranslations } from 'next-intl';
 import { useRef, useState, type ReactNode } from 'react';
 
 import { ContactForm } from './contact-form';
-import { GoogleAnalyticsScript, TenantLegalLinks, trackEvent } from './google-analytics';
+import { otherFacilityPageHref } from './facility-links';
+import { GoogleAnalyticsScript, trackEvent } from './google-analytics';
 import { LanguageSwitcher } from './i18n/language-switcher';
 import {
   blogHref as buildBlogHref,
   blogPostHref as buildBlogPostHref,
   bookHrefFor as buildBookHrefFor,
   type BookSite,
-  facilityHref as buildFacilityHref,
   intlLocaleFor,
   type PublicWebLocale,
   landingHref,
 } from './i18n/messages';
 import { grossPrice } from './price-format';
+import { TenantFooterLinks } from './site-footer-links';
 import { followSectionClick, followTopClick, sectionHref } from './site-sections';
 import { StorageCalculator } from './storage-calculator';
 import {
@@ -182,9 +183,9 @@ export function OnePageMovilTemplate({
   ];
 
   function facilityLink(f: PublicLandingDto['facilities'][number]): string {
-    return f.publicSlug
-      ? buildFacilityHref(data.tenantSlug, f.publicSlug, locale, data.customDomain)
-      : buildBookHrefFor(data, locale, { facilityId: f.id });
+    return (
+      otherFacilityPageHref(data, f, locale) ?? buildBookHrefFor(data, locale, { facilityId: f.id })
+    );
   }
 
   return (
@@ -421,7 +422,7 @@ export function OnePageMovilTemplate({
                             className="w-[85%] shrink-0 snap-start rounded-xl border bg-card p-5 shadow-sm sm:w-[45%] lg:w-[31%]"
                           >
                             <div className="flex gap-0.5">
-                              {Array.from({ length: r.rating ?? 5 }).map((_, s) => (
+                              {Array.from({ length: r.rating ?? 0 }).map((_, s) => (
                                 <Star key={s} className="h-4 w-4 fill-amber-400 text-amber-400" />
                               ))}
                             </div>
@@ -704,7 +705,7 @@ export function OnePageMovilTemplate({
             <p>
               © {new Date().getUTCFullYear()} {data.tenantName}
             </p>
-            <TenantLegalLinks site={data} analytics={!!data.googleAnalyticsId} />
+            <TenantFooterLinks site={data} analytics={!!data.googleAnalyticsId} />
             <a
               href={SAAS_URL}
               target="_blank"

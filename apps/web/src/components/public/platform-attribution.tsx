@@ -19,11 +19,14 @@ export function PlatformAttribution() {
     // registro y los formularios lo llevan y la cuenta será suya.
     captureSalesCodeFromUrl();
     recordVisit(PLATFORM_ATTRIBUTION_KEY);
-    // Si rechaza las cookies no necesarias estando en la página, se borra lo guardado.
+    // Si rechaza las cookies no necesarias estando en la página, se borra lo
+    // guardado. Si las acepta, se anota ahora: en la primera visita aún no
+    // había permiso y la dirección todavía lleva la campaña (`utm_*`, `gclid`);
+    // en la página siguiente ya no la tendrá.
     const onConsent = (e: Event) => {
-      if ((e as CustomEvent<CookieConsent | null>).detail === 'necessary') {
-        clearVisitOrigin(PLATFORM_ATTRIBUTION_KEY);
-      }
+      const detail = (e as CustomEvent<CookieConsent | null>).detail;
+      if (detail === 'necessary') clearVisitOrigin(PLATFORM_ATTRIBUTION_KEY);
+      else if (detail === 'all') recordVisit(PLATFORM_ATTRIBUTION_KEY);
     };
     window.addEventListener(CONSENT_EVENT, onConsent);
     return () => window.removeEventListener(CONSENT_EVENT, onConsent);

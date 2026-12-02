@@ -27,7 +27,7 @@ import {
 
 import { todayInTimezone } from '../../../common/format';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
-import { syncedUntilOf } from '../seo-coverage';
+import { syncedCoverageOf } from '../seo-coverage';
 import { SeoProjectsService, type SeoOwner } from '../seo-projects.service';
 
 import { seoProjectEligible } from './seo-eligible';
@@ -421,7 +421,7 @@ export class SeoConversionsService {
         rr ? days(rr.previousFrom, rr.previousTo) : Promise.resolve(0),
       ],
     );
-    const syncedUntil = await syncedUntilOf(this.admin, domainIds);
+    const coverage = await syncedCoverageOf(this.admin, domainIds);
     const complete =
       !!rr &&
       seoPeriodCovered({
@@ -429,7 +429,7 @@ export class SeoConversionsService {
         from: rr.from,
         to: rr.to,
         daysWithData: curDays,
-        syncedUntil,
+        ...coverage,
       });
     const comparable =
       complete &&
@@ -439,7 +439,7 @@ export class SeoConversionsService {
         from: rr.previousFrom,
         to: rr.previousTo,
         daysWithData: prevDays,
-        syncedUntil,
+        ...coverage,
       });
 
     const typeList =

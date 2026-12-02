@@ -21,13 +21,14 @@ import {
   type SeoOpportunitySistrixRow,
   type SeoOpportunityThresholds,
   type SeoProviderKey,
+  seoUrlInPath,
 } from '@storageos/shared';
 
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { SeoGa4Service } from '../ga4/seo-ga4.service';
 import { SeoZonesService } from '../improvements/seo-zones.service';
 import { SeoConversionsService } from '../reports/seo-conversions.service';
-import { syncedUntilOf } from '../seo-coverage';
+import { syncedCoverageOf } from '../seo-coverage';
 import { poolOfProject } from '../sistrix/sistrix-sync.service';
 import { SeoTechnicalReadService } from '../technical/seo-technical-read.service';
 
@@ -78,6 +79,8 @@ const sums = (
  */
 /** Días tras darla por hecha en que una oportunidad que sigue detectándose vuelve como nueva. */
 export const DONE_RETURN_DAYS = 60;
+/** Días que una «hecha» tiene que dejar de detectarse para que su vuelta cuente como recaída. */
+const DONE_GONE_DAYS = 14;
 
 @Injectable()
 export class SeoOpportunityEngineService {
@@ -139,6 +142,12 @@ export class SeoOpportunityEngineService {
               ownDomainIds: domains.map((x) => x.id),
               ownDomains: domains.map((x) => x.domain),
               competitors: project.competitors.filter((c) => c.isActive).map((c) => c.domain),
+              // Un competidor de un directorio solo cuenta en las URL de su ruta.
+              pathPrefixes: new Map(
+                project.competitors
+                  .filter((c) => c.isActive && c.pathPrefix)
+                  .map((c) => [c.domain, c.pathPrefix as string]),
+              ),
               maxPosition: thresholds.keywordGapMaxPosition,
             })
           : [];
@@ -289,7 +298,7 @@ export class SeoOpportunityEngineService {
         from: range.previousFrom,
         to: range.previousTo,
         daysWithData: prevRows,
-        syncedUntil: await syncedUntilOf(this.admin, [domainId]),
+        ...(await syncedCoverageOf(this.admin, [domainId])),
       }),
       hasData: true,
     };
@@ -413,6 +422,8 @@ export class SeoOpportunityEngineService {
     ownDomainIds: string[];
     ownDomains: string[];
     competitors: string[];
+    /** Directorio de los competidores que se siguen por ruta (dominio → `/ruta/`). */
+    pathPrefixes?: ReadonlyMap<string, string>;
     maxPosition: number;
   }): Promise<SeoOpportunityGapRow[]> {
     if (input.competitors.length === 0) return [];
@@ -429,10 +440,13 @@ export class SeoOpportunityEngineService {
       }[]
     >(Prisma.sql`
       WITH latest AS (
-        SELECT domain, MAX(sample_date) AS d FROM seo_domain_keywords
+        -- La última muestra de cada origen: una importación parcial de hoy no
+        -- tapa la muestra completa de SISTRIX (se suman las dos).
+        SELECT domain, (provider = 'manual_import') AS manual, MAX(sample_date) AS d
+        FROM seo_domain_keywords
         WHERE tenant_id IS NOT DISTINCT FROM ${input.pool}::uuid AND country = ${input.country}
           AND domain = ANY(${input.competitors}::text[])
-        GROUP BY domain
+        GROUP BY domain, (provider = 'manual_import')
       ), own_q AS (
         SELECT DISTINCT query FROM seo_gsc_metrics
         WHERE domain_id = ANY(${input.ownDomainIds}::uuid[]) AND grain = 'query'
@@ -447,6 +461,7 @@ export class SeoOpportunityEngineService {
         MAX(k.fetched_at) AS fetched, MAX(k.sample_date) AS sample
       FROM seo_domain_keywords k
       JOIN latest l ON l.domain = k.domain AND l.d = k.sample_date
+        AND l.manual = (k.provider = 'manual_import')
       LEFT JOIN own_q ON own_q.query = lower(k.keyword)
       LEFT JOIN own_s ON own_s.keyword = lower(k.keyword)
       WHERE k.tenant_id IS NOT DISTINCT FROM ${input.pool}::uuid AND k.country = ${input.country}
@@ -457,6 +472,8 @@ export class SeoOpportunityEngineService {
       LIMIT ${MAX_GAP_ROWS}`);
     const byKeyword = new Map<string, SeoOpportunityGapRow>();
     for (const r of rows) {
+      // Las palabras generales del dominio de un portal no son de su directorio.
+      if (!seoUrlInPath(r.url, input.pathPrefixes?.get(r.domain) ?? null)) continue;
       const origin = {
         provider: r.provider as SeoProviderKey,
         fetchedAt: new Date(r.fetched).toISOString(),
@@ -574,11 +591,16 @@ export class SeoOpportunityEngineService {
         // forma clara (los puntos del ajuste, sin pasar nunca de 100: con 85 descartada
         // haría falta 105), y una «hecha» si el problema reaparece: dejó de detectarse
         // y vuelve, o lleva detectándose más de `DONE_RETURN_DAYS` días tras darla por hecha.
+        // Una descartada tiene que subir de verdad (una con 100 ya no volvía «subiendo»
+        // al seguir en 100), y una hecha que solo dejó de detectarse un día (en el
+        // borde de un umbral) no vuelve: tiene que haber faltado `DONE_GONE_DAYS`.
         const back = (rec: Prisma.Sql) => Prisma.sql`(
           (seo_opportunities.status = 'dismissed'
+            AND ${rec}.score > COALESCE(seo_opportunities.dismissed_score, 0)
             AND ${rec}.score >= LEAST(100, COALESCE(seo_opportunities.dismissed_score, 0) + ${t.reappearPoints}))
           OR (seo_opportunities.status = 'done'
-            AND (NOT seo_opportunities.active
+            AND ((NOT seo_opportunities.active
+                  AND seo_opportunities.last_seen_at < ${now}::timestamptz - make_interval(days => ${DONE_GONE_DAYS}::int))
               OR seo_opportunities.resolved_at < ${now}::timestamptz - make_interval(days => ${DONE_RETURN_DAYS}::int)))
         )`;
         const returned = back(Prisma.raw('EXCLUDED'));

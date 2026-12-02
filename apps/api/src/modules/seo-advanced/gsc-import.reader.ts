@@ -23,6 +23,38 @@ export async function zipTooLarge(buffer: Buffer): Promise<boolean> {
   return total > MAX_UNCOMPRESSED_BYTES;
 }
 
+/**
+ * Bytes reales una vez descomprimido, sin fiarse del tamaño que declara el
+ * propio zip (un fichero preparado puede declarar menos): se descomprime a
+ * trozos, contando y tirando cada trozo, y se para al pasar del tope.
+ */
+async function realUncompressedTooLarge(entries: JSZip.JSZipObject[]): Promise<boolean> {
+  let total = 0;
+  for (const entry of entries) {
+    const over = await new Promise<boolean>((resolve, reject) => {
+      const stream = entry.nodeStream('nodebuffer');
+      let done = false;
+      stream.on('data', (chunk: Buffer) => {
+        if (done) return;
+        total += chunk.length;
+        if (total > MAX_UNCOMPRESSED_BYTES) {
+          done = true;
+          stream.pause();
+          resolve(true);
+        }
+      });
+      stream.on('error', (err: Error) => {
+        if (!done) reject(err);
+      });
+      stream.on('end', () => {
+        if (!done) resolve(false);
+      });
+    });
+    if (over) return true;
+  }
+  return false;
+}
+
 /** BOM del UTF-8 (con el código: el lint no admite el carácter suelto). */
 const BOM_RE = new RegExp(`^${String.fromCharCode(0xfeff)}`);
 
@@ -55,7 +87,10 @@ export async function readGscExport(
       ((f as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0),
     0,
   );
-  if (uncompressed > MAX_UNCOMPRESSED_BYTES) {
+  if (
+    uncompressed > MAX_UNCOMPRESSED_BYTES ||
+    (await realUncompressedTooLarge(entries).catch(() => true))
+  ) {
     throw new GscImportError('El fichero ocupa demasiado descomprimido.');
   }
   if (zip.file('xl/workbook.xml')) {

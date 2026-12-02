@@ -34,6 +34,8 @@ const HASH_TAB: Record<string, SeoProjectTab> = {
   inspeccion: 'tecnico',
   velocidad: 'tecnico',
   rastreo: 'tecnico',
+  // Avisos antiguos del presupuesto de SISTRIX.
+  competencia: 'competencia',
 };
 
 /**

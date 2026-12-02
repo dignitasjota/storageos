@@ -10,7 +10,7 @@ import {
   publicWebClientMessages,
   type PublicWebLocale,
 } from '../i18n/messages';
-import { getLanding, tenantShareImages } from '../landing-shared';
+import { fitDescription, fitTitle, getLanding, tenantShareImages } from '../landing-shared';
 import { tenantNotFoundMetadata } from '../tenant-not-found';
 import { siteChromeTemplate, TenantSiteChrome } from '../tenant-site-chrome';
 
@@ -19,6 +19,7 @@ import { BlogListBody, BlogPostBody } from './blog-body';
 import type { PublicBlogListDto, PublicBlogPostDto } from '@storageos/shared';
 import type { Metadata } from 'next';
 
+import { withSubdomainHost } from '@/lib/seo/tenant-subdomain-request';
 import { ApiUnavailableError, SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 import { tenantRobots } from '@/lib/tenant-favicon';
 
@@ -32,7 +33,7 @@ export async function getBlogList(slug: string): Promise<PublicBlogListDto | nul
     });
     if (res.status === 404) return null;
     if (!res.ok) throw new ApiUnavailableError(res.status);
-    return (await res.json()) as PublicBlogListDto;
+    return await withSubdomainHost(slug, (await res.json()) as PublicBlogListDto);
   } catch (err) {
     // Caído o sin respuesta: error (5xx), no «no existe» (404), para que los
     // buscadores no den de baja la web por una caída.
@@ -50,7 +51,10 @@ async function lookupBlogPost(
   try {
     const res = await fetch(
       `${API_URL}/public/landing/${encodeURIComponent(slug)}/blog/${encodeURIComponent(postSlug)}`,
-      { headers: internalApiHeaders(), next: { revalidate: 60 } },
+      // Sin caché: Next solo guarda las respuestas 200, así que una entrada
+      // despublicada o con otra dirección seguiría saliendo (sin el 404 ni el
+      // 308) en las direcciones ya visitadas (como las landings de promoción).
+      { headers: internalApiHeaders(), cache: 'no-store' },
     );
     if (res.status === 404) {
       const body = (await res.json().catch(() => null)) as {
@@ -62,7 +66,7 @@ async function lookupBlogPost(
         : null;
     }
     if (!res.ok) throw new ApiUnavailableError(res.status);
-    return (await res.json()) as PublicBlogPostDto;
+    return await withSubdomainHost(slug, (await res.json()) as PublicBlogPostDto);
   } catch (err) {
     // Caído o sin respuesta: error (5xx), no «no existe» (404), para que los
     // buscadores no den de baja la web por una caída.
@@ -103,16 +107,25 @@ export async function buildBlogListMetadata(
 ): Promise<Metadata> {
   const data = await getBlogList(slug);
   if (!data) return tenantNotFoundMetadata(slug, locale);
-  const title = `Blog · ${data.tenantName}`;
-  const description =
+  const title =
     locale === 'en'
-      ? `Storage tips and news from ${data.tenantName}.`
-      : `Consejos y novedades sobre trasteros de ${data.tenantName}.`;
+      ? fitTitle([`Storage tips and news · ${data.tenantName} blog`, `${data.tenantName} blog`])
+      : fitTitle([
+          `Consejos y novedades sobre trasteros · Blog de ${data.tenantName}`,
+          `Blog de ${data.tenantName}`,
+        ]);
+  const description = fitDescription(
+    locale === 'en'
+      ? `Tips for choosing the right storage unit size, packing and storing your things, and news from ${data.tenantName}.`
+      : `Consejos para elegir el tamaño de trastero, guardar bien tus cosas y aprovechar el espacio, y novedades de ${data.tenantName}.`,
+  );
+  const alternates = listLanguageLinks(data, slug, locale);
+  const share = await tenantShareImages(slug);
   return {
     // Sin la plantilla «· TrasterOS» del layout raíz: es la web del tenant.
     title: { absolute: title },
     description,
-    alternates: listLanguageLinks(data, slug, locale),
+    alternates,
     robots: await tenantRobots(slug, true, subdomain),
     openGraph: {
       title,
@@ -120,9 +133,10 @@ export async function buildBlogListMetadata(
       type: 'website',
       siteName: data.tenantName,
       locale: locale === 'en' ? 'en_GB' : 'es_ES',
-      ...(await tenantShareImages(slug)),
+      url: alternates.canonical,
+      ...share,
     },
-    twitter: { card: 'summary_large_image', title, description },
+    twitter: { card: 'summary_large_image', title, description, ...share },
   };
 }
 
@@ -162,28 +176,33 @@ export async function buildBlogPostMetadata(
   const fallback = p.coverImageUrl ? {} : await tenantShareImages(slug);
   const title = p.seoTitle || `${p.title} · ${data.tenantName}`;
   const description = p.seoDescription || p.excerpt || `${p.title} · ${data.tenantName}`;
+  const alternates = postLanguageLinks(data, slug, postSlug, locale);
+  const images = p.coverImageUrl
+    ? { images: [{ url: p.coverImageUrl, alt: p.coverImageAlt }] }
+    : fallback;
   return {
     // Sin la plantilla «· TrasterOS» del layout raíz: es la web del tenant.
     title: { absolute: title },
     description,
-    alternates: postLanguageLinks(data, slug, postSlug, locale),
+    alternates,
     robots: await tenantRobots(slug, true, subdomain),
     openGraph: {
       title,
       description,
       type: 'article',
       siteName: data.tenantName,
-      locale: locale === 'en' ? 'en_GB' : 'es_ES',
-      ...(p.coverImageUrl
-        ? { images: [{ url: p.coverImageUrl, alt: p.coverImageAlt }] }
-        : fallback),
+      // El texto de la entrada está en español también en `/l/en/blog/…` (D6).
+      locale: 'es_ES',
+      url: alternates.canonical,
+      ...images,
       publishedTime: p.publishedAt,
       modifiedTime: p.updatedAt,
     },
     twitter: {
-      card: p.coverImageUrl || fallback.images ? 'summary_large_image' : 'summary',
+      card: 'images' in images && images.images ? 'summary_large_image' : 'summary',
       title,
       description,
+      ...images,
     },
   };
 }
@@ -249,7 +268,13 @@ export async function BlogPostPageBody({
         googleAnalyticsId={data.googleAnalyticsId}
         languageHrefBuilder={(l) => blogPostHref(slug, postSlug, l, data.customDomain)}
       >
-        <BlogPostBody data={data} slug={slug} locale={locale} landing={landing} />
+        {/* Sin el texto de las páginas de zona: no hace falta en el navegador. */}
+        <BlogPostBody
+          data={data}
+          slug={slug}
+          locale={locale}
+          landing={landing ? { ...landing, areaPages: [] } : null}
+        />
       </TenantSiteChrome>
     </NextIntlClientProvider>
   );

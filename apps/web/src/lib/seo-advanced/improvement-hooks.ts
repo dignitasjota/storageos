@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type { SistrixScope } from './sistrix-hooks';
 import type {
+  AcceptSeoSuggestedUrlsInput,
   BatchUpdateSeoKeywordsInput,
   ProbeSistrixApiInput,
   SeoAnnotationProposalsDto,
@@ -266,10 +267,10 @@ export function useKeywordBatch(scope: ImprovementScope) {
     onSuccess: refresh,
   });
   const acceptUrls = useMutation({
-    mutationFn: () =>
+    mutationFn: (input: AcceptSeoSuggestedUrlsInput) =>
       fetcher<SeoBatchResultDto>(`${base}/keywords-batch/accept-suggested-urls`, {
         method: 'POST',
-        json: {},
+        json: input,
       }),
     onSuccess: refresh,
   });

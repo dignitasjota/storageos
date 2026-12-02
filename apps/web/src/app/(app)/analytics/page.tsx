@@ -77,6 +77,7 @@ import type {
 
 import { FeatureGate } from '@/components/auth/feature-gate';
 import { useConfirm } from '@/components/confirm-provider';
+import { CustomDomainNotice } from '@/components/seo/custom-domain-notice';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -1973,6 +1974,7 @@ function SeoChecklistPanel() {
     <QueryState query={checklist}>
       {(d) => (
         <div className="space-y-4">
+          <CustomDomainNotice what="Lo que mejores aquí" />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">

@@ -3955,3 +3955,30 @@ Rutas del tenant bajo `/seo-advanced` (lectura `analytics:read`, escritura `sett
 - `GET /admin/subdomains/:tenantId/check` (cualquier rol, solo lectura) → `{ host, ok, status, detail }`. En tests no sale a la red (`nodns` en el identificador simula «sin configurar»).
 - `PUT /admin/subdomains/:tenantId {ready}` (_superadmin_) → `{ ok: true }`. Marca el subdominio como creado (`subdomain_ready_at`) o lo devuelve a pendiente; auditado en `audit_logs` y `super_admin_audit_logs` (`admin.tenant.subdomain_ready_changed`). Soporte recibe 403 `insufficient_super_admin_role`.
 - `GET /admin/today` añade `subdomainsPending` (mismo formato que `domainsReady`, con el subdominio completo como `domain`) y lo cuenta en «por crear».
+
+### Webs: arreglos de la segunda revisión del SEO (2026-12-02)
+
+Detalle y despliegue en `docs/DEPLOYMENT.md §238`.
+
+- `GET /public/landing/resolve-subdomain?slug=` añade `ready` (`subdomain_ready_at` no nulo). El middleware solo redirige `trasteros.pro/s/<slug>` al subdominio con `ready: true`; un API anterior sin el campo cuenta como `false`. Añade también `replacedFacilities` (`{ <publicSlug>: 'trasteros-en-<ciudad>' }`, los locales cuya ficha sustituye la página de su ciudad) para redirigir en un solo salto.
+- `GET /public/landing/sitemap?slug=` (opcional): solo ese negocio (el sitemap del dominio propio ya no pide el de todos).
+- `GET /public/landing/:slug/promo/:promoSlug`: una dirección que no existe (también sin Web Premium o por la dirección corta) → 404 `promo_not_found` (la web responde 404); una que existe pero no se sirve (apagada, caducada, sin Web Premium) → 404 `promo_not_available` (la web lleva a la portada).
+- `PublicBlogFacilityLinkDto.pagePath` (opcional): la ruta pública del local (la de su ciudad si la sustituye; `''` = la portada con un solo local).
+- `GET /subscription-plans/addons` (público, sin versión de permisos) → `PublicAddonCatalogDto`: complementos activos sin los internos, con el precio de hoy y `pricesIncludeVat`. Lo usan `/precios` y «En qué plan está».
+- `GET /platform-website` añade `contentUpdatedAt` (último cambio visible; el `lastmod` de la portada y `/precios`).
+- CORS: el API admite `https://<slug>.<host de WEB_BASE_URL>` de negocios que existen (caché de 5 min, como los dominios propios).
+- Pagos:
+  - `POST /portal/me/invoices/:id/redsys-redirect` admite `returnOrigin` (la web desde la que se paga: dominio propio verificado, subdominio o la plataforma; cualquier otro se ignora) y `locale` (`es|en`).
+  - `POST /portal/me/gocardless/mandate/start` admite `{ returnOrigin }`.
+  - `POST /settings/redsys/invoices/:id/redirect` (panel) vuelve a `/invoices/<id>?redsys=ok|ko`.
+  - Vuelta de Redsys a la web: `/pay/redsys/ok|ko?t=<slug>[&m=card|bizum]&c=booking|invoice&r=<16 hex>[&l=en]`, sin `Ds_*`. `c=booking` solo en el primer pago de una contratación (lo decide el API).
+- SEO Avanzado:
+  - «Probar la API» de SISTRIX (`POST /admin/seo/sistrix/api/probe`) exige `authorizedCredits` (créditos que se autoriza a gastar esa vez); se descuentan del presupuesto semanal de forma atómica y ya no hace falta «Continuar por API».
+  - `PATCH keywords-batch`: `targetUrl` (ruta `/…` o `https://…`; `''` la quita) e `intent` se validan (400 con mensaje).
+  - `POST keywords-batch/accept-suggested-urls {ids?, days?, domainId?}`: acepta solo las propuestas que se ven.
+  - `POST sistrix-imports` con la conexión de SISTRIX de la plataforma → 400 `seo_csv_platform_pool`.
+  - «Enviármelo ahora» de los informes: máx. 3 por hora (429).
+  - `SeoWorkspaceDto.hasCustomDomain`: sin dominio propio, el proyecto nace sin dominio principal (no se propone `/s/<slug>`).
+  - Cursor o dominio repetido en las consultas → 400 `invalid_query` (antes 500).
+  - Notificaciones nuevas del negocio: `seo.auto_start` y `seo.domain_released`.
+- GA4: guardar un ID de medición que ya usa otro negocio (`PATCH /settings/tenant/branding {googleAnalyticsId}`) ya no da 400 `ga4_measurement_id_taken`; la conexión de la propiedad responde 400 `ga4_measurement_id_shared`.

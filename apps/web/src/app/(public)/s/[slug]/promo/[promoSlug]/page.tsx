@@ -1,5 +1,5 @@
 import { headers } from 'next/headers';
-import { permanentRedirect, redirect } from 'next/navigation';
+import { notFound, permanentRedirect, redirect } from 'next/navigation';
 
 import { buildPromoMetadata, lookupPromo, movedPromoHref, PromoPageView } from '../promo-page';
 
@@ -25,7 +25,7 @@ export async function generateMetadata({ params, searchParams }: Params): Promis
 
 /**
  * Landing de promoción (`/promo/<nombre>` en el dominio propio, o
- * `/s/<slug>/promo/<nombre>`). Apagada, caducada o inexistente → la web normal.
+ * `/s/<slug>/promo/<nombre>`). Apagada o caducada → la web normal; inexistente → 404.
  */
 export default async function PromoPage({ params, searchParams }: Params) {
   const { slug, promoSlug } = await params;
@@ -36,7 +36,10 @@ export default async function PromoPage({ params, searchParams }: Params) {
   if (found && 'movedTo' in found) {
     permanentRedirect(movedPromoHref(slug, found, onCustomDomain, search));
   }
-  if (!found || 'gone' in found) {
+  // Nunca existió: 404 (un 307 a la portada es un 404 encubierto para Google).
+  if (!found) notFound();
+  // Existió pero ya no se sirve (apagada, caducada, sin Web Premium): la portada.
+  if ('gone' in found) {
     redirect(onCustomDomain ? '/' : `/s/${slug}`);
   }
   return <PromoPageView data={found.page} />;

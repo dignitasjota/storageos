@@ -62,18 +62,18 @@ export function isNoindexPath(pathname: string): boolean {
 }
 
 /**
- * `robots.txt` de la plataforma. Si la indexación de la plataforma está
- * apagada, se bloquea todo salvo las webs de los tenants (`/s/`).
+ * `robots.txt` de la plataforma. No bloquea páginas: con la indexación apagada
+ * (antes del lanzamiento) todas las páginas de TrasterOS llevan `noindex` en sus
+ * metadatos (layout público) y Google tiene que poder leerlo; un `Disallow: /`
+ * se lo impedía y las direcciones ya conocidas seguían en el índice. El
+ * argumento se conserva para no cambiar a quien lo llama.
  */
-export function platformRobotsRules(indexable: boolean): {
+export function platformRobotsRules(_indexable: boolean): {
   userAgent: string;
   allow: string[];
   disallow: string[];
 } {
-  const privateRules = [...ROBOTS_PRIVATE_PATHS];
-  return indexable
-    ? { userAgent: '*', allow: ['/', '/s/'], disallow: privateRules }
-    : { userAgent: '*', allow: ['/s/'], disallow: ['/', ...privateRules] };
+  return { userAgent: '*', allow: ['/'], disallow: [...ROBOTS_PRIVATE_PATHS] };
 }
 
 /**

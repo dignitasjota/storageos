@@ -5,6 +5,7 @@ import {
   isReservedTenantSlug,
   legacySiteRest,
   legacySiteTarget,
+  replacedFacilityPath,
   RESERVED_TENANT_SLUGS,
   subdomainRedirectTarget,
   tenantSubdomainOf,
@@ -106,6 +107,20 @@ describe('legacySiteRest y destino del 308 de /s/<slug>', () => {
     ).toEqual({ host: 'guardalo.es', path: '/precios' });
   });
 
+  it('barras repetidas o invertidas no pueden llevar a otro host', () => {
+    expect(legacySiteRest('/s/garcia//evil.example', 'garcia')).toBe('/evil.example');
+    expect(legacySiteRest('/s/garcia/\\evil.example', 'garcia')).toBe('/evil.example');
+    const target = legacySiteTarget({
+      pathname: '/s/garcia//evil.example',
+      search: '',
+      slug: 'garcia',
+      customDomain: null,
+      platformHost: PLATFORM,
+    });
+    expect(target).toEqual({ host: 'garcia.trasteros.pro', path: '/evil.example' });
+    expect(new URL(target!.path, `https://${target!.host}`).host).toBe('garcia.trasteros.pro');
+  });
+
   it('una ruta que no es de ese negocio no tiene destino', () => {
     expect(
       legacySiteTarget({
@@ -129,15 +144,15 @@ describe('legacySiteRest y destino del 308 de /s/<slug>', () => {
   });
 });
 
-describe('subdomainServesWeb (regla de decideWebIndexing)', () => {
-  it('sirve solo si la web está publicada y el negocio está activo o en prueba', () => {
+describe('subdomainServesWeb (igual que un dominio propio)', () => {
+  it('sirve si la web está publicada y el negocio no está de baja', () => {
     expect(subdomainServesWeb({ webPublished: true, status: 'active' })).toBe(true);
     expect(subdomainServesWeb({ webPublished: true, status: 'trial' })).toBe(true);
     expect(subdomainServesWeb({ webPublished: false, status: 'active' })).toBe(false);
   });
 
-  it('suspendido (a cualquier día) o dado de baja: 404', () => {
-    expect(subdomainServesWeb({ webPublished: true, status: 'suspended' })).toBe(false);
+  it('suspendido: la sigue sirviendo (la web enseña «no disponible» a los 15 días); de baja: 404', () => {
+    expect(subdomainServesWeb({ webPublished: true, status: 'suspended' })).toBe(true);
     expect(subdomainServesWeb({ webPublished: true, status: 'cancelled' })).toBe(false);
   });
 
@@ -152,5 +167,20 @@ describe('subdomainServesWeb (regla de decideWebIndexing)', () => {
       });
       expect(subdomainServesWeb({ webPublished: true, status })).toBe(live.indexable);
     }
+  });
+});
+
+describe('replacedFacilityPath (un salto a la página de la ciudad, D1)', () => {
+  const map = { mislata: 'trasteros-en-mislata' };
+  it('cambia la ficha sustituida, también en inglés', () => {
+    expect(replacedFacilityPath('/mislata', map)).toBe('/trasteros-en-mislata');
+    expect(replacedFacilityPath('/l/en/mislata', map)).toBe('/l/en/trasteros-en-mislata');
+  });
+  it('deja igual el resto', () => {
+    expect(replacedFacilityPath('/', map)).toBe('/');
+    expect(replacedFacilityPath('/paterna', map)).toBe('/paterna');
+    expect(replacedFacilityPath('/blog/mislata', map)).toBe('/blog/mislata');
+    expect(replacedFacilityPath('/mislata', undefined)).toBe('/mislata');
+    expect(replacedFacilityPath('/constructor', {})).toBe('/constructor');
   });
 });

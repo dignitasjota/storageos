@@ -8,6 +8,11 @@ export const contentType = 'image/png';
 
 // Imagen Open Graph / Twitter (1200x630) generada en el servidor, con la marca
 // TrasterOS. Se usa como preview al compartir el enlace en redes/mensajería.
+//
+// Vive en la raíz de `app/` y no en el grupo `(public)`: dentro de un grupo de
+// rutas Next le añade un sufijo (`/opengraph-image-1c1a04`) y la dirección fija
+// `/opengraph-image` que declaran las páginas interiores daba 404 (SEO rev. 2,
+// M1). Las webs de los negocios tienen la suya en `s/[slug]`, que manda.
 export default async function OpengraphImage() {
   // Imagen subida en panel admin → Web de TrasterOS → SEO (si la hay).
   const { seo } = await fetchPlatformWebsite();

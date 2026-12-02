@@ -126,6 +126,9 @@ describe('SEO Avanzado: dominio secundario, Excel históricos y panel (e2e)', ()
     const other = await registerVerifiedUser(app, 'seopanelb');
     b = { Authorization: `Bearer ${other.accessToken}` };
     await setTenantFeatureOverride(other.slug, 'seo_advanced', true);
+    // Sin dominio propio el proyecto nace sin principal (la dirección en la
+    // plataforma solo redirige): B tiene el suyo.
+    await setVerifiedCustomDomain(other.slug, `tienda.${other.slug}.es`);
     await http().post('/seo-advanced/project').set(b).send({});
 
     await waitIdle({ tenantId: null, projectId: platformProject });

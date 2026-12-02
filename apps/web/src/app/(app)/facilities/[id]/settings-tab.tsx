@@ -26,6 +26,7 @@ import type {
   Weekday,
 } from '@storageos/shared';
 
+import { UnknownVariablesWarning } from '@/app/(app)/settings/web/unknown-variables-warning';
 import { useConfirm } from '@/components/confirm-provider';
 import { DateSelect } from '@/components/month-year-select';
 import { SeoVariablesHelp } from '@/components/seo/seo-variables-help';
@@ -139,6 +140,7 @@ function SeoCard({ facility }: { facility: FacilityDto }) {
             onChange={(e) => setDescription(e.target.value)}
           />
         </div>
+        <UnknownVariablesWarning texts={[title, description]} />
         <SeoVariablesHelp />
         <Button onClick={save} disabled={update.isPending || !dirty}>
           {update.isPending ? 'Guardando...' : 'Guardar'}

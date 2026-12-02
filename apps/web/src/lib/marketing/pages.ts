@@ -24,6 +24,12 @@ export interface MarketingSection {
 export interface MarketingPage {
   slug: string;
   kind: 'feature' | 'solution';
+  /**
+   * Día en que cambió el texto de la página (`AAAA-MM-DD`): su `lastmod` en el
+   * sitemap. **Cámbialo al tocar sus textos**, no en cada despliegue (Google
+   * deja de fiarse de un `lastmod` que cambia sin que cambie la página).
+   */
+  updatedOn: string;
   /** Nombre corto para menús y tarjetas. */
   navTitle: string;
   /** Una frase para tarjetas y enlaces. */
@@ -58,9 +64,34 @@ export interface MarketingPage {
   };
 }
 
+/**
+ * Marca en una respuesta de las preguntas frecuentes que se sustituye por el
+ * límite de locales de cada plan, sacado del catálogo (nunca un número fijo).
+ */
+export const LOCALS_LIMIT_TOKEN = '{limiteLocales}';
+
+/**
+ * Día en que cambió el texto (en el código) de las páginas que no son de
+ * funcionalidad ni de solución: su `lastmod` en el sitemap, junto a lo que se
+ * guarda en el panel. **Cámbialo al tocar su texto**, no en cada despliegue.
+ */
+export const PLATFORM_PAGES_UPDATED_ON = {
+  /** Portada (textos de `messages/es.json` → `landing`). */
+  home: '2026-12-02',
+  /** `/precios`. */
+  prices: '2026-12-02',
+  /** `/funcionalidades` y `/soluciones` (sin contar sus páginas). */
+  indexes: '2026-12-02',
+  /** `/calculadora-rentabilidad-trasteros`. */
+  calculator: '2026-12-02',
+  /** `/blog` (sin contar las entradas). */
+  blog: '2026-11-30',
+} as const;
+
 export const FEATURE_PAGES: MarketingPage[] = [
   {
     slug: 'facturacion-veri-factu',
+    updatedOn: '2026-12-02',
     kind: 'feature',
     navTitle: 'Facturación Veri*Factu',
     summary: 'Facturas mensuales automáticas, conformes a Veri*Factu y listas para tu asesoría.',
@@ -80,7 +111,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
         title: 'Facturas recurrentes sin hojas de cálculo',
         text: 'Cada [contrato](/funcionalidades/contratos-firma-electronica) genera su factura del mes con el alquiler, el seguro si lo tiene y los descuentos o meses gratis pactados. La primera factura se prorratea según el día de entrada y los pagos de varios meses por adelantado se facturan de una vez.',
         points: [
-          'Emisión automática el día que elijas, o revisión previa de los borradores',
+          'Emisión automática de las facturas del mes, o revisión previa de los borradores',
           'Series de facturación propias y numeración correlativa por año',
           'Facturas simplificadas para ventas en el mostrador',
           'Recargo por mora pactado como factura aparte',
@@ -130,12 +161,13 @@ export const FEATURE_PAGES: MarketingPage[] = [
   },
   {
     slug: 'cobros-sepa-tarjeta-bizum',
+    updatedOn: '2026-12-02',
     kind: 'feature',
     navTitle: 'Cobros: SEPA, tarjeta y Bizum',
     summary: 'Cobra las cuotas solas por domiciliación, tarjeta guardada o Bizum.',
     metaTitle: 'Cobros de trasteros por SEPA, tarjeta y Bizum | TrasterOS',
     metaDescription:
-      'Cobra las cuotas de tus trasteros de forma automática: domiciliación SEPA, tarjeta guardada, Bizum y reintentos de cobro. La conciliación bancaria Norma 43 va en los planes Pro y Administrador o como complemento.',
+      'Cobra las cuotas de tus trasteros de forma automática: tarjeta guardada, Bizum, reintentos de cobro y domiciliación SEPA (en Pro y Administrador o como extra).',
     h1: 'Cobros automáticos para tus trasteros: domiciliación SEPA, tarjeta y Bizum',
     lead: 'El recibo que sale solo es el que no se olvida. Elige cómo cobrar a cada inquilino y deja que el sistema cobre, reintente y te avise solo cuando algo falla.',
     highlights: [
@@ -198,6 +230,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
   },
   {
     slug: 'control-de-accesos',
+    updatedOn: '2026-12-01',
     kind: 'feature',
     navTitle: 'Control de accesos',
     summary: 'PIN, tarjeta, QR o móvil, con horarios y corte automático por impago.',
@@ -265,6 +298,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
   },
   {
     slug: 'reserva-online',
+    updatedOn: '2026-12-01',
     kind: 'feature',
     navTitle: 'Reserva y contratación online',
     summary: 'El cliente elige su trastero, firma y paga online, sin que intervengas.',
@@ -318,6 +352,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
   },
   {
     slug: 'contratos-firma-electronica',
+    updatedOn: '2026-12-01',
     kind: 'feature',
     navTitle: 'Contratos y firma electrónica',
     summary: 'Contratos con tus condiciones, firmados por enlace o en el local.',
@@ -373,6 +408,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
   },
   {
     slug: 'gestion-de-impagos',
+    updatedOn: '2026-12-01',
     kind: 'feature',
     navTitle: 'Gestión de impagos',
     summary: 'Avisos, reintentos, corte de acceso y expedientes, con un calendario claro.',
@@ -427,6 +463,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
   },
   {
     slug: 'web-y-seo-local',
+    updatedOn: '2026-12-02',
     kind: 'feature',
     navTitle: 'Web y SEO local',
     summary: 'Una web para tu negocio con una página optimizada por local y ciudad.',
@@ -439,7 +476,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
       'Página por local y por ciudad, con datos estructurados',
       'Precios y disponibilidad reales, con reserva online',
       'Plantillas de diseño y tu dominio propio*',
-      'Blog, landings de promoción y chat*',
+      'Blog, landings de promoción, chat con IA y WhatsApp*',
     ],
     sections: [
       {
@@ -457,13 +494,13 @@ export const FEATURE_PAGES: MarketingPage[] = [
       },
       {
         title: 'Para captar más*',
-        text: 'Escribe entradas en el blog, crea landings para tus promociones con su cupón y mide de dónde llega cada visita y cada reserva. Un asistente en la web responde las dudas de tus visitantes con tus datos.',
+        text: 'Escribe entradas en el blog, crea landings para tus promociones con su cupón y mide de dónde llega cada visita y cada reserva. Un asistente con inteligencia artificial responde en la web las dudas de tus visitantes con tus datos, y con WhatsApp Business te escriben por WhatsApp desde la web y respondes desde el panel.',
       },
     ],
     faqs: [
       {
         q: '¿Qué incluye cada plan y qué es un complemento?',
-        a: 'Cada local, con su página, sus precios y su reserva online, va en todos los planes. Las plantillas, el blog, las landings de promoción, el dominio propio y las páginas de zona son complementos de pago aparte.',
+        a: 'Cada local, con su página, sus precios y su reserva online, va en todos los planes. Las plantillas, el blog, las landings de promoción y las páginas de zona son complementos de pago aparte. El dominio propio y el chat con IA van incluidos en los planes Pro y Administrador, y en los demás son complementos.',
       },
       {
         q: '¿Necesito saber de diseño o de SEO?',
@@ -485,11 +522,12 @@ export const FEATURE_PAGES: MarketingPage[] = [
     plans: {
       base: true,
       baseLabel: 'Web con una página por local, precios y reserva online',
-      features: ['web_premium', 'custom_domain', 'local_seo', 'whatsapp_business'],
+      features: ['web_premium', 'custom_domain', 'local_seo', 'ai_assistant', 'whatsapp_business'],
     },
   },
   {
     slug: 'portal-del-inquilino',
+    updatedOn: '2026-12-01',
     kind: 'feature',
     navTitle: 'Área de clientes (app)',
     summary: 'Tus inquilinos pagan, abren la puerta y hacen gestiones desde el móvil.',
@@ -539,6 +577,7 @@ export const FEATURE_PAGES: MarketingPage[] = [
   },
   {
     slug: 'plano-de-trasteros',
+    updatedOn: '2026-12-02',
     kind: 'feature',
     navTitle: 'Plano y ocupación',
     summary: 'Tus locales en un plano interactivo con el estado y el precio de cada trastero.',
@@ -574,18 +613,20 @@ export const FEATURE_PAGES: MarketingPage[] = [
       },
       {
         q: '¿Puedo tener varios locales?',
-        a: 'Sí, cada uno con sus plantas, tamaños y precios, y usuarios que solo ven los locales que les asignes.',
+        // `{limiteLocales}`: cuántos admite cada plan, del catálogo (`resolveMarketingFaqs`).
+        a: 'Sí, cada uno con sus plantas, tamaños y precios, y usuarios que solo ven los locales que les asignes. {limiteLocales}',
       },
     ],
     related: ['web-y-seo-local', 'facturacion-veri-factu', 'reserva-online'],
     shot: 'plan',
-    plans: { base: true },
+    plans: { base: true, localsLimit: true },
   },
 ];
 
 export const SOLUTION_PAGES: MarketingPage[] = [
   {
     slug: 'operadores-self-storage',
+    updatedOn: '2026-12-01',
     kind: 'solution',
     navTitle: 'Operadores de self-storage',
     summary: 'Uno o varios locales propios, con cobros y accesos automáticos.',
@@ -635,10 +676,11 @@ export const SOLUTION_PAGES: MarketingPage[] = [
   },
   {
     slug: 'administradores-de-trasteros',
+    updatedOn: '2026-12-02',
     kind: 'solution',
     navTitle: 'Administradores de cartera',
     summary: 'Locales de varios propietarios, con su facturación y su liquidación.',
-    metaTitle: 'Software para administrar trasteros de varios propietarios | TrasterOS',
+    metaTitle: 'Gestión de trasteros de varios propietarios | TrasterOS',
     metaDescription:
       'Gestiona trasteros de varios propietarios: facturas a nombre de cada uno con Veri*Factu, liquidaciones mensuales con honorarios y fiscalidad por emisor.',
     h1: 'Software para administradores de trasteros de varios propietarios',
@@ -681,6 +723,7 @@ export const SOLUTION_PAGES: MarketingPage[] = [
   },
   {
     slug: 'trasteros-y-viviendas',
+    updatedOn: '2026-12-01',
     kind: 'solution',
     navTitle: 'Trasteros y viviendas',
     summary: 'Alquila viviendas junto a tus trasteros, con su contrato y su fianza.',

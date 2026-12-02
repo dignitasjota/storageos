@@ -183,6 +183,29 @@ describe('canibalización', () => {
     expect(c!.switches).toBe(0);
   });
 
+  it('con 1-3 impresiones al día, dos páginas que conviven no son un conflicto alto', () => {
+    // 2 contra 1 es ruido, no una alternancia de Google.
+    const rows: SeoDailyPageRow[] = [];
+    for (let k = 1; k <= 28; k++) {
+      const aWins = k % 2 === 1;
+      rows.push({ date: d(k), page: `${BASE}/a`, clicks: 0, impressions: aWins ? 2 : 1 });
+      rows.push({ date: d(k), page: `${BASE}/b`, clicks: 0, impressions: aWins ? 1 : 3 });
+    }
+    const c = analyzeSeoCannibalization({
+      query: 'trasteros mislata',
+      brandTerms: [],
+      pages: [
+        { page: `${BASE}/a`, clicks: 2, impressions: 42, position: 5 },
+        { page: `${BASE}/b`, clicks: 2, impressions: 56, position: 7 },
+      ],
+      daily: rows,
+      targetUrl: null,
+      thresholds: T,
+    });
+    expect(c?.kind).not.toBe('conflict');
+    expect(c?.switches ?? 0).toBe(0);
+  });
+
   it('dos páginas que se reparten sin alternarse: reparto (no conflicto)', () => {
     const c = analyzeSeoCannibalization({
       query: 'guardamuebles valencia',
@@ -319,6 +342,7 @@ describe('reglas de indexación', () => {
     expect(seoDiagnosticSettingsOf({}).customIndexRules).toBe(false);
     const s = seoDiagnosticSettingsOf({
       indexRules: ['/x'],
+      indexRulesBase: [...SEO_DEFAULT_INDEX_RULES],
       cannibalization: { periodDays: 90, minSecondShare: 9 },
     });
     expect(s.indexRules).toEqual(['/x']);
@@ -446,5 +470,25 @@ describe('canibalización: portada y versiones de idioma', () => {
     expect(c).not.toBeNull();
     expect(c!.reason).toContain('versiones de idioma');
     expect(c!.action).toContain('hreflang');
+  });
+});
+
+describe('reglas de indexación propias y reglas nuevas por defecto', () => {
+  it('las nuevas por defecto entran en las propias; las quitadas a propósito, no', () => {
+    const removed = SEO_DEFAULT_INDEX_RULES[0]!;
+    const newer = SEO_DEFAULT_INDEX_RULES[SEO_DEFAULT_INDEX_RULES.length - 1]!;
+    const base = SEO_DEFAULT_INDEX_RULES.filter((r) => r !== newer);
+    const own = ['/mio', ...base.filter((r) => r !== removed)];
+    const s = seoDiagnosticSettingsOf({ indexRules: own, indexRulesBase: base });
+    expect(s.indexRules).toContain(newer);
+    expect(s.indexRules).not.toContain(removed);
+    expect(s.indexRules).toContain('/mio');
+  });
+
+  it('sin foto (guardadas antes): se añaden las de acceso y privadas', () => {
+    const s = seoDiagnosticSettingsOf({ indexRules: ['/mio'] });
+    expect(s.indexRules).toContain('/mio');
+    expect(s.indexRules.some((r) => seoIndexRuleCategory(r) === 'login')).toBe(true);
+    expect(s.indexRules.some((r) => seoIndexRuleCategory(r) === 'params')).toBe(false);
   });
 });

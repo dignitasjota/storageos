@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { Prisma } from '@storageos/database';
+import { Prisma, type PlatformWebsite } from '@storageos/database';
 import {
   DEFAULT_LEGAL_DOCUMENTS,
   DEFAULT_PLATFORM_HOME_TEXTS,
@@ -65,6 +65,7 @@ export class PlatformService {
     const legalName = clean(billing?.legalName);
     return {
       updatedAt: row?.updatedAt.toISOString() ?? null,
+      contentUpdatedAt: row?.contentUpdatedAt?.toISOString() ?? null,
       // Solo lo que ya es público en el aviso legal; sin nombre legal, nada.
       organization: legalName
         ? {
@@ -77,18 +78,7 @@ export class PlatformService {
         : null,
       logoUrl: row?.logoKey ? this.files.buildPublicUrl('public', row.logoKey) : null,
       // Sin email de destino el formulario no se muestra (los mensajes no llegarían).
-      contactForm:
-        row?.contactEnabled && row.contactEmail
-          ? {
-              title: row.contactTitle,
-              subtitle: row.contactSubtitle,
-              showPhone: row.contactShowPhone,
-              requirePhone: row.contactShowPhone && row.contactRequirePhone,
-              showCompany: row.contactShowCompany,
-              showUnits: row.contactShowUnits,
-              showProfile: row.contactShowProfile,
-            }
-          : null,
+      contactForm: PlatformService.publicContactForm(row),
       footer: PlatformService.parseFooter(row?.footer),
       seo: {
         ...PlatformService.parseSeo(row?.seo),
@@ -141,6 +131,81 @@ export class PlatformService {
     } else {
       await this.admin.platformWebsite.create({ data: data as Prisma.PlatformWebsiteCreateInput });
     }
+    await this.syncContentUpdatedAt(existing);
+  }
+
+  /** Formulario de contacto tal como lo ve la web; null si no se enseña. */
+  private static publicContactForm(
+    row: PlatformWebsite | null | undefined,
+  ): PlatformWebsiteDto['contactForm'] {
+    // Sin email de destino el formulario no se muestra (los mensajes no llegarían).
+    return row?.contactEnabled && row.contactEmail
+      ? {
+          title: row.contactTitle,
+          subtitle: row.contactSubtitle,
+          showPhone: row.contactShowPhone,
+          requirePhone: row.contactShowPhone && row.contactRequirePhone,
+          showCompany: row.contactShowCompany,
+          showUnits: row.contactShowUnits,
+          showProfile: row.contactShowProfile,
+        }
+      : null;
+  }
+
+  /**
+   * Lo que se ve en la web de esta fila: logo, imagen para redes, pie, textos
+   * de la portada, título, descripción, nombre e indexación, y el formulario de
+   * contacto. Fuera, lo que no se ve (ID de GA4, códigos de verificación, email
+   * de destino del formulario): guardarlo no es un cambio de la web.
+   */
+  static visibleWebsite(row: PlatformWebsite | null | undefined): string {
+    const seo = PlatformService.parseSeo(row?.seo);
+    return JSON.stringify({
+      logo: row?.logoKey ?? null,
+      og: row?.ogImageKey ?? null,
+      footer: PlatformService.parseFooter(row?.footer),
+      home: PlatformService.parseHome(row?.home),
+      seo: {
+        title: seo.title,
+        description: seo.description,
+        organizationName: seo.organizationName,
+        indexable: seo.indexable,
+      },
+      contact: PlatformService.publicContactForm(row),
+    });
+  }
+
+  /**
+   * Tras guardar algo de la web: si cambió lo que se ve, apunta la fecha
+   * (`content_updated_at`, el `lastmod` de la portada en el sitemap). Así un
+   * guardado de ajustes invisibles no mueve la fecha (SEO rev. 2, M2).
+   */
+  async syncContentUpdatedAt(before: PlatformWebsite | null): Promise<void> {
+    const after = await this.admin.platformWebsite.findFirst();
+    if (!after) return;
+    if (
+      before &&
+      PlatformService.visibleWebsite(before) === PlatformService.visibleWebsite(after)
+    ) {
+      return;
+    }
+    await this.admin.platformWebsite.update({
+      where: { id: after.id },
+      data: { contentUpdatedAt: new Date() },
+    });
+  }
+
+  /** Un cambio visible fuera de esta fila (la oferta fundador): mueve la fecha. */
+  private async touchWebsiteContent(): Promise<void> {
+    const row = await this.admin.platformWebsite.findFirst();
+    if (row) {
+      await this.admin.platformWebsite.update({
+        where: { id: row.id },
+        data: { contentUpdatedAt: new Date() },
+      });
+    } else {
+      await this.admin.platformWebsite.create({ data: { contentUpdatedAt: new Date() } });
+    }
   }
 
   /** El pie guardado si es válido; si no (o no hay), el de por defecto. */
@@ -151,13 +216,7 @@ export class PlatformService {
   }
 
   async updateFooter(input: UpdatePlatformFooterInput): Promise<PlatformWebsiteDto> {
-    const footer = input as unknown as Prisma.InputJsonValue;
-    const existing = await this.admin.platformWebsite.findFirst();
-    if (existing) {
-      await this.admin.platformWebsite.update({ where: { id: existing.id }, data: { footer } });
-    } else {
-      await this.admin.platformWebsite.create({ data: { footer } });
-    }
+    await this.upsertWebsite({ footer: input as unknown as Prisma.InputJsonValue });
     return this.getWebsite();
   }
 
@@ -317,6 +376,10 @@ export class PlatformService {
     const row = existing
       ? await this.admin.platformFounderOffer.update({ where: { id: existing.id }, data: input })
       : await this.admin.platformFounderOffer.create({ data: input });
+    // La oferta se ve en la portada y en /precios cuando está activada.
+    const visible = (r: typeof row | null) =>
+      JSON.stringify(r?.enabled ? toFounderOfferDto(r) : null);
+    if (visible(existing) !== visible(row)) await this.touchWebsiteContent();
     return toFounderOfferDto(row);
   }
 

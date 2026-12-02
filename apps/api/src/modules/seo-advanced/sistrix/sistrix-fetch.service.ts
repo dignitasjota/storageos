@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import {
   madridToday,
+  sistrixNextWeekAt,
   sistrixQuotaResetAt,
   type SeoProviderKey,
   type SeoSistrixRoutingDto,
@@ -13,6 +14,7 @@ import { decideSistrixRoute, type RouteDecision } from '../providers/seo-provide
 
 import { type SeoPool, SistrixConnectionsService } from './sistrix-connections.service';
 import {
+  SistrixBudgetError,
   SistrixDataError,
   SistrixNotConnectedError,
   SistrixTransientError,
@@ -257,6 +259,10 @@ export class SistrixFetchService {
         result = await provider.query(ctx.pool, q);
       } catch (err) {
         const durationMs = Date.now() - started;
+        // La consulta de pago no cabía en el presupuesto (otro proceso lo gastó antes).
+        if (err instanceof SistrixBudgetError) {
+          return { kind: 'wait', reason: 'api_budget', until: sistrixNextWeekAt() };
+        }
         if (err instanceof SistrixNotConnectedError) {
           return {
             kind: 'wait',
@@ -326,8 +332,9 @@ export class SistrixFetchService {
           await this.markQuota();
           continue;
         }
-        // La API también tiene su tope: se espera a la próxima semana.
-        return { kind: 'wait', reason: 'api_budget', until: null };
+        // La API también tiene su tope: se espera a la próxima semana (antes, sin
+        // fecha, se reencolaba cada hora).
+        return { kind: 'wait', reason: 'api_budget', until: sistrixNextWeekAt() };
       }
       if (out.kind === 'error') {
         await this.log(ctx, {

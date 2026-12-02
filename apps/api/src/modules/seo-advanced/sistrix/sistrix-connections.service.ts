@@ -119,6 +119,48 @@ export class SistrixConnectionsService {
   }
 
   /**
+   * Reserva ANTES de una consulta de pago lo que puede costar, solo si cabe en
+   * el presupuesto de la semana (comprobación y apunte en una sola sentencia:
+   * dos procesos a la vez no se pasan del tope). Si la consulta no llega a
+   * contestar (tiempo agotado), lo reservado se queda apuntado: SISTRIX puede
+   * haberla cobrado. `false` = no cabe.
+   */
+  async reserveSpent(connId: string, credits: number, now = new Date()): Promise<boolean> {
+    if (credits <= 0) return true;
+    const week = sistrixWeekStart(now);
+    const n = await this.admin.$executeRaw`
+      UPDATE "seo_provider_connections"
+         SET "week_spent" = CASE WHEN "week_start" = ${week}::date THEN "week_spent" + ${credits} ELSE ${credits} END,
+             "week_start" = ${week}::date,
+             "updated_at" = now()
+       WHERE "id" = ${connId}::uuid
+         AND (CASE WHEN "week_start" = ${week}::date THEN "week_spent" ELSE 0 END) + ${credits} <= "weekly_budget"`;
+    return n > 0;
+  }
+
+  /** Ajusta lo reservado con lo que de verdad cobró SISTRIX (puede ser menos o más). */
+  async settleSpent(
+    connId: string,
+    reserved: number,
+    actual: number,
+    now = new Date(),
+  ): Promise<void> {
+    const diff = actual - reserved;
+    const week = sistrixWeekStart(now);
+    if (diff !== 0) {
+      await this.admin.$executeRaw`
+        UPDATE "seo_provider_connections"
+           SET "week_spent" = GREATEST(0, CASE WHEN "week_start" = ${week}::date THEN "week_spent" + ${diff} ELSE ${Math.max(0, actual)} END),
+               "week_start" = ${week}::date,
+               "updated_at" = now()
+         WHERE "id" = ${connId}::uuid`;
+    }
+    await this.warnBudget(connId, week).catch((err: unknown) =>
+      this.logger.warn(`Aviso del presupuesto de SISTRIX: ${(err as Error).message}`),
+    );
+  }
+
+  /**
    * Aviso al llegar al 80 % del presupuesto semanal de la API (§16.3): uno por
    * semana y conexión (se reserva antes de avisar, sin duplicar entre réplicas).
    * A la plataforma, al super admin; a un tenant, a quien gestiona la configuración.
@@ -145,7 +187,7 @@ export class SistrixConnectionsService {
         type: 'seo.sistrix_budget',
         title: 'Queda poco presupuesto de SISTRIX esta semana',
         body,
-        link: '/seo-advanced#competencia',
+        link: '/seo-advanced?tab=competencia',
       });
       return;
     }

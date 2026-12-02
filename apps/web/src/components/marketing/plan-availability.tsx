@@ -2,6 +2,7 @@ import {
   featureAvailability,
   featureAvailabilitySentence,
   localsLimitSentence,
+  type DefaultAddon,
   type SubscriptionPlanDto,
 } from '@storageos/shared';
 import { ArrowRight } from 'lucide-react';
@@ -18,13 +19,16 @@ import type { MarketingPage } from '@/lib/marketing/pages';
 export function PlanAvailability({
   page,
   plans,
+  addons,
 }: {
   page: MarketingPage;
   plans: SubscriptionPlanDto[] | null;
+  /** Complementos del catálogo público (precio de hoy); null = los de serie. */
+  addons: DefaultAddon[] | null;
 }) {
   if (!plans || plans.length === 0) return null;
   const rows = (page.plans?.features ?? []).flatMap((f) => {
-    const a = featureAvailability(f, plans);
+    const a = addons ? featureAvailability(f, plans, addons) : featureAvailability(f, plans);
     return a ? [{ label: a.label, text: featureAvailabilitySentence(a, plans) }] : [];
   });
   const base = page.plans?.base ?? true;

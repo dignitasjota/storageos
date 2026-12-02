@@ -304,8 +304,9 @@ export function StaffVisitsNote() {
       >
         {staff ? 'Contarlas' : 'No contarlas'}
       </button>
-      . En tu dominio propio, abre tu web una vez con <code>?no_track=1</code> al final de la
-      dirección desde cada móvil u ordenador del equipo.
+      . Vale para tu web en trasteros.pro y en su subdominio. En tu dominio propio, ábrela una vez
+      desde el panel («Ver mi web») o con <code>?no_track=1</code> al final de la dirección, en cada
+      móvil u ordenador del equipo. Tampoco se mide en Google Analytics.
     </p>
   );
 }

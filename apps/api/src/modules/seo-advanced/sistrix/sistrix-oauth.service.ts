@@ -70,10 +70,21 @@ export class SistrixOAuthService {
     }
     let client = this.mcp.client(conn);
     // Se vuelve a registrar si cambió la dirección de vuelta (otro dominio del API).
-    // y cuando la conexión no está viva (un `client_id` muerto no se reutiliza).
-    if (!client || client.redirectUri !== this.redirectUri || conn.status !== 'connected') {
+    // y cuando la conexión no está viva (un `client_id` muerto no se reutiliza),
+    // salvo uno registrado hace menos de 15 minutos: un doble «Conectar» registraba
+    // dos clientes y el primer intento canjeaba con el equivocado.
+    const fresh =
+      !!client?.registeredAt && Date.now() - Date.parse(client.registeredAt) < 15 * 60_000;
+    if (
+      !client ||
+      client.redirectUri !== this.redirectUri ||
+      (conn.status !== 'connected' && !fresh)
+    ) {
       try {
-        client = await this.mcp.gateway.register(server, this.redirectUri);
+        client = {
+          ...(await this.mcp.gateway.register(server, this.redirectUri)),
+          registeredAt: new Date().toISOString(),
+        };
       } catch (err) {
         throw new BadRequestException({
           code: 'sistrix_register_failed',

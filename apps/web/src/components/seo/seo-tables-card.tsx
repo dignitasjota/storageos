@@ -46,7 +46,7 @@ import {
 } from '@/components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { formatCount, formatDate, formatNumber, formatPct } from '@/lib/format';
-import { useSeoAreas } from '@/lib/seo-advanced/improvement-hooks';
+import { useBrandSplit, useSeoAreas } from '@/lib/seo-advanced/improvement-hooks';
 import {
   seoTableCsv,
   useSeoCross,
@@ -109,6 +109,16 @@ export function SeoTablesCard({
   const [brand, setBrand] = useState<SeoBrandFilter>('all');
   const [area, setArea] = useState('');
   const areas = useSeoAreas(inspectScope ?? { kind: 'tenant' }, !!inspectScope);
+  // Sin términos de marca el filtro no tiene sentido: se desactiva.
+  const brandInfo = useBrandSplit(
+    inspectScope ?? { kind: 'tenant' },
+    { period: params.period, from: params.from, to: params.to, domainId: params.domainId },
+    !!inspectScope,
+  );
+  const noBrandTerms = brandInfo.data?.needsTerms === true;
+  useEffect(() => {
+    if (noBrandTerms && brand !== 'all') setBrand('all');
+  }, [noBrandTerms, brand]);
 
   // Se busca al dejar de escribir.
   useEffect(() => {
@@ -195,8 +205,20 @@ export function SeoTablesCard({
               aria-label="Buscar"
             />
           </div>
-          <Select value={brand} onValueChange={(v) => setBrand(v as SeoBrandFilter)}>
-            <SelectTrigger className="w-full sm:w-[170px]" aria-label="Marca">
+          <Select
+            value={brand}
+            onValueChange={(v) => setBrand(v as SeoBrandFilter)}
+            disabled={noBrandTerms}
+          >
+            <SelectTrigger
+              className="w-full sm:w-[170px]"
+              aria-label="Marca"
+              title={
+                noBrandTerms
+                  ? 'Pon antes las palabras de tu marca en «Datos del proyecto»'
+                  : undefined
+              }
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -249,7 +271,9 @@ export function SeoTablesCard({
           </div>
         ) : rows.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">
-            {search ? 'Nada coincide con la búsqueda.' : 'Sin datos en el periodo.'}
+            {search || brand !== 'all' || area
+              ? 'Nada coincide con lo que has elegido.'
+              : 'Sin datos en el periodo.'}
           </p>
         ) : (
           <>

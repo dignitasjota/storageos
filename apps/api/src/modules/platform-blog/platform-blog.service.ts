@@ -203,10 +203,16 @@ export class PlatformBlogService {
         message: 'El enlace de vista previa ha caducado o no es válido.',
       });
     }
+    const previewState = row.isPublished ? 'published' : row.publishAt ? 'scheduled' : 'draft';
     return {
       ...(await this.toPublic(row)),
+      // Programada: la fecha en que saldrá, no la de una publicación anterior
+      // (una entrada despublicada y reprogramada conserva su primera fecha).
+      ...(previewState === 'scheduled' && row.publishAt
+        ? { publishedAt: row.publishAt.toISOString() }
+        : {}),
       preview: true,
-      previewState: row.isPublished ? 'published' : row.publishAt ? 'scheduled' : 'draft',
+      previewState,
     };
   }
 

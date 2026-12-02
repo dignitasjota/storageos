@@ -5,7 +5,7 @@ import {
   SEO_TABLE_CSV_MAX,
   daysBetween,
   seoChange,
-  seoAreaLikePatterns,
+  seoAreaWordRegex,
   seoBrandLikePatterns,
   seoBrandTerms,
   seoComparison,
@@ -107,6 +107,9 @@ export function queryFilterSql(
   const parts: Prisma.Sql[] = [];
   if (brand && brand !== 'all') {
     const patterns = seoBrandLikePatterns(brandTerms);
+    // Sin términos de marca ninguna búsqueda es «de marca»: «Solo de marca» da
+    // la lista vacía (antes devolvía todas) y «Sin marca», todas.
+    if (patterns.length === 0 && brand === 'brand') parts.push(Prisma.sql`AND FALSE`);
     if (patterns.length) {
       const any = Prisma.join(
         patterns.map((p) => Prisma.sql`${PLAIN_SQL(col)} LIKE ${p}`),
@@ -116,8 +119,9 @@ export function queryFilterSql(
     }
   }
   if (areaPatterns && areaPatterns.length) {
+    // La zona como palabras enteras («valencia» no casa «valenciana»).
     const any = Prisma.join(
-      areaPatterns.map((p) => Prisma.sql`${PLAIN_SQL(col)} LIKE ${p}`),
+      areaPatterns.map((p) => Prisma.sql`${PLAIN_SQL(col)} ~ ${p}`),
       ' OR ',
     );
     parts.push(Prisma.sql`AND (${any})`);
@@ -239,7 +243,14 @@ export class SeoPanelService {
     // Solo se compara si hay datos de casi todos los días de ese periodo (un hueco
     // entre lo importado y lo de la API daría una variación falsa).
     const covers = (from: string, to: string, rows: number) =>
-      seoPeriodCovered({ firstDate: bounds.first, from, to, daysWithData: rows, syncedUntil });
+      seoPeriodCovered({
+        firstDate: bounds.first,
+        from,
+        to,
+        daysWithData: rows,
+        syncedUntil,
+        syncedSince: dateOnly(domain.detailSince),
+      });
     const previous = seoComparison(
       current,
       seoTotalsFromSums(prev),
@@ -464,6 +475,7 @@ export class SeoPanelService {
         from: range.from,
         to: range.to,
         total: 0,
+        worseCount: 0,
         items: [],
         hasData: false,
       };
@@ -521,6 +533,7 @@ export class SeoPanelService {
       from: ctx.range.from,
       to: ctx.range.to,
       total: filtered.length,
+      worseCount: all.filter((r) => r.worseOnMobile).length,
       items: filtered.slice(0, Math.min(Math.max(q.limit ?? 50, 1), 200)),
       hasData: rows.length > 0,
     };
@@ -854,7 +867,7 @@ export class SeoPanelService {
       previousAvailable,
       brandTerms: project.brandTerms,
       brand: q.brand,
-      areaPatterns: q.area ? seoAreaLikePatterns(q.area) : undefined,
+      areaPatterns: q.area ? [seoAreaWordRegex(q.area)].filter((x): x is string => !!x) : undefined,
     };
   }
 

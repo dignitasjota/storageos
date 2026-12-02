@@ -3,11 +3,21 @@ import Link from 'next/link';
 
 import type { Metadata } from 'next';
 
+import { shareMetadata } from '@/lib/seo/share';
+
+const DESCRIPTION =
+  'Qué es el rastreador TrasterOS-SEO-Crawler, qué páginas visita y cómo pararlo desde robots.txt.';
+
 export const metadata: Metadata = {
   alternates: { canonical: '/rastreador' },
   title: 'Rastreador SEO de TrasterOS',
-  description:
-    'Qué es el rastreador TrasterOS-SEO-Crawler, qué páginas visita y cómo pararlo desde robots.txt.',
+  description: DESCRIPTION,
+  // Su propia `og:url` (sin ella heredaba la de la portada) y su tarjeta.
+  ...shareMetadata({
+    path: '/rastreador',
+    title: 'Rastreador SEO de TrasterOS',
+    description: DESCRIPTION,
+  }),
 };
 
 /**

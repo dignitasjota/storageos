@@ -1,8 +1,10 @@
 'use client';
 
 import {
+  SEO_API_PROBE_COST,
   SEO_API_PROBE_LABELS,
   SEO_API_PROBE_METHODS,
+  seoApiProbeByDomain,
   type SeoApiProbeMethod,
   type SeoSistrixApiDto,
 } from '@storageos/shared';
@@ -13,6 +15,7 @@ import { toast } from 'sonner';
 import { seoErrorMessage } from '../seo-errors';
 
 import { useConfirm } from '@/components/confirm-provider';
+import { SectionError } from '@/components/dashboard/section-state';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -28,17 +31,14 @@ import {
 import { formatDateTime } from '@/lib/format';
 import { useSistrixApiProbe, useSistrixApiSamples } from '@/lib/seo-advanced/improvement-hooks';
 
-const COST: Record<SeoApiProbeMethod, number> = {
-  'domain.kwcount.seo': 1,
-  'keyword.seo.metrics': 5,
-  'keyword.seo': 10,
-};
+const COST = SEO_API_PROBE_COST;
 
 /**
  * «Probar la API con una consulta» (solo la plataforma): UNA llamada real a la
  * API clásica de SISTRIX para guardar su respuesta como muestra y ver cómo
- * cuenta los créditos. Solo se ejecuta con «Continuar por API» autorizado y
- * tras confirmarlo aquí.
+ * cuenta los créditos. Tiene su propia autorización (la casilla y la
+ * confirmación): no necesita «Continuar por API», funciona con el MCP en
+ * marcha y no despierta ninguna tanda.
  */
 export function SistrixApiProbeCard({ api, canEdit }: { api: SeoSistrixApiDto; canEdit: boolean }) {
   const confirm = useConfirm();
@@ -48,7 +48,8 @@ export function SistrixApiProbeCard({ api, canEdit }: { api: SeoSistrixApiDto; c
   const [domain, setDomain] = useState('trasteros.pro');
   const [keyword, setKeyword] = useState('trasteros valencia');
   const [open, setOpen] = useState<string | null>(null);
-  const authorized = !!api.authorizedUntil && new Date(api.authorizedUntil) > new Date();
+  const [authorized, setAuthorized] = useState(false);
+  const target = (seoApiProbeByDomain(method) ? domain : keyword).trim();
 
   if (!api.hasKey || !api.enabled) return null;
 
@@ -62,8 +63,10 @@ export function SistrixApiProbeCard({ api, canEdit }: { api: SeoSistrixApiDto; c
     try {
       const res = await probe.mutateAsync({
         method,
-        ...(method === 'domain.kwcount.seo' ? { domain } : { keyword }),
+        authorizedCredits: COST[method],
+        ...(seoApiProbeByDomain(method) ? { domain: target } : { keyword: target }),
       });
+      setAuthorized(false);
       if (res.outcome === 'error') toast.error(res.message);
       else toast.success(res.message);
     } catch (err) {
@@ -78,8 +81,8 @@ export function SistrixApiProbeCard({ api, canEdit }: { api: SeoSistrixApiDto; c
           <FlaskConical className="size-4" aria-hidden /> Probar la API con una consulta
         </CardTitle>
         <CardDescription>
-          Una sola llamada real para ver la forma de la respuesta y cuántos créditos cuenta. Hay que
-          autorizar antes «Continuar por API» y confirmar aquí el gasto.
+          Una sola llamada real para ver la forma de la respuesta y cuántos créditos cuenta. Solo
+          gasta esta consulta: no hace falta «Continuar por API» y no pone en marcha ninguna tanda.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -103,25 +106,34 @@ export function SistrixApiProbeCard({ api, canEdit }: { api: SeoSistrixApiDto; c
               </div>
               <div className="space-y-1">
                 <Label htmlFor="probe-target">
-                  {method === 'domain.kwcount.seo' ? 'Dominio' : 'Búsqueda'}
+                  {seoApiProbeByDomain(method) ? 'Dominio' : 'Búsqueda'}
                 </Label>
                 <Input
                   id="probe-target"
-                  value={method === 'domain.kwcount.seo' ? domain : keyword}
+                  value={seoApiProbeByDomain(method) ? domain : keyword}
                   onChange={(e) =>
-                    method === 'domain.kwcount.seo'
+                    seoApiProbeByDomain(method)
                       ? setDomain(e.target.value)
                       : setKeyword(e.target.value)
                   }
                 />
               </div>
             </div>
-            {!authorized && (
-              <p className="text-xs text-amber-700 dark:text-amber-400">
-                Falta la autorización: pulsa antes «Continuar por API» en la conexión de SISTRIX.
-              </p>
-            )}
-            <Button size="sm" onClick={() => void run()} disabled={!authorized || probe.isPending}>
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={authorized}
+                onChange={(e) => setAuthorized(e.target.checked)}
+              />
+              Autorizo gastar hasta {COST[method]} {COST[method] === 1 ? 'crédito' : 'créditos'} de
+              la API de SISTRIX en esta consulta.
+            </label>
+            <Button
+              size="sm"
+              onClick={() => void run()}
+              disabled={!authorized || !target || probe.isPending}
+            >
               {probe.isPending && <Loader2 className="mr-1 size-4 animate-spin" aria-hidden />}
               Probar (hasta {COST[method]} {COST[method] === 1 ? 'crédito' : 'créditos'})
             </Button>
@@ -129,7 +141,11 @@ export function SistrixApiProbeCard({ api, canEdit }: { api: SeoSistrixApiDto; c
         )}
         <div className="space-y-1.5">
           <p className="text-sm font-medium">Muestras guardadas</p>
-          {(samples.data ?? []).length === 0 ? (
+          {samples.isError ? (
+            <SectionError onRetry={() => void samples.refetch()} />
+          ) : samples.isLoading ? (
+            <p className="text-sm text-muted-foreground">Cargando…</p>
+          ) : (samples.data ?? []).length === 0 ? (
             <p className="text-sm text-muted-foreground">Aún no hay ninguna.</p>
           ) : (
             <ul className="divide-y rounded-md border">

@@ -99,7 +99,7 @@
       "introSizes": "We have storage units of {sizes}.",
       "introPrice": "Storage units cost from {price} per month, VAT included.",
       "introFeatures": "What the facility offers: {features}.",
-      "introBooking": "You can book online in a few minutes, sign the contract from your phone and pay online.",
+      "introBooking": "You can book online in a few minutes and sign the contract from your phone.",
       "faqPriceQ": "How much does a storage unit cost in {place}?",
       "faqPriceA": "In {place} storage units cost from {price} per month (VAT included). The price depends on the size; you can see every size and price above.",
       "faqPriceASizes": "In {place} we have storage units of {sizes} from {price} per month (VAT included). The price depends on the size; you can see every size and price above.",
@@ -548,6 +548,7 @@
     },
     "blog": {
       "title": "Blog",
+      "titleOf": "{tenantName} blog",
       "subtitle": "Tips and news from {tenantName}.",
       "empty": "No posts published yet.",
       "readMore": "Read more",
@@ -970,6 +971,9 @@
       "acceptAll": "Accept all",
       "privacyPolicy": "privacy policy",
       "areasLabel": "Areas",
+      "pagesLabel": "Pages",
+      "pricesPage": "Prices",
+      "contactPage": "Contact",
       "measurementTitle": "Measuring your visits",
       "measurementOn": "We currently count your visits anonymously (no third-party cookies or personal data) to see how the website is used.",
       "measurementOff": "We do not count your visits in this browser.",
@@ -987,7 +991,7 @@
       "q2": "Where are {tenantName}'s storage units in {city}?",
       "a2": "We have {count, plural, one {one location} other {# locations}} in {city}: {addresses}.",
       "q3": "Can I book the storage unit online?",
-      "a3": "Yes. Choose the location and size, book in a few minutes, sign the contract from your phone and pay online.",
+      "a3": "Yes. Choose the location and size, book in a few minutes and sign the contract from your phone.",
       "otherCities": "Storage units in other cities",
       "qHours": "What are the opening hours of {name}?",
       "aHours": "Opening hours of {name}: {lines}.",
@@ -1009,7 +1013,8 @@
     "area": {
       "nearHeading": "Storage units near {city}",
       "servedAreas": "We also serve:",
-      "nearIntro": "We don't have a center in {city}. The nearest one is {names}."
+      "nearIntro": "We don't have a center in {city}. The nearest one is {names}.",
+      "faqTitle": "Questions about storage units near {city}"
     },
     "webChat": {
       "open": "Chat with us",

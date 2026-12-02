@@ -62,9 +62,19 @@ function columnFor(headers: string[], field: Field): string | null {
   return headers.find((h) => wanted.has(h)) ?? null;
 }
 
-const toInt = (v: string | undefined): number | null => {
-  const n = Number.parseInt((v ?? '').replace(/[^\d-]/g, ''), 10);
-  return Number.isFinite(n) && n > 0 ? n : null;
+/** Posición más alta que se acepta (cabe en la columna y no hay más en Google). */
+const MAX_POSITION = 1000;
+
+/**
+ * Posición de una celda: «3», «3.0» o «3,0» → 3. Una posición con decimales de
+ * verdad («1,5») o enorme no vale (antes «10.0» daba 100 y «1,5», 15).
+ */
+export const toInt = (v: string | undefined): number | null => {
+  const raw = (v ?? '').trim().replace(/\s+/g, '').replace(',', '.');
+  if (!/^\d{1,7}(\.\d{1,3})?$/.test(raw)) return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n <= 0 || n > MAX_POSITION) return null;
+  return n;
 };
 
 export class SistrixCsvError extends Error {}
@@ -117,17 +127,33 @@ export function parseSerpCsv(text: string): ParsedCsv<SerpCsvRow> {
       'No encuentro las columnas de la posición y del dominio (o la URL). Exporta de SISTRIX los resultados de Google de la palabra.',
     );
   }
+  // Un fichero de «palabras de un dominio» también tiene posición y URL: si
+  // trae varias palabras distintas, no es de los resultados de una búsqueda.
+  const kw = columnFor(headers, 'keyword');
+  if (kw) {
+    const distinct = new Set(
+      records.map((r) => normalizeSeoKeyword(r[kw] ?? '')).filter((k) => k.length > 0),
+    );
+    if (distinct.size > 1) {
+      throw new SistrixCsvError(
+        'Este fichero trae varias palabras: parece de «Palabras de un dominio», no de los resultados de una búsqueda. Elige ese tipo o exporta los resultados de Google de una sola palabra.',
+      );
+    }
+  }
   const title = columnFor(headers, 'title');
   const rows: SerpCsvRow[] = [];
+  const seenPositions = new Set<number>();
   let skipped = 0;
   for (const r of records) {
     const position = toInt(r[pos]);
     const rawUrl = (url ? (r[url] ?? '') : '').trim();
     const domain = normalizeSeoDomain((dom ? r[dom] : '') || rawUrl);
-    if (position === null || position > 100 || !domain) {
+    // Una posición repetida se guarda una vez (la primera): la tabla no admite dos.
+    if (position === null || position > 100 || !domain || seenPositions.has(position)) {
       skipped++;
       continue;
     }
+    seenPositions.add(position);
     rows.push({
       position,
       domain,

@@ -3850,7 +3850,7 @@ Primera PR de la fase 4 del plan de SEO de las webs de los negocios (`docs/SEO_W
 
 **Rollback**: revertir el commit. No hay datos que deshacer. Los pagos que estén en el TPV al desplegar vuelven a la dirección con la que salieron.
 
-**Pendiente (no entra en esta PR)**: medir el pago desde el área de clientes (no carga el GA4 del negocio) y los clics de email y «cómo llegar» en GA4 (la medición propia ya los cuenta).
+**Pendiente (no entra en esta PR)**: medir el pago desde el área de clientes (no carga el GA4 del negocio) y los clics de email y «cómo llegar» en GA4 (la medición propia ya los cuenta). **Actualizado en §238**: el primer pago de una contratación hecho desde el área de clientes por Redsys sí se mide; `payment_completed` no cuenta las cuotas ni los cobros del equipo.
 
 ## 228. Webs de negocios: peso de las páginas (fase 4, PR 13)
 
@@ -3893,7 +3893,7 @@ Restos del plan de SEO de las webs (`docs/SEO_WEBS_PLAN.md`) que tocan solo la w
   - **Programar**: Borrador / Publicar ahora / Programar (día y hora de España). La programada sigue en borrador y la publica la tarea `blog.publish-scheduled` (la misma del blog de los negocios, **en el worker**, cada 5 minutos) con la fecha programada como fecha de publicación (si ya se había publicado antes, conserva la primera). La web tarda hasta un minuto más en enseñarla (caché).
   - **Vista previa en la web**: botón del ojo en las entradas no publicadas (lista y diálogo). Abre `https://trasteros.pro/blog/<dirección>?preview=…`, un enlace firmado que vale **30 minutos**, con aviso arriba, `noindex, nofollow`, sin datos estructurados ni medición de origen. Enseña la versión guardada. El enlace lo genera el API con `WEB_BASE_URL`.
 - **`lastmod` real en el sitemap de trasteros.pro (M11)**: cada página lleva la fecha en que cambió lo que enseña; nunca la hora de la petición:
-  - páginas cuyo texto vive en el código (funcionalidades, soluciones, calculadora): la **fecha del despliegue** (`STORAGEOS_BUILD_TIME`, fijada en el build de la web por `next.config.mjs`; se puede pasar como variable de build si se quiere otra);
+  - páginas cuyo texto vive en el código (funcionalidades, soluciones, calculadora): la fecha de su texto (**corregido en §238**: antes era la del despliegue, `STORAGEOS_BUILD_TIME`, que ya no existe);
   - portada: lo más reciente entre el despliegue, el último guardado de Web de TrasterOS y los planes; `/precios`: el despliegue, Web de TrasterOS y la última modificación de los planes;
   - blog: la entrada más reciente modificada; cada entrada, su última modificación (como antes);
   - legales: la fecha de guardado en Páginas legales (si sigue el texto de serie, la del despliegue); declaración responsable: la fecha de firma.
@@ -4044,3 +4044,109 @@ Las franjas de acceso por credencial son [inicio, fin) y el fin no admitía `24:
 - El toque de queda del local no cambia: admite cruzar medianoche y `00:00` como fin ya significa «hasta medianoche».
 
 **No hay que tocar nada**: se despliegan el API y la web como siempre.
+
+## 238. Webs: arreglos de la segunda revisión del SEO
+
+Arreglos de todos los fallos (graves, medios y menores) de la segunda revisión en profundidad del SEO de las webs (`docs/SEO_WEBS_PLAN.md`, «Estado de la implementación»), en las webs de los negocios, en trasteros.pro, en la medición y en SEO Avanzado. **Una migración** (se aplica sola al arrancar el API), **sin variables nuevas** y nada que tocar en Portainer: hay que redesplegar **api, worker y web a la vez** (la vuelta de los pagos y el CORS de los subdominios cambian a los dos lados).
+
+- **Migración `20270422100000_platform_website_content_updated_at`**: `platform_website.content_updated_at`, la fecha del último cambio **visible** de la web de TrasterOS (textos, pie, logo, oferta, SEO). Se rellena con `updated_at`. Guardar ajustes que no se ven (el email de destino del formulario, por ejemplo) ya no la mueve.
+- `STORAGEOS_BUILD_TIME` deja de existir: si alguien la pasa como variable de build, se ignora.
+- **Migración `20270425150000_seo_report_attempts`** (SEO Avanzado): `seo_reports.attempts`, intentos de envío de cada informe (los fallidos se reintentan como mucho 4 veces, pasada una hora, sin repetir destinatarios).
+
+### Subdominios, dominios propios y el middleware
+
+- **`trasteros.pro/s/<slug>` solo redirige al subdominio cuando está listo** (panel admin → Subdominios → «Hecho», que pone `subdomain_ready_at`; hasta 60 s de caché del middleware). Mientras no, `/s/<slug>` sigue sirviendo la web como antes. Al dominio propio verificado redirige siempre. `GET /public/landing/resolve-subdomain` añade `ready`; un API anterior sin el campo se trata como «sin configurar». El calendario de §215 se puede seguir sin romper nada.
+- **CORS de los subdominios**: el API admite los orígenes `https://<slug>.<host de WEB_BASE_URL>` de negocios que existen (misma caché de 5 min que los dominios propios). `WEB_BASE_URL` del API debe ser el de producción (`https://trasteros.pro`). Sin esto, la reserva, el área de clientes y los pagos desde el subdominio fallaban.
+- **API caído**: el middleware ya no confunde una caída del API (red, 5xx, 429 o 3 s sin respuesta) con «este dominio no es de nadie». Usa la última resolución buena (hasta 1 h) y, sin ella, responde **503 con `Retry-After: 120`**; el fallo no se guarda. Antes, a los 60 s de caerse el API, un dominio propio servía la web de TrasterOS con `index, follow`.
+- **Hosts que no son de nadie**: 404 neutro (texto, `noindex`), no la web de TrasterOS. `www.trasteros.pro` → 308 a `trasteros.pro`. Un dominio en pausa: 404 neutro.
+- **Dominio propio**: solo sirve la web de su negocio. Las rutas de TrasterOS (`/funcionalidades/…`, `/soluciones/…`, `/tenant-site/…`, `/tenant-seo/…`) dan el 404 del negocio. `/share_image` (imagen para redes) la sirve la plataforma también con web externa. El proxy de la web externa exige la cabecera del negocio, responde 502 si su web da 5xx y respeta sus redirecciones.
+- En el subdominio, los enlaces, canónicas, `hreflang`, `@id` y el menú usan su host (antes, `/s/<slug>/…`, que redirigía).
+- **Un solo salto** desde las direcciones antiguas: `trasteros.pro/s/<slug>/` (con barra final) y `trasteros.pro/s/<slug>/<local>` o `<slug>.trasteros.pro/<local>` cuando la página de su ciudad sustituye a la ficha (D1) van directos a la página final (antes, dos saltos). La barra final la quita ahora el middleware (`skipTrailingSlashRedirect` en `next.config.mjs`, 308 a la misma dirección sin barra y con el protocolo de `X-Forwarded-Proto`, como hacía Next); `resolve-subdomain` añade `replacedFacilities` (local → `trasteros-en-<ciudad>`).
+- **Textos legales generados** (aviso legal, condiciones de contratación): «esta web» es la dirección pública real: dominio propio verificado, subdominio listo o, si no, `trasteros.pro/s/<slug>`. Antes, sin dominio propio, siempre `/s/<slug>`. Al cambiar, las condiciones de contratación de esos negocios pasan a una versión nueva (lo normal al cambiar el texto: cada aceptación guarda la suya).
+
+### Indexación, metadatos y sitemaps
+
+- La regla de indexación del negocio (`tenantRobots`) se aplica también a sus landings de promoción; las indexables llevan `max-image-preview:large`. Un negocio suspendido 15 días o más no se indexa aunque tenga «Sí, indexar». Si el API no responde, la página da 5xx en vez de indexar a ciegas.
+- **Metadatos en el `<head>` para todos los rastreadores** (`htmlLimitedBots`: Googlebot, GoogleOther, GPTBot, ClaudeBot, Ahrefs, SISTRIX, Screaming Frog…): antes, para los que no eran Googlebot, iban al final del `<body>`.
+- **404 de verdad**: una landing de promoción que nunca existió, `/book/<inexistente>` y las direcciones que no existen dan 404 (antes, 307 a la portada: Google lo trata como un 404 encubierto y no deja de pedirlas). Una landing que existió y ya no se sirve (apagada, caducada, sin Web Premium) sigue llevando a la portada. El API distingue `promo_not_found` de `promo_not_available`.
+- **Sitemaps de los negocios**: una `<url>` propia para cada versión inglesa, caché de 60 s (antes, una hora para aparecer o desaparecer al cambiar la indexación), `GET /public/landing/sitemap?slug=` pide un solo negocio.
+- **robots.txt de trasteros.pro**: ya no lleva `Disallow: /` con la indexación apagada. Ahora todas las páginas de TrasterOS llevan `noindex, nofollow` en ese caso (antes solo la portada) y Google tiene que poder leerlo.
+- `Content-Language: en-GB` ya no sale en las páginas en español del blog inglés.
+
+### `lastmod` de trasteros.pro (corrige lo que decía §229)
+
+El sitemap de trasteros.pro **ya no usa la fecha del despliegue** (con varios despliegues por semana, Google deja de fiarse del `lastmod` de un sitio que no refleja cambios reales). Cada página lleva la fecha en que cambió lo que enseña:
+
+- **Funcionalidades y soluciones**: `updatedOn` de cada página en `apps/web/src/lib/marketing/pages.ts`; los índices toman la más reciente de sus páginas.
+- **Portada, `/precios`, calculadora y blog**: `PLATFORM_PAGES_UPDATED_ON` (mismo fichero), junto con `content_updated_at` del panel, la fecha de los planes y, en la portada, las tres últimas entradas.
+- **Legales**: la fecha de guardado en Páginas legales o, si sigue el texto de serie, `DEFAULT_LEGAL_DOCUMENTS[slug].updatedOn` (`packages/shared/src/legal`; una prueba falla si cambia un texto de serie y no su fecha).
+- **Regla para quien cambie textos en el código**: cambiar a mano el `updatedOn` de esa página (o la fecha de `PLATFORM_PAGES_UPDATED_ON`) en el mismo commit. Si no se cambia, la página conserva la fecha anterior.
+- El `bootstrap` del API ya no reescribe los planes si no cambian (cada escritura movía la fecha de `/precios`).
+- El sitemap se calcula en cada petición (datos del API en caché 60 s); con el API caído y la caché fría da 5xx (Next sirve el último bueno).
+
+### Webs de los negocios: contenido y datos estructurados
+
+- **Un `@id` y una `url` por local** en portada, `/precios`, `/contacto`, ficha, ciudad y zonas (con D1, la página de su ciudad). Los enlaces internos van directos a la página pública del local, sin redirecciones.
+- **Nota de estrellas fuera del JSON-LD** mientras no se enseñe en la página (decisión del dueño; otra PR la hará visible). Cinco plantillas ya no pintan 5 estrellas sin valoraciones. Una página no declara opiniones que no pinta y Escaparate no declara preguntas que no pinta.
+- **Preapertura** sin horario (ni en el JSON-LD ni en la pregunta ni en `{horario}`).
+- **`/precios` y `/contacto` enlazados** desde el pie de las nueve plantillas con dominio propio, y desde el blog (`web:precios`, `web:contacto`).
+- **Imagen para redes en todas las páginas**: `https://<web>/share_image` (1200 × 630; la subida recortada o la generada), también en `/l/en`, ficha, ciudad, zona, secciones, blog y landings sin foto. Antes era `/s/<slug>/opengraph-image-…`, con un salto. **Las redes ya cacheadas volverán a pedirla.** La tarjeta de X de las páginas de ciudad y zona ya es la del negocio.
+- **Metadatos del negocio**: `application-name`, `author`, `creator` y `publisher` del negocio (antes TrasterOS) y, sin favicon, el icono de su app. Las 404 sin «· TrasterOS».
+- Títulos con tope (65) y descripciones de 160; títulos distintos para locales de la misma ciudad (`Valencia Centro`, `Valencia Puerto`); `og:locale` correcto en el blog; listado del blog con `Blog` y `BreadcrumbList` y H1 «Blog de <negocio>»; H1 en la reserva; precio 0 y agotados fuera de las ofertas; «IVA incl.» solo si lo lleva; WhatsApp con prefijo 34.
+- **Variables de dato real**: `{Ciudad}` y `{ ciudad }` valen; sin dato se quita la frase entera; aviso en el panel si se escribe una variable que no existe.
+- En `/l/en` el titular propio (en español) no se usa: cada plantilla pinta su H1 en inglés.
+- El blog del negocio se pide sin caché: despublicar o cambiar la dirección de una entrada se nota al momento.
+
+### trasteros.pro
+
+- **Imagen para redes**: `https://trasteros.pro/opengraph-image` responde (antes 404 en toda la web) y la piden todas las páginas interiores.
+- **Blog**: una entrada despublicada da 404 al momento y una renombrada redirige (antes seguía con 200 hasta el siguiente despliegue). Vista previa reprogramada con su fecha; categorías con signos (`+`, `#`, `&`).
+- **Textos que dicen lo que hace el producto** (decisión del dueño): emisión de facturas, dominio propio y chat con IA (incluidos en Pro y Administrador, en los demás como complemento), límite de locales de cada plan sacado del catálogo, asteriscos donde algo es complemento. «Te respondemos en menos de 24 horas» se mantiene.
+- **Catálogo público de complementos**: `GET /v1/subscription-plans/addons` (activos, sin los internos, con el precio de hoy y si lleva IVA). Lo usan `/precios` y «En qué plan está». `AggregateOffer` con IVA declarado; sin planes no se declara oferta.
+- `Organization` y `WebSite` en el grafo de todas las páginas (autor y editor de las entradas).
+- **Peso**: las páginas públicas de trasteros.pro ya no cargan el JavaScript del panel (proveedor de textos propio del grupo público; Next juntaba en un mismo fichero el código de los proveedores del panel y de la web pública). Medido en local: `/precios` pasa de 40 ficheros y 403 KB comprimidos de JavaScript a 27 y 266 KB; la portada, de 407 a 271 KB.
+
+### Medición y pagos
+
+- **La vuelta de Redsys y GoCardless va a la web desde la que se paga** (dominio propio verificado, subdominio o la plataforma; el API la comprueba, nunca un origen ajeno). Desde el panel, Redsys vuelve a la ficha de la factura (`/invoices/<id>?redsys=ok|ko`), sin GA4. **El TPV no necesita cambios.**
+- La vuelta ya no lleva los `Ds_*` de Redsys en la dirección (se quitan antes de pintar y la limpieza de GA4 los tapa), lleva `c=booking|invoice`, `r` (aleatorio, para no contar dos veces) y `l=en` si el inquilino usa inglés. Título, favicon e idioma del negocio, y `noindex`.
+- **`payment_completed` solo cuenta el primer pago de una contratación** (reserva online, trastero nuevo desde el área de clientes o contrato enviado a firmar), no las cuotas ni los cobros del equipo. Lo decide el API (`c=booking`). La página de vuelta no se atribuye a `sis.redsys.es` (`ignore_referrer`). Corrige la nota de §227: el primer pago desde el área de clientes por Redsys sí se mide; las cuotas no.
+- **GA4 se para** al retirar el permiso (borra `_ga`) o al entrar al panel desde trasteros.pro, y las páginas con un enlace secreto (firma, reserva con `?hold=`…) se cambian con carga completa (selector de idioma, enlaces del marco), así que el enlace ya no llega a GA4. `/baja-novedades/<token>` y `label=` se limpian.
+- **El equipo no cuenta**: cookie `storageos_notrack` en `.trasteros.pro` (la leen los subdominios), `?no_track=1` en los enlaces del panel a la web y GA4 apagado en el navegador del equipo y en las vistas previas.
+- Los eventos que esperan al permiso (`payment_completed`, `availability_viewed`) salen si el visitante acepta después en la misma página; la campaña de trasteros.pro se guarda al aceptar.
+- `safeEventLabel` ya no descarta etiquetas como «4.00 - 5.00 m²»: solo quita 8 cifras o más seguidas o algo con forma de DNI/NIE.
+
+### SEO Avanzado y SEO local
+
+- **Sin dominio propio**, el proyecto nace sin dominio principal (no se propone `/s/<negocio>/`, que no sale en Google) y se avisa «Tu web no sale en Google sin dominio propio» en SEO Avanzado, Posiciones en Google, páginas de zona y la revisión de SEO de Analítica. Al verificar el dominio propio pasa a principal solo y lo antiguo queda como «redirige».
+- **«Probar la API» de SISTRIX** pide marcar «Autorizo gastar hasta N créditos» cada vez y los descuenta del presupuesto semanal; ya no necesita «Continuar por API».
+- Los tenants que usan la conexión de SISTRIX de la plataforma no pueden importar CSV de SISTRIX (400 `seo_csv_platform_pool`). El CSV acepta UTF-16, UTF-8 y Windows-1252.
+- Informes: los fallidos se reintentan (máx. 4); «Enviármelo ahora», máx. 3 por hora.
+- Anotaciones propuestas, quién sube y baja, marca, competidores por ruta, zonas, tandas rotatorias, alerta de visibilidad en IA, cobertura, rastreador bloqueado (401/403/429 = «sin respuesta»), canibalización con pocas impresiones e «IA ampliada» para quien solo tiene SEO Avanzado: los 21 medios del informe de la revisión. Cambiar el título o la descripción SEO de un local no propone anotación.
+- **Google Analytics (Marketing y SEO Avanzado)**: guardar en Configuración un ID de medición de GA4 que ya usa otro negocio **ahora se acepta** (antes 400 `ga4_measurement_id_taken`); el bloqueo pasa a la conexión de la propiedad (`ga4_measurement_id_shared`: escribir a soporte).
+- **Avisos nuevos** en las notificaciones del negocio: `seo.auto_start` (lo que el arranque automático ha encendido) y `seo.domain_released` (un dominio deja de ser «propio» del proyecto porque ya no es suyo).
+- Los 59 menores del informe (CSV de SISTRIX, lotes, zonas, pantallas que decían «sin datos» mientras cargaban, tandas de SISTRIX que se atascaban, alertas, rastreos que se reintentan, asistente y briefs, subdominios de negocios tratados como de fuera de la plataforma, reglas propias de indexación al día…) y la clave de SISTRIX fuera de los registros (`api_key` en la limpieza de los logs).
+
+### Qué comprobar tras desplegar
+
+1. `https://trasteros.pro/opengraph-image` y, en el código fuente de `/precios` y de una entrada del blog, `og:image` con esa dirección. Pasar una página por el depurador de Facebook o el Post Inspector de LinkedIn.
+2. `https://trasteros.pro/sitemap.xml`: todas las URL con `lastmod`, ninguna con la fecha del despliegue; repetir la petición pasados unos minutos: mismas fechas. En Search Console, volver a enviar el sitemap.
+3. Con la indexación de trasteros.pro apagada (si se vuelve a apagar): `robots.txt` sin `Disallow: /` y cualquier página con `<meta name="robots" content="noindex, nofollow">`.
+4. GUÁRDALO (`guardalobox.es`): código fuente de la portada y de `/mislata` (o la página de su ciudad): un solo `@id` para el local, `og:image` en `https://guardalobox.es/share_image` (que responde con una imagen), sin `aggregateRating`, y el pie con «Precios» y «Contacto». `https://guardalobox.es/promo/no-existe` y `https://guardalobox.es/no-existe` dan 404.
+5. Un subdominio sin «Hecho» en panel admin → Subdominios: `https://trasteros.pro/s/<slug>` sirve la web (no redirige). `https://trasteros.pro/s/guardalo/` y `https://trasteros.pro/s/guardalo/mislata` van en un solo 308 a `https://guardalobox.es/` y `https://guardalobox.es/trasteros-en-mislata`; `https://trasteros.pro/precios/` hace un 308 a `https://trasteros.pro/precios` (con `https`, no `http`: si saliera `http`, revisar que NPM manda `X-Forwarded-Proto`). Al marcarlo «Hecho» (y con el certificado comodín), redirige y la reserva desde el subdominio funciona (sin errores de CORS en la consola).
+6. Pago de prueba con Bizum o tarjeta desde `guardalobox.es`: vuelve a `https://guardalobox.es/pay/redsys/ok?…&c=booking&r=…` sin `Ds_*`; en DebugView, un `payment_completed`; recargar no lo repite. Una cuota pagada desde el área de clientes vuelve sin `payment_completed`.
+7. Con «Solo necesarias» o tras retirar el permiso, no llega nada a GA4; desde el panel, «Ver mi web» no cuenta como visita.
+8. `/precios` de trasteros.pro: en las herramientas del navegador (Red), no se descarga `app/(app)/layout-*.js`.
+9. SEO Avanzado de un negocio sin dominio propio: el aviso y ningún dominio principal `/s/<negocio>/`. En el panel admin → SEO → Integraciones, «Probar la API» pide autorizar los créditos.
+10. Marketing → Google Analytics de un negocio: guardar un ID de medición repetido se acepta y la conexión de la propiedad avisa con `ga4_measurement_id_shared`.
+
+### Rollback
+
+Revertir la PR y redesplegar api, worker y web. La columna `platform_website.content_updated_at` puede quedarse (nadie la lee sin el código). Las imágenes para redes vuelven a la dirección anterior.
+
+### Pendiente (no entra en esta PR)
+
+- **404 con el HTML vacío**: cuando una página dinámica llama a `notFound()` (una entrada del blog, un local o una funcionalidad que no existen), Next 15 responde con su «error shell» (`<html id="__next_error__">`, sin `lang` ni `<h1>`; se pinta con JavaScript). El código es 404 y lleva `noindex` y el título correcto, que es lo que usa Google. Probado sin éxito con una frontera `not-found.tsx` dentro del layout público (empeoraba el título). Las direcciones que no casan con ninguna ruta sí salen completas.
+- La nota de estrellas visible en la web (y entonces, de vuelta en el JSON-LD) y la «función única de direcciones» (PR aparte).
+- La ficha del local se sigue pidiendo con caché de 60 s: borrar un local o cambiar su dirección puede servir la copia anterior un rato (la entrada del blog ya va sin caché).
+- El certificado comodín de los subdominios (infraestructura) y `email_verified`/pago sin prueba de pago en GA4 (necesitan medición en el servidor).

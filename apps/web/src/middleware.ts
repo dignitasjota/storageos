@@ -1,8 +1,10 @@
 import {
+  hostNameOf,
   isNoindexPath,
   isReservedTenantSlug,
   legacySiteRest,
   legacySiteTarget,
+  replacedFacilityPath,
   RESOLVE_SUBDOMAIN_NOT_FOUND,
   type ResolveSubdomainDto,
   resolveCustomDomainRoute,
@@ -80,72 +82,121 @@ interface DomainResolution {
   canonicalHost: string | null;
 }
 
-// Caché host → resolución con TTL corto. En self-hosted (proceso node) el
-// estado del módulo persiste entre requests; si se recicla, se re-resuelve.
-const domainCache = new Map<string, { value: DomainResolution; exp: number }>();
-const DOMAIN_TTL_MS = 60_000;
-const DOMAIN_CACHE_MAX = 2_000;
+const NO_DOMAIN: DomainResolution = { slug: null, hasExternalSite: false, canonicalHost: null };
 
-async function resolveSlug(host: string): Promise<DomainResolution> {
-  const now = Date.now();
-  const cached = domainCache.get(host);
-  if (cached && cached.exp > now) return cached.value;
-  let value: DomainResolution = { slug: null, hasExternalSite: false, canonicalHost: null };
+/**
+ * Resultado de preguntar al API. `unavailable`: no respondió (red, 5xx, 429,
+ * tiempo agotado). No es lo mismo que «no existe»: con el API caído o
+ * reiniciando, un dominio propio no puede pasar a servir la web de la
+ * plataforma ni dar 404 en sus páginas (Google las retiraría).
+ */
+type Lookup<T> = { kind: 'ok'; value: T } | { kind: 'not_found' } | { kind: 'unavailable' };
+
+/** Tiempo máximo de cada consulta del middleware al API: un API colgado no cuelga cada visita. */
+const LOOKUP_TIMEOUT_MS = 3_000;
+
+async function lookup<T>(url: string): Promise<Lookup<T>> {
   try {
-    const res = await fetch(
-      `${API_URL}/public/landing/resolve-domain?host=${encodeURIComponent(host)}`,
-      { headers: internalApiHeaders() },
-    );
-    if (res.ok) {
-      const data = (await res.json()) as {
-        tenantSlug?: string;
-        hasExternalSite?: boolean;
-        canonicalHost?: string;
-      };
-      value = {
-        slug: data.tenantSlug ?? null,
-        hasExternalSite: data.hasExternalSite ?? false,
-        canonicalHost: data.canonicalHost ?? null,
-      };
-    }
+    const res = await fetch(url, {
+      headers: internalApiHeaders(),
+      signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+    });
+    if (res.status === 404) return { kind: 'not_found' };
+    if (!res.ok) return { kind: 'unavailable' };
+    return { kind: 'ok', value: (await res.json()) as T };
   } catch {
-    value = { slug: null, hasExternalSite: false, canonicalHost: null };
+    return { kind: 'unavailable' };
   }
-  // Tamaño máximo: cualquiera puede mandar peticiones con un `Host` inventado
-  // y la caché no debe crecer sin límite (se descarta la entrada más antigua).
-  if (domainCache.size >= DOMAIN_CACHE_MAX) {
-    const oldest = domainCache.keys().next().value;
-    if (oldest !== undefined) domainCache.delete(oldest);
-  }
-  domainCache.set(host, { value, exp: now + DOMAIN_TTL_MS });
-  return value;
 }
 
-// Subdominios `<slug>.<plataforma>` y `/s/<slug>`: la misma caché corta que los
-// dominios propios. Un fallo de la API no se cachea (se reintenta en la siguiente).
-const subdomainCache = new Map<string, { value: ResolveSubdomainDto; exp: number }>();
+/**
+ * Caché host → resolución. En self-hosted (proceso node) el estado del módulo
+ * persiste entre peticiones. Solo se guardan respuestas del API (encontrado o
+ * «no es de nadie»), nunca un fallo. La última resolución buena se conserva un
+ * rato más (`STALE_MS`) para seguir sirviendo la web si el API no responde.
+ */
+interface CacheEntry<T> {
+  value: T;
+  /** Hasta cuándo vale sin volver a preguntar. */
+  exp: number;
+  /** Hasta cuándo se puede usar si el API no responde. */
+  staleUntil: number;
+}
+const DOMAIN_TTL_MS = 60_000;
+const STALE_MS = 60 * 60_000;
+const DOMAIN_CACHE_MAX = 2_000;
 
-async function resolveSubdomainCached(slug: string): Promise<ResolveSubdomainDto> {
+function remember<T>(cache: Map<string, CacheEntry<T>>, key: string, value: T, now: number): void {
+  // Tamaño máximo: cualquiera puede mandar peticiones con un `Host` inventado
+  // y la caché no debe crecer sin límite (se descarta la entrada más antigua).
+  cache.delete(key);
+  if (cache.size >= DOMAIN_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, { value, exp: now + DOMAIN_TTL_MS, staleUntil: now + DOMAIN_TTL_MS + STALE_MS });
+}
+
+/**
+ * Lo que se sabe de una clave: el valor fresco; si el API no responde, el último
+ * bueno todavía usable; o `null` (API caído y nada guardado).
+ */
+async function cachedLookup<R, T>(
+  cache: Map<string, CacheEntry<T>>,
+  key: string,
+  url: string,
+  map: (raw: R) => T,
+  notFound: T,
+): Promise<T | null> {
   const now = Date.now();
-  const cached = subdomainCache.get(slug);
+  const cached = cache.get(key);
   if (cached && cached.exp > now) return cached.value;
-  let value: ResolveSubdomainDto = RESOLVE_SUBDOMAIN_NOT_FOUND;
-  try {
-    const res = await fetch(
-      `${API_URL}/public/landing/resolve-subdomain?slug=${encodeURIComponent(slug)}`,
-      { headers: internalApiHeaders() },
-    );
-    if (!res.ok) return RESOLVE_SUBDOMAIN_NOT_FOUND;
-    value = (await res.json()) as ResolveSubdomainDto;
-  } catch {
-    return RESOLVE_SUBDOMAIN_NOT_FOUND;
+  const result = await lookup<R>(url);
+  if (result.kind === 'ok') {
+    const value = map(result.value);
+    remember(cache, key, value, now);
+    return value;
   }
-  if (subdomainCache.size >= DOMAIN_CACHE_MAX) {
-    const oldest = subdomainCache.keys().next().value;
-    if (oldest !== undefined) subdomainCache.delete(oldest);
+  if (result.kind === 'not_found') {
+    remember(cache, key, notFound, now);
+    return notFound;
   }
-  subdomainCache.set(slug, { value, exp: now + DOMAIN_TTL_MS });
-  return value;
+  return cached && cached.staleUntil > now ? cached.value : null;
+}
+
+const domainCache = new Map<string, CacheEntry<DomainResolution>>();
+
+/** Resolución de un dominio propio; `null` si el API no responde. */
+function resolveSlug(host: string): Promise<DomainResolution | null> {
+  return cachedLookup<
+    { tenantSlug?: string; hasExternalSite?: boolean; canonicalHost?: string },
+    DomainResolution
+  >(
+    domainCache,
+    host,
+    `${API_URL}/public/landing/resolve-domain?host=${encodeURIComponent(host)}`,
+    (data) => ({
+      slug: data.tenantSlug ?? null,
+      hasExternalSite: data.hasExternalSite ?? false,
+      canonicalHost: data.canonicalHost ?? null,
+    }),
+    NO_DOMAIN,
+  );
+}
+
+// Subdominios `<slug>.<plataforma>` y `/s/<slug>`: la misma caché que los dominios propios.
+const subdomainCache = new Map<string, CacheEntry<ResolveSubdomainDto>>();
+
+/** Resolución de un subdominio; `null` si el API no responde. */
+function resolveSubdomainCached(slug: string): Promise<ResolveSubdomainDto | null> {
+  return cachedLookup<ResolveSubdomainDto, ResolveSubdomainDto>(
+    subdomainCache,
+    slug,
+    `${API_URL}/public/landing/resolve-subdomain?slug=${encodeURIComponent(slug)}`,
+    // Un API anterior a `ready` no lo manda: se trata como «sin configurar».
+    (data) => ({ ...data, ready: data.ready === true }),
+    RESOLVE_SUBDOMAIN_NOT_FOUND,
+  );
 }
 
 /** Respuesta 404 para un subdominio que no sirve la web: nunca se indexa. */
@@ -160,6 +211,26 @@ function subdomainNotFound(): NextResponse {
 }
 
 /**
+ * El API no responde y no hay nada guardado: 503 con `Retry-After`. Google
+ * vuelve más tarde y no retira las páginas (con un 404 o la web de la
+ * plataforma, sí).
+ */
+function serviceUnavailable(): NextResponse {
+  return new NextResponse(
+    'Servicio no disponible temporalmente. Vuelve a intentarlo en un momento.',
+    {
+      status: 503,
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Retry-After': '120',
+        'Cache-Control': 'no-store',
+        'X-Robots-Tag': TENANT_SUBDOMAIN_ROBOTS,
+      },
+    },
+  );
+}
+
+/**
  * `<slug>.<plataforma>` (SEO web D4): 308 al dominio propio verificado, o la web
  * del negocio con `noindex` (sin dominio propio y publicada), o 404.
  */
@@ -170,15 +241,23 @@ async function subdomainResponse(req: NextRequest, slug: string): Promise<NextRe
   // `/s/<slug>…` en el propio subdominio: la ruta limpia (sin pasar por `/s/`).
   const ownLegacy = parts[0] === 's' && parts[1] === slug;
   const cleanPath = ownLegacy ? (legacySiteRest(pathname, slug) ?? '/') : pathname;
+  // Al redirigir (al dominio propio o desde `/s/<slug>`), la ficha que sustituye
+  // su ciudad (D1) va directa a la página de la ciudad: un salto y no dos.
+  const finalPath = replacedFacilityPath(cleanPath, info?.replacedFacilities);
   // Aislamiento (D4): el subdominio solo sirve la web de SU negocio.
   const foreign = (parts[0] === 's' || parts[0] === 'book') && !!parts[1] && parts[1] !== slug;
   let res: NextResponse;
-  if (!info.found || foreign) {
+  if (foreign) {
+    res = subdomainNotFound();
+  } else if (!info) {
+    // El API no responde: ni 404 ni otra web (la página volverá en un momento).
+    res = serviceUnavailable();
+  } else if (!info.found) {
     res = subdomainNotFound();
   } else if (info.redirectHost) {
     const target = subdomainRedirectTarget({
       customDomain: info.redirectHost,
-      pathname: cleanPath,
+      pathname: finalPath,
       search,
     });
     res = NextResponse.redirect(new URL(target.path, `https://${target.host}`), 308);
@@ -187,7 +266,7 @@ async function subdomainResponse(req: NextRequest, slug: string): Promise<NextRe
   } else if (ownLegacy) {
     const hostHeader = req.headers.get('host') ?? `${slug}.${PLATFORM_HOST ?? ''}`;
     res = NextResponse.redirect(
-      new URL(`${cleanPath}${search}`, `${PLATFORM_PROTOCOL}//${hostHeader}`),
+      new URL(`${finalPath}${search}`, `${PLATFORM_PROTOCOL}//${hostHeader}`),
       308,
     );
   } else {
@@ -216,16 +295,28 @@ async function subdomainResponse(req: NextRequest, slug: string): Promise<NextRe
 /**
  * `trasteros.pro/s/<slug>…` (SEO web D4): 308 al dominio propio verificado o al
  * subdominio del negocio, con la misma ruta. Null si no hay negocio con ese
- * identificador (la página responde su 404 de siempre).
+ * identificador (la página responde su 404 de siempre) o si su subdominio aún no
+ * está configurado (sin Proxy Host ni certificado, el 308 rompería la web:
+ * `/s/<slug>` la sigue sirviendo).
  */
-async function legacySiteRedirect(req: NextRequest): Promise<NextResponse | null> {
-  const { pathname, search } = req.nextUrl;
+async function legacySiteRedirect(
+  req: NextRequest,
+  pathname = req.nextUrl.pathname,
+): Promise<NextResponse | null> {
+  const { search } = req.nextUrl;
   const slug = pathname.split('/')[2] ?? '';
   if (!slug || !PLATFORM_HOST || isReservedTenantSlug(slug)) return null;
   const info = await resolveSubdomainCached(slug);
+  if (!info) return serviceUnavailable();
   if (!info.found) return null;
+  if (!info.redirectHost && !info.ready) return null;
+  const rest = legacySiteRest(pathname, slug);
+  if (rest === null) return null;
+  // La ficha de un local que sustituye su ciudad (D1) va directa a la página
+  // de la ciudad: un salto y no dos (subdominio y, de ahí, la ciudad).
+  const finalRest = replacedFacilityPath(rest, info.replacedFacilities);
   const target = legacySiteTarget({
-    pathname,
+    pathname: `/s/${slug}${finalRest === '/' ? '' : finalRest}`,
     search,
     slug,
     customDomain: info.redirectHost,
@@ -306,13 +397,44 @@ export async function middleware(req: NextRequest): Promise<NextResponse> {
   const host = (req.headers.get('host') ?? '').toLowerCase();
   const { pathname, search } = req.nextUrl;
 
+  // --- Barra final: aquí y no en Next (`skipTrailingSlashRedirect`) ---
+  // Next la quitaba antes del middleware con su propio 308, así que
+  // `trasteros.pro/s/<slug>/` hacía dos saltos (quitar la barra y, después, al
+  // subdominio o dominio propio). Ahora `/s/<slug>/…/` va en uno a su web final
+  // y el resto, como antes, a la misma dirección sin barra.
+  if (pathname.length > 1 && pathname.endsWith('/')) {
+    // Barras repetidas (y `\`) en una: `//otro.example/` no puede acabar en un
+    // 308 a `//otro.example`, que el navegador leería como otro host.
+    const stripped = pathname.replace(/[\\/]+/g, '/').replace(/\/+$/, '') || '/';
+    if (stripped.startsWith('/s/') && (!host || isPlatformHost(host))) {
+      const moved = await legacySiteRedirect(req, stripped);
+      if (moved) return moved;
+    }
+    // Mismo host y protocolo con el que llegó al proxy (`X-Forwarded-Proto`):
+    // detrás de él la petición llega por http, y un `http://` sería otro salto.
+    const proto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+    const base = `${proto ? `${proto}:` : req.nextUrl.protocol}//${host || req.nextUrl.host}`;
+    return NextResponse.redirect(new URL(`${stripped}${search}`, base), 308);
+  }
+
   // --- Subdominio `<slug>.<plataforma>` de un negocio (SEO web D4) ---
   const subdomainSlug = host && PLATFORM_HOST ? tenantSubdomainOf(host, PLATFORM_HOST) : null;
   if (subdomainSlug) return subdomainResponse(req, subdomainSlug);
 
   // --- Dominio propio de tenant (white-label) ---
   if (host && !isPlatformHost(host)) {
-    const { slug, hasExternalSite, canonicalHost } = await resolveSlug(host);
+    // `www.<plataforma>`: la misma web, sin duplicarla.
+    if (PLATFORM_HOST && hostNameOf(host) === `www.${hostNameOf(PLATFORM_HOST)}`) {
+      return NextResponse.redirect(
+        new URL(`${pathname}${search}`, `${PLATFORM_PROTOCOL}//${PLATFORM_HOST}`),
+        308,
+      );
+    }
+    const resolution = await resolveSlug(host);
+    // El API no responde (reinicio, caída) y no hay nada guardado: 503, nunca
+    // la web de la plataforma ni un 404 en las páginas del negocio.
+    if (!resolution) return serviceUnavailable();
+    const { slug, hasExternalSite, canonicalHost } = resolution;
     // Con y sin `www.`: la forma que no se guardó redirige a la guardada.
     if (slug && canonicalHost && canonicalHost !== host.split(':')[0]) {
       return NextResponse.redirect(
@@ -367,7 +489,11 @@ export async function middleware(req: NextRequest): Promise<NextResponse> {
       const res = NextResponse.next({ request: { headers } });
       return withNoindex(pathname, pathname.startsWith('/widget/') ? allowWidgetFraming(res) : res);
     }
-    // Host no resoluble (dominio no registrado/verificado): pasa tal cual.
+    // Host que no es de ningún negocio (no registrado, sin verificar o en
+    // pausa): 404 neutro. Nunca la web de la plataforma bajo un dominio ajeno
+    // (canónica a trasteros.pro y páginas del negocio en 404). Sin el host de
+    // la plataforma configurado no se puede saber qué es «ajeno»: pasa.
+    if (PLATFORM_HOST) return subdomainNotFound();
   }
 
   // --- Dominio de la plataforma: `/s/<slug>` pasa a su dominio propio o subdominio ---

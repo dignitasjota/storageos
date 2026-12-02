@@ -19,17 +19,18 @@ import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 
 import { ContactForm } from './contact-form';
-import { GoogleAnalyticsScript, TenantLegalLinks, trackEvent } from './google-analytics';
+import { otherFacilityPageHref } from './facility-links';
+import { GoogleAnalyticsScript, trackEvent } from './google-analytics';
 import { LanguageSwitcher } from './i18n/language-switcher';
 import {
   blogHref as buildBlogHref,
   bookHrefFor as buildBookHrefFor,
-  facilityHref as buildFacilityHref,
   type PublicWebLocale,
   landingHref,
 } from './i18n/messages';
 import { OnePageNav, type OnePageNavItem } from './onepage-nav';
 import { grossPrice } from './price-format';
+import { TenantFooterLinks } from './site-footer-links';
 import { followTopClick } from './site-sections';
 import { StorageCalculator } from './storage-calculator';
 import {
@@ -297,14 +298,9 @@ export function CorporateTemplate({
                         .reduce<
                           number | null
                         >((min, unitType) => (min === null ? grossPrice(unitType) : Math.min(min, grossPrice(unitType))), null);
-                      const href = f.publicSlug
-                        ? buildFacilityHref(
-                            data.tenantSlug,
-                            f.publicSlug,
-                            locale,
-                            data.customDomain,
-                          )
-                        : buildBookHrefFor(data, locale, { facilityId: f.id });
+                      const href =
+                        otherFacilityPageHref(data, f, locale) ??
+                        buildBookHrefFor(data, locale, { facilityId: f.id });
                       return (
                         <Link
                           key={f.id}
@@ -394,7 +390,7 @@ export function CorporateTemplate({
                     {data.testimonials.map((testimonial, i) => (
                       <figure key={i} className="rounded-lg border bg-card p-5 shadow-sm">
                         <div className="flex items-center gap-0.5">
-                          {Array.from({ length: testimonial.rating ?? 5 }).map((_, s) => (
+                          {Array.from({ length: testimonial.rating ?? 0 }).map((_, s) => (
                             <Star
                               key={s}
                               className="h-4 w-4 fill-current"
@@ -543,7 +539,7 @@ export function CorporateTemplate({
               {data.tenantName}
             </a>
           </p>
-          <TenantLegalLinks site={data} analytics={!!data.googleAnalyticsId} />
+          <TenantFooterLinks site={data} analytics={!!data.googleAnalyticsId} />
           <div className="flex items-center gap-4">
             <Link href={portalHref} className="transition hover:text-foreground">
               {tChrome('clientAccess')}

@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   SEO_SISTRIX_CSV_MAX_BYTES,
+  madridToday,
   normalizeSeoDomain,
   normalizeSeoKeyword,
   stripWwwDomain,
@@ -39,8 +40,35 @@ export interface CsvParams {
 }
 
 const CHUNK = 1000;
-const today = () => new Date().toISOString().slice(0, 10);
+/** Competidores «descubiertos» como mucho por proyecto (los de un CSV no pasan de aquí). */
+const MAX_DISCOVERED = 500;
+/** Día de la muestra en hora de España (como las tandas de SISTRIX). */
+const today = () => madridToday();
 const day = (d: string) => new Date(`${d}T00:00:00Z`);
+
+/**
+ * Texto del fichero con su codificación: UTF-8 (con o sin BOM), UTF-16 (el
+ * «Texto Unicode» de Excel) o, si no es UTF-8 válido, Windows-1252 (Latin-1).
+ */
+export function decodeCsvBuffer(buf: Buffer): string {
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return buf.subarray(2).toString('utf16le');
+  }
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    const swapped = Buffer.from(buf.subarray(2));
+    swapped.swap16();
+    return swapped.toString('utf16le');
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    try {
+      return new TextDecoder('windows-1252').decode(buf);
+    } catch {
+      return buf.toString('latin1');
+    }
+  }
+}
 
 /**
  * Importar los CSV de SISTRIX (mejora 8): palabras de un dominio, resultados de
@@ -69,7 +97,7 @@ export class SeoSistrixCsvService {
         message: 'El fichero pesa más de 5 MB.',
       });
     }
-    return file.buffer.toString('utf8');
+    return decodeCsvBuffer(file.buffer);
   }
 
   private guard<T>(fn: () => T): T {
@@ -94,6 +122,15 @@ export class SeoSistrixCsvService {
     project: Awaited<ReturnType<SeoProjectsService['resolveProject']>>;
   }> {
     const project = await this.projects.resolveProject(owner, projectId);
+    // Un negocio con la conexión de la plataforma comparte su fondo: lo que
+    // importe se vería en la plataforma y en otros negocios con esa opción.
+    if (project.tenantId && poolOfProject(project) === null) {
+      throw new BadRequestException({
+        code: 'seo_csv_platform_pool',
+        message:
+          'Este proyecto usa la conexión de SISTRIX de la plataforma: un CSV importado aquí se vería también en la plataforma. Pide a TrasterOS que lo importe.',
+      });
+    }
     let domain: string | null = null;
     let keyword: string | null = null;
     if (params.kind === 'domain_keywords') {
@@ -234,115 +271,176 @@ export class SeoSistrixCsvService {
       params.kind === 'competitors' ? this.guard(() => parseCompetitorsCsv(text)) : null;
     const parsed = kwRows ?? serpRows ?? compRows!;
     const fetchedAt = new Date();
-    const created = await this.admin.seoSistrixImport.create({
-      data: {
-        tenantId: t.project.tenantId,
-        projectId,
-        kind: params.kind,
-        filename: file!.originalname.slice(0, 200),
-        domain: t.domain,
-        keyword: t.keyword,
-        country: country.toUpperCase(),
-        createdByUserId: actor.userId ?? null,
-        createdBySuperAdminId: actor.superAdminId ?? null,
-      },
-    });
-    let inserted = 0;
-    if (kwRows) {
-      const have = await this.admin.seoDomainKeyword.findMany({
-        where: {
-          tenantId: pool,
-          domain: t.domain!,
-          country,
-          provider: 'manual_import',
-          sampleDate: date,
-        },
-        select: { keyword: true },
-      });
-      const set = new Set(have.map((h) => h.keyword));
-      const rows = kwRows.rows.filter((r) => !set.has(r.keyword));
-      for (let i = 0; i < rows.length; i += CHUNK) {
-        const res = await this.admin.seoDomainKeyword.createMany({
-          data: rows.slice(i, i + CHUNK).map((r) => ({
-            tenantId: pool,
-            domain: t.domain!,
-            country,
-            provider: 'manual_import',
-            sampleDate: date,
-            fetchedAt,
-            keyword: r.keyword,
-            position: r.position,
-            url: r.url,
-            sistrixImportId: created.id,
-          })),
-        });
-        inserted += res.count;
-      }
-    } else if (serpRows) {
-      const keyword = await this.admin.seoKeyword.upsert({
-        where: {
-          keyword_country_language: {
-            keyword: t.keyword!,
-            country,
-            language: t.project.language,
+    // Todo en una transacción: si algo falla no queda una importación vacía.
+    const row = await this.admin.$transaction(
+      async (tx) => {
+        const created = await tx.seoSistrixImport.create({
+          data: {
+            tenantId: t.project.tenantId,
+            projectId,
+            kind: params.kind,
+            filename: file!.originalname.slice(0, 200),
+            domain: t.domain,
+            keyword: t.keyword,
+            country: country.toUpperCase(),
+            createdByUserId: actor.userId ?? null,
+            createdBySuperAdminId: actor.superAdminId ?? null,
           },
-        },
-        create: { keyword: t.keyword!, country, language: t.project.language },
-        update: {},
-      });
-      const have = await this.admin.seoSerpResult.count({
-        where: {
-          tenantId: pool,
-          keywordId: keyword.id,
-          country,
-          provider: 'manual_import',
-          sampleDate: date,
-        },
-      });
-      if (have === 0) {
-        const res = await this.admin.seoSerpResult.createMany({
-          data: serpRows.rows.map((r) => ({
-            tenantId: pool,
-            keywordId: keyword.id,
-            country,
-            provider: 'manual_import',
-            sampleDate: date,
-            fetchedAt,
-            position: r.position,
-            domain: r.domain,
-            url: r.url,
-            title: r.title,
-            sistrixImportId: created.id,
-          })),
         });
-        inserted = res.count;
-      }
-    } else if (compRows) {
-      const own = new Set(t.project.domains.map((d) => stripWwwDomain(d.domain)));
-      const have = await this.admin.seoCompetitor.findMany({
-        where: { projectId },
-        select: { domain: true },
-      });
-      const set = new Set(have.map((h) => stripWwwDomain(h.domain)));
-      const rows = compRows.rows.filter((r) => !set.has(r.domain) && !own.has(r.domain));
-      // Quedan como «descubiertos» sin seguir: no ocupan sitio del límite hasta que los actives.
-      const res = await this.admin.seoCompetitor.createMany({
-        data: rows.map((r) => ({
-          tenantId: t.project.tenantId,
-          projectId,
-          domain: r.domain,
-          source: 'discovered',
-          isActive: false,
-        })),
-        skipDuplicates: true,
-      });
-      inserted = res.count;
+        let inserted = 0;
+        if (kwRows) {
+          const have = await tx.seoDomainKeyword.findMany({
+            where: {
+              tenantId: pool,
+              domain: t.domain!,
+              country,
+              provider: 'manual_import',
+              sampleDate: date,
+            },
+            select: { keyword: true },
+          });
+          const set = new Set(have.map((h) => h.keyword));
+          const rows = kwRows.rows.filter((r) => !set.has(r.keyword));
+          for (let i = 0; i < rows.length; i += CHUNK) {
+            const res = await tx.seoDomainKeyword.createMany({
+              data: rows.slice(i, i + CHUNK).map((r) => ({
+                tenantId: pool,
+                domain: t.domain!,
+                country,
+                provider: 'manual_import',
+                sampleDate: date,
+                fetchedAt,
+                keyword: r.keyword,
+                position: r.position,
+                url: r.url,
+                sistrixImportId: created.id,
+              })),
+              skipDuplicates: true,
+            });
+            inserted += res.count;
+          }
+        } else if (serpRows) {
+          const keyword = await tx.seoKeyword.upsert({
+            where: {
+              keyword_country_language: {
+                keyword: t.keyword!,
+                country,
+                language: t.project.language,
+              },
+            },
+            create: { keyword: t.keyword!, country, language: t.project.language },
+            update: {},
+          });
+          const have = await tx.seoSerpResult.count({
+            where: {
+              tenantId: pool,
+              keywordId: keyword.id,
+              country,
+              provider: 'manual_import',
+              sampleDate: date,
+            },
+          });
+          if (have === 0) {
+            const res = await tx.seoSerpResult.createMany({
+              data: serpRows.rows.map((r) => ({
+                tenantId: pool,
+                keywordId: keyword.id,
+                country,
+                provider: 'manual_import',
+                sampleDate: date,
+                fetchedAt,
+                position: r.position,
+                domain: r.domain,
+                url: r.url,
+                title: r.title,
+                sistrixImportId: created.id,
+              })),
+              skipDuplicates: true,
+            });
+            inserted = res.count;
+          }
+        } else if (compRows) {
+          const own = new Set(t.project.domains.map((d) => stripWwwDomain(d.domain)));
+          const have = await tx.seoCompetitor.findMany({
+            where: { projectId },
+            select: { domain: true },
+          });
+          const set = new Set(have.map((h) => stripWwwDomain(h.domain)));
+          const rows = compRows.rows
+            .filter((r) => !set.has(r.domain) && !own.has(r.domain))
+            // Sin tope, un fichero metía hasta 20.000 «descubiertos».
+            .slice(0, Math.max(0, MAX_DISCOVERED - have.length));
+          // Quedan como «descubiertos» sin seguir: no ocupan sitio del límite hasta que los actives.
+          const res = await tx.seoCompetitor.createMany({
+            data: rows.map((r) => ({
+              tenantId: t.project.tenantId,
+              projectId,
+              domain: r.domain,
+              source: 'discovered',
+              isActive: false,
+            })),
+            skipDuplicates: true,
+          });
+          inserted = res.count;
+        }
+        return tx.seoSistrixImport.update({
+          where: { id: created.id },
+          data: { rows: inserted, skipped: parsed.skipped + (parsed.rows.length - inserted) },
+        });
+      },
+      { timeout: 120_000, maxWait: 10_000 },
+    );
+    // Rastro en el registro de actividad del negocio (el panel admin lo deja en el suyo).
+    if (t.project.tenantId && actor.userId) {
+      await this.admin.auditLog
+        .create({
+          data: {
+            tenantId: t.project.tenantId,
+            userId: actor.userId,
+            action: 'seo.sistrix_csv_imported',
+            entityType: 'SeoSistrixImport',
+            entityId: row.id,
+            changes: { kind: params.kind, filename: row.filename, rows: row.rows },
+          },
+        })
+        .catch(() => undefined);
     }
-    const row = await this.admin.seoSistrixImport.update({
-      where: { id: created.id },
-      data: { rows: inserted, skipped: parsed.skipped + (parsed.rows.length - inserted) },
-    });
-    return this.dto(row, null);
+    return this.dto(row, await this.authorName(row));
+  }
+
+  /** Nombre de quien hizo la importación (persona del negocio o super admin). */
+  private async authorName(r: {
+    createdByUserId: string | null;
+    createdBySuperAdminId: string | null;
+  }): Promise<string | null> {
+    const names = await this.authorNames([r]);
+    return names.get(r.createdByUserId ?? r.createdBySuperAdminId ?? '') ?? null;
+  }
+
+  private async authorNames(
+    rows: { createdByUserId: string | null; createdBySuperAdminId: string | null }[],
+  ): Promise<Map<string, string>> {
+    const userIds = [
+      ...new Set(rows.map((r) => r.createdByUserId).filter((x): x is string => !!x)),
+    ];
+    const adminIds = [
+      ...new Set(rows.map((r) => r.createdBySuperAdminId).filter((x): x is string => !!x)),
+    ];
+    const [users, admins] = await Promise.all([
+      userIds.length
+        ? this.admin.user.findMany({
+            where: { id: { in: userIds } },
+            select: { id: true, fullName: true },
+          })
+        : [],
+      adminIds.length
+        ? this.admin.superAdmin.findMany({
+            where: { id: { in: adminIds } },
+            select: { id: true, fullName: true },
+          })
+        : [],
+    ]);
+    return new Map([...users, ...admins].map((u) => [u.id, u.fullName]));
   }
 
   async list(owner: SeoOwner | undefined, projectId: string): Promise<SeoSistrixImportDto[]> {
@@ -352,7 +450,10 @@ export class SeoSistrixCsvService {
       orderBy: { createdAt: 'desc' },
       take: 50,
     });
-    return rows.map((r) => this.dto(r, null));
+    const names = await this.authorNames(rows);
+    return rows.map((r) =>
+      this.dto(r, names.get(r.createdByUserId ?? r.createdBySuperAdminId ?? '') ?? null),
+    );
   }
 
   /** Borra la importación y todo lo que trajo (palabras y resultados). Los competidores se quedan. */

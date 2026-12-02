@@ -2,6 +2,8 @@ import { createHmac } from 'node:crypto';
 
 import request from 'supertest';
 
+import { GoCardlessClient } from '../src/modules/payments/gocardless/gocardless-client';
+
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice, ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
@@ -193,6 +195,53 @@ describe('GoCardless settings + webhook (e2e)', () => {
       expect(ownComplete.body.customerId).toBe(customerA);
     },
   );
+
+  it('mandato (área de clientes): GoCardless vuelve a la web del negocio en la que está el inquilino', async () => {
+    const owner = await registerVerifiedUser(app, 'gocardless-portal-return');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    const customerId = await createCustomer(app, owner.accessToken, {
+      email: 'gc-portal-return@e2e.local',
+    });
+    await request(app.getHttpServer()).put('/settings/gocardless').set(auth).send({
+      accessToken: 'sandbox_token_portal_123456',
+      webhookSecret: 'whsec_portal_123456',
+      environment: 'sandbox',
+      enabled: true,
+    });
+    const link = await request(app.getHttpServer())
+      .post(`/customers/${customerId}/portal-link`)
+      .set(auth);
+    const platform = new URL(link.body.url);
+    const consume = await request(app.getHttpServer())
+      .post('/portal/login/consume')
+      .send({ token: platform.searchParams.get('token') });
+    const portal = { Authorization: `Bearer ${consume.body.accessToken}` };
+
+    const flow = jest.spyOn(app.get(GoCardlessClient), 'createBillingRequestFlow');
+    const redirectFor = async (body: Record<string, unknown>) => {
+      flow.mockClear();
+      const res = await request(app.getHttpServer())
+        .post('/portal/me/gocardless/mandate/start')
+        .set(portal)
+        .send(body);
+      expect(res.status).toBe(200);
+      return flow.mock.calls[0]![2] as { redirectUri: string; exitUri: string };
+    };
+
+    // Su subdominio: vuelve ahí, a la página que completa el mandato.
+    const subdomain = `${platform.protocol}//${owner.slug}.${platform.host}`;
+    const sub = await redirectFor({ returnOrigin: subdomain });
+    expect(sub.redirectUri).toBe(`${subdomain}/portal/gocardless/complete`);
+    expect(sub.exitUri).toBe(`${subdomain}/portal/gocardless/complete?cancelled=1`);
+    // Un origen ajeno no vale; sin origen, la plataforma.
+    expect((await redirectFor({ returnOrigin: 'https://evil.example' })).redirectUri).toBe(
+      `${platform.origin}/portal/gocardless/complete`,
+    );
+    expect((await redirectFor({})).redirectUri).toBe(
+      `${platform.origin}/portal/gocardless/complete`,
+    );
+    flow.mockRestore();
+  });
 
   it('cobro: charge → payment processing → webhook confirmed marca la factura pagada', async () => {
     const owner = await registerVerifiedUser(app, 'gocardless-charge');

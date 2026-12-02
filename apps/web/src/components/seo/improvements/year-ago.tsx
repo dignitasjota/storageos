@@ -2,6 +2,7 @@
 
 import { SeoChange } from '../seo-change';
 
+import { SectionError } from '@/components/dashboard/section-state';
 import { formatCount, formatDate, formatNumber } from '@/lib/format';
 import { useOpportunityYearAgo, type ImprovementScope } from '@/lib/seo-advanced/improvement-hooks';
 
@@ -18,7 +19,10 @@ export function OpportunityYearAgo({
 }) {
   const data = useOpportunityYearAgo(scope, opportunityId);
   const d = data.data;
-  if (data.isLoading || data.isError || !d) return null;
+  if (data.isError) return <SectionError onRetry={() => void data.refetch()} />;
+  if (data.isLoading || !d) {
+    return <p className="text-xs text-muted-foreground">Cargando el año anterior…</p>;
+  }
   return (
     <div className="space-y-1 text-sm">
       <p className="text-xs font-medium text-muted-foreground">

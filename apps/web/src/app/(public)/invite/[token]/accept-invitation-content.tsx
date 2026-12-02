@@ -21,6 +21,7 @@ import {
   FormMessage,
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
+import { navigateOutOfMeasurement } from '@/lib/analytics/ga-guard';
 import { ApiError } from '@/lib/auth/api';
 import { useAcceptInvitation, usePublicInvitation } from '@/lib/invitations/hooks';
 
@@ -41,7 +42,7 @@ export function AcceptInvitationContent({ token }: { token: string }) {
   async function onSubmit(values: AcceptInvitationInput) {
     try {
       await accept.mutateAsync(values);
-      router.replace('/dashboard');
+      navigateOutOfMeasurement(router, '/dashboard');
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.statusCode === 404 || err.statusCode === 410) {

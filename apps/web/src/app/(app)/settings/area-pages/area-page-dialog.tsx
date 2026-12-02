@@ -13,6 +13,7 @@ import { Loader2, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { UnknownVariablesWarning } from '@/app/(app)/settings/web/unknown-variables-warning';
 import { useConfirm } from '@/components/confirm-provider';
 import { SeoVariablesHelp } from '@/components/seo/seo-variables-help';
 import { Button } from '@/components/ui/button';
@@ -461,6 +462,16 @@ export function AreaPageDialog({
               placeholder="Vacío = se genera con tus precios y locales."
             />
           </div>
+          <UnknownVariablesWarning
+            texts={[
+              seoTitle,
+              seoDescription,
+              h1,
+              intro,
+              nearestNote,
+              ...faqs.flatMap((f) => [f.question, f.answer]),
+            ]}
+          />
           <SeoVariablesHelp />
 
           <label className="flex items-center gap-2 text-sm">

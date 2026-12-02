@@ -9,9 +9,11 @@ import { facilityHref, legalHref } from './i18n/messages';
 
 import type { AreaPageLinkDto } from '@storageos/shared';
 
+import { useGaGuard } from '@/lib/analytics/ga-guard';
 import { gaInitScript } from '@/lib/analytics/ga-init';
-import { setTenantAnalyticsActive } from '@/lib/analytics/tenant-track';
+import { discardPendingTenantEvents, setTenantAnalyticsActive } from '@/lib/analytics/tenant-track';
 import {
+  isStaffBrowser,
   readTenantConsent,
   TENANT_CONSENT_EVENT,
   type TenantConsent,
@@ -43,31 +45,45 @@ const writeConsent = writeTenantConsent;
  * También se pregunta si el negocio devuelve los contratos a Google Ads o a
  * Meta (el clic en el anuncio solo se guarda con todas aceptadas). Sin nada de
  * eso no hay cookies que no sean necesarias: ni aviso ni script.
+ *
+ * No se carga en el navegador del equipo del negocio ni en una vista previa
+ * (`?preview=`): no son visitas. Al salir de la zona medida o retirar el
+ * permiso, GA4 se para (`useGaGuard`).
  */
 export function GoogleAnalyticsScript({
   measurementId,
   site,
+  gaConfig,
 }: {
   measurementId: string | null;
   site: TenantSiteRef;
+  /** Parámetros extra del `config` de GA4 (p. ej. `ignore_referrer` en la vuelta del pago). */
+  gaConfig?: Record<string, unknown>;
 }) {
   const t = useTranslations('publicWeb.legal');
   const [consent, setConsent] = useState<Consent | null | undefined>(undefined);
+  const [skip, setSkip] = useState(false);
 
   useEffect(() => {
     setConsent(readConsent(site.tenantSlug));
+    setSkip(isStaffBrowser() || new URLSearchParams(window.location.search).has('preview'));
     const onChange = (e: Event) => setConsent((e as CustomEvent<Consent | null>).detail);
     window.addEventListener(CONSENT_EVENT, onChange);
     return () => window.removeEventListener(CONSENT_EVENT, onChange);
   }, [site.tenantSlug]);
 
+  const active = !!measurementId && consent === 'all' && !skip;
+  useGaGuard(measurementId, active);
+
   // Los eventos del negocio solo salen con su GA4 cargado y con el permiso dado.
   // (Una copia sin ID, p. ej. solo por las conversiones de anuncios, no lo toca.)
   useEffect(() => {
-    if (measurementId) setTenantAnalyticsActive(consent === 'all');
-  }, [consent, measurementId]);
+    if (!measurementId) return;
+    setTenantAnalyticsActive(active);
+    if (consent === 'necessary' || skip) discardPendingTenantEvents();
+  }, [active, consent, skip, measurementId]);
 
-  if ((!measurementId && !site.adConversions) || consent === undefined) return null;
+  if ((!measurementId && !site.adConversions) || consent === undefined || skip) return null;
   if (consent === 'all') {
     if (!measurementId) return null;
     return (
@@ -77,7 +93,7 @@ export function GoogleAnalyticsScript({
           strategy="afterInteractive"
         />
         <Script id="ga4-init" strategy="afterInteractive">
-          {gaInitScript(measurementId)}
+          {gaInitScript(measurementId, gaConfig)}
         </Script>
       </>
     );

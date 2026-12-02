@@ -186,6 +186,16 @@ export const GoCardlessMandateCompleteSchema = z.object({
 });
 export type GoCardlessMandateCompleteInput = z.infer<typeof GoCardlessMandateCompleteSchema>;
 
+/**
+ * Portal (inquilino): inicia su mandato. `returnOrigin` = origen de la página
+ * (dominio propio, subdominio o la plataforma): GoCardless vuelve ahí, donde
+ * está su sesión del área de clientes.
+ */
+export const PortalGoCardlessMandateStartSchema = z.object({
+  returnOrigin: z.string().trim().max(300).optional(),
+});
+export type PortalGoCardlessMandateStartInput = z.infer<typeof PortalGoCardlessMandateStartSchema>;
+
 /** Portal (inquilino): completa su mandato (el customer sale del token). */
 export const PortalGoCardlessMandateCompleteSchema = z.object({
   billingRequestId: z.string().trim().min(1).max(100),
@@ -235,6 +245,14 @@ export const RedsysRedirectRequestSchema = z.object({
   months: z.number().int().min(1).max(12).optional(),
   /** Portal: paga solo la cuota que toca de su plan de pago. */
   installment: z.boolean().optional(),
+  /**
+   * Origen de la página desde la que se paga (`https://garcia.trasteros.pro`):
+   * la vuelta del TPV va ahí si es de este negocio (dominio propio, subdominio
+   * o la plataforma). Si no, al que le toque.
+   */
+  returnOrigin: z.string().trim().max(300).optional(),
+  /** Idioma de la página de vuelta. */
+  locale: z.enum(['es', 'en']).optional(),
 });
 export type RedsysRedirectRequestInput = z.infer<typeof RedsysRedirectRequestSchema>;
 

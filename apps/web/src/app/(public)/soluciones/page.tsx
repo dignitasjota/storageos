@@ -10,11 +10,12 @@ import {
 import { MarketingPageGrid } from '@/components/marketing/marketing-page';
 import { StickyMobileCta } from '@/components/marketing/sticky-cta';
 import { PlatformAttribution } from '@/components/public/platform-attribution';
+import { platformCoreLd } from '@/lib/marketing/organization-ld';
 import { SOLUTION_PAGES } from '@/lib/marketing/pages';
-import { SITE_URL } from '@/lib/marketing/site';
-import { PLATFORM_SHARE_IMAGE } from '@/lib/seo/share';
+import { shareMetadata } from '@/lib/seo/share';
 
-const TITLE = 'Software de trasteros para operadores y administradores | TrasterOS';
+// ≤60 caracteres: lo que Google enseña sin cortar.
+const TITLE = 'Software de trasteros para operadores y gestores | TrasterOS';
 const DESCRIPTION =
   'TrasterOS para operadores de self-storage, administradores de trasteros de varios propietarios y negocios que alquilan trasteros y viviendas.';
 
@@ -22,15 +23,7 @@ export const metadata: Metadata = {
   title: { absolute: TITLE },
   description: DESCRIPTION,
   alternates: { canonical: '/soluciones' },
-  openGraph: {
-    type: 'website',
-    url: `${SITE_URL}/soluciones`,
-    images: [{ url: PLATFORM_SHARE_IMAGE, alt: 'TrasterOS' }],
-    title: TITLE,
-    description: DESCRIPTION,
-    siteName: 'TrasterOS',
-    locale: 'es_ES',
-  },
+  ...shareMetadata({ path: '/soluciones', title: TITLE, description: DESCRIPTION }),
 };
 
 const CRUMBS = [
@@ -38,11 +31,12 @@ const CRUMBS = [
   { name: 'Soluciones', href: '/soluciones' },
 ];
 
-export default function SolutionsIndexPage() {
+export default async function SolutionsIndexPage() {
+  const core = await platformCoreLd();
   return (
     <>
       <PlatformAttribution />
-      <JsonLd graph={[breadcrumbLd(CRUMBS)]} />
+      <JsonLd graph={[...core, breadcrumbLd(CRUMBS)]} />
       <section className="container py-12 md:py-16">
         <Breadcrumbs items={CRUMBS} />
         <div className="mx-auto mt-6 max-w-3xl text-center">

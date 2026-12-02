@@ -299,10 +299,31 @@ Respondemos a las solicitudes en un máximo de 30 días. Si no estás conforme c
 
 Más información en nuestra [Política de Privacidad](/privacidad).`;
 
-/** Contenido por defecto (seed + fallback si la BD está vacía). */
-export const DEFAULT_LEGAL_DOCUMENTS: Record<LegalSlug, { title: string; content: string }> = {
-  terms: { title: 'Términos y Condiciones de Uso', content: TERMS_MD },
-  privacy: { title: 'Política de Privacidad', content: PRIVACY_MD },
-  cookies: { title: 'Política de Cookies', content: COOKIES_MD },
-  'data-deletion': { title: 'Eliminación de datos', content: DATA_DELETION_MD },
+/**
+ * Contenido por defecto (seed + fallback si la BD está vacía). `updatedOn` es
+ * el día en que cambió ese texto de serie (`AAAA-MM-DD`): lo enseña la página
+ * («Última actualización») y es su `lastmod` en el sitemap mientras no se
+ * guarde otro en el panel. **Al cambiar un texto, cambia su fecha**: la prueba
+ * `legal.test.ts` falla si el texto cambia y la fecha no.
+ */
+export const DEFAULT_LEGAL_DOCUMENTS: Record<
+  LegalSlug,
+  { title: string; content: string; updatedOn: string }
+> = {
+  terms: { title: 'Términos y Condiciones de Uso', content: TERMS_MD, updatedOn: '2026-07-18' },
+  privacy: { title: 'Política de Privacidad', content: PRIVACY_MD, updatedOn: '2026-10-15' },
+  cookies: { title: 'Política de Cookies', content: COOKIES_MD, updatedOn: '2026-07-02' },
+  'data-deletion': {
+    title: 'Eliminación de datos',
+    content: DATA_DELETION_MD,
+    updatedOn: '2026-10-15',
+  },
 };
+
+/**
+ * Fecha de la última versión de un documento legal: la que se guardó en el
+ * panel o, si se sirve el texto de serie, la de ese texto. Nunca «hoy».
+ */
+export function legalDocumentDate(doc: Pick<LegalDocumentDto, 'slug' | 'updatedAt'>): string {
+  return doc.updatedAt ?? DEFAULT_LEGAL_DOCUMENTS[doc.slug].updatedOn;
+}

@@ -1,5 +1,6 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  areaPagePath,
   type SeoAnnotationProposalDto,
   type SeoAnnotationProposalsDto,
   type SeoSiteChangeDto,
@@ -44,11 +45,39 @@ const obj = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
+/** Lo que se sabe hoy de la página de un registro (por su `entityId`). */
+export interface AuditEntityState {
+  /** Dirección pública de hoy (`/blog/x`, `/trasteros-en-x`, `/x`). */
+  path: string | null;
+  published: boolean;
+}
+
+/** Ruta de una página de zona (`/trasteros-en-mislata`): la que sirve la web. */
+const zonePath = (slug: string) => `/${areaPagePath(slug)}`;
+
+/** Qué páginas cambian con el título o la descripción de la web (SEO de la web). */
+function webSeoUrls(fields: unknown): string[] {
+  if (!Array.isArray(fields)) return ['/'];
+  const urls = new Set<string>();
+  for (const f of fields) {
+    if (typeof f !== 'string') continue;
+    if (f.startsWith('prices')) urls.add('/precios');
+    else if (f.startsWith('contact')) urls.add('/contacto');
+    else urls.add('/');
+  }
+  return urls.size ? [...urls] : ['/'];
+}
+
 /**
  * Una entrada del registro de actividad como actuación propuesta (o null si no
- * toca el SEO). Pura: la prueban los tests.
+ * toca el SEO). Pura: la prueban los tests. `entity` es lo que se sabe hoy de
+ * la página (dirección y si está publicada), para los registros que no traen
+ * la dirección (publicar desde «editar») y para no proponer borradores.
  */
-export function proposalFromAudit(row: AuditRow): SeoAnnotationProposalDto | null {
+export function proposalFromAudit(
+  row: AuditRow,
+  entity: AuditEntityState | null = null,
+): SeoAnnotationProposalDto | null {
   const c = obj(row.changes);
   const when = madridParts(row.occurredAt);
   const base = { sourceRef: row.id, changeDate: when.date, changeTime: when.time };
@@ -69,32 +98,37 @@ export function proposalFromAudit(row: AuditRow): SeoAnnotationProposalDto | nul
         description: seo
           ? 'Editado desde Configuración → Web (SEO de la web).'
           : 'Editado desde Configuración → Web.',
-        urls: ['/'],
+        // `/precios` y `/contacto` tienen su propio título desde #1050.
+        urls: seo ? webSeoUrls(c.webSeoFields) : ['/'],
         origin: 'Registro de actividad: ajustes de la web',
       };
     }
     case 'blog_post.created':
     case 'blog_post.published': {
+      if (row.action === 'blog_post.created' && c.isPublished !== true) return null;
       const slug = text(c.slug) ?? text(obj(c.seo).slug);
       const title = text(c.title) ?? 'Entrada del blog';
-      if (row.action === 'blog_post.created' && c.isPublished !== true) return null;
+      const url = slug ? `/blog/${slug}` : entity?.path;
       return {
         ...base,
         type: 'new_page',
         title: `Entrada publicada: ${title}`,
         description: 'Publicada en el blog.',
-        urls: slug ? [`/blog/${slug}`] : [],
+        urls: url ? [url] : [],
         origin: 'Registro de actividad: blog',
       };
     }
     case 'blog_post.seo_changed': {
+      // Un borrador no está en Google: cambiar su título no se mide.
+      if (entity && !entity.published) return null;
       const slug = text(obj(c.seo).slug);
+      const url = slug ? `/blog/${slug}` : entity?.path;
       return {
         ...base,
         type: 'title_meta',
         title: `Título o descripción de la entrada: ${text(c.title) ?? 'del blog'}`,
         description: 'Editado el título o la descripción para Google de una entrada del blog.',
-        urls: slug ? [`/blog/${slug}`] : [],
+        urls: url ? [url] : [],
         origin: 'Registro de actividad: blog',
       };
     }
@@ -111,15 +145,45 @@ export function proposalFromAudit(row: AuditRow): SeoAnnotationProposalDto | nul
         origin: 'Registro de actividad: blog',
       };
     }
+    case 'blog_post.unpublished':
+    case 'blog_post.deleted': {
+      const slug = text(c.slug) ?? text(obj(c.seo).slug);
+      const url = slug ? `/blog/${slug}` : entity?.path;
+      return {
+        ...base,
+        type: 'other',
+        title: `Entrada retirada del blog: ${text(c.title) ?? 'entrada'}`,
+        description:
+          row.action === 'blog_post.deleted' ? 'Entrada borrada.' : 'Entrada despublicada.',
+        urls: url ? [url] : [],
+        origin: 'Registro de actividad: blog',
+      };
+    }
     case 'area_page.created':
     case 'area_page.published': {
       if (row.action === 'area_page.created' && c.isPublished !== true) return null;
+      const slug = text(c.slug);
+      const url = slug ? zonePath(slug) : entity?.path;
       return {
         ...base,
         type: 'new_page',
         title: `Página de zona publicada: ${text(c.name) ?? 'zona'}`,
         description: 'Publicada una página de zona.',
-        urls: text(c.slug) ? [`/${text(c.slug)}`] : [],
+        urls: url ? [url] : [],
+        origin: 'Registro de actividad: páginas de zona',
+      };
+    }
+    case 'area_page.content_changed': {
+      if (entity && !entity.published) return null;
+      const slug = text(c.slug);
+      const url = slug ? zonePath(slug) : entity?.path;
+      const seoOnly = c.seo === true && c.content !== true;
+      return {
+        ...base,
+        type: seoOnly ? 'title_meta' : 'content',
+        title: `${seoOnly ? 'Título o descripción' : 'Texto'} de la página de zona: ${text(c.name) ?? 'zona'}`,
+        description: 'Editada una página de zona.',
+        urls: url ? [url] : [],
         origin: 'Registro de actividad: páginas de zona',
       };
     }
@@ -127,13 +191,70 @@ export function proposalFromAudit(row: AuditRow): SeoAnnotationProposalDto | nul
       const slug = obj(c.slug);
       const from = text(slug.from);
       const to = text(slug.to);
+      // Las zonas no guardan la dirección antigua: deja de existir (no redirige).
+      return {
+        ...base,
+        type: 'other',
+        title: `Cambio de dirección de la página de zona: ${text(c.name) ?? 'zona'}`,
+        description:
+          from && to
+            ? `De ${zonePath(from)} a ${zonePath(to)}. La dirección antigua deja de existir (no redirige).`
+            : null,
+        urls: [from, to].filter((x): x is string => !!x).map(zonePath),
+        origin: 'Registro de actividad: páginas de zona',
+      };
+    }
+    case 'area_page.unpublished':
+    case 'area_page.deleted': {
+      const slug = text(c.slug);
+      const url = slug ? zonePath(slug) : entity?.path;
+      return {
+        ...base,
+        type: 'other',
+        title: `Página de zona retirada: ${text(c.name) ?? 'zona'}`,
+        description:
+          row.action === 'area_page.deleted'
+            ? 'Página de zona borrada.'
+            : 'Página de zona despublicada.',
+        urls: url ? [url] : [],
+        origin: 'Registro de actividad: páginas de zona',
+      };
+    }
+    case 'facility.updated': {
+      // Solo el cambio de dirección del local se sabe que es un cambio (los
+      // demás campos se guardan enteros aunque no cambien). La antigua redirige.
+      const slug = text(c.publicSlug);
+      if (!slug) return null;
       return {
         ...base,
         type: 'redirect',
-        title: `Cambio de dirección de la página de zona: ${text(c.name) ?? 'zona'}`,
-        description: from && to ? `De /${from} a /${to}.` : null,
-        urls: [from, to].filter((x): x is string => !!x).map((x) => `/${x}`),
-        origin: 'Registro de actividad: páginas de zona',
+        title: `Cambio de dirección de la ficha del local: ${text(c.name) ?? slug}`,
+        description: `La ficha pasa a /${slug}; la dirección antigua redirige a la nueva.`,
+        urls: [`/${slug}`],
+        origin: 'Registro de actividad: locales',
+      };
+    }
+    case 'admin.tenant.web_indexing_changed': {
+      return {
+        ...base,
+        type: 'noindex',
+        title: `Cambio de la indexación de la web: ${text(c.from) ?? '—'} → ${text(c.to) ?? '—'}`,
+        description: 'Cambiado por TrasterOS desde el panel de administración.',
+        urls: [],
+        origin: 'Registro de actividad: indexación de la web',
+      };
+    }
+    case 'admin.tenant.city_page_single_facility_changed': {
+      return {
+        ...base,
+        type: 'redirect',
+        title:
+          c.to === true
+            ? 'La página de la ciudad sustituye a la ficha del único local'
+            : 'La ficha del único local vuelve a ser su propia página',
+        description: 'Cambiado por TrasterOS desde el panel de administración.',
+        urls: [],
+        origin: 'Registro de actividad: indexación de la web',
       };
     }
     default:
@@ -147,9 +268,17 @@ export const AUDIT_ACTIONS_FOR_SEO = [
   'blog_post.published',
   'blog_post.seo_changed',
   'blog_post.slug_changed',
+  'blog_post.unpublished',
+  'blog_post.deleted',
   'area_page.created',
   'area_page.published',
+  'area_page.content_changed',
   'area_page.slug_changed',
+  'area_page.unpublished',
+  'area_page.deleted',
+  'facility.updated',
+  'admin.tenant.web_indexing_changed',
+  'admin.tenant.city_page_single_facility_changed',
 ];
 
 /**
@@ -195,14 +324,47 @@ export class SeoAnnotationsService {
       }),
     ]);
     const skip = new Set([...done, ...dismissed].map((d) => d.sourceRef));
+    const entities = await this.entityStates(project.tenantId, rows);
     const items: SeoAnnotationProposalDto[] = [];
     for (const row of rows) {
       if (skip.has(row.id)) continue;
-      const p = proposalFromAudit(row);
+      const p = proposalFromAudit(row, row.entityId ? (entities.get(row.entityId) ?? null) : null);
       if (p) items.push(p);
       if (items.length >= MAX_PROPOSALS) break;
     }
     return { projectId, items };
+  }
+
+  /** Dirección de hoy y si está publicada, de las entradas y zonas del registro. */
+  private async entityStates(
+    tenantId: string,
+    rows: AuditRow[],
+  ): Promise<Map<string, AuditEntityState>> {
+    const ids = (prefix: string) => [
+      ...new Set(
+        rows
+          .filter((r) => r.action.startsWith(prefix) && r.entityId)
+          .map((r) => r.entityId as string),
+      ),
+    ];
+    const [posts, zones] = await Promise.all([
+      ids('blog_post.').length
+        ? this.admin.blogPost.findMany({
+            where: { tenantId, id: { in: ids('blog_post.') } },
+            select: { id: true, slug: true, isPublished: true },
+          })
+        : [],
+      ids('area_page.').length
+        ? this.admin.webAreaPage.findMany({
+            where: { tenantId, id: { in: ids('area_page.') } },
+            select: { id: true, slug: true, isPublished: true },
+          })
+        : [],
+    ]);
+    const out = new Map<string, AuditEntityState>();
+    for (const p of posts) out.set(p.id, { path: `/blog/${p.slug}`, published: p.isPublished });
+    for (const z of zones) out.set(z.id, { path: zonePath(z.slug), published: z.isPublished });
+    return out;
   }
 
   /** Confirma una propuesta: crea la actuación con lo propuesto (se puede editar después). */

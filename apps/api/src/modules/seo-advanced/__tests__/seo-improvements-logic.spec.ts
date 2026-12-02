@@ -62,6 +62,34 @@ describe('competencia: quién sube y quién baja', () => {
     expect(moverWeight(dir)).toBe(20);
   });
 
+  it('salir del top en una búsqueda sin competidores seguidos se ve (con las fechas de muestra)', () => {
+    const sampleDates = new Map([
+      ['k1', ['2026-11-24', '2026-11-17']],
+      ['k2', ['2026-11-24']],
+    ]);
+    // En la última muestra no sale ningún dominio seguido: no llega ninguna fila suya.
+    const left = buildMovers({
+      domains,
+      keywords,
+      rows: [row('k1', 2, 8, 'guardalo.es')],
+      sampleDates,
+    });
+    expect(left.withoutHistory).toBe(1);
+    expect(left.items).toEqual([
+      expect.objectContaining({ domain: 'guardalo.es', previous: 8, current: null }),
+    ]);
+    // Y al revés: entra de nuevo.
+    const entered = buildMovers({
+      domains,
+      keywords,
+      rows: [row('k1', 1, 6, 'guardalo.es')],
+      sampleDates,
+    });
+    expect(entered.items).toEqual([
+      expect.objectContaining({ domain: 'guardalo.es', previous: null, current: 6 }),
+    ]);
+  });
+
   it('un competidor de un directorio solo cuenta lo que cuelga de su ruta', () => {
     const r = buildMovers({
       domains,
@@ -134,15 +162,106 @@ describe('anotaciones propuestas desde el registro de actividad', () => {
       }),
     ).toBeNull();
   });
-  it('un cambio de dirección es una redirección con las dos', () => {
+  it('un cambio de dirección de una zona lleva sus direcciones reales y no es una redirección', () => {
     const p = proposalFromAudit({
       id: 'a6',
       action: 'area_page.slug_changed',
       occurredAt: at,
       entityId: null,
-      changes: { name: 'Mislata', slug: { from: 'mislata', to: 'trasteros-mislata' } },
+      changes: { name: 'Mislata', slug: { from: 'mislata', to: 'mislata-centro' } },
     });
-    expect(p).toMatchObject({ type: 'redirect', urls: ['/mislata', '/trasteros-mislata'] });
+    expect(p).toMatchObject({
+      type: 'other',
+      urls: ['/trasteros-en-mislata', '/trasteros-en-mislata-centro'],
+    });
+  });
+  it('una zona publicada lleva /trasteros-en-<slug> (no la ficha del local)', () => {
+    const created = proposalFromAudit({
+      id: 'a7',
+      action: 'area_page.created',
+      occurredAt: at,
+      entityId: 'z1',
+      changes: { name: 'Mislata', slug: 'mislata', isPublished: true },
+    });
+    expect(created?.urls).toEqual(['/trasteros-en-mislata']);
+    // Publicar desde «editar» no trae la dirección: se toma la de hoy.
+    const published = proposalFromAudit(
+      {
+        id: 'a8',
+        action: 'area_page.published',
+        occurredAt: at,
+        entityId: 'z1',
+        changes: { name: 'Mislata', isPublished: true },
+      },
+      { path: '/trasteros-en-mislata', published: true },
+    );
+    expect(published?.urls).toEqual(['/trasteros-en-mislata']);
+    const blog = proposalFromAudit(
+      {
+        id: 'a9',
+        action: 'blog_post.published',
+        occurredAt: at,
+        entityId: 'b1',
+        changes: { title: 'x', isPublished: true },
+      },
+      { path: '/blog/x', published: true },
+    );
+    expect(blog?.urls).toEqual(['/blog/x']);
+  });
+  it('el título de un borrador no se propone', () => {
+    expect(
+      proposalFromAudit(
+        {
+          id: 'a10',
+          action: 'blog_post.seo_changed',
+          occurredAt: at,
+          entityId: 'b2',
+          changes: { title: 'x', seo: { slug: 'x' } },
+        },
+        { path: '/blog/x', published: false },
+      ),
+    ).toBeNull();
+  });
+  it('el título de /precios o /contacto apunta a esa página', () => {
+    const p = proposalFromAudit({
+      id: 'a11',
+      action: 'tenant.web_settings.changed',
+      occurredAt: at,
+      entityId: null,
+      changes: {
+        webSeo: { pricesTitle: 'x' },
+        webSeoFields: ['pricesTitle', 'contactDescription'],
+      },
+    });
+    expect(p?.urls).toEqual(['/precios', '/contacto']);
+  });
+  it('indexación, página de ciudad y dirección del local se proponen', () => {
+    const idx = proposalFromAudit({
+      id: 'a12',
+      action: 'admin.tenant.web_indexing_changed',
+      occurredAt: at,
+      entityId: null,
+      changes: { from: 'noindex', to: 'index' },
+    });
+    expect(idx).toMatchObject({ type: 'noindex', urls: [] });
+    const fac = proposalFromAudit({
+      id: 'a13',
+      action: 'facility.updated',
+      occurredAt: at,
+      entityId: 'f1',
+      changes: { name: 'Mislata', publicSlug: 'mislata-2' },
+    });
+    expect(fac).toMatchObject({ type: 'redirect', urls: ['/mislata-2'] });
+    // Guardar el local sin cambiar su dirección no propone nada.
+    expect(
+      proposalFromAudit({
+        id: 'a14',
+        action: 'facility.updated',
+        occurredAt: at,
+        entityId: 'f1',
+        changes: { name: 'Mislata', seoTitle: 'x' },
+      }),
+    ).toBeNull();
   });
 });
 
@@ -184,5 +303,34 @@ describe('CSV de SISTRIX', () => {
   it('un fichero con demasiadas filas se rechaza', () => {
     const big = `Keyword;Position\n${Array.from({ length: 20_001 }, (_, i) => `k${i};1`).join('\n')}`;
     expect(() => parseDomainKeywordsCsv(big)).toThrow(/más de/);
+  });
+});
+
+describe('CSV de SISTRIX (revisión 2)', () => {
+  it('posiciones con «.0» o «,0» valen; con decimales o enormes, no', async () => {
+    const { toInt } = await import('../improvements/sistrix-csv.parser');
+    expect(toInt('10.0')).toBe(10);
+    expect(toInt('3,0')).toBe(3);
+    expect(toInt('1,5')).toBeNull();
+    expect(toInt('9999999999999')).toBeNull();
+    expect(toInt('')).toBeNull();
+  });
+  it('resultados de una búsqueda: sin posiciones repetidas y avisa si el fichero es de palabras', () => {
+    const r = parseSerpCsv(
+      'Posición;Dominio;URL\n1;a.es;https://a.es/\n1;b.es;https://b.es/\n2;c.es;',
+    );
+    expect(r.rows.map((x) => x.position)).toEqual([1, 2]);
+    expect(r.skipped).toBe(1);
+    expect(() =>
+      parseSerpCsv('Keyword;Position;URL\nuno;1;https://a.es/\ndos;1;https://a.es/x'),
+    ).toThrow(SistrixCsvError);
+  });
+  it('la codificación se detecta (UTF-8, UTF-16 y Latin-1)', async () => {
+    const { decodeCsvBuffer } = await import('../improvements/seo-sistrix-csv.service');
+    const text = 'Keyword;Posición\ntrasteros logroño;3';
+    expect(decodeCsvBuffer(Buffer.from(text, 'utf8'))).toBe(text);
+    expect(decodeCsvBuffer(Buffer.from(text, 'latin1'))).toBe(text);
+    const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]);
+    expect(decodeCsvBuffer(utf16)).toBe(text);
   });
 });

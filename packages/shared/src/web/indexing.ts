@@ -14,7 +14,9 @@ import { SUSPENSION_WEB_OFFLINE_DAYS } from '../admin/suspension';
  *   Un suspendido sigue como hoy (página indexable, fuera del sitemap) hasta
  *   `SUSPENSION_WEB_OFFLINE_DAYS` días; a partir de ahí, fuera del índice.
  * - `on`: fuerza indexable (si la web está publicada, es decir, con cuenta
- *   verificada y algún local). Ignora demo, suspensión y baja a propósito.
+ *   verificada y algún local). Ignora demo, suspensión y baja a propósito, salvo
+ *   la suspensión de `SUSPENSION_WEB_OFFLINE_DAYS` días o más: entonces la web
+ *   solo enseña «no disponible» y esa página no se indexa.
  * - `off`: noindex y fuera del sitemap, siempre.
  *
  * Los textos legales de un negocio (aviso legal, privacidad, cookies,
@@ -72,14 +74,18 @@ export function decideWebIndexing(input: WebIndexingInput): WebIndexingDecision 
   const { webPublished, status, isDemo, suspendedDays, mode } = input;
   if (mode === 'off') return { indexable: false, inSitemap: false, reason: 'off' };
   if (!webPublished) return { indexable: false, inSitemap: false, reason: 'not_published' };
-  if (mode === 'on') return { indexable: true, inSitemap: true, reason: 'on' };
+  // Suspendido desde hace SUSPENSION_WEB_OFFLINE_DAYS o más: la web enseña «Web
+  // temporalmente no disponible» en vez de su contenido. Esa página no se indexa
+  // nunca, tampoco con «Sí, indexar».
+  const offline = status === 'suspended' && (suspendedDays ?? 0) >= SUSPENSION_WEB_OFFLINE_DAYS;
+  if (mode === 'on' && !offline) return { indexable: true, inSitemap: true, reason: 'on' };
   if (isDemo) return { indexable: false, inSitemap: false, reason: 'demo' };
   if (status === 'trial' || status === 'active') {
     return { indexable: true, inSitemap: true, reason: 'live' };
   }
   if (status === 'cancelled') return { indexable: false, inSitemap: false, reason: 'cancelled' };
   // Suspendido: la web sigue sirviéndose el plazo de SUSPENSION_WEB_OFFLINE_DAYS.
-  if ((suspendedDays ?? 0) >= SUSPENSION_WEB_OFFLINE_DAYS) {
+  if (offline) {
     return { indexable: false, inSitemap: false, reason: 'suspended_offline' };
   }
   return { indexable: true, inSitemap: false, reason: 'suspended_grace' };
@@ -104,24 +110,17 @@ export function todayWebIndexing(input: {
 
 /**
  * ¿El subdominio `<slug>.<plataforma>` sirve la web del negocio? (SEO web fase
- * 1, D4). Usa la misma regla que la indexación: solo sirve si `decideWebIndexing`
- * dice `live` (publicada, negocio activo o en prueba). Un suspendido o un
- * negocio dado de baja da 404 en el subdominio, con independencia de su modo.
- * La demostración sí se sirve (en el subdominio nunca se indexa).
+ * 1, D4). Igual que en un dominio propio: la sirve si está publicada y el
+ * negocio no está dado de baja. Un suspendido la sigue sirviendo, y a partir de
+ * `SUSPENSION_WEB_OFFLINE_DAYS` días la propia web enseña «Web temporalmente no
+ * disponible» con el contacto. La demostración también se sirve (en el
+ * subdominio nunca se indexa).
  */
 export function subdomainServesWeb(input: {
   webPublished: boolean;
   status: WebIndexingStatus;
 }): boolean {
-  return (
-    decideWebIndexing({
-      webPublished: input.webPublished,
-      status: input.status,
-      isDemo: false,
-      suspendedDays: null,
-      mode: 'auto',
-    }).reason === 'live'
-  );
+  return input.webPublished && input.status !== 'cancelled';
 }
 
 /**

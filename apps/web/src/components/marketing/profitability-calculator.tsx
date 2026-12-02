@@ -18,8 +18,14 @@ import { salesCodeFields } from '@/lib/sales-code';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
+// `useGrouping: 'always'`: en `es-ES` las cifras de cuatro dígitos no llevan
+// punto por defecto («1400 €» junto a «12.000 €»).
 const eur = (n: number) =>
-  `${n.toLocaleString('es-ES', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} €`;
+  `${n.toLocaleString('es-ES', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+    useGrouping: 'always',
+  } as unknown as Intl.NumberFormatOptions)} €`;
 
 type Field = keyof ProfitabilityInput;
 

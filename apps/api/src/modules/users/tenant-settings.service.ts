@@ -902,19 +902,14 @@ export class TenantSettingsService {
       if (id) {
         // El ID de medición es público (está en el HTML de cualquier web): sirve para
         // probar que una propiedad de GA4 es tuya, así que no puede ser el de la
-        // plataforma ni el de otro negocio.
+        // plataforma. Si ya lo tiene puesto otro negocio se guarda igual (lo
+        // necesitas en tu web: antes, el primero que lo ponía te lo bloqueaba), pero
+        // ninguno de los dos puede conectar la propiedad hasta que lo aclare soporte.
         const platform = await this.admin.platformWebsite.findFirst({ select: { seo: true } });
         const platformId = String(
           (platform?.seo as { ga4MeasurementId?: string } | null)?.ga4MeasurementId ?? '',
         ).toUpperCase();
-        const taken = await this.admin.tenant.count({
-          where: {
-            id: { not: args.tenantId },
-            deletedAt: null,
-            googleAnalyticsId: { equals: id, mode: 'insensitive' },
-          },
-        });
-        if ((platformId && id === platformId) || taken > 0) {
+        if (platformId && id === platformId) {
           throw new BadRequestException({
             code: 'ga4_measurement_id_taken',
             message:
@@ -1378,7 +1373,11 @@ export class TenantSettingsService {
         action: 'tenant.web_settings.changed',
         entityType: 'Tenant',
         entityId: args.tenantId,
-        changes: data as unknown as Prisma.InputJsonValue,
+        // Qué títulos de SEO se tocaron (SEO Avanzado propone la actuación en su página).
+        changes: {
+          ...data,
+          ...(input.seo !== undefined ? { webSeoFields: Object.keys(input.seo) } : {}),
+        } as unknown as Prisma.InputJsonValue,
         ipAddress: args.meta.ipAddress ?? null,
         userAgent: args.meta.userAgent ?? null,
       });

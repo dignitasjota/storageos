@@ -123,7 +123,9 @@ export function PortalResetClient({ initialBrand }: { initialBrand: PublicTenant
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-3">
           {brand ? (
             <Link
-              href={`/s/${brand.tenantSlug}`}
+              href={
+                brand.customDomain ? `https://${brand.customDomain}/` : `/s/${brand.tenantSlug}`
+              }
               className="flex items-center gap-2 font-semibold"
               aria-label={brand.tenantName}
             >

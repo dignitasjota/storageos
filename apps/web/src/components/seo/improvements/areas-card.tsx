@@ -30,11 +30,14 @@ export function SeoAreasCard({ scope, canEdit }: { scope: ImprovementScope; canE
   const [text, setText] = useState('');
   const areas = data.data?.areas ?? [];
 
-  const run = async (next: string[]) => {
+  /** `true` si se guardó (lo escrito solo se borra entonces). */
+  const run = async (next: string[]): Promise<boolean> => {
     try {
       await save.mutateAsync(next);
+      return true;
     } catch (err) {
       toast.error(seoErrorMessage(err));
+      return false;
     }
   };
   const add = async (e: FormEvent) => {
@@ -44,8 +47,7 @@ export function SeoAreasCard({ scope, canEdit }: { scope: ImprovementScope; canE
       .map((a) => a.trim())
       .filter((a) => a.length >= 2);
     if (list.length === 0) return;
-    await run([...areas, ...list]);
-    setText('');
+    if (await run([...areas, ...list])) setText('');
   };
 
   return (
@@ -78,7 +80,9 @@ export function SeoAreasCard({ scope, canEdit }: { scope: ImprovementScope; canE
                     <button
                       type="button"
                       aria-label={`Quitar ${a}`}
-                      className="rounded-full hover:text-destructive"
+                      className="rounded-full hover:text-destructive disabled:opacity-50"
+                      // Mientras se guarda, no: quitar dos seguidas mandaba la lista vieja.
+                      disabled={save.isPending}
                       onClick={() => void run(areas.filter((x) => x !== a))}
                     >
                       <X className="size-3" aria-hidden />

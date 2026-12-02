@@ -2,6 +2,8 @@
 
 import { type WebSeo } from '@storageos/shared';
 
+import { UnknownVariablesWarning } from './unknown-variables-warning';
+
 import { SeoVariablesHelp } from '@/components/seo/seo-variables-help';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -155,6 +157,7 @@ export function WebSeoCard({
             </div>
           );
         })}
+        <UnknownVariablesWarning texts={Object.values(values)} />
         <SeoVariablesHelp />
       </CardContent>
     </Card>

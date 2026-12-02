@@ -28,6 +28,18 @@ describe('enlaces secretos fuera de la analítica', () => {
       '/s/garcia/promo/verano?PREVIEW=enlace#a',
     );
   });
+  it('quita la baja de las novedades y lo que devuelve el TPV de Redsys', () => {
+    expect(redactSecretPaths('https://trasteros.pro/baja-novedades/abc.def')).toBe(
+      'https://trasteros.pro/baja-novedades/enlace',
+    );
+    expect(
+      redactSecretPaths(
+        '/pay/redsys/ok?t=g&m=card&Ds_SignatureVersion=HMAC&Ds_MerchantParameters=eyJ9&Ds_Signature=a%2Bb',
+      ),
+    ).toBe(
+      '/pay/redsys/ok?t=g&m=card&Ds_SignatureVersion=enlace&Ds_MerchantParameters=enlace&Ds_Signature=enlace',
+    );
+  });
   it('no toca el resto de páginas', () => {
     expect(redactSecretPaths('/s/garcia/local-norte')).toBe('/s/garcia/local-norte');
     expect(redactSecretPaths('/reservar?utm_source=google')).toBe('/reservar?utm_source=google');

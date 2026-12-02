@@ -17,7 +17,7 @@ import { notFound, permanentRedirect } from 'next/navigation';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
 
 import { FacilityBody } from '../[facility]/facility-body';
-import { facilityDescription, type PublicWebT } from '../[facility]/facility-seo';
+import { facilityDescription, nameRedundant, type PublicWebT } from '../[facility]/facility-seo';
 import { getFacility } from '../[facility]/facility-shared';
 import {
   cityPageHref,
@@ -27,9 +27,16 @@ import {
   publicWebClientMessages,
   type PublicWebLocale,
 } from '../i18n/messages';
-import { getLanding, shareImages, siteUrl } from '../landing-shared';
+import {
+  facilityLdId,
+  fitDescription,
+  fitTitle,
+  getLanding,
+  shareImages,
+  siteUrl,
+} from '../landing-shared';
 import { faqPageLd, localBusinessFields } from '../local-business-ld';
-import { formatPrice, grossPrice } from '../price-format';
+import { formatPrice, grossPrice, pricedTypes } from '../price-format';
 import { themeFor } from '../promo/promo-theme';
 import { siteChromeTemplate, TenantSiteChrome } from '../tenant-site-chrome';
 import { WebChatWidget } from '../web-chat-widget';
@@ -40,6 +47,7 @@ import { CityBody } from './city-body';
 import type { Metadata } from 'next';
 
 import { safeJsonLd } from '@/lib/json-ld';
+import { isTenantSubdomainRequest } from '@/lib/seo/tenant-subdomain-request';
 import { tenantRobots } from '@/lib/tenant-favicon';
 
 type Facility = PublicLandingDto['facilities'][number];
@@ -81,11 +89,15 @@ function redirectUrl(data: PublicLandingDto, page: AreaPage, locale: PublicWebLo
   return page.redirect ? landingHref(data.tenantSlug, locale, data.customDomain) : null;
 }
 
-function minPrice(page: AreaPage): number | null {
-  const prices = page.facilities.flatMap((f) =>
-    f.unitTypes.filter((u) => u.available > 0).map((u) => grossPrice(u)),
+/** Precio más bajo (con su IVA) de lo que queda en los locales de la página. */
+function minPrice(page: AreaPage): { amount: number; vatIncluded: boolean } | null {
+  const types = pricedTypes(
+    page.facilities.flatMap((f) => f.unitTypes),
+    { onlyAvailable: true },
   );
-  return prices.length > 0 ? Math.min(...prices) : null;
+  if (types.length === 0) return null;
+  const cheapest = types.reduce((a, b) => (grossPrice(b) < grossPrice(a) ? b : a));
+  return { amount: grossPrice(cheapest), vatIncluded: (cheapest.taxRate ?? 21) > 0 };
 }
 
 /** Preguntas visibles: las propias y, después, las generadas que aplican. */
@@ -101,7 +113,7 @@ async function pageFaqs(
     namespace: 'publicWeb.city',
   });
   const min = minPrice(page);
-  const price = min != null ? formatPrice(min, locale) : null;
+  const price = min != null ? formatPrice(min.amount, locale) : null;
   const own = page.content?.faqs ?? [];
   const generated: AreaPageFaq[] = [];
   if (page.kind === 'city') {
@@ -116,14 +128,23 @@ async function pageFaqs(
       answer: t('a2', {
         city: page.name,
         count: page.facilities.length,
+        // Sin el nombre si solo repite la localidad («Mislata: Mislata, …»).
         addresses: page.facilities
-          .map((f) => [f.name, f.address].filter(Boolean).join(', '))
+          .map((f) =>
+            [nameRedundant(f, data.tenantName) ? null : f.name, f.address]
+              .filter(Boolean)
+              .join(', '),
+          )
           .join('; '),
       }),
     });
   }
   // Con un solo local con horario, la pregunta de horario con sus datos reales.
-  const only = page.kind === 'city' && page.facilities.length === 1 ? page.facilities[0] : null;
+  // Un local por abrir aún no tiene horario.
+  const only =
+    page.kind === 'city' && page.facilities.length === 1 && !page.facilities[0]?.preOpening
+      ? page.facilities[0]
+      : null;
   const hours = only?.openingHours ?? null;
   if (only && hours && WEEKDAYS.some((d) => hours[d] !== undefined)) {
     const th = createTranslator({
@@ -171,7 +192,9 @@ export async function buildCityMetadata(
   // Lleva a otra página (la portada o la ficha del local): no se indexa.
   if (page.redirect) return { robots: { index: false, follow: true } };
   const min = minPrice(page);
-  const price = min != null ? formatPrice(min, locale) : null;
+  const price = min != null ? formatPrice(min.amount, locale) : null;
+  // «(IVA incl.)» solo si el precio lo lleva (las viviendas van exentas).
+  const vat = min?.vatIncluded ? (locale === 'en' ? ' (VAT incl.)' : ' (IVA incl.)') : '';
   const near = page.kind === 'nearby';
   const names = page.facilities.map((f) => f.name).join(', ');
   // Los textos propios están en español: en inglés se usan los generados.
@@ -188,9 +211,7 @@ export async function buildCityMetadata(
   // Sin texto propio de la página, el de la ficha del local (es la misma página, D1).
   const soleOwn = locale === 'es' ? sole : null;
   const title =
-    own?.seoTitle ||
-    soleOwn?.seoTitle ||
-    (withPrice && withPrice.length <= 65 ? withPrice : `${head} · ${data.tenantName}`);
+    own?.seoTitle || soleOwn?.seoTitle || fitTitle([withPrice, `${head} · ${data.tenantName}`]);
   const t = createTranslator({
     locale: intlLocaleFor(locale),
     messages: await getPublicWebMessages(locale),
@@ -204,11 +225,11 @@ export async function buildCityMetadata(
       ? facilityDescription(t, sole, data.tenantName, locale)
       : near
         ? locale === 'en'
-          ? `Storage units near ${page.name}: ${names} (${data.tenantName})${price ? `, from ${price}/month (VAT incl.)` : ''}. Check sizes and book online.`
-          : `Trasteros cerca de ${page.name}: ${names} (${data.tenantName})${price ? `, desde ${price}/mes (IVA incl.)` : ''}. Consulta tamaños y reserva online.`
+          ? `Storage units near ${page.name}: ${names} (${data.tenantName})${price ? `, from ${price}/month${vat}` : ''}. Check sizes and book online.`
+          : `Trasteros cerca de ${page.name}: ${names} (${data.tenantName})${price ? `, desde ${price}/mes${vat}` : ''}. Consulta tamaños y reserva online.`
         : locale === 'en'
-          ? `${page.facilities.length} storage locations of ${data.tenantName} in ${page.name}${price ? `, from ${price}/month (VAT incl.)` : ''}. Check sizes and availability and book online.`
-          : `${page.facilities.length === 1 ? 'Un centro' : `${page.facilities.length} centros`} de ${data.tenantName} en ${page.name}${price ? `, desde ${price}/mes (IVA incl.)` : ''}. Consulta tamaños y disponibilidad y reserva online.`);
+          ? `${page.facilities.length} storage locations of ${data.tenantName} in ${page.name}${price ? `, from ${price}/month${vat}` : ''}. Check sizes and availability and book online.`
+          : `${page.facilities.length === 1 ? 'Un centro' : `${page.facilities.length} centros`} de ${data.tenantName} en ${page.name}${price ? `, desde ${price}/mes${vat}` : ''}. Consulta tamaños y disponibilidad y reserva online.`);
   // Con texto propio del negocio (en español) no hay versión inglesa: la de
   // `/l/en/...` lleva canónica a la española y ninguna lleva `hreflang` (D6).
   const alternates = tenantLanguageLinks(
@@ -219,19 +240,30 @@ export async function buildCityMetadata(
     locale,
     tenantPageTranslated('area', page.content),
   );
+  const finalDescription = fitDescription(description);
+  // La dirección de la página para `og:url` (la canónica, que puede ser la española).
+  const canonical = alternates.canonical;
   return {
     title: { absolute: title },
-    description,
+    description: finalDescription,
     alternates,
     // Una zona cercana sin texto propio suficiente no se indexa.
-    robots: await tenantRobots(slug, page.indexable),
+    robots: await tenantRobots(slug, page.indexable, await isTenantSubdomainRequest()),
     openGraph: {
       title,
-      description,
+      description: finalDescription,
       type: 'website',
       siteName: data.tenantName,
       locale: locale === 'en' ? 'en_GB' : 'es_ES',
-      ...shareImages(data.ogImageUrl),
+      ...(canonical ? { url: canonical } : {}),
+      ...shareImages(data),
+    },
+    // Sin esto heredan la tarjeta de TrasterOS del layout raíz.
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description: finalDescription,
+      ...shareImages(data),
     },
   };
 }
@@ -317,9 +349,9 @@ export async function CityPageBody({
           position: i + 1,
           item: {
             '@type': 'SelfStorage',
-            '@id': `${base}${f.publicSlug ? `/${f.publicSlug}` : ''}#local-${f.id}`,
+            // El mismo `@id` y la misma dirección que en la portada y su ficha.
+            ...facilityLdId(base, data, f),
             name: `${data.tenantName} — ${f.name}`,
-            ...(f.publicSlug ? { url: `${base}/${f.publicSlug}` } : {}),
             ...localBusinessFields(f, { areaServed: served }),
           },
         })),
@@ -352,7 +384,7 @@ export async function CityPageBody({
           others={pages
             .filter((p) => p.slug !== page.slug && p.indexable)
             .map((p) => ({ name: p.name, slug: p.slug, kind: p.kind }))}
-          fromPrice={min != null ? formatPrice(min, locale) : null}
+          fromPrice={min != null ? formatPrice(min.amount, locale) : null}
           locale={locale}
         />
       </TenantSiteChrome>

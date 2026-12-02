@@ -49,6 +49,8 @@ export interface McpClientInfo {
   clientId: string;
   clientSecret: string | null;
   redirectUri: string;
+  /** Cuándo se registró (ISO): un registro reciente se reutiliza aunque aún no esté conectado. */
+  registeredAt?: string;
 }
 
 export interface McpTokenSet {

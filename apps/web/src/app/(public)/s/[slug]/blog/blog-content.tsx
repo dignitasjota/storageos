@@ -12,9 +12,10 @@ import { ArrowRight, MapPin } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 
+import { facilityPageHref } from '../facility-links';
 import { trackEvent } from '../google-analytics';
-import { bookHrefFor, facilityHref, type PublicWebLocale } from '../i18n/messages';
-import { formatPrice, grossPrice } from '../price-format';
+import { bookHrefFor, type PublicWebLocale } from '../i18n/messages';
+import { formatPrice, grossPrice, pricedTypes } from '../price-format';
 import { themeFor } from '../promo/promo-theme';
 import { resolveSiteHref, type SiteLinkContext } from '../site-links';
 import { StorageCalculator } from '../storage-calculator';
@@ -41,7 +42,10 @@ export function BlogContent({
   landing: PublicLandingDto | null;
 }) {
   const theme = themeFor(ctx.webTemplate, brandColor);
-  const resolve = (href: string) => resolveSiteHref(href, ctx);
+  // Con los locales de la web, los enlaces `web:local/…` van a su página
+  // pública (la de su ciudad si la sustituye), sin pasar por una redirección.
+  const resolve = (href: string) =>
+    resolveSiteHref(href, landing ? { ...ctx, site: landing } : ctx);
   const siteOrigin = ctx.customDomain ? `https://${ctx.customDomain}` : null;
   return (
     <div className="space-y-6">
@@ -136,7 +140,7 @@ function BlogWidgetView({
   return (
     <ul className="grid gap-3 sm:grid-cols-2">
       {facilities.map((f) => {
-        const available = f.unitTypes.filter((u) => u.available > 0);
+        const available = pricedTypes(f.unitTypes, { onlyAvailable: true });
         const from = available.length > 0 ? Math.min(...available.map((u) => grossPrice(u))) : null;
         const inner = (
           <>
@@ -156,9 +160,9 @@ function BlogWidgetView({
         );
         return (
           <li key={f.id}>
-            {f.publicSlug ? (
+            {facilityPageHref(landing, f, locale) ? (
               <Link
-                href={facilityHref(ctx.tenantSlug, f.publicSlug, locale, ctx.customDomain)}
+                href={facilityPageHref(landing, f, locale)!}
                 className="block rounded-md border p-3 hover:border-primary hover:bg-muted/40"
               >
                 {inner}

@@ -4,24 +4,35 @@ import Script from 'next/script';
 import { useEffect, useState } from 'react';
 
 import { CONSENT_EVENT, readConsent, type CookieConsent } from '@/components/public/cookie-consent';
+import { useGaGuard } from '@/lib/analytics/ga-guard';
 import { gaInitScript } from '@/lib/analytics/ga-init';
+import { isStaffBrowser } from '@/lib/tenant-consent';
 
 /**
  * Google Analytics 4 de la web de TrasterOS (ID en panel admin → Web de
- * TrasterOS → SEO). Solo se carga cuando el visitante acepta la analítica.
+ * TrasterOS → SEO). Solo se carga cuando el visitante acepta la analítica y
+ * no en el navegador del equipo. Al salir de las páginas públicas (entrar en
+ * el panel o en el área de clientes) o al retirar el permiso, se para
+ * (`useGaGuard`); los enlaces que llevan al panel o a una página con un enlace
+ * secreto se abren con carga completa.
  */
 export function PlatformAnalytics({ measurementId }: { measurementId: string }) {
   const [allowed, setAllowed] = useState(false);
+  const [staff, setStaff] = useState(false);
 
   useEffect(() => {
     setAllowed(readConsent() === 'all');
+    setStaff(isStaffBrowser());
     const onChange = (e: Event) =>
       setAllowed((e as CustomEvent<CookieConsent | null>).detail === 'all');
     window.addEventListener(CONSENT_EVENT, onChange);
     return () => window.removeEventListener(CONSENT_EVENT, onChange);
   }, []);
 
-  if (!allowed) return null;
+  const active = allowed && !staff;
+  useGaGuard(measurementId, active);
+
+  if (!active) return null;
   return (
     <>
       <Script

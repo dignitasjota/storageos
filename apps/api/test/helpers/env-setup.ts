@@ -18,6 +18,15 @@ const envPath = resolve(__dirname, '..', '..', '.env');
 // `REDIS_DB` de la línea de comandos sí manda: separa la cola de un API de
 // desarrollo que esté corriendo, que si no se lleva los jobs de los tests.
 const shellRedisDb = process.env.REDIS_DB;
+// También la base de datos, si se pasa en la línea de comandos
+// (`DATABASE_URL=… DATABASE_ADMIN_URL=… pnpm test:e2e`): así una tanda puede
+// usar una base propia sin tocar el `.env` (varias tandas a la vez comparten la
+// local y `cleanupTestTenants` borra lo de las demás). Ojo: `DATABASE_URL` tiene
+// que ser la del rol de la aplicación (`storageos_app`), no la del
+// administrador, o la RLS no se aplica en los tests. Aquí nadie ha cargado aún
+// el `.env` de `packages/database` (Prisma lo lee al importarse, después).
+const shellDatabaseUrl = process.env.DATABASE_URL;
+const shellDatabaseAdminUrl = process.env.DATABASE_ADMIN_URL;
 if (existsSync(envPath)) {
   const content = readFileSync(envPath, 'utf8');
   for (const rawLine of content.split('\n')) {
@@ -37,6 +46,8 @@ if (existsSync(envPath)) {
   }
 }
 if (shellRedisDb) process.env.REDIS_DB = shellRedisDb;
+if (shellDatabaseUrl) process.env.DATABASE_URL = shellDatabaseUrl;
+if (shellDatabaseAdminUrl) process.env.DATABASE_ADMIN_URL = shellDatabaseAdminUrl;
 
 // Marcar como test para que ThrottlerModule aplique skipIf y el resto del
 // codigo pueda comprobar `process.env.NODE_ENV === 'test'`.

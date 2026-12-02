@@ -34,13 +34,18 @@ export function normalizeBlogCategories(input: readonly string[]): string[] {
 /**
  * Dirección de una categoría en el filtro del blog (`?categoria=<slug>`): sin
  * acentos, en minúsculas y con guiones. Dos categorías que solo cambian en
- * mayúsculas o acentos dan el mismo slug.
+ * mayúsculas o acentos dan el mismo slug. `+`, `#` y `&` se escriben con
+ * letras para que «C++», «C#» o «I+D» no se queden en «c» o «i-d». Una
+ * categoría hecha solo de signos da un slug vacío: no tiene filtro.
  */
 export function blogCategorySlug(category: string): string {
   return category
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
+    .replace(/\+/g, '-mas-')
+    .replace(/#/g, '-sharp-')
+    .replace(/&/g, '-y-')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 60);
@@ -87,14 +92,15 @@ export function demoteBlogH1(markdown: string): string {
       continue;
     }
     // Título subrayado con `===`: su línea anterior (si es texto) pasa a `##`.
-    if (/^=+\s*$/.test(line) && out.length > 0) {
+    if (/^ {0,3}=+\s*$/.test(line) && out.length > 0) {
       const prev = out[out.length - 1] ?? '';
       if (prev.trim() && !/^\s*(#|[-*+]\s|\d+\.\s|>|\|)/.test(prev)) {
         out[out.length - 1] = `## ${prev.trim()}`;
         continue;
       }
     }
-    out.push(line.replace(/^#(?=\s)/, '##'));
+    // Hasta tres espacios delante siguen siendo un título en Markdown.
+    out.push(line.replace(/^( {0,3})#(?=\s|$)/, '$1##'));
   }
   return out.join('\n');
 }

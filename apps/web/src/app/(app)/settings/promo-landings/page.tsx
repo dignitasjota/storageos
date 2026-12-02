@@ -38,6 +38,7 @@ import {
   usePromoLandings,
   useUpdatePromoLanding,
 } from '@/lib/promo-landings/hooks';
+import { withStaffNoTrack } from '@/lib/tenant-consent';
 
 const day = (iso: string) => formatDate(iso);
 
@@ -190,7 +191,7 @@ export default function PromoLandingsPage() {
                     </Button>
                     {p.live && (
                       <Button variant="ghost" size="icon" asChild title="Abrir" aria-label="Abrir">
-                        <a href={urlOf(p)} target="_blank" rel="noreferrer">
+                        <a href={withStaffNoTrack(urlOf(p))} target="_blank" rel="noreferrer">
                           <ExternalLink className="size-4" />
                         </a>
                       </Button>

@@ -34,13 +34,19 @@ const TRACKING_PARAM_RE =
 
 export const isSeoTrackingParam = (name: string) => TRACKING_PARAM_RE.test(name);
 
+/** Corta en el primer `#` (sin expresión regular: lineal con texto de terceros). */
+function cutAtHash(s: string): string {
+  const i = s.indexOf('#');
+  return i >= 0 ? s.slice(0, i) : s;
+}
+
 /** Partes de una URL (sin depender del `URL` global, que shared no tipa). */
 export function splitSeoUrl(raw: string): {
   host: string;
   path: string;
   params: [string, string][];
 } {
-  const s = raw.trim().replace(/#.*$/, '');
+  const s = cutAtHash(raw.trim());
   const m = /^(?:[a-z][a-z0-9+.-]*:)?\/\/([^/?#]*)(.*)$/i.exec(s);
   const host = (m ? (m[1] ?? '') : '')
     .toLowerCase()
@@ -275,6 +281,9 @@ export function seoDailyWinners(
  * páginas salen a la vez y casi empatadas no es una «alternancia»: es
  * convivencia (dos resultados propios en la misma búsqueda).
  */
+/** Ventaja mínima en impresiones de la ganadora clara de un día. */
+export const SEO_CLEAR_WINNER_MIN_GAP = 3;
+
 export function seoClearDailyWinners(
   rows: readonly SeoDailyPageRow[],
   keys: ReadonlySet<string>,
@@ -296,7 +305,12 @@ export function seoClearDailyWinners(
     const sorted = [...day.values()].sort((a, b) => b.i - a.i || b.c - a.c);
     const first = sorted[0]!;
     const second = sorted[1];
-    if (!second || first.i >= second.i * 2) out.push({ date, page: first.page });
+    // Ganadora clara: sola, o con el doble de impresiones y al menos
+    // SEO_CLEAR_WINNER_MIN_GAP más (con 1-3 impresiones al día, «el doble» es
+    // ruido: 2 contra 1 no es que Google alterne).
+    if (!second || (first.i >= second.i * 2 && first.i - second.i >= SEO_CLEAR_WINNER_MIN_GAP)) {
+      out.push({ date, page: first.page });
+    }
   }
   return out;
 }
@@ -390,7 +404,7 @@ export const SEO_SEVERITY_LABELS: Record<SeoSeverity, string> = {
 
 /** Qué hacer cuando compiten las versiones de idioma de una misma página. */
 export const SEO_LANGUAGE_PAIR_ACTION =
-  'Comprueba que cada versión de idioma declara su etiqueta hreflang hacia la otra y su propia canónica (no la de la otra): así Google enseña a cada persona la de su idioma.';
+  'Comprueba que cada versión de idioma declara su etiqueta hreflang hacia la otra, así Google enseña a cada persona la de su idioma. En las webs de TrasterOS, las entradas del blog y las páginas de zona en otro idioma declaran a propósito como canónica la española (son traducciones del mismo texto); las demás páginas llevan su propia canónica.';
 
 /** Las acciones que se pueden sugerir ante una canibalización. */
 export const SEO_CANNIBALIZATION_ACTIONS = {
@@ -718,9 +732,9 @@ export const SEO_INDEX_CATEGORY_LABELS: Record<SeoIndexCategory, string> = {
 /** Qué hacer con cada categoría. */
 export const SEO_INDEX_CATEGORY_ACTIONS: Record<SeoIndexCategory, string> = {
   login:
-    'Pon «noindex» en la página (o en sus cabeceras) y quítala del sitemap; si urge, pide la retirada en la herramienta de retirada de URL de Google.',
+    'Pon «noindex» en la página (o en sus cabeceras) y quítala del sitemap, sin bloquearla en robots.txt; si urge, pide la retirada en la herramienta de retirada de URL de Google.',
   private:
-    'Es una zona privada: «noindex», bloqueo en robots.txt y fuera del sitemap. Si sale datos de alguien, pide la retirada en Google.',
+    'Es una zona privada: «noindex» y fuera del sitemap, pero NO la bloquees en robots.txt (si no, Google no llega a leer el «noindex» y la deja indexada). Si salen datos de alguien, pide la retirada en Google.',
   technical: 'Bloquéala en robots.txt y quítala del sitemap: no es una página para personas.',
   params:
     'Pon en la página la etiqueta canónica a la versión sin parámetros, o redirige; no enlaces versiones con parámetros.',
@@ -742,9 +756,12 @@ const LOGIN_PREFIXES = new Set([
   '/login',
   '/register',
   '/forgot-password',
+  '/forgot-password-sent',
+  '/forgot-tenant',
   '/reset-password',
   '/reset',
   '/verify-email',
+  '/verify-email-sent',
   '/verify',
   '/invite',
   '/security',
@@ -991,9 +1008,24 @@ export function seoDiagnosticSettingsOf(stored: unknown): {
   const rules = Array.isArray(s.indexRules)
     ? s.indexRules.filter((r): r is string => typeof r === 'string' && r.trim().length > 0)
     : null;
+  // Reglas por defecto nuevas (de después de guardar las propias): se añaden. Sin
+  // la foto de entonces (guardadas antes de existir), solo las de acceso y
+  // privadas, que nadie quiere en Google (las páginas de #1037).
+  const base = Array.isArray(s.indexRulesBase)
+    ? new Set(s.indexRulesBase.filter((r): r is string => typeof r === 'string'))
+    : null;
+  const added = rules
+    ? SEO_DEFAULT_INDEX_RULES.filter(
+        (r) =>
+          !rules.includes(r) &&
+          (base
+            ? !base.has(r)
+            : seoIndexRuleCategory(r) === 'login' || seoIndexRuleCategory(r) === 'private'),
+      )
+    : [];
   return {
     cannibalization: seoCannibalizationThresholdsOf(s.cannibalization),
-    indexRules: rules ?? [...SEO_DEFAULT_INDEX_RULES],
+    indexRules: rules ? [...rules, ...added] : [...SEO_DEFAULT_INDEX_RULES],
     customIndexRules: rules !== null,
   };
 }

@@ -631,7 +631,12 @@ export class SeoAssistantToolsService {
         const word = normalizeSeoKeyword(String(input.keyword ?? ''));
         const keywords = await this.sistrixData.keywords(owner, projectId);
         const k = keywords.find((x) => normalizeSeoKeyword(x.keyword) === word);
-        if (!k) return { sinDatos: `«${word}» no está entre las palabras del proyecto.` };
+        if (!k) {
+          return {
+            sinDatos: 'Esa palabra no está entre las palabras del proyecto.',
+            palabra: ext(word, 120),
+          };
+        }
         const serp = await this.sistrixData.serp(owner, projectId, k.id);
         if (serp.results.length === 0) {
           return {
@@ -827,10 +832,31 @@ function isDelimited(value: string): boolean {
   return !inner.includes(SEO_UNTRUSTED_OPEN) && !inner.includes(SEO_UNTRUSTED_CLOSE);
 }
 
+/**
+ * Texto propio (de las claves de `OWN_TEXT_KEYS`): no se delimita, pero se limpia
+ * igual que lo externo (sin control, sin delimitadores, recortado). Si una
+ * herramienta nueva pusiera ahí un dato de fuera, no podría abrir ni cerrar un
+ * bloque ni colar saltos de línea.
+ */
+function ownText(value: string): string {
+  const inner = seoUntrusted(value, 300);
+  return inner
+    ? inner.slice(SEO_UNTRUSTED_OPEN.length, inner.length - SEO_UNTRUSTED_CLOSE.length)
+    : '';
+}
+
 /** Pone entre delimitadores todo texto de un resultado que no sea una cifra, una fecha o texto propio. */
 export function delimitToolOutput(value: unknown, key = ''): unknown {
   if (typeof value === 'string') {
-    if (OWN_TEXT_KEYS.has(key) || isDelimited(value)) return value;
+    if (OWN_TEXT_KEYS.has(key)) return ownText(value);
+    // Lo que «ya parece» delimitado se vuelve a limpiar: un cierre falso dentro
+    // («⟦/externo ⟧») pasaba tal cual.
+    if (isDelimited(value)) {
+      return seoUntrusted(
+        value.slice(SEO_UNTRUSTED_OPEN.length, value.length - SEO_UNTRUSTED_CLOSE.length),
+        600,
+      );
+    }
     // Cifras, fechas y horas sueltas.
     if (/^[\d\s.,:+%/-]*$/.test(value)) return value;
     return seoUntrusted(value, 600);

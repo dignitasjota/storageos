@@ -15,6 +15,8 @@ import {
   cityPageOfFacility,
   cityPageReplacingFacility,
   resolveAreaPages,
+  facilityPagePath,
+  cityFromPageSlug,
   couponSummary,
   effectiveFeaturesFromList,
   promoLandingIsLive,
@@ -107,7 +109,9 @@ export class LandingService {
   /**
    * Landing de promoción en vigor (`/promo/<slug>`, extra Web Premium) junto a
    * los datos de la web (marca, plantilla, locales y precios). Apagada,
-   * caducada o inexistente → 404 (la web lleva a la portada).
+   * caducada o sin Web Premium → 404 `promo_not_available` (la web lleva a la
+   * portada); inexistente → 404 `promo_not_found` (la web da 404: antes
+   * cualquier dirección inventada redirigía a la portada).
    */
   async getPromo(
     slug: string,
@@ -119,28 +123,37 @@ export class LandingService {
       where: { slug },
       select: { id: true, deletedAt: true },
     });
-    if (!tenant || tenant.deletedAt || !(await this.hasWebPremium(tenant.id))) {
-      throw new NotFoundException({ code: 'promo_not_available', message: 'No encontrado' });
+    // «No existe» (`promo_not_found`: la web da 404) no es lo mismo que «existe
+    // pero ya no se sirve» (`promo_not_available`: la web lleva a la portada).
+    // Antes, sin Web Premium, cualquier dirección inventada llevaba a la portada
+    // con un 307 y Google la trataba como un 404 encubierto.
+    if (!tenant || tenant.deletedAt) {
+      throw new NotFoundException({ code: 'promo_not_found', message: 'No encontrado' });
     }
     const promo = await this.admin.promoLanding.findUnique({
       where: { tenantId_slug: { tenantId: tenant.id, slug: promoSlug.toLowerCase() } },
       include: { coupon: true },
     });
-    if (!promo) await this.throwIfPromoMoved(tenant.id, promoSlug.toLowerCase());
+    if (!promo) {
+      await this.throwIfPromoMoved(tenant.id, promoSlug.toLowerCase());
+      throw new NotFoundException({ code: 'promo_not_found', message: 'No encontrado' });
+    }
     // Por la dirección corta (`/<nombre>`) solo valen las landings que la tienen
     // activada; el resto de direcciones de un segmento son otras páginas.
-    if (viaShortPath && !promo?.shortPath) {
+    if (viaShortPath && !promo.shortPath) {
       throw new NotFoundException({ code: 'promo_not_found', message: 'No encontrado' });
+    }
+    if (!(await this.hasWebPremium(tenant.id))) {
+      throw new NotFoundException({ code: 'promo_not_available', message: 'No encontrado' });
     }
     // Un enlace de vista previa abre también los borradores (y fuera de fechas).
     const preview =
-      !!promo &&
       !!previewToken &&
       verifyPromoPreviewToken(
         promoPreviewKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true })),
         previewToken,
       ) === promo.id;
-    if (!promo || (!preview && !promoLandingIsLive(promo))) {
+    if (!preview && !promoLandingIsLive(promo)) {
       throw new NotFoundException({ code: 'promo_not_available', message: 'No encontrado' });
     }
     const now = new Date();
@@ -970,6 +983,8 @@ export class LandingService {
         deletedAt: true,
         customDomain: true,
         customDomainVerifiedAt: true,
+        subdomainReadyAt: true,
+        cityPageForSingleFacility: true,
       },
     });
     if (!tenant || tenant.deletedAt) return RESOLVE_SUBDOMAIN_NOT_FOUND;
@@ -982,12 +997,47 @@ export class LandingService {
         ? tenant.customDomain
         : null;
     const readiness = await tenantReadiness(this.admin, tenant.id);
+    const serves = subdomainServesWeb({
+      webPublished: webPublished(readiness),
+      status: tenant.status,
+    });
     return {
       found: true,
       tenantSlug: name,
       redirectHost,
-      serves: subdomainServesWeb({ webPublished: webPublished(readiness), status: tenant.status }),
+      serves,
+      replacedFacilities:
+        redirectHost || serves
+          ? await this.replacedFacilities(tenant.id, tenant.cityPageForSingleFacility)
+          : {},
+      // Proxy Host y certificado hechos (panel admin → Subdominios). Hasta
+      // entonces `/s/<slug>` no redirige al subdominio.
+      ready: tenant.subdomainReadyAt !== null,
     };
+  }
+
+  /**
+   * Locales cuya ficha sustituye la página de su ciudad (único local de la
+   * ciudad o D1): `publicSlug` → `trasteros-en-<ciudad>`. El middleware lo usa
+   * para que `trasteros.pro/s/<slug>/<local>` y el subdominio vayan en un solo
+   * salto a la página final (antes, al subdominio o dominio propio y de ahí, a
+   * la ciudad).
+   */
+  private async replacedFacilities(
+    tenantId: string,
+    cityPageForSingleFacility: boolean,
+  ): Promise<Record<string, string>> {
+    const all = await this.admin.facility.findMany({
+      where: { tenantId, deletedAt: null, isActive: true },
+      select: { id: true, publicSlug: true, city: true },
+    });
+    const out: Record<string, string> = {};
+    for (const f of all) {
+      if (!f.publicSlug) continue;
+      const path = facilityPagePath(f, all, { cityPageForSingleFacility });
+      if (path && path !== f.publicSlug && cityFromPageSlug(path)) out[f.publicSlug] = path;
+    }
+    return out;
   }
 
   /**
@@ -1098,12 +1148,18 @@ export class LandingService {
     }
   }
 
-  async sitemap(): Promise<PublicSitemapDto> {
+  /**
+   * `onlySlug`: solo ese negocio (el `sitemap.xml` de su dominio propio, que no
+   * tiene que esperar a que se recalcule el de todos: SEO web, menor 6).
+   */
+  async sitemap(onlySlug?: string): Promise<PublicSitemapDto> {
     // Mismo criterio que la web (`decideWebIndexing`): publicada (cuenta verificada
     // y local activo), modo no «off» y, en automático, negocio activo o en prueba y
     // no demo. Con el modo automático, el resultado es el de siempre.
+    const only = onlySlug?.trim().toLowerCase();
     const candidates = await this.admin.tenant.findMany({
       where: {
+        ...(only ? { slug: only } : {}),
         deletedAt: null,
         webIndexing: { not: 'off' },
         users: { some: { emailVerifiedAt: { not: null } } },
@@ -1138,10 +1194,11 @@ export class LandingService {
         }).inSitemap,
     );
     if (tenants.length === 0) return { entries: [] };
+    const scope = only ? { tenantId: { in: tenants.map((t) => t.id) } } : {};
 
     const [facilities, blogPosts, promos] = await Promise.all([
       this.admin.facility.findMany({
-        where: { deletedAt: null, isActive: true },
+        where: { ...scope, deletedAt: null, isActive: true },
         select: {
           id: true,
           publicSlug: true,
@@ -1152,11 +1209,11 @@ export class LandingService {
         },
       }),
       this.admin.blogPost.findMany({
-        where: { isPublished: true },
+        where: { ...scope, isPublished: true },
         select: { slug: true, updatedAt: true, tenantId: true, tenant: { select: { slug: true } } },
       }),
       this.admin.promoLanding.findMany({
-        where: { indexable: true, isActive: true },
+        where: { ...scope, indexable: true, isActive: true },
         select: {
           slug: true,
           shortPath: true,
@@ -1430,11 +1487,17 @@ export class LandingService {
    * disponible — enlazado interno del blog hacia las páginas que convierten.
    */
   private async loadFacilityLinks(tenantId: string): Promise<PublicBlogFacilityLinkDto[]> {
-    const [facilities, unitTypes, grouped] = await Promise.all([
+    const [all, tenant, unitTypes, grouped] = await Promise.all([
+      // Todos los locales activos: la dirección pública de uno depende de los
+      // demás (único de su ciudad, un solo local…).
       this.admin.facility.findMany({
-        where: { tenantId, deletedAt: null, isActive: true, publicSlug: { not: null } },
+        where: { tenantId, deletedAt: null, isActive: true },
         select: { id: true, publicSlug: true, name: true, city: true },
         orderBy: { name: 'asc' },
+      }),
+      this.admin.tenant.findUnique({
+        where: { id: tenantId },
+        select: { cityPageForSingleFacility: true },
       }),
       this.admin.unitType.findMany({
         where: { tenantId, isActive: true },
@@ -1448,10 +1511,14 @@ export class LandingService {
       }),
     ]);
     const taxById = new Map(unitTypes.map((t) => [t.id, rentTax(t.propertyKind).taxRate]));
+    const facilities = all.filter((f) => f.publicSlug);
+    const pathOptions = { cityPageForSingleFacility: tenant?.cityPageForSingleFacility === true };
     return facilities.map((f) => {
       let min: number | null = null;
       for (const g of grouped) {
         if (g.facilityId !== f.id || g._min.basePriceMonthly == null) continue;
+        // Un trastero a 0 € está mal configurado: no es un precio «desde».
+        if (Number(g._min.basePriceMonthly) <= 0) continue;
         const tax = taxById.get(g.unitTypeId);
         if (tax === undefined) continue; // tipo inactivo
         const gross = Number(g._min.basePriceMonthly) * (1 + tax / 100);
@@ -1459,6 +1526,9 @@ export class LandingService {
       }
       return {
         publicSlug: f.publicSlug!,
+        // La página a la que se enlaza (la de su ciudad o la portada si la
+        // sustituyen): los enlaces del blog no pasan por una redirección.
+        pagePath: facilityPagePath(f, all, pathOptions) ?? f.publicSlug!,
         name: f.name,
         city: f.city,
         fromPriceMonthly: min !== null ? Math.round(min * 100) / 100 : null,

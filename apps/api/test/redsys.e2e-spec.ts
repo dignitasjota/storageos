@@ -102,9 +102,10 @@ describe('Redsys (e2e)', () => {
     );
     const order = params.DS_MERCHANT_ORDER as string;
     expect(params.DS_MERCHANT_AMOUNT).toBe('12100'); // 100 + 21% IVA
-    // La vuelta del pago lleva el negocio (para mostrar su marca).
-    expect(params.DS_MERCHANT_URLOK).toContain(`/pay/redsys/ok?t=${owner.slug}`);
-    expect(params.DS_MERCHANT_URLKO).toContain(`/pay/redsys/ko?t=${owner.slug}`);
+    // Cobro lanzado por el equipo desde el panel: vuelve a la factura, en la
+    // plataforma (no a la web del negocio ni como pago de un cliente).
+    expect(params.DS_MERCHANT_URLOK).toMatch(new RegExp(`/invoices/${invoiceId}\\?redsys=ok$`));
+    expect(params.DS_MERCHANT_URLKO).toMatch(new RegExp(`/invoices/${invoiceId}\\?redsys=ko$`));
 
     // Simula la notificación servidor-a-servidor de Redsys (pago aprobado).
     const notif = encodeMerchantParameters({
@@ -306,6 +307,90 @@ describe('Redsys (e2e)', () => {
       Buffer.from(redirect.body.merchantParameters, 'base64').toString('utf8'),
     );
     expect(params.DS_MERCHANT_PAYMETHODS).toBe('z');
+  });
+
+  it('vuelta del pago: al origen desde el que se paga si es del negocio, con contexto, idioma y un identificador de un solo uso', async () => {
+    const owner = await registerVerifiedUser(app, 'redsys-return');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    await configureRedsys(app, owner.accessToken);
+    const customerId = await createCustomer(app, owner.accessToken);
+    const invoiceId = await createDraftInvoice(app, owner.accessToken, customerId, {
+      unitPrice: 100,
+    });
+    await request(app.getHttpServer()).post(`/invoices/${invoiceId}/issue`).set(auth).expect(200);
+    const link = await request(app.getHttpServer())
+      .post(`/customers/${customerId}/portal-link`)
+      .set(auth);
+    const platform = new URL(link.body.url);
+    const token = platform.searchParams.get('token')!;
+    const consume = await request(app.getHttpServer())
+      .post('/portal/login/consume')
+      .send({ token });
+    const portal = { Authorization: `Bearer ${consume.body.accessToken}` };
+
+    const urlOk = async (body: Record<string, unknown>) => {
+      const res = await request(app.getHttpServer())
+        .post(`/portal/me/invoices/${invoiceId}/redsys-redirect`)
+        .set(portal)
+        .send(body);
+      expect(res.status).toBe(200);
+      const p = JSON.parse(Buffer.from(res.body.merchantParameters, 'base64').toString('utf8'));
+      return new URL(p.DS_MERCHANT_URLOK as string);
+    };
+
+    // Un origen ajeno no vale: vuelve a la plataforma (sin dominio ni subdominio listo).
+    const foreign = await urlOk({ returnOrigin: 'https://evil.example' });
+    expect(foreign.origin).toBe(platform.origin);
+    expect(foreign.pathname).toBe('/pay/redsys/ok');
+    expect(foreign.searchParams.get('t')).toBe(owner.slug);
+    // Una cuota o factura normal no es una venta.
+    expect(foreign.searchParams.get('c')).toBe('invoice');
+    expect(foreign.searchParams.get('r')).toMatch(/^[a-f0-9]{16}$/);
+    expect(foreign.searchParams.get('l')).toBeNull();
+
+    // Su subdominio: vuelve ahí (mismo protocolo que la plataforma).
+    const subdomain = `${platform.protocol}//${owner.slug}.${platform.host}`;
+    const sub = await urlOk({ returnOrigin: subdomain, locale: 'en' });
+    expect(sub.origin).toBe(subdomain);
+    expect(sub.searchParams.get('l')).toBe('en');
+    // El subdominio de otro negocio no.
+    const other = await urlOk({
+      returnOrigin: `${platform.protocol}//otro-negocio.${platform.host}`,
+    });
+    expect(other.origin).toBe(platform.origin);
+
+    // Con el subdominio listo y sin origen: el subdominio.
+    await admin.tenant.update({
+      where: { slug: owner.slug },
+      data: { subdomainReadyAt: new Date() },
+    });
+    const ready = await urlOk({});
+    expect(ready.origin).toBe(subdomain);
+
+    // Con dominio propio verificado: su dominio (y el origen pedido si es él).
+    const domain = `${owner.slug}.rev2-medicion.example`;
+    await admin.tenant.update({
+      where: { slug: owner.slug },
+      data: { customDomain: domain, customDomainVerifiedAt: new Date() },
+    });
+    expect((await urlOk({})).origin).toBe(`https://${domain}`);
+    expect((await urlOk({ returnOrigin: `https://${domain}` })).origin).toBe(`https://${domain}`);
+    expect((await urlOk({ returnOrigin: platform.origin })).origin).toBe(platform.origin);
+    // http en un dominio propio no.
+    expect((await urlOk({ returnOrigin: `http://${domain}` })).origin).toBe(`https://${domain}`);
+
+    // Primer pago de una contratación (borrador que se emite al cobrarse): `c=booking`.
+    const firstId = await createDraftInvoice(app, owner.accessToken, customerId, {
+      unitPrice: 50,
+    });
+    await admin.invoice.update({ where: { id: firstId }, data: { issueOnPayment: true } });
+    const first = await request(app.getHttpServer())
+      .post(`/portal/me/invoices/${firstId}/redsys-redirect`)
+      .set(portal)
+      .send({});
+    expect(first.status).toBe(200);
+    const fp = JSON.parse(Buffer.from(first.body.merchantParameters, 'base64').toString('utf8'));
+    expect(new URL(fp.DS_MERCHANT_URLOK as string).searchParams.get('c')).toBe('booking');
   });
 
   it('doble clic (2 redirects seguidos, sin pagar) reutiliza la MISMA orden pendiente — no crea dos', async () => {

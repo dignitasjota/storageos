@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  sistrixKeyRejected,
+  sistrixNextWeekAt,
   AddSeoProjectKeywordsSchema,
   CreateSeoCompetitorSchema,
   madridInstant,
@@ -41,5 +43,21 @@ describe('SISTRIX: utilidades', () => {
     expect(sistrixWeekStart(new Date('2026-11-25T10:00:00Z'))).toBe('2026-11-23');
     // Domingo 29-11 a las 23:30 UTC ya es lunes 30 en Madrid.
     expect(sistrixWeekStart(new Date('2026-11-29T23:30:00Z'))).toBe('2026-11-30');
+  });
+});
+
+describe('saldo y semana de créditos de la API', () => {
+  it('la semana siguiente empieza el lunes 00:05 de Madrid', () => {
+    // Miércoles 2 de diciembre de 2026 → lunes 7 a las 00:05 (23:05 UTC del 6).
+    expect(sistrixNextWeekAt(new Date('2026-12-02T10:00:00Z')).toISOString()).toBe(
+      '2026-12-06T23:05:00.000Z',
+    );
+  });
+
+  it('solo un error de la clave la da por mala', () => {
+    expect(sistrixKeyRejected('invalid_key', 'La clave de API no es válida')).toBe(true);
+    expect(sistrixKeyRejected(null, 'API key not valid')).toBe(true);
+    expect(sistrixKeyRejected(null, 'Unexpected response format')).toBe(false);
+    expect(sistrixKeyRejected('500', 'Internal error')).toBe(false);
   });
 });

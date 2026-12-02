@@ -10,6 +10,7 @@ import {
 } from '@/components/onboarding/onboarding-steps';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { withStaffNoTrack } from '@/lib/tenant-consent';
 
 /**
  * Puesta en marcha en el Resumen: lo imprescindible para empezar a operar.
@@ -57,7 +58,7 @@ export function OnboardingCard() {
           </div>
           {data.web.published && (
             <Button asChild size="sm" variant="outline">
-              <a href={data.web.url} target="_blank" rel="noreferrer">
+              <a href={withStaffNoTrack(data.web.url)} target="_blank" rel="noreferrer">
                 <ExternalLink className="mr-1 size-4" /> Ver tu web
               </a>
             </Button>

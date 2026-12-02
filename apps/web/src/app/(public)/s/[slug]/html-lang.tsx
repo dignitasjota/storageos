@@ -2,12 +2,10 @@ import { HtmlLangSync } from './html-lang-sync';
 import { intlLocaleFor, type PublicWebLocale } from './i18n/messages';
 
 /**
- * Idioma del documento en la web del negocio (SEO web D6). El `<html lang>` lo
- * pone el layout raíz en español sin leer la petición (si la leyera, todas las
- * páginas estáticas de la plataforma pasarían a dinámicas): en las páginas en
- * inglés un script lo corrige al empezar a pintar (antes de que Google lea la
- * página renderizada) y `HtmlLangSync` lo mantiene al navegar sin recargar.
- * Además, `next.config.mjs` manda `Content-Language: en-GB` en `/l/en`.
+ * Idioma del documento en la web del negocio (SEO web D6). El layout raíz ya
+ * pone `<html lang>` en inglés en `/l/en/…` desde el servidor; este script lo
+ * mantiene si se llega navegando sin recargar (`HtmlLangSync` al cambiar de
+ * página). Además, `next.config.mjs` manda `Content-Language: en-GB` en `/l/en`.
  */
 export function HtmlLang({ locale }: { locale: PublicWebLocale }) {
   const lang = intlLocaleFor(locale);

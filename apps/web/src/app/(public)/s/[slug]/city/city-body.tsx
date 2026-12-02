@@ -4,14 +4,9 @@ import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 
 import { AreaFaqs, AreaIntro } from '../area-content';
+import { facilityPageHref } from '../facility-links';
 import { trackEvent } from '../google-analytics';
-import {
-  bookHrefFor,
-  cityPageHref,
-  facilityHref,
-  landingHref,
-  type PublicWebLocale,
-} from '../i18n/messages';
+import { bookHrefFor, cityPageHref, landingHref, type PublicWebLocale } from '../i18n/messages';
 import { FacilityMeta, UnitTypeList } from '../templates';
 
 import type {
@@ -91,11 +86,8 @@ export function CityBody({
         {page.facilities.map((f) => (
           <section key={f.id} className="rounded-lg border bg-card p-6 shadow-sm">
             <h2 className="text-xl font-semibold">
-              {f.publicSlug ? (
-                <Link
-                  href={facilityHref(data.tenantSlug, f.publicSlug, locale, data.customDomain)}
-                  className="hover:underline"
-                >
+              {facilityPageHref(data, f, locale) ? (
+                <Link href={facilityPageHref(data, f, locale)!} className="hover:underline">
                   {f.name}
                 </Link>
               ) : (
@@ -108,7 +100,12 @@ export function CityBody({
         ))}
       </div>
 
-      <AreaFaqs title={t('city.faqTitle', { city: page.name })} faqs={faqs} />
+      <AreaFaqs
+        title={
+          near ? t('area.faqTitle', { city: page.name }) : t('city.faqTitle', { city: page.name })
+        }
+        faqs={faqs}
+      />
 
       {others.length > 0 && (
         <section className="mt-12">

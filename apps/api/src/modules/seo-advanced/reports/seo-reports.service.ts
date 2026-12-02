@@ -1,4 +1,11 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@storageos/database';
 import {
@@ -43,7 +50,7 @@ import { EmailService } from '../../email/email.service';
 import { FilesService } from '../../files/files.service';
 import { SeoGa4Service } from '../ga4/seo-ga4.service';
 import { SeoSiteChangesService } from '../plan/seo-site-changes.service';
-import { syncedUntilOf } from '../seo-coverage';
+import { syncedCoverageOf, syncedUntilOf } from '../seo-coverage';
 import { SeoProjectsService, type ProjectRow, type SeoOwner } from '../seo-projects.service';
 import { SeoAiVisibilityService } from '../sistrix/seo-ai-visibility.service';
 import { poolOfProject } from '../sistrix/sistrix-sync.service';
@@ -60,6 +67,10 @@ type ReportRow = Prisma.SeoReportGetPayload<object>;
 const today = () => todayInTimezone().toISOString().slice(0, 10);
 const dateOnly = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 /** El enlace al PDF del correo vale 7 días (lo máximo de una URL firmada); en el panel se pide otro. */
+/** Intentos de un informe programado que falla (el cron pasa cada hora). */
+const MAX_REPORT_ATTEMPTS = 4;
+/** Informes «Enviármelo ahora» por persona y hora. */
+const MAX_MANUAL_REPORTS_PER_HOUR = 3;
 const PDF_LINK_SECONDS = 7 * 86_400;
 const PLATFORM_COLOR = '#2563eb';
 
@@ -266,13 +277,13 @@ export class SeoReportsService {
       days(period.from, period.to),
       days(period.previousFrom, period.previousTo),
     ]);
-    const syncedUntil = await syncedUntilOf(this.admin, ids);
+    const coverage = await syncedCoverageOf(this.admin, ids);
     const complete = seoPeriodCovered({
       firstDate: first,
       from: period.from,
       to: period.to,
       daysWithData: curDays,
-      syncedUntil,
+      ...coverage,
     });
     const comparable =
       complete &&
@@ -281,7 +292,7 @@ export class SeoReportsService {
         from: period.previousFrom,
         to: period.previousTo,
         daysWithData: prevDays,
-        syncedUntil,
+        ...coverage,
       });
 
     // Lo que trae Google (de `seo_conversions_daily`).
@@ -647,6 +658,26 @@ export class SeoReportsService {
       });
       to = a?.email.toLowerCase() ?? null;
     }
+    // Cada envío abre un navegador para el PDF: como mucho 3 por persona y hora.
+    const recent = await this.admin.seoReport.count({
+      where: {
+        projectId,
+        trigger: 'manual',
+        createdAt: { gte: new Date(Date.now() - 3600_000) },
+        ...(who.userId
+          ? { requestedByUserId: who.userId }
+          : { requestedBySuperAdminId: who.superAdminId ?? null }),
+      },
+    });
+    if (recent >= MAX_MANUAL_REPORTS_PER_HOUR) {
+      throw new HttpException(
+        {
+          code: 'seo_report_too_many',
+          message: 'Ya has pedido varios informes en la última hora: espera un poco.',
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
     const period = seoReportPeriod(kind, today());
     const row = await this.admin.seoReport.create({
       data: {
@@ -683,20 +714,28 @@ export class SeoReportsService {
       if (!(await seoProjectEligible(this.admin, p.tenantId))) continue;
       due++;
       try {
-        const claimed = await this.admin.$queryRaw<{ id: string }[]>(Prisma.sql`
+        const claimed = await this.admin.$queryRaw<
+          { id: string; recipients: string[] }[]
+        >(Prisma.sql`
           INSERT INTO seo_reports (tenant_id, project_id, kind, period_from, period_to, period_key, trigger, status)
           VALUES (${p.tenantId}::uuid, ${p.id}::uuid, ${kind}, ${period.from}::date, ${period.to}::date,
                   ${period.key}, 'cron', 'sending')
           ON CONFLICT (project_id, kind, period_key) WHERE trigger = 'cron'
-          DO UPDATE SET status = 'sending', created_at = now(), error = NULL
-            -- Un envío que murió a medias (reinicio del worker) se retoma al cabo de una hora.
-            WHERE seo_reports.status = 'sending' AND seo_reports.created_at < now() - interval '1 hour'
-          RETURNING id::text`);
+          DO UPDATE SET status = 'sending', created_at = now(), error = NULL,
+            attempts = seo_reports.attempts + 1
+            -- Un envío que murió a medias (reinicio del worker) se retoma al cabo de
+            -- una hora; uno que falló (correo caído…), también, hasta 4 intentos.
+            WHERE seo_reports.created_at < now() - interval '1 hour'
+              AND (seo_reports.status = 'sending'
+                OR (seo_reports.status = 'failed' AND seo_reports.attempts < ${MAX_REPORT_ATTEMPTS}))
+          RETURNING id::text, recipients`);
         const id = claimed[0]?.id;
         if (!id) continue;
         const project = await this.projects.resolveProject(undefined, p.id);
         const recipients = await this.recipients(project, settings);
-        const dto = await this.deliver(project, period, id, recipients);
+        // Quien ya lo recibió en un intento anterior no lo recibe dos veces.
+        const already = claimed[0]?.recipients ?? [];
+        const dto = await this.deliver(project, period, id, recipients, already);
         if (dto.status === 'sent') sent++;
       } catch (err) {
         this.logger.warn(`[seo-report] ${p.id}: ${(err as Error).message}`);
@@ -721,10 +760,13 @@ export class SeoReportsService {
     period: SeoReportPeriod,
     reportId: string,
     recipients: string[],
+    alreadySent: readonly string[] = [],
   ): Promise<SeoReportDto> {
     let status: SeoReportStatus = 'sent';
     let error: string | null = null;
     let pdfKey: string | null = null;
+    // A quién se envió de verdad (también si falla a mitad: el reintento lo salta).
+    const sentTo = new Set(alreadySent.map((e) => e.toLowerCase()));
     try {
       const content = await this.build(project, period);
       const brand = await this.brand(project.tenantId);
@@ -748,7 +790,9 @@ export class SeoReportsService {
         );
         const mail = this.email_(project, content, brand, link);
         for (const to of recipients) {
+          if (sentTo.has(to)) continue;
           await this.email.sendRendered({ to, kind: 'monthly_report', ...mail });
+          sentTo.add(to);
         }
       }
     } catch (err) {
@@ -762,7 +806,7 @@ export class SeoReportsService {
         status,
         error,
         pdfKey,
-        recipients: status === 'sent' ? recipients : [],
+        recipients: [...sentTo],
         sentAt: status === 'sent' ? new Date() : null,
       },
     });

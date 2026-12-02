@@ -145,18 +145,19 @@ function filesPublicOrigin() {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // La barra final la quita el middleware (con un 308, como Next): así
+  // `trasteros.pro/s/<slug>/` va en un solo salto a la web del negocio en vez
+  // de dos (Next la quitaba antes de que el middleware viera la petición).
+  skipTrailingSlashRedirect: true,
   transpilePackages: ['@storageos/ui'],
-  // Fecha del despliegue, fija en el build: es el `lastmod` del sitemap de las
-  // páginas cuyo texto vive en el código (nunca la hora de cada petición).
-  env: {
-    STORAGEOS_BUILD_TIME: process.env.STORAGEOS_BUILD_TIME ?? new Date().toISOString(),
-  },
   // Bots que deben recibir `<title>`, descripción, robots y canónica en el
-  // `<head>` (y no en el `<body>` con el resto del streaming). Next trae una
-  // lista por defecto sin Googlebot: sin esto Google leía esos metadatos en el
-  // `<body>`, donde no cuentan igual. Se añade Googlebot y su inspector.
+  // `<head>` (y no en el `<body>` con el resto del streaming). Es la lista de
+  // serie de Next (`HTML_LIMITED_BOT_UA_RE`: `-Google`, `Google-…` —como
+  // Google-Site-Verification, que exige la etiqueta en el `<head>`—, Lighthouse,
+  // Yeti…) más Googlebot y GoogleOther, que no traía, y cualquier rastreador que
+  // se anuncie como bot, crawler o spider (buscadores de IA, herramientas SEO).
   htmlLimitedBots:
-    /Googlebot|Google-InspectionTool|Mediapartners-Google|Slurp|DuckDuckBot|baiduspider|yandex|sogou|bitlybot|tumblr|vkShare|quora link preview|redditbot|ia_archiver|Bingbot|BingPreview|applebot|facebookexternalhit|facebookcatalog|Twitterbot|LinkedInBot|Slackbot|Discordbot|WhatsApp|SkypeUriPreview/i,
+    /Googlebot|GoogleOther|[\w-]+-Google|Google-[\w-]+|Chrome-Lighthouse|bot\b|crawler|spider|Slurp|DuckDuckBot|baiduspider|yandex|sogou|bitlybot|tumblr|vkShare|quora link preview|redditbot|ia_archiver|Bingbot|BingPreview|applebot|facebookexternalhit|facebookcatalog|Twitterbot|LinkedInBot|Slackbot|Discordbot|WhatsApp|SkypeUriPreview|Yeti|googleweblight|ChatGPT-User|Perplexity|Screaming Frog|SISTRIX/i,
   // pnpm + Next dev (webpack): con `resolve.symlinks` por defecto (true),
   // webpack resuelve el symlink de los paquetes del workspace a su ruta
   // real (`packages/*`, FUERA de node_modules), por lo que el loader de
@@ -189,6 +190,7 @@ const nextConfig = {
   // cual. Los logos subidos también se optimizan; los pegados (pueden estar en
   // cualquier dominio) van sin optimizar (`logoImageProps`).
   images: imagesConfig(),
+  // Una sola clave `env` (había dos y la segunda pisaba a la primera).
   env: { STORAGEOS_FILES_ORIGIN: filesPublicOrigin() },
   // En el build de Docker el root del monorepo esta dos niveles arriba
   // de apps/web; lo declaramos explicitamente para que el tracer de
@@ -207,8 +209,14 @@ const nextConfig = {
       // Idioma de la versión inglesa de la web de un negocio (SEO web D6): una
       // señal del servidor además del `<html lang>` que corrige la página (el
       // layout raíz no puede leer la petición sin volver dinámicas las páginas
-      // estáticas). En su dominio propio (`/l/en…`) y en la plataforma.
-      ...['/l/en', '/l/en/:path*', '/s/:slug/l/en', '/s/:slug/l/en/:path*'].map((source) => ({
+      // estáticas). En su dominio propio (`/l/en…`) y en la plataforma. Menos
+      // el blog: sus entradas están en español (canónica a la española).
+      ...[
+        '/l/en',
+        '/l/en/:path((?!blog(?:/|$)).*)',
+        '/s/:slug/l/en',
+        '/s/:slug/l/en/:path((?!blog(?:/|$)).*)',
+      ].map((source) => ({
         source,
         headers: [{ key: 'Content-Language', value: 'en-GB' }],
       })),

@@ -11,9 +11,9 @@ import { LinkedText } from '@/components/marketing/linked-text';
 import { MarketingPageGrid } from '@/components/marketing/marketing-page';
 import { StickyMobileCta } from '@/components/marketing/sticky-cta';
 import { PlatformAttribution } from '@/components/public/platform-attribution';
+import { platformCoreLd } from '@/lib/marketing/organization-ld';
 import { FEATURE_PAGES } from '@/lib/marketing/pages';
-import { SITE_URL } from '@/lib/marketing/site';
-import { PLATFORM_SHARE_IMAGE } from '@/lib/seo/share';
+import { shareMetadata } from '@/lib/seo/share';
 
 const TITLE = 'Funcionalidades del software de gestión de trasteros | TrasterOS';
 const DESCRIPTION =
@@ -23,15 +23,7 @@ export const metadata: Metadata = {
   title: { absolute: TITLE },
   description: DESCRIPTION,
   alternates: { canonical: '/funcionalidades' },
-  openGraph: {
-    type: 'website',
-    url: `${SITE_URL}/funcionalidades`,
-    images: [{ url: PLATFORM_SHARE_IMAGE, alt: 'TrasterOS' }],
-    title: TITLE,
-    description: DESCRIPTION,
-    siteName: 'TrasterOS',
-    locale: 'es_ES',
-  },
+  ...shareMetadata({ path: '/funcionalidades', title: TITLE, description: DESCRIPTION }),
 };
 
 const CRUMBS = [
@@ -39,11 +31,12 @@ const CRUMBS = [
   { name: 'Funcionalidades', href: '/funcionalidades' },
 ];
 
-export default function FeaturesIndexPage() {
+export default async function FeaturesIndexPage() {
+  const core = await platformCoreLd();
   return (
     <>
       <PlatformAttribution />
-      <JsonLd graph={[breadcrumbLd(CRUMBS)]} />
+      <JsonLd graph={[...core, breadcrumbLd(CRUMBS)]} />
       <section className="container py-12 md:py-16">
         <Breadcrumbs items={CRUMBS} />
         <div className="mx-auto mt-6 max-w-3xl text-center">

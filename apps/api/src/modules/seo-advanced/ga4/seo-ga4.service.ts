@@ -333,8 +333,14 @@ export class SeoGa4Service {
           async (tx) => {
             // Si mientras tanto se quitó la propiedad o se cambió por otra, no se escribe
             // nada más con la antigua.
+            // También si se quitó y se volvió a conectar la misma (otra fecha de
+            // conexión): esta descarga ya no es la buena y la nueva empieza de cero.
             const stillSame = await tx.seoProject.count({
-              where: { id: projectId, ga4PropertyId: p.ga4PropertyId },
+              where: {
+                id: projectId,
+                ga4PropertyId: p.ga4PropertyId,
+                ga4ConnectedAt: p.ga4ConnectedAt,
+              },
             });
             if (stillSame === 0) throw new Ga4PropertyChanged();
             await tx.seoGa4LandingDaily.deleteMany({
@@ -366,7 +372,7 @@ export class SeoGa4Service {
         where: { projectId, date: { lt: asDate(shiftDate(today(), -KEEP_DAYS)) } },
       });
       const marked = await this.admin.seoProject.updateMany({
-        where: { id: projectId, ga4PropertyId: p.ga4PropertyId },
+        where: { id: projectId, ga4PropertyId: p.ga4PropertyId, ga4ConnectedAt: p.ga4ConnectedAt },
         data: {
           ga4Status: 'connected',
           ga4LastError: null,
@@ -377,12 +383,16 @@ export class SeoGa4Service {
       if (marked.count === 0) throw new Ga4PropertyChanged();
     } catch (err) {
       if (err instanceof Ga4PropertyChanged) {
-        // Lo escrito era de la propiedad anterior: fuera, y si hay otra, se descarga de cero.
-        await this.admin.seoGa4LandingDaily.deleteMany({ where: { projectId } });
         const now = await this.admin.seoProject.findUnique({
           where: { id: projectId },
           select: { ga4PropertyId: true },
         });
+        // Lo escrito era de la propiedad anterior: fuera. Si es la misma conectada
+        // otra vez, lo descargado vale y solo se vuelve a lanzar (antes, la descarga
+        // en curso marcaba la carga inicial como hecha y faltaban los meses antiguos).
+        if (now?.ga4PropertyId !== p.ga4PropertyId) {
+          await this.admin.seoGa4LandingDaily.deleteMany({ where: { projectId } });
+        }
         if (now?.ga4PropertyId) await this.enqueue(projectId, 5000);
         return { ok: false, rows: 0 };
       }

@@ -375,8 +375,13 @@ export class AdminOpportunitiesService {
         if (ownedSet.has(`${t.id}:${addon.id}`)) continue;
         const s = signals.get(t.id)!;
         if (feature && s.features.has(feature)) continue;
-        // Las consultas extra solo sirven a quien tiene el asistente.
-        if (addon.grantsAiQueries && !s.features.has('ai_assistant')) continue;
+        // Las consultas extra solo sirven a quien tiene un asistente (el del panel o el de SEO Avanzado).
+        if (
+          addon.grantsAiQueries &&
+          !s.features.has('ai_assistant') &&
+          !s.features.has('seo_advanced')
+        )
+          continue;
         const reasons: string[] = [];
         const ai = addon.grantsAiQueries ? aiOver.get(t.id) : undefined;
         if (ai) reasons.push(ai);

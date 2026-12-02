@@ -117,7 +117,13 @@ export class SeoCompetitionService {
       ctx.domains,
       2,
     );
-    const built = buildMovers({ rows, domains: ctx.domains, keywords: ctx.keywords });
+    const sampleDates = await this.sampleDates(
+      ctx.pool,
+      ctx.project.country.toLowerCase(),
+      [...ctx.keywords.keys()],
+      2,
+    );
+    const built = buildMovers({ rows, domains: ctx.domains, keywords: ctx.keywords, sampleDates });
     const summary: SeoCompetitionDomainSummaryDto[] = ctx.domains.map((d) => {
       const mine = built.items.filter((i) => i.domain === d.domain);
       return {
@@ -190,6 +196,37 @@ export class SeoCompetitionService {
     return { projectId, groups };
   }
 
+  /** Las `samples` últimas fechas de muestra de cada palabra (de la más reciente atrás). */
+  private async sampleDates(
+    pool: string | null,
+    country: string,
+    keywordIds: string[],
+    samples: number,
+  ): Promise<Map<string, string[]>> {
+    const out = new Map<string, string[]>();
+    if (keywordIds.length === 0) return out;
+    const tenant = pool ? Prisma.sql`tenant_id = ${pool}::uuid` : Prisma.sql`tenant_id IS NULL`;
+    const rows = await this.admin.$queryRaw<{ keyword_id: string; sample_date: Date }[]>(
+      Prisma.sql`
+        SELECT keyword_id, sample_date FROM (
+          SELECT keyword_id, sample_date,
+            DENSE_RANK() OVER (PARTITION BY keyword_id ORDER BY sample_date DESC) AS rk
+          FROM (
+            SELECT DISTINCT keyword_id, sample_date FROM seo_serp_results
+            WHERE ${tenant} AND country = ${country} AND keyword_id = ANY(${keywordIds}::uuid[])
+          ) d
+        ) k
+        WHERE k.rk <= ${samples}
+        ORDER BY keyword_id, sample_date DESC`,
+    );
+    for (const r of rows) {
+      const list = out.get(r.keyword_id) ?? [];
+      list.push(dateOnly(r.sample_date));
+      out.set(r.keyword_id, list);
+    }
+    return out;
+  }
+
   private async sampledKeywords(
     pool: string | null,
     country: string,
@@ -210,6 +247,13 @@ export class SeoCompetitionService {
     domainRaw: string,
     projectKeywordId: string,
   ): Promise<SeoCompetitionEvolutionDto> {
+    // `?domain=a&domain=b` llega como lista: se queda con el primero (antes, 500).
+    const rawValue: unknown = domainRaw;
+    domainRaw = Array.isArray(rawValue)
+      ? String(rawValue[0] ?? '')
+      : typeof rawValue === 'string'
+        ? rawValue
+        : '';
     const ctx = await this.context(owner, projectId);
     const pk = await this.admin.seoProjectKeyword.findFirst({
       where: { id: projectKeywordId, projectId },
@@ -241,10 +285,13 @@ export class SeoCompetitionService {
       where: { tenantId: ctx.pool, keywordId, country: ctx.project.country.toLowerCase() },
       distinct: ['sampleDate'],
       select: { sampleDate: true },
-      orderBy: { sampleDate: 'asc' },
+      // Las 60 más recientes, como las de `serpRows` (antes cogía las 60 más antiguas).
+      orderBy: { sampleDate: 'desc' },
       take: 60,
     });
-    const every = [...new Set([...dates, ...all.map((a) => dateOnly(a.sampleDate))])].sort();
+    const every = [...new Set([...dates, ...all.map((a) => dateOnly(a.sampleDate))])]
+      .sort()
+      .slice(-60);
     return {
       keyword: keyword.keyword,
       domain: domain.domain,

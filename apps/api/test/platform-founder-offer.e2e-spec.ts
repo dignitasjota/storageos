@@ -240,4 +240,55 @@ describe('Oferta fundador de la web (e2e)', () => {
       .expect(200);
     expect(reset.body.seo.ogImageUrl).toBeNull();
   });
+
+  it('la fecha de contenido (lastmod de la portada) solo cambia con lo que se ve', async () => {
+    const http = () => request(app.getHttpServer());
+    const contentDate = async () =>
+      (await http().get('/platform-website').expect(200)).body.contentUpdatedAt as string | null;
+    // Lo que se guarda: el SEO actual sin la imagen (que va por otro endpoint).
+    const seoInput = async () => {
+      const { seo } = (await http().get('/platform-website').expect(200)).body;
+      delete seo.ogImageUrl;
+      return seo as Record<string, unknown>;
+    };
+
+    // Cambiar el título sí la mueve.
+    await http()
+      .put('/admin/platform/website/seo')
+      .set(adminAuth)
+      .send({ ...(await seoInput()), title: `Título ${Date.now()}` })
+      .expect(200);
+    const afterTitle = await contentDate();
+    expect(afterTitle).not.toBeNull();
+
+    // ID de GA4 y códigos de verificación: no se ven en la web, no la mueven.
+    await new Promise((r) => setTimeout(r, 20));
+    await http()
+      .put('/admin/platform/website/seo')
+      .set(adminAuth)
+      .send({
+        ...(await seoInput()),
+        ga4MeasurementId: 'G-OTRO123',
+        googleVerification: 'nuevo-123',
+      })
+      .expect(200);
+    expect(await contentDate()).toBe(afterTitle);
+
+    // El email de destino del formulario tampoco; enseñarlo u ocultarlo, sí.
+    const settings = (await http().get('/admin/platform/contact').set(adminAuth).expect(200)).body;
+    await http()
+      .put('/admin/platform/contact')
+      .set(adminAuth)
+      .send({ ...settings, enabled: true, email: 'uno@example.com' })
+      .expect(200);
+    const shown = await contentDate();
+    expect(shown).not.toBe(afterTitle);
+    await new Promise((r) => setTimeout(r, 20));
+    await http()
+      .put('/admin/platform/contact')
+      .set(adminAuth)
+      .send({ ...settings, enabled: true, email: 'otro@example.com' })
+      .expect(200);
+    expect(await contentDate()).toBe(shown);
+  });
 });

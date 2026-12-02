@@ -324,24 +324,40 @@ export class SeoAlertsService {
 
     const toNotify: { id: string; c: SeoAlertCandidate }[] = [];
     const rank = { low: 1, medium: 2, high: 3 } as const;
+    const since = new Date(now.getTime() - ALERT_COOLDOWN_MS);
+    // Último aviso de cada tipo en los 7 días: como mucho un aviso por tipo y
+    // proyecto cada 7 días (§19.2), contando desde el aviso, no desde la resolución.
+    const noticed = new Map<string, string>();
+    for (const n of await this.admin.seoAlert.findMany({
+      where: { projectId, notifiedAt: { gte: since } },
+      orderBy: { notifiedAt: 'asc' },
+      select: { type: true, severity: true },
+    })) {
+      noticed.set(n.type, n.severity);
+    }
+    const quiet = (c: SeoAlertCandidate): boolean => {
+      const last = noticed.get(c.type);
+      return !!last && rank[c.severity] <= (rank[last as keyof typeof rank] ?? 0);
+    };
+    let created = 0;
     for (const c of plan.create) {
-      // Como mucho un aviso por tipo y proyecto cada 7 días (§19.2), salvo que la
-      // gravedad suba: una alerta resuelta hace poco no vuelve a avisar, y si la
-      // resolvió una persona no vuelve a abrirse hasta pasados los 7 días.
-      const recent = await this.admin.seoAlert.findFirst({
+      // Si la resolvió una persona hace menos de 7 días, no se vuelve a abrir (salvo
+      // que la gravedad suba).
+      const manual = await this.admin.seoAlert.findFirst({
         where: {
           projectId,
           dedupKey: c.key,
           status: 'resolved',
-          resolvedAt: { gte: new Date(now.getTime() - ALERT_COOLDOWN_MS) },
+          resolvedBy: 'manual',
+          resolvedAt: { gte: since },
         },
         orderBy: { resolvedAt: 'desc' },
-        select: { severity: true, resolvedBy: true },
+        select: { severity: true },
       });
-      const worse =
-        !!recent && rank[c.severity] > (rank[recent.severity as keyof typeof rank] ?? 0);
-      if (recent && !worse && recent.resolvedBy === 'manual') continue;
-      const silent = !!recent && !worse;
+      if (manual && rank[c.severity] <= (rank[manual.severity as keyof typeof rank] ?? 0)) {
+        continue;
+      }
+      const silent = quiet(c);
       // Entre réplicas, el índice parcial deja entrar solo una.
       const rows = await this.admin.$queryRaw<{ id: string }[]>(Prisma.sql`
         INSERT INTO seo_alerts (tenant_id, project_id, type, dedup_key, severity, title, message, data)
@@ -349,9 +365,22 @@ export class SeoAlertsService {
                 ${c.title}, ${c.message}, ${JSON.stringify(c.data)}::jsonb)
         ON CONFLICT DO NOTHING
         RETURNING id::text`);
-      if (rows[0] && !silent) toNotify.push({ id: rows[0].id, c });
+      if (rows[0]) created++;
+      if (rows[0] && !silent) {
+        toNotify.push({ id: rows[0].id, c });
+        noticed.set(c.type, c.severity);
+      }
     }
+    const pendingNotice = new Map(
+      existing.filter((e) => e.status === 'open' && !e.notifiedAt).map((e) => [e.id, e]),
+    );
     for (const t of plan.touch) {
+      // Una alerta que se creó sin aviso (había otro del mismo tipo hace poco)
+      // avisa cuando se acaba la espera, si sigue abierta (antes, nunca).
+      if (pendingNotice.has(t.id) && !quiet(t.candidate)) {
+        toNotify.push({ id: t.id, c: t.candidate });
+        noticed.set(t.candidate.type, t.candidate.severity);
+      }
       await this.admin.seoAlert.update({
         where: { id: t.id },
         data: {
@@ -407,7 +436,7 @@ export class SeoAlertsService {
     }
     const open = await this.admin.seoAlert.count({ where: { projectId, status: 'open' } });
     return {
-      created: plan.create.length,
+      created,
       reopened: plan.reopen.length,
       resolved: plan.resolve.length,
       open,

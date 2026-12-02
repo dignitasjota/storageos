@@ -12,9 +12,7 @@ import {
   publicWebClientMessages,
   type PublicWebLocale,
 } from '../i18n/messages';
-import { siteUrl, tenantShareImages } from '../landing-shared';
-import { faqPageLd, localBusinessFields, localOffers } from '../local-business-ld';
-import { priceRangeString } from '../price-format';
+import { shareImages } from '../landing-shared';
 import {
   buildPromoMetadata,
   lookupPromo,
@@ -30,10 +28,11 @@ import { WhatsappFloatButton } from '../whatsapp-float-button';
 import { FacilityBody } from './facility-body';
 import { facilityDescription, facilityTitle, type PublicWebT } from './facility-seo';
 
-import type { AreaPageFaq, PublicFacilityLandingDto } from '@storageos/shared';
+import type { PublicFacilityLandingDto } from '@storageos/shared';
 import type { Metadata } from 'next';
 
 import { tenantSubdomainOrigin } from '@/lib/seo/tenant-subdomain';
+import { withSubdomainHost } from '@/lib/seo/tenant-subdomain-request';
 import { ApiUnavailableError, SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 import { tenantRobots } from '@/lib/tenant-favicon';
 
@@ -60,7 +59,11 @@ async function lookupFacility(
     }
     if (!res.ok) throw new ApiUnavailableError(res.status);
     // Variables de dato real ({precio_desde}…) de sus textos (SEO web F6).
-    return fillFacilityTexts((await res.json()) as PublicFacilityLandingDto);
+    // En su subdominio, las direcciones de la web van con ese host (no `/s/<slug>`).
+    return await withSubdomainHost(
+      slug,
+      fillFacilityTexts((await res.json()) as PublicFacilityLandingDto),
+    );
   } catch (err) {
     // Caído o sin respuesta: error (5xx), no «no existe» (404), para que los
     // buscadores no den de baja la web por una caída.
@@ -74,121 +77,6 @@ export async function getFacility(
 ): Promise<PublicFacilityLandingDto | null> {
   const found = await lookupFacility(slug, facility);
   return found && 'movedTo' in found ? null : found;
-}
-
-/**
- * Datos estructurados de la ficha de local: `Organization`+`WebSite`, el
- * `SelfStorage` (con imágenes, descripción, características y los tamaños con
- * su precio), `BreadcrumbList` (los mismos niveles que el de la página) y
- * `FAQPage` con las preguntas que se ven.
- */
-export function buildFacilityJsonLd(
-  data: PublicFacilityLandingDto,
-  slug: string,
-  facilitySlug: string,
-  locale: PublicWebLocale,
-  opts: {
-    faqs?: AreaPageFaq[];
-    pageName?: string;
-    /** El párrafo de presentación que se ve en la página. */
-    description?: string;
-    /** Nombre de cada característica (24 h, climatizado…) en el idioma de la página. */
-    featureNames?: string[];
-  } = {},
-) {
-  const tenantBase = data.customDomain ? `https://${data.customDomain}` : `${siteUrl()}/s/${slug}`;
-  const orgId = `${tenantBase}/#organization`;
-  const pageUrl = data.customDomain
-    ? `https://${data.customDomain}/${facilitySlug}`
-    : `${tenantBase}/${facilitySlug}`;
-  const f = data.facility;
-
-  const organization = {
-    '@type': 'Organization',
-    '@id': orgId,
-    name: data.tenantName,
-    url: tenantBase,
-    ...(data.logoUrl ? { logo: data.logoUrl } : {}),
-  };
-
-  const website = {
-    '@type': 'WebSite',
-    '@id': `${tenantBase}/#website`,
-    url: tenantBase,
-    name: data.tenantName,
-    publisher: { '@id': orgId },
-    inLanguage: intlLocaleFor(locale),
-  };
-
-  const priceRange = priceRangeString(f.unitTypes, locale);
-  const en = locale === 'en';
-  // Cada tamaño con su precio al mes (IVA incluido), como se ve en la página.
-  const offers = localOffers(f, locale);
-  const selfStorage = {
-    '@type': 'SelfStorage',
-    '@id': `${pageUrl}#local`,
-    name: `${data.tenantName} — ${f.name}`,
-    ...(opts.description ? { description: opts.description } : {}),
-    parentOrganization: { '@id': orgId },
-    ...(f.imageUrls.length > 0 ? { image: f.imageUrls } : {}),
-    url: pageUrl,
-    ...localBusinessFields(f, { areaServed: data.areaPage?.content?.nearbyAreas ?? [] }),
-    ...(priceRange ? { priceRange } : {}),
-    currenciesAccepted: 'EUR',
-    ...(opts.featureNames && opts.featureNames.length > 0
-      ? {
-          amenityFeature: opts.featureNames.map((name) => ({
-            '@type': 'LocationFeatureSpecification',
-            name,
-            value: true,
-          })),
-        }
-      : {}),
-    ...(offers.length > 0 ? { makesOffer: offers } : {}),
-    // Nota del negocio (todas sus valoraciones con estrellas), solo con 5 o más.
-    ...(data.aggregateRating
-      ? {
-          aggregateRating: {
-            '@type': 'AggregateRating',
-            ratingValue: data.aggregateRating.ratingValue,
-            reviewCount: data.aggregateRating.ratingCount,
-            bestRating: 5,
-            worstRating: 1,
-          },
-        }
-      : {}),
-  };
-
-  // Los mismos niveles que se ven: negocio › ciudad (si hay página) › local.
-  const cityUrl =
-    data.cityPage && !opts.pageName
-      ? cityPageHref(data.tenantSlug, data.cityPage.slug, locale, data.customDomain)
-      : null;
-  const crumbs = [
-    { name: data.tenantName, item: tenantBase },
-    ...(cityUrl && data.cityPage
-      ? [
-          {
-            name: en
-              ? `Storage units in ${data.cityPage.name}`
-              : `Trasteros en ${data.cityPage.name}`,
-            item: cityUrl.startsWith('http') ? cityUrl : `${siteUrl()}${cityUrl}`,
-          },
-        ]
-      : []),
-    { name: opts.pageName ?? f.name, item: pageUrl },
-  ];
-  const breadcrumb = {
-    '@type': 'BreadcrumbList',
-    itemListElement: crumbs.map((c, i) => ({ '@type': 'ListItem', position: i + 1, ...c })),
-  };
-
-  // Las mismas preguntas que se ven en la página.
-  const faq = faqPageLd(opts.faqs ?? data.areaPage?.content?.faqs ?? [], `${pageUrl}#faq`);
-  return {
-    '@context': 'https://schema.org',
-    '@graph': [organization, website, selfStorage, breadcrumb, ...(faq ? [faq] : [])],
-  };
 }
 
 /** `hreflang` alternates es/en + x-default, absolutos si hay dominio propio. */
@@ -233,13 +121,18 @@ export async function buildFacilityMetadata(
   /** Petición por el subdominio del negocio (SEO web D4). */
   subdomain = false,
 ): Promise<Metadata> {
-  const found = await lookupFacility(slug, facilitySlug);
+  // `trasteros-en-<ciudad>`: página de la ciudad (si el negocio la tiene). Se
+  // mira antes que el local: ningún local puede llamarse así, y preguntar al
+  // API por él daba un 404 que Next no guarda en caché (una llamada en cada visita).
+  const isCityPath = cityFromPageSlug(facilitySlug) !== null;
+  if (isCityPath) {
+    const city = await buildCityMetadata(slug, facilitySlug, locale);
+    if (city) return city;
+  }
+  const found = isCityPath ? null : await lookupFacility(slug, facilitySlug);
   if (found && 'movedTo' in found) return { robots: { index: false, follow: true } };
   const data = found;
   if (!data) {
-    // `trasteros-en-<ciudad>`: página de la ciudad (si el negocio la tiene).
-    const city = await buildCityMetadata(slug, facilitySlug, locale);
-    if (city) return city;
     const promo = await shortPathPromo(slug, facilitySlug, locale, onCustomDomain);
     if (promo && 'page' in promo) return buildPromoMetadata(promo.page, slug);
     return tenantNotFoundMetadata(slug, locale);
@@ -280,23 +173,28 @@ export async function buildFacilityMetadata(
           ? `${origin}/l/en/${facilitySlug}`
           : `/s/${slug}/l/en/${facilitySlug}`
       : base;
+  // La imagen para redes de la web (la subida o la generada), en su dominio.
+  const share = shareImages(data);
   return {
     // Sin la plantilla «· TrasterOS» del layout raíz: es la web del tenant.
     title: { absolute: title },
     description,
-    alternates: { canonical, languages: languageAlternates(data, slug, facilitySlug) },
+    // Con un solo local la canónica es la portada: sin `hreflang` hacia esta
+    // ficha, que no es la versión que se indexa.
+    alternates: data.singleFacility
+      ? { canonical }
+      : { canonical, languages: languageAlternates(data, slug, facilitySlug) },
     robots: await tenantRobots(slug, true, subdomain),
-    // La imagen de `/s/[slug]/opengraph-image.tsx` no llega aquí (este
-    // `openGraph` sustituye al de la portada): la que subió el negocio, si la hay.
     openGraph: {
       title,
       description,
       type: 'website',
       siteName: data.tenantName,
       locale: locale === 'en' ? 'en_GB' : 'es_ES',
-      ...(await tenantShareImages(slug)),
+      url: canonical,
+      ...share,
     },
-    twitter: { card: 'summary_large_image', title, description },
+    twitter: { card: 'summary_large_image', title, description, ...share },
   };
 }
 
@@ -317,6 +215,11 @@ export async function FacilityPageBody({
   /** Visto desde el dominio propio: habilita la dirección corta de las landings. */
   onCustomDomain?: boolean;
 }) {
+  // `trasteros-en-<ciudad>`: la página de la ciudad, sin preguntar por un local
+  // con ese nombre (no puede existir).
+  if (cityFromPageSlug(facilitySlug)) {
+    return <CityPageBody slug={slug} pageSlug={facilitySlug} locale={locale} />;
+  }
   const raw = await lookupFacility(slug, facilitySlug);
   if (raw && 'movedTo' in raw) {
     const segment = encodeURIComponent(raw.movedTo);
@@ -329,15 +232,14 @@ export async function FacilityPageBody({
     );
   }
   if (!raw) {
-    if (cityFromPageSlug(facilitySlug)) {
-      return <CityPageBody slug={slug} pageSlug={facilitySlug} locale={locale} />;
-    }
     // Dirección corta de una landing de promoción (`/<nombre>` en el dominio propio).
     const promo = await shortPathPromo(slug, facilitySlug, locale, onCustomDomain);
     if (promo && 'page' in promo) return <PromoPageView data={promo.page} />;
     // Dirección corta antigua de una landing que cambió de nombre: 308 a la actual.
     if (promo && 'movedTo' in promo) permanentRedirect(movedPromoHref(slug, promo, true));
-    if (promo) redirect('/');
+    // Una landing que existió y ya no está en vigor (apagada, caducada): a la
+    // portada. Lo que no existe da 404 (antes, cualquier dirección iba a la portada).
+    if (promo && 'gone' in promo) redirect('/');
     notFound();
   }
   // Único local de su ciudad: la página de la ciudad muestra esta ficha.

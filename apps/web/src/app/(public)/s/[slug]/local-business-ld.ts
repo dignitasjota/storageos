@@ -1,7 +1,7 @@
 import { upcomingExceptions } from '@storageos/shared';
 
 import { type PublicWebLocale } from './i18n/messages';
-import { grossPrice } from './price-format';
+import { grossPrice, pricedTypes } from './price-format';
 
 import type { AreaPageFaq, DayHours, PublicLandingFacilityDto } from '@storageos/shared';
 
@@ -56,8 +56,10 @@ export function localBusinessFields(
   f: PublicLandingFacilityDto,
   opts: { areaServed?: string[] } = {},
 ) {
-  const hours = openingHoursSpecification(f);
-  const specialHours = specialHoursSpecification(f);
+  // Un local en «próxima apertura» aún no abre: sin horario (la página enseña
+  // la insignia de apertura, no el horario).
+  const hours = f.preOpening ? [] : openingHoursSpecification(f);
+  const specialHours = f.preOpening ? [] : specialHoursSpecification(f);
   const hasGeo = f.latitude != null && f.longitude != null;
   const areas = [...new Set([f.city, ...(opts.areaServed ?? [])].filter((a): a is string => !!a))];
   return {
@@ -103,17 +105,35 @@ export function faqPageLd(faqs: AreaPageFaq[], id: string) {
       };
 }
 
+/** «Trastero L» sin repetir la palabra si el tamaño ya la lleva («Trastero L»). */
+export function offerName(unitName: string, locale: PublicWebLocale): string {
+  const word = locale === 'en' ? 'Storage unit' : 'Trastero';
+  const norm = (s: string) =>
+    s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+  const name = norm(unitName.trim());
+  const starts = [word, 'trastero', 'storage', 'box', 'unit'].some((w) => name.startsWith(norm(w)));
+  return starts ? unitName.trim() : `${word} ${unitName.trim()}`;
+}
+
 /**
- * Un `Offer` por tamaño con su precio al mes (IVA incluido), tal como se ve en
- * la página. Sin tamaños, ninguno. El precio sale de los datos del local.
+ * Un `Offer` por tamaño con su precio al mes, tal como se ve en la página: sin
+ * los tamaños sin precio y, salvo `includeSoldOut` (en `/precios`, que enseña
+ * el precio de los agotados), sin los agotados. El IVA, el de cada tamaño.
  */
-export function localOffers(f: PublicLandingFacilityDto, locale: PublicWebLocale) {
+export function localOffers(
+  f: PublicLandingFacilityDto,
+  locale: PublicWebLocale,
+  opts: { includeSoldOut?: boolean } = {},
+) {
   const en = locale === 'en';
-  return f.unitTypes.map((u) => {
+  return pricedTypes(f.unitTypes, { onlyAvailable: !opts.includeSoldOut }).map((u) => {
     const price = Math.round(grossPrice(u) * 100) / 100;
     return {
       '@type': 'Offer',
-      name: `${en ? 'Storage unit' : 'Trastero'} ${u.name}${f.city ? ` ${en ? 'in' : 'en'} ${f.city}` : ''}`,
+      name: `${offerName(u.name, locale)}${f.city ? ` ${en ? 'in' : 'en'} ${f.city}` : ''}`,
       price,
       priceCurrency: 'EUR',
       priceSpecification: {
@@ -121,7 +141,7 @@ export function localOffers(f: PublicLandingFacilityDto, locale: PublicWebLocale
         price,
         priceCurrency: 'EUR',
         unitCode: 'MON',
-        valueAddedTaxIncluded: true,
+        valueAddedTaxIncluded: (u.taxRate ?? 21) > 0,
       },
       availability:
         u.available > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',

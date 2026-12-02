@@ -83,9 +83,16 @@ describe('decideWebIndexing · modo sí y no', () => {
       inSitemap: true,
     });
     expect(decide({ mode: 'on', status: 'cancelled' })).toMatchObject({ indexable: true });
-    expect(decide({ mode: 'on', status: 'suspended', suspendedDays: 90 })).toMatchObject({
-      indexable: true,
-      inSitemap: true,
+    expect(
+      decide({ mode: 'on', status: 'suspended', suspendedDays: SUSPENSION_WEB_OFFLINE_DAYS - 1 }),
+    ).toMatchObject({ indexable: true, inSitemap: true });
+  });
+
+  it('«on» no indexa la página «no disponible» de un suspendido de 15 días o más', () => {
+    expect(decide({ mode: 'on', status: 'suspended', suspendedDays: 90 })).toEqual({
+      indexable: false,
+      inSitemap: false,
+      reason: 'suspended_offline',
     });
   });
 

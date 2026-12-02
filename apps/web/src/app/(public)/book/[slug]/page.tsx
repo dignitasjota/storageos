@@ -1,7 +1,7 @@
 import { NextIntlClientProvider } from 'next-intl';
 
 import { BookPageBody } from './book-shared';
-import { bookingMetadata, getBookingAvailability } from './get-availability';
+import { bookingMetadata, bookingQuery, getBookingAvailability } from './get-availability';
 
 import type { Metadata } from 'next';
 
@@ -22,8 +22,16 @@ export async function generateMetadata({
   return bookingMetadata(slug, 'es');
 }
 
-export default async function BookPage({ params }: { params: Promise<{ slug: string }> }) {
+export default async function BookPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ slug: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { slug } = await params;
+  // El cambio de idioma conserva lo elegido (local, tamaño, trastero guardado, cupón, origen).
+  const query = bookingQuery(await searchParams);
   const messages = await getPublicWebMessages('es');
   const { data, error } = await getBookingAvailability(slug, 'es');
   return (
@@ -32,7 +40,7 @@ export default async function BookPage({ params }: { params: Promise<{ slug: str
         <TenantSiteChrome
           slug={slug}
           locale="es"
-          languageHrefBuilder={(l) => bookHref(slug, l)}
+          languageHrefBuilder={(l) => `${bookHref(slug, l)}${query}`}
           googleAnalyticsId={data.googleAnalyticsId}
           fallback={{
             tenantName: data.tenantName,

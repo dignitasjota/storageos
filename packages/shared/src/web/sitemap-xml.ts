@@ -17,7 +17,7 @@ export interface SitemapUrl {
 /**
  * La fecha más reciente de las que se conocen (ISO), o `undefined` si no hay
  * ninguna válida. Para el `lastmod` de una página que depende de varias cosas
- * (el despliegue, lo guardado en el panel, el catálogo…): nunca «ahora».
+ * (la fecha de su texto en el código, lo guardado en el panel, el catálogo…): nunca «ahora».
  */
 export function latestDate(dates: readonly (string | null | undefined)[]): string | undefined {
   let best: number | null = null;
@@ -37,6 +37,21 @@ export function escapeXml(s: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+/**
+ * Añade una entrada `<url>` propia para cada versión en otro idioma (Google pide
+ * una por idioma, cada una con todos sus `hreflang`): `/l/en/precios` se lista
+ * aparte, con el mismo `lastmod` y los mismos enlaces de idioma que `/precios`.
+ * Las páginas sin versión traducida (sin `alternates`) no cambian.
+ */
+export function withLanguageUrls(urls: SitemapUrl[]): SitemapUrl[] {
+  return urls.flatMap((u) => {
+    const others = Object.entries(u.alternates ?? {}).filter(
+      ([lang, href]) => lang !== 'es' && lang !== 'x-default' && href !== u.loc,
+    );
+    return [u, ...others.map(([, href]) => ({ ...u, loc: href }))];
+  });
 }
 
 export function renderSitemap(urls: SitemapUrl[]): string {

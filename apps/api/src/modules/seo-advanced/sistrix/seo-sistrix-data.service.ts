@@ -266,15 +266,30 @@ export class SeoSistrixDataService {
       distinct: ['sampleDate'],
       orderBy: { sampleDate: 'desc' },
       select: { sampleDate: true },
-      take: 2,
+      take: 3,
     });
     if (samples.length === 0) return { domain, origin: null, previousDate: null, items: [] };
-    const [latest, previous] = samples;
-    const [allRows, prevAll] = await Promise.all([
+    const latest = samples[0];
+    // Si lo último es una importación parcial (CSV), no tapa la muestra de
+    // SISTRIX: se suman las últimas de cada origen (la más reciente manda).
+    const lastApi = await this.admin.seoDomainKeyword.findFirst({
+      where: { tenantId: pool, domain, country, provider: { not: 'manual_import' } },
+      orderBy: { sampleDate: 'desc' },
+      select: { sampleDate: true },
+    });
+    const dates = [latest!.sampleDate];
+    if (lastApi && lastApi.sampleDate.getTime() !== latest!.sampleDate.getTime()) {
+      dates.push(lastApi.sampleDate);
+    }
+    // La muestra anterior es la primera que no se está enseñando ya.
+    const previous = samples.find(
+      (x) => !dates.some((d) => d.getTime() === x.sampleDate.getTime()),
+    );
+    const [mergedRows, prevAll] = await Promise.all([
       this.admin.seoDomainKeyword.findMany({
-        where: { tenantId: pool, domain, country, sampleDate: latest!.sampleDate },
-        orderBy: { position: 'asc' },
-        take: prefix ? 5000 : 500,
+        where: { tenantId: pool, domain, country, sampleDate: { in: dates } },
+        orderBy: [{ sampleDate: 'desc' }, { position: 'asc' }],
+        take: prefix ? 10000 : 5000,
       }),
       previous
         ? this.admin.seoDomainKeyword.findMany({
@@ -283,7 +298,12 @@ export class SeoSistrixDataService {
           })
         : Promise.resolve([]),
     ]);
-    const rows = allRows.filter((r) => seoUrlInPath(r.url, prefix)).slice(0, 500);
+    const byKeyword = new Map<string, (typeof mergedRows)[number]>();
+    for (const r of mergedRows) if (!byKeyword.has(r.keyword)) byKeyword.set(r.keyword, r);
+    const rows = [...byKeyword.values()]
+      .filter((r) => seoUrlInPath(r.url, prefix))
+      .sort((a, b) => a.position - b.position)
+      .slice(0, 500);
     const prevRows = prevAll.filter((r) => seoUrlInPath(r.url, prefix));
     const prev = new Map(prevRows.map((r) => [r.keyword, r.position]));
     const first = rows[0];

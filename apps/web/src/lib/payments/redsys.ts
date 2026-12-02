@@ -85,6 +85,8 @@ export async function fetchPortalRedsysRedirect(
   extraInvoiceIds?: string[],
   /** Solo la cuota que toca de su plan de pago. */
   installment?: boolean,
+  /** Idioma de la página de vuelta. */
+  locale?: 'es' | 'en',
 ): Promise<RedsysRedirectDto> {
   return apiFetch<RedsysRedirectDto>(`/portal/me/invoices/${invoiceId}/redsys-redirect`, {
     method: 'POST',
@@ -95,6 +97,10 @@ export async function fetchPortalRedsysRedirect(
       ...(saveCard ? { saveCard: true } : {}),
       ...(extraInvoiceIds?.length ? { extraInvoiceIds } : {}),
       ...(installment ? { installment: true } : {}),
+      // El TPV vuelve a esta misma web (dominio propio, subdominio o la
+      // plataforma): ahí están el permiso de cookies y la sesión del inquilino.
+      ...(typeof window !== 'undefined' ? { returnOrigin: window.location.origin } : {}),
+      ...(locale ? { locale } : {}),
     },
   });
 }

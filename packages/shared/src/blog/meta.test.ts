@@ -39,6 +39,13 @@ describe('autor en los datos estructurados', () => {
 });
 
 describe('demoteBlogH1 (B12: un solo H1 por página)', () => {
+  it('también con hasta tres espacios delante y un # sin texto', () => {
+    expect(demoteBlogH1('  # Título')).toBe('  ## Título');
+    expect(demoteBlogH1('#')).toBe('##');
+    expect(demoteBlogH1('Título\n  ===')).toBe('## Título');
+    // Con cuatro espacios es código, no un título.
+    expect(demoteBlogH1('    # código')).toBe('    # código');
+  });
   it('pasa el # a ## y deja el resto de niveles', () => {
     expect(demoteBlogH1('# Título\n\n## Sección\n\n### Sub')).toBe(
       '## Título\n\n## Sección\n\n### Sub',

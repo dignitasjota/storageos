@@ -60,6 +60,14 @@ describe('categorías del blog de TrasterOS', () => {
     expect(blogCategorySlug('***')).toBe('');
   });
 
+  it('«C++», «C#» e «I+D» no se funden ni pierden el signo', () => {
+    expect(blogCategorySlug('C++')).toBe('c-mas-mas');
+    expect(blogCategorySlug('C#')).toBe('c-sharp');
+    expect(blogCategorySlug('I+D')).toBe('i-mas-d');
+    expect(blogCategorySlug('Ventas & Marketing')).toBe('ventas-y-marketing');
+    expect(new Set(['C++', 'C#', 'C'].map(blogCategorySlug)).size).toBe(3);
+  });
+
   it('agrupa por slug y ordena por uso', () => {
     expect(platformBlogCategories(posts)).toEqual([
       { name: 'Gestión', slug: 'gestion', count: 2 },

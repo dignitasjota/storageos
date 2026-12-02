@@ -199,3 +199,27 @@ describe('seoPanelRange con fechas imposibles', () => {
     ).toBeNull();
   });
 });
+
+describe('revisión 2: cobertura con un Excel importado y la API después', () => {
+  it('el atajo de «descargado hasta» solo vale desde donde empezó la API', async () => {
+    const { seoPeriodCovered } = await import('./panel');
+    // Excel de sep-2023 a ene-2025, API desde jul-2025: 212 días con fila de 365.
+    const base = {
+      firstDate: '2023-09-01',
+      from: '2024-11-29',
+      to: '2025-11-28',
+      daysWithData: 212,
+      syncedUntil: '2026-11-30',
+    };
+    expect(seoPeriodCovered({ ...base, syncedSince: '2025-07-01' })).toBe(false);
+    // Un periodo entero dentro de lo de la API sí usa el atajo.
+    expect(
+      seoPeriodCovered({
+        ...base,
+        from: '2025-08-01',
+        daysWithData: 10,
+        syncedSince: '2025-07-01',
+      }),
+    ).toBe(true);
+  });
+});

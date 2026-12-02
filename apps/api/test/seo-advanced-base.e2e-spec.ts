@@ -557,4 +557,35 @@ describe('SEO Avanzado: proyectos, dominios y Search Console (e2e)', () => {
       await withAdminDb((db) => db.searchConsoleDay.count({ where: { tenantId: owner.tenantId } })),
     ).toBe(2);
   });
+  it('sin dominio propio no se propone la dirección de la plataforma; al verificarlo pasa a principal', async () => {
+    const owner = await registerVerifiedUser(app, 'seonodomain');
+    const a = { Authorization: `Bearer ${owner.accessToken}` };
+    await setTenantFeatureOverride(owner.slug, 'seo_advanced', true);
+    const empty = await http().get('/seo-advanced').set(a);
+    expect(empty.body).toMatchObject({ suggestedProperty: null, hasCustomDomain: false });
+    const created = await http().post('/seo-advanced/project').set(a).send({});
+    expect(created.status).toBe(201);
+    expect(created.body.domains).toEqual([]);
+    // Un proyecto antiguo sobre /s/<negocio>/: al verificar el dominio propio, cambia.
+    const platform = (process.env.WEB_BASE_URL ?? 'http://localhost:3000').replace(/\/$/, '');
+    await withAdminDb((db) =>
+      db.seoProjectDomain.create({
+        data: {
+          tenantId: owner.tenantId,
+          projectId: created.body.id,
+          domain: new URL(platform).hostname,
+          role: 'primary',
+          gscProperty: `${platform}/s/${owner.slug}/`,
+        },
+      }),
+    );
+    await setVerifiedCustomDomain(owner.slug, `web.${owner.slug}.es`);
+    const after = await http().get('/seo-advanced').set(a);
+    expect(after.body.hasCustomDomain).toBe(true);
+    const roles = (after.body.project.domains as { domain: string; role: string }[])
+      .map((d) => `${d.role}:${d.domain}`)
+      .sort();
+    expect(roles).toContain(`primary:web.${owner.slug}.es`);
+    expect(roles.some((r) => r.startsWith('redirect:'))).toBe(true);
+  });
 });

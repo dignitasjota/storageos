@@ -116,6 +116,21 @@ describe('Subdominios de la plataforma (e2e)', () => {
       tenantSlug: owner.slug,
       redirectHost: null,
       serves: true,
+      // Sin Proxy Host ni certificado aún: `/s/<slug>` no debe redirigir a él.
+      ready: false,
+      // Un solo local, sin la opción D1: su ficha no la sustituye la ciudad.
+      replacedFacilities: {},
+    });
+    // Con D1 (página de ciudad para el único local), el middleware recibe la
+    // ficha que sustituye su ciudad, para redirigir en un solo salto.
+    await withAdminDb((db) =>
+      db.tenant.update({
+        where: { id: owner.tenantId },
+        data: { cityPageForSingleFacility: true },
+      }),
+    );
+    expect((await resolve(owner.slug)).body.replacedFacilities).toEqual({
+      'local-sub': 'trasteros-en-madrid',
     });
     createdIds.push(owner.tenantId);
   });
@@ -152,13 +167,13 @@ describe('Subdominios de la plataforma (e2e)', () => {
     createdIds.push(owner.tenantId);
   });
 
-  it('suspendido o dado de baja: el subdominio no sirve la web', async () => {
+  it('suspendido: el subdominio sigue sirviendo la web (como un dominio propio); de baja, no', async () => {
     const owner = await registerVerifiedUser(app, 'sub-suspended');
     await createFacilityWithUnits(app, owner.accessToken, { facilityName: 'Local Susp' });
     await withAdminDb((db) =>
       db.tenant.update({ where: { slug: owner.slug }, data: { status: 'suspended' } }),
     );
-    expect((await resolve(owner.slug)).body.serves).toBe(false);
+    expect((await resolve(owner.slug)).body.serves).toBe(true);
     await withAdminDb((db) =>
       db.tenant.update({ where: { slug: owner.slug }, data: { status: 'cancelled' } }),
     );
@@ -210,6 +225,8 @@ describe('Subdominios de la plataforma (e2e)', () => {
       db.tenant.findUnique({ where: { id: tenant!.id }, select: { subdomainReadyAt: true } }),
     );
     expect(row?.subdomainReadyAt).not.toBeNull();
+    // Ya configurado: `/s/<slug>` puede redirigir a él.
+    expect((await resolve(owner.slug)).body.ready).toBe(true);
 
     const audit = await withAdminDb((db) =>
       db.superAdminAuditLog.findFirst({

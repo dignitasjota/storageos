@@ -7,9 +7,15 @@ import { z } from 'zod';
  * se decide.
  */
 
+/** Corta en el primer `#` (sin expresión regular: lineal con texto de terceros). */
+function cutAtHash(s: string): string {
+  const i = s.indexOf('#');
+  return i >= 0 ? s.slice(0, i) : s;
+}
+
 /** Ruta de una URL (o de una ruta suelta), sin parámetros ni barra final. */
 function pathOf(raw: string): string {
-  const s = raw.trim().replace(/#.*$/, '');
+  const s = cutAtHash(raw.trim());
   const m = /^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/?#]*(.*)$/i.exec(s);
   const rest = m ? (m[1] ?? '') : s;
   const q = rest.indexOf('?');
@@ -93,8 +99,14 @@ export interface SeoBrandSplitDto {
 
 export const UpdateSeoLocalAreasSchema = z.object({
   areas: z
-    .array(z.string().trim().min(2).max(80))
-    .max(60)
+    .array(
+      z
+        .string()
+        .trim()
+        .min(2, 'Cada zona necesita al menos 2 letras.')
+        .max(80, 'Una zona puede tener como mucho 80 caracteres.'),
+    )
+    .max(60, 'Como mucho 60 zonas por proyecto.')
     .transform((list) => {
       const seen = new Set<string>();
       const out: string[] = [];
@@ -109,18 +121,26 @@ export const UpdateSeoLocalAreasSchema = z.object({
 });
 export type UpdateSeoLocalAreasInput = z.infer<typeof UpdateSeoLocalAreasSchema>;
 
+/** Texto de una búsqueda o zona por palabras: sin tildes, y comas y signos como espacios. */
+function areaWords(value: string): string {
+  return seoPlainText(value)
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
 /**
  * La zona que nombra una búsqueda («trasteros mislata» → «Mislata»). Compara
- * sin tildes ni mayúsculas y por palabras enteras; si dos zonas casan, la más
+ * sin tildes ni mayúsculas y por palabras enteras (una coma o un guion separan
+ * palabras: «mislata, valencia» nombra Mislata); si dos zonas casan, la más
  * larga («Valencia» frente a «Ciudad de Valencia»).
  */
 export function detectSeoArea(query: string, areas: readonly string[]): string | null {
-  const q = ` ${seoPlainText(query)} `;
+  const q = ` ${areaWords(query)} `;
   let best: string | null = null;
   for (const area of areas) {
-    const a = seoPlainText(area);
+    const a = areaWords(area);
     if (!a) continue;
-    if (q.includes(` ${a} `) && (best === null || a.length > seoPlainText(best).length)) {
+    if (q.includes(` ${a} `) && (best === null || a.length > areaWords(best).length)) {
       best = area;
     }
   }
@@ -133,6 +153,23 @@ export function seoAreaLikePatterns(area: string): string[] {
   const plain = seoPlainText(area);
   const raw = area.trim().toLowerCase();
   return [...new Set([esc(plain), esc(raw)])];
+}
+
+/**
+ * Expresión regular de Postgres (`~`) que casa la zona como palabras enteras
+ * sobre el texto sin tildes («valencia» no casa «valenciana»). Lineal: solo
+ * alternativas fijas, sin repeticiones anidadas.
+ */
+export function seoAreaWordRegex(area: string): string | null {
+  const words = areaWords(area);
+  if (!words) return null;
+  const body = words.split(' ').join('[^a-z0-9]+');
+  return `(^|[^a-z0-9])${body}([^a-z0-9]|$)`;
+}
+
+/** Clave de la oportunidad «zona sin página»: una por zona (no por su mejor búsqueda). */
+export function seoZoneOpportunityKey(domain: string, area: string): string {
+  return `zone_no_page|${domain}|zona:${areaWords(area)}`;
 }
 
 export type SeoAreaSuggestionSource = 'facility' | 'area_page';
@@ -219,6 +256,8 @@ export interface SeoPageDevicesDto {
   from: string;
   to: string;
   total: number;
+  /** Páginas que van peor en móvil (todas, no solo las de la lista). */
+  worseCount: number;
   items: SeoPageDeviceRowDto[];
   /** La URL de PageSpeed para medir la página en móvil se arma en la web. */
   hasData: boolean;
@@ -313,13 +352,40 @@ export interface SeoSistrixImportDto {
 
 // ------------------------------------- mejora 10: palabras en lote
 
+/** Intenciones válidas de una palabra (las mismas que `SeoKeywordIntentEnum`). */
+const BATCH_INTENTS = ['know', 'do', 'visit', 'website'] as const;
+
+/** Tope de palabras de un lote (el límite de palabras de un proyecto de la plataforma). */
+export const SEO_KEYWORD_BATCH_MAX = 2000;
+
+/**
+ * URL objetivo de una palabra: una dirección completa `http(s)://` (como en la
+ * edición de una sola palabra). Una ruta suelta («/precios») no casa con lo que
+ * da Google y dejaría la palabra en «Google enseña otra página».
+ */
+export const SeoTargetUrlSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .url('Escribe la URL completa, con https:// (por ejemplo, https://tuweb.es/precios).')
+  .refine((v) => /^https?:\/\//i.test(v), {
+    message: 'La URL objetivo tiene que empezar por http:// o https://.',
+  });
+
 export const BatchUpdateSeoKeywordsSchema = z
   .object({
-    ids: z.array(z.string().uuid()).min(1).max(300),
+    ids: z
+      .array(z.string().uuid())
+      .min(1, 'Elige al menos una palabra.')
+      .max(SEO_KEYWORD_BATCH_MAX, 'Como mucho 2.000 palabras a la vez.'),
     groupName: z.string().trim().max(80).nullable().optional(),
     priority: z.number().int().min(1).max(3).optional(),
-    intent: z.string().trim().max(40).nullable().optional(),
-    targetUrl: z.string().trim().max(2000).nullable().optional(),
+    intent: z.enum(BATCH_INTENTS).nullable().optional(),
+    // `''` = quitar la URL objetivo (como `null`).
+    targetUrl: z
+      .union([SeoTargetUrlSchema, z.literal('')])
+      .nullable()
+      .optional(),
   })
   .refine(
     (v) =>
@@ -331,10 +397,28 @@ export const BatchUpdateSeoKeywordsSchema = z
   );
 export type BatchUpdateSeoKeywordsInput = z.infer<typeof BatchUpdateSeoKeywordsSchema>;
 
+/**
+ * «Aceptar las URL propuestas»: las palabras que la pantalla enseña (por id) y
+ * el periodo y dominio con los que se calculó la propuesta, para guardar justo
+ * lo que se ha visto.
+ */
+export const AcceptSeoSuggestedUrlsSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1).max(SEO_KEYWORD_BATCH_MAX).optional(),
+  days: z.number().int().min(1).max(500).optional(),
+  domainId: z.string().uuid().optional(),
+});
+export type AcceptSeoSuggestedUrlsInput = z.infer<typeof AcceptSeoSuggestedUrlsSchema>;
+
 export const RenameSeoKeywordGroupSchema = z.object({
   name: z.string().trim().min(1).max(80),
 });
 export type RenameSeoKeywordGroupInput = z.infer<typeof RenameSeoKeywordGroupSchema>;
+
+/** Renombrar un grupo: de qué nombre a cuál (los dos, texto). */
+export const RenameSeoKeywordGroupBodySchema = z.object({
+  from: z.string().trim().min(1, 'Elige el grupo.').max(80),
+  to: z.string().trim().min(1, 'Escribe el nombre nuevo.').max(80),
+});
 
 export interface SeoBatchResultDto {
   updated: number;
@@ -346,19 +430,48 @@ export const SEO_API_PROBE_METHODS = [
   'domain.kwcount.seo',
   'keyword.seo.metrics',
   'keyword.seo',
+  'domain.visibilityindex',
+  'links.linktargets',
 ] as const;
 export type SeoApiProbeMethod = (typeof SEO_API_PROBE_METHODS)[number];
 export const SEO_API_PROBE_LABELS: Record<SeoApiProbeMethod, string> = {
   'domain.kwcount.seo': 'Palabras de un dominio (1 crédito)',
   'keyword.seo.metrics': 'Métricas de una palabra (5 créditos)',
   'keyword.seo': 'Resultados de Google de una palabra (10 créditos)',
+  'domain.visibilityindex': 'Visibilidad con historial, 12 semanas (hasta 12 créditos)',
+  'links.linktargets': 'Páginas más enlazadas de un dominio (hasta 10 créditos)',
 };
+
+/** Créditos que gasta, como mucho, cada consulta de prueba (la estimación de la tanda). */
+export const SEO_API_PROBE_COST: Record<SeoApiProbeMethod, number> = {
+  'domain.kwcount.seo': 1,
+  'keyword.seo.metrics': 5,
+  'keyword.seo': 10,
+  'domain.visibilityindex': 12,
+  'links.linktargets': 10,
+};
+
+/** ¿La prueba va por dominio (y no por búsqueda)? */
+export function seoApiProbeByDomain(method: SeoApiProbeMethod): boolean {
+  return method !== 'keyword.seo.metrics' && method !== 'keyword.seo';
+}
 
 export const ProbeSistrixApiSchema = z.object({
   method: z.enum(SEO_API_PROBE_METHODS).default('domain.kwcount.seo'),
-  domain: z.string().trim().max(253).optional(),
-  keyword: z.string().trim().max(200).optional(),
+  domain: z.string().trim().min(1, 'Escribe el dominio.').max(253).optional(),
+  keyword: z.string().trim().min(1, 'Escribe la búsqueda.').max(200).optional(),
   country: z.string().trim().length(2).optional(),
+  /**
+   * Autorización expresa de ESTA consulta («Autorizo gastar hasta N créditos»).
+   * No depende de «Continuar por API» (que suelta la cola de tandas en espera):
+   * la prueba solo gasta lo suyo y no despierta nada. Se puede usar con el MCP
+   * funcionando.
+   */
+  authorizedCredits: z
+    .number({ required_error: 'Falta tu autorización para gastar los créditos de la prueba.' })
+    .int()
+    .min(1)
+    .max(100),
 });
 export type ProbeSistrixApiInput = z.infer<typeof ProbeSistrixApiSchema>;
 
@@ -501,7 +614,7 @@ export type DismissSeoAnnotationInput = z.infer<typeof DismissSeoAnnotationSchem
 
 /** Aviso cuando no hay datos del mismo periodo del año anterior. */
 export const SEO_YEAR_AGO_MISSING =
-  'No hay histórico del año anterior para este periodo (Search Console solo guarda 16 meses; importa un Excel antiguo si lo tienes).';
+  'No hay histórico del año anterior para este periodo: Search Console solo guarda 16 meses, y un Excel antiguo trae solo los totales del sitio, no el detalle por búsqueda que hace falta aquí.';
 
 /** «Baja» o «Sube» frente al mismo periodo del año anterior (mejora 12). */
 export interface SeoOpportunityYearAgoDto {

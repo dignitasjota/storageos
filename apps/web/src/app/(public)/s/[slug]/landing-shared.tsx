@@ -9,6 +9,7 @@ import {
 import { notFound, redirect } from 'next/navigation';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
 
+import { facilityLdRef, facilityPath } from './facility-links';
 import { isFramedTemplate } from './framed-template-names';
 import { FramedTemplate } from './framed-templates';
 import { HtmlLang } from './html-lang';
@@ -19,7 +20,8 @@ import {
   type PublicWebLocale,
 } from './i18n/messages';
 import { localBusinessFields, localOffers } from './local-business-ld';
-import { formatPrice, grossPrice, priceRangeString } from './price-format';
+import { formatPrice, fromPriceOf, priceRangeString } from './price-format';
+import { siteUrl } from './site-url';
 import { LandingTemplate } from './templates';
 import { TenantWebChrome } from './tenant-web-chrome';
 import { WebChatWidget } from './web-chat-widget';
@@ -29,6 +31,7 @@ import type { Metadata } from 'next';
 
 import { safeJsonLd } from '@/lib/json-ld';
 import { tenantSubdomainOrigin } from '@/lib/seo/tenant-subdomain';
+import { withSubdomainHost } from '@/lib/seo/tenant-subdomain-request';
 import { ApiUnavailableError, SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 import { tenantRobots } from '@/lib/tenant-favicon';
 
@@ -44,7 +47,8 @@ export async function getLanding(slug: string): Promise<PublicLandingDto | null>
     if (res.status === 404) return null;
     if (!res.ok) throw new ApiUnavailableError(res.status);
     // Variables de dato real ({precio_desde}…) de los textos del negocio (SEO web F6).
-    return fillLandingTexts((await res.json()) as PublicLandingDto);
+    // En su subdominio, las direcciones de la web van con ese host (no `/s/<slug>`).
+    return await withSubdomainHost(slug, fillLandingTexts((await res.json()) as PublicLandingDto));
   } catch (err) {
     // Caído o sin respuesta: error (5xx), no «no existe» (404), para que los
     // buscadores no den de baja la web por una caída.
@@ -53,19 +57,36 @@ export async function getLanding(slug: string): Promise<PublicLandingDto | null>
 }
 
 /**
- * Imagen para redes que subió el negocio (SEO web F9), para las páginas de su
- * web que no tienen una propia. La portada la sirve `opengraph-image.tsx`; las
- * demás páginas declaran su propio `openGraph` y no la heredan, así que la
- * ponen con esto. Sin imagen subida no se pone nada (como hasta ahora).
+ * Imagen para redes de todas las páginas de la web del negocio (SEO web F9): la
+ * que subió, recortada a 1200×630, o la generada con su nombre, color y logo.
+ * Siempre en su propio dominio (`<web>/share_image`): sin pasar por la
+ * plataforma ni por una redirección. Va también en la tarjeta de Twitter/X.
  */
-export function shareImages(url: string | null | undefined): { images?: { url: string }[] } {
-  return url ? { images: [{ url }] } : {};
+export function shareImages(
+  site: Pick<PublicLandingDto, 'tenantSlug' | 'customDomain' | 'tenantName'>,
+): { images: { url: string; width: number; height: number; alt: string }[] } {
+  const base = site.customDomain
+    ? `https://${site.customDomain}`
+    : `${siteUrl()}/s/${encodeURIComponent(site.tenantSlug)}`;
+  return {
+    images: [
+      {
+        url: `${base}/share_image`,
+        // El tamaño de `share-image.tsx`.
+        width: 1200,
+        height: 630,
+        alt: site.tenantName,
+      },
+    ],
+  };
 }
 
 /** `shareImages` para una página que no tiene a mano los datos de la portada. */
-export async function tenantShareImages(slug: string): Promise<{ images?: { url: string }[] }> {
+export async function tenantShareImages(
+  slug: string,
+): Promise<ReturnType<typeof shareImages> | Record<string, never>> {
   const landing = await getLanding(slug).catch(() => null);
-  return shareImages(landing?.ogImageUrl);
+  return landing ? shareImages(landing) : {};
 }
 
 export function landingCities(data: PublicLandingDto): string {
@@ -79,38 +100,65 @@ const fold = (s: string) =>
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
 
-/** Desde cuánto (IVA incluido) entre los tamaños que quedan en todos los locales. */
-function landingFromPrice(data: PublicLandingDto, locale: PublicWebLocale): string | null {
-  const types = data.facilities.flatMap((f) => f.unitTypes);
-  const pool = types.filter((t) => t.available > 0);
-  const list = pool.length > 0 ? pool : types;
-  return list.length > 0 ? formatPrice(Math.min(...list.map(grossPrice)), locale) : null;
+/** Desde cuánto entre los tamaños que quedan en todos los locales, y si lleva IVA. */
+function landingFromPrice(
+  data: PublicLandingDto,
+  locale: PublicWebLocale,
+): { text: string; vatIncluded: boolean } | null {
+  const from = fromPriceOf(data.facilities.flatMap((f) => f.unitTypes));
+  return from ? { text: formatPrice(from.amount, locale), vatIncluded: from.vatIncluded } : null;
 }
 
-/** URL pública del sitio (para IDs/URLs absolutas en el JSON-LD). */
-export function siteUrl(): string {
-  return (
-    process.env.NEXT_PUBLIC_SITE_URL ??
-    process.env.NEXT_PUBLIC_WEB_URL ??
-    'http://localhost:3000'
-  ).replace(/\/$/, '');
+/** Google corta los títulos hacia los 60 caracteres. */
+const TITLE_MAX = 65;
+/** Y las descripciones hacia los 160. */
+const DESCRIPTION_MAX = 160;
+
+/** El primer título que cabe; si ninguno, el último (el más corto). */
+export function fitTitle(candidates: (string | null | undefined)[]): string {
+  const list = candidates.filter((c): c is string => !!c);
+  return list.find((c) => c.length <= TITLE_MAX) ?? list[list.length - 1] ?? '';
 }
+
+/** Recorta en una palabra, sin pasar de 160 caracteres. */
+export function fitDescription(text: string): string {
+  if (text.length <= DESCRIPTION_MAX) return text;
+  const cut = text.slice(0, DESCRIPTION_MAX - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > 80 ? cut.slice(0, space) : cut).replace(/[\s,;:.·—-]+$/, '')}…`;
+}
+
+export { siteUrl };
 
 /** Base de los `@id` del JSON-LD de la web del negocio (la misma en todas sus páginas). */
 export function ldBaseUrl(data: Pick<PublicLandingDto, 'customDomain'>, slug: string): string {
   return data.customDomain ? `https://${data.customDomain}` : `${siteUrl()}/s/${slug}`;
 }
 
-/** `@id` del local: el de su ficha (`<ficha>#local`), o uno propio si no tiene ficha. */
-export function facilityLdId(base: string, f: PublicLandingDto['facilities'][number]): string {
-  return f.publicSlug ? `${base}/${f.publicSlug}#local` : `${base}#local-${f.id}`;
+/**
+ * `@id` y `url` del local: los de su página pública (ficha, página de su ciudad
+ * o la portada con un solo local), iguales en todas las páginas de la web.
+ */
+export function facilityLdId(
+  base: string,
+  data: Pick<PublicLandingDto, 'tenantSlug' | 'customDomain' | 'facilities'> & {
+    cityPageForSingleFacility?: boolean | undefined;
+  },
+  f: PublicLandingDto['facilities'][number],
+): { '@id': string; url?: string } {
+  return facilityLdRef(base, facilityPath(data, f), f.id);
 }
 
+/** Plantillas que no pintan las opiniones o las preguntas: su JSON-LD no las lleva. */
+const TEMPLATES_WITHOUT_TESTIMONIALS: readonly string[] = ['onepage'];
+const TEMPLATES_WITHOUT_FAQS: readonly string[] = ['escaparate'];
+
 /**
- * Datos estructurados de la landing: `Organization` (con `aggregateRating`/
- * `review` reales de los testimonios NPS) + `WebSite` + un `SelfStorage` por
- * local + `FAQPage` si hay preguntas publicadas. Un `@graph` enlazado por
- * `@id`, no un array suelto.
+ * Datos estructurados de la landing: `Organization` (con las opiniones que se
+ * ven en la página) + `WebSite` + un `SelfStorage` por local + `FAQPage` si hay
+ * preguntas publicadas y la plantilla las pinta. Un `@graph` enlazado por
+ * `@id`, no un array suelto. La nota media no va: no se ve en la página y
+ * Google no da estrellas a un negocio por las opiniones de su propia web.
  */
 export function buildLandingJsonLd(
   data: PublicLandingDto,
@@ -122,10 +170,10 @@ export function buildLandingJsonLd(
   const base = ldBaseUrl(data, slug);
   const orgId = `${base}/#organization`;
 
-  // Nota del negocio: todas sus valoraciones con estrellas (null si hay menos de 5).
-  const rated = data.testimonials.filter(
-    (t): t is typeof t & { rating: number } => t.rating != null,
-  );
+  // Solo las opiniones que se ven (con sus estrellas, si las tienen).
+  const rated = TEMPLATES_WITHOUT_TESTIMONIALS.includes(data.webTemplate)
+    ? []
+    : data.testimonials.filter((t): t is typeof t & { rating: number } => t.rating != null);
 
   const organization = {
     '@type': 'Organization',
@@ -133,17 +181,6 @@ export function buildLandingJsonLd(
     name: data.tenantName,
     url: base,
     ...(data.logoUrl ? { logo: data.logoUrl } : {}),
-    ...(data.aggregateRating
-      ? {
-          aggregateRating: {
-            '@type': 'AggregateRating',
-            ratingValue: data.aggregateRating.ratingValue,
-            reviewCount: data.aggregateRating.ratingCount,
-            bestRating: 5,
-            worstRating: 1,
-          },
-        }
-      : {}),
     ...(rated.length > 0
       ? {
           review: rated.map((t) => ({
@@ -173,16 +210,14 @@ export function buildLandingJsonLd(
   // Mismo nodo que la ficha del local (mismo `@id`, misma dirección, horario y
   // oferta), para que Google no vea dos locales distintos.
   const selfStorages = data.facilities.map((f) => {
-    const priceRange = priceRangeString(f.unitTypes, locale);
-    const pageUrl = f.publicSlug ? `${base}/${f.publicSlug}` : null;
+    const priceRange = priceRangeString(f.unitTypes, locale, { onlyAvailable: true });
     const offers = localOffers(f, locale);
     return {
       '@type': 'SelfStorage',
-      '@id': facilityLdId(base, f),
+      ...facilityLdId(base, data, f),
       name: `${data.tenantName} — ${f.name}`,
       parentOrganization: { '@id': orgId },
       ...(f.imageUrls.length > 0 ? { image: f.imageUrls } : {}),
-      ...(pageUrl ? { url: pageUrl } : {}),
       ...localBusinessFields(f),
       ...(priceRange ? { priceRange } : {}),
       currenciesAccepted: 'EUR',
@@ -201,7 +236,7 @@ export function buildLandingJsonLd(
   });
 
   const faqPage =
-    data.faqs.length > 0
+    data.faqs.length > 0 && !TEMPLATES_WITHOUT_FAQS.includes(data.webTemplate)
       ? {
           '@type': 'FAQPage',
           mainEntity: data.faqs.map((f) => ({
@@ -242,8 +277,9 @@ export async function buildLandingMetadata(
 ): Promise<Metadata> {
   const data = await getLanding(slug);
   if (!data) {
+    // Sin la plantilla «· TrasterOS» del layout raíz: no es una página de TrasterOS.
     return {
-      title: locale === 'en' ? 'Not found' : 'No encontrado',
+      title: { absolute: locale === 'en' ? 'Not found' : 'No encontrado' },
       robots: { index: false },
     };
   }
@@ -251,23 +287,29 @@ export async function buildLandingMetadata(
   // Los textos SEO propios se escriben en español: en inglés se usan los generados.
   const seo = locale === 'es' ? (data.webSeo ?? {}) : {};
   const en = locale === 'en';
-  const fromPrice = landingFromPrice(data, locale);
+  const from = landingFromPrice(data, locale);
+  const fromPrice = from?.text ?? null;
   // El claim de la portada solo si ya dice dónde: si no, «Trasteros en <localidad>»,
   // que es lo que se busca (y el precio si cabe).
   const headlineHasCity =
     !!data.webHeadline &&
     data.facilities.some((f) => !!f.city && fold(data.webHeadline!).includes(fold(f.city)));
   const localTitle = (() => {
-    const head = `${en ? 'Storage units' : 'Trasteros'}${where ? ` ${en ? 'in' : 'en'} ${where}` : ''}`;
+    const word = en ? 'Storage units' : 'Trasteros';
+    const head = `${word}${where ? ` ${en ? 'in' : 'en'} ${where}` : ''}`;
     const withPrice = fromPrice
       ? `${head} ${en ? 'from' : 'desde'} ${fromPrice}/${en ? 'month' : 'mes'} · ${data.tenantName}`
       : null;
-    return withPrice && withPrice.length <= 65 ? withPrice : `${head} · ${data.tenantName}`;
+    // Con muchas ciudades no caben todas: sin la lista.
+    return fitTitle([withPrice, `${head} · ${data.tenantName}`, `${word} · ${data.tenantName}`]);
   })();
-  const generatedTitle =
+  // El titular de la portada puede tener hasta 160 caracteres: solo si cabe.
+  const headlineTitle =
     data.webHeadline && (headlineHasCity || !where)
       ? `${data.webHeadline} · ${data.tenantName}`
-      : localTitle;
+      : null;
+  const generatedTitle =
+    headlineTitle && headlineTitle.length <= TITLE_MAX ? headlineTitle : localTitle;
   // En inglés, uno generado con datos reales (el titular de la portada y los
   // textos SEO propios los escribe el negocio en español: D6).
   const title = en
@@ -277,18 +319,21 @@ export async function buildLandingMetadata(
         fromPrice,
       })
     : (seo.homeTitle ?? generatedTitle);
+  // «(IVA incl.)» solo si el precio lo lleva (las viviendas van exentas).
+  const vat = from?.vatIncluded ? (en ? ' (VAT incl.)' : ' (IVA incl.)') : '';
   const pricePart = fromPrice
     ? en
-      ? ` from ${fromPrice}/month (VAT incl.)`
-      : ` desde ${fromPrice}/mes (IVA incl.)`
+      ? ` from ${fromPrice}/month${vat}`
+      : ` desde ${fromPrice}/mes${vat}`
     : '';
   const describe = (price: string) =>
     en
       ? `Storage units${where ? ` in ${where}` : ''}${price}. Rent yours with ${data.tenantName}: check sizes and availability and book online in minutes.`
       : `Trasteros${where ? ` en ${where}` : ''}${price}. Alquila el tuyo con ${data.tenantName}: consulta tamaños y disponibilidad y reserva online en minutos.`;
   // Sin el precio si se pasa de los 160 caracteres que enseña Google.
-  const generatedDescription =
-    describe(pricePart).length <= 160 ? describe(pricePart) : describe('');
+  const generatedDescription = fitDescription(
+    describe(pricePart).length <= DESCRIPTION_MAX ? describe(pricePart) : describe(''),
+  );
   const description = seo.homeDescription ?? generatedDescription;
   const base = data.customDomain
     ? `https://${data.customDomain}`
@@ -319,18 +364,16 @@ export async function buildLandingMetadata(
     ...(data.googleSiteVerification
       ? { verification: { google: data.googleSiteVerification } }
       : {}),
-    // La imagen se inyecta sola desde `opengraph-image.tsx` de este segmento
-    // (convención de Next) — dinámica por tenant (logo/color/nombre propios).
     openGraph: {
       title,
       description,
       type: 'website',
       siteName: data.tenantName,
       locale: locale === 'en' ? 'en_GB' : 'es_ES',
-      // En español la sirve `opengraph-image.tsx` (este segmento); `/l/en` es otro.
-      ...(locale === 'en' ? shareImages(data.ogImageUrl) : {}),
+      url: canonical,
+      ...shareImages(data),
     },
-    twitter: { card: 'summary_large_image', title, description },
+    twitter: { card: 'summary_large_image', title, description, ...shareImages(data) },
   };
 }
 
@@ -362,7 +405,10 @@ function sectionMetadata(
     const inWhere = where ? ` in ${where}` : '';
     title =
       section === 'precios'
-        ? `Storage unit prices${inWhere} · ${data.tenantName}`
+        ? fitTitle([
+            `Storage unit prices${inWhere} · ${data.tenantName}`,
+            `Storage unit prices · ${data.tenantName}`,
+          ])
         : `Contact · ${data.tenantName}`;
     generatedDescription =
       section === 'precios'
@@ -377,7 +423,10 @@ function sectionMetadata(
     title =
       customTitle ??
       (section === 'precios'
-        ? `Precios de trasteros${en} · ${data.tenantName}`
+        ? fitTitle([
+            `Precios de trasteros${en} · ${data.tenantName}`,
+            `Precios de trasteros · ${data.tenantName}`,
+          ])
         : `Contacto · ${data.tenantName}`);
     generatedDescription =
       section === 'precios'
@@ -388,7 +437,7 @@ function sectionMetadata(
             data.contactEnabled ? ', y formulario para escribirnos' : ''
           }.`;
   }
-  const description = customDescription ?? generatedDescription;
+  const description = customDescription ?? fitDescription(generatedDescription);
   const path = locale === 'en' ? `/l/en/${section}` : `/${section}`;
   return {
     // Sin la plantilla «· TrasterOS» del layout raíz: es la web del tenant.
@@ -410,9 +459,9 @@ function sectionMetadata(
       siteName: data.tenantName,
       locale: locale === 'en' ? 'en_GB' : 'es_ES',
       url: `${base}${path}`,
-      ...shareImages(data.ogImageUrl),
+      ...shareImages(data),
     },
-    twitter: { card: 'summary_large_image', title, description },
+    twitter: { card: 'summary_large_image', title, description, ...shareImages(data) },
   };
 }
 
@@ -431,6 +480,9 @@ export async function LandingPageBody({ slug, locale }: { slug: string; locale: 
     ...full,
     areaPages: [],
     faqs: full.faqs.map((f) => faqInLanguage(f, locale)),
+    // El titular lo escribe el negocio en español: en `/l/en` el H1 es el
+    // generado en inglés de cada plantilla (como el título, D6).
+    webHeadline: locale === 'en' ? null : full.webHeadline,
   };
 
   // Web «externa»: quien llegue por `/s/<slug>` en el dominio de la

@@ -2,28 +2,19 @@ import { platformRobotsRules } from '@storageos/shared';
 
 import type { MetadataRoute } from 'next';
 
+import { platformSiteUrl } from '@/lib/marketing/site';
 import { fetchPlatformWebsite } from '@/lib/platform-website';
 
-function siteUrl(): string {
-  return (
-    process.env.NEXT_PUBLIC_SITE_URL ??
-    process.env.NEXT_PUBLIC_WEB_URL ??
-    'http://localhost:3000'
-  ).replace(/\/$/, '');
-}
-
 /**
- * robots.txt de la plataforma: indexa la home y las webs públicas de los
- * tenants (`/s/`). No bloquea ninguna página: lo que no debe salir en Google
- * lleva `noindex` (ver `WEB_NOINDEX_PREFIXES`). Si en panel admin → Web de
- * TrasterOS → SEO se desactiva la indexación, se bloquea la web de la
- * plataforma pero no las de los tenants (`/s/`).
+ * robots.txt de la plataforma. No bloquea ninguna página: lo que no debe salir
+ * en Google lleva `noindex` (ver `WEB_NOINDEX_PREFIXES`), y Google tiene que
+ * poder leerlo. Con la indexación apagada (panel admin → Web de TrasterOS →
+ * SEO), todas las páginas de TrasterOS llevan `noindex` en sus metadatos.
  */
 export default async function robots(): Promise<MetadataRoute.Robots> {
-  const base = siteUrl();
   const { seo } = await fetchPlatformWebsite();
   return {
     rules: platformRobotsRules(seo.indexable),
-    sitemap: `${base}/sitemap.xml`,
+    sitemap: `${platformSiteUrl()}/sitemap.xml`,
   };
 }

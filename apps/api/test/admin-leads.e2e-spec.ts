@@ -4,6 +4,7 @@ import request from 'supertest';
 
 import { PlatformLeadsService } from '../src/modules/admin/leads/platform-leads.service';
 
+import { madridToday } from './helpers/madrid-date';
 import { deleteAllMessages } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -208,14 +209,15 @@ describe('Leads del panel admin (e2e)', () => {
       .send({ status: 'done' })
       .expect(200);
 
+    const recontactOn = madridToday(90);
     const lost = await http()
       .post(`/admin/leads/${lead.id}/lose`)
       .set(auth())
-      .send({ reasonCode: 'price', reason: 'Le parece caro el plan', recontactOn: '2027-03-01' })
+      .send({ reasonCode: 'price', reason: 'Le parece caro el plan', recontactOn: recontactOn })
       .expect(200);
     expect(lost.body).toEqual(expect.objectContaining({ status: 'lost', lostReasonCode: 'price' }));
     expect(lost.body.nextFollowup).toEqual(
-      expect.objectContaining({ title: 'Volver a contactar', dueDate: '2027-03-01' }),
+      expect.objectContaining({ title: 'Volver a contactar', dueDate: recontactOn }),
     );
     const reopened = await http().post(`/admin/leads/${lead.id}/reopen`).set(auth()).expect(200);
     expect(reopened.body).toEqual(

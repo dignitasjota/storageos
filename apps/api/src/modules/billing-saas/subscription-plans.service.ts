@@ -15,7 +15,9 @@ import { platformPricing } from './platform-pricing';
 import type { Prisma } from '@storageos/database';
 import type {
   PlanPricePreviewDto,
+  PublicAddonCatalogDto,
   SubscriptionPlanDto,
+  TenantFeature,
   UpsertSubscriptionPlanFormInput,
 } from '@storageos/shared';
 
@@ -96,6 +98,35 @@ export class SubscriptionPlansService {
     const { includeVat } = await platformPricing(this.admin);
     const unitPrice = await this.extraUnitPrice();
     return rows.map((r) => ({ ...this.toDto(r, unitPrice), pricesIncludeVat: includeVat }));
+  }
+
+  /**
+   * Complementos que la web anuncia (`/precios`, «En qué plan está»): los
+   * activos y vendibles, con su precio de hoy. Sin los internos de la
+   * plataforma («Trasteros de más»). Público, como los planes.
+   */
+  async listPublicAddons(): Promise<PublicAddonCatalogDto> {
+    const [rows, { includeVat }] = await Promise.all([
+      this.admin.subscriptionAddon.findMany({
+        where: { isActive: true, isSystem: false },
+        orderBy: [{ priceMonthly: 'asc' }, { name: 'asc' }],
+      }),
+      platformPricing(this.admin),
+    ]);
+    return {
+      pricesIncludeVat: includeVat,
+      addons: rows.map((r) => ({
+        slug: r.slug,
+        name: r.name,
+        description: r.description ?? '',
+        priceMonthly: Number(r.priceMonthly),
+        feature: (r.feature as TenantFeature | null) ?? null,
+        ...(r.planSlugs.length > 0 ? { planSlugs: [...r.planSlugs] } : {}),
+        ...(r.maxQuantity != null ? { maxQuantity: r.maxQuantity } : {}),
+        ...(r.grantsUsers != null ? { grantsUsers: r.grantsUsers } : {}),
+        ...(r.grantsAiQueries != null ? { grantsAiQueries: r.grantsAiQueries } : {}),
+      })),
+    };
   }
 
   /** Lista TODOS los planes (incluye inactivos y ocultos) con sus tenants y MRR. Solo admin. */

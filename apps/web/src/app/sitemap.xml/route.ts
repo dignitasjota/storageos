@@ -1,48 +1,47 @@
 import {
   VERIFACTU_DECLARATIONS,
   latestDate,
+  legalDocumentDate,
   platformBlogSitemapUrls,
   renderSitemap,
   type LegalSlug,
   type SitemapUrl,
 } from '@storageos/shared';
+import { connection } from 'next/server';
 
 import { fetchLegalDoc } from '@/lib/legal';
 import { fetchPlatformBlogPosts } from '@/lib/marketing/blog';
-import { FEATURE_PAGES, SOLUTION_PAGES, marketingPageHref } from '@/lib/marketing/pages';
+import {
+  FEATURE_PAGES,
+  PLATFORM_PAGES_UPDATED_ON,
+  SOLUTION_PAGES,
+  marketingPageHref,
+} from '@/lib/marketing/pages';
+import { platformSiteUrl } from '@/lib/marketing/site';
 import { fetchPublicPlans } from '@/lib/platform-plans';
 import { fetchPlatformWebsite } from '@/lib/platform-website';
 
-/** URL pública del sitio (para URLs absolutas en el sitemap). */
-function siteUrl(): string {
-  return (
-    process.env.NEXT_PUBLIC_SITE_URL ??
-    process.env.NEXT_PUBLIC_WEB_URL ??
-    'http://localhost:3000'
-  ).replace(/\/$/, '');
-}
-
 /**
  * Sitemap de la plataforma: la portada, las páginas legales y las herramientas
- * públicas. Las webs de los negocios no van aquí (SEO web D4). Se regenera cada hora. Ruta propia (no `sitemap.ts`) para escribir
- * los elementos en el orden que exige el esquema.
+ * públicas. Las webs de los negocios no van aquí (SEO web D4). Ruta propia (no
+ * `sitemap.ts`) para escribir los elementos en el orden que exige el esquema.
+ *
+ * Se calcula en cada petición (`connection()`), con los datos del API en caché
+ * 60 s: antes se generaba al compilar (sin API: sin entradas del blog) y esa
+ * copia se servía hasta la primera regeneración. Los navegadores y Google lo
+ * guardan una hora (`Cache-Control`).
  */
-export const revalidate = 3600;
 
-/** Fecha del despliegue (la fija `next.config.mjs` en el build). */
-const BUILD_TIME = process.env.STORAGEOS_BUILD_TIME;
-
-/**
- * Página legal: la fecha en que se guardó el texto en el panel; si sigue el de
- * serie (sin guardar), la del despliegue, que es cuando ese texto cambia.
- */
+/** Página legal: la fecha en que se guardó en el panel o la de su texto de serie. */
 async function legalLastmod(slug: LegalSlug): Promise<string | undefined> {
-  const doc = await fetchLegalDoc(slug);
-  return latestDate([doc.updatedAt ?? BUILD_TIME]);
+  return latestDate([legalDocumentDate(await fetchLegalDoc(slug))]);
 }
 
 export async function GET(): Promise<Response> {
-  const base = siteUrl();
+  await connection();
+  const base = platformSiteUrl();
+  // Sin el blog (API caída), error: Next sigue sirviendo el último sitemap bueno
+  // en vez de uno sin entradas.
   const [blogPosts, website, plans, terms, privacy, cookies, deletion] = await Promise.all([
     fetchPlatformBlogPosts(),
     fetchPlatformWebsite(),
@@ -52,36 +51,49 @@ export async function GET(): Promise<Response> {
     legalLastmod('cookies'),
     legalLastmod('data-deletion'),
   ]);
-  // `lastmod` real de cada página (SEO M11): la fecha en que cambió lo que
-  // enseña (el código, en el despliegue; lo que se guarda en el panel; el
-  // catálogo de planes; las entradas del blog). Nunca «ahora».
-  const deployed = latestDate([BUILD_TIME]);
-  // La portada y /precios enseñan textos y ajustes del panel (Web de TrasterOS).
-  const site = latestDate([BUILD_TIME, website.updatedAt]);
-  const prices = latestDate([site, ...(plans ?? []).map((p) => p.updatedAt)]);
-  const blog = latestDate([BUILD_TIME, ...blogPosts.map((p) => p.updatedAt)]);
+  // `lastmod` real de cada página (SEO M11 y rev. 2 M2): el día en que cambió lo
+  // que enseña. El texto que vive en el código lleva su fecha en
+  // `lib/marketing/pages.ts` (se cambia al tocarlo, no en cada despliegue); lo
+  // del panel, su fecha de guardado (solo lo que se ve: `contentUpdatedAt`);
+  // los planes, la suya; las entradas, la suya. Nunca «ahora» ni la fecha del
+  // despliegue: varios despliegues por semana sin cambios harían que Google
+  // dejara de fiarse del `lastmod` del sitio.
+  const dates = PLATFORM_PAGES_UPDATED_ON;
+  const panel = website.contentUpdatedAt;
+  const planDates = (plans ?? []).map((p) => p.updatedAt);
+  const prices = latestDate([dates.prices, panel, ...planDates]);
+  // La portada enseña además los planes y las tres últimas entradas del blog.
+  const home = latestDate([
+    dates.home,
+    panel,
+    ...planDates,
+    ...blogPosts.slice(0, 3).map((p) => p.publishedAt),
+  ]);
+  const features = latestDate([dates.indexes, ...FEATURE_PAGES.map((p) => p.updatedOn)]);
+  const solutions = latestDate([dates.indexes, ...SOLUTION_PAGES.map((p) => p.updatedOn)]);
+  const blog = latestDate([dates.blog, ...blogPosts.map((p) => p.updatedAt)]);
   const declaration = latestDate(VERIFACTU_DECLARATIONS.map((d) => d.signedOn));
   const at = (lastmod: string | undefined) => (lastmod ? { lastmod } : {});
   const urls: SitemapUrl[] = [
-    { loc: `${base}/`, ...at(latestDate([site, prices])), changefreq: 'weekly', priority: 1 },
+    { loc: `${base}/`, ...at(home), changefreq: 'weekly', priority: 1 },
     { loc: `${base}/precios`, ...at(prices), changefreq: 'weekly', priority: 0.9 },
-    { loc: `${base}/funcionalidades`, ...at(deployed), changefreq: 'monthly', priority: 0.8 },
+    { loc: `${base}/funcionalidades`, ...at(features), changefreq: 'monthly', priority: 0.8 },
     ...FEATURE_PAGES.map((p) => ({
       loc: `${base}${marketingPageHref(p)}`,
-      ...at(deployed),
+      ...at(latestDate([p.updatedOn])),
       changefreq: 'monthly' as const,
       priority: 0.8,
     })),
-    { loc: `${base}/soluciones`, ...at(deployed), changefreq: 'monthly', priority: 0.7 },
+    { loc: `${base}/soluciones`, ...at(solutions), changefreq: 'monthly', priority: 0.7 },
     ...SOLUTION_PAGES.map((p) => ({
       loc: `${base}${marketingPageHref(p)}`,
-      ...at(deployed),
+      ...at(latestDate([p.updatedOn])),
       changefreq: 'monthly' as const,
       priority: 0.8,
     })),
     {
       loc: `${base}/calculadora-rentabilidad-trasteros`,
-      ...at(deployed),
+      ...at(latestDate([dates.calculator])),
       changefreq: 'monthly',
       priority: 0.7,
     },

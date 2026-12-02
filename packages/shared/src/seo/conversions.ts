@@ -114,12 +114,29 @@ export function seoLandingKey(
   return path.slice(0, 300);
 }
 
-/** Rutas de la plataforma que son de otros: las webs de los negocios y sus flujos públicos. */
-export const SEO_PLATFORM_FOREIGN_PATH_RE = '^https?://[^/]+/(s|book|sign|portal)(/|$)';
+/**
+ * Rutas de la plataforma que son de otros: las webs de los negocios y sus flujos
+ * públicos, por ruta (`/s/…`) o por subdominio (`<negocio>.trasteros.pro`, con una
+ * propiedad `sc-domain:` de la plataforma entrarían los subdominios).
+ */
+export const SEO_PLATFORM_FOREIGN_PATH_RE =
+  '^https?://([^/]+/(s|book|sign|portal)(/|$)|(?!www\\.)[^/.]+\\.[^/.]+\\.[^/.:]+(:[0-9]+)?(/|$))';
 
-/** Clave de una página de Search Console (URL completa) para cruzarla con la de entrada. */
+/**
+ * Clave de una página de Search Console (URL completa) para cruzarla con la de
+ * entrada. En la plataforma, una página de un subdominio de negocio
+ * (`guardalo.trasteros.pro/precios`) cuenta como la web de ese negocio
+ * (`/s/guardalo/precios`), no como `/precios` de trasteros.pro.
+ */
 export function seoPageLandingKey(page: string, keepBusinessPrefix = false): string {
-  return seoLandingKey(splitSeoUrl(page).path, keepBusinessPrefix);
+  const { host, path } = splitSeoUrl(page);
+  if (keepBusinessPrefix) {
+    const labels = host.split('.').filter(Boolean);
+    if (labels.length >= 3) {
+      return seoLandingKey(`/s/${labels[0]}${path.startsWith('/') ? path : `/${path}`}`, true);
+    }
+  }
+  return seoLandingKey(path, keepBusinessPrefix);
 }
 
 export interface SeoConversionRanges {

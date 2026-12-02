@@ -6,6 +6,8 @@ import { toast } from 'sonner';
 
 import { seoErrorMessage } from '../seo-errors';
 
+import { useConfirm } from '@/components/confirm-provider';
+import { SectionError } from '@/components/dashboard/section-state';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -30,9 +32,11 @@ export function SeoAnnotationProposalsCard({
 }) {
   const data = useAnnotationProposals(scope);
   const { confirm, dismiss } = useAnnotationActions(scope);
+  const ask = useConfirm();
   const items = data.data?.items ?? [];
   // Sin propuestas (o en la plataforma, que no tiene registro de actividad), la tarjeta no ocupa sitio.
-  if (data.isLoading || data.isError || items.length === 0) return null;
+  if (data.isError) return <SectionError onRetry={() => void data.refetch()} />;
+  if (data.isLoading || items.length === 0) return null;
 
   const ok = async (ref: string) => {
     try {
@@ -70,7 +74,16 @@ export function SeoAnnotationProposalsCard({
             variant="ghost"
             size="sm"
             disabled={dismiss.isPending}
-            onClick={() => void no(items.map((i) => i.sourceRef))}
+            onClick={async () => {
+              const sure = await ask({
+                title: `¿Descartar los ${items.length} cambios?`,
+                description:
+                  'No se podrán apuntar después como actuación: desaparecen de esta lista para siempre.',
+                confirmLabel: 'Descartarlos',
+                destructive: true,
+              });
+              if (sure) await no(items.map((i) => i.sourceRef));
+            }}
           >
             Descartarlos todos
           </Button>
