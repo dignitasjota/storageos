@@ -117,10 +117,19 @@ export function faqPageLd(items: { q: string; a: string }[], url: string) {
     '@id': `${url}#faq`,
     mainEntity: items.map((item) => ({
       '@type': 'Question',
-      name: item.q,
-      acceptedAnswer: { '@type': 'Answer', text: item.a },
+      name: withoutFootnotes(item.q),
+      acceptedAnswer: { '@type': 'Answer', text: withoutFootnotes(item.a) },
     })),
   };
+}
+
+/**
+ * Quita la marca de nota (`*` = «depende del plan o de un complemento») para los
+ * datos estructurados, donde no hay nota al pie que la explique. Solo la que va
+ * al final de una palabra o frase: «Veri*Factu» se queda como está.
+ */
+export function withoutFootnotes(text: string): string {
+  return text.replace(/\*(?=$|[\s.,;:)?!»])/g, '');
 }
 
 /** Miga de pan visible + `BreadcrumbList`. */

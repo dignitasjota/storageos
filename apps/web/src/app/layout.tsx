@@ -1,6 +1,5 @@
 import { GeistMono } from 'geist/font/mono';
 import { GeistSans } from 'geist/font/sans';
-import { NextIntlClientProvider } from 'next-intl';
 import { getLocale } from 'next-intl/server';
 
 import { Providers } from './providers';
@@ -8,15 +7,11 @@ import { Providers } from './providers';
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 
-import { formats } from '@/lib/i18n/formats';
+import { intlClientConfig } from '@/lib/i18n/intl-client-config';
+import { RootIntlClientProvider } from '@/lib/i18n/intl-client-providers';
+import { SITE_URL } from '@/lib/marketing/site';
 
 import './globals.css';
-
-const SITE_URL = (
-  process.env.NEXT_PUBLIC_SITE_URL ??
-  process.env.NEXT_PUBLIC_WEB_URL ??
-  'https://trasteros.pro'
-).replace(/\/$/, '');
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -26,10 +21,9 @@ export const metadata: Metadata = {
   },
   description:
     'Software todo-en-uno para self-storage: inquilinos, contratos, facturación Veri*Factu, cobros por SEPA, tarjeta y Bizum, control de accesos, CRM y analítica. En español y multi-local.',
-  applicationName: 'TrasterOS',
-  authors: [{ name: 'TrasterOS' }],
-  creator: 'TrasterOS',
-  publisher: 'TrasterOS',
+  // Sin `applicationName`, `authors`, `creator` ni `publisher`: los pone el
+  // layout de las páginas de TrasterOS. Aquí los heredaban también las webs de
+  // los negocios, que no son de TrasterOS (SEO rev. 2).
   formatDetection: { telephone: false, email: false, address: false },
   robots: {
     index: true,
@@ -51,12 +45,10 @@ export const metadata: Metadata = {
     description:
       'Software todo-en-uno para self-storage: inventario, contratos, facturación Veri*Factu, cobros, control de accesos, CRM y analítica. En español y multi-local.',
   },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'TrasterOS — Software de gestión para self-storage',
-    description:
-      'La plataforma todo-en-uno para gestionar tu self-storage: contratos, facturación Veri*Factu, cobros, accesos, CRM y analítica.',
-  },
+  // Solo el formato de la tarjeta. Con título y texto aquí, una página que no
+  // declarase `twitter` (p. ej. las de ciudad de los negocios) salía en X con
+  // los de TrasterOS; sin ellos, Next los toma del Open Graph de cada página.
+  twitter: { card: 'summary_large_image' },
   icons: {
     icon: [
       { url: '/favicon.png', type: 'image/png', sizes: '48x48' },
@@ -80,7 +72,7 @@ export const viewport: Viewport = {
 };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const locale = await getLocale();
+  const [locale, intl] = await Promise.all([getLocale(), intlClientConfig()]);
 
   return (
     <html
@@ -94,9 +86,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           (`GlobalIntlProvider`), así no viajan en el HTML de las webs de los
           negocios, que llevan su propio catálogo (SEO web M5).
         */}
-        <NextIntlClientProvider locale={locale} formats={formats}>
+        <RootIntlClientProvider {...intl}>
           <Providers>{children}</Providers>
-        </NextIntlClientProvider>
+        </RootIntlClientProvider>
       </body>
     </html>
   );

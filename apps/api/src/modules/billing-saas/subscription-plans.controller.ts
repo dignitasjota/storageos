@@ -16,6 +16,7 @@ import {
 import {
   UpsertSubscriptionPlanSchema,
   type PlanPricePreviewDto,
+  type PublicAddonCatalogDto,
   type SubscriptionPlanDto,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
@@ -66,6 +67,13 @@ export class SubscriptionPlansController {
   @Get()
   async list(): Promise<SubscriptionPlanDto[]> {
     return this.service.list();
+  }
+
+  /** Complementos que anuncia la web (precio de hoy, sin los internos). */
+  @Public()
+  @Get('addons')
+  async listAddons(): Promise<PublicAddonCatalogDto> {
+    return this.service.listPublicAddons();
   }
 
   @Public()

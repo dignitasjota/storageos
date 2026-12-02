@@ -152,6 +152,32 @@ describe('Blog de TrasterOS: categorías, programación y vista previa (e2e)', (
     await http().post(`/admin/platform/blog/${post.id}/preview`).expect(401);
   });
 
+  it('la vista previa de una entrada despublicada y reprogramada da la fecha nueva', async () => {
+    const post = await create({ title: `Reprogramada ${stamp}`, isPublished: true });
+    expect(post.publishedAt).not.toBeNull();
+    await http()
+      .patch(`/admin/platform/blog/${post.id}`)
+      .set(adminAuth)
+      .send({ isPublished: false })
+      .expect(200);
+    const at = new Date(Date.now() + 3 * 3_600_000).toISOString();
+    await http()
+      .patch(`/admin/platform/blog/${post.id}`)
+      .set(adminAuth)
+      .send({ publishAt: at })
+      .expect(200);
+    const link = await http()
+      .post(`/admin/platform/blog/${post.id}/preview`)
+      .set(adminAuth)
+      .expect(200);
+    const token = new URL(link.body.url as string).searchParams.get('preview')!;
+    const preview = await http()
+      .get(`/platform-blog/preview/${encodeURIComponent(token)}`)
+      .expect(200);
+    expect(preview.body.previewState).toBe('scheduled');
+    expect(preview.body.publishedAt).toBe(at);
+  });
+
   it('la web pública da la empresa de Facturación SaaS y la fecha de los ajustes', async () => {
     const before = await db.platformBillingSettings.findFirst();
     const row =

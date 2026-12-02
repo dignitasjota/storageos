@@ -15,19 +15,9 @@ export interface SitemapUrl {
 }
 
 /**
- * Fecha del último cambio de los textos de la web de TrasterOS que viven en el
- * código: funcionalidades, soluciones, calculadora, portada y textos legales de
- * serie. Es su `lastmod` en el sitemap. **Se cambia a mano al tocar esos
- * textos.** No se usa la fecha del despliegue: cambiaría todas las páginas en
- * cada publicación sin cambios de contenido, y Google deja de fiarse del
- * `lastmod` de un sitio que no refleja cambios reales.
- */
-export const PLATFORM_CODE_TEXTS_UPDATED_ON = '2026-12-02';
-
-/**
  * La fecha más reciente de las que se conocen (ISO), o `undefined` si no hay
  * ninguna válida. Para el `lastmod` de una página que depende de varias cosas
- * (el despliegue, lo guardado en el panel, el catálogo…): nunca «ahora».
+ * (la fecha de su texto en el código, lo guardado en el panel, el catálogo…): nunca «ahora».
  */
 export function latestDate(dates: readonly (string | null | undefined)[]): string | undefined {
   let best: number | null = null;

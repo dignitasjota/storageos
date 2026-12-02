@@ -13,12 +13,14 @@ import {
 } from '@/components/marketing/blocks';
 import { ProfitabilityCalculator } from '@/components/marketing/profitability-calculator';
 import { PlatformAttribution } from '@/components/public/platform-attribution';
-import { fetchPlatformBlogPosts } from '@/lib/marketing/blog';
+import { fetchPlatformBlogPostsOrNull } from '@/lib/marketing/blog';
+import { platformCoreLd } from '@/lib/marketing/organization-ld';
 import { ORGANIZATION_ID, SITE_URL } from '@/lib/marketing/site';
-import { PLATFORM_SHARE_IMAGE } from '@/lib/seo/share';
+import { shareMetadata } from '@/lib/seo/share';
 
 const PATH = '/calculadora-rentabilidad-trasteros';
-const TITLE = 'Calculadora de rentabilidad de un negocio de trasteros | TrasterOS';
+// ≤60 caracteres: lo que Google enseña sin cortar.
+const TITLE = 'Calculadora de rentabilidad de trasteros | TrasterOS';
 const DESCRIPTION =
   'Calcula gratis cuánto puede darte un local de trasteros: ingresos, gastos, beneficio, ocupación para cubrir gastos y meses para recuperar la inversión.';
 
@@ -26,15 +28,7 @@ export const metadata: Metadata = {
   title: { absolute: TITLE },
   description: DESCRIPTION,
   alternates: { canonical: PATH },
-  openGraph: {
-    type: 'website',
-    url: `${SITE_URL}${PATH}`,
-    images: [{ url: PLATFORM_SHARE_IMAGE, alt: 'TrasterOS' }],
-    title: TITLE,
-    description: DESCRIPTION,
-    siteName: 'TrasterOS',
-    locale: 'es_ES',
-  },
+  ...shareMetadata({ path: PATH, title: TITLE, description: DESCRIPTION }),
 };
 
 const CRUMBS = [
@@ -82,11 +76,14 @@ const EXAMPLE = {
   scenarios: [20, 30, 36],
 };
 
+// `useGrouping: 'always'`: en `es-ES` las cifras de cuatro dígitos no llevan
+// punto por defecto y el ejemplo mezclaba «1400 €» con «12.000 €».
 const eur = new Intl.NumberFormat('es-ES', {
   style: 'currency',
   currency: 'EUR',
   maximumFractionDigits: 0,
-});
+  useGrouping: 'always',
+} as unknown as Intl.NumberFormatOptions);
 
 function resolveExample() {
   const totalCosts = EXAMPLE.costs.reduce((sum, c) => sum + c.amount, 0);
@@ -110,13 +107,15 @@ function resolveExample() {
 }
 
 export default async function ProfitabilityCalculatorPage() {
-  const guide = (await fetchPlatformBlogPosts()).find((p) => p.slug === GUIDE_SLUG);
+  const [posts, core] = await Promise.all([fetchPlatformBlogPostsOrNull(), platformCoreLd()]);
+  const guide = (posts ?? []).find((p) => p.slug === GUIDE_SLUG);
   const example = resolveExample();
   return (
     <>
       <PlatformAttribution />
       <JsonLd
         graph={[
+          ...core,
           breadcrumbLd(CRUMBS),
           {
             '@type': 'WebApplication',

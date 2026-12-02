@@ -1373,6 +1373,13 @@ export interface PlatformWebsiteDto {
   /** Última vez que se guardaron estos ajustes (ISO); null si nunca. */
   updatedAt: string | null;
   /**
+   * Último cambio de lo que se ve en la web (textos, pie, logo, imagen para
+   * redes, título y descripción, formulario de contacto, oferta fundador); no
+   * cuentan el ID de GA4, los códigos de verificación ni el email del
+   * formulario. Es el `lastmod` de la portada. null si nunca.
+   */
+  contentUpdatedAt: string | null;
+  /**
    * Datos de la empresa para los datos estructurados (`Organization`): los de
    * Facturación SaaS (emisor de las facturas). null si no hay nombre legal.
    */

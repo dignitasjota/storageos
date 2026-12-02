@@ -12,6 +12,8 @@ import {
   FaqList,
   ProductShot,
   Testimonials,
+  faqPageLd,
+  withoutFootnotes,
 } from '@/components/marketing/blocks';
 import { PricingSection } from '@/components/marketing/pricing';
 import { StickyMobileCta } from '@/components/marketing/sticky-cta';
@@ -27,15 +29,16 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { fetchFounderOffer } from '@/lib/founder-offer';
 import { safeJsonLd } from '@/lib/json-ld';
-import { fetchPlatformBlogPosts, formatBlogDate } from '@/lib/marketing/blog';
-import { fetchPublicPlans, mergeLandingPlans, type LandingPlanCopy } from '@/lib/platform-plans';
+import { fetchPlatformBlogPostsOrNull, formatBlogDate } from '@/lib/marketing/blog';
+import { platformOrganizationNode, platformWebsiteNode } from '@/lib/marketing/organization-ld';
+import { ORGANIZATION_ID, SITE_URL, SOFTWARE_ID } from '@/lib/marketing/site';
+import {
+  catalogIncludesVat,
+  fetchPublicPlans,
+  mergeLandingPlans,
+  type LandingPlanCopy,
+} from '@/lib/platform-plans';
 import { fetchPlatformWebsite } from '@/lib/platform-website';
-
-const SITE_URL = (
-  process.env.NEXT_PUBLIC_SITE_URL ??
-  process.env.NEXT_PUBLIC_WEB_URL ??
-  'https://trasteros.pro'
-).replace(/\/$/, '');
 
 const TITLE = 'Software de gestión de trasteros y self-storage | TrasterOS';
 /** Descripción por defecto (≈155 caracteres: lo que Google muestra sin cortar). */
@@ -115,8 +118,11 @@ const EXTRAS = [
 ] as const;
 
 export default async function LandingPage() {
-  const [{ home }, posts] = await Promise.all([fetchPlatformWebsite(), fetchPlatformBlogPosts()]);
-  return <LandingContent home={home} posts={posts.slice(0, 3)} />;
+  const [{ home }, posts] = await Promise.all([
+    fetchPlatformWebsite(),
+    fetchPlatformBlogPostsOrNull(),
+  ]);
+  return <LandingContent home={home} posts={(posts ?? []).slice(0, 3)} />;
 }
 
 /** Los textos propios de la portada (panel admin) mandan sobre los de serie. */
@@ -530,94 +536,55 @@ async function PlatformJsonLd({
   faq: { q: string; a: string }[];
   plans: LandingPlanCopy[];
 }) {
-  const [{ seo, footer, organization: legal }, catalog] = await Promise.all([
-    fetchPlatformWebsite(),
-    fetchPublicPlans(),
-  ]);
+  const [website, catalog] = await Promise.all([fetchPlatformWebsite(), fetchPublicPlans()]);
   const prices = mergeLandingPlans(plans, catalog).map((p) => p.priceValue);
-  const orgName = seo.organizationName || 'TrasterOS';
-  const sameAs = Object.values(footer.social).filter((u) => u);
-  const valid = prices.filter((p) => Number.isFinite(p));
-  // Dirección: la de Facturación SaaS (con código postal y localidad) y, si no
-  // hay, la del pie de la web. Sin ninguna, no se pone el campo.
-  const address = legal?.streetAddress
-    ? {
-        '@type': 'PostalAddress',
-        streetAddress: legal.streetAddress,
-        ...(legal.postalCode ? { postalCode: legal.postalCode } : {}),
-        ...(legal.locality ? { addressLocality: legal.locality } : {}),
-        addressCountry: legal.country,
-      }
-    : footer.address
-      ? { '@type': 'PostalAddress', streetAddress: footer.address, addressCountry: 'ES' }
-      : null;
-  const organization = {
-    '@type': 'Organization',
-    '@id': `${SITE_URL}/#organization`,
-    name: orgName,
-    ...(legal?.legalName ? { legalName: legal.legalName } : {}),
-    url: SITE_URL,
-    logo: `${SITE_URL}/icon-512.png`,
-    description:
-      'TrasterOS es un software en la nube para la gestión integral de negocios de self-storage, trasteros y alquileres en España.',
-    ...(sameAs.length ? { sameAs } : {}),
-    ...(footer.email || footer.phone
-      ? {
-          contactPoint: {
-            '@type': 'ContactPoint',
-            contactType: 'customer support',
-            areaServed: 'ES',
-            availableLanguage: ['es'],
-            ...(footer.email ? { email: footer.email } : {}),
-            ...(footer.phone ? { telephone: footer.phone } : {}),
-          },
-        }
-      : {}),
-    ...(address ? { address } : {}),
-  };
+  const valid = prices.filter((p) => Number.isFinite(p) && p > 0);
+  const includesVat = catalogIncludesVat(catalog);
+  const organization = platformOrganizationNode(website);
   const jsonLd = {
     '@context': 'https://schema.org',
     '@graph': [
       organization,
-      {
-        '@type': 'WebSite',
-        '@id': `${SITE_URL}/#website`,
-        name: 'TrasterOS',
-        url: SITE_URL,
-        inLanguage: 'es-ES',
-        publisher: { '@id': `${SITE_URL}/#organization` },
-      },
+      platformWebsiteNode(),
       {
         '@type': 'SoftwareApplication',
-        '@id': `${SITE_URL}/#software`,
+        '@id': SOFTWARE_ID,
         name: 'TrasterOS',
         applicationCategory: 'BusinessApplication',
         operatingSystem: 'Web',
         url: SITE_URL,
         inLanguage: 'es-ES',
         description: LONG_DESCRIPTION,
-        featureList: features,
-        publisher: { '@id': `${SITE_URL}/#organization` },
-        offers:
-          valid.length > 0
-            ? {
+        featureList: features.map(withoutFootnotes),
+        publisher: { '@id': ORGANIZATION_ID },
+        // Sin ningún plan con precio no se declara oferta (antes salía «precio 0»).
+        ...(valid.length > 0
+          ? {
+              offers: {
                 '@type': 'AggregateOffer',
                 priceCurrency: 'EUR',
                 lowPrice: Math.min(...valid),
                 highPrice: Math.max(...valid),
                 offerCount: valid.length,
-                description: 'Precio mensual por plan. Prueba gratuita de 30 días, sin tarjeta.',
-              }
-            : { '@type': 'Offer', price: '0', priceCurrency: 'EUR' },
+                description: `Precio mensual por plan${
+                  includesVat === false ? ', IVA no incluido' : includesVat ? ', IVA incluido' : ''
+                }. Prueba gratuita de 30 días, sin tarjeta.`,
+                ...(includesVat !== null
+                  ? {
+                      priceSpecification: {
+                        '@type': 'PriceSpecification',
+                        priceCurrency: 'EUR',
+                        minPrice: Math.min(...valid),
+                        maxPrice: Math.max(...valid),
+                        valueAddedTaxIncluded: includesVat,
+                      },
+                    }
+                  : {}),
+              },
+            }
+          : {}),
       },
-      {
-        '@type': 'FAQPage',
-        mainEntity: faq.map((item) => ({
-          '@type': 'Question',
-          name: item.q,
-          acceptedAnswer: { '@type': 'Answer', text: item.a },
-        })),
-      },
+      faqPageLd(faq, `${SITE_URL}/`),
     ],
   };
   return (

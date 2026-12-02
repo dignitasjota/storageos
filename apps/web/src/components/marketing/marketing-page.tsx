@@ -1,7 +1,7 @@
+import { localsLimitSentence, type SubscriptionPlanDto } from '@storageos/shared';
 import { ArrowRight, Check } from 'lucide-react';
 import Link from 'next/link';
 
-import type { SubscriptionPlanDto } from '@storageos/shared';
 import type { Metadata } from 'next';
 
 import {
@@ -19,9 +19,16 @@ import { LinkedText } from '@/components/marketing/linked-text';
 import { PlanAvailability } from '@/components/marketing/plan-availability';
 import { StickyMobileCta } from '@/components/marketing/sticky-cta';
 import { PlatformAttribution } from '@/components/public/platform-attribution';
-import { marketingPageHref, relatedPages, type MarketingPage } from '@/lib/marketing/pages';
-import { ORGANIZATION_ID, SITE_URL } from '@/lib/marketing/site';
-import { PLATFORM_SHARE_IMAGE } from '@/lib/seo/share';
+import { platformCoreLd } from '@/lib/marketing/organization-ld';
+import {
+  LOCALS_LIMIT_TOKEN,
+  marketingPageHref,
+  relatedPages,
+  type MarketingPage,
+} from '@/lib/marketing/pages';
+import { ORGANIZATION_ID, SITE_URL, SOFTWARE_ID, WEBSITE_ID } from '@/lib/marketing/site';
+import { fetchPublicAddons, fetchPublicPlans } from '@/lib/platform-plans';
+import { shareMetadata } from '@/lib/seo/share';
 
 export function marketingMetadata(page: MarketingPage): Metadata {
   const path = marketingPageHref(page);
@@ -29,34 +36,37 @@ export function marketingMetadata(page: MarketingPage): Metadata {
     title: { absolute: page.metaTitle },
     description: page.metaDescription,
     alternates: { canonical: path },
-    openGraph: {
-      type: 'website',
-      url: `${SITE_URL}${path}`,
-      images: [{ url: PLATFORM_SHARE_IMAGE, alt: 'TrasterOS' }],
-      title: page.metaTitle,
-      description: page.metaDescription,
-      siteName: 'TrasterOS',
-      locale: 'es_ES',
-    },
-    twitter: {
-      card: 'summary_large_image',
-      title: page.metaTitle,
-      description: page.metaDescription,
-    },
+    ...shareMetadata({ path, title: page.metaTitle, description: page.metaDescription }),
   };
 }
 
 /**
- * Página de una funcionalidad o de un tipo de cliente. `plans` es el catálogo
- * público de planes (para «En qué plan está»); null si no se pudo cargar.
+ * Preguntas de la página con el límite de locales de cada plan sacado del
+ * catálogo (`{limiteLocales}` en el texto). Sin catálogo, una frase que no se
+ * compromete a un número. Las mismas preguntas van a la página y a `FAQPage`.
  */
-export function MarketingPageView({
-  page,
-  plans = null,
-}: {
-  page: MarketingPage;
-  plans?: SubscriptionPlanDto[] | null;
-}) {
+export function resolveMarketingFaqs(
+  page: MarketingPage,
+  plans: SubscriptionPlanDto[] | null,
+): { q: string; a: string }[] {
+  const locals =
+    (plans && plans.length > 0 && localsLimitSentence(plans)) ||
+    'El número de locales depende del plan: lo tienes en la página de precios.';
+  return page.faqs.map((f) => ({ q: f.q, a: f.a.replace(LOCALS_LIMIT_TOKEN, locals) }));
+}
+
+/**
+ * Página de una funcionalidad o de un tipo de cliente. «En qué plan está» y el
+ * límite de locales salen del catálogo público de planes y complementos (panel
+ * admin); sin catálogo (API caída), no se pinta ese bloque.
+ */
+export async function MarketingPageView({ page }: { page: MarketingPage }) {
+  const [plans, addons, core] = await Promise.all([
+    fetchPublicPlans(),
+    fetchPublicAddons(),
+    platformCoreLd(),
+  ]);
+  const faqs = resolveMarketingFaqs(page, plans);
   const path = marketingPageHref(page);
   const crumbs = [
     { name: 'Inicio', href: '/' },
@@ -73,6 +83,7 @@ export function MarketingPageView({
       <PlatformAttribution />
       <JsonLd
         graph={[
+          ...core,
           {
             '@type': 'WebPage',
             '@id': `${url}#webpage`,
@@ -80,12 +91,12 @@ export function MarketingPageView({
             name: page.metaTitle,
             description: page.metaDescription,
             inLanguage: 'es-ES',
-            isPartOf: { '@id': `${SITE_URL}/#website` },
+            isPartOf: { '@id': WEBSITE_ID },
             publisher: { '@id': ORGANIZATION_ID },
-            about: { '@id': `${SITE_URL}/#software` },
+            about: { '@id': SOFTWARE_ID },
           },
           breadcrumbLd(crumbs),
-          faqPageLd(page.faqs, url),
+          faqPageLd(faqs, url),
         ]}
       />
 
@@ -153,14 +164,14 @@ export function MarketingPageView({
         ))}
       </div>
 
-      <PlanAvailability page={page} plans={plans} />
+      <PlanAvailability page={page} plans={plans} addons={addons?.addons ?? null} />
 
       <section className="container py-12" aria-labelledby="faq-title">
         <div className="mx-auto max-w-3xl">
           <h2 id="faq-title" className="mb-6 text-center text-2xl font-semibold tracking-tight">
             Preguntas frecuentes
           </h2>
-          <FaqList items={page.faqs} />
+          <FaqList items={faqs} />
         </div>
       </section>
 

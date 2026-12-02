@@ -55,13 +55,19 @@ test.describe('Web de TrasterOS', () => {
     expect(html).toContain('/soluciones/administradores-de-trasteros');
   });
 
-  test('las páginas interiores declaran imagen para redes y su propia url', async ({ page }) => {
+  test('las páginas interiores declaran imagen para redes y su propia url', async ({
+    page,
+    request,
+  }) => {
     await page.goto('/terminos');
     await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', /\/terminos$/);
-    await expect(page.locator('meta[property="og:image"]')).toHaveAttribute(
-      'content',
-      /\/opengraph-image/,
-    );
+    const og = page.locator('meta[property="og:image"]');
+    await expect(og).toHaveAttribute('content', /\/opengraph-image/);
+    // Y la imagen responde (antes la dirección daba 404). Se pide su ruta en
+    // este servidor: la dirección absoluta lleva el dominio de la web.
+    const image = await request.get(new URL((await og.getAttribute('content')) ?? '').pathname);
+    expect(image.status()).toBe(200);
+    expect(image.headers()['content-type']).toContain('image/');
   });
 
   // Banner de trasteros.pro: dos botones con el mismo peso, con o sin analítica.

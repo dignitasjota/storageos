@@ -121,6 +121,14 @@ const PLANS: Prisma.SubscriptionPlanCreateInput[] = [
   },
 ];
 
+/** ¿Las funciones guardadas son las mismas que las del código (sin mirar el orden)? */
+function sameFeatures(saved: unknown, wanted: readonly string[]): boolean {
+  if (!Array.isArray(saved) || saved.length !== wanted.length) return false;
+  const a = [...saved].map(String).sort();
+  const b = [...wanted].sort();
+  return a.every((v, i) => v === b[i]);
+}
+
 async function main(): Promise<void> {
   const url = process.env.DATABASE_ADMIN_URL ?? process.env.DATABASE_URL;
   if (!url) {
@@ -129,26 +137,19 @@ async function main(): Promise<void> {
   const prisma = new PrismaClient({ datasourceUrl: url });
   try {
     for (const data of PLANS) {
-      const features = data.tenantFeatures as string[];
+      // Solo se escribe si cambian las funciones: cada escritura renueva
+      // `updated_at`, que es el `lastmod` de /precios en el sitemap, y un
+      // despliegue sin cambios no debe mover esa fecha (SEO rev. 2, M2).
       const existing = await prisma.subscriptionPlan.findUnique({
         where: { slug: data.slug },
         select: { tenantFeatures: true },
       });
       if (!existing) {
         await prisma.subscriptionPlan.create({ data });
-        continue;
-      }
-      // Solo se escribe si las funciones cambian: un `update` sin cambios renueva
-      // `updated_at` y la portada y /precios cambiaban de `lastmod` en el
-      // sitemap en cada despliegue.
-      const current = Array.isArray(existing.tenantFeatures)
-        ? (existing.tenantFeatures as string[])
-        : [];
-      const same = current.length === features.length && current.every((f, i) => f === features[i]);
-      if (!same) {
+      } else if (!sameFeatures(existing.tenantFeatures, data.tenantFeatures as string[])) {
         await prisma.subscriptionPlan.update({
           where: { slug: data.slug },
-          data: { tenantFeatures: features },
+          data: { tenantFeatures: data.tenantFeatures as string[] },
         });
       }
     }

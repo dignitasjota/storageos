@@ -17,9 +17,19 @@ export interface CommercialExtra {
 }
 
 /**
+ * Catálogo público de complementos (`GET /subscription-plans/addons`): los
+ * activos y vendibles, con el precio que tienen hoy en el panel admin.
+ * `pricesIncludeVat` dice si esos precios llevan el IVA, igual que los planes.
+ */
+export interface PublicAddonCatalogDto {
+  pricesIncludeVat: boolean;
+  addons: DefaultAddon[];
+}
+
+/**
  * Complementos vendibles (sin los internos de la plataforma). Sale del catálogo
- * por defecto (`DEFAULT_SAAS_ADDONS`), el mismo que siembra el seed: el panel
- * admin puede cambiar precios después, pero no hay endpoint público para leerlos.
+ * público del API (panel admin → Complementos) y, si el API no responde, del
+ * catálogo por defecto (`DEFAULT_SAAS_ADDONS`, el mismo que siembra el seed).
  */
 export function commercialExtras(
   addons: readonly DefaultAddon[] = DEFAULT_SAAS_ADDONS,
