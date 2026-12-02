@@ -25,6 +25,8 @@ export interface BlogPostDto {
   authorName: string | null;
   /** Categorías (hasta 3), en el orden en que se escribieron. */
   categories: string[];
+  /** Índice «En este artículo» al principio (si tiene 3 subtítulos o más). */
+  showToc: boolean;
   isPublished: boolean;
   publishedAt: string | null;
   /** Publicación programada (fecha y hora futuras), o null. */
@@ -53,6 +55,8 @@ export const CreateBlogPostSchema = z.object({
     .optional(),
   /** Hasta 3 entradas relacionadas; sin ninguna, la web enseña las últimas. */
   relatedPostIds: z.array(z.string().uuid()).max(3, 'Máximo 3 entradas').optional(),
+  /** Enseñar el índice de subtítulos (por defecto, sí). */
+  showToc: z.boolean().optional(),
   isPublished: z.boolean().optional(),
   /**
    * Programar la publicación (instante futuro, con zona). La entrada queda en
@@ -108,5 +112,7 @@ export const SetBlogPostCoverSchema = z.object({
 export type SetBlogPostCoverInput = z.infer<typeof SetBlogPostCoverSchema>;
 
 export * from './content';
+export * from './cta';
 export * from './draft';
 export * from './meta';
+export * from './toc';

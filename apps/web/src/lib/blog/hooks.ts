@@ -7,6 +7,8 @@ import type {
   BlogImageDto,
   BlogPostDraftDto,
   BlogPostDto,
+  BlogSettingsDto,
+  BlogStatsDto,
   CreateBlogPostInput,
   DraftBlogPostInput,
   UpdateBlogPostInput,
@@ -152,5 +154,32 @@ export function useUploadBlogImage() {
       });
       return res.url;
     },
+  });
+}
+
+const settingsKey = ['blog-posts', 'settings'] as const;
+
+/** Llamada a la acción del final de las entradas y barra del móvil. */
+export function useBlogSettings() {
+  return useQuery({
+    queryKey: settingsKey,
+    queryFn: () => apiFetch<BlogSettingsDto>('/blog-posts/settings'),
+  });
+}
+
+export function useUpdateBlogSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: BlogSettingsDto) =>
+      apiFetch<BlogSettingsDto>('/blog-posts/settings', { method: 'PUT', json: input }),
+    onSuccess: (data) => qc.setQueryData(settingsKey, data),
+  });
+}
+
+/** Visitas, clics, contactos y reservas de cada entrada (30 o 90 días). */
+export function useBlogStats(days: 30 | 90) {
+  return useQuery({
+    queryKey: ['blog-posts', 'stats', days] as const,
+    queryFn: () => apiFetch<BlogStatsDto>(`/blog-posts/stats?days=${days}`),
   });
 }

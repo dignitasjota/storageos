@@ -1,6 +1,12 @@
 'use client';
 
-import { blogPostingAuthor, splitBlogContent } from '@storageos/shared';
+import {
+  blogFaqItems,
+  blogPlainText,
+  blogPostingAuthor,
+  blogReadingMinutes,
+  splitBlogContent,
+} from '@storageos/shared';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
@@ -13,9 +19,12 @@ import {
   intlLocaleFor,
   type PublicWebLocale,
 } from '../i18n/messages';
+import { themeFor } from '../promo/promo-theme';
+import { resolveSiteHref } from '../site-links';
 import { webBaseUrl, webUrl } from '../site-url';
 
 import { BlogContent } from './blog-content';
+import { BlogMobileBar } from './blog-cta';
 
 import type {
   PublicBlogFacilityLinkDto,
@@ -79,6 +88,8 @@ function buildBlogPostJsonLd(data: PublicBlogPostDto, slug: string) {
   const tenantBase = webBaseUrl(slug, data.customDomain);
   const orgId = `${tenantBase}/#organization`;
   const pageUrl = webUrl(slug, data.customDomain, { kind: 'post', slug: data.post.slug }).url;
+  // Exactamente las preguntas que se ven en la entrada (todas en un solo FAQPage).
+  const faq = blogFaqItems(data.post.contentMarkdown);
 
   return {
     '@context': 'https://schema.org',
@@ -114,6 +125,24 @@ function buildBlogPostJsonLd(data: PublicBlogPostDto, slug: string) {
         // cuya canónica es la entrada española.
         inLanguage: 'es-ES',
       },
+      ...(faq.length > 0
+        ? [
+            {
+              '@type': 'FAQPage',
+              '@id': `${pageUrl}#faq`,
+              url: pageUrl,
+              inLanguage: 'es-ES',
+              mainEntity: faq.map((item) => ({
+                '@type': 'Question',
+                name: item.question,
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: item.answer.split('\n').map(blogPlainText).filter(Boolean).join(' '),
+                },
+              })),
+            },
+          ]
+        : []),
       {
         '@type': 'BreadcrumbList',
         itemListElement: [
@@ -290,6 +319,9 @@ export function BlogListBody({
                     <time dateTime={post.publishedAt}>
                       {publishedLabel(post.publishedAt, locale, data.timezone)}
                     </time>
+                    {post.readingMinutes != null && (
+                      <span> · {t('readingMinutes', { minutes: post.readingMinutes })}</span>
+                    )}
                   </p>
                   <h2 className="mt-1 text-xl font-semibold tracking-tight hover:underline">
                     {post.title}
@@ -337,8 +369,15 @@ export function BlogPostBody({
     (b) => b.type === 'widget' && b.widget === 'locales',
   );
 
+  const ctx = {
+    tenantSlug: slug,
+    locale,
+    customDomain: data.customDomain,
+    webTemplate: data.webTemplate,
+  };
+  const settings = data.blogSettings ?? null;
   return (
-    <article className="mx-auto max-w-3xl px-4 py-10 sm:py-14">
+    <article id="blog-post" className="mx-auto max-w-3xl px-4 py-10 sm:py-14">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }} />
 
       <Link
@@ -353,6 +392,7 @@ export function BlogPostBody({
         <time dateTime={p.publishedAt}>
           {t('publishedOn', { date: publishedLabel(p.publishedAt, locale, data.timezone) })}
         </time>
+        <span> · {t('readingMinutes', { minutes: blogReadingMinutes(p.contentMarkdown) })}</span>
         {p.authorName && <span> · {t('byAuthor', { name: p.authorName })}</span>}
       </p>
       <CategoryChips categories={p.categories} />
@@ -374,14 +414,13 @@ export function BlogPostBody({
       <div className="mt-8">
         <BlogContent
           markdown={p.contentMarkdown}
-          ctx={{
-            tenantSlug: slug,
-            locale,
-            customDomain: data.customDomain,
-            webTemplate: data.webTemplate,
-          }}
+          ctx={ctx}
           brandColor={data.brandColor}
           landing={landing}
+          showToc={p.showToc ?? true}
+          post={{ slug: p.slug, title: p.title }}
+          coupons={data.coupons ?? []}
+          endCta={settings?.endCta ?? null}
         />
       </div>
 
@@ -391,6 +430,22 @@ export function BlogPostBody({
         locale={locale}
         customDomain={data.customDomain}
       />
+
+      {settings?.mobileBar && (
+        <BlogMobileBar
+          articleId="blog-post"
+          cookieBanner={!!data.googleAnalyticsId}
+          c={{
+            ctx,
+            theme: themeFor(data.webTemplate, data.brandColor),
+            landing,
+            post: { slug: p.slug, title: p.title },
+            coupons: data.coupons ?? [],
+            resolve: (href) => resolveSiteHref(href, landing ? { ...ctx, site: landing } : ctx),
+            siteOrigin: data.customDomain ? webBaseUrl(slug, data.customDomain) : null,
+          }}
+        />
+      )}
 
       {/* Si el post ya lleva el widget de locales, no se repite al final. */}
       {!hasLocalesWidget && (

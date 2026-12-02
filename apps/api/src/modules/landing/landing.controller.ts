@@ -16,6 +16,7 @@ import { Throttle } from '@nestjs/throttler';
 import {
   isTenantLegalDoc,
   PromoLeadSchema,
+  BlogLeadSchema,
   PromoVisitSchema,
   PublicContactSchema,
   type PublicLegalDocDto,
@@ -46,6 +47,7 @@ import type { Request, Response } from 'express';
 class PublicContactDto extends createZodDto(PublicContactSchema) {}
 class PromoVisitDto extends createZodDto(PromoVisitSchema) {}
 class PromoLeadDto extends createZodDto(PromoLeadSchema) {}
+class BlogLeadDto extends createZodDto(BlogLeadSchema) {}
 
 function extractMeta(req: Request): RequestMeta {
   const ua = req.header('user-agent');
@@ -212,6 +214,19 @@ export class LandingController {
     @Req() req: Request,
   ): Promise<{ ok: true }> {
     return this.landing.submitPromoLead(slug, promoSlug, body, extractMeta(req));
+  }
+
+  /** Formulario corto de una entrada del blog → contacto con origen `blog` y su campaña. */
+  @Post(':slug/blog/:postSlug/lead')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  blogLead(
+    @Param('slug') slug: string,
+    @Param('postSlug') postSlug: string,
+    @Body() body: BlogLeadDto,
+    @Req() req: Request,
+  ): Promise<{ ok: true }> {
+    return this.landing.submitBlogLead(slug, postSlug, body, extractMeta(req));
   }
 
   /** Visita a una landing de promoción (para saber de dónde vienen). */

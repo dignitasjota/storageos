@@ -6,7 +6,13 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { blogImageFileName, normalizeBlogCategories, parseBlogPostDraft } from '@storageos/shared';
+import {
+  blogCampaign,
+  blogImageFileName,
+  normalizeBlogCategories,
+  parseBlogPostDraft,
+  parseBlogSettings,
+} from '@storageos/shared';
 
 import { forgetOldSlug, forgetRedirectsTo, rememberOldSlug } from '../../common/web-slug-redirects';
 import { AiService } from '../ai/ai.service';
@@ -19,6 +25,8 @@ import { BLOG_POST_DRAFT_SYSTEM, businessFacts } from './web-draft-context';
 
 import type { BlogPost, Prisma } from '@storageos/database';
 import type {
+  BlogSettingsDto,
+  BlogStatsDto,
   BlogPostDraftDto,
   BlogPostDto,
   CreateBlogPostInput,
@@ -205,6 +213,7 @@ export class BlogService {
             coverImageAlt: input.coverImageAlt?.trim() || null,
             authorName: input.authorName?.trim() || null,
             categories: normalizeBlogCategories(input.categories ?? []),
+            showToc: input.showToc ?? true,
             relatedPostIds: await this.checkRelated(tx, tenantId, input.relatedPostIds),
             isPublished,
             publishedAt: isPublished ? new Date() : null,
@@ -276,6 +285,7 @@ export class BlogService {
         if (input.categories !== undefined) {
           data.categories = normalizeBlogCategories(input.categories);
         }
+        if (input.showToc !== undefined) data.showToc = input.showToc;
         if (input.relatedPostIds !== undefined) {
           data.relatedPostIds = await this.checkRelated(tx, tenantId, input.relatedPostIds, id);
         }
@@ -489,6 +499,121 @@ export class BlogService {
     return this.toDto(updated);
   }
 
+  async getSettings(tenantId: string): Promise<BlogSettingsDto> {
+    const row = await this.prisma.withTenant(
+      (tx) => tx.tenant.findUnique({ where: { id: tenantId }, select: { blogSettings: true } }),
+      tenantId,
+    );
+    return parseBlogSettings(row?.blogSettings ?? null);
+  }
+
+  async updateSettings(
+    tenantId: string,
+    userId: string,
+    input: BlogSettingsDto,
+  ): Promise<BlogSettingsDto> {
+    const settings = parseBlogSettings(input);
+    await this.prisma.withTenant(
+      (tx) =>
+        tx.tenant.update({
+          where: { id: tenantId },
+          data: { blogSettings: settings as unknown as Prisma.InputJsonValue },
+        }),
+      tenantId,
+    );
+    await this.audit.write({
+      tenantId,
+      userId,
+      action: 'blog.settings_changed',
+      entityType: 'Tenant',
+      entityId: tenantId,
+      changes: { endCta: settings.endCta.enabled, mobileBar: settings.mobileBar },
+    });
+    return settings;
+  }
+
+  /**
+   * Lo que ha traído cada entrada en los últimos `days` días: visitas (páginas
+   * vistas y visitantes de la entrada, también en inglés), clics en sus
+   * llamadas a la acción, y contactos y reservas que salieron de ella (con su
+   * campaña `blog-<entrada>` o que entraron a la web por la entrada).
+   */
+  async stats(tenantId: string, days: 30 | 90): Promise<BlogStatsDto> {
+    const since = new Date(Date.now() - days * 86_400_000);
+    const sinceDay = since.toISOString().slice(0, 10);
+    const posts = await this.prisma.withTenant(
+      (tx) =>
+        tx.blogPost.findMany({
+          where: { tenantId },
+          select: { id: true, slug: true },
+          orderBy: { createdAt: 'desc' },
+          take: 200,
+        }),
+      tenantId,
+    );
+    if (posts.length === 0) return { days, posts: [] };
+    const paths = (slug: string) => [`/blog/${slug}`, `/l/en/blog/${slug}`];
+    const allPaths = posts.flatMap((p) => paths(p.slug));
+    const [views, clicks, leads] = await this.prisma.withTenant(
+      (tx) =>
+        Promise.all([
+          tx.webPageDaily.groupBy({
+            by: ['path'],
+            where: { tenantId, path: { in: allPaths }, day: { gte: new Date(sinceDay) } },
+            _sum: { views: true, visitors: true },
+          }),
+          tx.webEvent.groupBy({
+            by: ['path'],
+            where: {
+              tenantId,
+              kind: 'cta_click',
+              path: { in: allPaths },
+              createdAt: { gte: since },
+            },
+            _count: { _all: true },
+          }),
+          tx.lead.findMany({
+            where: {
+              tenantId,
+              deletedAt: null,
+              OR: [
+                { utmCampaign: { in: posts.map((p) => blogCampaign(p.slug)) } },
+                { landingPath: { contains: '/blog/' } },
+              ],
+              AND: [{ OR: [{ createdAt: { gte: since } }, { bookedAt: { gte: since } }] }],
+            },
+            select: { utmCampaign: true, landingPath: true, createdAt: true, bookedAt: true },
+            take: 5000,
+          }),
+        ]),
+      tenantId,
+    );
+    const viewsBy = new Map(views.map((v) => [v.path, v._sum]));
+    const clicksBy = new Map(clicks.map((c) => [c.path, c._count._all]));
+    return {
+      days,
+      posts: posts.map((p) => {
+        const ps = paths(p.slug);
+        const sum = (f: (path: string) => number) => ps.reduce((n, path) => n + f(path), 0);
+        // Un contacto es de la entrada por su campaña o porque entró a la web por ella.
+        const mine = leads.filter(
+          (l) =>
+            l.utmCampaign === blogCampaign(p.slug) ||
+            (l.landingPath ?? '').replace(/\/+$/, '').endsWith(`/blog/${p.slug}`),
+        );
+        return {
+          postId: p.id,
+          slug: p.slug,
+          views: sum((path) => viewsBy.get(path)?.views ?? 0),
+          visitors: sum((path) => viewsBy.get(path)?.visitors ?? 0),
+          ctaClicks: sum((path) => clicksBy.get(path) ?? 0),
+          contacts: mine.filter((l) => l.createdAt >= since).length,
+          bookings: mine.filter((l) => l.bookedAt && l.bookedAt >= since).length,
+        };
+      }),
+    };
+  }
+
   private async findOrThrow(tenantId: string, id: string): Promise<BlogPost> {
     const row = await this.prisma.withTenant(
       (tx) => tx.blogPost.findFirst({ where: { id, tenantId } }),
@@ -519,6 +644,7 @@ export class BlogService {
       seoDescription: row.seoDescription,
       authorName: row.authorName,
       categories: row.categories,
+      showToc: row.showToc,
       isPublished: row.isPublished,
       publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
       publishAt: row.publishAt ? row.publishAt.toISOString() : null,

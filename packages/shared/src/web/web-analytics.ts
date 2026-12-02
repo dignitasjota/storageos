@@ -16,6 +16,8 @@ export const WEB_EVENT_KINDS = [
   'directions_click',
   /** Empieza a rellenar la reserva online (elige local y tamaño o escribe su email). */
   'booking_start',
+  /** Clic en una llamada a la acción de una entrada del blog (la ruta es la de la entrada). */
+  'cta_click',
 ] as const;
 export type WebEventKind = (typeof WEB_EVENT_KINDS)[number];
 

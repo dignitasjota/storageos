@@ -7,8 +7,9 @@ import { toast } from 'sonner';
 import { SettingsHeader } from '../settings-header';
 
 import { BlogPostDialog } from './blog-post-dialog';
+import { BlogSettingsCard } from './blog-settings-card';
 
-import type { BlogPostDto } from '@storageos/shared';
+import type { BlogPostDto, BlogPostStatsDto } from '@storageos/shared';
 
 import { useConfirm } from '@/components/confirm-provider';
 import { SectionError } from '@/components/dashboard/section-state';
@@ -17,7 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ApiError } from '@/lib/auth/api';
 import { useMe } from '@/lib/auth/hooks';
-import { useBlogPosts, useDeleteBlogPost, useUpdateBlogPost } from '@/lib/blog/hooks';
+import { useBlogPosts, useBlogStats, useDeleteBlogPost, useUpdateBlogPost } from '@/lib/blog/hooks';
 import { formatZonedDateTime } from '@/lib/promo-landings/dates';
 
 export default function BlogSettingsPage() {
@@ -27,6 +28,9 @@ export default function BlogSettingsPage() {
   const timeZone = me.data?.tenant.timezone ?? 'Europe/Madrid';
   const update = useUpdateBlogPost();
   const remove = useDeleteBlogPost();
+  const [statsDays, setStatsDays] = useState<30 | 90>(30);
+  const stats = useBlogStats(statsDays);
+  const statsBy = new Map((stats.data?.posts ?? []).map((s) => [s.postId, s]));
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<BlogPostDto | undefined>(undefined);
@@ -104,6 +108,24 @@ export default function BlogSettingsPage() {
             Publica contenido en la web pública para mejorar tu posicionamiento SEO. Las entradas
             publicadas aparecen en <span className="font-mono">/blog</span> de tu web.
           </p>
+          <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span>Lo que trae cada entrada en los últimos</span>
+            <div className="flex gap-1" role="group" aria-label="Periodo">
+              {([30, 90] as const).map((d) => (
+                <Button
+                  key={d}
+                  type="button"
+                  size="sm"
+                  variant={statsDays === d ? 'default' : 'outline'}
+                  className="h-7 px-2 text-xs"
+                  aria-pressed={statsDays === d}
+                  onClick={() => setStatsDays(d)}
+                >
+                  {d} días
+                </Button>
+              ))}
+            </div>
+          </div>
           {posts.isLoading ? (
             <div className="flex justify-center py-6">
               <Loader2 className="size-5 animate-spin text-muted-foreground" />
@@ -126,12 +148,15 @@ export default function BlogSettingsPage() {
                   onDelete={() => onDelete(post)}
                   timeZone={timeZone}
                   busy={update.isPending || remove.isPending}
+                  stats={statsBy.get(post.id) ?? null}
                 />
               ))}
             </ul>
           )}
         </CardContent>
       </Card>
+
+      <BlogSettingsCard />
 
       <BlogPostDialog
         key={`${editing?.id ?? 'new'}-${openCount}`}
@@ -151,6 +176,7 @@ function BlogRow({
   onDelete,
   timeZone,
   busy,
+  stats,
 }: {
   post: BlogPostDto;
   onEdit: () => void;
@@ -159,6 +185,7 @@ function BlogRow({
   onDelete: () => void;
   timeZone: string;
   busy: boolean;
+  stats: BlogPostStatsDto | null;
 }) {
   const scheduled = !post.isPublished && !!post.publishAt;
   return (
@@ -180,6 +207,23 @@ function BlogRow({
         <p className="text-xs text-muted-foreground">/blog/{post.slug}</p>
         {post.excerpt && (
           <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{post.excerpt}</p>
+        )}
+        {stats && post.isPublished && (
+          <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            {(
+              [
+                ['Visitas', stats.views],
+                ['Clics en botones', stats.ctaClicks],
+                ['Contactos', stats.contacts],
+                ['Reservas', stats.bookings],
+              ] as const
+            ).map(([label, value]) => (
+              <div key={label} className="flex gap-1">
+                <dt>{label}:</dt>
+                <dd className="font-medium text-foreground">{value}</dd>
+              </div>
+            ))}
+          </dl>
         )}
       </div>
       <div className="flex items-center gap-1">

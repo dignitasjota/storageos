@@ -83,12 +83,14 @@ const cspDirectives = {
   'connect-src': ["'self'", 'https:', ...(isDev ? ['http:', 'ws:'] : [])],
   // Google Maps, YouTube y Vimeo: mapa y vídeo del local en las webs de los
   // tenants (`mapEmbedUrl`/`toEmbedVideoUrl`); sin ellos el navegador los bloquea.
+  // youtube-nocookie: los vídeos de las entradas del blog (sin cookies hasta reproducir).
   'frame-src': [
     "'self'",
     'https://js.stripe.com',
     'https://hooks.stripe.com',
     'https://www.google.com',
     'https://www.youtube.com',
+    'https://www.youtube-nocookie.com',
     'https://player.vimeo.com',
   ],
   'frame-ancestors': ["'none'"],

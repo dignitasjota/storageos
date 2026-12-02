@@ -84,4 +84,13 @@ describe('toEmbedVideoUrl', () => {
   it('esquema no http(s) -> null', () => {
     expect(toEmbedVideoUrl('javascript:alert(1)')).toBeNull();
   });
+
+  it('con privacy: YouTube sin cookies y Vimeo sin seguimiento', () => {
+    expect(toEmbedVideoUrl('https://youtu.be/abc', { privacy: true })).toBe(
+      'https://www.youtube-nocookie.com/embed/abc',
+    );
+    expect(toEmbedVideoUrl('https://vimeo.com/42', { privacy: true })).toBe(
+      'https://player.vimeo.com/video/42?dnt=1',
+    );
+  });
 });

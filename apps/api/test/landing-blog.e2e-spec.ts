@@ -164,6 +164,187 @@ describe('Blog público de la landing (e2e)', () => {
     expect(ghost.status).toBe(404);
   });
 
+  it('índice, bloques nuevos y minutos de lectura', async () => {
+    const owner = await registerVerifiedUser(app, 'blog-pub-toc');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    await setTenantFeatureOverride(owner.slug, 'web_premium', true);
+
+    const content = [
+      '## Uno',
+      'palabra '.repeat(450).trim(),
+      '## Dos',
+      '[[video: https://youtu.be/abc123]]',
+      '[[destacado: aviso]]',
+      'Ojo con la humedad.',
+      '[[/destacado]]',
+      '## Tres',
+      '[[preguntas]]',
+      '? ¿Hay fianza?',
+      'Sí, un mes.',
+      '[[/preguntas]]',
+    ].join('\n');
+    const created = await request(app.getHttpServer())
+      .post('/blog-posts')
+      .set(auth)
+      .send({ title: 'Con índice', contentMarkdown: content, isPublished: true, showToc: false });
+    expect(created.status).toBe(201);
+    expect(created.body.showToc).toBe(false);
+    // El texto se guarda tal cual, con los bloques.
+    expect(created.body.contentMarkdown).toBe(content);
+
+    const post = await request(app.getHttpServer()).get(
+      `/public/landing/${owner.slug}/blog/${created.body.slug}`,
+    );
+    expect(post.status).toBe(200);
+    expect(post.body.post.showToc).toBe(false);
+
+    const list = await request(app.getHttpServer()).get(`/public/landing/${owner.slug}/blog`);
+    // 450 palabras de texto + subtítulos, recuadro y pregunta: unos 2 minutos.
+    expect(list.body.posts[0].readingMinutes).toBe(2);
+
+    // Sin enviarlo no cambia; se vuelve a activar a mano.
+    const same = await request(app.getHttpServer())
+      .patch(`/blog-posts/${created.body.id}`)
+      .set(auth)
+      .send({ title: 'Con índice (2)' });
+    expect(same.body.showToc).toBe(false);
+    const on = await request(app.getHttpServer())
+      .patch(`/blog-posts/${created.body.id}`)
+      .set(auth)
+      .send({ showToc: true });
+    expect(on.body.showToc).toBe(true);
+
+    // Por defecto, con índice.
+    const plain = await request(app.getHttpServer())
+      .post('/blog-posts')
+      .set(auth)
+      .send({ title: 'Sin decir nada', contentMarkdown: 'Texto.' });
+    expect(plain.body.showToc).toBe(true);
+  });
+
+  it('llamadas a la acción: ajustes, cupones válidos, formulario y estadísticas', async () => {
+    const owner = await registerVerifiedUser(app, 'blog-pub-cta');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    await setTenantFeatureOverride(owner.slug, 'web_premium', true);
+    const http = () => request(app.getHttpServer());
+
+    // Ajustes por defecto; se cambian y la entrada pública los trae.
+    const defaults = await http().get('/blog-posts/settings').set(auth);
+    expect(defaults.status).toBe(200);
+    expect(defaults.body.endCta).toMatchObject({ enabled: true, href: 'web:reservar' });
+    expect(defaults.body.mobileBar).toBe(false);
+    const bad = await http()
+      .put('/blog-posts/settings')
+      .set(auth)
+      .send({ ...defaults.body, endCta: { ...defaults.body.endCta, href: 'javascript:x' } });
+    expect(bad.status).toBe(400);
+    const saved = await http()
+      .put('/blog-posts/settings')
+      .set(auth)
+      .send({
+        endCta: {
+          enabled: true,
+          title: 'Tu trastero',
+          text: 'Sin permanencia.',
+          buttonLabel: 'Ver precios',
+          href: 'web:precios',
+        },
+        mobileBar: true,
+      });
+    expect(saved.status).toBe(200);
+    expect(saved.body.mobileBar).toBe(true);
+
+    await http()
+      .post('/coupons')
+      .set(auth)
+      .send({ code: 'BLOG10', name: 'Blog', discountType: 'percentage', discountValue: 10 })
+      .expect(201);
+    await http()
+      .post('/coupons')
+      .set(auth)
+      .send({
+        code: 'VIEJO',
+        name: 'Caducado',
+        discountType: 'percentage',
+        discountValue: 10,
+        isActive: false,
+      })
+      .expect(201);
+    const created = await http()
+      .post('/blog-posts')
+      .set(auth)
+      .send({
+        title: 'Con llamadas',
+        contentMarkdown:
+          'Texto.\n[[cupon: blog10]]\n[[cupon: VIEJO]]\n[[cupon: NOEXISTE]]\n[[formulario]]',
+        isPublished: true,
+      })
+      .expect(201);
+    const postSlug = created.body.slug as string;
+
+    const post = await http().get(`/public/landing/${owner.slug}/blog/${postSlug}`);
+    expect(post.status).toBe(200);
+    // Solo el cupón que se puede usar, con su resumen.
+    expect(post.body.coupons).toEqual([{ code: 'BLOG10', summary: '10 %' }]);
+    expect(post.body.blogSettings).toMatchObject({
+      mobileBar: true,
+      endCta: { title: 'Tu trastero', href: 'web:precios' },
+    });
+
+    // Formulario de la entrada: teléfono o email obligatorio, trampa y privacidad.
+    const lead = (body: Record<string, unknown>) =>
+      http().post(`/public/landing/${owner.slug}/blog/${postSlug}/lead`).send(body);
+    expect((await lead({ name: 'Ana', acceptPrivacy: true })).status).toBe(400);
+    expect((await lead({ name: 'Ana', email: 'a@b.es' })).status).toBe(400);
+    expect(
+      (await lead({ name: 'Ana', email: 'a@b.es', acceptPrivacy: true, hp: 'x' })).status,
+    ).toBe(400);
+    expect(
+      (
+        await http()
+          .post(`/public/landing/${owner.slug}/blog/no-existe/lead`)
+          .send({ name: 'Ana', email: 'a@b.es', acceptPrivacy: true })
+      ).status,
+    ).toBe(404);
+    const ok = await lead({
+      name: 'Ana López',
+      email: 'ana.blog@example.com',
+      acceptPrivacy: true,
+      acceptsMarketing: true,
+    });
+    expect(ok.status).toBe(200);
+    const leads = await http().get('/leads').set(auth);
+    const mine = (leads.body.items ?? leads.body).find(
+      (l: { email: string | null }) => l.email === 'ana.blog@example.com',
+    );
+    expect(mine).toMatchObject({
+      source: 'blog',
+      utmSource: 'blog',
+      utmMedium: 'cta',
+      utmCampaign: `blog-${postSlug}`,
+    });
+
+    // Una visita y un clic en una llamada a la acción de la entrada.
+    const ua = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/130';
+    for (const kind of ['page_view', 'cta_click']) {
+      await http()
+        .post(`/public/landing/${owner.slug}/events`)
+        .set('User-Agent', ua)
+        .send({ visitorId: 'visitante-blog-1', kind, path: `/s/${owner.slug}/blog/${postSlug}` })
+        .expect(204);
+    }
+    const stats = await http().get('/blog-posts/stats?days=30').set(auth);
+    expect(stats.status).toBe(200);
+    expect(stats.body.days).toBe(30);
+    expect(stats.body.posts.find((p: { slug: string }) => p.slug === postSlug)).toMatchObject({
+      views: 1,
+      visitors: 1,
+      ctaClicks: 1,
+      contacts: 1,
+      bookings: 0,
+    });
+  });
+
   it('sitemap: incluye los slugs de las entradas publicadas', async () => {
     const owner = await registerVerifiedUser(app, 'blog-pub-sitemap');
     const auth = { Authorization: `Bearer ${owner.accessToken}` };

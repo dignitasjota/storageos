@@ -29,7 +29,13 @@ export function mapEmbedUrl(f: {
  * Parseo por regex (no `new URL`) para no depender de tipos DOM/Node en un
  * paquete isomorfo (se usa tanto en el API como en el frontend).
  */
-export function toEmbedVideoUrl(url: string): string | null {
+export function toEmbedVideoUrl(url: string, opts: { privacy?: boolean } = {}): string | null {
+  // Con `privacy`, YouTube sin cookies hasta reproducir y Vimeo sin seguimiento.
+  const youtube = opts.privacy
+    ? 'https://www.youtube-nocookie.com/embed/'
+    : 'https://www.youtube.com/embed/';
+  const vimeo = (id: string) =>
+    `https://player.vimeo.com/video/${id}${opts.privacy ? '?dnt=1' : ''}`;
   const trimmed = url.trim();
   // Solo http(s) — evita esquemas peligrosos (`javascript:`, `data:`...).
   const match = trimmed.match(/^https?:\/\/([^/?#]+)([^?#]*)(\?[^#]*)?/i);
@@ -43,21 +49,21 @@ export function toEmbedVideoUrl(url: string): string | null {
 
   if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
     const v = query.match(/[?&]v=([\w-]+)/)?.[1];
-    if (v) return `https://www.youtube.com/embed/${v}`;
+    if (v) return `${youtube}${v}`;
     const id = path.match(/^\/(?:embed|shorts)\/([\w-]+)/)?.[1];
-    return id ? `https://www.youtube.com/embed/${id}` : null;
+    return id ? `${youtube}${id}` : null;
   }
   if (host === 'youtu.be') {
     const id = path.match(/^\/([\w-]+)/)?.[1];
-    return id ? `https://www.youtube.com/embed/${id}` : null;
+    return id ? `${youtube}${id}` : null;
   }
   if (host === 'vimeo.com') {
     const id = path.match(/^\/(\d+)/)?.[1];
-    return id ? `https://player.vimeo.com/video/${id}` : null;
+    return id ? vimeo(id) : null;
   }
   if (host === 'player.vimeo.com') {
     const id = path.match(/^\/video\/(\d+)/)?.[1];
-    return id ? `https://player.vimeo.com/video/${id}` : null;
+    return id ? vimeo(id) : null;
   }
   return null;
 }

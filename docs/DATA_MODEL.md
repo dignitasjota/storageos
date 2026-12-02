@@ -1378,6 +1378,8 @@ Todas las tablas nuevas son de la plataforma (sin tenant ni RLS, con `REVOKE` a 
 - `data_subject_requests.received_at` y `rejection_reason`.
 - `faq_entries.question_en` / `answer_en` (versión en inglés de la web).
 - `blog_posts.publish_at` (publicación programada).
+- `blog_posts.show_toc` (BOOLEAN, por defecto `true`): enseñar el índice de subtítulos al principio de la entrada (migración `20270427100000_blog_show_toc`).
+- `tenants.blog_settings` (JSONB, null = por defecto): llamada a la acción del final de las entradas del blog (`endCta`) y barra fija del móvil (`mobileBar`) (migración `20270428100000_blog_settings`). `web_events.kind` admite `cta_click` (clic en una llamada a la acción de una entrada; no suma a `web_visits` ni a `web_page_daily`). Contactos del formulario de una entrada: `leads.source = 'blog'`.
 - `tenants.dunning_whatsapp_reminders` y `email_reply_to` (dirección a la que responden los inquilinos).
 - **`web_slug_redirects`** (RLS): direcciones antiguas de entradas del blog y landings de promoción (`kind`, `old_slug`, `target_id`) que redirigen a la nueva.
 
