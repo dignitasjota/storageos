@@ -134,7 +134,7 @@ export interface Ga4MpEvent {
 
 /**
  * `payment_completed` del primer pago de una contratación: el mismo nombre que
- * manda el navegador en la vuelta del pago, con `transaction_id` (la
+ * manda el navegador en la vuelta del pago, con `transaction_id` (huella de la
  * contratación) para que GA4 no lo cuente dos veces. Sin importe ni datos de la
  * persona; el tamaño pasa por el mismo filtro que en el navegador.
  */

@@ -182,7 +182,7 @@ describe('GA4 Measurement Protocol (e2e)', () => {
         {
           name: 'payment_completed',
           params: expect.objectContaining({
-            transaction_id: contractId,
+            transaction_id: expect.stringMatching(/^[0-9a-f]{32}$/),
             payment_method: 'bank_transfer',
             payment_provider: 'manual',
             session_id: '1700000123',
@@ -193,6 +193,8 @@ describe('GA4 Measurement Protocol (e2e)', () => {
     });
     const params = sent[0]!.body.events[0]!.params;
     expect(Object.keys(params)).not.toContain('value');
+    // El id interno del contrato no sale a GA4: va su huella (estable).
+    expect(JSON.stringify(sent[0]!.body)).not.toContain(contractId);
     expect(JSON.stringify(params)).not.toMatch(/Lucía|Pardo|@e2e|12345678Z/);
 
     // Otra confirmación del mismo pago no lo repite (la fila es la reserva).
@@ -303,6 +305,31 @@ describe('GA4 Measurement Protocol (e2e)', () => {
     expect(sent.find((s) => s.body.events[0]!.name === 'sign_up')!.body.events[0]!.params).toEqual(
       expect.objectContaining({ method: 'email', plan: 'pro', session_id: '1700000000' }),
     );
+  });
+
+  it('la activación manual del correo desde el panel admin no cuenta como email_verified', async () => {
+    const ids = uniqueTestIds('ga4manual');
+    const reg = await http()
+      .post('/auth/register')
+      .send({
+        tenantName: 'Test ga4manual',
+        tenantSlug: ids.slug,
+        fullName: 'Eva Prueba',
+        email: ids.email,
+        password: 'Secret123',
+        acceptTerms: true,
+        planSlug: 'pro',
+        ga4: { clientId: '555.1700000000' },
+      })
+      .expect(201);
+    const tenantId = reg.body.tenant.id as string;
+    await waitForEvent({ dedupeKey: tenantId, eventName: 'sign_up' });
+    await app.get(Ga4MeasurementService).onOwnerVerified({ tenantId, source: 'admin' });
+    expect(
+      await admin.ga4MeasurementEvent.count({
+        where: { dedupeKey: tenantId, eventName: 'email_verified' },
+      }),
+    ).toBe(0);
   });
 
   it('la clave de trasteros.pro la pone el superadmin, cifrada y sin devolverla', async () => {

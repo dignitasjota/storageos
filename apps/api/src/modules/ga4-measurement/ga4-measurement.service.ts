@@ -1,4 +1,7 @@
+import { createHash, createHmac } from 'node:crypto';
+
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
 import { Prisma } from '@storageos/database';
 import {
@@ -25,6 +28,8 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { GA4_MP_CLIENT, Ga4MpClient } from './ga4-mp.client';
 
+import type { Env } from '../../config/env.schema';
+
 type Destination = 'tenant' | 'platform';
 
 interface Credentials {
@@ -48,7 +53,7 @@ const STALE_SENDING_MS = 10 * 60_000;
  *   web (reserva online o contrato firmado por enlace) con «Aceptar todas»
  *   manda `payment_completed` a su GA4, por cualquier vía de pago (tarjeta,
  *   Bizum, Redsys, Stripe, GoCardless, transferencia o efectivo registrado),
- *   con `transaction_id` = la contratación. Solo si el negocio tiene ID de
+ *   con `transaction_id` = huella HMAC de la contratación (no su id). Solo si el negocio tiene ID de
  *   medición, clave de Measurement Protocol y Web Premium.
  * - **trasteros.pro**: `sign_up` al darse de alta y `email_verified` al
  *   confirmar el correo (aunque sea en otro navegador), si la plataforma tiene
@@ -62,12 +67,17 @@ const STALE_SENDING_MS = 10 * 60_000;
 @Injectable()
 export class Ga4MeasurementService {
   private readonly logger = new Logger(Ga4MeasurementService.name);
+  /** Clave propia (derivada de la maestra) para el `transaction_id` que ve GA4. */
+  private readonly transactionKey: Buffer;
 
   constructor(
     private readonly admin: PrismaAdminService,
     private readonly crypto: CryptoService,
     @Inject(GA4_MP_CLIENT) private readonly client: Ga4MpClient,
-  ) {}
+    config: ConfigService<Env, true>,
+  ) {
+    this.transactionKey = ga4TransactionKey(config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+  }
 
   // ---------------------------------------------------------------------------
   // Disparadores
@@ -121,7 +131,9 @@ export class Ga4MeasurementService {
 
   /** Correo del propietario confirmado: `email_verified`. */
   @OnEvent(TENANT_OWNER_VERIFIED, { async: true, promisify: true })
-  async onOwnerVerified(event: { tenantId: string }): Promise<void> {
+  async onOwnerVerified(event: { tenantId: string; source?: 'admin' }): Promise<void> {
+    // Activado a mano desde el panel admin: no es una conversión del visitante.
+    if (event.source === 'admin') return;
     try {
       const tenant = await this.admin.tenant.findUnique({
         where: { id: event.tenantId },
@@ -205,7 +217,7 @@ export class Ga4MeasurementService {
       event: {
         name: 'payment_completed',
         params: ga4PaymentCompletedParams({
-          transactionId: invoice.contractId,
+          transactionId: ga4TransactionId(this.transactionKey, invoice.contractId),
           method: serverPaymentMethod(payment?.methodType),
           provider,
           unitSize: contract.unit?.unitType?.name ?? null,
@@ -392,4 +404,17 @@ export class Ga4MeasurementService {
       return null;
     }
   }
+}
+
+/** Clave del `transaction_id` (HMAC), derivada de la maestra sin reutilizarla tal cual. */
+export function ga4TransactionKey(masterKey: string): Buffer {
+  return createHash('sha256').update(`ga4-transaction:v1:${masterKey}`).digest();
+}
+
+/**
+ * `transaction_id` que se manda a GA4: estable para la misma contratación (GA4
+ * deduplica por él) pero sin exponer el id interno del contrato.
+ */
+export function ga4TransactionId(key: Buffer, contractId: string): string {
+  return createHmac('sha256', key).update(contractId).digest('hex').slice(0, 32);
 }
