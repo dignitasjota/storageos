@@ -922,6 +922,7 @@ Variable de entorno booleana (default `true`).
 - **`platform_website`** (global, un registro): `logo_key` (bucket público, `platform/logo/…`), formulario de contacto (`contact_enabled`, `contact_email`, `contact_title`, `contact_subtitle`, `contact_show_phone`/`contact_require_phone`/`contact_show_company`/`contact_show_units`/`contact_show_profile`) y `footer` jsonb (null = `DEFAULT_PLATFORM_FOOTER` de shared).
 - **`platform_contact_messages`** (global): mensajes del formulario (`email_sent`, `handled_at`, `ip_address`).
 - `platform_website.seo` (jsonb; null = valores por defecto) y `platform_website.og_image_key` (imagen para redes, `platform/og/…`) — migración `20261015100000_platform_seo`.
+- `platform_website.content_updated_at` (SEO rev. 2): último cambio **visible** de la web de TrasterOS (textos, pie, logo, oferta, SEO); es el `lastmod` de la portada y `/precios`. Guardar un ajuste que no se ve no la mueve — migración `20270422100000_platform_website_content_updated_at`.
 
 ### Web del tenant (`20261016100000`)
 
@@ -1513,6 +1514,7 @@ Un solo motor para dos ámbitos. **`tenant_id` nulo = proyecto de la plataforma*
 
 - **`seo_conversions_daily`**: conversiones de Google (`utm_source=google`, medio `organic` o vacío) por día, tipo y página de entrada.
 - **`seo_alerts`**: una viva por clave (`seo_alerts_live_key`, parcial `status <> 'resolved'`) y **`seo_reports`**: informes enviados (único `project_id` + `kind` + `period_key`, así el cron no repite).
+- `seo_reports.attempts` (SEO rev. 2): intentos de envío; un informe fallido se reintenta como mucho 4 veces, pasada una hora, sin repetir destinatarios — migración `20270425150000_seo_report_attempts`.
 - `seo_projects.alert_settings`, `report_settings`, `platform_conversions`, `conversions_calculated_at`, `alerts_checked_at`.
 - Página de entrada y origen donde faltaban: `leads.landing_path`, `waitlist_entries.utm_source/medium/campaign` + `landing_path`, `platform_contact_messages.kind` + `utm_*` + `landing_path` y `tenants.signup_utm_*` + `signup_landing_path`.
 
