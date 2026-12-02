@@ -30,6 +30,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { tenantGa4Context } from '@/lib/analytics/ga4-context';
 import { ApiError, apiFetch } from '@/lib/auth/api';
 import { fetchPortalRedsysRedirect, submitRedsysForm } from '@/lib/payments/redsys';
 
@@ -168,6 +169,8 @@ export function SignPageBody({
 
   async function submit() {
     setSubmitting(true);
+    // Con «Aceptar todas»: el servidor manda el primer pago a su Google Analytics.
+    const ga4 = view ? tenantGa4Context(view.tenantSlug, view.googleAnalyticsId) : undefined;
     try {
       const res = await apiFetch<SignResultDto>(`/public/move-in/sign/${token}`, {
         method: 'POST',
@@ -182,6 +185,7 @@ export function SignPageBody({
           // Las condiciones generales que ha aceptado con la casilla.
           ...(view ? { generalTermsHash: view.generalTerms.hash } : {}),
           ...(view?.withdrawal.immediateStartRequired ? { immediateStart } : {}),
+          ...(ga4 ? { ga4 } : {}),
         },
       });
       trackEvent('sign_completed');
@@ -254,6 +258,7 @@ export function SignPageBody({
                 portalToken={portalToken}
                 invoice={paymentHead(pending)}
                 locale={locale}
+                serverConversion={view.serverConversion === true}
               />
             ) : !result && view.paymentPending ? (
               <>
@@ -502,10 +507,13 @@ function BookingPayment({
   portalToken,
   invoice,
   locale,
+  serverConversion,
 }: {
   portalToken: string;
   invoice: PortalInvoiceDto;
   locale: PublicWebLocale;
+  /** El primer pago lo manda el servidor a GA4: aquí no se repite. */
+  serverConversion: boolean;
 }) {
   const t = useTranslations('publicWeb.sign');
   const [paid, setPaid] = useState(false);
@@ -640,7 +648,9 @@ function BookingPayment({
       { method: 'POST', requiresAuth: false, headers: auth },
     );
     if (result.status === 'succeeded') {
-      trackEvent('payment_completed', { payment_method: 'card', payment_provider: 'stripe' });
+      if (!serverConversion) {
+        trackEvent('payment_completed', { payment_method: 'card', payment_provider: 'stripe' });
+      }
       setPaid(true);
       toast.success(t('paymentSuccessToast'));
     } else if (result.status === 'processing') {

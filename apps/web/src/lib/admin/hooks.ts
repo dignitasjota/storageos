@@ -2502,6 +2502,19 @@ export function useUpdatePlatformSeo() {
   });
 }
 
+/** Clave de Measurement Protocol del GA4 de trasteros.pro (`''` la quita). */
+export function useSetPlatformGa4ApiSecret() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (secret: string) =>
+      adminApiFetch<PlatformWebsiteDto>('/admin/platform/website/ga4-api-secret', {
+        method: 'PUT',
+        json: { secret },
+      }),
+    onSuccess: (data) => qc.setQueryData(['admin', 'platform', 'website'], data),
+  });
+}
+
 /** Sube la imagen para redes (1200×630) al bucket público y la fija. */
 export function useUploadPlatformOgImage() {
   const qc = useQueryClient();

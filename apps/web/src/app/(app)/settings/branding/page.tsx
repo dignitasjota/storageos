@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { FaviconCard } from './favicon-card';
+import { Ga4SecretCard } from './ga4-secret-card';
 import { LogoField } from './logo-field';
 import { OgImageCard } from './og-image-card';
 
@@ -310,6 +311,8 @@ export default function BrandingSettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      <Ga4SecretCard branding={branding.data} />
 
       <UnsavedChangesBar
         dirty={dirty}

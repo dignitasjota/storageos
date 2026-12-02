@@ -157,8 +157,10 @@ export class AuthService {
       trialDays: TRIAL_DAYS,
       emailVerified: false,
     });
-    // De dónde vino el alta y por qué página entró (SEO Avanzado cuenta las de Google).
-    if (input.utmSource || input.landingPath) {
+    // De dónde vino el alta y por qué página entró (SEO Avanzado cuenta las de
+    // Google) y, con «Aceptar todas», su GA4 de trasteros.pro: el servidor manda
+    // `sign_up` y `email_verified` (Measurement Protocol).
+    if (input.utmSource || input.landingPath || input.ga4) {
       await this.admin.tenant.update({
         where: { id: tenant.id },
         data: {
@@ -166,6 +168,8 @@ export class AuthService {
           signupUtmMedium: input.utmMedium?.trim() || null,
           signupUtmCampaign: input.utmCampaign?.trim() || null,
           signupLandingPath: input.landingPath?.trim() || null,
+          signupGa4ClientId: input.ga4?.clientId ?? null,
+          signupGa4SessionId: input.ga4?.sessionId ?? null,
         },
       });
     }

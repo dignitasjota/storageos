@@ -43,6 +43,7 @@ export default async function RedsysOkPage({ searchParams }: Props) {
             method={ret.method}
             context={ret.context}
             returnRef={ret.ref}
+            serverConversion={brand.serverConversion === true}
           />
         </NextIntlClientProvider>
       )}

@@ -285,6 +285,37 @@ export class DataRetentionService {
     return done;
   }
 
+  /**
+   * GA4 por el servidor (Measurement Protocol): los envíos se guardan 180 días
+   * (para ver qué se mandó) y el identificador de GA4 de una reserva o un alta
+   * solo hace falta hasta su primer pago o su verificación (90 días de sobra:
+   * el plazo para pagar es de 30 como mucho y las altas sin verificar se borran
+   * a los 30).
+   */
+  private async cleanupGa4Measurement(cutoff: (days: number) => Date): Promise<void> {
+    try {
+      const [events, contracts, tenants] = await Promise.all([
+        this.admin.ga4MeasurementEvent.deleteMany({ where: { createdAt: { lt: cutoff(180) } } }),
+        this.admin.contract.updateMany({
+          where: { ga4ClientId: { not: null }, createdAt: { lt: cutoff(90) } },
+          data: { ga4ClientId: null, ga4SessionId: null },
+        }),
+        this.admin.tenant.updateMany({
+          where: { signupGa4ClientId: { not: null }, createdAt: { lt: cutoff(90) } },
+          data: { signupGa4ClientId: null, signupGa4SessionId: null },
+        }),
+      ]);
+      if (events.count + contracts.count + tenants.count > 0) {
+        this.logger.log(
+          `data-retention: GA4 ${events.count} envíos borrados; identificador quitado de ` +
+            `${contracts.count} contratos y ${tenants.count} altas`,
+        );
+      }
+    } catch (err) {
+      this.logger.warn(`data-retention: GA4: ${String(err)}`);
+    }
+  }
+
   async runCleanup(): Promise<{
     auditLogs: number;
     accessLogs: number;
@@ -469,6 +500,7 @@ export class DataRetentionService {
     }
 
     await this.files.deleteObjects('uploads', expiredMedia.map((m) => m.mediaKey!).filter(Boolean));
+    await this.cleanupGa4Measurement(cutoff);
 
     const result = {
       auditLogs: auditLogs.count,

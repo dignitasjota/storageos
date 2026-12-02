@@ -33,6 +33,7 @@ import {
   waMeNumber,
 } from '@storageos/shared';
 
+import { tenantServerConversionActive } from '../../common/ga4-server-conversion';
 import { adConversionsEnabled } from '../../common/marketing/ad-conversions-enabled';
 import {
   promoPreviewKey,
@@ -847,6 +848,7 @@ export class LandingService {
         tags: true,
         webIndexing: true,
         googleAnalyticsId: true,
+        ga4ApiSecretEncrypted: true,
         customDomain: true,
         customDomainVerifiedAt: true,
         subdomainReadyAt: true,
@@ -895,6 +897,8 @@ export class LandingService {
         mode: tenant.webIndexing as WebIndexingMode,
       }).indexable,
       googleAnalyticsId: tenant.googleAnalyticsId,
+      // El primer pago lo manda el servidor: la vuelta del pago no lo repite.
+      serverConversion: await tenantServerConversionActive(this.admin, tenant),
       customDomain: tenant.customDomainVerifiedAt ? tenant.customDomain : null,
       subdomainReady: await tenantSubdomainReady(this.admin, tenant),
     };

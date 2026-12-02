@@ -434,6 +434,11 @@ export interface PublicTenantBrandDto {
    * con Redsys para medir el pago completado (solo con el permiso del visitante).
    */
   googleAnalyticsId: string | null;
+  /**
+   * El primer pago se manda desde el servidor (Measurement Protocol): la
+   * vuelta del pago no lo manda desde el navegador (no se cuenta dos veces).
+   */
+  serverConversion?: boolean;
   /** Dominio propio verificado, o null (enlace a su política de cookies). */
   customDomain: string | null;
   /**
