@@ -145,19 +145,19 @@
         "description": "Leads, campañas segmentadas, promociones, programa de referidos, reseñas y NPS, win-back de bajas y una landing pública con SEO para cada local."
       },
       "whitelabel": {
-        "title": "Tu marca y tu dominio",
+        "title": "Tu marca y tu dominio*",
         "description": "Publica tu web de captación bajo tu propio dominio y con tu logo (white-label). Cada local, con su página optimizada para buscadores."
       },
       "operations": {
         "title": "Operativa y mantenimiento",
-        "description": "Tareas e incidencias, mantenimiento recurrente que genera las tareas solo (revisiones, limpiezas) y rondas con checklist. Venta de candados y seguros."
+        "description": "Tareas e incidencias, mantenimiento recurrente que genera las tareas solo (revisiones, limpiezas) y rondas con checklist. Venta de candados y seguros*."
       },
       "analytics": {
         "title": "Analítica e inteligencia",
-        "description": "Cuadro de mando con ocupación, ingresos, churn y previsión. Riesgo de baja, precio dinámico aplicable de un clic y un asistente IA para tu equipo."
+        "description": "Cuadro de mando con ocupación, ingresos, churn y previsión. Riesgo de baja, precio dinámico aplicable de un clic y un asistente IA para tu equipo*."
       },
       "insurance": {
-        "title": "Seguros y extras recurrentes",
+        "title": "Seguros y extras recurrentes*",
         "description": "Añade protección de contenido y servicios recurrentes a la cuota mensual, y vende accesorios desde el panel y el portal del inquilino."
       },
       "pricing": {
@@ -191,7 +191,7 @@
         },
         {
           "title": "Firma y cobra en automático",
-          "description": "Contratos con firma electrónica, facturación recurrente conforme a Veri*Factu y cobros por tarjeta, SEPA, Bizum o Redsys."
+          "description": "Contratos con firma electrónica, facturación recurrente conforme a Veri*Factu y cobros por tarjeta, SEPA*, Bizum o Redsys."
         },
         {
           "title": "Controla accesos y opera",
@@ -327,10 +327,10 @@
         },
         {
           "q": "¿Cómo cobro a mis inquilinos?",
-          "a": "Con facturación recurrente automática y cobro por tarjeta (Stripe), Bizum o Redsys. Incluye recargos por mora y reclamación de impagos automática. La domiciliación SEPA y la conciliación bancaria Norma 43 van en los planes Pro y Administrador o son complementos de pago aparte*."
+          "a": "Con facturación recurrente automática y cobro por tarjeta (Stripe), Bizum o Redsys. Incluye recargos por mora y reclamación de impagos automática. La domiciliación SEPA y la conciliación bancaria Norma 43 van en los planes Pro y Administrador o son complementos de pago aparte."
         },
         {
-          "q": "¿Puedo gestionar varios locales?*",
+          "q": "¿Puedo gestionar varios locales?",
           "a": "Sí, según tu plan: Basic incluye 1 local, Starter llega a 3 y Pro y Administrador no tienen límite. Los equipos tienen roles y permisos por local, y puedes ver la analítica consolidada o por establecimiento."
         },
         {
@@ -342,12 +342,12 @@
           "a": "Sí, con el extra Viviendas. Marcas un tipo de unidad como vivienda y su alquiler se factura exento de IVA, con un contrato de vivienda propio, el registro del depósito de la fianza en tu comunidad autónoma y la actualización anual de la renta."
         },
         {
-          "q": "¿Tiene control de accesos?*",
+          "q": "¿Tiene control de accesos?",
           "a": "Sí, desde el plan Starter o como complemento de pago aparte. Genera credenciales PIN, QR y RFID, aplica toque de queda por local, vende pases nocturnos, abre puertas en remoto y bloquea el acceso automáticamente cuando hay un impago."
         },
         {
           "q": "¿Me ayuda a captar clientes por Google?",
-          "a": "Sí. Cada local tiene una página pública indexable con datos estructurados para SEO local, reserva online y un widget para tu web. Ideal para complementar tu ficha de Google Business. El dominio propio y las páginas de zona son complementos de pago aparte*."
+          "a": "Sí. Cada local tiene una página pública indexable con datos estructurados para SEO local, reserva online y un widget para tu web. Ideal para complementar tu ficha de Google Business. El dominio propio va incluido en los planes Pro y Administrador (en los demás, es un complemento) y las páginas de zona son un complemento de pago aparte."
         },
         {
           "q": "¿Puedo traer mis datos desde otro programa?",

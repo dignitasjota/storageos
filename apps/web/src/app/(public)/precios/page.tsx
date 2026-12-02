@@ -3,6 +3,7 @@ import {
   TenantFeatures,
   commercialExtras,
   localsLimitSentence,
+  type PublicAddonCatalogDto,
   type SubscriptionPlanDto,
 } from '@storageos/shared';
 import { Check, Minus } from 'lucide-react';
@@ -23,10 +24,11 @@ import { PricingSection } from '@/components/marketing/pricing';
 import { StickyMobileCta } from '@/components/marketing/sticky-cta';
 import { PlatformAttribution } from '@/components/public/platform-attribution';
 import { fetchFounderOffer } from '@/lib/founder-offer';
+import { platformCoreLd } from '@/lib/marketing/organization-ld';
 import { SITE_URL } from '@/lib/marketing/site';
-import { fetchPublicPlans } from '@/lib/platform-plans';
+import { catalogIncludesVat, fetchPublicAddons, fetchPublicPlans } from '@/lib/platform-plans';
 import { fetchPlatformWebsite } from '@/lib/platform-website';
-import { PLATFORM_SHARE_IMAGE } from '@/lib/seo/share';
+import { shareMetadata } from '@/lib/seo/share';
 
 const TITLE = 'Precios del software de gestión de trasteros | TrasterOS';
 // ≤160 caracteres: lo que Google enseña sin cortar (SEO M9).
@@ -37,15 +39,7 @@ export const metadata: Metadata = {
   title: { absolute: TITLE },
   description: DESCRIPTION,
   alternates: { canonical: '/precios' },
-  openGraph: {
-    type: 'website',
-    url: `${SITE_URL}/precios`,
-    images: [{ url: PLATFORM_SHARE_IMAGE, alt: 'TrasterOS' }],
-    title: TITLE,
-    description: DESCRIPTION,
-    siteName: 'TrasterOS',
-    locale: 'es_ES',
-  },
+  ...shareMetadata({ path: '/precios', title: TITLE, description: DESCRIPTION }),
 };
 
 const CRUMBS = [
@@ -105,8 +99,21 @@ const planPrice = (p: SubscriptionPlanDto) =>
     ? `${eur(p.extraUnitPrice)} por trastero (mínimo ${eur(p.priceMonthly)})`
     : `${eur(p.priceMonthly)} al mes`) + (p.pricesIncludeVat === false ? ' + IVA' : ', IVA incl.');
 
-/** Complementos de pago aparte (add-ons), con su precio mensual. */
-function Complements({ plans }: { plans: SubscriptionPlanDto[] }) {
+/**
+ * Complementos de pago aparte (add-ons), con su precio mensual. Salen del
+ * catálogo público (panel admin → Complementos: precio de hoy y solo los
+ * activos); sin API, los de serie. Dicen si el precio lleva IVA, como los planes.
+ */
+function Complements({
+  plans,
+  catalog,
+}: {
+  plans: SubscriptionPlanDto[];
+  catalog: PublicAddonCatalogDto | null;
+}) {
+  const extras = catalog ? commercialExtras(catalog.addons) : commercialExtras();
+  const includesVat = catalog ? catalog.pricesIncludeVat : catalogIncludesVat(plans);
+  const vat = includesVat === false ? ' + IVA' : includesVat ? ', IVA incl.' : '';
   const planName = (slug: string) =>
     plans.find((p) => p.slug === slug)?.name ?? slug.charAt(0).toUpperCase() + slug.slice(1);
   return (
@@ -120,12 +127,12 @@ function Complements({ plans }: { plans: SubscriptionPlanDto[] }) {
         al mes.
       </p>
       <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {commercialExtras().map((extra) => (
+        {extras.map((extra) => (
           <li key={extra.slug} className="rounded-2xl border p-5">
             <div className="flex items-baseline justify-between gap-3">
               <h3 className="font-semibold">{extra.name}</h3>
               <span className="whitespace-nowrap text-sm font-semibold">
-                {eur(extra.priceMonthly)} al mes
+                {eur(extra.priceMonthly)} al mes{vat}
               </span>
             </div>
             <p className="mt-2 text-sm text-muted-foreground">{extra.description}</p>
@@ -203,10 +210,12 @@ function PlanComparison({ plans }: { plans: SubscriptionPlanDto[] }) {
 }
 
 export default async function PricingPage() {
-  const [catalog, offer, { home }] = await Promise.all([
+  const [catalog, addons, offer, { home }, core] = await Promise.all([
     fetchPublicPlans(),
+    fetchPublicAddons(),
     fetchFounderOffer(),
     fetchPlatformWebsite(),
+    platformCoreLd(),
   ]);
   const plans = (catalog ?? [])
     .filter((p) => p.isActive && p.isPublic !== false)
@@ -216,7 +225,7 @@ export default async function PricingPage() {
   return (
     <>
       <PlatformAttribution />
-      <JsonLd graph={[breadcrumbLd(CRUMBS), faqPageLd(faq, `${SITE_URL}/precios`)]} />
+      <JsonLd graph={[...core, breadcrumbLd(CRUMBS), faqPageLd(faq, `${SITE_URL}/precios`)]} />
       <section className="container py-12 md:py-16">
         <Breadcrumbs items={CRUMBS} />
         <div className="mx-auto mt-6 max-w-3xl text-center">
@@ -235,6 +244,8 @@ export default async function PricingPage() {
           </div>
         )}
         <div className="mt-10">
+          {/* Sin este título, del H1 se pasaba al H3 de cada plan. */}
+          <h2 className="sr-only">Planes</h2>
           <PricingSection />
         </div>
         <p className="mt-6 text-center text-sm text-muted-foreground">
@@ -251,7 +262,7 @@ export default async function PricingPage() {
         </section>
       )}
 
-      <Complements plans={plans} />
+      <Complements plans={plans} catalog={addons} />
 
       <Testimonials items={home.testimonials ?? []} />
 
