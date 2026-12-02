@@ -55,7 +55,12 @@ const FIELDS: { key: Field; label: string; hint?: string; suffix: string; step?:
  * si quiere, el informe por correo (entra en Leads como «Calculadora de
  * rentabilidad»).
  */
-export function ProfitabilityCalculator() {
+export function ProfitabilityCalculator({
+  stacked = false,
+}: {
+  /** Datos y resultado uno debajo del otro (dentro de una entrada del blog, más estrecha). */
+  stacked?: boolean;
+} = {}) {
   const [values, setValues] = useState<Record<Field, string>>(
     () =>
       Object.fromEntries(
@@ -77,7 +82,7 @@ export function ProfitabilityCalculator() {
   const result = input ? computeProfitability(input) : null;
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[1fr_1.1fr]">
+    <div className={`grid gap-8 ${stacked ? '' : 'lg:grid-cols-[1fr_1.1fr]'}`}>
       <form
         className="grid gap-4 rounded-2xl border bg-card p-6 sm:grid-cols-2"
         onSubmit={(e) => e.preventDefault()}

@@ -286,9 +286,7 @@ export function PlatformBlogContent({
                   {PLATFORM_BLOG_WIDGET_LABELS.calculadora}: en la web se ve la calculadora entera.
                 </PreviewBox>
               ) : (
-                <div key={i} className="rounded-2xl border bg-card p-4 sm:p-6">
-                  <ProfitabilityCalculator />
-                </div>
+                <ProfitabilityCalculator key={i} stacked />
               );
             }
             return plans ? (
