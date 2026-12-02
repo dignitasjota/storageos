@@ -180,6 +180,11 @@ describe('Landings de promoción (e2e)', () => {
     expect(pub.status).toBe(200);
     expect(pub.body.promo.coupon).toBeNull();
 
+    // Una dirección que no existe es «no encontrada» (la web da 404), no «apagada».
+    const missing = await http().get(`/public/landing/${owner.slug}/promo/no-existe`);
+    expect(missing.status).toBe(404);
+    expect(missing.body.code).toBe('promo_not_found');
+
     await setTenantFeatureOverride(owner.slug, 'web_premium', false);
     const gone = await http().get(`/public/landing/${owner.slug}/promo/local-nuevo`);
     expect(gone.status).toBe(404);

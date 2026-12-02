@@ -245,6 +245,12 @@ export interface PublicBlogPostSummaryDto {
  */
 export interface PublicBlogFacilityLinkDto {
   publicSlug: string;
+  /**
+   * Dirección pública del local relativa a la portada: su ficha, la página de
+   * su ciudad si la sustituye o `''` (la portada) con un solo local. Falta si
+   * el API es anterior (entonces, la ficha).
+   */
+  pagePath?: string;
   name: string;
   city: string | null;
   /** Precio más bajo disponible ahora mismo (IVA incl.), o null si no hay stock. */

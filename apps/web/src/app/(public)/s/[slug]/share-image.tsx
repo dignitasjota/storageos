@@ -1,20 +1,31 @@
+/* eslint-disable @next/next/no-img-element -- Satori (next/og) pinta con <img>, no con next/image. */
 import { promises as dns } from 'node:dns';
 
-import { isDisallowedIp, isIpLiteralHostname, parseExternalSiteUrl } from '@storageos/shared';
+import {
+  fillLandingTexts,
+  isDisallowedIp,
+  isIpLiteralHostname,
+  parseExternalSiteUrl,
+} from '@storageos/shared';
 import { ImageResponse } from 'next/og';
 
 import type { PublicLandingDto } from '@storageos/shared';
 
 import { SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 
-// `next/og` (Satori) hace un fetch SERVER-SIDE del `<img src>` de abajo para
-// poder embeberlo como píxeles en el PNG — necesita el runtime Node para
-// poder validar por DNS antes (ver `isSafeImageUrl`).
-export const runtime = 'nodejs';
-
-export const alt = 'Trasteros — reserva tu espacio online';
-export const size = { width: 1200, height: 630 };
-export const contentType = 'image/png';
+/**
+ * Imagen para redes (Open Graph / Twitter, 1200×630) de la web de un negocio.
+ * La sirve `share_image/route.tsx` en una dirección fija (`<web>/share_image`)
+ * que usan todas sus páginas: en su dominio propio, sin pasar por la
+ * plataforma ni por una redirección (antes era la imagen por convención de
+ * Next, con un nombre con sufijo que no se podía enlazar desde otras páginas).
+ *
+ * `next/og` (Satori) hace un fetch SERVER-SIDE del `<img src>` de abajo para
+ * poder embeberlo como píxeles en el PNG — necesita el runtime Node para
+ * poder validar por DNS antes (ver `isSafeImageUrl`).
+ */
+export const SHARE_IMAGE_SIZE = { width: 1200, height: 630 };
+const size = SHARE_IMAGE_SIZE;
 
 const API_URL = SERVER_API_URL;
 
@@ -29,7 +40,8 @@ async function getLanding(slug: string): Promise<PublicLandingDto | null> {
       next: { revalidate: 60 },
     });
     if (!res.ok) return null;
-    return (await res.json()) as PublicLandingDto;
+    // Con las variables de dato real ya puestas: el titular nunca sale con llaves.
+    return fillLandingTexts((await res.json()) as PublicLandingDto);
   } catch {
     return null;
   }
@@ -127,8 +139,7 @@ function cities(data: PublicLandingDto): string {
 // Imagen Open Graph / Twitter (1200x630) por tenant: la que subió el negocio
 // o, sin ella, una con su nombre, color y logo (white-label) en vez de la marca de TrasterOS — así el enlace
 // compartido en redes/WhatsApp muestra el negocio del tenant, no el nuestro.
-export default async function OpengraphImage({ params }: { params: Promise<{ slug: string }> }) {
-  const { slug } = await params;
+export async function renderTenantShareImage(slug: string): Promise<ImageResponse> {
   const data = await getLanding(slug);
   // Imagen elegida por el negocio (Configuración → Marca y SEO), recortada a
   // 1200×630 como hace la de la plataforma. Vale para la portada y para todas

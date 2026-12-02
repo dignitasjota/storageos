@@ -15,6 +15,7 @@ import {
   cityPageOfFacility,
   cityPageReplacingFacility,
   resolveAreaPages,
+  facilityPagePath,
   couponSummary,
   effectiveFeaturesFromList,
   promoLandingIsLive,
@@ -107,7 +108,9 @@ export class LandingService {
   /**
    * Landing de promoción en vigor (`/promo/<slug>`, extra Web Premium) junto a
    * los datos de la web (marca, plantilla, locales y precios). Apagada,
-   * caducada o inexistente → 404 (la web lleva a la portada).
+   * caducada o sin Web Premium → 404 `promo_not_available` (la web lleva a la
+   * portada); inexistente → 404 `promo_not_found` (la web da 404: antes
+   * cualquier dirección inventada redirigía a la portada).
    */
   async getPromo(
     slug: string,
@@ -144,7 +147,6 @@ export class LandingService {
     }
     // Un enlace de vista previa abre también los borradores (y fuera de fechas).
     const preview =
-      !!promo &&
       !!previewToken &&
       verifyPromoPreviewToken(
         promoPreviewKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true })),
@@ -1451,11 +1453,17 @@ export class LandingService {
    * disponible — enlazado interno del blog hacia las páginas que convierten.
    */
   private async loadFacilityLinks(tenantId: string): Promise<PublicBlogFacilityLinkDto[]> {
-    const [facilities, unitTypes, grouped] = await Promise.all([
+    const [all, tenant, unitTypes, grouped] = await Promise.all([
+      // Todos los locales activos: la dirección pública de uno depende de los
+      // demás (único de su ciudad, un solo local…).
       this.admin.facility.findMany({
-        where: { tenantId, deletedAt: null, isActive: true, publicSlug: { not: null } },
+        where: { tenantId, deletedAt: null, isActive: true },
         select: { id: true, publicSlug: true, name: true, city: true },
         orderBy: { name: 'asc' },
+      }),
+      this.admin.tenant.findUnique({
+        where: { id: tenantId },
+        select: { cityPageForSingleFacility: true },
       }),
       this.admin.unitType.findMany({
         where: { tenantId, isActive: true },
@@ -1469,10 +1477,14 @@ export class LandingService {
       }),
     ]);
     const taxById = new Map(unitTypes.map((t) => [t.id, rentTax(t.propertyKind).taxRate]));
+    const facilities = all.filter((f) => f.publicSlug);
+    const pathOptions = { cityPageForSingleFacility: tenant?.cityPageForSingleFacility === true };
     return facilities.map((f) => {
       let min: number | null = null;
       for (const g of grouped) {
         if (g.facilityId !== f.id || g._min.basePriceMonthly == null) continue;
+        // Un trastero a 0 € está mal configurado: no es un precio «desde».
+        if (Number(g._min.basePriceMonthly) <= 0) continue;
         const tax = taxById.get(g.unitTypeId);
         if (tax === undefined) continue; // tipo inactivo
         const gross = Number(g._min.basePriceMonthly) * (1 + tax / 100);
@@ -1480,6 +1492,9 @@ export class LandingService {
       }
       return {
         publicSlug: f.publicSlug!,
+        // La página a la que se enlaza (la de su ciudad o la portada si la
+        // sustituyen): los enlaces del blog no pasan por una redirección.
+        pagePath: facilityPagePath(f, all, pathOptions) ?? f.publicSlug!,
         name: f.name,
         city: f.city,
         fromPriceMonthly: min !== null ? Math.round(min * 100) / 100 : null,

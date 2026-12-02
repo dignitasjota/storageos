@@ -196,6 +196,28 @@ export function cityPageReplacingFacility<T extends { id: string }>(
   return pages.find((p) => p.kind === 'city' && p.soleFacility?.id === facilityId) ?? null;
 }
 
+/**
+ * Dirección pública de la página de un local, relativa a la portada de su web
+ * (sin barra inicial): la que se enlaza y la que va en `url` y `@id` de sus
+ * datos estructurados, para que el local sea una sola entidad y ningún enlace
+ * pase por una redirección.
+ *
+ * - Su ciudad tiene página propia que sustituye a la ficha (único local de la
+ *   ciudad, o D1): `trasteros-en-<ciudad>` (la ficha redirige ahí).
+ * - Un solo local en todo el negocio (sin página de ciudad): `''`, la portada (la ficha lleva
+ *   la canónica a la portada).
+ * - Si no: su ficha, `<publicSlug>`. Sin `publicSlug`, null (no tiene página).
+ */
+export function facilityPagePath<
+  T extends { id: string; city: string | null; publicSlug: string | null },
+>(facility: T, all: readonly T[], options: ResolveAreaPagesOptions = {}): string | null {
+  const pages = resolveAreaPages([...all], [], options);
+  const city = cityPageReplacingFacility(pages, facility.id);
+  if (city) return areaPagePath(city.slug);
+  if (all.length === 1) return '';
+  return facility.publicSlug;
+}
+
 /** Página de la ciudad del local con varios locales (para enlazarla desde la ficha). */
 export function cityPageOfFacility<T extends { id: string }>(
   pages: ResolvedAreaPage<T>[],

@@ -117,6 +117,7 @@ export async function buildPromoMetadata(
       : '') ||
     site.tenantName;
   const url = promoUrl(data, slug);
+  const images = promo.heroImageUrl ? { images: [promo.heroImageUrl] } : shareImages(site);
   return {
     title: { absolute: title },
     description,
@@ -134,9 +135,9 @@ export async function buildPromoMetadata(
       siteName: site.tenantName,
       locale: 'es_ES',
       // La foto de la landing o, sin ella, la imagen para redes del negocio (F9).
-      ...(promo.heroImageUrl ? { images: [promo.heroImageUrl] } : shareImages(site.ogImageUrl)),
+      ...images,
     },
-    twitter: { card: 'summary_large_image', title, description },
+    twitter: { card: 'summary_large_image', title, description, ...images },
   };
 }
 

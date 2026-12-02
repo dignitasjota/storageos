@@ -7,14 +7,9 @@ import { useTranslations } from 'next-intl';
 
 import { AreaFaqs } from './area-content';
 import { ContactForm } from './contact-form';
+import { otherFacilityPageHref } from './facility-links';
 import { trackEvent } from './google-analytics';
-import {
-  bookHrefFor,
-  facilityHref,
-  intlLocaleFor,
-  landingHref,
-  type PublicWebLocale,
-} from './i18n/messages';
+import { bookHrefFor, intlLocaleFor, landingHref, type PublicWebLocale } from './i18n/messages';
 import { formatPrice } from './price-format';
 import { FacilityMeta, PromoBanner } from './templates';
 
@@ -193,9 +188,9 @@ export function PricesPageContent({
                 ? t('facilityHeadingCity', { name: group.facilityName, city: group.city })
                 : group.facilityName}
             </h2>
-            {group.publicSlug && (
+            {facilityLinkFor(data, group.facilityId, locale) && (
               <Link
-                href={facilityHref(data.tenantSlug, group.publicSlug, locale, data.customDomain)}
+                href={facilityLinkFor(data, group.facilityId, locale)!}
                 className="text-sm font-medium text-primary underline-offset-2 hover:underline"
               >
                 {t('viewFacility')}
@@ -274,9 +269,9 @@ export function ContactPageContent({
                       ? t('facilityHeadingCity', { name: f.name, city: f.city })
                       : f.name}
                   </h3>
-                  {f.publicSlug && (
+                  {otherFacilityPageHref(data, f, locale) && (
                     <Link
-                      href={facilityHref(data.tenantSlug, f.publicSlug, locale, data.customDomain)}
+                      href={otherFacilityPageHref(data, f, locale)!}
                       className="text-sm font-medium text-primary underline-offset-2 hover:underline"
                     >
                       {t('viewFacility')}
@@ -308,4 +303,14 @@ export function ContactPageContent({
       </p>
     </div>
   );
+}
+
+/** «Ver el centro» de un grupo de `/precios` (null si el local no tiene página aparte). */
+function facilityLinkFor(
+  data: PublicLandingDto,
+  facilityId: string,
+  locale: PublicWebLocale,
+): string | null {
+  const f = data.facilities.find((x) => x.id === facilityId);
+  return f ? otherFacilityPageHref(data, f, locale) : null;
 }

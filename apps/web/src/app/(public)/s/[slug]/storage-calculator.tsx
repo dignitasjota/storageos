@@ -86,10 +86,13 @@ export function StorageCalculator({
   data,
   brand,
   locale,
+  anchorId = 'calculadora',
 }: {
   data: PublicLandingDto;
   brand: string;
   locale: PublicWebLocale;
+  /** Ancla de la sección; null si la plantilla ya la pone en su bloque (un id no se repite). */
+  anchorId?: string | null;
 }) {
   const t = useTranslations('publicWeb.calculator');
   const tCommon = useTranslations('publicWeb.common');
@@ -339,7 +342,7 @@ export function StorageCalculator({
   );
 
   return (
-    <section id="calculadora" className="mt-14 scroll-mt-20">
+    <section {...(anchorId ? { id: anchorId } : {})} className="mt-14 scroll-mt-20">
       <div className="mb-6 text-center">
         <h2
           className={`flex items-center justify-center gap-2 text-2xl font-bold tracking-tight ${

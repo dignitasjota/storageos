@@ -58,14 +58,20 @@ export function buildSectionJsonLd(
   );
 
   const locals = facilities.map((f) => {
-    const id = facilityLdId(base, f);
+    const ref = facilityLdId(base, data, f);
+    const id = ref['@id'];
     if (section === 'precios') {
-      const offers = localOffers(f, locale);
+      // `/precios` enseña también el precio de los agotados.
+      const offers = localOffers(f, locale, { includeSoldOut: true });
       return {
         '@type': 'SelfStorage',
         '@id': id,
+        ...(ref.url ? { url: ref.url } : {}),
         name: `${data.tenantName} — ${f.name}`,
         parentOrganization: { '@id': orgId },
+        // La dirección: sin ella, la prueba de resultados enriquecidos da el
+        // nodo como no válido (el resto de datos del local están en su página).
+        ...(localBusinessFields(f).address ? { address: localBusinessFields(f).address } : {}),
         hasOfferCatalog: {
           '@type': 'OfferCatalog',
           name: `${en ? 'Storage units' : 'Trasteros'} ${f.name}${f.city ? ` (${f.city})` : ''}`,
@@ -87,6 +93,7 @@ export function buildSectionJsonLd(
     return {
       '@type': 'SelfStorage',
       '@id': id,
+      ...(ref.url ? { url: ref.url } : {}),
       name: `${data.tenantName} — ${f.name}`,
       parentOrganization: { '@id': orgId },
       ...(f.imageUrls.length > 0 ? { image: f.imageUrls } : {}),

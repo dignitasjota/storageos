@@ -399,7 +399,9 @@ export function BookPageBody({
       />
       <Card className="w-full">
         <CardHeader>
-          <CardTitle>{t('title', { tenantName: data.tenantName })}</CardTitle>
+          <CardTitle>
+            <h1>{t('title', { tenantName: data.tenantName })}</h1>
+          </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           {data.facilities.length === 0 ? (
@@ -673,7 +675,7 @@ export function BookPageBody({
                 {t.rich('privacyNotice', {
                   link: (chunks) => (
                     <a
-                      href={legalHref(slug, 'privacidad', data?.customDomain)}
+                      href={legalHref(slug, 'privacidad', data.customDomain)}
                       className="underline"
                     >
                       {chunks}
@@ -685,7 +687,7 @@ export function BookPageBody({
                 {t.rich('termsNotice', {
                   link: (chunks) => (
                     <a
-                      href={legalHref(slug, 'condiciones-contratacion', data?.customDomain)}
+                      href={legalHref(slug, 'condiciones-contratacion', data.customDomain)}
                       className="underline"
                       target="_blank"
                       rel="noreferrer"

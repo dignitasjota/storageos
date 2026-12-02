@@ -99,7 +99,7 @@
       "introSizes": "Tenemos trasteros de {sizes}.",
       "introPrice": "Los trasteros cuestan desde {price} al mes, IVA incluido.",
       "introFeatures": "Qué tiene el centro: {features}.",
-      "introBooking": "Puedes reservar online en unos minutos, firmar el contrato desde el móvil y pagar online.",
+      "introBooking": "Puedes reservar online en unos minutos y firmar el contrato desde el móvil.",
       "faqPriceQ": "¿Cuánto cuesta un trastero en {place}?",
       "faqPriceA": "En {place} los trasteros cuestan desde {price} al mes (IVA incluido). El precio depende del tamaño; arriba tienes todos los tamaños con su precio.",
       "faqPriceASizes": "En {place} hay trasteros de {sizes} desde {price} al mes (IVA incluido). El precio depende del tamaño; arriba tienes todos los tamaños con su precio.",
@@ -548,6 +548,7 @@
     },
     "blog": {
       "title": "Blog",
+      "titleOf": "Blog de {tenantName}",
       "subtitle": "Consejos y novedades de {tenantName}.",
       "empty": "Todavía no hay entradas publicadas.",
       "readMore": "Leer más",
@@ -970,6 +971,9 @@
       "acceptAll": "Aceptar todas",
       "privacyPolicy": "política de privacidad",
       "areasLabel": "Zonas",
+      "pagesLabel": "Páginas",
+      "pricesPage": "Precios",
+      "contactPage": "Contacto",
       "measurementTitle": "Medición de tus visitas",
       "measurementOn": "Ahora contamos tus visitas de forma anónima (sin cookies de terceros ni datos personales) para saber cómo se usa la web.",
       "measurementOff": "No contamos tus visitas en este navegador.",
@@ -987,7 +991,7 @@
       "q2": "¿Dónde están los trasteros de {tenantName} en {city}?",
       "a2": "Tenemos {count, plural, one {un centro} other {# centros}} en {city}: {addresses}.",
       "q3": "¿Puedo reservar el trastero online?",
-      "a3": "Sí. Eliges el centro y el tamaño, reservas en unos minutos, firmas el contrato desde el móvil y pagas online.",
+      "a3": "Sí. Eliges el centro y el tamaño, reservas en unos minutos y firmas el contrato desde el móvil.",
       "otherCities": "Trasteros en otras ciudades",
       "qHours": "¿Cuál es el horario de {name}?",
       "aHours": "Horario de {name}: {lines}.",
@@ -1009,7 +1013,8 @@
     "area": {
       "nearHeading": "Trasteros cerca de {city}",
       "servedAreas": "También damos servicio a:",
-      "nearIntro": "No tenemos centro en {city}. El más cercano es {names}."
+      "nearIntro": "No tenemos centro en {city}. El más cercano es {names}.",
+      "faqTitle": "Preguntas sobre los trasteros cerca de {city}"
     },
     "webChat": {
       "open": "Chatea con nosotros",

@@ -21,7 +21,7 @@ import { useTranslations } from 'next-intl';
 import { useState, type MouseEvent, type ReactNode } from 'react';
 
 import { ContactForm } from './contact-form';
-import { GoogleAnalyticsScript, TenantLegalLinks, trackEvent } from './google-analytics';
+import { GoogleAnalyticsScript, trackEvent } from './google-analytics';
 import { LanguageSwitcher } from './i18n/language-switcher';
 import {
   blogHref as buildBlogHref,
@@ -34,6 +34,7 @@ import {
 } from './i18n/messages';
 import { grossPrice } from './price-format';
 import { promoOfferText } from './promo-offer';
+import { TenantFooterLinks } from './site-footer-links';
 import { followSectionClick, followTopClick, sectionHref } from './site-sections';
 import { StorageCalculator } from './storage-calculator';
 import {
@@ -45,6 +46,7 @@ import {
   useDayHoursText,
   useHeadlineFallback,
 } from './templates';
+import { whatsAppHref } from './whatsapp-link';
 
 import type { PublicLandingDto } from '@storageos/shared';
 
@@ -92,11 +94,6 @@ function heroCardFacts(data: PublicLandingDto): { open: boolean | null; fromPric
   const pool = types.some((u) => u.available > 0) ? types.filter((u) => u.available > 0) : types;
   const prices = pool.map((u) => grossPrice(u)).filter((p) => p > 0);
   return { open, fromPrice: prices.length > 0 ? Math.min(...prices) : null };
-}
-
-function whatsAppHref(phone: string, message: string): string | null {
-  const digits = phone.replace(/[^\d+]/g, '').replace(/^\+/, '');
-  return digits ? `https://wa.me/${digits}?text=${encodeURIComponent(message)}` : null;
 }
 
 /** Botón primario (mayúsculas, como la maqueta). */
@@ -535,6 +532,13 @@ export function CabeTemplate({
               )}
               {data.facilities.map((f) => (
                 <div key={f.id} hidden={f.id !== facilityForUnits?.id}>
+                  {/* El nombre del centro en el bloque (el botón de la pestaña
+                      está fuera): así cada lista de tamaños dice de qué centro es. */}
+                  {data.facilities.length > 1 && (
+                    <h3 className="sr-only">
+                      {f.city && f.city !== f.name ? `${f.name} · ${f.city}` : f.name}
+                    </h3>
+                  )}
                   {f.unitTypes.length > 0 ? (
                     <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
                       {[...f.unitTypes]
@@ -603,7 +607,7 @@ export function CabeTemplate({
               <div className="mb-6 text-center">
                 <Kicker brand={brand}>{t('calculatorKicker')}</Kicker>
               </div>
-              <StorageCalculator data={data} brand={brand} locale={locale} />
+              <StorageCalculator data={data} brand={brand} locale={locale} anchorId={null} />
             </div>
           </section>
 
@@ -636,7 +640,8 @@ export function CabeTemplate({
                     >
                       <div className="space-y-3">
                         <div className="text-sm text-amber-400">
-                          {'★'.repeat(Math.max(1, Math.min(5, r.rating ?? 5)))}
+                          {/* Solo las estrellas que dejó el cliente (sin ellas, ninguna). */}
+                          {r.rating != null ? '★'.repeat(Math.max(1, Math.min(5, r.rating))) : ''}
                         </div>
                         <blockquote className="text-xs italic leading-relaxed text-slate-700 dark:text-foreground sm:text-sm">
                           “{r.comment}”
@@ -898,7 +903,7 @@ export function CabeTemplate({
             <p>
               © {new Date().getUTCFullYear()} {data.tenantName}
             </p>
-            <TenantLegalLinks site={data} analytics={!!data.googleAnalyticsId} />
+            <TenantFooterLinks site={data} analytics={!!data.googleAnalyticsId} />
             <a
               href={SAAS_URL}
               target="_blank"

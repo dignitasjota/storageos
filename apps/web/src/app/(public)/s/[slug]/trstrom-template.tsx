@@ -22,7 +22,7 @@ import { useTranslations } from 'next-intl';
 import { useState, type MouseEvent, type ReactNode } from 'react';
 
 import { ContactForm } from './contact-form';
-import { GoogleAnalyticsScript, TenantLegalLinks, trackEvent } from './google-analytics';
+import { GoogleAnalyticsScript, trackEvent } from './google-analytics';
 import { LanguageSwitcher } from './i18n/language-switcher';
 import {
   blogHref as buildBlogHref,
@@ -35,6 +35,7 @@ import {
 } from './i18n/messages';
 import { grossPrice } from './price-format';
 import { promoOfferText } from './promo-offer';
+import { TenantFooterLinks } from './site-footer-links';
 import { followSectionClick, followTopClick, sectionHref } from './site-sections';
 import { StorageCalculator } from './storage-calculator';
 import {
@@ -46,6 +47,7 @@ import {
   useDayHoursText,
   useHeadlineFallback,
 } from './templates';
+import { whatsAppHref } from './whatsapp-link';
 
 import type { PublicLandingDto } from '@storageos/shared';
 
@@ -66,11 +68,6 @@ function sizeOf(areaM2: number | null): 'small' | 'medium' | 'large' | null {
   if (areaM2 < 3) return 'small';
   if (areaM2 <= 7) return 'medium';
   return 'large';
-}
-
-function whatsAppHref(phone: string, message: string): string | null {
-  const digits = phone.replace(/[^\d+]/g, '').replace(/^\+/, '');
-  return digits ? `https://wa.me/${digits}?text=${encodeURIComponent(message)}` : null;
 }
 
 /**
@@ -429,6 +426,13 @@ export function TrstromTemplate({
               )}
               {data.facilities.map((f) => (
                 <div key={f.id} hidden={f.id !== facilityForUnits?.id}>
+                  {/* El nombre del centro en el bloque (el botón de la pestaña
+                      está fuera): así cada lista de tamaños dice de qué centro es. */}
+                  {data.facilities.length > 1 && (
+                    <h3 className="sr-only">
+                      {f.city && f.city !== f.name ? `${f.name} · ${f.city}` : f.name}
+                    </h3>
+                  )}
                   {f.unitTypes.length > 0 ? (
                     <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
                       {[...f.unitTypes]
@@ -483,7 +487,7 @@ export function TrstromTemplate({
               <div className="mb-6 text-center">
                 <Kicker brand={brand}>{t('calculatorKicker')}</Kicker>
               </div>
-              <StorageCalculator data={data} brand={brand} locale={locale} />
+              <StorageCalculator data={data} brand={brand} locale={locale} anchorId={null} />
             </div>
           </section>
 
@@ -518,7 +522,7 @@ export function TrstromTemplate({
                     >
                       <div className="space-y-3">
                         <div className="flex gap-0.5">
-                          {Array.from({ length: r.rating ?? 5 }).map((_, s) => (
+                          {Array.from({ length: r.rating ?? 0 }).map((_, s) => (
                             <Star key={s} className="h-4 w-4 fill-amber-400 text-amber-400" />
                           ))}
                         </div>
@@ -767,7 +771,7 @@ export function TrstromTemplate({
             <p>
               © {new Date().getUTCFullYear()} {data.tenantName}
             </p>
-            <TenantLegalLinks site={data} analytics={!!data.googleAnalyticsId} />
+            <TenantFooterLinks site={data} analytics={!!data.googleAnalyticsId} />
             <a
               href={SAAS_URL}
               target="_blank"

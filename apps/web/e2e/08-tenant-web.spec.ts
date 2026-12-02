@@ -179,10 +179,11 @@ test.describe('Web pública del tenant', () => {
       await expect(page.locator(`a[href*="/book/${t.slug}"]`).first()).toBeAttached();
       // El pie enlaza a la portada con un enlace HTML de verdad (SEO web B10).
       await expect(page.locator(`footer a[href="/s/${t.slug}"]`).first()).toBeAttached();
-      // Imagen para redes: la de la web del negocio (sin subir, la generada).
+      // Imagen para redes: la de la web del negocio (sin subir, la generada), en
+      // una dirección fija que comparten todas sus páginas.
       await expect(page.locator('meta[property="og:image"]').first()).toHaveAttribute(
         'content',
-        /\/s\/[^/]+\/opengraph-image/,
+        /\/s\/[^/]+\/share_image$/,
       );
 
       await openNotFound(page, `/s/${t.slug}/no-existe-${template}`, t);

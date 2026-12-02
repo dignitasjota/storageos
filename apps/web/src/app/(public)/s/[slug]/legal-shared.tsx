@@ -47,7 +47,7 @@ const getLegalDoc = cache(async function getLegalDoc(
 
 export async function buildLegalMetadata(slug: string, doc: TenantLegalDoc): Promise<Metadata> {
   const data = await getLegalDoc(slug, doc);
-  if (!data) return { title: 'No encontrado', robots: { index: false } };
+  if (!data) return { title: { absolute: 'No encontrado' }, robots: { index: false } };
   const title = `${data.title} · ${data.tenantName}`;
   return {
     ...tenantPageMetadata({

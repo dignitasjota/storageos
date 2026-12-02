@@ -57,15 +57,21 @@ export async function tenantNotFoundMetadata(
 ): Promise<Metadata> {
   const landing = await landingForNotFound(slug);
   if (!landing) {
-    return { title: locale === 'en' ? 'Not found' : 'No encontrado', robots: { index: false } };
+    return {
+      title: { absolute: locale === 'en' ? 'Not found' : 'No encontrado' },
+      robots: { index: false },
+    };
   }
+  const title =
+    locale === 'en'
+      ? `Page not found · ${landing.tenantName}`
+      : `Página no encontrada · ${landing.tenantName}`;
   return {
-    title: {
-      absolute:
-        locale === 'en'
-          ? `Page not found · ${landing.tenantName}`
-          : `Página no encontrada · ${landing.tenantName}`,
-    },
+    title: { absolute: title },
+    // Sin la descripción ni las tarjetas de TrasterOS del layout raíz.
+    description: title,
+    openGraph: { title, siteName: landing.tenantName, type: 'website' },
+    twitter: { card: 'summary', title },
     robots: { index: false, follow: false },
   };
 }
