@@ -41,7 +41,12 @@ export class SeoDomainOwnershipService {
     const [tenant, emailDomain] = await Promise.all([
       this.admin.tenant.findUnique({
         where: { id: tenantId },
-        select: { slug: true, customDomain: true, customDomainVerifiedAt: true },
+        select: {
+          slug: true,
+          customDomain: true,
+          customDomainVerifiedAt: true,
+          customDomainPausedVerifiedAt: true,
+        },
       }),
       this.admin.tenantEmailDomain.findFirst({
         where: { tenantId, ownershipVerifiedAt: { not: null } },
@@ -50,8 +55,12 @@ export class SeoDomainOwnershipService {
     ]);
     if (!tenant) return false;
     const platformUrl = this.config.get('WEB_BASE_URL', { infer: true });
+    // Un dominio propio «en pausa» (el plan ya no incluye la función) sigue
+    // siendo del negocio: no pasa a error ni lo puede coger otro.
     const domains = [
-      tenant.customDomainVerifiedAt ? tenant.customDomain : null,
+      tenant.customDomainVerifiedAt || tenant.customDomainPausedVerifiedAt
+        ? tenant.customDomain
+        : null,
       emailDomain?.domain ?? null,
     ];
     return domains.some((customDomain) =>
@@ -72,7 +81,10 @@ export class SeoDomainOwnershipService {
           id: { not: owner },
           deletedAt: null,
           customDomain: { not: null },
-          customDomainVerifiedAt: { not: null },
+          OR: [
+            { customDomainVerifiedAt: { not: null } },
+            { customDomainPausedVerifiedAt: { not: null } },
+          ],
         },
         select: { customDomain: true },
       }),
