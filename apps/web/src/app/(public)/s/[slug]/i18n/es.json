@@ -556,7 +556,13 @@
       "publishedOn": "Publicado el {date}",
       "byAuthor": "Por {name}",
       "relatedFacilitiesTitle": "Nuestros locales",
-      "relatedPostsTitle": "Te puede interesar"
+      "relatedPostsTitle": "Te puede interesar",
+      "readingMinutes": "{minutes} min de lectura",
+      "tocTitle": "En este artículo",
+      "videoTitle": "Vídeo de {provider}",
+      "calloutTip": "Consejo",
+      "calloutWarning": "Aviso",
+      "calloutOffer": "Oferta"
     },
     "funnel": {
       "stepOf": "Paso {current} de {total}",

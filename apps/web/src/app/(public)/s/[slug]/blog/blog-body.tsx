@@ -1,6 +1,12 @@
 'use client';
 
-import { blogPostingAuthor, splitBlogContent } from '@storageos/shared';
+import {
+  blogFaqItems,
+  blogPlainText,
+  blogPostingAuthor,
+  blogReadingMinutes,
+  splitBlogContent,
+} from '@storageos/shared';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
@@ -79,6 +85,8 @@ function buildBlogPostJsonLd(data: PublicBlogPostDto, slug: string) {
   const tenantBase = data.customDomain ? `https://${data.customDomain}` : `${siteUrl()}/s/${slug}`;
   const orgId = `${tenantBase}/#organization`;
   const pageUrl = `${tenantBase}/blog/${data.post.slug}`;
+  // Exactamente las preguntas que se ven en la entrada (todas en un solo FAQPage).
+  const faq = blogFaqItems(data.post.contentMarkdown);
 
   return {
     '@context': 'https://schema.org',
@@ -114,6 +122,24 @@ function buildBlogPostJsonLd(data: PublicBlogPostDto, slug: string) {
         // cuya canónica es la entrada española.
         inLanguage: 'es-ES',
       },
+      ...(faq.length > 0
+        ? [
+            {
+              '@type': 'FAQPage',
+              '@id': `${pageUrl}#faq`,
+              url: pageUrl,
+              inLanguage: 'es-ES',
+              mainEntity: faq.map((item) => ({
+                '@type': 'Question',
+                name: item.question,
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: item.answer.split('\n').map(blogPlainText).filter(Boolean).join(' '),
+                },
+              })),
+            },
+          ]
+        : []),
       {
         '@type': 'BreadcrumbList',
         itemListElement: [
@@ -290,6 +316,9 @@ export function BlogListBody({
                     <time dateTime={post.publishedAt}>
                       {publishedLabel(post.publishedAt, locale, data.timezone)}
                     </time>
+                    {post.readingMinutes != null && (
+                      <span> · {t('readingMinutes', { minutes: post.readingMinutes })}</span>
+                    )}
                   </p>
                   <h2 className="mt-1 text-xl font-semibold tracking-tight hover:underline">
                     {post.title}
@@ -353,6 +382,7 @@ export function BlogPostBody({
         <time dateTime={p.publishedAt}>
           {t('publishedOn', { date: publishedLabel(p.publishedAt, locale, data.timezone) })}
         </time>
+        <span> · {t('readingMinutes', { minutes: blogReadingMinutes(p.contentMarkdown) })}</span>
         {p.authorName && <span> · {t('byAuthor', { name: p.authorName })}</span>}
       </p>
       <CategoryChips categories={p.categories} />
@@ -382,6 +412,7 @@ export function BlogPostBody({
           }}
           brandColor={data.brandColor}
           landing={landing}
+          showToc={p.showToc ?? true}
         />
       </div>
 

@@ -556,7 +556,13 @@
       "publishedOn": "Published on {date}",
       "byAuthor": "By {name}",
       "relatedFacilitiesTitle": "Our locations",
-      "relatedPostsTitle": "You may also like"
+      "relatedPostsTitle": "You may also like",
+      "readingMinutes": "{minutes} min read",
+      "tocTitle": "In this article",
+      "videoTitle": "{provider} video",
+      "calloutTip": "Tip",
+      "calloutWarning": "Note",
+      "calloutOffer": "Offer"
     },
     "funnel": {
       "stepOf": "Step {current} of {total}",
