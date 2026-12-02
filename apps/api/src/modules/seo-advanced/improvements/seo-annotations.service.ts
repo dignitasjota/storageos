@@ -1,6 +1,12 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
+  PROMO_PREFIX,
+  SEO_WEBS_PLAN_SAAS_HOSTS,
+  SEO_WEBS_PLAN_TENANT_HOSTS,
+  SEO_WEBS_PLAN_TENANT_SLUGS,
   areaPagePath,
+  seoWebsPlanProposals,
   type SeoAnnotationProposalDto,
   type SeoAnnotationProposalsDto,
   type SeoSiteChangeDto,
@@ -10,6 +16,8 @@ import { isUniqueViolation } from '../../../common/prisma-errors';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { SeoSiteChangesService } from '../plan/seo-site-changes.service';
 import { SeoProjectsService, type SeoActor, type SeoOwner } from '../seo-projects.service';
+
+import type { Env } from '../../../config/env.schema';
 
 /** Días hacia atrás del registro de actividad que se miran. */
 const LOOKBACK_DAYS = 60;
@@ -84,7 +92,8 @@ export function proposalFromAudit(
   switch (row.action) {
     case 'tenant.web_settings.changed': {
       const seo = 'webSeo' in c;
-      const content = 'webHeadline' in c || 'webAbout' in c || 'webContent' in c;
+      const h1 = 'webHeadline' in c;
+      const content = h1 || 'webAbout' in c || 'webContent' in c;
       const template = 'webTemplate' in c;
       if (!seo && !content && !template) return null;
       return {
@@ -94,7 +103,9 @@ export function proposalFromAudit(
           ? 'Cambio del título o la descripción de la web'
           : template
             ? 'Cambio de la plantilla de la web'
-            : 'Cambio de los textos de la web',
+            : h1
+              ? 'Cambio del H1 de la portada'
+              : 'Cambio de los textos de la web',
         description: seo
           ? 'Editado desde Configuración → Web (SEO de la web).'
           : 'Editado desde Configuración → Web.',
@@ -257,6 +268,75 @@ export function proposalFromAudit(
         origin: 'Registro de actividad: indexación de la web',
       };
     }
+    case 'admin.tenant.custom_domain_verified': {
+      const domain = text(c.customDomain);
+      return {
+        ...base,
+        type: 'redirect',
+        title: `Dominio propio activado${domain ? `: ${domain}` : ''}`,
+        description:
+          'La web pasa a servirse en el dominio propio; las direcciones de la plataforma redirigen a él (D4).',
+        urls: ['/'],
+        origin: 'Registro de actividad: dominio propio',
+      };
+    }
+    case 'admin.tenant.custom_domain_revoked':
+    case 'tenant.custom_domain_released': {
+      const domain = text(c.customDomain);
+      return {
+        ...base,
+        type: 'other',
+        title: `Dominio propio quitado${domain ? `: ${domain}` : ''}`,
+        description:
+          'La web deja de servirse en el dominio propio: sin él no sale en Google (el subdominio no se indexa).',
+        urls: ['/'],
+        origin: 'Registro de actividad: dominio propio',
+      };
+    }
+    case 'promo_landing.created':
+    case 'promo_landing.published': {
+      if (row.action === 'promo_landing.created' && c.isActive !== true) return null;
+      const slug = text(c.slug);
+      const url = slug ? `/${PROMO_PREFIX}/${slug}` : entity?.path;
+      return {
+        ...base,
+        type: 'new_page',
+        title: `Landing de promoción activada: ${text(c.name) ?? 'landing'}`,
+        description: 'Activada una landing de promoción.',
+        urls: url ? [url] : [],
+        origin: 'Registro de actividad: landings de promoción',
+      };
+    }
+    case 'promo_landing.unpublished':
+    case 'promo_landing.deleted': {
+      const slug = text(c.slug);
+      const url = slug ? `/${PROMO_PREFIX}/${slug}` : entity?.path;
+      return {
+        ...base,
+        type: 'other',
+        title: `Landing de promoción retirada: ${text(c.name) ?? 'landing'}`,
+        description:
+          row.action === 'promo_landing.deleted' ? 'Landing borrada.' : 'Landing apagada.',
+        urls: url ? [url] : [],
+        origin: 'Registro de actividad: landings de promoción',
+      };
+    }
+    case 'promo_landing.slug_changed': {
+      const slug = obj(c.slug);
+      const from = text(slug.from);
+      const to = text(slug.to);
+      return {
+        ...base,
+        type: 'redirect',
+        title: `Cambio de dirección de la landing: ${text(c.name) ?? 'landing'}`,
+        description:
+          from && to
+            ? `De /${PROMO_PREFIX}/${from} a /${PROMO_PREFIX}/${to}; la antigua redirige a la nueva.`
+            : null,
+        urls: [from, to].filter((x): x is string => !!x).map((x) => `/${PROMO_PREFIX}/${x}`),
+        origin: 'Registro de actividad: landings de promoción',
+      };
+    }
     default:
       return null;
   }
@@ -279,7 +359,45 @@ export const AUDIT_ACTIONS_FOR_SEO = [
   'facility.updated',
   'admin.tenant.web_indexing_changed',
   'admin.tenant.city_page_single_facility_changed',
+  'admin.tenant.custom_domain_verified',
+  'admin.tenant.custom_domain_revoked',
+  'tenant.custom_domain_released',
+  'promo_landing.created',
+  'promo_landing.published',
+  'promo_landing.unpublished',
+  'promo_landing.deleted',
+  'promo_landing.slug_changed',
 ];
+
+/** Host sin `www.` ni puerto. */
+const hostOf = (urlOrHost: string): string => {
+  const m = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(urlOrHost.trim());
+  return (m?.[1] ?? urlOrHost)
+    .toLowerCase()
+    .replace(/^www\./, '')
+    .replace(/:\d+$/, '');
+};
+
+/**
+ * Qué parte de la carga inicial del plan de SEO de las webs le toca a un
+ * proyecto: `saas` si es el de trasteros.pro (de la plataforma), `tenant` si es
+ * el de GUÁRDALO (por su negocio o por su dominio), null si ninguna.
+ */
+export function websPlanScopeOf(
+  project: { tenantId: string | null; tenantSlug: string | null; primaryDomain: string | null },
+  platformHosts: readonly string[],
+): 'saas' | 'tenant' | null {
+  const host = project.primaryDomain ? hostOf(project.primaryDomain) : '';
+  if (
+    (project.tenantSlug && SEO_WEBS_PLAN_TENANT_SLUGS.includes(project.tenantSlug)) ||
+    (host && SEO_WEBS_PLAN_TENANT_HOSTS.includes(host))
+  ) {
+    return 'tenant';
+  }
+  const saas = new Set([...platformHosts, ...SEO_WEBS_PLAN_SAAS_HOSTS].map(hostOf).filter(Boolean));
+  if (!project.tenantId && host && saas.has(host)) return 'saas';
+  return null;
+}
 
 /**
  * Anotaciones automáticas (mejora 6): lo que el negocio cambia en su web (SEO
@@ -293,27 +411,47 @@ export class SeoAnnotationsService {
     private readonly admin: PrismaAdminService,
     private readonly projects: SeoProjectsService,
     private readonly changes: SeoSiteChangesService,
+    private readonly config: ConfigService<Env, true>,
   ) {}
+
+  /** Qué parte de la carga inicial del plan de SEO de las webs le toca al proyecto. */
+  private async websPlanScope(project: {
+    tenantId: string | null;
+    domains: { domain: string; role: string }[];
+  }): Promise<'saas' | 'tenant' | null> {
+    const tenant = project.tenantId
+      ? await this.admin.tenant.findUnique({
+          where: { id: project.tenantId },
+          select: { slug: true },
+        })
+      : null;
+    const primary = project.domains.find((d) => d.role === 'primary')?.domain ?? null;
+    return websPlanScopeOf(
+      { tenantId: project.tenantId, tenantSlug: tenant?.slug ?? null, primaryDomain: primary },
+      [this.config.get('WEB_BASE_URL', { infer: true }) ?? ''],
+    );
+  }
 
   async proposals(
     owner: SeoOwner | undefined,
     projectId: string,
   ): Promise<SeoAnnotationProposalsDto> {
     const project = await this.projects.resolveProject(owner, projectId);
-    // El registro de actividad es de los negocios: el proyecto de la plataforma no tiene.
-    if (!project.tenantId) return { projectId, items: [] };
     const since = new Date(Date.now() - LOOKBACK_DAYS * 86_400_000);
-    const [rows, done, dismissed] = await Promise.all([
-      this.admin.auditLog.findMany({
-        where: {
-          tenantId: project.tenantId,
-          action: { in: AUDIT_ACTIONS_FOR_SEO },
-          occurredAt: { gte: since },
-        },
-        orderBy: { occurredAt: 'desc' },
-        take: 300,
-        select: { id: true, action: true, occurredAt: true, entityId: true, changes: true },
-      }),
+    const [rows, done, dismissed, scope] = await Promise.all([
+      // El registro de actividad es de los negocios: el proyecto de la plataforma no tiene.
+      project.tenantId
+        ? this.admin.auditLog.findMany({
+            where: {
+              tenantId: project.tenantId,
+              action: { in: AUDIT_ACTIONS_FOR_SEO },
+              occurredAt: { gte: since },
+            },
+            orderBy: { occurredAt: 'desc' },
+            take: 300,
+            select: { id: true, action: true, occurredAt: true, entityId: true, changes: true },
+          })
+        : Promise.resolve([] as AuditRow[]),
       this.admin.seoSiteChange.findMany({
         where: { projectId, sourceRef: { not: null } },
         select: { sourceRef: true },
@@ -322,9 +460,12 @@ export class SeoAnnotationsService {
         where: { projectId },
         select: { sourceRef: true },
       }),
+      this.websPlanScope(project),
     ]);
-    const skip = new Set([...done, ...dismissed].map((d) => d.sourceRef));
-    const entities = await this.entityStates(project.tenantId, rows);
+    const skip = new Set([...done, ...dismissed].map((d) => d.sourceRef ?? ''));
+    const entities = project.tenantId
+      ? await this.entityStates(project.tenantId, rows)
+      : new Map<string, AuditEntityState>();
     const items: SeoAnnotationProposalDto[] = [];
     for (const row of rows) {
       if (skip.has(row.id)) continue;
@@ -332,6 +473,13 @@ export class SeoAnnotationsService {
       if (p) items.push(p);
       if (items.length >= MAX_PROPOSALS) break;
     }
+    // Carga inicial: las PR del plan de SEO de las webs (trasteros.pro y GUÁRDALO).
+    if (scope) items.push(...seoWebsPlanProposals(scope, skip));
+    items.sort((a, b) =>
+      `${b.changeDate} ${b.changeTime ?? ''}`.localeCompare(
+        `${a.changeDate} ${a.changeTime ?? ''}`,
+      ),
+    );
     return { projectId, items };
   }
 
@@ -413,6 +561,30 @@ export class SeoAnnotationsService {
       throw err;
     }
     return created;
+  }
+
+  /**
+   * Confirma varias propuestas de una vez (p. ej. toda la carga inicial del
+   * plan). Cada una por su lado: las que ya no están se saltan.
+   */
+  async confirmMany(
+    owner: SeoOwner,
+    projectId: string,
+    sourceRefs: string[],
+    actor: SeoActor,
+  ): Promise<{ confirmed: number; skipped: number }> {
+    let confirmed = 0;
+    let skipped = 0;
+    for (const ref of [...new Set(sourceRefs)]) {
+      try {
+        await this.confirm(owner, projectId, ref, actor);
+        confirmed++;
+      } catch (err) {
+        if (err instanceof NotFoundException || err instanceof ConflictException) skipped++;
+        else throw err;
+      }
+    }
+    return { confirmed, skipped };
   }
 
   async dismiss(owner: SeoOwner, projectId: string, sourceRefs: string[]): Promise<void> {
