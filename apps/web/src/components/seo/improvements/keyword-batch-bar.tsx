@@ -1,6 +1,10 @@
 'use client';
 
-import { SEO_KEYWORD_INTENT_LABELS, SEO_KEYWORD_PRIORITY_LABELS } from '@storageos/shared';
+import {
+  SEO_KEYWORD_INTENT_LABELS,
+  SEO_KEYWORD_PRIORITY_LABELS,
+  SeoTargetUrlSchema,
+} from '@storageos/shared';
 import { Loader2, Pencil, Wand2, X } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -56,6 +60,8 @@ export function KeywordBatchBar({
   if (ids.length === 0) return null;
   const nothing =
     !group.trim() && !clearGroup && priority === KEEP && intent === KEEP && !url.trim();
+  // La misma regla que el servidor: URL completa con http(s)://.
+  const urlInvalid = !!url.trim() && !SeoTargetUrlSchema.safeParse(url.trim()).success;
 
   const apply = async () => {
     try {
@@ -63,7 +69,9 @@ export function KeywordBatchBar({
         ids,
         ...(clearGroup ? { groupName: null } : group.trim() ? { groupName: group.trim() } : {}),
         ...(priority !== KEEP ? { priority: Number(priority) } : {}),
-        ...(intent !== KEEP ? { intent: intent === CLEAR ? null : intent } : {}),
+        ...(intent !== KEEP
+          ? { intent: intent === CLEAR ? null : (intent as 'know' | 'do' | 'visit' | 'website') }
+          : {}),
         ...(url.trim() ? { targetUrl: url.trim() } : {}),
       });
       toast.success(
@@ -154,11 +162,22 @@ export function KeywordBatchBar({
             id="batch-url"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder="No cambiar"
+            placeholder="No cambiar (https://…)"
+            aria-invalid={urlInvalid}
+            aria-describedby={urlInvalid ? 'batch-url-error' : undefined}
           />
+          {urlInvalid && (
+            <p id="batch-url-error" className="text-xs text-destructive">
+              Escribe la URL completa, con https:// (por ejemplo, https://tuweb.es/precios).
+            </p>
+          )}
         </div>
       </div>
-      <Button size="sm" onClick={() => void apply()} disabled={nothing || update.isPending}>
+      <Button
+        size="sm"
+        onClick={() => void apply()}
+        disabled={nothing || urlInvalid || update.isPending}
+      >
         {update.isPending && <Loader2 className="mr-1 size-4 animate-spin" aria-hidden />}
         Aplicar a {ids.length === 1 ? 'la palabra' : `las ${ids.length}`}
       </Button>
@@ -166,39 +185,75 @@ export function KeywordBatchBar({
   );
 }
 
-/** Aceptar de un golpe las URL que propone Google para las palabras que no tienen una. */
+/**
+ * Aceptar de un golpe las URL que propone Google para las palabras que no
+ * tienen una. Se guardan justo las que se ven (mismos ids, periodo y dominio)
+ * y antes se enseña la lista.
+ */
 export function AcceptSuggestedUrlsButton({
   scope,
-  count,
+  items,
+  days,
+  domainId,
 }: {
   scope: ImprovementScope;
-  count: number;
+  items: { id: string; keyword: string; url: string }[];
+  days: number;
+  domainId: string | null;
 }) {
   const { acceptUrls } = useKeywordBatch(scope);
-  if (count === 0) return null;
+  const [open, setOpen] = useState(false);
+  if (items.length === 0) return null;
   const run = async () => {
     try {
-      const res = await acceptUrls.mutateAsync();
-      toast.success(`${res.updated} URL objetivo guardadas`);
+      const res = await acceptUrls.mutateAsync({
+        ids: items.map((i) => i.id),
+        days,
+        ...(domainId ? { domainId } : {}),
+      });
+      toast.success(
+        res.updated === 1 ? '1 URL objetivo guardada' : `${res.updated} URL objetivo guardadas`,
+      );
+      setOpen(false);
     } catch (err) {
       toast.error(seoErrorMessage(err));
     }
   };
   return (
-    <Button
-      type="button"
-      size="sm"
-      variant="outline"
-      onClick={() => void run()}
-      disabled={acceptUrls.isPending}
-    >
-      {acceptUrls.isPending ? (
-        <Loader2 className="mr-1 size-4 animate-spin" aria-hidden />
-      ) : (
+    <>
+      <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}>
         <Wand2 className="mr-1 size-4" aria-hidden />
-      )}
-      Aceptar las {count} URL propuestas
-    </Button>
+        Aceptar las {items.length} URL propuestas
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Aceptar las URL propuestas</DialogTitle>
+            <DialogDescription>
+              Se pondrá como URL objetivo la página que más clics lleva en el periodo que estás
+              viendo, solo en estas {items.length === 1 ? 'palabra' : `${items.length} palabras`}.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-80 divide-y overflow-auto rounded-md border text-sm">
+            {items.map((i) => (
+              <li key={i.id} className="space-y-0.5 p-2">
+                <p className="font-medium">{i.keyword}</p>
+                <p className="break-all text-xs text-muted-foreground">{i.url}</p>
+              </li>
+            ))}
+          </ul>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              Cancelar
+            </Button>
+            <Button onClick={() => void run()} disabled={acceptUrls.isPending}>
+              {acceptUrls.isPending && <Loader2 className="mr-1 size-4 animate-spin" aria-hidden />}
+              Guardar {items.length === 1 ? 'la URL' : `las ${items.length} URL`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 

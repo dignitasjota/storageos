@@ -313,13 +313,40 @@ export interface SeoSistrixImportDto {
 
 // ------------------------------------- mejora 10: palabras en lote
 
+/** Intenciones válidas de una palabra (las mismas que `SeoKeywordIntentEnum`). */
+const BATCH_INTENTS = ['know', 'do', 'visit', 'website'] as const;
+
+/** Tope de palabras de un lote (el límite de palabras de un proyecto de la plataforma). */
+export const SEO_KEYWORD_BATCH_MAX = 2000;
+
+/**
+ * URL objetivo de una palabra: una dirección completa `http(s)://` (como en la
+ * edición de una sola palabra). Una ruta suelta («/precios») no casa con lo que
+ * da Google y dejaría la palabra en «Google enseña otra página».
+ */
+export const SeoTargetUrlSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .url('Escribe la URL completa, con https:// (por ejemplo, https://tuweb.es/precios).')
+  .refine((v) => /^https?:\/\//i.test(v), {
+    message: 'La URL objetivo tiene que empezar por http:// o https://.',
+  });
+
 export const BatchUpdateSeoKeywordsSchema = z
   .object({
-    ids: z.array(z.string().uuid()).min(1).max(300),
+    ids: z
+      .array(z.string().uuid())
+      .min(1, 'Elige al menos una palabra.')
+      .max(SEO_KEYWORD_BATCH_MAX, 'Como mucho 2.000 palabras a la vez.'),
     groupName: z.string().trim().max(80).nullable().optional(),
     priority: z.number().int().min(1).max(3).optional(),
-    intent: z.string().trim().max(40).nullable().optional(),
-    targetUrl: z.string().trim().max(2000).nullable().optional(),
+    intent: z.enum(BATCH_INTENTS).nullable().optional(),
+    // `''` = quitar la URL objetivo (como `null`).
+    targetUrl: z
+      .union([SeoTargetUrlSchema, z.literal('')])
+      .nullable()
+      .optional(),
   })
   .refine(
     (v) =>
@@ -331,10 +358,28 @@ export const BatchUpdateSeoKeywordsSchema = z
   );
 export type BatchUpdateSeoKeywordsInput = z.infer<typeof BatchUpdateSeoKeywordsSchema>;
 
+/**
+ * «Aceptar las URL propuestas»: las palabras que la pantalla enseña (por id) y
+ * el periodo y dominio con los que se calculó la propuesta, para guardar justo
+ * lo que se ha visto.
+ */
+export const AcceptSeoSuggestedUrlsSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1).max(SEO_KEYWORD_BATCH_MAX).optional(),
+  days: z.number().int().min(1).max(500).optional(),
+  domainId: z.string().uuid().optional(),
+});
+export type AcceptSeoSuggestedUrlsInput = z.infer<typeof AcceptSeoSuggestedUrlsSchema>;
+
 export const RenameSeoKeywordGroupSchema = z.object({
   name: z.string().trim().min(1).max(80),
 });
 export type RenameSeoKeywordGroupInput = z.infer<typeof RenameSeoKeywordGroupSchema>;
+
+/** Renombrar un grupo: de qué nombre a cuál (los dos, texto). */
+export const RenameSeoKeywordGroupBodySchema = z.object({
+  from: z.string().trim().min(1, 'Elige el grupo.').max(80),
+  to: z.string().trim().min(1, 'Escribe el nombre nuevo.').max(80),
+});
 
 export interface SeoBatchResultDto {
   updated: number;
@@ -354,11 +399,29 @@ export const SEO_API_PROBE_LABELS: Record<SeoApiProbeMethod, string> = {
   'keyword.seo': 'Resultados de Google de una palabra (10 créditos)',
 };
 
+/** Créditos que gasta, como mucho, cada consulta de prueba. */
+export const SEO_API_PROBE_COST: Record<SeoApiProbeMethod, number> = {
+  'domain.kwcount.seo': 1,
+  'keyword.seo.metrics': 5,
+  'keyword.seo': 10,
+};
+
 export const ProbeSistrixApiSchema = z.object({
   method: z.enum(SEO_API_PROBE_METHODS).default('domain.kwcount.seo'),
-  domain: z.string().trim().max(253).optional(),
-  keyword: z.string().trim().max(200).optional(),
+  domain: z.string().trim().min(1, 'Escribe el dominio.').max(253).optional(),
+  keyword: z.string().trim().min(1, 'Escribe la búsqueda.').max(200).optional(),
   country: z.string().trim().length(2).optional(),
+  /**
+   * Autorización expresa de ESTA consulta («Autorizo gastar hasta N créditos»).
+   * No depende de «Continuar por API» (que suelta la cola de tandas en espera):
+   * la prueba solo gasta lo suyo y no despierta nada. Se puede usar con el MCP
+   * funcionando.
+   */
+  authorizedCredits: z
+    .number({ required_error: 'Falta tu autorización para gastar los créditos de la prueba.' })
+    .int()
+    .min(1)
+    .max(100),
 });
 export type ProbeSistrixApiInput = z.infer<typeof ProbeSistrixApiSchema>;
 
@@ -501,7 +564,7 @@ export type DismissSeoAnnotationInput = z.infer<typeof DismissSeoAnnotationSchem
 
 /** Aviso cuando no hay datos del mismo periodo del año anterior. */
 export const SEO_YEAR_AGO_MISSING =
-  'No hay histórico del año anterior para este periodo (Search Console solo guarda 16 meses; importa un Excel antiguo si lo tienes).';
+  'No hay histórico del año anterior para este periodo: Search Console solo guarda 16 meses, y un Excel antiguo trae solo los totales del sitio, no el detalle por búsqueda que hace falta aquí.';
 
 /** «Baja» o «Sube» frente al mismo periodo del año anterior (mejora 12). */
 export interface SeoOpportunityYearAgoDto {

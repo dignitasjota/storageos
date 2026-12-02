@@ -13,6 +13,7 @@ import { decideSistrixRoute, type RouteDecision } from '../providers/seo-provide
 
 import { type SeoPool, SistrixConnectionsService } from './sistrix-connections.service';
 import {
+  SistrixBudgetError,
   SistrixDataError,
   SistrixNotConnectedError,
   SistrixTransientError,
@@ -257,6 +258,10 @@ export class SistrixFetchService {
         result = await provider.query(ctx.pool, q);
       } catch (err) {
         const durationMs = Date.now() - started;
+        // La consulta de pago no cabía en el presupuesto (otro proceso lo gastó antes).
+        if (err instanceof SistrixBudgetError) {
+          return { kind: 'wait', reason: 'api_budget', until: null };
+        }
         if (err instanceof SistrixNotConnectedError) {
           return {
             kind: 'wait',

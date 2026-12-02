@@ -58,3 +58,11 @@ export class SistrixNotConnectedError extends Error {
     this.name = 'SistrixNotConnectedError';
   }
 }
+
+/** La consulta de pago no cabe en lo que queda del presupuesto de la semana: se espera. */
+export class SistrixBudgetError extends Error {
+  constructor(message = 'No queda presupuesto de créditos de SISTRIX esta semana') {
+    super(message);
+    this.name = 'SistrixBudgetError';
+  }
+}

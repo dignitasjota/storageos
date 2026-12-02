@@ -447,9 +447,12 @@ export class SeoSistrixService {
 
   /**
    * «Probar la API con una consulta» (solo la plataforma): UNA llamada real de la
-   * API clásica, solo con «Continuar por API» autorizado y si cabe en el
-   * presupuesto. Guarda la respuesta tal cual como muestra (para ver su forma y
-   * cómo cuenta los créditos) y anota el gasto real en el presupuesto y el registro.
+   * API clásica, con la autorización expresa de esa consulta («Autorizo gastar
+   * hasta N créditos», `authorizedCredits`) y si cabe en el presupuesto. No usa
+   * «Continuar por API» ni despierta ninguna tanda: se puede hacer con el MCP
+   * funcionando y solo gasta la prueba. Guarda la respuesta tal cual como
+   * muestra (para ver su forma y cómo cuenta los créditos) y anota el gasto real
+   * en el presupuesto y el registro.
    */
   async probeApi(superAdminId: string, input: ProbeSistrixApiInput): Promise<SeoApiProbeResultDto> {
     const conn = await this.connections.find(null, 'sistrix_api');
@@ -460,23 +463,26 @@ export class SeoSistrixService {
         message: 'Activa antes la API clásica con su clave.',
       });
     }
-    if (!conn.apiAuthorizedUntil || conn.apiAuthorizedUntil.getTime() <= Date.now()) {
-      throw new BadRequestException({
-        code: 'sistrix_api_not_authorized',
-        message:
-          'Pulsa antes «Continuar por API»: esta prueba gasta créditos y solo se hace con tu autorización.',
-      });
-    }
     const country = (input.country ?? 'es').toLowerCase();
+    // Un campo vacío no se manda a SISTRIX: se usa el ejemplo de siempre.
+    const domain = input.domain?.trim() || 'trasteros.pro';
+    const keyword = input.keyword?.trim() || 'trasteros valencia';
     const params: Record<string, string> =
       input.method === 'domain.kwcount.seo'
-        ? { domain: (input.domain ?? 'trasteros.pro').toLowerCase(), country }
+        ? { domain: domain.toLowerCase(), country }
         : input.method === 'keyword.seo'
-          ? { kw: (input.keyword ?? 'trasteros valencia').toLowerCase(), country, num: '10' }
-          : { kw: (input.keyword ?? 'trasteros valencia').toLowerCase(), country };
+          ? { kw: keyword.toLowerCase(), country, num: '10' }
+          : { kw: keyword.toLowerCase(), country };
     const estimate = estimateApiCallCredits(input.method, params);
-    const week = this.connections.weekSpent(conn);
-    if (apiBudgetRemaining({ weeklyBudget: conn.weeklyBudget, weekSpent: week }) < estimate) {
+    if (!input.authorizedCredits || input.authorizedCredits < estimate) {
+      throw new BadRequestException({
+        code: 'sistrix_probe_not_authorized',
+        message: `Esta prueba puede gastar hasta ${estimate} créditos: autoriza ese gasto para hacerla.`,
+      });
+    }
+    // Comprobación del presupuesto y apunte en una sola sentencia (sin pasarse
+    // del tope aunque una tanda gaste a la vez).
+    if (!(await this.connections.reserveSpent(conn.id, estimate))) {
       throw new BadRequestException({
         code: 'sistrix_api_budget',
         message: `La prueba cuesta hasta ${estimate} créditos y no caben en lo que queda del presupuesto de esta semana.`,
@@ -485,7 +491,7 @@ export class SeoSistrixService {
     const started = Date.now();
     const res = await this.api.call(key, input.method, params);
     const durationMs = Date.now() - started;
-    await this.connections.addSpent(conn.id, res.credits);
+    await this.connections.settleSpent(conn.id, estimate, res.credits);
     const outcome: SeoApiProbeResultDto['outcome'] =
       res.payload.kind === 'payload' ? 'ok' : res.payload.kind === 'empty' ? 'empty' : 'error';
     // La clave nunca se guarda: se tapa cualquier aparición en lo recibido.

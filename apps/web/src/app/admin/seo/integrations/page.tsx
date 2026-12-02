@@ -154,12 +154,13 @@ function McpCard({ data, canEdit }: { data: SeoSistrixIntegrationsDto; canEdit: 
         </p>
         {mcp.lastError && <p className="text-sm text-destructive">{mcp.lastError}</p>}
 
-        {mcp.quotaExhaustedUntil && (
+        {(mcp.quotaExhaustedUntil || data.canContinueByApi || data.api.authorizedUntil) && (
           <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-800 dark:bg-amber-950/40">
             <p className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />
-              SISTRIX agotó la cuota del día. Las consultas siguen solas el{' '}
-              {formatDateTime(mcp.quotaExhaustedUntil)}.
+              {mcp.quotaExhaustedUntil
+                ? `SISTRIX agotó la cuota del día. Las consultas siguen solas el ${formatDateTime(mcp.quotaExhaustedUntil)}.`
+                : 'El MCP de SISTRIX no está disponible ahora: las consultas esperan a que vuelva.'}
             </p>
             {data.api.authorizedUntil ? (
               <div className="flex flex-wrap items-center gap-2">

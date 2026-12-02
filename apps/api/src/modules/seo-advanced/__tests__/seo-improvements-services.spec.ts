@@ -149,6 +149,11 @@ describe('Probar la API de SISTRIX con una consulta', () => {
       apiKeyOf: jest.fn().mockReturnValue(conn ? 'secreto-123' : null),
       weekSpent: jest.fn().mockReturnValue(Number(conn?.weekSpent ?? 0)),
       addSpent: jest.fn().mockResolvedValue(undefined),
+      // Reserva atómica: cabe si lo gastado + el coste no pasa del presupuesto.
+      reserveSpent: jest.fn(async (_id: string, credits: number) => {
+        return Number(conn?.weekSpent ?? 0) + credits <= Number(conn?.weeklyBudget ?? 0);
+      }),
+      settleSpent: jest.fn().mockResolvedValue(undefined),
     };
     const api = {
       call: jest.fn().mockResolvedValue(
@@ -172,27 +177,31 @@ describe('Probar la API de SISTRIX con una consulta', () => {
     );
     return { svc, admin, connections, api };
   }
+  // Sin «Continuar por API» (MCP funcionando): la prueba tiene su propia autorización.
   const authorized = {
     id: 'c1',
     enabled: true,
     weeklyBudget: 100,
     weekSpent: 0,
-    apiAuthorizedUntil: new Date(Date.now() + 3600_000),
+    apiAuthorizedUntil: null,
   };
 
-  it('sin autorización expresa no llama a SISTRIX', async () => {
-    const { svc, api } = make({ ...authorized, apiAuthorizedUntil: null });
-    await expect(svc.probeApi('sa1', { method: 'domain.kwcount.seo' })).rejects.toMatchObject({
-      response: { code: 'sistrix_api_not_authorized' },
-    });
+  it('sin autorización expresa de la consulta no llama a SISTRIX', async () => {
+    const { svc, api } = make(authorized);
+    await expect(
+      svc.probeApi('sa1', { method: 'keyword.seo.metrics', authorizedCredits: 1 }),
+    ).rejects.toMatchObject({ response: { code: 'sistrix_probe_not_authorized' } });
+    await expect(
+      svc.probeApi('sa1', { method: 'domain.kwcount.seo' } as never),
+    ).rejects.toMatchObject({ response: { code: 'sistrix_probe_not_authorized' } });
     expect(api.call).not.toHaveBeenCalled();
   });
 
   it('si no cabe en el presupuesto, tampoco', async () => {
     const { svc, api } = make({ ...authorized, weekSpent: 97 });
-    await expect(svc.probeApi('sa1', { method: 'keyword.seo.metrics' })).rejects.toMatchObject({
-      response: { code: 'sistrix_api_budget' },
-    });
+    await expect(
+      svc.probeApi('sa1', { method: 'keyword.seo.metrics', authorizedCredits: 5 }),
+    ).rejects.toMatchObject({ response: { code: 'sistrix_api_budget' } });
     expect(api.call).not.toHaveBeenCalled();
   });
 
@@ -201,13 +210,15 @@ describe('Probar la API de SISTRIX con una consulta', () => {
     const res = await svc.probeApi('sa1', {
       method: 'domain.kwcount.seo',
       domain: 'Trasteros.pro',
+      authorizedCredits: 1,
     });
     expect(api.call).toHaveBeenCalledTimes(1);
     expect(api.call).toHaveBeenCalledWith('secreto-123', 'domain.kwcount.seo', {
       domain: 'trasteros.pro',
       country: 'es',
     });
-    expect(connections.addSpent).toHaveBeenCalledWith('c1', 1);
+    expect(connections.reserveSpent).toHaveBeenCalledWith('c1', 1);
+    expect(connections.settleSpent).toHaveBeenCalledWith('c1', 1, 1);
     expect(res).toMatchObject({ sampleId: 's1', credits: 1, creditsKnown: true, outcome: 'ok' });
     const saved = admin.seoApiSample.create.mock.calls[0][0].data;
     expect(JSON.stringify(saved.response)).not.toContain('secreto-123');
@@ -221,7 +232,7 @@ describe('Probar la API de SISTRIX con una consulta', () => {
       creditsKnown: false,
       raw: { answer: [] },
     });
-    const res = await svc.probeApi('sa1', { method: 'keyword.seo' });
+    const res = await svc.probeApi('sa1', { method: 'keyword.seo', authorizedCredits: 10 });
     expect(res.creditsKnown).toBe(false);
     expect(res.message).toContain('estimados');
   });
