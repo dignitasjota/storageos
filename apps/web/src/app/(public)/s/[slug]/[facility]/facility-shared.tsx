@@ -34,6 +34,7 @@ import type { AreaPageFaq, PublicFacilityLandingDto } from '@storageos/shared';
 import type { Metadata } from 'next';
 
 import { tenantSubdomainOrigin } from '@/lib/seo/tenant-subdomain';
+import { withSubdomainHost } from '@/lib/seo/tenant-subdomain-request';
 import { ApiUnavailableError, SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 import { tenantRobots } from '@/lib/tenant-favicon';
 
@@ -60,7 +61,11 @@ async function lookupFacility(
     }
     if (!res.ok) throw new ApiUnavailableError(res.status);
     // Variables de dato real ({precio_desde}…) de sus textos (SEO web F6).
-    return fillFacilityTexts((await res.json()) as PublicFacilityLandingDto);
+    // En su subdominio, las direcciones de la web van con ese host (no `/s/<slug>`).
+    return await withSubdomainHost(
+      slug,
+      fillFacilityTexts((await res.json()) as PublicFacilityLandingDto),
+    );
   } catch (err) {
     // Caído o sin respuesta: error (5xx), no «no existe» (404), para que los
     // buscadores no den de baja la web por una caída.

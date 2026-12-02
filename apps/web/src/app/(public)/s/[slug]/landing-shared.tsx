@@ -29,6 +29,7 @@ import type { Metadata } from 'next';
 
 import { safeJsonLd } from '@/lib/json-ld';
 import { tenantSubdomainOrigin } from '@/lib/seo/tenant-subdomain';
+import { withSubdomainHost } from '@/lib/seo/tenant-subdomain-request';
 import { ApiUnavailableError, SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 import { tenantRobots } from '@/lib/tenant-favicon';
 
@@ -44,7 +45,8 @@ export async function getLanding(slug: string): Promise<PublicLandingDto | null>
     if (res.status === 404) return null;
     if (!res.ok) throw new ApiUnavailableError(res.status);
     // Variables de dato real ({precio_desde}…) de los textos del negocio (SEO web F6).
-    return fillLandingTexts((await res.json()) as PublicLandingDto);
+    // En su subdominio, las direcciones de la web van con ese host (no `/s/<slug>`).
+    return await withSubdomainHost(slug, fillLandingTexts((await res.json()) as PublicLandingDto));
   } catch (err) {
     // Caído o sin respuesta: error (5xx), no «no existe» (404), para que los
     // buscadores no den de baja la web por una caída.

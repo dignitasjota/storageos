@@ -17,6 +17,7 @@ import type { Metadata } from 'next';
 
 import { MarkdownView } from '@/components/public/markdown-view';
 import { tenantPageMetadata } from '@/lib/seo/tenant-metadata';
+import { withSubdomainHost } from '@/lib/seo/tenant-subdomain-request';
 import { SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 
 /**
@@ -38,7 +39,7 @@ const getLegalDoc = cache(async function getLegalDoc(
         : { headers: internalApiHeaders(), next: { revalidate: 300 } },
     );
     if (!res.ok) return null;
-    return (await res.json()) as PublicLegalDocDto;
+    return await withSubdomainHost(slug, (await res.json()) as PublicLegalDocDto);
   } catch {
     return null;
   }

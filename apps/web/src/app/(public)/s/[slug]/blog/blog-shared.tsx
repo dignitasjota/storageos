@@ -19,6 +19,7 @@ import { BlogListBody, BlogPostBody } from './blog-body';
 import type { PublicBlogListDto, PublicBlogPostDto } from '@storageos/shared';
 import type { Metadata } from 'next';
 
+import { withSubdomainHost } from '@/lib/seo/tenant-subdomain-request';
 import { ApiUnavailableError, SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 import { tenantRobots } from '@/lib/tenant-favicon';
 
@@ -32,7 +33,7 @@ export async function getBlogList(slug: string): Promise<PublicBlogListDto | nul
     });
     if (res.status === 404) return null;
     if (!res.ok) throw new ApiUnavailableError(res.status);
-    return (await res.json()) as PublicBlogListDto;
+    return await withSubdomainHost(slug, (await res.json()) as PublicBlogListDto);
   } catch (err) {
     // Caído o sin respuesta: error (5xx), no «no existe» (404), para que los
     // buscadores no den de baja la web por una caída.
@@ -62,7 +63,7 @@ async function lookupBlogPost(
         : null;
     }
     if (!res.ok) throw new ApiUnavailableError(res.status);
-    return (await res.json()) as PublicBlogPostDto;
+    return await withSubdomainHost(slug, (await res.json()) as PublicBlogPostDto);
   } catch (err) {
     // Caído o sin respuesta: error (5xx), no «no existe» (404), para que los
     // buscadores no den de baja la web por una caída.
