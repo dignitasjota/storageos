@@ -26,13 +26,27 @@ export type SeoTextVariableKey = (typeof SEO_TEXT_VARIABLES)[number]['key'];
 export type SeoTextVariables = Partial<Record<SeoTextVariableKey, string | null>>;
 
 const KNOWN = new Set<string>(SEO_TEXT_VARIABLES.map((v) => v.key));
-const VAR_RE = /\{([a-z_]+)\}/g;
+// Sin distinguir mayúsculas ni espacios dentro de las llaves: `{Ciudad}` y
+// `{ ciudad }` son `{ciudad}`.
+const VAR_RE = /\{\s*([A-Za-z_]+)\s*\}/g;
+const keyOf = (raw: string | undefined): string => (raw ?? '').toLowerCase();
 
 /** El texto lleva alguna variable conocida (`{precio_desde}`…). */
 export function hasSeoVariables(text: string | null | undefined): boolean {
   if (!text) return false;
-  for (const m of text.matchAll(VAR_RE)) if (KNOWN.has(m[1] ?? '')) return true;
+  for (const m of text.matchAll(VAR_RE)) if (KNOWN.has(keyOf(m[1]))) return true;
   return false;
+}
+
+/**
+ * Lo que parece una variable pero no lo es (`{precio}`, `{promo}`…): se queda
+ * tal cual en la web, así que el panel avisa al escribirlo.
+ */
+export function unknownSeoVariables(text: string | null | undefined): string[] {
+  if (!text) return [];
+  const out = new Set<string>();
+  for (const m of text.matchAll(VAR_RE)) if (!KNOWN.has(keyOf(m[1]))) out.add(m[0]);
+  return [...out];
 }
 
 /** «48,40 €» (con céntimos siempre y punto de millar). */
@@ -107,8 +121,9 @@ export function seoVariablesFor(
   facilities: readonly VariableFacility[],
   opts: { city?: string | null; local?: VariableFacility | null } = {},
 ): SeoTextVariables {
+  // Un tamaño a 0 € no es un precio de verdad (mal configurado): no cuenta.
   const prices = facilities.flatMap((f) =>
-    f.unitTypes.filter((u) => u.available > 0).map((u) => gross(u)),
+    f.unitTypes.filter((u) => u.available > 0 && u.priceMonthly > 0).map((u) => gross(u)),
   );
   const local = opts.local ?? (facilities.length === 1 ? facilities[0] : null) ?? null;
   const cities = [...new Set(facilities.map((f) => f.city?.trim()).filter(Boolean))];
@@ -203,8 +218,16 @@ function removeAt(text: string, s: number, e: number): string {
   const label = /(^|\s)[\p{L}\s]{1,30}:\s*$/u.exec(before);
   if (label && label.index === 0) return text.slice(end);
 
-  // 6. Lo que queda: solo la variable.
-  return before + text.slice(end);
+  // 6. Al principio («{ciudad}: trasteros baratos»): la variable y lo que la
+  //    separa del resto.
+  if (!before.trim()) return text.slice(end).replace(/^\s*[:·|—–,;-]?\s*/, '');
+
+  // 7. Al final de un título sin punto («Trasteros {local}»): solo la variable.
+  if (!text.slice(end).trim()) return before;
+
+  // 8. En medio de una frase («Un trastero cuesta {precio_desde} al mes.»): la
+  //    frase entera; quitar solo la variable la dejaría rota.
+  return '';
 }
 
 /** Espacios y puntuación que quedan al quitar trozos. */
@@ -254,15 +277,20 @@ export function fillSeoVariables(
   // Primero se quitan las que no tienen dato (de una en una: cada quitada cambia
   // los trozos), después se ponen las demás.
   for (let guard = 0; guard < 50; guard++) {
-    const missing = [...out.matchAll(VAR_RE)].find((m) => KNOWN.has(m[1] ?? '') && !value(m[1]!));
+    const missing = [...out.matchAll(VAR_RE)].find(
+      (m) => KNOWN.has(keyOf(m[1])) && !value(keyOf(m[1])),
+    );
     if (!missing) break;
     out = removeAt(out, missing.index, missing.index + missing[0].length);
   }
   out = tidy(
-    out.replace(VAR_RE, (all, key: string) => (KNOWN.has(key) ? (value(key) ?? '') : all)),
+    out.replace(VAR_RE, (all, raw: string) =>
+      KNOWN.has(keyOf(raw)) ? (value(keyOf(raw)) ?? '') : all,
+    ),
   );
-  // Si al quitar el principio la frase empieza en minúscula, se pone mayúscula.
-  return /^\p{Lu}/u.test(text.trim()) ? out.charAt(0).toUpperCase() + out.slice(1) : out;
+  // Si al quitar el principio la frase empieza en minúscula, se pone mayúscula
+  // (también si el texto empezaba por una variable).
+  return /^(\p{Lu}|\{)/u.test(text.trim()) ? out.charAt(0).toUpperCase() + out.slice(1) : out;
 }
 
 /**

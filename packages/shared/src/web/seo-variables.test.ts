@@ -6,6 +6,7 @@ import {
   fillSeoVariables,
   formatEuroEs,
   hasSeoVariables,
+  unknownSeoVariables,
   openingHoursLineEs,
   ownOrGenerated,
   seoVariablesFor,
@@ -104,6 +105,50 @@ describe('fillSeoVariables', () => {
       expect(out).not.toMatch(/\{(precio_desde|horario|ciudad|local)\}/);
       expect(out).not.toMatch(/\s{2}|\(\s*\)|^[\s,·]|[\s,·]$/);
     }
+  });
+});
+
+describe('fillSeoVariables: casos de la revisión 2', () => {
+  it('admite mayúsculas y espacios dentro de las llaves', () => {
+    expect(fillSeoVariables('Trasteros en {Ciudad} desde { precio_desde }/mes', all)).toBe(
+      'Trasteros en Mislata desde 48,40 €/mes',
+    );
+    expect(hasSeoVariables('{ CIUDAD }')).toBe(true);
+  });
+
+  it('avisa de lo que parece una variable y no lo es', () => {
+    expect(unknownSeoVariables('Trasteros {precio} y {promo} en {ciudad}')).toEqual([
+      '{precio}',
+      '{promo}',
+    ]);
+    expect(unknownSeoVariables('Trasteros en {Ciudad}')).toEqual([]);
+    expect(unknownSeoVariables(null)).toEqual([]);
+  });
+
+  it('una variable sin dato en medio de una frase quita la frase, no deja una rota', () => {
+    expect(fillSeoVariables('Un trastero cuesta {precio_desde} al mes.', none)).toBe('');
+    expect(
+      fillSeoVariables('El centro {local} abre {horario} y cuesta desde {precio_desde}.', none),
+    ).toBe('');
+    expect(
+      fillSeoVariables('Trasteros en Mislata. Un trastero cuesta {precio_desde} al mes.', none),
+    ).toBe('Trasteros en Mislata.');
+    expect(ownOrGenerated('Un trastero cuesta {precio_desde} al mes.', 'Generado', none)).toBe(
+      'Generado',
+    );
+  });
+
+  it('una variable al principio se quita con su separador y el texto empieza en mayúscula', () => {
+    expect(fillSeoVariables('{ciudad}: trasteros baratos', none)).toBe('Trasteros baratos');
+    expect(fillSeoVariables('Trasteros {local}', none)).toBe('Trasteros');
+  });
+
+  it('un tamaño a 0 € no da precio', () => {
+    expect(
+      seoVariablesFor([
+        { name: 'A', city: 'Mislata', unitTypes: [{ available: 2, priceMonthly: 0 }] },
+      ]).precio_desde,
+    ).toBeNull();
   });
 });
 
