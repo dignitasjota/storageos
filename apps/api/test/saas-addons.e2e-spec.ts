@@ -311,6 +311,35 @@ describe('SaaS add-ons (e2e)', () => {
     await adminClient.subscriptionAddon.deleteMany({ where: { slug: 'e2e-autosuspend' } });
   });
 
+  it('catálogo público para la web: precio de hoy, solo activos y sin los internos', async () => {
+    const created = await request(app.getHttpServer()).post('/admin/addons').set(bearer()).send({
+      slug: 'e2e-public-addon',
+      name: 'Complemento público',
+      description: 'Para la web',
+      priceMonthly: 7.5,
+      feature: 'web_premium',
+    });
+    expect(created.status).toBe(201);
+    // Sin sesión: lo lee la web de TrasterOS.
+    const res = await request(app.getHttpServer()).get('/subscription-plans/addons').expect(200);
+    expect(typeof res.body.pricesIncludeVat).toBe('boolean');
+    const addons = res.body.addons as { slug: string; priceMonthly: number; feature: string }[];
+    expect(addons.find((a) => a.slug === 'e2e-public-addon')).toMatchObject({
+      priceMonthly: 7.5,
+      feature: 'web_premium',
+    });
+    // Desactivado: deja de anunciarse.
+    await adminClient.subscriptionAddon.update({
+      where: { slug: 'e2e-public-addon' },
+      data: { isActive: false },
+    });
+    const after = await request(app.getHttpServer()).get('/subscription-plans/addons').expect(200);
+    const slugs = (after.body.addons as { slug: string }[]).map((a) => a.slug);
+    expect(slugs).not.toContain('e2e-public-addon');
+    // Nunca los internos de la plataforma.
+    expect(slugs).not.toContain('addon-extra-units');
+  });
+
   it('sin token de super admin → 401', async () => {
     await request(app.getHttpServer()).get('/admin/addons').expect(401);
   });

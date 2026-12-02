@@ -1,4 +1,8 @@
-import { planLimitsLine, type SubscriptionPlanDto } from '@storageos/shared';
+import {
+  planLimitsLine,
+  type PublicAddonCatalogDto,
+  type SubscriptionPlanDto,
+} from '@storageos/shared';
 
 import { SERVER_API_URL, internalApiHeaders, serverApiTimeout } from '@/lib/server-api';
 
@@ -49,6 +53,25 @@ export async function fetchPublicPlans(): Promise<SubscriptionPlanDto[] | null> 
     });
     if (!res.ok) return null;
     return (await res.json()) as SubscriptionPlanDto[];
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Complementos que se anuncian (panel admin → Complementos), con su precio de
+ * hoy y si llevan IVA. Si el API no responde, el catálogo de serie
+ * (`DEFAULT_SAAS_ADDONS`) y el IVA según el catálogo de planes, si lo hay.
+ */
+export async function fetchPublicAddons(): Promise<PublicAddonCatalogDto | null> {
+  try {
+    const res = await fetch(`${SERVER_API_URL}/v1/subscription-plans/addons`, {
+      headers: internalApiHeaders(),
+      signal: serverApiTimeout(),
+      next: { revalidate: 60 },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as PublicAddonCatalogDto;
   } catch {
     return null;
   }

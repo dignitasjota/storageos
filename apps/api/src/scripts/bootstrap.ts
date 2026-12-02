@@ -121,6 +121,14 @@ const PLANS: Prisma.SubscriptionPlanCreateInput[] = [
   },
 ];
 
+/** ¿Las funciones guardadas son las mismas que las del código (sin mirar el orden)? */
+function sameFeatures(saved: unknown, wanted: readonly string[]): boolean {
+  if (!Array.isArray(saved) || saved.length !== wanted.length) return false;
+  const a = [...saved].map(String).sort();
+  const b = [...wanted].sort();
+  return a.every((v, i) => v === b[i]);
+}
+
 async function main(): Promise<void> {
   const url = process.env.DATABASE_ADMIN_URL ?? process.env.DATABASE_URL;
   if (!url) {
@@ -129,11 +137,21 @@ async function main(): Promise<void> {
   const prisma = new PrismaClient({ datasourceUrl: url });
   try {
     for (const data of PLANS) {
-      await prisma.subscriptionPlan.upsert({
+      // Solo se escribe si cambian las funciones: cada escritura renueva
+      // `updated_at`, que es el `lastmod` de /precios en el sitemap, y un
+      // despliegue sin cambios no debe mover esa fecha (SEO rev. 2, M2).
+      const existing = await prisma.subscriptionPlan.findUnique({
         where: { slug: data.slug },
-        update: { tenantFeatures: data.tenantFeatures as string[] },
-        create: data,
+        select: { tenantFeatures: true },
       });
+      if (!existing) {
+        await prisma.subscriptionPlan.create({ data });
+      } else if (!sameFeatures(existing.tenantFeatures, data.tenantFeatures as string[])) {
+        await prisma.subscriptionPlan.update({
+          where: { slug: data.slug },
+          data: { tenantFeatures: data.tenantFeatures as string[] },
+        });
+      }
     }
     console.info(`[bootstrap] planes OK: ${PLANS.map((p) => p.slug).join(', ')}`);
 

@@ -8621,6 +8621,9 @@ model PlatformWebsite {
   ogImageKey          String?  @map("og_image_key")
   /// Textos de la portada (titular, subtítulo, nota y preguntas); null = los de serie.
   home                Json?
+  /// Último cambio de lo que se ve en la web (no el ID de GA4, ni los códigos
+  /// de verificación, ni el email del formulario): `lastmod` de la portada.
+  contentUpdatedAt    DateTime? @map("content_updated_at") @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("platform_website")

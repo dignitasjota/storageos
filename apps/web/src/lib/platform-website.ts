@@ -22,6 +22,7 @@ const FALLBACK: PlatformWebsiteDto = {
   seo: { ...DEFAULT_PLATFORM_SEO, ogImageUrl: null },
   home: DEFAULT_PLATFORM_HOME_TEXTS,
   updatedAt: null,
+  contentUpdatedAt: null,
   organization: null,
 };
 
@@ -47,6 +48,7 @@ export async function fetchPlatformWebsite(): Promise<PlatformWebsiteDto> {
         seo: { ...FALLBACK.seo, ...(data.seo ?? {}) },
         home: { ...FALLBACK.home, ...(data.home ?? {}) },
         updatedAt: data.updatedAt ?? null,
+        contentUpdatedAt: data.contentUpdatedAt ?? null,
         organization: data.organization ?? null,
       };
     }

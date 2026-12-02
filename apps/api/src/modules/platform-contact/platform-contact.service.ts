@@ -75,6 +75,9 @@ export class PlatformContactService {
         contactShowProfile: input.showProfile,
       },
     });
+    // Enseñar, quitar o cambiar el formulario es un cambio de la portada; el
+    // email de destino no se ve (SEO rev. 2, M2).
+    await this.platform.syncContentUpdatedAt(row);
     return toSettingsDto(updated);
   }
 
