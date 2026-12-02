@@ -75,16 +75,16 @@ describe('Portal del inquilino: mejoras (e2e)', () => {
     const bad = await http()
       .post('/portal/me/unit-change-requests')
       .set(portal)
-      .send({ contractId, targetUnitId: other.unitIds[0], desiredDate: '2026-12-01' });
+      .send({ contractId, targetUnitId: other.unitIds[0], desiredDate: madridToday(30) });
     expect(bad.status).toBe(400);
 
     const ok = await http()
       .post('/portal/me/unit-change-requests')
       .set(portal)
-      .send({ contractId, targetUnitId: fac.unitIds[1], desiredDate: '2026-12-01' })
+      .send({ contractId, targetUnitId: fac.unitIds[1], desiredDate: madridToday(30) })
       .expect(201);
     expect(ok.body.targetUnitCode).toBeTruthy();
-    expect(ok.body.desiredDate).toBe('2026-12-01');
+    expect(ok.body.desiredDate).toBe(madridToday(30));
 
     const staff = await http().get('/unit-change-requests').set(auth).expect(200);
     const row = (staff.body as { id: string; targetUnitId: string | null }[]).find(
