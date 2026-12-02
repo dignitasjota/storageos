@@ -1378,7 +1378,11 @@ export class TenantSettingsService {
         action: 'tenant.web_settings.changed',
         entityType: 'Tenant',
         entityId: args.tenantId,
-        changes: data as unknown as Prisma.InputJsonValue,
+        // Qué títulos de SEO se tocaron (SEO Avanzado propone la actuación en su página).
+        changes: {
+          ...data,
+          ...(input.seo !== undefined ? { webSeoFields: Object.keys(input.seo) } : {}),
+        } as unknown as Prisma.InputJsonValue,
         ipAddress: args.meta.ipAddress ?? null,
         userAgent: args.meta.userAgent ?? null,
       });

@@ -134,15 +134,106 @@ describe('anotaciones propuestas desde el registro de actividad', () => {
       }),
     ).toBeNull();
   });
-  it('un cambio de dirección es una redirección con las dos', () => {
+  it('un cambio de dirección de una zona lleva sus direcciones reales y no es una redirección', () => {
     const p = proposalFromAudit({
       id: 'a6',
       action: 'area_page.slug_changed',
       occurredAt: at,
       entityId: null,
-      changes: { name: 'Mislata', slug: { from: 'mislata', to: 'trasteros-mislata' } },
+      changes: { name: 'Mislata', slug: { from: 'mislata', to: 'mislata-centro' } },
     });
-    expect(p).toMatchObject({ type: 'redirect', urls: ['/mislata', '/trasteros-mislata'] });
+    expect(p).toMatchObject({
+      type: 'other',
+      urls: ['/trasteros-en-mislata', '/trasteros-en-mislata-centro'],
+    });
+  });
+  it('una zona publicada lleva /trasteros-en-<slug> (no la ficha del local)', () => {
+    const created = proposalFromAudit({
+      id: 'a7',
+      action: 'area_page.created',
+      occurredAt: at,
+      entityId: 'z1',
+      changes: { name: 'Mislata', slug: 'mislata', isPublished: true },
+    });
+    expect(created?.urls).toEqual(['/trasteros-en-mislata']);
+    // Publicar desde «editar» no trae la dirección: se toma la de hoy.
+    const published = proposalFromAudit(
+      {
+        id: 'a8',
+        action: 'area_page.published',
+        occurredAt: at,
+        entityId: 'z1',
+        changes: { name: 'Mislata', isPublished: true },
+      },
+      { path: '/trasteros-en-mislata', published: true },
+    );
+    expect(published?.urls).toEqual(['/trasteros-en-mislata']);
+    const blog = proposalFromAudit(
+      {
+        id: 'a9',
+        action: 'blog_post.published',
+        occurredAt: at,
+        entityId: 'b1',
+        changes: { title: 'x', isPublished: true },
+      },
+      { path: '/blog/x', published: true },
+    );
+    expect(blog?.urls).toEqual(['/blog/x']);
+  });
+  it('el título de un borrador no se propone', () => {
+    expect(
+      proposalFromAudit(
+        {
+          id: 'a10',
+          action: 'blog_post.seo_changed',
+          occurredAt: at,
+          entityId: 'b2',
+          changes: { title: 'x', seo: { slug: 'x' } },
+        },
+        { path: '/blog/x', published: false },
+      ),
+    ).toBeNull();
+  });
+  it('el título de /precios o /contacto apunta a esa página', () => {
+    const p = proposalFromAudit({
+      id: 'a11',
+      action: 'tenant.web_settings.changed',
+      occurredAt: at,
+      entityId: null,
+      changes: {
+        webSeo: { pricesTitle: 'x' },
+        webSeoFields: ['pricesTitle', 'contactDescription'],
+      },
+    });
+    expect(p?.urls).toEqual(['/precios', '/contacto']);
+  });
+  it('indexación, página de ciudad y dirección del local se proponen', () => {
+    const idx = proposalFromAudit({
+      id: 'a12',
+      action: 'admin.tenant.web_indexing_changed',
+      occurredAt: at,
+      entityId: null,
+      changes: { from: 'noindex', to: 'index' },
+    });
+    expect(idx).toMatchObject({ type: 'noindex', urls: [] });
+    const fac = proposalFromAudit({
+      id: 'a13',
+      action: 'facility.updated',
+      occurredAt: at,
+      entityId: 'f1',
+      changes: { name: 'Mislata', publicSlug: 'mislata-2' },
+    });
+    expect(fac).toMatchObject({ type: 'redirect', urls: ['/mislata-2'] });
+    // Guardar el local sin cambiar su dirección no propone nada.
+    expect(
+      proposalFromAudit({
+        id: 'a14',
+        action: 'facility.updated',
+        occurredAt: at,
+        entityId: 'f1',
+        changes: { name: 'Mislata', seoTitle: 'x' },
+      }),
+    ).toBeNull();
   });
 });
 
