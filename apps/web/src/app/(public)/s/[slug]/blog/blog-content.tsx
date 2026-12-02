@@ -7,6 +7,8 @@ import {
   splitBlogContent,
   BLOG_WIDGET_LABELS,
   type BlogCalloutKind,
+  type BlogEndCta,
+  type PublicBlogCouponDto,
   type BlogComparisonColumn,
   type BlogFaqItem,
   type BlogHeading,
@@ -33,6 +35,14 @@ import { softAccent, themeFor, type PromoTheme } from '../promo/promo-theme';
 import { resolveSiteHref, type SiteLinkContext } from '../site-links';
 import { StorageCalculator } from '../storage-calculator';
 
+import {
+  BlogCtaBlockView,
+  BlogEndCtaView,
+  trackBlogCta,
+  type BlogCtaContext,
+  type BlogCtaPost,
+} from './blog-cta';
+
 import type { PublicLandingDto } from '@storageos/shared';
 
 import { MarkdownView } from '@/components/public/markdown-view';
@@ -49,6 +59,9 @@ export function BlogContent({
   brandColor,
   landing,
   showToc = false,
+  post = null,
+  coupons = null,
+  endCta = null,
 }: {
   markdown: string;
   ctx: SiteLinkContext;
@@ -56,6 +69,12 @@ export function BlogContent({
   landing: PublicLandingDto | null;
   /** Índice «En este artículo» al principio (con `BLOG_TOC_MIN_H2` subtítulos o más). */
   showToc?: boolean;
+  /** La entrada (para medir sus clics y su formulario); sin ella, vista previa. */
+  post?: BlogCtaPost | null;
+  /** Cupones que se pueden usar (los demás no salen); null en la vista previa. */
+  coupons?: PublicBlogCouponDto[] | null;
+  /** Llamada a la acción del final (ajuste del blog); no sale si la entrada ya acaba en una tarjeta. */
+  endCta?: BlogEndCta | null;
 }) {
   const theme = themeFor(ctx.webTemplate, brandColor);
   const blocks = splitBlogContent(markdown);
@@ -68,6 +87,8 @@ export function BlogContent({
   const resolve = (href: string) =>
     resolveSiteHref(href, landing ? { ...ctx, site: landing } : ctx);
   const siteOrigin = ctx.customDomain ? `https://${ctx.customDomain}` : null;
+  const cta: BlogCtaContext = { ctx, theme, landing, post, coupons, resolve, siteOrigin };
+  const endsWithCard = blocks[blocks.length - 1]?.type === 'cta_card';
   return (
     <div className="space-y-6">
       {withToc && <BlogToc headings={toc} theme={theme} />}
@@ -117,6 +138,7 @@ export function BlogContent({
             <div key={i}>
               <Link
                 href={href}
+                onClick={() => trackBlogCta(cta, 'button', block.href)}
                 {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
                 className={`inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-90 ${theme.button} ${theme.upper ? 'uppercase tracking-wide' : ''}`}
                 style={{ backgroundColor: theme.accent }}
@@ -126,6 +148,15 @@ export function BlogContent({
               </Link>
             </div>
           );
+        }
+        if (
+          block.type === 'cta_card' ||
+          block.type === 'book_size' ||
+          block.type === 'coupon' ||
+          block.type === 'contact' ||
+          block.type === 'lead_form'
+        ) {
+          return <BlogCtaBlockView key={i} block={block} c={cta} />;
         }
         if (block.type === 'comparison') {
           return <BlogComparison key={i} columns={block.columns} />;
@@ -147,6 +178,7 @@ export function BlogContent({
           </div>
         );
       })}
+      {endCta && !endsWithCard && <BlogEndCtaView cta={endCta} c={cta} />}
     </div>
   );
 }

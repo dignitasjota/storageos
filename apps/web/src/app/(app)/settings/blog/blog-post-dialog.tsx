@@ -27,6 +27,7 @@ import {
   ImagePlus,
   Link2,
   Loader2,
+  Megaphone,
   MessageSquareWarning,
   MousePointerClick,
   Puzzle,
@@ -39,6 +40,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { BlogAiDraft } from './blog-ai-draft';
+import { BLOG_CTA_MENU, InsertCtaDialog, type BlogCtaKind } from './blog-cta-dialogs';
 import { BlogFormatToolbar } from './blog-format-toolbar';
 import {
   InsertCalloutDialog,
@@ -84,6 +86,7 @@ import {
 import { inlineEdit, lineEdit, type EditorEdit } from '@/lib/blog/editor-format';
 import {
   useBlogPosts,
+  useBlogSettings,
   useCreateBlogPost,
   useSetBlogPostCover,
   useUpdateBlogPost,
@@ -141,6 +144,7 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
   const setCover = useSetBlogPostCover();
   const uploadCover = useUploadBlogCover();
   const uploadImage = useUploadBlogImage();
+  const blogSettings = useBlogSettings();
   const fileRef = useRef<HTMLInputElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const uploadSeq = useRef(0);
@@ -175,6 +179,7 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
   const [videoOpen, setVideoOpen] = useState(false);
   const [faqOpen, setFaqOpen] = useState(false);
   const [callout, setCallout] = useState<{ text: string } | null>(null);
+  const [ctaKind, setCtaKind] = useState<BlogCtaKind | null>(null);
   // Imágenes arrastradas o pegadas: cuántas se están subiendo y cuáles faltan por describir.
   const [uploading, setUploading] = useState(0);
   const [altQueue, setAltQueue] = useState<string[]>([]);
@@ -709,6 +714,25 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button type="button" variant="outline" size="sm">
+                      <Megaphone className="mr-1 h-4 w-4" /> Llamada a la acción
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    {BLOG_CTA_MENU.map((item) => (
+                      <DropdownMenuItem
+                        key={item.kind}
+                        onSelect={() => setCtaKind(item.kind)}
+                        className="flex-col items-start gap-0"
+                      >
+                        <span>{item.label}</span>
+                        <span className="text-xs text-muted-foreground">{item.hint}</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" variant="outline" size="sm">
                       <Puzzle className="mr-1 h-4 w-4" /> Widget
                     </Button>
                   </DropdownMenuTrigger>
@@ -941,6 +965,7 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
                     brandColor={me.data?.tenant.brandColor ?? null}
                     landing={null}
                     showToc={showToc}
+                    endCta={blogSettings.data?.endCta ?? null}
                   />
                 </NextIntlClientProvider>
               ) : (
@@ -992,6 +1017,16 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
               if (!o) setAltQueue((q) => q.slice(1));
             }}
             onInsert={(markdown) => describeImage(altQueue[0]!, markdown)}
+          />
+        )}
+        {ctaKind && (
+          <InsertCtaDialog
+            key={ctaKind}
+            kind={ctaKind}
+            open
+            currentPostId={current?.id}
+            onOpenChange={(o) => !o && setCtaKind(null)}
+            onInsert={(markdown) => insertText(markdown, true)}
           />
         )}
         {videoOpen && (

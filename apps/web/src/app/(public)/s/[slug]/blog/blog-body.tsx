@@ -19,9 +19,12 @@ import {
   intlLocaleFor,
   type PublicWebLocale,
 } from '../i18n/messages';
+import { themeFor } from '../promo/promo-theme';
+import { resolveSiteHref } from '../site-links';
 import { siteUrl } from '../site-url';
 
 import { BlogContent } from './blog-content';
+import { BlogMobileBar } from './blog-cta';
 
 import type {
   PublicBlogFacilityLinkDto,
@@ -366,8 +369,15 @@ export function BlogPostBody({
     (b) => b.type === 'widget' && b.widget === 'locales',
   );
 
+  const ctx = {
+    tenantSlug: slug,
+    locale,
+    customDomain: data.customDomain,
+    webTemplate: data.webTemplate,
+  };
+  const settings = data.blogSettings ?? null;
   return (
-    <article className="mx-auto max-w-3xl px-4 py-10 sm:py-14">
+    <article id="blog-post" className="mx-auto max-w-3xl px-4 py-10 sm:py-14">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }} />
 
       <Link
@@ -404,15 +414,13 @@ export function BlogPostBody({
       <div className="mt-8">
         <BlogContent
           markdown={p.contentMarkdown}
-          ctx={{
-            tenantSlug: slug,
-            locale,
-            customDomain: data.customDomain,
-            webTemplate: data.webTemplate,
-          }}
+          ctx={ctx}
           brandColor={data.brandColor}
           landing={landing}
           showToc={p.showToc ?? true}
+          post={{ slug: p.slug, title: p.title }}
+          coupons={data.coupons ?? []}
+          endCta={settings?.endCta ?? null}
         />
       </div>
 
@@ -422,6 +430,22 @@ export function BlogPostBody({
         locale={locale}
         customDomain={data.customDomain}
       />
+
+      {settings?.mobileBar && (
+        <BlogMobileBar
+          articleId="blog-post"
+          cookieBanner={!!data.googleAnalyticsId}
+          c={{
+            ctx,
+            theme: themeFor(data.webTemplate, data.brandColor),
+            landing,
+            post: { slug: p.slug, title: p.title },
+            coupons: data.coupons ?? [],
+            resolve: (href) => resolveSiteHref(href, landing ? { ...ctx, site: landing } : ctx),
+            siteOrigin: data.customDomain ? `https://${data.customDomain}` : null,
+          }}
+        />
+      )}
 
       {/* Si el post ya lleva el widget de locales, no se repite al final. */}
       {!hasLocalesWidget && (

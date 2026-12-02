@@ -106,7 +106,7 @@ function useWebTargets(currentPostId: string | undefined): TargetGroup[] {
 }
 
 /** Destino de un enlace o botón: una página de tu web o una dirección externa. */
-function TargetPicker({
+export function TargetPicker({
   currentPostId,
   value,
   onChange,

@@ -90,6 +90,30 @@ export function recordVisit(slug: string): void {
   }
 }
 
+/**
+ * Clic en una llamada a la acción de una entrada del blog: si la visita no
+ * traía origen (entró directo o navegando por la web), la entrada pasa a ser
+ * su origen (`blog` / `cta` / `blog-<entrada>`), así la reserva o el contacto
+ * que salgan de aquí se le atribuyen. Un origen que ya hubiera (Google, un
+ * anuncio, Instagram…) no se pisa.
+ */
+export function recordBlogOrigin(slug: string, campaign: string): void {
+  if (typeof window === 'undefined' || !measurementAllowed(slug)) return;
+  if (read(slug)) return;
+  const stored: StoredSource = {
+    source: 'blog',
+    medium: 'cta',
+    campaign,
+    landing: window.location.pathname,
+    at: Date.now(),
+  };
+  try {
+    window.localStorage.setItem(key(slug), JSON.stringify(stored));
+  } catch {
+    /* sin almacenamiento: no se guarda */
+  }
+}
+
 const clickKey = (slug: string) => `storageos.adclick.${slug}`;
 const CLICK_PARAMS = ['gclid', 'gbraid', 'wbraid', 'fbclid'] as const;
 
