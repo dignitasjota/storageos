@@ -452,7 +452,8 @@ describe('SEO Avanzado: mejoras (e2e)', () => {
       .send({ method: 'domain.kwcount.seo' });
     expect(res.status).toBe(400);
     // Sin la casilla «Autorizo gastar hasta N créditos», ni se mira la conexión.
-    expect(res.body.code).toBe('validation_failed');
+    expect(res.body.details).toBeTruthy();
+    expect(res.body.code).toBeUndefined();
     const unready = await http()
       .post('/admin/seo/sistrix/api/probe')
       .set(asSuper())
