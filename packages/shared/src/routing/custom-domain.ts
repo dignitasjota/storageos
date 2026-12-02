@@ -10,6 +10,9 @@
  *    la marca del cliente → 308 al dominio de la plataforma (el middleware
  *    antepone `https://<plataforma>`).
  *  - `next`: pasa tal cual (assets, portal, firma, pago, la propia landing).
+ *    Solo lo que está en esta lista: cualquier otra ruta se reescribe a una
+ *    dirección del negocio que no existe (su 404), nunca a una página de la
+ *    plataforma.
  *
  * `opts.externalSite`: el tenant sirve su web PROPIA (alojada fuera de la
  * plataforma) vía proxy inverso en `/tenant-site/<slug>/<path>` — ver
@@ -234,7 +237,7 @@ export function resolveCustomDomainRoute(
     if (rest.length === 2 && rest[0] === 'blog') {
       return { action: 'rewrite', path: `${base}/blog/${rest[1]}` };
     }
-    return { action: 'next' };
+    return notFoundInTenantSite(pathname, slug);
   }
 
   // Raíz → landing del tenant.
@@ -254,6 +257,17 @@ export function resolveCustomDomainRoute(
     return { action: 'rewrite', path: `/s/${slug}/blog/${segments[1]}` };
   }
 
-  // Cualquier otra cosa: pasa tal cual (Next resolverá o dará 404).
-  return { action: 'next' };
+  // Cualquier otra cosa no es de la web del negocio: 404 del negocio. Antes
+  // pasaba tal cual y se servían páginas de TrasterOS (`/funcionalidades/…`,
+  // `/soluciones/…`, `/tenant-site/…`) bajo el dominio del cliente.
+  return notFoundInTenantSite(pathname, slug);
+}
+
+/**
+ * Ruta que no existe dentro de la web del negocio: Next responde su 404 (la
+ * del negocio, porque la petición lleva su cabecera), sin pintar nada de la
+ * plataforma.
+ */
+function notFoundInTenantSite(pathname: string, slug: string): CustomDomainRoute {
+  return { action: 'rewrite', path: `/s/${slug}${pathname}` };
 }
