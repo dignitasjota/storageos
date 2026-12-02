@@ -3,6 +3,7 @@
  * negocio y de cada local + disponibilidad, para una página SEO indexable.
  */
 import type { PromotionDiscountTypeValue } from '../billing';
+import type { BlogSettingsDto, PublicBlogCouponDto } from '../blog/cta';
 import type { OpeningException, OpeningHours } from '../facilities';
 import type { WebContent, WebSeo } from '../web';
 import type { PublicAggregateRatingDto } from '../web/aggregate-rating';
@@ -315,6 +316,10 @@ export interface PublicBlogPostDto {
   timezone: string;
   /** «Te puede interesar»: las elegidas a mano o, sin ninguna, las últimas. */
   related: PublicBlogPostSummaryDto[];
+  /** Llamada a la acción final y barra del móvil (faltan si el API es anterior). */
+  blogSettings?: BlogSettingsDto;
+  /** Cupones de la entrada que se pueden usar ahora (los demás no se enseñan). */
+  coupons?: PublicBlogCouponDto[];
   facilities: PublicBlogFacilityLinkDto[];
 }
 

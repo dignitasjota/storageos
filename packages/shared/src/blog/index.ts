@@ -112,6 +112,7 @@ export const SetBlogPostCoverSchema = z.object({
 export type SetBlogPostCoverInput = z.infer<typeof SetBlogPostCoverSchema>;
 
 export * from './content';
+export * from './cta';
 export * from './draft';
 export * from './meta';
 export * from './toc';
