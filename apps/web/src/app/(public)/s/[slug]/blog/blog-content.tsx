@@ -6,24 +6,12 @@ import {
   demoteBlogH1,
   splitBlogContent,
   BLOG_WIDGET_LABELS,
-  type BlogCalloutKind,
   type BlogEndCta,
   type PublicBlogCouponDto,
-  type BlogComparisonColumn,
-  type BlogFaqItem,
-  type BlogHeading,
   type BlogWidget,
   tenantSizeParams,
 } from '@storageos/shared';
-import {
-  AlertTriangle,
-  ArrowRight,
-  ChevronDown,
-  Lightbulb,
-  ListOrdered,
-  MapPin,
-  Tag,
-} from 'lucide-react';
+import { ArrowRight, MapPin } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 
@@ -31,7 +19,7 @@ import { facilityPageHref } from '../facility-links';
 import { trackEvent } from '../google-analytics';
 import { bookHrefFor, type PublicWebLocale } from '../i18n/messages';
 import { formatPrice, grossPrice, pricedTypes } from '../price-format';
-import { softAccent, themeFor, type PromoTheme } from '../promo/promo-theme';
+import { themeFor } from '../promo/promo-theme';
 import { resolveSiteHref, type SiteLinkContext } from '../site-links';
 import { webBaseUrl } from '../site-url';
 import { StorageCalculator } from '../storage-calculator';
@@ -46,6 +34,14 @@ import {
 
 import type { PublicLandingDto } from '@storageos/shared';
 
+import {
+  BlogCallout,
+  BlogComparison,
+  BlogFaq,
+  BlogToc,
+  BlogVideo,
+  type BlogBlockLabels,
+} from '@/components/blog/blog-blocks';
 import { MarkdownView } from '@/components/public/markdown-view';
 
 /**
@@ -77,7 +73,15 @@ export function BlogContent({
   /** Llamada a la acción del final (ajuste del blog); no sale si la entrada ya acaba en una tarjeta. */
   endCta?: BlogEndCta | null;
 }) {
+  const t = useTranslations('publicWeb.blog');
   const theme = themeFor(ctx.webTemplate, brandColor);
+  const labels: BlogBlockLabels = {
+    tocTitle: t('tocTitle'),
+    videoTitle: (provider) => t('videoTitle', { provider }),
+    calloutTip: t('calloutTip'),
+    calloutWarning: t('calloutWarning'),
+    calloutOffer: t('calloutOffer'),
+  };
   const blocks = splitBlogContent(markdown);
   // Los `id` de los subtítulos son los mismos en el texto y en el índice.
   const headings = blogHeadingsByBlock(markdown);
@@ -90,10 +94,13 @@ export function BlogContent({
   // Origen de la web en su host (dominio propio o subdominio), o null en `/s/<slug>`.
   const siteOrigin = ctx.customDomain ? webBaseUrl(ctx.tenantSlug, ctx.customDomain) : null;
   const cta: BlogCtaContext = { ctx, theme, landing, post, coupons, resolve, siteOrigin };
+  const renderMarkdown = (text: string) => (
+    <MarkdownView content={text} resolveHref={resolve} siteOrigin={siteOrigin} />
+  );
   const endsWithCard = blocks[blocks.length - 1]?.type === 'cta_card';
   return (
     <div className="space-y-6">
-      {withToc && <BlogToc headings={toc} theme={theme} />}
+      {withToc && <BlogToc headings={toc} theme={theme} labels={labels} />}
       {blocks.map((block, i) => {
         if (block.type === 'markdown') {
           return (
@@ -108,17 +115,11 @@ export function BlogContent({
           );
         }
         if (block.type === 'video') {
-          return <BlogVideo key={i} embedUrl={block.embedUrl} theme={theme} />;
+          return <BlogVideo key={i} embedUrl={block.embedUrl} theme={theme} labels={labels} />;
         }
         if (block.type === 'faq') {
           return (
-            <BlogFaq
-              key={i}
-              items={block.items}
-              theme={theme}
-              resolve={resolve}
-              siteOrigin={siteOrigin}
-            />
+            <BlogFaq key={i} items={block.items} theme={theme} renderMarkdown={renderMarkdown} />
           );
         }
         if (block.type === 'callout') {
@@ -128,8 +129,8 @@ export function BlogContent({
               kind={block.kind}
               text={block.text}
               theme={theme}
-              resolve={resolve}
-              siteOrigin={siteOrigin}
+              labels={labels}
+              renderMarkdown={renderMarkdown}
             />
           );
         }
@@ -163,6 +164,8 @@ export function BlogContent({
         if (block.type === 'comparison') {
           return <BlogComparison key={i} columns={block.columns} />;
         }
+        // Los bloques del blog de trasteros.pro no salen en la web de un negocio.
+        if (block.type === 'platform_widget' || block.type === 'signup') return null;
         return landing ? (
           <BlogWidgetView
             key={i}
@@ -339,212 +342,5 @@ function BlogUnitTypes({
         );
       })}
     </ul>
-  );
-}
-
-/** Columnas de la rejilla según cuántas haya (en el móvil, 2 o 1 por fila). */
-const COMPARISON_GRID: Record<number, string> = {
-  2: 'grid-cols-2',
-  3: 'grid-cols-1 sm:grid-cols-3',
-  4: 'grid-cols-2 sm:grid-cols-4',
-};
-
-/**
- * Comparativa dentro de un post: una celda por columna con su imagen, el título
- * (h3) y el subtítulo (h4). El texto alternativo de la imagen es el título.
- */
-function BlogComparison({ columns }: { columns: BlogComparisonColumn[] }) {
-  return (
-    <div
-      className={`grid gap-px overflow-hidden rounded-md border bg-border ${
-        COMPARISON_GRID[columns.length] ?? 'grid-cols-2'
-      }`}
-    >
-      {columns.map((c, i) => (
-        <div key={i} className="flex flex-col bg-background">
-          {c.imageUrl ? (
-            // Imágenes del tenant o de fuera (https): sin optimizar con next/image.
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={c.imageUrl}
-              alt={c.title}
-              loading="lazy"
-              className="aspect-[4/3] w-full object-cover"
-            />
-          ) : null}
-          <div className="space-y-1 p-3 text-center">
-            <h3 className="text-base font-semibold text-foreground">{c.title}</h3>
-            {c.subtitle && <h4 className="text-sm text-muted-foreground">{c.subtitle}</h4>}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/**
- * «En este artículo»: enlaces a los subtítulos. En el móvil va plegado (un
- * desplegable); en pantallas grandes, abierto.
- */
-function BlogToc({ headings, theme }: { headings: BlogHeading[]; theme: PromoTheme }) {
-  const t = useTranslations('publicWeb.blog');
-  const list = (
-    <ol className="mt-3 space-y-1.5 text-sm">
-      {headings.map((h) => (
-        <li key={h.id} className={h.level === 3 ? 'pl-4' : ''}>
-          <a
-            href={`#${h.id}`}
-            className={`underline-offset-2 hover:underline ${
-              h.level === 3 ? 'text-muted-foreground' : 'font-medium text-foreground'
-            }`}
-          >
-            {h.text}
-          </a>
-        </li>
-      ))}
-    </ol>
-  );
-  const box = `border bg-muted/30 p-4 ${theme.radius}`;
-  const title = (
-    <span
-      className={`flex items-center gap-2 text-sm font-semibold text-foreground ${
-        theme.upper ? 'uppercase tracking-wide' : ''
-      }`}
-    >
-      <ListOrdered className="h-4 w-4" style={{ color: theme.accent }} aria-hidden />
-      {t('tocTitle')}
-    </span>
-  );
-  return (
-    <>
-      <details className={`group md:hidden ${box}`}>
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
-          {title}
-          <ChevronDown
-            className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180"
-            aria-hidden
-          />
-        </summary>
-        <nav aria-label={t('tocTitle')}>{list}</nav>
-      </details>
-      <nav aria-label={t('tocTitle')} className={`hidden md:block ${box}`}>
-        {title}
-        {list}
-      </nav>
-    </>
-  );
-}
-
-/** Vídeo de YouTube o Vimeo (la dirección ya pasó por `toEmbedVideoUrl`). */
-function BlogVideo({ embedUrl, theme }: { embedUrl: string; theme: PromoTheme }) {
-  const t = useTranslations('publicWeb.blog');
-  const provider = embedUrl.includes('vimeo.com') ? 'Vimeo' : 'YouTube';
-  return (
-    <div className={`relative aspect-video w-full overflow-hidden bg-muted ${theme.radius}`}>
-      <iframe
-        src={embedUrl}
-        title={t('videoTitle', { provider })}
-        loading="lazy"
-        allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-        referrerPolicy="strict-origin-when-cross-origin"
-        allowFullScreen
-        className="absolute inset-0 h-full w-full border-0"
-      />
-    </div>
-  );
-}
-
-/** Preguntas frecuentes de la entrada: un desplegable por pregunta. */
-function BlogFaq({
-  items,
-  theme,
-  resolve,
-  siteOrigin,
-}: {
-  items: BlogFaqItem[];
-  theme: PromoTheme;
-  resolve: (href: string) => string;
-  siteOrigin: string | null;
-}) {
-  return (
-    <div className={`divide-y overflow-hidden border ${theme.radius}`}>
-      {items.map((item, i) => (
-        <details key={i} className="group bg-background">
-          <summary className="flex cursor-pointer list-none items-start justify-between gap-3 px-4 py-3 text-sm font-semibold text-foreground hover:bg-muted/40 [&::-webkit-details-marker]:hidden">
-            <span>{item.question}</span>
-            <ChevronDown
-              className="mt-0.5 h-4 w-4 shrink-0 transition-transform group-open:rotate-180"
-              style={{ color: theme.accent }}
-              aria-hidden
-            />
-          </summary>
-          <div className="px-4 pb-4">
-            <MarkdownView content={item.answer} resolveHref={resolve} siteOrigin={siteOrigin} />
-          </div>
-        </details>
-      ))}
-    </div>
-  );
-}
-
-const CALLOUT_STYLE: Record<
-  Exclude<BlogCalloutKind, 'oferta'>,
-  { box: string; icon: string; Icon: typeof Lightbulb }
-> = {
-  consejo: {
-    box: 'border-emerald-600 bg-emerald-50 dark:border-emerald-500 dark:bg-emerald-950/40',
-    icon: 'text-emerald-700 dark:text-emerald-300',
-    Icon: Lightbulb,
-  },
-  aviso: {
-    box: 'border-amber-500 bg-amber-50 dark:border-amber-400 dark:bg-amber-950/40',
-    icon: 'text-amber-700 dark:text-amber-300',
-    Icon: AlertTriangle,
-  },
-};
-
-const CALLOUT_LABEL_KEY = {
-  consejo: 'calloutTip',
-  aviso: 'calloutWarning',
-  oferta: 'calloutOffer',
-} as const;
-
-/** Recuadro destacado: consejo (verde), aviso (ámbar) u oferta (color de la marca). */
-function BlogCallout({
-  kind,
-  text,
-  theme,
-  resolve,
-  siteOrigin,
-}: {
-  kind: BlogCalloutKind;
-  text: string;
-  theme: PromoTheme;
-  resolve: (href: string) => string;
-  siteOrigin: string | null;
-}) {
-  const t = useTranslations('publicWeb.blog');
-  const style = kind === 'oferta' ? null : CALLOUT_STYLE[kind];
-  const Icon = style?.Icon ?? Tag;
-  return (
-    <aside
-      role="note"
-      className={`border-l-4 p-4 ${theme.radius === 'rounded-none' ? '' : 'rounded-r-lg'} ${
-        style?.box ?? ''
-      }`}
-      style={
-        style ? undefined : { borderColor: theme.accent, backgroundColor: softAccent(theme, 0.1) }
-      }
-    >
-      <p
-        className={`mb-2 flex items-center gap-2 text-sm font-semibold ${style?.icon ?? 'text-foreground'} ${
-          theme.upper ? 'uppercase tracking-wide' : ''
-        }`}
-      >
-        <Icon className="h-4 w-4" style={style ? undefined : { color: theme.accent }} aria-hidden />
-        {t(CALLOUT_LABEL_KEY[kind])}
-      </p>
-      <MarkdownView content={text} resolveHref={resolve} siteOrigin={siteOrigin} />
-    </aside>
   );
 }

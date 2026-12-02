@@ -9,7 +9,9 @@ import { redactSecretPaths } from './secret-paths';
  */
 export type PlatformEvent =
   /** Formulario de contacto, de demo o informe de la calculadora enviado. */
-  | { name: 'generate_lead'; form: 'contact' | 'demo' | 'calculator'; place?: string }
+  | { name: 'generate_lead'; form: 'contact' | 'demo' | 'calculator' | 'blog'; place?: string }
+  /** Clic en una llamada a la acción de una entrada del blog de trasteros.pro. */
+  | { name: 'blog_cta_click'; postSlug: string; ctaType: string; destination: string }
   /** Cuenta creada (falta verificar el correo). */
   | { name: 'sign_up'; method: 'email'; plan?: string }
   /** Correo de la cuenta verificado. */
@@ -62,6 +64,11 @@ export function platformEventParams(
       put('plan', event.plan);
       break;
     case 'email_verified':
+      break;
+    case 'blog_cta_click':
+      put('post_slug', event.postSlug);
+      put('cta_type', event.ctaType);
+      put('destination', event.destination);
       break;
   }
   if (page.href) params.page_location = cleanPageUrl(page.href);

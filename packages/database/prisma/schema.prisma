@@ -8655,6 +8655,8 @@ model PlatformWebsite {
   ogImageKey          String?  @map("og_image_key")
   /// Textos de la portada (titular, subtítulo, nota y preguntas); null = los de serie.
   home                Json?
+  /// Blog: tarjeta del final de las entradas y barra del móvil (null = los de por defecto).
+  blogSettings        Json?    @map("blog_settings")
   /// Clave secreta de Measurement Protocol del GA4 de trasteros.pro (cifrada).
   ga4ApiSecretEncrypted String? @map("ga4_api_secret_encrypted")
   /// Último cambio de lo que se ve en la web (no el ID de GA4, ni los códigos
@@ -9162,12 +9164,29 @@ model PlatformBlogPost {
   categories      String[]  @default([])
   /// Publicación programada (sigue en borrador hasta entonces); null = sin programar.
   publishAt       DateTime? @map("publish_at") @db.Timestamptz(6)
+  /// Índice «En este artículo» al principio (si la entrada tiene 3 subtítulos o más).
+  showToc         Boolean   @default(true) @map("show_toc")
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   slugRedirects   PlatformBlogSlugRedirect[]
+  ctaClicks       PlatformBlogCtaClick[]
 
   @@index([isPublished, publishedAt(sort: Desc)], map: "platform_blog_posts_published_idx")
   @@map("platform_blog_posts")
+}
+
+/// Clics en las llamadas a la acción de una entrada del blog de TrasterOS, por
+/// día (solo el recuento, sin datos personales). Global (sin tenant).
+model PlatformBlogCtaClick {
+  postId String   @map("post_id") @db.Uuid
+  day    DateTime @db.Date
+  clicks Int      @default(0)
+
+  post PlatformBlogPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@id([postId, day])
+  @@index([day])
+  @@map("platform_blog_cta_clicks")
 }
 
 /// Direcciones antiguas de una entrada del blog de TrasterOS: al cambiar la

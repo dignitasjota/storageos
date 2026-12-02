@@ -4,7 +4,10 @@ import { blogCategorySlug } from '../blog/meta';
 
 import {
   CreatePlatformBlogPostSchema,
+  DEFAULT_PLATFORM_BLOG_SETTINGS,
+  PlatformBlogSettingsSchema,
   blogUpdatedDate,
+  parsePlatformBlogSettings,
   filterPlatformBlogByCategory,
   platformBlogCategories,
   platformBlogSitemapUrls,
@@ -97,5 +100,45 @@ describe('categorías del blog de TrasterOS', () => {
     expect(CreatePlatformBlogPostSchema.safeParse({ ...base, publishAt: 'mañana' }).success).toBe(
       false,
     );
+  });
+});
+
+describe('ajustes del blog de trasteros.pro', () => {
+  it('por defecto: tarjeta final al registro y la barra del móvil apagada', () => {
+    expect(parsePlatformBlogSettings(null)).toEqual(DEFAULT_PLATFORM_BLOG_SETTINGS);
+    expect(DEFAULT_PLATFORM_BLOG_SETTINGS.endCta).toMatchObject({
+      enabled: true,
+      title: 'Prueba TrasterOS 30 días gratis',
+      href: '/register',
+    });
+    expect(DEFAULT_PLATFORM_BLOG_SETTINGS.mobileBar).toBe(false);
+  });
+
+  it('completa lo que falta y descarta lo que no vale', () => {
+    expect(parsePlatformBlogSettings({ mobileBar: true }).mobileBar).toBe(true);
+    // Un destino del blog del negocio (`web:`) no vale aquí: vuelve el de por defecto.
+    expect(parsePlatformBlogSettings({ endCta: { href: 'web:reservar' } }).endCta.href).toBe(
+      '/register',
+    );
+    expect(
+      parsePlatformBlogSettings({ endCta: { href: '/precios', title: 'Ver precios' } }).endCta,
+    ).toMatchObject({ href: '/precios', title: 'Ver precios' });
+  });
+
+  it('el esquema solo admite rutas de la web o https', () => {
+    const base = DEFAULT_PLATFORM_BLOG_SETTINGS;
+    expect(PlatformBlogSettingsSchema.safeParse(base).success).toBe(true);
+    for (const href of ['//otra.web', 'javascript:alert(1)', 'web:reservar']) {
+      expect(
+        PlatformBlogSettingsSchema.safeParse({ ...base, endCta: { ...base.endCta, href } }).success,
+      ).toBe(false);
+    }
+  });
+
+  it('showToc es opcional al crear', () => {
+    expect(
+      CreatePlatformBlogPostSchema.safeParse({ title: 'T', contentMarkdown: 'x', showToc: false })
+        .success,
+    ).toBe(true);
   });
 });

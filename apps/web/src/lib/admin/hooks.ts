@@ -6,6 +6,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 
+import { compressImage } from '../images/compress';
 import { liveRefetchInterval } from '../realtime/store';
 
 import { adminApiFetch, adminApiFetchBlob } from './api';
@@ -17,6 +18,9 @@ import type {
   CreatePlatformBlogPostInput,
   PlatformBlogPostDto,
   PlatformBlogPreviewDto,
+  PlatformBlogSettings,
+  PlatformBlogStatsDto,
+  BlogImageDto,
   CreateTodaySnoozeInput,
   TodayBatchInput,
   TodayFailedJobsInput,
@@ -3615,6 +3619,63 @@ export function useRemovePlatformBlogCover() {
         json: { coverImageKey: null },
       }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: PLATFORM_BLOG_KEY }),
+  });
+}
+
+/** Sube una imagen del texto de una entrada (reducida en el navegador) y da su dirección. */
+export function useUploadPlatformBlogImage() {
+  return useMutation({
+    mutationFn: async (input: File): Promise<string> => {
+      const file = await compressImage(input);
+      const up = await adminApiFetch<BlogCoverUploadResponseDto>(
+        '/admin/platform/blog/images/upload-url',
+        {
+          method: 'POST',
+          json: { mimeType: file.type, sizeBytes: file.size, fileName: input.name },
+        },
+      );
+      const put = await fetch(up.uploadUrl, {
+        method: 'PUT',
+        headers: up.requiredHeaders,
+        body: file,
+      });
+      if (!put.ok) throw new Error('No se pudo subir la imagen');
+      const res = await adminApiFetch<BlogImageDto>('/admin/platform/blog/images/confirm', {
+        method: 'POST',
+        json: { key: up.key },
+      });
+      return res.url;
+    },
+  });
+}
+
+const PLATFORM_BLOG_SETTINGS_KEY = [...PLATFORM_BLOG_KEY, 'settings'] as const;
+
+/** Tarjeta del final de las entradas y barra fija del móvil del blog de trasteros.pro. */
+export function usePlatformBlogSettings() {
+  return useQuery({
+    queryKey: PLATFORM_BLOG_SETTINGS_KEY,
+    queryFn: () => adminApiFetch<PlatformBlogSettings>('/admin/platform/blog/settings'),
+  });
+}
+
+export function useSavePlatformBlogSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: PlatformBlogSettings) =>
+      adminApiFetch<PlatformBlogSettings>('/admin/platform/blog/settings', {
+        method: 'PUT',
+        json: input,
+      }),
+    onSuccess: (data) => qc.setQueryData(PLATFORM_BLOG_SETTINGS_KEY, data),
+  });
+}
+
+/** Clics, formularios y altas de cada entrada en los últimos 30 o 90 días. */
+export function usePlatformBlogStats(days: 30 | 90) {
+  return useQuery({
+    queryKey: [...PLATFORM_BLOG_KEY, 'stats', days] as const,
+    queryFn: () => adminApiFetch<PlatformBlogStatsDto>(`/admin/platform/blog/stats?days=${days}`),
   });
 }
 

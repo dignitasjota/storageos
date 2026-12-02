@@ -1,6 +1,13 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { blogImageFileName, normalizeBlogCategories, readingMinutes } from '@storageos/shared';
+import {
+  blogCampaign,
+  blogCouponCodes,
+  blogImageFileName,
+  blogReadingMinutes,
+  normalizeBlogCategories,
+  parsePlatformBlogSettings,
+} from '@storageos/shared';
 
 import {
   PROMO_PREVIEW_TTL_MS,
@@ -19,6 +26,9 @@ import type {
   CreatePlatformBlogPostInput,
   PlatformBlogPostDto,
   PlatformBlogPreviewDto,
+  PlatformBlogSettings,
+  PlatformBlogStatsDto,
+  PublicBlogCouponDto,
   PublicPlatformBlogPostDto,
   PublicPlatformBlogPostSummaryDto,
   UpdatePlatformBlogPostInput,
@@ -49,6 +59,35 @@ function scheduledDate(iso: string): Date {
 
 /** Prefijo de las portadas en el bucket público (`platform/blog/<id>/…`). */
 const COVER_OWNER = 'platform';
+
+/** Imágenes del texto y de la portada: mismos formatos y tamaño que el blog del negocio. */
+const BLOG_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+const BLOG_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+
+/** El blog de trasteros.pro lee su sintaxis (rutas de la web, planes, alta…). */
+const PLATFORM = { site: 'platform' } as const;
+
+/** Día de Madrid (`YYYY-MM-DD`) de un instante: los clics se cuentan por día de España. */
+function madridDay(at: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(at);
+}
+
+/** Descuento de un cupón de la plataforma en pocas palabras («20 %», «10 € durante 3 meses»). */
+function platformCouponSummary(c: {
+  discountType: string;
+  discountValue: number;
+  durationMonths: number | null;
+}): string {
+  const value = Number.isInteger(c.discountValue)
+    ? String(c.discountValue)
+    : c.discountValue.toLocaleString('es-ES', { minimumFractionDigits: 2 });
+  const amount = c.discountType === 'percentage' ? `${value} %` : `${value} €`;
+  const months =
+    c.durationMonths && c.durationMonths > 0
+      ? ` durante ${c.durationMonths} ${c.durationMonths === 1 ? 'mes' : 'meses'}`
+      : '';
+  return `${amount} de descuento${months}`;
+}
 
 /**
  * Blog de la web de TrasterOS (`trasteros.pro/blog`). Lo escribe el super
@@ -101,6 +140,7 @@ export class PlatformBlogService {
           coverImageAlt: input.coverImageAlt?.trim() || null,
           authorName: input.authorName?.trim() || null,
           categories: normalizeBlogCategories(input.categories ?? []),
+          showToc: input.showToc ?? true,
           isPublished: publish,
           publishedAt: publish ? new Date() : null,
           publishAt,
@@ -141,6 +181,7 @@ export class PlatformBlogService {
     if (input.categories !== undefined) {
       data.categories = normalizeBlogCategories(input.categories);
     }
+    if (input.showToc !== undefined) data.showToc = input.showToc;
     if (input.isPublished !== undefined) {
       data.isPublished = input.isPublished;
       // La fecha de publicación se fija la primera vez y no se mueve al
@@ -280,6 +321,174 @@ export class PlatformBlogService {
     return this.toDto(row);
   }
 
+  /** URL firmada para subir una imagen del texto (`platform/blog/images/…`, bucket público). */
+  async requestImageUpload(args: {
+    mimeType: string;
+    sizeBytes: number;
+    fileName?: string;
+  }): Promise<{ uploadUrl: string; key: string; expiresIn: number }> {
+    const fileName = args.fileName ? blogImageFileName(args.fileName) : '';
+    const key = this.files.buildBlogBodyImageKey(COVER_OWNER, args.mimeType, fileName || undefined);
+    const { uploadUrl, expiresIn } = await this.files.getPresignedPutUrl({
+      bucket: 'public',
+      key,
+      contentType: args.mimeType,
+      contentLengthRange: { min: 1, max: args.sizeBytes },
+    });
+    return { uploadUrl, key, expiresIn };
+  }
+
+  /** Comprueba la imagen subida (de la plataforma y una imagen de verdad) y da su dirección. */
+  async confirmImage(key: string): Promise<{ url: string }> {
+    if (!key.startsWith(`${COVER_OWNER}/blog/images/`) || key.includes('..')) {
+      throw new BadRequestException({
+        code: 'invalid_image_key',
+        message: 'La imagen no es del blog de TrasterOS',
+      });
+    }
+    await this.files.assertObjectMimeType('public', key, BLOG_IMAGE_TYPES, BLOG_IMAGE_MAX_BYTES, {
+      mustExist: true,
+    });
+    return { url: this.files.buildPublicUrl('public', key) };
+  }
+
+  // ── Llamadas a la acción ────────────────────────────────────────────────
+
+  async getSettings(): Promise<PlatformBlogSettings> {
+    const row = await this.admin.platformWebsite.findFirst({ select: { blogSettings: true } });
+    return parsePlatformBlogSettings(row?.blogSettings ?? null);
+  }
+
+  async updateSettings(input: PlatformBlogSettings): Promise<PlatformBlogSettings> {
+    const settings = parsePlatformBlogSettings(input);
+    const json = settings as unknown as Prisma.InputJsonValue;
+    const row = await this.admin.platformWebsite.findFirst({ select: { id: true } });
+    if (row) {
+      await this.admin.platformWebsite.update({
+        where: { id: row.id },
+        data: { blogSettings: json },
+      });
+    } else {
+      await this.admin.platformWebsite.create({ data: { blogSettings: json } });
+    }
+    return settings;
+  }
+
+  /**
+   * Clic en una llamada a la acción de una entrada publicada: solo suma uno al
+   * día (sin datos de quien hace clic). Una entrada que no existe no cuenta.
+   */
+  async recordCtaClick(slug: string): Promise<void> {
+    const post = await this.admin.platformBlogPost.findFirst({
+      where: { slug, isPublished: true },
+      select: { id: true },
+    });
+    if (!post) return;
+    const day = new Date(`${madridDay(new Date())}T00:00:00.000Z`);
+    await this.admin.platformBlogCtaClick.upsert({
+      where: { postId_day: { postId: post.id, day } },
+      create: { postId: post.id, day, clicks: 1 },
+      update: { clicks: { increment: 1 } },
+    });
+  }
+
+  /**
+   * Lo que ha traído cada entrada en los últimos `days` días: clics en sus
+   * llamadas a la acción, formularios (con su campaña `blog-<entrada>` o que
+   * entraron a la web por la entrada) y cuentas creadas igual. Las visitas no
+   * se cuentan: trasteros.pro no tiene medición propia de páginas (están en GA4).
+   */
+  async stats(days: 30 | 90): Promise<PlatformBlogStatsDto> {
+    const since = new Date(Date.now() - days * 86_400_000);
+    const sinceDay = new Date(`${madridDay(since)}T00:00:00.000Z`);
+    const posts = await this.admin.platformBlogPost.findMany({
+      select: { id: true, slug: true },
+      orderBy: { createdAt: 'desc' },
+      take: 300,
+    });
+    if (posts.length === 0) return { days, posts: [] };
+    const campaigns = posts.map((p) => blogCampaign(p.slug));
+    const [clicks, messages, tenants] = await Promise.all([
+      this.admin.platformBlogCtaClick.groupBy({
+        by: ['postId'],
+        where: { day: { gte: sinceDay } },
+        _sum: { clicks: true },
+      }),
+      this.admin.platformContactMessage.findMany({
+        where: {
+          createdAt: { gte: since },
+          OR: [{ utmCampaign: { in: campaigns } }, { landingPath: { startsWith: '/blog/' } }],
+        },
+        select: { utmCampaign: true, landingPath: true },
+        take: 10_000,
+      }),
+      this.admin.tenant.findMany({
+        where: {
+          createdAt: { gte: since },
+          OR: [
+            { signupUtmCampaign: { in: campaigns } },
+            { signupLandingPath: { startsWith: '/blog/' } },
+          ],
+        },
+        select: { signupUtmCampaign: true, signupLandingPath: true },
+        take: 10_000,
+      }),
+    ]);
+    const clicksBy = new Map(clicks.map((c) => [c.postId, c._sum.clicks ?? 0]));
+    // Es de la entrada por su campaña o porque la primera página que vio fue ella.
+    const mine = (slug: string, campaign: string | null, landing: string | null) =>
+      campaign === blogCampaign(slug) || (landing ?? '').replace(/\/+$/, '') === `/blog/${slug}`;
+    return {
+      days,
+      posts: posts.map((p) => ({
+        postId: p.id,
+        slug: p.slug,
+        ctaClicks: clicksBy.get(p.id) ?? 0,
+        leads: messages.filter((m) => mine(p.slug, m.utmCampaign, m.landingPath)).length,
+        signups: tenants.filter((t) => mine(p.slug, t.signupUtmCampaign, t.signupLandingPath))
+          .length,
+      })),
+    };
+  }
+
+  /**
+   * Cupones de la plataforma anunciados en una entrada que se pueden usar ahora:
+   * activos, en fecha y con usos. Solo el código y el descuento resumido.
+   */
+  private async publicCoupons(markdown: string): Promise<PublicBlogCouponDto[]> {
+    const codes = blogCouponCodes(markdown, PLATFORM);
+    if (codes.length === 0) return [];
+    const now = new Date();
+    const rows = await this.admin.platformCoupon.findMany({
+      where: {
+        isActive: true,
+        OR: codes.map((code) => ({ code: { equals: code, mode: 'insensitive' as const } })),
+        AND: [
+          { OR: [{ validFrom: null }, { validFrom: { lte: now } }] },
+          { OR: [{ validUntil: null }, { validUntil: { gt: now } }] },
+        ],
+      },
+      select: {
+        code: true,
+        discountType: true,
+        discountValue: true,
+        durationMonths: true,
+        maxUses: true,
+        usedCount: true,
+      },
+    });
+    return rows
+      .filter((c) => c.maxUses === null || c.usedCount < c.maxUses)
+      .map((c) => ({
+        code: c.code.toUpperCase(),
+        summary: platformCouponSummary({
+          discountType: c.discountType,
+          discountValue: Number(c.discountValue),
+          durationMonths: c.durationMonths,
+        }),
+      }));
+  }
+
   // ── Web pública ─────────────────────────────────────────────────────────
 
   async listPublished(): Promise<PublicPlatformBlogPostSummaryDto[]> {
@@ -299,16 +508,23 @@ export class PlatformBlogService {
   }
 
   private async toPublic(row: PlatformBlogPost): Promise<PublicPlatformBlogPostDto> {
-    const related = await this.admin.platformBlogPost.findMany({
-      where: { isPublished: true, id: { not: row.id } },
-      orderBy: { publishedAt: 'desc' },
-      take: 3,
-    });
+    const [related, coupons, blogSettings] = await Promise.all([
+      this.admin.platformBlogPost.findMany({
+        where: { isPublished: true, id: { not: row.id } },
+        orderBy: { publishedAt: 'desc' },
+        take: 3,
+      }),
+      this.publicCoupons(row.contentMarkdown),
+      this.getSettings(),
+    ]);
     return {
       ...this.toSummary(row),
       contentMarkdown: row.contentMarkdown,
       seoTitle: row.seoTitle,
       seoDescription: row.seoDescription,
+      showToc: row.showToc,
+      coupons,
+      blogSettings,
       related: related.map((r) => this.toSummary(r)),
     };
   }
@@ -352,6 +568,7 @@ export class PlatformBlogService {
       seoDescription: row.seoDescription,
       authorName: row.authorName,
       categories: row.categories,
+      showToc: row.showToc,
       isPublished: row.isPublished,
       publishedAt: row.publishedAt?.toISOString() ?? null,
       publishAt: row.publishAt?.toISOString() ?? null,
@@ -372,7 +589,8 @@ export class PlatformBlogService {
       // En la vista previa de un borrador, la fecha programada o la de hoy.
       publishedAt: (row.publishedAt ?? row.publishAt ?? row.createdAt).toISOString(),
       updatedAt: row.updatedAt.toISOString(),
-      readingMinutes: readingMinutes(row.contentMarkdown),
+      // Lo que se lee: sin la sintaxis de los bloques (llamadas a la acción, vídeos…).
+      readingMinutes: blogReadingMinutes(row.contentMarkdown, PLATFORM),
     };
   }
 }

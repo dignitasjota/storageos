@@ -1052,7 +1052,7 @@ export type UpdatePlatformContactSettingsInput = z.infer<
  * petición de una demo o el informe de la calculadora de rentabilidad. Todos
  * entran en Leads del panel admin (cada uno con su origen).
  */
-export const PLATFORM_CONTACT_KINDS = ['contact', 'demo', 'calculator'] as const;
+export const PLATFORM_CONTACT_KINDS = ['contact', 'demo', 'calculator', 'blog'] as const;
 export const PlatformContactKindEnum = z.enum(PLATFORM_CONTACT_KINDS);
 export type PlatformContactKind = z.infer<typeof PlatformContactKindEnum>;
 
@@ -1085,8 +1085,23 @@ export const SubmitPlatformContactSchema = z
       .transform((v) => sanitizeLandingPath(v)),
     /** Código del comercial (de su enlace o escrito a mano). */
     salesCode: z.string().trim().max(40).optional(),
+    /** Acepta recibir novedades y ofertas de TrasterOS (casilla del formulario del blog). */
+    acceptsMarketing: z.boolean().optional(),
+    /** Entrada del blog desde la que se envía (solo con `kind: 'blog'`). */
+    postSlug: z
+      .string()
+      .trim()
+      .regex(/^[a-z0-9][a-z0-9-]{0,119}$/)
+      .optional(),
   })
   .superRefine((v, ctx) => {
+    if (v.kind === 'blog' && !v.postSlug) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['postSlug'],
+        message: 'Falta la entrada del blog',
+      });
+    }
     if (v.kind === 'contact' && (v.message?.trim().length ?? 0) < 10) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

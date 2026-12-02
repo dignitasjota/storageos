@@ -9,51 +9,26 @@ import {
   blogHeadingsByBlock,
   blogImageFileName,
   blogReadingMinutes,
-  buttonBlock,
-  calloutBlock,
-  comparisonBlock,
-  faqBlock,
   parseBlogCategoriesText,
-  videoBlock,
   widgetBlock,
   type BlogPostDraftDto,
   type BlogPostDto,
   type BlogWidget,
 } from '@storageos/shared';
-import {
-  Columns3,
-  HelpCircle,
-  Image as ImageIcon,
-  ImagePlus,
-  Link2,
-  Loader2,
-  Megaphone,
-  MessageSquareWarning,
-  MousePointerClick,
-  Puzzle,
-  Table2,
-  Trash2,
-  Video,
-} from 'lucide-react';
+import { ImagePlus, Loader2, Megaphone, Puzzle, Trash2 } from 'lucide-react';
 import { NextIntlClientProvider } from 'next-intl';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { BlogAiDraft } from './blog-ai-draft';
 import { BLOG_CTA_MENU, InsertCtaDialog, type BlogCtaKind } from './blog-cta-dialogs';
-import { BlogFormatToolbar } from './blog-format-toolbar';
-import {
-  InsertCalloutDialog,
-  InsertComparisonDialog,
-  InsertFaqDialog,
-  InsertImageDialog,
-  InsertTargetDialog,
-  InsertVideoDialog,
-} from './blog-insert-dialogs';
+import { InsertTargetDialog } from './blog-insert-dialogs';
 import { BlogPublishFields, type BlogPublishMode } from './blog-publish-fields';
 
 import { BlogContent } from '@/app/(public)/s/[slug]/blog/blog-content';
 import esPublicWeb from '@/app/(public)/s/[slug]/i18n/es.json';
+import { BlogDraftOffer } from '@/components/blog/blog-draft-offer';
+import { BlogMarkdownEditor } from '@/components/blog/blog-markdown-editor';
 import { useConfirm } from '@/components/confirm-provider';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -78,12 +53,9 @@ import { useMe } from '@/lib/auth/hooks';
 import {
   blogDraftKey,
   clearBlogDraft,
-  draftTimeLabel,
-  readBlogDraft,
-  writeBlogDraft,
+  useBlogDraftBackup,
   type BlogEditorDraft,
 } from '@/lib/blog/editor-draft';
-import { inlineEdit, lineEdit, type EditorEdit } from '@/lib/blog/editor-format';
 import {
   useBlogPosts,
   useBlogSettings,
@@ -106,25 +78,11 @@ const TABLE_TEMPLATE = [
 ].join('\n');
 
 const MAX_RELATED = 3;
-/** Imágenes que se pueden arrastrar o pegar en el texto (las mismas que la portada). */
-const INLINE_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 /** Textos de la web pública que usa la vista previa (índice, recuadros, vídeo). */
 const PREVIEW_MESSAGES = {
   publicWeb: { blog: esPublicWeb.publicWeb.blog, common: esPublicWeb.publicWeb.common },
 };
 
-function escapeRegExp(v: string): string {
-  return v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-/** Imágenes del texto sin descripción: `![](https://…)`. */
-function imagesWithoutAlt(markdown: string): string[] {
-  const urls: string[] = [];
-  for (const m of markdown.matchAll(/!\[\s*\]\((https:\/\/[^\s)]+)(?:\s+"[^"]*")?\)/g)) {
-    if (!urls.includes(m[1]!)) urls.push(m[1]!);
-  }
-  return urls;
-}
 /** Lo que admite el servidor para una portada (también tras comprimirla). */
 const MAX_COVER_BYTES = 5 * 1024 * 1024;
 
@@ -146,8 +104,6 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
   const uploadImage = useUploadBlogImage();
   const blogSettings = useBlogSettings();
   const fileRef = useRef<HTMLInputElement>(null);
-  const editorRef = useRef<HTMLTextAreaElement>(null);
-  const uploadSeq = useRef(0);
 
   const [title, setTitle] = useState(post?.title ?? '');
   const [slug, setSlug] = useState(post?.slug ?? '');
@@ -173,25 +129,15 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
   const [scheduleTime, setScheduleTime] = useState(initialSchedule.time || '09:00');
   // Tras crear, la entrada recién creada: el diálogo sigue abierto para la portada.
   const [saved, setSaved] = useState<BlogPostDto | null>(null);
-  const [insert, setInsert] = useState<{ kind: 'link' | 'button'; text: string } | null>(null);
-  const [comparisonOpen, setComparisonOpen] = useState(false);
-  const [imageOpen, setImageOpen] = useState(false);
-  const [videoOpen, setVideoOpen] = useState(false);
-  const [faqOpen, setFaqOpen] = useState(false);
-  const [callout, setCallout] = useState<{ text: string } | null>(null);
   const [ctaKind, setCtaKind] = useState<BlogCtaKind | null>(null);
-  // Imágenes arrastradas o pegadas: cuántas se están subiendo y cuáles faltan por describir.
+  // Imágenes arrastradas o pegadas que se están subiendo (no se puede guardar mientras).
   const [uploading, setUploading] = useState(0);
-  const [altQueue, setAltQueue] = useState<string[]>([]);
-  // Copia de lo escrito en el navegador que se ofrece recuperar al abrir.
-  const [draftOffer, setDraftOffer] = useState<BlogEditorDraft | null>(null);
 
   const current = saved ?? post ?? null;
   const readMinutes = blogReadingMinutes(contentMarkdown);
   const h2Count = blogHeadingsByBlock(contentMarkdown)
     .flat()
     .filter((h) => h.level === 2).length;
-  const missingAlt = imagesWithoutAlt(contentMarkdown);
   const scheduledIso =
     mode === 'schedule' ? zonedDateTimeToIso(scheduleDate, scheduleTime, timeZone) : null;
   const scheduleOk =
@@ -224,71 +170,36 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
   const draftKey = blogDraftKey(current?.id);
   // Salir de la página (o recargarla) con cambios sin guardar también avisa.
   useUnsavedChangesGuard(open && dirty);
-
-  // Al abrir: si hay una copia en el navegador distinta de lo guardado, se ofrece.
-  useEffect(() => {
-    if (!open) return;
-    const key = blogDraftKey(post?.id);
-    const d = readBlogDraft(key);
-    if (!d) return;
-    const same =
-      d.title === (post?.title ?? '') &&
-      d.slug === (post?.slug ?? '') &&
-      d.excerpt === (post?.excerpt ?? '') &&
-      d.contentMarkdown === (post?.contentMarkdown ?? '') &&
-      d.seoTitle === (post?.seoTitle ?? '') &&
-      d.seoDescription === (post?.seoDescription ?? '') &&
-      d.coverImageAlt === (post?.coverImageAlt ?? '') &&
-      d.authorName === (post?.authorName ?? '') &&
-      d.categoriesText === (post?.categories ?? []).join(', ') &&
-      d.showToc === (post?.showToc ?? true);
-    if (same) clearBlogDraft(key);
-    else setDraftOffer(d);
-    // Solo al abrir el diálogo (se monta de nuevo para cada entrada).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-
-  // Mientras se escribe, la copia se guarda en el navegador (cada medio segundo como mucho).
-  useEffect(() => {
-    if (!open || draftOffer) return;
-    if (!dirty) {
-      clearBlogDraft(draftKey);
-      return;
-    }
-    const timer = window.setTimeout(
-      () =>
-        writeBlogDraft(draftKey, {
-          savedAt: Date.now(),
-          title,
-          slug,
-          excerpt,
-          contentMarkdown,
-          seoTitle,
-          seoDescription,
-          coverImageAlt,
-          authorName,
-          categoriesText,
-          showToc,
-        }),
-      500,
-    );
-    return () => window.clearTimeout(timer);
-  }, [
+  const backup = useBlogDraftBackup({
     open,
-    draftOffer,
-    dirty,
     draftKey,
-    title,
-    slug,
-    excerpt,
-    contentMarkdown,
-    seoTitle,
-    seoDescription,
-    coverImageAlt,
-    authorName,
-    categoriesText,
-    showToc,
-  ]);
+    initialKey: blogDraftKey(post?.id),
+    saved: {
+      title: post?.title ?? '',
+      slug: post?.slug ?? '',
+      excerpt: post?.excerpt ?? '',
+      contentMarkdown: post?.contentMarkdown ?? '',
+      seoTitle: post?.seoTitle ?? '',
+      seoDescription: post?.seoDescription ?? '',
+      coverImageAlt: post?.coverImageAlt ?? '',
+      authorName: post?.authorName ?? '',
+      categoriesText: (post?.categories ?? []).join(', '),
+      showToc: post?.showToc ?? true,
+    },
+    fields: {
+      title,
+      slug,
+      excerpt,
+      contentMarkdown,
+      seoTitle,
+      seoDescription,
+      coverImageAlt,
+      authorName,
+      categoriesText,
+      showToc,
+    },
+    dirty,
+  });
 
   function recoverDraft(d: BlogEditorDraft) {
     setTitle(d.title);
@@ -301,12 +212,7 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
     setAuthorName(d.authorName);
     setCategoriesText(d.categoriesText);
     setShowToc(d.showToc);
-    setDraftOffer(null);
-  }
-
-  function discardDraft() {
-    clearBlogDraft(draftKey);
-    setDraftOffer(null);
+    backup.dismiss();
   }
 
   async function requestOpenChange(next: boolean) {
@@ -423,137 +329,6 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
     }
   }
 
-  /**
-   * Aplica un cambio al texto. Si el editor tiene el foco, con `insertText`
-   * del navegador para que «Deshacer» (⌘Z) siga funcionando; si no (p. ej. con
-   * otro diálogo abierto encima), cambiando el valor.
-   */
-  function applyEdit(edit: EditorEdit) {
-    const el = editorRef.current;
-    let done = false;
-    if (el) {
-      el.focus();
-      if (document.activeElement === el) {
-        el.setSelectionRange(edit.start, edit.end);
-        done = edit.text
-          ? document.execCommand('insertText', false, edit.text)
-          : document.execCommand('delete');
-        // Algún navegador no avisa del cambio: se lee del propio editor.
-        if (done) setContentMarkdown(el.value);
-      }
-    }
-    if (!done) {
-      setContentMarkdown(
-        (v) => v.slice(0, edit.start) + edit.text + v.slice(Math.min(edit.end, v.length)),
-      );
-    }
-    requestAnimationFrame(() => {
-      el?.focus();
-      el?.setSelectionRange(edit.selStart, edit.selEnd);
-    });
-  }
-
-  /** Inserta en el cursor: un enlace en la línea, un bloque en una línea propia. */
-  function insertText(text: string, asBlock: boolean) {
-    const el = editorRef.current;
-    const value = el?.value ?? contentMarkdown;
-    const start = el?.selectionStart ?? value.length;
-    const end = el?.selectionEnd ?? value.length;
-    const before = value.slice(0, start);
-    const after = value.slice(end);
-    const chunk = asBlock
-      ? `${before && !before.endsWith('\n') ? '\n' : ''}${text}\n${after.startsWith('\n') ? '' : '\n'}`
-      : text;
-    const caret = start + chunk.length;
-    applyEdit({ start, end, text: chunk, selStart: caret, selEnd: caret });
-  }
-
-  function formatInline(format: 'bold' | 'italic') {
-    const el = editorRef.current;
-    if (!el) return;
-    applyEdit(inlineEdit(el.value, el.selectionStart, el.selectionEnd, format));
-  }
-
-  function formatLines(format: 'h2' | 'h3' | 'ul' | 'ol' | 'quote') {
-    const el = editorRef.current;
-    if (!el) return;
-    applyEdit(lineEdit(el.value, el.selectionStart, el.selectionEnd, format));
-  }
-
-  function onEditorKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-    const key = e.key.toLowerCase();
-    if (key === 'b' || key === 'i') {
-      e.preventDefault();
-      formatInline(key === 'b' ? 'bold' : 'italic');
-    }
-  }
-
-  /**
-   * Imágenes arrastradas o pegadas sobre el texto: se suben una tras otra; un
-   * marcador ocupa su sitio mientras tanto y luego se pide la descripción.
-   */
-  async function uploadInlineImages(files: File[]) {
-    const images = files.filter((f) => INLINE_IMAGE_TYPES.includes(f.type));
-    if (images.length < files.length) {
-      toast.error('Solo se pueden poner imágenes JPG, PNG o WebP.');
-    }
-    for (const file of images) {
-      uploadSeq.current += 1;
-      const marker = `![Subiendo imagen… ${uploadSeq.current}]()`;
-      insertText(marker, true);
-      setUploading((n) => n + 1);
-      try {
-        const url = await uploadImage.mutateAsync(file);
-        setContentMarkdown((v) => v.replace(marker, `![](${url})`));
-        setAltQueue((q) => [...q, url]);
-      } catch (err) {
-        setContentMarkdown((v) => v.replace(`${marker}\n`, '').replace(marker, ''));
-        toast.error(
-          err instanceof ApiError
-            ? err.body.message
-            : `No se pudo subir «${file.name}» (JPG, PNG o WebP de hasta 5 MB).`,
-        );
-      } finally {
-        setUploading((n) => n - 1);
-      }
-    }
-  }
-
-  function filesOf(list: DataTransferItemList | null | undefined): File[] {
-    return Array.from(list ?? [])
-      .filter((item) => item.kind === 'file')
-      .map((item) => item.getAsFile())
-      .filter((f): f is File => !!f && f.type.startsWith('image/'));
-  }
-
-  function onEditorPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
-    const files = filesOf(e.clipboardData?.items);
-    // Sin imágenes (texto normal): se pega como siempre.
-    if (files.length === 0) return;
-    e.preventDefault();
-    void uploadInlineImages(files);
-  }
-
-  function onEditorDrop(e: React.DragEvent<HTMLTextAreaElement>) {
-    const files = filesOf(e.dataTransfer?.items);
-    if (files.length === 0) return;
-    e.preventDefault();
-    void uploadInlineImages(files);
-  }
-
-  /** Pone la descripción a una imagen del texto que no la tenía. */
-  function describeImage(url: string, markdown: string) {
-    const re = new RegExp(`!\\[\\s*\\]\\(${escapeRegExp(url)}(?:\\s+"[^"]*")?\\)`);
-    setContentMarkdown((v) => v.replace(re, markdown));
-  }
-
-  function selectedText(): string {
-    const el = editorRef.current;
-    if (!el) return '';
-    return contentMarkdown.slice(el.selectionStart, el.selectionEnd);
-  }
-
   function toggleRelated(id: string) {
     setRelatedPostIds((ids) =>
       ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id].slice(0, MAX_RELATED),
@@ -567,23 +342,12 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
           <DialogTitle>{current ? 'Editar entrada' : 'Nueva entrada'}</DialogTitle>
         </DialogHeader>
 
-        {draftOffer && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200"
-          >
-            <span>
-              Tienes cambios sin guardar del {draftTimeLabel(draftOffer.savedAt)} en este navegador.
-            </span>
-            <span className="flex gap-2">
-              <Button type="button" size="sm" onClick={() => recoverDraft(draftOffer)}>
-                Recuperar
-              </Button>
-              <Button type="button" size="sm" variant="outline" onClick={discardDraft}>
-                Descartar
-              </Button>
-            </span>
-          </div>
+        {backup.offer && (
+          <BlogDraftOffer
+            draft={backup.offer}
+            onRecover={recoverDraft}
+            onDiscard={backup.discard}
+          />
         )}
 
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -650,145 +414,84 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
             </div>
             <div className="space-y-1">
               <Label htmlFor="blog-post-content">Contenido (Markdown)</Label>
-              <BlogFormatToolbar onInline={formatInline} onLines={formatLines} />
-              <div className="flex flex-wrap gap-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setInsert({ kind: 'link', text: selectedText() })}
-                >
-                  <Link2 className="mr-1 h-4 w-4" /> Enlace
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setInsert({ kind: 'button', text: selectedText() })}
-                >
-                  <MousePointerClick className="mr-1 h-4 w-4" /> Botón
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setImageOpen(true)}
-                >
-                  <ImageIcon className="mr-1 h-4 w-4" /> Imagen
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => insertText(`\n${TABLE_TEMPLATE}\n`, true)}
-                >
-                  <Table2 className="mr-1 h-4 w-4" /> Tabla
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setComparisonOpen(true)}
-                >
-                  <Columns3 className="mr-1 h-4 w-4" /> Comparativa
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setVideoOpen(true)}
-                >
-                  <Video className="mr-1 h-4 w-4" /> Vídeo
-                </Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => setFaqOpen(true)}>
-                  <HelpCircle className="mr-1 h-4 w-4" /> Preguntas
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setCallout({ text: selectedText() })}
-                >
-                  <MessageSquareWarning className="mr-1 h-4 w-4" /> Destacado
-                </Button>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button type="button" variant="outline" size="sm">
-                      <Megaphone className="mr-1 h-4 w-4" /> Llamada a la acción
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start">
-                    {BLOG_CTA_MENU.map((item) => (
-                      <DropdownMenuItem
-                        key={item.kind}
-                        onSelect={() => setCtaKind(item.kind)}
-                        className="flex-col items-start gap-0"
-                      >
-                        <span>{item.label}</span>
-                        <span className="text-xs text-muted-foreground">{item.hint}</span>
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button type="button" variant="outline" size="sm">
-                      <Puzzle className="mr-1 h-4 w-4" /> Widget
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start">
-                    {BLOG_WIDGETS.map((w: BlogWidget) => (
-                      <DropdownMenuItem key={w} onSelect={() => insertText(widgetBlock(w), true)}>
-                        {BLOG_WIDGET_LABELS[w]}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-              <Textarea
+              <BlogMarkdownEditor
                 id="blog-post-content"
-                ref={editorRef}
                 value={contentMarkdown}
-                onChange={(e) => setContentMarkdown(e.target.value)}
-                onKeyDown={onEditorKeyDown}
-                onPaste={onEditorPaste}
-                onDrop={onEditorDrop}
-                rows={14}
+                onChange={setContentMarkdown}
+                uploadImage={(file) => uploadImage.mutateAsync(file)}
                 maxLength={50_000}
-                className="font-mono text-xs"
+                tableTemplate={TABLE_TEMPLATE}
                 placeholder={'## Título\n\nTexto con **negrita**, listas y enlaces.'}
-                aria-describedby="blog-post-content-help"
+                onUploadingChange={setUploading}
+                renderTargetDialog={({ kind, initialText, onClose, onInsert }) => (
+                  <InsertTargetDialog
+                    kind={kind}
+                    open
+                    onOpenChange={(o) => !o && onClose()}
+                    initialText={initialText}
+                    currentPostId={current?.id}
+                    onInsert={onInsert}
+                  />
+                )}
+                extraTools={({ insertText }) => (
+                  <>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button type="button" variant="outline" size="sm">
+                          <Megaphone className="mr-1 h-4 w-4" /> Llamada a la acción
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start">
+                        {BLOG_CTA_MENU.map((item) => (
+                          <DropdownMenuItem
+                            key={item.kind}
+                            onSelect={() => setCtaKind(item.kind)}
+                            className="flex-col items-start gap-0"
+                          >
+                            <span>{item.label}</span>
+                            <span className="text-xs text-muted-foreground">{item.hint}</span>
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button type="button" variant="outline" size="sm">
+                          <Puzzle className="mr-1 h-4 w-4" /> Widget
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start">
+                        {BLOG_WIDGETS.map((w: BlogWidget) => (
+                          <DropdownMenuItem
+                            key={w}
+                            onSelect={() => insertText(widgetBlock(w), true)}
+                          >
+                            {BLOG_WIDGET_LABELS[w]}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                    {ctaKind && (
+                      <InsertCtaDialog
+                        key={ctaKind}
+                        kind={ctaKind}
+                        open
+                        currentPostId={current?.id}
+                        onOpenChange={(o) => !o && setCtaKind(null)}
+                        onInsert={(markdown) => insertText(markdown, true)}
+                      />
+                    )}
+                  </>
+                )}
+                help={
+                  <>
+                    Puedes arrastrar o pegar imágenes en el texto. Los botones, widgets, tablas,
+                    vídeos, preguntas y recuadros van en líneas propias. En una tabla, cada fila es
+                    una línea y las columnas se separan con «|»; la segunda línea (----) separa la
+                    cabecera. Lectura estimada: {readMinutes} min.
+                  </>
+                }
               />
-              {uploading > 0 && (
-                <p className="flex items-center gap-1 text-xs text-muted-foreground" role="status">
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  {uploading === 1 ? 'Subiendo una imagen…' : `Subiendo ${uploading} imágenes…`}
-                </p>
-              )}
-              {missingAlt.length > 0 && altQueue.length === 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
-                  <span>
-                    {missingAlt.length === 1
-                      ? 'Una imagen no tiene descripción'
-                      : `${missingAlt.length} imágenes no tienen descripción`}{' '}
-                    (la necesitan Google y quien usa un lector de pantalla).
-                  </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setAltQueue(missingAlt)}
-                  >
-                    Describir
-                  </Button>
-                </div>
-              )}
-              <p id="blog-post-content-help" className="text-xs text-muted-foreground">
-                Puedes arrastrar o pegar imágenes en el texto. Los botones, widgets, tablas, vídeos,
-                preguntas y recuadros van en líneas propias. En una tabla, cada fila es una línea y
-                las columnas se separan con «|»; la segunda línea (----) separa la cabecera. Lectura
-                estimada: {readMinutes} min.
-              </p>
               <label className="flex items-start gap-2 pt-1 text-sm">
                 <Checkbox
                   className="mt-0.5"
@@ -1000,83 +703,6 @@ export function BlogPostDialog({ open, onOpenChange, post }: Props) {
             {current ? 'Guardar' : 'Crear'}
           </Button>
         </DialogFooter>
-
-        {imageOpen && (
-          <InsertImageDialog
-            open
-            onOpenChange={setImageOpen}
-            onInsert={(markdown) => insertText(markdown, true)}
-          />
-        )}
-        {altQueue[0] && (
-          <InsertImageDialog
-            key={altQueue[0]}
-            open
-            initialUrl={altQueue[0]}
-            onOpenChange={(o) => {
-              if (!o) setAltQueue((q) => q.slice(1));
-            }}
-            onInsert={(markdown) => describeImage(altQueue[0]!, markdown)}
-          />
-        )}
-        {ctaKind && (
-          <InsertCtaDialog
-            key={ctaKind}
-            kind={ctaKind}
-            open
-            currentPostId={current?.id}
-            onOpenChange={(o) => !o && setCtaKind(null)}
-            onInsert={(markdown) => insertText(markdown, true)}
-          />
-        )}
-        {videoOpen && (
-          <InsertVideoDialog
-            open
-            onOpenChange={setVideoOpen}
-            onInsert={(url) => insertText(videoBlock(url), true)}
-          />
-        )}
-        {faqOpen && (
-          <InsertFaqDialog
-            open
-            onOpenChange={setFaqOpen}
-            onInsert={(items, withHeading) =>
-              insertText(
-                `${withHeading ? '## Preguntas frecuentes\n\n' : ''}${faqBlock(items)}`,
-                true,
-              )
-            }
-          />
-        )}
-        {callout && (
-          <InsertCalloutDialog
-            open
-            initialText={callout.text}
-            onOpenChange={(o) => !o && setCallout(null)}
-            onInsert={(kind, text) => insertText(calloutBlock(kind, text), true)}
-          />
-        )}
-        {comparisonOpen && (
-          <InsertComparisonDialog
-            open
-            onOpenChange={setComparisonOpen}
-            onInsert={(columns) => insertText(comparisonBlock(columns), true)}
-          />
-        )}
-        {insert && (
-          <InsertTargetDialog
-            kind={insert.kind}
-            open
-            onOpenChange={(o) => !o && setInsert(null)}
-            initialText={insert.text}
-            currentPostId={current?.id}
-            onInsert={(text, href) =>
-              insert.kind === 'link'
-                ? insertText(`[${text.replace(/[[\]]/g, '')}](${href})`, false)
-                : insertText(buttonBlock(text, href), true)
-            }
-          />
-        )}
       </DialogContent>
     </Dialog>
   );

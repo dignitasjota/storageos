@@ -1,4 +1,9 @@
-import { blogCategorySlug, blogUpdatedDate } from '@storageos/shared';
+import {
+  DEFAULT_PLATFORM_BLOG_SETTINGS,
+  blogCategorySlug,
+  blogFaqItems,
+  blogUpdatedDate,
+} from '@storageos/shared';
 import Image from 'next/image';
 import Link from 'next/link';
 import { notFound, permanentRedirect, redirect } from 'next/navigation';
@@ -6,16 +11,20 @@ import { notFound, permanentRedirect, redirect } from 'next/navigation';
 import type { PublicPlatformBlogPostDto } from '@storageos/shared';
 import type { Metadata } from 'next';
 
-import { ArticleMarkdown } from '@/components/marketing/article-markdown';
 import {
   Breadcrumbs,
   CtaBand,
-  CtaButtons,
   DemoSection,
   JsonLd,
   breadcrumbLd,
 } from '@/components/marketing/blocks';
-import { StickyMobileCta } from '@/components/marketing/sticky-cta';
+import {
+  PLATFORM_BLOG,
+  PlatformBlogContent,
+  type PlatformBlogPlans,
+} from '@/components/marketing/platform-blog-content';
+import { PlatformBlogMobileBar } from '@/components/marketing/platform-blog-mobile-bar';
+import { loadPricingViews } from '@/components/marketing/pricing';
 import { PlatformAttribution } from '@/components/public/platform-attribution';
 import {
   fetchPlatformBlogPost,
@@ -99,7 +108,7 @@ export default async function PlatformBlogPostPage({
   const token = await previewToken(searchParams);
   if (token) {
     const draft = await fetchPlatformBlogPreview(token);
-    if (draft) return <PostView post={draft} preview core={[]} />;
+    if (draft) return <PostView post={draft} preview core={[]} plans={await blogPlans()} />;
     // Enlace de vista previa caducado de una entrada ya publicada: a la
     // entrada (sin `preview`), no un 404. Temporal: la dirección con el token
     // nunca es la buena.
@@ -113,20 +122,37 @@ export default async function PlatformBlogPostPage({
     if (current) permanentRedirect(`/blog/${current}`);
     notFound();
   }
-  return <PostView post={post} preview={false} core={await platformCoreLd()} />;
+  const [core, plans] = await Promise.all([platformCoreLd(), blogPlans()]);
+  return <PostView post={post} preview={false} core={core} plans={plans} />;
+}
+
+/** Los planes de `/precios` para la tarjeta («desde X €») y el bloque `[[planes]]`. */
+async function blogPlans(): Promise<PlatformBlogPlans | null> {
+  try {
+    return await loadPricingViews();
+  } catch {
+    return null;
+  }
 }
 
 function PostView({
   post,
   preview,
   core,
+  plans,
 }: {
   post: PublicPlatformBlogPostDto;
   preview: boolean;
   /** Empresa y sitio (`platformCoreLd`): `author` y `publisher` apuntan a ellos. */
   core: Record<string, unknown>[];
+  plans: PlatformBlogPlans | null;
 }) {
   const url = `${SITE_URL}/blog/${post.slug}`;
+  // Sin ajustes (un API anterior), los de por defecto: la tarjeta final y sin barra.
+  const settings = post.blogSettings ?? DEFAULT_PLATFORM_BLOG_SETTINGS;
+  // Preguntas de los bloques `[[preguntas]]`: van a Google como `FAQPage` (una sola).
+  const faqs = blogFaqItems(post.contentMarkdown, PLATFORM_BLOG);
+  const articleId = 'platform-blog-article';
   const updated = blogUpdatedDate(post.publishedAt, post.updatedAt);
   const crumbs = [
     { name: 'Inicio', href: '/' },
@@ -179,10 +205,24 @@ function PostView({
               publisher: { '@id': ORGANIZATION_ID },
               isPartOf: { '@id': `${SITE_URL}/blog#blog` },
             },
+            ...(faqs.length > 0
+              ? [
+                  {
+                    '@type': 'FAQPage',
+                    '@id': `${url}#faq`,
+                    url,
+                    mainEntity: faqs.map((f) => ({
+                      '@type': 'Question',
+                      name: f.question,
+                      acceptedAnswer: { '@type': 'Answer', text: f.answer },
+                    })),
+                  },
+                ]
+              : []),
           ]}
         />
       )}
-      <article className="container max-w-3xl py-12 md:py-16">
+      <article id={articleId} className="container max-w-3xl py-12 md:py-16">
         <Breadcrumbs items={crumbs} />
         <header className="mt-6">
           <h1 className="text-balance text-3xl font-semibold tracking-tight md:text-4xl">
@@ -245,19 +285,16 @@ function PostView({
           </div>
         )}
         <div className="mt-10">
-          <ArticleMarkdown content={post.contentMarkdown} />
+          <PlatformBlogContent
+            markdown={post.contentMarkdown}
+            // La vista previa no mide clics ni envía formularios.
+            postSlug={preview ? null : post.slug}
+            showToc={post.showToc ?? true}
+            coupons={preview ? null : (post.coupons ?? [])}
+            endCta={settings.endCta}
+            plans={plans}
+          />
         </div>
-
-        <aside className="mt-12 rounded-2xl border bg-primary/5 p-6 md:p-8">
-          <p className="text-lg font-semibold">Gestiona tus trasteros con TrasterOS</p>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Reserva online, contratos con firma electrónica, cobros automáticos, control de accesos
-            y facturación Veri*Factu en un solo programa.
-          </p>
-          <div className="mt-5">
-            <CtaButtons />
-          </div>
-        </aside>
       </article>
 
       {post.related.length > 0 && (
@@ -283,7 +320,9 @@ function PostView({
       )}
       <DemoSection place="articulo" />
       <CtaBand />
-      <StickyMobileCta />
+      {!preview && settings.mobileBar && (
+        <PlatformBlogMobileBar postSlug={post.slug} articleId={articleId} demo />
+      )}
     </>
   );
 }

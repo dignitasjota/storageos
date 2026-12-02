@@ -2,16 +2,30 @@ import Link from 'next/link';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import type { BlogHeading } from '@storageos/shared';
+
+import { remarkHeadingIds } from '@/lib/blog/remark-heading-ids';
+
 /**
  * Texto de una entrada del blog de TrasterOS: Markdown con estilos de lectura
  * (sin HTML crudo; react-markdown quita los esquemas peligrosos). Los enlaces
- * internos (`/…`) van por el router; los externos abren otra pestaña.
+ * internos (`/…`) van por el router; los externos abren otra pestaña. Con
+ * `headings`, los subtítulos llevan el `id` del índice («En este artículo»).
  */
-export function ArticleMarkdown({ content }: { content: string }) {
+export function ArticleMarkdown({
+  content,
+  headings,
+}: {
+  content: string;
+  /** Subtítulos de este texto con su `id` (los mismos del índice de la entrada). */
+  headings?: readonly BlogHeading[];
+}) {
   return (
     <div className="space-y-5 text-base leading-relaxed text-foreground/85 md:text-[17px]">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={
+          headings && headings.length > 0 ? [remarkGfm, remarkHeadingIds(headings)] : [remarkGfm]
+        }
         components={{
           // El título de la entrada es el único h1 de la página.
           h1: ({ children }) => (
@@ -19,13 +33,19 @@ export function ArticleMarkdown({ content }: { content: string }) {
               {children}
             </h2>
           ),
-          h2: ({ children }) => (
-            <h2 className="mt-10 text-2xl font-semibold tracking-tight text-foreground">
+          // `scroll-mt`: al saltar desde el índice, el subtítulo no queda bajo la cabecera fija.
+          h2: ({ children, id }) => (
+            <h2
+              id={id}
+              className="mt-10 scroll-mt-24 text-2xl font-semibold tracking-tight text-foreground"
+            >
               {children}
             </h2>
           ),
-          h3: ({ children }) => (
-            <h3 className="mt-8 text-lg font-semibold text-foreground">{children}</h3>
+          h3: ({ children, id }) => (
+            <h3 id={id} className="mt-8 scroll-mt-24 text-lg font-semibold text-foreground">
+              {children}
+            </h3>
           ),
           ul: ({ children }) => <ul className="list-disc space-y-2 pl-6">{children}</ul>,
           ol: ({ children }) => <ol className="list-decimal space-y-2 pl-6">{children}</ol>,
@@ -48,11 +68,26 @@ export function ArticleMarkdown({ content }: { content: string }) {
           strong: ({ children }) => (
             <strong className="font-semibold text-foreground">{children}</strong>
           ),
-          img: ({ src, alt }) =>
-            typeof src === 'string' ? (
-              // Imágenes del texto (de nuestro almacenamiento o https): sin optimizar.
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={src} alt={alt ?? ''} loading="lazy" className="rounded-lg border" />
+          // Imagen del texto (de nuestro almacenamiento o https), sin optimizar, con
+          // su pie si lo tiene (el título de `![alt](url "pie")`). Con <span> para
+          // que sea válida dentro de <p>.
+          img: ({ src, alt, title }) =>
+            typeof src === 'string' && src ? (
+              <span className="my-6 block">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={src}
+                  alt={alt ?? ''}
+                  loading="lazy"
+                  decoding="async"
+                  className="mx-auto h-auto max-w-full rounded-lg border"
+                />
+                {title ? (
+                  <span className="mt-2 block text-center text-sm text-muted-foreground">
+                    {title}
+                  </span>
+                ) : null}
+              </span>
             ) : null,
           a: ({ href, children }) =>
             href?.startsWith('/') ? (

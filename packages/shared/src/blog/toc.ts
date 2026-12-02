@@ -9,7 +9,7 @@
 
 import { readingMinutes } from '../admin/platform-blog';
 
-import { splitBlogContent } from './content';
+import { splitBlogContent, type BlogContentOptions } from './content';
 import { demoteBlogH1 } from './meta';
 
 /** Subtítulos de nivel 2 a partir de los que se enseña el índice. */
@@ -112,16 +112,22 @@ export function blogHeadings(
 }
 
 /** Subtítulos de cada trozo de texto de una entrada, con `id` únicos en toda ella. */
-export function blogHeadingsByBlock(markdown: string): BlogHeading[][] {
+export function blogHeadingsByBlock(
+  markdown: string,
+  opts: BlogContentOptions = {},
+): BlogHeading[][] {
   const assign = createBlogHeadingIds();
-  return splitBlogContent(markdown).map((b) =>
+  return splitBlogContent(markdown, opts).map((b) =>
     b.type === 'markdown' ? blogHeadings(demoteBlogH1(b.text), assign) : [],
   );
 }
 
 /** Índice de la entrada, o `[]` si tiene menos de `BLOG_TOC_MIN_H2` subtítulos de nivel 2. */
-export function blogTableOfContents(markdown: string): BlogHeading[] {
-  const all = blogHeadingsByBlock(markdown).flat();
+export function blogTableOfContents(
+  markdown: string,
+  opts: BlogContentOptions = {},
+): BlogHeading[] {
+  const all = blogHeadingsByBlock(markdown, opts).flat();
   return all.filter((h) => h.level === 2).length >= BLOG_TOC_MIN_H2 ? all : [];
 }
 
@@ -129,8 +135,8 @@ export function blogTableOfContents(markdown: string): BlogHeading[] {
  * Lo que se lee de una entrada: el texto sin la sintaxis de Markdown ni la de
  * los bloques (los widgets y los vídeos no cuentan).
  */
-export function blogReadableText(markdown: string): string {
-  return splitBlogContent(markdown)
+export function blogReadableText(markdown: string, opts: BlogContentOptions = {}): string {
+  return splitBlogContent(markdown, opts)
     .map((b) => {
       switch (b.type) {
         case 'markdown':
@@ -156,6 +162,6 @@ export function blogReadableText(markdown: string): string {
 }
 
 /** Minutos de lectura de una entrada (unas 200 palabras por minuto, mínimo uno). */
-export function blogReadingMinutes(markdown: string): number {
-  return readingMinutes(blogReadableText(markdown));
+export function blogReadingMinutes(markdown: string, opts: BlogContentOptions = {}): number {
+  return readingMinutes(blogReadableText(markdown, opts));
 }
