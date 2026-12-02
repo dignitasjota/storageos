@@ -1378,7 +1378,7 @@ Todas las tablas nuevas son de la plataforma (sin tenant ni RLS, con `REVOKE` a 
 - `data_subject_requests.received_at` y `rejection_reason`.
 - `faq_entries.question_en` / `answer_en` (versión en inglés de la web).
 - `blog_posts.publish_at` (publicación programada).
-- `blog_posts.show_toc` (BOOLEAN, por defecto `true`): enseñar el índice de subtítulos al principio de la entrada (migración `20270426100000_blog_show_toc`).
+- `blog_posts.show_toc` (BOOLEAN, por defecto `true`): enseñar el índice de subtítulos al principio de la entrada (migración `20270427100000_blog_show_toc`).
 - `tenants.dunning_whatsapp_reminders` y `email_reply_to` (dirección a la que responden los inquilinos).
 - **`web_slug_redirects`** (RLS): direcciones antiguas de entradas del blog y landings de promoción (`kind`, `old_slug`, `target_id`) que redirigen a la nueva.
 

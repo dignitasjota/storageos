@@ -4155,7 +4155,7 @@ Revertir la PR y redesplegar api, worker y web. La columna `platform_website.con
 
 Mejoras del editor de las entradas del blog de cada negocio (Configuración → Web pública → Blog) y de cómo se ven en su web. **Una migración** (se aplica sola al arrancar el API), **sin variables nuevas** y nada que tocar en Portainer. Hay que redesplegar **api y web juntos** (la web lee `showToc` y `readingMinutes`; con un API anterior, el índice sale siempre y el listado no enseña los minutos).
 
-- **Migración `20270426100000_blog_show_toc`**: `blog_posts.show_toc` (BOOLEAN, por defecto `true`). Las entradas que ya existen enseñan el índice si tienen 3 subtítulos de nivel 2 o más.
+- **Migración `20270427100000_blog_show_toc`**: `blog_posts.show_toc` (BOOLEAN, por defecto `true`). Las entradas que ya existen enseñan el índice si tienen 3 subtítulos de nivel 2 o más.
 - **CSP**: `frame-src` admite `https://www.youtube-nocookie.com` (los vídeos de las entradas se insertan sin cookies hasta que se reproducen; Vimeo con `dnt=1`).
 - **Bloques nuevos en el texto** (en líneas propias; mal escritos se quedan como texto):
   - `[[video: <enlace de YouTube o Vimeo>]]`;
