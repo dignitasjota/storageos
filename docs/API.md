@@ -3960,7 +3960,7 @@ Rutas del tenant bajo `/seo-advanced` (lectura `analytics:read`, escritura `sett
 
 Detalle y despliegue en `docs/DEPLOYMENT.md §238`.
 
-- `GET /public/landing/resolve-subdomain?slug=` añade `ready` (`subdomain_ready_at` no nulo). El middleware solo redirige `trasteros.pro/s/<slug>` al subdominio con `ready: true`; un API anterior sin el campo cuenta como `false`.
+- `GET /public/landing/resolve-subdomain?slug=` añade `ready` (`subdomain_ready_at` no nulo). El middleware solo redirige `trasteros.pro/s/<slug>` al subdominio con `ready: true`; un API anterior sin el campo cuenta como `false`. Añade también `replacedFacilities` (`{ <publicSlug>: 'trasteros-en-<ciudad>' }`, los locales cuya ficha sustituye la página de su ciudad) para redirigir en un solo salto.
 - `GET /public/landing/sitemap?slug=` (opcional): solo ese negocio (el sitemap del dominio propio ya no pide el de todos).
 - `GET /public/landing/:slug/promo/:promoSlug`: una dirección que no existe (también sin Web Premium o por la dirección corta) → 404 `promo_not_found` (la web responde 404); una que existe pero no se sirve (apagada, caducada, sin Web Premium) → 404 `promo_not_available` (la web lleva a la portada).
 - `PublicBlogFacilityLinkDto.pagePath` (opcional): la ruta pública del local (la de su ciudad si la sustituye; `''` = la portada con un solo local).
