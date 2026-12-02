@@ -29,6 +29,7 @@ import {
 } from './i18n/messages';
 import { OnePageNav, type OnePageNavItem } from './onepage-nav';
 import { grossPrice } from './price-format';
+import { RatingSummary } from './rating-summary';
 import { TenantFooterLinks } from './site-footer-links';
 import { followTopClick } from './site-sections';
 import { StorageCalculator } from './storage-calculator';
@@ -36,7 +37,6 @@ import {
   cities,
   FacilityMap,
   formatPrice,
-  GoogleReviewBadge,
   FacilityExtras,
   OpeningHoursInfo,
   PromoBanner,
@@ -416,11 +416,11 @@ export function EscaparateTemplate({
                 <p className="mb-2 text-center text-sm text-muted-foreground">
                   {tCommon('contactSectionSubtitle')}
                 </p>
-                {data.googleReviewUrl && (
-                  <div className="mb-8 flex justify-center">
-                    <GoogleReviewBadge url={data.googleReviewUrl} />
-                  </div>
-                )}
+                <RatingSummary
+                  rating={data.aggregateRating}
+                  googleReviewUrl={data.googleReviewUrl}
+                  className="mb-8"
+                />
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="space-y-3">
                     {data.facilities.map((f) => (

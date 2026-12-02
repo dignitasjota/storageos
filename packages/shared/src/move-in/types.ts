@@ -181,6 +181,11 @@ export interface BookingAvailabilityDto {
   webChatEnabled: boolean;
   /** Dominio propio verificado (enlace a la privacidad del chat), o null. */
   customDomain: string | null;
+  /**
+   * El subdominio `<slug>.<plataforma>` del negocio responde («Hecho» en el panel
+   * o subdominios comodín): sin dominio propio, su web vive ahí (`tenantWebAddress`).
+   */
+  subdomainReady?: boolean;
   /** Programa de referidos encendido: la reserva pide el código de quien recomienda. */
   referralEnabled: boolean;
   facilities: {

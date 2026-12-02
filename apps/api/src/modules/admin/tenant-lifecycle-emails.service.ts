@@ -16,7 +16,9 @@ import { Queue } from 'bullmq';
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
 import { platformUnsubscribeFooter } from '../../common/marketing/platform-unsubscribe';
 import { unsubscribeKey } from '../../common/marketing/unsubscribe-token';
+import { withWildcardSubdomains } from '../../common/platform-subdomains';
 import { tenantReadiness } from '../../common/tenant-readiness';
+import { tenantPublicUrl } from '../../common/tenant-web-origin';
 import { AuditService } from '../auth/audit.service';
 import { AuthService, TENANT_OWNER_VERIFIED } from '../auth/auth.service';
 import { billableUnits } from '../billing-saas/billable-units';
@@ -1153,13 +1155,25 @@ export class TenantLifecycleEmailsService {
 
   // Textos editables desde el panel admin (Comunicación → Correos automáticos).
 
-  private welcomeTemplate(tenantName: string, slug: string): Promise<EmailTemplate> {
+  private async welcomeTemplate(tenantName: string, slug: string): Promise<EmailTemplate> {
     const base = this.billingUrl.replace('/settings/saas-billing', '');
+    // Recién dada de alta no tiene dominio propio: su web es el subdominio (si
+    // el comodín está activo) o `/s/<slug>` (`tenantWebAddress`).
+    const web = tenantPublicUrl(
+      base,
+      await withWildcardSubdomains(this.admin, {
+        slug,
+        customDomain: null,
+        customDomainVerifiedAt: null,
+        subdomainReadyAt: null,
+      }),
+      { kind: 'home' },
+    );
     return this.templates.render('welcome', {
       empresa: tenantName,
       identificador: slug,
       enlace_panel: `${base}/dashboard`,
-      enlace_web: `${base}/s/${slug}`,
+      enlace_web: web,
     });
   }
 

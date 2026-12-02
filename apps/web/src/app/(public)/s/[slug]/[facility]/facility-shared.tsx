@@ -1,4 +1,4 @@
-import { cityFromPageSlug, fillFacilityTexts } from '@storageos/shared';
+import { cityFromPageSlug, fillFacilityTexts, tenantWebLanguages } from '@storageos/shared';
 import { notFound, permanentRedirect, redirect } from 'next/navigation';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
 
@@ -8,7 +8,6 @@ import {
   facilityHref,
   getPublicWebMessages,
   intlLocaleFor,
-  landingHref,
   publicWebClientMessages,
   type PublicWebLocale,
 } from '../i18n/messages';
@@ -20,6 +19,7 @@ import {
   PromoPageView,
 } from '../promo/promo-page';
 import { themeFor } from '../promo/promo-theme';
+import { webSiteOf, webUrl } from '../site-url';
 import { tenantNotFoundMetadata } from '../tenant-not-found';
 import { siteChromeTemplate, TenantSiteChrome } from '../tenant-site-chrome';
 import { WebChatWidget } from '../web-chat-widget';
@@ -31,8 +31,7 @@ import { facilityDescription, facilityTitle, type PublicWebT } from './facility-
 import type { PublicFacilityLandingDto } from '@storageos/shared';
 import type { Metadata } from 'next';
 
-import { tenantSubdomainOrigin } from '@/lib/seo/tenant-subdomain';
-import { withSubdomainHost } from '@/lib/seo/tenant-subdomain-request';
+import { withPublicHost } from '@/lib/seo/tenant-subdomain-request';
 import { ApiUnavailableError, SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 import { tenantRobots } from '@/lib/tenant-favicon';
 
@@ -60,7 +59,7 @@ async function lookupFacility(
     if (!res.ok) throw new ApiUnavailableError(res.status);
     // Variables de dato real ({precio_desde}…) de sus textos (SEO web F6).
     // En su subdominio, las direcciones de la web van con ese host (no `/s/<slug>`).
-    return await withSubdomainHost(
+    return await withPublicHost(
       slug,
       fillFacilityTexts((await res.json()) as PublicFacilityLandingDto),
     );
@@ -79,22 +78,16 @@ export async function getFacility(
   return found && 'movedTo' in found ? null : found;
 }
 
-/** `hreflang` alternates es/en + x-default, absolutos si hay dominio propio. */
+/** `hreflang` es/en + x-default de la ficha (`tenantWebAddress`). */
 function languageAlternates(
   data: Pick<PublicFacilityLandingDto, 'customDomain'>,
   slug: string,
   facilitySlug: string,
 ): Record<string, string> {
-  const base = data.customDomain
-    ? `https://${data.customDomain}/${facilitySlug}`
-    : `/s/${slug}/${facilitySlug}`;
-  return {
-    es: base,
-    en: data.customDomain
-      ? `https://${data.customDomain}/l/en/${facilitySlug}`
-      : `/s/${slug}/l/en/${facilitySlug}`,
-    'x-default': base,
-  };
+  return (
+    tenantWebLanguages(webSiteOf(slug, data.customDomain), { kind: 'page', slug: facilitySlug }) ??
+    {}
+  );
 }
 
 /**
@@ -152,27 +145,15 @@ export async function buildFacilityMetadata(
   // Localidad, tamaños y precio en el título y la descripción (lo que se busca).
   const title = own?.seoTitle || facilityTitle(f, data.tenantName, locale);
   const description = own?.seoDescription || facilityDescription(t, f, data.tenantName, locale);
-  // En el subdominio del negocio la canónica es ese mismo host, nunca trasteros.pro.
-  const origin = !data.customDomain && subdomain ? tenantSubdomainOrigin(slug) : null;
-  const base = data.customDomain
-    ? `https://${data.customDomain}/${facilitySlug}`
-    : origin
-      ? `${origin}/${facilitySlug}`
-      : `/s/${slug}/${facilitySlug}`;
-  // Con un solo local, la portada es la página principal (esta repite su contenido).
-  const canonical = data.singleFacility
-    ? origin
-      ? locale === 'en'
-        ? `${origin}/l/en`
-        : `${origin}/`
-      : landingHref(slug, locale, data.customDomain)
-    : locale === 'en'
-      ? data.customDomain
-        ? `https://${data.customDomain}/l/en/${facilitySlug}`
-        : origin
-          ? `${origin}/l/en/${facilitySlug}`
-          : `/s/${slug}/l/en/${facilitySlug}`
-      : base;
+  // La dirección pública de la web (dominio propio, subdominio o `/s/<slug>`,
+  // `tenantWebAddress`). Con un solo local, la portada es la página principal
+  // (esta repite su contenido).
+  const canonical = webUrl(
+    slug,
+    data.customDomain,
+    data.singleFacility ? { kind: 'home' } : { kind: 'page', slug: facilitySlug },
+    locale,
+  ).url;
   // La imagen para redes de la web (la subida o la generada), en su dominio.
   const share = shareImages(data);
   return {

@@ -33,6 +33,9 @@ import {
   whatsappAssistantNotice,
   whatsappTextLanguage,
   type WhatsappTextLanguage,
+  tenantWebOriginOf,
+  tenantWebUrl,
+  type TenantWebSite,
 } from '@storageos/shared';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
@@ -693,7 +696,7 @@ export class WhatsappAssistantService {
       landing,
       faqs,
       instructions: settings.assistantInstructions,
-      bookingUrl: this.bookingUrl(tenant.slug, landing?.customDomain ?? null),
+      bookingUrl: this.bookingUrl(tenant.slug, landing),
       firstReply,
       bookingsEnabled,
       contactPhone: `+${conversation.waId}`,
@@ -934,7 +937,7 @@ export class WhatsappAssistantService {
       },
     });
     const url = result.signingToken
-      ? `${this.publicBase(args.landing.customDomain)}/sign/${result.signingToken}`
+      ? `${this.publicBase(args.landing.tenantSlug, args.landing)}/sign/${result.signingToken}`
       : null;
     await this.notifications
       .create(args.tenantId, {
@@ -1085,15 +1088,35 @@ export class WhatsappAssistantService {
     return turns;
   }
 
-  private bookingUrl(slug: string, customDomain: string | null): string {
-    if (customDomain) return `https://${customDomain}/reservar`;
-    return `${this.publicBase(null)}/book/${slug}`;
+  /**
+   * Datos de la web del negocio para sus direcciones (`tenantWebAddress`): el
+   * dominio propio verificado o el subdominio listo, si no la plataforma.
+   */
+  private webSite(
+    slug: string,
+    landing: Pick<PublicLandingDto, 'customDomain' | 'subdomainReady'> | null,
+  ): TenantWebSite {
+    return {
+      slug,
+      customDomain: landing?.customDomain ?? null,
+      subdomainReady: landing?.subdomainReady === true,
+      platformUrl: this.config.get('WEB_BASE_URL', { infer: true }),
+    };
   }
 
-  /** Dominio propio del tenant (si está verificado) o la web de la plataforma. */
-  private publicBase(customDomain: string | null): string {
-    if (customDomain) return `https://${customDomain}`;
-    return this.config.get('WEB_BASE_URL', { infer: true }).replace(/\/+$/, '');
+  private bookingUrl(
+    slug: string,
+    landing: Pick<PublicLandingDto, 'customDomain' | 'subdomainReady'> | null,
+  ): string {
+    return tenantWebUrl(this.webSite(slug, landing), { kind: 'book' }).url;
+  }
+
+  /** Origen de la web del negocio (enlace de firma de la reserva). */
+  private publicBase(
+    slug: string,
+    landing: Pick<PublicLandingDto, 'customDomain' | 'subdomainReady'> | null,
+  ): string {
+    return tenantWebOriginOf(this.webSite(slug, landing));
   }
 
   private buildSystemPrompt(args: {

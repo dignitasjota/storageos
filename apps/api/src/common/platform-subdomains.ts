@@ -40,3 +40,14 @@ export async function tenantSubdomainReady(
     wildcard: await wildcardSubdomainsActive(admin),
   });
 }
+
+/**
+ * El negocio con el ajuste del comodín puesto (`wildcardSubdomains`), para
+ * pasarlo a `tenantPublicUrl`/`tenantWebSite`/`tenantBookingUrl`.
+ */
+export async function withWildcardSubdomains<T extends object>(
+  admin: PrismaAdminService,
+  tenant: T,
+): Promise<T & { wildcardSubdomains: boolean }> {
+  return { ...tenant, wildcardSubdomains: await wildcardSubdomainsActive(admin) };
+}
