@@ -1,5 +1,6 @@
 import { parseWebLink } from '@storageos/shared';
 
+import { facilityHrefBySlug, type FacilityLinkSite } from './facility-links';
 import {
   blogHref,
   blogPostHref,
@@ -24,6 +25,11 @@ export interface SiteLinkContext {
   locale: PublicWebLocale;
   customDomain: string | null;
   webTemplate: string;
+  /**
+   * Los locales de la web: con ellos, `web:local/<slug>` va a la página pública
+   * del local (la de su ciudad o la portada si la sustituyen). Sin ellos, a su ficha.
+   */
+  site?: FacilityLinkSite;
 }
 
 /**
@@ -39,12 +45,17 @@ export function resolveSiteHref(href: string, ctx: SiteLinkContext): string {
   if (!link) return home;
   if (link.kind === 'section') {
     switch (link.section) {
+      // Con dominio propio, `/precios` y `/contacto` son páginas propias (D2).
       case 'precios':
-        return `${home}#${PRICES_ANCHOR[ctx.webTemplate] ?? 'precios'}`;
+        return customDomain
+          ? sectionPageHref(customDomain, 'precios', locale)
+          : `${home}#${PRICES_ANCHOR[ctx.webTemplate] ?? 'precios'}`;
       case 'reservar':
         return bookHref(slug, locale, undefined, customDomain);
       case 'contacto':
-        return `${home}#contacto`;
+        return customDomain
+          ? sectionPageHref(customDomain, 'contacto', locale)
+          : `${home}#contacto`;
       case 'calculadora':
         return `${home}#calculadora`;
       case 'blog':
@@ -53,6 +64,9 @@ export function resolveSiteHref(href: string, ctx: SiteLinkContext): string {
   }
   switch (link.kind) {
     case 'local':
+      return ctx.site
+        ? facilityHrefBySlug(ctx.site, link.slug, locale)
+        : facilityHref(slug, link.slug, locale, customDomain);
     case 'pagina':
       return facilityHref(slug, link.slug, locale, customDomain);
     case 'post':
@@ -63,4 +77,18 @@ export function resolveSiteHref(href: string, ctx: SiteLinkContext): string {
         : `/s/${encodeURIComponent(slug)}/promo/${link.slug}`;
   }
   return home;
+}
+
+/**
+ * `/precios` o `/contacto` del dominio propio (páginas propias, SEO web D2). En
+ * la plataforma no existen: allí se enlaza la sección de la portada.
+ */
+export function sectionPageHref(
+  customDomain: string,
+  section: 'precios' | 'contacto',
+  locale: PublicWebLocale,
+): string {
+  return locale === 'en'
+    ? `https://${customDomain}/l/en/${section}`
+    : `https://${customDomain}/${section}`;
 }

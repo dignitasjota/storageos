@@ -9,10 +9,11 @@ import {
   blogHref,
   blogPostHref,
   facilityHref,
+  landingHref,
   intlLocaleFor,
   type PublicWebLocale,
 } from '../i18n/messages';
-import { siteUrl } from '../landing-shared';
+import { siteUrl } from '../site-url';
 
 import { BlogContent } from './blog-content';
 
@@ -37,6 +38,42 @@ function publishedLabel(iso: string, locale: PublicWebLocale, timeZone: string):
   });
 }
 
+/** `Blog` (con sus entradas) + `BreadcrumbList` del listado del blog. */
+function buildBlogListJsonLd(data: PublicBlogListDto, slug: string, name: string) {
+  const tenantBase = data.customDomain ? `https://${data.customDomain}` : `${siteUrl()}/s/${slug}`;
+  const orgId = `${tenantBase}/#organization`;
+  const pageUrl = `${tenantBase}/blog`;
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      { '@type': 'Organization', '@id': orgId, name: data.tenantName, url: tenantBase },
+      {
+        '@type': 'Blog',
+        '@id': `${pageUrl}#blog`,
+        url: pageUrl,
+        name,
+        publisher: { '@id': orgId },
+        inLanguage: 'es-ES',
+        blogPost: data.posts.map((p) => ({
+          '@type': 'BlogPosting',
+          '@id': `${pageUrl}/${p.slug}#post`,
+          url: `${pageUrl}/${p.slug}`,
+          headline: p.title,
+          ...(p.excerpt ? { description: p.excerpt } : {}),
+          datePublished: p.publishedAt,
+        })),
+      },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: data.tenantName, item: tenantBase },
+          { '@type': 'ListItem', position: 2, name: 'Blog', item: pageUrl },
+        ],
+      },
+    ],
+  };
+}
+
 /** `BlogPosting` + `BreadcrumbList` de la entrada. */
 function buildBlogPostJsonLd(data: PublicBlogPostDto, slug: string) {
   const tenantBase = data.customDomain ? `https://${data.customDomain}` : `${siteUrl()}/s/${slug}`;
@@ -52,6 +89,10 @@ function buildBlogPostJsonLd(data: PublicBlogPostDto, slug: string) {
         '@id': `${pageUrl}#post`,
         mainEntityOfPage: pageUrl,
         headline: data.post.title,
+        // El resumen que se ve en el listado (y la descripción de la página).
+        ...(data.post.seoDescription || data.post.excerpt
+          ? { description: data.post.seoDescription || data.post.excerpt }
+          : {}),
         ...(data.post.coverImageUrl
           ? {
               image: {
@@ -128,7 +169,11 @@ function RelatedFacilities({
         {facilities.map((f) => (
           <li key={f.publicSlug}>
             <Link
-              href={facilityHref(slug, f.publicSlug, locale, customDomain)}
+              href={
+                f.pagePath === ''
+                  ? landingHref(slug, locale, customDomain)
+                  : facilityHref(slug, f.pagePath ?? f.publicSlug, locale, customDomain)
+              }
               className="block rounded-md border p-3 hover:border-primary hover:bg-muted/40"
             >
               <span className="font-medium">{f.name}</span>
@@ -207,9 +252,13 @@ export function BlogListBody({
   locale: PublicWebLocale;
 }) {
   const t = useTranslations('publicWeb.blog');
+  const jsonLd = buildBlogListJsonLd(data, slug, t('titleOf', { tenantName: data.tenantName }));
   return (
     <div className="mx-auto max-w-3xl px-4 py-10 sm:py-14">
-      <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">{t('title')}</h1>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: safeJsonLd(jsonLd) }} />
+      <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">
+        {t('titleOf', { tenantName: data.tenantName })}
+      </h1>
       <p className="mt-2 text-muted-foreground">{t('subtitle', { tenantName: data.tenantName })}</p>
 
       {data.posts.length === 0 ? (
@@ -314,6 +363,8 @@ export function BlogPostBody({
             src={p.coverImageUrl}
             alt={p.coverImageAlt}
             fill
+            // Es la imagen principal de la página: se carga ya, no en diferido.
+            priority
             sizes="768px"
             className="object-cover"
           />

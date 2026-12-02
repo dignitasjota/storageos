@@ -2,7 +2,7 @@ import { notFound, redirect } from 'next/navigation';
 import { NextIntlClientProvider } from 'next-intl';
 
 import { BookPageBody } from '../../book-shared';
-import { bookingMetadata, getBookingAvailability } from '../../get-availability';
+import { bookingMetadata, bookingQuery, getBookingAvailability } from '../../get-availability';
 
 import type { Metadata } from 'next';
 
@@ -27,14 +27,18 @@ export async function generateMetadata({
 
 export default async function BookLocalePage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string; locale: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { slug, locale } = await params;
+  // El cambio de idioma conserva lo elegido (local, tamaño, trastero guardado, cupón, origen).
+  const query = bookingQuery(await searchParams);
   if (!isPublicWebLocale(locale)) notFound();
   // El idioma por defecto ya vive en la ruta desnuda `/book/[slug]` — evita
   // contenido duplicado indexable en `/l/es`.
-  if (locale === DEFAULT_PUBLIC_WEB_LOCALE) redirect(`/book/${slug}`);
+  if (locale === DEFAULT_PUBLIC_WEB_LOCALE) redirect(`/book/${slug}${query}`);
   const messages = await getPublicWebMessages(locale);
   const { data, error } = await getBookingAvailability(slug, locale);
   return (
@@ -43,7 +47,7 @@ export default async function BookLocalePage({
         <TenantSiteChrome
           slug={slug}
           locale={locale}
-          languageHrefBuilder={(l) => bookHref(slug, l)}
+          languageHrefBuilder={(l) => `${bookHref(slug, l)}${query}`}
           googleAnalyticsId={data.googleAnalyticsId}
           fallback={{
             tenantName: data.tenantName,

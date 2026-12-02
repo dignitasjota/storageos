@@ -45,7 +45,10 @@ export async function TenantSiteChrome({
   hideReserve?: boolean;
   children: ReactNode;
 }) {
-  const landing = await getLanding(slug).catch(() => null);
+  const full = await getLanding(slug).catch(() => null);
+  // El texto de las páginas de zona no viaja al navegador (el marco es un
+  // componente del navegador y recibe la portada entera).
+  const landing = full ? { ...full, areaPages: [] } : null;
   if (landing) {
     // El selector de idioma de la cabecera lleva a esta misma página en el
     // otro idioma, no a la portada.

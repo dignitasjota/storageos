@@ -16,6 +16,7 @@ import {
 } from '../i18n/messages';
 import { FacilityMeta, UnitTypeList } from '../templates';
 
+import { buildFacilityJsonLd, facilityPagePathOf } from './facility-ld';
 import {
   facilityFaqs,
   facilityIntro,
@@ -23,7 +24,6 @@ import {
   nameRedundant,
   type PublicWebT,
 } from './facility-seo';
-import { buildFacilityJsonLd } from './facility-shared';
 
 import type { AreaPageFaq, PublicFacilityLandingDto } from '@storageos/shared';
 
@@ -201,14 +201,24 @@ export function FacilityBody({
   const faqPlace =
     f.city && !nameRedundant(f, data.tenantName) ? `${f.name} (${f.city})` : cityName;
   // Párrafo con la localidad, salvo que el negocio haya escrito el suyo.
-  const ownIntro = !!data.areaPage?.content?.intro?.trim();
+  const ownIntroText = data.areaPage?.content?.intro?.trim() ?? '';
+  const ownIntro = !!ownIntroText;
   const intro = facilityIntro(tt, f, data.tenantName, locale, city);
-  const jsonLd = buildFacilityJsonLd(data, slug, asCityPage?.path ?? facilitySlug, locale, {
-    faqs,
-    description: intro,
-    featureNames: f.features.map((key) => t(`features.${key}`)),
-    ...(asCityPage ? { pageName: t('city.heading', { city: cityName }) } : {}),
-  });
+  // En los datos estructurados, el texto que se ve: el propio (su primer
+  // párrafo) o, sin él, el generado.
+  const shownIntro = ownIntro ? (ownIntroText.split(/\n{2,}/)[0]?.trim() ?? intro) : intro;
+  const jsonLd = buildFacilityJsonLd(
+    data,
+    slug,
+    facilityPagePathOf(data, facilitySlug, asCityPage?.path),
+    locale,
+    {
+      faqs,
+      description: shownIntro,
+      featureNames: f.features.map((key) => t(`features.${key}`)),
+      ...(asCityPage ? { pageName: t('city.heading', { city: cityName }) } : {}),
+    },
+  );
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-10 sm:py-14">

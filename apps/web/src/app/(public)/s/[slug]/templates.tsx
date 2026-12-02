@@ -16,17 +16,13 @@ import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 
 import { ContactForm } from './contact-form';
+import { otherFacilityPageHref } from './facility-links';
 import { trackEvent } from './google-analytics';
-import {
-  bookHrefFor,
-  facilityHref,
-  intlLocaleFor,
-  type BookSite,
-  type PublicWebLocale,
-} from './i18n/messages';
+import { bookHrefFor, intlLocaleFor, type BookSite, type PublicWebLocale } from './i18n/messages';
 import { grossPrice, formatPrice } from './price-format';
 import { promoBookMonths, promoOfferText } from './promo-offer';
 import { StorageCalculator } from './storage-calculator';
+import { whatsAppHref } from './whatsapp-link';
 
 import type { DayHours, OpeningException, OpeningHours, PublicLandingDto } from '@storageos/shared';
 
@@ -121,12 +117,6 @@ export function FacilityMap({ f }: { f: PublicLandingDto['facilities'][number] }
 // ============================================================================
 // WhatsApp + horario de apertura
 // ============================================================================
-
-function whatsAppHref(phone: string, message: string): string | null {
-  const digits = phone.replace(/[^\d+]/g, '').replace(/^\+/, '');
-  if (!digits) return null;
-  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
-}
 
 export function WhatsAppButton({ phone, tenantName }: { phone: string; tenantName: string }) {
   const t = useTranslations('publicWeb.common');
@@ -595,13 +585,12 @@ function IndustrialTemplate({ data, locale }: TplProps) {
                 <UnitTypeList f={f} locale={locale} site={data} />
                 <Link
                   href={
-                    f.publicSlug
-                      ? facilityHref(data.tenantSlug, f.publicSlug, locale, data.customDomain)
-                      : bookHrefFor(data, locale, { facilityId: f.id })
+                    otherFacilityPageHref(data, f, locale) ??
+                    bookHrefFor(data, locale, { facilityId: f.id })
                   }
                   className="mt-4 inline-flex h-10 items-center border border-neutral-700 px-4 text-sm font-semibold uppercase tracking-wider transition-colors hover:bg-neutral-800"
                 >
-                  {f.publicSlug
+                  {otherFacilityPageHref(data, f, locale)
                     ? t('common.viewFacility', { name: f.name })
                     : t('common.reserveAtFacility', { name: f.name })}
                 </Link>
@@ -667,13 +656,12 @@ function FacilitiesGrid({ data, locale, cols }: TplProps & { cols?: boolean }) {
             <UnitTypeList f={f} locale={locale} site={data} />
             <Link
               href={
-                f.publicSlug
-                  ? facilityHref(data.tenantSlug, f.publicSlug, locale, data.customDomain)
-                  : bookHrefFor(data, locale, { facilityId: f.id })
+                otherFacilityPageHref(data, f, locale) ??
+                bookHrefFor(data, locale, { facilityId: f.id })
               }
               className="mt-4 inline-flex h-10 items-center rounded-md border px-4 text-sm font-medium transition-colors hover:bg-accent"
             >
-              {f.publicSlug
+              {otherFacilityPageHref(data, f, locale)
                 ? t('viewFacility', { name: f.name })
                 : t('reserveAtFacility', { name: f.name })}
             </Link>

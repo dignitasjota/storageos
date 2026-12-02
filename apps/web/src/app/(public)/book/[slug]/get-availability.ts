@@ -77,3 +77,17 @@ export async function bookingMetadata(slug: string, locale: PublicWebLocale): Pr
     robots: NOINDEX_ROBOTS,
   };
 }
+
+/**
+ * `?…` de la dirección de la reserva, tal cual (para el enlace al otro idioma y
+ * la redirección de `/l/es`): sin él se perdían el local, el tamaño, el trastero
+ * guardado de la lista de espera, el cupón y el origen de la visita.
+ */
+export function bookingQuery(search: Record<string, string | string[] | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(search)) {
+    for (const one of Array.isArray(v) ? v : v !== undefined ? [v] : []) qs.append(k, one);
+  }
+  const q = qs.toString();
+  return q ? `?${q}` : '';
+}

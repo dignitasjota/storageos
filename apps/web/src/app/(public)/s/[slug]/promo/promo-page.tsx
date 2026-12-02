@@ -12,7 +12,7 @@ import { themeFor } from './promo-theme';
 import type { PublicPromoPageDto } from '@storageos/shared';
 import type { Metadata } from 'next';
 
-import { SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
+import { ApiUnavailableError, SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
 
 /**
  * Resultado de buscar una landing: en vigor (`page`), que existe pero ya no se
@@ -57,9 +57,11 @@ export async function lookupPromo(
       }
       return body?.code === 'promo_not_available' ? { gone: true } : null;
     }
-    return null;
-  } catch {
-    return null;
+    // Caído o sin respuesta: error (5xx), no «no existe» (404).
+    throw new ApiUnavailableError(res.status);
+  } catch (err) {
+    if (err instanceof ApiUnavailableError) throw err;
+    throw new ApiUnavailableError(0);
   }
 }
 
@@ -107,6 +109,7 @@ export function buildPromoMetadata(data: PublicPromoPageDto, slug: string): Meta
       : '') ||
     site.tenantName;
   const url = promoUrl(data, slug);
+  const images = promo.heroImageUrl ? { images: [promo.heroImageUrl] } : shareImages(site);
   return {
     title: { absolute: title },
     description,
@@ -123,9 +126,9 @@ export function buildPromoMetadata(data: PublicPromoPageDto, slug: string): Meta
       siteName: site.tenantName,
       locale: 'es_ES',
       // La foto de la landing o, sin ella, la imagen para redes del negocio (F9).
-      ...(promo.heroImageUrl ? { images: [promo.heroImageUrl] } : shareImages(site.ogImageUrl)),
+      ...images,
     },
-    twitter: { card: 'summary_large_image', title, description },
+    twitter: { card: 'summary_large_image', title, description, ...images },
   };
 }
 

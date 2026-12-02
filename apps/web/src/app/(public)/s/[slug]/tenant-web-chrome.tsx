@@ -2,7 +2,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { createTranslator } from 'next-intl';
 
-import { GoogleAnalyticsScript, TenantLegalLinks } from './google-analytics';
+import { GoogleAnalyticsScript } from './google-analytics';
 import { HtmlLang } from './html-lang';
 import { LanguageSwitcher } from './i18n/language-switcher';
 import {
@@ -13,6 +13,7 @@ import {
   landingHref,
 } from './i18n/messages';
 import { themeFor } from './promo/promo-theme';
+import { TenantFooterLinks } from './site-footer-links';
 import { PRICES_ANCHOR } from './site-links';
 
 import type { PublicWebLocale } from './i18n/messages';
@@ -244,7 +245,7 @@ export async function TenantWebChrome({
               {data.tenantName}
             </Link>
           </p>
-          <TenantLegalLinks site={data} analytics={!!googleAnalyticsId} />
+          <TenantFooterLinks site={data} analytics={!!googleAnalyticsId} />
           <div className="flex items-center gap-4">
             <Link href={portalHref} className="transition hover:underline">
               {t('clientAccess')}

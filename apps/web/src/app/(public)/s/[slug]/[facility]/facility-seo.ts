@@ -1,7 +1,7 @@
 import { dayHoursText, hasOpeningHours } from '@storageos/shared';
 
 import { intlLocaleFor, type PublicWebLocale } from '../i18n/messages';
-import { formatPrice, grossPrice } from '../price-format';
+import { formatPrice, fromPriceOf } from '../price-format';
 
 import type { AreaPageFaq, PublicLandingFacilityDto } from '@storageos/shared';
 
@@ -24,13 +24,45 @@ const norm = (s: string) =>
     .toLowerCase()
     .trim();
 
-/** El nombre del local ya dice la localidad (o es la marca): no se repite. */
+// Palabras que no distinguen un local de otro («Trasteros Valencia»).
+const GENERIC_WORDS = new Set([
+  'trastero',
+  'trasteros',
+  'self',
+  'storage',
+  'selfstorage',
+  'guardamuebles',
+  'de',
+  'del',
+  'en',
+  'la',
+  'el',
+  'los',
+  'las',
+]);
+
+/**
+ * El nombre del local no dice nada más que la localidad o la marca: no se
+ * repite («Mislata» en Mislata, «Guárdalo Mislata»). «Valencia Centro» sí
+ * aporta (distingue el local de «Valencia Puerto»), así que se enseña.
+ */
 export function nameRedundant(
   f: Pick<PublicLandingFacilityDto, 'name' | 'city'>,
   tenantName: string,
 ): boolean {
-  const name = norm(f.name);
-  return (!!f.city && name.includes(norm(f.city))) || name === norm(tenantName);
+  let rest = ` ${norm(f.name).replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+  for (const part of [f.city, tenantName]) {
+    const p = part
+      ? norm(part)
+          .replace(/[^\p{L}\p{N}]+/gu, ' ')
+          .trim()
+      : '';
+    if (p) rest = rest.split(` ${p} `).join(' ');
+  }
+  return rest
+    .split(' ')
+    .filter(Boolean)
+    .every((w) => GENERIC_WORDS.has(w));
 }
 
 /** Desde cuánto, con IVA: el tamaño más barato que queda (o el más barato si no queda ninguno). */
@@ -38,10 +70,8 @@ export function facilityPriceFrom(
   f: Pick<PublicLandingFacilityDto, 'unitTypes'>,
   locale: PublicWebLocale,
 ): string | null {
-  const pool = f.unitTypes.filter((u) => u.available > 0);
-  const list = pool.length > 0 ? pool : f.unitTypes;
-  if (list.length === 0) return null;
-  return formatPrice(Math.min(...list.map(grossPrice)), locale);
+  const from = fromPriceOf(f.unitTypes);
+  return from ? formatPrice(from.amount, locale) : null;
 }
 
 const m2 = (n: number, locale: PublicWebLocale) =>
@@ -192,8 +222,9 @@ export function facilityFaqs(
       answer: [t('facility.faqWhereA', { address }), directions].filter(Boolean).join(' '),
     });
   }
-  const hours = hoursSummary(t, f, locale);
-  if (f.features.includes('24h') || hours) {
+  // Un local por abrir no tiene horario todavía: sin la pregunta.
+  const hours = f.preOpening ? null : hoursSummary(t, f, locale);
+  if (!f.preOpening && (f.features.includes('24h') || hours)) {
     out.push({
       question: t('facility.faqHoursQ', { place }),
       answer: hours ? t('facility.faqHoursA', { hours }) : t('facility.faqHours24'),

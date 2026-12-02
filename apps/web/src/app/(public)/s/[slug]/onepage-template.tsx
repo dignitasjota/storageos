@@ -7,7 +7,7 @@ import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 
 import { ContactForm } from './contact-form';
-import { GoogleAnalyticsScript, TenantLegalLinks, trackEvent } from './google-analytics';
+import { GoogleAnalyticsScript, trackEvent } from './google-analytics';
 import { LanguageSwitcher } from './i18n/language-switcher';
 import {
   blogHref as buildBlogHref,
@@ -17,6 +17,7 @@ import {
 } from './i18n/messages';
 import { OnePageNav, type OnePageNavItem } from './onepage-nav';
 import { grossPrice } from './price-format';
+import { TenantFooterLinks } from './site-footer-links';
 import { followTopClick } from './site-sections';
 import { StorageCalculator } from './storage-calculator';
 import {
@@ -490,7 +491,7 @@ export function OnePageTemplate({
               {data.tenantName}
             </a>
           </p>
-          <TenantLegalLinks site={data} analytics={!!data.googleAnalyticsId} />
+          <TenantFooterLinks site={data} analytics={!!data.googleAnalyticsId} />
           <div className="flex items-center gap-4">
             <Link href={portalHref} className="transition hover:text-foreground">
               {tChrome('clientAccess')}
