@@ -13,6 +13,7 @@ import {
   seoGscFreshnessAlerts,
   normalizeSeoUrl,
   seoCrawlAlerts,
+  seoDeployCheckAlert,
   seoInspectionAlerts,
   seoInspectionUrlKey,
   seoPageSpeedAlerts,
@@ -27,6 +28,7 @@ import {
   type SeoProjectAlertDto,
   type SeoProjectAlertListDto,
   type UpdateSeoAlertSettingsInput,
+  type SeoDeployProblem,
 } from '@storageos/shared';
 
 import { todayInTimezone } from '../../../common/format';
@@ -336,6 +338,8 @@ export class SeoAlertsService {
       noticed.set(n.type, n.severity);
     }
     const quiet = (c: SeoAlertCandidate): boolean => {
+      // Cada despliegue con problemas avisa (es una versión nueva cada vez).
+      if (c.type === 'deploy_check') return false;
       const last = noticed.get(c.type);
       return !!last && rank[c.severity] <= (rank[last as keyof typeof rank] ?? 0);
     };
@@ -636,7 +640,7 @@ export class SeoAlertsService {
     const crawl = await this.technical.latestCrawl(project.id);
     if (crawl) {
       const homeKey = normalizeSeoUrl(crawl.startUrl);
-      const [newErrors, critical] = await Promise.all([
+      const [newErrors, critical, intendedNoindex] = await Promise.all([
         this.admin.seoCrawlIssue.findMany({
           where: {
             projectId: project.id,
@@ -651,7 +655,19 @@ export class SeoAlertsService {
         this.admin.seoCrawlPage.findMany({
           where: { crawlId: crawl.id, urlKey: { in: [homeKey, ...targets.keys()] } },
         }),
+        // «noindex» a propósito (la web del negocio no indexable, un subdominio…): no avisa.
+        this.admin.seoCrawlIssue.findMany({
+          where: {
+            projectId: project.id,
+            active: true,
+            intended: true,
+            type: 'noindex',
+            urlKey: { in: [homeKey, ...targets.keys()] },
+          },
+          select: { urlKey: true },
+        }),
       ]);
+      const intendedKeys = new Set(intendedNoindex.map((i) => i.urlKey));
       out.push(
         ...seoCrawlAlerts({
           crawlId: crawl.id,
@@ -668,6 +684,7 @@ export class SeoAlertsService {
               error: e.type === 'fetch_failed' ? e.detail : null,
             })),
           critical: critical.flatMap((p) => {
+            if (p.noindex && intendedKeys.has(p.urlKey) && !p.error) return [];
             const problem =
               // 401, 403 y 429: el servidor bloquea al rastreador, no es que la portada falle.
               p.error ||
@@ -726,6 +743,24 @@ export class SeoAlertsService {
     // Visibilidad en IA (PR 12): prompts en los que salías y ya no.
     const lost = await this.aiVisibility.lostAlert(project.id, t.aiLostPrompts);
     if (lost) out.push(lost);
+
+    // La web tras el último despliegue (funcionalidad 6): sigue abierta mientras la
+    // última comprobación terminada tenga problemas; se resuelve con una limpia.
+    const deploy = await this.admin.seoDeployCheck.findFirst({
+      where: { projectId: project.id, status: 'done' },
+      orderBy: { finishedAt: 'desc' },
+    });
+    if (deploy) {
+      const alert = seoDeployCheckAlert({
+        id: deploy.id,
+        version: deploy.version,
+        finishedAt: (deploy.finishedAt ?? deploy.createdAt).toISOString(),
+        problems: Array.isArray(deploy.problems)
+          ? (deploy.problems as unknown as SeoDeployProblem[])
+          : [],
+      });
+      if (alert) out.push(alert);
+    }
     return out;
   }
 
@@ -750,7 +785,7 @@ export class SeoAlertsService {
       const list = alerts.length > 3 ? [groupedAlert(alerts)] : alerts;
       for (const a of list) {
         await this.notifications.createForPermission(project.tenantId, 'settings:manage', {
-          type: 'seo.alert',
+          type: 'type' in a && a.type === 'deploy_check' ? 'seo.deploy_check' : 'seo.alert',
           title: a.title,
           body: a.message.slice(0, 300),
           link,
@@ -763,7 +798,10 @@ export class SeoAlertsService {
     const one = alerts.length === 1 ? alerts[0]! : groupedAlert(alerts);
     await this.admin.superAdminNotification.create({
       data: {
-        type: 'seo.alert',
+        type:
+          alerts.length === 1 && alerts[0]!.type === 'deploy_check'
+            ? 'seo.deploy_check'
+            : 'seo.alert',
         title: `SEO (${project.name}): ${one.title}`,
         body: one.message.slice(0, 500),
         link,

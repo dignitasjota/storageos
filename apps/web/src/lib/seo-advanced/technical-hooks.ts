@@ -13,6 +13,7 @@ import type {
   SeoCrawlPageListDto,
   SeoCrawlSettings,
   SeoCrawlStartResultDto,
+  SeoDeployCheckDto,
   UpdateSeoCrawlSettingsInput,
   UpdateSeoDiagnosticInput,
   SeoInspectResultDto,
@@ -161,7 +162,7 @@ export function useRunPageSpeed(scope: TechnicalScope) {
 export interface CrawlIssueFilters {
   severity: string;
   group: string;
-  view: 'open' | 'resolved' | 'all';
+  view: 'open' | 'intended' | 'resolved' | 'all';
   onlyNew: boolean;
   search: string;
 }
@@ -220,6 +221,16 @@ export function useCancelCrawl(scope: TechnicalScope) {
   return useMutation({
     mutationFn: (crawlId: string) =>
       fetcher<void>(`${base}/crawl/${crawlId}/cancel`, { method: 'POST' }),
+    onSuccess: invalidate,
+  });
+}
+
+/** «Comprobar ahora»: el rastreo corto que se hace tras cada despliegue. */
+export function useStartDeployCheck(scope: TechnicalScope) {
+  const { fetcher, base } = scopeApi(scope);
+  const invalidate = useInvalidateCrawl(scope);
+  return useMutation({
+    mutationFn: () => fetcher<SeoDeployCheckDto>(`${base}/crawl/deploy-checks`, { method: 'POST' }),
     onSuccess: invalidate,
   });
 }
