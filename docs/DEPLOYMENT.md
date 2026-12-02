@@ -4150,3 +4150,20 @@ Revertir la PR y redesplegar api, worker y web. La columna `platform_website.con
 - La nota de estrellas visible en la web (y entonces, de vuelta en el JSON-LD) y la «función única de direcciones» (PR aparte).
 - La ficha del local se sigue pidiendo con caché de 60 s: borrar un local o cambiar su dirección puede servir la copia anterior un rato (la entrada del blog ya va sin caché).
 - El certificado comodín de los subdominios (infraestructura) y `email_verified`/pago sin prueba de pago en GA4 (necesitan medición en el servidor).
+
+## 241. Editor del blog de los negocios: formato, imágenes, vídeo, preguntas, índice y recuadros
+
+Mejoras del editor de las entradas del blog de cada negocio (Configuración → Web pública → Blog) y de cómo se ven en su web. **Una migración** (se aplica sola al arrancar el API), **sin variables nuevas** y nada que tocar en Portainer. Hay que redesplegar **api y web juntos** (la web lee `showToc` y `readingMinutes`; con un API anterior, el índice sale siempre y el listado no enseña los minutos).
+
+- **Migración `20270426100000_blog_show_toc`**: `blog_posts.show_toc` (BOOLEAN, por defecto `true`). Las entradas que ya existen enseñan el índice si tienen 3 subtítulos de nivel 2 o más.
+- **CSP**: `frame-src` admite `https://www.youtube-nocookie.com` (los vídeos de las entradas se insertan sin cookies hasta que se reproducen; Vimeo con `dnt=1`).
+- **Bloques nuevos en el texto** (en líneas propias; mal escritos se quedan como texto):
+  - `[[video: <enlace de YouTube o Vimeo>]]`;
+  - `[[preguntas]]` … `[[/preguntas]]`: cada pregunta en su línea empezando por `? ` y la respuesta debajo (hasta 20). Salen como desplegables y en un `FAQPage` en los datos estructurados de la entrada, con exactamente las preguntas que se ven;
+  - `[[destacado: consejo|aviso|oferta]]` … `[[/destacado]]`: recuadro verde, ámbar o del color de la marca.
+- **Índice «En este artículo»** al principio de las entradas con 3 subtítulos `##` o más (plegado en el móvil). Los subtítulos ganan un `id` estable (el texto sin acentos y con guiones). Se quita por entrada con la casilla «Mostrar índice».
+- **Minutos de lectura** junto a la fecha, en la entrada y en el listado del blog (solo cuenta el texto, no la sintaxis de los bloques ni los widgets).
+- **Editor**: barra de formato (negrita, cursiva, subtítulos, listas, cita; ⌘B y ⌘I), arrastrar o pegar imágenes (se suben y piden la descripción), y copia de lo escrito en el navegador que se ofrece recuperar al volver a abrir la entrada; salir de la página con cambios sin guardar avisa.
+- El borrador con IA propone recuadros destacados y preguntas frecuentes.
+
+**Comprobar tras desplegar**: una entrada con un vídeo de YouTube se ve (si sale en blanco, la CSP del proxy no deja pasar `youtube-nocookie.com`) y la prueba de resultados enriquecidos de Google lee el `FAQPage` de una entrada con preguntas.
