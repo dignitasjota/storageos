@@ -7,9 +7,15 @@ import { z } from 'zod';
  * se decide.
  */
 
+/** Corta en el primer `#` (sin expresión regular: lineal con texto de terceros). */
+function cutAtHash(s: string): string {
+  const i = s.indexOf('#');
+  return i >= 0 ? s.slice(0, i) : s;
+}
+
 /** Ruta de una URL (o de una ruta suelta), sin parámetros ni barra final. */
 function pathOf(raw: string): string {
-  const s = raw.trim().replace(/#.*$/, '');
+  const s = cutAtHash(raw.trim());
   const m = /^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/?#]*(.*)$/i.exec(s);
   const rest = m ? (m[1] ?? '') : s;
   const q = rest.indexOf('?');

@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+import { TENANT_LEGAL_DOCS } from '../web/legal';
+import { isNoindexPath } from '../web/noindex';
+
 import {
   normalizeSeoUrl,
   seoGlobMatch,
@@ -268,14 +271,28 @@ export interface SeoRobotsTxt {
   sitemaps: string[];
 }
 
-/** Lee un robots.txt (líneas `User-agent`, `Allow`, `Disallow` y `Sitemap`). */
+/** Corta en el primer `#` (sin expresión regular: lineal con texto de terceros). */
+function cutAtHash(s: string): string {
+  const i = s.indexOf('#');
+  return i >= 0 ? s.slice(0, i) : s;
+}
+
+/** Largo máximo de una línea de robots.txt que se lee (el resto se ignora). */
+const ROBOTS_MAX_LINE = 2000;
+
+/**
+ * Lee un robots.txt (líneas `User-agent`, `Allow`, `Disallow` y `Sitemap`).
+ * Lineal con cualquier texto: las líneas se cortan por `\r`, `\n` y los
+ * separadores de línea Unicode, el comentario con `indexOf` y cada línea
+ * tiene un largo máximo (antes `/#.*$/` con un `\r` suelto paraba el worker).
+ */
 export function parseSeoRobotsTxt(text: string): SeoRobotsTxt {
   const groups: SeoRobotsGroup[] = [];
   const sitemaps: string[] = [];
   let current: SeoRobotsGroup | null = null;
   let lastWasAgent = false;
-  for (const rawLine of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
-    const line = rawLine.replace(/#.*$/, '').trim();
+  for (const rawLine of text.replace(/^\uFEFF/, '').split(/\r\n|[\r\n\u2028\u2029]/)) {
+    const line = cutAtHash(rawLine.slice(0, ROBOTS_MAX_LINE)).trim();
     if (!line) continue;
     const i = line.indexOf(':');
     if (i < 0) continue;
@@ -335,7 +352,7 @@ export function seoRobotsAllowed(
   if (!robots) return { allowed: true, rule: null };
   const s = url.trim();
   const m = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*([^#]*)/i.exec(s);
-  let path = m ? m[1] || '/' : s.replace(/#.*$/, '');
+  let path = m ? m[1] || '/' : cutAtHash(s);
   if (!path.startsWith('/')) path = `/${path}`;
   if (path === '/robots.txt') return { allowed: true, rule: null };
   let winner: SeoRobotsRule | null = null;
@@ -382,6 +399,32 @@ export function parseSeoSitemap(xml: string): { index: boolean; urls: string[] }
     const v = decodeXmlEntities(value);
     if (/^https?:\/\//i.test(v)) urls.push(v);
   }
+  // Las versiones en otro idioma van como `<xhtml:link rel="alternate" href="…">`
+  // (no como `<loc>`): también están en el mapa del sitio. Mismo recorrido lineal.
+  if (!index) {
+    const seen = new Set(urls);
+    pos = 0;
+    for (;;) {
+      const open = lower.indexOf('<xhtml:link', pos);
+      if (open === -1) break;
+      const end = lower.indexOf('>', open);
+      if (end === -1) break;
+      pos = end + 1;
+      if (end - open > SEO_SITEMAP_MAX_LOC + 200) continue;
+      const tag = source.slice(open, end);
+      const h = tag.toLowerCase().indexOf('href=');
+      if (h === -1) continue;
+      const quote = tag[h + 5];
+      if (quote !== '"' && quote !== "'") continue;
+      const close = tag.indexOf(quote, h + 6);
+      if (close === -1) continue;
+      const v = decodeXmlEntities(tag.slice(h + 6, close).trim());
+      if (/^https?:\/\//i.test(v) && !seen.has(v)) {
+        seen.add(v);
+        urls.push(v);
+      }
+    }
+  }
   return { index, urls };
 }
 
@@ -404,6 +447,8 @@ function decodeXmlEntities(s: string): string {
 export const SEO_CRAWL_ISSUE_TYPES = [
   'http_error',
   'fetch_failed',
+  // Revisión 2: la portada lleva fuera del proyecto (el rastreo no vio la web).
+  'home_redirect_out',
   'slow_response',
   'redirect_chain',
   'broken_link',
@@ -481,6 +526,13 @@ export const SEO_CRAWL_ISSUES: Record<SeoCrawlIssueType, SeoCrawlIssueInfo> = {
     severity: 'high',
     what: 'La página responde con un error (404, 500…): quien llega a ella no ve nada y Google acabará quitándola.',
     how: 'Si la página existe, arregla el error; si ya no existe, redirige su dirección (301) a la más parecida y quita los enlaces que llevan a ella.',
+  },
+  home_redirect_out: {
+    label: 'La portada redirige fuera del proyecto',
+    group: 'response',
+    severity: 'high',
+    what: 'La dirección de la portada del proyecto redirige a otra web que no es del proyecto: el rastreo no ha podido ver tu web y Search Console no traerá datos de esta dirección.',
+    how: 'Pon como dominio principal del proyecto la dirección a la que redirige (tu dominio propio) o quita la redirección.',
   },
   fetch_failed: {
     label: 'No se pudo leer',
@@ -812,9 +864,63 @@ export interface SeoCrawlAnalysis {
 
 const HREFLANG_RE = /^(x-default|[a-z]{2,3}(-([a-z]{4}|[a-z]{2}|\d{3}))?(-[a-z]{2})?)$/i;
 
+/** Host de una URL sin `www.` (vacío si no tiene). */
+function hostOf(url: string | null): string {
+  if (!url) return '';
+  const m = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(url.trim());
+  return (m?.[1] ?? '')
+    .toLowerCase()
+    .replace(/^www\./, '')
+    .replace(/:\d+$/, '');
+}
+
+/**
+ * Lo que una web de TrasterOS hace a propósito y no es una incidencia: rutas
+ * con `noindex` (reserva, área de clientes, acceso…; `isNoindexPath`), los
+ * textos legales, el blog filtrado por categoría y las páginas en otro idioma
+ * cuya canónica es la española (decisión D6). Mira la ruta sin `/s/<negocio>` ni
+ * `/l/<idioma>`.
+ */
+export function seoIntentionalIndexing(
+  url: string,
+  canonical: string | null = null,
+): { noindex: boolean; canonicalOther: boolean } {
+  const m = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*([^#]*)/i.exec(url.trim());
+  const rest = m ? m[1] || '/' : url.trim();
+  const q = rest.indexOf('?');
+  const rawPath = (q >= 0 ? rest.slice(0, q) : rest) || '/';
+  const query = q >= 0 ? rest.slice(q + 1) : '';
+  let path = rawPath.replace(/^\/s\/[^/]+(?=\/|$)/, '') || '/';
+  const localized = /^\/l\/[a-z]{2}(?:-[a-z]{2})?(?=\/|$)/i.test(path);
+  path = path.replace(/^\/l\/[a-z]{2}(?:-[a-z]{2})?(?=\/|$)/i, '') || '/';
+  const lower = path.toLowerCase();
+  const legal = (TENANT_LEGAL_DOCS as readonly string[]).some((d) => lower === `/${d}`);
+  const category = /^\/blog\/?$/.test(lower) && /(^|&)categoria=/.test(query);
+  const noindex = isNoindexPath(lower) || legal || category;
+  // D6: la versión en otro idioma declara como canónica la española.
+  const canonPath = canonical
+    ? (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*([^?#]*)/i.exec(canonical.trim())?.[1] ?? canonical)
+        .replace(/^\/s\/[^/]+(?=\/|$)/, '')
+        .toLowerCase()
+        .replace(/\/+$/, '') || '/'
+    : null;
+  const canonicalOther =
+    category ||
+    (localized && canonPath !== null && canonPath === (lower.replace(/\/+$/, '') || '/'));
+  return { noindex, canonicalOther };
+}
+
 const isOk = (p: SeoCrawlPageFacts) => p.status !== null && p.status >= 200 && p.status < 300;
 const isRedirect = (p: SeoCrawlPageFacts) => p.status !== null && p.status >= 300 && p.status < 400;
-const isError = (p: SeoCrawlPageFacts) => !!p.error || (p.status !== null && p.status >= 400);
+/** 401, 403 o 429: el servidor no deja leer al rastreador (cortafuegos, límite). */
+export const seoCrawlBlockedStatus = (status: number | null) =>
+  status === 401 || status === 403 || status === 429;
+/**
+ * La página da error. Un 401/403/429 no cuenta: es el servidor que no deja
+ * leer al rastreador, no un enlace roto ni un error del mapa del sitio.
+ */
+const isError = (p: SeoCrawlPageFacts) =>
+  !!p.error || (p.status !== null && p.status >= 400 && !seoCrawlBlockedStatus(p.status));
 const statusText = (p: SeoCrawlPageFacts) =>
   p.error ? `no responde (${p.error})` : `responde ${p.status ?? '—'}`;
 const list = (urls: readonly string[], max = 3) =>
@@ -945,6 +1051,12 @@ export function analyzeSeoCrawl(input: {
       continue;
     }
     if (isRedirect(p)) {
+      // La portada que lleva a otra web: el rastreo no ha visto la del proyecto.
+      if (p.key === input.homeKey && p.finalUrl && hostOf(p.finalUrl) !== hostOf(p.url)) {
+        add('home_redirect_out', p, `La portada redirige a ${p.finalUrl}, fuera del proyecto.`, {
+          finalUrl: p.finalUrl,
+        });
+      }
       if (p.redirectChain.length >= 2) {
         add(
           'redirect_chain',
@@ -962,8 +1074,12 @@ export function analyzeSeoCrawl(input: {
     }
     if (!isOk(p) || !p.isHtml) continue;
 
-    // Robots de la página.
-    if (p.noindex) {
+    // Robots de la página. Lo que la web hace a propósito (reserva, área de
+    // clientes, legales, otro idioma…) no es una incidencia, salvo en la portada
+    // o en una URL objetivo, o si está en el mapa del sitio.
+    const intended = seoIntentionalIndexing(p.url, p.canonical);
+    const intendedNoindex = intended.noindex && !important(p.key);
+    if (p.noindex && !(intendedNoindex && !p.inSitemap)) {
       if (p.inSitemap) {
         add('sitemap_noindex', p, 'Tiene «noindex» y está en el mapa del sitio.', {}, 'high');
       } else {
@@ -978,7 +1094,8 @@ export function analyzeSeoCrawl(input: {
         );
       }
     }
-    if (p.nofollow) add('nofollow', p, 'Tiene «nofollow»: Google no sigue sus enlaces.');
+    if (p.nofollow && !intendedNoindex)
+      add('nofollow', p, 'Tiene «nofollow»: Google no sigue sus enlaces.');
 
     // Contenido (solo en las páginas que pueden salir en Google).
     if (!p.noindex) {
@@ -1016,9 +1133,11 @@ export function analyzeSeoCrawl(input: {
       const ck = normalizeSeoUrl(p.canonical);
       const target = byKey.get(ck);
       if (ck !== p.key) {
-        add('canonical_other', p, `Declara como canónica otra página: ${p.canonical}.`, {
-          canonical: p.canonical,
-        });
+        if (!(intended.canonicalOther && !important(p.key))) {
+          add('canonical_other', p, `Declara como canónica otra página: ${p.canonical}.`, {
+            canonical: p.canonical,
+          });
+        }
       } else if (p.canonical.trim() !== (p.finalUrl ?? p.url) && p.canonical.trim() !== p.url) {
         add(
           'canonical_variant',
