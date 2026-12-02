@@ -41,6 +41,9 @@ const SENSITIVE_QUERY_KEYS = new Set([
   'client_secret',
   'refresh_token',
   'fb_exchange_token',
+  // Clave de la API clásica de SISTRIX (va en la URL: `?api_key=`).
+  'api_key',
+  'apikey',
 ]);
 
 /** Rutas cuyo último segmento es un token (con o sin prefijo `/v1`). */

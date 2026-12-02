@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 
 import { PrismaAdminService } from '../../database/prisma-admin.service';
+import { NotificationsService } from '../../notifications/notifications.service';
 import { SeoCrawlerService } from '../crawler/seo-crawler.service';
 import { SEO_DOMAIN_CONNECTED, type SeoDomainConnectedEvent } from '../seo-projects.service';
 import { SeoPageSpeedService } from '../technical/seo-pagespeed.service';
@@ -22,6 +23,7 @@ export class SeoAutoStartService {
     private readonly admin: PrismaAdminService,
     private readonly crawler: SeoCrawlerService,
     private readonly pagespeed: SeoPageSpeedService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   @OnEvent(SEO_DOMAIN_CONNECTED, { async: true })
@@ -59,7 +61,8 @@ export class SeoAutoStartService {
     } catch (err) {
       this.logger.warn(`Primer rastreo (${projectId}): ${(err as Error).message}`);
     }
-    if (startUrl) {
+    // Solo mide quien lanzó el rastreo: dos comprobaciones seguidas lanzaban dos mediciones.
+    if (startUrl && result.crawl) {
       try {
         await this.pagespeed.run(tenantId, projectId, { url: startUrl }, {});
         result.pagespeed = true;
@@ -75,6 +78,26 @@ export class SeoAutoStartService {
         data: { crawlSettings: { ...stored, weeklyEnabled: true, intervalWeeks: 4 } },
       });
       result.monthly = true;
+    }
+    if (result.crawl || result.monthly) {
+      // Se le dice al negocio qué se ha encendido y dónde cambiarlo.
+      await this.notifications
+        .create(tenantId, {
+          type: 'seo.auto_start',
+          title: 'Hemos empezado a revisar tu web',
+          body: [
+            result.crawl ? 'Primer rastreo en marcha' : null,
+            result.pagespeed ? 'primera medición de velocidad de la portada' : null,
+            result.monthly
+              ? 'rastreo automático cada 4 semanas encendido (puedes apagarlo en Técnico → Rastreo)'
+              : null,
+          ]
+            .filter(Boolean)
+            .join('; ')
+            .concat('.'),
+          link: '/seo-advanced?tab=tecnico',
+        })
+        .catch(() => undefined);
     }
     return result;
   }
