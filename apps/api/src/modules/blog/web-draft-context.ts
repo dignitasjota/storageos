@@ -55,7 +55,9 @@ Reglas:
 - Cuando encaje, añade en una línea propia [[tamanos]] (tabla de tamaños y precios reales) o [[calculadora]] (calculadora de espacio). Como mucho una vez cada uno.
 - Si ayuda, un consejo importante en un recuadro, en líneas propias: [[destacado: consejo]], el texto (una o dos frases) y [[/destacado]]. Usa «aviso» en vez de «consejo» para una advertencia. No uses «oferta»: no inventes promociones. Como mucho dos recuadros.
 - Termina con 3 a 5 preguntas frecuentes sobre el tema, en líneas propias: [[preguntas]], cada pregunta en su línea empezando por «? » con la respuesta (una o dos frases) en la línea siguiente, una línea en blanco entre pares, y [[/preguntas]].
-- No añadas vídeos ni imágenes.
+- Termina la entrada (después de las preguntas) con una llamada a la acción en una línea propia: [[tarjeta: Título corto | Una frase | Texto del botón | web:reservar | todos]] (el último campo enseña el precio «desde» real; usa «no» si no encaja). Como mucho una tarjeta.
+- Si encaja, puedes añadir una vez [[contactar]] (botones de WhatsApp y llamar) o [[formulario]] (formulario corto para que les llamen).
+- No añadas vídeos, imágenes, cupones ni botones de reservar un tamaño concreto: no los inventes.
 - Usa las palabras clave de forma natural, sin repetirlas en exceso.
 - title: como máximo 70 caracteres. excerpt: una o dos frases (máximo 300 caracteres).
 - seoTitle: como máximo 60 caracteres. seoDescription: como máximo 155 caracteres, con una llamada a la acción.

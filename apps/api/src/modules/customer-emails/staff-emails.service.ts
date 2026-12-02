@@ -31,7 +31,7 @@ import type { Env } from '../../config/env.schema';
 import type { Prisma, UserRole } from '@storageos/database';
 
 /** Leads que llegan solos desde fuera (no los que da de alta el staff). */
-const PUBLIC_LEAD_SOURCES = new Set(['web', 'widget', 'web_chat', 'landing']);
+const PUBLIC_LEAD_SOURCES = new Set(['web', 'widget', 'web_chat', 'landing', 'blog']);
 
 interface StaffMessage {
   subject: string;

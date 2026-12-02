@@ -6,7 +6,12 @@ import {
   isReservedTenantSlug,
   RESOLVE_SUBDOMAIN_NOT_FOUND,
   aggregateRatingFrom,
+  blogCampaign,
+  blogCouponCodes,
   blogReadingMinutes,
+  parseBlogSettings,
+  type BlogLeadInput,
+  type PublicBlogCouponDto,
   subdomainServesWeb,
   type ResolveSubdomainDto,
   type WebIndexingMode,
@@ -1443,6 +1448,8 @@ export class LandingService {
     webTemplate: string;
     webHeaderBranded: boolean;
     timezone: string;
+    blogSettings: unknown;
+    status: string;
   }> {
     const tenant = await this.admin.tenant.findUnique({
       where: { slug },
@@ -1450,6 +1457,8 @@ export class LandingService {
         id: true,
         name: true,
         slug: true,
+        status: true,
+        blogSettings: true,
         timezone: true,
         deletedAt: true,
         portalBrandColor: true,
@@ -1482,7 +1491,89 @@ export class LandingService {
           : 'default',
       webHeaderBranded: tenant.webHeaderBranded,
       timezone: tenant.timezone,
+      blogSettings: tenant.blogSettings,
+      status: tenant.status,
     };
+  }
+
+  /**
+   * Cupones anunciados en una entrada que se pueden usar ahora: activos, en
+   * fecha, con usos y de los normales (no los personales ni el de referidos).
+   * Solo el código y el resumen del descuento, como el aviso de la web.
+   */
+  private async blogCoupons(tenantId: string, markdown: string): Promise<PublicBlogCouponDto[]> {
+    const codes = blogCouponCodes(markdown);
+    if (codes.length === 0) return [];
+    const now = new Date();
+    const rows = await this.admin.coupon.findMany({
+      where: {
+        tenantId,
+        isActive: true,
+        kind: 'standard',
+        OR: codes.map((code) => ({ code: { equals: code, mode: 'insensitive' as const } })),
+        AND: [
+          { OR: [{ validFrom: null }, { validFrom: { lte: now } }] },
+          { OR: [{ validUntil: null }, { validUntil: { gt: now } }] },
+        ],
+      },
+      select: {
+        code: true,
+        discountType: true,
+        discountValue: true,
+        minMonths: true,
+        maxUses: true,
+        usedCount: true,
+      },
+    });
+    return rows
+      .filter((c) => c.maxUses === null || c.usedCount < c.maxUses)
+      .map((c) => ({
+        code: c.code.toUpperCase(),
+        summary: couponSummary({
+          discountType: c.discountType,
+          discountValue: Number(c.discountValue),
+          minMonths: c.minMonths,
+        }),
+      }));
+  }
+
+  /** Formulario corto de una entrada del blog → contacto con origen `blog` y su campaña. */
+  async submitBlogLead(
+    slug: string,
+    postSlug: string,
+    input: BlogLeadInput,
+    meta: RequestMeta,
+  ): Promise<{ ok: true }> {
+    if (input.hp) {
+      throw new BadRequestException({ code: 'invalid_payload', message: 'Solicitud no válida' });
+    }
+    const tenant = await this.requireBlogTenant(slug);
+    if (tenant.status === 'suspended' || tenant.status === 'cancelled') {
+      throw new NotFoundException({ code: 'blog_not_available', message: 'No encontrado' });
+    }
+    const post = await this.admin.blogPost.findFirst({
+      where: { tenantId: tenant.id, slug: postSlug, isPublished: true },
+      select: { slug: true, title: true },
+    });
+    if (!post) {
+      throw new NotFoundException({ code: 'blog_post_not_found', message: 'No encontrado' });
+    }
+    const lower = (v: string | undefined) => (v ? v.toLowerCase() : null);
+    await this.leads.createFromBlogPost({
+      tenantId: tenant.id,
+      postTitle: post.title,
+      name: input.name,
+      phone: input.phone ? input.phone.replace(/\s+/g, '') : null,
+      email: input.email || null,
+      acceptsMarketing: input.acceptsMarketing ?? false,
+      utmSource: lower(input.utmSource) ?? 'blog',
+      utmMedium: lower(input.utmMedium) ?? 'cta',
+      utmCampaign: blogCampaign(post.slug),
+      landingPath: `/blog/${post.slug}`,
+      clickIds: input.clickIds,
+      meta,
+    });
+    return { ok: true };
   }
 
   /**
@@ -1590,8 +1681,13 @@ export class LandingService {
         ...(target ? { details: { slug: target.slug, customDomain: tenant.customDomain } } : {}),
       });
     }
-    const related = await this.relatedBlogPosts(tenant.id, row.id, row.relatedPostIds);
+    const [related, coupons] = await Promise.all([
+      this.relatedBlogPosts(tenant.id, row.id, row.relatedPostIds),
+      this.blogCoupons(tenant.id, row.contentMarkdown),
+    ]);
     return {
+      blogSettings: parseBlogSettings(tenant.blogSettings),
+      coupons,
       tenantName: tenant.name,
       tenantSlug: tenant.slug,
       brandColor: tenant.brandColor,

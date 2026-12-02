@@ -652,6 +652,73 @@ export class LeadsService {
     return { id: created.id };
   }
 
+  /** Formulario corto de una entrada del blog: contacto con origen `blog` y la campaña de la entrada. */
+  async createFromBlogPost(args: {
+    tenantId: string;
+    postTitle: string;
+    name: string;
+    phone: string | null;
+    email: string | null;
+    acceptsMarketing: boolean;
+    utmSource: string | null;
+    utmMedium: string | null;
+    utmCampaign: string;
+    landingPath: string;
+    clickIds?: AdClickIds | undefined;
+    meta: RequestMeta;
+  }): Promise<{ id: string }> {
+    const message = `Solicitud desde la entrada del blog «${args.postTitle}».`;
+    const repeated = await this.mergeRepeatContact(args.tenantId, {
+      email: args.email,
+      phone: args.phone,
+      message,
+      channel: 'blog',
+      marketingConsent: args.acceptsMarketing,
+    });
+    if (repeated) return { id: repeated.id };
+    const [firstName, ...rest] = args.name.trim().split(/\s+/).filter(Boolean);
+    const created = await this.prisma.withTenant(
+      (tx) =>
+        withLeadChannel(
+          tx,
+          tx.lead.create({
+            data: {
+              tenantId: args.tenantId,
+              source: 'blog',
+              utmSource: args.utmSource,
+              utmMedium: args.utmMedium,
+              utmCampaign: args.utmCampaign,
+              landingPath: args.landingPath,
+              ...(clickIdsData(args.clickIds) ? { clickIds: clickIdsData(args.clickIds)! } : {}),
+              firstName: firstName ?? null,
+              lastName: rest.length > 0 ? rest.join(' ') : null,
+              email: args.email,
+              phone: args.phone,
+              message,
+              marketingConsentAt: args.acceptsMarketing ? new Date() : null,
+              metadata: {
+                origin: 'blog_post',
+                userAgent: args.meta.userAgent ?? null,
+                ipAddress: args.meta.ipAddress ?? null,
+              } satisfies Prisma.InputJsonValue,
+            },
+            include: LEAD_INCLUDE,
+          }),
+        ),
+      args.tenantId,
+    );
+    await this.audit.write({
+      tenantId: args.tenantId,
+      action: 'lead.blog_post_received',
+      entityType: 'Lead',
+      entityId: created.id,
+      ...(args.meta.ipAddress ? { ipAddress: args.meta.ipAddress } : {}),
+      ...(args.meta.userAgent ? { userAgent: args.meta.userAgent } : {}),
+    });
+    this.emitLeadCreated(args.tenantId, created);
+    return { id: created.id };
+  }
+
   async createFromWebChat(args: {
     tenantId: string;
     name: string | null;

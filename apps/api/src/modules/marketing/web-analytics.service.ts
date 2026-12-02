@@ -151,6 +151,7 @@ export class WebAnalyticsService {
     });
     if (last && last.createdAt >= windowStart) return;
     const firstToday = !last || last.createdAt < dayStart;
+    const isCta = input.kind === 'cta_click';
 
     const source = lower(input.source);
     const medium = lower(input.medium);
@@ -170,6 +171,9 @@ export class WebAnalyticsService {
         unitTypeId,
       },
     });
+    // Los clics en las llamadas a la acción del blog solo cuentan por entrada
+    // (estadísticas del blog), no como visitas ni clics de contacto.
+    if (isCta) return;
     await this.addToTotals(tenant.id, day, {
       visitorId: input.visitorId,
       kind: input.kind,
@@ -513,7 +517,7 @@ export class WebAnalyticsService {
             deletedAt: null,
             OR: [
               { utmSource: { not: null } },
-              { source: { in: ['web', 'widget', 'landing', 'web_chat'] } },
+              { source: { in: ['web', 'widget', 'landing', 'web_chat', 'blog'] } },
             ],
             // Las reservas del asistente de WhatsApp no son de la web.
             NOT: [{ source: 'whatsapp' }, { utmSource: 'whatsapp', utmMedium: 'asistente' }],

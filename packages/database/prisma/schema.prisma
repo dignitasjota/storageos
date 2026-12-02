@@ -537,6 +537,8 @@ model Tenant {
   /// Título y descripción para Google de la portada, /precios y /contacto
   /// (`homeTitle`, `homeDescription`, `pricesTitle`…). Vacío = generados solos.
   webSeo                       Json                  @default("{}") @map("web_seo")
+  /// Ajustes del blog: llamada a la acción final y barra del móvil (null = los de por defecto).
+  blogSettings                 Json?                 @map("blog_settings")
   /// Textos legales propios de la web (`legalNotice`, `privacy`, `cookies`, Markdown).
   /// Vacío = se generan con los datos de facturación del tenant.
   webLegal                     Json                  @default("{}") @map("web_legal")

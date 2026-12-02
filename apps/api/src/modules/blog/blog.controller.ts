@@ -10,8 +10,12 @@ import {
   Patch,
   Post,
   Put,
+  Query,
 } from '@nestjs/common';
 import {
+  BlogSettingsSchema,
+  type BlogSettingsDto,
+  type BlogStatsDto,
   type BlogCoverUploadResponseDto,
   type BlogImageDto,
   type BlogPostDraftDto,
@@ -42,6 +46,7 @@ class SetBlogPostCoverDto extends createZodDto(SetBlogPostCoverSchema) {}
 class RequestBlogImageUploadDto extends createZodDto(RequestBlogImageUploadSchema) {}
 class ConfirmBlogImageDto extends createZodDto(ConfirmBlogImageSchema) {}
 class DraftBlogPostDto extends createZodDto(DraftBlogPostSchema) {}
+class BlogSettingsBodyDto extends createZodDto(BlogSettingsSchema) {}
 
 /** Gestión del blog del tenant (lado staff). Feature `web_premium`. */
 @RequireFeature('web_premium')
@@ -64,6 +69,32 @@ export class BlogController {
     @Body() body: DraftBlogPostDto,
   ): Promise<BlogPostDraftDto> {
     return this.blog.draft(user.tenantId, user.sub, body);
+  }
+
+  /** Llamada a la acción del final de las entradas y barra del móvil. */
+  @RequirePermission('settings:read')
+  @Get('settings')
+  settings(@CurrentUser() user: AuthenticatedUser): Promise<BlogSettingsDto> {
+    return this.blog.getSettings(user.tenantId);
+  }
+
+  @RequirePermission('settings:manage')
+  @Put('settings')
+  updateSettings(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: BlogSettingsBodyDto,
+  ): Promise<BlogSettingsDto> {
+    return this.blog.updateSettings(user.tenantId, user.sub, body);
+  }
+
+  /** Visitas, clics, contactos y reservas de cada entrada (30 o 90 días). */
+  @RequirePermission('settings:read')
+  @Get('stats')
+  stats(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('days') days?: string,
+  ): Promise<BlogStatsDto> {
+    return this.blog.stats(user.tenantId, days === '90' ? 90 : 30);
   }
 
   @RequirePermission('settings:read')
