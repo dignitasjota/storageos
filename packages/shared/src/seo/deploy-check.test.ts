@@ -135,8 +135,11 @@ describe('carga inicial del plan de SEO de las webs', () => {
     // Fusionada el 2026-11-29T14:19:41Z → 15:19 en Madrid.
     expect(d1).toMatchObject({ changeDate: '2026-11-29', changeTime: '15:19', type: 'redirect' });
     expect(d1?.urls).toContain('/trasteros-en-mislata');
-    // Sin fecha de fusión no se propone.
-    expect(tenant.some((p) => p.sourceRef.startsWith('pr:1067'))).toBe(false);
+    // La última del plan (fusionada el 2026-12-02T15:48:54Z → 16:48 en Madrid).
+    expect(tenant.find((p) => p.sourceRef === seoWebsPlanSourceRef(1067, 'tenant'))).toMatchObject({
+      changeDate: '2026-12-02',
+      changeTime: '16:48',
+    });
     const skipped = seoWebsPlanProposals('tenant', new Set(['pr:1042:tenant']));
     expect(skipped.some((p) => p.sourceRef === 'pr:1042:tenant')).toBe(false);
     // Más recientes primero.

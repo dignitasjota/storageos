@@ -211,8 +211,7 @@ export const SEO_WEBS_PLAN_CHANGES: readonly SeoWebsPlanChange[] = [
   },
   {
     pr: 1067,
-    // Pendiente de fusionar al escribir esto: poner la fecha al fusionarla.
-    mergedAt: null,
+    mergedAt: '2026-12-02T15:48:54Z',
     type: 'technical',
     title: 'Arreglos de la segunda revisión del SEO de las webs',
     description:
