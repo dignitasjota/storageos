@@ -119,18 +119,28 @@ export class LandingService {
       where: { slug },
       select: { id: true, deletedAt: true },
     });
-    if (!tenant || tenant.deletedAt || !(await this.hasWebPremium(tenant.id))) {
-      throw new NotFoundException({ code: 'promo_not_available', message: 'No encontrado' });
+    // «No existe» (`promo_not_found`: la web da 404) no es lo mismo que «existe
+    // pero ya no se sirve» (`promo_not_available`: la web lleva a la portada).
+    // Antes, sin Web Premium, cualquier dirección inventada llevaba a la portada
+    // con un 307 y Google la trataba como un 404 encubierto.
+    if (!tenant || tenant.deletedAt) {
+      throw new NotFoundException({ code: 'promo_not_found', message: 'No encontrado' });
     }
     const promo = await this.admin.promoLanding.findUnique({
       where: { tenantId_slug: { tenantId: tenant.id, slug: promoSlug.toLowerCase() } },
       include: { coupon: true },
     });
-    if (!promo) await this.throwIfPromoMoved(tenant.id, promoSlug.toLowerCase());
+    if (!promo) {
+      await this.throwIfPromoMoved(tenant.id, promoSlug.toLowerCase());
+      throw new NotFoundException({ code: 'promo_not_found', message: 'No encontrado' });
+    }
     // Por la dirección corta (`/<nombre>`) solo valen las landings que la tienen
     // activada; el resto de direcciones de un segmento son otras páginas.
-    if (viaShortPath && !promo?.shortPath) {
+    if (viaShortPath && !promo.shortPath) {
       throw new NotFoundException({ code: 'promo_not_found', message: 'No encontrado' });
+    }
+    if (!(await this.hasWebPremium(tenant.id))) {
+      throw new NotFoundException({ code: 'promo_not_available', message: 'No encontrado' });
     }
     // Un enlace de vista previa abre también los borradores (y fuera de fechas).
     const preview =
@@ -140,7 +150,7 @@ export class LandingService {
         promoPreviewKey(this.config.get('MASTER_ENCRYPTION_KEY', { infer: true })),
         previewToken,
       ) === promo.id;
-    if (!promo || (!preview && !promoLandingIsLive(promo))) {
+    if (!preview && !promoLandingIsLive(promo)) {
       throw new NotFoundException({ code: 'promo_not_available', message: 'No encontrado' });
     }
     const now = new Date();

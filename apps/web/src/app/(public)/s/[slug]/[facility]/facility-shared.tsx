@@ -238,13 +238,18 @@ export async function buildFacilityMetadata(
   /** Petición por el subdominio del negocio (SEO web D4). */
   subdomain = false,
 ): Promise<Metadata> {
-  const found = await lookupFacility(slug, facilitySlug);
+  // `trasteros-en-<ciudad>`: página de la ciudad (si el negocio la tiene). Se
+  // mira antes que el local: ningún local puede llamarse así, y preguntar al
+  // API por él daba un 404 que Next no guarda en caché (una llamada en cada visita).
+  const isCityPath = cityFromPageSlug(facilitySlug) !== null;
+  if (isCityPath) {
+    const city = await buildCityMetadata(slug, facilitySlug, locale);
+    if (city) return city;
+  }
+  const found = isCityPath ? null : await lookupFacility(slug, facilitySlug);
   if (found && 'movedTo' in found) return { robots: { index: false, follow: true } };
   const data = found;
   if (!data) {
-    // `trasteros-en-<ciudad>`: página de la ciudad (si el negocio la tiene).
-    const city = await buildCityMetadata(slug, facilitySlug, locale);
-    if (city) return city;
     const promo = await shortPathPromo(slug, facilitySlug, locale, onCustomDomain);
     if (promo && 'page' in promo) return buildPromoMetadata(promo.page, slug);
     return tenantNotFoundMetadata(slug, locale);
@@ -322,6 +327,11 @@ export async function FacilityPageBody({
   /** Visto desde el dominio propio: habilita la dirección corta de las landings. */
   onCustomDomain?: boolean;
 }) {
+  // `trasteros-en-<ciudad>`: la página de la ciudad, sin preguntar por un local
+  // con ese nombre (no puede existir).
+  if (cityFromPageSlug(facilitySlug)) {
+    return <CityPageBody slug={slug} pageSlug={facilitySlug} locale={locale} />;
+  }
   const raw = await lookupFacility(slug, facilitySlug);
   if (raw && 'movedTo' in raw) {
     const segment = encodeURIComponent(raw.movedTo);
@@ -334,9 +344,6 @@ export async function FacilityPageBody({
     );
   }
   if (!raw) {
-    if (cityFromPageSlug(facilitySlug)) {
-      return <CityPageBody slug={slug} pageSlug={facilitySlug} locale={locale} />;
-    }
     // Dirección corta de una landing de promoción (`/<nombre>` en el dominio propio).
     const promo = await shortPathPromo(slug, facilitySlug, locale, onCustomDomain);
     if (promo && 'page' in promo) return <PromoPageView data={promo.page} />;

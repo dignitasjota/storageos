@@ -35,7 +35,7 @@ export async function generateMetadata(): Promise<Metadata> {
         : `Página no encontrada · ${landing.tenantName}`;
       return { title: { absolute: title }, robots: { index: false, follow: false } };
     }
-    return { title: { absolute: '404: This page could not be found.' }, robots: { index: false } };
+    return { title: { absolute: 'Página no encontrada' }, robots: { index: false } };
   }
   return { title: { absolute: 'Página no encontrada · TrasterOS' }, robots: { index: false } };
 }
@@ -85,7 +85,7 @@ export default async function NotFound() {
   );
 }
 
-/** Página neutral (la misma que sirve Next por defecto), si no se sabe de qué negocio es. */
+/** Página neutral, sin marca, si no se sabe de qué negocio es (en español, como la web). */
 function TenantNotFound() {
   return (
     <div
@@ -97,7 +97,7 @@ function TenantNotFound() {
         justifyContent: 'center',
       }}
     >
-      <p style={{ margin: 0, fontSize: 14 }}>404 | This page could not be found.</p>
+      <h1 style={{ margin: 0, fontSize: 14, fontWeight: 400 }}>404 · Página no encontrada</h1>
     </div>
   );
 }
