@@ -40,6 +40,7 @@ import { CityBody } from './city-body';
 import type { Metadata } from 'next';
 
 import { safeJsonLd } from '@/lib/json-ld';
+import { isTenantSubdomainRequest } from '@/lib/seo/tenant-subdomain-request';
 import { tenantRobots } from '@/lib/tenant-favicon';
 
 type Facility = PublicLandingDto['facilities'][number];
@@ -224,7 +225,7 @@ export async function buildCityMetadata(
     description,
     alternates,
     // Una zona cercana sin texto propio suficiente no se indexa.
-    robots: await tenantRobots(slug, page.indexable),
+    robots: await tenantRobots(slug, page.indexable, await isTenantSubdomainRequest()),
     openGraph: {
       title,
       description,

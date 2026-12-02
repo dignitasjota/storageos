@@ -12,7 +12,9 @@ import { themeFor } from './promo-theme';
 import type { PublicPromoPageDto } from '@storageos/shared';
 import type { Metadata } from 'next';
 
-import { SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
+import { isTenantSubdomainRequest, withSubdomainHost } from '@/lib/seo/tenant-subdomain-request';
+import { ApiUnavailableError, SERVER_API_URL, internalApiHeaders } from '@/lib/server-api';
+import { tenantRobots } from '@/lib/tenant-favicon';
 
 /**
  * Resultado de buscar una landing: en vigor (`page`), que existe pero ya no se
@@ -35,32 +37,37 @@ export async function lookupPromo(
   promoSlug: string,
   opts: { preview?: string; viaShortPath?: boolean } = {},
 ): Promise<PromoLookup> {
+  let res: Response;
   try {
     const qs = new URLSearchParams();
     if (opts.preview) qs.set('preview', opts.preview);
     if (opts.viaShortPath) qs.set('via', 'short');
     const q = qs.toString();
-    const res = await fetch(
+    res = await fetch(
       `${SERVER_API_URL}/public/landing/${encodeURIComponent(slug)}/promo/${encodeURIComponent(promoSlug)}${q ? `?${q}` : ''}`,
       // Sin caché: Next solo guarda las respuestas 200, así que al apagar o
       // caducar una landing seguiría sirviendo la versión anterior.
       { headers: internalApiHeaders(), cache: 'no-store' },
     );
-    if (res.ok) return { page: (await res.json()) as PublicPromoPageDto };
-    if (res.status === 404) {
-      const body = (await res.json().catch(() => null)) as {
-        code?: string;
-        details?: { slug?: string; shortPath?: boolean };
-      } | null;
-      if (body?.code === 'promo_moved' && body.details?.slug) {
-        return { movedTo: body.details.slug, shortPath: body.details.shortPath === true };
-      }
-      return body?.code === 'promo_not_available' ? { gone: true } : null;
-    }
-    return null;
   } catch {
-    return null;
+    // Sin respuesta del API: error (5xx), no «no existe» ni la portada.
+    throw new ApiUnavailableError(0);
   }
+  if (res.ok) {
+    const page = (await res.json()) as PublicPromoPageDto;
+    return { page: { ...page, site: await withSubdomainHost(slug, page.site) } };
+  }
+  if (res.status === 404) {
+    const body = (await res.json().catch(() => null)) as {
+      code?: string;
+      details?: { slug?: string; shortPath?: boolean };
+    } | null;
+    if (body?.code === 'promo_moved' && body.details?.slug) {
+      return { movedTo: body.details.slug, shortPath: body.details.shortPath === true };
+    }
+    return body?.code === 'promo_not_available' ? { gone: true } : null;
+  }
+  throw new ApiUnavailableError(res.status);
 }
 
 /**
@@ -96,7 +103,10 @@ export function promoUrl(data: PublicPromoPageDto, slug: string): string {
   return `${siteUrl()}/s/${slug}/promo/${data.promo.slug}`;
 }
 
-export function buildPromoMetadata(data: PublicPromoPageDto, slug: string): Metadata {
+export async function buildPromoMetadata(
+  data: PublicPromoPageDto,
+  slug: string,
+): Promise<Metadata> {
   const { promo, site } = data;
   const title = promo.seoTitle ?? `${promo.headline} · ${site.tenantName}`;
   const description =
@@ -111,10 +121,11 @@ export function buildPromoMetadata(data: PublicPromoPageDto, slug: string): Meta
     title: { absolute: title },
     description,
     alternates: { canonical: url },
-    robots:
-      promo.indexable && !promo.preview
-        ? { index: true, follow: true }
-        : { index: false, follow: !promo.preview },
+    // La landing «indexable» sigue la regla del negocio (`tenantRobots`): con
+    // «No indexar», en la demostración, de baja o en un subdominio, no se indexa.
+    robots: promo.preview
+      ? { index: false, follow: false }
+      : await tenantRobots(slug, promo.indexable, await isTenantSubdomainRequest()),
     openGraph: {
       title,
       description,

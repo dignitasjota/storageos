@@ -14,7 +14,9 @@ import { SUSPENSION_WEB_OFFLINE_DAYS } from '../admin/suspension';
  *   Un suspendido sigue como hoy (página indexable, fuera del sitemap) hasta
  *   `SUSPENSION_WEB_OFFLINE_DAYS` días; a partir de ahí, fuera del índice.
  * - `on`: fuerza indexable (si la web está publicada, es decir, con cuenta
- *   verificada y algún local). Ignora demo, suspensión y baja a propósito.
+ *   verificada y algún local). Ignora demo, suspensión y baja a propósito, salvo
+ *   la suspensión de `SUSPENSION_WEB_OFFLINE_DAYS` días o más: entonces la web
+ *   solo enseña «no disponible» y esa página no se indexa.
  * - `off`: noindex y fuera del sitemap, siempre.
  *
  * Los textos legales de un negocio (aviso legal, privacidad, cookies,
@@ -72,14 +74,18 @@ export function decideWebIndexing(input: WebIndexingInput): WebIndexingDecision 
   const { webPublished, status, isDemo, suspendedDays, mode } = input;
   if (mode === 'off') return { indexable: false, inSitemap: false, reason: 'off' };
   if (!webPublished) return { indexable: false, inSitemap: false, reason: 'not_published' };
-  if (mode === 'on') return { indexable: true, inSitemap: true, reason: 'on' };
+  // Suspendido desde hace SUSPENSION_WEB_OFFLINE_DAYS o más: la web enseña «Web
+  // temporalmente no disponible» en vez de su contenido. Esa página no se indexa
+  // nunca, tampoco con «Sí, indexar».
+  const offline = status === 'suspended' && (suspendedDays ?? 0) >= SUSPENSION_WEB_OFFLINE_DAYS;
+  if (mode === 'on' && !offline) return { indexable: true, inSitemap: true, reason: 'on' };
   if (isDemo) return { indexable: false, inSitemap: false, reason: 'demo' };
   if (status === 'trial' || status === 'active') {
     return { indexable: true, inSitemap: true, reason: 'live' };
   }
   if (status === 'cancelled') return { indexable: false, inSitemap: false, reason: 'cancelled' };
   // Suspendido: la web sigue sirviéndose el plazo de SUSPENSION_WEB_OFFLINE_DAYS.
-  if ((suspendedDays ?? 0) >= SUSPENSION_WEB_OFFLINE_DAYS) {
+  if (offline) {
     return { indexable: false, inSitemap: false, reason: 'suspended_offline' };
   }
   return { indexable: true, inSitemap: false, reason: 'suspended_grace' };
