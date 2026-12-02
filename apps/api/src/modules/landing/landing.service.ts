@@ -448,7 +448,11 @@ export class LandingService {
     const sections = hasWebPremium
       ? parseWebSections(tenant.webSections)
       : { testimonials: false, faq: false, contact: false };
-    const aggregateRating = await this.loadAggregateRating(tenant.id);
+    // La nota sigue el interruptor de la sección de opiniones: si el negocio la
+    // oculta, no se ve ni va al JSON-LD. Sin Web Premium no hay interruptor
+    // (como las preguntas frecuentes): se ve.
+    const ratingVisible = !hasWebPremium || sections.testimonials;
+    const aggregateRating = ratingVisible ? await this.loadAggregateRating(tenant.id) : null;
     const [testimonials, faqs, activePromotion, latestPosts] = await Promise.all([
       sections.testimonials ? this.loadTestimonials(tenant.id) : Promise.resolve([]),
       sections.faq ? this.loadFaqs(tenant.id) : Promise.resolve([]),

@@ -2,7 +2,7 @@ import request from 'supertest';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
-import { cleanupTestTenants } from './helpers/tenant-fixtures';
+import { cleanupTestTenants, setTenantFeatureOverride } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
 import type { INestApplication } from '@nestjs/common';
@@ -118,5 +118,23 @@ describe('Landing: nota de estrellas (e2e)', () => {
     await submitReview(owner.accessToken, 'consent', 20, 4);
     const again = await request(app.getHttpServer()).get(`/public/landing/${owner.slug}`);
     expect(again.body.aggregateRating).toEqual({ ratingValue: 4.8, ratingCount: 5 });
+  });
+
+  it('con Web Premium, la nota sigue el interruptor de la sección de opiniones', async () => {
+    const owner = await registerVerifiedUser(app, 'rating-section');
+    await createFacilityWithUnits(app, owner.accessToken, { facilityName: 'Local Cuatro' });
+    await setTenantFeatureOverride(owner.slug, 'web_premium', true);
+    for (let i = 0; i < 5; i += 1) await submitReview(owner.accessToken, 'section', i, 4);
+    // Sección de opiniones apagada (lo que trae un negocio que no la ha activado).
+    const off = await request(app.getHttpServer()).get(`/public/landing/${owner.slug}`);
+    expect(off.status).toBe(200);
+    expect(off.body.aggregateRating).toBeNull();
+    await request(app.getHttpServer())
+      .patch('/settings/tenant/web')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ sections: { testimonials: true } })
+      .expect(200);
+    const on = await request(app.getHttpServer()).get(`/public/landing/${owner.slug}`);
+    expect(on.body.aggregateRating).toEqual({ ratingValue: 4, ratingCount: 5 });
   });
 });
