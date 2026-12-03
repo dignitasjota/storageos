@@ -352,3 +352,53 @@ describe('PDF de la factura', () => {
     expect(html).not.toContain('justificante de la fianza');
   });
 });
+
+describe('renderInvoiceHtml (saldo del sistema anterior)', () => {
+  const issuer = { name: 'Trasteros Demo', legalName: 'Trasteros Demo SL', taxId: 'B12345674' };
+
+  it('es un «Recibo pendiente» de la factura original, sin IVA desglosado ni QR', () => {
+    const html = renderInvoiceHtml({
+      invoice: invoice({
+        kind: 'legacy_balance',
+        invoiceNumber: 'SA-F-2024-0153',
+        legacy: {
+          number: 'F-2024-0153',
+          issueDate: '2024-11-01',
+          source: 'SpaceManager',
+          importId: null,
+        },
+        hash: null,
+        qrCodeUrl: null,
+        items: [
+          {
+            id: 'i',
+            description: 'Alquiler noviembre 2024',
+            quantity: 1,
+            unitPrice: 60.5,
+            taxRate: 0,
+            taxCategory: 'N1',
+            taxAmount: 0,
+            total: 60.5,
+            periodStart: null,
+            periodEnd: null,
+          } as never,
+        ],
+        total: 60.5,
+        subtotal: 60.5,
+        taxAmount: 0,
+      }),
+      issuer: issuer as never,
+      customer: null,
+    });
+    expect(invoiceDocTitle({ kind: 'legacy_balance', invoiceType: 'F1' })).toBe('Recibo pendiente');
+    expect(html).toContain('Recibo pendiente');
+    expect(html).toContain('Factura n.º <strong>F-2024-0153</strong> del sistema anterior');
+    expect(html).toContain('(SpaceManager)');
+    expect(html).toContain('01/11/2024');
+    expect(html).toContain('Esto no es una factura');
+    expect(html).toContain('Pendiente (IVA incluido)');
+    expect(html).not.toContain('No sujeto');
+    expect(html).not.toContain('Base imponible');
+    expect(html).not.toContain('QR tributario');
+  });
+});
