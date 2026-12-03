@@ -2770,6 +2770,10 @@ export class AdminTenantsService {
         },
       });
       await tx.platformRedsysCard.deleteMany({ where: { tenantId } });
+      // Promesas de pago (el motivo es texto libre) y avisos de renovación
+      // (guardan las direcciones a las que no llegó): fuera.
+      await tx.platformPaymentPromise.deleteMany({ where: { tenantId } });
+      await tx.platformRenewalNotice.deleteMany({ where: { tenantId } });
       // Más texto libre que puede llevar nombres, teléfonos o lo hablado.
       await tx.aiConversation.updateMany({ where: { tenantId }, data: { title: ANON } });
       await tx.aiScheduledQuestion.deleteMany({ where: { tenantId } });

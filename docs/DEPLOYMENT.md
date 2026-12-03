@@ -4346,3 +4346,43 @@ Revisión de las cuatro pantallas de **Cobros** del panel del super admin (lo qu
 4. **Escalado**: si estaba activado, `enabled_at` queda en la fecha del último cambio de la configuración y los impagos cuentan desde ahí. Las suscripciones SEPA `past_due` con el mandato firmado esperando remesa vuelven solas a `active` en la tarea diaria. Ejecutar ahora dos veces seguidas no da pasos de golpe ni correos repetidos.
 5. Las cifras de Cobros pendientes, el estado de cuenta, «Hoy», «En riesgo», el Calendario y Finanzas coinciden para un tenant con deuda.
 6. Probar una vez una factura de Stripe con cupón en modo de pruebas y mirar que sus líneas cuadran (no se ha podido probar contra Stripe real).
+
+## 244. Cobros del panel admin: pago por cuotas, fila por tenant, promesa de pago, escalado con vista previa y aviso de renovación
+
+Mejoras de las pantallas de **Cobros** del panel del super admin, sobre los arreglos del §243. **Tres migraciones** (se aplican solas), **sin variables nuevas**. Redesplegar **api, worker y web juntos** (comparten el cliente Prisma; las dos tareas diarias nuevas o cambiadas corren en el API).
+
+### Migraciones
+
+- **`20270501100000_cobros_renewal_notices`**: `platform_renewal_notice_settings` (un registro, índice único `((true))`; `enabled` **apagado** por defecto, `days_before` 7, entre 1 y 30) y `platform_renewal_notices` (un aviso por tenant y periodo: único `(tenant_id, period_end)`, importe, destinatarios, entregados y el problema si no llegó). Las dos globales con `REVOKE` a `storageos_app`.
+- **`20270501110000_payment_promises`**: `platform_payment_promises` (global con `REVOKE`): `until` (último día sin reclamar, día de Madrid), motivo, autor, `ended_at`/`ended_reason` (`paid` | `expired` | `removed` | `replaced`). **Una vigente por tenant** (índice único parcial `WHERE ended_at IS NULL`).
+- **`20270501110100_dunning_history_templates`**: `platform_dunning_events.amount` y `recipients` (lo que se reclamaba y a quién, para el historial; los avisos antiguos quedan sin esos datos) con índice por `sent_at`, y `platform_dunning_settings.templates` (JSONB, textos propios del escalado; null = los de siempre).
+
+### Qué cambia
+
+- **«Registrar pago» por cuotas** (Cobros pendientes y ficha del tenant): con cuotas vencidas, el diálogo lista cada cuota del plan y cada mes de cada extra con casillas (se pagan por orden); el importe sale de lo marcado y se puede cambiar (si es menos, la diferencia queda como **descuento**, con aviso en el diálogo); «Saldar la cuota fallida de Stripe» es una casilla expresa (pasa el tenant a pago a mano); fecha con tope en hoy. La cuota y cada extra generan **su pago y su factura** (decisión del dueño: dos facturas si se paga cuota y extra a la vez). «Otro pago» abre el registro libre de siempre. La aprobación del rol soporte (`manual_payment`) sigue con el registro libre.
+- **Cobros pendientes por tenant**: una fila por tenant (cuota y extras dentro, desplegable) con contacto del propietario (email, teléfono con `tel:` y WhatsApp), último recordatorio y paso del escalado, marcas (baja pedida, sin mandato, cobro en curso, promesa de pago hasta…), tramos de antigüedad (0-30, 31-60, 61-90, +90; los suspendidos aparte del total), filtros y CSV con una línea por cuota o extra.
+- **Promesa de pago** («no reclamar hasta el día X», con motivo; como mucho **60 días**): desde Cobros pendientes y desde la ficha del tenant (Estado de cuenta). Solo con algo vencido. Mientras dure: el escalado no da pasos (sigue al acabar, un paso por día), «Enviar recordatorio» está **bloqueado** (409 `payment_promise_active`), no salen los avisos de suspensión ni la suspensión de los 30 días en solo lectura ni la suspensión automática de extras, y la devolución de un adeudo SEPA solo avisa de la devolución. El **banner de «pago pendiente» del tenant sigue** y añade «Te hemos dado de plazo hasta el …». Se cierra sola en la tarea diaria al pagar (`paid`) o al darse de baja (`removed`); si vence sin pago, aviso al super admin `platform_dunning.promise_expired` (también al móvil) y el escalado sigue.
+- **Recordatorios de impago**: «Qué pasaría hoy» (vista previa: quién recibiría el primer o el segundo recordatorio, quién se suspendería, quién tiene promesa; misma lógica que la tarea, sin enviar nada; con el escalado apagado, lo que pasaría al activarlo), «Historial de envíos» (paso, tenant, importe, direcciones y si llegó, cruzado con «Correos enviados»; filtrable y por páginas) y «Textos de los correos» por paso (asunto y cuerpo con `{empresa}`, `{importe}`, `{cuotas}`, `{fecha_suspension}`, `{como_pagar}`, `{enlace}`; vista previa con la marca y «Restaurar»; sin texto propio, el de siempre). El recordatorio a una cuenta ya suspendida y el aviso de devolución SEPA siguen con su texto fijo.
+- **Datos fiscales antes de pagar**: al contratar por Stripe Checkout, pagar con tarjeta/Bizum (Redsys) desde Suscripción o firmar la orden SEPA, el tenant tiene que tener razón social, NIF válido y domicilio (400 `billing_details_required`). En **cualquier pago** que le falten, no solo el primero. En Suscripción se le piden en el mismo paso («Antes de pagar») y sigue con el pago al guardarlos.
+- **«Pedir datos»** en Facturas emitidas → Para revisar → Cobros sin factura (solo si le falta algo): correo a los propietarios y al email de facturación con enlace a sus datos de facturación; una vez cada 3 días por tenant (409 `fiscal_data_recently_requested`).
+- **Aviso de renovación** a quien paga a mano (de pago, activo, no exento ni en prueba, sin baja pedida; no SEPA, Redsys ni Stripe): N días antes de que venza lo pagado, un correo con el importe (con cupón e IVA, más los extras que vencen antes) y cómo pagar (el mismo texto del escalado), **una vez por periodo**, con registro en «Correos enviados» (tipo nuevo `renewal_notice`, remitente de facturación, `{tipo}` «Renovación»).
+
+- **Anonimizar un tenant** (RGPD) borra también sus promesas de pago (el motivo es texto libre) y sus avisos de renovación (guardan direcciones).
+
+### Tareas programadas
+
+- **`platform-renewal-notices.daily`** a las 09:00 de Madrid (en el API, reservada por día en `cron_runs`). No envía nada mientras el aviso esté apagado.
+- El **escalado** (08:00 de Madrid) cierra antes las promesas pagadas o vencidas y respeta las vigentes.
+
+### Activar el aviso de renovación
+
+Sale **apagado**. Se activa en **Cobros → Recordatorios de impago → «Aviso de renovación (pago a mano)»** (superadmin, con confirmación), donde se eligen los días de antelación (7 por defecto). «Enviar ahora» lo lanza en el momento (también apagado: acción expresa) y la tarjeta enseña los últimos avisos y si llegaron.
+
+### Comprobar tras desplegar
+
+1. Cobros pendientes: una fila por tenant, los tramos suman el pendiente sin los suspendidos, el CSV se descarga.
+2. Registrar un pago por cuotas a un tenant de prueba con pago a mano (una cuota y un mes de un extra): salen dos pagos y dos facturas, y la deuda baja lo marcado.
+3. Poner una promesa de pago a un tenant con deuda: sale la marca en la fila, «Qué pasaría hoy» lo pone en «Con promesa» y su panel enseña el banner con el plazo. Quitarla.
+4. «Qué pasaría hoy» antes de la primera tarea del día y, al día siguiente, el «Historial de envíos» con lo que hizo la tarea.
+5. Decidir si se activa el aviso de renovación; si se activa, mirar en «Correos enviados» el primero.
+6. Un tenant sin NIF o sin domicilio que intente pagar desde Suscripción ve «Antes de pagar».

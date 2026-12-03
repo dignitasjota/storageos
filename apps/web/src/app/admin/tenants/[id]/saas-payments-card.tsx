@@ -4,6 +4,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
+import { hasInstallments, InstallmentPaymentForm } from './installment-payment-form';
+
 import type { AdminTenantAccountDto, SaasPaymentProviderValue } from '@storageos/shared';
 
 import { AdminError } from '@/components/admin/admin-error';
@@ -391,6 +393,10 @@ export function AddManualPaymentDialog({
   const [description, setDescription] = useState('');
   const [couponCode, setCouponCode] = useState('');
   const [couponTouched, setCouponTouched] = useState(false);
+  // Con cuotas vencidas, por defecto se marcan las que paga; «Otro pago» abre
+  // el registro libre (por adelantado, otro importe…).
+  const [freeMode, setFreeMode] = useState(false);
+  const byInstallments = !freeMode && !!account.data && hasInstallments(account.data);
 
   const amountNum = Number(amount) || 0;
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Madrid' });
@@ -472,6 +478,7 @@ export function AddManualPaymentDialog({
     setDescription('');
     setCouponCode('');
     setCouponTouched(false);
+    setFreeMode(false);
   }
 
   function close() {
@@ -540,224 +547,235 @@ export function AddManualPaymentDialog({
     <Dialog open={open} onOpenChange={(v) => !v && close()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Añadir pago manual</DialogTitle>
+          <DialogTitle>{byInstallments ? 'Registrar pago' : 'Añadir pago manual'}</DialogTitle>
           <DialogDescription>
-            Registra un pago de la suscripción (efectivo, transferencia, PayPal…). Extiende el
-            periodo igual que un cobro de Stripe.
+            {byInstallments
+              ? 'Marca las cuotas que paga (de la más antigua a la más reciente). Se dan por pagadas exactamente esas: la suscripción y cada extra.'
+              : 'Registra un pago de la suscripción (efectivo, transferencia, PayPal…). Extiende el periodo igual que un cobro de Stripe.'}
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={onSubmit} className="space-y-4">
-          {stripeOwed ? (
-            <label className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                checked={switchToManual}
-                onChange={(e) => {
-                  setSwitchTouched(true);
-                  setSwitchToManual(e.target.checked);
-                }}
-              />
-              <span>
-                Pasar a pago a mano y dar por pagada la cuota que debe
-                <span className="block text-xs">
-                  Cancela su suscripción de Stripe (deja de reintentar la tarjeta) y el pago salda
-                  la cuota desde el {fmtDate(overdue?.since ?? null)}. Sin marcar, el pago se apunta
-                  pero la deuda de Stripe sigue.
-                </span>
-              </span>
-            </label>
-          ) : hasStripe ? (
-            <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
-              Este tenant también se cobra por Stripe. Este pago se{' '}
-              <strong>sumará por encima</strong> de la renovación de Stripe (no la pisa): el tiempo
-              manual es un crédito permanente.
-            </p>
-          ) : null}
-          {overdue?.sepaInProgress ? (
-            <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
-              Hay un adeudo SEPA de esta cuota en el banco: si además registras este pago, al
-              confirmar la remesa se extenderá otro periodo.
-            </p>
-          ) : null}
-          {overdue?.collecting === 'redsys_charging' ? (
-            <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
-              Hay un cobro con su tarjeta guardada sin respuesta del banco.
-            </p>
-          ) : null}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Origen</Label>
-              <Select
-                value={provider}
-                onValueChange={(v) => setProvider(v as SaasPaymentProviderValue)}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {PROVIDER_OPTIONS.map((o) => (
-                    <SelectItem key={o.value} value={o.value}>
-                      {o.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">
-                {couponCode.trim() ? 'Precio de lista, con IVA' : 'Importe cobrado, con IVA'} (
-                {planCurrency})
-              </Label>
-              <Input
-                type="number"
-                min={0}
-                step="0.01"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="29.00"
-              />
-              {vatHint ? <p className="text-xs text-muted-foreground">{vatHint}</p> : null}
-            </div>
-            <div className={`space-y-1.5 ${couponCode.trim() ? 'hidden' : ''}`}>
-              <Label className="text-xs text-muted-foreground">Descuento (opcional)</Label>
-              <Input
-                type="number"
-                min={0}
-                step="0.01"
-                value={discount}
-                onChange={(e) => setDiscount(e.target.value)}
-                placeholder="0.00"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Duración (meses)</Label>
-              <Input
-                type="number"
-                min={1}
-                max={36}
-                value={durationMonths}
-                disabled={!extendsPeriod}
-                onChange={(e) => {
-                  setDurationTouched(true);
-                  setDurationMonths(Math.max(1, Math.floor(Number(e.target.value) || 1)));
-                }}
-              />
-              {suggested && !durationTouched && extendsPeriod ? (
-                <p className="text-xs text-muted-foreground">
-                  Sugerido por importe: {suggested}
-                  {periodMonths > 1 ? ` (${suggested / periodMonths} cuota anual)` : ''}.
-                </p>
-              ) : null}
-            </div>
-            {extendsPeriod ? (
-              <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Ciclo de la cuota</Label>
-                <Select
-                  value={cycle}
-                  onValueChange={(v) => {
-                    setCycleTouched(true);
-                    setCycle(v as 'monthly' | 'yearly');
+        {byInstallments && account.data ? (
+          <InstallmentPaymentForm
+            tenantId={tenantId}
+            account={account.data}
+            onDone={close}
+            onCancel={close}
+            onFreeMode={() => setFreeMode(true)}
+          />
+        ) : (
+          <form onSubmit={onSubmit} className="space-y-4">
+            {stripeOwed ? (
+              <label className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={switchToManual}
+                  onChange={(e) => {
+                    setSwitchTouched(true);
+                    setSwitchToManual(e.target.checked);
                   }}
+                />
+                <span>
+                  Pasar a pago a mano y dar por pagada la cuota que debe
+                  <span className="block text-xs">
+                    Cancela su suscripción de Stripe (deja de reintentar la tarjeta) y el pago salda
+                    la cuota desde el {fmtDate(overdue?.since ?? null)}. Sin marcar, el pago se
+                    apunta pero la deuda de Stripe sigue.
+                  </span>
+                </span>
+              </label>
+            ) : hasStripe ? (
+              <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+                Este tenant también se cobra por Stripe. Este pago se{' '}
+                <strong>sumará por encima</strong> de la renovación de Stripe (no la pisa): el
+                tiempo manual es un crédito permanente.
+              </p>
+            ) : null}
+            {overdue?.sepaInProgress ? (
+              <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+                Hay un adeudo SEPA de esta cuota en el banco: si además registras este pago, al
+                confirmar la remesa se extenderá otro periodo.
+              </p>
+            ) : null}
+            {overdue?.collecting === 'redsys_charging' ? (
+              <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+                Hay un cobro con su tarjeta guardada sin respuesta del banco.
+              </p>
+            ) : null}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">Origen</Label>
+                <Select
+                  value={provider}
+                  onValueChange={(v) => setProvider(v as SaasPaymentProviderValue)}
                 >
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="monthly">Mensual</SelectItem>
-                    <SelectItem value="yearly">Anual</SelectItem>
+                    {PROVIDER_OPTIONS.map((o) => (
+                      <SelectItem key={o.value} value={o.value}>
+                        {o.label}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
-            ) : null}
-            <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Fecha del pago</Label>
-              <Input
-                type="date"
-                max={today}
-                value={paidAt}
-                onChange={(e) => setPaidAt(e.target.value)}
-              />
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">
+                  {couponCode.trim() ? 'Precio de lista, con IVA' : 'Importe cobrado, con IVA'} (
+                  {planCurrency})
+                </Label>
+                <Input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  placeholder="29.00"
+                />
+                {vatHint ? <p className="text-xs text-muted-foreground">{vatHint}</p> : null}
+              </div>
+              <div className={`space-y-1.5 ${couponCode.trim() ? 'hidden' : ''}`}>
+                <Label className="text-xs text-muted-foreground">Descuento (opcional)</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={discount}
+                  onChange={(e) => setDiscount(e.target.value)}
+                  placeholder="0.00"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">Duración (meses)</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={36}
+                  value={durationMonths}
+                  disabled={!extendsPeriod}
+                  onChange={(e) => {
+                    setDurationTouched(true);
+                    setDurationMonths(Math.max(1, Math.floor(Number(e.target.value) || 1)));
+                  }}
+                />
+                {suggested && !durationTouched && extendsPeriod ? (
+                  <p className="text-xs text-muted-foreground">
+                    Sugerido por importe: {suggested}
+                    {periodMonths > 1 ? ` (${suggested / periodMonths} cuota anual)` : ''}.
+                  </p>
+                ) : null}
+              </div>
+              {extendsPeriod ? (
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">Ciclo de la cuota</Label>
+                  <Select
+                    value={cycle}
+                    onValueChange={(v) => {
+                      setCycleTouched(true);
+                      setCycle(v as 'monthly' | 'yearly');
+                    }}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="monthly">Mensual</SelectItem>
+                      <SelectItem value="yearly">Anual</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : null}
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">Fecha del pago</Label>
+                <Input
+                  type="date"
+                  max={today}
+                  value={paidAt}
+                  onChange={(e) => setPaidAt(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">Nota (opcional)</Label>
+                <Textarea
+                  rows={1}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Nº de recibo, referencia…"
+                />
+              </div>
+              <div className="col-span-2 space-y-1.5">
+                <Label className="text-xs text-muted-foreground">Código de cupón (opcional)</Label>
+                <Input
+                  value={couponCode}
+                  onChange={(e) => {
+                    setCouponTouched(true);
+                    setCouponCode(e.target.value.toUpperCase());
+                  }}
+                  placeholder="BLACKFRIDAY"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Con cupón, pon el precio de lista: se registra y factura el precio menos el
+                  descuento del cupón.
+                  {overdue?.coupon && !couponTouched
+                    ? ` Tiene el cupón ${overdue.coupon.code} vigente.`
+                    : ''}
+                </p>
+              </div>
             </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Nota (opcional)</Label>
-              <Textarea
-                rows={1}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Nº de recibo, referencia…"
-              />
-            </div>
-            <div className="col-span-2 space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Código de cupón (opcional)</Label>
-              <Input
-                value={couponCode}
-                onChange={(e) => {
-                  setCouponTouched(true);
-                  setCouponCode(e.target.value.toUpperCase());
-                }}
-                placeholder="BLACKFRIDAY"
-              />
-              <p className="text-xs text-muted-foreground">
-                Con cupón, pon el precio de lista: se registra y factura el precio menos el
-                descuento del cupón.
-                {overdue?.coupon && !couponTouched
-                  ? ` Tiene el cupón ${overdue.coupon.code} vigente.`
-                  : ''}
-              </p>
-            </div>
-          </div>
-          {!switchToManual ? (
-            <label className="flex items-start gap-2 rounded-md border p-2 text-sm">
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                checked={!extendsPeriod}
-                onChange={(e) => {
-                  setExtendsTouched(true);
-                  setExtendsPeriod(!e.target.checked);
-                }}
-              />
-              <span>
-                Solo cobro (no extender el periodo)
-                <span className="block text-xs text-muted-foreground">
-                  Para un extra/add-on cobrado aparte cuando el tenant ya paga el plan por Stripe.
+            {!switchToManual ? (
+              <label className="flex items-start gap-2 rounded-md border p-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={!extendsPeriod}
+                  onChange={(e) => {
+                    setExtendsTouched(true);
+                    setExtendsPeriod(!e.target.checked);
+                  }}
+                />
+                <span>
+                  Solo cobro (no extender el periodo)
+                  <span className="block text-xs text-muted-foreground">
+                    Para un extra/add-on cobrado aparte cuando el tenant ya paga el plan por Stripe.
+                  </span>
                 </span>
-              </span>
-            </label>
-          ) : null}
-          {short ? (
-            <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
-              El importe no llega a {fmtMoney(expected!, planCurrency)}, lo que cuestan{' '}
-              {durationMonths} {durationMonths === 1 ? 'mes' : 'meses'}: se darán igualmente por
-              pagados. Si es un pago parcial, ajusta la duración.
+              </label>
+            ) : null}
+            {short ? (
+              <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+                El importe no llega a {fmtMoney(expected!, planCurrency)}, lo que cuestan{' '}
+                {durationMonths} {durationMonths === 1 ? 'mes' : 'meses'}: se darán igualmente por
+                pagados. Si es un pago parcial, ajusta la duración.
+              </p>
+            ) : null}
+            <p className="rounded-md bg-muted/50 p-2 text-xs text-muted-foreground">
+              {extendsPeriod && stripeOwed && switchToManual ? (
+                <>
+                  Al pasar a pago a mano el periodo vuelve al{' '}
+                  <span className="font-medium">{fmtDate(overdue?.since ?? null)}</span> y este pago
+                  cubre {durationMonths} {durationMonths === 1 ? 'mes' : 'meses'} desde ese día.
+                </>
+              ) : (
+                <>
+                  Periodo actual hasta <span className="font-medium">{fmtDate(periodEnd)}</span>
+                  {extendsPeriod
+                    ? ` · tras el pago se extiende ${durationMonths} ${durationMonths === 1 ? 'mes' : 'meses'}.`
+                    : ' · el pago NO modifica el periodo (solo registra el ingreso + factura).'}
+                </>
+              )}
             </p>
-          ) : null}
-          <p className="rounded-md bg-muted/50 p-2 text-xs text-muted-foreground">
-            {extendsPeriod && stripeOwed && switchToManual ? (
-              <>
-                Al pasar a pago a mano el periodo vuelve al{' '}
-                <span className="font-medium">{fmtDate(overdue?.since ?? null)}</span> y este pago
-                cubre {durationMonths} {durationMonths === 1 ? 'mes' : 'meses'} desde ese día.
-              </>
-            ) : (
-              <>
-                Periodo actual hasta <span className="font-medium">{fmtDate(periodEnd)}</span>
-                {extendsPeriod
-                  ? ` · tras el pago se extiende ${durationMonths} ${durationMonths === 1 ? 'mes' : 'meses'}.`
-                  : ' · el pago NO modifica el periodo (solo registra el ingreso + factura).'}
-              </>
-            )}
-          </p>
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={close}>
-              Cancelar
-            </Button>
-            <Button type="submit" disabled={add.isPending}>
-              {add.isPending ? 'Guardando…' : 'Registrar pago'}
-            </Button>
-          </DialogFooter>
-        </form>
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={close}>
+                Cancelar
+              </Button>
+              <Button type="submit" disabled={add.isPending}>
+                {add.isPending ? 'Guardando…' : 'Registrar pago'}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
       </DialogContent>
     </Dialog>
   );

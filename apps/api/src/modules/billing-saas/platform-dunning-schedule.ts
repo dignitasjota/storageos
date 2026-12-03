@@ -68,6 +68,11 @@ export interface DunningPlanInput {
   rearmedAt?: Date | null;
   /** Pasos ya dados en este impago y cuándo. */
   done: Partial<Record<DunningStep, Date>>;
+  /**
+   * Promesa de pago: hasta este día (incluido, columna DATE) no se da ningún
+   * paso; después el escalado sigue desde donde iba, un paso por día.
+   */
+  pausedUntil?: Date | null;
 }
 
 export interface DunningPlannedStep {
@@ -89,7 +94,11 @@ export interface DunningPlan {
 
 export function planDunning(input: DunningPlanInput, now: Date): DunningPlan {
   const t = input.thresholds;
-  const today = madridDayIndex(now);
+  const realToday = madridDayIndex(now);
+  // Con una promesa de pago, lo pendiente no puede ser antes del día siguiente.
+  const pausedDay = input.pausedUntil ? Math.round(input.pausedUntil.getTime() / DAY_MS) + 1 : null;
+  const today = pausedDay != null ? Math.max(realToday, pausedDay) : realToday;
+  const paused = pausedDay != null && realToday < pausedDay;
   const start = Math.max(
     ...[input.since, input.enabledAt, input.bouncedAt, input.rearmedAt]
       .filter((d): d is Date => d instanceof Date)
@@ -111,7 +120,9 @@ export function planDunning(input: DunningPlanInput, now: Date): DunningPlan {
   const sDue = Math.max(start + t.suspendDays, r2Eff + gap(t.reminder2Days, t.suspendDays));
 
   let next: DunningStep | null = null;
-  if (r1Done == null) {
+  if (paused) {
+    // Promesa de pago vigente: hoy no toca nada.
+  } else if (r1Done == null) {
     if (today >= r1Due) next = 'reminder_1';
   } else if (r2Done == null) {
     if (today >= r2Due) next = 'reminder_2';
@@ -182,6 +193,48 @@ export interface DunningState {
   bouncedAt: Date | null;
 }
 
+/** Una promesa de pago (columna DATE) cuyo día aún no ha pasado: hoy no se reclama. */
+export function promisePausesOn(until: Date, now: Date): boolean {
+  return Math.round(until.getTime() / DAY_MS) >= madridDayIndex(now);
+}
+
+export type DunningDecision =
+  | { action: 'step'; step: DunningStep; plan: DunningPlan }
+  | { action: 'paused'; plan: DunningPlan }
+  | { action: 'wait'; plan: DunningPlan };
+
+/**
+ * Qué le toca hoy a un tenant (la misma decisión para la tarea diaria y para
+ * la vista previa de la pantalla). Null si no se le puede reclamar.
+ */
+export function decideDunning(args: {
+  settings: DunningThresholds & { enabledAt: Date | null };
+  sub: { currentPeriodEnd: Date; cancelRequestedAt?: Date | null };
+  due: SubscriptionDue;
+  state: DunningState | undefined;
+  promiseUntil: Date | null;
+  now: Date;
+}): DunningDecision | null {
+  const { settings, sub, due, state, promiseUntil, now } = args;
+  if (!isClaimable(sub, due)) return null;
+  const plan = dunningPlanFor(settings, sub, due.overdue!, state, now, promiseUntil);
+  if (!plan.next) {
+    return {
+      action: promiseUntil && promisePausesOn(promiseUntil, now) ? 'paused' : 'wait',
+      plan,
+    };
+  }
+  // Un recordatorio al día como mucho (también si hoy se envió uno a mano).
+  if (
+    plan.next !== 'suspend' &&
+    state?.lastReminderAt &&
+    madridDayIndex(state.lastReminderAt) === madridDayIndex(now)
+  ) {
+    return { action: 'wait', plan };
+  }
+  return { action: 'step', step: plan.next, plan };
+}
+
 /** Pasos, marcas y devoluciones de varios tenants. */
 export async function loadDunningState(
   admin: PrismaAdminService,
@@ -228,6 +281,7 @@ export function dunningPlanFor(
   overdue: SubscriptionOverdue,
   state: DunningState | undefined,
   now: Date,
+  pausedUntil: Date | null = null,
 ): DunningPlan {
   const key = sub.currentPeriodEnd.getTime();
   const bouncedAt =
@@ -242,6 +296,7 @@ export function dunningPlanFor(
       bouncedAt,
       rearmedAt: state?.rearms.get(key) ?? null,
       done: state?.steps.get(key) ?? {},
+      pausedUntil,
     },
     now,
   );

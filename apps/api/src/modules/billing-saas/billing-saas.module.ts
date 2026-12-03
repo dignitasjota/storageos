@@ -16,8 +16,11 @@ import { BillingSaasService } from './billing-saas.service';
 import { BillingStatusController } from './billing-status.controller';
 import { CatalogPriceHistoryService } from './catalog-price-history.service';
 import { ExtraUnitsCron } from './extra-units.cron';
+import { FiscalDataRequestService } from './fiscal-data-request.service';
+import { InstallmentPaymentService } from './installment-payment.service';
 import { PlatformCouponsController } from './platform-coupons.controller';
 import { PlatformCouponsService } from './platform-coupons.service';
+import { PlatformDunningHistoryService } from './platform-dunning-history.service';
 import { PlatformDunningController } from './platform-dunning.controller';
 import { PlatformDunningCron } from './platform-dunning.cron';
 import { PlatformDunningService } from './platform-dunning.service';
@@ -26,12 +29,17 @@ import { PlatformInvoicesController } from './platform-invoices.controller';
 import { PlatformInvoicesRepairCron } from './platform-invoices.cron';
 import { PlatformInvoicesService } from './platform-invoices.service';
 import { PlatformOwnTenantInvoicingService } from './platform-own-tenant-invoicing.service';
+import { PlatformPaymentPromisesController } from './platform-payment-promises.controller';
+import { PlatformPaymentPromisesService } from './platform-payment-promises.service';
 import {
   PlatformRedsysController,
   PlatformRedsysWebhookController,
 } from './platform-redsys/platform-redsys.controller';
 import { PlatformRedsysCron } from './platform-redsys/platform-redsys.cron';
 import { PlatformRedsysService } from './platform-redsys/platform-redsys.service';
+import { PlatformRenewalNoticeController } from './platform-renewal-notice.controller';
+import { PlatformRenewalNoticeCron } from './platform-renewal-notice.cron';
+import { PlatformRenewalNoticeService } from './platform-renewal-notice.service';
 import { PlatformSepaAutoCron } from './platform-sepa/platform-sepa-auto.cron';
 import { PlatformSepaMandateService } from './platform-sepa/platform-sepa-mandate.service';
 import {
@@ -88,6 +96,8 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     SaasAddonsController,
     PlatformInvoicesController,
     PlatformDunningController,
+    PlatformRenewalNoticeController,
+    PlatformPaymentPromisesController,
     PlatformCouponsController,
     PlatformSepaController,
     PlatformSepaRemittanceController,
@@ -106,7 +116,13 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     PlatformHoldedService,
     PlatformCouponsService,
     PlatformDunningService,
+    PlatformPaymentPromisesService,
+    PlatformDunningHistoryService,
+    FiscalDataRequestService,
     PlatformDunningCron,
+    InstallmentPaymentService,
+    PlatformRenewalNoticeService,
+    PlatformRenewalNoticeCron,
     PlatformInvoicesRepairCron,
     ExtraUnitsCron,
     SaasCancelRequestService,
@@ -127,11 +143,13 @@ import { SubscriptionPlansService } from './subscription-plans.service';
   ],
   exports: [
     BillingSaasService,
+    InstallmentPaymentService,
     SubscriptionPlansService,
     SaasAddonsService,
     PlatformInvoicesService,
     AccountantExportService,
     PlatformDunningService,
+    PlatformPaymentPromisesService,
     PlatformCouponsService,
     PlatformSepaSettingsService,
     PlatformSepaMandateService,

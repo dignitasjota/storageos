@@ -30,6 +30,7 @@ import { PlanLimitsService } from '../plan-limits/plan-limits.service';
 
 import { billableUnits } from './billable-units';
 import { CatalogPriceHistoryService } from './catalog-price-history.service';
+import { promisePausesOn } from './platform-dunning-schedule';
 import { amountToCharge, platformPricing } from './platform-pricing';
 import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from './subscription-due.loader';
 
@@ -120,7 +121,7 @@ export class SaasAddonsService {
 
   /** Estado de cuenta del tenant: pagos pendientes (plan past_due + add-ons suspendidos). */
   async billingStatus(tenantId: string): Promise<TenantBillingStatusDto> {
-    const [subscription, suspended] = await Promise.all([
+    const [subscription, suspended, promise] = await Promise.all([
       this.admin.tenantSubscription.findUnique({
         where: { tenantId },
         select: { status: true, stripeSubscriptionId: true },
@@ -128,6 +129,10 @@ export class SaasAddonsService {
       this.admin.tenantSubscriptionAddon.findMany({
         where: { tenantId, suspendedAt: { not: null } },
         select: { addon: { select: { name: true, feature: true } } },
+      }),
+      this.admin.platformPaymentPromise.findFirst({
+        where: { tenantId, endedAt: null },
+        select: { until: true },
       }),
     ]);
     const tenantRow = await this.admin.tenant.findUnique({
@@ -181,6 +186,11 @@ export class SaasAddonsService {
       heldAmount,
       expired,
       hasIssue: pastDue || suspendedAccount || expired || suspendedAddons.length > 0,
+      // Con una promesa vigente el banner sigue, diciendo hasta qué día tiene plazo.
+      promiseUntil:
+        promise && promisePausesOn(promise.until, new Date())
+          ? promise.until.toISOString().slice(0, 10)
+          : null,
     };
   }
 
@@ -1256,7 +1266,10 @@ export class SaasAddonsService {
    * Excluye exentos y los de Stripe (esos los cobra Stripe). Best-effort por
    * add-on. Devuelve cuántos suspendió.
    */
-  async suspendLapsedManualAddons(now = new Date()): Promise<number> {
+  async suspendLapsedManualAddons(
+    now = new Date(),
+    opts: { skipTenantIds?: Set<string>; dryRun?: boolean } = {},
+  ): Promise<number> {
     const settings = await this.admin.platformDunningSettings.findFirst();
     if (!settings?.enabled) return 0;
     const cutoff = new Date(now.getTime() - settings.suspendDays * 24 * 60 * 60 * 1000);
@@ -1286,9 +1299,16 @@ export class SaasAddonsService {
     const { dues } = await computeDues(this.admin, subs, now);
     let suspended = 0;
     for (const sub of subs) {
+      // Con una promesa de pago vigente no se le quita nada.
+      if (opts.skipTenantIds?.has(sub.tenantId)) continue;
       const lapsed = (dues.get(sub.tenantId)?.addons ?? []).filter(
         (a) => a.overdue && a.overdue.since.getTime() < cutoff.getTime(),
       );
+      if (opts.dryRun) {
+        // Vista previa de la pantalla: solo contar.
+        suspended += lapsed.length;
+        continue;
+      }
       const done: { name: string; amount: number }[] = [];
       for (const a of lapsed) {
         try {
@@ -1301,7 +1321,9 @@ export class SaasAddonsService {
       }
       if (done.length) await this.noticeAutoSuspended(sub.tenantId, sub.tenant.name, done);
     }
-    if (suspended) this.logger.log(`Auto-suspensión: ${suspended} add-ons manuales impagados`);
+    if (suspended && !opts.dryRun) {
+      this.logger.log(`Auto-suspensión: ${suspended} add-ons manuales impagados`);
+    }
     return suspended;
   }
 

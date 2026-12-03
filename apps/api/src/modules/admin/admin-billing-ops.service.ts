@@ -1,13 +1,20 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { ADMIN_CALENDAR_STATE_GROUP } from '@storageos/shared';
+import {
+  ADMIN_CALENDAR_STATE_GROUP,
+  RECEIVABLE_AGING_BUCKETS,
+  receivableAgingBucket,
+  waMeNumber,
+} from '@storageos/shared';
 
 import { addMonthsUtc } from '../billing-saas/platform-due';
 import { readableCardError } from '../billing-saas/platform-dunning-message';
 import {
+  DUNNING_MARK_MANUAL,
   dunningPlanFor,
   isClaimable,
   loadDunningState,
 } from '../billing-saas/platform-dunning-schedule';
+import { PlatformPaymentPromisesService } from '../billing-saas/platform-payment-promises.service';
 import { platformPricing } from '../billing-saas/platform-pricing';
 import {
   autoChargeRetryFrom,
@@ -17,6 +24,7 @@ import {
   computeDues,
   DUE_SUBSCRIPTION_INCLUDE,
   maybeOwingWhere,
+  type DueContext,
   type DueSubscriptionRow,
 } from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -34,10 +42,13 @@ import type {
   AdminDunningStepDto,
   AdminOverdueDto,
   AdminReceivableDto,
+  AdminReceivableReminderKind,
   AdminReceivablesDto,
+  AdminReceivableTenantDto,
   AdminScheduledChargeDto,
   AdminTenantAccountDto,
   AdminSubscriptionStateDto,
+  ReceivableAgingDto,
 } from '@storageos/shared';
 
 const DAY = 86_400_000;
@@ -46,6 +57,14 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 /** La misma carga que la deuda (`DUE_SUBSCRIPTION_INCLUDE`). */
 const SUB_INCLUDE = DUE_SUBSCRIPTION_INCLUDE;
 type SubRow = DueSubscriptionRow;
+
+/** Último recordatorio enviado, en palabras. */
+const REMINDER_LABEL: Record<string, string> = {
+  reminder_1: 'Primer recordatorio',
+  reminder_2: 'Segundo recordatorio',
+  suspend: 'Aviso de suspensión',
+  [DUNNING_MARK_MANUAL]: 'Recordatorio a mano',
+};
 
 const STEP_LABEL: Record<AdminDunningStepDto['step'], string> = {
   reminder_1: 'Primer recordatorio',
@@ -87,7 +106,10 @@ function asMethod(mode: string | null | undefined): AdminChargeMethod {
  */
 @Injectable()
 export class AdminBillingOpsService {
-  constructor(private readonly admin: PrismaAdminService) {}
+  constructor(
+    private readonly admin: PrismaAdminService,
+    private readonly promises: PlatformPaymentPromisesService,
+  ) {}
 
   // ------------------------------------------------------------- cargos
 
@@ -100,8 +122,14 @@ export class AdminBillingOpsService {
         method: 'manual' as const,
         lines: [{ label: a.name, amount: a.monthly }],
         total: a.monthly,
+        tenantAddonId: a.id,
+        monthly: a.monthly,
         ...(a.overdue
-          ? { overduePeriods: a.overdue.periods, overdueAmount: a.overdue.amount }
+          ? {
+              overduePeriods: a.overdue.periods,
+              overdueAmount: a.overdue.amount,
+              overdueSince: a.overdue.since.toISOString(),
+            }
           : {}),
       }));
   }
@@ -166,9 +194,10 @@ export class AdminBillingOpsService {
     const redsysIds = late
       .filter((s) => s.billingMode === 'redsys' || dues.get(s.tenantId)?.overdue?.redsysAttempts)
       .map((s) => s.tenantId);
-    const [settings, states, cards, lastAttempts] = await Promise.all([
+    const [settings, states, promises, cards, lastAttempts] = await Promise.all([
       this.admin.platformDunningSettings.findFirst(),
       loadDunningState(this.admin, ids),
+      this.promises.activeFor(ids),
       redsysIds.length
         ? this.admin.platformRedsysCard.findMany({
             where: { tenantId: { in: redsysIds } },
@@ -196,7 +225,14 @@ export class AdminBillingOpsService {
       if (settings?.enabled && s.tenant.status === 'active' && isClaimable(s, due)) {
         // El mismo calendario que usa el escalado (un paso por día, contando
         // desde que se activó, la devolución del adeudo o la reactivación).
-        const plan = dunningPlanFor(settings, s, o, states.get(s.tenantId), now);
+        const plan = dunningPlanFor(
+          settings,
+          s,
+          o,
+          states.get(s.tenantId),
+          now,
+          promises.get(s.tenantId)?.until ?? null,
+        );
         for (const p of plan.steps) {
           steps.push({
             step: p.step,
@@ -246,6 +282,12 @@ export class AdminBillingOpsService {
       });
     }
     return result;
+  }
+
+  /** Promesa de pago vigente de un tenant. */
+  private async promiseOf(tenantId: string, now: Date) {
+    const p = (await this.promises.activeFor([tenantId])).get(tenantId);
+    return p ? this.promises.toDto(p, now) : null;
   }
 
   // ------------------------------------------------------------- cuenta
@@ -396,6 +438,7 @@ export class AdminBillingOpsService {
       cancelledDebt: cancelledDebtOf(sub),
       paid12m: round2(paidNet),
       sepaInProgress: sepaPending > 0,
+      promise: await this.promiseOf(tenantId, now),
       history: history.slice(0, 40),
     };
   }
@@ -515,7 +558,7 @@ export class AdminBillingOpsService {
     const byTenant = new Map<string, SubRow>();
     for (const s of [...subs, ...addonSubs]) byTenant.set(s.tenantId, s);
     const rows = [...byTenant.values()];
-    const { dues } = await computeDues(this.admin, rows, now);
+    const { ctx, dues } = await computeDues(this.admin, rows, now);
     const overdue = await this.overdueFor(rows, dues);
     const items: AdminReceivableDto[] = [];
     for (const s of rows) {
@@ -559,6 +602,12 @@ export class AdminBillingOpsService {
         });
       }
     }
+    // Promesa de pago vigente de cada tenant (no se le reclama hasta su día).
+    const promises = await this.promises.activeFor([...new Set(items.map((i) => i.tenantId))]);
+    for (const i of items) {
+      const p = promises.get(i.tenantId);
+      i.promise = p ? this.promises.toDto(p, now) : null;
+    }
     items.sort((a, b) => b.days - a.days || b.amount - a.amount);
     // Solo es impago lo que no está en el banco, no espera la remesa con el
     // mandato firmado ni se está cobrando ya con la tarjeta guardada.
@@ -581,11 +630,172 @@ export class AdminBillingOpsService {
       })
       .filter((c): c is AdminCancelledDebtorDto => c !== null)
       .sort((a, b) => b.debt.amount - a.debt.amount);
+    const grouped = await this.groupReceivables(rows, items, dues, ctx, now);
     return {
       total: round2(total),
       items,
+      ...grouped,
       cancelledWithDebt,
       cancelledDebtTotal: round2(cancelledWithDebt.reduce((s, c) => s + c.debt.amount, 0)),
+    };
+  }
+
+  /**
+   * Cobros pendientes por tenant: la cuota y sus extras en una sola fila, con
+   * el contacto del propietario, el último recordatorio, el paso del escalado,
+   * las marcas (baja pedida, sin mandato, cobrándose, promesa de pago) y los
+   * tramos de antigüedad (cada cuota y cada mes por su fecha; los suspendidos
+   * aparte).
+   */
+  private async groupReceivables(
+    rows: SubRow[],
+    items: AdminReceivableDto[],
+    dues: Map<string, SubscriptionDue>,
+    ctx: DueContext,
+    now: Date,
+  ): Promise<Pick<AdminReceivablesDto, 'tenants' | 'activeTotal' | 'suspendedTotal' | 'aging'>> {
+    const aging = Object.fromEntries(
+      RECEIVABLE_AGING_BUCKETS.map((b) => [b, { amount: 0, count: 0 }]),
+    ) as ReceivableAgingDto;
+    const byTenant = new Map<string, AdminReceivableDto[]>();
+    for (const i of items) byTenant.set(i.tenantId, [...(byTenant.get(i.tenantId) ?? []), i]);
+    const ids = [...byTenant.keys()];
+    if (ids.length === 0) return { tenants: [], activeTotal: 0, suspendedTotal: 0, aging };
+
+    const [owners, tenants, reminders] = await Promise.all([
+      this.admin.user.findMany({
+        where: { tenantId: { in: ids }, role: 'owner', isActive: true },
+        orderBy: { createdAt: 'asc' },
+        select: { tenantId: true, fullName: true, email: true, phone: true },
+      }),
+      this.admin.tenant.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, billingEmail: true, contactPhone: true, contactEmail: true },
+      }),
+      this.admin.platformDunningEvent.findMany({
+        where: {
+          tenantId: { in: ids },
+          step: { in: ['reminder_1', 'reminder_2', 'suspend', DUNNING_MARK_MANUAL] },
+        },
+        orderBy: { sentAt: 'desc' },
+        distinct: ['tenantId'],
+        select: { tenantId: true, step: true, sentAt: true },
+      }),
+    ]);
+    const ownerOf = new Map<string, (typeof owners)[number]>();
+    for (const o of owners) if (!ownerOf.has(o.tenantId)) ownerOf.set(o.tenantId, o);
+    const tenantOf = new Map(tenants.map((t) => [t.id, t]));
+    const reminderOf = new Map(reminders.map((r) => [r.tenantId, r]));
+    const rowOf = new Map(rows.map((r) => [r.tenantId, r]));
+
+    let activeTotal = 0;
+    let suspendedTotal = 0;
+    const add = (days: number, amount: number) => {
+      if (amount <= 0) return;
+      const b = aging[receivableAgingBucket(days)];
+      b.amount = round2(b.amount + amount);
+      b.count += 1;
+    };
+    const daysSince = (d: Date) => Math.max(0, Math.floor((now.getTime() - d.getTime()) / DAY));
+
+    const out: AdminReceivableTenantDto[] = [];
+    for (const [tenantId, list] of byTenant) {
+      const row = rowOf.get(tenantId)!;
+      const due = dues.get(tenantId)!;
+      const sub = list.find((i) => i.kind === 'subscription') ?? null;
+      const pendingAmount = round2(
+        list.reduce(
+          (s, i) => s + (i.kind === 'subscription' ? (i.overdue?.pendingAmount ?? 0) : i.amount),
+          0,
+        ),
+      );
+      const suspended = row.tenant.status === 'suspended';
+      if (suspended) suspendedTotal += pendingAmount;
+      else {
+        activeTotal += pendingAmount;
+        // Antigüedad: cada cuota y cada mes por su fecha.
+        const o = due.overdue;
+        if (o && o.pendingAmount > 0) {
+          const unpaid = o.installments.filter((x) => !x.inBank);
+          const unpaidSum = round2(unpaid.reduce((s, x) => s + x.amount, 0));
+          if (Math.abs(unpaidSum - o.pendingAmount) < 0.01) {
+            for (const x of unpaid) add(daysSince(x.date), x.amount);
+          } else {
+            add(o.days, o.pendingAmount);
+          }
+        }
+        for (const a of due.addons) {
+          if (!a.overdue) continue;
+          for (let m = 0; m < a.overdue.periods; m++) {
+            add(daysSince(addMonthsUtc(a.overdue.since, m)), a.monthly);
+          }
+        }
+      }
+
+      const owner = ownerOf.get(tenantId);
+      const t = tenantOf.get(tenantId);
+      const phone = owner?.phone?.trim() || t?.contactPhone?.trim() || null;
+      const email = owner?.email ?? t?.contactEmail ?? null;
+      const billingEmail =
+        t?.billingEmail && t.billingEmail.toLowerCase() !== email?.toLowerCase()
+          ? t.billingEmail
+          : null;
+      const r = reminderOf.get(tenantId);
+      const oldest = list.reduce((a, b) => (a.days >= b.days ? a : b));
+      const steps = sub?.overdue?.steps ?? [];
+      const nextStep = steps.find((s) => !s.doneAt);
+      const lastDone = [...steps].reverse().find((s) => s.doneAt);
+      const dunningStep = nextStep
+        ? { label: nextStep.label, date: nextStep.date, done: false }
+        : lastDone
+          ? { label: lastDone.label, date: lastDone.doneAt!, done: true }
+          : null;
+      out.push({
+        tenantId,
+        tenantName: row.tenant.name,
+        tenantStatus: row.tenant.status,
+        method: sub?.method ?? list[0]!.method,
+        amount: round2(list.reduce((s, i) => s + i.amount, 0)),
+        pendingAmount,
+        since: oldest.since,
+        days: oldest.days,
+        items: list,
+        contact: {
+          ownerName: owner?.fullName ?? null,
+          email,
+          phone,
+          whatsapp: waMeNumber(phone),
+          billingEmail,
+        },
+        lastReminder: r
+          ? {
+              at: r.sentAt.toISOString(),
+              kind: (r.step === DUNNING_MARK_MANUAL
+                ? 'manual'
+                : r.step) as AdminReceivableReminderKind,
+              label: REMINDER_LABEL[r.step] ?? r.step,
+            }
+          : null,
+        dunningStep,
+        cancelAt: due.cancelAt?.toISOString() ?? null,
+        noMandate: row.billingMode === 'sepa' && !ctx.sepa.get(tenantId)?.mandateSigned,
+        collecting: due.overdue?.collecting ?? null,
+        // La promesa de pago vigente (la pone cada línea; es la misma del tenant).
+        promise: list.find((i) => i.promise)?.promise ?? null,
+      });
+    }
+    // Primero los que operan (de más antiguo a más reciente); los suspendidos al final.
+    out.sort(
+      (a, b) =>
+        Number(a.tenantStatus === 'suspended') - Number(b.tenantStatus === 'suspended') ||
+        b.days - a.days ||
+        b.pendingAmount - a.pendingAmount,
+    );
+    return {
+      tenants: out,
+      activeTotal: round2(activeTotal),
+      suspendedTotal: round2(suspendedTotal),
+      aging,
     };
   }
 

@@ -68,6 +68,10 @@ export function PaymentAlertBanner() {
     data.heldAmount > 0
       ? `. Tienes ${data.heldAmount.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' })} de cobros a tus inquilinos retenidos y sus correos en espera hasta que regularices el pago`
       : '. Los cobros y los correos a tus inquilinos están en espera hasta que regularices el pago';
+  // Promesa de pago vigente: no se le reclama hasta ese día, pero el aviso sigue.
+  const promiseNote = data.promiseUntil
+    ? ` Te hemos dado de plazo hasta el ${new Date(`${data.promiseUntil}T12:00:00Z`).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', timeZone: 'Europe/Madrid' })}.`
+    : '';
   const message = data.suspended
     ? `tu cuenta está suspendida por un pago pendiente: el panel está en solo lectura y tus inquilinos no pueden entrar a su área de clientes${held}`
     : parts.join(' y ');
@@ -108,6 +112,7 @@ export function PaymentAlertBanner() {
               : data.pastDue && !data.planManual && !hasSuspendedAddons
                 ? 'Actualiza tu método de pago para regularizarla.'
                 : 'Regulariza el pago para reactivar la funcionalidad.'}
+            {promiseNote}
           </span>
         </span>
 

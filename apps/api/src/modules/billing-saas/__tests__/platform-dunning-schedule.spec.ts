@@ -33,6 +33,22 @@ describe('planDunning', () => {
     ).toBe('suspend');
   });
 
+  it('con una promesa de pago no da pasos hasta el día siguiente y sigue desde donde iba', () => {
+    const since = at('2026-11-01');
+    // Columna DATE: medianoche UTC del último día sin reclamar.
+    const pausedUntil = new Date('2026-12-05T00:00:00Z');
+    const done = { reminder_1: at('2026-11-04') };
+    // Le tocaba el segundo recordatorio y la promesa lo para.
+    const during = planDunning({ thresholds: T, since, done, pausedUntil }, at('2026-12-05'));
+    expect(during.next).toBeNull();
+    const r2 = during.steps.find((s) => s.step === 'reminder_2')!.date;
+    expect(madridDayIndex(r2)).toBe(madridDayIndex(at('2026-12-06')));
+    // Al día siguiente, el paso que tocaba (solo uno).
+    expect(planDunning({ thresholds: T, since, done, pausedUntil }, at('2026-12-06')).next).toBe(
+      'reminder_2',
+    );
+  });
+
   it('al activarlo cuenta desde ese día', () => {
     const since = at('2026-10-01');
     const enabledAt = at('2026-11-20');

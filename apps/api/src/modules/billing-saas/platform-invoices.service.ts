@@ -46,6 +46,7 @@ import { PlatformHoldedService } from './platform-holded.service';
 import { PlatformOwnTenantInvoicingService } from './platform-own-tenant-invoicing.service';
 import { buildStripeInvoiceLines, splitGrossCents } from './stripe-invoice-lines';
 import { subscriptionDueOf } from './subscription-due.loader';
+import { tenantFiscalDataMissing } from './tenant-fiscal-data';
 
 import type { Env } from '../../config/env.schema';
 import type {
@@ -1521,8 +1522,14 @@ export class PlatformInvoicesService implements OnModuleDestroy {
       }),
       this.admin.platformInvoice.count({ where: { pdfUrl: null } }),
     ]);
+    // Lo que le falta a cada tenant (para «Pedir datos»).
+    const missingOf = new Map<string, string[]>();
+    for (const id of new Set(payments.map((p) => p.tenantId))) {
+      missingOf.set(id, await tenantFiscalDataMissing(this.admin, id));
+    }
     return {
       uninvoiced: payments.map((p) => ({
+        fiscalMissing: missingOf.get(p.tenantId) ?? [],
         paymentId: p.id,
         tenantId: p.tenantId,
         tenantName: p.tenant.name,

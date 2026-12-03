@@ -804,6 +804,8 @@ model Tenant {
   platformInvoices        PlatformInvoice[]
   platformOwnSettings     PlatformBillingSettings[] @relation("PlatformOwnTenant")
   platformDunningEvents   PlatformDunningEvent[]
+  platformRenewalNotices  PlatformRenewalNotice[]
+  platformPaymentPromises PlatformPaymentPromise[]
   userFacilities          UserFacility[]
   inspectionPhotos        ContractInspectionPhoto[]
   delinquencyCases        DelinquencyCase[]
@@ -7387,6 +7389,9 @@ model PlatformDunningSettings {
   suspendDays   Int      @default(21) @map("suspend_days")
   /// Cuándo se activó el escalado: los impagos anteriores cuentan desde aquí.
   enabledAt     DateTime? @map("enabled_at") @db.Timestamptz(6)
+  /// Textos propios de cada paso: `{ reminder_1: { subject, body }, … }`. Sin
+  /// texto propio, el de por defecto.
+  templates     Json?
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -7498,13 +7503,72 @@ model PlatformDunningEvent {
   tenantId  String   @map("tenant_id") @db.Uuid
   step      String
   periodEnd DateTime @map("period_end") @db.Timestamptz(6)
-  sentAt    DateTime @default(now()) @map("sent_at") @db.Timestamptz(6)
+  sentAt     DateTime @default(now()) @map("sent_at") @db.Timestamptz(6)
+  /// Lo que se reclamaba en ese aviso (null en los anteriores al 2026-12-03 y en las marcas).
+  amount     Decimal? @db.Decimal(12, 2)
+  /// A quién se envió (las direcciones a las que se intentó).
+  recipients String[] @default([])
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, step, periodEnd])
   @@index([tenantId])
+  @@index([sentAt])
   @@map("platform_dunning_events")
+}
+
+/// Aviso de renovación a quien paga a mano (singleton): N días antes de que
+/// venza el periodo pagado. Global, sin RLS.
+model PlatformRenewalNoticeSettings {
+  id         String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  enabled    Boolean  @default(false)
+  daysBefore Int      @default(7) @map("days_before")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("platform_renewal_notice_settings")
+}
+
+/// Cada aviso de renovación enviado: uno por tenant y periodo. Global, sin RLS.
+model PlatformRenewalNotice {
+  id         String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  periodEnd  DateTime @map("period_end") @db.Timestamptz(6)
+  amount     Decimal  @default(0) @db.Decimal(12, 2)
+  recipients Int      @default(0)
+  delivered  Int      @default(0)
+  problem    String?
+  sentAt     DateTime @default(now()) @map("sent_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, periodEnd])
+  @@index([sentAt])
+  @@map("platform_renewal_notices")
+}
+
+/// Promesa de pago de un tenant: el escalado de impagos no le reclama la cuota
+/// (ni recordatorios ni suspensión ni avisos de suspensión) hasta `until`
+/// (incluido, día de Madrid). Una vigente por tenant (índice parcial en SQL).
+/// Se cierra sola al pagar (`paid`) o al pasar el día sin pagar (`expired`,
+/// con aviso al super admin). Global, solo la usa el panel admin (REVOKE).
+model PlatformPaymentPromise {
+  id            String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  until         DateTime  @db.Date
+  reason        String
+  createdById   String?   @map("created_by_id") @db.Uuid
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  endedAt       DateTime? @map("ended_at") @db.Timestamptz(6)
+  /// paid | expired | removed | replaced
+  endedReason   String?   @map("ended_reason")
+  endedById     String?   @map("ended_by_id") @db.Uuid
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@map("platform_payment_promises")
 }
 
 /// Configuración del acreedor SEPA de LA PLATAFORMA (cuenta bancaria de Jota,

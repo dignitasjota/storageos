@@ -1313,6 +1313,7 @@ export const PLATFORM_EMAIL_KINDS = [
   'trial_ending',
   'saas_invoice',
   'payment_pending',
+  'renewal_notice',
   'sepa_prenotice',
   'admin_message',
   'web_contact',
@@ -1345,6 +1346,11 @@ export const PLATFORM_EMAIL_KIND_INFO: Record<
     category: 'billing',
     label: 'Pago pendiente / suspensión',
     defaultTipo: 'Aviso de pago',
+  },
+  renewal_notice: {
+    category: 'billing',
+    label: 'Aviso de renovación (pago a mano)',
+    defaultTipo: 'Renovación',
   },
   sepa_prenotice: {
     category: 'billing',

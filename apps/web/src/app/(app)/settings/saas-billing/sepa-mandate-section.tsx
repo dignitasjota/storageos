@@ -5,6 +5,8 @@ import { Download, Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { useFiscalDataGate } from './fiscal-data-gate';
+
 import { useConfirm } from '@/components/confirm-provider';
 import { SignaturePad } from '@/components/move-in/signature-pad';
 import { Badge } from '@/components/ui/badge';
@@ -46,6 +48,7 @@ export function SepaMandateSection({
   const m = mandate.data ?? null;
   const terms = useSaasSepaMandateTerms(!mandate.isLoading && !m);
   const createMandate = useCreateSaasSepaMandate();
+  const gate = useFiscalDataGate();
   const cancelMandate = useCancelSaasSepaMandate();
   const [iban, setIban] = useState('');
   const [bic, setBic] = useState('');
@@ -92,6 +95,11 @@ export function SepaMandateSection({
     setDebtor((d) => ({ ...d, [k]: e.target.value }));
 
   async function onCreate() {
+    // Antes de firmar la orden, los datos de facturación (van en la factura).
+    await gate.run(() => createNow());
+  }
+
+  async function createNow() {
     if (!iban.trim()) {
       toast.error('Indica el IBAN de tu cuenta.');
       return;
@@ -128,6 +136,7 @@ export function SepaMandateSection({
           : 'Orden de domiciliación firmada. Pide a soporte que active el cobro por SEPA.',
       );
     } catch (err) {
+      if (gate.handleError(err, () => createNow())) return;
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo firmar el mandato.');
     }
   }
@@ -196,6 +205,7 @@ export function SepaMandateSection({
 
   return (
     <Card>
+      {gate.dialog}
       <CardHeader>
         <CardTitle className="text-base">Domiciliación SEPA (cobro directo)</CardTitle>
         <p className="text-xs text-muted-foreground">

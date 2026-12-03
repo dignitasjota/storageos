@@ -1372,6 +1372,12 @@ export interface DunningRunResultDto {
   undelivered?: number;
   /** Tenants en los que algo ha fallado (los demás siguen). */
   failed?: number;
+  /** Con una promesa de pago vigente: hoy no se les reclama. */
+  paused?: number;
+  /** Promesas de pago que han vencido sin pagar (aviso al super admin). */
+  promisesExpired?: number;
+  /** Promesas de pago cerradas porque ya pagó. */
+  promisesPaid?: number;
 }
 
 // --- Banner global + notificaciones del super admin ---
@@ -2084,6 +2090,11 @@ export interface TenantBillingStatusDto {
   expired: boolean;
   /** Hay algo pendiente de pagar (plan o algún add-on). */
   hasIssue: boolean;
+  /**
+   * Promesa de pago vigente (YYYY-MM-DD, día de Madrid): hasta ese día no se le
+   * reclama. El banner sigue y dice el plazo. null sin promesa vigente.
+   */
+  promiseUntil: string | null;
 }
 
 /** Impacto (sin aplicar) de cambiar el plan de un tenant. */

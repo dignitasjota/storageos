@@ -3,6 +3,9 @@
  * de un tenant, cobros pendientes de todos y calendario de cobros.
  */
 
+import type { AdminPaymentPromiseDto } from './dunning-tools';
+import type { AdminReceivableTenantDto, ReceivableAgingDto } from './receivables';
+
 export type AdminChargeMethod = 'stripe' | 'sepa' | 'redsys' | 'manual';
 
 export interface AdminChargeLineDto {
@@ -20,6 +23,12 @@ export interface AdminScheduledChargeDto {
   /** Extras aparte: meses vencidos sin cobrar y lo que suman (si los hay). */
   overduePeriods?: number;
   overdueAmount?: number;
+  /** Extras aparte: el extra contratado (para cobrar sus meses en «Registrar pago»). */
+  tenantAddonId?: string;
+  /** Extras aparte: desde cuándo debe (el primer mes sin cobrar). */
+  overdueSince?: string;
+  /** Extras aparte: lo que cuesta un mes (con IVA si toca). */
+  monthly?: number;
 }
 
 /**
@@ -138,6 +147,8 @@ export interface AdminTenantAccountDto {
   paid12m: number;
   /** Hay un adeudo SEPA de la cuota enviado al banco y sin confirmar. */
   sepaInProgress: boolean;
+  /** Promesa de pago vigente (no se le reclama hasta su día). */
+  promise?: AdminPaymentPromiseDto | null;
   history: AdminAccountEventDto[];
 }
 
@@ -164,6 +175,8 @@ export interface AdminReceivableDto {
   periods?: number;
   /** Pide la baja o la tiene programada: la fecha. */
   cancelAt?: string | null;
+  /** Promesa de pago vigente del tenant (no se le reclama hasta su día). */
+  promise?: AdminPaymentPromiseDto | null;
 }
 
 /** Un tenant que se dio de baja debiendo (`GET /admin/billing/receivables`). */
@@ -179,6 +192,14 @@ export interface AdminReceivablesDto {
   /** Impago: sin lo que está en el banco, lo que espera remesa ni lo que se cobra ya. */
   total: number;
   items: AdminReceivableDto[];
+  /** Los mismos cobros agrupados por tenant (la cuota y sus extras en una fila). */
+  tenants: AdminReceivableTenantDto[];
+  /** Impago de los tenants operando (sin los suspendidos). */
+  activeTotal: number;
+  /** Impago de los suspendidos (aparte del total operando). */
+  suspendedTotal: number;
+  /** Impago de los tenants operando por tramos de antigüedad (cada cuota por su fecha). */
+  aging: ReceivableAgingDto;
   /** Bajas con deuda: no cuentan en el total. */
   cancelledWithDebt: AdminCancelledDebtorDto[];
   cancelledDebtTotal: number;
