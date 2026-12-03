@@ -64,6 +64,9 @@ function statusLabel(status: string, t: InvoicesT): string {
 /** Qué es la factura, en una línea. */
 function concept(i: PortalInvoiceDto, t: InvoicesT, locale: PortalLocale): string {
   if (i.kind === 'deposit_receipt') return t('conceptDeposit');
+  if (i.kind === 'legacy_balance') {
+    return t('conceptLegacy', { number: i.legacyNumber ?? i.invoiceNumber });
+  }
   if (i.lateFeeForNumber) return t('conceptLateFee', { number: i.lateFeeForNumber });
   const period = periodLabel(i, locale);
   if (period) {

@@ -253,6 +253,7 @@
         "addDialogTitle": "Añadir método de pago",
         "addDialogDescription": "Tu IBAN para domiciliación SEPA (aceptarás el mandato en este formulario) o una tarjeta.",
         "conceptDeposit": "Fianza (justificante, no es una factura)",
+        "conceptLegacy": "Saldo pendiente de la factura {number} del sistema anterior",
         "conceptLateFee": "Recargo por retraso de la factura {number}",
         "conceptRentUnit": "Trastero {unit} · {period}",
         "conceptRent": "Alquiler · {period}",

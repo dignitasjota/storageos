@@ -95,6 +95,7 @@ export function VerifactuBadge({
     invoice.status === 'draft' ||
     (invoice.status === 'cancelled' && !voided) ||
     invoice.kind === 'deposit_receipt' ||
+    invoice.kind === 'legacy_balance' ||
     invoice.issuedBy === 'holded'
   ) {
     return null;

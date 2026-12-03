@@ -193,9 +193,10 @@ export interface InvoiceCancelPreviewDto {
   /**
    * `cancel_draft`: se descarta el borrador; `cancel_receipt`: se anula el
    * justificante de fianza (no es una factura); `void`: rectificativa que la
-   * deja a cero.
+   * deja a cero; `cancel_legacy`: «Anular saldo» de un saldo del sistema
+   * anterior (sin rectificativa, con motivo; con cobros, el resto se da por saldado).
    */
-  action: 'cancel_draft' | 'cancel_receipt' | 'void' | 'blocked';
+  action: 'cancel_draft' | 'cancel_receipt' | 'cancel_legacy' | 'void' | 'blocked';
   /** Por qué no se puede anular (tiene cobros, cobro en curso, en remesa…). */
   blockedReason: string | null;
   /** Importe de la rectificativa (negativo), si se emite una. */
