@@ -581,7 +581,12 @@ export class AdminBillingOpsHealthService {
         where: {
           issuedAt: { gte: new Date(now.getTime() - 90 * DAY_MS) },
           status: 'issued',
-          OR: [{ tenantTaxId: null }, { tenantAddress: null }],
+          // Solo las que se pueden corregir: una factura o su sustitutiva (un
+          // abono lleva los datos de la factura que abona).
+          AND: [
+            { OR: [{ tenantTaxId: null }, { tenantAddress: null }] },
+            { OR: [{ invoiceType: 'F1' }, { correctionMethod: 'substitution' }] },
+          ],
         },
         orderBy: { issuedAt: 'desc' },
         take: 100,

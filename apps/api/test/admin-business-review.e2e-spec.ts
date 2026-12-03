@@ -142,11 +142,20 @@ describe('Negocio del super admin: revisión (e2e)', () => {
       total: 79,
       series: 'E2E',
     };
-    await db.platformInvoice.createMany({
-      data: [
-        { ...base, number, fullNumber: `E2E-${number}`, status: 'rectified' },
-        { ...base, number: number + 1, fullNumber: `E2E-${number + 1}`, invoiceType: 'R1' },
-      ],
+    // Factura sustituida por otra con los mismos importes: cuenta una vez (la
+    // sustituida en su fecha; la sustitutiva solo la diferencia, cero).
+    const original = await db.platformInvoice.create({
+      data: { ...base, number, fullNumber: `E2E-${number}`, status: 'rectified' },
+    });
+    await db.platformInvoice.create({
+      data: {
+        ...base,
+        number: number + 1,
+        fullNumber: `E2E-${number + 1}`,
+        invoiceType: 'R1',
+        correctionMethod: 'substitution',
+        rectifiesInvoiceId: original.id,
+      },
     });
 
     const after = (await http().get('/admin/finance?months=12').set(auth).expect(200)).body;

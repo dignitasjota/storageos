@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 
 import { aiCostOfRows } from '../../common/ai-pricing';
 import { currentMonth } from '../../common/format';
+import { platformInvoiceNetAggregate } from '../../common/platform-invoice-net';
 import {
   chargedWithoutVat,
   COLLECTED_PAYMENT_STATUSES,
@@ -212,9 +213,8 @@ export class AdminFinanceService {
         where: refundedBetweenWhere(fromLastYear, toLastYear),
         _sum: { refundedAmount: true },
       }),
-      this.admin.platformInvoice.aggregate({
-        where: { issuedAt: { gte: fromLastYear, lt: toLastYear }, status: { not: 'rectified' } },
-        _sum: { total: true, baseAmount: true },
+      platformInvoiceNetAggregate(this.admin, {
+        issuedAt: { gte: fromLastYear, lt: toLastYear },
       }),
     ]);
     const [
@@ -241,12 +241,10 @@ export class AdminFinanceService {
         where: refundedBetweenWhere(from),
         select: { refundedAmount: true, refundedAt: true, paidAt: true },
       }),
-      // Facturado neto: una factura sustituida (`rectified`) ya cuenta en su
-      // sustitutiva; los abonos (importes negativos) restan solos.
-      this.admin.platformInvoice.aggregate({
-        where: { issuedAt: { gte: from }, status: { not: 'rectified' } },
-        _sum: { total: true, baseAmount: true },
-      }),
+      // Facturado neto con la regla común (la de «Facturas emitidas»): la
+      // sustituida cuenta en su fecha, su sustitutiva solo la diferencia y los
+      // abonos restan.
+      platformInvoiceNetAggregate(this.admin, { issuedAt: { gte: from } }),
       this.admin.tenantSubscriptionPayment.findMany({
         where: {
           status: { in: [...COLLECTED_PAYMENT_STATUSES] },
@@ -258,10 +256,7 @@ export class AdminFinanceService {
         where: refundedBetweenWhere(fromPrev, from),
         _sum: { refundedAmount: true },
       }),
-      this.admin.platformInvoice.aggregate({
-        where: { issuedAt: { gte: fromPrev, lt: from }, status: { not: 'rectified' } },
-        _sum: { total: true, baseAmount: true },
-      }),
+      platformInvoiceNetAggregate(this.admin, { issuedAt: { gte: fromPrev, lt: from } }),
       this.reconciliation(from),
       this.aiOverview([...paying.keys()]),
     ]);
