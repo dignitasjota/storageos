@@ -40,10 +40,10 @@ export function SepaRemittanceRow({
         </Link>
       }
       detail={[
-        STATE_TEXT[r.state],
+        r.state === 'waiting' && !r.downloaded ? 'Sin descargar' : STATE_TEXT[r.state],
         `${r.itemCount} ${r.itemCount === 1 ? 'adeudo' : 'adeudos'} · ${formatEur(r.total)}`,
         `cobro el ${formatDate(r.collectionDate)}`,
-        r.state === 'upload' || !r.downloaded
+        r.state !== 'confirm' && !r.downloaded
           ? `subir como tarde el ${formatDate(r.uploadDeadline)}`
           : null,
       ]

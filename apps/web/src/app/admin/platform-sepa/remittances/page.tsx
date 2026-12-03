@@ -783,14 +783,14 @@ function CreateRemittanceDialog() {
                         {e.sequenceType === 'FRST' ? 'primer adeudo' : 'recurrente'}
                       </p>
                       {e.retry && (
-                        <p className="flex flex-wrap items-center gap-1 text-amber-700 dark:text-amber-400">
+                        <div className="flex flex-wrap items-center gap-1 text-amber-700 dark:text-amber-400">
                           <Badge variant="outline" className="border-amber-400 text-[10px]">
                             Reintento
                           </Badge>
                           {e.lastBounceReason
                             ? `Se devolvió: ${e.lastBounceReason}`
                             : 'Se devolvió el adeudo anterior'}
-                        </p>
+                        </div>
                       )}
                       <p className="text-muted-foreground">
                         {e.periods > 1
