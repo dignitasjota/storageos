@@ -427,7 +427,9 @@ export function AddManualPaymentDialog({
 }) {
   const add = useAddManualSaasPayment(tenantId);
   const qc = useQueryClient();
-  const account = useAdminTenantAccount(tenantId);
+  // Solo con el diálogo abierto (la tarjeta también sale en la ficha de un
+  // tenant anonimizado, que ya no tiene estado de cuenta).
+  const account = useAdminTenantAccount(tenantId, open);
   const { planPriceMonthly, effectiveMonthly, planCurrency, periodEnd, hasStripe } =
     useAddManualPaymentDeps(tenantId);
   const overdue = account.data?.overdue ?? null;

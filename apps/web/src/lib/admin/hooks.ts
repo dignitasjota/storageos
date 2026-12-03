@@ -3484,10 +3484,11 @@ export function useUpdateAdminPaymentSettings() {
 // --- Pagos de los tenants: cuenta, cobros pendientes y calendario ---------
 
 /** Estado de cuenta de un tenant (próximo cargo, deuda, historial). */
-export function useAdminTenantAccount(id: string) {
+export function useAdminTenantAccount(id: string, enabled = true) {
   return useQuery({
     queryKey: ['admin', 'tenants', id, 'account'] as const,
     queryFn: () => adminApiFetch<AdminTenantAccountDto>(`/admin/tenants/${id}/account`),
+    enabled,
   });
 }
 
