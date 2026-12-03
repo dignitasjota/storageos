@@ -226,6 +226,13 @@ import type {
   TransitionTicketInput,
   RedsysSettingsDto as PlatformRedsysSettingsDto,
   UpdateRedsysSettingsInput as UpdatePlatformRedsysSettingsInput,
+  PlatformRedsysActivityDto,
+  PlatformRedsysCardNoticesDto,
+  PlatformRedsysCardNoticesRunDto,
+  PlatformRedsysOrdersPageDto,
+  RedsysOrderViewStatus,
+  RedsysTestResultDto,
+  TestRedsysSettingsInput,
   TenantResetInput,
   TenantResetPreviewDto,
   TenantResetResultDto,
@@ -3681,7 +3688,90 @@ export function useUpdatePlatformRedsysSettings() {
         method: 'PUT',
         json: input,
       }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: platformRedsysKey }),
+    // Ajustes y actividad (si el cobro automático va o no).
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['admin', 'platform-redsys'] }),
+  });
+}
+
+/** «Probar TPV» con lo escrito en el formulario (sin guardarlo). No cobra nada. */
+export function useTestPlatformRedsys() {
+  return useMutation({
+    mutationFn: (input: TestRedsysSettingsInput) =>
+      adminApiFetch<RedsysTestResultDto>('/admin/platform-redsys/test', {
+        method: 'POST',
+        json: input,
+      }),
+  });
+}
+
+/** Actividad del TPV de la plataforma (cobro automático, pendientes, rechazos, último aviso). */
+export function useAdminPlatformRedsysActivity() {
+  return useQuery({
+    queryKey: ['admin', 'platform-redsys', 'activity'] as const,
+    queryFn: () => adminApiFetch<PlatformRedsysActivityDto>('/admin/platform-redsys/activity'),
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+  });
+}
+
+export interface PlatformRedsysOrdersFilters {
+  status?: RedsysOrderViewStatus | undefined;
+  kind?: 'redirect' | 'auto' | undefined;
+  payMethod?: 'card' | 'bizum' | undefined;
+  search?: string | undefined;
+}
+
+/** Pedidos del TPV de la plataforma con filtros («Cargar más»). */
+export function useAdminPlatformRedsysOrders(filters: PlatformRedsysOrdersFilters) {
+  return useInfiniteQuery({
+    queryKey: ['admin', 'platform-redsys', 'orders', filters] as const,
+    queryFn: ({ pageParam }: { pageParam: string | undefined }) => {
+      const qs = new URLSearchParams();
+      if (filters.status) qs.set('status', filters.status);
+      if (filters.kind) qs.set('kind', filters.kind);
+      if (filters.payMethod) qs.set('payMethod', filters.payMethod);
+      if (filters.search) qs.set('search', filters.search);
+      if (pageParam) qs.set('cursor', pageParam);
+      return adminApiFetch<PlatformRedsysOrdersPageDto>(
+        `/admin/platform-redsys/orders${qs.toString() ? `?${qs}` : ''}`,
+      );
+    },
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+  });
+}
+
+const cardNoticesKey = ['admin', 'platform-redsys', 'card-notices'] as const;
+
+/** Avisos al tenant del cobro automático con tarjeta (interruptor y los últimos enviados). */
+export function usePlatformRedsysCardNotices() {
+  return useQuery({
+    queryKey: cardNoticesKey,
+    queryFn: () =>
+      adminApiFetch<PlatformRedsysCardNoticesDto>('/admin/platform-redsys/card-notices'),
+  });
+}
+
+export function useUpdatePlatformRedsysCardNotices() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (enabled: boolean) =>
+      adminApiFetch<PlatformRedsysCardNoticesDto>('/admin/platform-redsys/card-notices', {
+        method: 'PUT',
+        json: { enabled },
+      }),
+    onSuccess: (data) => qc.setQueryData(cardNoticesKey, data),
+  });
+}
+
+export function useRunPlatformRedsysCardNotices() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      adminApiFetch<PlatformRedsysCardNoticesRunDto>('/admin/platform-redsys/card-notices/run', {
+        method: 'POST',
+      }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: cardNoticesKey }),
   });
 }
 
@@ -3701,6 +3791,7 @@ export function useResolveRedsysCharge() {
       void qc.invalidateQueries({ queryKey: ['admin', 'today'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'tenants'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'billing'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'platform-redsys'] });
     },
   });
 }

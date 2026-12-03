@@ -1,13 +1,13 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { CreditCard, Loader2, Smartphone } from 'lucide-react';
+import { AlertTriangle, CreditCard, Loader2, Smartphone } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useFiscalDataGate } from './fiscal-data-gate';
 
-import type { RedsysPayMethod } from '@storageos/shared';
+import type { RedsysPayMethod, TenantRedsysPaymentOptionsDto } from '@storageos/shared';
 
 import { useConfirm } from '@/components/confirm-provider';
 import { Button } from '@/components/ui/button';
@@ -144,6 +144,7 @@ export function RedsysPaySection() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
+        {o.autoCharge && card ? <CardExpiryBanner card={card} /> : null}
         {(o.autoCharge || o.autoChargePaused) && card ? (
           <div className="rounded-md border p-3">
             <p className="font-medium">
@@ -283,6 +284,37 @@ export function RedsysPaySection() {
         </p>
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * La tarjeta guardada caduca en los próximos 30 días o ya caducó: los cobros
+ * automáticos fallarán. Se cambia pagando con la nueva y guardándola.
+ */
+function CardExpiryBanner({
+  card,
+}: {
+  card: NonNullable<TenantRedsysPaymentOptionsDto['savedCard']>;
+}) {
+  if (card.expiry !== 'soon' && card.expiry !== 'expired') return null;
+  const expired = card.expiry === 'expired';
+  const date = card.expiresOn ? formatDate(card.expiresOn) : null;
+  return (
+    <p
+      role="alert"
+      className={`flex gap-2 rounded-md border p-3 ${
+        expired
+          ? 'border-red-300 bg-red-50 text-red-900 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200'
+          : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200'
+      }`}
+    >
+      <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+      <span>
+        {expired
+          ? `Tu tarjeta guardada caducó${date ? ` el ${date}` : ''}: los próximos cobros no saldrán. Paga la próxima cuota con la tarjeta nueva marcando «Guardar la tarjeta…» y los cobros irán con ella.`
+          : `Tu tarjeta guardada caduca${date ? ` el ${date}` : ' pronto'}. Si tu banco te ha dado una nueva, guárdala antes: paga la próxima cuota con ella marcando «Guardar la tarjeta…».`}
+      </span>
+    </p>
   );
 }
 
