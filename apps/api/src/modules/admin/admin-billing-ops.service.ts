@@ -784,7 +784,13 @@ export class AdminBillingOpsService {
         promise: list.find((i) => i.promise)?.promise ?? null,
       });
     }
-    out.sort((a, b) => b.days - a.days || b.pendingAmount - a.pendingAmount);
+    // Primero los que operan (de más antiguo a más reciente); los suspendidos al final.
+    out.sort(
+      (a, b) =>
+        Number(a.tenantStatus === 'suspended') - Number(b.tenantStatus === 'suspended') ||
+        b.days - a.days ||
+        b.pendingAmount - a.pendingAmount,
+    );
     return {
       tenants: out,
       activeTotal: round2(activeTotal),

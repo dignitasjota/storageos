@@ -545,7 +545,7 @@ export function AddManualPaymentDialog({
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && close()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{byInstallments ? 'Registrar pago' : 'Añadir pago manual'}</DialogTitle>
           <DialogDescription>

@@ -215,7 +215,7 @@ export default function ReceivablesPage() {
         </p>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Kpi label="Pendiente de cobro" value={eur(pendingShown)} hint="Sin los suspendidos" />
         <Kpi label="Tenants que deben" value={String(owedActive.length)} />
         <Kpi label="Con más de 30 días" value={String(old)} warn={old > 0} />

@@ -140,7 +140,7 @@ export function InstallmentPaymentForm({
   });
 
   useEffect(() => {
-    if (!amountTouched) setAmount(expected > 0 ? String(expected) : '');
+    if (!amountTouched) setAmount(expected > 0 ? expected.toFixed(2) : '');
   }, [expected, amountTouched]);
 
   const amountNum = Number(amount.replace(',', '.')) || 0;
@@ -198,7 +198,7 @@ export function InstallmentPaymentForm({
   }
 
   return (
-    <form onSubmit={onSubmit} className="space-y-4">
+    <form onSubmit={onSubmit} className="min-w-0 space-y-4">
       {stripeOwed ? (
         <label className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
           <input
@@ -293,8 +293,8 @@ export function InstallmentPaymentForm({
         </fieldset>
       ))}
 
-      <div className="grid grid-cols-2 gap-3">
-        <div className="space-y-1.5">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="min-w-0 space-y-1.5">
           <Label className="text-xs text-muted-foreground">Origen</Label>
           <Select value={provider} onValueChange={(v) => setProvider(v as typeof provider)}>
             <SelectTrigger>
@@ -328,7 +328,7 @@ export function InstallmentPaymentForm({
               className="text-xs text-primary hover:underline"
               onClick={() => {
                 setAmountTouched(false);
-                setAmount(String(expected));
+                setAmount(expected.toFixed(2));
               }}
             >
               Volver a {formatEur(expected)}
@@ -380,18 +380,21 @@ export function InstallmentPaymentForm({
               .join(' · ')}
       </p>
 
-      <DialogFooter className="flex-col gap-2 sm:flex-row sm:justify-between">
-        <Button type="button" variant="link" className="px-0" onClick={onFreeMode}>
-          Otro pago (por adelantado, otro importe…)
+      <button
+        type="button"
+        className="text-left text-xs text-primary hover:underline"
+        onClick={onFreeMode}
+      >
+        Otro pago (por adelantado, otro importe…)
+      </button>
+
+      <DialogFooter>
+        <Button type="button" variant="ghost" onClick={onCancel}>
+          Cancelar
         </Button>
-        <div className="flex gap-2">
-          <Button type="button" variant="ghost" onClick={onCancel}>
-            Cancelar
-          </Button>
-          <Button type="submit" disabled={record.isPending || nothing}>
-            {record.isPending ? 'Guardando…' : `Registrar ${formatEur(amountNum)}`}
-          </Button>
-        </div>
+        <Button type="submit" disabled={record.isPending || nothing}>
+          {record.isPending ? 'Guardando…' : `Registrar ${formatEur(amountNum)}`}
+        </Button>
       </DialogFooter>
     </form>
   );
