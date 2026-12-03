@@ -19,6 +19,7 @@ import {
 } from '../../common/decorators/current-user.decorator';
 import { RequireFeature } from '../../common/decorators/require-feature.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { assertAllFacilities } from '../../common/facility-scope';
 import { InvoicesService } from '../billing/invoices.service';
 
 import { ContractsImportService } from './contracts-import.service';
@@ -282,6 +283,8 @@ export class ImportsController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() body: LegacyBalancesPreviewBody,
   ): Promise<ImportPreviewDto> {
+    // Saldos de cualquier inquilino del negocio: solo quien ve todos los locales.
+    assertAllFacilities(user.facilityScope ?? null);
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
     return this.legacyBalancesImport.preview(user.tenantId, csv, body.source);
   }
@@ -293,6 +296,8 @@ export class ImportsController {
     @Body() body: LegacyBalancesCommitBody,
     @Req() req: Request,
   ): Promise<LegacyBalanceImportCommitDto> {
+    // Saldos de cualquier inquilino del negocio: solo quien ve todos los locales.
+    assertAllFacilities(user.facilityScope ?? null);
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
     return this.legacyBalancesImport.commit({
       tenantId: user.tenantId,
@@ -309,6 +314,7 @@ export class ImportsController {
   listLegacyBalanceImports(
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<LegacyBalanceImportDto[]> {
+    assertAllFacilities(user.facilityScope ?? null);
     return this.legacyBalancesImport.listImports(user.tenantId);
   }
 
@@ -319,6 +325,8 @@ export class ImportsController {
     @Param('importId', new ParseUUIDPipe()) importId: string,
     @Req() req: Request,
   ): Promise<LegacyBalanceUndoResultDto> {
+    // Saldos de cualquier inquilino del negocio: solo quien ve todos los locales.
+    assertAllFacilities(user.facilityScope ?? null);
     return this.legacyBalancesImport.undo({
       tenantId: user.tenantId,
       userId: user.sub,
