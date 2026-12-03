@@ -232,6 +232,8 @@ export class CollectionsRequirementPdfService implements OnModuleDestroy {
         },
         select: {
           invoiceNumber: true,
+          kind: true,
+          legacyNumber: true,
           issueDate: true,
           dueDate: true,
           total: true,
@@ -242,7 +244,11 @@ export class CollectionsRequirementPdfService implements OnModuleDestroy {
 
       const lines = invoices
         .map((inv) => ({
-          number: inv.invoiceNumber ?? '—',
+          // Un saldo del sistema anterior, con el número de su factura original.
+          number:
+            inv.kind === 'legacy_balance' && inv.legacyNumber
+              ? `${inv.legacyNumber} (sistema anterior)`
+              : (inv.invoiceNumber ?? '—'),
           issueDate: inv.issueDate ? inv.issueDate.toISOString().slice(0, 10) : '—',
           dueDate: inv.dueDate ? inv.dueDate.toISOString().slice(0, 10) : '—',
           totalCents: toCents(inv.total),

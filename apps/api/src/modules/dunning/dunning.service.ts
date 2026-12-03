@@ -391,6 +391,8 @@ export class DunningService {
       select: {
         status: true,
         dunningPaused: true,
+        kind: true,
+        legacyNumber: true,
         customerId: true,
         contractId: true,
         invoiceNumber: true,
@@ -426,6 +428,11 @@ export class DunningService {
         data: { status: 'cancelled', executedAt: new Date() },
       });
       return;
+    }
+    // Un saldo del sistema anterior se reclama con el número de su factura
+    // original, que es el que conoce el inquilino.
+    if (invoice.kind === 'legacy_balance' && invoice.legacyNumber) {
+      invoice.invoiceNumber = invoice.legacyNumber;
     }
     // Cobro en marcha: no se reclama, ni se recarga, ni se corta el acceso. La
     // acción sigue programada y se vuelve a mirar al día siguiente (si el cobro
