@@ -804,6 +804,7 @@ model Tenant {
   platformInvoices        PlatformInvoice[]
   platformOwnSettings     PlatformBillingSettings[] @relation("PlatformOwnTenant")
   platformDunningEvents   PlatformDunningEvent[]
+  platformRenewalNotices  PlatformRenewalNotice[]
   userFacilities          UserFacility[]
   inspectionPhotos        ContractInspectionPhoto[]
   delinquencyCases        DelinquencyCase[]
@@ -7505,6 +7506,36 @@ model PlatformDunningEvent {
   @@unique([tenantId, step, periodEnd])
   @@index([tenantId])
   @@map("platform_dunning_events")
+}
+
+/// Aviso de renovación a quien paga a mano (singleton): N días antes de que
+/// venza el periodo pagado. Global, sin RLS.
+model PlatformRenewalNoticeSettings {
+  id         String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  enabled    Boolean  @default(false)
+  daysBefore Int      @default(7) @map("days_before")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("platform_renewal_notice_settings")
+}
+
+/// Cada aviso de renovación enviado: uno por tenant y periodo. Global, sin RLS.
+model PlatformRenewalNotice {
+  id         String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  periodEnd  DateTime @map("period_end") @db.Timestamptz(6)
+  amount     Decimal  @default(0) @db.Decimal(12, 2)
+  recipients Int      @default(0)
+  delivered  Int      @default(0)
+  problem    String?
+  sentAt     DateTime @default(now()) @map("sent_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, periodEnd])
+  @@index([sentAt])
+  @@map("platform_renewal_notices")
 }
 
 /// Configuración del acreedor SEPA de LA PLATAFORMA (cuenta bancaria de Jota,

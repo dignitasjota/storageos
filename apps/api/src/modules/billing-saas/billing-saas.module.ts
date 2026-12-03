@@ -16,6 +16,7 @@ import { BillingSaasService } from './billing-saas.service';
 import { BillingStatusController } from './billing-status.controller';
 import { CatalogPriceHistoryService } from './catalog-price-history.service';
 import { ExtraUnitsCron } from './extra-units.cron';
+import { InstallmentPaymentService } from './installment-payment.service';
 import { PlatformCouponsController } from './platform-coupons.controller';
 import { PlatformCouponsService } from './platform-coupons.service';
 import { PlatformDunningController } from './platform-dunning.controller';
@@ -32,6 +33,9 @@ import {
 } from './platform-redsys/platform-redsys.controller';
 import { PlatformRedsysCron } from './platform-redsys/platform-redsys.cron';
 import { PlatformRedsysService } from './platform-redsys/platform-redsys.service';
+import { PlatformRenewalNoticeController } from './platform-renewal-notice.controller';
+import { PlatformRenewalNoticeCron } from './platform-renewal-notice.cron';
+import { PlatformRenewalNoticeService } from './platform-renewal-notice.service';
 import { PlatformSepaAutoCron } from './platform-sepa/platform-sepa-auto.cron';
 import { PlatformSepaMandateService } from './platform-sepa/platform-sepa-mandate.service';
 import {
@@ -88,6 +92,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     SaasAddonsController,
     PlatformInvoicesController,
     PlatformDunningController,
+    PlatformRenewalNoticeController,
     PlatformCouponsController,
     PlatformSepaController,
     PlatformSepaRemittanceController,
@@ -107,6 +112,9 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     PlatformCouponsService,
     PlatformDunningService,
     PlatformDunningCron,
+    InstallmentPaymentService,
+    PlatformRenewalNoticeService,
+    PlatformRenewalNoticeCron,
     PlatformInvoicesRepairCron,
     ExtraUnitsCron,
     SaasCancelRequestService,
@@ -127,6 +135,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
   ],
   exports: [
     BillingSaasService,
+    InstallmentPaymentService,
     SubscriptionPlansService,
     SaasAddonsService,
     PlatformInvoicesService,

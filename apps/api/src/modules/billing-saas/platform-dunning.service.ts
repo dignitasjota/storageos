@@ -615,7 +615,7 @@ export class PlatformDunningService {
    * con el email verificado (el de facturación puede estar vacío o ser de
    * una gestoría que no lo lee).
    */
-  private async recipients(tenantId: string, billingEmail: string | null): Promise<string[]> {
+  async recipients(tenantId: string, billingEmail: string | null): Promise<string[]> {
     const owners = await this.admin.user.findMany({
       where: { tenantId, role: 'owner', isActive: true, emailVerifiedAt: { not: null } },
       select: { email: true },
@@ -626,11 +626,11 @@ export class PlatformDunningService {
     return [...new Set(all)];
   }
 
-  /** Lo que de verdad puede usar para pagar (según lo activo en la plataforma). */
-  private async paymentOptions(
-    billingMode: string,
-    concept: string,
-  ): Promise<DunningPaymentOptions> {
+  /**
+   * Lo que de verdad puede usar para pagar (según lo activo en la plataforma).
+   * Lo usa también el aviso de renovación a quien paga a mano.
+   */
+  async paymentOptions(billingMode: string, concept: string): Promise<DunningPaymentOptions> {
     const [redsys, sepa, billing] = await Promise.all([
       this.admin.platformRedsysSettings.findFirst({
         select: { enabled: true, bizumEnabled: true, merchantCode: true, secretKeyEncrypted: true },

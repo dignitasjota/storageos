@@ -98,8 +98,16 @@ function quotaWord(m: DunningMessageInput): string {
   return yearly ? 'la cuota anual' : 'una cuota';
 }
 
-/** Cómo puede pagar, frase a frase (solo lo que de verdad puede hacer). */
-function howToPay(m: DunningMessageInput): string[] {
+/**
+ * Cómo puede pagar, frase a frase (solo lo que de verdad puede hacer). Lo usa
+ * también el aviso de renovación a quien paga a mano.
+ */
+export function howToPay(
+  m: Pick<
+    DunningMessageInput,
+    'billingMode' | 'sepaBounced' | 'mandateSigned' | 'cardError' | 'payment'
+  >,
+): string[] {
   const p = m.payment;
   const bizum = p.bizumEnabled ? ' o con Bizum' : '';
   const transfer = p.transferIban
