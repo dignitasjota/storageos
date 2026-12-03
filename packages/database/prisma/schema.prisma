@@ -1354,6 +1354,13 @@ model TenantSubscription {
   /// sin ningún objeto de Stripe, y uno en 'manual' no debe leerse como
   /// 'stripe' solo porque quede un `stripeSubscriptionId` residual.
   billingMode          String             @default("manual") @map("billing_mode")
+  /// Ciclo de la cuota: 'monthly' | 'yearly'. Guardado (no se deduce de la
+  /// duración del periodo). SEPA y Redsys cobran siempre la mensual.
+  billingCycle         String             @default("monthly") @map("billing_cycle")
+  /// Deuda que tenía al darse de baja (baja por impago); null = sin deuda.
+  cancelledDebtAmount  Decimal?           @map("cancelled_debt_amount") @db.Decimal(12, 2)
+  cancelledDebtPeriods Int?               @map("cancelled_debt_periods")
+  cancelledDebtSince   DateTime?          @map("cancelled_debt_since") @db.Timestamptz(6)
   createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -6812,6 +6819,9 @@ model TenantSubscriptionPayment {
   refundedAt     DateTime? @map("refunded_at") @db.Timestamptz(6)
   disputedAt     DateTime? @map("disputed_at") @db.Timestamptz(6)
   disputeReason  String?   @map("dispute_reason")
+  /// Cobro sin factura: por qué falló la emisión y cuándo (se reintenta sola).
+  invoicingError    String?   @map("invoicing_error")
+  invoicingFailedAt DateTime? @map("invoicing_failed_at") @db.Timestamptz(6)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -7013,6 +7023,13 @@ model PlatformInvoice {
   correctionMethod    String?   @map("correction_method")
   /// Factura real del tenant propio que la respalda (null = numeración propia antigua).
   invoiceId           String?   @unique @map("invoice_id") @db.Uuid
+  /// Abono pendiente: dinero devuelto cuyo abono no se pudo emitir (se reintenta).
+  creditPendingAmount Decimal   @default(0) @map("credit_pending_amount") @db.Decimal(12, 2)
+  creditPendingReason String?   @map("credit_pending_reason")
+  creditError         String?   @map("credit_error")
+  creditFailedAt      DateTime? @map("credit_failed_at") @db.Timestamptz(6)
+  /// Último reenvío por correo (enfriamiento de «Reenviar»).
+  lastSentAt          DateTime? @map("last_sent_at") @db.Timestamptz(6)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   tenant  Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -7368,6 +7385,8 @@ model PlatformDunningSettings {
   reminder1Days Int      @default(3) @map("reminder1_days")
   reminder2Days Int      @default(10) @map("reminder2_days")
   suspendDays   Int      @default(21) @map("suspend_days")
+  /// Cuándo se activó el escalado: los impagos anteriores cuentan desde aquí.
+  enabledAt     DateTime? @map("enabled_at") @db.Timestamptz(6)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -7470,7 +7489,10 @@ model TenantEmailDomain {
 
 /// Acción de dunning ejecutada sobre un tenant, para idempotencia. La clave
 /// única (tenant, step, period_end) evita repetir el mismo paso en un ciclo de
-/// impago; al pagar cambia el period_end → nuevo ciclo.
+/// impago; al pagar cambia el period_end → nuevo ciclo. Pasos: `reminder_1`,
+/// `reminder_2`, `suspend`; marcas: `alert_past_due` (aviso al super admin),
+/// `rearm` (el escalado vuelve a empezar desde `sent_at`) y `manual_reminder`
+/// («Enviar recordatorio», con `period_end` = el momento del envío).
 model PlatformDunningEvent {
   id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   tenantId  String   @map("tenant_id") @db.Uuid
@@ -7549,6 +7571,10 @@ model PlatformRedsysOrder {
   kind        String    @default("redirect")
   /// Meses de la suscripción que paga esta orden.
   months      Int       @default(1)
+  /// Cupón vigente aplicado (su uso se anota al cobrarse).
+  couponId            String? @map("coupon_id") @db.Uuid
+  couponDiscountCents Int?    @map("coupon_discount_cents")
+  couponPeriods       Int?    @map("coupon_periods")
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   paidAt      DateTime? @map("paid_at") @db.Timestamptz(6)
 
@@ -7685,6 +7711,9 @@ model PlatformSepaRemittanceItem {
   bounceReason  String?   @map("bounce_reason")
   /// Pago de suscripción que registró este adeudo al confirmar la remesa.
   paymentId     String?   @map("payment_id") @db.Uuid
+  /// Cupón vigente aplicado (su uso se anota al confirmar la remesa).
+  couponId            String? @map("coupon_id") @db.Uuid
+  couponDiscountCents Int?    @map("coupon_discount_cents")
 
   remittance PlatformSepaRemittance @relation(fields: [remittanceId], references: [id], onDelete: Cascade)
   payment    TenantSubscriptionPayment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)

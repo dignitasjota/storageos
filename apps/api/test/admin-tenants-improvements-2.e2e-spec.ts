@@ -256,7 +256,7 @@ describe('Admin: mejoras del apartado Tenants (e2e)', () => {
     });
     expect(charged.nextChargeAt!.getTime()).toBeGreaterThan(row.nextChargeAt!.getTime());
     const payment = await db.tenantSubscriptionPayment.findFirst({
-      where: { tenantId: t.tenantId, description: { startsWith: 'Add-on:' } },
+      where: { tenantId: t.tenantId, description: { startsWith: 'Extra:' } },
     });
     expect(payment).not.toBeNull();
     expect(payment!.extendedPeriod).toBe(false);

@@ -154,6 +154,9 @@ export class AdminTenantLifecycleService {
       periodEnd > now &&
       t.status !== 'trial' &&
       !t.billingExempt;
+    // Baja inmediata de alguien que debe: la deuda queda anotada (se calcula
+    // antes de dejar de cobrarle).
+    const debt = scheduled ? null : await this.saasBilling.recordDebtAtCancel(tenantId, now);
     // Primero, que deje de cobrarse (si Stripe no lo confirma, no se sigue).
     const stopped = await this.saasBilling.stopAllCharging(tenantId);
     if (scheduled) {
@@ -179,6 +182,12 @@ export class AdminTenantLifecycleService {
           cancelScheduledBy: null,
         },
       });
+      // La suscripción también se da de baja: si no, al acabar lo pagado pasaba
+      // a «pago pendiente», saltaba el aviso y se le escribía al ex-cliente.
+      await this.admin.tenantSubscription.updateMany({
+        where: { tenantId, status: { not: 'cancelled' } },
+        data: { status: 'cancelled', cancelRequestedAt: null, cancelRequestReason: null },
+      });
     }
     await this.trace(
       tenantId,
@@ -191,6 +200,7 @@ export class AdminTenantLifecycleService {
         previousBillingMode: stopped.previousMode,
         stripeCancelled: stopped.stripeCancelled,
         ...(scheduled ? { effectiveAt: periodEnd!.toISOString() } : {}),
+        ...(debt ? { debt: debt.amount, debtPeriods: debt.periods } : {}),
       },
     );
     return this.tenants.detail(tenantId);
@@ -275,6 +285,9 @@ export class AdminTenantLifecycleService {
     });
     let applied = 0;
     for (const t of due) {
+      // Deuda de ese momento (si la hay), antes de cancelar: después ya no se
+      // le cobra y no se calcularía.
+      const debt = await this.saasBilling.recordDebtAtCancel(t.id, now).catch(() => null);
       const res = await this.admin.tenant.updateMany({
         where: { id: t.id, status: { not: 'cancelled' }, cancelScheduledAt: t.cancelScheduledAt },
         data: {
@@ -287,7 +300,23 @@ export class AdminTenantLifecycleService {
           cancelScheduledBy: null,
         },
       });
-      if (res.count === 0) continue;
+      if (res.count === 0) {
+        if (debt) {
+          await this.admin.tenantSubscription.updateMany({
+            where: { tenantId: t.id },
+            data: {
+              cancelledDebtAmount: null,
+              cancelledDebtPeriods: null,
+              cancelledDebtSince: null,
+            },
+          });
+        }
+        continue;
+      }
+      await this.admin.tenantSubscription.updateMany({
+        where: { tenantId: t.id, status: { not: 'cancelled' } },
+        data: { status: 'cancelled', cancelRequestedAt: null, cancelRequestReason: null },
+      });
       applied += 1;
       await this.trace(
         t.id,
@@ -878,7 +907,13 @@ export class AdminTenantLifecycleService {
   }
 
   /** «Cobrar ahora» un extra desde la ficha (el mismo cobro que la bandeja «Hoy»). */
-  async chargeAddonNow(tenantId: string, assignmentId: string, provider: string, meta: Meta) {
+  async chargeAddonNow(
+    tenantId: string,
+    assignmentId: string,
+    provider: string,
+    meta: Meta,
+    expectedDue: string | null = null,
+  ) {
     const row = await this.admin.tenantSubscriptionAddon.findFirst({
       where: { id: assignmentId, tenantId },
       select: { id: true },
@@ -892,7 +927,7 @@ export class AdminTenantLifecycleService {
         ipAddress: meta.ipAddress ?? null,
         userAgent: meta.userAgent ?? null,
       },
-      { allowEarly: true },
+      { allowEarly: true, expectedDue },
     );
     return this.addons.billingSummary(tenantId);
   }

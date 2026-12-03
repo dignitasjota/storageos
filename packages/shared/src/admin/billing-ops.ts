@@ -17,6 +17,31 @@ export interface AdminScheduledChargeDto {
   method: AdminChargeMethod;
   lines: AdminChargeLineDto[];
   total: number;
+  /** Extras aparte: meses vencidos sin cobrar y lo que suman (si los hay). */
+  overduePeriods?: number;
+  overdueAmount?: number;
+}
+
+/**
+ * Cómo se está cobrando lo vencido (si se está cobrando):
+ *  - `sepa_bank`: el adeudo está en una remesa sin confirmar.
+ *  - `sepa_awaiting_remittance`: domiciliada con el mandato firmado y la remesa
+ *    de ese periodo aún sin presentar: no es impago.
+ *  - `redsys_charging`: cobro con la tarjeta guardada sin respuesta.
+ *  - `redsys_retrying`: a la tarjeta guardada le quedan intentos.
+ */
+export type AdminDueCollecting =
+  | 'sepa_bank'
+  | 'sepa_awaiting_remittance'
+  | 'redsys_charging'
+  | 'redsys_retrying';
+
+/** Una cuota vencida sin pagar. */
+export interface AdminDueInstallmentDto {
+  date: string;
+  amount: number;
+  /** Su adeudo SEPA está en el banco. */
+  inBank: boolean;
 }
 
 export interface AdminDunningStepDto {
@@ -36,14 +61,39 @@ export interface AdminOverdueDto {
   amount: number;
   /** Cuotas vencidas sin pagar (1 si solo debe la última). */
   periods: number;
-  /** Importe de una cuota. */
+  /** Importe de una cuota (la primera vencida, con el cupón si le toca). */
   periodAmount: number;
+  /** Importe de una cuota sin cupón (precio de lista con IVA si toca). */
+  periodGross: number;
+  /** Meses que cubre cada cuota (12 en la anual). */
+  periodMonths: number;
+  /** Cada cuota vencida con su fecha e importe. */
+  installments: AdminDueInstallmentDto[];
+  /** Lo que es impago: sin lo que está en el banco ni lo que se está cobrando. */
+  pendingAmount: number;
+  /** Cómo se está cobrando (null si no se está cobrando). */
+  collecting: AdminDueCollecting | null;
+  /** Cupón vigente que descuenta sus cuotas (el pago a mano lo propone). */
+  coupon: { code: string; remainingPeriods: number | null } | null;
   /** Pasos del escalado automático (vacío si está apagado). */
   steps: AdminDunningStepDto[];
   /** El último adeudo SEPA se devolvió. */
   sepaBounced: boolean;
   /** Hay un adeudo SEPA en el banco: no se recuerda ni se suspende mientras tanto. */
   sepaInProgress: boolean;
+  /** Cobro automático con la tarjeta guardada: intentos de este periodo (de 3). */
+  redsysAttempts?: number;
+  /** Motivo del último rechazo de la tarjeta guardada, en palabras. */
+  cardError?: string | null;
+  /** Cuándo va el siguiente intento del cobro automático (si quedan). */
+  nextRetryAt?: string | null;
+}
+
+/** Deuda que tenía al darse de baja (baja por impago). */
+export interface AdminCancelledDebtDto {
+  amount: number;
+  periods: number;
+  since: string;
 }
 
 export type AdminAccountEventKind =
@@ -71,6 +121,8 @@ export interface AdminTenantAccountDto {
   billingExempt: boolean;
   /** Precios con IVA incluido o +IVA (los importes ya llevan el IVA si toca). */
   pricesIncludeVat: boolean;
+  /** Tipo de IVA de las cuotas (%). */
+  taxRate: number;
   cycle: 'monthly' | 'yearly' | null;
   periodEnd: string | null;
   /** Próximo cargo de la cuota (null si es exenta, en prueba o cancelada). */
@@ -78,6 +130,10 @@ export interface AdminTenantAccountDto {
   /** Extras que se cobran aparte, con su fecha. */
   addonCharges: AdminScheduledChargeDto[];
   overdue: AdminOverdueDto | null;
+  /** Baja pedida, programada o al acabar el periodo de Stripe. */
+  cancelAt: string | null;
+  /** Se dio de baja debiendo: lo que debía (queda anotado). */
+  cancelledDebt: AdminCancelledDebtDto | null;
   /** Pagado en los últimos 12 meses (neto de devoluciones). */
   paid12m: number;
   /** Hay un adeudo SEPA de la cuota enviado al banco y sin confirmar. */
@@ -102,12 +158,81 @@ export interface AdminReceivableDto {
   overdue: AdminOverdueDto | null;
   /** Extra cobrado aparte (para «Cobrar»). */
   tenantAddonId: string | null;
+  /** Fecha de cobro del extra (para que un segundo clic no cobre el mes siguiente). */
+  nextChargeAt?: string | null;
+  /** Meses (extras) o cuotas vencidas. */
+  periods?: number;
+  /** Pide la baja o la tiene programada: la fecha. */
+  cancelAt?: string | null;
+}
+
+/** Un tenant que se dio de baja debiendo (`GET /admin/billing/receivables`). */
+export interface AdminCancelledDebtorDto {
+  tenantId: string;
+  tenantName: string;
+  churnReason: string | null;
+  canceledAt: string | null;
+  debt: AdminCancelledDebtDto;
 }
 
 export interface AdminReceivablesDto {
+  /** Impago: sin lo que está en el banco, lo que espera remesa ni lo que se cobra ya. */
   total: number;
   items: AdminReceivableDto[];
+  /** Bajas con deuda: no cuentan en el total. */
+  cancelledWithDebt: AdminCancelledDebtorDto[];
+  cancelledDebtTotal: number;
 }
+
+/**
+ * Estado de un cargo del calendario:
+ *  - Lo que se espera cobrar: `scheduled` (cuota o extra en su fecha),
+ *    `trial_end` (fin de una prueba que ya domicilió o guardó la tarjeta) y
+ *    `pending_remittance` (domiciliada con el mandato firmado; falta preparar la
+ *    remesa de ese periodo).
+ *  - Cobrándose: `in_remittance` (adeudo en una remesa sin confirmar, en la fecha
+ *    de cargo de la remesa) y `charging` (cobro con la tarjeta guardada sin
+ *    respuesta).
+ *  - Vencido: `overdue` (impago) y `retry` (cobro automático con la tarjeta
+ *    guardada, el día en que lo hará la tarea diaria).
+ *  - Aviso: `cancelling` (baja prevista: no se le cobrará más; no suma).
+ *  - Pasado: `paid`, `refunded` (devolución o contracargo de un pago), `failed`
+ *    y `bounced` (adeudo SEPA devuelto).
+ */
+export type AdminCalendarChargeState =
+  | 'scheduled'
+  | 'trial_end'
+  | 'pending_remittance'
+  | 'in_remittance'
+  | 'charging'
+  | 'retry'
+  | 'overdue'
+  | 'cancelling'
+  | 'paid'
+  | 'refunded'
+  | 'failed'
+  | 'bounced';
+
+/** En qué total cuenta cada estado del calendario. */
+export type AdminCalendarChargeGroup = 'expected' | 'collecting' | 'overdue' | 'info' | 'past';
+
+export const ADMIN_CALENDAR_STATE_GROUP: Record<
+  AdminCalendarChargeState,
+  AdminCalendarChargeGroup
+> = {
+  scheduled: 'expected',
+  trial_end: 'expected',
+  pending_remittance: 'expected',
+  in_remittance: 'collecting',
+  charging: 'collecting',
+  retry: 'overdue',
+  overdue: 'overdue',
+  cancelling: 'info',
+  paid: 'past',
+  refunded: 'past',
+  failed: 'past',
+  bounced: 'past',
+};
 
 /** Un cargo del calendario (`GET /admin/billing/calendar`). */
 export interface AdminCalendarChargeDto {
@@ -116,11 +241,29 @@ export interface AdminCalendarChargeDto {
   tenantName: string;
   method: AdminChargeMethod;
   concept: string;
+  /** Con IVA. En `refunded` y `bounced`, lo devuelto; en `cancelling`, la cuota que ya no se cobrará. */
   amount: number;
-  /** Futuro: previsto o reintento de un cobro con tarjeta rechazado. Pasado: cobrado, fallido o devuelto. */
-  state: 'scheduled' | 'retry' | 'paid' | 'failed' | 'bounced';
+  state: AdminCalendarChargeState;
   /** Reintentos: número del intento (de 3). */
   attempt?: number;
+  /** Cuotas o meses que suma la fila (vencidos). */
+  periods?: number;
+  /** Aclaración: desde cuándo se debe, la remesa, el motivo del rechazo… */
+  detail?: string;
+}
+
+/** Totales del calendario (con IVA). */
+export interface AdminBillingCalendarTotalsDto {
+  /** Lo que se espera cobrar en el periodo futuro (previsto, fin de prueba y pendiente de remesa). */
+  expected: number;
+  /** En una remesa SEPA sin confirmar o en un cobro con tarjeta sin respuesta. */
+  collecting: number;
+  /** Vencido sin cobrar: lo mismo que el total de «Cobros pendientes». */
+  overdue: number;
+  /** Cobrado en los días pasados, menos lo devuelto en ellos. */
+  collected: number;
+  /** Devuelto (reembolsos, contracargos y adeudos devueltos) en los días pasados. */
+  refunded: number;
 }
 
 export interface AdminBillingCalendarDto {
@@ -128,6 +271,7 @@ export interface AdminBillingCalendarDto {
   to: string;
   pricesIncludeVat: boolean;
   charges: AdminCalendarChargeDto[];
-  /** Totales previstos por método en el periodo futuro. */
+  /** Lo que se espera cobrar en el periodo futuro, por forma de cobro. */
   scheduledByMethod: Record<AdminChargeMethod, number>;
+  totals: AdminBillingCalendarTotalsDto;
 }

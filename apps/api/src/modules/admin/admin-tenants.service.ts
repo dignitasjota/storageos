@@ -41,8 +41,16 @@ import {
 import { AuditService } from '../auth/audit.service';
 import { billableUnits } from '../billing-saas/billable-units';
 import { BillingSaasService } from '../billing-saas/billing-saas.service';
-import { addMonthsUtc, periodsOwed, subscriptionDueDate } from '../billing-saas/platform-due';
-import { amountToCharge, platformPricing } from '../billing-saas/platform-pricing';
+import {
+  addMonthsUtc,
+  cycleMonths,
+  effectiveCycle,
+  periodsOwed,
+  subscriptionDueDate,
+} from '../billing-saas/platform-due';
+import { rearmDunning } from '../billing-saas/platform-dunning-schedule';
+import { platformPricing } from '../billing-saas/platform-pricing';
+import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
@@ -207,7 +215,9 @@ export class AdminTenantsService {
         _count: {
           select: {
             users: { where: { isActive: true } },
-            customers: { where: { deletedAt: null, isTest: false, ownerId: null } },
+            customers: {
+              where: { deletedAt: null, isTest: false, ownerId: null, platformTenantId: null },
+            },
             contracts: { where: LIVE_CONTRACT_WHERE },
             facilities: { where: { deletedAt: null } },
           },
@@ -250,7 +260,9 @@ export class AdminTenantsService {
         _count: {
           select: {
             users: { where: { isActive: true } },
-            customers: { where: { deletedAt: null, isTest: false, ownerId: null } },
+            customers: {
+              where: { deletedAt: null, isTest: false, ownerId: null, platformTenantId: null },
+            },
             contracts: { where: LIVE_CONTRACT_WHERE },
             facilities: { where: { deletedAt: null } },
           },
@@ -312,19 +324,20 @@ export class AdminTenantsService {
         include: planInclude,
         orderBy: { trialEndsAt: 'asc' },
       }),
+      // Deben la cuota: impagada (o vencida sin cobrar si no es de Stripe). Lo
+      // decide `computeSubscriptionDue`, igual que en Cobros pendientes.
       this.admin.tenant.findMany({
         where: {
           ...live,
-          status: { not: 'cancelled' },
-          subscription: { status: 'past_due' },
-        },
-        include: {
-          subscription: { include: { plan: { select: { name: true, priceMonthly: true } } } },
-          subscriptionAddons: {
-            where: { suspendedAt: null },
-            select: { priceMonthly: true, quantity: true, billingMode: true },
+          status: { notIn: ['cancelled', 'trial'] },
+          subscription: {
+            OR: [
+              { status: 'past_due' },
+              { status: 'active', billingMode: { not: 'stripe' }, currentPeriodEnd: { lt: now } },
+            ],
           },
         },
+        include: planInclude,
         orderBy: { name: 'asc' },
       }),
       // Inactivos: solo los que pagan (como «Hoy») y con más de 14 días de alta.
@@ -407,39 +420,31 @@ export class AdminTenantsService {
         );
         return expired ? { ...dto, expired: true } : dto;
       });
-    // Lo que debe de verdad: una cuota por periodo vencido (con los extras que
-    // van en el mismo cargo, como en Cobros pendientes).
+    // Lo que debe de verdad, con la misma definición que Cobros pendientes
+    // (ciclo guardado, extras del mismo cargo, trasteros de más y cupón). Lo
+    // que está en el banco, espera la remesa con el mandato firmado o se está
+    // cobrando con la tarjeta guardada no es impago.
     const pastDueRows = pastDue.filter((t) => !hidden('past_due', t.id));
-    const pricing = pastDueRows.length ? await platformPricing(this.admin) : null;
-    const pastDueList = pastDueRows.map((t) => {
-      const sub = t.subscription;
-      if (!sub || !pricing) {
-        return toDto(t, 'past_due', null, 'La cuota no se ha podido cobrar');
-      }
-      const withPlan = sub.billingMode === 'sepa' || sub.billingMode === 'redsys';
-      const addons = withPlan
-        ? t.subscriptionAddons
-            .filter((a) => a.billingMode !== 'stripe')
-            .reduce((sum, a) => sum + Number(a.priceMonthly) * a.quantity, 0)
-        : 0;
-      const perPeriod = amountToCharge(Number(sub.plan.priceMonthly) + addons, pricing);
-      const since = subscriptionDueDate(sub);
-      const periods = periodsOwed(
-        since,
-        now,
-        1,
-        sub.billingMode === 'stripe' && !!sub.stripeSubscriptionId,
-      );
-      const owed = Math.round(perPeriod * periods * 100) / 100;
+    const dueSubs = pastDueRows.length
+      ? await this.admin.tenantSubscription.findMany({
+          where: { tenantId: { in: pastDueRows.map((t) => t.id) } },
+          include: DUE_SUBSCRIPTION_INCLUDE,
+        })
+      : [];
+    const { dues } = await computeDues(this.admin, dueSubs, now);
+    const pastDueList = pastDueRows.flatMap((t) => {
+      const o = dues.get(t.id)?.overdue;
+      if (!o || o.pendingAmount <= 0) return [];
+      const owed = o.pendingAmount;
       const dto = toDto(
         t,
         'past_due',
-        since,
+        o.since,
         `Debe ${owed.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' })}${
-          periods > 1 ? ` (${periods} cuotas)` : ''
+          o.periods > 1 ? ` (${o.periods} cuotas)` : ''
         }`,
       );
-      return { ...dto, owedAmount: owed, owedPeriods: periods };
+      return [{ ...dto, owedAmount: owed, owedPeriods: o.periods }];
     });
     const idle = payingTenants.filter((t) => {
       const last = lastLoginByTenant.get(t.id) ?? null;
@@ -769,6 +774,7 @@ export class AdminTenantsService {
               status: true,
               billingMode: true,
               currentPeriodStart: true,
+              billingCycle: true,
               currentPeriodEnd: true,
               plan: true,
             },
@@ -1332,7 +1338,7 @@ export class AdminTenantsService {
     }
     const [customers, activeContracts] = await Promise.all([
       this.admin.customer.findMany({
-        where: { tenantId, deletedAt: null, isTest: false, ownerId: null },
+        where: { tenantId, deletedAt: null, isTest: false, ownerId: null, platformTenantId: null },
         include: { _count: { select: { contracts: { where: { deletedAt: null } } } } },
         orderBy: { createdAt: 'desc' },
         take: ADMIN_CUSTOMERS_LIMIT,
@@ -1699,6 +1705,9 @@ export class AdminTenantsService {
         ...(trialAlive ? {} : { trialEndsAt: null }),
       },
     });
+    // Reactivado sin perdonar la cuota: el escalado de impagos vuelve a
+    // empezar desde hoy en este periodo (si no, no volvía a actuar nunca).
+    if (!forgiven) await rearmDunning(this.admin, tenantId);
     await this.audit.write({
       tenantId,
       userId: null,
@@ -2486,7 +2495,12 @@ export class AdminTenantsService {
     // Cuotas vencidas: se cuentan a la cuota del plan que tenga cuando las pague.
     const owedPeriods =
       subscription.status === 'past_due'
-        ? periodsOwed(subscriptionDueDate(subscription), new Date(), 1, chargedByStripe)
+        ? periodsOwed(
+            subscriptionDueDate(subscription),
+            new Date(),
+            cycleMonths(effectiveCycle(subscription)),
+            chargedByStripe,
+          )
         : 0;
     const tenantRow = await this.admin.tenant.findUnique({
       where: { id: tenantId },
@@ -2545,7 +2559,7 @@ export class AdminTenantsService {
     await this.saasBilling.stopChargingForAnonymize(tenantId);
     // Los inquilinos que cuenta el aviso: los mismos que la vista previa.
     const liveCustomers = await this.admin.customer.count({
-      where: { tenantId, deletedAt: null, isTest: false, ownerId: null },
+      where: { tenantId, deletedAt: null, isTest: false, ownerId: null, platformTenantId: null },
     });
 
     const counts = await this.admin.$transaction(async (tx) => {

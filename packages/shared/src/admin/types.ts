@@ -1053,6 +1053,11 @@ export interface TenantSubscriptionPaymentDto {
   voidReason?: string | null;
   /** Se puede anular (pago a mano cobrado, sin devoluciones). */
   voidable?: boolean;
+  /**
+   * El mismo pago se registró hace menos de un minuto (doble clic): no se ha
+   * creado otro.
+   */
+  deduplicated?: boolean;
 }
 
 /**
@@ -1304,12 +1309,18 @@ export interface PlatformInvoiceDto {
   issuedAt: string;
   hasPdf: boolean;
   paymentId: string | null;
-  /** Datos obligatorios del destinatario que faltaban al emitirla (vacío = completa). */
+  /** Datos obligatorios del destinatario que faltaban (o no eran válidos) al emitirla. */
   missing: string[];
   /** 'F1' o 'R1'/'R4' (rectificativa). */
   invoiceType: string;
-  /** Factura que rectifica (solo rectificativas). */
-  rectifies: { id: string; fullNumber: string } | null;
+  /** Factura que rectifica (solo rectificativas), con sus importes (para el neto). */
+  rectifies: {
+    id: string;
+    fullNumber: string;
+    baseAmount: number;
+    taxAmount: number;
+    total: number;
+  } | null;
   rectificationReason: string | null;
   /** 'substitution' | 'differences' (solo rectificativas). */
   correctionMethod: string | null;
@@ -1317,6 +1328,8 @@ export interface PlatformInvoiceDto {
   rectifiedBy: { id: string; fullNumber: string; correctionMethod: string | null; total: number }[];
   /** Desglose por líneas (plan + add-ons); vacío en facturas antiguas monolínea. */
   lines: PlatformInvoiceLineDto[];
+  /** Abono pendiente (dinero devuelto cuya rectificativa no se pudo emitir). */
+  creditPending: { amount: number; error: string | null } | null;
 }
 
 /** Línea de detalle de una factura de plataforma. */
@@ -1339,12 +1352,26 @@ export interface PlatformDunningSettingsDto {
   reminder1Days: number;
   reminder2Days: number;
   suspendDays: number;
+  /** Desde cuándo está activado (los impagos anteriores cuentan desde aquí). */
+  enabledAt: string | null;
 }
 
+/** Lo que hizo una ejecución (la diaria o «Ejecutar ahora», que es la misma). */
 export interface DunningRunResultDto {
+  /** El escalado estaba activado (si no, solo se marcan impagos y avisos). */
+  enabled?: boolean;
+  /** Tenants con un impago que el escalado ha mirado. */
   evaluated: number;
   reminders: number;
   suspended: number;
+  /** Cuotas vencidas que han pasado a «pago pendiente». */
+  markedPastDue?: number;
+  /** Extras de pago a mano suspendidos por impago. */
+  addonsSuspended?: number;
+  /** Recordatorios que no han llegado (sin dirección o bloqueada). */
+  undelivered?: number;
+  /** Tenants en los que algo ha fallado (los demás siguen). */
+  failed?: number;
 }
 
 // --- Banner global + notificaciones del super admin ---
@@ -1621,6 +1648,8 @@ export interface AdminAddonChargeDueDto {
   nextChargeAt: string;
   /** Días de retraso respecto a hoy (0 si vence hoy). */
   overdueDays: number;
+  /** Meses vencidos sin cobrar (cada «Cobrar» registra uno). */
+  periods?: number;
   /** Estaba apartado y ha empeorado: vuelve a salir con el motivo. */
   reappeared?: boolean;
   reappearedReason?: string | null;

@@ -2,6 +2,8 @@ import { hash as argonHash } from '@node-rs/argon2';
 import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
+import { PlatformDunningService } from '../src/modules/billing-saas/platform-dunning.service';
+
 import { registerVerifiedUser } from './helpers/auth-flow';
 import {
   futureCollectionDate,
@@ -202,20 +204,58 @@ describe('Platform SEPA — devoluciones/bounce (e2e)', () => {
       .set(adminAuth());
     expect(tenantDetail.body.status).not.toBe('suspended');
 
-    // --- Sin adeudo en curso, el cobro de morosos sí lo recoge. ---
+    // --- Remesa cancelada con la orden firmada: la cuota espera a que se
+    // presente otra remesa, no es impago (no se reclama ni se suspende). ---
     await adminClient.platformSepaRemittance.update({
       where: { id: retry.body.id },
+      data: { status: 'cancelled' },
+    });
+    // Como si el escalado llevara tiempo activado (si no, cuenta desde hoy).
+    await adminClient.platformDunningSettings.updateMany({
+      data: { enabledAt: new Date('2020-01-01') },
+    });
+    const waiting = await request(app.getHttpServer())
+      .post('/admin/platform-dunning/run')
+      .set(adminAuth());
+    expect(waiting.status).toBe(201);
+    tenantDetail = await request(app.getHttpServer())
+      .get(`/admin/tenants/${owner.tenantId}`)
+      .set(adminAuth());
+    expect(tenantDetail.body.status).not.toBe('suspended');
+    expect(
+      await adminClient.platformDunningEvent.count({
+        where: { tenantId: owner.tenantId, step: { in: ['reminder_1', 'reminder_2', 'suspend'] } },
+      }),
+    ).toBe(0);
+
+    // --- Sin orden firmada sí es impago: el escalado lo recoge (un paso por
+    // día, empezando por el primer recordatorio). ---
+    await adminClient.platformSepaMandate.updateMany({
+      where: { tenantId: owner.tenantId },
       data: { status: 'cancelled' },
     });
     const run = await request(app.getHttpServer())
       .post('/admin/platform-dunning/run')
       .set(adminAuth());
     expect(run.status).toBe(201);
-    expect(run.body.suspended).toBeGreaterThanOrEqual(1);
-    tenantDetail = await request(app.getHttpServer())
-      .get(`/admin/tenants/${owner.tenantId}`)
-      .set(adminAuth());
-    expect(tenantDetail.body.status).toBe('suspended');
+    // Hoy ya se le avisó al devolverse el adeudo: un aviso al día como mucho.
+    expect(run.body.reminders).toBe(0);
+    // Los días cuentan desde la devolución (hoy): el primer recordatorio, a los 3.
+    const early = await app
+      .get(PlatformDunningService)
+      .run(new Date(Date.now() + 24 * 3600 * 1000));
+    expect(early.reminders).toBe(0);
+    const tomorrow = await app
+      .get(PlatformDunningService)
+      .run(new Date(Date.now() + 3 * 24 * 3600 * 1000));
+    expect(tomorrow.reminders).toBeGreaterThanOrEqual(1);
+    const steps = await adminClient.platformDunningEvent.findMany({
+      where: { tenantId: owner.tenantId, step: { in: ['reminder_1', 'reminder_2', 'suspend'] } },
+    });
+    expect(steps.map((e) => e.step)).toEqual(['reminder_1']);
+    await adminClient.platformDunningSettings.updateMany({
+      data: { enabled: false, enabledAt: null },
+    });
 
     // Sin token → 401.
     const noAuth = await request(app.getHttpServer()).post(

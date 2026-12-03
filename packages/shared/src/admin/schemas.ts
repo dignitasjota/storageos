@@ -532,7 +532,7 @@ export const CreateManualSaasPaymentSchema = z.object({
    * registra el ingreso SIN tocar el periodo.
    */
   extendsPeriod: z.boolean().default(true),
-  /** Fecha del cobro (ISO). Por defecto, ahora. */
+  /** Fecha del cobro (ISO). Por defecto, ahora. No puede ser futura. */
   paidAt: z.string().datetime().optional(),
   description: z.string().trim().max(500).optional(),
   /**
@@ -541,6 +541,17 @@ export const CreateManualSaasPaymentSchema = z.object({
    * lo registra en el pago e incrementa el uso del cupón.
    */
   couponCode: z.string().trim().min(1).max(60).optional(),
+  /**
+   * Ciclo de la cuota desde este pago (mensual o anual). Sin valor, se queda
+   * el que tenga (y un pago de 12 meses al precio anual lo pasa a anual).
+   */
+  billingCycle: z.enum(['monthly', 'yearly']).optional(),
+  /**
+   * Con la cuota en Stripe: la suscripción de Stripe se cancela, pasa a pago a
+   * mano y el pago salda la cuota que debía (antes el pago se apuntaba y la
+   * deuda seguía).
+   */
+  switchToManual: z.boolean().optional(),
 });
 export type CreateManualSaasPaymentInput = z.infer<typeof CreateManualSaasPaymentSchema>;
 
@@ -972,17 +983,49 @@ export const RectifyPlatformInvoiceSchema = z.object({
 });
 export type RectifyPlatformInvoiceInput = z.infer<typeof RectifyPlatformInvoiceSchema>;
 
-/** Config del dunning del SaaS. */
+const dunningDays = (label: string, min: number) =>
+  z
+    .number({
+      required_error: `Indica los días del ${label}`,
+      invalid_type_error: `Escribe un número de días en el ${label}`,
+    })
+    .int(`El ${label} tiene que ser un número entero de días`)
+    .min(min, `El ${label} no puede ser menor de ${min} días`)
+    .max(365, `El ${label} no puede pasar de 365 días`);
+
+/**
+ * Recordatorios de impago. Cada campo es opcional: lo que no llega se queda
+ * como estaba (un `{}` no apaga nada). Los días van estrictamente en orden
+ * (el servidor lo comprueba con lo guardado si no llegan los tres).
+ */
 export const UpdatePlatformDunningSettingsSchema = z
   .object({
-    enabled: z.boolean().default(false),
-    reminder1Days: z.number().int().min(0).max(365).default(3),
-    reminder2Days: z.number().int().min(0).max(365).default(10),
-    suspendDays: z.number().int().min(1).max(365).default(21),
+    enabled: z.boolean({ invalid_type_error: 'Indica si los recordatorios están activados' }),
+    reminder1Days: dunningDays('primer recordatorio', 0),
+    reminder2Days: dunningDays('segundo recordatorio', 1),
+    suspendDays: dunningDays('paso de suspensión', 2),
   })
-  .refine((v) => v.reminder1Days <= v.reminder2Days && v.reminder2Days <= v.suspendDays, {
-    message: 'Los días deben ir en orden: recordatorio 1 ≤ recordatorio 2 ≤ suspensión',
-  });
+  .partial()
+  .refine(
+    (v) =>
+      v.reminder1Days === undefined ||
+      v.reminder2Days === undefined ||
+      v.reminder1Days < v.reminder2Days,
+    {
+      message: 'El segundo recordatorio tiene que ir al menos un día después del primero',
+      path: ['reminder2Days'],
+    },
+  )
+  .refine(
+    (v) =>
+      v.reminder2Days === undefined ||
+      v.suspendDays === undefined ||
+      v.reminder2Days < v.suspendDays,
+    {
+      message: 'La suspensión tiene que ir al menos un día después del segundo recordatorio',
+      path: ['suspendDays'],
+    },
+  );
 export type UpdatePlatformDunningSettingsInput = z.infer<
   typeof UpdatePlatformDunningSettingsSchema
 >;
@@ -1167,6 +1210,8 @@ export type SelfAssignAddonInput = z.infer<typeof SelfAssignAddonSchema>;
 /** Registrar el cobro de un add-on desde la bandeja «Hoy». */
 export const ChargeAddonSchema = z.object({
   provider: SaasPaymentProviderEnum.default('cash'),
+  /** Fecha de cobro que veía la pantalla (si ya cambió, no se cobra otro mes). */
+  expectedDue: z.string().datetime().optional(),
 });
 export type ChargeAddonInput = z.infer<typeof ChargeAddonSchema>;
 

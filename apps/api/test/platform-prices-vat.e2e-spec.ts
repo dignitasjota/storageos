@@ -42,6 +42,15 @@ describe('Precios de la plataforma con IVA incluido o +IVA (e2e)', () => {
 
   it('con +IVA se cobra el precio más el IVA', async () => {
     const t = await registerVerifiedUser(app, 'pricesvat');
+    // Un tenant que ya paga (los extras de una prueba no se cobran hasta pagar el plan).
+    await admin.tenant.update({
+      where: { id: t.tenantId },
+      data: { status: 'active', trialEndedAt: new Date(Date.now() - 60 * 86_400_000) },
+    });
+    await admin.tenantSubscription.update({
+      where: { tenantId: t.tenantId },
+      data: { status: 'active', currentPeriodEnd: new Date(Date.now() + 20 * 86_400_000) },
+    });
     const addon = await admin.subscriptionAddon.create({
       data: { slug: 'e2e-vat-addon', name: 'Extra IVA', priceMonthly: 10, isActive: true },
     });
@@ -50,10 +59,14 @@ describe('Precios de la plataforma con IVA incluido o +IVA (e2e)', () => {
       .set(auth)
       .send({ addonId: addon.id, quantity: 1 })
       .expect(201);
+    await admin.tenantSubscriptionAddon.updateMany({
+      where: { tenantId: t.tenantId, addonId: addon.id },
+      data: { nextChargeAt: new Date(Date.now() - 86_400_000) },
+    });
 
     // IVA incluido (por defecto): se cobra el precio tal cual.
     await admin.platformBillingSettings.updateMany({ data: { pricesIncludeVat: true } });
-    let today = await http().get('/admin/today').set(auth).expect(200);
+    let today = await http().get('/admin/today?fresh=1').set(auth).expect(200);
     let due = today.body.addonCharges.find((c: { tenantId: string }) => c.tenantId === t.tenantId);
     expect(due.amount).toBe(10);
 
@@ -74,7 +87,7 @@ describe('Precios de la plataforma con IVA incluido o +IVA (e2e)', () => {
       .expect(200);
     expect(saved.body.pricesIncludeVat).toBe(false);
 
-    today = await http().get('/admin/today').set(auth).expect(200);
+    today = await http().get('/admin/today?fresh=1').set(auth).expect(200);
     due = today.body.addonCharges.find((c: { tenantId: string }) => c.tenantId === t.tenantId);
     expect(due.amount).toBe(12.1);
 

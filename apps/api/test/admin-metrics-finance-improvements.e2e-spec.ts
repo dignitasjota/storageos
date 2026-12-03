@@ -86,8 +86,14 @@ describe('Métricas y Finanzas del super admin: mejoras (e2e)', () => {
       data: {
         planId: starter.id,
         status: subStatus,
+        // El ciclo ya no se deduce del periodo: se guarda (un año = anual).
         ...(period
-          ? { currentPeriodStart: period.start, currentPeriodEnd: period.end }
+          ? {
+              currentPeriodStart: period.start,
+              currentPeriodEnd: period.end,
+              billingCycle:
+                period.end.getTime() - period.start.getTime() > 200 * DAY ? 'yearly' : 'monthly',
+            }
           : {
               currentPeriodStart: new Date(Date.now() - 5 * DAY),
               currentPeriodEnd: new Date(Date.now() + 25 * DAY),
@@ -308,9 +314,16 @@ describe('Métricas y Finanzas del super admin: mejoras (e2e)', () => {
 
   it('IVA repercutido por trimestre, con CSV', async () => {
     const t = await registerVerifiedUser(app, 'mfivat');
-    const inv = (n: number, month: number, base: number, status = 'issued') =>
+    const inv = (n: number, month: number, base: number, status = 'issued', substitutes?: string) =>
       db.platformInvoice.create({
         data: {
+          ...(substitutes
+            ? {
+                invoiceType: 'R4',
+                correctionMethod: 'substitution',
+                rectifiesInvoiceId: substitutes,
+              }
+            : {}),
           series: TEST_SERIES,
           number: n,
           fullNumber: `${TEST_SERIES}-${n}`,
@@ -326,11 +339,14 @@ describe('Métricas y Finanzas del super admin: mejoras (e2e)', () => {
       });
     await inv(1, 2, 100);
     await inv(2, 5, 50);
-    await inv(3, 5, 1000, 'rectified');
+    // Sustituida en mayo y sustitutiva en junio con los mismos importes: cuenta
+    // una vez, en la fecha de la sustituida (la sustitutiva suma cero).
+    const replaced = await inv(3, 5, 1000, 'rectified');
+    await inv(4, 6, 1000, 'issued', replaced.id);
     const vat = (await http().get(`/admin/finance/vat-quarterly?year=${VAT_YEAR}`).set(auth)).body;
     expect(vat.quarters[0]).toMatchObject({ label: `1T ${VAT_YEAR}`, base: 100, tax: 21 });
-    expect(vat.quarters[1]).toMatchObject({ base: 50, tax: 10.5, total: 60.5, invoices: 1 });
-    expect(vat.totals).toMatchObject({ invoices: 2, base: 150, tax: 31.5 });
+    expect(vat.quarters[1]).toMatchObject({ base: 1050, tax: 220.5, total: 1270.5, invoices: 2 });
+    expect(vat.totals).toMatchObject({ invoices: 3, base: 1150, tax: 241.5 });
 
     const csv = await http()
       .get(`/admin/finance/export.csv?kind=vat&year=${VAT_YEAR}`)
@@ -338,7 +354,7 @@ describe('Métricas y Finanzas del super admin: mejoras (e2e)', () => {
       .expect(200);
     expect(csv.headers['content-type']).toContain('text/csv');
     expect(csv.text).toContain(`1T ${VAT_YEAR}`);
-    expect(csv.text).toContain('31,5');
+    expect(csv.text).toContain('241,5');
   });
 
   it('margen con los costes configurados, coste de adquisición y caja del mes', async () => {

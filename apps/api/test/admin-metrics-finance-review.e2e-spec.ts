@@ -82,7 +82,15 @@ describe('Métricas y Finanzas del super admin: revisión (e2e)', () => {
       data: {
         planId: starter.id,
         status: subStatus,
-        ...(period ? { currentPeriodStart: period.start, currentPeriodEnd: period.end } : {}),
+        // El ciclo ya no se deduce del periodo: se guarda (un año = anual).
+        ...(period
+          ? {
+              currentPeriodStart: period.start,
+              currentPeriodEnd: period.end,
+              billingCycle:
+                period.end.getTime() - period.start.getTime() > 200 * DAY ? 'yearly' : 'monthly',
+            }
+          : {}),
       },
     });
     return owner.tenantId;

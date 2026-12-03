@@ -4,12 +4,14 @@
  * extra solo si su comisión está aprobada.
  *
  * - Con el desglose de su factura (líneas), se usa tal cual.
- * - Un cobro «Add-on: X» es todo de ese extra.
+ * - Un cobro «Extra: X» (antes «Add-on: X») es todo de ese extra.
  * - La remesa SEPA y Redsys cobran el plan y los extras que no van por Stripe
  *   en un solo cargo: se reparte según el precio de cada uno.
  * - Un cobro de Stripe sin desglose, igual con los extras que van por Stripe.
  * - El resto (pago a mano del plan) es todo del plan.
  */
+
+import { addonNameFromPaymentDescription, isAddonPaymentDescription } from '@storageos/shared';
 
 export interface SplitAddon {
   addonId: string;
@@ -37,12 +39,9 @@ export interface SplitPaymentResult {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-const ADDON_PREFIX = 'Add-on:';
-
 function matchAddon(addons: SplitAddon[], text: string): SplitAddon | undefined {
-  const name = (text.startsWith(ADDON_PREFIX) ? text.slice(ADDON_PREFIX.length) : text)
-    .trim()
-    .toLowerCase();
+  // «Extra: X» (o el antiguo «Add-on: X») o el nombre a secas (línea de factura).
+  const name = (addonNameFromPaymentDescription(text) ?? text).trim().toLowerCase();
   return addons.find((a) => a.name.trim().toLowerCase() === name);
 }
 
@@ -65,7 +64,7 @@ export function splitPaymentForCommission(p: SplitPaymentInput): SplitPaymentRes
         planNet += net(line.total);
       }
     }
-  } else if ((p.description ?? '').startsWith(ADDON_PREFIX)) {
+  } else if (isAddonPaymentDescription(p.description ?? null)) {
     const addon = matchAddon(p.addons, p.description ?? '');
     if (addon) add(addon.addonId, net(p.gross));
   } else {

@@ -283,15 +283,27 @@ export function SaasPaymentsCard({
                                   </button>
                                 );
                               }
-                              if (p.status === 'paid') {
+                              // También un cobro devuelto antes de facturarse: la
+                              // factura del cobro sale con el abono de lo devuelto.
+                              if (
+                                p.amount > 0 &&
+                                (p.status === 'paid' ||
+                                  p.status === 'refunded' ||
+                                  p.status === 'partially_refunded')
+                              ) {
                                 return (
                                   <button
                                     type="button"
                                     className="text-muted-foreground hover:underline"
                                     disabled={issueInvoice.isPending}
+                                    title={
+                                      p.status === 'paid'
+                                        ? undefined
+                                        : 'Se emite la factura del cobro y el abono de lo devuelto'
+                                    }
                                     onClick={() => onIssue(p.id)}
                                   >
-                                    Emitir
+                                    {p.status === 'paid' ? 'Emitir' : 'Emitir con su abono'}
                                   </button>
                                 );
                               }
@@ -345,7 +357,7 @@ export function AddManualPaymentDialog({
   onClose: () => void;
   /** Importe propuesto (p. ej. lo que debe, desde Cobros pendientes). */
   defaultAmount?: number;
-  /** Lo que cuesta un mes con lo que va en el cargo (para proponer la duración). */
+  /** Lo que cuesta una cuota con lo que va en el cargo (para proponer la duración). */
   periodAmount?: number;
 }) {
   const add = useAddManualSaasPayment(tenantId);
@@ -353,43 +365,99 @@ export function AddManualPaymentDialog({
   const account = useAdminTenantAccount(tenantId);
   const { planPriceMonthly, effectiveMonthly, planCurrency, periodEnd, hasStripe } =
     useAddManualPaymentDeps(tenantId);
+  const overdue = account.data?.overdue ?? null;
+  // Cliente de Stripe con la cuota impagada que paga por otra vía: se puede
+  // pasar a pago a mano y dar por saldada la cuota (si no, el pago se apunta y
+  // la deuda sigue, y Stripe sigue reintentando).
+  const stripeOwed = hasStripe && account.data?.billingMode === 'stripe' && !!overdue;
+  // Meses de cada cuota (12 en la anual): la duración se propone en meses.
+  const periodMonths = overdue?.periodMonths ?? (account.data?.cycle === 'yearly' ? 12 : 1);
+  const currentCycle = account.data?.cycle ?? 'monthly';
 
   const [provider, setProvider] = useState<SaasPaymentProviderValue>('bank_transfer');
   const [amount, setAmount] = useState('');
   const [discount, setDiscount] = useState('');
   const [durationMonths, setDurationMonths] = useState(1);
   const [durationTouched, setDurationTouched] = useState(false);
-  // Si el tenant paga el plan por Stripe, por defecto NO extendemos el periodo
-  // (el pago manual será típicamente un add-on cobrado aparte).
+  // Si el tenant paga el plan por Stripe y está al día, por defecto NO se
+  // extiende el periodo (el pago manual será típicamente un extra aparte).
   const [extendsPeriod, setExtendsPeriod] = useState(!hasStripe);
   const [extendsTouched, setExtendsTouched] = useState(false);
+  const [switchToManual, setSwitchToManual] = useState(false);
+  const [switchTouched, setSwitchTouched] = useState(false);
+  const [cycle, setCycle] = useState<'monthly' | 'yearly'>('monthly');
+  const [cycleTouched, setCycleTouched] = useState(false);
   const [paidAt, setPaidAt] = useState('');
   const [description, setDescription] = useState('');
   const [couponCode, setCouponCode] = useState('');
+  const [couponTouched, setCouponTouched] = useState(false);
 
   const amountNum = Number(amount) || 0;
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Madrid' });
+  // Lo que se escribe es lo cobrado de verdad, con el IVA: la factura saca de
+  // ahí la base y la cuota. Con precios «+IVA» es fácil escribir el precio de
+  // lista sin IVA; se dice cuánto IVA lleva lo escrito.
+  const taxRate = account.data?.taxRate ?? 21;
+  const pricesIncludeVat = account.data?.pricesIncludeVat ?? true;
+  const vatHint = useMemo(() => {
+    const plusVat = pricesIncludeVat
+      ? null
+      : `Los precios del catálogo son sin IVA: escribe lo cobrado con el ${taxRate} % de IVA.`;
+    if (amountNum <= 0) return plusVat;
+    const base = Math.round((amountNum / (1 + taxRate / 100)) * 100) / 100;
+    const vat = Math.round((amountNum - base) * 100) / 100;
+    const split = `Base ${fmtMoney(base, planCurrency)} + IVA ${fmtMoney(vat, planCurrency)}.`;
+    return plusVat ? `${plusVat} ${split}` : split;
+  }, [amountNum, taxRate, pricesIncludeVat, planCurrency]);
 
   useEffect(() => {
-    if (!extendsTouched) setExtendsPeriod(!hasStripe);
-  }, [hasStripe, extendsTouched]);
+    if (!switchTouched) setSwitchToManual(stripeOwed);
+  }, [stripeOwed, switchTouched]);
 
   useEffect(() => {
-    if (open && defaultAmount && defaultAmount > 0) setAmount(String(defaultAmount));
-  }, [open, defaultAmount]);
+    if (!extendsTouched) setExtendsPeriod(!hasStripe || switchToManual);
+  }, [hasStripe, extendsTouched, switchToManual]);
 
-  // Propone la duración (importe ÷ lo que se cobra en cada cuota) mientras el
-  // admin no la haya editado: el total del próximo cargo del estado de cuenta
-  // (plan con su IVA y los extras que van con él); si no hay, el plan.
-  const monthlyRef =
-    periodAmount ?? account.data?.nextCharge?.total ?? planPriceMonthly ?? effectiveMonthly;
+  useEffect(() => {
+    if (!cycleTouched) setCycle(currentCycle);
+  }, [currentCycle, cycleTouched]);
+
+  // Con un cupón vigente se propone su código y el precio de lista de lo que
+  // debe (el servidor descuenta lo que le toque); si no, lo que debe.
+  useEffect(() => {
+    if (!open) return;
+    if (overdue?.coupon && !couponTouched) {
+      setCouponCode(overdue.coupon.code);
+      setAmount(String(Math.round(overdue.periodGross * overdue.periods * 100) / 100));
+      return;
+    }
+    if (defaultAmount && defaultAmount > 0) setAmount(String(defaultAmount));
+  }, [open, defaultAmount, overdue, couponTouched]);
+
+  // Lo que cuesta una cuota (sin cupón si se ha puesto el cupón: el importe es
+  // entonces el precio de lista).
+  const cuota = couponCode.trim()
+    ? (overdue?.periodGross ?? account.data?.nextCharge?.total ?? null)
+    : (periodAmount ??
+      overdue?.periodAmount ??
+      account.data?.nextCharge?.total ??
+      planPriceMonthly ??
+      effectiveMonthly);
+  // Propone la duración en MESES: cuotas que paga × meses de cada cuota.
   const suggested = useMemo(() => {
-    if (!monthlyRef || amountNum <= 0) return null;
-    return Math.max(1, Math.round(amountNum / monthlyRef));
-  }, [monthlyRef, amountNum]);
+    if (!cuota || amountNum <= 0) return null;
+    return Math.max(1, Math.round(amountNum / cuota)) * periodMonths;
+  }, [cuota, amountNum, periodMonths]);
 
   useEffect(() => {
-    if (!durationTouched && suggested) setDurationMonths(suggested);
+    if (!durationTouched && suggested) setDurationMonths(Math.min(36, suggested));
   }, [suggested, durationTouched]);
+
+  // Un pago que no llega a lo que cubre se da igualmente por los meses
+  // indicados: se avisa antes de registrarlo.
+  const expected = cuota ? Math.round((durationMonths / periodMonths) * cuota * 100) / 100 : null;
+  const short =
+    extendsPeriod && expected != null && amountNum + (Number(discount) || 0) < expected - 0.01;
 
   function reset() {
     setProvider('bank_transfer');
@@ -398,9 +466,12 @@ export function AddManualPaymentDialog({
     setDurationMonths(1);
     setDurationTouched(false);
     setExtendsTouched(false);
+    setSwitchTouched(false);
+    setCycleTouched(false);
     setPaidAt('');
     setDescription('');
     setCouponCode('');
+    setCouponTouched(false);
   }
 
   function close() {
@@ -418,9 +489,13 @@ export function AddManualPaymentDialog({
       toast.error('La duración debe ser de al menos 1 mes.');
       return;
     }
+    if (paidAt && paidAt > today) {
+      toast.error('La fecha del pago no puede ser posterior a hoy.');
+      return;
+    }
     const discountNum = Number(discount) || 0;
     try {
-      await add.mutateAsync({
+      const payment = await add.mutateAsync({
         provider,
         amount: amountNum,
         ...(discountNum > 0 ? { discount: discountNum } : {}),
@@ -430,8 +505,12 @@ export function AddManualPaymentDialog({
         ...(paidAt ? { paidAt: new Date(`${paidAt}T12:00:00`).toISOString() } : {}),
         ...(description.trim() ? { description: description.trim() } : {}),
         ...(couponCode.trim() ? { couponCode: couponCode.trim().toUpperCase() } : {}),
+        ...(extendsPeriod && cycle !== currentCycle ? { billingCycle: cycle } : {}),
+        ...(extendsPeriod && switchToManual ? { switchToManual: true } : {}),
       });
-      if (!extendsPeriod) {
+      if (payment.deduplicated) {
+        toast.info('Ese pago ya se había registrado hace un momento: no se ha duplicado.');
+      } else if (!extendsPeriod) {
         toast.success('Cobro registrado (sin extender el periodo).');
       } else {
         // Un moroso de varias cuotas puede seguir debiendo tras pagar una.
@@ -468,11 +547,42 @@ export function AddManualPaymentDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={onSubmit} className="space-y-4">
-          {hasStripe ? (
+          {stripeOwed ? (
+            <label className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={switchToManual}
+                onChange={(e) => {
+                  setSwitchTouched(true);
+                  setSwitchToManual(e.target.checked);
+                }}
+              />
+              <span>
+                Pasar a pago a mano y dar por pagada la cuota que debe
+                <span className="block text-xs">
+                  Cancela su suscripción de Stripe (deja de reintentar la tarjeta) y el pago salda
+                  la cuota desde el {fmtDate(overdue?.since ?? null)}. Sin marcar, el pago se apunta
+                  pero la deuda de Stripe sigue.
+                </span>
+              </span>
+            </label>
+          ) : hasStripe ? (
             <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
               Este tenant también se cobra por Stripe. Este pago se{' '}
               <strong>sumará por encima</strong> de la renovación de Stripe (no la pisa): el tiempo
               manual es un crédito permanente.
+            </p>
+          ) : null}
+          {overdue?.sepaInProgress ? (
+            <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+              Hay un adeudo SEPA de esta cuota en el banco: si además registras este pago, al
+              confirmar la remesa se extenderá otro periodo.
+            </p>
+          ) : null}
+          {overdue?.collecting === 'redsys_charging' ? (
+            <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+              Hay un cobro con su tarjeta guardada sin respuesta del banco.
             </p>
           ) : null}
           <div className="grid grid-cols-2 gap-3">
@@ -496,7 +606,8 @@ export function AddManualPaymentDialog({
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs text-muted-foreground">
-                {couponCode.trim() ? 'Precio de lista' : 'Importe'} ({planCurrency})
+                {couponCode.trim() ? 'Precio de lista, con IVA' : 'Importe cobrado, con IVA'} (
+                {planCurrency})
               </Label>
               <Input
                 type="number"
@@ -506,6 +617,7 @@ export function AddManualPaymentDialog({
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder="29.00"
               />
+              {vatHint ? <p className="text-xs text-muted-foreground">{vatHint}</p> : null}
             </div>
             <div className={`space-y-1.5 ${couponCode.trim() ? 'hidden' : ''}`}>
               <Label className="text-xs text-muted-foreground">Descuento (opcional)</Label>
@@ -532,12 +644,40 @@ export function AddManualPaymentDialog({
                 }}
               />
               {suggested && !durationTouched && extendsPeriod ? (
-                <p className="text-xs text-muted-foreground">Sugerido por importe: {suggested}.</p>
+                <p className="text-xs text-muted-foreground">
+                  Sugerido por importe: {suggested}
+                  {periodMonths > 1 ? ` (${suggested / periodMonths} cuota anual)` : ''}.
+                </p>
               ) : null}
             </div>
+            {extendsPeriod ? (
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">Ciclo de la cuota</Label>
+                <Select
+                  value={cycle}
+                  onValueChange={(v) => {
+                    setCycleTouched(true);
+                    setCycle(v as 'monthly' | 'yearly');
+                  }}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="monthly">Mensual</SelectItem>
+                    <SelectItem value="yearly">Anual</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
             <div className="space-y-1.5">
               <Label className="text-xs text-muted-foreground">Fecha del pago</Label>
-              <Input type="date" value={paidAt} onChange={(e) => setPaidAt(e.target.value)} />
+              <Input
+                type="date"
+                max={today}
+                value={paidAt}
+                onChange={(e) => setPaidAt(e.target.value)}
+              />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs text-muted-foreground">Nota (opcional)</Label>
@@ -552,37 +692,62 @@ export function AddManualPaymentDialog({
               <Label className="text-xs text-muted-foreground">Código de cupón (opcional)</Label>
               <Input
                 value={couponCode}
-                onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                onChange={(e) => {
+                  setCouponTouched(true);
+                  setCouponCode(e.target.value.toUpperCase());
+                }}
                 placeholder="BLACKFRIDAY"
               />
               <p className="text-xs text-muted-foreground">
                 Con cupón, pon el precio de lista: se registra y factura el precio menos el
                 descuento del cupón.
+                {overdue?.coupon && !couponTouched
+                  ? ` Tiene el cupón ${overdue.coupon.code} vigente.`
+                  : ''}
               </p>
             </div>
           </div>
-          <label className="flex items-start gap-2 rounded-md border p-2 text-sm">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={!extendsPeriod}
-              onChange={(e) => {
-                setExtendsTouched(true);
-                setExtendsPeriod(!e.target.checked);
-              }}
-            />
-            <span>
-              Solo cobro (no extender el periodo)
-              <span className="block text-xs text-muted-foreground">
-                Para un extra/add-on cobrado aparte cuando el tenant ya paga el plan por Stripe.
+          {!switchToManual ? (
+            <label className="flex items-start gap-2 rounded-md border p-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={!extendsPeriod}
+                onChange={(e) => {
+                  setExtendsTouched(true);
+                  setExtendsPeriod(!e.target.checked);
+                }}
+              />
+              <span>
+                Solo cobro (no extender el periodo)
+                <span className="block text-xs text-muted-foreground">
+                  Para un extra/add-on cobrado aparte cuando el tenant ya paga el plan por Stripe.
+                </span>
               </span>
-            </span>
-          </label>
+            </label>
+          ) : null}
+          {short ? (
+            <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+              El importe no llega a {fmtMoney(expected!, planCurrency)}, lo que cuestan{' '}
+              {durationMonths} {durationMonths === 1 ? 'mes' : 'meses'}: se darán igualmente por
+              pagados. Si es un pago parcial, ajusta la duración.
+            </p>
+          ) : null}
           <p className="rounded-md bg-muted/50 p-2 text-xs text-muted-foreground">
-            Periodo actual hasta <span className="font-medium">{fmtDate(periodEnd)}</span>
-            {extendsPeriod
-              ? ` · tras el pago se extiende ${durationMonths} mes(es).`
-              : ' · el pago NO modifica el periodo (solo registra el ingreso + factura).'}
+            {extendsPeriod && stripeOwed && switchToManual ? (
+              <>
+                Al pasar a pago a mano el periodo vuelve al{' '}
+                <span className="font-medium">{fmtDate(overdue?.since ?? null)}</span> y este pago
+                cubre {durationMonths} {durationMonths === 1 ? 'mes' : 'meses'} desde ese día.
+              </>
+            ) : (
+              <>
+                Periodo actual hasta <span className="font-medium">{fmtDate(periodEnd)}</span>
+                {extendsPeriod
+                  ? ` · tras el pago se extiende ${durationMonths} ${durationMonths === 1 ? 'mes' : 'meses'}.`
+                  : ' · el pago NO modifica el periodo (solo registra el ingreso + factura).'}
+              </>
+            )}
           </p>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={close}>

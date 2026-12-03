@@ -46,20 +46,29 @@ export class AdminAuditInterceptor implements NestInterceptor {
 
     const req = context.switchToHttp().getRequest<Request & { user?: AuthenticatedSuperAdmin }>();
     return next.handle().pipe(
-      tap(() => {
+      tap((response: unknown) => {
         const params = (req.params ?? {}) as Record<string, string>;
         const body = req.body as Record<string, unknown> | undefined;
-        const fields =
-          body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : [];
+        const plainBody = body && typeof body === 'object' && !Array.isArray(body) ? body : null;
+        const fields = plainBody ? Object.keys(plainBody) : [];
         const isTenantRoute = /\/admin\/tenants\/[^/]+/.test(req.originalUrl ?? '');
-        const target = params.id ?? params.slug ?? params.name;
+        // Las rutas que no cuelgan de `/admin/tenants/:id` nombran el tenant
+        // como `:tenantId` (p. ej. «Enviar recordatorio» en Cobros pendientes).
+        const tenantParam =
+          params.tenantId && UUID_REGEX.test(params.tenantId) ? params.tenantId : null;
+        const target = params.id ?? params.tenantId ?? params.slug ?? params.name;
+        const base = changes(fields, params, target);
+        const extra = {
+          ...(meta.values && plainBody ? { values: plainBody } : {}),
+          ...(meta.result && response !== undefined ? { result: response } : {}),
+        };
         void this.audit.record({
           superAdminId: req.user?.purpose === 'superadmin' ? req.user.sub : null,
           action: meta.action,
-          targetType: meta.targetType ?? null,
+          targetType: meta.targetType ?? (tenantParam ? 'tenant' : null),
           targetId: target && UUID_REGEX.test(target) ? target : null,
-          targetTenantId: isTenantRoute ? (params.id ?? null) : null,
-          changes: changes(fields, params, target),
+          targetTenantId: isTenantRoute ? (params.id ?? null) : tenantParam,
+          changes: Object.keys(extra).length > 0 ? { ...(base ?? {}), ...extra } : base,
           ipAddress: req.ip ?? null,
           userAgent: req.header('user-agent') ?? null,
         });

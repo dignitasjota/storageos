@@ -35,6 +35,21 @@ describe('splitPaymentForCommission', () => {
     expect(r.addons).toEqual([{ addonId: 'a1', net: 15 }]);
   });
 
+  it('un cobro «Extra: X» (la descripción nueva) también es todo de ese extra', () => {
+    const r = splitPaymentForCommission({
+      gross: 18.15,
+      refunded: 0,
+      taxRate: 21,
+      provider: 'manual',
+      description: 'Extra: IA ampliada',
+      lines: [],
+      planMonthly: 79,
+      addons,
+    });
+    expect(r.planNet).toBe(0);
+    expect(r.addons).toEqual([{ addonId: 'a1', net: 15 }]);
+  });
+
   it('remesa SEPA: reparte plan y extras que no van por Stripe según su precio', () => {
     const r = splitPaymentForCommission({
       gross: 113.74,

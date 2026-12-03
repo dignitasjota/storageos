@@ -145,10 +145,16 @@ export function useUpdateTenantAddon(tenantId: string) {
 export function useChargeTenantAddonNow(tenantId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: { assignmentId: string; provider: string }) =>
+    mutationFn: (args: { assignmentId: string; provider: string; expectedDue?: string | null }) =>
       adminApiFetch<TenantBillingSummaryDto>(
         `/admin/tenants/${tenantId}/addons/${args.assignmentId}/charge-now`,
-        { method: 'POST', json: { provider: args.provider } },
+        {
+          method: 'POST',
+          json: {
+            provider: args.provider,
+            ...(args.expectedDue ? { expectedDue: args.expectedDue } : {}),
+          },
+        },
       ),
     onSuccess: () => {
       refreshTenant(qc, tenantId);

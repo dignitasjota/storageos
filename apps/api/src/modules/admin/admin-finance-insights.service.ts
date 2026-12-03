@@ -5,6 +5,7 @@ import {
   gatewayFee,
   MONTH_PARAM_REGEX,
   paybackMonths,
+  platformInvoiceNet,
   quarterOfMonth,
   type AdminAcquisitionDto,
   type AdminAcquisitionMonthDto,
@@ -21,6 +22,7 @@ import {
 
 import { aiCostUsd } from '../../common/ai-pricing';
 import { csvCell } from '../../common/csv';
+import { platformInvoiceAmounts } from '../../common/platform-invoice-net';
 import { loadPuppeteer } from '../../common/puppeteer';
 import {
   chargedWithoutVat,
@@ -145,9 +147,16 @@ export class AdminFinanceInsightsService {
     const invoices = await this.admin.platformInvoice.findMany({
       where: {
         issuedAt: { gte: monthIndexStart(year * 12), lt: monthIndexStart((year + 1) * 12) },
-        status: { not: 'rectified' },
       },
-      select: { issuedAt: true, baseAmount: true, taxAmount: true, total: true, taxRate: true },
+      select: {
+        issuedAt: true,
+        baseAmount: true,
+        taxAmount: true,
+        total: true,
+        taxRate: true,
+        correctionMethod: true,
+        rectifiesInvoice: { select: { baseAmount: true, taxAmount: true, total: true } },
+      },
     });
     const quarters = ([1, 2, 3, 4] as const).map((quarter) => ({
       quarter,
@@ -160,9 +169,13 @@ export class AdminFinanceInsightsService {
     }));
     for (const inv of invoices) {
       const q = quarters[quarterOfMonth((madridMonthIndex(inv.issuedAt) % 12) + 1) - 1]!;
-      const base = Number(inv.baseAmount);
-      const tax = Number(inv.taxAmount);
-      const total = Number(inv.total);
+      // Regla común del neto: la sustituida cuenta en su fecha y su sustitutiva
+      // solo la diferencia (cero con los mismos importes); los abonos restan.
+      const net = platformInvoiceNet(platformInvoiceAmounts(inv));
+      if (!net.counts) continue;
+      const base = net.base;
+      const tax = net.tax;
+      const total = net.total;
       q.invoices += 1;
       q.base += base;
       q.tax += tax;

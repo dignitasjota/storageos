@@ -23,6 +23,7 @@ import { PlatformDunningCron } from './platform-dunning.cron';
 import { PlatformDunningService } from './platform-dunning.service';
 import { PlatformHoldedService } from './platform-holded.service';
 import { PlatformInvoicesController } from './platform-invoices.controller';
+import { PlatformInvoicesRepairCron } from './platform-invoices.cron';
 import { PlatformInvoicesService } from './platform-invoices.service';
 import { PlatformOwnTenantInvoicingService } from './platform-own-tenant-invoicing.service';
 import {
@@ -106,6 +107,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     PlatformCouponsService,
     PlatformDunningService,
     PlatformDunningCron,
+    PlatformInvoicesRepairCron,
     ExtraUnitsCron,
     SaasCancelRequestService,
     SaasCancelRequestCron,

@@ -88,6 +88,8 @@ export class CustomersService {
     const where: Prisma.CustomerWhereInput = {
       ...customerScopeWhere(filters.facilityScope),
       ownerId: null,
+      // Ni el tenant-cliente del negocio propio (facturas de suscripción).
+      platformTenantId: null,
     };
     if (!filters.includeDeleted) where.deletedAt = null;
     if (filters.search) {

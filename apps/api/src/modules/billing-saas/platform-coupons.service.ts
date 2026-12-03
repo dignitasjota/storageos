@@ -9,6 +9,8 @@ import {
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { StripeGateway } from '../payments/stripe.gateway';
 
+import { platformPricing } from './platform-pricing';
+
 import type { PlatformCoupon } from '@storageos/database';
 import type {
   CreatePlatformCouponInput,
@@ -215,11 +217,17 @@ export class PlatformCouponsService {
     if (row.stripeCouponId && !recreate) return row;
     try {
       const value = Number(row.discountValue);
+      // Un cupón de importe fijo descuenta ese importe de lo cobrado (con IVA),
+      // como en el pago a mano, la remesa SEPA y Redsys. Con precios «+IVA»
+      // Stripe descuenta antes del impuesto: se le da el importe sin IVA para
+      // que el descuento final sea el mismo.
+      const pricing = await platformPricing(this.admin);
+      const amountOff = pricing.includeVat ? value : value / (1 + pricing.taxRate / 100);
       const created = await this.stripeGateway.getClient().coupons.create({
         name: row.code,
         ...(row.discountType === 'percentage'
           ? { percent_off: Math.min(value, 100) }
-          : { amount_off: Math.round(value * 100), currency: 'eur' }),
+          : { amount_off: Math.round(amountOff * 100), currency: 'eur' }),
         ...(row.durationMonths
           ? { duration: 'repeating' as const, duration_in_months: row.durationMonths }
           : { duration: 'forever' as const }),

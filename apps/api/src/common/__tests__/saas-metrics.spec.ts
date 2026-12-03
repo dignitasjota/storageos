@@ -17,16 +17,14 @@ import {
   type PayerLifecycle,
 } from '../saas-metrics';
 
-const DAY = 86_400_000;
 const withVat = { includeVat: true, taxRate: 21 };
 const plusVat = { includeVat: false, taxRate: 21 };
 
+/** `days` ≥ 365 = ciclo anual guardado (ya no se deduce del periodo). */
 function sub(days: number, billingMode = 'manual') {
-  const start = new Date('2026-01-01T00:00:00Z');
   return {
     billingMode,
-    currentPeriodStart: start,
-    currentPeriodEnd: new Date(start.getTime() + days * DAY),
+    billingCycle: days >= 365 ? 'yearly' : 'monthly',
     plan: { priceMonthly: 121, priceYearly: 1210 },
   };
 }
@@ -44,6 +42,8 @@ describe('saas-metrics', () => {
     ).toBeCloseTo(83.33, 2);
     // Con SEPA siempre es la cuota mensual.
     expect(subscriptionCycle(sub(365, 'sepa'))).toBe('monthly');
+    // El ciclo es el guardado: un periodo largo de pago a mano no lo cambia.
+    expect(subscriptionCycle({ billingMode: 'manual', billingCycle: 'monthly' })).toBe('monthly');
     // Descuento del 10 % y un extra de 24,20 € (con IVA).
     expect(
       tenantMrr(sub(30), { addonsMonthly: 24.2, discountRatio: 0.1, pricing: withVat }),

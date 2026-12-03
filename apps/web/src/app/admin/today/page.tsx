@@ -1169,7 +1169,11 @@ function AddonChargeRow({ charge }: { charge: AdminAddonChargeDueDto }) {
 
   async function onCharge() {
     try {
-      await chargeAddon.mutateAsync({ tenantAddonId: charge.tenantAddonId, provider });
+      await chargeAddon.mutateAsync({
+        tenantAddonId: charge.tenantAddonId,
+        provider,
+        expectedDue: charge.nextChargeAt,
+      });
       toast.success('Cobro registrado.');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo registrar el cobro.');
@@ -1201,6 +1205,11 @@ function AddonChargeRow({ charge }: { charge: AdminAddonChargeDueDto }) {
           <span className="text-muted-foreground"> · {charge.addonName}</span>
           {charge.overdueDays > 0 && (
             <span className="ml-1 text-xs text-red-500">(+{charge.overdueDays} d)</span>
+          )}
+          {(charge.periods ?? 1) > 1 && (
+            <span className="ml-1 text-xs text-muted-foreground">
+              · {charge.periods} meses sin cobrar (cada «Cobrar» registra uno)
+            </span>
           )}
           <ReappearedBadge reason={charge.reappearedReason} />
         </div>
@@ -1353,7 +1362,7 @@ function TodayKpis({
     {
       label: 'Cobrado 7 días',
       value: eur(kpis.collected7d),
-      href: '/admin/billing-calendar',
+      href: '/admin/billing-calendar?pastDays=7',
       change: { value: delta(kpis.collected7d, kpis.collectedPrev7d), against: '7 días antes' },
     },
     {

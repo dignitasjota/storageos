@@ -31,8 +31,12 @@ import {
   UpdatePlatformBillingSettingsSchema,
   type PlatformBillingSettingsDto,
   type PlatformInvoiceDto,
+  type PlatformInvoiceResendDto,
+  type PlatformInvoicesPdfRepairDto,
+  type PlatformInvoicesReviewDto,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
+import { z } from 'zod';
 
 import { Public } from '../../common/decorators/public.decorator';
 import { todayInTimezone } from '../../common/format';
@@ -51,6 +55,9 @@ class IssueDto extends createZodDto(IssuePlatformInvoiceSchema) {}
 class RectifyDto extends createZodDto(RectifyPlatformInvoiceSchema) {}
 class UpdateHoldedDto extends createZodDto(UpdatePlatformHoldedSettingsSchema) {}
 class ResolveHoldedReviewDto extends createZodDto(ResolvePlatformHoldedReviewSchema) {}
+class SubstituteOwnDto extends createZodDto(
+  z.object({ reason: z.string().trim().min(3, 'Indica el motivo').max(500) }),
+) {}
 
 /** Facturación del SaaS (TrasterOS → tenant). Solo super admin. */
 @Public()
@@ -126,6 +133,24 @@ export class PlatformInvoicesController {
   @Get('tenants/:id/platform-invoices')
   listForTenant(@Param('id', new ParseUUIDPipe()) id: string): Promise<PlatformInvoiceDto[]> {
     return this.service.listForTenant(id);
+  }
+
+  /**
+   * Lo que hay que revisar: cobros sin factura (con el motivo), abonos
+   * pendientes y facturas sin PDF. Antes de las rutas `:id`.
+   */
+  @Get('platform-invoices/review')
+  review(): Promise<PlatformInvoicesReviewDto> {
+    return this.service.review();
+  }
+
+  /** Genera los PDF que faltan (por tandas de 50; idempotente). */
+  @Post('platform-invoices/generate-missing-pdfs')
+  @HttpCode(HttpStatus.OK)
+  @RequireSuperadmin()
+  @AdminAudit('admin.platform_invoice.pdfs_generated')
+  generateMissingPdfs(): Promise<PlatformInvoicesPdfRepairDto> {
+    return this.service.generateMissingPdfs();
   }
 
   /** Todas las facturas SaaS (para el export contable). Antes de las rutas `:id`. */
@@ -229,10 +254,41 @@ export class PlatformInvoicesController {
     return this.service.getPdfUrl(id);
   }
 
+  /** Genera (o vuelve a generar) el PDF de una factura. */
+  @Post('platform-invoices/:id/pdf')
+  @HttpCode(HttpStatus.OK)
+  @AdminAudit('admin.platform_invoice.pdf_generated')
+  async regeneratePdf(@Param('id', new ParseUUIDPipe()) id: string): Promise<{ url: string }> {
+    await this.service.ensurePdf(id, true);
+    return this.service.getPdfUrl(id);
+  }
+
+  /** Reintenta el abono pendiente de una factura (dinero devuelto sin rectificativa). */
+  @Post('platform-invoices/:id/retry-credit')
+  @HttpCode(HttpStatus.OK)
+  @RequireSuperadmin()
+  @AdminAudit('admin.platform_invoice.credit_retried')
+  retryCredit(@Param('id', new ParseUUIDPipe()) id: string): Promise<PlatformInvoiceDto> {
+    return this.service.retryPendingCredit(id);
+  }
+
+  /** «Corregir datos» de una factura emitida por el negocio propio (sustitución). */
+  @Post('platform-invoices/:id/substitute')
+  @HttpCode(HttpStatus.OK)
+  @RequireSuperadmin()
+  @AdminAudit('admin.platform_invoice.substituted')
+  substitute(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: SubstituteOwnDto,
+  ): Promise<PlatformInvoiceDto> {
+    return this.service.substituteOwnTenant(id, body.reason);
+  }
+
+  /** Reenvía la factura al email de facturación actual del tenant; dice a quién. */
   @AdminAudit('admin.platform_invoice.resent')
   @Post('platform-invoices/:id/resend')
-  @HttpCode(HttpStatus.NO_CONTENT)
-  async resend(@Param('id', new ParseUUIDPipe()) id: string): Promise<void> {
-    await this.service.resend(id);
+  @HttpCode(HttpStatus.OK)
+  resend(@Param('id', new ParseUUIDPipe()) id: string): Promise<PlatformInvoiceResendDto> {
+    return this.service.resend(id);
   }
 }

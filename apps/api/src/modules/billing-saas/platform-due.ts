@@ -1,3 +1,5 @@
+import { amountToCharge, type PlatformPricing } from './platform-pricing';
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Tope de cuotas que se cuentan como deuda (tres años). */
 const MAX_PERIODS = 36;
@@ -73,3 +75,455 @@ export const SUSPENDED_FOR_NONPAYMENT = {
   status: 'suspended' as const,
   churnReason: 'nonpayment',
 };
+
+// ============================================================================
+// Deuda y ciclo de una suscripción: una sola definición.
+//
+// La usan Cobros pendientes, el estado de cuenta de la ficha, «Hoy», «En
+// riesgo», la lista de Tenants, el calendario, la previsión, el correo de
+// impago, el pago con tarjeta (Redsys) y la remesa SEPA. Antes había tres
+// cálculos distintos (y el ciclo se deducía de la duración del periodo, que con
+// pago a mano no significa nada): las cifras no cuadraban entre pantallas.
+// ============================================================================
+
+export type SubscriptionCycle = 'monthly' | 'yearly';
+
+/**
+ * Ciclo de la cuota: el guardado en la suscripción. La remesa SEPA y el cobro
+ * automático de Redsys cobran siempre la cuota mensual.
+ */
+export function effectiveCycle(sub: {
+  billingMode: string;
+  billingCycle?: string | null;
+}): SubscriptionCycle {
+  if (sub.billingMode === 'sepa' || sub.billingMode === 'redsys') return 'monthly';
+  return sub.billingCycle === 'yearly' ? 'yearly' : 'monthly';
+}
+
+/** Meses que cubre una cuota de ese ciclo. */
+export function cycleMonths(cycle: SubscriptionCycle): number {
+  return cycle === 'yearly' ? 12 : 1;
+}
+
+/** Intentos del cobro automático con la tarjeta guardada por periodo. */
+export const REDSYS_AUTO_CHARGE_MAX_ATTEMPTS = 3;
+
+export interface DueAddonInput {
+  id: string;
+  name: string;
+  priceMonthly: unknown;
+  quantity: number;
+  billingMode: string | null;
+  nextChargeAt: Date | null;
+  suspendedAt: Date | null;
+  /** Extra de la plataforma (trasteros de más): va siempre con la cuota. */
+  isSystem: boolean;
+}
+
+/** Cupón vigente de la suscripción (el del último uso, si le quedan cuotas). */
+export interface DueCouponInput {
+  code: string;
+  couponId: string;
+  discountType: string;
+  discountValue: number;
+  /** Cuotas que le quedan con descuento (null = todas). */
+  remainingPeriods: number | null;
+}
+
+export interface DueSepaInput {
+  /** Mandato firmado y vigente. */
+  mandateSigned: boolean;
+  /** Adeudos de las remesas: el periodo que cubren y su estado. */
+  items: { periodCovered: Date; itemStatus: string }[];
+}
+
+export interface DueRedsysInput {
+  /** Tiene la tarjeta guardada para el cobro automático. */
+  hasCard: boolean;
+  /** Intentos automáticos de este periodo (cualquier orden). */
+  attempts: { status: string; createdAt: Date }[];
+}
+
+export interface SubscriptionDueInput {
+  tenant: {
+    status: string;
+    billingExempt: boolean;
+    deletedAt?: Date | null;
+    /** Cuándo salió de la prueba (lo pone la base de datos). */
+    trialEndedAt?: Date | null;
+    /** Baja programada por el super admin. */
+    cancelScheduledAt?: Date | null;
+  };
+  status: string;
+  billingMode: string;
+  billingCycle?: string | null;
+  stripeSubscriptionId: string | null;
+  currentPeriodStart: Date;
+  currentPeriodEnd: Date;
+  manualExtensionDays: number;
+  cancelAtPeriodEnd?: boolean;
+  cancelRequestedAt?: Date | null;
+  plan: { name: string; priceMonthly: unknown; priceYearly: unknown };
+  addons: DueAddonInput[];
+  coupon?: DueCouponInput | null;
+  sepa?: DueSepaInput | null;
+  redsys?: DueRedsysInput | null;
+}
+
+export interface DueLine {
+  label: string;
+  /** Con IVA si los precios van «+IVA». Un descuento va en negativo. */
+  amount: number;
+  /**
+   * Qué es (para el desglose de la factura): el plan (y los trasteros de más,
+   * que van con la cuota) o un extra, con su nombre y cantidad.
+   */
+  kind?: 'plan' | 'addon';
+  name?: string;
+  quantity?: number;
+}
+
+/** Una cuota vencida sin pagar. */
+export interface DueInstallment {
+  /** Día en que vencía. */
+  date: Date;
+  /** Lo que se debe de ella (con el cupón, si le toca). */
+  amount: number;
+  discount: number;
+  /** El adeudo SEPA de esta cuota está en el banco (remesa sin confirmar). */
+  inBank: boolean;
+}
+
+/**
+ * Cómo se está cobrando lo vencido (si se está cobrando):
+ *  - `sepa_bank`: el adeudo está en una remesa sin confirmar.
+ *  - `sepa_awaiting_remittance`: domiciliada con el mandato firmado; la
+ *    plataforma aún no ha presentado la remesa de ese periodo. No es impago.
+ *  - `redsys_charging`: un cobro con la tarjeta guardada sin respuesta.
+ *  - `redsys_retrying`: la tarjeta guardada aún tiene intentos por delante.
+ */
+export type DueCollecting =
+  | 'sepa_bank'
+  | 'sepa_awaiting_remittance'
+  | 'redsys_charging'
+  | 'redsys_retrying'
+  | null;
+
+export interface SubscriptionOverdue {
+  /** Desde cuándo debe (la primera cuota sin pagar). */
+  since: Date;
+  days: number;
+  periods: number;
+  /** Meses de cada cuota (12 en la anual). */
+  periodMonths: number;
+  /** Importe de una cuota sin cupón. */
+  periodGross: number;
+  /** Importe de la primera cuota (con el cupón, si le toca). */
+  periodAmount: number;
+  installments: DueInstallment[];
+  /** Todo lo que debe de la cuota. */
+  amount: number;
+  /** Lo que es impago: sin lo que está en el banco ni lo que se está cobrando. */
+  pendingAmount: number;
+  collecting: DueCollecting;
+  /** El último adeudo SEPA se devolvió. */
+  sepaBounced: boolean;
+  /** Intentos automáticos de Redsys de este periodo. */
+  redsysAttempts: number;
+}
+
+export interface AddonDue {
+  id: string;
+  name: string;
+  /** Importe de un mes. */
+  monthly: number;
+  nextChargeAt: Date | null;
+  /** Meses vencidos sin cobrar (null si está al día). */
+  overdue: { since: Date; days: number; periods: number; amount: number } | null;
+}
+
+export interface SubscriptionDue {
+  cycle: SubscriptionCycle;
+  periodMonths: number;
+  /** Se le cobra: ni exento, ni en prueba, ni en solo lectura, ni de baja. */
+  charging: boolean;
+  /** Lo que lleva una cuota (sin cupón). */
+  periodLines: DueLine[];
+  periodGross: number;
+  /** El cupón vigente (si lo hay) y lo que descuenta en cada cuota. */
+  coupon: {
+    code: string;
+    couponId: string;
+    remainingPeriods: number | null;
+    discountPerPeriod: number;
+  } | null;
+  /** Próxima cuota (null si no se le cobra o se va a dar de baja antes). */
+  nextCharge: { date: Date; lines: DueLine[]; total: number } | null;
+  /** Fecha de la baja pedida, programada o al acabar el periodo de Stripe. */
+  cancelAt: Date | null;
+  overdue: SubscriptionOverdue | null;
+  /** Extras que se cobran aparte (pago a mano), con su deuda. */
+  addons: AddonDue[];
+  /** Impago total (cuota + extras aparte), sin lo que está en el banco ni en curso. */
+  pendingTotal: number;
+}
+
+const round2c = (n: number): number => Math.round(n * 100) / 100;
+
+function couponDiscount(coupon: DueCouponInput, gross: number): number {
+  const value = Number(coupon.discountValue);
+  if (!(value > 0) || gross <= 0) return 0;
+  return coupon.discountType === 'percentage'
+    ? round2c((gross * Math.min(value, 100)) / 100)
+    : Math.min(round2c(value), gross);
+}
+
+function sameDay(a: Date, b: Date): boolean {
+  return a.toISOString().slice(0, 10) === b.toISOString().slice(0, 10);
+}
+
+/** El tenant está en un estado en el que se le cobra la cuota. */
+function isCharging(input: SubscriptionDueInput): boolean {
+  return (
+    !input.tenant.billingExempt &&
+    !input.tenant.deletedAt &&
+    input.tenant.status !== 'trial' &&
+    input.tenant.status !== 'cancelled' &&
+    input.status !== 'trial' &&
+    input.status !== 'expired' &&
+    input.status !== 'cancelled'
+  );
+}
+
+/** ¿Debe la cuota? (vencida en pago a mano/SEPA/Redsys o impagada en Stripe). */
+function owesSubscription(input: SubscriptionDueInput, now: Date): boolean {
+  if (!isCharging(input)) return false;
+  if (input.status === 'past_due') return true;
+  return (
+    input.status === 'active' &&
+    input.billingMode !== 'stripe' &&
+    input.currentPeriodEnd.getTime() < now.getTime()
+  );
+}
+
+/**
+ * Lo que debe y lo que se le va a cobrar a una suscripción, con IVA según la
+ * configuración de precios de la plataforma.
+ *  - Ciclo: el guardado (SEPA y Redsys, mensual).
+ *  - Cuota: el plan del ciclo y, con ella, los extras que van en el mismo cargo
+ *    (Stripe: los de Stripe; SEPA y Redsys: los que no son de Stripe; pago a
+ *    mano: los trasteros de más). El cupón vigente descuenta las cuotas que le
+ *    quedan.
+ *  - Deuda: una cuota por periodo vencido desde el día que debía pagar (con
+ *    Stripe, la factura que reintenta Stripe). Lo que está en una remesa SEPA
+ *    sin confirmar, lo que espera remesa con el mandato firmado y un cobro de
+ *    Redsys sin respuesta se cuentan aparte (no son impago).
+ *  - Extras aparte (pago a mano): un mes por cada mes vencido. En prueba o en
+ *    solo lectura no se cobran.
+ */
+export function computeSubscriptionDue(
+  input: SubscriptionDueInput,
+  now: Date,
+  pricing: PlatformPricing,
+): SubscriptionDue {
+  const cycle = effectiveCycle(input);
+  const periodMonths = cycleMonths(cycle);
+  const method = input.billingMode;
+  const charging = isCharging(input);
+
+  // Lo que lleva una cuota.
+  const planPrice = Number(cycle === 'yearly' ? input.plan.priceYearly : input.plan.priceMonthly);
+  const periodLines: DueLine[] = [
+    {
+      label: `Plan ${input.plan.name}${cycle === 'yearly' ? ' (anual)' : ''}`,
+      amount: amountToCharge(Number.isFinite(planPrice) ? planPrice : 0, pricing),
+      kind: 'plan',
+      name: input.plan.name,
+      quantity: 1,
+    },
+  ];
+  for (const a of input.addons) {
+    if (a.suspendedAt) continue;
+    const withPlan =
+      method === 'stripe'
+        ? a.billingMode === 'stripe'
+        : (method === 'sepa' || method === 'redsys' || a.isSystem) && a.billingMode !== 'stripe';
+    if (!withPlan) continue;
+    periodLines.push({
+      label: a.quantity > 1 ? `${a.name} × ${a.quantity}` : a.name,
+      amount: amountToCharge(Number(a.priceMonthly) * a.quantity * periodMonths, pricing),
+      kind: a.isSystem ? 'plan' : 'addon',
+      name: a.name,
+      quantity: a.quantity,
+    });
+  }
+  const periodGross = round2c(periodLines.reduce((s, l) => s + l.amount, 0));
+  const coupon = input.coupon && input.coupon.remainingPeriods !== 0 ? input.coupon : null;
+  /** Descuento de la cuota número `index` (0 = la primera sin pagar). */
+  const discountAt = (index: number): number =>
+    coupon && (coupon.remainingPeriods == null || index < coupon.remainingPeriods)
+      ? couponDiscount(coupon, periodGross)
+      : 0;
+
+  // Fecha de la baja (si se va a ir).
+  const cancelAt =
+    input.tenant.cancelScheduledAt ??
+    (input.cancelRequestedAt || input.cancelAtPeriodEnd ? input.currentPeriodEnd : null);
+
+  // ---- cuota vencida
+  let overdue: SubscriptionOverdue | null = null;
+  let owedPeriods = 0;
+  if (owesSubscription(input, now) && periodGross > 0) {
+    const since = subscriptionDueDate(input);
+    const chargedByStripe = method === 'stripe' && !!input.stripeSubscriptionId;
+    const periods = periodsOwed(since, now, periodMonths, chargedByStripe);
+    owedPeriods = periods;
+    const pendingSepa = (input.sepa?.items ?? []).filter((i) => i.itemStatus === 'pending');
+    const bounced = (input.sepa?.items ?? []).filter((i) => i.itemStatus === 'bounced');
+    const installments: DueInstallment[] = [];
+    for (let i = 0; i < periods; i++) {
+      const date = addMonthsUtc(since, i * periodMonths);
+      const discount = discountAt(i);
+      installments.push({
+        date,
+        amount: round2c(periodGross - discount),
+        discount,
+        inBank: method === 'sepa' && pendingSepa.some((p) => sameDay(p.periodCovered, date)),
+      });
+    }
+    const amount = round2c(installments.reduce((s, x) => s + x.amount, 0));
+    let collecting: DueCollecting = null;
+    let notImpago = installments.filter((x) => x.inBank);
+    if (notImpago.length > 0) collecting = 'sepa_bank';
+    if (method === 'sepa' && input.sepa?.mandateSigned) {
+      // Con el mandato firmado, una cuota que la plataforma aún no ha presentado
+      // al banco no es impago (solo cuenta si el adeudo se devuelve).
+      const awaiting = installments.filter(
+        (x) => !x.inBank && !bounced.some((b) => sameDay(b.periodCovered, x.date)),
+      );
+      if (awaiting.length > 0) {
+        if (!collecting) collecting = 'sepa_awaiting_remittance';
+        notImpago = [...notImpago, ...awaiting];
+      }
+    }
+    const attempts = input.redsys?.attempts ?? [];
+    if (method === 'redsys' && input.redsys?.hasCard && !collecting) {
+      if (attempts.some((a) => a.status === 'charging')) {
+        collecting = 'redsys_charging';
+        notImpago = installments.slice(0, 1);
+      } else if (
+        attempts.length < REDSYS_AUTO_CHARGE_MAX_ATTEMPTS &&
+        !attempts.some((a) => a.status === 'paid')
+      ) {
+        // Aún le quedan intentos (o el cobro automático no ha pasado todavía).
+        collecting = 'redsys_retrying';
+      }
+    }
+    const notImpagoAmount = round2c(notImpago.reduce((s, x) => s + x.amount, 0));
+    overdue = {
+      since,
+      days: Math.max(0, Math.floor((now.getTime() - since.getTime()) / DAY_MS)),
+      periods,
+      periodMonths,
+      periodGross,
+      periodAmount: installments[0]!.amount,
+      installments,
+      amount,
+      pendingAmount: round2c(Math.max(0, amount - notImpagoAmount)),
+      collecting,
+      sepaBounced:
+        bounced.length > 0 &&
+        [...(input.sepa?.items ?? [])].sort(
+          (a, b) => b.periodCovered.getTime() - a.periodCovered.getTime(),
+        )[0]?.itemStatus === 'bounced',
+      redsysAttempts: attempts.length,
+    };
+  }
+
+  // ---- próxima cuota
+  let nextCharge: SubscriptionDue['nextCharge'] = null;
+  if (charging && periodGross > 0) {
+    const date = input.currentPeriodEnd;
+    const goingAway = cancelAt != null && cancelAt.getTime() <= date.getTime();
+    if (!goingAway) {
+      const discount = discountAt(owedPeriods);
+      const lines =
+        discount > 0
+          ? [...periodLines, { label: `Cupón ${coupon!.code}`, amount: -discount }]
+          : periodLines;
+      nextCharge = { date, lines, total: round2c(periodGross - discount) };
+    }
+  }
+
+  // ---- extras que se cobran aparte (pago a mano)
+  const addons: AddonDue[] = [];
+  if (method !== 'sepa' && method !== 'redsys') {
+    for (const a of input.addons) {
+      if (a.suspendedAt || a.isSystem || a.billingMode === 'stripe') continue;
+      const monthly = amountToCharge(Number(a.priceMonthly) * a.quantity, pricing);
+      let addonOverdue: AddonDue['overdue'] = null;
+      if (charging && a.nextChargeAt && monthly > 0) {
+        // Un extra contratado en la prueba no se cobra hasta que paga el plan.
+        const trialEnd = input.tenant.trialEndedAt;
+        const since =
+          trialEnd && a.nextChargeAt.getTime() < trialEnd.getTime() ? trialEnd : a.nextChargeAt;
+        if (since.getTime() <= now.getTime()) {
+          const periods = periodsOwed(since, now, 1, false);
+          addonOverdue = {
+            since,
+            days: Math.max(0, Math.floor((now.getTime() - since.getTime()) / DAY_MS)),
+            periods,
+            amount: round2c(monthly * periods),
+          };
+        }
+      }
+      addons.push({
+        id: a.id,
+        name: a.name,
+        monthly,
+        nextChargeAt: a.nextChargeAt,
+        overdue: addonOverdue,
+      });
+    }
+  }
+
+  const pendingTotal = round2c(
+    (overdue?.pendingAmount ?? 0) + addons.reduce((s, a) => s + (a.overdue?.amount ?? 0), 0),
+  );
+  return {
+    cycle,
+    periodMonths,
+    charging,
+    periodLines,
+    periodGross,
+    coupon: coupon
+      ? {
+          code: coupon.code,
+          couponId: coupon.couponId,
+          remainingPeriods: coupon.remainingPeriods,
+          discountPerPeriod: couponDiscount(coupon, periodGross),
+        }
+      : null,
+    nextCharge,
+    cancelAt,
+    overdue,
+    addons,
+    pendingTotal,
+  };
+}
+
+/**
+ * Lo que se cobra por `count` cuotas seguidas desde la primera sin pagar (con
+ * el cupón en las que le queden). Lo usan el pago con tarjeta (Redsys) y la
+ * remesa SEPA para cobrar lo mismo que dice el panel.
+ */
+export function chargeForPeriods(
+  due: SubscriptionDue,
+  count: number,
+): { gross: number; discount: number; total: number; couponPeriods: number } {
+  const n = Math.max(1, Math.floor(count));
+  const gross = round2c(due.periodGross * n);
+  const couponPeriods = due.coupon ? Math.min(n, due.coupon.remainingPeriods ?? n) : 0;
+  const discount = due.coupon ? round2c(due.coupon.discountPerPeriod * couponPeriods) : 0;
+  return { gross, discount, total: round2c(gross - discount), couponPeriods };
+}

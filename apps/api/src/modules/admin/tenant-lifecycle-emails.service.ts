@@ -7,6 +7,7 @@ import {
   EXPIRED_READ_ONLY_DAYS,
   EXTRA_UNITS_ADDON_SLUG,
   extraUnitsFor,
+  platformEmailShell,
   SUSPENSION_NOTICE_DAYS,
   SUSPENSION_WEB_OFFLINE_DAYS,
   suspensionDays,
@@ -22,7 +23,9 @@ import { tenantPublicUrl } from '../../common/tenant-web-origin';
 import { AuditService } from '../auth/audit.service';
 import { AuthService, TENANT_OWNER_VERIFIED } from '../auth/auth.service';
 import { billableUnits } from '../billing-saas/billable-units';
+import { isClaimable } from '../billing-saas/platform-dunning-schedule';
 import { amountToCharge, platformPricing } from '../billing-saas/platform-pricing';
+import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
@@ -55,6 +58,12 @@ function renderEmail(body: string): { html: string; text: string } {
   const safe = escapeHtml(body).replace(/\n/g, '<br>');
   const html = `<div style="font-family:system-ui,-apple-system,sans-serif;font-size:14px;color:#111;line-height:1.6">${safe}</div>`;
   return { html, text: body };
+}
+
+/** Igual, dentro del marco con la marca de TrasterOS (avisos de cobro y suspensión). */
+function renderBrandedEmail(body: string): { html: string; text: string } {
+  const safe = escapeHtml(body).replace(/\n/g, '<br>');
+  return { html: platformEmailShell(safe), text: body };
 }
 
 interface Counts {
@@ -363,40 +372,117 @@ export class TenantLifecycleEmailsService {
    */
   async suspendLongReadOnly(now = new Date()): Promise<number> {
     const cutoff = new Date(now.getTime() - EXPIRED_READ_ONLY_DAYS * DAY_MS);
+    const billing = await this.admin.platformBillingSettings.findFirst({
+      select: { ownTenantId: true },
+    });
     const subs = await this.admin.tenantSubscription.findMany({
       where: {
         status: 'expired',
         currentPeriodEnd: { lt: cutoff },
         tenant: { status: 'active', deletedAt: null, billingExempt: false },
+        // El negocio propio de la plataforma (emite las facturas) nunca.
+        ...(billing?.ownTenantId ? { tenantId: { not: billing.ownTenantId } } : {}),
       },
-      select: { tenantId: true },
+      select: { tenantId: true, billingMode: true, tenant: { select: { name: true } } },
       take: 500,
     });
+    if (subs.length === 0) return 0;
+    // Ya está pagando: orden de domiciliación firmada (la remesa aún no se ha
+    // presentado o está en el banco) o un cobro con tarjeta en curso. Eso no
+    // es seguir sin pagar: no se suspende (se avisa al super admin).
+    const ids = subs.map((s) => s.tenantId);
+    const [mandates, inBank, charging] = await Promise.all([
+      this.admin.platformSepaMandate.findMany({
+        where: { tenantId: { in: ids }, status: 'active', signatureStatus: { not: 'pending' } },
+        select: { tenantId: true },
+      }),
+      this.admin.platformSepaRemittanceItem.findMany({
+        where: {
+          tenantId: { in: ids },
+          itemStatus: 'pending',
+          remittance: { status: { not: 'cancelled' } },
+        },
+        select: { tenantId: true },
+      }),
+      this.admin.platformRedsysOrder.findMany({
+        where: {
+          tenantId: { in: ids },
+          status: 'charging',
+          createdAt: { gte: new Date(now.getTime() - 2 * DAY_MS) },
+        },
+        select: { tenantId: true },
+      }),
+    ]);
+    const paying = new Set([...mandates, ...inBank, ...charging].map((r) => r.tenantId));
     let suspended = 0;
     for (const s of subs) {
-      const { count } = await this.admin.tenant.updateMany({
-        where: { id: s.tenantId, status: 'active', deletedAt: null },
-        data: { status: 'suspended', churnReason: 'nonpayment', canceledAt: now },
-      });
-      if (count === 0) continue;
-      suspended += 1;
-      await this.audit
-        .write({
-          tenantId: s.tenantId,
-          userId: null,
-          action: 'tenant.read_only_suspended',
-          entityType: 'Tenant',
-          entityId: s.tenantId,
-          changes: { days: EXPIRED_READ_ONLY_DAYS },
-          ipAddress: null,
-          userAgent: null,
-        })
-        .catch(() => undefined);
+      try {
+        if (paying.has(s.tenantId)) {
+          await this.notifyReadOnlyPaying(s.tenantId, s.tenant.name, now);
+          continue;
+        }
+        const { count } = await this.admin.tenant.updateMany({
+          where: { id: s.tenantId, status: 'active', deletedAt: null },
+          data: { status: 'suspended', churnReason: 'nonpayment', canceledAt: now },
+        });
+        if (count === 0) continue;
+        suspended += 1;
+        await this.audit
+          .write({
+            tenantId: s.tenantId,
+            userId: null,
+            action: 'tenant.read_only_suspended',
+            entityType: 'Tenant',
+            entityId: s.tenantId,
+            changes: { days: EXPIRED_READ_ONLY_DAYS },
+            ipAddress: null,
+            userAgent: null,
+          })
+          .catch(() => undefined);
+        await this.admin.superAdminNotification
+          .create({
+            data: {
+              type: 'platform_dunning.suspended',
+              title: `${s.tenant.name} suspendido: ${EXPIRED_READ_ONLY_DAYS} días en solo lectura sin pagar`,
+              body: 'Terminó la prueba (o el plan gratuito) y no ha elegido cómo pagar.',
+              link: `/admin/tenants/${s.tenantId}?tab=payments`,
+            },
+          })
+          .catch(() => undefined);
+      } catch (err) {
+        this.logger.error(
+          `tenant-lifecycle: no se ha podido revisar el solo lectura de ${s.tenantId}: ${(err as Error).message}`,
+        );
+      }
     }
     if (suspended > 0) {
       this.logger.log(`tenant-lifecycle: ${suspended} cuentas en solo lectura suspendidas`);
     }
     return suspended;
+  }
+
+  /** Solo lectura que ya está pagando por domiciliación o tarjeta: aviso al super admin (uno por semana). */
+  private async notifyReadOnlyPaying(tenantId: string, name: string, now: Date): Promise<void> {
+    const link = `/admin/tenants/${tenantId}?tab=payments`;
+    const already = await this.admin.superAdminNotification.findFirst({
+      where: {
+        type: 'platform_sepa.read_only_paying',
+        link,
+        createdAt: { gte: new Date(now.getTime() - 7 * DAY_MS) },
+      },
+      select: { id: true },
+    });
+    if (already) return;
+    await this.admin.superAdminNotification
+      .create({
+        data: {
+          type: 'platform_sepa.read_only_paying',
+          title: `${name} sigue en solo lectura con el cobro en marcha`,
+          body: `Lleva más de ${EXPIRED_READ_ONLY_DAYS} días en solo lectura, pero tiene la orden de domiciliación firmada o un cobro en curso: no se suspende. Presenta o confirma su remesa.`,
+          link,
+        },
+      })
+      .catch(() => undefined);
   }
 
   /**
@@ -453,7 +539,14 @@ export class TenantLifecycleEmailsService {
    */
   async runSuspensionNotices(now = new Date()): Promise<number> {
     const tenants = await this.admin.tenant.findMany({
-      where: { deletedAt: null, billingExempt: false, status: 'suspended' },
+      // Solo a quien se suspendió por impago: a una suspensión a mano por otro
+      // motivo no se le dice que es por un pago ni que pagando vuelve.
+      where: {
+        deletedAt: null,
+        billingExempt: false,
+        status: 'suspended',
+        churnReason: 'nonpayment',
+      },
       select: { id: true, name: true, canceledAt: true, updatedAt: true },
       take: 500,
     });
@@ -469,9 +562,14 @@ export class TenantLifecycleEmailsService {
         select: { id: true },
       });
       if (sent) continue;
-      const held = await this.heldAmount(t.id);
-      if (await this.dispatch(t.id, type, this.suspensionTemplate(t.name, milestone, held))) {
-        count += 1;
+      try {
+        const held = await this.heldAmount(t.id);
+        const tmpl = this.suspensionTemplate(t.name, milestone, held);
+        if (await this.dispatch(t.id, type, tmpl, { withBillingEmail: true })) count += 1;
+      } catch (err) {
+        this.logger.error(
+          `tenant-lifecycle: aviso de suspensión de ${t.id}: ${(err as Error).message}`,
+        );
       }
     }
     return count;
@@ -535,7 +633,7 @@ export class TenantLifecycleEmailsService {
       ``,
       `El equipo de TrasterOS`,
     ];
-    return { subject, ...renderEmail(lines.join('\n')) };
+    return { subject, ...renderBrandedEmail(lines.join('\n')) };
   }
 
   /**
@@ -1027,20 +1125,51 @@ export class TenantLifecycleEmailsService {
     return count;
   }
 
-  /** Aviso de pago fallido a suscripciones `past_due`, una vez por episodio. */
-  private async runPastDue(): Promise<number> {
-    const tenants = await this.admin.tenant.findMany({
-      where: {
-        deletedAt: null,
-        billingExempt: false,
-        subscription: { status: 'past_due' },
-        tenantLifecycleEmails: { none: { type: 'past_due' } },
-      },
-      select: { id: true, name: true },
+  /**
+   * Aviso de pago fallido, una vez por impago (cada periodo impagado es uno).
+   * Solo si los recordatorios de impago están apagados: si están activados,
+   * los avisos de pago los mandan ellos (antes llegaban los dos). Solo a
+   * quien debe de verdad (la deuda única), operando y sin pedir la baja.
+   */
+  private async runPastDue(now = new Date()): Promise<number> {
+    const dunning = await this.admin.platformDunningSettings.findFirst({
+      select: { enabled: true },
     });
+    if (dunning?.enabled) return 0;
+    const billing = await this.admin.platformBillingSettings.findFirst({
+      select: { ownTenantId: true },
+    });
+    const rows = await this.admin.tenantSubscription.findMany({
+      where: {
+        status: 'past_due',
+        plan: { priceMonthly: { gt: 0 } },
+        tenant: { deletedAt: null, billingExempt: false, status: 'active' },
+        ...(billing?.ownTenantId ? { tenantId: { not: billing.ownTenantId } } : {}),
+      },
+      include: DUE_SUBSCRIPTION_INCLUDE,
+    });
+    if (rows.length === 0) return 0;
+    const { dues } = await computeDues(this.admin, rows, now);
     let count = 0;
-    for (const t of tenants) {
-      if (await this.dispatch(t.id, 'past_due', await this.pastDueTemplate(t.name))) count += 1;
+    for (const r of rows) {
+      try {
+        const due = dues.get(r.tenantId);
+        if (!due || !isClaimable(r, due)) continue;
+        const type = `past_due:${r.currentPeriodEnd.toISOString().slice(0, 10)}`;
+        // El aviso antiguo era «una vez en la vida»: si ya salió en este
+        // impago, no se repite al desplegar.
+        const legacy = await this.admin.tenantLifecycleEmail.findFirst({
+          where: { tenantId: r.tenantId, type: 'past_due', sentAt: { gte: due.overdue!.since } },
+          select: { id: true },
+        });
+        if (legacy) continue;
+        const tmpl = await this.pastDueTemplate(r.tenant.name);
+        if (await this.dispatch(r.tenantId, type, tmpl, { withBillingEmail: true })) count += 1;
+      } catch (err) {
+        this.logger.error(
+          `tenant-lifecycle: aviso de pago de ${r.tenantId}: ${(err as Error).message}`,
+        );
+      }
     }
     return count;
   }
@@ -1056,9 +1185,9 @@ export class TenantLifecycleEmailsService {
     tenantId: string,
     type: string,
     tmpl: EmailTemplate,
-    opts: { verifiedOnly?: boolean; sender?: EmailSenderOverride } = {},
+    opts: { verifiedOnly?: boolean; sender?: EmailSenderOverride; withBillingEmail?: boolean } = {},
   ): Promise<boolean> {
-    const recipients = await this.recipientsFor(tenantId, opts.verifiedOnly);
+    const recipients = await this.recipientsFor(tenantId, opts.verifiedOnly, opts.withBillingEmail);
     if (recipients.length === 0) return false;
     // Los correos de la prueba de un cliente de un comercial salen a su nombre.
     const sender = opts.sender ?? (await this.repSender(tenantId, type));
@@ -1117,13 +1246,19 @@ export class TenantLifecycleEmailsService {
    * Emails de destino de un tenant: owners verificados activos o billingEmail.
    * Lo que invita a usar el panel (`verifiedOnly`) solo va a quien puede entrar.
    */
-  private async recipientsFor(tenantId: string, verifiedOnly = false): Promise<string[]> {
+  private async recipientsFor(
+    tenantId: string,
+    verifiedOnly = false,
+    withBillingEmail = false,
+  ): Promise<string[]> {
     const owners = await this.admin.user.findMany({
       where: { tenantId, role: 'owner', isActive: true, emailVerifiedAt: { not: null } },
       select: { email: true },
     });
     const emails = new Set(owners.map((o) => o.email.toLowerCase()));
-    if (emails.size === 0 && !verifiedOnly) {
+    // Los avisos de pago van también al email de facturación (los mismos
+    // destinatarios que los recordatorios de impago).
+    if ((emails.size === 0 && !verifiedOnly) || withBillingEmail) {
       const tenant = await this.admin.tenant.findUnique({
         where: { id: tenantId },
         select: { billingEmail: true },
@@ -1189,7 +1324,8 @@ function lifecycleKind(
   if (type.startsWith('addon_offer') || type.startsWith('quote_offer')) return 'admin_message';
   if (type.startsWith('activation_')) return 'welcome';
   if (type === 'welcome') return 'welcome';
-  if (type === 'past_due') return 'payment_pending';
+  if (type === 'past_due' || type.startsWith('past_due:')) return 'payment_pending';
+  if (type.startsWith('suspension_')) return 'payment_pending';
   if (type.startsWith('feature_trial')) return 'trial_ending';
   return 'trial_ending';
 }

@@ -151,7 +151,11 @@ export class AdminTodayExtrasService {
       where: {
         status: 'issued',
         issuedAt: { gte: new Date(now.getTime() - 90 * DAY) },
-        OR: [{ tenantTaxId: null }, { tenantAddress: null }],
+        // Solo las que se pueden corregir (un abono no se rectifica).
+        AND: [
+          { OR: [{ tenantTaxId: null }, { tenantAddress: null }] },
+          { OR: [{ invoiceType: 'F1' }, { correctionMethod: 'substitution' }] },
+        ],
         tenant: { deletedAt: null, status: { not: 'cancelled' } },
       },
       _count: { _all: true },

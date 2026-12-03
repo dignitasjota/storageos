@@ -1,14 +1,48 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-import { formatDateLong } from '../../common/format';
+import { CryptoService } from '../../common/crypto/crypto.service';
+import { formatDateLong, formatEurGrouped as formatEur } from '../../common/format';
+import { isUniqueViolation } from '../../common/prisma-errors';
+import { AuditService } from '../auth/audit.service';
+import { formatIban } from '../customer-emails/customer-emails.templates';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
 
-import { periodsOwed, subscriptionDueDate } from './platform-due';
-import { dunningMessage } from './platform-dunning-message';
-import { amountToCharge, platformPricing } from './platform-pricing';
+import {
+  dunningMessage,
+  sepaBounceMessage,
+  type DunningMessageKind,
+  type DunningPaymentOptions,
+} from './platform-dunning-message';
+import {
+  DUNNING_MARK_ALERT,
+  DUNNING_MARK_MANUAL,
+  MANUAL_REMINDER_COOLDOWN_MS,
+  dunningPlanFor,
+  isBeingCollected,
+  isClaimable,
+  isGoingAway,
+  loadDunningState,
+  madridDayIndex,
+  type DunningPlan,
+  type DunningStep,
+} from './platform-dunning-schedule';
+import { SaasAddonsService } from './saas-addons.service';
+import {
+  DUE_SUBSCRIPTION_INCLUDE,
+  computeDues,
+  type DueContext,
+  type DueSubscriptionRow,
+} from './subscription-due.loader';
 
+import type { SubscriptionDue } from './platform-due';
 import type { Env } from '../../config/env.schema';
 import type {
   DunningRunResultDto,
@@ -23,13 +57,36 @@ const MODE_LABEL: Record<string, string> = {
   manual: 'pago a mano',
 };
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Un cobro automático de Redsys sin respuesta se da por en curso este tiempo. */
-const REDSYS_IN_FLIGHT_MS = 48 * 60 * 60 * 1000;
+/** IBAN del acreedor SEPA de la plataforma (el de las transferencias). */
+const CREDITOR_AAD = 'platform-sepa-settings';
+/** Cuotas domiciliadas esperando remesa: se avisa al super admin a partir de estos días. */
+const SEPA_AWAITING_ALERT_DAYS = 3;
+
+interface DunningSettings {
+  enabled: boolean;
+  reminder1Days: number;
+  reminder2Days: number;
+  suspendDays: number;
+  enabledAt: Date | null;
+}
+
+interface SendOutcome {
+  /** Direcciones a las que ha llegado. */
+  delivered: number;
+  recipients: number;
+  /** Por qué no ha llegado (si no ha llegado a todas). */
+  problem: string | null;
+}
+
+type StepOutcome = 'skipped' | 'reminded' | 'undelivered' | 'suspended';
 
 /**
- * Dunning del SaaS: cobra a los tenants morosos de la suscripción. Detecta las
- * suscripciones `past_due`, envía recordatorios escalados por email y suspende
- * el tenant tras N días de impago. Idempotente por ciclo (period_end).
+ * Recordatorios de impago de la suscripción (lo que cobra TrasterOS a sus
+ * tenants). La deuda la decide la definición única (`computeSubscriptionDue`):
+ * solo se reclama lo que es impago de verdad (no lo que está en el banco, ni
+ * lo que espera remesa con el mandato firmado, ni un cobro de tarjeta con
+ * reintentos), y nunca a quien está de baja, anonimizado, exento o en prueba.
+ * El calendario de los pasos lo decide `planDunning` (un paso por día).
  */
 @Injectable()
 export class PlatformDunningService {
@@ -40,92 +97,200 @@ export class PlatformDunningService {
     private readonly admin: PrismaAdminService,
     private readonly email: EmailService,
     config: ConfigService<Env, true>,
+    private readonly crypto: CryptoService,
+    private readonly audit: AuditService,
+    private readonly addons: SaasAddonsService,
   ) {
-    this.webBaseUrl = config.get('WEB_BASE_URL', { infer: true });
+    this.webBaseUrl = config.get('WEB_BASE_URL', { infer: true }).replace(/\/+$/, '');
+  }
+
+  // ------------------------------------------------------------- ajustes
+
+  private async loadSettings(): Promise<DunningSettings> {
+    let row = await this.admin.platformDunningSettings.findFirst();
+    if (!row) {
+      // Un único registro (índice único): si otra lectura lo crea a la vez, se usa ese.
+      row = await this.admin.platformDunningSettings.create({ data: {} }).catch(async (err) => {
+        if (!isUniqueViolation(err)) throw err;
+        return this.admin.platformDunningSettings.findFirstOrThrow();
+      });
+    }
+    return {
+      enabled: row.enabled,
+      reminder1Days: row.reminder1Days,
+      reminder2Days: row.reminder2Days,
+      suspendDays: row.suspendDays,
+      enabledAt: row.enabledAt,
+    };
+  }
+
+  private toDto(s: DunningSettings): PlatformDunningSettingsDto {
+    return {
+      enabled: s.enabled,
+      reminder1Days: s.reminder1Days,
+      reminder2Days: s.reminder2Days,
+      suspendDays: s.suspendDays,
+      enabledAt: s.enabledAt?.toISOString() ?? null,
+    };
   }
 
   async getSettings(): Promise<PlatformDunningSettingsDto> {
-    let row = await this.admin.platformDunningSettings.findFirst();
-    row ??= await this.admin.platformDunningSettings.create({ data: {} });
-    return {
-      enabled: row.enabled,
-      reminder1Days: row.reminder1Days,
-      reminder2Days: row.reminder2Days,
-      suspendDays: row.suspendDays,
-    };
+    return this.toDto(await this.loadSettings());
   }
 
+  /**
+   * Guarda lo que llega (lo que no llega se queda como estaba). Los días van
+   * estrictamente en orden. Al activarlo, los impagos que ya existían cuentan
+   * desde hoy: empiezan por el primer recordatorio.
+   */
   async updateSettings(
     input: UpdatePlatformDunningSettingsInput,
   ): Promise<PlatformDunningSettingsDto> {
-    const existing = await this.admin.platformDunningSettings.findFirst();
-    const data = {
-      enabled: input.enabled,
-      reminder1Days: input.reminder1Days,
-      reminder2Days: input.reminder2Days,
-      suspendDays: input.suspendDays,
+    const current = await this.loadSettings();
+    const next = {
+      enabled: input.enabled ?? current.enabled,
+      reminder1Days: input.reminder1Days ?? current.reminder1Days,
+      reminder2Days: input.reminder2Days ?? current.reminder2Days,
+      suspendDays: input.suspendDays ?? current.suspendDays,
     };
-    const row = existing
-      ? await this.admin.platformDunningSettings.update({ where: { id: existing.id }, data })
-      : await this.admin.platformDunningSettings.create({ data });
+    if (next.reminder1Days >= next.reminder2Days) {
+      throw new BadRequestException({
+        code: 'invalid_dunning_order',
+        message: 'El segundo recordatorio tiene que ir al menos un día después del primero.',
+      });
+    }
+    if (next.reminder2Days >= next.suspendDays) {
+      throw new BadRequestException({
+        code: 'invalid_dunning_order',
+        message: 'La suspensión tiene que ir al menos un día después del segundo recordatorio.',
+      });
+    }
+    const enabledAt =
+      next.enabled && !current.enabled ? new Date() : next.enabled ? current.enabledAt : null;
+    // `loadSettings` ya ha dejado el registro creado.
+    await this.admin.platformDunningSettings.updateMany({ data: { ...next, enabledAt } });
+    return this.toDto({ ...next, enabledAt });
+  }
+
+  // ------------------------------------------------------------- tarea diaria
+
+  /**
+   * Lo que hace la tarea diaria (y «Ejecutar ahora»): marca los impagos, avisa
+   * al super admin, escala y suspende los extras impagados. Cada parte va por
+   * su lado: si una falla, las demás siguen.
+   */
+  async runDaily(now = new Date()): Promise<DunningRunResultDto> {
+    let failedParts = 0;
+    const part = async <T>(name: string, fn: () => Promise<T>, fallback: T): Promise<T> => {
+      try {
+        return await fn();
+      } catch (err) {
+        failedParts += 1;
+        this.logger.error(`Recordatorios de impago (${name}): ${(err as Error).message}`);
+        return fallback;
+      }
+    };
+    const markedPastDue = await part('marcar impagos', () => this.markLapsedManualPastDue(now), 0);
+    await part('avisos', () => this.notifyBillingAlerts(now), { pastDue: 0, misconfigured: 0 });
+    const run = await part<DunningRunResultDto>('escalado', () => this.run(now), {
+      evaluated: 0,
+      reminders: 0,
+      suspended: 0,
+    });
+    const addonsSuspended = await part(
+      'extras',
+      () => this.addons.suspendLapsedManualAddons(now),
+      0,
+    );
+    const enabled = run.enabled ?? (await this.loadSettings()).enabled;
     return {
-      enabled: row.enabled,
-      reminder1Days: row.reminder1Days,
-      reminder2Days: row.reminder2Days,
-      suspendDays: row.suspendDays,
+      ...run,
+      enabled,
+      markedPastDue,
+      addonsSuspended,
+      failed: (run.failed ?? 0) + failedParts,
     };
   }
 
+  private async ownTenantId(): Promise<string | null> {
+    const s = await this.admin.platformBillingSettings.findFirst({ select: { ownTenantId: true } });
+    return s?.ownTenantId ?? null;
+  }
+
   /**
-   * Enforcement de pagos MANUALES (sin Stripe): marca `past_due` las suscripciones
-   * de un plan de pago cuyo periodo ya venció y siguen `active`. Con Stripe el
-   * `past_due` lo pone el webhook; los manuales no tienen webhook, así que sin
-   * esto un moroso manual seguiría operando indefinidamente. Se ejecuta SIEMPRE
-   * (aunque el dunning escalado esté desactivado) para que al tenant le aparezca
-   * el banner de impago desde el primer día. Excluye exentos, `free` y bajas.
-   *
-   * `updateMany` no filtra por relaciones → resolvemos ids con `findMany` primero.
+   * Cuotas vencidas sin Stripe → «pago pendiente» (el banner del tenant), solo
+   * si son impago de verdad: no lo que está en el banco, ni lo que espera
+   * remesa con el mandato firmado, ni un cobro de tarjeta con reintentos, ni
+   * de quien pidió la baja. Lo que se marcó antes y ahora se está cobrando
+   * vuelve a estar al día. Se ejecuta siempre (aunque el escalado esté
+   * apagado). El negocio propio de la plataforma no se toca.
    */
   async markLapsedManualPastDue(now = new Date()): Promise<number> {
-    const lapsed = await this.admin.tenantSubscription.findMany({
+    const own = await this.ownTenantId();
+    const rows = await this.admin.tenantSubscription.findMany({
       where: {
-        status: 'active',
-        stripeSubscriptionId: null, // pago manual (transferencia/efectivo)
+        billingMode: { not: 'stripe' },
         currentPeriodEnd: { lt: now },
-        plan: { priceMonthly: { gt: 0 } }, // planes de pago (free no se cobra)
-        tenant: { deletedAt: null, billingExempt: false, status: { not: 'suspended' } },
+        status: { in: ['active', 'past_due'] },
+        plan: { priceMonthly: { gt: 0 } },
+        tenant: { deletedAt: null, billingExempt: false, status: 'active' },
       },
-      select: { id: true, tenantId: true, billingMode: true },
+      include: DUE_SUBSCRIPTION_INCLUDE,
     });
-    if (lapsed.length === 0) return 0;
-    // Domiciliación SEPA con el adeudo ya en una remesa: el cobro está en el
-    // banco (se confirma al liquidarse), no es un impago.
-    const inFlight = await this.tenantsWithChargeInFlight(lapsed, now);
-    const due = lapsed.filter((s) => !inFlight.has(s.tenantId));
-    if (due.length === 0) return 0;
-    await this.admin.tenantSubscription.updateMany({
-      where: { id: { in: due.map((s) => s.id) } },
+    if (rows.length === 0) return 0;
+    const { dues } = await computeDues(this.admin, rows, now);
+    const toPastDue: string[] = [];
+    const backToActive: string[] = [];
+    for (const r of rows) {
+      if (r.tenantId === own) continue;
+      const due = dues.get(r.tenantId);
+      if (!due) continue;
+      if (r.status === 'active' && isClaimable(r, due)) toPastDue.push(r.id);
+      // Se marcó antes y ahora se está cobrando (adeudo en el banco, esperando
+      // remesa con el mandato firmado o tarjeta con reintentos): no es impago.
+      if (r.status === 'past_due' && due.overdue && isBeingCollected(due.overdue)) {
+        backToActive.push(r.id);
+      }
+    }
+    if (backToActive.length > 0) {
+      await this.admin.tenantSubscription.updateMany({
+        where: { id: { in: backToActive }, status: 'past_due', billingMode: { not: 'stripe' } },
+        data: { status: 'active' },
+      });
+    }
+    if (toPastDue.length === 0) return 0;
+    // Vuelve a comprobar estado y fecha: un pago que entre mientras tanto gana.
+    const { count } = await this.admin.tenantSubscription.updateMany({
+      where: { id: { in: toPastDue }, status: 'active', currentPeriodEnd: { lt: now } },
       data: { status: 'past_due' },
     });
-    this.logger.log(`Enforcement manual: ${due.length} suscripciones a past_due por impago`);
-    return due.length;
+    if (count > 0) {
+      this.logger.log(`Recordatorios de impago: ${count} cuotas pasan a pago pendiente`);
+    }
+    return count;
   }
 
   /**
-   * Avisos al super admin (una vez por impago o cada 30 días):
-   * - un tenant pasa a «pago pendiente» (por cualquier forma de cobro);
+   * Avisos al super admin:
+   * - un tenant pasa a «pago pendiente» (una vez por periodo impagado);
+   * - cuotas domiciliadas que llevan días esperando a que se presente la
+   *   remesa (resumen, como mucho uno por semana);
    * - una cuenta exenta o anonimizada sigue domiciliada o con la tarjeta
    *   guardada (no se le cobra, pero conviene pasarla a pago a mano).
    */
   async notifyBillingAlerts(now = new Date()): Promise<{ pastDue: number; misconfigured: number }> {
-    const [pastDue, misconfigured] = await Promise.all([
+    const own = await this.ownTenantId();
+    const [rows, misconfigured] = await Promise.all([
       this.admin.tenantSubscription.findMany({
         where: {
-          status: 'past_due',
+          OR: [
+            { status: 'past_due' },
+            { status: 'active', billingMode: 'sepa', currentPeriodEnd: { lt: now } },
+          ],
           plan: { priceMonthly: { gt: 0 } },
-          tenant: { deletedAt: null, billingExempt: false },
+          tenant: { deletedAt: null, billingExempt: false, status: 'active' },
         },
-        include: { tenant: { select: { name: true } } },
+        include: DUE_SUBSCRIPTION_INCLUDE,
       }),
       this.admin.tenantSubscription.findMany({
         where: {
@@ -135,24 +300,63 @@ export class PlatformDunningService {
         include: { tenant: { select: { name: true, billingExempt: true, deletedAt: true } } },
       }),
     ]);
+    const { dues } = await computeDues(this.admin, rows, now);
     let pastDueSent = 0;
-    for (const sub of pastDue) {
-      const since = subscriptionDueDate(sub);
-      const link = `/admin/tenants/${sub.tenantId}?tab=payments`;
-      const already = await this.admin.superAdminNotification.findFirst({
-        where: { type: 'platform_billing.past_due', link, createdAt: { gte: since } },
-        select: { id: true },
-      });
-      if (already) continue;
+    const awaiting: { name: string; days: number }[] = [];
+    for (const sub of rows) {
+      if (sub.tenantId === own) continue;
+      const due = dues.get(sub.tenantId);
+      const o = due?.overdue;
+      if (!due || !o) continue;
+      if (o.collecting === 'sepa_awaiting_remittance' && o.days >= SEPA_AWAITING_ALERT_DAYS) {
+        awaiting.push({ name: sub.tenant.name, days: o.days });
+      }
+      if (sub.status !== 'past_due' || !isClaimable(sub, due)) continue;
+      // Una vez por periodo impagado (la marca vive con los pasos del escalado:
+      // al pagar o anular un pago cambia el periodo y vuelve a avisar). Con
+      // Stripe la fecha «desde» puede ser futura y antes se avisaba cada día.
+      try {
+        await this.admin.platformDunningEvent.create({
+          data: {
+            tenantId: sub.tenantId,
+            step: DUNNING_MARK_ALERT,
+            periodEnd: sub.currentPeriodEnd,
+          },
+        });
+      } catch (err) {
+        if (isUniqueViolation(err)) continue;
+        throw err;
+      }
       await this.admin.superAdminNotification.create({
         data: {
           type: 'platform_billing.past_due',
           title: `${sub.tenant.name} tiene la cuota pendiente de pago`,
-          body: `Desde el ${formatDateLong(since)} (${MODE_LABEL[sub.billingMode] ?? sub.billingMode}).`,
-          link,
+          body: `${formatEur(o.pendingAmount)} desde el ${formatDateLong(o.since)} (${MODE_LABEL[sub.billingMode] ?? sub.billingMode}).`,
+          link: `/admin/tenants/${sub.tenantId}?tab=payments`,
         },
       });
       pastDueSent += 1;
+    }
+    if (awaiting.length > 0) {
+      const weekAgo = new Date(now.getTime() - 7 * DAY_MS);
+      const already = await this.admin.superAdminNotification.findFirst({
+        where: { type: 'platform_sepa.awaiting_remittance', createdAt: { gte: weekAgo } },
+        select: { id: true },
+      });
+      if (!already) {
+        const oldest = Math.max(...awaiting.map((a) => a.days));
+        await this.admin.superAdminNotification.create({
+          data: {
+            type: 'platform_sepa.awaiting_remittance',
+            title:
+              awaiting.length === 1
+                ? `La cuota domiciliada de ${awaiting[0]!.name} espera remesa`
+                : `${awaiting.length} cuotas domiciliadas esperan remesa`,
+            body: `Tienen la orden de domiciliación firmada y no se ha presentado su remesa (la más antigua, hace ${oldest} días). No se les reclama hasta que el banco devuelva el adeudo.`,
+            link: '/admin/platform-sepa/remittances',
+          },
+        });
+      }
     }
     let miscSent = 0;
     const monthAgo = new Date(now.getTime() - 30 * DAY_MS);
@@ -178,126 +382,233 @@ export class PlatformDunningService {
   }
 
   /**
-   * Tenants con un cobro de la cuota en marcha: un adeudo SEPA en una remesa
-   * viva, o un cobro automático de Redsys cuya respuesta aún no ha llegado
-   * (lo aplica el aviso del banco). Mientras tanto no es un impago.
+   * Escalado: a cada tenant con un impago le toca como mucho un paso por día
+   * (recordatorio 1, recordatorio 2, suspensión), con los días de separación
+   * configurados entre uno y otro. Un recordatorio que no llega (sin dirección
+   * o bloqueada) no cuenta como dado: se avisa al super admin y no se avanza.
    */
-  private async tenantsWithChargeInFlight(
-    subs: { tenantId: string; billingMode: string }[],
-    now: Date,
-  ): Promise<Set<string>> {
-    const sepa = await this.tenantsWithPendingSepa(
-      subs.filter((s) => s.billingMode === 'sepa').map((s) => s.tenantId),
-    );
-    const redsysIds = subs.filter((s) => s.billingMode === 'redsys').map((s) => s.tenantId);
-    if (redsysIds.length === 0) return sepa;
-    const charging = await this.admin.platformRedsysOrder.findMany({
-      where: {
-        tenantId: { in: redsysIds },
-        status: 'charging',
-        createdAt: { gte: new Date(now.getTime() - REDSYS_IN_FLIGHT_MS) },
-      },
-      select: { tenantId: true },
-    });
-    for (const c of charging) sepa.add(c.tenantId);
-    return sepa;
-  }
-
-  /** Tenants con un adeudo SEPA de plataforma pendiente en una remesa viva. */
-  private async tenantsWithPendingSepa(tenantIds: string[]): Promise<Set<string>> {
-    if (tenantIds.length === 0) return new Set();
-    const items = await this.admin.platformSepaRemittanceItem.findMany({
-      where: {
-        tenantId: { in: tenantIds },
-        itemStatus: 'pending',
-        remittance: { status: { not: 'cancelled' } },
-      },
-      select: { tenantId: true },
-    });
-    return new Set(items.map((i) => i.tenantId));
-  }
-
-  /** Evalúa las suscripciones morosas y ejecuta los pasos que toquen. */
   async run(now = new Date()): Promise<DunningRunResultDto> {
-    const settings = await this.getSettings();
-    const result: DunningRunResultDto = { evaluated: 0, reminders: 0, suspended: 0 };
+    const settings = await this.loadSettings();
+    const result: DunningRunResultDto = {
+      enabled: settings.enabled,
+      evaluated: 0,
+      reminders: 0,
+      suspended: 0,
+      undelivered: 0,
+      failed: 0,
+    };
     if (!settings.enabled) return result;
-
-    // Solo tenants operando con un plan de pago: no se escala a quien está de
-    // baja, borrado, suspendido a mano (su motivo y fecha de baja se respetan),
-    // en prueba (su primer cobro de Stripe lo sigue reintentando Stripe) ni a
-    // quien se pasó a un plan gratis.
-    const subs = await this.admin.tenantSubscription.findMany({
+    const own = await this.ownTenantId();
+    const rows = await this.admin.tenantSubscription.findMany({
       where: {
         status: 'past_due',
         plan: { priceMonthly: { gt: 0 } },
         tenant: { billingExempt: false, deletedAt: null, status: 'active' },
       },
-      include: { plan: { select: { name: true } }, tenant: true },
+      include: DUE_SUBSCRIPTION_INCLUDE,
     });
-    // Con el cobro en marcha (adeudo en el banco o cobro de Redsys sin
-    // respuesta) no se recuerda ni se suspende mientras se resuelve.
-    const inFlight = await this.tenantsWithChargeInFlight(subs, now);
-
-    for (const sub of subs) {
-      if (inFlight.has(sub.tenantId)) continue;
-      // `currentPeriodEnd` YA incluye el crédito manual acumulado (lo suman tanto
-      // `recordManualPayment` como `syncSubscriptionFromStripe`); NO se vuelve a
-      // sumar aquí o el dunning tardaría el doble en actuar sobre morosos con
-      // histórico de pagos manuales.
-      const periodEnd = sub.currentPeriodEnd;
-      const daysOverdue = Math.floor((now.getTime() - subscriptionDueDate(sub).getTime()) / DAY_MS);
-      if (daysOverdue < 0) continue;
+    if (rows.length === 0) return result;
+    const { ctx, dues } = await computeDues(this.admin, rows, now);
+    const states = await loadDunningState(
+      this.admin,
+      rows.map((r) => r.tenantId),
+    );
+    const today = madridDayIndex(now);
+    for (const row of rows) {
+      if (row.tenantId === own) continue;
+      const due = dues.get(row.tenantId);
+      if (!due || !isClaimable(row, due)) continue;
       result.evaluated += 1;
-
-      const steps: { step: string; threshold: number; suspend?: boolean }[] = [
-        { step: 'reminder_1', threshold: settings.reminder1Days },
-        { step: 'reminder_2', threshold: settings.reminder2Days },
-        { step: 'suspend', threshold: settings.suspendDays, suspend: true },
-      ];
-
-      for (const s of steps) {
-        if (daysOverdue < s.threshold) continue;
-        // Idempotencia: no repetir el paso en este ciclo (tenant, step, periodEnd).
-        try {
-          await this.admin.platformDunningEvent.create({
-            data: { tenantId: sub.tenantId, step: s.step, periodEnd },
-          });
-        } catch {
-          continue; // ya ejecutado en este ciclo
+      try {
+        const state = states.get(row.tenantId);
+        const plan = dunningPlanFor(settings, row, due.overdue!, state, now);
+        if (!plan.next) continue;
+        // Un recordatorio al día como mucho (también si hoy se envió uno a mano).
+        if (
+          plan.next !== 'suspend' &&
+          state?.lastReminderAt &&
+          madridDayIndex(state.lastReminderAt) === today
+        ) {
+          continue;
         }
-
-        if (s.suspend) {
-          if (await this.suspend(sub.tenantId)) {
-            result.suspended += 1;
-            await this.notify(sub.tenantId, true, now).catch(() => 0);
-          }
-        } else {
-          result.reminders += 1;
-          await this.notify(sub.tenantId, false, now).catch(() => 0);
-        }
+        const outcome = await this.applyStep(row, due, ctx, plan, now);
+        if (outcome === 'reminded') result.reminders += 1;
+        if (outcome === 'suspended') result.suspended += 1;
+        if (outcome === 'undelivered') result.undelivered = (result.undelivered ?? 0) + 1;
+      } catch (err) {
+        result.failed = (result.failed ?? 0) + 1;
+        this.logger.error(
+          `Recordatorios de impago: fallo con el tenant ${row.tenantId}: ${(err as Error).message}`,
+        );
       }
     }
-    if (result.reminders || result.suspended) {
+    if (result.reminders || result.suspended || result.undelivered || result.failed) {
       this.logger.log(
-        `Dunning: ${result.reminders} recordatorios, ${result.suspended} suspensiones (de ${result.evaluated})`,
+        `Recordatorios de impago: ${result.reminders} recordatorios, ${result.suspended} suspensiones, ${result.undelivered} sin entregar, ${result.failed} fallos (de ${result.evaluated})`,
       );
     }
     return result;
   }
 
-  private async suspend(tenantId: string): Promise<boolean> {
-    // La suspensión es a nivel de tenant (el enum `SubscriptionStatus` no tiene
-    // 'suspended'); la suscripción se queda en `past_due`. Baja por impago → se
-    // registra el motivo para el reporte de churn por razón.
-    // Solo si sigue activo: no pisa una suspensión o una baja hechas a mano
-    // entre la lectura y este paso.
-    const { count } = await this.admin.tenant.updateMany({
-      where: { id: tenantId, status: 'active', deletedAt: null },
-      data: { status: 'suspended', churnReason: 'nonpayment', canceledAt: new Date() },
-    });
-    return count === 1;
+  /** Da un paso: lo reserva, comprueba que sigue debiendo y lo ejecuta. */
+  private async applyStep(
+    row: DueSubscriptionRow,
+    due: SubscriptionDue,
+    ctx: DueContext,
+    plan: DunningPlan,
+    now: Date,
+  ): Promise<StepOutcome> {
+    const step = plan.next as DunningStep;
+    const key = { tenantId: row.tenantId, step, periodEnd: row.currentPeriodEnd };
+    try {
+      await this.admin.platformDunningEvent.create({ data: { ...key, sentAt: now } });
+    } catch (err) {
+      if (isUniqueViolation(err)) return 'skipped';
+      throw err;
+    }
+    const release = () =>
+      this.admin.platformDunningEvent
+        .delete({ where: { tenantId_step_periodEnd: key } })
+        .catch(() => undefined);
+    let suspended = false;
+    try {
+      // Un pago, una baja o una suspensión a mano entre la lectura y ahora ganan.
+      const fresh = await this.admin.tenantSubscription.findUnique({
+        where: { tenantId: row.tenantId },
+        select: {
+          status: true,
+          currentPeriodEnd: true,
+          tenant: { select: { status: true, deletedAt: true } },
+        },
+      });
+      if (
+        !fresh ||
+        fresh.status !== 'past_due' ||
+        fresh.currentPeriodEnd.getTime() !== row.currentPeriodEnd.getTime() ||
+        fresh.tenant.status !== 'active' ||
+        fresh.tenant.deletedAt
+      ) {
+        await release();
+        return 'skipped';
+      }
+      if (step === 'suspend') {
+        suspended = await this.suspendForNonpayment(row.tenantId, now);
+        if (!suspended) {
+          await release();
+          return 'skipped';
+        }
+        const sent = await this.notify(row, due, ctx, 'suspended', null, now);
+        await this.afterSuspension(row, due, sent);
+        return 'suspended';
+      }
+      const sent = await this.notify(row, due, ctx, step, plan.suspendOn, now);
+      if (sent.delivered === 0) {
+        await release();
+        await this.alertUndelivered(row.tenantId, row.tenant.name, sent, now);
+        return 'undelivered';
+      }
+      return 'reminded';
+    } catch (err) {
+      // La suspensión ya hecha se queda; un recordatorio que no ha salido, no.
+      if (!suspended) await release();
+      throw err;
+    }
   }
+
+  /**
+   * Suspende por impago. En la misma transacción deja anotado el aviso del
+   * día de la suspensión de los correos de ciclo de vida: este correo ya lo
+   * es, así no le llegan dos distintos por lo mismo.
+   */
+  private async suspendForNonpayment(tenantId: string, at: Date): Promise<boolean> {
+    return this.admin.$transaction(async (tx) => {
+      const { count } = await tx.tenant.updateMany({
+        where: { id: tenantId, status: 'active', deletedAt: null },
+        data: { status: 'suspended', churnReason: 'nonpayment', canceledAt: at },
+      });
+      if (count !== 1) return false;
+      await tx.tenantLifecycleEmail.createMany({
+        data: [{ tenantId, type: `suspension_d0:${at.toISOString().slice(0, 10)}` }],
+        skipDuplicates: true,
+      });
+      return true;
+    });
+  }
+
+  /** Rastro y aviso al super admin de una suspensión automática. */
+  private async afterSuspension(
+    row: DueSubscriptionRow,
+    due: SubscriptionDue,
+    sent: SendOutcome,
+  ): Promise<void> {
+    const o = due.overdue!;
+    await this.audit
+      .write({
+        tenantId: row.tenantId,
+        userId: null,
+        action: 'tenant.dunning_suspended',
+        entityType: 'Tenant',
+        entityId: row.tenantId,
+        changes: {
+          reason: 'nonpayment',
+          since: o.since.toISOString(),
+          days: o.days,
+          amount: o.pendingAmount,
+          periodEnd: row.currentPeriodEnd.toISOString(),
+          emailDelivered: sent.delivered,
+        },
+        ipAddress: null,
+        userAgent: null,
+      })
+      .catch(() => undefined);
+    await this.admin.superAdminNotification
+      .create({
+        data: {
+          type: 'platform_dunning.suspended',
+          title: `${row.tenant.name} suspendido por impago`,
+          body:
+            `Debe ${formatEur(o.pendingAmount)} desde el ${formatDateLong(o.since)} (${o.days} días).` +
+            (sent.delivered === 0
+              ? ` El aviso no le ha llegado${sent.problem ? ` (${sent.problem})` : ''}.`
+              : ''),
+          link: `/admin/tenants/${row.tenantId}?tab=payments`,
+        },
+      })
+      .catch(() => undefined);
+  }
+
+  /** Un aviso de impago que no llega a nadie: el super admin tiene que saberlo. */
+  private async alertUndelivered(
+    tenantId: string,
+    tenantName: string,
+    sent: SendOutcome,
+    now: Date,
+  ): Promise<void> {
+    const noRecipient = sent.recipients === 0;
+    const type = noRecipient ? 'platform_dunning.no_recipient' : 'platform_dunning.undelivered';
+    const link = `/admin/tenants/${tenantId}?tab=payments`;
+    const already = await this.admin.superAdminNotification.findFirst({
+      where: { type, link, createdAt: { gte: new Date(now.getTime() - 7 * DAY_MS) } },
+      select: { id: true },
+    });
+    if (already) return;
+    await this.admin.superAdminNotification
+      .create({
+        data: {
+          type,
+          title: noRecipient
+            ? `Sin email para avisar del impago de ${tenantName}`
+            : `El aviso de impago de ${tenantName} no ha llegado`,
+          body: noRecipient
+            ? 'No tiene email de facturación ni propietarios con el email verificado. Los recordatorios no avanzan hasta que se le pueda avisar.'
+            : `${sent.problem ?? 'La dirección no admite correos'}. Los recordatorios no avanzan hasta que le llegue un aviso: corrige la dirección o avísale por otra vía.`,
+          link,
+        },
+      })
+      .catch(() => undefined);
+  }
+
+  // ------------------------------------------------------------- correo
 
   /**
    * Destinatarios de los avisos: el email de facturación y los propietarios
@@ -315,121 +626,272 @@ export class PlatformDunningService {
     return [...new Set(all)];
   }
 
-  /**
-   * Aviso de impago con lo que debe de verdad (cada cuota vencida, plan más
-   * los extras que van en el mismo cargo) y cómo pagarlo según su forma de
-   * cobro. Devuelve a cuántas direcciones salió.
-   */
-  private async notify(tenantId: string, suspended: boolean, now = new Date()): Promise<number> {
-    const sub = await this.admin.tenantSubscription.findUnique({
-      where: { tenantId },
-      include: {
-        plan: { select: { name: true, priceMonthly: true } },
-        tenant: {
-          select: {
-            name: true,
-            billingEmail: true,
-            subscriptionAddons: {
-              where: { suspendedAt: null },
-              select: {
-                priceMonthly: true,
-                quantity: true,
-                billingMode: true,
-                addon: { select: { isSystem: true } },
-              },
-            },
-          },
-        },
-      },
-    });
-    if (!sub) return 0;
-    const to = await this.recipients(tenantId, sub.tenant.billingEmail);
-    if (to.length === 0) {
-      // Sin nadie a quien avisar: que no quede en silencio.
-      await this.admin.superAdminNotification
-        .create({
-          data: {
-            type: 'platform_dunning.no_recipient',
-            title: `Sin email para avisar del impago de ${sub.tenant.name}`,
-            body: 'No tiene email de facturación ni propietarios con el email verificado: el aviso de impago no ha salido.',
-            link: `/admin/tenants/${tenantId}?tab=payments`,
-          },
-        })
-        .catch(() => undefined);
-      return 0;
-    }
-    // Lo que va en el mismo cargo que la cuota: con Stripe, sus elementos; con
-    // remesa o Redsys, el resto de extras; pagando a mano, solo los trasteros
-    // de más (los demás extras tienen su propio cobro).
-    const withPlan = sub.billingMode === 'sepa' || sub.billingMode === 'redsys';
-    const addons = sub.tenant.subscriptionAddons
-      .filter((a) =>
-        sub.billingMode === 'stripe'
-          ? a.billingMode === 'stripe'
-          : a.billingMode !== 'stripe' && (withPlan || a.addon.isSystem),
-      )
-      .reduce((sum, a) => sum + Number(a.priceMonthly) * a.quantity, 0);
-    const perPeriod = amountToCharge(
-      Number(sub.plan.priceMonthly) + addons,
-      await platformPricing(this.admin),
-    );
-    const since = subscriptionDueDate(sub);
-    const periods = periodsOwed(
-      since,
-      now,
-      1,
-      sub.billingMode === 'stripe' && !!sub.stripeSubscriptionId,
-    );
-    const [lastSepa, card] = await Promise.all([
-      sub.billingMode === 'sepa'
-        ? this.admin.platformSepaRemittanceItem.findFirst({
-            where: { tenantId },
-            orderBy: { periodCovered: 'desc' },
-            select: { itemStatus: true },
-          })
-        : null,
-      sub.billingMode === 'redsys'
-        ? this.admin.platformRedsysCard.findUnique({
-            where: { tenantId },
-            select: { lastError: true },
-          })
-        : null,
+  /** Lo que de verdad puede usar para pagar (según lo activo en la plataforma). */
+  private async paymentOptions(
+    billingMode: string,
+    concept: string,
+  ): Promise<DunningPaymentOptions> {
+    const [redsys, sepa, billing] = await Promise.all([
+      this.admin.platformRedsysSettings.findFirst({
+        select: { enabled: true, bizumEnabled: true, merchantCode: true, secretKeyEncrypted: true },
+      }),
+      this.admin.platformSepaSettings.findFirst({ select: { creditorIbanEncrypted: true } }),
+      this.admin.platformBillingSettings.findFirst({ select: { email: true } }),
     ]);
-    const message = dunningMessage({
-      tenantName: sub.tenant.name,
-      planName: sub.plan.name,
-      amount: Math.round(perPeriod * periods * 100) / 100,
-      periods,
-      since,
-      daysOverdue: Math.max(0, Math.floor((now.getTime() - since.getTime()) / DAY_MS)),
-      billingMode: sub.billingMode,
-      sepaBounced: lastSepa?.itemStatus === 'bounced',
-      cardError: card?.lastError ?? null,
-      suspended,
-      link: `${this.webBaseUrl}/settings/saas-billing`,
-    });
-    for (const email of to) {
-      await this.email.sendRendered({ to: email, kind: 'payment_pending', ...message });
+    // El TPV de la plataforma solo lo pueden usar quienes pagan a mano o con
+    // la tarjeta guardada (Stripe y la domiciliación tienen su propio cobro).
+    const tpv = !!(redsys?.enabled && redsys.merchantCode && redsys.secretKeyEncrypted);
+    const cardEnabled = tpv && (billingMode === 'manual' || billingMode === 'redsys');
+    let transferIban: string | null = null;
+    if (sepa?.creditorIbanEncrypted) {
+      try {
+        transferIban = formatIban(
+          this.crypto.decryptString(sepa.creditorIbanEncrypted, CREDITOR_AAD),
+        );
+      } catch {
+        transferIban = null;
+      }
     }
-    return to.length;
+    return {
+      cardEnabled,
+      bizumEnabled: cardEnabled && !!redsys?.bizumEnabled,
+      transferIban,
+      transferConcept: concept,
+      contactEmail: billing?.email ?? null,
+    };
+  }
+
+  private async send(
+    to: string[],
+    message: { subject: string; html: string; text: string },
+  ): Promise<SendOutcome> {
+    if (to.length === 0) return { delivered: 0, recipients: 0, problem: 'sin dirección' };
+    let delivered = 0;
+    const problems: string[] = [];
+    for (const address of to) {
+      try {
+        const res = await this.email.sendRendered({
+          to: address,
+          kind: 'payment_pending',
+          ...message,
+        });
+        if (res.suppressed) problems.push(`${address}: ${res.suppressed}`);
+        else delivered += 1;
+      } catch (err) {
+        problems.push(`${address}: no se ha podido enviar (${(err as Error).message})`);
+      }
+    }
+    return { delivered, recipients: to.length, problem: problems.join('; ') || null };
   }
 
   /**
-   * «Enviar recordatorio ahora» desde Cobros pendientes: el mismo aviso del
-   * escalado, sin contar como paso (no adelanta la suspensión).
+   * Aviso de impago con lo que debe de verdad (la definición única: las
+   * cuotas impagadas con el cupón si le toca, en su ciclo) y cómo pagarlo.
    */
-  async remindNow(tenantId: string): Promise<{ recipients: number }> {
-    const sub = await this.admin.tenantSubscription.findUnique({
-      where: { tenantId },
-      select: { status: true, tenant: { select: { status: true, billingExempt: true } } },
+  private async notify(
+    row: DueSubscriptionRow,
+    due: SubscriptionDue,
+    ctx: DueContext,
+    kind: DunningMessageKind,
+    suspendOn: Date | null,
+    now: Date,
+  ): Promise<SendOutcome> {
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: row.tenantId },
+      select: { billingEmail: true, slug: true },
     });
-    if (!sub || sub.tenant.billingExempt || sub.status !== 'past_due') {
+    const to = await this.recipients(row.tenantId, tenant?.billingEmail ?? null);
+    if (to.length === 0) return { delivered: 0, recipients: 0, problem: 'sin dirección' };
+    const o = due.overdue!;
+    const unpaid = o.installments.filter((i) => !i.inBank);
+    const card =
+      row.billingMode === 'redsys'
+        ? await this.admin.platformRedsysCard.findUnique({
+            where: { tenantId: row.tenantId },
+            select: { lastError: true },
+          })
+        : null;
+    const message = dunningMessage({
+      kind,
+      tenantName: row.tenant.name,
+      planName: row.plan.name,
+      amount: o.pendingAmount > 0 ? o.pendingAmount : o.amount,
+      periods: unpaid.length || o.periods,
+      periodMonths: o.periodMonths,
+      since: o.since,
+      daysOverdue: Math.max(0, Math.floor((now.getTime() - o.since.getTime()) / DAY_MS)),
+      billingMode: row.billingMode,
+      sepaBounced: o.sepaBounced,
+      mandateSigned: !!ctx.sepa.get(row.tenantId)?.mandateSigned,
+      cardError: card?.lastError ?? null,
+      suspendOn,
+      payment: await this.paymentOptions(
+        row.billingMode,
+        `TrasterOS ${tenant?.slug ?? row.tenant.name}`,
+      ),
+      link: `${this.webBaseUrl}/settings/saas-billing`,
+    });
+    return this.send(to, message);
+  }
+
+  // ------------------------------------------------------------- a mano
+
+  /** Carga una suscripción con su deuda, o lanza si no se le puede reclamar. */
+  private async claimableDue(
+    tenantId: string,
+    now: Date,
+  ): Promise<{ row: DueSubscriptionRow; due: SubscriptionDue; ctx: DueContext }> {
+    const row = await this.admin.tenantSubscription.findUnique({
+      where: { tenantId },
+      include: DUE_SUBSCRIPTION_INCLUDE,
+    });
+    if (!row) {
+      throw new NotFoundException({ code: 'tenant_not_found', message: 'Tenant no encontrado' });
+    }
+    if (row.tenant.deletedAt || row.tenant.status === 'cancelled' || row.status === 'cancelled') {
       throw new BadRequestException({
-        code: 'nothing_overdue',
-        message: 'Este tenant no tiene la cuota pendiente de pago.',
+        code: 'tenant_not_live',
+        message: 'Está dado de baja o anonimizado: no se le reclama la cuota.',
       });
     }
-    const recipients = await this.notify(tenantId, sub.tenant.status === 'suspended');
-    return { recipients };
+    if (row.tenant.billingExempt) {
+      throw new BadRequestException({
+        code: 'nothing_overdue',
+        message: 'Es una cuenta exenta de pago.',
+      });
+    }
+    const { ctx, dues } = await computeDues(this.admin, [row], now);
+    const due = dues.get(tenantId)!;
+    if (!due.overdue) {
+      throw new BadRequestException({
+        code: 'nothing_overdue',
+        message: 'No tiene cuotas pendientes de pago.',
+      });
+    }
+    return { row, due, ctx };
+  }
+
+  /**
+   * «Enviar recordatorio ahora» desde Cobros pendientes o «Hoy»: el aviso de
+   * impago, sin contar como paso del escalado. Acepta las cuotas vencidas que
+   * aún no han pasado a «pago pendiente». Uno cada 24 horas por tenant (también
+   * frente a los del escalado).
+   */
+  async remindNow(tenantId: string, now = new Date()): Promise<{ recipients: number }> {
+    const { row, due, ctx } = await this.claimableDue(tenantId, now);
+    const o = due.overdue!;
+    if (isBeingCollected(o) || o.pendingAmount <= 0) {
+      throw new ConflictException({
+        code: 'payment_in_progress',
+        message:
+          o.collecting === 'sepa_awaiting_remittance'
+            ? 'Tiene la orden de domiciliación firmada y la cuota espera a que se presente la remesa: no es un impago.'
+            : o.collecting === 'sepa_bank'
+              ? 'El adeudo de la cuota está en el banco: espera a que se confirme o se devuelva.'
+              : 'El cobro con su tarjeta guardada está en curso o le quedan reintentos.',
+      });
+    }
+    if (isGoingAway(row, due)) {
+      throw new BadRequestException({
+        code: 'cancel_requested',
+        message: 'Ha pedido la baja: ya no se le envían recordatorios (la deuda queda anotada).',
+      });
+    }
+    const last = await this.admin.platformDunningEvent.findFirst({
+      where: {
+        tenantId,
+        step: { in: ['reminder_1', 'reminder_2', DUNNING_MARK_MANUAL] },
+        sentAt: { gt: new Date(now.getTime() - MANUAL_REMINDER_COOLDOWN_MS) },
+      },
+      orderBy: { sentAt: 'desc' },
+      select: { sentAt: true },
+    });
+    if (last) {
+      const when = last.sentAt.toLocaleString('es-ES', {
+        timeZone: 'Europe/Madrid',
+        day: 'numeric',
+        month: 'long',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      throw new ConflictException({
+        code: 'reminder_recently_sent',
+        message: `Ya se le envió un aviso el ${when}. Podrás enviar otro cuando pasen 24 horas.`,
+      });
+    }
+    const settings = await this.loadSettings();
+    let suspendOn: Date | null = null;
+    if (settings.enabled && row.tenant.status === 'active') {
+      const states = await loadDunningState(this.admin, [tenantId]);
+      suspendOn = dunningPlanFor(settings, row, o, states.get(tenantId), now).suspendOn;
+    }
+    // Solo se le habla de la suspensión si está suspendido por impago.
+    const kind: DunningMessageKind =
+      row.tenant.status === 'suspended' && row.tenant.churnReason === 'nonpayment'
+        ? 'still_suspended'
+        : 'manual';
+    const sent = await this.notify(row, due, ctx, kind, suspendOn, now);
+    if (sent.delivered === 0) {
+      await this.alertUndelivered(tenantId, row.tenant.name, sent, now);
+      throw new ConflictException({
+        code: 'reminder_not_delivered',
+        message:
+          sent.recipients === 0
+            ? 'No tiene email de facturación ni propietarios con el email verificado: no se ha enviado nada.'
+            : `No se ha podido enviar: ${sent.problem ?? 'la dirección no admite correos'}.`,
+      });
+    }
+    await this.admin.platformDunningEvent.create({
+      data: { tenantId, step: DUNNING_MARK_MANUAL, periodEnd: now, sentAt: now },
+    });
+    return { recipients: sent.delivered };
+  }
+
+  /**
+   * El banco ha devuelto un adeudo SEPA: aviso al tenant al momento. Si ya debe
+   * la cuota, es el aviso de impago (cuenta como recordatorio a mano); si aún
+   * no ha vencido nada, un aviso de la devolución.
+   */
+  async notifySepaBounced(tenantId: string, amount: number, now = new Date()): Promise<void> {
+    const row = await this.admin.tenantSubscription.findUnique({
+      where: { tenantId },
+      include: DUE_SUBSCRIPTION_INCLUDE,
+    });
+    if (
+      !row ||
+      row.tenant.deletedAt ||
+      row.tenant.status === 'cancelled' ||
+      row.tenant.billingExempt
+    ) {
+      return;
+    }
+    const { ctx, dues } = await computeDues(this.admin, [row], now);
+    const due = dues.get(tenantId)!;
+    if (due.overdue && isClaimable(row, due)) {
+      const sent = await this.notify(row, due, ctx, 'manual', null, now);
+      if (sent.delivered > 0) {
+        await this.admin.platformDunningEvent.create({
+          data: { tenantId, step: DUNNING_MARK_MANUAL, periodEnd: now, sentAt: now },
+        });
+      } else {
+        await this.alertUndelivered(tenantId, row.tenant.name, sent, now);
+      }
+      return;
+    }
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { billingEmail: true, slug: true },
+    });
+    const to = await this.recipients(tenantId, tenant?.billingEmail ?? null);
+    const sent = await this.send(
+      to,
+      sepaBounceMessage({
+        tenantName: row.tenant.name,
+        amount,
+        payment: await this.paymentOptions('sepa', `TrasterOS ${tenant?.slug ?? row.tenant.name}`),
+        link: `${this.webBaseUrl}/settings/saas-billing`,
+      }),
+    );
+    if (sent.delivered === 0) await this.alertUndelivered(tenantId, row.tenant.name, sent, now);
   }
 }

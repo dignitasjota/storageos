@@ -3,6 +3,7 @@ import { MONTH_PARAM_REGEX } from '@storageos/shared';
 
 import { TtlCache } from '../../common/cache/ttl-cache';
 import { csvCell } from '../../common/csv';
+import { platformInvoiceNetAggregate } from '../../common/platform-invoice-net';
 import { loadPuppeteer } from '../../common/puppeteer';
 import {
   churnedBetween,
@@ -584,10 +585,7 @@ export class AdminBusinessService {
           },
           _sum: { refundedAmount: true },
         }),
-        this.admin.platformInvoice.aggregate({
-          where: { issuedAt: { gte: start, lt: next }, status: { not: 'rectified' } },
-          _sum: { total: true },
-        }),
+        platformInvoiceNetAggregate(this.admin, { issuedAt: { gte: start, lt: next } }),
       ]);
 
     const before = new Map(snapPrev.map((s) => [s.tenantId, Number(s.mrr)]));

@@ -24,6 +24,8 @@ interface AdminMock {
     update: jest.Mock;
     findFirst: jest.Mock;
   };
+  tenantSubscriptionAddon?: { count: jest.Mock; updateMany: jest.Mock };
+  platformRedsysCard?: { updateMany: jest.Mock };
   tenant: {
     updateMany: jest.Mock;
   };
@@ -71,6 +73,11 @@ function buildAdmin(): AdminMock {
     tenant: {
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
+    tenantSubscriptionAddon: {
+      count: jest.fn().mockResolvedValue(0),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
+    platformRedsysCard: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     // Webhook Stripe sin tenant resoluble → aviso al super admin (#247).
     superAdminNotification: {
       create: jest.fn().mockResolvedValue({ id: 'notif-1' }),
@@ -130,6 +137,7 @@ describe('BillingSaasService', () => {
       // Tiene Stripe → el crédito manual SÍ se acumula (el webhook lo sumará).
       stripeSubscriptionId: 'sub_x',
       plan: { slug: 'starter', name: 'Starter' },
+      tenant: { status: 'active' },
     });
     const { service, issueBestEffort } = buildService(admin);
 
@@ -167,6 +175,7 @@ describe('BillingSaasService', () => {
       currentPeriodEnd: new Date('2026-08-01T00:00:00Z'),
       stripeSubscriptionId: null, // sin Stripe → no hay webhook que pise el periodo
       plan: { slug: 'starter', name: 'Starter' },
+      tenant: { status: 'active' },
     });
     const { service } = buildService(admin);
 
@@ -191,6 +200,7 @@ describe('BillingSaasService', () => {
     admin.tenantSubscription.findUnique.mockResolvedValue({
       currentPeriodEnd: new Date('2026-06-01T00:00:00Z'), // vencida hace un mes
       plan: { slug: 'starter', name: 'Starter' },
+      tenant: { status: 'active' },
     });
     const { service } = buildService(admin);
 
@@ -218,6 +228,7 @@ describe('BillingSaasService', () => {
     admin.tenantSubscription.findUnique.mockResolvedValue({
       currentPeriodEnd: new Date('2026-01-31T12:00:00Z'),
       plan: { slug: 'pro', name: 'Pro' },
+      tenant: { status: 'active' },
     });
     const { service } = buildService(admin);
 
@@ -338,6 +349,7 @@ describe('BillingSaasService', () => {
     admin.tenantSubscription.findFirst.mockResolvedValue({ tenantId: TENANT });
     admin.tenantSubscription.findUnique.mockResolvedValue({
       plan: { slug: 'pro', name: 'Pro' },
+      tenant: { status: 'active' },
     });
   }
 
@@ -432,9 +444,12 @@ describe('BillingSaasService', () => {
 describe('BillingSaasService.setBillingMode — cancelación en Stripe', () => {
   function build(stripe: { cancel: jest.Mock; retrieve: jest.Mock }) {
     const admin = buildAdmin() as AdminMock & {
-      tenantSubscriptionAddon: { updateMany: jest.Mock };
+      tenantSubscriptionAddon: { updateMany: jest.Mock; count: jest.Mock };
     };
-    admin.tenantSubscriptionAddon = { updateMany: jest.fn().mockResolvedValue({ count: 1 }) };
+    admin.tenantSubscriptionAddon = {
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      count: jest.fn().mockResolvedValue(0),
+    };
     admin.tenantSubscription.findUnique.mockResolvedValue({
       id: 'sub-1',
       stripeSubscriptionId: 'sub_live',
@@ -616,7 +631,11 @@ describe('BillingSaasService.changePlanSelfService (solo la periodicidad)', () =
     expect(swap).toHaveBeenCalledWith(
       expect.objectContaining({ billingCycle: 'yearly', currentPlanId: 'plan-pro' }),
     );
-    expect(admin.tenantSubscription.update).not.toHaveBeenCalled();
+    // Solo se guarda el ciclo (el plan no cambia).
+    expect(admin.tenantSubscription.update).toHaveBeenCalledWith({
+      where: { tenantId: expect.any(String) },
+      data: { billingCycle: 'yearly' },
+    });
     expect(audit.write).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'saas_billing.billing_cycle_changed',

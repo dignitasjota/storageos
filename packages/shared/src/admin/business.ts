@@ -85,8 +85,10 @@ export interface AdminCollectionsForecastDto {
   buckets: AdminCollectionsForecastBucketDto[];
   /** Cuotas vencidas sin cobrar (en riesgo). */
   overdue: { total: number; count: number };
-  /** Adeudos SEPA ya en una remesa pendiente de confirmar. */
+  /** Adeudos SEPA ya en una remesa pendiente de confirmar (no cuentan en los tramos). */
   inSepaRemittance: { total: number; count: number };
+  /** Cobros con la tarjeta guardada sin respuesta del banco (no cuentan en los tramos). */
+  redsysCharging: { total: number; count: number };
   /** Tarjetas guardadas de Redsys con el último cobro rechazado. */
   cardIssues: number;
 }

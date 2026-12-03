@@ -177,6 +177,15 @@ export class SaasCancelRequestService {
       if (!saasCancelIsDue(sub.currentPeriodEnd, now)) continue;
       const requestedAt = sub.cancelRequestedAt;
       const reason = sub.cancelRequestReason;
+      // Pidió la baja debiendo (el periodo ya había vencido al pedirla): se le
+      // deja irse, pero como baja por impago y con la deuda anotada (antes la
+      // deuda desaparecía y el motivo quedaba en «otro»). Se calcula antes de
+      // cancelar, a la fecha en que la pidió.
+      const owedWhenRequested =
+        !!requestedAt && requestedAt.getTime() > sub.currentPeriodEnd.getTime();
+      const debt = owedWhenRequested
+        ? await this.billing.recordDebtAtCancel(sub.tenantId, requestedAt)
+        : null;
       const claimed = await this.admin.tenantSubscription.updateMany({
         where: {
           id: sub.id,
@@ -185,12 +194,27 @@ export class SaasCancelRequestService {
         },
         data: { status: 'cancelled', cancelRequestedAt: null, cancelRequestReason: null },
       });
-      if (claimed.count === 0) continue; // pagó o la retiró mientras tanto
+      if (claimed.count === 0) {
+        // Pagó o la retiró mientras tanto: no se fue debiendo.
+        if (debt) {
+          await this.admin.tenantSubscription.updateMany({
+            where: { id: sub.id },
+            data: {
+              cancelledDebtAmount: null,
+              cancelledDebtPeriods: null,
+              cancelledDebtSince: null,
+            },
+          });
+        }
+        continue;
+      }
       // Deja de cobrarse (add-ons a mano incluidos), igual que una baja del admin.
       await this.billing.stopAllCharging(sub.tenantId);
       await this.admin.tenant.updateMany({
         where: { id: sub.tenantId, status: { not: 'cancelled' } },
-        data: { status: 'cancelled', canceledAt: sub.currentPeriodEnd, churnReason: 'other' },
+        data: debt
+          ? { status: 'cancelled', canceledAt: now, churnReason: 'nonpayment' }
+          : { status: 'cancelled', canceledAt: sub.currentPeriodEnd, churnReason: 'other' },
       });
       await this.audit.write({
         tenantId: sub.tenantId,
@@ -202,6 +226,7 @@ export class SaasCancelRequestService {
           requestedAt: requestedAt?.toISOString() ?? null,
           reason,
           effectiveAt: sub.currentPeriodEnd.toISOString(),
+          ...(debt ? { debt: debt.amount, debtPeriods: debt.periods, nonpayment: true } : {}),
         },
         ipAddress: null,
         userAgent: null,

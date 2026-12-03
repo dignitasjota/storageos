@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@storageos/database';
 import {
+  addonPaymentDescription,
   type AdminTodayVisitSnapshotItem,
   adminTodayUrgentCounts,
   adminTodayVisitItems,
@@ -23,6 +24,7 @@ import { todayInTimezone } from '../../common/format';
 import { BillingSaasService } from '../billing-saas/billing-saas.service';
 import { PlatformDunningService } from '../billing-saas/platform-dunning.service';
 import { amountToCharge, platformPricing } from '../billing-saas/platform-pricing';
+import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import {
   QUEUE_AUTOMATIONS,
@@ -1042,9 +1044,17 @@ export class AdminTodayService {
         status: 'active',
         currentPeriodEnd: { lte: cutoff },
         plan: { priceMonthly: { gt: 0 } },
+        // Quien ha pedido la baja no renueva.
+        cancelRequestedAt: null,
         // Las cuentas exentas no se cobran nunca → no deben aparecer como
-        // «renovación manual pendiente» (su fecha de fin es irrelevante).
-        tenant: { deletedAt: null, billingExempt: false, status: { in: ['active', 'trial'] } },
+        // «renovación manual pendiente» (su fecha de fin es irrelevante). Una
+        // baja programada tampoco renueva.
+        tenant: {
+          deletedAt: null,
+          billingExempt: false,
+          status: { in: ['active', 'trial'] },
+          cancelScheduledAt: null,
+        },
       },
       select: { tenantId: true, currentPeriodEnd: true, tenant: { select: { name: true } } },
       orderBy: { currentPeriodEnd: 'asc' },
@@ -1088,45 +1098,56 @@ export class AdminTodayService {
    * manuales: en ambos casos el add-on se cobra a mano desde aquí.
    */
   private async addonChargesDue(now: Date): Promise<AdminAddonChargeDueDto[]> {
-    const rows = await this.admin.tenantSubscriptionAddon.findMany({
+    // Lo decide la definición única de la deuda: fuera los de las pruebas y el
+    // solo lectura, los de una cuota domiciliada o con tarjeta guardada (van en
+    // su cargo) y los dados de baja.
+    const subs = await this.admin.tenantSubscription.findMany({
       where: {
-        nextChargeAt: { lte: now },
-        suspendedAt: null, // los suspendidos por impago no se cobran
-        billingMode: { not: 'stripe' }, // manual (o legacy null); los de Stripe no
-        addon: { isSystem: false }, // los trasteros de más van con la cuota
-        // Con la cuota domiciliada por SEPA los extras ya van en la remesa: no
-        // se cobran aparte (se cobrarían dos veces).
+        billingMode: { notIn: ['sepa', 'redsys'] },
         tenant: {
           deletedAt: null,
           billingExempt: false,
-          // Un tenant dado de baja ya no se cobra (aunque no esté borrado).
-          status: { not: 'cancelled' },
-          // Con la cuota domiciliada o cobrada sola con tarjeta, los extras van
-          // en el mismo cargo.
-          NOT: { subscription: { billingMode: { in: ['sepa', 'redsys'] } } },
+          status: { notIn: ['trial', 'cancelled'] },
+          subscriptionAddons: {
+            some: {
+              nextChargeAt: { lte: now },
+              suspendedAt: null,
+              billingMode: { not: 'stripe' },
+              addon: { isSystem: false },
+            },
+          },
         },
       },
       include: {
-        addon: { select: { name: true } },
-        tenant: { select: { name: true, currency: true } },
+        ...DUE_SUBSCRIPTION_INCLUDE,
+        tenant: {
+          select: { ...DUE_SUBSCRIPTION_INCLUDE.tenant.select, currency: true },
+        },
       },
-      orderBy: { nextChargeAt: 'asc' },
     });
-    const pricing = await platformPricing(this.admin);
-    return rows.map((r) => {
-      const due = r.nextChargeAt ?? now;
-      const overdueDays = Math.max(0, Math.floor((now.getTime() - due.getTime()) / MS_PER_DAY));
-      return {
-        tenantAddonId: r.id,
-        tenantId: r.tenantId,
-        tenantName: r.tenant.name,
-        addonName: r.addon.name,
-        amount: amountToCharge(Number(r.priceMonthly) * r.quantity, pricing),
-        currency: r.tenant.currency,
-        nextChargeAt: due.toISOString(),
-        overdueDays,
-      };
-    });
+    const { dues } = await computeDues(this.admin, subs, now);
+    const out: AdminAddonChargeDueDto[] = [];
+    for (const s of subs) {
+      for (const a of dues.get(s.tenantId)?.addons ?? []) {
+        if (!a.overdue || !a.nextChargeAt) continue;
+        out.push({
+          tenantAddonId: a.id,
+          tenantId: s.tenantId,
+          tenantName: s.tenant.name,
+          addonName: a.name,
+          // Cada «Cobrar» registra un mes.
+          amount: a.monthly,
+          currency: s.tenant.currency,
+          nextChargeAt: a.nextChargeAt.toISOString(),
+          overdueDays: Math.max(
+            0,
+            Math.floor((now.getTime() - a.nextChargeAt.getTime()) / MS_PER_DAY),
+          ),
+          periods: a.overdue.periods,
+        });
+      }
+    }
+    return out.sort((x, y) => x.nextChargeAt.localeCompare(y.nextChargeAt));
   }
 
   /**
@@ -1140,7 +1161,14 @@ export class AdminTodayService {
     provider: string,
     actor: { superAdminId: string; ipAddress: string | null; userAgent: string | null },
     /** «Cobrar ahora» desde la ficha: también antes de su fecha (paga por adelantado). */
-    opts: { allowEarly?: boolean } = {},
+    opts: {
+      allowEarly?: boolean;
+      /**
+       * Fecha de cobro que veía la pantalla. Si ya no es la del extra (otro clic
+       * o otra persona lo cobró entretanto), no se cobra el mes siguiente.
+       */
+      expectedDue?: string | null;
+    } = {},
   ): Promise<AdminTodayDto> {
     const row = await this.admin.tenantSubscriptionAddon.findUnique({
       where: { id: tenantAddonId },
@@ -1195,6 +1223,30 @@ export class AdminTodayService {
         message: 'Este cobro ya está registrado.',
       });
     }
+    if (opts.expectedDue && new Date(opts.expectedDue).getTime() !== due.getTime()) {
+      throw new ConflictException({
+        code: 'addon_already_charged',
+        message: 'Este cobro ya está registrado: actualiza la página.',
+      });
+    }
+    // «Cobrar ahora» sin la fecha que veía la pantalla (clientes antiguos): un
+    // segundo clic en el mismo minuto no cobra también el mes siguiente.
+    if (opts.allowEarly && !opts.expectedDue) {
+      const recent = await this.admin.tenantSubscriptionPayment.findFirst({
+        where: {
+          tenantId: row.tenantId,
+          description: addonPaymentDescription(row.addon.name),
+          createdAt: { gte: new Date(Date.now() - 60_000) },
+        },
+        select: { id: true },
+      });
+      if (recent) {
+        throw new ConflictException({
+          code: 'addon_already_charged',
+          message: 'Este extra se acaba de cobrar: actualiza la página.',
+        });
+      }
+    }
     // Reserva el cobro: de dos clics o dos personas, solo pasa uno.
     const next = addMonths(due, 1);
     const claimed = await this.admin.tenantSubscriptionAddon.updateMany({
@@ -1220,7 +1272,12 @@ export class AdminTodayService {
         currency: row.tenant.currency,
         durationMonths: 1,
         extendsPeriod: false, // cobro del add-on: NO toca el periodo del plan
-        description: `Add-on: ${row.addon.name}`,
+        description: addonPaymentDescription(row.addon.name),
+        // El mes del extra que se cobra (no el periodo del plan).
+        period: { start: due, end: next },
+        // El cobro ya está reservado por su fecha: dos meses seguidos del mismo
+        // extra son dos pagos (la protección del doble clic los juntaba).
+        dedupe: false,
       });
     } catch (err) {
       await this.admin.tenantSubscriptionAddon.updateMany({

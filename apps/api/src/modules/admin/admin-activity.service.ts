@@ -306,17 +306,10 @@ export class AdminActivityService {
     ] = await Promise.all([
       // MRR sin IVA, la misma definición que Métricas (`tenantMrr`).
       currentMrrByTenant(this.admin),
-      this.admin.tenantSubscriptionPayment.aggregate({
-        where: { status: 'paid', paidAt: { gte: weekAgo } },
-        _sum: { amount: true, refundedAmount: true },
-      }),
-      this.admin.tenantSubscriptionPayment.aggregate({
-        where: {
-          status: 'paid',
-          paidAt: { gte: new Date(now.getTime() - 14 * DAY), lt: weekAgo },
-        },
-        _sum: { amount: true, refundedAmount: true },
-      }),
+      // La misma regla que el calendario («Cobrado 7 días» lleva a él): lo
+      // cobrado en la semana, aunque luego se devolviera, menos lo devuelto en ella.
+      this.billingOps.collectedBetween(weekAgo, now),
+      this.billingOps.collectedBetween(new Date(now.getTime() - 14 * DAY), weekAgo),
       // La misma cifra que «Cobros pendientes», adonde lleva la tarjeta.
       this.billingOps.receivables(now),
       this.admin.tenant.count({ where: { deletedAt: null, status: 'trial' } }),
@@ -335,12 +328,8 @@ export class AdminActivityService {
     for (const p of paying.values()) mrr += p.total;
     return {
       mrr: round2(mrr),
-      collected7d: round2(
-        Number(collected._sum.amount ?? 0) - Number(collected._sum.refundedAmount ?? 0),
-      ),
-      collectedPrev7d: round2(
-        Number(collectedPrev._sum.amount ?? 0) - Number(collectedPrev._sum.refundedAmount ?? 0),
-      ),
+      collected7d: collected.net,
+      collectedPrev7d: collectedPrev.net,
       mrrPrevMonth: mrrPrev._count._all > 0 ? round2(Number(mrrPrev._sum.mrr ?? 0)) : null,
       newPrevMonthToDate: newPrev,
       pending: receivables.total,

@@ -325,6 +325,8 @@ export class AdminApprovalsService {
           ...(p.paidAt ? { paidAt: new Date(p.paidAt) } : {}),
           description: p.description,
           ...(p.couponCode ? { couponCode: p.couponCode } : {}),
+          ...(p.billingCycle ? { billingCycle: p.billingCycle } : {}),
+          ...(p.switchToManual ? { switchToManual: true } : {}),
         });
         await this.auditExecuted(tenantId, 'admin.tenant.saas_payment_manual_created', meta, {
           approvalId,
