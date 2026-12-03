@@ -92,6 +92,8 @@ interface AdminNavItem {
   href: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
+  /** Solo activo en su ruta exacta (otra entrada cuelga de ella). */
+  exact?: boolean;
 }
 
 interface AdminNavGroup {
@@ -140,7 +142,7 @@ const ADMIN_NAV: AdminNavGroup[] = [
       { href: '/admin/billing-calendar', label: 'Calendario de cobros', icon: CalendarClock },
       { href: '/admin/platform-invoices', label: 'Facturas emitidas', icon: FileText },
       { href: '/admin/platform-dunning', label: 'Recordatorios de impago', icon: BellRing },
-      { href: '/admin/platform-sepa', label: 'Cuenta SEPA (BBVA)', icon: Landmark },
+      { href: '/admin/platform-sepa', label: 'Cuenta SEPA (BBVA)', icon: Landmark, exact: true },
       { href: '/admin/platform-sepa/remittances', label: 'Remesas SEPA', icon: Landmark },
       { href: '/admin/platform-redsys', label: 'TPV Redsys (tarjeta y Bizum)', icon: CreditCard },
     ],
@@ -387,7 +389,7 @@ function AdminNavLink({
   followupsOverdue?: number;
 }) {
   const Icon = item.icon;
-  const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+  const active = pathname === item.href || (!item.exact && pathname.startsWith(`${item.href}/`));
   return (
     <Link
       href={item.href}
