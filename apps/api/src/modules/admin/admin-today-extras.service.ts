@@ -18,6 +18,7 @@ import type {
   AdminTodayDoneDto,
   AdminTodayInactiveDto,
   AdminTodayPaymentFailureDto,
+  AdminTodayRedsysUnansweredDto,
   AdminTodayNpsDto,
   AdminTodayWorkloadDto,
   CreateTodaySnoozeInput,
@@ -308,6 +309,32 @@ export class AdminTodayExtrasService {
   }
 
   /**
+   * Cobros automáticos con la tarjeta guardada que llevan 48 h sin respuesta
+   * del banco: el super admin los resuelve («Se cobró» / «No se cobró»). El
+   * más antiguo primero.
+   */
+  async redsysUnanswered(now = new Date()): Promise<AdminTodayRedsysUnansweredDto[]> {
+    const rows = await this.admin.platformRedsysOrder.findMany({
+      where: {
+        status: 'charging',
+        createdAt: { lte: new Date(now.getTime() - 48 * 3_600_000) },
+        tenant: LIVE_TENANT,
+      },
+      include: { tenant: { select: { name: true } } },
+      orderBy: { createdAt: 'asc' },
+      take: 50,
+    });
+    return rows.map((r) => ({
+      order: r.order,
+      tenantId: r.tenantId,
+      tenantName: r.tenant.name,
+      amount: r.amountCents / 100,
+      createdAt: r.createdAt.toISOString(),
+      hours: Math.floor((now.getTime() - r.createdAt.getTime()) / 3_600_000),
+    }));
+  }
+
+  /**
    * Cobros de la suscripción rechazados en las últimas 48 h: cargos de Stripe,
    * tarjeta de Redsys de la plataforma y adeudos SEPA devueltos. Uno por tenant
    * (el último) y sin los que ya han pagado después. De más dinero a menos.
@@ -367,7 +394,11 @@ export class AdminTodayExtrasService {
         amount: o.amountCents / 100,
         currency: 'EUR',
         reason: `${o.kind === 'auto' ? 'Tarjeta guardada rechazada' : 'Pago con tarjeta rechazado'}${
-          o.dsResponse ? ` (código ${o.dsResponse})` : ''
+          !o.dsResponse
+            ? ''
+            : /^\d+$/.test(o.dsResponse)
+              ? ` (código ${o.dsResponse})`
+              : ` (${o.dsResponse})`
         }`,
         failedAt: o.createdAt.toISOString(),
         at: o.createdAt,

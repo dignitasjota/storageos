@@ -4,43 +4,122 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Param,
+  ParseUUIDPipe,
   Post,
   Put,
   Req,
   UseGuards,
   VERSION_NEUTRAL,
 } from '@nestjs/common';
-import { UpdateRedsysSettingsSchema, type RedsysSettingsDto } from '@storageos/shared';
+import { SkipThrottle } from '@nestjs/throttler';
+import {
+  RedsysRefundSchema,
+  ResolveRedsysChargeSchema,
+  UpdateRedsysSettingsSchema,
+  type RedsysSettingsDto,
+  type TenantSubscriptionPaymentDto,
+} from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../../common/decorators/public.decorator';
-import { AdminAudit } from '../../admin/admin-audit.decorator';
 import { AdminGuard } from '../../admin/admin.guard';
+import {
+  CurrentSuperAdmin,
+  type AuthenticatedSuperAdmin,
+} from '../../admin/current-super-admin.decorator';
 import { RequireSuperadmin } from '../../admin/require-superadmin.decorator';
+import { SuperAdminAuditService } from '../../admin/super-admin-audit.service';
+import { BillingSaasService } from '../billing-saas.service';
 
 import { PlatformRedsysService } from './platform-redsys.service';
 
 import type { Request } from 'express';
 
 class UpdatePlatformRedsysSettingsDto extends createZodDto(UpdateRedsysSettingsSchema) {}
+class ResolveRedsysChargeDto extends createZodDto(ResolveRedsysChargeSchema) {}
+class RedsysRefundDto extends createZodDto(RedsysRefundSchema) {}
+
+function meta(req: Request) {
+  return { ipAddress: req.ip ?? null, userAgent: req.header('user-agent') ?? null };
+}
 
 /** TPV virtual (Redsys) de la plataforma. Solo super admin. */
 @Public()
 @UseGuards(AdminGuard)
 @Controller('admin/platform-redsys')
 export class PlatformRedsysController {
-  constructor(private readonly redsys: PlatformRedsysService) {}
+  constructor(
+    private readonly redsys: PlatformRedsysService,
+    private readonly billing: BillingSaasService,
+    private readonly superAdminAudit: SuperAdminAuditService,
+  ) {}
 
   @Get('settings')
   getSettings(): Promise<RedsysSettingsDto> {
     return this.redsys.getSettings();
   }
 
+  /** Guarda el TPV (el registro lleva qué cambió, sin la clave). */
   @RequireSuperadmin()
-  @AdminAudit('admin.platform_redsys.settings_updated')
   @Put('settings')
-  updateSettings(@Body() body: UpdatePlatformRedsysSettingsDto): Promise<RedsysSettingsDto> {
-    return this.redsys.updateSettings(body);
+  updateSettings(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Body() body: UpdatePlatformRedsysSettingsDto,
+    @Req() req: Request,
+  ): Promise<RedsysSettingsDto> {
+    return this.redsys.updateSettings(body, { superAdminId: admin.sub, ...meta(req) });
+  }
+
+  /**
+   * Cobro automático sin respuesta del banco: «Se cobró» (registra el pago con
+   * su pedido) o «No se cobró» (fallido, listo para el reintento).
+   */
+  @RequireSuperadmin()
+  @Post('orders/:order/resolve')
+  @HttpCode(HttpStatus.OK)
+  resolveCharge(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('order') order: string,
+    @Body() body: ResolveRedsysChargeDto,
+    @Req() req: Request,
+  ): Promise<{ order: string; status: string; paymentId: string | null }> {
+    return this.redsys.resolveCharge(order, body.charged, {
+      superAdminId: admin.sub,
+      ...meta(req),
+    });
+  }
+
+  /**
+   * Registra la devolución (o el contracargo) de un pago de la suscripción
+   * hecho por el TPV: el banco no avisa a la aplicación.
+   */
+  @RequireSuperadmin()
+  @Post('tenants/:tenantId/payments/:paymentId/refund')
+  @HttpCode(HttpStatus.OK)
+  async refund(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('tenantId', new ParseUUIDPipe()) tenantId: string,
+    @Param('paymentId', new ParseUUIDPipe()) paymentId: string,
+    @Body() body: RedsysRefundDto,
+    @Req() req: Request,
+  ): Promise<TenantSubscriptionPaymentDto> {
+    const res = await this.billing.recordGatewayRefund({
+      tenantId,
+      paymentId,
+      amount: body.amount,
+      reason: body.reason,
+    });
+    await this.superAdminAudit.record({
+      superAdminId: admin.sub,
+      action: 'admin.tenant.saas_payment_refunded',
+      targetType: 'tenant',
+      targetId: tenantId,
+      targetTenantId: tenantId,
+      changes: { paymentId, amount: body.amount ?? null, reason: body.reason },
+      ...meta(req),
+    });
+    return res;
   }
 }
 
@@ -50,6 +129,8 @@ export class PlatformRedsysController {
  * en `main.ts`): urlencoded en Redsys, JSON en los tests.
  */
 @Public()
+// Redsys avisa en ráfagas (fin de mes): el límite general cortaba avisos con 429.
+@SkipThrottle()
 @Controller({ path: 'webhooks/redsys/platform', version: VERSION_NEUTRAL })
 export class PlatformRedsysWebhookController {
   constructor(private readonly redsys: PlatformRedsysService) {}
@@ -63,7 +144,14 @@ export class PlatformRedsysWebhookController {
     if (Buffer.isBuffer(body)) {
       const text = body.toString('utf8');
       if ((req.headers['content-type'] ?? '').includes('application/json')) {
-        const json = JSON.parse(text) as Record<string, unknown>;
+        // Un cuerpo ilegible no es un aviso de Redsys: se ignora (antes daba 500).
+        let json: Record<string, unknown> = {};
+        try {
+          const parsed: unknown = JSON.parse(text);
+          if (parsed && typeof parsed === 'object') json = parsed as Record<string, unknown>;
+        } catch {
+          json = {};
+        }
         fields = {
           Ds_MerchantParameters: str(json['Ds_MerchantParameters']),
           Ds_Signature: str(json['Ds_Signature']),

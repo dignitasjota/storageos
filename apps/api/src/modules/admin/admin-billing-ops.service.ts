@@ -909,14 +909,20 @@ export class AdminBillingOpsService {
             });
             return;
           }
-          if (o.collecting === 'redsys_charging' && i === 0) {
+          if (
+            (o.collecting === 'redsys_charging' || o.collecting === 'redsys_unanswered') &&
+            i === 0
+          ) {
             out.push({
               ...base,
               date: now,
               concept: planConcept,
               amount: inst.amount,
               state: 'charging',
-              detail: 'Cobro con la tarjeta guardada sin respuesta del banco',
+              detail:
+                o.collecting === 'redsys_unanswered'
+                  ? 'Cobro con la tarjeta guardada sin respuesta del banco (revísalo en «Hoy»)'
+                  : 'Cobro con la tarjeta guardada esperando la respuesta del banco',
             });
             return;
           }

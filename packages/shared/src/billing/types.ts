@@ -465,6 +465,11 @@ export interface RedsysSettingsDto {
   hasSecretKey: boolean;
   /** Pago por referencia activado (tarjeta guardada + cobro automático). */
   cardOnFileEnabled: boolean;
+  /**
+   * TPV de la plataforma: tenants que se cobran solos con su tarjeta guardada
+   * (para avisar antes de apagar el TPV o el pago por referencia).
+   */
+  autoChargeTenants?: number;
 }
 
 /**
@@ -541,6 +546,11 @@ export interface RedsysRedirectDto {
   signatureVersion: string;
   merchantParameters: string;
   signature: string;
+  /**
+   * Pago de la suscripción sin nada que cobrar (cupón del 100 %): ya se ha
+   * registrado y no hay que ir al TPV (los demás campos van vacíos).
+   */
+  paidWithoutCharge?: boolean;
 }
 
 /** Resultado de una acción en lote sobre facturas: cuáles fueron OK y cuáles no. */

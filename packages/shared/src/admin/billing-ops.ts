@@ -36,13 +36,17 @@ export interface AdminScheduledChargeDto {
  *  - `sepa_bank`: el adeudo está en una remesa sin confirmar.
  *  - `sepa_awaiting_remittance`: domiciliada con el mandato firmado y la remesa
  *    de ese periodo aún sin presentar: no es impago.
- *  - `redsys_charging`: cobro con la tarjeta guardada sin respuesta.
+ *  - `redsys_charging`: cobro con la tarjeta guardada esperando al banco (o
+ *    cobrado y pendiente de registrar).
+ *  - `redsys_unanswered`: cobro con la tarjeta guardada sin respuesta del banco
+ *    pasadas 48 h: el super admin lo resuelve en «Hoy». No es impago.
  *  - `redsys_retrying`: a la tarjeta guardada le quedan intentos.
  */
 export type AdminDueCollecting =
   | 'sepa_bank'
   | 'sepa_awaiting_remittance'
   | 'redsys_charging'
+  | 'redsys_unanswered'
   | 'redsys_retrying';
 
 /** Una cuota vencida sin pagar. */
