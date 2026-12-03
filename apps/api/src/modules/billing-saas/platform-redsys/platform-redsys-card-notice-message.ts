@@ -44,6 +44,9 @@ function render(
   return { html, text };
 }
 
+/** Lo que dice `readableCardError` cuando el banco no da un motivo conocido. */
+const GENERIC_REASON = 'el banco ha rechazado el cobro';
+
 export interface ChargeFailedNoticeInput {
   tenantName: string;
   card: CardLabelInput;
@@ -69,7 +72,11 @@ export function chargeFailedNoticeMessage(m: ChargeFailedNoticeInput): {
   const label = cardLabel(m.card);
   const paragraphs = [
     'Hola,',
-    `Hoy hemos intentado cobrar la cuota de la suscripción de ${m.tenantName} a TrasterOS (${formatEur(m.amount)}, IVA incluido) con ${label} y el banco no lo ha aceptado: ${m.reason}.`,
+    `Hoy hemos intentado cobrar la cuota de la suscripción de ${m.tenantName} a TrasterOS (${formatEur(m.amount)}, IVA incluido) con ${label} y el banco ${
+      m.reason === GENERIC_REASON
+        ? 'lo ha rechazado sin decirnos el motivo (tu banco te lo puede aclarar)'
+        : `no lo ha aceptado: ${m.reason}`
+    }.`,
     m.retryAt
       ? `No tienes que hacer nada si el problema se resuelve solo (por ejemplo, saldo o límite de la tarjeta): lo volveremos a intentar el ${formatDateLong(m.retryAt)}${m.attemptsLeft > 1 ? ` (quedan ${m.attemptsLeft} intentos)` : ' (es el último intento)'}.`
       : 'No lo volveremos a intentar con esta tarjeta.',

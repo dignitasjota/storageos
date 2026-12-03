@@ -77,6 +77,18 @@ describe('avisos al tenant del cobro con tarjeta', () => {
     expect(m.text).toContain('12 de marzo de 2027');
     expect(m.text).toContain('quedan 2 intentos');
     expect(m.text).toMatch(/59,29/);
+    // Sin motivo conocido no repite «el banco ha rechazado».
+    const generic = chargeFailedNoticeMessage({
+      tenantName: 'Ana',
+      card: { brand: null, last4: '4242' },
+      amount: 10,
+      reason: 'el banco ha rechazado el cobro',
+      retryAt: null,
+      attemptsLeft: 0,
+      link: 'https://app.example/settings/saas-billing',
+    });
+    expect(generic.text).toContain('sin decirnos el motivo');
+    expect(generic.text).toContain('No lo volveremos a intentar');
     // El nombre del tenant va escapado en el HTML.
     expect(m.html).toContain('Trasteros &lt;Ana&gt;');
   });

@@ -134,7 +134,7 @@ export class PlatformRedsysCardNoticesService {
       tenantId: input.tenantId,
       kind: 'charge_failed',
       key: input.periodEnd.toISOString(),
-      detail: `${reason}${retryAt ? ` · reintento el ${madridDayKey(retryAt)}` : ''}`,
+      detail: `${reason}${retryAt ? ` · reintento el ${dayEs(madridDayKey(retryAt))}` : ''}`,
       billingEmail: tenant.billingEmail,
       message,
     });
@@ -189,7 +189,7 @@ export class PlatformRedsysCardNoticesService {
           tenantId: card.tenantId,
           kind: expired ? 'card_expired' : 'card_expiring',
           key: cardKey(card.last4, exp.expiresOn),
-          detail: `${expired ? 'Caducó' : 'Caduca'} el ${exp.expiresOn}`,
+          detail: `${expired ? 'Caducó' : 'Caduca'} el ${dayEs(exp.expiresOn)}`,
           billingEmail: card.tenant.billingEmail,
           message,
         });
@@ -257,6 +257,12 @@ export class PlatformRedsysCardNoticesService {
     });
     return true;
   }
+}
+
+/** `2026-12-31` → `31/12/2026`. */
+function dayEs(key: string): string {
+  const [y, m, d] = key.split('-');
+  return `${d}/${m}/${y}`;
 }
 
 /** La tarjeta y su caducidad: una tarjeta nueva vuelve a avisarse. */

@@ -257,7 +257,7 @@ describe('TPV Redsys de la plataforma: mejoras (e2e)', () => {
     let rows = await count();
     expect(rows).toHaveLength(1);
     expect(rows[0]!.recipients).toBeGreaterThanOrEqual(1);
-    expect(rows[0]!.detail).toMatch(/reintento el \d{4}-\d{2}-\d{2}/);
+    expect(rows[0]!.detail).toMatch(/reintento el \d{2}\/\d{2}\/\d{4}/);
 
     // El segundo rechazo de la misma cuota ya no avisa al tenant.
     const [first] = await autoOrders(owner.tenantId);

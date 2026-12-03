@@ -47,7 +47,7 @@ function saveWarning(
 ): { title: string; description: string } | null {
   const count = current.autoChargeTenants ?? 0;
   if (count === 0) return null;
-  const who = count === 1 ? '1 tenant se cobra' : `${count} tenants se cobran`;
+  const who = count === 1 ? '1 tenant se cobra solo' : `${count} tenants se cobran solos`;
   const names = tenantNames(current);
   const list = names ? ` (${names})` : '';
   const wasCharging = current.enabled && current.cardOnFileEnabled;
@@ -55,7 +55,7 @@ function saveWarning(
   if (wasCharging && !willCharge) {
     return {
       title: 'Parar el cobro automático',
-      description: `${who} solo con su tarjeta guardada${list}. Con el ${input.enabled ? 'pago por referencia' : 'TPV'} apagado no se les cobrará: siguen viendo su tarjeta y pueden pagar a mano o quitarla. Te avisaremos cada día mientras sigan así.`,
+      description: `${who} con su tarjeta guardada${list}. Con el ${input.enabled ? 'pago por referencia' : 'TPV'} apagado no se les cobrará: siguen viendo su tarjeta y pueden pagar a mano o quitarla. Te avisaremos cada día mientras sigan así.`,
     };
   }
   const otherMerchant =
@@ -65,7 +65,7 @@ function saveWarning(
   if (willCharge && current.merchantCode && (otherMerchant || otherEnvironment)) {
     return {
       title: otherEnvironment ? 'Cambiar de entorno' : 'Cambiar de comercio',
-      description: `${who} solo con su tarjeta guardada${list}. Las tarjetas guardadas son del comercio y el entorno actuales: con ${otherEnvironment ? 'otro entorno' : 'otro comercio o terminal'}, sus próximos cobros fallarán y tendrán que volver a pagar marcando «Guardar la tarjeta».`,
+      description: `${who} con su tarjeta guardada${list}. Las tarjetas guardadas son del comercio y el entorno actuales: con ${otherEnvironment ? 'otro entorno' : 'otro comercio o terminal'}, sus próximos cobros fallarán y tendrán que volver a pagar marcando «Guardar la tarjeta».`,
     };
   }
   return null;
