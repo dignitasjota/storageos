@@ -71,6 +71,7 @@ const FIELD_LABELS: Record<string, string> = {
   reason: 'Motivo',
   reminder1Days: 'Primer recordatorio',
   reminder2Days: 'Segundo recordatorio',
+  signatureImage: 'Firma',
   startDate: 'Fecha de inicio',
   subject: 'Asunto',
   suspendDays: 'Paso de suspensión',

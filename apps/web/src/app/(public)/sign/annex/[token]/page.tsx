@@ -35,7 +35,13 @@ const TEXT = {
     openError: 'No se ha podido abrir el enlace.',
     done: 'Anexo firmado',
     doneText: 'Gracias. Tienes una copia en tu área de clientes. Ya puedes cerrar esta página.',
-    pad: { empty: 'Dibuja tu firma en el recuadro', filled: 'Firma capturada', clear: 'Limpiar' },
+    pad: {
+      empty: 'Dibuja tu firma en el recuadro',
+      filled: 'Firma capturada',
+      clear: 'Limpiar',
+      tooLarge:
+        'Tu firma ocupa demasiado para enviarla: bórrala y vuelve a firmar con un trazo más sencillo.',
+    },
   },
   en: {
     title: (n: number) => `Annex ${n} to your contract`,
@@ -57,7 +63,13 @@ const TEXT = {
     openError: 'We could not open the link.',
     done: 'Annex signed',
     doneText: 'Thank you. You have a copy in your customer area. You can close this page now.',
-    pad: { empty: 'Draw your signature in the box', filled: 'Signature captured', clear: 'Clear' },
+    pad: {
+      empty: 'Draw your signature in the box',
+      filled: 'Signature captured',
+      clear: 'Clear',
+      tooLarge:
+        'Your signature is too large to send: clear it and sign again with a simpler stroke.',
+    },
   },
 };
 
@@ -199,6 +211,7 @@ export default function AnnexSignPage() {
                     emptyLabel={t.pad.empty}
                     filledLabel={t.pad.filled}
                     clearLabel={t.pad.clear}
+                    tooLargeLabel={t.pad.tooLarge}
                   />
                 ) : (
                   <Input

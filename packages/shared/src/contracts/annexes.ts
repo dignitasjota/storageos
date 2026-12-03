@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { SignatureImageSchema } from '../common/signature-image';
+
 /**
  * Anexos a un contrato firmado: lo firmado no se cambia; lo que se acuerde
  * después va en un anexo que el inquilino firma aparte (desde el correo o su
@@ -19,7 +21,7 @@ export const SignContractAnnexSchema = z
   .object({
     signerName: z.string().trim().min(2).max(160),
     method: z.enum(['drawn', 'typed']),
-    signatureImage: z.string().max(2_000_000).optional(),
+    signatureImage: SignatureImageSchema.optional(),
     typedSignature: z.string().trim().max(160).optional(),
     accept: z.literal(true),
     /** Huella del texto que ha leído: si no coincide, no se firma. */

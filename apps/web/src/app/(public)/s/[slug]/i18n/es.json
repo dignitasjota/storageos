@@ -536,6 +536,7 @@
       "signatureEmpty": "Dibuja tu firma en el recuadro",
       "signatureFilled": "Firma capturada",
       "signatureClear": "Limpiar",
+      "signatureTooLarge": "Tu firma ocupa demasiado para enviarla: bórrala y vuelve a firmar con un trazo más sencillo.",
       "payWithBizum": "Pagar con Bizum",
       "acceptGeneralTerms": "He leído y acepto las <link>Condiciones Generales de Contratación</link>.",
       "acceptGeneralTermsLabel": "Acepto las Condiciones Generales de Contratación",
