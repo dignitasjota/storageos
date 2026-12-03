@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { CardNoticesCard } from './card-notices-card';
 import { DunningHistoryCard } from './history-card';
 import { DunningPreviewCard } from './preview-card';
 import { RenewalNoticeCard } from './renewal-notice-card';
@@ -311,6 +312,7 @@ export default function PlatformDunningPage() {
       </Card>
 
       <RenewalNoticeCard />
+      <CardNoticesCard />
       <DunningPreviewCard />
       <DunningHistoryCard />
       <DunningTemplatesCard />

@@ -8,16 +8,25 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Query,
   Req,
   UseGuards,
   VERSION_NEUTRAL,
 } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import {
+  PlatformRedsysOrdersQuerySchema,
   RedsysRefundSchema,
   ResolveRedsysChargeSchema,
+  TestRedsysSettingsSchema,
+  UpdatePlatformRedsysCardNoticesSchema,
   UpdateRedsysSettingsSchema,
+  type PlatformRedsysActivityDto,
+  type PlatformRedsysCardNoticesDto,
+  type PlatformRedsysCardNoticesRunDto,
+  type PlatformRedsysOrdersPageDto,
   type RedsysSettingsDto,
+  type RedsysTestResultDto,
   type TenantSubscriptionPaymentDto,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
@@ -32,6 +41,8 @@ import { RequireSuperadmin } from '../../admin/require-superadmin.decorator';
 import { SuperAdminAuditService } from '../../admin/super-admin-audit.service';
 import { BillingSaasService } from '../billing-saas.service';
 
+import { PlatformRedsysActivityService } from './platform-redsys-activity.service';
+import { PlatformRedsysCardNoticesService } from './platform-redsys-card-notices.service';
 import { PlatformRedsysService } from './platform-redsys.service';
 
 import type { Request } from 'express';
@@ -39,6 +50,9 @@ import type { Request } from 'express';
 class UpdatePlatformRedsysSettingsDto extends createZodDto(UpdateRedsysSettingsSchema) {}
 class ResolveRedsysChargeDto extends createZodDto(ResolveRedsysChargeSchema) {}
 class RedsysRefundDto extends createZodDto(RedsysRefundSchema) {}
+class TestPlatformRedsysDto extends createZodDto(TestRedsysSettingsSchema) {}
+class PlatformRedsysOrdersQueryDto extends createZodDto(PlatformRedsysOrdersQuerySchema) {}
+class UpdateCardNoticesDto extends createZodDto(UpdatePlatformRedsysCardNoticesSchema) {}
 
 function meta(req: Request) {
   return { ipAddress: req.ip ?? null, userAgent: req.header('user-agent') ?? null };
@@ -51,6 +65,8 @@ function meta(req: Request) {
 export class PlatformRedsysController {
   constructor(
     private readonly redsys: PlatformRedsysService,
+    private readonly activityService: PlatformRedsysActivityService,
+    private readonly cardNotices: PlatformRedsysCardNoticesService,
     private readonly billing: BillingSaasService,
     private readonly superAdminAudit: SuperAdminAuditService,
   ) {}
@@ -69,6 +85,65 @@ export class PlatformRedsysController {
     @Req() req: Request,
   ): Promise<RedsysSettingsDto> {
     return this.redsys.updateSettings(body, { superAdminId: admin.sub, ...meta(req) });
+  }
+
+  /**
+   * «Probar TPV»: comprueba el comercio, el terminal y la clave con Redsys sin
+   * cobrar nada (lo escrito en el formulario o, lo que no venga, lo guardado).
+   */
+  @RequireSuperadmin()
+  @Post('test')
+  @HttpCode(HttpStatus.OK)
+  test(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Body() body: TestPlatformRedsysDto,
+    @Req() req: Request,
+  ): Promise<RedsysTestResultDto> {
+    return this.redsys.testTpv(body, { superAdminId: admin.sub, ...meta(req) });
+  }
+
+  /** Actividad del TPV: cobro automático, lo pendiente, rechazos y último aviso del banco. */
+  @Get('activity')
+  activity(): Promise<PlatformRedsysActivityDto> {
+    return this.activityService.activity();
+  }
+
+  /** Pedidos del TPV con filtros, por páginas. */
+  @Get('orders')
+  orders(@Query() query: PlatformRedsysOrdersQueryDto): Promise<PlatformRedsysOrdersPageDto> {
+    return this.activityService.orders(query);
+  }
+
+  /** Avisos al tenant del cobro automático (primer rechazo y caducidad de la tarjeta). */
+  @Get('card-notices')
+  cardNoticesSettings(): Promise<PlatformRedsysCardNoticesDto> {
+    return this.cardNotices.getSettings();
+  }
+
+  @RequireSuperadmin()
+  @Put('card-notices')
+  async updateCardNotices(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Body() body: UpdateCardNoticesDto,
+    @Req() req: Request,
+  ): Promise<PlatformRedsysCardNoticesDto> {
+    const res = await this.cardNotices.setEnabled(body.enabled);
+    await this.superAdminAudit.record({
+      superAdminId: admin.sub,
+      action: 'admin.platform_redsys.card_notices_updated',
+      targetType: 'platform_redsys_settings',
+      changes: { enabled: body.enabled },
+      ...meta(req),
+    });
+    return res;
+  }
+
+  /** Comprueba ya las tarjetas que caducan (lo hace también la tarea diaria). */
+  @RequireSuperadmin()
+  @Post('card-notices/run')
+  @HttpCode(HttpStatus.OK)
+  runCardNotices(): Promise<PlatformRedsysCardNoticesRunDto> {
+    return this.cardNotices.runExpiryNotices();
   }
 
   /**

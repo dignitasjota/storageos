@@ -6,16 +6,18 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { isValidRedsysSecretKey } from '@storageos/shared';
+import { isValidRedsysSecretKey, madridDayKey, redsysCardExpiry } from '@storageos/shared';
 
 import { CryptoService } from '../../../common/crypto/crypto.service';
-import { zonedDayStart } from '../../../common/format';
 import { toCents } from '../../../common/money';
 import { claimAlert } from '../../admin/alert-state';
 import { SuperAdminAuditService } from '../../admin/super-admin-audit.service';
 import { AuditService } from '../../auth/audit.service';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
-import { savedCardFromNotification } from '../../payments/redsys/redsys-charge.service';
+import {
+  RedsysChargeService,
+  savedCardFromNotification,
+} from '../../payments/redsys/redsys-charge.service';
 import {
   decodeMerchantParameters,
   encodeMerchantParameters,
@@ -40,81 +42,45 @@ import { SaasAddonsService } from '../saas-addons.service';
 import { subscriptionDueOf } from '../subscription-due.loader';
 import { assertTenantFiscalData } from '../tenant-fiscal-data';
 
+import { PlatformRedsysCardNoticesService } from './platform-redsys-card-notices.service';
+import {
+  AUTO_CHARGE_MAX_ATTEMPTS,
+  autoChargeRetryFrom,
+  nextAutoChargeRun,
+} from './platform-redsys-schedule';
+
 import type { Env } from '../../../config/env.schema';
 import type {
   RedsysPayMethod,
   RedsysRedirectDto,
   RedsysSettingsDto,
+  RedsysTestResultDto,
   TenantRedsysPaymentOptionsDto,
+  TestRedsysSettingsInput,
   UpdateRedsysSettingsInput,
 } from '@storageos/shared';
 
 /** AAD fijo para la clave del TPV de la plataforma (sin scope de tenant). */
 const SECRET_AAD = 'platform-redsys-settings';
 
-/** Intentos del cobro automático por periodo, y días entre uno y otro. */
-export const AUTO_CHARGE_MAX_ATTEMPTS = 3;
-export const AUTO_CHARGE_RETRY_DAYS = 2;
+export {
+  AUTO_CHARGE_CRON_HOUR,
+  AUTO_CHARGE_MAX_ATTEMPTS,
+  AUTO_CHARGE_RETRY_DAYS,
+  AUTO_CHARGE_TIMEZONE,
+  autoChargeRetryFrom,
+  nextAutoChargeRun,
+} from './platform-redsys-schedule';
+
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 const REST_TIMEOUT_MS = 20_000;
-/** Hora de España de la tarea diaria `platform-redsys.auto-charge`. */
-export const AUTO_CHARGE_CRON_HOUR = 6;
-export const AUTO_CHARGE_TIMEZONE = 'Europe/Madrid';
 /** Una orden de pago a mano más antigua no se reutiliza (el precio puede haber cambiado). */
 const ORDER_REUSE_MS = 24 * HOUR_MS;
 /** Cobrado sin registrar: se reintenta el registro pasado este tiempo. */
 const REGISTER_RETRY_AFTER_MS = 15 * 60_000;
 /** Número de pedido de Redsys: 4 a 12 caracteres alfanuméricos. */
 const ORDER_RE = /^[0-9A-Za-z]{4,12}$/;
-
-const madridDay = (d: Date) =>
-  new Intl.DateTimeFormat('en-CA', {
-    timeZone: AUTO_CHARGE_TIMEZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(d);
-const madridHour = (d: Date) =>
-  Number(
-    new Intl.DateTimeFormat('en-GB', {
-      timeZone: AUTO_CHARGE_TIMEZONE,
-      hour: '2-digit',
-      hourCycle: 'h23',
-    }).format(d),
-  );
-
-/** Las `hour` en punto del día `YYYY-MM-DD` en hora de España. */
-function madridAt(day: string, hour: number): Date {
-  let t = zonedDayStart(day, AUTO_CHARGE_TIMEZONE).getTime() + hour * HOUR_MS;
-  // El día del cambio de hora la medianoche y las 06:00 tienen otro desfase.
-  t += (hour - madridHour(new Date(t))) * HOUR_MS;
-  return new Date(t);
-}
-
-/**
- * Desde cuándo puede ir el siguiente intento tras uno rechazado: dos días con
- * una hora de margen (el intento se crea unos segundos después de arrancar la
- * tarea; sin margen, el reintento caía al día siguiente, cada tres días).
- */
-export function autoChargeRetryFrom(lastAttemptAt: Date): Date {
-  return new Date(lastAttemptAt.getTime() + AUTO_CHARGE_RETRY_DAYS * DAY_MS - HOUR_MS);
-}
-
-/**
- * Cuándo pasa la tarea diaria del cobro automático a partir de `after` (las
- * `AUTO_CHARGE_CRON_HOUR` en punto, en hora de España, igual que el
- * `@Cron` con `timeZone: 'Europe/Madrid'`). Lo usa el calendario para pintar
- * cada cobro y reintento el día en que de verdad se hace.
- */
-export function nextAutoChargeRun(after: Date): Date {
-  const today = madridAt(madridDay(after), AUTO_CHARGE_CRON_HOUR);
-  if (today.getTime() >= after.getTime()) return today;
-  const tomorrow = new Date(
-    zonedDayStart(madridDay(after), AUTO_CHARGE_TIMEZONE).getTime() + 30 * HOUR_MS,
-  );
-  return madridAt(madridDay(tomorrow), AUTO_CHARGE_CRON_HOUR);
-}
 
 interface ResolvedSettings {
   merchantCode: string;
@@ -174,6 +140,8 @@ export class PlatformRedsysService {
     private readonly promises: PlatformPaymentPromisesService,
     private readonly audit: AuditService,
     private readonly superAdminAudit: SuperAdminAuditService,
+    private readonly cardNotices: PlatformRedsysCardNoticesService,
+    private readonly redsysCharge: RedsysChargeService,
   ) {
     if (process.env.REDSYS_MODE === 'stub' && process.env.NODE_ENV === 'production') {
       this.logger.error('REDSYS_MODE=stub se ignora en producción: el TPV cobra de verdad.');
@@ -183,9 +151,15 @@ export class PlatformRedsysService {
   // ------------------------------ ajustes ------------------------------
 
   async getSettings(): Promise<RedsysSettingsDto> {
-    const [row, autoChargeTenants] = await Promise.all([
+    const [row, autoChargeTenants, autoChargeTenantList] = await Promise.all([
       this.admin.platformRedsysSettings.findFirst(),
       this.autoChargeTenantCount(),
+      this.admin.tenant.findMany({
+        where: this.autoChargeTenantWhere(),
+        orderBy: { name: 'asc' },
+        take: 30,
+        select: { id: true, name: true },
+      }),
     ]);
     return {
       merchantCode: row?.merchantCode ?? '',
@@ -196,21 +170,23 @@ export class PlatformRedsysService {
       hasSecretKey: !!row?.secretKeyEncrypted,
       cardOnFileEnabled: row?.cardOnFileEnabled ?? false,
       autoChargeTenants,
+      autoChargeTenantList,
+    };
+  }
+
+  /** Tenants que se cobran solos con su tarjeta guardada (condición de Prisma). */
+  autoChargeTenantWhere() {
+    return {
+      deletedAt: null,
+      status: { not: 'cancelled' as const },
+      platformRedsysCard: { isNot: null },
+      subscription: { billingMode: 'redsys' },
     };
   }
 
   /** Tenants que se cobran solos con la tarjeta guardada. */
   private autoChargeTenantCount(): Promise<number> {
-    return this.admin.tenantSubscription.count({
-      where: {
-        billingMode: 'redsys',
-        tenant: {
-          deletedAt: null,
-          status: { not: 'cancelled' },
-          platformRedsysCard: { isNot: null },
-        },
-      },
-    });
+    return this.admin.tenant.count({ where: this.autoChargeTenantWhere() });
   }
 
   async updateSettings(
@@ -288,6 +264,65 @@ export class PlatformRedsysService {
     return this.getSettings();
   }
 
+  /**
+   * «Probar TPV»: comprueba el comercio, el terminal y la clave con Redsys sin
+   * cobrar nada (devolución de 0,01 € de un pedido que no existe; SIS0054 =
+   * datos correctos). Usa lo escrito en el formulario y, lo que no venga, lo
+   * guardado. Simulado con `NODE_ENV=test` o `REDSYS_MODE=stub`.
+   */
+  async testTpv(
+    input: TestRedsysSettingsInput,
+    meta: {
+      superAdminId?: string | null;
+      ipAddress?: string | null;
+      userAgent?: string | null;
+    } = {},
+  ): Promise<RedsysTestResultDto> {
+    const row = await this.admin.platformRedsysSettings.findFirst();
+    let savedKey: string | null = null;
+    if (row?.secretKeyEncrypted) {
+      try {
+        savedKey = this.crypto.decryptString(row.secretKeyEncrypted, SECRET_AAD);
+      } catch {
+        savedKey = null;
+      }
+    }
+    const secretKey = input.secretKey || savedKey;
+    if (!secretKey) {
+      throw new BadRequestException({
+        code: 'redsys_secret_required',
+        message: 'Escribe la clave secreta del TPV para poder probarlo.',
+      });
+    }
+    const merchantCode = input.merchantCode || row?.merchantCode || '';
+    if (!merchantCode) {
+      throw new BadRequestException({
+        code: 'redsys_merchant_required',
+        message: 'Escribe el código de comercio (FUC) para poder probar el TPV.',
+      });
+    }
+    const result = await this.redsysCharge.testCredentials({
+      merchantCode,
+      terminal: input.terminal || row?.terminal || '1',
+      environment: input.environment ?? ((row?.environment as 'test' | 'live') || 'test'),
+      secretKey,
+    });
+    await this.superAdminAudit.record({
+      superAdminId: meta.superAdminId ?? null,
+      action: 'admin.platform_redsys.tested',
+      targetType: 'platform_redsys_settings',
+      changes: {
+        ok: result.ok,
+        status: result.status,
+        code: result.code,
+        unsavedKey: !!input.secretKey,
+      },
+      ipAddress: meta.ipAddress ?? null,
+      userAgent: meta.userAgent ?? null,
+    });
+    return result;
+  }
+
   async resolved(): Promise<ResolvedSettings | null> {
     const row = await this.admin.platformRedsysSettings.findFirst();
     if (!row?.secretKeyEncrypted || !row.merchantCode) return null;
@@ -348,6 +383,7 @@ export class PlatformRedsysService {
             expYear: card.expYear,
             // El motivo en palabras («Denegada por el banco (0190)» → «el banco…»).
             lastError: readableCardError(card.lastError),
+            ...cardExpiryOf(card.expMonth, card.expYear),
           }
         : null,
       monthOptions: [],
@@ -670,10 +706,12 @@ export class PlatformRedsysService {
     const orderRow = await this.admin.platformRedsysOrder.findUnique({ where: { order } });
     if (!orderRow) {
       this.logger.warn(`[redsys-platform] pedido ${order} desconocido`);
+      await this.recordNotification(order, 'unknown_order', false);
       return;
     }
     const cfg = await this.resolved();
     if (!cfg) {
+      await this.recordNotification(order, 'no_key', true);
       this.logger.error('[redsys-platform] sin configuración del TPV; no se verifica');
       await this.notifyReview(
         orderRow,
@@ -684,6 +722,7 @@ export class PlatformRedsysService {
     const { valid, params } = verifyNotification(mp, sig, cfg.secretKey);
     if (!valid) {
       this.logger.error(`[redsys-platform] firma no válida en el pedido ${order}`);
+      await this.recordNotification(order, 'bad_signature', true);
       // Con la clave cambiada, los pagos en vuelo quedarían cobrados sin registrar.
       await this.notifyReview(
         orderRow,
@@ -700,6 +739,7 @@ export class PlatformRedsysService {
       const mismatch = notificationMismatch(params, orderRow.amountCents, cfg);
       if (mismatch) {
         this.logger.error(`[redsys-platform] pedido ${order}: el aviso no cuadra (${mismatch})`);
+        await this.recordNotification(order, 'mismatch', true);
         await this.notifyReview(
           orderRow,
           `El aviso del banco del pedido no cuadra con lo que se pidió (${mismatch}). No se ha registrado: compruébalo en el panel del banco.`,
@@ -708,6 +748,7 @@ export class PlatformRedsysService {
       }
     }
 
+    await this.recordNotification(order, approved ? 'approved' : 'denied', true);
     // Solo la primera notificación cambia el estado (Redsys puede reenviarla).
     // `charging` = cobro automático cuya respuesta aún no ha llegado. Un aprobado
     // sobre una orden denegada también vale: el titular puede reintentar en la
@@ -726,7 +767,10 @@ export class PlatformRedsysService {
     if (count === 0) return;
     if (!approved) {
       if (orderRow.kind === 'auto')
-        await this.autoChargeFailed(orderRow.tenantId, `Redsys ${dsResponse}`);
+        await this.autoChargeFailed(orderRow.tenantId, `Redsys ${dsResponse}`, {
+          notifyTenant: true,
+          amountCents: orderRow.amountCents,
+        });
       return;
     }
     if (orderRow.status === 'failed') {
@@ -760,6 +804,37 @@ export class PlatformRedsysService {
       await this.notifyReview(
         orderRow,
         'Se ha pagado un pedido de más de un día (con el importe y los meses de entonces). Comprueba que cuadra con su plan actual.',
+      );
+    }
+  }
+
+  /**
+   * Anota el aviso del banco: en la orden (cuándo llegó) y como el último aviso
+   * del TPV (lo enseña la actividad del TPV). Nunca rompe el aviso.
+   */
+  private async recordNotification(
+    order: string,
+    result: 'approved' | 'denied' | 'bad_signature' | 'unknown_order' | 'mismatch' | 'no_key',
+    known: boolean,
+  ): Promise<void> {
+    const at = new Date();
+    try {
+      await this.admin.platformRedsysSettings.updateMany({
+        data: {
+          lastNotificationAt: at,
+          lastNotificationOrder: order,
+          lastNotificationResult: result,
+        },
+      });
+      if (known) {
+        await this.admin.platformRedsysOrder.updateMany({
+          where: { order },
+          data: { notifiedAt: at },
+        });
+      }
+    } catch (err) {
+      this.logger.warn(
+        `[redsys-platform] no se pudo anotar el aviso ${order}: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
@@ -1284,12 +1359,22 @@ export class PlatformRedsysService {
       await this.recordPayment(orderRow);
       return 'paid';
     }
-    await this.autoChargeFailed(tenantId, `Denegada por el banco (${dsResponse || 'sin código'})`);
+    await this.autoChargeFailed(tenantId, `Denegada por el banco (${dsResponse || 'sin código'})`, {
+      notifyTenant: true,
+      amountCents,
+    });
     return 'failed';
   }
 
-  /** Anota el rechazo; al último intento de la cuota, avisa al super admin. */
-  private async autoChargeFailed(tenantId: string, reason: string): Promise<void> {
+  /**
+   * Anota el rechazo; al primero de la cuota avisa al tenant (si es un rechazo
+   * del banco) y al último, al super admin.
+   */
+  private async autoChargeFailed(
+    tenantId: string,
+    reason: string,
+    opts: { notifyTenant?: boolean; amountCents?: number } = {},
+  ): Promise<void> {
     await this.admin.platformRedsysCard.updateMany({
       where: { tenantId },
       data: { lastError: reason },
@@ -1301,6 +1386,26 @@ export class PlatformRedsysService {
     if (!sub) return;
     const attempts = await this.periodAttempts(tenantId, sub.currentPeriodEnd);
     const failures = attempts.filter((a) => a.status === 'failed').length;
+    if (failures === 1 && opts.notifyTenant) {
+      // Al tenant, una vez por cuota: el motivo y cuándo se reintenta.
+      await this.cardNotices
+        .notifyChargeFailed({
+          tenantId,
+          periodEnd: sub.currentPeriodEnd,
+          reason,
+          amount: (opts.amountCents ?? 0) / 100,
+          retryFrom:
+            AUTO_CHARGE_MAX_ATTEMPTS > 1 && attempts[0]
+              ? autoChargeRetryFrom(attempts[0].createdAt)
+              : null,
+          attemptsLeft: AUTO_CHARGE_MAX_ATTEMPTS - failures,
+        })
+        .catch((err: unknown) =>
+          this.logger.warn(
+            `[redsys-platform] aviso de rechazo a ${tenantId}: ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        );
+    }
     if (failures < AUTO_CHARGE_MAX_ATTEMPTS) return;
     const tenant = await this.admin.tenant.findUnique({
       where: { id: tenantId },
@@ -1523,6 +1628,15 @@ export class PlatformRedsysService {
       ...(opts.asBillingMode ? { asBillingMode: opts.asBillingMode } : {}),
     });
   }
+}
+
+/** Caducidad de la tarjeta guardada para la pantalla del tenant (aviso 30 días antes). */
+function cardExpiryOf(
+  expMonth: number | null,
+  expYear: number | null,
+): { expiresOn: string | null; expiry: 'ok' | 'soon' | 'expired' | null } {
+  const exp = redsysCardExpiry(expMonth, expYear, madridDayKey(new Date()));
+  return { expiresOn: exp?.expiresOn ?? null, expiry: exp?.state ?? null };
 }
 
 /**
