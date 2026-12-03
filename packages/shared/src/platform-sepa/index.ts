@@ -171,6 +171,8 @@ export interface PlatformSepaMandateRowDto extends PlatformSepaMandateDto {
   pendingDebit: boolean;
   /** Fuera de las remesas tras dos devoluciones seguidas. */
   excludedFromRemittances: boolean;
+  /** El tenant está dado de baja: no se le domicilia. */
+  tenantCancelled?: boolean;
 }
 
 // ---------------------------------------------------------------------------

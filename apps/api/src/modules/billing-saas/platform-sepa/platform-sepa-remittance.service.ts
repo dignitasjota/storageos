@@ -431,6 +431,21 @@ export class PlatformSepaRemittanceService {
           'El identificador del acreedor no es válido (revisa los dígitos de control en Cuenta SEPA).',
       });
     }
+    // Una fecha anterior al preaviso (hoy, mañana…) da directamente la primera
+    // fecha válida de verdad, no la primera fecha hábil.
+    {
+      const { days, earliest } = await this.prenotice();
+      if (
+        /^\d{4}-\d{2}-\d{2}$/.test(args.input.collectionDate) &&
+        args.input.collectionDate < earliest
+      ) {
+        throw new BadRequestException({
+          code: 'collection_date_too_soon',
+          message: `La fecha de cobro tiene que respetar el preaviso de ${days} ${days === 1 ? 'día' : 'días'} pactado en el mandato y dejar un día para subir el fichero al banco: como pronto el ${formatDateLong(new Date(`${earliest}T12:00:00Z`))}.`,
+          details: { earliestCollectionDate: earliest, prenoticeDays: days },
+        });
+      }
+    }
     assertCollectionDate(args.input.collectionDate);
     const { candidates } = await this.eligible(true);
     const selected = args.input.tenantIds

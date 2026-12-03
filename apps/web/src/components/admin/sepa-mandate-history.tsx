@@ -61,7 +61,14 @@ export async function downloadSepaMandatePdf(
  * vigente (pasa a pago manual en el mismo paso) y volver a incluirlo en las
  * remesas si salió tras dos devoluciones.
  */
-export function SepaMandateHistory({ tenantId }: { tenantId: string }) {
+export function SepaMandateHistory({
+  tenantId,
+  showEmpty = false,
+}: {
+  tenantId: string;
+  /** Sin mandatos, dice «Sin mandatos SEPA» en vez de no pintar nada. */
+  showEmpty?: boolean;
+}) {
   const confirm = useConfirm();
   const canEdit = useIsSuperadmin();
   const history = useAdminTenantSepaMandates(tenantId);
@@ -136,7 +143,11 @@ export function SepaMandateHistory({ tenantId }: { tenantId: string }) {
   if (history.isError) {
     return <p className="text-xs text-destructive">No se pudo cargar el historial de mandatos.</p>;
   }
-  if (mandates.length === 0 && !excluded) return null;
+  if (mandates.length === 0 && !excluded) {
+    return showEmpty && history.isSuccess ? (
+      <p className="text-sm text-muted-foreground">Sin mandatos SEPA.</p>
+    ) : null;
+  }
 
   return (
     <div className="space-y-2">
@@ -173,7 +184,7 @@ export function SepaMandateHistory({ tenantId }: { tenantId: string }) {
                 <p className="text-muted-foreground">
                   Firmado el {formatDate(m.signedAt)}
                   {m.signedByName ? ` · titular ${m.signedByName}` : ''}
-                  {m.lastCollectedAt ? ` · último cobro ${formatDate(m.lastCollectedAt)}` : ''}
+                  {m.lastCollectedAt ? ` · último adeudo ${formatDate(m.lastCollectedAt)}` : ''}
                   {m.status === 'active' ? ` · caduca el ${formatDate(m.expiresOn)}` : ''}
                   {m.cancelledAt
                     ? ` · cancelado el ${formatDate(m.cancelledAt)} ${CANCELLED_BY[m.cancelledBy ?? ''] ?? ''}`

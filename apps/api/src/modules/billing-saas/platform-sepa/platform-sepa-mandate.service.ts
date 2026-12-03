@@ -565,6 +565,7 @@ export class PlatformSepaMandateService {
           select: {
             name: true,
             slug: true,
+            status: true,
             deletedAt: true,
             subscription: { select: { billingMode: true, sepaExcludedAt: true } },
           },
@@ -594,8 +595,12 @@ export class PlatformSepaMandateService {
         tenantName: r.tenant.name,
         tenantSlug: r.tenant.slug,
         billingMode: mode,
+        tenantCancelled: r.tenant.status === 'cancelled',
         signedButNotSepa:
-          dto.status === 'active' && dto.signatureStatus !== 'pending' && mode !== 'sepa',
+          r.tenant.status !== 'cancelled' &&
+          dto.status === 'active' &&
+          dto.signatureStatus !== 'pending' &&
+          mode !== 'sepa',
         pendingDebit: pendingTenants.has(r.tenantId),
         excludedFromRemittances: !!r.tenant.subscription?.sepaExcludedAt,
       });

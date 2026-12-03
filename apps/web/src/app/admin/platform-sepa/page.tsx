@@ -451,11 +451,12 @@ function MandatesCard() {
                     {r.excludedFromRemittances && (
                       <Badge variant="destructive">Fuera de las remesas</Badge>
                     )}
+                    {r.tenantCancelled && <Badge variant="outline">Dado de baja</Badge>}
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    ····{r.ibanLast4} · {r.sequenceType === 'FRST' ? 'sin cobros' : 'recurrente'} ·
-                    firmado el {formatDate(r.signedAt)}
-                    {r.lastCollectedAt ? ` · último cobro ${formatDate(r.lastCollectedAt)}` : ''}
+                    ····{r.ibanLast4} · {r.sequenceType === 'FRST' ? 'primer adeudo' : 'recurrente'}{' '}
+                    · firmado el {formatDate(r.signedAt)}
+                    {r.lastCollectedAt ? ` · último adeudo ${formatDate(r.lastCollectedAt)}` : ''}
                     {r.status === 'active' ? ` · caduca el ${formatDate(r.expiresOn)}` : ''} ·{' '}
                     {MODE[r.billingMode ?? ''] ?? 'Sin suscripción'}
                   </p>

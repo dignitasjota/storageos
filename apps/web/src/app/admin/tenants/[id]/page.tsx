@@ -1467,6 +1467,15 @@ function AnonymizedTenant({ t }: { t: AdminTenantDto }) {
         <TabsContent value="payments" className="mt-4 space-y-4">
           <SaasPaymentsCard tenantId={t.id} readOnly />
           <PlatformInvoicesCard tenantId={t.id} />
+          {/* La prueba del mandato SEPA se conserva 14 meses por si reclama un adeudo. */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Mandatos SEPA</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <SepaMandateHistory tenantId={t.id} showEmpty />
+            </CardContent>
+          </Card>
         </TabsContent>
       </Tabs>
     </div>

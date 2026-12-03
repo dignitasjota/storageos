@@ -2076,6 +2076,17 @@ export class BillingSaasService {
       });
     }
     if (mode === 'sepa') {
+      // Un tenant dado de baja no paga (decisión 4): no se le domicilia.
+      const tenant = await this.admin.tenant.findUnique({
+        where: { id: tenantId },
+        select: { status: true, deletedAt: true },
+      });
+      if (!tenant || tenant.deletedAt || tenant.status === 'cancelled') {
+        throw new BadRequestException({
+          code: 'tenant_cancelled',
+          message: 'El tenant está dado de baja: no se le puede domiciliar la cuota.',
+        });
+      }
       const hasMandate = await this.platformSepaMandates.hasActiveMandate(tenantId);
       if (!hasMandate) {
         throw new BadRequestException({
