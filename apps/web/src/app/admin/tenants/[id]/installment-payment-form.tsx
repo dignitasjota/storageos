@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 
 import type { AdminTenantAccountDto, SaasPaymentProviderValue } from '@storageos/shared';
 
+import { DateSelect } from '@/components/month-year-select';
 import { Button } from '@/components/ui/button';
 import { DialogFooter } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -337,12 +338,7 @@ export function InstallmentPaymentForm({
         </div>
         <div className="space-y-1.5">
           <Label className="text-xs text-muted-foreground">Fecha del pago</Label>
-          <Input
-            type="date"
-            max={today}
-            value={paidAt}
-            onChange={(e) => setPaidAt(e.target.value)}
-          />
+          <DateSelect max={today} value={paidAt} onChange={(v) => setPaidAt(v ?? today)} />
         </div>
         <div className="space-y-1.5">
           <Label className="text-xs text-muted-foreground">Nota (opcional)</Label>
