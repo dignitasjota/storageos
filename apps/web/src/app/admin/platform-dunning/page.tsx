@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { RenewalNoticeCard } from './renewal-notice-card';
+
 import type { DunningRunResultDto, PlatformDunningSettingsDto } from '@storageos/shared';
 
 import { AdminError } from '@/components/admin/admin-error';
@@ -298,6 +300,8 @@ export default function PlatformDunningPage() {
           )}
         </CardContent>
       </Card>
+
+      <RenewalNoticeCard />
     </div>
   );
 }
