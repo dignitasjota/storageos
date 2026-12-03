@@ -1,3 +1,5 @@
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
+
 import type { Prisma } from '@storageos/database';
 
 /**
@@ -7,7 +9,7 @@ import type { Prisma } from '@storageos/database';
  */
 export function overdueInvoiceWhere(startOfToday: Date): Prisma.InvoiceWhereInput {
   return {
-    kind: 'invoice',
+    kind: RECEIVABLE_KIND,
     deletedAt: null,
     OR: [{ status: 'overdue' }, { status: 'issued', dueDate: { lt: startOfToday } }],
   };

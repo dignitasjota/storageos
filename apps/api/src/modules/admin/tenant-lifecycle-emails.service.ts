@@ -15,6 +15,7 @@ import {
 import { Queue } from 'bullmq';
 
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { platformUnsubscribeFooter } from '../../common/marketing/platform-unsubscribe';
 import { unsubscribeKey } from '../../common/marketing/unsubscribe-token';
 import { withWildcardSubdomains } from '../../common/platform-subdomains';
@@ -600,7 +601,7 @@ export class TenantLifecycleEmailsService {
     const agg = await this.admin.invoice.aggregate({
       where: {
         tenantId,
-        kind: 'invoice',
+        kind: RECEIVABLE_KIND,
         deletedAt: null,
         status: { in: ['issued', 'overdue'] },
         total: { gt: 0 },

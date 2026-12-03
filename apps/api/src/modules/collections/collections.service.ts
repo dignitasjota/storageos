@@ -20,6 +20,7 @@ import {
 import { depositWasCollected } from '../../common/deposit-collected';
 import { resolveFacilityFilter } from '../../common/facility-scope';
 import { formatEur, todayInTimezone } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { toCents } from '../../common/money';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { AuditService } from '../auth/audit.service';
@@ -79,7 +80,7 @@ function overdueWhere(
   return {
     tenantId,
     contractId: { in: contractIds },
-    kind: 'invoice',
+    kind: RECEIVABLE_KIND,
     deletedAt: null,
     OR: [{ status: 'overdue' }, { status: 'issued', dueDate: { lt: today } }],
   };
@@ -1429,7 +1430,7 @@ export class CollectionsService {
           where: {
             tenantId,
             contractId,
-            kind: 'invoice',
+            kind: RECEIVABLE_KIND,
             deletedAt: null,
             status: { in: ['issued', 'overdue'] },
           },

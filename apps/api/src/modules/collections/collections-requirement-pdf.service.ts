@@ -10,6 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { CLOSED_CASE_STATUSES, MIN_NOTICE_DAYS } from '@storageos/shared';
 
 import { formatDateLong, todayInTimezone } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { toCents } from '../../common/money';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
 import { IdlePdfBrowser } from '../../common/puppeteer';
@@ -225,7 +226,7 @@ export class CollectionsRequirementPdfService implements OnModuleDestroy {
         where: {
           tenantId,
           contractId: row.contractId,
-          kind: 'invoice',
+          kind: RECEIVABLE_KIND,
           deletedAt: null,
           OR: [{ status: 'overdue' }, { status: 'issued', dueDate: { lt: today } }],
         },

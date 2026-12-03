@@ -1,7 +1,7 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { EventEmitter2 } from '@nestjs/event-emitter';
+import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { Prisma, type CustomerType } from '@storageos/database';
 import {
   DUNNING_WHATSAPP_DEFAULT_TEXT,
@@ -12,6 +12,7 @@ import {
 import { Queue } from 'bullmq';
 
 import { emailLocale, formatDateLong, formatEur, todayInTimezone } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { addAmounts, subtractAmounts } from '../../common/money';
 import { invoiceInActivePlan } from '../../common/payment-plan-guard';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
@@ -20,7 +21,11 @@ import { hasPaymentInFlight, NO_PAYMENT_IN_FLIGHT } from '../../common/sepa-remi
 import { tenantHasFeature } from '../../common/tenant-features';
 import { AccessIntegrationsService } from '../access/access-integrations.service';
 import { AuditService } from '../auth/audit.service';
-import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
+import {
+  DOMAIN_EVENTS,
+  type DomainEventPayload,
+  type InvoiceRemindersEnabledPayload,
+} from '../automations/domain-events';
 import { InvoicesService } from '../billing/invoices.service';
 import { buildReminderSummary } from '../billing/reminder-summary';
 import { CollectionsService } from '../collections/collections.service';
@@ -136,8 +141,10 @@ export class DunningService {
         // Una rectificativa de abono (importe ≤ 0) no se reclama.
         total: { gt: 0 },
         // Un justificante de fianza no es una factura: se cobra con la suya
-        // (reserva online) o en el local; no lleva recordatorios propios.
-        kind: 'invoice',
+        // (reserva online) o en el local; no lleva recordatorios propios. Un
+        // saldo del sistema anterior, sí, pero solo si se activaron a mano.
+        kind: RECEIVABLE_KIND,
+        dunningPaused: false,
         // Con un cobro en marcha (adeudo que liquida en días o remesa SEPA sin
         // confirmar) no se da por vencida: el inquilino ya está pagando.
         ...NO_PAYMENT_IN_FLIGHT,
@@ -217,14 +224,59 @@ export class DunningService {
     return { ok: false };
   }
 
-  private async scheduleActions(data: ProcessInvoiceJobData): Promise<void> {
+  /**
+   * Se activan a mano los recordatorios de saldos del sistema anterior: los ya
+   * vencidos se programan desde hoy (no desde su vencimiento original, que
+   * dispararía todos los pasos de golpe, el corte de acceso incluido). Los que
+   * aún no vencen los recoge el repaso diario al vencer.
+   */
+  @OnEvent(DOMAIN_EVENTS.invoice_reminders_enabled, { async: true, promisify: true })
+  async onRemindersEnabled(payload: InvoiceRemindersEnabledPayload): Promise<void> {
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: payload.tenantId },
+      select: { timezone: true },
+    });
+    const today = todayInTimezone(tenant?.timezone ?? 'Europe/Madrid');
+    const rows = await this.admin.invoice.findMany({
+      where: {
+        id: { in: payload.invoiceIds },
+        tenantId: payload.tenantId,
+        dunningPaused: false,
+        status: { in: ['issued', 'overdue'] },
+        dueDate: { lt: today },
+      },
+      select: { id: true, status: true },
+    });
+    for (const row of rows) {
+      if (row.status === 'issued') {
+        await this.admin.invoice.updateMany({
+          where: { id: row.id, status: 'issued' },
+          data: { status: 'overdue' },
+        });
+      }
+      try {
+        await this.scheduleActions(
+          { tenantId: payload.tenantId, invoiceId: row.id, daysOverdue: 0 },
+          today,
+        );
+      } catch (err) {
+        this.logger.warn(
+          `No se pudo programar el escalado del saldo ${row.id}: ${(err as Error).message}`,
+        );
+      }
+    }
+  }
+
+  private async scheduleActions(data: ProcessInvoiceJobData, fromDate?: Date): Promise<void> {
     const invoice = await this.admin.invoice.findUnique({
       where: { id: data.invoiceId },
-      select: { dueDate: true, status: true, lateFeeForInvoiceId: true },
+      select: { dueDate: true, status: true, lateFeeForInvoiceId: true, kind: true },
     });
     if (!invoice || (invoice.status !== 'issued' && invoice.status !== 'overdue')) return;
     if (!invoice.dueDate) return;
-    const base = invoice.dueDate;
+    const base = fromDate ?? invoice.dueDate;
+    // Un saldo del sistema anterior no lleva recargo por mora (no es factura nuestra).
+    const isLegacy = invoice.kind === 'legacy_balance';
     const tenant = await this.admin.tenant.findUnique({
       where: { id: data.tenantId },
       select: {
@@ -241,7 +293,7 @@ export class DunningService {
     const calendar = dunningCalendar(
       // Un recargo no lleva otro recargo.
       {
-        enabled: !!tenant?.lateFeeEnabled && !isLateFee,
+        enabled: !!tenant?.lateFeeEnabled && !isLateFee && !isLegacy,
         graceDays: tenant?.lateFeeGraceDays ?? 0,
       },
       // Un recargo solo se recuerda: no corta el acceso ni abre un expediente
@@ -338,6 +390,7 @@ export class DunningService {
       where: { id: action.invoiceId },
       select: {
         status: true,
+        dunningPaused: true,
         customerId: true,
         contractId: true,
         invoiceNumber: true,
@@ -362,7 +415,12 @@ export class DunningService {
     });
     // Solo se reclama lo que sigue pendiente: pagada, anulada con una
     // rectificativa (`rectified`), reembolsada o cancelada → la acción se cancela.
-    if (!invoice || (invoice.status !== 'issued' && invoice.status !== 'overdue')) {
+    // Saldo del sistema anterior con los recordatorios pausados: no se reclama.
+    if (
+      !invoice ||
+      invoice.dunningPaused ||
+      (invoice.status !== 'issued' && invoice.status !== 'overdue')
+    ) {
       await this.admin.dunningAction.update({
         where: { id: action.id },
         data: { status: 'cancelled', executedAt: new Date() },

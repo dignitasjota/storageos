@@ -11,6 +11,7 @@ import {
 
 import { invoiceFacilityWhere, optionalFacilityWhere } from '../../common/facility-scope';
 import { todayInTimezone, zonedDayStart } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { tenantTimezone } from '../analytics/business-metrics';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -305,7 +306,7 @@ export class AiScheduledService {
           ? tx.invoice.count({
               where: {
                 deletedAt: null,
-                kind: 'invoice',
+                kind: RECEIVABLE_KIND,
                 OR: [{ status: 'overdue' }, { status: 'issued', dueDate: { lt: today } }],
                 AND: [(invoiceFacilityWhere(scope) ?? {}) as Prisma.InvoiceWhereInput],
               },

@@ -17,6 +17,7 @@ import {
 } from '@storageos/shared';
 
 import { customerScopeWhere } from '../../common/customer-scope';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { liveOverrideWhere, tenantHasFeature } from '../../common/tenant-features';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -1130,7 +1131,7 @@ export class AiService {
                 customerId,
                 status: { in: ['issued', 'overdue'] },
                 deletedAt: null,
-                kind: 'invoice', // las fianzas no son deuda
+                kind: RECEIVABLE_KIND, // las fianzas no son deuda
               },
               select: { total: true, amountPaid: true },
             }),

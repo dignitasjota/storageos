@@ -84,7 +84,14 @@ export class PortalInvoiceExportService {
       [
         r.invoiceNumber ?? '',
         r.issueDate ? r.issueDate.toISOString().slice(0, 10).split('-').reverse().join('/') : '',
-        r.kind === 'deposit_receipt' ? 'Fianza' : (r.items[0]?.description ?? ''),
+        r.kind === 'deposit_receipt'
+          ? 'Fianza'
+          : r.kind === 'legacy_balance'
+            ? `Saldo pendiente de la factura ${r.legacyNumber ?? ''} del sistema anterior`.replace(
+                '  ',
+                ' ',
+              )
+            : (r.items[0]?.description ?? ''),
         num(r.subtotal),
         num(r.taxAmount),
         num(r.withholdingAmount),

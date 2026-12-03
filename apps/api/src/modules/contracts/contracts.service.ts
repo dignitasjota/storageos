@@ -22,6 +22,7 @@ import { assertCashDayOpen } from '../../common/cash-day';
 import { depositWasCollected } from '../../common/deposit-collected';
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
 import { formatDateLong, todayInTimezone } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { addAmounts, isAtLeast, isGreaterThan, subtractAmounts, toCents } from '../../common/money';
 import { endDateAfterCancellingMoveOut } from '../../common/move-out';
 import { CUSTOMER_CONTRACT_WHERE } from '../../common/online-booking';
@@ -3514,7 +3515,7 @@ export class ContractsService {
         tx.invoice.findMany({
           where: {
             contractId: args.contractId,
-            kind: 'invoice',
+            kind: RECEIVABLE_KIND,
             status: { in: ['issued', 'overdue'] },
             deletedAt: null,
           },

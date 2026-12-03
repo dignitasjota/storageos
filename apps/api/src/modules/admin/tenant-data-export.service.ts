@@ -259,7 +259,12 @@ export class TenantDataExportService {
       { header: 'Tipo', value: (i) => i.invoiceType },
       {
         header: 'Clase',
-        value: (i) => (i.kind === 'invoice' ? 'Factura' : 'Justificante de fianza'),
+        value: (i) =>
+          i.kind === 'invoice'
+            ? 'Factura'
+            : i.kind === 'legacy_balance'
+              ? `Saldo anterior${i.legacyNumber ? ` (factura ${i.legacyNumber})` : ''}`
+              : 'Justificante de fianza',
       },
       { header: 'Estado', value: (i) => i.status },
       { header: 'Fecha', value: (i) => i.issueDate },

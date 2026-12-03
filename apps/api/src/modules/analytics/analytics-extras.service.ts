@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 
 import { todayInTimezone, zonedNextDayStart } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { PrismaService } from '../database/prisma.service';
 
 import {
@@ -180,7 +181,7 @@ export class AnalyticsExtrasService {
           where: {
             status: { in: ['issued', 'overdue', 'partially_refunded'] },
             deletedAt: null,
-            kind: 'invoice',
+            kind: RECEIVABLE_KIND,
             dueDate: { lt: today },
             ...invoiceWhere(scope),
           },

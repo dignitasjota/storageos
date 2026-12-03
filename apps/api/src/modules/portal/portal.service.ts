@@ -1304,7 +1304,11 @@ export class PortalService {
                 accepted: false,
               }
             : null,
-        kind: r.kind === 'deposit_receipt' ? ('deposit_receipt' as const) : ('invoice' as const),
+        kind:
+          r.kind === 'deposit_receipt' || r.kind === 'legacy_balance'
+            ? r.kind
+            : ('invoice' as const),
+        legacyNumber: r.kind === 'legacy_balance' ? r.legacyNumber : null,
         bundledReceiptPending: Math.round(bundledReceiptPending * 100) / 100,
         paidWithInvoiceId: parent && pendingOf(parent) > 0 ? parent.id : null,
         unitCode: r.contract?.unit.code ?? null,
