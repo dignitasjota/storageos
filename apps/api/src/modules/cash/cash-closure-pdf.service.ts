@@ -1,14 +1,11 @@
-import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 
 import { formatDateLong } from '../../common/format';
-import { loadPuppeteer } from '../../common/puppeteer';
+import { IdlePdfBrowser } from '../../common/puppeteer';
 import { PrismaService } from '../database/prisma.service';
 
 import { renderCashClosureHtml } from './cash-closure-template';
 import { CashService } from './cash.service';
-
-// Puppeteer 25+ es ESM only → dynamic import() para no romper Jest (CJS).
-type Browser = import('puppeteer').Browser;
 
 /** «11/11/2026, 20:15» en la hora del negocio. */
 function dateTime(iso: string, timeZone: string): string {
@@ -28,8 +25,7 @@ function dateTime(iso: string, timeZone: string): string {
  */
 @Injectable()
 export class CashClosurePdfService implements OnModuleDestroy {
-  private readonly logger = new Logger(CashClosurePdfService.name);
-  private browserPromise: Promise<Browser> | null = null;
+  private readonly pdfBrowser = new IdlePdfBrowser();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -37,14 +33,7 @@ export class CashClosurePdfService implements OnModuleDestroy {
   ) {}
 
   async onModuleDestroy(): Promise<void> {
-    if (this.browserPromise) {
-      try {
-        const b = await this.browserPromise;
-        await b.close();
-      } catch {
-        // ignore
-      }
-    }
+    await this.pdfBrowser.close();
   }
 
   async render(
@@ -72,8 +61,7 @@ export class CashClosurePdfService implements OnModuleDestroy {
       closure,
     });
 
-    const browser = await this.getBrowser();
-    const page = await browser.newPage();
+    const { page, release } = await this.pdfBrowser.openPage();
     try {
       await page.setContent(html, { waitUntil: 'load' });
       const pdf = Buffer.from(
@@ -85,27 +73,7 @@ export class CashClosurePdfService implements OnModuleDestroy {
       );
       return { pdf, filename: `cierre-de-caja-${closure.date}.pdf` };
     } finally {
-      await page.close();
+      await release();
     }
-  }
-
-  private async getBrowser(): Promise<Browser> {
-    if (!this.browserPromise) this.browserPromise = this.launchBrowser();
-    try {
-      const b = await this.browserPromise;
-      if (b.connected) return b;
-    } catch (err) {
-      this.logger.warn(`Browser reset: ${(err as Error).message}`);
-    }
-    this.browserPromise = this.launchBrowser();
-    return this.browserPromise;
-  }
-
-  private async launchBrowser(): Promise<Browser> {
-    const puppeteer = await loadPuppeteer();
-    return puppeteer.launch({
-      headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox'],
-    });
   }
 }

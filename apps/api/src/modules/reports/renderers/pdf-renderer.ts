@@ -1,25 +1,21 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 
-import { loadPuppeteer } from '../../../common/puppeteer';
+import { IdlePdfBrowser } from '../../../common/puppeteer';
 import { EUR_FORMAT } from '../generators/report-helpers';
 
 import type { ReportResult } from '../generators/types';
 
-type Browser = import('puppeteer').Browser;
-
 /**
  * Renderiza un ReportResult a un PDF en bytes via Puppeteer + HTML+CSS.
- * Puppeteer se carga con `loadPuppeteer()` (solo se publica como ESM).
+ * El navegador se abre al primer informe y se cierra solo tras un rato sin
+ * uso y al apagar (antes quedaba abierto hasta parar el proceso).
  */
 @Injectable()
-export class PdfRenderer {
-  private readonly logger = new Logger(PdfRenderer.name);
-  private browserPromise: Promise<Browser> | null = null;
+export class PdfRenderer implements OnModuleDestroy {
+  private readonly pdfBrowser = new IdlePdfBrowser();
 
-  async render(result: ReportResult): Promise<Buffer> {
-    const browser = await this.getBrowser();
-    const page = await browser.newPage();
-    try {
+  render(result: ReportResult): Promise<Buffer> {
+    return this.pdfBrowser.withPage(async (page) => {
       await page.setContent(this.htmlFor(result), { waitUntil: 'domcontentloaded' });
       const pdf = await page.pdf({
         format: 'A4',
@@ -29,39 +25,15 @@ export class PdfRenderer {
         margin: { top: '20mm', bottom: '20mm', left: '15mm', right: '15mm' },
       });
       return Buffer.from(pdf);
-    } finally {
-      await page.close();
-    }
+    });
   }
 
   async close(): Promise<void> {
-    if (this.browserPromise) {
-      const b = await this.browserPromise;
-      await b.close().catch(() => undefined);
-      this.browserPromise = null;
-    }
+    await this.pdfBrowser.close();
   }
 
-  private async getBrowser(): Promise<Browser> {
-    if (!this.browserPromise) {
-      this.browserPromise = (async () => {
-        const puppeteer = await loadPuppeteer();
-        const browser = await puppeteer.launch({
-          headless: true,
-          args: ['--no-sandbox', '--disable-setuid-sandbox'],
-        });
-        // Si Chromium se cierra, el siguiente informe abre otro.
-        browser.on('disconnected', () => {
-          this.browserPromise = null;
-        });
-        return browser;
-      })().catch((err) => {
-        this.logger.error('Fallo al lanzar puppeteer', err);
-        this.browserPromise = null;
-        throw err;
-      });
-    }
-    return this.browserPromise;
+  async onModuleDestroy(): Promise<void> {
+    await this.pdfBrowser.close();
   }
 
   private htmlFor(r: ReportResult): string {

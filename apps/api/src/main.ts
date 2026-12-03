@@ -32,6 +32,10 @@ async function bootstrap() {
 
   // Usar nestjs-pino como logger global (config en LoggerModule del AppModule).
   app.useLogger(app.get(Logger));
+  // SIGTERM/SIGINT cierran la app en orden (`onModuleDestroy`: navegadores de
+  // PDF, colas, Prisma). Sin esto Nest no se entera de la señal y el proceso
+  // seguía vivo hasta que Docker lo mataba a los 10 s.
+  app.enableShutdownHooks();
 
   const config = app.get<ConfigService<Env, true>>(ConfigService);
 

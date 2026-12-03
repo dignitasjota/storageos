@@ -1,9 +1,9 @@
-import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { type OwnerStatementDto } from '@storageos/shared';
 import ExcelJS from 'exceljs';
 
 import { formatDateLong } from '../../common/format';
-import { loadPuppeteer } from '../../common/puppeteer';
+import { IdlePdfBrowser } from '../../common/puppeteer';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
 
@@ -13,9 +13,6 @@ import {
   ownerStatementLines,
   renderOwnerStatementHtml,
 } from './owner-statement-template';
-
-// Puppeteer 25+ es ESM only → se carga con `loadPuppeteer()`.
-type Browser = import('puppeteer').Browser;
 
 const EUR_FORMAT = '#,##0.00 "€"';
 
@@ -38,8 +35,7 @@ export function ownerStatementFileName(s: OwnerStatementDto, ext: 'pdf' | 'xlsx'
  */
 @Injectable()
 export class OwnerStatementDocumentsService implements OnModuleDestroy {
-  private readonly logger = new Logger(OwnerStatementDocumentsService.name);
-  private browserPromise: Promise<Browser> | null = null;
+  private readonly pdfBrowser = new IdlePdfBrowser();
 
   constructor(
     private readonly admin: PrismaAdminService,
@@ -47,14 +43,7 @@ export class OwnerStatementDocumentsService implements OnModuleDestroy {
   ) {}
 
   async onModuleDestroy(): Promise<void> {
-    if (this.browserPromise) {
-      try {
-        const b = await this.browserPromise;
-        await b.close();
-      } catch {
-        // ignore
-      }
-    }
+    await this.pdfBrowser.close();
   }
 
   /**
@@ -112,8 +101,7 @@ export class OwnerStatementDocumentsService implements OnModuleDestroy {
       generatedAtLabel: formatDateLong(new Date(), brand.timezone),
       draft: s.id === null,
     });
-    const browser = await this.getBrowser();
-    const page = await browser.newPage();
+    const { page, release } = await this.pdfBrowser.openPage();
     try {
       await page.setContent(html, { waitUntil: 'load' });
       return Buffer.from(
@@ -124,7 +112,7 @@ export class OwnerStatementDocumentsService implements OnModuleDestroy {
         }),
       );
     } finally {
-      await page.close();
+      await release();
     }
   }
 
@@ -204,25 +192,5 @@ export class OwnerStatementDocumentsService implements OnModuleDestroy {
     }
 
     return Buffer.from(await wb.xlsx.writeBuffer());
-  }
-
-  private async getBrowser(): Promise<Browser> {
-    if (!this.browserPromise) this.browserPromise = this.launchBrowser();
-    try {
-      const b = await this.browserPromise;
-      if (b.connected) return b;
-    } catch (err) {
-      this.logger.warn(`Browser reset: ${(err as Error).message}`);
-    }
-    this.browserPromise = this.launchBrowser();
-    return this.browserPromise;
-  }
-
-  private async launchBrowser(): Promise<Browser> {
-    const puppeteer = await loadPuppeteer();
-    return puppeteer.launch({
-      headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox'],
-    });
   }
 }
