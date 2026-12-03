@@ -85,19 +85,16 @@ export function parseLegacyAmount(value: string | undefined): number | null {
     // El último separador es el decimal; el otro, de miles.
     normalized = lastComma > lastDot ? v.replace(/\./g, '').replace(',', '.') : v.replace(/,/g, '');
   } else if (lastComma >= 0) {
-    // Solo comas: decimal si es la única y le siguen 1 o 2 cifras; si no, miles.
-    const parts = v.split(',');
-    normalized =
-      parts.length === 2 && parts[1]!.length > 0 && parts[1]!.length <= 2
-        ? v.replace(',', '.')
-        : v.replace(/,/g, '');
+    // Solo comas: de miles si van en grupos de 3 («1,234,567»); si no, decimal.
+    if (/^\d{1,3}(,\d{3})+$/.test(v)) normalized = v.replace(/,/g, '');
+    else if (v.split(',').length === 2) normalized = v.replace(',', '.');
+    else return null;
   } else if (lastDot >= 0) {
-    // Solo puntos: «1.234» (miles) frente a «12.5» o «12.50» (decimal).
-    const parts = v.split('.');
-    normalized =
-      parts.length === 2 && parts[1]!.length > 0 && parts[1]!.length <= 2
-        ? v
-        : v.replace(/\./g, '');
+    // Solo puntos: de miles si van en grupos de 3 («1.234»); si no, decimal
+    // («12.5», o «60.4999999» de una celda numérica de Excel).
+    if (/^\d{1,3}(\.\d{3})+$/.test(v)) normalized = v.replace(/\./g, '');
+    else if (v.split('.').length === 2) normalized = v;
+    else return null;
   } else {
     normalized = v;
   }

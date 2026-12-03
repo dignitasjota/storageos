@@ -20,6 +20,11 @@ describe('parseLegacyAmount', () => {
     expect(parseLegacyAmount('€ 121')).toBe(121);
     expect(parseLegacyAmount('121,00 €')).toBe(121);
     expect(parseLegacyAmount('121 EUR')).toBe(121);
+    // Una celda numérica de Excel llega con punto decimal y a veces con restos.
+    expect(parseLegacyAmount('60.4999999')).toBe(60.5);
+    expect(parseLegacyAmount('1234.5')).toBe(1234.5);
+    expect(parseLegacyAmount('1,234,567')).toBe(1234567);
+    expect(parseLegacyAmount('1.2.3')).toBeNull();
   });
 
   it('negativos con signo o entre paréntesis', () => {

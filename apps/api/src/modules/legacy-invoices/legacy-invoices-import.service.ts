@@ -237,6 +237,18 @@ const nameKey = (v: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+const YES_NO: Record<string, boolean> = {
+  si: true,
+  sí: true,
+  s: true,
+  yes: true,
+  y: true,
+  true: true,
+  no: false,
+  n: false,
+  false: false,
+};
+
 const docKey = (v: string) => v.replace(/[\s.-]/g, '').toUpperCase();
 
 interface ContractRef {
@@ -582,7 +594,9 @@ export class LegacyInvoicesImportService {
       const base = amount('base', 'base');
       const taxAmount = amount('taxAmount', 'IVA');
       const total = amount('total', 'total');
-      let amountPaid = amount('amountPaid', 'cobrado');
+      // «Cobrado» a veces es un sí/no (p. ej. la columna «Paid»): vale como estado.
+      const paidFlag = YES_NO[get('amountPaid').toLowerCase()];
+      let amountPaid = paidFlag === undefined ? amount('amountPaid', 'cobrado') : null;
       const outstanding = amount('outstanding', 'pendiente');
 
       const statusRaw = get('status');
@@ -590,6 +604,7 @@ export class LegacyInvoicesImportService {
       if (statusRaw && !status) {
         errors.push(`estado: «${statusRaw}» no se reconoce (usa pagada, pendiente o anulada)`);
       }
+      if (!status && paidFlag !== undefined) status = paidFlag ? 'paid' : 'pending';
 
       const rawSource = get('sourceSystem');
       const sourceSystem = (rawSource || ctx.defaultSource).slice(0, 60);

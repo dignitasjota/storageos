@@ -203,7 +203,8 @@ describe('Histórico de facturación de otro programa (e2e)', () => {
     });
     expect(first.body.summary.created).toBe(1);
 
-    const csv2 = 'email,factura,fecha,total,cobrado\nmarta@legacy.local,A-1,2024-01-10,50,50';
+    // «Paid» como sí/no (como en algunas exportaciones) vale como estado.
+    const csv2 = 'email,factura,fecha,total,paid\nmarta@legacy.local,A-1,2024-01-10,50,yes';
     const preview = await http()
       .post('/imports/legacy-invoices/preview')
       .set(auth)
