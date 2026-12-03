@@ -110,3 +110,4 @@ export * from './common/signature-image';
 export * from './sales';
 export * from './help';
 export * from './seo';
+export * from './legacy-invoices';
