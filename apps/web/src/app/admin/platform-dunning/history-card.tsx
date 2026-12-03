@@ -103,7 +103,7 @@ export function DunningHistoryCard() {
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">Llegara o no</SelectItem>
+              <SelectItem value="all">Todas las entregas</SelectItem>
               <SelectItem value="delivered">Le llegó</SelectItem>
               <SelectItem value="not_delivered">No le llegó</SelectItem>
             </SelectContent>
