@@ -3364,6 +3364,8 @@ export function useAdminBillingCalendar(days: number, pastDays: number) {
       adminApiFetch<AdminBillingCalendarDto>(
         `/admin/billing/calendar?days=${days}&pastDays=${pastDays}`,
       ),
+    // Al cambiar de 30/60/90 días se sigue viendo lo anterior mientras carga.
+    placeholderData: (prev) => prev,
   });
 }
 

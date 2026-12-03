@@ -1358,7 +1358,7 @@ function TodayKpis({
     {
       label: 'Cobrado 7 días',
       value: eur(kpis.collected7d),
-      href: '/admin/billing-calendar',
+      href: '/admin/billing-calendar?pastDays=7',
       change: { value: delta(kpis.collected7d, kpis.collectedPrev7d), against: '7 días antes' },
     },
     {
