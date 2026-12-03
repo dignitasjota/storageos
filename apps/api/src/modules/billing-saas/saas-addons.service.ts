@@ -124,7 +124,7 @@ export class SaasAddonsService {
     const [subscription, suspended, promise] = await Promise.all([
       this.admin.tenantSubscription.findUnique({
         where: { tenantId },
-        select: { status: true, stripeSubscriptionId: true },
+        select: { status: true, stripeSubscriptionId: true, billingMode: true },
       }),
       this.admin.tenantSubscriptionAddon.findMany({
         where: { tenantId, suspendedAt: { not: null } },
@@ -150,6 +150,25 @@ export class SaasAddonsService {
     const planManual = pastDue && !subscription?.stripeSubscriptionId;
     // Prueba o plan gratuito terminados sin pagar: solo lectura hasta que pague.
     const expired = !exempt && !suspendedAccount && subscription?.status === 'expired';
+    // Solo lectura que ya ha firmado la domiciliación: ya ha elegido cómo pagar.
+    let sepaAwaitingFirstDebit: TenantBillingStatusDto['sepaAwaitingFirstDebit'] = null;
+    if (expired && subscription?.billingMode === 'sepa') {
+      const [mandate, item] = await Promise.all([
+        this.admin.platformSepaMandate.findFirst({
+          where: { tenantId, status: 'active', signatureStatus: { in: ['signed', 'external'] } },
+          select: { id: true },
+        }),
+        this.admin.platformSepaRemittanceItem.findFirst({
+          where: { tenantId, itemStatus: 'pending', remittance: { status: 'generated' } },
+          select: { remittance: { select: { collectionDate: true } } },
+        }),
+      ]);
+      if (mandate) {
+        sepaAwaitingFirstDebit = {
+          nextDebitDate: item ? item.remittance.collectionDate.toISOString().slice(0, 10) : null,
+        };
+      }
+    }
     const suspendedAddons = suspended.map((s) => ({
       name: s.addon.name,
       feature: s.addon.feature,
@@ -185,6 +204,7 @@ export class SaasAddonsService {
       suspended: suspendedAccount,
       heldAmount,
       expired,
+      sepaAwaitingFirstDebit,
       hasIssue: pastDue || suspendedAccount || expired || suspendedAddons.length > 0,
       // Con una promesa vigente el banner sigue, diciendo hasta qué día tiene plazo.
       promiseUntil:

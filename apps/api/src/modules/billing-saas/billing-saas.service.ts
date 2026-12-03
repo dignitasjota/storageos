@@ -20,6 +20,7 @@ import { PlatformCouponsService } from './platform-coupons.service';
 import { SUSPENDED_FOR_NONPAYMENT, subscriptionDueDate } from './platform-due';
 import { PlatformInvoicesService } from './platform-invoices.service';
 import { amountToCharge, platformPricing, type PlatformPricing } from './platform-pricing';
+import { PlatformSepaDebitsService } from './platform-sepa/platform-sepa-debits.service';
 import { PlatformSepaMandateService } from './platform-sepa/platform-sepa-mandate.service';
 import { addonFitsPlan, SaasAddonsService } from './saas-addons.service';
 import { subscriptionDueOf } from './subscription-due.loader';
@@ -235,6 +236,7 @@ export class BillingSaasService {
     private readonly platformSepaMandates: PlatformSepaMandateService,
     private readonly stripeGateway: StripeGateway,
     private readonly addons: SaasAddonsService,
+    private readonly sepaDebits: PlatformSepaDebitsService,
   ) {
     this.stripe = stripeGateway.getClient();
   }
@@ -1958,6 +1960,17 @@ export class BillingSaasService {
     }
     // Una propuesta de cuota con este plan queda aceptada al pagarla.
     if (extendsPeriod) await this.acceptQuoteOffers(args.tenantId);
+    // Pagado por otra vía con un adeudo SEPA ya en una remesa sin confirmar: se
+    // quita de la remesa (si no, se cobraría la misma cuota dos veces).
+    if (extendsPeriod && args.provider !== 'sepa' && args.provider !== 'coupon') {
+      await this.sepaDebits
+        .removePendingForTenant(args.tenantId, 'La cuota se ha pagado por otra vía')
+        .catch((err) =>
+          this.logger.warn(
+            `[platform-sepa] quitar el adeudo pagado por otra vía de ${args.tenantId}: ${err instanceof Error ? err.message : err}`,
+          ),
+        );
+    }
     if (voidedCancelRequest) {
       await this.audit.write({
         tenantId: args.tenantId,
@@ -1988,6 +2001,15 @@ export class BillingSaasService {
    * `currentPeriodEnd`; si el tenant volviera a Stripe más tarde, no debe
    * regalársele ese tiempo otra vez (el weblog lo sumaría de nuevo).
    */
+  /** Modo de cobro de la suscripción del tenant (null si no tiene). */
+  async getBillingModeOf(tenantId: string): Promise<string | null> {
+    const sub = await this.admin.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { billingMode: true },
+    });
+    return sub?.billingMode ?? null;
+  }
+
   /** @deprecated usa `setBillingMode(tenantId, 'manual')`. Se conserva por compatibilidad de nombre con el endpoint admin existente. */
   async switchToManualBilling(tenantId: string): Promise<void> {
     await this.setBillingMode(tenantId, 'manual');
@@ -2063,14 +2085,31 @@ export class BillingSaasService {
         : 'active';
     // Extras que se cobraban a mano con meses vencidos: al domiciliar pasan a ir
     // en la remesa y esa deuda dejaría de verse. Se avisa para cobrarla antes.
+    // En prueba o en solo lectura los extras aún no se cobran (empiezan con el
+    // primer pago del plan), y uno recién contratado vence hoy: no se avisa.
+    const charging = sub.status !== 'trial' && sub.status !== 'expired';
     const lapsedAddons =
-      mode === 'sepa'
+      mode === 'sepa' && charging
         ? await this.admin.tenantSubscriptionAddon.count({
             where: {
               tenantId,
               billingMode: { not: 'stripe' },
               suspendedAt: null,
-              nextChargeAt: { lt: new Date() },
+              nextChargeAt: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+              addon: { isSystem: false },
+            },
+          })
+        : 0;
+    // Extras pagados a mano por adelantado más allá del periodo: la remesa los
+    // cobra con cada cuota, así que el primer adeudo los volvería a cobrar.
+    const prepaidAddons =
+      mode === 'sepa' && charging
+        ? await this.admin.tenantSubscriptionAddon.count({
+            where: {
+              tenantId,
+              billingMode: { not: 'stripe' },
+              suspendedAt: null,
+              nextChargeAt: { gt: new Date(sub.currentPeriodEnd.getTime() + 24 * 60 * 60 * 1000) },
               addon: { isSystem: false },
             },
           })
@@ -2117,6 +2156,26 @@ export class BillingSaasService {
           ]
         : []),
     ]);
+    // Deja de domiciliar: el adeudo que ya estuviera en una remesa sin
+    // confirmar sale de ella (antes se cobraba igual).
+    if (sub.billingMode === 'sepa' && mode !== 'sepa') {
+      await this.sepaDebits.removePendingForTenant(
+        tenantId,
+        'Ha dejado de pagar por domiciliación',
+      );
+    }
+    if (prepaidAddons > 0) {
+      await this.admin.superAdminNotification
+        .create({
+          data: {
+            type: 'saas_billing.addons_owed_before_sepa',
+            title: 'Extras pagados por adelantado al domiciliar',
+            body: `El tenant pasa a domiciliación SEPA con ${prepaidAddons} ${prepaidAddons === 1 ? 'extra pagado' : 'extras pagados'} a mano más allá de su periodo. La remesa cobra los extras con cada cuota: quita ese importe del primer adeudo (o devuélvelo) para no cobrarlo dos veces.`,
+            link: `/admin/tenants/${tenantId}?tab=payments`,
+          },
+        })
+        .catch(() => undefined);
+    }
     if (lapsedAddons > 0) {
       await this.admin.superAdminNotification
         .create({
@@ -2237,6 +2296,12 @@ export class BillingSaasService {
           ]
         : []),
     ]);
+    // Baja o anonimización: el adeudo de una remesa sin confirmar sale de ella.
+    if (sub.billingMode === 'sepa') {
+      await this.sepaDebits.removePendingForTenant(tenantId, 'El tenant se da de baja', {
+        notifyTenant: false,
+      });
+    }
     return { stripeCancelled: !!sub.stripeSubscriptionId, previousMode: sub.billingMode };
   }
 

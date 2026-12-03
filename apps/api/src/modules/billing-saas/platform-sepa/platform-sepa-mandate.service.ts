@@ -1,12 +1,19 @@
 import { createHash, randomBytes } from 'node:crypto';
 
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   buildSepaMandateDocument,
+  isSepaMandateExpired,
   sepaMandateExpiresOn,
   sepaMandateText,
   type CreatePlatformSepaMandateInput,
   type PlatformSepaMandateDto,
+  type PlatformSepaMandateRowDto,
   type PlatformSepaMandateTermsDto,
 } from '@storageos/shared';
 
@@ -17,14 +24,22 @@ import {
   renderMandateHtml,
 } from '../../../common/sepa-mandate/sepa-mandate-html';
 import { SepaMandatePdfService } from '../../../common/sepa-mandate/sepa-mandate-pdf.service';
+import { AuditService } from '../../auth/audit.service';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { assertTenantFiscalData } from '../tenant-fiscal-data';
+
+import { PlatformSepaDebitsService } from './platform-sepa-debits.service';
 
 import type { PlatformSepaMandate } from '@storageos/database';
 
 function rand(n = 8): string {
   return randomBytes(n).toString('hex').toUpperCase().slice(0, n);
 }
+
+const iso = (d: Date): string => d.toISOString().slice(0, 10);
+
+/** La firma dibujada solo puede ser una imagen PNG o JPEG (nada de SVG). */
+const SIGNATURE_IMAGE_RE = /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/;
 
 interface RequestMeta {
   ipAddress?: string | null;
@@ -40,6 +55,8 @@ interface RequestMeta {
  * domiciliación** en su panel (firma dibujada o escrita), con la constancia que
  * exige el contrato de adeudos del banco (4.3) y el preaviso pactado (4.1). El
  * admin solo puede leerlo, descargarlo o cancelarlo; nunca crearlo en su nombre.
+ * Los mandatos cancelados, sustituidos o caducados se conservan (con su texto,
+ * su firma y su PDF): el deudor puede reclamar un adeudo hasta 13 meses después.
  */
 @Injectable()
 export class PlatformSepaMandateService {
@@ -47,27 +64,45 @@ export class PlatformSepaMandateService {
     private readonly admin: PrismaAdminService,
     private readonly crypto: CryptoService,
     private readonly pdf: SepaMandatePdfService,
+    private readonly audit: AuditService,
+    private readonly debits: PlatformSepaDebitsService,
   ) {}
 
+  /** ¿Lleva 36 meses sin adeudos? (aunque la tarea diaria aún no lo haya marcado). */
+  private expiredByDate(m: PlatformSepaMandate): boolean {
+    return isSepaMandateExpired(
+      m.lastCollectedAt ? iso(m.lastCollectedAt) : null,
+      iso(m.signedAt),
+      iso(todayInTimezone('Europe/Madrid')),
+    );
+  }
+
   private toDto(m: PlatformSepaMandate): PlatformSepaMandateDto {
+    const status =
+      m.status === 'active' && this.expiredByDate(m)
+        ? 'expired'
+        : (m.status as PlatformSepaMandateDto['status']);
     return {
       id: m.id,
       tenantId: m.tenantId,
       reference: m.reference,
       ibanLast4: m.ibanLast4,
       bic: m.bic,
-      signedAt: m.signedAt.toISOString().slice(0, 10),
+      signedAt: iso(m.signedAt),
       sequenceType: m.sequenceType as 'FRST' | 'RCUR',
-      status: m.status as PlatformSepaMandateDto['status'],
-      lastCollectedAt: m.lastCollectedAt?.toISOString().slice(0, 10) ?? null,
+      status,
+      lastCollectedAt: m.lastCollectedAt ? iso(m.lastCollectedAt) : null,
       expiresOn: sepaMandateExpiresOn(
-        m.lastCollectedAt?.toISOString().slice(0, 10) ?? null,
-        m.signedAt.toISOString().slice(0, 10),
+        m.lastCollectedAt ? iso(m.lastCollectedAt) : null,
+        iso(m.signedAt),
       ),
       signatureStatus: m.signatureStatus as PlatformSepaMandateDto['signatureStatus'],
       signedByName: m.signerName,
       signedAtTimestamp: m.signedAtTs?.toISOString() ?? null,
       createdAt: m.createdAt.toISOString(),
+      cancelledAt: m.cancelledAt?.toISOString() ?? null,
+      cancelledBy: m.cancelledBy,
+      hasDocument: m.signatureStatus === 'signed' && !!m.documentText && !!m.signedAtTs,
     };
   }
 
@@ -79,19 +114,34 @@ export class PlatformSepaMandateService {
     return row ? this.toDto(row) : null;
   }
 
+  /** Todos los mandatos del tenant (también cancelados, sustituidos y caducados). */
+  async listMandates(tenantId: string): Promise<PlatformSepaMandateDto[]> {
+    const rows = await this.admin.platformSepaMandate.findMany({
+      where: { tenantId },
+      orderBy: { createdAt: 'desc' },
+    });
+    return rows.map((r) => this.toDto(r));
+  }
+
+  /** Mandato firmado y vigente (no caducado por 36 meses sin adeudos). */
   async hasActiveMandate(tenantId: string): Promise<boolean> {
     const row = await this.admin.platformSepaMandate.findFirst({
       where: { tenantId, status: 'active', signatureStatus: { in: ['signed', 'external'] } },
-      select: { id: true },
     });
-    return row !== null;
+    return !!row && !this.expiredByDate(row);
   }
 
-  /** Acreedor (la plataforma) completo para el mandato, o null si falta algo. */
+  /**
+   * Acreedor (la plataforma) completo y con la domiciliación activada, o null.
+   * Con la domiciliación desactivada no se puede firmar: nadie presentaría el
+   * adeudo y, con el mandato firmado, la cuota no se reclamaría.
+   */
   private async creditor() {
     const s = await this.admin.platformSepaSettings.findFirst();
     if (
-      !s?.creditorName ||
+      !s?.enabled ||
+      !s.creditorIbanEncrypted ||
+      !s.creditorName ||
       !s.creditorId ||
       !s.creditorAddress ||
       !s.creditorPostalCode ||
@@ -112,14 +162,21 @@ export class PlatformSepaMandateService {
     };
   }
 
+  private pendingDebits(tenantId: string): Promise<number> {
+    return this.admin.platformSepaRemittanceItem.count({
+      where: { tenantId, itemStatus: 'pending', remittance: { status: 'generated' } },
+    });
+  }
+
   /** Lo que muestra el panel del tenant antes de firmar: acreedor, preaviso y sus datos. */
   async terms(tenantId: string): Promise<PlatformSepaMandateTermsDto> {
-    const [c, tenant] = await Promise.all([
+    const [c, tenant, pending] = await Promise.all([
       this.creditor(),
       this.admin.tenant.findUnique({
         where: { id: tenantId },
         select: {
           name: true,
+          status: true,
           billingLegalName: true,
           billingAddress: true,
           billingPostalCode: true,
@@ -127,9 +184,13 @@ export class PlatformSepaMandateService {
           country: true,
         },
       }),
+      this.pendingDebits(tenantId),
     ]);
+    const cancelled = tenant?.status === 'cancelled';
     return {
-      available: !!c,
+      available: !!c && !cancelled,
+      unavailableReason: cancelled ? 'tenant_cancelled' : !c ? 'disabled' : null,
+      pendingDebit: pending > 0,
       creditor: c?.creditor ?? null,
       prenoticeDays: c?.prenoticeDays ?? 5,
       debtor: {
@@ -149,15 +210,36 @@ export class PlatformSepaMandateService {
     input: CreatePlatformSepaMandateInput,
     meta: RequestMeta = {},
   ): Promise<PlatformSepaMandateDto> {
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { name: true, status: true },
+    });
+    if (tenant?.status === 'cancelled') {
+      throw new BadRequestException({
+        code: 'tenant_cancelled',
+        message:
+          'Tu cuenta está dada de baja y no se puede domiciliar la cuota. Si quieres volver, contacta con nosotros.',
+      });
+    }
     const c = await this.creditor();
     if (!c) {
       throw new BadRequestException({
         code: 'platform_sepa_not_available',
-        message: 'La domiciliación de la suscripción aún no está disponible.',
+        message: 'La domiciliación de la suscripción no está disponible ahora mismo.',
+      });
+    }
+    if (input.method === 'drawn' && !SIGNATURE_IMAGE_RE.test(input.signatureImage ?? '')) {
+      throw new BadRequestException({
+        code: 'invalid_signature_image',
+        message: 'La firma dibujada no es una imagen válida. Vuelve a dibujarla.',
       });
     }
     // Sin razón social, NIF válido y domicilio, la factura saldría sin ellos.
     await assertTenantFiscalData(this.admin, tenantId);
+    const signer = await this.admin.user.findUnique({
+      where: { id: userId },
+      select: { email: true },
+    });
     const reference = `MND-${rand(12)}`;
     const now = new Date();
     const date = new Intl.DateTimeFormat('es-ES', {
@@ -183,13 +265,28 @@ export class PlatformSepaMandateService {
     });
     const text = sepaMandateText(doc);
     const hash = createHash('sha256').update(`${text}\nIBAN: ${input.iban}`).digest('hex');
-    const created = await this.admin.$transaction(async (tx) => {
-      // Solo un mandato activo por tenant: cancela el anterior si lo hay.
-      await tx.platformSepaMandate.updateMany({
-        where: { tenantId, status: 'active' },
-        data: { status: 'cancelled' },
+    const { created, replaced } = await this.admin.$transaction(async (tx) => {
+      // Una firma a la vez por tenant (dos pestañas o dos personas): sin esto
+      // quedaban varios mandatos activos.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`platform-sepa-mandate:${tenantId}`}::text))`;
+      // Con un adeudo ya en una remesa, cambiar de cuenta haría que se cobrara
+      // con un mandato cancelado (devolvible durante 13 meses).
+      const pending = await tx.platformSepaRemittanceItem.count({
+        where: { tenantId, itemStatus: 'pending', remittance: { status: 'generated' } },
       });
-      return tx.platformSepaMandate.create({
+      if (pending > 0) {
+        throw new ConflictException({
+          code: 'mandate_debit_pending',
+          message:
+            'Tienes un cargo ya anunciado por domiciliación. Podrás cambiar de cuenta cuando se cobre.',
+        });
+      }
+      // Solo un mandato activo por tenant: el anterior queda sustituido.
+      const prev = await tx.platformSepaMandate.updateMany({
+        where: { tenantId, status: 'active' },
+        data: { status: 'cancelled', cancelledAt: now, cancelledBy: 'tenant' },
+      });
+      const row = await tx.platformSepaMandate.create({
         data: {
           tenantId,
           reference,
@@ -210,6 +307,7 @@ export class PlatformSepaMandateService {
           debtorCountry: debtor.country,
           signerName: input.signerName,
           signerUserId: userId,
+          signerEmail: signer?.email ?? null,
           signatureMethod: input.method,
           signatureImage: input.method === 'drawn' ? (input.signatureImage ?? null) : null,
           typedSignature: input.method === 'typed' ? (input.typedSignature ?? null) : null,
@@ -220,11 +318,12 @@ export class PlatformSepaMandateService {
           signedAtTs: now,
         },
       });
+      return { created: row, replaced: prev.count > 0 };
     });
     // En prueba o en solo lectura, firmar es elegir cómo pagar: la cuota pasa a
     // domiciliarse (al vencer la prueba no queda en solo lectura, y desde el
     // solo lectura sale en cuanto se cobre la remesa).
-    await this.admin.tenantSubscription.updateMany({
+    const switched = await this.admin.tenantSubscription.updateMany({
       where: {
         tenantId,
         billingMode: 'manual',
@@ -232,15 +331,49 @@ export class PlatformSepaMandateService {
         status: { in: ['trial', 'expired'] },
         tenant: { billingExempt: false },
       },
-      data: { billingMode: 'sepa' },
+      data: { billingMode: 'sepa', billingCycle: 'monthly' },
     });
+    const sub = await this.admin.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { billingMode: true },
+    });
+    await this.audit.write({
+      tenantId,
+      userId,
+      action: replaced ? 'saas_billing.sepa_mandate_replaced' : 'saas_billing.sepa_mandate_signed',
+      entityType: 'PlatformSepaMandate',
+      entityId: created.id,
+      changes: {
+        reference,
+        ibanLast4: created.ibanLast4,
+        billingModeChangedToSepa: switched.count > 0,
+      },
+      ipAddress: meta.ipAddress ?? null,
+      userAgent: meta.userAgent ?? null,
+    });
+    const notDomiciled = sub?.billingMode !== 'sepa';
+    await this.admin.superAdminNotification
+      .create({
+        data: {
+          type: 'platform_sepa.mandate_signed',
+          title: `${tenant?.name ?? 'Un tenant'} ha firmado la domiciliación SEPA${replaced ? ' (cuenta nueva)' : ''}`,
+          body: notDomiciled
+            ? `Cuenta terminada en ${created.ibanLast4}. Su cuota aún no se domicilia: pásalo a SEPA desde su ficha.`
+            : `Cuenta terminada en ${created.ibanLast4}. Su cuota se cobra por domiciliación.`,
+          link: `/admin/tenants/${tenantId}?tab=payments`,
+        },
+      })
+      .catch(() => undefined);
     return this.toDto(created);
   }
 
-  /** PDF del mandato firmado en el panel, con su constancia. */
-  async mandatePdf(tenantId: string): Promise<{ filename: string; pdf: Buffer }> {
+  /** PDF de un mandato firmado en el panel (el vigente, o uno anterior por su id). */
+  async mandatePdf(
+    tenantId: string,
+    opts: { mandateId?: string; forTenant?: boolean } = {},
+  ): Promise<{ filename: string; pdf: Buffer }> {
     const m = await this.admin.platformSepaMandate.findFirst({
-      where: { tenantId, status: 'active' },
+      where: opts.mandateId ? { id: opts.mandateId, tenantId } : { tenantId, status: 'active' },
       orderBy: { createdAt: 'desc' },
     });
     if (!m || m.signatureStatus !== 'signed' || !m.documentText || !m.signedAtTs) {
@@ -258,29 +391,42 @@ export class PlatformSepaMandateService {
       ip: m.signedIp,
       userAgent: m.signedUserAgent,
       documentHash: m.documentHash ?? '',
-      annex: {
-        iban: this.crypto.decryptString(m.ibanEncrypted, tenantId),
-        signerAccount: m.signerUserId
-          ? ((
-              await this.admin.user.findUnique({
-                where: { id: m.signerUserId },
-                select: { email: true },
-              })
-            )?.email ?? null)
-          : null,
-      },
+      // El anexo para el acreedor (IBAN completo y cuenta que firmó) solo en la
+      // copia del super admin.
+      ...(opts.forTenant
+        ? {}
+        : {
+            annex: {
+              iban: this.crypto.decryptString(m.ibanEncrypted, tenantId),
+              signerAccount:
+                m.signerEmail ??
+                (m.signerUserId
+                  ? ((
+                      await this.admin.user.findUnique({
+                        where: { id: m.signerUserId },
+                        select: { email: true },
+                      })
+                    )?.email ?? null)
+                  : null),
+            },
+          }),
     });
     return { filename: `mandato-${m.reference}.pdf`, pdf: await this.pdf.render(html) };
   }
 
   /**
-   * Cancela el mandato activo del tenant. Si la cuota se cobra por SEPA solo se
-   * puede cuando ese cambio vino de firmar el mandato en la prueba (o en solo
-   * lectura) y aún no se ha domiciliado nada con él: entonces la cuota vuelve
-   * al pago manual en la misma operación. En otro caso, el tenant no puede
-   * quedarse sin mandato siendo ese su método de cobro.
+   * Cancela el mandato activo del tenant.
+   *  - El tenant: si la cuota se cobra por SEPA solo se puede cuando ese cambio
+   *    vino de firmar el mandato en la prueba (o en solo lectura) y aún no se ha
+   *    domiciliado nada con él: entonces la cuota vuelve al pago manual en la
+   *    misma operación. Con un adeudo ya anunciado, no se puede.
+   *  - El super admin (`by: 'admin'`): la cuota ya se ha pasado a pago manual;
+   *    el adeudo que quedara en una remesa sin confirmar se quita.
    */
-  async cancelMandate(tenantId: string): Promise<void> {
+  async cancelMandate(
+    tenantId: string,
+    opts: { by: 'tenant' | 'admin'; userId?: string | null; reason?: string } = { by: 'tenant' },
+  ): Promise<void> {
     const sub = await this.admin.tenantSubscription.findUnique({
       where: { tenantId },
       select: { billingMode: true, status: true, stripeSubscriptionId: true },
@@ -288,31 +434,57 @@ export class PlatformSepaMandateService {
     const mandate = await this.admin.platformSepaMandate.findFirst({
       where: { tenantId, status: 'active' },
       orderBy: { createdAt: 'desc' },
-      select: { id: true, sequenceType: true, lastCollectedAt: true },
+      select: { id: true, sequenceType: true, lastCollectedAt: true, ibanLast4: true },
     });
+    if (!mandate) {
+      throw new NotFoundException({
+        code: 'mandate_not_found',
+        message: 'No hay ningún mandato activo',
+      });
+    }
     let backToManual = false;
-    if (sub?.billingMode === 'sepa') {
-      const inTrial = sub.status === 'trial' || sub.status === 'expired';
-      const used =
-        !mandate ||
-        mandate.sequenceType !== 'FRST' ||
-        mandate.lastCollectedAt !== null ||
-        (await this.admin.platformSepaRemittanceItem.count({
-          where: {
-            tenantId,
-            mandateId: mandate.id,
-            itemStatus: { in: ['pending', 'collected', 'bounced'] },
-          },
-        })) > 0;
-      if (!inTrial || used || sub.stripeSubscriptionId) {
-        throw new BadRequestException({
-          code: 'mode_requires_mandate',
+    if (opts.by === 'tenant') {
+      if ((await this.pendingDebits(tenantId)) > 0) {
+        throw new ConflictException({
+          code: 'mandate_debit_pending',
           message:
-            'Tu cuota ya se domicilia con este mandato. Para cancelarlo, escríbenos desde Soporte.',
+            'Tienes un cargo ya anunciado por domiciliación. Podrás cancelar la domiciliación cuando se cobre.',
         });
       }
-      backToManual = true;
+      if (sub?.billingMode === 'sepa') {
+        const inTrial = sub.status === 'trial' || sub.status === 'expired';
+        const used =
+          mandate.sequenceType !== 'FRST' ||
+          mandate.lastCollectedAt !== null ||
+          (await this.admin.platformSepaRemittanceItem.count({
+            where: {
+              tenantId,
+              mandateId: mandate.id,
+              itemStatus: { in: ['pending', 'collected', 'bounced'] },
+            },
+          })) > 0;
+        if (!inTrial || used || sub.stripeSubscriptionId) {
+          throw new BadRequestException({
+            code: 'mode_requires_mandate',
+            message:
+              'Tu cuota ya se domicilia con este mandato. Para cancelarlo, escríbenos desde Soporte.',
+          });
+        }
+        backToManual = true;
+      }
+    } else {
+      if (sub?.billingMode === 'sepa') {
+        throw new BadRequestException({
+          code: 'mode_requires_mandate',
+          message: 'Pasa antes la cuota a pago manual.',
+        });
+      }
+      await this.debits.removePendingForTenant(
+        tenantId,
+        'Mandato SEPA cancelado por el administrador',
+      );
     }
+    const now = new Date();
     await this.admin.$transaction([
       ...(backToManual
         ? [
@@ -324,8 +496,86 @@ export class PlatformSepaMandateService {
         : []),
       this.admin.platformSepaMandate.updateMany({
         where: { tenantId, status: 'active' },
-        data: { status: 'cancelled' },
+        data: { status: 'cancelled', cancelledAt: now, cancelledBy: opts.by },
       }),
     ]);
+    if (opts.by === 'tenant') {
+      await this.audit.write({
+        tenantId,
+        userId: opts.userId ?? null,
+        action: 'saas_billing.sepa_mandate_cancelled',
+        entityType: 'PlatformSepaMandate',
+        entityId: mandate.id,
+        changes: { ibanLast4: mandate.ibanLast4, backToManual },
+        ipAddress: null,
+        userAgent: null,
+      });
+      const tenant = await this.admin.tenant.findUnique({
+        where: { id: tenantId },
+        select: { name: true },
+      });
+      await this.admin.superAdminNotification
+        .create({
+          data: {
+            type: 'platform_sepa.mandate_cancelled',
+            title: `${tenant?.name ?? 'Un tenant'} ha cancelado su domiciliación SEPA`,
+            body: backToManual
+              ? 'Su cuota vuelve al pago manual.'
+              : `Cuenta terminada en ${mandate.ibanLast4}.`,
+            link: `/admin/tenants/${tenantId}?tab=payments`,
+          },
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  /**
+   * Lista de mandatos de la pantalla «Cuenta SEPA»: el vigente de cada tenant
+   * (o el último, si no tiene ninguno activo), con su modo de cobro.
+   */
+  async listMandateRows(): Promise<PlatformSepaMandateRowDto[]> {
+    const rows = await this.admin.platformSepaMandate.findMany({
+      orderBy: { createdAt: 'desc' },
+      include: {
+        tenant: {
+          select: {
+            name: true,
+            slug: true,
+            deletedAt: true,
+            subscription: { select: { billingMode: true, sepaExcludedAt: true } },
+          },
+        },
+      },
+    });
+    const pending = await this.admin.platformSepaRemittanceItem.groupBy({
+      by: ['tenantId'],
+      where: { itemStatus: 'pending', remittance: { status: 'generated' } },
+      _count: { _all: true },
+    });
+    const pendingTenants = new Set(pending.map((p) => p.tenantId));
+    const seen = new Set<string>();
+    const out: PlatformSepaMandateRowDto[] = [];
+    // El activo de cada tenant primero; si no tiene, el más reciente.
+    const ordered = [
+      ...rows.filter((r) => r.status === 'active'),
+      ...rows.filter((r) => r.status !== 'active'),
+    ];
+    for (const r of ordered) {
+      if (seen.has(r.tenantId) || r.tenant.deletedAt) continue;
+      seen.add(r.tenantId);
+      const dto = this.toDto(r);
+      const mode = r.tenant.subscription?.billingMode ?? null;
+      out.push({
+        ...dto,
+        tenantName: r.tenant.name,
+        tenantSlug: r.tenant.slug,
+        billingMode: mode,
+        signedButNotSepa:
+          dto.status === 'active' && dto.signatureStatus !== 'pending' && mode !== 'sepa',
+        pendingDebit: pendingTenants.has(r.tenantId),
+        excludedFromRemittances: !!r.tenant.subscription?.sepaExcludedAt,
+      });
+    }
+    return out.sort((a, b) => a.tenantName.localeCompare(b.tenantName, 'es'));
   }
 }

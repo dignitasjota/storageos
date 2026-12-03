@@ -375,7 +375,9 @@ export class BillingSaasController {
     @CurrentUser() user: AuthenticatedUser,
     @Res() res: Response,
   ): Promise<void> {
-    const { filename, pdf } = await this.sepaMandate.mandatePdf(user.tenantId);
+    const { filename, pdf } = await this.sepaMandate.mandatePdf(user.tenantId, {
+      forTenant: true,
+    });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.end(pdf);
@@ -385,6 +387,6 @@ export class BillingSaasController {
   @Delete('sepa-mandate')
   @HttpCode(HttpStatus.NO_CONTENT)
   async cancelSepaMandate(@CurrentUser() user: AuthenticatedUser): Promise<void> {
-    await this.sepaMandate.cancelMandate(user.tenantId);
+    await this.sepaMandate.cancelMandate(user.tenantId, { by: 'tenant', userId: user.sub });
   }
 }

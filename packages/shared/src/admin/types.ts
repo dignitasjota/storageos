@@ -2088,6 +2088,12 @@ export interface TenantBillingStatusDto {
   heldAmount: number;
   /** Prueba o plan gratuito terminados sin pagar: el panel queda en solo lectura. */
   expired: boolean;
+  /**
+   * En solo lectura pero ya ha firmado la domiciliación: se le cobrará en la
+   * próxima remesa (no tiene que elegir cómo pagar ni se le suspende).
+   * `nextDebitDate` es la fecha del cargo si ya está en una remesa.
+   */
+  sepaAwaitingFirstDebit?: { nextDebitDate: string | null } | null;
   /** Hay algo pendiente de pagar (plan o algún add-on). */
   hasIssue: boolean;
   /**

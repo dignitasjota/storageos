@@ -63,6 +63,7 @@ import {
   type ImpersonationTokenDto,
   ImpersonateSchema,
   SetSubscriptionBillingModeSchema,
+  AdminCancelPlatformSepaMandateSchema,
   type PlatformSepaMandateDto,
   type TenantInteractionDto,
   type TenantSubscriptionPaymentDto,
@@ -109,6 +110,9 @@ class CreateManualSaasPaymentDto extends createZodDto(CreateManualSaasPaymentSch
 class AdminUpdateTenantDto extends createZodDto(AdminUpdateTenantSchema) {}
 class SetTenantFeaturesDto extends createZodDto(SetTenantFeaturesSchema) {}
 class SetBillingModeDto extends createZodDto(SetSubscriptionBillingModeSchema) {}
+class AdminCancelPlatformSepaMandateDto extends createZodDto(
+  AdminCancelPlatformSepaMandateSchema,
+) {}
 
 interface RequestMetaInfo {
   ipAddress: string | null;
@@ -528,37 +532,61 @@ export class AdminTenantsController {
     return { mandate: await this.sepaMandate.getMandate(id) };
   }
 
-  /** PDF del mandato firmado por el tenant (prueba ante una reclamación). Lleva el IBAN completo. */
+  /**
+   * Todos los mandatos del tenant (también cancelados, sustituidos y
+   * caducados): el deudor puede reclamar un adeudo hasta 13 meses después.
+   */
+  @Get(':id/sepa-mandates')
+  async listSepaMandates(
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<PlatformSepaMandateDto[]> {
+    return this.sepaMandate.listMandates(id);
+  }
+
+  /**
+   * PDF del mandato firmado por el tenant (prueba ante una reclamación): el
+   * vigente o uno anterior (`?mandateId=`). Lleva el IBAN completo.
+   */
   @Get(':id/sepa-mandate/document')
   @RequireSuperadmin()
   async sepaMandateDocument(
     @Param('id', new ParseUUIDPipe()) id: string,
+    @Query('mandateId', new ParseUUIDPipe({ optional: true })) mandateId: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
-    const { filename, pdf } = await this.sepaMandate.mandatePdf(id);
+    const { filename, pdf } = await this.sepaMandate.mandatePdf(id, {
+      ...(mandateId ? { mandateId } : {}),
+    });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.end(pdf);
   }
 
-  /** Cancela el mandato del tenant por soporte (nunca lo crea el admin). */
+  /**
+   * Cancela el mandato del tenant (nunca lo crea el admin). Si la cuota se
+   * domiciliaba, pasa a pago manual en el mismo paso y el adeudo que estuviera
+   * en una remesa sin confirmar sale de ella.
+   */
   @RequireSuperadmin()
   @Post(':id/sepa-mandate/cancel')
   @HttpCode(HttpStatus.OK)
   async cancelSepaMandate(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
     @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: AdminCancelPlatformSepaMandateDto,
     @Req() req: Request,
   ): Promise<{ cancelled: true }> {
     const meta = extractMeta(req);
-    await this.sepaMandate.cancelMandate(id);
+    const sub = await this.saasBilling.getBillingModeOf(id);
+    if (sub === 'sepa') await this.saasBilling.setBillingMode(id, 'manual');
+    await this.sepaMandate.cancelMandate(id, { by: 'admin', reason: body.reason });
     await this.audit.record({
       superAdminId: admin.sub,
       action: 'admin.tenant.sepa_mandate_cancelled',
       targetType: 'tenant',
       targetId: id,
       targetTenantId: id,
-      changes: {},
+      changes: { reason: body.reason, movedToManual: sub === 'sepa' },
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
     });

@@ -633,7 +633,7 @@ export class AdminTenantLifecycleService {
           });
           if (pending > 0) {
             warnings.push(
-              'Tiene un adeudo en una remesa ya enviada al banco: si se cobra, devuélvelo a mano.',
+              'Tiene un adeudo en una remesa sin confirmar: se quita de ella y se genera otro fichero. Si ya subiste el fichero al banco, anula allí ese adeudo.',
             );
           }
         }

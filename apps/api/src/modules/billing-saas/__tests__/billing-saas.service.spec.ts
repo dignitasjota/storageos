@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 
 import { BillingSaasService } from '../billing-saas.service';
+import { PlatformSepaDebitsService } from '../platform-sepa/platform-sepa-debits.service';
 
 import type { AuditService } from '../../auth/audit.service';
 import type { PrismaAdminService } from '../../database/prisma-admin.service';
@@ -119,6 +120,9 @@ function buildService(admin: AdminMock): {
     { hasActiveMandate: jest.fn() } as unknown as PlatformSepaMandateService,
     { getClient: () => ({}) } as unknown as StripeGateway,
     { reconcileAfterPlanChange: jest.fn().mockResolvedValue([]) } as never,
+    {
+      removePendingForTenant: jest.fn().mockResolvedValue(0),
+    } as unknown as PlatformSepaDebitsService,
   );
   return { service, audit, issueBestEffort };
 }
@@ -473,6 +477,9 @@ describe('BillingSaasService.setBillingMode — cancelación en Stripe', () => {
         isConfigured: () => true,
       } as unknown as StripeGateway,
       { reconcileAfterPlanChange: jest.fn().mockResolvedValue([]) } as never,
+      {
+        removePendingForTenant: jest.fn().mockResolvedValue(0),
+      } as unknown as PlatformSepaDebitsService,
     );
     return { service, admin };
   }
@@ -550,6 +557,9 @@ describe('BillingSaasService.swapStripePlan', () => {
         isConfigured: () => true,
       } as unknown as StripeGateway,
       { reconcileAfterPlanChange: jest.fn().mockResolvedValue([]) } as never,
+      {
+        removePendingForTenant: jest.fn().mockResolvedValue(0),
+      } as unknown as PlatformSepaDebitsService,
     );
     await service.swapStripePlan({
       tenantId: TENANT,
@@ -602,6 +612,9 @@ describe('BillingSaasService.changePlanSelfService (solo la periodicidad)', () =
       {} as unknown as PlatformSepaMandateService,
       { getClient: () => ({}), isConfigured: () => true } as unknown as StripeGateway,
       { reconcileAfterPlanChange: jest.fn() } as never,
+      {
+        removePendingForTenant: jest.fn().mockResolvedValue(0),
+      } as unknown as PlatformSepaDebitsService,
     );
     jest.spyOn(service as never, 'assertNotExempt' as never).mockResolvedValue(undefined as never);
     const swap = jest.spyOn(service, 'swapStripePlan').mockResolvedValue(undefined);

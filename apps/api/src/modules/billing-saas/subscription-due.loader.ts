@@ -1,3 +1,5 @@
+import { isSepaMandateExpired } from '@storageos/shared';
+
 import { computeSubscriptionDue, type DueCouponInput } from './platform-due';
 import { platformPricing, type PlatformPricing } from './platform-pricing';
 
@@ -132,13 +134,25 @@ export async function loadDueContext(
             status: 'active',
             signatureStatus: { not: 'pending' },
           },
-          select: { tenantId: true },
+          select: { tenantId: true, signedAt: true, lastCollectedAt: true },
         })
       : Promise.resolve([]),
     tenantIds.length
       ? admin.platformSepaRemittanceItem.findMany({
-          where: { tenantId: { in: tenantIds }, itemStatus: { in: ['pending', 'bounced'] } },
-          select: { tenantId: true, periodCovered: true, itemStatus: true },
+          where: {
+            tenantId: { in: tenantIds },
+            itemStatus: { in: ['pending', 'bounced', 'collected'] },
+            // Lo de más de un año ya no cambia lo que se debe hoy.
+            remittance: { createdAt: { gte: new Date(Date.now() - 400 * DAY_MS) } },
+          },
+          select: {
+            tenantId: true,
+            periodCovered: true,
+            itemStatus: true,
+            periods: true,
+            bouncedAt: true,
+            remittance: { select: { createdAt: true } },
+          },
         })
       : Promise.resolve([]),
     redsysSubs.length
@@ -161,9 +175,28 @@ export async function loadDueContext(
       : Promise.resolve([]),
   ]);
   const sepa = new Map<string, DueSepaInput>();
+  const today = new Date().toISOString().slice(0, 10);
   for (const t of tenantIds) {
-    const own = items.filter((i) => i.tenantId === t);
-    const signed = mandates.some((m) => m.tenantId === t);
+    const own = items
+      .filter((i) => i.tenantId === t)
+      .map((i) => ({
+        periodCovered: i.periodCovered,
+        itemStatus: i.itemStatus,
+        periods: i.periods,
+        bouncedAt: i.bouncedAt,
+        createdAt: i.remittance.createdAt,
+      }));
+    // Un mandato de 36 meses sin adeudos ya no vale, aunque la tarea diaria aún
+    // no lo haya marcado.
+    const signed = mandates.some(
+      (m) =>
+        m.tenantId === t &&
+        !isSepaMandateExpired(
+          m.lastCollectedAt?.toISOString().slice(0, 10) ?? null,
+          m.signedAt.toISOString().slice(0, 10),
+          today,
+        ),
+    );
     if (own.length || signed) sepa.set(t, { mandateSigned: signed, items: own });
   }
   const redsys = new Map<string, DueRedsysInput>();
@@ -207,7 +240,9 @@ export function dueInputOf(row: DueSubscriptionRow, ctx: DueContext): Subscripti
       isSystem: a.addon.isSystem,
     })),
     coupon: ctx.coupons.get(row.tenantId) ?? null,
-    sepa: ctx.sepa.get(row.tenantId) ?? null,
+    sepa: ctx.sepa.has(row.tenantId)
+      ? { ...ctx.sepa.get(row.tenantId)!, excluded: !!row.sepaExcludedAt }
+      : null,
     redsys: ctx.redsys.get(row.tenantId) ?? null,
   };
 }

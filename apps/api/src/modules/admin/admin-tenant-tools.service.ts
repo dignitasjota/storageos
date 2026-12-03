@@ -207,7 +207,7 @@ export class AdminTenantToolsService {
       warnings.push({
         code: 'sepa_mandate',
         message:
-          'Tiene un mandato SEPA activo con TrasterOS: cancélalo si no debe cobrarse nada más.',
+          'Tiene un mandato SEPA activo con TrasterOS: se cancela y, si tiene un adeudo en una remesa sin confirmar, sale de ella.',
       });
     }
     if (activeContracts > 0) {

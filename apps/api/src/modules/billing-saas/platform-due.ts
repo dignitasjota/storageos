@@ -130,11 +130,45 @@ export interface DueCouponInput {
   remainingPeriods: number | null;
 }
 
+export interface DueSepaItemInput {
+  periodCovered: Date;
+  itemStatus: string;
+  /** Cuotas que cubre el adeudo (las vencidas van juntas). */
+  periods?: number;
+  /** Cuándo se generó su remesa (para saber qué pasó después de una devolución). */
+  createdAt?: Date;
+  bouncedAt?: Date | null;
+}
+
 export interface DueSepaInput {
   /** Mandato firmado y vigente. */
   mandateSigned: boolean;
+  /** Fuera de las remesas (dos devoluciones seguidas): lo vencido es impago. */
+  excluded?: boolean;
   /** Adeudos de las remesas: el periodo que cubren y su estado. */
-  items: { periodCovered: Date; itemStatus: string }[];
+  items: DueSepaItemInput[];
+}
+
+/**
+ * Cuotas devueltas por el banco que aún no se han vuelto a presentar ni pagar:
+ * las de cada devolución tras la que no se ha generado otro adeudo. Se decide
+ * por lo que pasó después (no por la fecha de la cuota, que cambia si el cobro
+ * empezó en otro día, como al salir de solo lectura).
+ */
+export function unresolvedBouncedPeriods(items: DueSepaItemInput[]): number {
+  let n = 0;
+  for (const b of items) {
+    if (b.itemStatus !== 'bounced') continue;
+    const at = (b.bouncedAt ?? b.createdAt ?? b.periodCovered).getTime();
+    const later = items.some(
+      (x) =>
+        x !== b &&
+        (x.itemStatus === 'pending' || x.itemStatus === 'collected') &&
+        (x.createdAt ?? x.periodCovered).getTime() > at,
+    );
+    if (!later) n += Math.max(1, b.periods ?? 1);
+  }
+  return n;
 }
 
 export interface DueRedsysInput {
@@ -192,6 +226,8 @@ export interface DueInstallment {
   discount: number;
   /** El adeudo SEPA de esta cuota está en el banco (remesa sin confirmar). */
   inBank: boolean;
+  /** Domiciliada con el mandato firmado: espera remesa (no es impago). */
+  awaitingRemittance: boolean;
 }
 
 /**
@@ -378,33 +414,49 @@ export function computeSubscriptionDue(
     const chargedByStripe = method === 'stripe' && !!input.stripeSubscriptionId;
     const periods = periodsOwed(since, now, periodMonths, chargedByStripe);
     owedPeriods = periods;
-    const pendingSepa = (input.sepa?.items ?? []).filter((i) => i.itemStatus === 'pending');
-    const bounced = (input.sepa?.items ?? []).filter((i) => i.itemStatus === 'bounced');
+    const sepaItems = input.sepa?.items ?? [];
+    const pendingSepa = sepaItems.filter((i) => i.itemStatus === 'pending');
+    /** La cuota de esa fecha va en un adeudo pendiente (que puede reunir varias). */
+    const inPending = (date: Date): boolean =>
+      pendingSepa.some((p) => {
+        const n = Math.max(1, p.periods ?? 1);
+        if (n === 1) return sameDay(p.periodCovered, date);
+        const from = p.periodCovered.toISOString().slice(0, 10);
+        const to = addMonthsUtc(p.periodCovered, n).toISOString().slice(0, 10);
+        const d = date.toISOString().slice(0, 10);
+        return d >= from && d < to;
+      });
+    // Con el mandato firmado, una cuota que la plataforma aún no ha presentado
+    // al banco no es impago; las devueltas (y todo, si salió de las remesas
+    // tras dos devoluciones) sí.
+    const awaitingOk = method === 'sepa' && !!input.sepa?.mandateSigned && !input.sepa?.excluded;
+    let impagoLeft = method === 'sepa' ? unresolvedBouncedPeriods(sepaItems) : 0;
     const installments: DueInstallment[] = [];
     for (let i = 0; i < periods; i++) {
       const date = addMonthsUtc(since, i * periodMonths);
       const discount = discountAt(i);
+      const inBank = method === 'sepa' && inPending(date);
+      let awaitingRemittance = false;
+      if (!inBank && awaitingOk) {
+        if (impagoLeft > 0) impagoLeft--;
+        else awaitingRemittance = true;
+      }
       installments.push({
         date,
         amount: round2c(periodGross - discount),
         discount,
-        inBank: method === 'sepa' && pendingSepa.some((p) => sameDay(p.periodCovered, date)),
+        inBank,
+        awaitingRemittance,
       });
     }
     const amount = round2c(installments.reduce((s, x) => s + x.amount, 0));
     let collecting: DueCollecting = null;
     let notImpago = installments.filter((x) => x.inBank);
     if (notImpago.length > 0) collecting = 'sepa_bank';
-    if (method === 'sepa' && input.sepa?.mandateSigned) {
-      // Con el mandato firmado, una cuota que la plataforma aún no ha presentado
-      // al banco no es impago (solo cuenta si el adeudo se devuelve).
-      const awaiting = installments.filter(
-        (x) => !x.inBank && !bounced.some((b) => sameDay(b.periodCovered, x.date)),
-      );
-      if (awaiting.length > 0) {
-        if (!collecting) collecting = 'sepa_awaiting_remittance';
-        notImpago = [...notImpago, ...awaiting];
-      }
+    const awaiting = installments.filter((x) => x.awaitingRemittance);
+    if (awaiting.length > 0) {
+      if (!collecting) collecting = 'sepa_awaiting_remittance';
+      notImpago = [...notImpago, ...awaiting];
     }
     const attempts = input.redsys?.attempts ?? [];
     if (method === 'redsys' && input.redsys?.hasCard && !collecting) {
@@ -431,11 +483,7 @@ export function computeSubscriptionDue(
       amount,
       pendingAmount: round2c(Math.max(0, amount - notImpagoAmount)),
       collecting,
-      sepaBounced:
-        bounced.length > 0 &&
-        [...(input.sepa?.items ?? [])].sort(
-          (a, b) => b.periodCovered.getTime() - a.periodCovered.getTime(),
-        )[0]?.itemStatus === 'bounced',
+      sepaBounced: method === 'sepa' && unresolvedBouncedPeriods(sepaItems) > 0,
       redsysAttempts: attempts.length,
     };
   }
