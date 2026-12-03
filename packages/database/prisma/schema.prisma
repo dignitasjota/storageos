@@ -7375,6 +7375,8 @@ model PlatformDunningSettings {
   reminder1Days Int      @default(3) @map("reminder1_days")
   reminder2Days Int      @default(10) @map("reminder2_days")
   suspendDays   Int      @default(21) @map("suspend_days")
+  /// Cuándo se activó el escalado: los impagos anteriores cuentan desde aquí.
+  enabledAt     DateTime? @map("enabled_at") @db.Timestamptz(6)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -7477,7 +7479,10 @@ model TenantEmailDomain {
 
 /// Acción de dunning ejecutada sobre un tenant, para idempotencia. La clave
 /// única (tenant, step, period_end) evita repetir el mismo paso en un ciclo de
-/// impago; al pagar cambia el period_end → nuevo ciclo.
+/// impago; al pagar cambia el period_end → nuevo ciclo. Pasos: `reminder_1`,
+/// `reminder_2`, `suspend`; marcas: `alert_past_due` (aviso al super admin),
+/// `rearm` (el escalado vuelve a empezar desde `sent_at`) y `manual_reminder`
+/// («Enviar recordatorio», con `period_end` = el momento del envío).
 model PlatformDunningEvent {
   id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   tenantId  String   @map("tenant_id") @db.Uuid

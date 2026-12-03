@@ -48,6 +48,7 @@ import {
   periodsOwed,
   subscriptionDueDate,
 } from '../billing-saas/platform-due';
+import { rearmDunning } from '../billing-saas/platform-dunning-schedule';
 import { platformPricing } from '../billing-saas/platform-pricing';
 import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -1700,6 +1701,9 @@ export class AdminTenantsService {
         ...(trialAlive ? {} : { trialEndsAt: null }),
       },
     });
+    // Reactivado sin perdonar la cuota: el escalado de impagos vuelve a
+    // empezar desde hoy en este periodo (si no, no volvía a actuar nunca).
+    if (!forgiven) await rearmDunning(this.admin, tenantId);
     await this.audit.write({
       tenantId,
       userId: null,

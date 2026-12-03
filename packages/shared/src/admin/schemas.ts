@@ -983,17 +983,49 @@ export const RectifyPlatformInvoiceSchema = z.object({
 });
 export type RectifyPlatformInvoiceInput = z.infer<typeof RectifyPlatformInvoiceSchema>;
 
-/** Config del dunning del SaaS. */
+const dunningDays = (label: string, min: number) =>
+  z
+    .number({
+      required_error: `Indica los días del ${label}`,
+      invalid_type_error: `Escribe un número de días en el ${label}`,
+    })
+    .int(`El ${label} tiene que ser un número entero de días`)
+    .min(min, `El ${label} no puede ser menor de ${min} días`)
+    .max(365, `El ${label} no puede pasar de 365 días`);
+
+/**
+ * Recordatorios de impago. Cada campo es opcional: lo que no llega se queda
+ * como estaba (un `{}` no apaga nada). Los días van estrictamente en orden
+ * (el servidor lo comprueba con lo guardado si no llegan los tres).
+ */
 export const UpdatePlatformDunningSettingsSchema = z
   .object({
-    enabled: z.boolean().default(false),
-    reminder1Days: z.number().int().min(0).max(365).default(3),
-    reminder2Days: z.number().int().min(0).max(365).default(10),
-    suspendDays: z.number().int().min(1).max(365).default(21),
+    enabled: z.boolean({ invalid_type_error: 'Indica si los recordatorios están activados' }),
+    reminder1Days: dunningDays('primer recordatorio', 0),
+    reminder2Days: dunningDays('segundo recordatorio', 1),
+    suspendDays: dunningDays('paso de suspensión', 2),
   })
-  .refine((v) => v.reminder1Days <= v.reminder2Days && v.reminder2Days <= v.suspendDays, {
-    message: 'Los días deben ir en orden: recordatorio 1 ≤ recordatorio 2 ≤ suspensión',
-  });
+  .partial()
+  .refine(
+    (v) =>
+      v.reminder1Days === undefined ||
+      v.reminder2Days === undefined ||
+      v.reminder1Days < v.reminder2Days,
+    {
+      message: 'El segundo recordatorio tiene que ir al menos un día después del primero',
+      path: ['reminder2Days'],
+    },
+  )
+  .refine(
+    (v) =>
+      v.reminder2Days === undefined ||
+      v.suspendDays === undefined ||
+      v.reminder2Days < v.suspendDays,
+    {
+      message: 'La suspensión tiene que ir al menos un día después del segundo recordatorio',
+      path: ['suspendDays'],
+    },
+  );
 export type UpdatePlatformDunningSettingsInput = z.infer<
   typeof UpdatePlatformDunningSettingsSchema
 >;
