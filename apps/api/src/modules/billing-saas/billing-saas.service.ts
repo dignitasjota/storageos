@@ -1160,6 +1160,7 @@ export class BillingSaasService {
         currentPeriodStart: true,
         currentPeriodEnd: true,
         manualExtensionDays: true,
+        cancelAtPeriodEnd: true,
       },
     });
     // Hasta dónde está pagado de verdad. Si la renovación falló, Stripe ya había
@@ -1171,12 +1172,14 @@ export class BillingSaasService {
         ? subscriptionDueDate(current)
         : current.currentPeriodEnd
       : new Date();
-    // Con tiempo pagado por delante (cancelada a mano en Stripe, o con crédito
-    // de pagos a mano), sigue activa en pago a mano hasta ese día; sin él, en
-    // solo lectura hasta que vuelva a pagar.
+    // Con tiempo pagado por delante (Stripe la terminó sin que el tenant pidiera
+    // irse, p. ej. cancelada desde el panel de Stripe, o con crédito de pagos a
+    // mano), sigue activa en pago a mano hasta ese día. Si la canceló él (al
+    // final del periodo) o no le queda tiempo pagado, en solo lectura hasta que
+    // vuelva a pagar.
     const status = stillTrial
       ? ('trial' as const)
-      : paidUntil.getTime() > Date.now()
+      : paidUntil.getTime() > Date.now() && !current?.cancelAtPeriodEnd
         ? ('active' as const)
         : ('expired' as const);
     const [updated] = await this.admin.$transaction([
@@ -1867,6 +1870,11 @@ export class BillingSaasService {
       // Una suspensión a mano por otro motivo no la levanta un cobro: solo la
       // del impago.
       if (covered) {
+        // Pagado por otra vía: el rechazo de la tarjeta guardada ya no es actual.
+        await tx.platformRedsysCard.updateMany({
+          where: { tenantId: args.tenantId, lastError: { not: null } },
+          data: { lastError: null },
+        });
         await tx.tenant.updateMany({
           where: { id: args.tenantId, status: 'trial' },
           data: { status: 'active', trialEndsAt: null },

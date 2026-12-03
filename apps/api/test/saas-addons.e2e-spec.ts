@@ -230,7 +230,13 @@ describe('SaaS add-ons (e2e)', () => {
   it('el add-on manual de un tenant SIN Stripe aparece en la bandeja «Hoy»', async () => {
     const owner = await registerVerifiedUser(app, 'addon-manual-today');
     const tenant = await adminClient.tenant.findUnique({ where: { slug: owner.slug } });
-    const tenantId = tenant!.id; // suscripción manual (sin stripeSubscriptionId)
+    const tenantId = tenant!.id;
+    // Ya paga el plan (en la prueba los extras no se cobran ni se suspenden).
+    await adminClient.tenant.update({ where: { id: tenantId }, data: { status: 'active' } });
+    await adminClient.tenantSubscription.update({
+      where: { tenantId },
+      data: { status: 'active', currentPeriodEnd: new Date(Date.now() + 20 * 86_400_000) },
+    }); // pago manual (sin stripeSubscriptionId)
 
     const addon = await request(app.getHttpServer()).post('/admin/addons').set(bearer()).send({
       slug: 'e2e-manual-today',
@@ -260,6 +266,12 @@ describe('SaaS add-ons (e2e)', () => {
     const owner = await registerVerifiedUser(app, 'addon-autosuspend');
     const tenant = await adminClient.tenant.findUnique({ where: { slug: owner.slug } });
     const tenantId = tenant!.id;
+    // Ya paga el plan (en la prueba los extras no se cobran ni se suspenden).
+    await adminClient.tenant.update({ where: { id: tenantId }, data: { status: 'active' } });
+    await adminClient.tenantSubscription.update({
+      where: { tenantId },
+      data: { status: 'active', currentPeriodEnd: new Date(Date.now() + 20 * 86_400_000) },
+    });
 
     const addon = await request(app.getHttpServer()).post('/admin/addons').set(bearer()).send({
       slug: 'e2e-autosuspend',
@@ -289,6 +301,11 @@ describe('SaaS add-ons (e2e)', () => {
     await adminClient.tenantSubscriptionAddon.update({
       where: { id: assignmentId },
       data: { nextChargeAt: new Date(Date.now() - 10 * 24 * 3600 * 1000) },
+    });
+    // Salió de la prueba hace tiempo (un extra de la prueba se cobra desde que acaba).
+    await adminClient.tenant.update({
+      where: { id: tenantId },
+      data: { trialEndedAt: new Date(Date.now() - 60 * 24 * 3600 * 1000) },
     });
 
     const svc = app.get(SaasAddonsService, { strict: false });

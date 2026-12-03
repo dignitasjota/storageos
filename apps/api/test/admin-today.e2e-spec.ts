@@ -63,9 +63,11 @@ describe('Admin «Hoy» (e2e)', () => {
     const tenantId = tenant!.id;
 
     // El tenant paga el plan por Stripe (condición para el recordatorio de add-on).
+    // Ya paga (un extra contratado en la prueba no se cobra hasta pagar el plan).
+    await admin.tenant.update({ where: { id: tenantId }, data: { status: 'active' } });
     const subBefore = await admin.tenantSubscription.update({
       where: { tenantId },
-      data: { stripeSubscriptionId: `sub_today_${Date.now()}` },
+      data: { stripeSubscriptionId: `sub_today_${Date.now()}`, status: 'active' },
     });
     const periodEndBefore = subBefore.currentPeriodEnd.getTime();
 

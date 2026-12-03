@@ -93,6 +93,8 @@ describe('Revisión de «Hoy» del panel admin (e2e)', () => {
 
   it('un impago apartado vuelve a salir si sube la deuda', async () => {
     const owner = await registerVerifiedUser(app, 'today-review-debt');
+    // Ya paga: en prueba no se le reclama la cuota ni los extras.
+    await db.tenant.update({ where: { id: owner.tenantId }, data: { status: 'active' } });
     await db.tenantSubscription.update({
       where: { tenantId: owner.tenantId },
       data: {
@@ -289,6 +291,8 @@ describe('Revisión de «Hoy» del panel admin (e2e)', () => {
 
   it('no se cobra el extra de un tenant dado de baja', async () => {
     const owner = await registerVerifiedUser(app, 'today-review-addon');
+    // Ya paga: en prueba no se le reclama la cuota ni los extras.
+    await db.tenant.update({ where: { id: owner.tenantId }, data: { status: 'active' } });
     const addon = await db.subscriptionAddon.create({
       data: { slug: ADDON_SLUG, name: 'Extra de prueba', priceMonthly: 10, isActive: true },
     });

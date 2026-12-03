@@ -1202,6 +1202,11 @@ function AddonChargeRow({ charge }: { charge: AdminAddonChargeDueDto }) {
           {charge.overdueDays > 0 && (
             <span className="ml-1 text-xs text-red-500">(+{charge.overdueDays} d)</span>
           )}
+          {(charge.periods ?? 1) > 1 && (
+            <span className="ml-1 text-xs text-muted-foreground">
+              · {charge.periods} meses sin cobrar (cada «Cobrar» registra uno)
+            </span>
+          )}
           <ReappearedBadge reason={charge.reappearedReason} />
         </div>
         <div className="flex items-center gap-2">

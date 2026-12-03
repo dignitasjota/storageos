@@ -86,8 +86,14 @@ describe('Métricas y Finanzas del super admin: mejoras (e2e)', () => {
       data: {
         planId: starter.id,
         status: subStatus,
+        // El ciclo ya no se deduce del periodo: se guarda (un año = anual).
         ...(period
-          ? { currentPeriodStart: period.start, currentPeriodEnd: period.end }
+          ? {
+              currentPeriodStart: period.start,
+              currentPeriodEnd: period.end,
+              billingCycle:
+                period.end.getTime() - period.start.getTime() > 200 * DAY ? 'yearly' : 'monthly',
+            }
           : {
               currentPeriodStart: new Date(Date.now() - 5 * DAY),
               currentPeriodEnd: new Date(Date.now() + 25 * DAY),

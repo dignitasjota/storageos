@@ -478,6 +478,13 @@ describe('Admin SaaS manual payment (e2e)', () => {
 
   it('reasignar un extra suspendido lo vuelve a poner en la bandeja de cobros', async () => {
     const owner = await registerVerifiedUser(app, 'admin-smp-reassign');
+    // Un extra contratado en la prueba no se cobra hasta que paga el plan: el
+    // tenant ya paga.
+    await adminClient.tenant.update({ where: { id: owner.tenantId }, data: { status: 'active' } });
+    await adminClient.tenantSubscription.update({
+      where: { tenantId: owner.tenantId },
+      data: { status: 'active' },
+    });
     const addon = await adminClient.subscriptionAddon.create({
       data: { slug: `addon-reassign-${Date.now()}`, name: 'Extra reasignado', priceMonthly: 5 },
     });

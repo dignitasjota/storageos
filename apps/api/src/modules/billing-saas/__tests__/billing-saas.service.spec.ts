@@ -25,6 +25,7 @@ interface AdminMock {
     findFirst: jest.Mock;
   };
   tenantSubscriptionAddon?: { count: jest.Mock; updateMany: jest.Mock };
+  platformRedsysCard?: { updateMany: jest.Mock };
   tenant: {
     updateMany: jest.Mock;
   };
@@ -76,6 +77,7 @@ function buildAdmin(): AdminMock {
       count: jest.fn().mockResolvedValue(0),
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
+    platformRedsysCard: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     // Webhook Stripe sin tenant resoluble → aviso al super admin (#247).
     superAdminNotification: {
       create: jest.fn().mockResolvedValue({ id: 'notif-1' }),

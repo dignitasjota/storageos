@@ -41,7 +41,14 @@ import { formatEur } from '@/lib/format';
 
 const eur = (n: number) => formatEur(n);
 const day = (iso: string) =>
-  new Date(iso).toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid' });
+  new Date(iso).toLocaleDateString('es-ES', {
+    timeZone: 'Europe/Madrid',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+/** Importe para el CSV: siempre con dos decimales y coma. */
+const csvEur = (n: number) => n.toFixed(2).replace('.', ',');
 const CHURN: Record<string, string> = {
   nonpayment: 'Impago',
   price: 'Precio',
@@ -124,6 +131,7 @@ export default function ReceivablesPage() {
         <h1 className="text-2xl font-semibold tracking-tight">Cobros pendientes</h1>
         <p className="text-sm text-muted-foreground">
           Cuotas impagadas y extras de pago manual sin cobrar, de más antiguo a más reciente.
+          Importes con IVA (lo que se cobra).
         </p>
       </div>
 
@@ -191,9 +199,9 @@ export default function ReceivablesPage() {
                 i.tenantName,
                 i.concept,
                 METHOD[i.method] ?? i.method,
-                i.amount,
+                csvEur(i.amount),
                 i.periods ?? i.overdue?.periods ?? 1,
-                pendingOf(i),
+                csvEur(pendingOf(i)),
                 day(i.since),
                 i.days,
                 i.overdue?.collecting === 'sepa_bank'
@@ -343,7 +351,9 @@ function ReceivableRow({ item: i }: { item: AdminReceivableDto }) {
               Tiene la baja pedida o programada para el {day(i.cancelAt)}.
             </p>
           )}
-          <p className={`text-xs ${i.days > 15 ? 'text-destructive' : 'text-muted-foreground'}`}>
+          <p
+            className={`text-xs ${i.days > 15 ? 'text-red-600 dark:text-red-400' : 'text-muted-foreground'}`}
+          >
             Desde el {day(i.since)} ({i.days} {i.days === 1 ? 'día' : 'días'})
           </p>
           {i.overdue && (
@@ -359,9 +369,12 @@ function ReceivableRow({ item: i }: { item: AdminReceivableDto }) {
                 </p>
               )}
               {i.overdue.sepaBounced && (
-                <p className="text-destructive">El último adeudo SEPA se devolvió.</p>
+                <p className="text-red-600 dark:text-red-400">El último adeudo SEPA se devolvió.</p>
               )}
-              {i.overdue.steps.length > 0 && (
+              {i.tenantStatus === 'suspended' ? (
+                <p>Suspendido: el escalado ya no actúa sobre él.</p>
+              ) : null}
+              {i.overdue.steps.length > 0 && i.tenantStatus !== 'suspended' && (
                 <ol className="flex flex-wrap gap-x-3 gap-y-1">
                   {i.overdue.steps.map((s) => (
                     <li key={s.step} className="flex items-center gap-1">
@@ -495,7 +508,9 @@ function Kpi({ label, value, warn }: { label: string; value: string; warn?: bool
         <CardTitle className="text-xs font-normal text-muted-foreground">{label}</CardTitle>
       </CardHeader>
       <CardContent>
-        <p className={`text-2xl font-semibold ${warn ? 'text-destructive' : ''}`}>{value}</p>
+        <p className={`text-2xl font-semibold ${warn ? 'text-red-600 dark:text-red-400' : ''}`}>
+          {value}
+        </p>
       </CardContent>
     </Card>
   );
