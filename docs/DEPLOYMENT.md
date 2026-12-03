@@ -4367,6 +4367,8 @@ Mejoras de las pantallas de **Cobros** del panel del super admin, sobre los arre
 - **«Pedir datos»** en Facturas emitidas → Para revisar → Cobros sin factura (solo si le falta algo): correo a los propietarios y al email de facturación con enlace a sus datos de facturación; una vez cada 3 días por tenant (409 `fiscal_data_recently_requested`).
 - **Aviso de renovación** a quien paga a mano (de pago, activo, no exento ni en prueba, sin baja pedida; no SEPA, Redsys ni Stripe): N días antes de que venza lo pagado, un correo con el importe (con cupón e IVA, más los extras que vencen antes) y cómo pagar (el mismo texto del escalado), **una vez por periodo**, con registro en «Correos enviados» (tipo nuevo `renewal_notice`, remitente de facturación, `{tipo}` «Renovación»).
 
+- **Anonimizar un tenant** (RGPD) borra también sus promesas de pago (el motivo es texto libre) y sus avisos de renovación (guardan direcciones).
+
 ### Tareas programadas
 
 - **`platform-renewal-notices.daily`** a las 09:00 de Madrid (en el API, reservada por día en `cron_runs`). No envía nada mientras el aviso esté apagado.
