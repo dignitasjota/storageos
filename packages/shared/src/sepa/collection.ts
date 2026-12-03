@@ -172,6 +172,8 @@ export function normalizeCreditorId(raw: string): string {
 export function isValidCreditorId(raw: string): boolean {
   const id = normalizeCreditorId(raw);
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{3}[A-Z0-9]{1,28}$/.test(id)) return false;
+  // En España: ES + control + código de negocio + NIF de 9 caracteres = 16.
+  if (id.startsWith('ES') && id.length !== 16) return false;
   const numeric = `${id.slice(7)}${id.slice(0, 2)}00`.replace(/[A-Z]/g, (c) =>
     String(c.charCodeAt(0) - 55),
   );

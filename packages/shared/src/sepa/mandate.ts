@@ -87,10 +87,22 @@ export function sepaMandateText(doc: SepaMandateDocument): string {
   ].join('\n');
 }
 
+/**
+ * Texto de una sola línea: un salto de línea en un dato del deudor descuadra
+ * el documento guardado (cada línea es un campo o una cláusula).
+ */
+const oneLine = (min: number, max: number) =>
+  z
+    .string()
+    .trim()
+    .min(min)
+    .max(max)
+    .regex(/^[^\r\n]*$/, 'Sin saltos de línea');
+
 const party = {
-  address: z.string().trim().min(3).max(140),
-  postalCode: z.string().trim().min(3).max(16),
-  city: z.string().trim().min(2).max(70),
+  address: oneLine(3, 140),
+  postalCode: oneLine(3, 16),
+  city: oneLine(2, 70),
   country: z
     .string()
     .trim()
@@ -102,10 +114,10 @@ const party = {
 /** Firma del mandato por el deudor (enlace del inquilino o tenant en su panel). */
 export const SignSepaMandateSchema = z
   .object({
-    signerName: z.string().trim().min(2).max(140),
+    signerName: oneLine(2, 140),
     ...party,
     /** Lugar de la firma (ciudad). */
-    place: z.string().trim().min(2).max(70),
+    place: oneLine(2, 70),
     method: z.enum(['drawn', 'typed']),
     signatureImage: z.string().max(2_000_000).optional(),
     typedSignature: z.string().trim().max(160).optional(),

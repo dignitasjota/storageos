@@ -12,10 +12,62 @@ export function normalizeIban(raw: string): string {
   return raw.replace(/\s+/g, '').toUpperCase();
 }
 
-/** Valida un IBAN por el dígito de control mod-97 (ISO 13616). */
+/**
+ * Longitud del IBAN de los países de la zona SEPA (registro IBAN de SWIFT).
+ * Un IBAN de otro país puede tener los dígitos de control bien, pero el banco
+ * no lo admite en una remesa.
+ */
+export const SEPA_IBAN_LENGTHS: Readonly<Record<string, number>> = {
+  AD: 24,
+  AL: 28,
+  AT: 20,
+  BE: 16,
+  BG: 22,
+  CH: 21,
+  CY: 28,
+  CZ: 24,
+  DE: 22,
+  DK: 18,
+  EE: 20,
+  ES: 24,
+  FI: 18,
+  FR: 27,
+  GB: 22,
+  GI: 23,
+  GR: 27,
+  HR: 21,
+  HU: 28,
+  IE: 22,
+  IS: 26,
+  IT: 27,
+  LI: 21,
+  LT: 20,
+  LU: 20,
+  LV: 21,
+  MC: 27,
+  MD: 24,
+  ME: 22,
+  MK: 19,
+  MT: 31,
+  NL: 18,
+  NO: 15,
+  PL: 28,
+  PT: 25,
+  RO: 24,
+  RS: 22,
+  SE: 24,
+  SI: 19,
+  SK: 24,
+  SM: 27,
+  VA: 22,
+};
+
+/** Valida un IBAN por el dígito de control mod-97 (ISO 13616) y, en los países SEPA, su longitud. */
 export function isValidIban(raw: string): boolean {
   const iban = normalizeIban(raw);
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(iban)) return false;
+  const expected = SEPA_IBAN_LENGTHS[iban.slice(0, 2)];
+  if (expected !== undefined && iban.length !== expected) return false;
   const rearranged = iban.slice(4) + iban.slice(0, 4);
   const numeric = rearranged.replace(/[A-Z]/g, (c) => String(c.charCodeAt(0) - 55));
   let remainder = 0;
@@ -23,17 +75,35 @@ export function isValidIban(raw: string): boolean {
   return remainder === 1;
 }
 
+/** IBAN válido de un país de la zona SEPA (el único que admite una remesa). */
+export function isSepaIban(raw: string): boolean {
+  const iban = normalizeIban(raw);
+  return iban.slice(0, 2) in SEPA_IBAN_LENGTHS && isValidIban(iban);
+}
+
+/**
+ * BIC con el patrón del esquema ISO 20022 (`BICIdentifier`): el 7.º carácter no
+ * puede ser 0 ni 1 y el 8.º no puede ser la letra O. Uno que no lo cumpla hace
+ * que el banco rechace el fichero entero, no solo ese adeudo.
+ */
+export const SEPA_BIC_REGEX = /^[A-Z]{6}[A-Z2-9][A-NP-Z0-9]([A-Z0-9]{3})?$/;
+
+export function isValidBic(raw: string): boolean {
+  return SEPA_BIC_REGEX.test(raw.trim().toUpperCase());
+}
+
 export const SepaIbanSchema = z
   .string()
   .trim()
   .transform(normalizeIban)
-  .refine(isValidIban, { message: 'IBAN no válido (dígito de control incorrecto)' });
+  .refine(isValidIban, { message: 'IBAN no válido (dígito de control incorrecto)' })
+  .refine(isSepaIban, { message: 'El IBAN es de un país fuera de la zona SEPA' });
 
 export const SepaBicSchema = z
   .string()
   .trim()
   .toUpperCase()
-  .regex(/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/, 'BIC no válido')
+  .regex(SEPA_BIC_REGEX, 'BIC no válido')
   .optional()
   .or(z.literal(''));
 

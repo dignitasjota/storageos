@@ -1,4 +1,4 @@
-import { sepaId, sepaText } from '@storageos/shared';
+import { isValidBic, sepaId, sepaText } from '@storageos/shared';
 
 /**
  * Generador del fichero SEPA de adeudos directos **pain.008.001.02** (esquema
@@ -59,11 +59,35 @@ function amount(cents: number): string {
   return (cents / 100).toFixed(2);
 }
 
-/** `<FinInstnId>` con BIC si lo hay, o `NOTPROVIDED` (permitido en SEPA). */
+/**
+ * `<FinInstnId>` con BIC si lo hay, o `NOTPROVIDED` (permitido en SEPA: desde
+ * 2016 basta el IBAN). Un BIC que no cumple el patrón del esquema ISO invalida
+ * el fichero entero, así que uno guardado antes de validarlo bien no se envía.
+ */
 function finInstn(bic?: string | null): string {
-  return bic
-    ? `<FinInstnId><BIC>${esc(bic)}</BIC></FinInstnId>`
+  const clean = bic?.trim().toUpperCase();
+  return clean && isValidBic(clean)
+    ? `<FinInstnId><BIC>${esc(clean)}</BIC></FinInstnId>`
     : `<FinInstnId><Othr><Id>NOTPROVIDED</Id></Othr></FinInstnId>`;
+}
+
+/** Fecha y hora de creación en hora de España (`CreDtTm` va sin zona horaria). */
+function madridDateTime(d: Date): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Madrid',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    })
+      .formatToParts(d)
+      .map((p) => [p.type, p.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
 }
 
 export function buildPain008(args: {
@@ -75,7 +99,7 @@ export function buildPain008(args: {
   transactions: Pain008Transaction[];
 }): string {
   const { messageId, creditor, collectionDate, transactions } = args;
-  const creDtTm = (args.creationDateTime ?? new Date()).toISOString().replace(/\.\d{3}Z$/, '');
+  const creDtTm = madridDateTime(args.creationDateTime ?? new Date());
   const totalTxs = transactions.length;
   const totalCents = transactions.reduce((s, t) => s + t.amountCents, 0);
 
