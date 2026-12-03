@@ -99,7 +99,7 @@ describe('Facturas SaaS del tenant (e2e)', () => {
     const pdfA = await request(app.getHttpServer())
       .get(`/settings/saas-billing/invoices/${invoice.id}/pdf`)
       .set(authA);
-    expect(pdfA.status).toBe(200);
+    expect({ status: pdfA.status, body: pdfA.body as unknown }).toMatchObject({ status: 200 });
     expect(pdfA.body.url).toMatch(/^https?:\/\//);
   });
 

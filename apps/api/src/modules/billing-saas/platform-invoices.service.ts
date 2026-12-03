@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  type OnModuleDestroy,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
@@ -157,7 +158,7 @@ function errorInfo(err: unknown): { code: string | null; message: string } {
  * propio (`own_tenant_id`), que las registra en Veri*Factu.
  */
 @Injectable()
-export class PlatformInvoicesService {
+export class PlatformInvoicesService implements OnModuleDestroy {
   private readonly logger = new Logger(PlatformInvoicesService.name);
   private readonly aeatRealMode: boolean;
   private browserPromise: Promise<Browser> | null = null;
@@ -1922,6 +1923,18 @@ export class PlatformInvoicesService {
         <div class="grand"><span>Total</span><span>${eur(Number(inv.total))}</span></div>
       </div>
     </body></html>`;
+  }
+
+  /** Cierra el Chromium al apagar (antes quedaba vivo: uno por arranque del API). */
+  async onModuleDestroy(): Promise<void> {
+    const pending = this.browserPromise;
+    this.browserPromise = null;
+    if (!pending) return;
+    try {
+      await (await pending).close();
+    } catch {
+      // Ya cerrado o no llegó a arrancar.
+    }
   }
 
   private async getBrowser(): Promise<Browser> {
