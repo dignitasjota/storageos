@@ -18,7 +18,8 @@ export type ImportEntity =
   | 'sepa-mandates'
   | 'expenses'
   | 'leads'
-  | 'legacy-balances';
+  | 'legacy-balances'
+  | 'legacy-invoices';
 
 /** Query keys a invalidar tras importar cada entidad. */
 const INVALIDATE_KEYS: Record<ImportEntity, string[]> = {
@@ -29,6 +30,7 @@ const INVALIDATE_KEYS: Record<ImportEntity, string[]> = {
   expenses: ['expenses'],
   leads: ['leads'],
   'legacy-balances': ['invoices'],
+  'legacy-invoices': ['legacy-invoices'],
 };
 
 export function useImportPreview(entity: ImportEntity) {

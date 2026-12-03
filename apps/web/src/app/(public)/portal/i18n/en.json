@@ -769,6 +769,20 @@
         "copied": "Copied.",
         "shareText": "Your code to get in today: {pin}. Valid for one entry, until midnight. {facility}"
       },
+      "legacyInvoices": {
+        "title": "Previous invoices",
+        "subtitle": "Your invoices from the software we used before ({systems}). For reference only: anything you still owe is shown above, in your invoices.",
+        "number": "Invoice {number}",
+        "paidOn": "paid on {date}",
+        "dueOn": "due on {date}",
+        "status": {
+          "paid": "Paid",
+          "pending": "Unpaid",
+          "cancelled": "Cancelled"
+        },
+        "showAll": "Show all {count} invoices",
+        "showLess": "Show less"
+      },
       "annualInvoices": {
         "title": "Invoices for the year",
         "subtitle": "Download all invoices for a year in a ZIP: a summary in Excel (CSV) and the PDF of each one, for your accountant.",

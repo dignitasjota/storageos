@@ -73,6 +73,7 @@ import { InventoryModule } from './modules/inventory/inventory.module';
 import { InvitationsModule } from './modules/invitations/invitations.module';
 import { LandingModule } from './modules/landing/landing.module';
 import { LeadsModule } from './modules/leads/leads.module';
+import { LegacyInvoicesModule } from './modules/legacy-invoices/legacy-invoices.module';
 import { MaintenanceModule } from './modules/maintenance/maintenance.module';
 import { MarketingModule } from './modules/marketing/marketing.module';
 import { MoveInModule } from './modules/move-in/move-in.module';
@@ -272,6 +273,7 @@ import type { Options as PinoHttpOptions } from 'pino-http';
     BillingSaasModule,
     IntegrationsModule,
     ImportsModule,
+    LegacyInvoicesModule,
     MoveInModule,
     LandingModule,
     AccountingModule,

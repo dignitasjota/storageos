@@ -98,6 +98,7 @@ describe('Exportar los datos del tenant (e2e)', () => {
       'Proveedores',
       'Gastos (desglose fiscal)',
       'Remesas SEPA',
+      'Histórico de facturación',
       'SEO - proyecto',
       'SEO - competidores',
       'SEO - CSV de SISTRIX importados',

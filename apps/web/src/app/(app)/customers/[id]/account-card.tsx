@@ -4,6 +4,8 @@ import { AlertTriangle, CheckCircle2, Circle, CreditCard } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 
+import { LegacyInvoicesAccountNote } from './legacy-invoices-section';
+
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { ApiError } from '@/lib/auth/api';
@@ -176,6 +178,7 @@ export function CustomerAccountCard({
               {eur(a.pendingNotDue)} emitido y aún sin vencer.
             </p>
           )}
+          <LegacyInvoicesAccountNote customerId={customerId} onGoTo={onGoTo} />
           {a.firstPayment && (
             <p className="text-sm text-amber-700 dark:text-amber-400">
               Primer pago pendiente:{' '}
