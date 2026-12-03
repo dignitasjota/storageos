@@ -322,10 +322,16 @@ export class BillingSaasController {
     return this.invoices.getPdfUrlForTenant(id, user.tenantId);
   }
 
-  /** Historial de pagos de la suscripción SaaS del tenant. */
+  /**
+   * Historial de pagos de la suscripción SaaS del tenant. Sin las notas internas
+   * del equipo (la nota del pago, el motivo de una anulación o de un contracargo).
+   */
   @Get('payments')
-  listPayments(@CurrentUser() user: AuthenticatedUser): Promise<TenantSubscriptionPaymentDto[]> {
-    return this.service.listSaasPayments(user.tenantId);
+  async listPayments(
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<TenantSubscriptionPaymentDto[]> {
+    const rows = await this.service.listSaasPayments(user.tenantId);
+    return rows.map((p) => ({ ...p, description: null, voidReason: null }));
   }
 
   // --- Mandato SEPA (domiciliación directa de la cuota, autoservicio) ---

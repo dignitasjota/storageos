@@ -109,12 +109,24 @@ describe('Rectificativas de facturas de suscripción (e2e)', () => {
     const afterSub = (await invoices()).find((i) => i.id === first!.id)!;
     expect(afterSub.status).toBe('rectified');
     expect(afterSub.rectifiedBy.map((r) => r.fullNumber)).toEqual([subInv.fullNumber]);
+    // La sustituida ya no se rectifica: se rectifica la sustitutiva (la que vale).
     expect(
       (await rectify(first!.id, { method: 'substitution', reason: 'Otra vez' })).body.code,
-    ).toBe('invoice_already_substituted');
-    expect((await rectify(subInv.id, { method: 'differences', reason: 'No vale' })).body.code).toBe(
-      'invoice_not_rectifiable',
-    );
+    ).toBe('invoice_substituted');
+    expect(
+      (await rectify(first!.id, { method: 'differences', reason: 'No vale', amount: 10 })).body
+        .code,
+    ).toBe('invoice_substituted');
+    const onSub = await rectify(subInv.id, { method: 'differences', reason: 'Vale', amount: 10 });
+    expect(onSub.status).toBe(201);
+    expect(onSub.body).toMatchObject({ total: -10, rectifies: { id: subInv.id } });
+    // La original sigue «Sustituida» (no pasa a «Abonada»).
+    expect((await invoices()).find((i) => i.id === first!.id)!.status).toBe('rectified');
+    // Un abono no se rectifica.
+    expect(
+      (await rectify((onSub.body as Inv).id, { method: 'differences', reason: 'No vale' })).body
+        .code,
+    ).toBe('invoice_not_rectifiable');
 
     // Abonos sobre otra factura: parcial, exceso, resto y ya anulada.
     await http()
@@ -146,7 +158,7 @@ describe('Rectificativas de facturas de suscripción (e2e)', () => {
 
     // El tenant ve sus rectificativas.
     const own = await http().get('/settings/saas-billing/invoices').set(tAuth).expect(200);
-    expect((own.body as Inv[]).filter((i) => i.invoiceType === 'R4')).toHaveLength(3);
+    expect((own.body as Inv[]).filter((i) => i.invoiceType === 'R4')).toHaveLength(4);
 
     // La exportación para la asesoría las incluye con su factura rectificada.
     // Día de hoy en hora de España (la app fecha así facturas, caja e informes).

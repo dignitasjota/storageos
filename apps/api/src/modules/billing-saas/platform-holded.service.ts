@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { todayInTimezone } from '../../common/format';
 import { holdedRejected } from '../accounting/holded-sync.service';
 import { HoldedClient, type HoldedLine } from '../accounting/holded.client';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -17,7 +18,8 @@ import type {
 
 /** Contexto del cifrado de la clave de Holded de la plataforma. */
 const AAD = 'platform-holded';
-const day = (d: Date): string => d.toISOString().slice(0, 10);
+/** Día en hora de España (una factura de las 00:30 del día 1 es del día 1, no del 31). */
+const day = (d: Date): string => todayInTimezone('Europe/Madrid', d).toISOString().slice(0, 10);
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 /** Margen antes de dar un envío por «sin confirmar» (cada llamada a Holded tarda segundos). */
@@ -374,7 +376,15 @@ export class PlatformHoldedService {
     let inv = await this.load(invoiceId);
     if (!inv || inv.invoiceId) return; // emitida por el negocio propio: su Holded la gestiona
     // Original sustituida que nunca llegó a Holded: va la sustitutiva en su lugar.
-    if (inv.invoiceType === 'F1' && inv.status === 'rectified' && !inv.holdedDocumentId) return;
+    if (inv.invoiceType === 'F1' && !inv.holdedDocumentId) {
+      // (También si después cambió de estado: una sustituida sigue sustituida.)
+      const substituted =
+        inv.status === 'rectified' ||
+        (await this.admin.platformInvoice.count({
+          where: { rectifiesInvoiceId: inv.id, correctionMethod: 'substitution' },
+        })) > 0;
+      if (substituted) return;
+    }
 
     const original = inv.rectifiesInvoice;
     if (original && !original.holdedDocumentId && original.status !== 'rectified') {

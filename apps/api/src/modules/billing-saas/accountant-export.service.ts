@@ -41,6 +41,7 @@ const oneLine = (s: string | null): string | null =>
 
 const STATUS_LABELS: Record<string, string> = {
   issued: 'Emitida',
+  rectified: 'Sustituida',
   paid: 'Cobrada',
   overdue: 'Vencida',
   cancelled: 'Anulada',
@@ -225,26 +226,67 @@ export class AccountantExportService {
     const rows = await this.admin.platformInvoice.findMany({
       // Las emitidas por el negocio propio ya salen con sus facturas (sin duplicar).
       where: { issuedAt: { gte: fromD, lte: toD }, invoiceId: null },
-      include: { lines: true, rectifiesInvoice: { select: { fullNumber: true } } },
-      orderBy: [{ issuedAt: 'asc' }, { number: 'asc' }],
+      include: {
+        lines: true,
+        rectifiesInvoice: {
+          select: {
+            fullNumber: true,
+            lines: true,
+            baseAmount: true,
+            taxAmount: true,
+            taxRate: true,
+          },
+        },
+        rectifications: {
+          where: { correctionMethod: 'substitution' },
+          select: { fullNumber: true },
+        },
+      },
+      orderBy: [{ issuedAt: 'asc' }, { createdAt: 'asc' }, { number: 'asc' }],
     });
-    for (const inv of rows) {
-      const byRate = new Map<number, { base: number; vat: number }>();
-      if (inv.lines.length > 0) {
-        for (const l of inv.lines) {
-          const rate = Number(l.taxRate);
-          const prev = byRate.get(rate) ?? { base: 0, vat: 0 };
-          byRate.set(rate, {
-            base: prev.base + Number(l.baseAmount),
-            vat: prev.vat + Number(l.taxAmount),
-          });
-        }
-      } else {
-        byRate.set(Number(inv.taxRate), {
-          base: Number(inv.baseAmount),
-          vat: Number(inv.taxAmount),
+    const byRateOf = (inv: {
+      lines: { taxRate: unknown; baseAmount: unknown; taxAmount: unknown }[];
+      taxRate: unknown;
+      baseAmount: unknown;
+      taxAmount: unknown;
+    }) => {
+      const map = new Map<number, { base: number; vat: number }>();
+      const src =
+        inv.lines.length > 0
+          ? inv.lines
+          : [{ taxRate: inv.taxRate, baseAmount: inv.baseAmount, taxAmount: inv.taxAmount }];
+      for (const l of src) {
+        const rate = Number(l.taxRate);
+        const prev = map.get(rate) ?? { base: 0, vat: 0 };
+        map.set(rate, {
+          base: prev.base + Number(l.baseAmount),
+          vat: prev.vat + Number(l.taxAmount),
         });
       }
+      return map;
+    };
+    for (const inv of rows) {
+      // Regla común del neto: una sustitutiva cuenta solo la diferencia con la
+      // sustituida (con los mismos importes, cero); la sustituida ya contó en su fecha.
+      const replaced = inv.correctionMethod === 'substitution' ? inv.rectifiesInvoice : null;
+      const byRate = byRateOf(inv);
+      if (replaced) {
+        for (const [rate, v] of byRateOf({ ...replaced, lines: replaced.lines })) {
+          const prev = byRate.get(rate) ?? { base: 0, vat: 0 };
+          byRate.set(rate, { base: prev.base - v.base, vat: prev.vat - v.vat });
+        }
+      }
+      const substitutedBy = inv.rectifications[0]?.fullNumber ?? null;
+      const status =
+        inv.status === 'rectified' || substitutedBy
+          ? `Sustituida por ${substitutedBy ?? 'una rectificativa'}`
+          : inv.status === 'cancelled'
+            ? 'Abonada'
+            : (STATUS_LABELS[inv.status] ?? inv.status);
+      const invoiceTotal = round2(
+        Number(inv.total) -
+          (replaced ? Number(replaced.baseAmount) + Number(replaced.taxAmount) : 0),
+      );
       for (const [rate, v] of byRate) {
         out.push({
           source: 'subscriptions',
@@ -261,21 +303,28 @@ export class AccountantExportService {
           base: round2(v.base),
           vat: round2(v.vat),
           lineTotal: round2(v.base + v.vat),
-          invoiceTotal: round2(Number(inv.total)),
+          invoiceTotal,
           withholding: 0,
-          status: STATUS_LABELS[inv.status] ?? inv.status,
+          status,
         });
       }
       const missing = [
         ...(inv.tenantTaxId ? [] : ['NIF']),
         ...(inv.tenantAddress ? [] : ['Domicilio']),
       ];
-      if (missing.length > 0) {
+      // Un abono no necesita los datos (son los de la factura que abona).
+      if (missing.length > 0 && inv.correctionMethod !== 'differences' && !substitutedBy) {
         warnings.push({ invoiceNumber: inv.fullNumber, source: 'subscriptions', missing });
       }
     }
   }
 
+  /**
+   * Cobros de la suscripción del periodo, como los del negocio propio: el cobro
+   * en su fecha y, si se devolvió (en todo o en parte) o se anuló, la salida en
+   * negativo en la suya. Antes un cobro devuelto desaparecía (también de
+   * periodos ya enviados a la asesoría).
+   */
   private async addSubscriptionPayments(
     fromD: Date,
     toD: Date,
@@ -283,10 +332,17 @@ export class AccountantExportService {
   ): Promise<void> {
     const rows = await this.admin.tenantSubscriptionPayment.findMany({
       where: {
-        status: 'paid',
-        paidAt: { gte: fromD, lte: toD },
         // Facturado por el negocio propio: su cobro ya sale con sus facturas.
         ownTenantInvoice: { is: null },
+        amount: { gt: 0 },
+        OR: [
+          {
+            status: { in: ['paid', 'partially_refunded', 'refunded', 'voided'] },
+            paidAt: { gte: fromD, lte: toD },
+          },
+          { refundedAt: { gte: fromD, lte: toD }, refundedAmount: { gt: 0 } },
+          { voidedAt: { gte: fromD, lte: toD } },
+        ],
       },
       include: {
         invoice: { select: { fullNumber: true } },
@@ -294,16 +350,38 @@ export class AccountantExportService {
       },
     });
     for (const p of rows) {
-      out.push({
-        source: 'subscriptions',
-        date: ddmmyyyyAt(p.paidAt!),
+      const base = {
+        source: 'subscriptions' as const,
         invoiceNumber: p.invoice?.fullNumber ?? null,
         customerNif: p.tenant.taxId,
         customerName: p.tenant.billingLegalName?.trim() || p.tenant.name,
-        amount: round2(Number(p.amount)),
         method: METHOD_LABELS[p.provider] ?? p.provider,
         reference: p.externalId,
-      });
+      };
+      if (p.paidAt && p.paidAt >= fromD && p.paidAt <= toD) {
+        out.push({ ...base, date: ddmmyyyyAt(p.paidAt), amount: round2(Number(p.amount)) });
+      }
+      const refunded = Number(p.refundedAmount);
+      if (p.refundedAt && p.refundedAt >= fromD && p.refundedAt <= toD && refunded > 0) {
+        out.push({
+          ...base,
+          date: ddmmyyyyAt(p.refundedAt),
+          amount: -round2(refunded),
+          method: `Devolución (${base.method})`,
+        });
+      }
+      // Pago anulado (registrado por error): sale lo que quedaba sin devolver.
+      if (p.status === 'voided' && p.voidedAt && p.voidedAt >= fromD && p.voidedAt <= toD) {
+        const left = round2(Number(p.amount) - refunded);
+        if (left > 0) {
+          out.push({
+            ...base,
+            date: ddmmyyyyAt(p.voidedAt),
+            amount: -left,
+            method: `Anulado (${base.method})`,
+          });
+        }
+      }
     }
   }
 

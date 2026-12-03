@@ -20,7 +20,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { ApiError } from '@/lib/auth/api';
-import { formatDate } from '@/lib/format';
+import { formatDate, formatEur } from '@/lib/format';
 import {
   useCancelAddon,
   useChangePlan,
@@ -52,6 +52,7 @@ const PAYMENT_STATUS_LABELS: Record<string, string> = {
   pending: 'Pendiente',
   refunded: 'Devuelto',
   partially_refunded: 'Devuelto en parte',
+  voided: 'Anulado',
 };
 
 /**
@@ -737,8 +738,8 @@ function SaasInvoicesSection() {
   const payments = useSaasPayments();
   const pdf = useSaasInvoicePdf();
 
-  const eur = (n: number, currency = 'EUR') =>
-    new Intl.NumberFormat('es-ES', { style: 'currency', currency }).format(n);
+  // Siempre en euros y con separador de miles («1.490,00 €»).
+  const eur = (n: number) => formatEur(n);
   const date = (s: string | null) => (s ? formatDate(s) : '—');
 
   async function openPdf(invoiceId: string) {
@@ -795,7 +796,10 @@ function SaasInvoicesSection() {
                       )}
                       {f.status === 'rectified' && (
                         <div className="text-xs text-amber-700 dark:text-amber-400">
-                          Sustituida por una rectificativa
+                          Sustituida por{' '}
+                          {f.rectifiedBy.find((r) => r.correctionMethod === 'substitution')
+                            ?.fullNumber ?? 'una rectificativa'}{' '}
+                          (la que vale)
                         </div>
                       )}
                       {f.status === 'cancelled' && (
@@ -803,7 +807,7 @@ function SaasInvoicesSection() {
                       )}
                     </div>
                     <div className="flex items-center gap-3">
-                      <span>{eur(Number(f.total), f.currency)}</span>
+                      <span>{eur(Number(f.total))}</span>
                       <Button
                         size="sm"
                         variant="outline"
@@ -822,7 +826,7 @@ function SaasInvoicesSection() {
                             {l.description}
                             {l.quantity > 1 && ` ×${l.quantity}`}
                           </span>
-                          <span className="tabular-nums">{eur(Number(l.total), f.currency)}</span>
+                          <span className="tabular-nums">{eur(Number(l.total))}</span>
                         </li>
                       ))}
                     </ul>
@@ -854,7 +858,7 @@ function SaasInvoicesSection() {
                     <span className="ml-2 text-muted-foreground">{p.planName ?? p.provider}</span>
                   </div>
                   <div className="flex items-center gap-3">
-                    <span>{eur(Number(p.amount), p.currency)}</span>
+                    <span>{eur(Number(p.amount))}</span>
                     <Badge variant={p.status === 'paid' ? 'secondary' : 'outline'}>
                       {PAYMENT_STATUS_LABELS[p.status] ?? p.status}
                     </Badge>

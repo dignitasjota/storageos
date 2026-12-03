@@ -34,8 +34,9 @@ import {
 } from '@/lib/admin/hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
+import { formatDate, formatEur, parseAmount } from '@/lib/format';
 
-const eur = (n: number) => n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+const eur = (n: number) => formatEur(n);
 
 const STATUS: Record<string, { label: string; className: string }> = {
   issued: { label: 'Emitida', className: '' },
@@ -91,21 +92,30 @@ export function PlatformInvoicesCard({ tenantId }: { tenantId: string }) {
                 .reduce((s, r) => s - r.total, 0);
               // Las emitidas por el negocio propio se rectifican allí (Facturas).
               const ownTenant = Boolean(inv.ownTenantInvoiceId);
-              const canRectify = !rect && inv.status !== 'cancelled' && !ownTenant;
+              // La que vale: una factura sin sustituir o una sustitutiva (una
+              // sustituida ya no se rectifica: se rectifica su sustitutiva).
+              const current =
+                inv.status === 'issued' && (!rect || inv.correctionMethod === 'substitution');
+              const canRectify = current && !ownTenant;
               return (
                 <li key={inv.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                   <div className="min-w-0">
                     <button
                       type="button"
                       className="font-medium text-primary hover:underline"
+                      title={inv.hasPdf ? 'Ver PDF' : 'Sin PDF todavía: se genera al abrirlo'}
                       onClick={() => void onDownload(inv.id)}
-                      disabled={!inv.hasPdf}
                     >
                       {inv.fullNumber}
                     </button>{' '}
                     <span className="text-muted-foreground">
-                      · {new Date(inv.issuedAt).toLocaleDateString('es-ES')} · {eur(inv.total)}
+                      · {formatDate(inv.issuedAt)} · {eur(inv.total)}
                     </span>
+                    {inv.creditPending && (
+                      <span className="ml-1 text-xs text-red-700 dark:text-red-400">
+                        · abono pendiente {eur(inv.creditPending.amount)}
+                      </span>
+                    )}
                     <div className="mt-0.5 flex flex-wrap gap-1 text-xs text-muted-foreground">
                       {rect ? (
                         <span>
@@ -133,16 +143,18 @@ export function PlatformInvoicesCard({ tenantId }: { tenantId: string }) {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    {!rect && <Badge className={status.className}>{status.label}</Badge>}
+                    {(!rect || inv.status !== 'issued') && (
+                      <Badge className={status.className}>{status.label}</Badge>
+                    )}
                     {canEdit && canRectify && (
                       <Button size="sm" variant="outline" onClick={() => setTarget(inv)}>
                         Rectificar
                       </Button>
                     )}
-                    {ownTenant && !rect && inv.status !== 'cancelled' && (
+                    {ownTenant && current && (
                       <span
                         className="text-xs text-muted-foreground"
-                        title="Emitida por el negocio propio: rectifícala desde sus Facturas (aparecerá aquí sola)"
+                        title="Emitida por el negocio propio: los abonos se hacen desde sus Facturas (aparecen aquí solos) y los datos del cliente se corrigen con «Corregir datos» en Facturas emitidas"
                       >
                         Del negocio propio
                       </span>
@@ -185,7 +197,12 @@ export function RectifyDialog({
   const [amount, setAmount] = useState('');
 
   async function submit() {
-    const parsed = amount.trim() ? Number(amount.replace(',', '.')) : undefined;
+    // «1.500,50» y «1500.50» valen (antes «1.500,50» se convertía en NaN).
+    const parsed = amount.trim() ? (parseAmount(amount) ?? Number.NaN) : undefined;
+    if (parsed !== undefined && (!Number.isFinite(parsed) || parsed <= 0)) {
+      toast.error('Escribe un importe válido, por ejemplo 1.500,50');
+      return;
+    }
     try {
       const res = await rectify.mutateAsync({
         id: invoice.id,

@@ -100,6 +100,9 @@ import type {
   AdminFinanceOverviewDto,
   PlatformBillingSettingsDto,
   PlatformInvoiceDto,
+  PlatformInvoiceResendDto,
+  PlatformInvoicesPdfRepairDto,
+  PlatformInvoicesReviewDto,
   UpdatePlatformBillingSettingsInput,
   DunningRunResultDto,
   PlatformDunningSettingsDto,
@@ -2399,15 +2402,18 @@ export function useAdminPlatformInvoices(from: string, to: string) {
   });
 }
 
-/** Reenvía la factura por correo al tenant. */
+/** Reenvía la factura por correo al tenant (dice a quién se envió). */
 export function useResendPlatformInvoice() {
   return useMutation({
     mutationFn: (id: string) =>
-      adminApiFetch<void>(`/admin/platform-invoices/${id}/resend`, { method: 'POST' }),
+      adminApiFetch<PlatformInvoiceResendDto>(`/admin/platform-invoices/${id}/resend`, {
+        method: 'POST',
+      }),
   });
 }
 
-export function useIssuePlatformInvoice(tenantId: string) {
+/** Emite la factura de un cobro (desde la ficha del tenant o desde «Cobros sin factura»). */
+export function useIssuePlatformInvoice(tenantId?: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (paymentId: string) =>
@@ -2415,7 +2421,74 @@ export function useIssuePlatformInvoice(tenantId: string) {
         method: 'POST',
         json: { paymentId },
       }),
-    onSuccess: () => invalidateTenant(qc, tenantId),
+    onSettled: (res) => {
+      const id = tenantId ?? res?.tenantId;
+      if (id) invalidateTenant(qc, id);
+      // La lista global y lo que hay que revisar también cambian.
+      void qc.invalidateQueries({ queryKey: ['admin', 'platform-invoices'] });
+    },
+  });
+}
+
+/** Lo que hay que revisar en «Facturas emitidas». */
+export function useAdminPlatformInvoicesReview() {
+  return useQuery({
+    queryKey: ['admin', 'platform-invoices', 'review'] as const,
+    queryFn: () => adminApiFetch<PlatformInvoicesReviewDto>('/admin/platform-invoices/review'),
+  });
+}
+
+/** Genera los PDF que faltan (por tandas). */
+export function useGenerateMissingPlatformPdfs() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      adminApiFetch<PlatformInvoicesPdfRepairDto>(
+        '/admin/platform-invoices/generate-missing-pdfs',
+        { method: 'POST' },
+      ),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['admin', 'platform-invoices'] }),
+  });
+}
+
+/** Vuelve a generar el PDF de una factura y devuelve su URL firmada. */
+export function useRegeneratePlatformInvoicePdf() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      adminApiFetch<{ url: string }>(`/admin/platform-invoices/${id}/pdf`, { method: 'POST' }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['admin', 'platform-invoices'] }),
+  });
+}
+
+/** Reintenta el abono pendiente de una factura. */
+export function useRetryPlatformCredit() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      adminApiFetch<PlatformInvoiceDto>(`/admin/platform-invoices/${id}/retry-credit`, {
+        method: 'POST',
+      }),
+    onSettled: (res) => {
+      if (res) invalidateTenant(qc, res.tenantId);
+      void qc.invalidateQueries({ queryKey: ['admin', 'platform-invoices'] });
+    },
+  });
+}
+
+/** «Corregir datos» de una factura emitida por el negocio propio (sustitución). */
+export function useSubstituteOwnPlatformInvoice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, reason }: { id: string; reason: string }) =>
+      adminApiFetch<PlatformInvoiceDto>(`/admin/platform-invoices/${id}/substitute`, {
+        method: 'POST',
+        json: { reason },
+      }),
+    onSettled: (res) => {
+      if (res) invalidateTenant(qc, res.tenantId);
+      void qc.invalidateQueries({ queryKey: ['admin', 'platform-invoices'] });
+    },
   });
 }
 

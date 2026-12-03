@@ -45,6 +45,7 @@ export class SearchService {
           where: {
             deletedAt: null,
             ownerId: null,
+            platformTenantId: null,
             OR: [
               { firstName: contains },
               { lastName: contains },

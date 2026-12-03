@@ -399,6 +399,7 @@ export class TenantHealthService {
       deletedAt: null,
       isTest: false,
       ownerId: null,
+      platformTenantId: null,
     };
     const liveCustomer: Prisma.CustomerWhereInput = {
       ...realCustomer,

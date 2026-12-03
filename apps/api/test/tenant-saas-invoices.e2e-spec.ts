@@ -4,6 +4,7 @@ import request from 'supertest';
 import { PlatformInvoicesService } from '../src/modules/billing-saas/platform-invoices.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { fakePlatformPdfBrowser } from './helpers/fake-pdf-browser';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -25,6 +26,7 @@ describe('Facturas SaaS del tenant (e2e)', () => {
     await cleanupTestTenants();
     admin = new PrismaClient({ datasources: { db: { url: ADMIN_URL } } });
     app = await createTestApp();
+    fakePlatformPdfBrowser(app);
   });
 
   afterAll(async () => {
@@ -95,12 +97,12 @@ describe('Facturas SaaS del tenant (e2e)', () => {
       .set(authB);
     expect(pdfB.status).toBe(404);
 
-    // La factura de A sin PDF generado → 404 pdf_not_available (scoping OK).
+    // La factura de A tiene su PDF (se genera al emitirla o al pedirlo): URL firmada.
     const pdfA = await request(app.getHttpServer())
       .get(`/settings/saas-billing/invoices/${invoice.id}/pdf`)
       .set(authA);
-    expect(pdfA.status).toBe(404);
-    expect(pdfA.body.code).toBe('pdf_not_available');
+    expect(pdfA.status === 200 ? 'ok' : JSON.stringify(pdfA.body)).toBe('ok');
+    expect(pdfA.body.url).toMatch(/^https?:\/\//);
   });
 
   it('la factura de un cobro de add-on lleva su concepto real (no «Suscripción»)', async () => {
@@ -140,7 +142,8 @@ describe('Facturas SaaS del tenant (e2e)', () => {
     const inv = await request(app.getHttpServer()).get('/settings/saas-billing/invoices').set(auth);
     const row = inv.body.find((f: { paymentId: string }) => f.paymentId === payment.id);
     expect(row).toBeTruthy();
-    expect(row.concept).toBe('Add-on: Asistente IA');
+    // Concepto legal del extra (no la nota interna del pago).
+    expect(row.concept).toBe('Extra de TrasterOS: Asistente IA');
     expect(row.concept).not.toMatch(/Suscripción/);
   });
 

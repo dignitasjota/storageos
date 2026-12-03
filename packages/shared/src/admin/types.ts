@@ -1309,12 +1309,18 @@ export interface PlatformInvoiceDto {
   issuedAt: string;
   hasPdf: boolean;
   paymentId: string | null;
-  /** Datos obligatorios del destinatario que faltaban al emitirla (vacío = completa). */
+  /** Datos obligatorios del destinatario que faltaban (o no eran válidos) al emitirla. */
   missing: string[];
   /** 'F1' o 'R1'/'R4' (rectificativa). */
   invoiceType: string;
-  /** Factura que rectifica (solo rectificativas). */
-  rectifies: { id: string; fullNumber: string } | null;
+  /** Factura que rectifica (solo rectificativas), con sus importes (para el neto). */
+  rectifies: {
+    id: string;
+    fullNumber: string;
+    baseAmount: number;
+    taxAmount: number;
+    total: number;
+  } | null;
   rectificationReason: string | null;
   /** 'substitution' | 'differences' (solo rectificativas). */
   correctionMethod: string | null;
@@ -1322,6 +1328,8 @@ export interface PlatformInvoiceDto {
   rectifiedBy: { id: string; fullNumber: string; correctionMethod: string | null; total: number }[];
   /** Desglose por líneas (plan + add-ons); vacío en facturas antiguas monolínea. */
   lines: PlatformInvoiceLineDto[];
+  /** Abono pendiente (dinero devuelto cuya rectificativa no se pudo emitir). */
+  creditPending: { amount: number; error: string | null } | null;
 }
 
 /** Línea de detalle de una factura de plataforma. */
