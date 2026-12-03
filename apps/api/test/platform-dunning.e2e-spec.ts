@@ -1,6 +1,8 @@
 import { PrismaClient } from '@prisma/client';
 import request from 'supertest';
 
+import { PlatformDunningService } from '../src/modules/billing-saas/platform-dunning.service';
+
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { cleanupSuperAdmins, seedSuperAdmin } from './helpers/super-admin';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
@@ -14,8 +16,9 @@ const ADMIN_URL =
   'postgresql://storageos:storageos@localhost:5432/storageos?schema=public';
 
 /**
- * Dunning del SaaS: un tenant con la suscripción `past_due` y muchos días de
- * impago recibe recordatorios y se suspende al ejecutar el dunning. Idempotente.
+ * Recordatorios de impago: un tenant con la suscripción `past_due` y muchos
+ * días de impago recibe los recordatorios de uno en uno (un paso por día, con
+ * los días configurados entre ellos) y se suspende al final. Idempotente.
  */
 describe('Dunning del SaaS (e2e)', () => {
   let app: INestApplication;
@@ -57,38 +60,51 @@ describe('Dunning del SaaS (e2e)', () => {
     await cleanupTestTenants();
   });
 
-  it('recuerda y suspende al moroso; idempotente', async () => {
-    // Activar el dunning (recordatorios a 3 y 10 días, suspensión a 21).
+  it('recuerda y suspende al moroso paso a paso; idempotente', async () => {
+    // Activar (recordatorios a 3 y 10 días, suspensión a 21) y hacer como si
+    // llevara activado mucho tiempo: si no, el impago cuenta desde hoy.
     await request(app.getHttpServer())
       .put('/admin/platform-dunning/settings')
       .set(auth)
       .send({ enabled: true, reminder1Days: 3, reminder2Days: 10, suspendDays: 21 })
       .expect(200);
-
-    // Ejecutar: 25 días de impago supera los 3 umbrales → 2 recordatorios + 1 suspensión.
-    const run1 = await request(app.getHttpServer()).post('/admin/platform-dunning/run').set(auth);
-    expect(run1.status).toBe(201);
-    expect(run1.body.evaluated).toBeGreaterThanOrEqual(1);
-    // Solo los pasos de ESTE tenant (otras suites pueden dejar morosos).
     const prisma = new PrismaClient({ datasources: { db: { url: ADMIN_URL } } });
+    const DAY = 24 * 60 * 60 * 1000;
+    const dunning = app.get(PlatformDunningService);
+    const stepsOf = async () =>
+      (
+        await prisma.platformDunningEvent.findMany({
+          where: { tenantId, step: { in: ['reminder_1', 'reminder_2', 'suspend'] } },
+        })
+      )
+        .map((e) => e.step)
+        .sort();
     try {
-      const steps = await prisma.platformDunningEvent.findMany({ where: { tenantId } });
-      expect(steps.map((e) => e.step).sort()).toEqual(['reminder_1', 'reminder_2', 'suspend']);
+      await prisma.platformDunningSettings.updateMany({
+        data: { enabledAt: new Date('2020-01-01') },
+      });
+      // 25 días de impago supera los tres umbrales, pero solo sale el primer
+      // recordatorio (antes salían los dos y la suspensión a la vez).
+      const run1 = await request(app.getHttpServer()).post('/admin/platform-dunning/run').set(auth);
+      expect(run1.status).toBe(201);
+      expect(run1.body.evaluated).toBeGreaterThanOrEqual(1);
+      expect(await stepsOf()).toEqual(['reminder_1']);
+      // Repetir el mismo día no hace nada.
+      await request(app.getHttpServer()).post('/admin/platform-dunning/run').set(auth);
+      expect(await stepsOf()).toEqual(['reminder_1']);
+      // Siete días después, el segundo; once más tarde, la suspensión.
+      const now = Date.now();
+      await dunning.run(new Date(now + 7 * DAY));
+      expect(await stepsOf()).toEqual(['reminder_1', 'reminder_2']);
+      await dunning.run(new Date(now + 18 * DAY));
+      expect(await stepsOf()).toEqual(['reminder_1', 'reminder_2', 'suspend']);
+      const detail = await request(app.getHttpServer()).get(`/admin/tenants/${tenantId}`).set(auth);
+      expect(detail.body.status).toBe('suspended');
+      // Re-ejecutar no repite pasos del mismo impago.
+      await dunning.run(new Date(now + 19 * DAY));
+      expect(await stepsOf()).toHaveLength(3);
     } finally {
       await prisma.$disconnect();
-    }
-
-    // El tenant quedó suspendido.
-    const detail = await request(app.getHttpServer()).get(`/admin/tenants/${tenantId}`).set(auth);
-    expect(detail.body.status).toBe('suspended');
-
-    // Re-ejecutar es idempotente (no repite pasos del mismo ciclo).
-    await request(app.getHttpServer()).post('/admin/platform-dunning/run').set(auth);
-    const prisma2 = new PrismaClient({ datasources: { db: { url: ADMIN_URL } } });
-    try {
-      expect(await prisma2.platformDunningEvent.count({ where: { tenantId } })).toBe(3);
-    } finally {
-      await prisma2.$disconnect();
     }
   });
 
@@ -113,7 +129,7 @@ describe('Dunning del SaaS (e2e)', () => {
       await prisma.tenant.update({ where: { id: owner.tenantId }, data: { status: 'active' } });
       await request(app.getHttpServer()).post('/admin/platform-dunning/run').set(auth).expect(201);
       const events = await prisma.platformDunningEvent.findMany({
-        where: { tenantId: owner.tenantId },
+        where: { tenantId: owner.tenantId, step: { in: ['reminder_1', 'reminder_2', 'suspend'] } },
       });
       // 5 días: primer recordatorio (3), aún no el segundo (10) ni la suspensión (21).
       expect(events.map((e) => e.step)).toEqual(['reminder_1']);

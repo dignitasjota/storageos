@@ -157,6 +157,10 @@ describe('Admin: revisión de Cobros (e2e)', () => {
         currentPeriodEnd: new Date(Date.now() - 2 * 3600 * 1000),
       },
     });
+    // El cobro automático sale de la tarjeta guardada.
+    await db.platformRedsysCard.create({
+      data: { tenantId: owner.tenantId, identifierEncrypted: 'x', last4: '4242' },
+    });
     await db.platformRedsysOrder.create({
       data: {
         order: `9${Date.now().toString().slice(-11)}`,

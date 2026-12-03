@@ -15,7 +15,7 @@ import { PlatformDunningService } from './platform-dunning.service';
 
 class UpdateDunningDto extends createZodDto(UpdatePlatformDunningSettingsSchema) {}
 
-/** Dunning del SaaS (cobro de morosos). Solo super admin. */
+/** Recordatorios de impago de la suscripción. Leer: también soporte; cambiar y ejecutar: superadmin. */
 @Public()
 @UseGuards(AdminGuard)
 @Controller('admin/platform-dunning')
@@ -28,16 +28,17 @@ export class PlatformDunningController {
   }
 
   @RequireSuperadmin()
-  @AdminAudit('admin.platform_dunning.settings_updated')
+  @AdminAudit('admin.platform_dunning.settings_updated', undefined, { values: true })
   @Put('settings')
   updateSettings(@Body() body: UpdateDunningDto): Promise<PlatformDunningSettingsDto> {
     return this.service.updateSettings(body);
   }
 
   @RequireSuperadmin()
-  @AdminAudit('admin.platform_dunning.run')
+  @AdminAudit('admin.platform_dunning.run', undefined, { result: true })
   @Post('run')
   run(): Promise<DunningRunResultDto> {
-    return this.service.run();
+    // Lo mismo que la tarea diaria: marcar impagos, avisos, escalado y extras.
+    return this.service.runDaily();
   }
 }

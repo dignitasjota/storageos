@@ -843,8 +843,15 @@ export class PlatformSepaRemittanceService {
           ),
         );
     }
-    // Se avisa al tenant de que su banco devolvió el adeudo y de cómo pagar.
-    await this.dunning.remindNow(item.tenantId).catch(() => undefined);
+    // Se avisa al tenant de que su banco devolvió el adeudo y de cómo pagar
+    // (también si aún no ha vencido ninguna cuota).
+    await this.dunning
+      .notifySepaBounced(item.tenantId, item.amount / 100)
+      .catch((err) =>
+        this.logger.warn(
+          `[platform-sepa] aviso del adeudo devuelto ${item.id}: ${err instanceof Error ? err.message : String(err)}`,
+        ),
+      );
   }
 
   private async findOrThrow(id: string) {

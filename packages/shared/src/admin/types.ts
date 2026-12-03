@@ -1352,12 +1352,26 @@ export interface PlatformDunningSettingsDto {
   reminder1Days: number;
   reminder2Days: number;
   suspendDays: number;
+  /** Desde cuándo está activado (los impagos anteriores cuentan desde aquí). */
+  enabledAt: string | null;
 }
 
+/** Lo que hizo una ejecución (la diaria o «Ejecutar ahora», que es la misma). */
 export interface DunningRunResultDto {
+  /** El escalado estaba activado (si no, solo se marcan impagos y avisos). */
+  enabled?: boolean;
+  /** Tenants con un impago que el escalado ha mirado. */
   evaluated: number;
   reminders: number;
   suspended: number;
+  /** Cuotas vencidas que han pasado a «pago pendiente». */
+  markedPastDue?: number;
+  /** Extras de pago a mano suspendidos por impago. */
+  addonsSuspended?: number;
+  /** Recordatorios que no han llegado (sin dirección o bloqueada). */
+  undelivered?: number;
+  /** Tenants en los que algo ha fallado (los demás siguen). */
+  failed?: number;
 }
 
 // --- Banner global + notificaciones del super admin ---

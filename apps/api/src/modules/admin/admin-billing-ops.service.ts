@@ -2,6 +2,11 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { ADMIN_CALENDAR_STATE_GROUP } from '@storageos/shared';
 
 import { addMonthsUtc } from '../billing-saas/platform-due';
+import {
+  dunningPlanFor,
+  isClaimable,
+  loadDunningState,
+} from '../billing-saas/platform-dunning-schedule';
 import { platformPricing } from '../billing-saas/platform-pricing';
 import {
   autoChargeRetryFrom,
@@ -111,33 +116,27 @@ export class AdminBillingOpsService {
     const late = subs.filter((s) => dues.get(s.tenantId)?.overdue);
     if (late.length === 0) return result;
     const ids = late.map((s) => s.tenantId);
-    const [settings, events] = await Promise.all([
+    const [settings, states] = await Promise.all([
       this.admin.platformDunningSettings.findFirst(),
-      this.admin.platformDunningEvent.findMany({ where: { tenantId: { in: ids } } }),
+      loadDunningState(this.admin, ids),
     ]);
+    const now = new Date();
     for (const s of late) {
       const due = dues.get(s.tenantId)!;
       const o = due.overdue!;
       const steps: AdminDunningStepDto[] = [];
-      if (settings?.enabled) {
-        const thresholds: [AdminDunningStepDto['step'], number][] = [
-          ['reminder_1', settings.reminder1Days],
-          ['reminder_2', settings.reminder2Days],
-          ['suspend', settings.suspendDays],
-        ];
-        for (const [step, d] of thresholds) {
-          const done = events.find(
-            (e) =>
-              e.tenantId === s.tenantId &&
-              e.step === step &&
-              // El escalado guarda cada paso con el fin del periodo.
-              e.periodEnd.getTime() === s.currentPeriodEnd.getTime(),
-          );
+      // Los pasos solo significan algo si el escalado va a actuar: activado,
+      // tenant operando (no suspendido) y con un impago que se reclama.
+      if (settings?.enabled && s.tenant.status === 'active' && isClaimable(s, due)) {
+        // El mismo calendario que usa el escalado (un paso por día, contando
+        // desde que se activó, la devolución del adeudo o la reactivación).
+        const plan = dunningPlanFor(settings, s, o, states.get(s.tenantId), now);
+        for (const p of plan.steps) {
           steps.push({
-            step,
-            label: STEP_LABEL[step],
-            date: new Date(o.since.getTime() + d * DAY).toISOString(),
-            doneAt: done?.sentAt.toISOString() ?? null,
+            step: p.step,
+            label: STEP_LABEL[p.step],
+            date: p.date.toISOString(),
+            doneAt: p.doneAt?.toISOString() ?? null,
           });
         }
       }

@@ -281,6 +281,11 @@ describe('Mejoras de «Hoy» del panel admin (e2e)', () => {
 
     // Recordar el pago: soporte no puede; un impago sí, lo que no debe, no.
     const owner = await registerVerifiedUser(app, 'today-improve-remind');
+    // En prueba no se debe la cuota: el que debe ya está operando.
+    await db.tenant.update({
+      where: { id: owner.tenantId },
+      data: { status: 'active', trialEndsAt: null },
+    });
     await db.tenantSubscription.update({
       where: { tenantId: owner.tenantId },
       data: {
