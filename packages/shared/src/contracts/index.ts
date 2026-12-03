@@ -106,6 +106,38 @@ export function earliestMoveOutDate(args: {
   return args.endOfMonth ? monthEndOf(toYmd(d)) : toYmd(d);
 }
 
+/**
+ * Fecha efectiva de una baja según el día en que el inquilino avisó: el
+ * preaviso cuenta desde el aviso (no desde hoy) y, con la baja a final de mes,
+ * se lleva al último día de ese mes. Un aviso de hace semanas puede dar una
+ * fecha ya pasada.
+ */
+export function moveOutDateFromNotice(args: {
+  noticeOn: string;
+  noticeDays: number;
+  endOfMonth: boolean;
+}): string {
+  return earliestMoveOutDate({
+    today: args.noticeOn,
+    noticeDays: args.noticeDays,
+    endOfMonth: args.endOfMonth,
+  });
+}
+
+/** Por qué no vale una fecha de aviso de baja (`null` = vale). */
+export function noticeDateIssue(args: {
+  noticeOn: string;
+  /** Hoy en la zona del negocio (`YYYY-MM-DD`). */
+  today: string;
+  /** Día en que se firmó el contrato (`YYYY-MM-DD`), si se firmó. */
+  signedOn: string | null;
+}): 'future' | 'before_signature' | null {
+  const day = args.noticeOn.slice(0, 10);
+  if (day > args.today.slice(0, 10)) return 'future';
+  if (args.signedOn && day < args.signedOn.slice(0, 10)) return 'before_signature';
+  return null;
+}
+
 /** Día en que termina de verdad una baja pedida para `requested`. */
 export function effectiveMoveOutDate(requested: string, endOfMonth: boolean): string {
   return endOfMonth ? monthEndOf(requested) : requested.slice(0, 10);

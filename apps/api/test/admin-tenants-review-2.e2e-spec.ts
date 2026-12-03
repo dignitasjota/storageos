@@ -186,6 +186,8 @@ const KEPT_ON_ANONYMIZE = [
   'cash_closures',
   'cash_movements',
   'contract_events',
+  // Periodos de seguro de cada contrato (plan, prima y fechas, sin datos personales).
+  'contract_insurance_periods',
   'coupon_redemptions',
   'dunning_actions',
   'expense_budgets',

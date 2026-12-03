@@ -32,3 +32,5 @@ export interface InsurancePlanDto {
   isActive: boolean;
   createdAt: string;
 }
+
+export * from './periods';

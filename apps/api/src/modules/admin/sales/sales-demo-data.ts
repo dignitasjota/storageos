@@ -277,7 +277,7 @@ export async function seedDemoData(ctx: DemoSeedContext): Promise<void> {
   await step('mantenimiento', () => seedMaintenancePlans(db, tenantId, facilities, ownerId));
   await step('visitas de la web', () => seedWebVisits(db, tenantId));
 
-  let insurancePlan: { id: string; name: string; price: number } | null = null;
+  let insurancePlan: { id: string; name: string; price: number; coverage: number } | null = null;
   await step('plan de seguro', async () => {
     insurancePlan = await ensureInsurancePlan(db, tenantId);
   });
@@ -322,7 +322,7 @@ export async function seedDemoData(ctx: DemoSeedContext): Promise<void> {
 async function ensureInsurancePlan(
   db: PrismaAdminService,
   tenantId: string,
-): Promise<{ id: string; name: string; price: number }> {
+): Promise<{ id: string; name: string; price: number; coverage: number }> {
   const name = 'Protección básica';
   const found = await db.insurancePlan.findFirst({ where: { tenantId, name } });
   const plan =
@@ -336,7 +336,12 @@ async function ensureInsurancePlan(
         description: 'Cubre robo, incendio y daños por agua hasta 3.000 €.',
       },
     }));
-  return { id: plan.id, name: plan.name, price: num(plan.monthlyPrice) };
+  return {
+    id: plan.id,
+    name: plan.name,
+    price: num(plan.monthlyPrice),
+    coverage: num(plan.coverageAmount),
+  };
 }
 
 async function ensureProducts(
@@ -476,7 +481,7 @@ async function seedContracts(
   db: PrismaAdminService,
   tenantId: string,
   types: { id: string; defaultDepositAmount: unknown }[],
-  insurance: { id: string; name: string; price: number } | null,
+  insurance: { id: string; name: string; price: number; coverage: number } | null,
   occupancy: number,
 ): Promise<SeededContract[]> {
   const units = await db.unit.findMany({
@@ -543,13 +548,29 @@ async function seedContracts(
         createdAt: start,
       },
     });
+    if (withInsurance) {
+      await db.contractInsurancePeriod.create({
+        data: {
+          tenantId,
+          contractId: contract.id,
+          insurancePlanId: insurance.id,
+          planName: insurance.name,
+          monthlyPremium: insurance.price,
+          coverageAmount: insurance.coverage,
+          startsOn: start,
+          startsWithContract: true,
+        },
+      });
+    }
     if (status === 'ending' && end) {
+      const noticeOn = addDays(today, -randomInt(3, 12));
       await db.contract.update({
         where: { id: contract.id },
         data: {
           status: 'ending',
           endDate: end,
-          endingRequestedAt: addDays(today, -randomInt(3, 12)),
+          endingRequestedAt: noticeOn,
+          noticeReceivedOn: noticeOn,
         },
       });
     }
