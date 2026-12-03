@@ -5,6 +5,7 @@ import request from 'supertest';
 import { PlatformDunningService } from '../src/modules/billing-saas/platform-dunning.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { madridToday } from './helpers/madrid-date';
 import {
   futureCollectionDate,
   PLATFORM_CREDITOR_ADDRESS,
@@ -61,7 +62,7 @@ describe('Platform SEPA — devoluciones/bounce (e2e)', () => {
       .send({
         creditorName: 'TrasterOS SL',
         ...PLATFORM_CREDITOR_ADDRESS,
-        creditorId: 'ES98ZZZ12345678',
+        creditorId: 'ES23ZZZ47690558N',
         creditorIban: 'ES9121000418450200051332',
         enabled: true,
       });
@@ -115,6 +116,11 @@ describe('Platform SEPA — devoluciones/bounce (e2e)', () => {
       });
     expect(created.status).toBe(201);
 
+    // El banco ya ha cobrado: la fecha de cobro pasa a hoy (no se confirma antes).
+    await adminClient.platformSepaRemittance.update({
+      where: { id: created.body.id },
+      data: { collectionDate: new Date(`${madridToday()}T00:00:00Z`) },
+    });
     const confirm = await request(app.getHttpServer())
       .post(`/admin/platform-sepa/remittances/${created.body.id}/confirm`)
       .set(adminAuth());

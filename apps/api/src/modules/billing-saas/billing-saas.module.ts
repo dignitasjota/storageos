@@ -41,6 +41,7 @@ import { PlatformRenewalNoticeController } from './platform-renewal-notice.contr
 import { PlatformRenewalNoticeCron } from './platform-renewal-notice.cron';
 import { PlatformRenewalNoticeService } from './platform-renewal-notice.service';
 import { PlatformSepaAutoCron } from './platform-sepa/platform-sepa-auto.cron';
+import { PlatformSepaDebitsService } from './platform-sepa/platform-sepa-debits.service';
 import { PlatformSepaMandateService } from './platform-sepa/platform-sepa-mandate.service';
 import {
   PlatformSepaRemittanceController,
@@ -128,6 +129,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     SaasCancelRequestService,
     SaasCancelRequestCron,
     PlatformSepaAutoCron,
+    PlatformSepaDebitsService,
     PlatformSepaSettingsService,
     PlatformSepaMandateService,
     SepaMandatePdfService,
@@ -153,6 +155,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     PlatformCouponsService,
     PlatformSepaSettingsService,
     PlatformSepaMandateService,
+    PlatformSepaDebitsService,
   ],
 })
 export class BillingSaasModule {}

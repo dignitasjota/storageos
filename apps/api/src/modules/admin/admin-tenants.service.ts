@@ -2750,7 +2750,14 @@ export class AdminTenantsService {
         where: { tenantId, depositRegistryReceiptKey: { not: null } },
         data: { depositRegistryReceiptKey: null },
       });
-      // El mandato SEPA y la tarjeta con los que nos pagaba la suscripción.
+      // El mandato SEPA y la tarjeta con los que nos pagaba la suscripción. El
+      // adeudo que tuviera en una remesa sin confirmar ya salió de ella al dejar
+      // de cobrarle (`stopChargingForAnonymize`), y el fichero de las remesas
+      // se guarda cifrado.
+      await tx.platformSepaMandate.updateMany({
+        where: { tenantId, status: 'active' },
+        data: { cancelledAt: new Date(), cancelledBy: 'admin' },
+      });
       await tx.platformSepaMandate.updateMany({
         where: { tenantId },
         data: {
@@ -2762,6 +2769,7 @@ export class AdminTenantsService {
           debtorPostalCode: null,
           debtorCity: null,
           signerName: null,
+          signerEmail: null,
           signatureImage: null,
           typedSignature: null,
           documentText: null,

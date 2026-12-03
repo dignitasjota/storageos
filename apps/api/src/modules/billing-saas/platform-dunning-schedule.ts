@@ -159,6 +159,11 @@ export function planDunning(input: DunningPlanInput, now: Date): DunningPlan {
  */
 export function isBeingCollected(o: SubscriptionOverdue): boolean {
   if (!o.collecting) return false;
+  // SEPA: se evalúa cuota a cuota. Si alguna es impago (un adeudo devuelto),
+  // se reclama aunque otra cuota espere remesa o esté en el banco.
+  if (o.collecting === 'sepa_bank' || o.collecting === 'sepa_awaiting_remittance') {
+    return o.pendingAmount <= 0;
+  }
   if (o.collecting === 'redsys_retrying') return o.days < REDSYS_RETRY_GRACE_DAYS;
   return true;
 }

@@ -890,14 +890,10 @@ export class AdminBillingOpsService {
       // ---- vencido (lo mismo que «Cobros pendientes»)
       const o = due.overdue;
       if (o) {
-        const bounced = (d: Date) =>
-          (sepa?.items ?? []).some(
-            (i) => i.itemStatus === 'bounced' && sameUtcDay(i.periodCovered, d),
-          );
         const impago: typeof o.installments = [];
         o.installments.forEach((inst, i) => {
           if (inst.inBank) return; // sale con el adeudo de la remesa
-          if (method === 'sepa' && sepa?.mandateSigned && !bounced(inst.date)) {
+          if (inst.awaitingRemittance) {
             // Mandato firmado y sin remesa de ese periodo: no es impago.
             out.push({
               ...base,

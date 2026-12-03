@@ -71,7 +71,8 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=4096
 
       # `verifactu-xsd.spec.ts` valida el XML de Veri*Factu contra los esquemas
-      # de la AEAT con xmllint; en la CI es obligatorio.
+      # de la AEAT y `sepa-pain008-xsd.spec.ts` el fichero de adeudos contra el
+      # pain.008.001.02 de ISO 20022, con xmllint; en la CI es obligatorio.
       - name: Install xmllint
         run: command -v xmllint || (sudo apt-get update -qq && sudo apt-get install -y -qq libxml2-utils)
 

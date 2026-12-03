@@ -46,7 +46,9 @@ export function SepaMandateSection({
     (subscriptionStatus === 'trial' || subscriptionStatus === 'expired');
   const mandate = useSaasSepaMandate();
   const m = mandate.data ?? null;
-  const terms = useSaasSepaMandateTerms(!mandate.isLoading && !m);
+  // Cambiar de cuenta: firmar otra orden que sustituye a la vigente.
+  const [changing, setChanging] = useState(false);
+  const terms = useSaasSepaMandateTerms(!mandate.isLoading);
   const createMandate = useCreateSaasSepaMandate();
   const gate = useFiscalDataGate();
   const cancelMandate = useCancelSaasSepaMandate();
@@ -104,7 +106,24 @@ export function SepaMandateSection({
       toast.error('Indica el IBAN de tu cuenta.');
       return;
     }
-    if (!debtor.signerName.trim() || !debtor.address.trim() || !debtor.city.trim()) {
+    // Si acaba de completar sus datos de facturación (diálogo previo), se usan
+    // para rellenar lo que falte del titular.
+    let d = debtor;
+    if (!d.signerName.trim() || !d.address.trim() || !d.city.trim()) {
+      const fresh = (await terms.refetch()).data;
+      if (fresh) {
+        d = {
+          signerName: d.signerName || fresh.debtor.name,
+          address: d.address || fresh.debtor.address,
+          postalCode: d.postalCode || fresh.debtor.postalCode,
+          city: d.city || fresh.debtor.city,
+          country: d.country || fresh.debtor.country,
+          place: d.place || fresh.debtor.city,
+        };
+        setDebtor(d);
+      }
+    }
+    if (!d.signerName.trim() || !d.address.trim() || !d.city.trim()) {
       toast.error('Completa el nombre y el domicilio del titular de la cuenta.');
       return;
     }
@@ -120,8 +139,8 @@ export function SepaMandateSection({
       await createMandate.mutateAsync({
         iban: iban.trim(),
         bic: bic.trim(),
-        ...debtor,
-        place: debtor.place.trim() || debtor.city.trim(),
+        ...d,
+        place: d.place.trim() || d.city.trim(),
         method,
         ...(method === 'drawn'
           ? { signatureImage: image ?? '' }
@@ -130,10 +149,13 @@ export function SepaMandateSection({
       });
       setIban('');
       setBic('');
+      setChanging(false);
       toast.success(
-        signingSwitches
-          ? 'Orden de domiciliación firmada. A partir de ahora tu cuota se cobra por domiciliación.'
-          : 'Orden de domiciliación firmada. Pide a soporte que active el cobro por SEPA.',
+        changing
+          ? 'Cuenta cambiada: los próximos cargos irán a la cuenta nueva.'
+          : signingSwitches || billingMode === 'sepa'
+            ? 'Orden de domiciliación firmada. A partir de ahora tu cuota se cobra por domiciliación.'
+            : 'Orden de domiciliación firmada. Te avisaremos cuando empecemos a cobrar tu cuota por domiciliación.',
       );
     } catch (err) {
       if (gate.handleError(err, () => createNow())) return;
@@ -219,11 +241,13 @@ export function SepaMandateSection({
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
-        {m ? (
+        {m && !changing ? (
           <div className="space-y-2 text-sm">
-            <p>
-              Mandato <span className="font-mono">{m.reference}</span> · IBAN ····
-              {m.ibanLast4} · {m.sequenceType === 'FRST' ? 'sin cobros aún' : 'recurrente'}{' '}
+            <div className="flex flex-wrap items-center gap-1">
+              <span>
+                Mandato <span className="font-mono">{m.reference}</span> · IBAN ····
+                {m.ibanLast4} · {m.sequenceType === 'FRST' ? 'sin cobros aún' : 'recurrente'}
+              </span>
               {m.signatureStatus === 'signed' ? (
                 <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
                   Firmado
@@ -231,13 +255,20 @@ export function SepaMandateSection({
               ) : (
                 <Badge variant="outline">Firmado antes de la firma en la app</Badge>
               )}
-            </p>
+            </div>
             <p className="text-xs text-muted-foreground">
               Caduca el {formatDate(m.expiresOn)} si no se cobra nada antes.
             </p>
             {m.signatureStatus === 'signed' && m.signedAtTimestamp && (
               <p className="text-xs text-muted-foreground">
-                Firmado por {m.signedByName} el {formatDateTime(m.signedAtTimestamp)}.
+                Firmado el {formatDateTime(m.signedAtTimestamp)}
+                {m.signedByName ? ` · titular de la cuenta: ${m.signedByName}` : ''}.
+              </p>
+            )}
+            {t?.pendingDebit && (
+              <p className="text-xs text-muted-foreground">
+                Tienes un cargo ya anunciado por correo: podrás cambiar de cuenta o cancelar la
+                domiciliación cuando se cobre.
               </p>
             )}
             <div className="flex flex-wrap gap-2">
@@ -251,19 +282,27 @@ export function SepaMandateSection({
                   <Download className="mr-1 size-4" /> Descargar mandato
                 </Button>
               )}
+              {t?.available && !t.pendingDebit && (
+                <Button variant="outline" size="sm" onClick={() => setChanging(true)}>
+                  Cambiar de cuenta
+                </Button>
+              )}
               {billingMode === 'sepa' && !cancellableInTrial ? (
                 <p className="text-xs text-muted-foreground">
-                  Tu cuota se cobra por SEPA con este mandato. Contacta con soporte para cancelarlo.
+                  Tu cuota se cobra por SEPA con este mandato. Para dejar de domiciliarla,
+                  escríbenos desde Soporte.
                 </p>
               ) : (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={onCancel}
-                  disabled={cancelMandate.isPending}
-                >
-                  Cancelar mandato
-                </Button>
+                !t?.pendingDebit && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={onCancel}
+                    disabled={cancelMandate.isPending}
+                  >
+                    Cancelar mandato
+                  </Button>
+                )
               )}
             </div>
           </div>
@@ -271,11 +310,25 @@ export function SepaMandateSection({
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         ) : !t?.available ? (
           <p className="text-sm text-muted-foreground">
-            La domiciliación de la cuota aún no está disponible. Si te interesa, escríbenos desde
-            Soporte.
+            {t?.unavailableReason === 'tenant_cancelled'
+              ? 'Tu cuenta está dada de baja: no se puede domiciliar la cuota. Si quieres volver, contacta con nosotros.'
+              : 'La domiciliación de la cuota no está disponible ahora mismo. Si te interesa, escríbenos desde Soporte.'}
           </p>
         ) : (
           <div className="space-y-4">
+            {changing && m && (
+              <p className="rounded-md border bg-muted/40 p-2 text-xs text-muted-foreground">
+                Firma una orden nueva con la cuenta nueva: sustituye a la de la cuenta ····
+                {m.ibanLast4}, que deja de valer.{' '}
+                <button
+                  type="button"
+                  className="underline underline-offset-2"
+                  onClick={() => setChanging(false)}
+                >
+                  No cambiar
+                </button>
+              </p>
+            )}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1">
                 <Label htmlFor="sm-iban">IBAN de tu cuenta</Label>
@@ -291,7 +344,8 @@ export function SepaMandateSection({
                 <Input
                   id="sm-bic"
                   value={bic}
-                  onChange={(e) => setBic(e.target.value)}
+                  maxLength={11}
+                  onChange={(e) => setBic(e.target.value.toUpperCase())}
                   placeholder="BBVAESMMXXX"
                 />
               </div>
@@ -304,9 +358,22 @@ export function SepaMandateSection({
                 <Input id="sm-address" value={debtor.address} onChange={set('address')} />
               </div>
               <div className="grid grid-cols-3 gap-2 sm:col-span-2">
-                <Input value={debtor.postalCode} onChange={set('postalCode')} placeholder="C. P." />
-                <Input value={debtor.city} onChange={set('city')} placeholder="Ciudad" />
                 <Input
+                  aria-label="Código postal"
+                  value={debtor.postalCode}
+                  maxLength={16}
+                  onChange={set('postalCode')}
+                  placeholder="C. P."
+                />
+                <Input
+                  aria-label="Ciudad"
+                  value={debtor.city}
+                  maxLength={70}
+                  onChange={set('city')}
+                  placeholder="Ciudad"
+                />
+                <Input
+                  aria-label="País"
                   value={debtor.country}
                   maxLength={2}
                   onChange={set('country')}
@@ -315,7 +382,7 @@ export function SepaMandateSection({
               </div>
               <div className="space-y-1 sm:col-span-2">
                 <Label htmlFor="sm-place">Lugar de la firma</Label>
-                <Input id="sm-place" value={debtor.place} onChange={set('place')} />
+                <Input id="sm-place" value={debtor.place} maxLength={70} onChange={set('place')} />
               </div>
             </div>
 

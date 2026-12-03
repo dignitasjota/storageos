@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -12,7 +13,9 @@ import {
 } from '@nestjs/common';
 import {
   BouncePlatformSepaRemittanceItemSchema,
+  ConfirmPlatformSepaRemittanceSchema,
   CreatePlatformSepaRemittanceSchema,
+  RemovePlatformSepaRemittanceItemSchema,
   type PlatformSepaRemittanceDto,
   type PlatformSepaRemittancePreviewDto,
 } from '@storageos/shared';
@@ -35,6 +38,9 @@ class CreatePlatformSepaRemittanceDto extends createZodDto(CreatePlatformSepaRem
 class BouncePlatformSepaRemittanceItemDto extends createZodDto(
   BouncePlatformSepaRemittanceItemSchema,
 ) {}
+class RemovePlatformSepaRemittanceItemDto extends createZodDto(
+  RemovePlatformSepaRemittanceItemSchema,
+) {}
 
 function extractMeta(req: Request): { ipAddress: string | null; userAgent: string | null } {
   return { ipAddress: req.ip ?? null, userAgent: req.header('user-agent') ?? null };
@@ -54,6 +60,7 @@ export class PlatformSepaRemittanceController {
     private readonly audit: SuperAdminAuditService,
   ) {}
 
+  /** Vista previa: solo lee (no caduca mandatos ni recalcula nada). */
   @Post('preview')
   @HttpCode(HttpStatus.OK)
   preview(): Promise<PlatformSepaRemittancePreviewDto> {
@@ -92,9 +99,30 @@ export class PlatformSepaRemittanceController {
     return dto;
   }
 
+  /**
+   * Fichero de la remesa: lleva los IBAN completos de todos los tenants y el de
+   * la plataforma, así que solo para superadmin y queda en el registro.
+   */
+  @RequireSuperadmin()
   @Get(':id/xml')
-  getXml(@Param('id', new ParseUUIDPipe()) id: string): Promise<{ filename: string; xml: string }> {
-    return this.remittances.getXml(id);
+  async getXml(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() req: Request,
+  ): Promise<{ filename: string; xml: string }> {
+    const file = await this.remittances.getXml(id);
+    const meta = extractMeta(req);
+    await this.audit.record({
+      superAdminId: admin.sub,
+      action: 'admin.platform_sepa.remittance_file_downloaded',
+      targetType: 'platform_sepa_remittance',
+      targetId: id,
+      targetTenantId: null,
+      changes: { filename: file.filename },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    return file;
   }
 
   /** Cancela una remesa sin confirmar: sus adeudos vuelven a poder domiciliarse. */
@@ -125,10 +153,24 @@ export class PlatformSepaRemittanceController {
   @RequireSuperadmin()
   @Post(':id/prenotices/retry')
   @HttpCode(HttpStatus.OK)
-  retryPrenotices(
+  async retryPrenotices(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
     @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() req: Request,
   ): Promise<{ sent: number; failed: number; noEmail: number }> {
-    return this.remittances.retryPrenotices(id);
+    const out = await this.remittances.retryPrenotices(id);
+    const meta = extractMeta(req);
+    await this.audit.record({
+      superAdminId: admin.sub,
+      action: 'admin.platform_sepa.prenotices_resent',
+      targetType: 'platform_sepa_remittance',
+      targetId: id,
+      targetTenantId: null,
+      changes: out,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    return out;
   }
 
   @RequireSuperadmin()
@@ -137,9 +179,20 @@ export class PlatformSepaRemittanceController {
   async confirm(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
     @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() raw: unknown,
     @Req() req: Request,
   ): Promise<PlatformSepaRemittanceDto> {
-    const dto = await this.remittances.confirmRemittance(id);
+    // El cuerpo es opcional (confirmar sin rechazados): se valida a mano porque
+    // un DTO de Zod rechaza un POST sin cuerpo.
+    const parsed = ConfirmPlatformSepaRemittanceSchema.safeParse(raw ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        code: 'validation_error',
+        message: 'Los adeudos rechazados no son válidos',
+      });
+    }
+    const body = parsed.data;
+    const dto = await this.remittances.confirmRemittance(id, body);
     const meta = extractMeta(req);
     await this.audit.record({
       superAdminId: admin.sub,
@@ -147,7 +200,13 @@ export class PlatformSepaRemittanceController {
       targetType: 'platform_sepa_remittance',
       targetId: id,
       targetTenantId: null,
-      changes: { itemCount: dto.itemCount, total: dto.total },
+      changes: {
+        itemCount: dto.itemCount,
+        total: dto.total,
+        collected: dto.collectedCount,
+        rejected: body.rejectedItemIds?.length ?? 0,
+        skipped: dto.skipped?.length ?? 0,
+      },
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
     });
@@ -175,18 +234,43 @@ export class PlatformSepaRemittanceItemController {
     @Body() body: BouncePlatformSepaRemittanceItemDto,
     @Req() req: Request,
   ): Promise<{ bounced: true }> {
-    await this.remittances.markBounced(id, body.reason);
+    const { tenantId } = await this.remittances.markBounced(id, body.reason);
     const meta = extractMeta(req);
     await this.audit.record({
       superAdminId: admin.sub,
       action: 'admin.platform_sepa.item_bounced',
       targetType: 'platform_sepa_remittance_item',
       targetId: id,
-      targetTenantId: null,
+      targetTenantId: tenantId,
       changes: { reason: body.reason ?? null },
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
     });
     return { bounced: true };
+  }
+
+  /** Quita un adeudo de una remesa sin confirmar (se genera otro fichero). */
+  @RequireSuperadmin()
+  @Post(':id/remove')
+  @HttpCode(HttpStatus.OK)
+  async remove(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: RemovePlatformSepaRemittanceItemDto,
+    @Req() req: Request,
+  ): Promise<PlatformSepaRemittanceDto> {
+    const dto = await this.remittances.removeItem(id, body.reason);
+    const meta = extractMeta(req);
+    await this.audit.record({
+      superAdminId: admin.sub,
+      action: 'admin.platform_sepa.item_removed',
+      targetType: 'platform_sepa_remittance_item',
+      targetId: id,
+      targetTenantId: dto.items?.find((i) => i.id === id)?.tenantId ?? null,
+      changes: { reason: body.reason },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    return dto;
   }
 }

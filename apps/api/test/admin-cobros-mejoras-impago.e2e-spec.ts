@@ -387,7 +387,7 @@ describe('Cobros: mejoras del impago (e2e)', () => {
         .send({
           creditorName: 'TrasterOS SL',
           ...PLATFORM_CREDITOR_ADDRESS,
-          creditorId: 'ES98ZZZ12345678',
+          creditorId: 'ES23ZZZ47690558N',
           creditorIban: 'ES9121000418450200051332',
           creditorBic: 'BBVAESMMXXX',
           enabled: true,
