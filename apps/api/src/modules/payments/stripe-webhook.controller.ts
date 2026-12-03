@@ -236,6 +236,7 @@ export class StripeWebhookController {
           cancelAtPeriodEnd: Boolean(sub.cancel_at_period_end),
           planIdHint: sub.metadata?.planId ?? null,
           couponIdHint: sub.metadata?.couponId ?? null,
+          billingCycleHint: sub.metadata?.billingCycle ?? null,
         });
         break;
       }

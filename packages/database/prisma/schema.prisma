@@ -1354,6 +1354,13 @@ model TenantSubscription {
   /// sin ningún objeto de Stripe, y uno en 'manual' no debe leerse como
   /// 'stripe' solo porque quede un `stripeSubscriptionId` residual.
   billingMode          String             @default("manual") @map("billing_mode")
+  /// Ciclo de la cuota: 'monthly' | 'yearly'. Guardado (no se deduce de la
+  /// duración del periodo). SEPA y Redsys cobran siempre la mensual.
+  billingCycle         String             @default("monthly") @map("billing_cycle")
+  /// Deuda que tenía al darse de baja (baja por impago); null = sin deuda.
+  cancelledDebtAmount  Decimal?           @map("cancelled_debt_amount") @db.Decimal(12, 2)
+  cancelledDebtPeriods Int?               @map("cancelled_debt_periods")
+  cancelledDebtSince   DateTime?          @map("cancelled_debt_since") @db.Timestamptz(6)
   createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -7549,6 +7556,10 @@ model PlatformRedsysOrder {
   kind        String    @default("redirect")
   /// Meses de la suscripción que paga esta orden.
   months      Int       @default(1)
+  /// Cupón vigente aplicado (su uso se anota al cobrarse).
+  couponId            String? @map("coupon_id") @db.Uuid
+  couponDiscountCents Int?    @map("coupon_discount_cents")
+  couponPeriods       Int?    @map("coupon_periods")
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   paidAt      DateTime? @map("paid_at") @db.Timestamptz(6)
 
@@ -7685,6 +7696,9 @@ model PlatformSepaRemittanceItem {
   bounceReason  String?   @map("bounce_reason")
   /// Pago de suscripción que registró este adeudo al confirmar la remesa.
   paymentId     String?   @map("payment_id") @db.Uuid
+  /// Cupón vigente aplicado (su uso se anota al confirmar la remesa).
+  couponId            String? @map("coupon_id") @db.Uuid
+  couponDiscountCents Int?    @map("coupon_discount_cents")
 
   remittance PlatformSepaRemittance @relation(fields: [remittanceId], references: [id], onDelete: Cascade)
   payment    TenantSubscriptionPayment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)

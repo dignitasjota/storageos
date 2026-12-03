@@ -435,6 +435,8 @@ export class AdminTenantsController {
       ...(input.paidAt ? { paidAt: new Date(input.paidAt) } : {}),
       description: input.description,
       ...(input.couponCode ? { couponCode: input.couponCode } : {}),
+      ...(input.billingCycle ? { billingCycle: input.billingCycle } : {}),
+      ...(input.switchToManual ? { switchToManual: true } : {}),
     });
     await this.audit.record({
       superAdminId: admin.sub,
@@ -448,6 +450,9 @@ export class AdminTenantsController {
         amount: payment.amount,
         durationMonths: input.durationMonths,
         periodEnd: payment.periodEnd,
+        ...(input.billingCycle ? { billingCycle: input.billingCycle } : {}),
+        ...(input.switchToManual ? { switchedToManual: true } : {}),
+        ...(payment.deduplicated ? { deduplicated: true } : {}),
       },
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,

@@ -16,9 +16,9 @@ import {
   verifyNotification,
 } from '../../payments/redsys/redsys-signature';
 import { BillingSaasService } from '../billing-saas.service';
-import { periodsOwed } from '../platform-due';
-import { amountToCharge, platformPricing } from '../platform-pricing';
+import { chargeForPeriods, type SubscriptionDue } from '../platform-due';
 import { SaasAddonsService } from '../saas-addons.service';
+import { subscriptionDueOf } from '../subscription-due.loader';
 
 import type { Env } from '../../../config/env.schema';
 import type {
@@ -36,6 +36,7 @@ const SECRET_AAD = 'platform-redsys-settings';
 export const AUTO_CHARGE_MAX_ATTEMPTS = 3;
 export const AUTO_CHARGE_RETRY_DAYS = 2;
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 const REST_TIMEOUT_MS = 20_000;
 
 interface ResolvedSettings {
@@ -173,15 +174,14 @@ export class PlatformRedsysService {
     if (sub.billingMode !== 'manual' && sub.billingMode !== 'redsys') {
       return { ...base, reason: 'not_manual' };
     }
-    const amount = await this.amountDue(tenantId, sub.billingMode);
-    if (amount <= 0) return { ...base, reason: 'free_plan' };
+    const due = await this.dueFor(tenantId);
+    const charge = due ? chargeForPeriods(due, 1) : null;
+    if (!charge || charge.gross <= 0) return { ...base, reason: 'free_plan' };
+    const amount = charge.total;
     const now = new Date();
-    // Con la cuenta en solo lectura (prueba o plan gratuito terminados) no debe
-    // nada atrás: paga desde hoy.
-    const monthsOwed =
-      sub.status !== 'expired' && sub.currentPeriodEnd < now
-        ? periodsOwed(sub.currentPeriodEnd, now, 1, false)
-        : 1;
+    // Las cuotas que debe (la misma cuenta que Cobros pendientes). En solo
+    // lectura no debe nada atrás: paga desde hoy.
+    const monthsOwed = due?.overdue?.periods ?? 1;
     return {
       ...base,
       available: true,
@@ -239,7 +239,19 @@ export class PlatformRedsysService {
     });
     const maxMonths = perUnit ? Math.max(1, options.monthsOwed) : 12;
     const months = Math.min(maxMonths, Math.max(1, Math.floor(opts.months ?? 1)));
-    const amountCents = toCents(options.amount) * months;
+    // Lo que se cobra: las cuotas que paga, con el cupón vigente en las que le
+    // queden (antes se cobraba el precio de lista).
+    const due = await this.dueFor(tenantId);
+    const charge = due ? chargeForPeriods(due, months) : null;
+    const amountCents = toCents(charge?.total ?? options.amount * months);
+    const coupon =
+      due?.coupon && charge && charge.discount > 0
+        ? {
+            couponId: due.coupon.couponId,
+            couponDiscountCents: toCents(charge.discount),
+            couponPeriods: charge.couponPeriods,
+          }
+        : { couponId: null, couponDiscountCents: null, couponPeriods: null };
     const payMethod = opts.payMethod ?? null;
     // Guardar la tarjeta para cobrar sola cada mes (solo tarjeta, si el banco lo permite).
     const saveCard = !!opts.saveCard && cfg.cardOnFileEnabled && payMethod !== 'bizum';
@@ -254,7 +266,8 @@ export class PlatformRedsysService {
         existing.amountCents === amountCents &&
         existing.payMethod === payMethod &&
         existing.saveCard === saveCard &&
-        existing.months === months
+        existing.months === months &&
+        existing.couponId === coupon.couponId
       ) {
         return existing;
       }
@@ -273,6 +286,7 @@ export class PlatformRedsysService {
           saveCard,
           months,
           status: 'pending',
+          ...coupon,
         },
       });
     });
@@ -381,6 +395,9 @@ export class PlatformRedsysService {
     payMethod: string | null;
     kind: string;
     months: number;
+    couponId?: string | null;
+    couponDiscountCents?: number | null;
+    couponPeriods?: number | null;
   }): Promise<void> {
     const order = orderRow.order;
     const how =
@@ -396,6 +413,16 @@ export class PlatformRedsysService {
         durationMonths: orderRow.months,
         extendsPeriod: true,
         description: `${how}${orderRow.months > 1 ? ` · ${orderRow.months} meses` : ''} · pedido ${order}`,
+        // El cupón que se aplicó al preparar la orden: solo se anota su uso.
+        ...(orderRow.couponId && orderRow.couponDiscountCents
+          ? {
+              appliedCoupon: {
+                couponId: orderRow.couponId,
+                discount: orderRow.couponDiscountCents / 100,
+                periods: orderRow.couponPeriods ?? 1,
+              },
+            }
+          : {}),
       });
       await this.admin.platformRedsysOrder.update({
         where: { order },
@@ -449,10 +476,35 @@ export class PlatformRedsysService {
         create: { tenantId, ...data },
         update: data,
       });
-      await this.admin.tenantSubscription.updateMany({
-        where: { tenantId, billingMode: 'manual' },
-        data: { billingMode: 'redsys' },
+      // Extras con meses sin cobrar: desde ahora van en el cargo de la cuota y
+      // esa deuda dejaría de verse. Se avisa para cobrarla antes.
+      const lapsedAddons = await this.admin.tenantSubscriptionAddon.count({
+        where: {
+          tenantId,
+          billingMode: { not: 'stripe' },
+          suspendedAt: null,
+          nextChargeAt: { lt: new Date() },
+          addon: { isSystem: false },
+          tenant: { subscription: { billingMode: 'manual' } },
+        },
       });
+      const moved = await this.admin.tenantSubscription.updateMany({
+        where: { tenantId, billingMode: 'manual' },
+        // El cobro automático cobra siempre la cuota mensual.
+        data: { billingMode: 'redsys', billingCycle: 'monthly' },
+      });
+      if (moved.count > 0 && lapsedAddons > 0) {
+        await this.admin.superAdminNotification
+          .create({
+            data: {
+              type: 'saas_billing.addons_owed_before_card',
+              title: 'Extras sin cobrar antes del cobro con tarjeta',
+              body: `El tenant pasa al cobro automático con tarjeta con ${lapsedAddons} extra(s) con meses sin cobrar. Desde ahora van con la cuota: cobra lo atrasado a mano.`,
+              link: `/admin/tenants/${tenantId}?tab=payments`,
+            },
+          })
+          .catch(() => undefined);
+      }
     } catch (err) {
       this.logger.warn(
         `[redsys-platform] no se pudo guardar la tarjeta de ${tenantId}: ${err instanceof Error ? err.message : String(err)}`,
@@ -462,12 +514,34 @@ export class PlatformRedsysService {
 
   /** El tenant deja de pagar con la tarjeta guardada: vuelve al pago a mano. */
   async disableAutoCharge(tenantId: string): Promise<void> {
+    const sub = await this.admin.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { billingMode: true, currentPeriodEnd: true },
+    });
+    // Los extras iban en el cargo de la cuota: pasan a cobrarse aparte desde el
+    // fin del periodo pagado (antes salían como deuda de hace meses y la tarea
+    // de impagos los suspendía).
+    const addonsFrom =
+      sub && sub.currentPeriodEnd.getTime() > Date.now() ? sub.currentPeriodEnd : new Date();
     await this.admin.$transaction([
       this.admin.platformRedsysCard.deleteMany({ where: { tenantId } }),
       this.admin.tenantSubscription.updateMany({
         where: { tenantId, billingMode: 'redsys' },
         data: { billingMode: 'manual' },
       }),
+      ...(sub?.billingMode === 'redsys'
+        ? [
+            this.admin.tenantSubscriptionAddon.updateMany({
+              where: {
+                tenantId,
+                billingMode: { not: 'stripe' },
+                suspendedAt: null,
+                addon: { isSystem: false },
+              },
+              data: { nextChargeAt: addonsFrom },
+            }),
+          ]
+        : []),
     ]);
   }
 
@@ -503,7 +577,13 @@ export class PlatformRedsysService {
       if (attempts.some((a) => a.status === 'charging')) continue;
       if (attempts.length >= AUTO_CHARGE_MAX_ATTEMPTS) continue;
       const last = attempts[0];
-      if (last && now.getTime() - last.createdAt.getTime() < AUTO_CHARGE_RETRY_DAYS * DAY_MS) {
+      // Una hora de margen: el intento de hace dos días se creó unos segundos
+      // después de arrancar la tarea y, sin margen, el reintento caía al día
+      // siguiente (cada tres días en vez de cada dos).
+      if (
+        last &&
+        now.getTime() - last.createdAt.getTime() < AUTO_CHARGE_RETRY_DAYS * DAY_MS - HOUR_MS
+      ) {
         continue;
       }
       const result = await this.chargeSavedCard(sub.tenantId, cfg);
@@ -520,14 +600,30 @@ export class PlatformRedsysService {
   ): Promise<'paid' | 'failed' | 'unknown'> {
     const card = await this.admin.platformRedsysCard.findUnique({ where: { tenantId } });
     if (!card) return 'failed';
-    const amountCents = toCents(await this.amountDue(tenantId, 'redsys'));
+    const due = await this.dueFor(tenantId);
+    const charge = due ? chargeForPeriods(due, 1) : null;
+    const amountCents = toCents(charge?.total ?? 0);
     if (amountCents <= 0) return 'failed';
     const identifier = this.crypto.decryptString(card.identifierEncrypted, tenantId);
     const order = generateRedsysOrder();
     // Orden registrada ANTES de cobrar: si se pierde la respuesta, el aviso de
     // Redsys la aplica; si llega la respuesta, el aviso posterior no hace nada.
     const orderRow = await this.admin.platformRedsysOrder.create({
-      data: { order, tenantId, amountCents, status: 'charging', kind: 'auto', payMethod: 'card' },
+      data: {
+        order,
+        tenantId,
+        amountCents,
+        status: 'charging',
+        kind: 'auto',
+        payMethod: 'card',
+        ...(due?.coupon && charge && charge.discount > 0
+          ? {
+              couponId: due.coupon.couponId,
+              couponDiscountCents: toCents(charge.discount),
+              couponPeriods: charge.couponPeriods,
+            }
+          : {}),
+      },
     });
 
     let approved: boolean | null;
@@ -654,22 +750,14 @@ export class PlatformRedsysService {
   }
 
   /**
-   * Cuota de un mes (con IVA si los precios son +IVA). Con el cobro automático
-   * con tarjeta (modo `redsys`) se cobran también los extras que no van por
-   * Stripe, como en la remesa SEPA; pagando a mano, solo el plan (cada extra
-   * tiene su propio cobro).
+   * Cuota de un mes con la definición única de la deuda (con IVA si los precios
+   * son +IVA, el cupón vigente y lo que va en el mismo cargo). Con el cobro
+   * automático (modo `redsys`) lleva los extras que no van por Stripe, como la
+   * remesa SEPA; pagando a mano, el plan y los trasteros de más (cada extra
+   * tiene su propio cobro). Los trasteros de más se cuentan antes.
    */
-  private async amountDue(tenantId: string, billingMode: string): Promise<number> {
-    // Trasteros de más (plan por trastero), contados ahora.
+  private async dueFor(tenantId: string): Promise<SubscriptionDue | null> {
     await this.addons.syncExtraUnits(tenantId);
-    const summary = await this.addons.billingSummary(tenantId);
-    // Pagando a mano, los trasteros de más van también en el cargo de la cuota.
-    const addons = summary.addons
-      .filter(
-        (a) =>
-          !a.suspended && a.billingMode !== 'stripe' && (billingMode === 'redsys' || a.isSystem),
-      )
-      .reduce((sum, a) => sum + a.lineTotal, 0);
-    return amountToCharge(summary.planMonthly + addons, await platformPricing(this.admin));
+    return subscriptionDueOf(this.admin, tenantId, new Date(), { forceMonthly: true });
   }
 }

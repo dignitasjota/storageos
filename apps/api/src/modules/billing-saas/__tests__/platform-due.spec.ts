@@ -1,4 +1,13 @@
-import { addMonthsUtc, periodsOwed, subscriptionDueDate } from '../platform-due';
+import {
+  addMonthsUtc,
+  chargeForPeriods,
+  computeSubscriptionDue,
+  cycleMonths,
+  effectiveCycle,
+  periodsOwed,
+  subscriptionDueDate,
+  type SubscriptionDueInput,
+} from '../platform-due';
 
 describe('platform-due', () => {
   it('addMonthsUtc no desborda el fin de mes', () => {
@@ -33,5 +42,264 @@ describe('platform-due', () => {
     expect(
       subscriptionDueDate({ ...base, billingMode: 'manual', stripeSubscriptionId: null }),
     ).toEqual(base.currentPeriodEnd);
+  });
+});
+
+describe('computeSubscriptionDue (definición única de la deuda)', () => {
+  const withVat = { includeVat: true, taxRate: 21 };
+  const plusVat = { includeVat: false, taxRate: 21 };
+  const now = new Date('2026-06-15T10:00:00Z');
+  const starter = { name: 'Starter', priceMonthly: 79, priceYearly: 790 };
+
+  function input(over: Partial<SubscriptionDueInput> = {}): SubscriptionDueInput {
+    return {
+      tenant: { status: 'active', billingExempt: false },
+      status: 'active',
+      billingMode: 'manual',
+      billingCycle: 'monthly',
+      stripeSubscriptionId: null,
+      currentPeriodStart: new Date('2026-03-10T00:00:00Z'),
+      currentPeriodEnd: new Date('2026-04-10T00:00:00Z'),
+      manualExtensionDays: 0,
+      plan: starter,
+      addons: [],
+      ...over,
+    };
+  }
+
+  it('ciclo: el guardado; SEPA y Redsys, siempre mensual', () => {
+    expect(effectiveCycle({ billingMode: 'manual', billingCycle: 'yearly' })).toBe('yearly');
+    expect(effectiveCycle({ billingMode: 'manual', billingCycle: 'monthly' })).toBe('monthly');
+    expect(effectiveCycle({ billingMode: 'sepa', billingCycle: 'yearly' })).toBe('monthly');
+    expect(effectiveCycle({ billingMode: 'redsys', billingCycle: 'yearly' })).toBe('monthly');
+    expect(cycleMonths('yearly')).toBe(12);
+  });
+
+  it('pago a mano mensual: una cuota por mes vencido, aunque el periodo «dure» mucho', () => {
+    // El inicio del periodo de hace meses ya no lo convierte en anual.
+    const due = computeSubscriptionDue(
+      input({ currentPeriodStart: new Date('2025-01-01T00:00:00Z') }),
+      now,
+      withVat,
+    );
+    expect(due.cycle).toBe('monthly');
+    expect(due.overdue?.periods).toBe(3);
+    expect(due.overdue?.amount).toBe(237);
+    expect(due.overdue?.pendingAmount).toBe(237);
+    expect(due.overdue?.installments.map((i) => i.date.toISOString().slice(0, 10))).toEqual([
+      '2026-04-10',
+      '2026-05-10',
+      '2026-06-10',
+    ]);
+    expect(due.pendingTotal).toBe(237);
+  });
+
+  it('anual guardado: cuota anual cada 12 meses; con precios +IVA, con el IVA', () => {
+    const due = computeSubscriptionDue(input({ billingCycle: 'yearly' }), now, plusVat);
+    expect(due.periodMonths).toBe(12);
+    expect(due.overdue?.periods).toBe(1);
+    expect(due.overdue?.amount).toBe(955.9);
+    expect(due.periodLines[0]?.label).toBe('Plan Starter (anual)');
+  });
+
+  it('Basic con trasteros de más: van en la cuota también pagando a mano', () => {
+    const due = computeSubscriptionDue(
+      input({
+        plan: { name: 'Basic', priceMonthly: 19, priceYearly: 0 },
+        currentPeriodEnd: new Date('2026-06-10T00:00:00Z'),
+        addons: [
+          {
+            id: 'u',
+            name: 'Trasteros de más',
+            priceMonthly: 1,
+            quantity: 30,
+            billingMode: 'manual',
+            nextChargeAt: null,
+            suspendedAt: null,
+            isSystem: true,
+          },
+        ],
+      }),
+      now,
+      withVat,
+    );
+    expect(due.overdue?.amount).toBe(49);
+    expect(due.addons).toEqual([]);
+  });
+
+  it('Stripe impagado: una cuota (la que reintenta Stripe), desde el inicio del periodo', () => {
+    const due = computeSubscriptionDue(
+      input({
+        status: 'past_due',
+        billingMode: 'stripe',
+        billingCycle: 'yearly',
+        stripeSubscriptionId: 'sub_1',
+        currentPeriodStart: new Date('2026-06-01T00:00:00Z'),
+        currentPeriodEnd: new Date('2027-06-01T00:00:00Z'),
+      }),
+      now,
+      withVat,
+    );
+    expect(due.overdue?.since.toISOString().slice(0, 10)).toBe('2026-06-01');
+    expect(due.overdue?.periods).toBe(1);
+    expect(due.overdue?.amount).toBe(790);
+  });
+
+  it('SEPA: con mandato firmado y sin remesa no es impago; devuelto, sí; en remesa, en el banco', () => {
+    const base = input({ billingMode: 'sepa', currentPeriodEnd: new Date('2026-06-10T00:00:00Z') });
+    const awaiting = computeSubscriptionDue(
+      { ...base, sepa: { mandateSigned: true, items: [] } },
+      now,
+      withVat,
+    );
+    expect(awaiting.overdue?.collecting).toBe('sepa_awaiting_remittance');
+    expect(awaiting.overdue?.pendingAmount).toBe(0);
+    const inBank = computeSubscriptionDue(
+      {
+        ...base,
+        sepa: {
+          mandateSigned: true,
+          items: [{ periodCovered: new Date('2026-06-10T00:00:00Z'), itemStatus: 'pending' }],
+        },
+      },
+      now,
+      withVat,
+    );
+    expect(inBank.overdue?.collecting).toBe('sepa_bank');
+    expect(inBank.overdue?.installments[0]?.inBank).toBe(true);
+    expect(inBank.overdue?.pendingAmount).toBe(0);
+    const bounced = computeSubscriptionDue(
+      {
+        ...base,
+        sepa: {
+          mandateSigned: true,
+          items: [{ periodCovered: new Date('2026-06-10T00:00:00Z'), itemStatus: 'bounced' }],
+        },
+      },
+      now,
+      withVat,
+    );
+    expect(bounced.overdue?.collecting).toBeNull();
+    expect(bounced.overdue?.sepaBounced).toBe(true);
+    expect(bounced.overdue?.pendingAmount).toBe(79);
+    const noMandate = computeSubscriptionDue(base, now, withVat);
+    expect(noMandate.overdue?.pendingAmount).toBe(79);
+  });
+
+  it('Redsys: un cobro sin respuesta no es impago; con intentos por delante, sí, marcado', () => {
+    const base = input({
+      billingMode: 'redsys',
+      currentPeriodEnd: new Date('2026-06-14T00:00:00Z'),
+    });
+    const charging = computeSubscriptionDue(
+      { ...base, redsys: { hasCard: true, attempts: [{ status: 'charging', createdAt: now }] } },
+      now,
+      withVat,
+    );
+    expect(charging.overdue?.collecting).toBe('redsys_charging');
+    expect(charging.overdue?.pendingAmount).toBe(0);
+    const retrying = computeSubscriptionDue(
+      { ...base, redsys: { hasCard: true, attempts: [{ status: 'failed', createdAt: now }] } },
+      now,
+      withVat,
+    );
+    expect(retrying.overdue?.collecting).toBe('redsys_retrying');
+    expect(retrying.overdue?.pendingAmount).toBe(79);
+  });
+
+  it('prueba, solo lectura, exenta o de baja: no debe ni se le cobra', () => {
+    for (const over of [
+      { tenant: { status: 'trial', billingExempt: false } },
+      { status: 'expired' },
+      { tenant: { status: 'active', billingExempt: true } },
+      { tenant: { status: 'cancelled', billingExempt: false } },
+    ] as Partial<SubscriptionDueInput>[]) {
+      const due = computeSubscriptionDue(input(over), now, withVat);
+      expect(due.overdue).toBeNull();
+      expect(due.charging).toBe(false);
+      expect(due.nextCharge).toBeNull();
+    }
+  });
+
+  it('extras aparte: un mes por cada mes vencido; los de la prueba, desde que acabó', () => {
+    const addon = {
+      id: 'a',
+      name: 'Seguros',
+      priceMonthly: 6,
+      quantity: 1,
+      billingMode: 'manual',
+      nextChargeAt: new Date('2026-03-01T00:00:00Z'),
+      suspendedAt: null,
+      isSystem: false,
+    };
+    const due = computeSubscriptionDue(
+      input({ currentPeriodEnd: new Date('2026-07-10T00:00:00Z'), addons: [addon] }),
+      now,
+      withVat,
+    );
+    expect(due.overdue).toBeNull();
+    expect(due.addons[0]?.overdue?.periods).toBe(4);
+    expect(due.addons[0]?.overdue?.amount).toBe(24);
+    const afterTrial = computeSubscriptionDue(
+      input({
+        tenant: {
+          status: 'active',
+          billingExempt: false,
+          trialEndedAt: new Date('2026-06-01T00:00:00Z'),
+        },
+        currentPeriodEnd: new Date('2026-07-01T00:00:00Z'),
+        addons: [addon],
+      }),
+      now,
+      withVat,
+    );
+    expect(afterTrial.addons[0]?.overdue?.periods).toBe(1);
+    // En prueba no se cobra.
+    const inTrial = computeSubscriptionDue(
+      input({ tenant: { status: 'trial', billingExempt: false }, addons: [addon] }),
+      now,
+      withVat,
+    );
+    expect(inTrial.addons[0]?.overdue).toBeNull();
+  });
+
+  it('cupón vigente: descuenta las cuotas que le quedan', () => {
+    const due = computeSubscriptionDue(
+      input({
+        currentPeriodEnd: new Date('2026-05-10T00:00:00Z'),
+        coupon: {
+          code: 'MITAD',
+          couponId: 'c',
+          discountType: 'percentage',
+          discountValue: 50,
+          remainingPeriods: 1,
+        },
+      }),
+      now,
+      withVat,
+    );
+    expect(due.overdue?.installments.map((i) => i.amount)).toEqual([39.5, 79]);
+    expect(due.overdue?.amount).toBe(118.5);
+    // La siguiente cuota ya va sin descuento.
+    expect(due.nextCharge?.total).toBe(79);
+    expect(chargeForPeriods(due, 2)).toEqual({
+      gross: 158,
+      discount: 39.5,
+      total: 118.5,
+      couponPeriods: 1,
+    });
+  });
+
+  it('baja pedida o programada: sin próxima cuota', () => {
+    const due = computeSubscriptionDue(
+      input({
+        currentPeriodEnd: new Date('2026-07-10T00:00:00Z'),
+        cancelRequestedAt: new Date('2026-06-01T00:00:00Z'),
+      }),
+      now,
+      withVat,
+    );
+    expect(due.nextCharge).toBeNull();
+    expect(due.cancelAt?.toISOString().slice(0, 10)).toBe('2026-07-10');
   });
 });

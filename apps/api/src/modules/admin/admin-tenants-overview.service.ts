@@ -2,7 +2,11 @@ import { Injectable } from '@nestjs/common';
 
 import { isPayingSubscription, loadMrrContext, mrrFor } from '../../common/saas-metrics';
 import { lastTeamActivityByTenant } from '../../common/team-activity';
-import { subscriptionDueDate } from '../billing-saas/platform-due';
+import {
+  computeDues,
+  DUE_SUBSCRIPTION_INCLUDE,
+  maybeOwingWhere,
+} from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { AdminTenantsService } from './admin-tenants.service';
@@ -23,78 +27,96 @@ export class AdminTenantsOverviewService {
   ) {}
 
   async overview(): Promise<AdminTenantOverviewDto[]> {
-    const [rows, addons, logins, followups, facilities, units, contracts, owners, health, ctx] =
-      await Promise.all([
-        // También los anonimizados: salen en la pestaña «Bajas».
-        this.admin.tenant.findMany({
-          select: {
-            id: true,
-            name: true,
-            slug: true,
-            status: true,
-            deletedAt: true,
-            canceledAt: true,
-            churnReason: true,
-            cancelScheduledAt: true,
-            billingExempt: true,
-            createdAt: true,
-            trialEndsAt: true,
-            tags: true,
-            ltvTier: true,
-            taxId: true,
-            billingEmail: true,
-            subscription: {
-              select: {
-                status: true,
-                billingMode: true,
-                currentPeriodStart: true,
-                currentPeriodEnd: true,
-                stripeSubscriptionId: true,
-                manualExtensionDays: true,
-                cancelAtPeriodEnd: true,
-                plan: { select: { slug: true, name: true, priceMonthly: true, priceYearly: true } },
-              },
+    const now = new Date();
+    const [
+      rows,
+      addons,
+      logins,
+      followups,
+      facilities,
+      units,
+      contracts,
+      owners,
+      health,
+      ctx,
+      owing,
+    ] = await Promise.all([
+      // También los anonimizados: salen en la pestaña «Bajas».
+      this.admin.tenant.findMany({
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          status: true,
+          deletedAt: true,
+          canceledAt: true,
+          churnReason: true,
+          cancelScheduledAt: true,
+          billingExempt: true,
+          createdAt: true,
+          trialEndsAt: true,
+          tags: true,
+          ltvTier: true,
+          taxId: true,
+          billingEmail: true,
+          subscription: {
+            select: {
+              status: true,
+              billingMode: true,
+              currentPeriodStart: true,
+              billingCycle: true,
+              currentPeriodEnd: true,
+              stripeSubscriptionId: true,
+              manualExtensionDays: true,
+              cancelAtPeriodEnd: true,
+              cancelRequestedAt: true,
+              plan: { select: { slug: true, name: true, priceMonthly: true, priceYearly: true } },
             },
           },
-          orderBy: { createdAt: 'desc' },
-          take: 5000,
-        }),
-        this.admin.tenantSubscriptionAddon.findMany({
-          select: {
-            tenantId: true,
-            priceMonthly: true,
-            quantity: true,
-            suspendedAt: true,
-            addon: { select: { slug: true, name: true } },
-          },
-        }),
-        // Último uso real del equipo (solo usuarios activos: un ex-empleado que
-        // entró ayer no tapa a un equipo que no entra).
-        lastTeamActivityByTenant(this.admin),
-        this.admin.tenantFollowup.findMany({
-          where: { status: 'pending' },
-          select: { tenantId: true, title: true, dueDate: true },
-          orderBy: { dueDate: 'asc' },
-        }),
-        this.admin.facility.groupBy({
-          by: ['tenantId'],
-          where: { deletedAt: null },
-          _count: { _all: true },
-        }),
-        this.admin.unit.groupBy({ by: ['tenantId'], _count: { _all: true } }),
-        this.admin.contract.groupBy({
-          by: ['tenantId'],
-          where: { deletedAt: null, status: { in: ['active', 'ending'] } },
-          _count: { _all: true },
-        }),
-        this.admin.user.findMany({
-          where: { role: 'owner', isActive: true },
-          select: { tenantId: true, email: true, phone: true },
-          orderBy: { createdAt: 'asc' },
-        }),
-        this.tenants.getTenantsHealth(),
-        loadMrrContext(this.admin),
-      ]);
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 5000,
+      }),
+      this.admin.tenantSubscriptionAddon.findMany({
+        select: {
+          tenantId: true,
+          priceMonthly: true,
+          quantity: true,
+          suspendedAt: true,
+          addon: { select: { slug: true, name: true } },
+        },
+      }),
+      // Último uso real del equipo (solo usuarios activos: un ex-empleado que
+      // entró ayer no tapa a un equipo que no entra).
+      lastTeamActivityByTenant(this.admin),
+      this.admin.tenantFollowup.findMany({
+        where: { status: 'pending' },
+        select: { tenantId: true, title: true, dueDate: true },
+        orderBy: { dueDate: 'asc' },
+      }),
+      this.admin.facility.groupBy({
+        by: ['tenantId'],
+        where: { deletedAt: null },
+        _count: { _all: true },
+      }),
+      this.admin.unit.groupBy({ by: ['tenantId'], _count: { _all: true } }),
+      this.admin.contract.groupBy({
+        by: ['tenantId'],
+        where: { deletedAt: null, status: { in: ['active', 'ending'] } },
+        _count: { _all: true },
+      }),
+      this.admin.user.findMany({
+        where: { role: 'owner', isActive: true },
+        select: { tenantId: true, email: true, phone: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.tenants.getTenantsHealth(),
+      loadMrrContext(this.admin),
+      // Quién debe la cuota: la misma definición que Cobros pendientes.
+      this.admin.tenantSubscription
+        .findMany({ where: maybeOwingWhere(now), include: DUE_SUBSCRIPTION_INCLUDE })
+        .then((subs) => computeDues(this.admin, subs, now)),
+    ]);
 
     const addonsBy = new Map<string, typeof addons>();
     for (const a of addons) {
@@ -111,6 +133,10 @@ export class AdminTenantsOverviewService {
     const ownerBy = new Map<string, { email: string; phone: string | null }>();
     for (const o of owners) if (!ownerBy.has(o.tenantId)) ownerBy.set(o.tenantId, o);
     const healthBy = new Map(health.map((h) => [h.tenantId, h]));
+    const overdueSince = (tenantId: string): string | null => {
+      const o = owing.dues.get(tenantId)?.overdue;
+      return o && o.pendingAmount > 0 ? o.since.toISOString() : null;
+    };
 
     return rows.map((t) => {
       const sub = t.subscription;
@@ -151,7 +177,12 @@ export class AdminTenantsOverviewService {
         // Sin cobro que esperar: plan gratuito o a 0 €, o se da de baja al
         // acabar el periodo (entonces la fecha es la de la baja).
         nextChargeAt:
-          paying && mrr > 0 && !sub?.cancelAtPeriodEnd && sub?.currentPeriodEnd
+          paying &&
+          mrr > 0 &&
+          !sub?.cancelAtPeriodEnd &&
+          !sub?.cancelRequestedAt &&
+          !t.cancelScheduledAt &&
+          sub?.currentPeriodEnd
             ? sub.currentPeriodEnd.toISOString()
             : null,
         cancelsAt:
@@ -160,10 +191,9 @@ export class AdminTenantsOverviewService {
             : null,
         // Desde cuándo debe, como en Cobros pendientes (con Stripe, desde el
         // inicio del periodo del cobro que falló).
-        overdueSince:
-          !t.billingExempt && sub?.status === 'past_due'
-            ? subscriptionDueDate(sub).toISOString()
-            : null,
+        // Solo tenants activos o suspendidos (no las bajas ni las pruebas) y sin
+        // lo que está en el banco o se está cobrando ya.
+        overdueSince: overdueSince(t.id),
         healthScore: h?.score ?? null,
         healthLevel: h?.level ?? null,
         // En prueba la puntuación es de activación (otra escala).

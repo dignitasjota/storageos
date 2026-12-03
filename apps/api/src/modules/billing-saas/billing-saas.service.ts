@@ -19,8 +19,10 @@ import { billableUnits } from './billable-units';
 import { PlatformCouponsService } from './platform-coupons.service';
 import { SUSPENDED_FOR_NONPAYMENT, subscriptionDueDate } from './platform-due';
 import { PlatformInvoicesService } from './platform-invoices.service';
+import { amountToCharge, platformPricing, type PlatformPricing } from './platform-pricing';
 import { PlatformSepaMandateService } from './platform-sepa/platform-sepa-mandate.service';
 import { addonFitsPlan, SaasAddonsService } from './saas-addons.service';
+import { subscriptionDueOf } from './subscription-due.loader';
 
 import type { RequestMeta } from '../auth/auth.service';
 import type { SubscriptionStatus } from '@storageos/database';
@@ -198,6 +200,25 @@ function mapStripeStatus(stripeStatus: string): SubscriptionStatus {
  *   nuestra BD coherente con Stripe (status, currentPeriodEnd, cancelAtPeriodEnd).
  */
 const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * ¿Un pago de `months` meses por `gross` (con su descuento) es de la cuota
+ * anual? Solo años enteros y si su importe se parece más al precio anual que
+ * a las cuotas mensuales.
+ */
+function looksYearly(
+  gross: number,
+  months: number,
+  priceMonthly: number,
+  priceYearly: number,
+  pricing: PlatformPricing,
+): boolean {
+  if (months < 12 || months % 12 !== 0 || !(priceYearly > 0)) return false;
+  const years = months / 12;
+  const yearly = amountToCharge(priceYearly, pricing) * years;
+  const monthly = amountToCharge(priceMonthly, pricing) * months;
+  return Math.abs(gross - yearly) < Math.abs(gross - monthly);
+}
 
 @Injectable()
 export class BillingSaasService {
@@ -659,9 +680,11 @@ export class BillingSaasService {
     ) {
       throw new BadRequestException({ code: 'plan_not_available', message: 'Plan no disponible' });
     }
-    // Periodicidad que paga hoy (solo se sabe con Stripe: el periodo lo fija Stripe).
+    // Periodicidad que paga hoy por Stripe (la guardada).
     const currentCycle: BillingCycle | null = sub.stripeSubscriptionId
-      ? billingCycleFromPeriod(sub.currentPeriodStart, sub.currentPeriodEnd)
+      ? sub.billingCycle === 'yearly'
+        ? 'yearly'
+        : 'monthly'
       : null;
     // Mismo plan: solo se admite para pasar de mensual a anual o al revés.
     const cycleOnly = plan.id === sub.planId;
@@ -784,6 +807,11 @@ export class BillingSaasService {
       currentPlanId: args.plan.id,
       plan: args.plan,
       billingCycle: args.to,
+    });
+    // Stripe ya cobra con el otro ciclo: se guarda (el aviso de Stripe lo confirma).
+    await this.admin.tenantSubscription.update({
+      where: { tenantId: args.tenantId },
+      data: { billingCycle: args.to },
     });
     await this.audit.write({
       tenantId: args.tenantId,
@@ -940,6 +968,8 @@ export class BillingSaasService {
     cancelAtPeriodEnd: boolean;
     planIdHint?: string | null;
     couponIdHint?: string | null;
+    /** Ciclo que pusimos en los metadatos de la suscripción de Stripe. */
+    billingCycleHint?: string | null;
   }): Promise<void> {
     // Resolver tenantId.
     const tenantId = await this.resolveTenantId({
@@ -1022,6 +1052,12 @@ export class BillingSaasService {
         cancelAtPeriodEnd: args.cancelAtPeriodEnd,
         stripeSubscriptionId: args.stripeSubscriptionId,
         stripeCustomerId: args.stripeCustomerId,
+        // Ciclo: el de los metadatos o, si no, el del periodo que fija Stripe
+        // (sin los días de crédito de los pagos a mano), que sí es un mes o un año.
+        billingCycle:
+          args.billingCycleHint === 'yearly' || args.billingCycleHint === 'monthly'
+            ? args.billingCycleHint
+            : billingCycleFromPeriod(periodStart, stripePeriodEnd),
         // El webhook es la única vía legítima para llegar a 'stripe': aquí
         // se confirma que Stripe procesó de verdad la suscripción (no se
         // puede alcanzar este modo desde `setBillingMode`, ver más abajo).
@@ -1104,8 +1140,32 @@ export class BillingSaasService {
     const stillTrial = tenant?.status === 'trial';
     const current = await this.admin.tenantSubscription.findUnique({
       where: { tenantId },
-      select: { currentPeriodEnd: true },
+      select: {
+        status: true,
+        billingMode: true,
+        stripeSubscriptionId: true,
+        currentPeriodStart: true,
+        currentPeriodEnd: true,
+        manualExtensionDays: true,
+      },
     });
+    // Hasta dónde está pagado de verdad. Si la renovación falló, Stripe ya había
+    // avanzado el periodo al que NO se cobró: lo pagado acaba donde empieza ese
+    // periodo (antes se quedaba el fin del periodo impagado y un solo pago a
+    // mano extendía desde ahí: un año de servicio por una mensualidad).
+    const paidUntil = current
+      ? current.status === 'past_due'
+        ? subscriptionDueDate(current)
+        : current.currentPeriodEnd
+      : new Date();
+    // Con tiempo pagado por delante (cancelada a mano en Stripe, o con crédito
+    // de pagos a mano), sigue activa en pago a mano hasta ese día; sin él, en
+    // solo lectura hasta que vuelva a pagar.
+    const status = stillTrial
+      ? ('trial' as const)
+      : paidUntil.getTime() > Date.now()
+        ? ('active' as const)
+        : ('expired' as const);
     const [updated] = await this.admin.$transaction([
       this.admin.tenantSubscription.update({
         where: { tenantId },
@@ -1114,13 +1174,14 @@ export class BillingSaasService {
           cancelAtPeriodEnd: false,
           billingMode: 'manual',
           manualExtensionDays: 0,
-          // Sin prueba en curso, conserva su plan y queda en solo lectura hasta
-          // que vuelva a pagar (el plan gratuito ya no se ofrece).
-          ...(stillTrial ? { status: 'trial' as const } : { status: 'expired' as const }),
+          status,
+          ...(current && paidUntil.getTime() !== current.currentPeriodEnd.getTime()
+            ? { currentPeriodEnd: paidUntil, currentPeriodStart: paidUntil }
+            : {}),
         },
       }),
       // Los extras que iban en la suscripción terminada pasan a cobro manual.
-      ...this.detachStripeAddons(tenantId, current?.currentPeriodEnd ?? new Date()),
+      ...this.detachStripeAddons(tenantId, paidUntil),
     ]);
     await this.audit.write({
       tenantId,
@@ -1131,7 +1192,8 @@ export class BillingSaasService {
       changes: {
         stripeSubscriptionId,
         stripeStatus,
-        readOnly: !stillTrial,
+        readOnly: status === 'expired',
+        paidUntil: paidUntil.toISOString(),
       },
       ipAddress: null,
       userAgent: null,
@@ -1143,7 +1205,9 @@ export class BillingSaasService {
           title: 'Suscripción de Stripe terminada',
           body: stillTrial
             ? 'Un tenant en prueba no completó el primer pago de su suscripción; sigue en prueba.'
-            : 'Un tenant ha terminado su suscripción de Stripe: conserva su plan en solo lectura hasta que vuelva a pagar.',
+            : status === 'active'
+              ? 'Un tenant ha terminado su suscripción de Stripe con tiempo pagado por delante: pasa a pago a mano hasta ese día.'
+              : 'Un tenant ha terminado su suscripción de Stripe: conserva su plan en solo lectura hasta que vuelva a pagar.',
           link: `/admin/tenants/${tenantId}`,
         },
       })
@@ -1435,6 +1499,7 @@ export class BillingSaasService {
     stripeCustomerId: string | null;
     stripeSubscriptionId: string | null;
     billingMode: string;
+    billingCycle: string;
     tenant: { billingExempt: boolean };
     plan: {
       id: string;
@@ -1488,7 +1553,9 @@ export class BillingSaasService {
       billingMode: row.billingMode,
       plan,
       billingCycle: row.stripeSubscriptionId
-        ? billingCycleFromPeriod(row.currentPeriodStart, row.currentPeriodEnd)
+        ? row.billingCycle === 'yearly'
+          ? 'yearly'
+          : 'monthly'
         : null,
     };
   }
@@ -1537,22 +1604,58 @@ export class BillingSaasService {
      * incrementa de forma atómica al materializar el pago.
      */
     couponCode?: string | null | undefined;
+    /**
+     * Cupón vigente ya aplicado por quien cobra (remesa SEPA, Redsys): `amount`
+     * ya es el neto. Solo se anota su uso (una vez por pago y una redención
+     * por cuota), sin volver a validarlo: el dinero ya está cobrado.
+     */
+    appliedCoupon?: { couponId: string; discount: number; periods: number } | null;
+    /**
+     * Protección contra el doble clic (mismo origen, importe y concepto en 60 s
+     * devuelve el pago anterior). Quien ya reserva el cobro (el cobro de un
+     * extra desde «Hoy») la desactiva: dos meses seguidos son dos pagos.
+     */
+    dedupe?: boolean;
+    /** Ciclo de la cuota desde este pago (sin valor, se queda el que tenga). */
+    billingCycle?: 'monthly' | 'yearly' | undefined;
+    /**
+     * Con la cuota en Stripe: cancela la suscripción de Stripe, pasa a pago a
+     * mano (con el periodo en el día desde el que debe) y el pago la salda.
+     */
+    switchToManual?: boolean | undefined;
   }): Promise<TenantSubscriptionPaymentDto> {
+    const now = new Date();
+    // Un pago no puede estar fechado en el futuro (contaría como cobrado ya).
+    if (args.paidAt && args.paidAt.getTime() > now.getTime() + 5 * 60_000) {
+      throw new BadRequestException({
+        code: 'paid_at_in_future',
+        message: 'La fecha del pago no puede ser posterior a hoy.',
+      });
+    }
+    const extendsPeriod = args.extendsPeriod !== false;
+    // Cliente de Stripe que paga por transferencia: deja de ser de Stripe (para
+    // que Stripe no lo vuelva a cobrar ni lo deje en impago) y el periodo vuelve
+    // al día desde el que debe; el pago lo extiende desde ahí.
+    if (args.switchToManual && extendsPeriod) {
+      const current = await this.admin.tenantSubscription.findUnique({
+        where: { tenantId: args.tenantId },
+        select: { billingMode: true },
+      });
+      if (current?.billingMode === 'stripe') await this.setBillingMode(args.tenantId, 'manual');
+    }
+
     // Cupón de plataforma: valida y calcula el descuento server-side. NO se
     // confía en `args.discount` cuando hay cupón; el cupón manda. El uso se
     // incrementa más abajo, tras el guard de dedup (para no consumirlo en un
-    // doble-submit que devuelve el pago existente). `incrementUsage` es
-    // atómico por sí solo (UPDATE condicional) → no necesita ir dentro del
-    // lock de más abajo.
+    // doble-submit que devuelve el pago existente).
     // Con cupón, `args.amount` es el PRECIO DE LISTA: se cobra y factura el
     // neto (lista − descuento). Sin cupón, `args.amount` es lo cobrado y
     // `args.discount` solo es informativo.
-    let couponId: string | null = null;
-    let couponPeriods = 1;
-    let discount = args.discount ?? null;
+    let couponId: string | null = args.appliedCoupon?.couponId ?? null;
+    let couponPeriods = args.appliedCoupon ? Math.max(1, args.appliedCoupon.periods) : 1;
+    let discount = args.appliedCoupon ? args.appliedCoupon.discount : (args.discount ?? null);
     let amount = args.amount;
-    const extendsPeriod = args.extendsPeriod !== false;
-    if (args.couponCode) {
+    if (args.couponCode && !args.appliedCoupon) {
       const current = await this.admin.tenantSubscription.findUnique({
         where: { tenantId: args.tenantId },
         select: { planId: true },
@@ -1569,23 +1672,28 @@ export class BillingSaasService {
       discount = res.discount;
       amount = Math.max(0, Math.round((args.amount - res.discount) * 100) / 100);
     }
-
-    const now = new Date();
+    // Solo hace falta para deducir el ciclo de un pago de años enteros.
+    const pricing =
+      extendsPeriod && !args.billingCycle && args.durationMonths >= 12
+        ? await platformPricing(this.admin)
+        : null;
 
     // Todo lo que decide y escribe el periodo/pago va DENTRO de una única
     // transacción, serializada por un advisory lock por tenant: sin esto, dos
     // registros de pago manual concurrentes (doble clic, reintento de red)
     // podían leer AMBOS el mismo `sub`/dedup-window vacío antes de que
     // cualquiera comprometiera su escritura → periodo extendido dos veces +
-    // ingreso duplicado (el guard de dedup por SELECT no protege una carrera
-    // real, solo reintentos separados por más de la duración de una tx).
+    // ingreso duplicado.
     let voidedCancelRequest = false;
     const { payment, couponAlreadyRecent } = await this.admin.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${args.tenantId}::text))`;
 
       const sub = await tx.tenantSubscription.findUnique({
         where: { tenantId: args.tenantId },
-        include: { plan: { select: { slug: true, name: true } } },
+        include: {
+          plan: { select: { slug: true, name: true, priceMonthly: true, priceYearly: true } },
+          tenant: { select: { status: true } },
+        },
       });
       if (!sub) {
         throw new NotFoundException({
@@ -1594,29 +1702,34 @@ export class BillingSaasService {
         });
       }
 
-      // Idempotencia anti-doble-submit: registrar un pago manual extiende el
-      // periodo e incrementa `manualExtensionDays`; un doble clic o reintento
-      // de red lo aplicaría DOS veces. Si ya hay un pago idéntico (mismo
-      // provider+importe) en los últimos 60s, lo devolvemos en vez de
-      // duplicar. Con el lock ya tomado, esta lectura ve el commit de
-      // cualquier petición concurrente que haya ganado la carrera.
-      const dedupeWindow = new Date(Date.now() - 60_000);
-      const recent = await tx.tenantSubscriptionPayment.findFirst({
-        where: {
-          tenantId: args.tenantId,
-          provider: args.provider,
-          amount,
-          // Dos extras del mismo precio cobrados seguidos son pagos distintos.
-          description: args.description ?? null,
-          status: 'paid',
-          createdAt: { gte: dedupeWindow },
-        },
-        orderBy: { createdAt: 'desc' },
-      });
-      if (recent) return { payment: recent, couponAlreadyRecent: true };
+      // Idempotencia anti-doble-submit: un doble clic o reintento de red lo
+      // aplicaría DOS veces. Si ya hay un pago idéntico (mismo origen, importe
+      // y concepto) en los últimos 60 s, se devuelve (y la respuesta lo dice).
+      if (args.dedupe !== false) {
+        const dedupeWindow = new Date(Date.now() - 60_000);
+        const recent = await tx.tenantSubscriptionPayment.findFirst({
+          where: {
+            tenantId: args.tenantId,
+            provider: args.provider,
+            amount,
+            // Dos extras del mismo precio cobrados seguidos son pagos distintos.
+            description: args.description ?? null,
+            status: 'paid',
+            createdAt: { gte: dedupeWindow },
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+        if (recent) return { payment: recent, couponAlreadyRecent: true };
+      }
       // El uso del cupón se reserva dentro de la transacción: si se ha agotado
-      // entretanto, el pago no se aplica (antes quedaba aplicado y daba un 400).
-      if (couponId) await this.coupons.incrementUsage(couponId, tx);
+      // entretanto, el pago no se aplica. Un cupón ya cobrado (SEPA, Redsys) no
+      // se vuelve a validar: solo se anota.
+      if (couponId && !args.appliedCoupon) await this.coupons.incrementUsage(couponId, tx);
+      if (couponId && args.appliedCoupon) {
+        await tx.$executeRaw`
+          UPDATE platform_coupons SET used_count = used_count + 1, updated_at = now()
+          WHERE id = ${couponId}::uuid`;
+      }
 
       // Cobro puntual (add-on) que NO extiende el periodo: registra el pago
       // sobre el periodo VIGENTE, sin tocar la suscripción (el periodo lo
@@ -1646,22 +1759,36 @@ export class BillingSaasService {
       // la que debía haber pagado), no desde la fecha del pago → un pago
       // tardío no regala el tiempo impagado ni deja hueco (si pagó 1 mes
       // debiendo 3, sigue en mora).
-      // Salvo si viene de solo lectura (prueba o plan gratuito terminados sin
-      // pagar): ese tiempo no lo pudo usar, así que el mes empieza al pagar.
-      const base =
-        sub.status === 'expired' && sub.currentPeriodEnd < now ? now : sub.currentPeriodEnd;
+      // Salvo si viene de solo lectura (prueba terminada sin pagar o Stripe
+      // terminado): ese tiempo no lo pudo usar, así que el periodo empieza al
+      // pagar (aunque el fin guardado estuviera en el futuro: el periodo que
+      // Stripe no llegó a cobrar).
+      const base = sub.status === 'expired' ? now : sub.currentPeriodEnd;
       const newEnd = addMonths(base, args.durationMonths);
       // ¿El nuevo periodo cubre «ahora»? Si no (pago parcial de un moroso), la
       // suscripción sigue `past_due` y el tenant NO se reactiva.
       const covered = newEnd > now;
       // Días de crédito que aporta este pago. El acumulador SOLO tiene
       // sentido si el tenant también cobra por Stripe (para que el webhook
-      // SUME este tiempo en vez de pisarlo). Para un tenant SIN Stripe,
-      // `currentPeriodEnd` es la verdad absoluta (no hay webhook que lo pise)
-      // → NO se acumula, o al vincularse a Stripe más tarde se le regalaría
-      // el tiempo ya consumido.
+      // SUME este tiempo en vez de pisarlo).
       const accrues = sub.stripeSubscriptionId != null;
       const addedDays = accrues ? diffInDays(base, newEnd) : 0;
+      // Ciclo: el elegido; si no, un pago de años enteros al precio anual (por
+      // el administrador, no por SEPA ni Redsys, que cobran por meses) pasa a
+      // anual. Nunca se deduce de la duración del periodo.
+      const cycle =
+        args.billingCycle ??
+        (pricing &&
+        !AUTOMATIC_PROVIDERS.has(args.provider) &&
+        looksYearly(
+          amount + Number(discount ?? 0),
+          args.durationMonths,
+          Number(sub.plan.priceMonthly),
+          Number(sub.plan.priceYearly),
+          pricing,
+        )
+          ? 'yearly'
+          : undefined);
 
       const created = await tx.tenantSubscriptionPayment.create({
         data: {
@@ -1684,7 +1811,11 @@ export class BillingSaasService {
       await tx.tenantSubscription.update({
         where: { tenantId: args.tenantId },
         data: {
+          // El periodo pagado empieza donde empieza este pago (antes se quedaba
+          // en la fecha de alta y a los seis meses parecía «anual»).
+          currentPeriodStart: base,
           currentPeriodEnd: newEnd,
+          ...(cycle ? { billingCycle: cycle } : {}),
           // Si el pago cubre hasta hoy → activa; si es un pago parcial de un
           // moroso que aún no alcanza «ahora» → sigue past_due (impago).
           status: covered ? 'active' : 'past_due',
@@ -1698,6 +1829,23 @@ export class BillingSaasService {
         extendsPeriod,
         hadRequest: sub.cancelRequestedAt != null,
       });
+      // Primer pago del plan tras la prueba (o tras el solo lectura): los
+      // extras contratados mientras tanto empiezan a cobrarse con él.
+      const startsPaying =
+        covered &&
+        (sub.tenant.status === 'trial' || sub.status === 'trial' || sub.status === 'expired');
+      if (startsPaying) {
+        await tx.tenantSubscriptionAddon.updateMany({
+          where: {
+            tenantId: args.tenantId,
+            billingMode: { not: 'stripe' },
+            suspendedAt: null,
+            OR: [{ nextChargeAt: null }, { nextChargeAt: { lt: base } }],
+            addon: { isSystem: false },
+          },
+          data: { nextChargeAt: base },
+        });
+      }
       // Un pago que cubre el periodo activa el tenant: sale del periodo de
       // prueba (`trial`, ya está pagando) o del dunning (`suspended`, pago
       // regularizado). El filtro por estado no toca `active` ni `cancelled`
@@ -1719,10 +1867,11 @@ export class BillingSaasService {
       return { payment: created, couponAlreadyRecent: false };
     });
 
-    // Consumimos el cupón (uso atómico) solo si NO fue un dedup (un doble-submit
-    // que devuelve el pago existente no debe volver a gastar el cupón).
-    if (couponId && !couponAlreadyRecent) {
-      // Un uso por cuota que cubre (para «las primeras N cuotas»).
+    // Un doble clic devuelve el pago ya registrado: no se vuelve a anotar nada.
+    if (couponAlreadyRecent) return { ...toPaymentDto(payment), deduplicated: true };
+
+    // Un uso por cuota que cubre (para «las primeras N cuotas»).
+    if (couponId) {
       for (let i = 0; i < couponPeriods; i++) {
         await this.coupons.recordRedemption({
           couponId,
@@ -1734,7 +1883,7 @@ export class BillingSaasService {
       }
     }
     // Una propuesta de cuota con este plan queda aceptada al pagarla.
-    if (extendsPeriod && !couponAlreadyRecent) await this.acceptQuoteOffers(args.tenantId);
+    if (extendsPeriod) await this.acceptQuoteOffers(args.tenantId);
     if (voidedCancelRequest) {
       await this.audit.write({
         tenantId: args.tenantId,
@@ -1838,6 +1987,23 @@ export class BillingSaasService {
       sub.status === 'trial' || sub.status === 'expired' || sub.status === 'past_due'
         ? sub.status
         : 'active';
+    // Extras que se cobraban a mano con meses vencidos: al domiciliar pasan a ir
+    // en la remesa y esa deuda dejaría de verse. Se avisa para cobrarla antes.
+    const lapsedAddons =
+      mode === 'sepa'
+        ? await this.admin.tenantSubscriptionAddon.count({
+            where: {
+              tenantId,
+              billingMode: { not: 'stripe' },
+              suspendedAt: null,
+              nextChargeAt: { lt: new Date() },
+              addon: { isSystem: false },
+            },
+          })
+        : 0;
+    // Al salir de SEPA, los extras dejan de ir en la remesa: se cobran aparte
+    // desde el fin del periodo pagado (no desde la fecha en que se contrataron).
+    const addonsFrom = periodEnd.getTime() > Date.now() ? periodEnd : new Date();
 
     await this.admin.$transaction([
       this.admin.tenantSubscription.update({
@@ -1848,15 +2014,47 @@ export class BillingSaasService {
           // encontrando al tenant y, si vuelve a suscribirse, no se duplica.
           cancelAtPeriodEnd: false,
           status,
+          // El periodo pagado empieza donde estuviera; si venía de Stripe con el
+          // cobro impagado, en el día desde el que debe.
+          ...(periodEnd.getTime() !== sub.currentPeriodEnd.getTime()
+            ? { currentPeriodStart: periodEnd }
+            : {}),
           currentPeriodEnd: periodEnd,
           manualExtensionDays: 0,
           billingMode: mode,
+          // La remesa cobra siempre la cuota mensual.
+          ...(mode === 'sepa' ? { billingCycle: 'monthly' } : {}),
         },
       }),
       // Los extras que cobraba Stripe pasan a cobrarse con el nuevo modo, desde
       // el fin del periodo que ya está pagado.
       ...this.detachStripeAddons(tenantId, periodEnd),
+      ...(sub.billingMode === 'sepa' && mode === 'manual'
+        ? [
+            this.admin.tenantSubscriptionAddon.updateMany({
+              where: {
+                tenantId,
+                billingMode: { not: 'stripe' },
+                suspendedAt: null,
+                addon: { isSystem: false },
+              },
+              data: { nextChargeAt: addonsFrom },
+            }),
+          ]
+        : []),
     ]);
+    if (lapsedAddons > 0) {
+      await this.admin.superAdminNotification
+        .create({
+          data: {
+            type: 'saas_billing.addons_owed_before_sepa',
+            title: 'Extras sin cobrar antes de domiciliar',
+            body: `El tenant pasa a domiciliación SEPA con ${lapsedAddons} extra(s) con meses sin cobrar. Desde ahora van en la remesa: cobra lo atrasado a mano.`,
+            link: `/admin/tenants/${tenantId}?tab=payments`,
+          },
+        })
+        .catch(() => undefined);
+    }
 
     await this.audit.write({
       tenantId,
@@ -1874,6 +2072,31 @@ export class BillingSaasService {
       ipAddress: null,
       userAgent: null,
     });
+  }
+
+  /**
+   * Anota la deuda que tiene al darse de baja (baja por impago): las cuotas
+   * vencidas sin pagar a fecha `at` (sin las que están en el banco). Se calcula
+   * antes de cancelar (después ya no se le cobra). Devuelve null si no debía.
+   */
+  async recordDebtAtCancel(
+    tenantId: string,
+    at = new Date(),
+  ): Promise<{ amount: number; periods: number; since: Date } | null> {
+    const due = await subscriptionDueOf(this.admin, tenantId, at);
+    const owed = (due?.overdue?.installments ?? []).filter((i) => !i.inBank);
+    const amount = round2(owed.reduce((sum, i) => sum + i.amount, 0));
+    if (owed.length === 0 || amount <= 0) return null;
+    const debt = { amount, periods: owed.length, since: owed[0]!.date };
+    await this.admin.tenantSubscription.update({
+      where: { tenantId },
+      data: {
+        cancelledDebtAmount: debt.amount,
+        cancelledDebtPeriods: debt.periods,
+        cancelledDebtSince: debt.since,
+      },
+    });
+    return debt;
   }
 
   /**
@@ -1995,10 +2218,20 @@ export class BillingSaasService {
             currentPeriodEnd: periodEnd,
             ...(sub.stripeSubscriptionId
               ? { manualExtensionDays: Math.max(0, sub.manualExtensionDays - days) }
-              : {}),
+              : // Fuera de Stripe el periodo pagado no puede empezar después de acabar.
+                sub.currentPeriodStart > periodEnd
+                ? { currentPeriodStart: periodEnd }
+                : {}),
             ...(pastDue ? { status: 'past_due' as const } : {}),
           },
         });
+        // Los pasos del escalado de ese periodo ya se dieron antes del pago: se
+        // borran para que, si vuelve a deber, el escalado actúe de nuevo.
+        if (pastDue) {
+          await tx.platformDunningEvent.deleteMany({
+            where: { tenantId: args.tenantId, periodEnd },
+          });
+        }
       }
       // El cupón vuelve a tener ese uso.
       const redemptions = await tx.platformCouponRedemption.findMany({
@@ -2009,12 +2242,12 @@ export class BillingSaasService {
         await tx.platformCouponRedemption.deleteMany({
           where: { id: { in: redemptions.map((r) => r.id) } },
         });
-        const byCoupon = new Map<string, number>();
-        for (const r of redemptions) byCoupon.set(r.couponId, (byCoupon.get(r.couponId) ?? 0) + 1);
-        for (const [couponId, n] of byCoupon) {
+        // El contador general suma un uso por pago (aunque el pago anote una
+        // redención por cuota): se devuelve uno por cupón, no uno por cuota.
+        for (const couponId of new Set(redemptions.map((r) => r.couponId))) {
           await tx.$executeRaw`
             UPDATE platform_coupons
-            SET used_count = GREATEST(0, used_count - ${n}::int), updated_at = now()
+            SET used_count = GREATEST(0, used_count - 1), updated_at = now()
             WHERE id = ${couponId}::uuid`;
         }
       }

@@ -1053,6 +1053,11 @@ export interface TenantSubscriptionPaymentDto {
   voidReason?: string | null;
   /** Se puede anular (pago a mano cobrado, sin devoluciones). */
   voidable?: boolean;
+  /**
+   * El mismo pago se registró hace menos de un minuto (doble clic): no se ha
+   * creado otro.
+   */
+  deduplicated?: boolean;
 }
 
 /**
@@ -1621,6 +1626,8 @@ export interface AdminAddonChargeDueDto {
   nextChargeAt: string;
   /** Días de retraso respecto a hoy (0 si vence hoy). */
   overdueDays: number;
+  /** Meses vencidos sin cobrar (cada «Cobrar» registra uno). */
+  periods?: number;
   /** Estaba apartado y ha empeorado: vuelve a salir con el motivo. */
   reappeared?: boolean;
   reappearedReason?: string | null;

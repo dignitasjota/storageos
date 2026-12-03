@@ -1,25 +1,27 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
-import { subscriptionCycle } from '../../common/saas-metrics';
-import { addMonthsUtc, periodsOwed, subscriptionDueDate } from '../billing-saas/platform-due';
-import {
-  amountToCharge,
-  platformPricing,
-  type PlatformPricing,
-} from '../billing-saas/platform-pricing';
+import { addMonthsUtc, computeSubscriptionDue } from '../billing-saas/platform-due';
+import { platformPricing, type PlatformPricing } from '../billing-saas/platform-pricing';
 import {
   AUTO_CHARGE_MAX_ATTEMPTS,
   AUTO_CHARGE_RETRY_DAYS,
 } from '../billing-saas/platform-redsys/platform-redsys.service';
+import {
+  computeDues,
+  DUE_SUBSCRIPTION_INCLUDE,
+  maybeOwingWhere,
+  type DueSubscriptionRow,
+} from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
-import type { Prisma } from '@storageos/database';
+import type { SubscriptionDue } from '../billing-saas/platform-due';
 import type {
   AdminCollectionsForecastBucketDto,
   AdminCollectionsForecastDto,
   AdminAccountEventDto,
   AdminBillingCalendarDto,
   AdminCalendarChargeDto,
+  AdminCancelledDebtorDto,
   AdminChargeMethod,
   AdminDunningStepDto,
   AdminOverdueDto,
@@ -33,30 +35,9 @@ import type {
 const DAY = 86_400_000;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-const SUB_INCLUDE = {
-  plan: { select: { name: true, priceMonthly: true, priceYearly: true } },
-  tenant: {
-    select: {
-      id: true,
-      name: true,
-      status: true,
-      billingExempt: true,
-      deletedAt: true,
-      subscriptionAddons: {
-        select: {
-          id: true,
-          priceMonthly: true,
-          quantity: true,
-          billingMode: true,
-          nextChargeAt: true,
-          suspendedAt: true,
-          addon: { select: { name: true, isSystem: true } },
-        },
-      },
-    },
-  },
-} satisfies Prisma.TenantSubscriptionInclude;
-type SubRow = Prisma.TenantSubscriptionGetPayload<{ include: typeof SUB_INCLUDE }>;
+/** La misma carga que la deuda (`DUE_SUBSCRIPTION_INCLUDE`). */
+const SUB_INCLUDE = DUE_SUBSCRIPTION_INCLUDE;
+type SubRow = DueSubscriptionRow;
 
 const STEP_LABEL: Record<AdminDunningStepDto['step'], string> = {
   reminder_1: 'Primer recordatorio',
@@ -92,10 +73,9 @@ function asMethod(mode: string | null | undefined): AdminChargeMethod {
  * las acciones (registrar pago, cobrar un extra, suspender) usan los
  * endpoints de siempre.
  *
- * Qué entra en cada cargo: con Stripe, la suscripción cobra el plan y los
- * extras puestos en Stripe; con SEPA o tarjeta de Redsys, el cargo lleva el plan
- * y los extras que no van por Stripe; con pago manual, el plan va solo y cada extra tiene su
- * propia fecha.
+ * La deuda, la cuota y el ciclo salen de `computeSubscriptionDue` (la misma
+ * definición que «Hoy», «En riesgo», la lista de Tenants, el correo de impago,
+ * Redsys y la remesa SEPA).
  */
 @Injectable()
 export class AdminBillingOpsService {
@@ -103,96 +83,97 @@ export class AdminBillingOpsService {
 
   // ------------------------------------------------------------- cargos
 
-  /** Ciclo de cobro (la misma definición que el MRR: `subscriptionCycle`). */
+  /** Ciclo de cobro (el guardado; SEPA y Redsys, mensual). */
   private cycleOf(sub: SubRow): 'monthly' | 'yearly' {
-    return subscriptionCycle(sub);
+    return this.dueWithoutContext(sub, new Date(), null).cycle;
+  }
+
+  /**
+   * Deuda calculada sin cupón ni remesas (para el calendario, que no las
+   * carga). Lo de cobros y cuentas usa `computeDues`.
+   */
+  private dueWithoutContext(
+    sub: SubRow,
+    now: Date,
+    pricing: PlatformPricing | null,
+  ): SubscriptionDue {
+    return computeSubscriptionDue(
+      {
+        tenant: sub.tenant,
+        status: sub.status,
+        billingMode: sub.billingMode,
+        billingCycle: sub.billingCycle,
+        stripeSubscriptionId: sub.stripeSubscriptionId,
+        currentPeriodStart: sub.currentPeriodStart,
+        currentPeriodEnd: sub.currentPeriodEnd,
+        manualExtensionDays: sub.manualExtensionDays,
+        cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
+        cancelRequestedAt: sub.cancelRequestedAt,
+        plan: sub.plan,
+        addons: sub.tenant.subscriptionAddons.map((a) => ({
+          id: a.id,
+          name: a.addon.name,
+          priceMonthly: a.priceMonthly,
+          quantity: a.quantity,
+          billingMode: a.billingMode,
+          nextChargeAt: a.nextChargeAt,
+          suspendedAt: a.suspendedAt,
+          isSystem: a.addon.isSystem,
+        })),
+      },
+      now,
+      pricing ?? { includeVat: true, taxRate: 21 },
+    );
   }
 
   /** Cuota del plan al final del periodo (con los extras que van con ella). */
   private planCharge(sub: SubRow, pricing: PlatformPricing): AdminScheduledChargeDto {
-    const method = asMethod(sub.billingMode);
-    const yearly = this.cycleOf(sub) === 'yearly';
-    const planPrice = Number(yearly ? sub.plan.priceYearly : sub.plan.priceMonthly);
-    const lines = [
-      {
-        label: `Plan ${sub.plan.name}${yearly ? ' (anual)' : ''}`,
-        amount: amountToCharge(planPrice, pricing),
-      },
-    ];
-    for (const a of sub.tenant.subscriptionAddons) {
-      if (a.suspendedAt) continue;
-      // Los trasteros de más (extra de la plataforma) van siempre con la cuota,
-      // también pagando a mano.
-      const withPlan =
-        method === 'stripe'
-          ? a.billingMode === 'stripe'
-          : (method === 'sepa' || method === 'redsys' || a.addon.isSystem) &&
-            a.billingMode !== 'stripe';
-      if (!withPlan) continue;
-      lines.push({
-        label: a.quantity > 1 ? `${a.addon.name} × ${a.quantity}` : a.addon.name,
-        amount: amountToCharge(Number(a.priceMonthly) * a.quantity, pricing),
-      });
-    }
+    const due = this.dueWithoutContext(sub, new Date(), pricing);
     return {
       date: sub.currentPeriodEnd.toISOString(),
-      method,
-      lines,
-      total: round2(lines.reduce((s, l) => s + l.amount, 0)),
+      method: asMethod(sub.billingMode),
+      lines: due.periodLines,
+      total: due.periodGross,
     };
   }
 
   /** Extras que se cobran aparte (pago manual), con su propia fecha. */
   private separateAddonCharges(sub: SubRow, pricing: PlatformPricing): AdminScheduledChargeDto[] {
-    if (sub.billingMode === 'sepa' || sub.billingMode === 'redsys') return [];
-    return sub.tenant.subscriptionAddons
-      .filter(
-        (a) => !a.suspendedAt && !a.addon.isSystem && a.billingMode !== 'stripe' && a.nextChargeAt,
-      )
-      .map((a) => {
-        const amount = amountToCharge(Number(a.priceMonthly) * a.quantity, pricing);
-        return {
-          date: a.nextChargeAt!.toISOString(),
-          method: 'manual' as const,
-          lines: [{ label: a.addon.name, amount }],
-          total: amount,
-        };
-      });
+    return this.addonChargesOf(this.dueWithoutContext(sub, new Date(), pricing));
+  }
+
+  private addonChargesOf(due: SubscriptionDue): AdminScheduledChargeDto[] {
+    return due.addons
+      .filter((a) => a.nextChargeAt)
+      .map((a) => ({
+        date: a.nextChargeAt!.toISOString(),
+        method: 'manual' as const,
+        lines: [{ label: a.name, amount: a.monthly }],
+        total: a.monthly,
+        ...(a.overdue
+          ? { overduePeriods: a.overdue.periods, overdueAmount: a.overdue.amount }
+          : {}),
+      }));
   }
 
   // ------------------------------------------------------------- deuda
 
-  /** Deuda de la cuota: desde el fin del periodo, con el escalado automático. */
+  /** Deuda de la cuota con el escalado automático, para el panel. */
   private async overdueFor(
     subs: SubRow[],
-    pricing: PlatformPricing,
-    now: Date,
+    dues: Map<string, SubscriptionDue>,
   ): Promise<Map<string, AdminOverdueDto>> {
     const result = new Map<string, AdminOverdueDto>();
-    const late = subs.filter(
-      (s) =>
-        !s.tenant.billingExempt &&
-        s.tenant.status !== 'trial' &&
-        s.tenant.status !== 'cancelled' &&
-        (s.status === 'past_due' ||
-          (s.status === 'active' && s.billingMode !== 'stripe' && s.currentPeriodEnd < now)),
-    );
+    const late = subs.filter((s) => dues.get(s.tenantId)?.overdue);
     if (late.length === 0) return result;
     const ids = late.map((s) => s.tenantId);
-    const [settings, events, sepaItems] = await Promise.all([
+    const [settings, events] = await Promise.all([
       this.admin.platformDunningSettings.findFirst(),
       this.admin.platformDunningEvent.findMany({ where: { tenantId: { in: ids } } }),
-      this.admin.platformSepaRemittanceItem.findMany({
-        where: { tenantId: { in: ids } },
-        select: { tenantId: true, itemStatus: true, bouncedAt: true, periodCovered: true },
-        orderBy: { periodCovered: 'desc' },
-      }),
     ]);
     for (const s of late) {
-      // Mismo «desde» que el escalado de impagos (con Stripe, el inicio del
-      // periodo cuyo cobro falló).
-      const since = subscriptionDueDate(s);
-      const days = Math.max(0, Math.floor((now.getTime() - since.getTime()) / DAY));
+      const due = dues.get(s.tenantId)!;
+      const o = due.overdue!;
       const steps: AdminDunningStepDto[] = [];
       if (settings?.enabled) {
         const thresholds: [AdminDunningStepDto['step'], number][] = [
@@ -211,32 +192,32 @@ export class AdminBillingOpsService {
           steps.push({
             step,
             label: STEP_LABEL[step],
-            date: new Date(since.getTime() + d * DAY).toISOString(),
+            date: new Date(o.since.getTime() + d * DAY).toISOString(),
             doneAt: done?.sentAt.toISOString() ?? null,
           });
         }
       }
-      const items = sepaItems.filter((i) => i.tenantId === s.tenantId);
-      // Un plan gratuito sin extras no debe nada.
-      const periodAmount = this.planCharge(s, pricing).total;
-      if (periodAmount <= 0) continue;
-      // Debe una cuota por cada periodo vencido (un pago tardío extiende desde
-      // la fecha debida, así que paga uno a uno).
-      const periods = periodsOwed(
-        since,
-        now,
-        this.cycleOf(s) === 'yearly' ? 12 : 1,
-        s.billingMode === 'stripe' && !!s.stripeSubscriptionId,
-      );
       result.set(s.tenantId, {
-        since: since.toISOString(),
-        days,
-        amount: round2(periodAmount * periods),
-        periods,
-        periodAmount,
+        since: o.since.toISOString(),
+        days: o.days,
+        amount: o.amount,
+        periods: o.periods,
+        periodAmount: o.periodAmount,
+        periodGross: o.periodGross,
+        periodMonths: o.periodMonths,
+        installments: o.installments.map((i) => ({
+          date: i.date.toISOString(),
+          amount: i.amount,
+          inBank: i.inBank,
+        })),
+        pendingAmount: o.pendingAmount,
+        collecting: o.collecting,
+        coupon: due.coupon
+          ? { code: due.coupon.code, remainingPeriods: due.coupon.remainingPeriods }
+          : null,
         steps,
-        sepaBounced: items[0]?.itemStatus === 'bounced',
-        sepaInProgress: items.some((i) => i.itemStatus === 'pending'),
+        sepaBounced: o.sepaBounced,
+        sepaInProgress: o.collecting === 'sepa_bank' || o.installments.some((i) => i.inBank),
       });
     }
     return result;
@@ -252,13 +233,22 @@ export class AdminBillingOpsService {
     if (!tenant || tenant.deletedAt) {
       throw new NotFoundException({ code: 'tenant_not_found', message: 'Tenant no encontrado' });
     }
-    const [sub, pricing, payments, invoices, bounces, sepaPending] = await Promise.all([
+    const yearAgo = new Date(now.getTime() - 365 * DAY);
+    const [sub, payments, paid12m, invoices, bounces, sepaPending] = await Promise.all([
       this.admin.tenantSubscription.findUnique({ where: { tenantId }, include: SUB_INCLUDE }),
-      platformPricing(this.admin),
       this.admin.tenantSubscriptionPayment.findMany({
         where: { tenantId },
         orderBy: { createdAt: 'desc' },
         take: 40,
+      }),
+      // Pagado en 12 meses con todos los pagos (no solo los 40 que se enseñan).
+      this.admin.tenantSubscriptionPayment.aggregate({
+        where: {
+          tenantId,
+          status: { in: ['paid', 'refunded', 'partially_refunded'] },
+          paidAt: { gte: yearAgo },
+        },
+        _sum: { amount: true, refundedAmount: true },
       }),
       this.admin.platformInvoice.findMany({
         where: { tenantId },
@@ -284,14 +274,11 @@ export class AdminBillingOpsService {
       }),
     ]);
 
-    const charging =
-      !!sub &&
-      !tenant.billingExempt &&
-      tenant.status !== 'trial' &&
-      tenant.status !== 'cancelled' &&
-      sub.status !== 'cancelled' &&
-      sub.status !== 'expired';
-    const overdue = sub ? (await this.overdueFor([sub], pricing, now)).get(tenantId) : undefined;
+    const due = sub ? (await computeDues(this.admin, [sub], now)).dues.get(tenantId) : undefined;
+    const overdue =
+      sub && due
+        ? (await this.overdueFor([sub], new Map([[tenantId, due]]))).get(tenantId)
+        : undefined;
 
     const history: AdminAccountEventDto[] = [];
     for (const p of payments) {
@@ -309,7 +296,7 @@ export class AdminBillingOpsService {
           detail: [
             method,
             p.periodStart && p.periodEnd
-              ? `${p.periodStart.toISOString().slice(0, 10)} → ${p.periodEnd.toISOString().slice(0, 10)}`
+              ? `${madridDay(p.periodStart)} → ${madridDay(p.periodEnd)}`
               : null,
           ]
             .filter(Boolean)
@@ -356,29 +343,30 @@ export class AdminBillingOpsService {
     }
     history.sort((a, b) => b.date.localeCompare(a.date));
 
-    const yearAgo = now.getTime() - 365 * DAY;
-    // Neto de lo devuelto (también de los pagos devueltos en parte).
-    const paid12m = payments
-      .filter(
-        (p) =>
-          ['paid', 'refunded', 'partially_refunded'].includes(p.status) &&
-          p.paidAt &&
-          p.paidAt.getTime() >= yearAgo,
-      )
-      .reduce((s, p) => s + Number(p.amount) - Number(p.refundedAmount), 0);
+    const paidNet = Number(paid12m._sum.amount ?? 0) - Number(paid12m._sum.refundedAmount ?? 0);
 
     return {
       tenantStatus: tenant.status,
       subscriptionStatus: sub?.status ?? null,
       billingMode: sub ? asMethod(sub.billingMode) : null,
       billingExempt: tenant.billingExempt,
-      pricesIncludeVat: pricing.includeVat,
-      cycle: sub ? this.cycleOf(sub) : null,
+      pricesIncludeVat: (await platformPricing(this.admin)).includeVat,
+      cycle: due?.cycle ?? null,
       periodEnd: sub?.currentPeriodEnd.toISOString() ?? null,
-      nextCharge: charging && sub ? this.planCharge(sub, pricing) : null,
-      addonCharges: charging && sub ? this.separateAddonCharges(sub, pricing) : [],
+      nextCharge:
+        sub && due?.nextCharge
+          ? {
+              date: due.nextCharge.date.toISOString(),
+              method: asMethod(sub.billingMode),
+              lines: due.nextCharge.lines,
+              total: due.nextCharge.total,
+            }
+          : null,
+      addonCharges: due?.charging ? this.addonChargesOf(due) : [],
       overdue: overdue ?? null,
-      paid12m: round2(paid12m),
+      cancelAt: due?.cancelAt?.toISOString() ?? null,
+      cancelledDebt: cancelledDebtOf(sub),
+      paid12m: round2(paidNet),
       sepaInProgress: sepaPending > 0,
       history: history.slice(0, 40),
     };
@@ -394,13 +382,12 @@ export class AdminBillingOpsService {
     patch: SubscriptionStatePatch = {},
     now = new Date(),
   ): Promise<AdminSubscriptionStateDto> {
-    const [tenant, row, pricing] = await Promise.all([
+    const [tenant, row] = await Promise.all([
       this.admin.tenant.findUnique({
         where: { id: tenantId },
         select: { status: true, billingExempt: true, trialEndsAt: true, deletedAt: true },
       }),
       this.admin.tenantSubscription.findUnique({ where: { tenantId }, include: SUB_INCLUDE }),
-      platformPricing(this.admin),
     ]);
     if (!tenant) {
       throw new NotFoundException({ code: 'tenant_not_found', message: 'Tenant no encontrado' });
@@ -444,17 +431,9 @@ export class AdminBillingOpsService {
         billingExempt: exempt,
       },
     };
-    const charging =
-      !patch.noCharges &&
-      !exempt &&
-      tenantStatus !== 'trial' &&
-      tenantStatus !== 'cancelled' &&
-      sub.status !== 'cancelled' &&
-      sub.status !== 'expired';
-    const charge = charging ? this.planCharge(sub, pricing) : null;
-    const overdue = patch.noCharges
-      ? undefined
-      : (await this.overdueFor([sub], pricing, now)).get(tenantId);
+    const due = (await computeDues(this.admin, [sub], now)).dues.get(tenantId)!;
+    const charge = patch.noCharges ? null : due.nextCharge;
+    const overdue = patch.noCharges ? null : due.overdue;
     return {
       tenantStatus,
       subscriptionStatus: sub.status,
@@ -463,85 +442,122 @@ export class AdminBillingOpsService {
       billingExempt: exempt,
       trialEndsAt: trialEndsAt?.toISOString() ?? null,
       periodEnd: sub.currentPeriodEnd.toISOString(),
-      nextCharge: charge && charge.total > 0 ? { date: charge.date, amount: charge.total } : null,
-      debt: overdue ? { amount: overdue.amount, since: overdue.since } : null,
+      nextCharge:
+        charge && charge.total > 0
+          ? { date: charge.date.toISOString(), amount: charge.total }
+          : null,
+      debt: overdue ? { amount: overdue.amount, since: overdue.since.toISOString() } : null,
     };
   }
 
   // ------------------------------------------------------------- pendientes
 
   async receivables(now = new Date()): Promise<AdminReceivablesDto> {
-    const pricing = await platformPricing(this.admin);
-    const subs = await this.admin.tenantSubscription.findMany({
-      where: {
-        tenant: { deletedAt: null, billingExempt: false },
-        OR: [
-          { status: 'past_due' },
-          { status: 'active', billingMode: { not: 'stripe' }, currentPeriodEnd: { lt: now } },
-        ],
-      },
-      include: SUB_INCLUDE,
-    });
-    const overdue = await this.overdueFor(subs, pricing, now);
-    const items: AdminReceivableDto[] = [];
-    for (const s of subs) {
-      const o = overdue.get(s.tenantId);
-      if (!o) continue;
-      items.push({
-        tenantId: s.tenantId,
-        tenantName: s.tenant.name,
-        tenantStatus: s.tenant.status,
-        kind: 'subscription',
-        concept: `Cuota ${s.plan.name}`,
-        amount: o.amount,
-        method: asMethod(s.billingMode),
-        since: o.since,
-        days: o.days,
-        overdue: o,
-        tenantAddonId: null,
-      });
-    }
-    const addons = await this.admin.tenantSubscriptionAddon.findMany({
-      where: {
-        nextChargeAt: { lte: now },
-        suspendedAt: null,
-        billingMode: { not: 'stripe' },
-        // Los trasteros de más no se cobran aparte: van en la cuota.
-        addon: { isSystem: false },
-        tenant: {
-          deletedAt: null,
-          billingExempt: false,
-          // Con la cuota domiciliada o cobrada sola con tarjeta, los extras van
-          // en el mismo cargo.
-          NOT: { subscription: { billingMode: { in: ['sepa', 'redsys'] } } },
+    const [subs, addonSubs, cancelled] = await Promise.all([
+      this.admin.tenantSubscription.findMany({ where: maybeOwingWhere(now), include: SUB_INCLUDE }),
+      // Suscripciones con algún extra aparte vencido (pago a mano o Stripe).
+      this.admin.tenantSubscription.findMany({
+        where: {
+          billingMode: { notIn: ['sepa', 'redsys'] },
+          tenant: {
+            deletedAt: null,
+            billingExempt: false,
+            status: { notIn: ['trial', 'cancelled'] },
+            subscriptionAddons: {
+              some: {
+                nextChargeAt: { lte: now },
+                suspendedAt: null,
+                billingMode: { not: 'stripe' },
+                addon: { isSystem: false },
+              },
+            },
+          },
         },
-      },
-      include: {
-        addon: { select: { name: true } },
-        tenant: { select: { name: true, status: true } },
-      },
-    });
-    for (const a of addons) {
-      const since = a.nextChargeAt!;
-      items.push({
-        tenantId: a.tenantId,
-        tenantName: a.tenant.name,
-        tenantStatus: a.tenant.status,
-        kind: 'addon',
-        concept: `Extra ${a.addon.name}`,
-        amount: amountToCharge(Number(a.priceMonthly) * a.quantity, pricing),
-        method: 'manual',
-        since: since.toISOString(),
-        days: Math.max(0, Math.floor((now.getTime() - since.getTime()) / DAY)),
-        overdue: null,
-        tenantAddonId: a.id,
-      });
+        include: SUB_INCLUDE,
+      }),
+      // Bajas con deuda (anotada al darse de baja).
+      this.admin.tenantSubscription.findMany({
+        where: {
+          cancelledDebtAmount: { gt: 0 },
+          tenant: { deletedAt: null, billingExempt: false, status: 'cancelled' },
+        },
+        include: { tenant: { select: { name: true, churnReason: true, canceledAt: true } } },
+      }),
+    ]);
+    const byTenant = new Map<string, SubRow>();
+    for (const s of [...subs, ...addonSubs]) byTenant.set(s.tenantId, s);
+    const rows = [...byTenant.values()];
+    const { dues } = await computeDues(this.admin, rows, now);
+    const overdue = await this.overdueFor(rows, dues);
+    const items: AdminReceivableDto[] = [];
+    for (const s of rows) {
+      const due = dues.get(s.tenantId)!;
+      const cancelAt = due.cancelAt?.toISOString() ?? null;
+      const o = overdue.get(s.tenantId);
+      if (o) {
+        items.push({
+          tenantId: s.tenantId,
+          tenantName: s.tenant.name,
+          tenantStatus: s.tenant.status,
+          kind: 'subscription',
+          concept: `Cuota ${s.plan.name}${due.cycle === 'yearly' ? ' (anual)' : ''}`,
+          amount: o.amount,
+          method: asMethod(s.billingMode),
+          since: o.since,
+          days: o.days,
+          overdue: o,
+          tenantAddonId: null,
+          periods: o.periods,
+          cancelAt,
+        });
+      }
+      for (const a of due.addons) {
+        if (!a.overdue) continue;
+        items.push({
+          tenantId: s.tenantId,
+          tenantName: s.tenant.name,
+          tenantStatus: s.tenant.status,
+          kind: 'addon',
+          concept: `Extra ${a.name}`,
+          amount: a.overdue.amount,
+          method: 'manual',
+          since: a.overdue.since.toISOString(),
+          days: a.overdue.days,
+          overdue: null,
+          tenantAddonId: a.id,
+          periods: a.overdue.periods,
+          cancelAt,
+        });
+      }
     }
     items.sort((a, b) => b.days - a.days || b.amount - a.amount);
-    // Lo que ya va en una remesa SEPA está en el banco: se lista, pero no
-    // cuenta como pendiente (se cobrará al confirmar la remesa).
-    const pending = items.filter((i) => !i.overdue?.sepaInProgress);
-    return { total: round2(pending.reduce((s, i) => s + i.amount, 0)), items };
+    // Solo es impago lo que no está en el banco, no espera la remesa con el
+    // mandato firmado ni se está cobrando ya con la tarjeta guardada.
+    const total = items.reduce(
+      (s, i) => s + (i.kind === 'subscription' ? (i.overdue?.pendingAmount ?? 0) : i.amount),
+      0,
+    );
+    const cancelledWithDebt: AdminCancelledDebtorDto[] = cancelled
+      .map((c) => {
+        const debt = cancelledDebtOf(c);
+        return debt
+          ? {
+              tenantId: c.tenantId,
+              tenantName: c.tenant.name,
+              churnReason: c.tenant.churnReason,
+              canceledAt: c.tenant.canceledAt?.toISOString() ?? null,
+              debt,
+            }
+          : null;
+      })
+      .filter((c): c is AdminCancelledDebtorDto => c !== null)
+      .sort((a, b) => b.debt.amount - a.debt.amount);
+    return {
+      total: round2(total),
+      items,
+      cancelledWithDebt,
+      cancelledDebtTotal: round2(cancelledWithDebt.reduce((s, c) => s + c.debt.amount, 0)),
+    };
   }
 
   // ------------------------------------------------------------- calendario
@@ -809,4 +825,32 @@ export class AdminBillingOpsService {
       cardIssues,
     };
   }
+}
+
+/** Día en hora de España («2026-11-30»). */
+function madridDay(d: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Madrid',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+}
+
+/** Deuda anotada al darse de baja (null si se fue sin deber). */
+function cancelledDebtOf(
+  sub: {
+    cancelledDebtAmount: unknown;
+    cancelledDebtPeriods: number | null;
+    cancelledDebtSince: Date | null;
+    currentPeriodEnd: Date;
+  } | null,
+): AdminTenantAccountDto['cancelledDebt'] {
+  const amount = Number(sub?.cancelledDebtAmount ?? 0);
+  if (!sub || !(amount > 0)) return null;
+  return {
+    amount: round2(amount),
+    periods: sub.cancelledDebtPeriods ?? 1,
+    since: (sub.cancelledDebtSince ?? sub.currentPeriodEnd).toISOString(),
+  };
 }

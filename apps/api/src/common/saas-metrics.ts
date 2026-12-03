@@ -1,3 +1,4 @@
+import { effectiveCycle } from '../modules/billing-saas/platform-due';
 import { platformPricing, type PlatformPricing } from '../modules/billing-saas/platform-pricing';
 
 import { todayInTimezone, zonedMonthStart } from './format';
@@ -23,7 +24,6 @@ import type { Prisma } from '@storageos/database';
  * Las cuentas exentas (`billingExempt`) quedan fuera de todo.
  */
 
-const DAY = 86_400_000;
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 /** Zona de los cortes de mes de las métricas de la plataforma. */
@@ -196,19 +196,16 @@ export const OWN_KEY_AI_FEATURES = ['whatsapp_own'];
 // --- MRR de un tenant ---------------------------------------------------------
 
 /**
- * Ciclo de una suscripción: un periodo de más de 200 días es anual. La remesa
- * SEPA y el cobro automático de Redsys cobran siempre la cuota mensual, aunque
- * el último periodo pagado fuera de un año (p. ej. un pago a mano de 12 meses
- * antes de domiciliar).
+ * Ciclo de una suscripción: el guardado (`billing_cycle`). La remesa SEPA y el
+ * cobro automático de Redsys cobran siempre la cuota mensual. Antes se deducía
+ * de la duración del periodo, y con pago a mano el periodo «duraba» desde el
+ * alta: a los seis pagos mensuales pasaba a anual.
  */
 export function subscriptionCycle(sub: {
   billingMode: string;
-  currentPeriodStart: Date;
-  currentPeriodEnd: Date;
+  billingCycle?: string | null;
 }): 'monthly' | 'yearly' {
-  if (sub.billingMode === 'sepa' || sub.billingMode === 'redsys') return 'monthly';
-  const len = sub.currentPeriodEnd.getTime() - sub.currentPeriodStart.getTime();
-  return len > 200 * DAY ? 'yearly' : 'monthly';
+  return effectiveCycle(sub);
 }
 
 /** Precio sin IVA de un precio de lista de la plataforma. */
@@ -223,8 +220,7 @@ export function chargedWithoutVat(amount: number, pricing: PlatformPricing): num
 
 export interface MrrSubscriptionInput {
   billingMode: string;
-  currentPeriodStart: Date;
-  currentPeriodEnd: Date;
+  billingCycle: string;
   plan: { priceMonthly: unknown; priceYearly: unknown };
 }
 
@@ -347,6 +343,7 @@ export const MRR_SUBSCRIPTION_SELECT = {
   status: true,
   billingMode: true,
   currentPeriodStart: true,
+  billingCycle: true,
   currentPeriodEnd: true,
   plan: { select: { slug: true, name: true, priceMonthly: true, priceYearly: true } },
 } satisfies Prisma.TenantSubscriptionSelect;

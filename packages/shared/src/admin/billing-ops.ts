@@ -17,6 +17,31 @@ export interface AdminScheduledChargeDto {
   method: AdminChargeMethod;
   lines: AdminChargeLineDto[];
   total: number;
+  /** Extras aparte: meses vencidos sin cobrar y lo que suman (si los hay). */
+  overduePeriods?: number;
+  overdueAmount?: number;
+}
+
+/**
+ * Cómo se está cobrando lo vencido (si se está cobrando):
+ *  - `sepa_bank`: el adeudo está en una remesa sin confirmar.
+ *  - `sepa_awaiting_remittance`: domiciliada con el mandato firmado y la remesa
+ *    de ese periodo aún sin presentar: no es impago.
+ *  - `redsys_charging`: cobro con la tarjeta guardada sin respuesta.
+ *  - `redsys_retrying`: a la tarjeta guardada le quedan intentos.
+ */
+export type AdminDueCollecting =
+  | 'sepa_bank'
+  | 'sepa_awaiting_remittance'
+  | 'redsys_charging'
+  | 'redsys_retrying';
+
+/** Una cuota vencida sin pagar. */
+export interface AdminDueInstallmentDto {
+  date: string;
+  amount: number;
+  /** Su adeudo SEPA está en el banco. */
+  inBank: boolean;
 }
 
 export interface AdminDunningStepDto {
@@ -36,14 +61,33 @@ export interface AdminOverdueDto {
   amount: number;
   /** Cuotas vencidas sin pagar (1 si solo debe la última). */
   periods: number;
-  /** Importe de una cuota. */
+  /** Importe de una cuota (la primera vencida, con el cupón si le toca). */
   periodAmount: number;
+  /** Importe de una cuota sin cupón (precio de lista con IVA si toca). */
+  periodGross: number;
+  /** Meses que cubre cada cuota (12 en la anual). */
+  periodMonths: number;
+  /** Cada cuota vencida con su fecha e importe. */
+  installments: AdminDueInstallmentDto[];
+  /** Lo que es impago: sin lo que está en el banco ni lo que se está cobrando. */
+  pendingAmount: number;
+  /** Cómo se está cobrando (null si no se está cobrando). */
+  collecting: AdminDueCollecting | null;
+  /** Cupón vigente que descuenta sus cuotas (el pago a mano lo propone). */
+  coupon: { code: string; remainingPeriods: number | null } | null;
   /** Pasos del escalado automático (vacío si está apagado). */
   steps: AdminDunningStepDto[];
   /** El último adeudo SEPA se devolvió. */
   sepaBounced: boolean;
   /** Hay un adeudo SEPA en el banco: no se recuerda ni se suspende mientras tanto. */
   sepaInProgress: boolean;
+}
+
+/** Deuda que tenía al darse de baja (baja por impago). */
+export interface AdminCancelledDebtDto {
+  amount: number;
+  periods: number;
+  since: string;
 }
 
 export type AdminAccountEventKind =
@@ -78,6 +122,10 @@ export interface AdminTenantAccountDto {
   /** Extras que se cobran aparte, con su fecha. */
   addonCharges: AdminScheduledChargeDto[];
   overdue: AdminOverdueDto | null;
+  /** Baja pedida, programada o al acabar el periodo de Stripe. */
+  cancelAt: string | null;
+  /** Se dio de baja debiendo: lo que debía (queda anotado). */
+  cancelledDebt: AdminCancelledDebtDto | null;
   /** Pagado en los últimos 12 meses (neto de devoluciones). */
   paid12m: number;
   /** Hay un adeudo SEPA de la cuota enviado al banco y sin confirmar. */
@@ -102,11 +150,28 @@ export interface AdminReceivableDto {
   overdue: AdminOverdueDto | null;
   /** Extra cobrado aparte (para «Cobrar»). */
   tenantAddonId: string | null;
+  /** Meses (extras) o cuotas vencidas. */
+  periods?: number;
+  /** Pide la baja o la tiene programada: la fecha. */
+  cancelAt?: string | null;
+}
+
+/** Un tenant que se dio de baja debiendo (`GET /admin/billing/receivables`). */
+export interface AdminCancelledDebtorDto {
+  tenantId: string;
+  tenantName: string;
+  churnReason: string | null;
+  canceledAt: string | null;
+  debt: AdminCancelledDebtDto;
 }
 
 export interface AdminReceivablesDto {
+  /** Impago: sin lo que está en el banco, lo que espera remesa ni lo que se cobra ya. */
   total: number;
   items: AdminReceivableDto[];
+  /** Bajas con deuda: no cuentan en el total. */
+  cancelledWithDebt: AdminCancelledDebtorDto[];
+  cancelledDebtTotal: number;
 }
 
 /** Un cargo del calendario (`GET /admin/billing/calendar`). */

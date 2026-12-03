@@ -16,9 +16,10 @@ import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { EmailService } from '../../email/email.service';
 import { buildPain008, type Pain008Transaction } from '../../sepa/sepa-pain008';
 import { BillingSaasService } from '../billing-saas.service';
+import { chargeForPeriods } from '../platform-due';
 import { PlatformDunningService } from '../platform-dunning.service';
-import { amountToCharge, platformPricing } from '../platform-pricing';
 import { SaasAddonsService } from '../saas-addons.service';
+import { subscriptionDueOf } from '../subscription-due.loader';
 
 import type { Prisma } from '@storageos/database';
 import type {
@@ -64,6 +65,8 @@ interface EligibleCandidate {
   tenantName: string;
   periodCovered: Date;
   amount: number;
+  /** Cupón vigente aplicado (su uso se anota al confirmar). */
+  coupon: { couponId: string; discount: number } | null;
   mandate: MandateRow;
   /** Adeudos ya devueltos de este periodo: el reintento lleva otro EndToEndId. */
   retries: number;
@@ -125,19 +128,26 @@ export class PlatformSepaRemittanceService {
   }
 
   /**
-   * Importe a domiciliar: plan + add-ons NO suspendidos y NO ya cobrados por
-   * su propio subscription item de Stripe (evita el doble cobro — un add-on
-   * en billingMode='stripe' se cobra aparte, no aquí).
+   * Importe a domiciliar: la cuota mensual con la definición única de la deuda
+   * (plan + extras no suspendidos que no van por Stripe + trasteros de más, con
+   * IVA si los precios son +IVA y el cupón vigente en las cuotas que le queden;
+   * antes se domiciliaba el precio de lista). Los trasteros de más se cuentan
+   * al preparar la remesa.
    */
-  private async eligibleAmount(tenantId: string): Promise<number> {
-    // Trasteros de más (plan por trastero), contados al preparar la remesa.
+  private async eligibleAmount(
+    tenantId: string,
+  ): Promise<{ amount: number; coupon: EligibleCandidate['coupon'] }> {
     await this.saasAddons.syncExtraUnits(tenantId);
-    const summary = await this.saasAddons.billingSummary(tenantId);
-    const nonStripeAddons = summary.addons
-      .filter((a) => !a.suspended && a.billingMode !== 'stripe')
-      .reduce((s, a) => s + a.lineTotal, 0);
-    // Con precios +IVA se domicilia el precio más el IVA.
-    return amountToCharge(summary.planMonthly + nonStripeAddons, await platformPricing(this.admin));
+    const due = await subscriptionDueOf(this.admin, tenantId, new Date(), { forceMonthly: true });
+    if (!due) return { amount: 0, coupon: null };
+    const charge = chargeForPeriods(due, 1);
+    return {
+      amount: charge.total,
+      coupon:
+        due.coupon && charge.discount > 0
+          ? { couponId: due.coupon.couponId, discount: charge.discount }
+          : null,
+    };
   }
 
   private async eligible(): Promise<{
@@ -221,7 +231,7 @@ export class PlatformSepaRemittanceService {
       const periodCovered = toDateOnly(sub.currentPeriodEnd);
       const key = keyOf(sub.tenantId, periodCovered);
       if (blockedKey.has(key)) continue;
-      const amount = await this.eligibleAmount(sub.tenantId);
+      const { amount, coupon } = await this.eligibleAmount(sub.tenantId);
       if (amount <= 0) continue;
       candidates.push({
         tenantId: sub.tenantId,
@@ -229,6 +239,7 @@ export class PlatformSepaRemittanceService {
         tenantName: sub.tenant.name,
         periodCovered,
         amount,
+        coupon,
         mandate,
         retries: bouncedByKey.get(key) ?? 0,
       });
@@ -326,6 +337,9 @@ export class PlatformSepaRemittanceService {
             sequenceType: c.mandate.sequenceType,
             endToEndId: platformEndToEndId(c.tenantSlug, c.periodCovered, c.retries),
             periodCovered: c.periodCovered,
+            ...(c.coupon
+              ? { couponId: c.coupon.couponId, couponDiscountCents: toCents(c.coupon.discount) }
+              : {}),
           },
         });
         committed.push({ c, itemId: item.id });
@@ -660,6 +674,15 @@ export class PlatformSepaRemittanceService {
             durationMonths: 1,
             extendsPeriod: true,
             description: `Remesa SEPA plataforma ${remittance.name} · ${item.endToEndId}`,
+            ...(item.couponId && item.couponDiscountCents
+              ? {
+                  appliedCoupon: {
+                    couponId: item.couponId,
+                    discount: item.couponDiscountCents / 100,
+                    periods: 1,
+                  },
+                }
+              : {}),
           }));
         await this.admin.platformSepaRemittanceItem.updateMany({
           where: { id: item.id, itemStatus: 'pending' },

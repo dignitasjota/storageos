@@ -532,7 +532,7 @@ export const CreateManualSaasPaymentSchema = z.object({
    * registra el ingreso SIN tocar el periodo.
    */
   extendsPeriod: z.boolean().default(true),
-  /** Fecha del cobro (ISO). Por defecto, ahora. */
+  /** Fecha del cobro (ISO). Por defecto, ahora. No puede ser futura. */
   paidAt: z.string().datetime().optional(),
   description: z.string().trim().max(500).optional(),
   /**
@@ -541,6 +541,17 @@ export const CreateManualSaasPaymentSchema = z.object({
    * lo registra en el pago e incrementa el uso del cupón.
    */
   couponCode: z.string().trim().min(1).max(60).optional(),
+  /**
+   * Ciclo de la cuota desde este pago (mensual o anual). Sin valor, se queda
+   * el que tenga (y un pago de 12 meses al precio anual lo pasa a anual).
+   */
+  billingCycle: z.enum(['monthly', 'yearly']).optional(),
+  /**
+   * Con la cuota en Stripe: la suscripción de Stripe se cancela, pasa a pago a
+   * mano y el pago salda la cuota que debía (antes el pago se apuntaba y la
+   * deuda seguía).
+   */
+  switchToManual: z.boolean().optional(),
 });
 export type CreateManualSaasPaymentInput = z.infer<typeof CreateManualSaasPaymentSchema>;
 
