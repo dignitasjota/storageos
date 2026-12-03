@@ -40,6 +40,8 @@ function withFallback(tx: TxMock): TxMock {
   return new Proxy(tx, {
     get(target, prop: string) {
       if (prop in target) return target[prop as keyof TxMock];
+      // SQL crudo (la retención de la prueba del mandato SEPA).
+      if (prop === '$executeRaw') return jest.fn().mockResolvedValue(0);
       if (!extra.has(prop)) {
         extra.set(prop, {
           findMany: jest.fn().mockResolvedValue([]),

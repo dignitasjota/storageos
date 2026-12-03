@@ -323,6 +323,29 @@ describe('Platform SEPA — revisión (e2e)', () => {
       preview.body.excluded.find((e: { tenantId: string }) => e.tenantId === t.tenantId),
     ).toMatchObject({ reason: 'excluded_after_bounces' });
 
+    // Sin adeudo en el banco, puede pagar lo impagado con tarjeta (pago suelto,
+    // sin guardar la tarjeta: la cuota la sigue cobrando la remesa).
+    await http()
+      .put('/admin/platform-redsys/settings')
+      .set(admin())
+      .send({
+        merchantCode: '999008881',
+        terminal: '1',
+        secretKey: 'sq7HjrUOBfKmC576ILgskD5srU870gJ7',
+        environment: 'test',
+        enabled: true,
+        cardOnFileEnabled: true,
+      })
+      .expect(200);
+    const card = await http()
+      .get('/settings/saas-billing/redsys')
+      .set({ Authorization: `Bearer ${t.accessToken}` });
+    expect(card.status).toBe(200);
+    expect(card.body).toMatchObject({ available: true, sepaArrears: true });
+    expect(card.body.cardOnFileAvailable).toBe(false);
+    expect(card.body.maxMonths).toBe(due!.overdue!.installments.length);
+    await db.platformRedsysSettings.deleteMany({});
+
     await http()
       .post(`/admin/platform-sepa/tenants/${t.tenantId}/reinclude`)
       .set(support())

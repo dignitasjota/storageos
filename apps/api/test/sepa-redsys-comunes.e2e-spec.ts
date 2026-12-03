@@ -57,7 +57,7 @@ describe('Comunes de SEPA y Redsys (e2e)', () => {
       .send({
         creditorName: 'TrasterOS SL',
         ...PLATFORM_CREDITOR_ADDRESS,
-        creditorId: 'ES98ZZZ12345678',
+        creditorId: 'ES23ZZZ47690558N',
         creditorIban: IBAN,
         creditorBic: 'BBVAESMMXXX',
         enabled: true,

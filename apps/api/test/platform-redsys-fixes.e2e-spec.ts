@@ -405,7 +405,9 @@ describe('TPV Redsys de la plataforma: arreglos (e2e)', () => {
         tenantId: owner.tenantId,
         addonId: addon.id,
         priceMonthly: 15,
-        nextChargeAt: new Date(Date.now() + 40 * DAY),
+        // Contratado en la prueba: su primer cobro lo pone el pago del plan (un
+        // extra ya pagado a mano por adelantado no entra hasta su fecha).
+        nextChargeAt: null,
       },
     });
     const opts = await http()
