@@ -28,6 +28,16 @@ const SUSPENDED_WRITABLE_ACTIONS: { method: string; path: RegExp }[] = [
   { method: 'POST', path: /^\/(?:v\d+\/)?invitations\/[^/]+\/revoke$/ },
 ];
 
+/**
+ * Un negocio dado de baja (`cancelled`, aún sin anonimizar) solo consulta: puede
+ * descargar sus datos, escribir a soporte, su propia cuenta, sus avisos y
+ * corregir sus datos fiscales (para una factura que se le deba emitir). No
+ * puede pagar ni volver a contratar por su cuenta: eso lo hace el equipo desde
+ * el panel admin (reactivar o registrar el pago de una deuda).
+ */
+const CANCELLED_WRITABLE_PATHS =
+  /^\/(?:v\d+\/)?(?:support\/(?:tickets|platform-messages)(?:\/|$)|me(?:\/|$)|auth\/|notifications(?:\/|$)|product-updates\/seen|platform-legal-pending(?:\/|$)|settings\/data-export$|settings\/saas-billing\/billing-details$)/;
+
 function writableWhenReadOnly(method: string, path: string): boolean {
   return (
     SUSPENDED_WRITABLE_PATHS.test(path) ||
@@ -35,7 +45,7 @@ function writableWhenReadOnly(method: string, path: string): boolean {
   );
 }
 
-type TenantState = 'alive' | 'suspended' | 'expired' | 'gone';
+type TenantState = 'alive' | 'suspended' | 'expired' | 'cancelled' | 'gone';
 
 /**
  * Revalida por request el estado del tenant del token de staff:
@@ -46,6 +56,9 @@ type TenantState = 'alive' | 'suspended' | 'expired' | 'gone';
  *   - suscripción vencida (`expired`: prueba o plan gratuito terminados sin
  *     pagar) → solo lectura igual que el suspendido, pero sus inquilinos y su
  *     web siguen funcionando; 403 `subscription_expired_read_only`;
+ *   - dado de baja (`cancelled`, sin anonimizar) → solo lectura sin poder
+ *     pagar: descargar sus datos, soporte y su cuenta; 403
+ *     `tenant_cancelled_read_only`;
  *   - suspendido (impago de la suscripción o a mano) → **solo lectura**: puede
  *     verlo todo, pagar y reactivarse (pay-to-reactivate), pero cualquier otra
  *     escritura da 403 `tenant_suspended_read_only`. Sus inquilinos tampoco
@@ -78,6 +91,16 @@ export class TenantStatusGuard implements CanActivate {
         code: 'tenant_unavailable',
         message: 'La cuenta ya no está disponible',
       });
+    }
+    if (state === 'cancelled' && !SAFE_METHODS.has(request.method)) {
+      const path = (request.originalUrl ?? request.url ?? '').split('?')[0] ?? '';
+      if (!CANCELLED_WRITABLE_PATHS.test(path)) {
+        throw new ForbiddenException({
+          code: 'tenant_cancelled_read_only',
+          message:
+            'Tu cuenta está dada de baja: puedes consultar y descargar tus datos, pero no hacer cambios ni pagos. Si quieres volver o tienes algo pendiente de pago, escríbenos desde Soporte.',
+        });
+      }
     }
     if ((state === 'suspended' || state === 'expired') && !SAFE_METHODS.has(request.method)) {
       const path = (request.originalUrl ?? request.url ?? '').split('?')[0] ?? '';
@@ -115,10 +138,13 @@ export class TenantStatusGuard implements CanActivate {
         ? 'gone'
         : tenant.status === 'suspended'
           ? 'suspended'
-          : // Prueba (o plan gratuito) terminada sin pagar: solo lectura hasta que pague.
-            tenant.subscription?.status === 'expired' && !tenant.billingExempt
-            ? 'expired'
-            : 'alive';
+          : // Dado de baja (aún sin anonimizar): solo lectura y sin pagos.
+            tenant.status === 'cancelled'
+            ? 'cancelled'
+            : // Prueba (o plan gratuito) terminada sin pagar: solo lectura hasta que pague.
+              tenant.subscription?.status === 'expired' && !tenant.billingExempt
+              ? 'expired'
+              : 'alive';
     // Lo que bloquea se vuelve a mirar antes: al pagar se nota enseguida.
     const ttl = state === 'alive' ? TENANT_STATUS_TTL_MS : Math.min(TENANT_STATUS_TTL_MS, 10_000);
     this.cache.set(tenantId, { state, exp: now + ttl });

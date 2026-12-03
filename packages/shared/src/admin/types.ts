@@ -2088,6 +2088,11 @@ export interface TenantBillingStatusDto {
   heldAmount: number;
   /** Prueba o plan gratuito terminados sin pagar: el panel queda en solo lectura. */
   expired: boolean;
+  /**
+   * Cuenta dada de baja (sin anonimizar): el panel queda en solo lectura, puede
+   * descargar sus datos y escribir a soporte, pero no pagar.
+   */
+  cancelled: boolean;
   /** Hay algo pendiente de pagar (plan o algún add-on). */
   hasIssue: boolean;
   /**
