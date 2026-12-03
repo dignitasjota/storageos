@@ -8,6 +8,7 @@ import { PrismaAdminService } from '../src/modules/database/prisma-admin.service
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
+import { fakePlatformPdfBrowser } from './helpers/fake-pdf-browser';
 import { cleanupSuperAdmins, seedSuperAdmin } from './helpers/super-admin';
 import { cleanupTestTenants, enableVerifactu } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -105,6 +106,7 @@ describe('Facturas de suscripción: arreglos de la revisión (e2e)', () => {
     await cleanupTestTenants();
     app = await createTestApp();
     admin = app.get(PrismaAdminService);
+    fakePlatformPdfBrowser(app);
     const sa = await seedSuperAdmin('pinvrev');
     const login = await http()
       .post('/admin/auth/login')
