@@ -24,6 +24,7 @@ import {
 } from '@/lib/admin/hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
+import { formatEur } from '@/lib/format';
 
 type Form = {
   legalName: string;
@@ -224,7 +225,16 @@ export default function PlatformBillingPage() {
         </CardContent>
       </Card>
 
-      <AccountantExportCard />
+      {canEdit ? (
+        <AccountantExportCard />
+      ) : (
+        <Card>
+          <CardContent className="py-4 text-sm text-muted-foreground">
+            La exportación para la asesoría (facturas y cobros de la sociedad) solo la descarga el
+            rol superadmin.
+          </CardContent>
+        </Card>
+      )}
       <PlatformHoldedCard />
     </div>
   );
@@ -268,7 +278,7 @@ function periodRange(year: number, period: string): { from: string; to: string }
   return { from: `${year}-${pad(first)}-01`, to: `${year}-${pad(last)}-${pad(lastDay(last))}` };
 }
 
-const eur = (n: number) => n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+const eur = (n: number) => formatEur(n);
 
 /**
  * Exportación para la asesoría: facturas emitidas y cobros de la sociedad en un
