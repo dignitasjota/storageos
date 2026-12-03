@@ -309,6 +309,7 @@ export class AdminTodayService {
       paymentFailuresAll,
       inactiveAll,
       redsysUnanswered,
+      sepaRemittances,
     ] = await Promise.all([
       safe('addonCharges', () => this.addonChargesDue(now), []),
       safe('manualRenewalsDue', () => this.manualRenewalsDue(now), []),
@@ -352,6 +353,7 @@ export class AdminTodayService {
       safe('paymentFailures', () => this.extras.paymentFailures(now), []),
       safe('inactivePaying', () => this.extras.inactivePaying(now), []),
       safe('redsysUnanswered', () => this.extras.redsysUnanswered(now), []),
+      safe('sepaRemittances', () => this.extras.sepaRemittances(now), []),
     ]);
     const responseTargets = await targetsP;
     // Lo apartado por el equipo no sale hasta que venza, salvo que empeore:
@@ -464,6 +466,8 @@ export class AdminTodayService {
       inactivePaying: keep(inactiveAll, 'inactive', (t) => t.tenantId),
       // Sin «Apartar»: hay dinero que puede estar cobrado; se resuelve aquí.
       redsysUnanswered,
+      // Sin «Apartar»: se resuelve descargando el fichero o confirmando la remesa.
+      sepaRemittances,
     };
     // Lo que paga cada tenant: lo que hay en juego en cada fila.
     const monthly = await safe(

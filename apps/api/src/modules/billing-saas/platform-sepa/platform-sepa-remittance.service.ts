@@ -1,20 +1,29 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import {
+  isAutoPrepareDay,
   isSepaMandateExpired,
   isValidCreditorId,
   nextSepaBusinessDay,
   PLATFORM_SEPA_MAX_PERIODS_PER_DEBIT,
+  PLATFORM_SEPA_NOT_INCLUDED_LABELS,
+  platformSepaDebitBreakdown,
   requiredPrenoticeDays,
+  returnCodeLabel,
+  sepaMandateExpiresOn,
+  SepaReturnCodeEnum,
+  sepaUploadDeadline,
 } from '@storageos/shared';
 
 import { formatDateLong, formatEur, todayInTimezone } from '../../../common/format';
 import { toCents } from '../../../common/money';
 import { assertCollectionDate } from '../../../common/sepa-mandate/collection-date';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
+import { isRejectedStatus, parsePain002 } from '../../sepa/sepa-pain002';
 import { BillingSaasService } from '../billing-saas.service';
 import { addMonthsUtc, chargeForPeriods } from '../platform-due';
 import { PlatformDunningService } from '../platform-dunning.service';
 import { promisePausesOn } from '../platform-payment-promises.service';
+import { platformPricing } from '../platform-pricing';
 import { SaasAddonsService } from '../saas-addons.service';
 import { subscriptionDueOf } from '../subscription-due.loader';
 
@@ -28,9 +37,17 @@ import type { Prisma } from '@storageos/database';
 import type {
   ConfirmPlatformSepaRemittanceInput,
   CreatePlatformSepaRemittanceInput,
+  PlatformSepaBankAction,
+  PlatformSepaBankResponsePreviewDto,
+  PlatformSepaBankResponseResultDto,
+  PlatformSepaBankResponseRowDto,
+  PlatformSepaDebitBreakdownDto,
+  PlatformSepaDebitLineDto,
   PlatformSepaEligibleTenantDto,
   PlatformSepaExcludedReason,
   PlatformSepaInstallmentDto,
+  PlatformSepaNextDebitDto,
+  PlatformSepaNotIncludedDto,
   PlatformSepaRemittanceDto,
   PlatformSepaRemittanceItemDto,
   PlatformSepaRemittancePreviewDto,
@@ -79,6 +96,13 @@ interface EligibleCandidate {
   retries: number;
   /** Estaba en solo lectura (una devolución lo devuelve ahí). */
   fromReadOnly: boolean;
+  /** Para el desglose: conceptos de una cuota, importe sin cupón y cupón. */
+  periodLines: PlatformSepaDebitLineDto[];
+  gross: number;
+  discount: number;
+  couponCode: string | null;
+  /** Motivo de la última devolución (en un reintento). */
+  lastBounceReason: string | null;
 }
 
 interface Eligibility {
@@ -90,7 +114,21 @@ interface Eligibility {
     expiredMandate?: boolean;
   }[];
   excluded: { tenantId: string; tenantName: string; reason: PlatformSepaExcludedReason }[];
+  /** Todos los que no entran, con su detalle legible. */
+  notIncluded: PlatformSepaNotIncludedDto[];
 }
+
+type DebitInfo = Pick<
+  EligibleCandidate,
+  | 'amount'
+  | 'periods'
+  | 'installments'
+  | 'coupon'
+  | 'periodLines'
+  | 'gross'
+  | 'discount'
+  | 'couponCode'
+>;
 
 /**
  * EndToEndId del adeudo (máx. 35 caracteres SEPA): slug, las últimas cifras
@@ -196,10 +234,21 @@ export class PlatformSepaRemittanceService {
     tenantId: string,
     periodCovered: Date,
     write: boolean,
-  ): Promise<Pick<EligibleCandidate, 'amount' | 'periods' | 'installments' | 'coupon'>> {
+  ): Promise<DebitInfo> {
     if (write) await this.saasAddons.syncExtraUnits(tenantId);
     const due = await subscriptionDueOf(this.admin, tenantId, new Date(), { forceMonthly: true });
-    if (!due) return { amount: 0, periods: 1, installments: [], coupon: null };
+    if (!due) {
+      return {
+        amount: 0,
+        periods: 1,
+        installments: [],
+        coupon: null,
+        periodLines: [],
+        gross: 0,
+        discount: 0,
+        couponCode: null,
+      };
+    }
     const owed = (due.overdue?.installments ?? []).filter((i) => !i.inBank);
     const periods = Math.max(1, Math.min(PLATFORM_SEPA_MAX_PERIODS_PER_DEBIT, owed.length));
     const charge = chargeForPeriods(due, periods);
@@ -215,6 +264,10 @@ export class PlatformSepaRemittanceService {
       amount: charge.total,
       periods,
       installments,
+      periodLines: due.periodLines.map((l) => ({ label: l.label, amount: l.amount })),
+      gross: charge.gross,
+      discount: charge.discount,
+      couponCode: due.coupon?.code ?? null,
       coupon:
         due.coupon && charge.discount > 0
           ? {
@@ -246,17 +299,22 @@ export class PlatformSepaRemittanceService {
           { status: { in: ['active', 'past_due'] }, currentPeriodEnd: { lte: graceDate } },
           { status: 'expired' },
         ],
-        // Una cuenta exenta no paga y una anonimizada o dada de baja ya no es
-        // cliente: no se les domicilia aunque sigan en modo SEPA.
-        tenant: { deletedAt: null, billingExempt: false, status: { not: 'cancelled' } },
+        tenant: { deletedAt: null },
       },
       include: {
         tenant: {
-          select: { id: true, slug: true, name: true, status: true, cancelScheduledAt: true },
+          select: {
+            id: true,
+            slug: true,
+            name: true,
+            status: true,
+            cancelScheduledAt: true,
+            billingExempt: true,
+          },
         },
       },
     });
-    const out: Eligibility = { candidates: [], withoutMandate: [], excluded: [] };
+    const out: Eligibility = { candidates: [], withoutMandate: [], excluded: [], notIncluded: [] };
     if (subs.length === 0) return out;
 
     const tenantIds = subs.map((s) => s.tenantId);
@@ -267,7 +325,16 @@ export class PlatformSepaRemittanceService {
       }),
       this.admin.platformSepaRemittanceItem.findMany({
         where: { tenantId: { in: tenantIds } },
-        select: { tenantId: true, periodCovered: true, itemStatus: true },
+        select: {
+          id: true,
+          tenantId: true,
+          periodCovered: true,
+          itemStatus: true,
+          bounceReason: true,
+          returnCode: true,
+          remittance: { select: { name: true, collectionDate: true, status: true } },
+        },
+        orderBy: { id: 'asc' },
       }),
       this.admin.platformPaymentPromise.findMany({
         where: { tenantId: { in: tenantIds }, endedAt: null },
@@ -276,23 +343,52 @@ export class PlatformSepaRemittanceService {
     ]);
     const mandateByTenant = new Map(mandates.map((m) => [m.tenantId, m]));
     const keyOf = (tenantId: string, d: Date) => `${tenantId}:${iso(d)}`;
+    const pendingByTenant = new Map(
+      existingItems
+        .filter((i) => i.itemStatus === 'pending' && i.remittance.status === 'generated')
+        .map((i) => [i.tenantId, i]),
+    );
+    // Los pendientes de una remesa ya confirmada (confirmación a medias) también bloquean.
     const pendingTenants = new Set(
       existingItems.filter((i) => i.itemStatus === 'pending').map((i) => i.tenantId),
     );
     // Adeudos anteriores de la misma clave (cobrados o devueltos): el siguiente
     // lleva -R<n> para que su identificador no se repita.
     const previousByKey = new Map<string, number>();
+    const lastBounceByKey = new Map<string, string>();
     for (const i of existingItems) {
       if (i.itemStatus !== 'bounced' && i.itemStatus !== 'collected') continue;
       const k = keyOf(i.tenantId, i.periodCovered);
       previousByKey.set(k, (previousByKey.get(k) ?? 0) + 1);
+      if (i.itemStatus === 'bounced') {
+        lastBounceByKey.set(
+          k,
+          returnCodeLabel(i.returnCode) ?? i.bounceReason ?? 'Devuelto por el banco',
+        );
+      }
     }
-    const promising = new Set(
-      promises.filter((p) => promisePausesOn(p.until, now)).map((p) => p.tenantId),
+    const promiseUntil = new Map(
+      promises.filter((p) => promisePausesOn(p.until, now)).map((p) => [p.tenantId, p.until]),
     );
+    const longDate = (d: Date) => formatDateLong(new Date(`${iso(d)}T12:00:00Z`));
+    const notInclude = (
+      base: { tenantId: string; tenantName: string },
+      reason: PlatformSepaNotIncludedDto['reason'],
+      detail: string | null = null,
+    ) => out.notIncluded.push({ ...base, reason, detail });
 
     for (const sub of subs) {
       const base = { tenantId: sub.tenantId, tenantName: sub.tenant.name };
+      // Una cuenta exenta no paga y una dada de baja ya no es cliente: no se les
+      // domicilia aunque sigan en modo SEPA (solo se enseñan en la vista previa).
+      if (sub.tenant.status === 'cancelled' || sub.status === 'cancelled') {
+        notInclude(base, 'tenant_cancelled', 'Sigue en domiciliación: pásalo a pago manual.');
+        continue;
+      }
+      if (sub.tenant.billingExempt) {
+        notInclude(base, 'exempt');
+        continue;
+      }
       const mandate = mandateByTenant.get(sub.tenantId);
       const mandateExpired =
         !!mandate &&
@@ -308,6 +404,22 @@ export class PlatformSepaRemittanceService {
           ...(mandate && mandate.signatureStatus === 'pending' ? { pendingSignature: true } : {}),
           ...(mandateExpired ? { expiredMandate: true } : {}),
         });
+        if (!mandate)
+          notInclude(base, 'no_mandate', 'Puede firmarlo desde Configuración → Suscripción.');
+        else if (mandateExpired) {
+          notInclude(
+            base,
+            'mandate_expired',
+            `Caducó el ${formatDateLong(
+              new Date(
+                `${sepaMandateExpiresOn(
+                  mandate.lastCollectedAt ? iso(mandate.lastCollectedAt) : null,
+                  iso(mandate.signedAt),
+                )}T12:00:00Z`,
+              ),
+            )}: tiene que firmar otro.`,
+          );
+        } else notInclude(base, 'mandate_unsigned');
         continue;
       }
       // En solo lectura el mes que paga empieza hoy (como el pago con tarjeta).
@@ -319,22 +431,38 @@ export class PlatformSepaRemittanceService {
         sub.tenant.cancelScheduledAt ??
         (sub.cancelRequestedAt || sub.cancelAtPeriodEnd ? sub.currentPeriodEnd : null);
       let reason: PlatformSepaExcludedReason | null = null;
-      if (pendingTenants.has(sub.tenantId)) reason = 'in_other_remittance';
-      else if (sub.tenant.status === 'suspended') reason = 'suspended';
-      else if (sub.sepaExcludedAt) reason = 'excluded_after_bounces';
-      else if (promising.has(sub.tenantId)) reason = 'payment_promise';
-      else if (cancelAt && cancelAt.getTime() <= sub.currentPeriodEnd.getTime())
+      let detail: string | null = null;
+      if (pendingTenants.has(sub.tenantId)) {
+        reason = 'in_other_remittance';
+        const p = pendingByTenant.get(sub.tenantId);
+        detail = p
+          ? `En «${p.remittance.name}», cobro el ${longDate(p.remittance.collectionDate)}.`
+          : null;
+      } else if (sub.tenant.status === 'suspended') reason = 'suspended';
+      else if (sub.sepaExcludedAt) {
+        reason = 'excluded_after_bounces';
+        detail = `${sub.sepaExcludedReason ?? 'Dos devoluciones seguidas'}: vuelve a incluirlo desde «Cuenta SEPA» cuando esté resuelto.`;
+      } else if (promiseUntil.has(sub.tenantId)) {
+        reason = 'payment_promise';
+        const until = promiseUntil.get(sub.tenantId);
+        detail = until ? `Hasta el ${longDate(until)}.` : null;
+      } else if (cancelAt && cancelAt.getTime() <= sub.currentPeriodEnd.getTime()) {
         reason = 'cancel_scheduled';
+        detail = `Baja el ${longDate(cancelAt)}.`;
+      }
       if (reason) {
         out.excluded.push({ ...base, reason });
+        notInclude(base, reason, detail);
         continue;
       }
       const debit = await this.debitFor(sub.tenantId, periodCovered, write);
       if (debit.amount <= 0) {
         if (write) await this.settleFree(sub.tenantId, debit);
         out.excluded.push({ ...base, reason: 'zero_amount' });
+        notInclude(base, 'zero_amount', debit.couponCode ? `Cupón ${debit.couponCode}.` : null);
         continue;
       }
+      const key = keyOf(sub.tenantId, periodCovered);
       out.candidates.push({
         tenantId: sub.tenantId,
         tenantSlug: sub.tenant.slug,
@@ -342,11 +470,28 @@ export class PlatformSepaRemittanceService {
         periodCovered,
         ...debit,
         mandate,
-        retries: previousByKey.get(keyOf(sub.tenantId, periodCovered)) ?? 0,
+        retries: previousByKey.get(key) ?? 0,
         fromReadOnly: sub.status === 'expired',
+        lastBounceReason: lastBounceByKey.get(key) ?? null,
       });
     }
     return out;
+  }
+
+  /** Desglose de un adeudo (plan, extras, cupón e IVA incluido). */
+  private breakdownOf(
+    c: Pick<DebitInfo, 'periodLines' | 'periods' | 'gross' | 'discount' | 'couponCode'>,
+    vatRate: number,
+  ): PlatformSepaDebitBreakdownDto | null {
+    if (c.periodLines.length === 0) return null;
+    return platformSepaDebitBreakdown({
+      periodLines: c.periodLines,
+      periods: c.periods,
+      gross: c.gross,
+      discount: c.discount,
+      couponCode: c.couponCode,
+      vatRate,
+    });
   }
 
   /**
@@ -355,7 +500,7 @@ export class PlatformSepaRemittanceService {
    */
   private async settleFree(
     tenantId: string,
-    debit: Pick<EligibleCandidate, 'periods' | 'coupon'>,
+    debit: Pick<DebitInfo, 'periods' | 'coupon'>,
   ): Promise<void> {
     if (!debit.coupon) return;
     try {
@@ -386,7 +531,9 @@ export class PlatformSepaRemittanceService {
   }
 
   async previewRemittance(): Promise<PlatformSepaRemittancePreviewDto> {
-    const { candidates, withoutMandate, excluded } = await this.eligible(false);
+    const { candidates, withoutMandate, excluded, notIncluded } = await this.eligible(false);
+    const { days, earliest } = await this.prenotice(candidates.map((c) => c.mandate));
+    const { taxRate } = await platformPricing(this.admin);
     const eligible: PlatformSepaEligibleTenantDto[] = candidates.map((c) => ({
       tenantId: c.tenantId,
       tenantName: c.tenantName,
@@ -398,16 +545,93 @@ export class PlatformSepaRemittanceService {
       periods: c.periods,
       installments: c.installments,
       retry: c.retries > 0,
+      lastBounceReason: c.retries > 0 ? c.lastBounceReason : null,
+      breakdown: this.breakdownOf(c, taxRate),
+      dueAfterEarliest: iso(c.periodCovered) > earliest,
     }));
     const total = eligible.reduce((s, e) => s + toCents(e.amount), 0) / 100;
-    const { days, earliest } = await this.prenotice(candidates.map((c) => c.mandate));
     return {
       eligible,
       total,
       withoutMandate,
       excluded,
+      notIncluded: notIncluded.sort(
+        (a, b) =>
+          PLATFORM_SEPA_NOT_INCLUDED_LABELS[a.reason].localeCompare(
+            PLATFORM_SEPA_NOT_INCLUDED_LABELS[b.reason],
+            'es',
+          ) || a.tenantName.localeCompare(b.tenantName, 'es'),
+      ),
       prenoticeDays: days,
       earliestCollectionDate: earliest,
+    };
+  }
+
+  /**
+   * El próximo adeudo de un tenant domiciliado, para su panel: el que ya va en
+   * una remesa (fecha e importe fijos) o el que irá en la próxima (fecha
+   * aproximada: su vencimiento o la primera fecha que respeta el preaviso).
+   */
+  async nextDebitFor(tenantId: string): Promise<PlatformSepaNextDebitDto | null> {
+    const [sub, mandate] = await Promise.all([
+      this.admin.tenantSubscription.findUnique({
+        where: { tenantId },
+        select: { billingMode: true, status: true, currentPeriodEnd: true },
+      }),
+      this.admin.platformSepaMandate.findFirst({
+        where: { tenantId, status: 'active', signatureStatus: { in: ['signed', 'external'] } },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+    if (!sub || sub.billingMode !== 'sepa') return null;
+    const { taxRate } = await platformPricing(this.admin);
+    const pending = await this.admin.platformSepaRemittanceItem.findFirst({
+      where: { tenantId, itemStatus: 'pending', remittance: { status: 'generated' } },
+      include: {
+        remittance: { select: { collectionDate: true } },
+        mandate: { select: { ibanLast4: true, reference: true } },
+      },
+      orderBy: { id: 'desc' },
+    });
+    if (pending) {
+      const installments = parseInstallments(pending.installments);
+      return {
+        status: 'announced',
+        date: iso(pending.remittance.collectionDate),
+        amount: pending.amount / 100,
+        ibanLast4: pending.mandate.ibanLast4,
+        mandateReference: pending.mandate.reference,
+        installments,
+        breakdown: null,
+      };
+    }
+    if (!mandate) return null;
+    if (
+      isSepaMandateExpired(
+        mandate.lastCollectedAt ? iso(mandate.lastCollectedAt) : null,
+        iso(mandate.signedAt),
+        iso(todayInTimezone('Europe/Madrid')),
+      )
+    ) {
+      return null;
+    }
+    const today = iso(todayInTimezone('Europe/Madrid'));
+    const periodCovered =
+      sub.status === 'expired' && sub.currentPeriodEnd.getTime() > Date.now()
+        ? toDateOnly(new Date(`${today}T00:00:00Z`))
+        : toDateOnly(sub.currentPeriodEnd);
+    const debit = await this.debitFor(tenantId, periodCovered, false);
+    if (debit.amount <= 0) return null;
+    const { earliest } = await this.prenotice([mandate]);
+    const due = iso(periodCovered);
+    return {
+      status: 'scheduled',
+      date: due > earliest ? nextSepaBusinessDay(due) : earliest,
+      amount: debit.amount,
+      ibanLast4: mandate.ibanLast4,
+      mandateReference: mandate.reference,
+      installments: debit.installments,
+      breakdown: this.breakdownOf(debit, taxRate),
     };
   }
 
@@ -708,48 +932,57 @@ export class PlatformSepaRemittanceService {
   }
 
   /**
-   * Prepara la remesa sola (si el super admin lo activó): con la primera fecha
-   * de cobro que respeta el preaviso, envía los preavisos a los tenants y deja
-   * la remesa sin confirmar para que el super admin la suba al banco. También
-   * salda las cuotas de 0 €, caduca mandatos y avisa una vez de las remesas que
-   * llevan días sin confirmar.
+   * Prepara la remesa sola (si el super admin lo activó) los días elegidos del
+   * mes (o cada día, si no eligió ninguno): solo con las cuotas que ya han
+   * vencido para la primera fecha de cobro posible (nunca se cobra antes del
+   * vencimiento; las demás esperan al siguiente lote), envía los preavisos y la
+   * deja sin confirmar. Avisa al super admin (campana, móvil y correo) con la
+   * fecha límite para subir el fichero al banco y se lo recuerda ese día si aún
+   * no lo ha descargado. También salda las cuotas de 0 €, caduca mandatos y
+   * avisa una vez de las remesas que llevan días sin confirmar.
    */
-  async autoPrepare(now = new Date()): Promise<{ prepared: string | null; stale: number }> {
+  async autoPrepare(
+    now = new Date(),
+  ): Promise<{ prepared: string | null; stale: number; reminded: number }> {
     const settings = await this.admin.platformSepaSettings.findFirst();
     let prepared: string | null = null;
     await this.expireMandates(now);
-    if (settings?.enabled && settings.autoPrepare && settings.creditorIbanEncrypted) {
+    const today = iso(todayInTimezone('Europe/Madrid', now));
+    const batchDay = isAutoPrepareDay(today, settings?.autoPrepareDays ?? []);
+    if (settings?.enabled && settings.autoPrepare && settings.creditorIbanEncrypted && batchDay) {
       try {
         const { candidates } = await this.eligible(true);
-        if (candidates.length > 0) {
-          const { earliest } = await this.prenotice(candidates.map((c) => c.mandate));
+        const { earliest } = await this.prenotice(candidates.map((c) => c.mandate));
+        // Con margen: solo las cuotas que vencen como tarde el día del cargo.
+        const due = candidates.filter((c) => iso(c.periodCovered) <= earliest);
+        if (due.length > 0) {
           const r = await this.createRemittance({
             superAdminId: null,
             input: {
               name: `Remesa automática ${formatDateLong(new Date(`${earliest}T12:00:00Z`))}`,
               collectionDate: earliest,
+              tenantIds: due.map((c) => c.tenantId),
             },
           });
           prepared = r.id;
           const items = r.items ?? [];
           const missing = items.filter((i) => i.prenoticeStatus !== 'sent').length;
-          const deadline = formatDateLong(
-            new Date(new Date(`${earliest}T12:00:00Z`).getTime() - DAY_MS),
-          );
+          const deadline = sepaUploadDeadline(earliest);
+          const title = `Remesa SEPA preparada: ${r.itemCount} ${r.itemCount === 1 ? 'adeudo' : 'adeudos'} (${formatEur(r.total)})`;
+          const body = `Cobro el ${formatDateLong(new Date(`${earliest}T12:00:00Z`))}: descarga el fichero y súbelo al banco como tarde el ${formatDateLong(new Date(`${deadline}T12:00:00Z`))}. ${
+            missing > 0
+              ? `${missing} ${missing === 1 ? 'preaviso no ha salido' : 'preavisos no han salido'}: reenvíalos desde la remesa.`
+              : 'Los tenants ya tienen el preaviso.'
+          }`;
           await this.admin.superAdminNotification.create({
             data: {
               type: 'platform_sepa.remittance_prepared',
-              title: `Remesa SEPA preparada: ${r.itemCount} ${r.itemCount === 1 ? 'adeudo' : 'adeudos'} (${formatEur(r.total)})`,
-              body: `Cobro el ${formatDateLong(new Date(`${earliest}T12:00:00Z`))}: descarga el fichero y súbelo al banco como tarde el ${deadline}. ${
-                missing > 0
-                  ? `${missing} ${missing === 1 ? 'preaviso no ha salido' : 'preavisos no han salido'}: reenvíalos desde la remesa.`
-                  : 'Los tenants ya tienen el preaviso.'
-              }`,
+              title,
+              body,
               link: `/admin/platform-sepa/remittances?id=${r.id}`,
             },
           });
-        } else {
-          // Las cuotas de 0 € ya se han saldado al calcular quién entra.
+          await this.debits.noticeAdmins(title, [body]);
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -760,6 +993,7 @@ export class PlatformSepaRemittanceService {
       // Aunque no se prepare la remesa sola, las cuotas de 0 € se saldan.
       await this.eligible(true).catch(() => undefined);
     }
+    const reminded = await this.remindUploads(today, now);
     // Remesas generadas hace días sin confirmar: el cobro puede no haberse presentado.
     const stale = await this.admin.platformSepaRemittance.findMany({
       where: {
@@ -784,7 +1018,48 @@ export class PlatformSepaRemittanceService {
         },
       });
     }
-    return { prepared, stale: stale.length };
+    return { prepared, stale: stale.length, reminded };
+  }
+
+  /**
+   * El último día para subir el fichero al banco, si aún no se ha descargado:
+   * un recordatorio por remesa (campana, móvil y correo).
+   */
+  private async remindUploads(today: string, now: Date): Promise<number> {
+    const open = await this.admin.platformSepaRemittance.findMany({
+      where: {
+        status: 'generated',
+        fileDownloadedAt: null,
+        uploadRemindedAt: null,
+        collectionDate: { gte: toDateOnly(new Date(`${today}T00:00:00Z`)) },
+      },
+      omit: { xml: true },
+    });
+    let reminded = 0;
+    for (const r of open) {
+      const deadline = sepaUploadDeadline(iso(r.collectionDate));
+      if (deadline > today) continue;
+      const { count } = await this.admin.platformSepaRemittance.updateMany({
+        where: { id: r.id, uploadRemindedAt: null, fileDownloadedAt: null },
+        data: { uploadRemindedAt: now },
+      });
+      if (count === 0) continue;
+      reminded++;
+      const title = `Hoy es el último día para subir la remesa «${r.name}» al banco`;
+      const body = `Cobro el ${formatDateLong(new Date(`${iso(r.collectionDate)}T12:00:00Z`))} (${r.itemCount} ${r.itemCount === 1 ? 'adeudo' : 'adeudos'}, ${formatEur(r.totalAmount / 100)}). Aún no se ha descargado el fichero: descárgalo y súbelo hoy, o cancela la remesa y prepara otra con una fecha posterior.`;
+      await this.admin.superAdminNotification
+        .create({
+          data: {
+            type: 'platform_sepa.upload_reminder',
+            title,
+            body,
+            link: `/admin/platform-sepa/remittances?id=${r.id}`,
+          },
+        })
+        .catch(() => undefined);
+      await this.debits.noticeAdmins(title, [body]);
+    }
+    return reminded;
   }
 
   /** Un aviso al día como mucho de que la remesa automática ha fallado. */
@@ -857,6 +1132,7 @@ export class PlatformSepaRemittanceService {
       prenoticeStatus: i.prenoticeStatus as 'sent' | 'failed' | 'no_email' | null,
       prenoticeSentAt: i.prenoticeSentAt?.toISOString() ?? null,
       prenoticeRecipients: i.prenoticeRecipients,
+      returnCode: i.returnCode,
     };
   }
 
@@ -871,6 +1147,11 @@ export class PlatformSepaRemittanceService {
     if (!r.xml) {
       throw new NotFoundException({ code: 'xml_not_found', message: 'La remesa no tiene fichero' });
     }
+    // Descargado: ya no hace falta recordar que se suba al banco.
+    await this.admin.platformSepaRemittance.updateMany({
+      where: { id, fileDownloadedAt: null },
+      data: { fileDownloadedAt: new Date() },
+    });
     return {
       filename: `remesa-sepa-plataforma-${r.messageId}.xml`,
       xml: this.debits.decryptXml(r.xml),
@@ -949,7 +1230,7 @@ export class PlatformSepaRemittanceService {
             cancelScheduledAt: true,
           },
         },
-        mandate: { select: { status: true } },
+        mandate: { select: { status: true, replacedById: true } },
       },
     });
     const paidAt = new Date(`${collection}T10:00:00Z`);
@@ -1065,7 +1346,7 @@ export class PlatformSepaRemittanceService {
   private noLongerApplies(
     item: {
       tenant: { status: string; deletedAt: Date | null; billingExempt: boolean };
-      mandate: { status: string };
+      mandate: { status: string; replacedById: string | null };
     },
     sub: { billingMode: string; status: string } | null,
   ): string | null {
@@ -1075,7 +1356,11 @@ export class PlatformSepaRemittanceService {
     }
     if (item.tenant.billingExempt) return 'la cuenta está exenta de pago';
     if (sub?.billingMode !== 'sepa') return 'ya no paga por domiciliación';
-    if (item.mandate.status !== 'active') return 'su mandato ya no está activo';
+    // Un adeudo ya anunciado cuando el tenant cambió de cuenta se cobra con el
+    // mandato anterior (lo aceptó al firmar el nuevo): no queda huérfano.
+    if (item.mandate.status !== 'active' && !item.mandate.replacedById) {
+      return 'su mandato ya no está activo';
+    }
     return null;
   }
 
@@ -1202,8 +1487,15 @@ export class PlatformSepaRemittanceService {
    * Marca un item ya cobrado como devuelto por el banco (R-transaction): el
    * dinero no llegó, así que se deshace lo que hizo la confirmación.
    */
-  async markBounced(itemId: string, reason?: string): Promise<{ tenantId: string }> {
-    return this.applyBounce(itemId, reason ?? null, { rejected: false });
+  async markBounced(
+    itemId: string,
+    reason?: string,
+    returnCode?: string | null,
+  ): Promise<{ tenantId: string }> {
+    return this.applyBounce(itemId, reason ?? null, {
+      rejected: false,
+      returnCode: returnCode ?? null,
+    });
   }
 
   /**
@@ -1219,7 +1511,7 @@ export class PlatformSepaRemittanceService {
   private async applyBounce(
     itemId: string,
     reason: string | null,
-    opts: { rejected: boolean },
+    opts: { rejected: boolean; returnCode?: string | null },
   ): Promise<{ tenantId: string }> {
     const now = new Date();
     const result = await this.admin.$transaction(async (tx) => {
@@ -1242,9 +1534,18 @@ export class PlatformSepaRemittanceService {
           message: 'Solo se puede marcar como devuelto un item ya cobrado',
         });
       }
+      // Motivo legible: el del banco («AM04 · Saldo insuficiente») y la nota.
+      const label = returnCodeLabel(opts.returnCode ?? null);
+      const fullReason =
+        [label, reason && reason !== label ? reason : null].filter(Boolean).join(' · ') || null;
       await tx.platformSepaRemittanceItem.update({
         where: { id: itemId },
-        data: { itemStatus: 'bounced', bouncedAt: now, bounceReason: reason },
+        data: {
+          itemStatus: 'bounced',
+          bouncedAt: now,
+          bounceReason: fullReason?.slice(0, 300) ?? null,
+          returnCode: opts.returnCode ?? null,
+        },
       });
       const tenantGone = row.tenant.status === 'cancelled' || !!row.tenant.deletedAt;
       if (!opts.rejected) {
@@ -1372,6 +1673,239 @@ export class PlatformSepaRemittanceService {
     return { tenantId: item.tenantId };
   }
 
+  /**
+   * Lee la respuesta del banco (pain.002: rechazos antes del cargo y
+   * devoluciones después) y dice qué pasará con cada adeudo, sin tocar nada.
+   */
+  async previewBankResponse(content: string): Promise<PlatformSepaBankResponsePreviewDto> {
+    const plan = await this.planBankResponse(content);
+    const counts: Record<PlatformSepaBankAction, number> = {
+      reject: 0,
+      return: 0,
+      accept: 0,
+      already: 0,
+      unmatched: 0,
+    };
+    for (const r of plan.rows) counts[r.action]++;
+    return {
+      originalMessageId: plan.originalMessageId,
+      remittanceId: plan.remittance?.id ?? null,
+      remittanceName: plan.remittance?.name ?? null,
+      remittanceStatus:
+        (plan.remittance?.status as PlatformSepaBankResponsePreviewDto['remittanceStatus']) ?? null,
+      wholeRejected: plan.wholeRejected,
+      rows: plan.rows,
+      counts,
+      canConfirm: plan.canConfirm && counts.accept > 0,
+    };
+  }
+
+  /**
+   * Aplica la respuesta del banco: los adeudos pendientes que rechaza quedan
+   * devueltos sin registrar el cobro; los ya cobrados que devuelve se deshacen
+   * (abono, cuota pendiente, segunda devolución fuera de remesas); con
+   * `confirmAccepted`, la remesa se confirma con lo aceptado. Cada adeudo
+   * guarda el código del banco y su motivo legible. Cargar dos veces el mismo
+   * fichero no hace nada dos veces.
+   */
+  async applyBankResponse(
+    content: string,
+    opts: { confirmAccepted?: boolean } = {},
+  ): Promise<PlatformSepaBankResponseResultDto> {
+    const plan = await this.planBankResponse(content);
+    const result: PlatformSepaBankResponseResultDto = {
+      rejected: 0,
+      returned: 0,
+      accepted: 0,
+      alreadyProcessed: 0,
+      unmatched: [],
+      confirmed: false,
+    };
+    const rejectIds: string[] = [];
+    for (const row of plan.rows) {
+      if (row.action === 'unmatched') {
+        result.unmatched.push(row.endToEndId);
+        continue;
+      }
+      if (row.action === 'already') {
+        result.alreadyProcessed++;
+        continue;
+      }
+      if (row.action === 'accept') {
+        result.accepted++;
+        continue;
+      }
+      if (!row.itemId) continue;
+      if (row.action === 'reject' && opts.confirmAccepted && plan.canConfirm) {
+        // Se confirman juntos: lo rechazado sale como rechazado al confirmar.
+        rejectIds.push(row.itemId);
+        continue;
+      }
+      try {
+        await this.applyBounce(
+          row.itemId,
+          row.action === 'reject'
+            ? `Rechazado por el banco${row.reason ? `: ${row.reason}` : ''}`
+            : (row.reason ?? 'Devuelto por el banco'),
+          { rejected: row.action === 'reject', returnCode: row.code },
+        );
+        if (row.action === 'reject') result.rejected++;
+        else result.returned++;
+      } catch (err) {
+        this.logger.warn(
+          `[platform-sepa] respuesta del banco, adeudo ${row.itemId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        result.alreadyProcessed++;
+      }
+    }
+    if (opts.confirmAccepted && plan.canConfirm && plan.remittance) {
+      await this.confirmRemittance(plan.remittance.id, { rejectedItemIds: rejectIds });
+      // El código del banco de los rechazados en la confirmación.
+      for (const row of plan.rows.filter((r) => r.action === 'reject' && r.itemId)) {
+        const label = returnCodeLabel(row.code);
+        await this.admin.platformSepaRemittanceItem.updateMany({
+          where: { id: row.itemId!, itemStatus: 'bounced' },
+          data: {
+            returnCode: row.code,
+            bounceReason:
+              `Rechazado por el banco${label ? `: ${label}` : row.reason ? `: ${row.reason}` : ''}`.slice(
+                0,
+                300,
+              ),
+          },
+        });
+      }
+      result.rejected += rejectIds.length;
+      result.confirmed = true;
+    }
+    const remittanceIds = new Set(
+      plan.rows.map((r) => r.remittanceId).filter((id): id is string => !!id),
+    );
+    if (plan.remittance) remittanceIds.add(plan.remittance.id);
+    if (remittanceIds.size > 0) {
+      await this.admin.platformSepaRemittance.updateMany({
+        where: { id: { in: [...remittanceIds] } },
+        data: { bankResponseAt: new Date() },
+      });
+    }
+    return result;
+  }
+
+  /** Qué hacer con cada adeudo de la respuesta del banco (sin escribir nada). */
+  private async planBankResponse(content: string): Promise<{
+    originalMessageId: string | null;
+    remittance: { id: string; name: string; status: string; collectionDate: Date } | null;
+    wholeRejected: boolean;
+    canConfirm: boolean;
+    rows: PlatformSepaBankResponseRowDto[];
+  }> {
+    const report = parsePain002(content);
+    if (!report) {
+      throw new BadRequestException({
+        code: 'invalid_pain002',
+        message:
+          'No es un fichero de respuesta del banco (pain.002). Descárgalo del apartado de remesas o devoluciones de la banca online.',
+      });
+    }
+    const remittance = report.originalMessageId
+      ? await this.admin.platformSepaRemittance.findFirst({
+          where: { messageId: report.originalMessageId },
+          select: { id: true, name: true, status: true, collectionDate: true },
+        })
+      : null;
+    type Entry = {
+      endToEndId: string;
+      status: string | null;
+      code: string | null;
+      text: string | null;
+    };
+    const entries: Entry[] = report.transactions.map((t) => ({
+      endToEndId: t.endToEndId,
+      status: t.status,
+      code: t.reasonCode,
+      text: t.reasonText,
+    }));
+    // El banco rechaza la remesa entera (o un bloque FRST/RCUR) sin listar los adeudos.
+    const wholeRejected =
+      isRejectedStatus(report.groupStatus) ||
+      report.paymentInfos.some((p) => isRejectedStatus(p.status));
+    if (remittance && entries.length === 0 && wholeRejected) {
+      const all = await this.admin.platformSepaRemittanceItem.findMany({
+        where: { remittanceId: remittance.id, itemStatus: { in: ['pending', 'collected'] } },
+        select: { endToEndId: true, sequenceType: true },
+      });
+      for (const item of all) {
+        const block = report.paymentInfos.find((p) => p.id?.endsWith(`-${item.sequenceType}`));
+        const rejected =
+          isRejectedStatus(report.groupStatus) || isRejectedStatus(block?.status ?? null);
+        if (!rejected) continue;
+        entries.push({
+          endToEndId: item.endToEndId,
+          status: 'RJCT',
+          code: block?.reasonCode ?? report.groupReasonCode,
+          text: null,
+        });
+      }
+    }
+    const items = await this.admin.platformSepaRemittanceItem.findMany({
+      where: {
+        endToEndId: { in: [...new Set(entries.map((e) => e.endToEndId))] },
+        ...(remittance ? { remittanceId: remittance.id } : {}),
+      },
+      include: {
+        tenant: { select: { name: true } },
+        remittance: { select: { id: true, name: true, status: true } },
+      },
+      orderBy: { id: 'desc' },
+    });
+    const today = iso(todayInTimezone('Europe/Madrid'));
+    const rows: PlatformSepaBankResponseRowDto[] = entries.map((e) => {
+      // El adeudo vivo de esa referencia (el más reciente; un reintento lleva otra).
+      const item =
+        items.find(
+          (i) =>
+            i.endToEndId === e.endToEndId &&
+            i.itemStatus !== 'cancelled' &&
+            i.remittance.status !== 'cancelled',
+        ) ?? items.find((i) => i.endToEndId === e.endToEndId);
+      const known = SepaReturnCodeEnum.safeParse(e.code);
+      const label = (known.success ? returnCodeLabel(known.data) : null) ?? e.code;
+      const reason = [label, e.text].filter(Boolean).join(' · ') || null;
+      const rejected = isRejectedStatus(e.status);
+      let action: PlatformSepaBankAction;
+      if (!item || item.remittance.status === 'cancelled' || item.itemStatus === 'cancelled') {
+        action = 'unmatched';
+      } else if (!rejected) {
+        action = item.itemStatus === 'pending' ? 'accept' : 'already';
+      } else if (item.itemStatus === 'pending') action = 'reject';
+      else if (item.itemStatus === 'collected') action = 'return';
+      else action = 'already';
+      return {
+        endToEndId: e.endToEndId,
+        itemId: item?.id ?? null,
+        remittanceId: item?.remittanceId ?? null,
+        remittanceName: item?.remittance.name ?? null,
+        tenantId: item?.tenantId ?? null,
+        tenantName: item?.tenant.name ?? null,
+        amount: item ? item.amount / 100 : null,
+        itemStatus: (item?.itemStatus as PlatformSepaBankResponseRowDto['itemStatus']) ?? null,
+        bankStatus: e.status,
+        code: known.success ? known.data : (e.code ?? null),
+        reason,
+        action,
+      };
+    });
+    const canConfirm =
+      !!remittance && remittance.status === 'generated' && today >= iso(remittance.collectionDate);
+    return {
+      originalMessageId: report.originalMessageId,
+      remittance,
+      wholeRejected,
+      canConfirm,
+      rows,
+    };
+  }
+
   /** El super admin vuelve a incluir en las remesas a un tenant que salió por devoluciones. */
   async reinclude(tenantId: string): Promise<void> {
     const { count } = await this.admin.tenantSubscription.updateMany({
@@ -1424,6 +1958,9 @@ export class PlatformSepaRemittanceService {
       removedCount: counts.removed,
       fileChangedAt: r.fileChangedAt?.toISOString() ?? null,
       automatic: r.createdBySuperAdminId === null,
+      bankResponseAt: r.bankResponseAt?.toISOString() ?? null,
+      fileDownloadedAt: r.fileDownloadedAt?.toISOString() ?? null,
+      uploadDeadline: sepaUploadDeadline(iso(r.collectionDate)),
     };
   }
 }

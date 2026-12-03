@@ -15,7 +15,10 @@ import {
   BouncePlatformSepaRemittanceItemSchema,
   ConfirmPlatformSepaRemittanceSchema,
   CreatePlatformSepaRemittanceSchema,
+  PlatformSepaBankResponseSchema,
   RemovePlatformSepaRemittanceItemSchema,
+  type PlatformSepaBankResponsePreviewDto,
+  type PlatformSepaBankResponseResultDto,
   type PlatformSepaRemittanceDto,
   type PlatformSepaRemittancePreviewDto,
 } from '@storageos/shared';
@@ -41,6 +44,7 @@ class BouncePlatformSepaRemittanceItemDto extends createZodDto(
 class RemovePlatformSepaRemittanceItemDto extends createZodDto(
   RemovePlatformSepaRemittanceItemSchema,
 ) {}
+class PlatformSepaBankResponseDto extends createZodDto(PlatformSepaBankResponseSchema) {}
 
 function extractMeta(req: Request): { ipAddress: string | null; userAgent: string | null } {
   return { ipAddress: req.ip ?? null, userAgent: req.header('user-agent') ?? null };
@@ -65,6 +69,52 @@ export class PlatformSepaRemittanceController {
   @HttpCode(HttpStatus.OK)
   preview(): Promise<PlatformSepaRemittancePreviewDto> {
     return this.remittances.previewRemittance();
+  }
+
+  /**
+   * Respuesta del banco (pain.002): qué adeudos rechaza o devuelve y por qué,
+   * sin tocar nada (vista previa antes de aplicar).
+   */
+  @RequireSuperadmin()
+  @Post('bank-response/preview')
+  @HttpCode(HttpStatus.OK)
+  bankResponsePreview(
+    @Body() body: PlatformSepaBankResponseDto,
+  ): Promise<PlatformSepaBankResponsePreviewDto> {
+    return this.remittances.previewBankResponse(body.content);
+  }
+
+  /** Aplica la respuesta del banco (y, si se pide, confirma la remesa con lo aceptado). */
+  @RequireSuperadmin()
+  @Post('bank-response')
+  @HttpCode(HttpStatus.OK)
+  async bankResponse(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Body() body: PlatformSepaBankResponseDto,
+    @Req() req: Request,
+  ): Promise<PlatformSepaBankResponseResultDto> {
+    const out = await this.remittances.applyBankResponse(body.content, {
+      ...(body.confirmAccepted ? { confirmAccepted: true } : {}),
+    });
+    const meta = extractMeta(req);
+    await this.audit.record({
+      superAdminId: admin.sub,
+      action: 'admin.platform_sepa.bank_response_applied',
+      targetType: 'platform_sepa_remittance',
+      targetId: null,
+      targetTenantId: null,
+      changes: {
+        filename: body.filename ?? null,
+        rejected: out.rejected,
+        returned: out.returned,
+        accepted: out.accepted,
+        unmatched: out.unmatched.length,
+        confirmed: out.confirmed,
+      },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    return out;
   }
 
   @Get()
@@ -234,7 +284,11 @@ export class PlatformSepaRemittanceItemController {
     @Body() body: BouncePlatformSepaRemittanceItemDto,
     @Req() req: Request,
   ): Promise<{ bounced: true }> {
-    const { tenantId } = await this.remittances.markBounced(id, body.reason);
+    const { tenantId } = await this.remittances.markBounced(
+      id,
+      body.reason,
+      body.returnCode ?? null,
+    );
     const meta = extractMeta(req);
     await this.audit.record({
       superAdminId: admin.sub,
