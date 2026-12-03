@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { percentile, projectMrr } from '@storageos/shared';
+import { isAddonPaymentDescription, percentile, projectMrr } from '@storageos/shared';
 
 import {
   chargedWithoutVat,
@@ -147,7 +147,7 @@ export class MrrSnapshotService {
       if (!p.planSlug || !p.periodStart) continue;
       const net = chargedWithoutVat(netPaid(p), pricing);
       if (net <= 0) continue;
-      if (p.description?.startsWith('Add-on:')) {
+      if (isAddonPaymentDescription(p.description)) {
         add(p.tenantId, madridMonthIndex(p.paidAt ?? p.periodStart), p.planSlug, net);
         continue;
       }

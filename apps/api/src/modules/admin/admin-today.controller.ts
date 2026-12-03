@@ -146,10 +146,15 @@ export class AdminTodayController {
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
     @Req() req: Request,
   ): Promise<AdminTodayDto> {
-    return this.service.chargeAddon(tenantAddonId, body.provider, {
-      superAdminId: admin.sub,
-      ipAddress: req.ip ?? null,
-      userAgent: req.header('user-agent') ?? null,
-    });
+    return this.service.chargeAddon(
+      tenantAddonId,
+      body.provider,
+      {
+        superAdminId: admin.sub,
+        ipAddress: req.ip ?? null,
+        userAgent: req.header('user-agent') ?? null,
+      },
+      { expectedDue: body.expectedDue ?? null },
+    );
   }
 }

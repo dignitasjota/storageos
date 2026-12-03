@@ -100,6 +100,8 @@ export type UpdateTenantAddonInput = z.infer<typeof UpdateTenantAddonSchema>;
 /** «Cobrar ahora» un extra desde la ficha del tenant. */
 export const ChargeTenantAddonNowSchema = z.object({
   provider: SaasPaymentProviderEnum.default('cash'),
+  /** Fecha de cobro que veía la ficha (si ya cambió, no se cobra otro mes). */
+  expectedDue: z.string().datetime().optional(),
 });
 export type ChargeTenantAddonNowInput = z.infer<typeof ChargeTenantAddonNowSchema>;
 

@@ -1210,6 +1210,8 @@ export type SelfAssignAddonInput = z.infer<typeof SelfAssignAddonSchema>;
 /** Registrar el cobro de un add-on desde la bandeja «Hoy». */
 export const ChargeAddonSchema = z.object({
   provider: SaasPaymentProviderEnum.default('cash'),
+  /** Fecha de cobro que veía la pantalla (si ya cambió, no se cobra otro mes). */
+  expectedDue: z.string().datetime().optional(),
 });
 export type ChargeAddonInput = z.infer<typeof ChargeAddonSchema>;
 

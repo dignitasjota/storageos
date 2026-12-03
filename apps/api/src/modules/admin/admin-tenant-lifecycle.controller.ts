@@ -233,7 +233,13 @@ export class AdminTenantLifecycleController {
     @Body() body: ChargeNowDto,
     @Req() req: Request,
   ): Promise<TenantBillingSummaryDto> {
-    return this.lifecycle.chargeAddonNow(id, assignmentId, body.provider, meta(admin, req));
+    return this.lifecycle.chargeAddonNow(
+      id,
+      assignmentId,
+      body.provider,
+      meta(admin, req),
+      body.expectedDue ?? null,
+    );
   }
 
   // ------------------------------------------- usuarios: correo y propiedad

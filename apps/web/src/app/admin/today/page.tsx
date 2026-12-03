@@ -1169,7 +1169,11 @@ function AddonChargeRow({ charge }: { charge: AdminAddonChargeDueDto }) {
 
   async function onCharge() {
     try {
-      await chargeAddon.mutateAsync({ tenantAddonId: charge.tenantAddonId, provider });
+      await chargeAddon.mutateAsync({
+        tenantAddonId: charge.tenantAddonId,
+        provider,
+        expectedDue: charge.nextChargeAt,
+      });
       toast.success('Cobro registrado.');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo registrar el cobro.');

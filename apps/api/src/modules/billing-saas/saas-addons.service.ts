@@ -14,6 +14,7 @@ import {
   parseAddonPriceTiers,
   resolvePlanFeatures,
   type TenantFeature,
+  addonPaymentDescription,
   EXTRA_UNITS_ADDON_SLUG,
   extraUnitsFor,
   SELF_ADDON_TRIAL_DAYS,
@@ -1497,7 +1498,7 @@ export class SaasAddonsService {
     let productId = addon.stripeProductId;
     if (!productId) {
       const product = await this.stripe.products.create({
-        name: `Add-on: ${addon.name}`,
+        name: addonPaymentDescription(addon.name),
         metadata: { addonId: addon.id, slug: addon.slug },
       });
       productId = product.id;

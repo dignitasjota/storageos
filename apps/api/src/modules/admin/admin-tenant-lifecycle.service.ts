@@ -907,7 +907,13 @@ export class AdminTenantLifecycleService {
   }
 
   /** «Cobrar ahora» un extra desde la ficha (el mismo cobro que la bandeja «Hoy»). */
-  async chargeAddonNow(tenantId: string, assignmentId: string, provider: string, meta: Meta) {
+  async chargeAddonNow(
+    tenantId: string,
+    assignmentId: string,
+    provider: string,
+    meta: Meta,
+    expectedDue: string | null = null,
+  ) {
     const row = await this.admin.tenantSubscriptionAddon.findFirst({
       where: { id: assignmentId, tenantId },
       select: { id: true },
@@ -921,7 +927,7 @@ export class AdminTenantLifecycleService {
         ipAddress: meta.ipAddress ?? null,
         userAgent: meta.userAgent ?? null,
       },
-      { allowEarly: true },
+      { allowEarly: true, expectedDue },
     );
     return this.addons.billingSummary(tenantId);
   }

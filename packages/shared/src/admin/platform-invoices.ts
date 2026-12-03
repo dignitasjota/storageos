@@ -117,17 +117,38 @@ export function platformInvoiceTypeLabel(inv: {
 }
 
 /**
+ * Descripción que el sistema pone al pago de un extra cobrado aparte
+ * («Extra: Cámaras»). Los pagos anteriores al 2026-12 decían «Add-on: X»: se
+ * siguen reconociendo.
+ */
+export const ADDON_PAYMENT_PREFIX = 'Extra:';
+/** Prefijos que marcan el cobro de un extra (el actual y el antiguo). */
+export const ADDON_PAYMENT_PREFIXES = ['Extra:', 'Add-on:'] as const;
+const ADDON_PAYMENT_RE = /^(?:Extra|Add-on):\s*(.+)$/;
+
+/** Descripción del pago de un extra cobrado aparte. */
+export function addonPaymentDescription(addonName: string): string {
+  return `${ADDON_PAYMENT_PREFIX} ${addonName.trim()}`;
+}
+
+/** Nombre del extra de la descripción de su pago (null si no es de un extra). */
+export function addonNameFromPaymentDescription(description: string | null): string | null {
+  const m = ADDON_PAYMENT_RE.exec(description?.trim() ?? '');
+  return m ? m[1]!.trim() : null;
+}
+
+/**
  * Concepto legal de la factura de un cobro de la suscripción. La descripción
  * del pago es una nota interna (referencia del banco, «lo trajo Paco»…) y no va
- * a la factura; solo se reconoce el cobro de un extra («Add-on: X»), que la
+ * a la factura; solo se reconoce el cobro de un extra («Extra: X»), que la
  * pone el sistema.
  */
 export function platformSubscriptionConcept(payment: {
   description: string | null;
   planName: string | null;
 }): string {
-  const addon = /^Add-on:\s*(.+)$/.exec(payment.description?.trim() ?? '');
-  if (addon) return `Extra de TrasterOS: ${addon[1]!.trim()}`;
+  const addon = addonNameFromPaymentDescription(payment.description);
+  if (addon) return `Extra de TrasterOS: ${addon}`;
   return payment.planName
     ? `Suscripción a TrasterOS, plan ${payment.planName}`
     : 'Suscripción a TrasterOS';
@@ -135,7 +156,7 @@ export function platformSubscriptionConcept(payment: {
 
 /** True si el cobro es de un extra (lo marca el sistema al cobrarlo). */
 export function isAddonPaymentDescription(description: string | null): boolean {
-  return /^Add-on:/.test(description?.trim() ?? '');
+  return addonNameFromPaymentDescription(description) != null;
 }
 
 /** Cobro de la suscripción sin factura (para revisar en «Facturas emitidas»). */
@@ -146,6 +167,8 @@ export interface PlatformUninvoicedPaymentDto {
   amount: number;
   provider: string;
   paidAt: string | null;
+  /** Devuelto después de cobrarse: al emitir, la factura sale con su abono. */
+  refundedAmount: number;
   /** Motivo del último intento fallido (null = aún no se ha intentado). */
   error: string | null;
   failedAt: string | null;

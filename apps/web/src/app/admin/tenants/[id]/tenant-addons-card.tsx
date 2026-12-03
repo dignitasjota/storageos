@@ -77,12 +77,18 @@ export function TenantAddonsCard({
   async function doChargeNow(a: TenantAddonDto) {
     const res = await ask({
       title: `Cobrar ${a.name} ahora`,
-      description: `Se registra un cobro de ${eur(a.lineTotal)} (más IVA si los precios son +IVA) y su próximo cobro pasa un mes más tarde.`,
+      description: summary.data?.pricesIncludeVat
+        ? `Se registra un cobro de ${eur(a.lineTotal)} (IVA incluido) y su próximo cobro pasa un mes más tarde.`
+        : `Se registra un cobro de ${eur(a.lineTotal)} más el IVA y su próximo cobro pasa un mes más tarde.`,
       confirmLabel: 'Registrar el cobro',
     });
     if (!res) return;
     try {
-      await chargeNow.mutateAsync({ assignmentId: a.id, provider: 'bank_transfer' });
+      await chargeNow.mutateAsync({
+        assignmentId: a.id,
+        provider: 'bank_transfer',
+        expectedDue: a.nextChargeAt ?? null,
+      });
       toast.success('Cobro registrado.');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo cobrar.');

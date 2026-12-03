@@ -1,3 +1,5 @@
+import { ADDON_PAYMENT_PREFIXES } from '@storageos/shared';
+
 import { effectiveCycle } from '../modules/billing-saas/platform-due';
 import { platformPricing, type PlatformPricing } from '../modules/billing-saas/platform-pricing';
 
@@ -303,7 +305,14 @@ export async function loadMrrContext(
         paidAt: { not: null },
         planSlug: { not: null },
         // Ojo: `NOT startsWith` deja fuera los NULL en SQL; por eso el OR.
-        OR: [{ description: null }, { NOT: { description: { startsWith: 'Add-on:' } } }],
+        OR: [
+          { description: null },
+          {
+            AND: ADDON_PAYMENT_PREFIXES.map((prefix) => ({
+              NOT: { description: { startsWith: prefix } },
+            })),
+          },
+        ],
       },
       orderBy: [{ tenantId: 'asc' }, { paidAt: 'desc' }],
       distinct: ['tenantId'],

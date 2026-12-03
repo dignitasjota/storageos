@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@storageos/database';
 import {
+  addonPaymentDescription,
   type AdminTodayVisitSnapshotItem,
   adminTodayUrgentCounts,
   adminTodayVisitItems,
@@ -1160,7 +1161,14 @@ export class AdminTodayService {
     provider: string,
     actor: { superAdminId: string; ipAddress: string | null; userAgent: string | null },
     /** «Cobrar ahora» desde la ficha: también antes de su fecha (paga por adelantado). */
-    opts: { allowEarly?: boolean } = {},
+    opts: {
+      allowEarly?: boolean;
+      /**
+       * Fecha de cobro que veía la pantalla. Si ya no es la del extra (otro clic
+       * o otra persona lo cobró entretanto), no se cobra el mes siguiente.
+       */
+      expectedDue?: string | null;
+    } = {},
   ): Promise<AdminTodayDto> {
     const row = await this.admin.tenantSubscriptionAddon.findUnique({
       where: { id: tenantAddonId },
@@ -1215,6 +1223,30 @@ export class AdminTodayService {
         message: 'Este cobro ya está registrado.',
       });
     }
+    if (opts.expectedDue && new Date(opts.expectedDue).getTime() !== due.getTime()) {
+      throw new ConflictException({
+        code: 'addon_already_charged',
+        message: 'Este cobro ya está registrado: actualiza la página.',
+      });
+    }
+    // «Cobrar ahora» sin la fecha que veía la pantalla (clientes antiguos): un
+    // segundo clic en el mismo minuto no cobra también el mes siguiente.
+    if (opts.allowEarly && !opts.expectedDue) {
+      const recent = await this.admin.tenantSubscriptionPayment.findFirst({
+        where: {
+          tenantId: row.tenantId,
+          description: addonPaymentDescription(row.addon.name),
+          createdAt: { gte: new Date(Date.now() - 60_000) },
+        },
+        select: { id: true },
+      });
+      if (recent) {
+        throw new ConflictException({
+          code: 'addon_already_charged',
+          message: 'Este extra se acaba de cobrar: actualiza la página.',
+        });
+      }
+    }
     // Reserva el cobro: de dos clics o dos personas, solo pasa uno.
     const next = addMonths(due, 1);
     const claimed = await this.admin.tenantSubscriptionAddon.updateMany({
@@ -1240,7 +1272,9 @@ export class AdminTodayService {
         currency: row.tenant.currency,
         durationMonths: 1,
         extendsPeriod: false, // cobro del add-on: NO toca el periodo del plan
-        description: `Add-on: ${row.addon.name}`,
+        description: addonPaymentDescription(row.addon.name),
+        // El mes del extra que se cobra (no el periodo del plan).
+        period: { start: due, end: next },
         // El cobro ya está reservado por su fecha: dos meses seguidos del mismo
         // extra son dos pagos (la protección del doble clic los juntaba).
         dedupe: false,

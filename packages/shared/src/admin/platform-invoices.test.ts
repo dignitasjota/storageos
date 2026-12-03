@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  addonNameFromPaymentDescription,
+  addonPaymentDescription,
+  isAddonPaymentDescription,
   platformInvoiceNet,
   platformInvoiceTotals,
   platformSubscriptionConcept,
@@ -59,5 +62,17 @@ describe('neto de las facturas de suscripción', () => {
     expect(platformSubscriptionConcept({ description: 'Add-on: Cámaras', planName: 'Pro' })).toBe(
       'Extra de TrasterOS: Cámaras',
     );
+    expect(platformSubscriptionConcept({ description: 'Extra: Cámaras', planName: 'Pro' })).toBe(
+      'Extra de TrasterOS: Cámaras',
+    );
+  });
+
+  it('reconoce el pago de un extra con la descripción nueva y la antigua', () => {
+    expect(addonPaymentDescription(' IA ampliada ')).toBe('Extra: IA ampliada');
+    expect(addonNameFromPaymentDescription('Extra: IA ampliada')).toBe('IA ampliada');
+    expect(addonNameFromPaymentDescription('Add-on: IA ampliada')).toBe('IA ampliada');
+    expect(addonNameFromPaymentDescription('Extra vendido: IA')).toBeNull();
+    expect(isAddonPaymentDescription('Recibo 23')).toBe(false);
+    expect(isAddonPaymentDescription(null)).toBe(false);
   });
 });
