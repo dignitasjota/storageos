@@ -204,11 +204,41 @@ export type PortalGoCardlessMandateCompleteInput = z.infer<
   typeof PortalGoCardlessMandateCompleteSchema
 >;
 
+/**
+ * La clave SHA-256 del comercio de Redsys: Base64 de 24 bytes (32 caracteres).
+ * Con otra cosa no se puede firmar nada y cada pago daría error.
+ */
+export function isValidRedsysSecretKey(raw: string): boolean {
+  const s = raw.trim();
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(s)) return false;
+  const body = s.replace(/=+$/, '');
+  if (body.length % 4 === 1) return false;
+  if (s.length !== body.length && s.length % 4 !== 0) return false;
+  return Math.floor((body.length * 3) / 4) === 24;
+}
+
 export const UpdateRedsysSettingsSchema = z.object({
-  merchantCode: z.string().trim().min(1).max(20),
-  terminal: z.string().trim().min(1).max(3).default('1'),
+  /** Código de comercio (FUC): 9 cifras. */
+  merchantCode: z
+    .string()
+    .trim()
+    .regex(/^\d{9}$/, 'El código de comercio (FUC) son 9 cifras'),
+  /** Terminal: de 1 a 3 cifras. */
+  terminal: z
+    .string()
+    .trim()
+    .regex(/^\d{1,3}$/, 'El terminal es un número de 1 a 3 cifras')
+    .default('1'),
   /** Clave secreta del comercio. Si se omite, se conserva la existente. */
-  secretKey: z.string().trim().min(10).max(200).optional(),
+  secretKey: z
+    .string()
+    .trim()
+    .max(200)
+    .refine(isValidRedsysSecretKey, {
+      message:
+        'La clave SHA-256 del comercio son 32 caracteres (Base64). Cópiala entera del panel del TPV.',
+    })
+    .optional(),
   environment: RedsysEnvironmentEnum.default('test'),
   enabled: z.boolean(),
   /** El comercio acepta Bizum (el banco debe tenerlo activo en el TPV). */
