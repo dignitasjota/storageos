@@ -2120,20 +2120,8 @@ export class BillingSaasService {
             },
           })
         : 0;
-    // Extras pagados a mano por adelantado más allá del periodo: la remesa los
-    // cobra con cada cuota, así que el primer adeudo los volvería a cobrar.
-    const prepaidAddons =
-      mode === 'sepa' && charging
-        ? await this.admin.tenantSubscriptionAddon.count({
-            where: {
-              tenantId,
-              billingMode: { not: 'stripe' },
-              suspendedAt: null,
-              nextChargeAt: { gt: new Date(sub.currentPeriodEnd.getTime() + 24 * 60 * 60 * 1000) },
-              addon: { isSystem: false },
-            },
-          })
-        : 0;
+    // Los extras pagados a mano por adelantado no se vuelven a cobrar: la cuota
+    // domiciliada no los lleva hasta su fecha de cobro (`computeSubscriptionDue`).
     // Al salir de SEPA, los extras dejan de ir en la remesa: se cobran aparte
     // desde el fin del periodo pagado (no desde la fecha en que se contrataron).
     const addonsFrom = periodEnd.getTime() > Date.now() ? periodEnd : new Date();
@@ -2183,18 +2171,6 @@ export class BillingSaasService {
         tenantId,
         'Ha dejado de pagar por domiciliación',
       );
-    }
-    if (prepaidAddons > 0) {
-      await this.admin.superAdminNotification
-        .create({
-          data: {
-            type: 'saas_billing.addons_owed_before_sepa',
-            title: 'Extras pagados por adelantado al domiciliar',
-            body: `El tenant pasa a domiciliación SEPA con ${prepaidAddons} ${prepaidAddons === 1 ? 'extra pagado' : 'extras pagados'} a mano más allá de su periodo. La remesa cobra los extras con cada cuota: quita ese importe del primer adeudo (o devuélvelo) para no cobrarlo dos veces.`,
-            link: `/admin/tenants/${tenantId}?tab=payments`,
-          },
-        })
-        .catch(() => undefined);
     }
     if (lapsedAddons > 0) {
       await this.admin.superAdminNotification

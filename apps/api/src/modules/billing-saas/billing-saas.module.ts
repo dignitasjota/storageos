@@ -48,6 +48,7 @@ import {
   PlatformSepaRemittanceItemController,
 } from './platform-sepa/platform-sepa-remittance.controller';
 import { PlatformSepaRemittanceService } from './platform-sepa/platform-sepa-remittance.service';
+import { PlatformSepaRetentionService } from './platform-sepa/platform-sepa-retention.service';
 import { PlatformSepaSettingsService } from './platform-sepa/platform-sepa-settings.service';
 import { PlatformSepaController } from './platform-sepa/platform-sepa.controller';
 import { SaasAddonsController } from './saas-addons.controller';
@@ -130,6 +131,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     SaasCancelRequestCron,
     PlatformSepaAutoCron,
     PlatformSepaDebitsService,
+    PlatformSepaRetentionService,
     PlatformSepaSettingsService,
     PlatformSepaMandateService,
     SepaMandatePdfService,

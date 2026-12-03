@@ -545,17 +545,41 @@ export class AdminTenantsController {
 
   /**
    * PDF del mandato firmado por el tenant (prueba ante una reclamación): el
-   * vigente o uno anterior (`?mandateId=`). Lleva el IBAN completo.
+   * vigente o uno anterior (`?mandateId=`). Lleva el IBAN completo: cada
+   * descarga queda en el registro de acciones. Si el tenant está anonimizado
+   * (prueba conservada 14 meses) exige `?reason=`.
    */
   @Get(':id/sepa-mandate/document')
   @RequireSuperadmin()
   async sepaMandateDocument(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
     @Param('id', new ParseUUIDPipe()) id: string,
     @Query('mandateId', new ParseUUIDPipe({ optional: true })) mandateId: string | undefined,
+    @Query('reason') reason: string | undefined,
+    @Req() req: Request,
     @Res() res: Response,
   ): Promise<void> {
-    const { filename, pdf } = await this.sepaMandate.mandatePdf(id, {
+    const cleanReason = typeof reason === 'string' ? reason.trim().slice(0, 300) : '';
+    const { filename, pdf, retained } = await this.sepaMandate.mandatePdf(id, {
       ...(mandateId ? { mandateId } : {}),
+      ...(cleanReason ? { reason: cleanReason } : {}),
+    });
+    const meta = extractMeta(req);
+    await this.audit.record({
+      superAdminId: admin.sub,
+      action: retained
+        ? 'admin.tenant.sepa_mandate_evidence_viewed'
+        : 'admin.tenant.sepa_mandate_document_downloaded',
+      targetType: 'tenant',
+      targetId: id,
+      targetTenantId: id,
+      changes: {
+        ...(mandateId ? { mandateId } : {}),
+        ...(cleanReason ? { reason: cleanReason } : {}),
+        retained,
+      },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
     });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

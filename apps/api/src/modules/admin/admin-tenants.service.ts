@@ -2752,31 +2752,27 @@ export class AdminTenantsService {
       });
       // El mandato SEPA y la tarjeta con los que nos pagaba la suscripción. El
       // adeudo que tuviera en una remesa sin confirmar ya salió de ella al dejar
-      // de cobrarle (`stopChargingForAnonymize`), y el fichero de las remesas
-      // se guarda cifrado.
+      // de cobrarle (`stopChargingForAnonymize`). El deudor puede reclamar un
+      // adeudo hasta 13 meses después del cargo, así que la prueba del mandato
+      // (texto firmado, huella, firma, evidencia e IBAN cifrado) se conserva
+      // sin enseñarla hasta 14 meses después del último adeudo o de hoy, lo que
+      // sea más tarde; después la borra la tarea diaria
+      // (`PlatformSepaRetentionService`).
       await tx.platformSepaMandate.updateMany({
         where: { tenantId, status: 'active' },
         data: { cancelledAt: new Date(), cancelledBy: 'admin' },
       });
-      await tx.platformSepaMandate.updateMany({
-        where: { tenantId },
-        data: {
-          status: 'cancelled',
-          ibanEncrypted: '',
-          bic: null,
-          debtorName: null,
-          debtorAddress: null,
-          debtorPostalCode: null,
-          debtorCity: null,
-          signerName: null,
-          signerEmail: null,
-          signatureImage: null,
-          typedSignature: null,
-          documentText: null,
-          signedIp: null,
-          signedUserAgent: null,
-        },
-      });
+      await tx.$executeRaw`
+        UPDATE platform_sepa_mandates
+           SET status = 'cancelled',
+               evidence_purge_after = GREATEST(
+                 COALESCE(last_collected_at::timestamptz, signed_at::timestamptz),
+                 now()
+               ) + interval '14 months',
+               updated_at = now()
+         WHERE tenant_id = ${tenantId}::uuid
+           AND evidence_purged_at IS NULL
+           AND evidence_purge_after IS NULL`;
       await tx.platformRedsysCard.deleteMany({ where: { tenantId } });
       // Promesas de pago (el motivo es texto libre) y avisos de renovación
       // (guardan las direcciones a las que no llegó): fuera.

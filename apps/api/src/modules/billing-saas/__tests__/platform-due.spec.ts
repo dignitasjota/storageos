@@ -128,6 +128,38 @@ describe('computeSubscriptionDue (definición única de la deuda)', () => {
     expect(due.addons).toEqual([]);
   });
 
+  it('SEPA: un extra pagado a mano por adelantado no entra en la cuota hasta su fecha', () => {
+    const due = computeSubscriptionDue(
+      input({
+        billingMode: 'sepa',
+        currentPeriodEnd: new Date('2026-05-10T00:00:00Z'),
+        addons: [
+          {
+            id: 'x',
+            name: 'Extra',
+            priceMonthly: 15,
+            quantity: 1,
+            billingMode: 'manual',
+            // Pagado a mano hasta el 10 de julio.
+            nextChargeAt: new Date('2026-07-10T00:00:00Z'),
+            suspendedAt: null,
+            isSystem: false,
+          },
+        ],
+      }),
+      now,
+      withVat,
+    );
+    expect(due.periodGross).toBe(94);
+    // Vencidas el 10-5 y el 10-6: sin el extra (ya pagado).
+    expect(due.overdue?.installments.map((i) => i.amount)).toEqual([79, 79]);
+    expect(due.nextCharge?.total).toBe(79);
+    // La tercera (10-7) ya lo lleva.
+    expect(due.chargeSchedule[2]?.gross).toBe(94);
+    expect(chargeForPeriods(due, 2).total).toBe(158);
+    expect(chargeForPeriods(due, 3).total).toBe(252);
+  });
+
   it('Stripe impagado: una cuota (la que reintenta Stripe), desde el inicio del periodo', () => {
     const due = computeSubscriptionDue(
       input({

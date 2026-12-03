@@ -142,6 +142,13 @@ export interface PlatformSepaMandateDto {
   cancelledBy?: string | null;
   /** Se puede descargar el PDF (firmado en la app y con su texto). */
   hasDocument?: boolean;
+  /**
+   * Tenant anonimizado: la prueba del mandato se conserva, sin enseñarla, hasta
+   * este día (14 meses tras el último adeudo o la anonimización). Solo un
+   * superadmin la descarga, con motivo. `evidencePurgedAt` si ya se borró.
+   */
+  evidenceRetainedUntil?: string | null;
+  evidencePurgedAt?: string | null;
 }
 
 /** Super admin: cancelar el mandato de un tenant (pasa a pago manual en el mismo paso). */

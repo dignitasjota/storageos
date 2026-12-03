@@ -60,6 +60,11 @@ export interface TenantRedsysPaymentOptionsDto {
     state: 'charging' | 'unanswered' | 'retrying';
     nextAttemptAt: string | null;
   } | null;
+  /**
+   * Domiciliado con cuotas impagadas (adeudos devueltos o fuera de las
+   * remesas): puede pagarlas con tarjeta o Bizum; no se guarda la tarjeta.
+   */
+  sepaArrears?: boolean;
   /** Por qué no se ofrece (cuando `available` es false). */
   reason:
     | 'not_configured'

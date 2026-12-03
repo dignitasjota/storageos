@@ -873,11 +873,15 @@ export class AdminBillingOpsService {
       // primera pasada de la tarea diaria desde esa fecha.
       const chargeDay = (d: Date) => (autoCard ? nextAutoChargeRun(d) : d);
       const step = due.periodMonths;
+      // Cuota a cuota (un extra pagado por adelantado no entra hasta su fecha).
+      const scheduled = (i: number) => due.chargeSchedule?.[i];
       const discountAt = (i: number) =>
-        due.coupon && (due.coupon.remainingPeriods == null || i < due.coupon.remainingPeriods)
+        scheduled(i)?.discount ??
+        (due.coupon && (due.coupon.remainingPeriods == null || i < due.coupon.remainingPeriods)
           ? due.coupon.discountPerPeriod
-          : 0;
-      const amountAt = (i: number) => round2(due.periodGross - discountAt(i));
+          : 0);
+      const amountAt = (i: number) =>
+        round2((scheduled(i)?.gross ?? due.periodGross) - discountAt(i));
       const couponNote = (i: number) =>
         discountAt(i) > 0 ? `Cupón ${due.coupon!.code}: −${eurText(discountAt(i))}` : undefined;
       const planConcept = due.periodLines.map((l) => l.label).join(' + ');

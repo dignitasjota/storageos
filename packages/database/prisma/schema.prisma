@@ -7730,6 +7730,11 @@ model PlatformSepaMandate {
   cancelledAt     DateTime? @map("cancelled_at") @db.Timestamptz(6)
   /// tenant | admin | system (quién lo canceló).
   cancelledBy     String?   @map("cancelled_by")
+  /// Tenant anonimizado: hasta esta fecha se conserva la prueba del mandato
+  /// (14 meses desde el último adeudo o la anonimización), sin enseñarla.
+  evidencePurgeAfter DateTime? @map("evidence_purge_after") @db.Timestamptz(6)
+  /// Cuándo la tarea diaria borró la prueba (texto, firma, evidencia, IBAN).
+  evidencePurgedAt   DateTime? @map("evidence_purged_at") @db.Timestamptz(6)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -7755,6 +7760,8 @@ model PlatformSepaRemittance {
   /// total en céntimos.
   totalAmount           Int       @default(0) @map("total_amount")
   xml                   String?
+  /// El fichero se borra a los 14 meses de la fecha de cargo (lleva IBAN y nombres).
+  xmlPurgedAt           DateTime? @map("xml_purged_at") @db.Timestamptz(6)
   createdBySuperAdminId String?   @map("created_by_super_admin_id") @db.Uuid
   createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   confirmedAt           DateTime? @map("confirmed_at") @db.Timestamptz(6)

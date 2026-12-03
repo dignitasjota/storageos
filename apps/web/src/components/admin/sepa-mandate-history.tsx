@@ -35,10 +35,13 @@ const CANCELLED_BY: Record<string, string> = {
 export async function downloadSepaMandatePdf(
   tenantId: string,
   mandate: Pick<PlatformSepaMandateDto, 'id' | 'reference'>,
+  reason?: string,
 ): Promise<void> {
   try {
+    const params = new URLSearchParams({ mandateId: mandate.id });
+    if (reason) params.set('reason', reason);
     const blob = await adminApiFetchBlob(
-      `/admin/tenants/${tenantId}/sepa-mandate/document?mandateId=${mandate.id}`,
+      `/admin/tenants/${tenantId}/sepa-mandate/document?${params.toString()}`,
     );
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -88,6 +91,30 @@ export function SepaMandateHistory({ tenantId }: { tenantId: string }) {
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo cancelar el mandato.');
     }
+  }
+
+  /**
+   * Tenant anonimizado: la prueba se conserva 14 meses por si reclama un adeudo;
+   * descargarla pide el motivo, que queda en el registro de acciones.
+   */
+  async function handleRetainedPdf(m: PlatformSepaMandateDto) {
+    const ok = await confirm({
+      title: 'Descargar la prueba del mandato',
+      description:
+        'El tenant está anonimizado. Su mandato se guarda solo como prueba ante una reclamación del adeudo y la descarga queda registrada.',
+      confirmLabel: 'Descargar',
+      input: {
+        label: 'Motivo',
+        placeholder: 'Reclamación del adeudo del…',
+        required: true,
+      },
+    });
+    if (!ok) return;
+    if (ok.value.trim().length < 5) {
+      toast.error('Escribe un motivo de al menos 5 caracteres.');
+      return;
+    }
+    await downloadSepaMandatePdf(tenantId, m, ok.value.trim());
   }
 
   async function handleReinclude() {
@@ -152,13 +179,29 @@ export function SepaMandateHistory({ tenantId }: { tenantId: string }) {
                     ? ` · cancelado el ${formatDate(m.cancelledAt)} ${CANCELLED_BY[m.cancelledBy ?? ''] ?? ''}`
                     : ''}
                 </p>
+                {m.evidenceRetainedUntil && (
+                  <p className="text-muted-foreground">
+                    Tenant anonimizado: la prueba se conserva hasta el{' '}
+                    {formatDate(m.evidenceRetainedUntil)} y después se borra sola.
+                  </p>
+                )}
+                {m.evidencePurgedAt && (
+                  <p className="text-muted-foreground">
+                    La prueba se borró el {formatDate(m.evidencePurgedAt)} (14 meses tras el último
+                    adeudo).
+                  </p>
+                )}
               </div>
               <div className="flex flex-wrap gap-1">
                 {m.hasDocument && canEdit && (
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => void downloadSepaMandatePdf(tenantId, m)}
+                    onClick={() =>
+                      void (m.evidenceRetainedUntil
+                        ? handleRetainedPdf(m)
+                        : downloadSepaMandatePdf(tenantId, m))
+                    }
                   >
                     <Download className="mr-1 h-3.5 w-3.5" /> PDF
                   </Button>

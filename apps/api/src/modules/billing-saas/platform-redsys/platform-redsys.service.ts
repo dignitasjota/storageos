@@ -362,7 +362,19 @@ export class PlatformRedsysService {
     }
     if (tenant?.billingExempt) return { ...base, reason: 'exempt' };
     if (!cfg?.enabled) return { ...base, reason: 'not_configured' };
-    if (sub.billingMode !== 'manual' && sub.billingMode !== 'redsys') {
+    // Domiciliado: solo puede pagar con tarjeta lo que es impago (adeudos
+    // devueltos o, si salió de las remesas, todo lo vencido), y nunca con un
+    // adeudo en el banco (se cobraría dos veces). Lo demás lo cobra la remesa.
+    let sepaArrears = 0;
+    if (sub.billingMode === 'sepa') {
+      const sepaDue = await this.dueFor(tenantId);
+      const o = sepaDue?.overdue;
+      if (!o || o.pendingAmount <= 0 || o.installments.some((i) => i.inBank)) {
+        return { ...base, reason: 'not_manual' };
+      }
+      sepaArrears = o.installments.filter((i) => !i.awaitingRemittance).length;
+      if (sepaArrears === 0) return { ...base, reason: 'not_manual' };
+    } else if (sub.billingMode !== 'manual' && sub.billingMode !== 'redsys') {
       return { ...base, reason: 'not_manual' };
     }
     const due = await this.dueFor(tenantId);
@@ -371,10 +383,11 @@ export class PlatformRedsysService {
     const now = new Date();
     // Las cuotas que debe (la misma cuenta que Cobros pendientes). En solo
     // lectura no debe nada atrás: paga desde hoy.
-    const monthsOwed = due.overdue?.periods ?? 1;
+    const monthsOwed = sepaArrears > 0 ? sepaArrears : (due.overdue?.periods ?? 1);
     // Un plan por trastero se paga mes a mes (los trasteros cambian): como
-    // mucho, lo que debe.
-    const maxMonths = sub.plan.includedUnits != null ? Math.max(1, monthsOwed) : 12;
+    // mucho, lo que debe. Domiciliado: solo lo impagado.
+    const maxMonths =
+      sepaArrears > 0 ? sepaArrears : sub.plan.includedUnits != null ? Math.max(1, monthsOwed) : 12;
     const options = (d: SubscriptionDue) =>
       Array.from({ length: maxMonths }, (_, i) => ({
         months: i + 1,
@@ -383,7 +396,7 @@ export class PlatformRedsysService {
     const monthOptions = options(due);
     // Guardando la tarjeta, la cuota pasa a llevar también los extras.
     const withCardDue =
-      cfg.cardOnFileEnabled && sub.billingMode === 'manual'
+      cfg.cardOnFileEnabled && sub.billingMode === 'manual' && sepaArrears === 0
         ? await this.dueFor(tenantId, { asBillingMode: 'redsys', syncUnits: false })
         : null;
     return {
@@ -391,7 +404,9 @@ export class PlatformRedsysService {
       available: true,
       cardEnabled: true,
       bizumEnabled: cfg.bizumEnabled,
-      cardOnFileAvailable: cfg.cardOnFileEnabled,
+      // Domiciliado: un pago suelto; la cuota la sigue cobrando la remesa.
+      cardOnFileAvailable: cfg.cardOnFileEnabled && sepaArrears === 0,
+      sepaArrears: sepaArrears > 0,
       autoCharge: cardMode && cfg.cardOnFileEnabled,
       amount: charge.total,
       monthsOwed,
@@ -468,7 +483,12 @@ export class PlatformRedsysService {
     const months = Math.min(options.maxMonths, Math.max(1, Math.floor(opts.months ?? 1)));
     const payMethod = opts.payMethod ?? null;
     // Guardar la tarjeta para cobrar sola cada mes (solo tarjeta, si el banco lo permite).
-    const saveCard = !!opts.saveCard && cfg.cardOnFileEnabled && payMethod !== 'bizum';
+    // Un domiciliado con impago paga suelto: su cuota la sigue cobrando la remesa.
+    const saveCard =
+      !!opts.saveCard &&
+      options.cardOnFileAvailable &&
+      cfg.cardOnFileEnabled &&
+      payMethod !== 'bizum';
     const sub = await this.admin.tenantSubscription.findUnique({
       where: { tenantId },
       select: { billingMode: true },

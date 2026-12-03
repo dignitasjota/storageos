@@ -531,7 +531,7 @@ describe('Admin: arreglos del apartado Tenants (e2e)', () => {
     expect(res.body.code).toBe('tenant_reset_blocked');
   });
 
-  it('anonimizar da de baja el mandato SEPA y borra los secretos y el dominio', async () => {
+  it('anonimizar da de baja el mandato SEPA (conserva su prueba) y borra los secretos y el dominio', async () => {
     const t = await registerVerifiedUser(app, 'rev2anon');
     await db.platformSepaMandate.create({
       data: {
@@ -566,9 +566,14 @@ describe('Admin: arreglos del apartado Tenants (e2e)', () => {
       db.tenant.findUniqueOrThrow({ where: { id: t.tenantId } }),
       db.tenantSubscription.findUniqueOrThrow({ where: { tenantId: t.tenantId } }),
     ]);
+    // La prueba del mandato se conserva (sin enseñarla) 14 meses por si
+    // reclama un adeudo; la borra después la tarea diaria de retención.
     expect(mandate.status).toBe('cancelled');
-    expect(mandate.ibanEncrypted).toBe('');
-    expect(mandate.typedSignature).toBeNull();
+    expect(mandate.evidencePurgeAfter).not.toBeNull();
+    expect(mandate.evidencePurgeAfter!.getTime()).toBeGreaterThan(
+      Date.now() + 13 * 30 * 24 * 60 * 60 * 1000,
+    );
+    expect(mandate.typedSignature).toBe('Ana García');
     expect(tenant.aiOwnApiKeyEncrypted).toBeNull();
     expect(tenant.customDomain).toBeNull();
     expect(tenant.strategicNotes).toBeNull();

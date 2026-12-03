@@ -97,12 +97,16 @@ export class PlatformSepaMandateService {
         iso(m.signedAt),
       ),
       signatureStatus: m.signatureStatus as PlatformSepaMandateDto['signatureStatus'],
-      signedByName: m.signerName,
+      // Tenant anonimizado: la prueba se conserva sin enseñarla.
+      signedByName: m.evidencePurgeAfter ? null : m.signerName,
       signedAtTimestamp: m.signedAtTs?.toISOString() ?? null,
       createdAt: m.createdAt.toISOString(),
       cancelledAt: m.cancelledAt?.toISOString() ?? null,
       cancelledBy: m.cancelledBy,
       hasDocument: m.signatureStatus === 'signed' && !!m.documentText && !!m.signedAtTs,
+      evidenceRetainedUntil:
+        m.evidencePurgeAfter && !m.evidencePurgedAt ? iso(m.evidencePurgeAfter) : null,
+      evidencePurgedAt: m.evidencePurgedAt?.toISOString() ?? null,
     };
   }
 
@@ -370,16 +374,32 @@ export class PlatformSepaMandateService {
   /** PDF de un mandato firmado en el panel (el vigente, o uno anterior por su id). */
   async mandatePdf(
     tenantId: string,
-    opts: { mandateId?: string; forTenant?: boolean } = {},
-  ): Promise<{ filename: string; pdf: Buffer }> {
+    opts: { mandateId?: string; forTenant?: boolean; reason?: string } = {},
+  ): Promise<{ filename: string; pdf: Buffer; retained: boolean }> {
     const m = await this.admin.platformSepaMandate.findFirst({
       where: opts.mandateId ? { id: opts.mandateId, tenantId } : { tenantId, status: 'active' },
       orderBy: { createdAt: 'desc' },
     });
+    if (m?.evidencePurgedAt) {
+      throw new NotFoundException({
+        code: 'mandate_evidence_purged',
+        message: 'La prueba de este mandato se borró al cumplirse 14 meses desde el último adeudo.',
+      });
+    }
     if (!m || m.signatureStatus !== 'signed' || !m.documentText || !m.signedAtTs) {
       throw new NotFoundException({
         code: 'mandate_document_not_found',
         message: 'No hay un mandato firmado en la app',
+      });
+    }
+    // Tenant anonimizado: la prueba solo sale con un motivo (una reclamación
+    // del adeudo), que queda en el registro de acciones.
+    const retained = !!m.evidencePurgeAfter;
+    if (retained && (opts.forTenant || !opts.reason || opts.reason.trim().length < 5)) {
+      throw new BadRequestException({
+        code: 'evidence_reason_required',
+        message:
+          'El tenant está anonimizado: para descargar la prueba del mandato indica el motivo (por ejemplo, la reclamación del adeudo).',
       });
     }
     const html = renderMandateHtml(parseStoredDocument(m.documentText), {
@@ -411,7 +431,11 @@ export class PlatformSepaMandateService {
             },
           }),
     });
-    return { filename: `mandato-${m.reference}.pdf`, pdf: await this.pdf.render(html) };
+    return {
+      filename: `mandato-${m.reference}.pdf`,
+      pdf: await this.pdf.render(html),
+      retained,
+    };
   }
 
   /**

@@ -41,6 +41,8 @@ import type {
  * antes del vencimiento (la fecha de cobro tiene que respetar el preaviso).
  */
 const GRACE_DAYS_AHEAD = 5;
+/** Días mínimos entre hoy y el cargo: uno para subir el fichero al banco. */
+const MIN_BANK_LEAD_DAYS = 2;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Trunca a fecha (medianoche UTC) — consistencia con la columna `@db.Date`. */
@@ -147,9 +149,12 @@ export class PlatformSepaRemittanceService {
     const s = await this.admin.platformSepaSettings.findFirst({ select: { prenoticeDays: true } });
     const days = requiredPrenoticeDays(s?.prenoticeDays ?? 5, mandates ?? []);
     const today = todayInTimezone('Europe/Madrid');
-    // La primera fecha que respeta el preaviso y es día hábil SEPA.
+    // La primera fecha que respeta el preaviso y es día hábil SEPA, dejando
+    // siempre al menos un día para subir el fichero al banco (con un preaviso
+    // de 1 día, el cargo sería mañana y el banco ya no lo admitiría).
+    const lead = Math.max(days, MIN_BANK_LEAD_DAYS);
     const earliest = nextSepaBusinessDay(
-      new Date(today.getTime() + days * DAY_MS).toISOString().slice(0, 10),
+      new Date(today.getTime() + lead * DAY_MS).toISOString().slice(0, 10),
     );
     return { days, earliest };
   }
@@ -236,8 +241,11 @@ export class PlatformSepaRemittanceService {
         billingMode: 'sepa',
         // También en solo lectura (prueba o plan gratuito terminados): domiciliar
         // es su forma de pagar, y al cobrarse vuelve a la normalidad.
-        status: { in: ['active', 'past_due', 'expired'] },
-        currentPeriodEnd: { lte: graceDate },
+        // En solo lectura entra aunque su periodo acabe más tarde: paga desde hoy.
+        OR: [
+          { status: { in: ['active', 'past_due'] }, currentPeriodEnd: { lte: graceDate } },
+          { status: 'expired' },
+        ],
         // Una cuenta exenta no paga y una anonimizada o dada de baja ya no es
         // cliente: no se les domicilia aunque sigan en modo SEPA.
         tenant: { deletedAt: null, billingExempt: false, status: { not: 'cancelled' } },
@@ -302,7 +310,11 @@ export class PlatformSepaRemittanceService {
         });
         continue;
       }
-      const periodCovered = toDateOnly(sub.currentPeriodEnd);
+      // En solo lectura el mes que paga empieza hoy (como el pago con tarjeta).
+      const periodCovered =
+        sub.status === 'expired' && sub.currentPeriodEnd.getTime() > now.getTime()
+          ? toDateOnly(new Date(`${today}T00:00:00Z`))
+          : toDateOnly(sub.currentPeriodEnd);
       const cancelAt =
         sub.tenant.cancelScheduledAt ??
         (sub.cancelRequestedAt || sub.cancelAtPeriodEnd ? sub.currentPeriodEnd : null);
@@ -435,7 +447,7 @@ export class PlatformSepaRemittanceService {
     if (args.input.collectionDate < earliest) {
       throw new BadRequestException({
         code: 'collection_date_too_soon',
-        message: `La fecha de cobro tiene que respetar el preaviso de ${days} días pactado en el mandato: como pronto el ${earliest}.`,
+        message: `La fecha de cobro tiene que respetar el preaviso de ${days} ${days === 1 ? 'día' : 'días'} pactado en el mandato y dejar un día para subir el fichero al banco: como pronto el ${formatDateLong(new Date(`${earliest}T12:00:00Z`))}.`,
         details: { earliestCollectionDate: earliest, prenoticeDays: days },
       });
     }

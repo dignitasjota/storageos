@@ -134,11 +134,13 @@ export function RedsysPaySection() {
           {o.autoCharge ? 'Cobro automático con tarjeta' : 'Pagar con tarjeta o Bizum'}
         </CardTitle>
         <CardDescription>
-          {o.pastDue
-            ? 'Tienes un pago pendiente. Págalo ahora y tu cuenta vuelve a estar al día.'
-            : o.autoCharge
-              ? 'Tu suscripción se cobra sola cada mes con tu tarjeta guardada.'
-              : 'Paga el siguiente mes de tu suscripción cuando quieras.'}
+          {o.sepaArrears
+            ? 'La domiciliación no ha podido cobrar tu cuota. Paga ahora lo pendiente con tarjeta o Bizum; las próximas cuotas se siguen cobrando por domiciliación.'
+            : o.pastDue
+              ? 'Tienes un pago pendiente. Págalo ahora y tu cuenta vuelve a estar al día.'
+              : o.autoCharge
+                ? 'Tu suscripción se cobra sola cada mes con tu tarjeta guardada.'
+                : 'Paga el siguiente mes de tu suscripción cuando quieras.'}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">

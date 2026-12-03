@@ -3,6 +3,7 @@ import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
 import { PlatformSepaRemittanceService } from '../src/modules/billing-saas/platform-sepa/platform-sepa-remittance.service';
+import { PlatformSepaRetentionService } from '../src/modules/billing-saas/platform-sepa/platform-sepa-retention.service';
 import { subscriptionDueOf } from '../src/modules/billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
 
@@ -430,5 +431,145 @@ describe('Platform SEPA — revisión (e2e)', () => {
     });
     expect(Number(payment.amount)).toBe(0);
     expect(await db.platformSepaRemittanceItem.count({ where: { tenantId: t.tenantId } })).toBe(0);
+  });
+
+  it('un extra pagado a mano por adelantado no entra en el adeudo hasta su fecha de cobro', async () => {
+    const t = await sepaTenant('sepa-rev-prepaid', new Date(Date.now() + 3 * DAY));
+    const addon = await db.subscriptionAddon.create({
+      data: {
+        slug: `prepaid-${t.tenantId.slice(-8)}`,
+        name: 'Extra pagado por adelantado',
+        priceMonthly: 15,
+      },
+    });
+    await db.tenantSubscriptionAddon.create({
+      data: {
+        tenantId: t.tenantId,
+        addonId: addon.id,
+        priceMonthly: 15,
+        quantity: 1,
+        billingMode: 'manual',
+        // Pagado a mano hasta dentro de dos meses.
+        nextChargeAt: new Date(Date.now() + 60 * DAY),
+      },
+    });
+    const due = await subscriptionDueOf(app.get(PrismaAdminService), t.tenantId, new Date(), {
+      forceMonthly: true,
+    });
+    const addonLine = due!.periodLines.find((l) => l.kind === 'addon')!;
+    expect(addonLine).toBeTruthy();
+    // La cuota de hoy sin el extra; la de dentro de tres meses, con él.
+    expect(due!.nextCharge!.total).toBe(
+      Math.round((due!.periodGross - addonLine.amount) * 100) / 100,
+    );
+    expect(due!.chargeSchedule[3]!.gross).toBe(due!.periodGross);
+
+    const preview = await http().post('/admin/platform-sepa/remittances/preview').set(admin());
+    const row = preview.body.eligible.find((e: { tenantId: string }) => e.tenantId === t.tenantId);
+    expect(row.amount).toBe(due!.nextCharge!.total);
+    await db.subscriptionAddon.delete({ where: { id: addon.id } });
+  });
+
+  it('anonimizar conserva la prueba del mandato sin enseñarla y la tarea diaria la borra a los 14 meses', async () => {
+    const t = await sepaTenant('sepa-rev-anon', new Date(Date.now() + 3 * DAY));
+    const collected = new Date(Date.now() - 30 * DAY);
+    await db.platformSepaMandate.updateMany({
+      where: { tenantId: t.tenantId, status: 'active' },
+      data: { lastCollectedAt: collected, sequenceType: 'RCUR' },
+    });
+    // Un adeudo en una remesa sin confirmar.
+    const remId = await remittanceFor(t.tenantId, 'Antes de anonimizar');
+
+    const preview = await http()
+      .get(`/admin/tenants/${t.tenantId}/anonymize-preview`)
+      .set(admin())
+      .expect(200);
+    const codes = (preview.body.warnings as { code: string }[]).map((w) => w.code);
+    expect(codes).toEqual(expect.arrayContaining(['sepa_pending_debit', 'sepa_evidence_retained']));
+
+    await http()
+      .post(`/admin/tenants/${t.tenantId}/anonymize`)
+      .set(admin())
+      .send({ reason: 'baja RGPD', exported: true })
+      .expect(200);
+    const item = await itemOf(remId);
+    expect(item.itemStatus).not.toBe('pending');
+
+    const mandate = await db.platformSepaMandate.findFirstOrThrow({
+      where: { tenantId: t.tenantId },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(mandate.status).toBe('cancelled');
+    expect(mandate.documentText).not.toBeNull();
+    expect(mandate.ibanEncrypted).not.toBe('');
+    expect(mandate.evidencePurgeAfter).not.toBeNull();
+
+    // En la ficha: sin el titular y con hasta cuándo se guarda.
+    const list = await http().get(`/admin/tenants/${t.tenantId}/sepa-mandates`).set(admin());
+    expect(list.status).toBe(200);
+    expect(list.body[0].signedByName).toBeNull();
+    expect(list.body[0].evidenceRetainedUntil).toBeTruthy();
+    // El PDF solo con motivo (y solo superadmin).
+    const noReason = await http()
+      .get(`/admin/tenants/${t.tenantId}/sepa-mandate/document?mandateId=${mandate.id}`)
+      .set(admin());
+    expect(noReason.status).toBe(400);
+    expect(noReason.body.code).toBe('evidence_reason_required');
+    await http()
+      .get(
+        `/admin/tenants/${t.tenantId}/sepa-mandate/document?mandateId=${mandate.id}&reason=reclamacion`,
+      )
+      .set(support())
+      .expect(403);
+
+    // Ficheros: uno en claro se cifra; el de hace más de 14 meses se borra.
+    const plain = await db.platformSepaRemittance.create({
+      data: {
+        name: 'Antigua en claro',
+        messageId: `OLD-${t.tenantId.slice(-8)}`,
+        collectionDate: new Date(Date.now() - 20 * DAY),
+        status: 'confirmed',
+        xml: '<Document>ES9121000418450200051332</Document>',
+      },
+    });
+    const old = await db.platformSepaRemittance.create({
+      data: {
+        name: 'De hace 15 meses',
+        messageId: `OLD2-${t.tenantId.slice(-8)}`,
+        collectionDate: new Date(Date.now() - 460 * DAY),
+        status: 'confirmed',
+        xml: 'enc:xxx',
+      },
+    });
+    const retention = app.get(PlatformSepaRetentionService);
+    // Antes de los 14 meses, la prueba sigue.
+    await retention.run(new Date());
+    expect(
+      (await db.platformSepaMandate.findUniqueOrThrow({ where: { id: mandate.id } }))
+        .evidencePurgedAt,
+    ).toBeNull();
+    expect(
+      (await db.platformSepaRemittance.findUniqueOrThrow({ where: { id: plain.id } })).xml,
+    ).toMatch(/^enc:/);
+    const oldAfter = await db.platformSepaRemittance.findUniqueOrThrow({ where: { id: old.id } });
+    expect(oldAfter.xml).toBeNull();
+    expect(oldAfter.xmlPurgedAt).not.toBeNull();
+
+    // Pasados los 14 meses, se borra.
+    await retention.run(new Date(mandate.evidencePurgeAfter!.getTime() + DAY));
+    const purged = await db.platformSepaMandate.findUniqueOrThrow({ where: { id: mandate.id } });
+    expect(purged.evidencePurgedAt).not.toBeNull();
+    expect(purged.ibanEncrypted).toBe('');
+    expect(purged.documentText).toBeNull();
+    expect(purged.signatureImage).toBeNull();
+    expect(purged.typedSignature).toBeNull();
+    const gone = await http()
+      .get(
+        `/admin/tenants/${t.tenantId}/sepa-mandate/document?mandateId=${mandate.id}&reason=x12345`,
+      )
+      .set(admin());
+    expect(gone.status).toBe(404);
+    expect(gone.body.code).toBe('mandate_evidence_purged');
+    await db.platformSepaRemittance.deleteMany({ where: { id: { in: [plain.id, old.id] } } });
   });
 });

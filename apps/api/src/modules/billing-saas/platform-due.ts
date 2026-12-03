@@ -335,6 +335,13 @@ export interface SubscriptionDue {
   addons: AddonDue[];
   /** Impago total (cuota + extras aparte), sin lo que está en el banco ni en curso. */
   pendingTotal: number;
+  /**
+   * Las próximas cuotas a cobrar, desde la primera sin pagar (hasta 12). Una
+   * cuota puede valer menos que `periodGross`: un extra pagado a mano por
+   * adelantado no se vuelve a cobrar con la cuota de SEPA o Redsys hasta que
+   * llega su fecha de cobro (`nextChargeAt`).
+   */
+  chargeSchedule: { date: Date; gross: number; discount: number }[];
 }
 
 const round2c = (n: number): number => Math.round(n * 100) / 100;
@@ -411,6 +418,11 @@ export function computeSubscriptionDue(
       quantity: 1,
     },
   ];
+  /**
+   * Extras que se cobraban a mano y ya están pagados hasta `until`: con la
+   * cuota de SEPA o Redsys no se vuelven a cobrar hasta esa fecha.
+   */
+  const prepaid: { line: DueLine; until: Date }[] = [];
   for (const a of input.addons) {
     if (a.suspendedAt) continue;
     const withPlan =
@@ -418,20 +430,33 @@ export function computeSubscriptionDue(
         ? a.billingMode === 'stripe'
         : (method === 'sepa' || method === 'redsys' || a.isSystem) && a.billingMode !== 'stripe';
     if (!withPlan) continue;
-    periodLines.push({
+    const line: DueLine = {
       label: a.quantity > 1 ? `${a.name} × ${a.quantity}` : a.name,
       amount: amountToCharge(Number(a.priceMonthly) * a.quantity * periodMonths, pricing),
       kind: a.isSystem ? 'plan' : 'addon',
       name: a.name,
       quantity: a.quantity,
-    });
+    };
+    periodLines.push(line);
+    if ((method === 'sepa' || method === 'redsys') && !a.isSystem && a.nextChargeAt) {
+      prepaid.push({ line, until: a.nextChargeAt });
+    }
   }
   const periodGross = round2c(periodLines.reduce((s, l) => s + l.amount, 0));
+  /** Lo que lleva la cuota de esa fecha (sin los extras ya pagados hasta después). */
+  const linesAt = (date: Date): DueLine[] => {
+    const skip = new Set(
+      prepaid.filter((p) => p.until.getTime() > date.getTime() + DAY_MS).map((p) => p.line),
+    );
+    return skip.size === 0 ? periodLines : periodLines.filter((l) => !skip.has(l));
+  };
+  const grossAt = (date: Date): number =>
+    round2c(linesAt(date).reduce((sum, l) => sum + l.amount, 0));
   const coupon = input.coupon && input.coupon.remainingPeriods !== 0 ? input.coupon : null;
   /** Descuento de la cuota número `index` (0 = la primera sin pagar). */
-  const discountAt = (index: number): number =>
+  const discountAt = (index: number, gross: number = periodGross): number =>
     coupon && (coupon.remainingPeriods == null || index < coupon.remainingPeriods)
-      ? couponDiscount(coupon, periodGross)
+      ? couponDiscount(coupon, gross)
       : 0;
 
   // Fecha de la baja (si se va a ir).
@@ -467,7 +492,8 @@ export function computeSubscriptionDue(
     const installments: DueInstallment[] = [];
     for (let i = 0; i < periods; i++) {
       const date = addMonthsUtc(since, i * periodMonths);
-      const discount = discountAt(i);
+      const gross = grossAt(date);
+      const discount = discountAt(i, gross);
       const inBank = method === 'sepa' && inPending(date);
       let awaitingRemittance = false;
       if (!inBank && awaitingOk) {
@@ -476,7 +502,7 @@ export function computeSubscriptionDue(
       }
       installments.push({
         date,
-        amount: round2c(periodGross - discount),
+        amount: round2c(gross - discount),
         discount,
         inBank,
         awaitingRemittance,
@@ -535,12 +561,12 @@ export function computeSubscriptionDue(
     const date = input.currentPeriodEnd;
     const goingAway = cancelAt != null && cancelAt.getTime() <= date.getTime();
     if (!goingAway) {
-      const discount = discountAt(owedPeriods);
+      const gross = grossAt(date);
+      const discount = discountAt(owedPeriods, gross);
+      const base = linesAt(date);
       const lines =
-        discount > 0
-          ? [...periodLines, { label: `Cupón ${coupon!.code}`, amount: -discount }]
-          : periodLines;
-      nextCharge = { date, lines, total: round2c(periodGross - discount) };
+        discount > 0 ? [...base, { label: `Cupón ${coupon!.code}`, amount: -discount }] : base;
+      nextCharge = { date, lines, total: round2c(gross - discount) };
     }
   }
 
@@ -579,6 +605,16 @@ export function computeSubscriptionDue(
   const pendingTotal = round2c(
     (overdue?.pendingAmount ?? 0) + addons.reduce((s, a) => s + (a.overdue?.amount ?? 0), 0),
   );
+  // Las próximas cuotas, desde la primera sin pagar.
+  const chargeSchedule: SubscriptionDue['chargeSchedule'] = [];
+  if (periodGross > 0) {
+    const first = overdue ? overdue.since : input.currentPeriodEnd;
+    for (let i = 0; i < 12; i++) {
+      const date = addMonthsUtc(first, i * periodMonths);
+      const gross = grossAt(date);
+      chargeSchedule.push({ date, gross, discount: discountAt(i, gross) });
+    }
+  }
   return {
     cycle,
     periodMonths,
@@ -598,6 +634,7 @@ export function computeSubscriptionDue(
     overdue,
     addons,
     pendingTotal,
+    chargeSchedule,
   };
 }
 
@@ -611,8 +648,16 @@ export function chargeForPeriods(
   count: number,
 ): { gross: number; discount: number; total: number; couponPeriods: number } {
   const n = Math.max(1, Math.floor(count));
-  const gross = round2c(due.periodGross * n);
   const couponPeriods = due.coupon ? Math.min(n, due.coupon.remainingPeriods ?? n) : 0;
+  const schedule = due.chargeSchedule ?? [];
+  if (schedule.length >= n) {
+    // Cuota a cuota: un extra pagado por adelantado no entra hasta su fecha.
+    const take = schedule.slice(0, n);
+    const gross = round2c(take.reduce((s, c) => s + c.gross, 0));
+    const discount = round2c(take.reduce((s, c) => s + c.discount, 0));
+    return { gross, discount, total: round2c(gross - discount), couponPeriods };
+  }
+  const gross = round2c(due.periodGross * n);
   const discount = due.coupon ? round2c(due.coupon.discountPerPeriod * couponPeriods) : 0;
   return { gross, discount, total: round2c(gross - discount), couponPeriods };
 }

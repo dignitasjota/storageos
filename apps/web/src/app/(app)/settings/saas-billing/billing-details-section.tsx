@@ -2,7 +2,7 @@
 
 import { isValidSpanishTaxId } from '@storageos/shared';
 import { AlertTriangle, Loader2 } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { toast } from 'sonner';
 
 import { SectionError } from '@/components/dashboard/section-state';
@@ -40,6 +40,9 @@ export function BillingDetailsSection({
 }) {
   const { data, isError, refetch } = useSaasBillingDetails();
   const update = useUpdateSaasBillingDetails();
+  // Cada etiqueta enlazada a su campo (la sección puede salir dos veces: en la
+  // página y en el diálogo antes de pagar).
+  const fieldId = useId();
   const [form, setForm] = useState<Form | null>(null);
 
   if (data && !form) {
@@ -109,40 +112,59 @@ export function BillingDetailsSection({
           )}
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1 sm:col-span-2">
-              <Label>Razón social</Label>
-              <Input value={form.legalName} onChange={(e) => set({ legalName: e.target.value })} />
+              <Label htmlFor={`${fieldId}-legalName`}>Razón social</Label>
+              <Input
+                id={`${fieldId}-legalName`}
+                value={form.legalName}
+                onChange={(e) => set({ legalName: e.target.value })}
+              />
             </div>
             <div className="space-y-1">
-              <Label>NIF / CIF</Label>
-              <Input value={form.taxId} onChange={(e) => set({ taxId: e.target.value })} />
+              <Label htmlFor={`${fieldId}-taxId`}>NIF / CIF</Label>
+              <Input
+                id={`${fieldId}-taxId`}
+                value={form.taxId}
+                onChange={(e) => set({ taxId: e.target.value })}
+              />
               {taxIdInvalid && <p className="text-xs text-destructive">NIF o CIF no válido.</p>}
             </div>
             <div className="space-y-1">
-              <Label>Email para las facturas</Label>
+              <Label htmlFor={`${fieldId}-billingEmail`}>Email para las facturas</Label>
               <Input
+                id={`${fieldId}-billingEmail`}
                 type="email"
                 value={form.billingEmail}
                 onChange={(e) => set({ billingEmail: e.target.value })}
               />
             </div>
             <div className="space-y-1 sm:col-span-2">
-              <Label>Domicilio fiscal</Label>
-              <Input value={form.address} onChange={(e) => set({ address: e.target.value })} />
+              <Label htmlFor={`${fieldId}-address`}>Domicilio fiscal</Label>
+              <Input
+                id={`${fieldId}-address`}
+                value={form.address}
+                onChange={(e) => set({ address: e.target.value })}
+              />
             </div>
             <div className="space-y-1">
-              <Label>Código postal</Label>
+              <Label htmlFor={`${fieldId}-postalCode`}>Código postal</Label>
               <Input
+                id={`${fieldId}-postalCode`}
                 value={form.postalCode}
                 onChange={(e) => set({ postalCode: e.target.value })}
               />
             </div>
             <div className="space-y-1">
-              <Label>Población</Label>
-              <Input value={form.city} onChange={(e) => set({ city: e.target.value })} />
+              <Label htmlFor={`${fieldId}-city`}>Población</Label>
+              <Input
+                id={`${fieldId}-city`}
+                value={form.city}
+                onChange={(e) => set({ city: e.target.value })}
+              />
             </div>
             <div className="space-y-1">
-              <Label>País (código)</Label>
+              <Label htmlFor={`${fieldId}-country`}>País (código)</Label>
               <Input
+                id={`${fieldId}-country`}
                 value={form.country}
                 maxLength={2}
                 onChange={(e) => set({ country: e.target.value })}

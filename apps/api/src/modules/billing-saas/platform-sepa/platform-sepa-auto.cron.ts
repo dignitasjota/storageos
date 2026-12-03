@@ -5,6 +5,7 @@ import { claimDailyCronRun } from '../../../common/cron-claim';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 
 import { PlatformSepaRemittanceService } from './platform-sepa-remittance.service';
+import { PlatformSepaRetentionService } from './platform-sepa-retention.service';
 
 /**
  * Cada mañana (07:30, hora de España): caduca los mandatos de 36 meses sin
@@ -19,6 +20,7 @@ export class PlatformSepaAutoCron {
   constructor(
     private readonly remittances: PlatformSepaRemittanceService,
     private readonly admin: PrismaAdminService,
+    private readonly retention: PlatformSepaRetentionService,
   ) {}
 
   @Cron('30 7 * * *', { name: 'platform-sepa.auto-prepare', timeZone: 'Europe/Madrid' })
@@ -28,6 +30,21 @@ export class PlatformSepaAutoCron {
       await this.remittances.autoPrepare();
     } catch (err) {
       this.logger.error(`Remesa automática falló: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Cada madrugada (04:40, hora de España): borra la prueba de los mandatos de
+   * tenants anonimizados cuando pasan sus 14 meses y los ficheros de las
+   * remesas de hace más de 14 meses (cifra antes los que siguieran en claro).
+   */
+  @Cron('40 4 * * *', { name: 'platform-sepa.evidence-purge', timeZone: 'Europe/Madrid' })
+  async evidencePurge(): Promise<void> {
+    try {
+      if (!(await claimDailyCronRun(this.admin, 'platform-sepa.evidence-purge'))) return;
+      await this.retention.run();
+    } catch (err) {
+      this.logger.error(`Retención SEPA falló: ${(err as Error).message}`);
     }
   }
 }
