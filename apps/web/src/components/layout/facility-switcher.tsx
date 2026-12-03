@@ -42,19 +42,20 @@ export function FacilitySwitcher() {
 
   if (facilities.isLoading) {
     return (
-      <Button variant="outline" className="gap-2" disabled>
-        <Building2 className="size-4" aria-hidden />
-        <span className="text-sm">Cargando...</span>
+      <Button variant="outline" className="min-w-0 gap-2 px-2 sm:px-3" disabled>
+        <Building2 className="size-4 shrink-0" aria-hidden />
+        <span className="sr-only text-sm sm:not-sr-only">Cargando…</span>
       </Button>
     );
   }
 
   if (list.length === 0) {
     return (
-      <Button variant="outline" className="gap-2" asChild>
-        <Link href="/facilities">
-          <Plus className="size-4" aria-hidden />
-          <span className="text-sm">Crear primer local</span>
+      // En el móvil, solo el icono (el texto entero empujaba la cabecera fuera de la pantalla).
+      <Button variant="outline" className="min-w-0 gap-2 px-2 sm:px-3" asChild>
+        <Link href="/facilities" title="Crear primer local">
+          <Plus className="size-4 shrink-0" aria-hidden />
+          <span className="sr-only text-sm sm:not-sr-only">Crear primer local</span>
         </Link>
       </Button>
     );
