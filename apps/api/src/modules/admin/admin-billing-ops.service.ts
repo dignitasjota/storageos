@@ -8,6 +8,7 @@ import {
   isClaimable,
   loadDunningState,
 } from '../billing-saas/platform-dunning-schedule';
+import { PlatformPaymentPromisesService } from '../billing-saas/platform-payment-promises.service';
 import { platformPricing } from '../billing-saas/platform-pricing';
 import {
   autoChargeRetryFrom,
@@ -87,7 +88,10 @@ function asMethod(mode: string | null | undefined): AdminChargeMethod {
  */
 @Injectable()
 export class AdminBillingOpsService {
-  constructor(private readonly admin: PrismaAdminService) {}
+  constructor(
+    private readonly admin: PrismaAdminService,
+    private readonly promises: PlatformPaymentPromisesService,
+  ) {}
 
   // ------------------------------------------------------------- cargos
 
@@ -166,9 +170,10 @@ export class AdminBillingOpsService {
     const redsysIds = late
       .filter((s) => s.billingMode === 'redsys' || dues.get(s.tenantId)?.overdue?.redsysAttempts)
       .map((s) => s.tenantId);
-    const [settings, states, cards, lastAttempts] = await Promise.all([
+    const [settings, states, promises, cards, lastAttempts] = await Promise.all([
       this.admin.platformDunningSettings.findFirst(),
       loadDunningState(this.admin, ids),
+      this.promises.activeFor(ids),
       redsysIds.length
         ? this.admin.platformRedsysCard.findMany({
             where: { tenantId: { in: redsysIds } },
@@ -196,7 +201,14 @@ export class AdminBillingOpsService {
       if (settings?.enabled && s.tenant.status === 'active' && isClaimable(s, due)) {
         // El mismo calendario que usa el escalado (un paso por día, contando
         // desde que se activó, la devolución del adeudo o la reactivación).
-        const plan = dunningPlanFor(settings, s, o, states.get(s.tenantId), now);
+        const plan = dunningPlanFor(
+          settings,
+          s,
+          o,
+          states.get(s.tenantId),
+          now,
+          promises.get(s.tenantId)?.until ?? null,
+        );
         for (const p of plan.steps) {
           steps.push({
             step: p.step,
@@ -246,6 +258,12 @@ export class AdminBillingOpsService {
       });
     }
     return result;
+  }
+
+  /** Promesa de pago vigente de un tenant. */
+  private async promiseOf(tenantId: string, now: Date) {
+    const p = (await this.promises.activeFor([tenantId])).get(tenantId);
+    return p ? this.promises.toDto(p, now) : null;
   }
 
   // ------------------------------------------------------------- cuenta
@@ -396,6 +414,7 @@ export class AdminBillingOpsService {
       cancelledDebt: cancelledDebtOf(sub),
       paid12m: round2(paidNet),
       sepaInProgress: sepaPending > 0,
+      promise: await this.promiseOf(tenantId, now),
       history: history.slice(0, 40),
     };
   }
@@ -558,6 +577,12 @@ export class AdminBillingOpsService {
           cancelAt,
         });
       }
+    }
+    // Promesa de pago vigente de cada tenant (no se le reclama hasta su día).
+    const promises = await this.promises.activeFor([...new Set(items.map((i) => i.tenantId))]);
+    for (const i of items) {
+      const p = promises.get(i.tenantId);
+      i.promise = p ? this.promises.toDto(p, now) : null;
     }
     items.sort((a, b) => b.days - a.days || b.amount - a.amount);
     // Solo es impago lo que no está en el banco, no espera la remesa con el

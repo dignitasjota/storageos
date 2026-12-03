@@ -3,6 +3,8 @@
  * de un tenant, cobros pendientes de todos y calendario de cobros.
  */
 
+import type { AdminPaymentPromiseDto } from './dunning-tools';
+
 export type AdminChargeMethod = 'stripe' | 'sepa' | 'redsys' | 'manual';
 
 export interface AdminChargeLineDto {
@@ -138,6 +140,8 @@ export interface AdminTenantAccountDto {
   paid12m: number;
   /** Hay un adeudo SEPA de la cuota enviado al banco y sin confirmar. */
   sepaInProgress: boolean;
+  /** Promesa de pago vigente (no se le reclama hasta su día). */
+  promise?: AdminPaymentPromiseDto | null;
   history: AdminAccountEventDto[];
 }
 
@@ -164,6 +168,8 @@ export interface AdminReceivableDto {
   periods?: number;
   /** Pide la baja o la tiene programada: la fecha. */
   cancelAt?: string | null;
+  /** Promesa de pago vigente del tenant (no se le reclama hasta su día). */
+  promise?: AdminPaymentPromiseDto | null;
 }
 
 /** Un tenant que se dio de baja debiendo (`GET /admin/billing/receivables`). */

@@ -26,6 +26,8 @@ import { PlatformInvoicesController } from './platform-invoices.controller';
 import { PlatformInvoicesRepairCron } from './platform-invoices.cron';
 import { PlatformInvoicesService } from './platform-invoices.service';
 import { PlatformOwnTenantInvoicingService } from './platform-own-tenant-invoicing.service';
+import { PlatformPaymentPromisesController } from './platform-payment-promises.controller';
+import { PlatformPaymentPromisesService } from './platform-payment-promises.service';
 import {
   PlatformRedsysController,
   PlatformRedsysWebhookController,
@@ -88,6 +90,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     SaasAddonsController,
     PlatformInvoicesController,
     PlatformDunningController,
+    PlatformPaymentPromisesController,
     PlatformCouponsController,
     PlatformSepaController,
     PlatformSepaRemittanceController,
@@ -106,6 +109,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     PlatformHoldedService,
     PlatformCouponsService,
     PlatformDunningService,
+    PlatformPaymentPromisesService,
     PlatformDunningCron,
     PlatformInvoicesRepairCron,
     ExtraUnitsCron,
@@ -132,6 +136,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     PlatformInvoicesService,
     AccountantExportService,
     PlatformDunningService,
+    PlatformPaymentPromisesService,
     PlatformCouponsService,
     PlatformSepaSettingsService,
     PlatformSepaMandateService,

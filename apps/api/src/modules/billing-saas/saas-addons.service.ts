@@ -1256,7 +1256,10 @@ export class SaasAddonsService {
    * Excluye exentos y los de Stripe (esos los cobra Stripe). Best-effort por
    * add-on. Devuelve cuántos suspendió.
    */
-  async suspendLapsedManualAddons(now = new Date()): Promise<number> {
+  async suspendLapsedManualAddons(
+    now = new Date(),
+    opts: { skipTenantIds?: Set<string> } = {},
+  ): Promise<number> {
     const settings = await this.admin.platformDunningSettings.findFirst();
     if (!settings?.enabled) return 0;
     const cutoff = new Date(now.getTime() - settings.suspendDays * 24 * 60 * 60 * 1000);
@@ -1286,6 +1289,8 @@ export class SaasAddonsService {
     const { dues } = await computeDues(this.admin, subs, now);
     let suspended = 0;
     for (const sub of subs) {
+      // Con una promesa de pago vigente no se le quita nada.
+      if (opts.skipTenantIds?.has(sub.tenantId)) continue;
       const lapsed = (dues.get(sub.tenantId)?.addons ?? []).filter(
         (a) => a.overdue && a.overdue.since.getTime() < cutoff.getTime(),
       );

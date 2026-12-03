@@ -34,6 +34,10 @@ import {
   type DunningPlan,
   type DunningStep,
 } from './platform-dunning-schedule';
+import {
+  PlatformPaymentPromisesService,
+  promisePausesOn,
+} from './platform-payment-promises.service';
 import { SaasAddonsService } from './saas-addons.service';
 import {
   DUE_SUBSCRIPTION_INCLUDE,
@@ -100,6 +104,7 @@ export class PlatformDunningService {
     private readonly crypto: CryptoService,
     private readonly audit: AuditService,
     private readonly addons: SaasAddonsService,
+    private readonly promises: PlatformPaymentPromisesService,
   ) {
     this.webBaseUrl = config.get('WEB_BASE_URL', { infer: true }).replace(/\/+$/, '');
   }
@@ -191,6 +196,12 @@ export class PlatformDunningService {
       }
     };
     const markedPastDue = await part('marcar impagos', () => this.markLapsedManualPastDue(now), 0);
+    // Las promesas de pago que ya no hacen falta (pagó o venció) se cierran
+    // antes del escalado: el que pagó no se cuenta y el que no, sigue.
+    const promises = await part('promesas de pago', () => this.promises.settle(now), {
+      paid: 0,
+      expired: 0,
+    });
     await part('avisos', () => this.notifyBillingAlerts(now), { pastDue: 0, misconfigured: 0 });
     const run = await part<DunningRunResultDto>('escalado', () => this.run(now), {
       evaluated: 0,
@@ -199,7 +210,11 @@ export class PlatformDunningService {
     });
     const addonsSuspended = await part(
       'extras',
-      () => this.addons.suspendLapsedManualAddons(now),
+      async () =>
+        this.addons.suspendLapsedManualAddons(now, {
+          // Con una promesa de pago vigente tampoco se le quitan los extras.
+          skipTenantIds: await this.promises.pausedNow(now),
+        }),
       0,
     );
     const enabled = run.enabled ?? (await this.loadSettings()).enabled;
@@ -208,6 +223,8 @@ export class PlatformDunningService {
       enabled,
       markedPastDue,
       addonsSuspended,
+      promisesExpired: promises.expired,
+      promisesPaid: promises.paid,
       failed: (run.failed ?? 0) + failedParts,
     };
   }
@@ -409,10 +426,11 @@ export class PlatformDunningService {
     });
     if (rows.length === 0) return result;
     const { ctx, dues } = await computeDues(this.admin, rows, now);
-    const states = await loadDunningState(
-      this.admin,
-      rows.map((r) => r.tenantId),
-    );
+    const ids = rows.map((r) => r.tenantId);
+    const [states, promises] = await Promise.all([
+      loadDunningState(this.admin, ids),
+      this.promises.activeFor(ids),
+    ]);
     const today = madridDayIndex(now);
     for (const row of rows) {
       if (row.tenantId === own) continue;
@@ -421,8 +439,21 @@ export class PlatformDunningService {
       result.evaluated += 1;
       try {
         const state = states.get(row.tenantId);
-        const plan = dunningPlanFor(settings, row, due.overdue!, state, now);
-        if (!plan.next) continue;
+        const plan = dunningPlanFor(
+          settings,
+          row,
+          due.overdue!,
+          state,
+          now,
+          promises.get(row.tenantId)?.until ?? null,
+        );
+        if (!plan.next) {
+          const promise = promises.get(row.tenantId);
+          if (promise && promisePausesOn(promise.until, now)) {
+            result.paused = (result.paused ?? 0) + 1;
+          }
+          continue;
+        }
         // Un recordatorio al día como mucho (también si hoy se envió uno a mano).
         if (
           plan.next !== 'suspend' &&
@@ -791,6 +822,13 @@ export class PlatformDunningService {
               : 'El cobro con su tarjeta guardada está en curso o le quedan reintentos.',
       });
     }
+    const promise = (await this.promises.activeFor([tenantId])).get(tenantId);
+    if (promise && promisePausesOn(promise.until, now)) {
+      throw new ConflictException({
+        code: 'payment_promise_active',
+        message: `Tiene una promesa de pago hasta el ${formatDateLong(new Date(promise.until.getTime() + 12 * 60 * 60 * 1000))}: no se le reclama hasta entonces. Quítala si quieres avisarle ya.`,
+      });
+    }
     if (isGoingAway(row, due)) {
       throw new BadRequestException({
         code: 'cancel_requested',
@@ -823,7 +861,14 @@ export class PlatformDunningService {
     let suspendOn: Date | null = null;
     if (settings.enabled && row.tenant.status === 'active') {
       const states = await loadDunningState(this.admin, [tenantId]);
-      suspendOn = dunningPlanFor(settings, row, o, states.get(tenantId), now).suspendOn;
+      suspendOn = dunningPlanFor(
+        settings,
+        row,
+        o,
+        states.get(tenantId),
+        now,
+        promise?.until ?? null,
+      ).suspendOn;
     }
     // Solo se le habla de la suspensión si está suspendido por impago.
     const kind: DunningMessageKind =
@@ -867,7 +912,8 @@ export class PlatformDunningService {
     }
     const { ctx, dues } = await computeDues(this.admin, [row], now);
     const due = dues.get(tenantId)!;
-    if (due.overdue && isClaimable(row, due)) {
+    const paused = (await this.promises.pausedNow(now)).has(tenantId);
+    if (due.overdue && isClaimable(row, due) && !paused) {
       const sent = await this.notify(row, due, ctx, 'manual', null, now);
       if (sent.delivered > 0) {
         await this.admin.platformDunningEvent.create({

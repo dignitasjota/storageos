@@ -804,6 +804,7 @@ model Tenant {
   platformInvoices        PlatformInvoice[]
   platformOwnSettings     PlatformBillingSettings[] @relation("PlatformOwnTenant")
   platformDunningEvents   PlatformDunningEvent[]
+  platformPaymentPromises PlatformPaymentPromise[]
   userFacilities          UserFacility[]
   inspectionPhotos        ContractInspectionPhoto[]
   delinquencyCases        DelinquencyCase[]
@@ -7505,6 +7506,30 @@ model PlatformDunningEvent {
   @@unique([tenantId, step, periodEnd])
   @@index([tenantId])
   @@map("platform_dunning_events")
+}
+
+/// Promesa de pago de un tenant: el escalado de impagos no le reclama la cuota
+/// (ni recordatorios ni suspensión ni avisos de suspensión) hasta `until`
+/// (incluido, día de Madrid). Una vigente por tenant (índice parcial en SQL).
+/// Se cierra sola al pagar (`paid`) o al pasar el día sin pagar (`expired`,
+/// con aviso al super admin). Global, solo la usa el panel admin (REVOKE).
+model PlatformPaymentPromise {
+  id            String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  until         DateTime  @db.Date
+  reason        String
+  createdById   String?   @map("created_by_id") @db.Uuid
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  endedAt       DateTime? @map("ended_at") @db.Timestamptz(6)
+  /// paid | expired | removed | replaced
+  endedReason   String?   @map("ended_reason")
+  endedById     String?   @map("ended_by_id") @db.Uuid
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@map("platform_payment_promises")
 }
 
 /// Configuración del acreedor SEPA de LA PLATAFORMA (cuenta bancaria de Jota,
