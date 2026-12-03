@@ -775,6 +775,7 @@ model Tenant {
   platformRedsysOrders    PlatformRedsysOrder[]
   userPasskeys            UserPasskey[]
   platformRedsysCard      PlatformRedsysCard?
+  platformRedsysCardNotices PlatformRedsysCardNotice[]
   faqEntries              FaqEntry[]
   blogPosts               BlogPost[]
   promoLandings           PromoLanding[]
@@ -7618,6 +7619,13 @@ model PlatformRedsysSettings {
   enabled            Boolean  @default(false)
   bizumEnabled       Boolean  @default(false) @map("bizum_enabled")
   cardOnFileEnabled  Boolean  @default(false) @map("card_on_file_enabled")
+  /// Último aviso recibido del banco (cualquier resultado) y de qué pedido.
+  lastNotificationAt     DateTime? @map("last_notification_at") @db.Timestamptz(6)
+  lastNotificationOrder  String?   @map("last_notification_order")
+  /// `approved` | `denied` | `bad_signature` | `unknown_order` | `mismatch` | `no_key`.
+  lastNotificationResult String?   @map("last_notification_result")
+  /// Avisos al tenant del cobro automático (primer rechazo y caducidad de la tarjeta).
+  cardNoticesEnabled     Boolean   @default(true) @map("card_notices_enabled")
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -7659,6 +7667,8 @@ model PlatformRedsysOrder {
   includesAddons       Boolean   @default(false) @map("includes_addons")
   /// Aviso al super admin de un aviso del TPV que no cuadra (una vez).
   reviewNotifiedAt     DateTime? @map("review_notified_at") @db.Timestamptz(6)
+  /// Cuándo llegó el aviso del banco de este pedido.
+  notifiedAt           DateTime? @map("notified_at") @db.Timestamptz(6)
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
@@ -7685,6 +7695,28 @@ model PlatformRedsysCard {
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@map("platform_redsys_cards")
+}
+
+/// Aviso al tenant del cobro automático con tarjeta (primer rechazo de una
+/// cuota, tarjeta que caduca o caducada): uno por tenant, tipo y clave.
+model PlatformRedsysCardNotice {
+  id         String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  /// `charge_failed` | `card_expiring` | `card_expired`.
+  kind       String
+  /// El periodo (primer rechazo) o la tarjeta y su caducidad.
+  key        String
+  detail     String?
+  recipients Int      @default(0)
+  delivered  Int      @default(0)
+  problem    String?
+  sentAt     DateTime @default(now()) @map("sent_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, kind, key], map: "platform_redsys_card_notices_tenant_kind_key")
+  @@index([sentAt], map: "platform_redsys_card_notices_sent_at_idx")
+  @@map("platform_redsys_card_notices")
 }
 
 /// Mandato SEPA de un TENANT autorizando a la plataforma a domiciliar su

@@ -2774,6 +2774,8 @@ export class AdminTenantsService {
            AND evidence_purged_at IS NULL
            AND evidence_purge_after IS NULL`;
       await tx.platformRedsysCard.deleteMany({ where: { tenantId } });
+      // Avisos del cobro con tarjeta (guardan las direcciones a las que no llegó).
+      await tx.platformRedsysCardNotice.deleteMany({ where: { tenantId } });
       // Promesas de pago (el motivo es texto libre) y avisos de renovación
       // (guardan las direcciones a las que no llegó): fuera.
       await tx.platformPaymentPromise.deleteMany({ where: { tenantId } });
