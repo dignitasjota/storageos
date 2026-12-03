@@ -1,14 +1,26 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { isValidRedsysSecretKey } from '@storageos/shared';
 
 import { CryptoService } from '../../../common/crypto/crypto.service';
+import { zonedDayStart } from '../../../common/format';
 import { toCents } from '../../../common/money';
+import { claimAlert } from '../../admin/alert-state';
+import { SuperAdminAuditService } from '../../admin/super-admin-audit.service';
+import { AuditService } from '../../auth/audit.service';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { savedCardFromNotification } from '../../payments/redsys/redsys-charge.service';
 import {
   decodeMerchantParameters,
   encodeMerchantParameters,
   generateRedsysOrder,
+  isApprovedDsResponse,
   REDSYS_ENDPOINTS,
   REDSYS_REST_ENDPOINTS,
   REDSYS_SIGNATURE_VERSION,
@@ -16,7 +28,14 @@ import {
   verifyNotification,
 } from '../../payments/redsys/redsys-signature';
 import { BillingSaasService } from '../billing-saas.service';
-import { chargeForPeriods, type SubscriptionDue } from '../platform-due';
+import {
+  chargeForPeriods,
+  currentRedsysAttempts,
+  REDSYS_UNANSWERED_AFTER_MS,
+  type SubscriptionDue,
+} from '../platform-due';
+import { readableCardError } from '../platform-dunning-message';
+import { PlatformPaymentPromisesService } from '../platform-payment-promises.service';
 import { SaasAddonsService } from '../saas-addons.service';
 import { subscriptionDueOf } from '../subscription-due.loader';
 import { assertTenantFiscalData } from '../tenant-fiscal-data';
@@ -39,8 +58,39 @@ export const AUTO_CHARGE_RETRY_DAYS = 2;
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 const REST_TIMEOUT_MS = 20_000;
-/** Hora (local del proceso) de la tarea diaria `platform-redsys.auto-charge`. */
+/** Hora de España de la tarea diaria `platform-redsys.auto-charge`. */
 export const AUTO_CHARGE_CRON_HOUR = 6;
+export const AUTO_CHARGE_TIMEZONE = 'Europe/Madrid';
+/** Una orden de pago a mano más antigua no se reutiliza (el precio puede haber cambiado). */
+const ORDER_REUSE_MS = 24 * HOUR_MS;
+/** Cobrado sin registrar: se reintenta el registro pasado este tiempo. */
+const REGISTER_RETRY_AFTER_MS = 15 * 60_000;
+/** Número de pedido de Redsys: 4 a 12 caracteres alfanuméricos. */
+const ORDER_RE = /^[0-9A-Za-z]{4,12}$/;
+
+const madridDay = (d: Date) =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: AUTO_CHARGE_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+const madridHour = (d: Date) =>
+  Number(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: AUTO_CHARGE_TIMEZONE,
+      hour: '2-digit',
+      hourCycle: 'h23',
+    }).format(d),
+  );
+
+/** Las `hour` en punto del día `YYYY-MM-DD` en hora de España. */
+function madridAt(day: string, hour: number): Date {
+  let t = zonedDayStart(day, AUTO_CHARGE_TIMEZONE).getTime() + hour * HOUR_MS;
+  // El día del cambio de hora la medianoche y las 06:00 tienen otro desfase.
+  t += (hour - madridHour(new Date(t))) * HOUR_MS;
+  return new Date(t);
+}
 
 /**
  * Desde cuándo puede ir el siguiente intento tras uno rechazado: dos días con
@@ -52,16 +102,18 @@ export function autoChargeRetryFrom(lastAttemptAt: Date): Date {
 }
 
 /**
- * Cuándo pasa la tarea diaria del cobro automático a partir de `after` (la
- * primera ejecución a las `AUTO_CHARGE_CRON_HOUR` en punto, en la hora local
- * del proceso, igual que `@Cron('0 6 * * *')`). Lo usa el calendario para pintar
+ * Cuándo pasa la tarea diaria del cobro automático a partir de `after` (las
+ * `AUTO_CHARGE_CRON_HOUR` en punto, en hora de España, igual que el
+ * `@Cron` con `timeZone: 'Europe/Madrid'`). Lo usa el calendario para pintar
  * cada cobro y reintento el día en que de verdad se hace.
  */
 export function nextAutoChargeRun(after: Date): Date {
-  const d = new Date(after.getTime());
-  d.setHours(AUTO_CHARGE_CRON_HOUR, 0, 0, 0);
-  if (d.getTime() < after.getTime()) d.setDate(d.getDate() + 1);
-  return d;
+  const today = madridAt(madridDay(after), AUTO_CHARGE_CRON_HOUR);
+  if (today.getTime() >= after.getTime()) return today;
+  const tomorrow = new Date(
+    zonedDayStart(madridDay(after), AUTO_CHARGE_TIMEZONE).getTime() + 30 * HOUR_MS,
+  );
+  return madridAt(madridDay(tomorrow), AUTO_CHARGE_CRON_HOUR);
 }
 
 interface ResolvedSettings {
@@ -74,22 +126,44 @@ interface ResolvedSettings {
   cardOnFileEnabled: boolean;
 }
 
+interface OrderRow {
+  order: string;
+  tenantId: string;
+  amountCents: number;
+  payMethod: string | null;
+  kind: string;
+  months: number;
+  saveCard?: boolean;
+  includesAddons?: boolean;
+  createdAt?: Date;
+  couponId?: string | null;
+  couponDiscountCents?: number | null;
+  couponPeriods?: number | null;
+}
+
 /**
  * TPV virtual (Redsys) de la plataforma: el tenant paga su suscripción con
  * tarjeta o Bizum desde Ajustes → Suscripción. Mismo protocolo que el Redsys
  * de los tenants (`payments/redsys`), con su propia configuración y su propio
  * aviso (`/webhooks/redsys/platform`). El pago confirmado se registra como un
- * pago más de la suscripción (`recordManualPayment`): extiende un mes el
- * periodo, emite la factura y saca al tenant del impago.
+ * pago más de la suscripción (`recordManualPayment`): extiende el periodo,
+ * emite la factura y saca al tenant del impago.
  *
- * Solo para tenants que pagan a mano (sin Stripe ni domiciliación SEPA): en
- * esos modos el cobro ya va solo y se cobraría dos veces.
+ * Solo para tenants que pagan a mano o con la tarjeta guardada (sin Stripe ni
+ * domiciliación SEPA): en esos modos el cobro ya va solo y se cobraría dos
+ * veces.
  */
 @Injectable()
 export class PlatformRedsysService {
   private readonly logger = new Logger(PlatformRedsysService.name);
-  /** Sin red en tests: una referencia `stub-decline…` se deniega, `stub-noresponse…` no contesta. */
-  private readonly stub = process.env.NODE_ENV === 'test' || process.env.REDSYS_MODE === 'stub';
+  /**
+   * Sin red en tests: una referencia `stub-decline…` se deniega,
+   * `stub-noresponse…` no contesta. Nunca en producción (aprobaría cobros sin
+   * cobrar nada).
+   */
+  private readonly stub =
+    process.env.NODE_ENV === 'test' ||
+    (process.env.REDSYS_MODE === 'stub' && process.env.NODE_ENV !== 'production');
 
   constructor(
     private readonly admin: PrismaAdminService,
@@ -97,12 +171,22 @@ export class PlatformRedsysService {
     private readonly config: ConfigService<Env, true>,
     private readonly billing: BillingSaasService,
     private readonly addons: SaasAddonsService,
-  ) {}
+    private readonly promises: PlatformPaymentPromisesService,
+    private readonly audit: AuditService,
+    private readonly superAdminAudit: SuperAdminAuditService,
+  ) {
+    if (process.env.REDSYS_MODE === 'stub' && process.env.NODE_ENV === 'production') {
+      this.logger.error('REDSYS_MODE=stub se ignora en producción: el TPV cobra de verdad.');
+    }
+  }
 
   // ------------------------------ ajustes ------------------------------
 
   async getSettings(): Promise<RedsysSettingsDto> {
-    const row = await this.admin.platformRedsysSettings.findFirst();
+    const [row, autoChargeTenants] = await Promise.all([
+      this.admin.platformRedsysSettings.findFirst(),
+      this.autoChargeTenantCount(),
+    ]);
     return {
       merchantCode: row?.merchantCode ?? '',
       terminal: row?.terminal ?? '1',
@@ -111,10 +195,32 @@ export class PlatformRedsysService {
       bizumEnabled: row?.bizumEnabled ?? false,
       hasSecretKey: !!row?.secretKeyEncrypted,
       cardOnFileEnabled: row?.cardOnFileEnabled ?? false,
+      autoChargeTenants,
     };
   }
 
-  async updateSettings(input: UpdateRedsysSettingsInput): Promise<RedsysSettingsDto> {
+  /** Tenants que se cobran solos con la tarjeta guardada. */
+  private autoChargeTenantCount(): Promise<number> {
+    return this.admin.tenantSubscription.count({
+      where: {
+        billingMode: 'redsys',
+        tenant: {
+          deletedAt: null,
+          status: { not: 'cancelled' },
+          platformRedsysCard: { isNot: null },
+        },
+      },
+    });
+  }
+
+  async updateSettings(
+    input: UpdateRedsysSettingsInput,
+    meta: {
+      superAdminId?: string | null;
+      ipAddress?: string | null;
+      userAgent?: string | null;
+    } = {},
+  ): Promise<RedsysSettingsDto> {
     const existing = await this.admin.platformRedsysSettings.findFirst();
     const secretKeyEncrypted = input.secretKey
       ? this.crypto.encryptString(input.secretKey, SECRET_AAD)
@@ -124,6 +230,17 @@ export class PlatformRedsysService {
         code: 'redsys_secret_required',
         message: 'Necesitas la clave secreta del TPV para activarlo',
       });
+    }
+    // Una clave guardada antes de validar el formato: no se puede activar con ella.
+    if (input.enabled && !input.secretKey && existing?.secretKeyEncrypted) {
+      const current = this.crypto.decryptString(existing.secretKeyEncrypted, SECRET_AAD);
+      if (!isValidRedsysSecretKey(current)) {
+        throw new BadRequestException({
+          code: 'redsys_secret_invalid',
+          message:
+            'La clave guardada no es una clave SHA-256 del TPV (32 caracteres). Vuelve a escribirla.',
+        });
+      }
     }
     const data = {
       merchantCode: input.merchantCode,
@@ -139,16 +256,51 @@ export class PlatformRedsysService {
     } else {
       await this.admin.platformRedsysSettings.create({ data });
     }
+    // Qué cambió (sin la clave: solo si se cambió).
+    const before = {
+      merchantCode: existing?.merchantCode ?? null,
+      terminal: existing?.terminal ?? null,
+      environment: existing?.environment ?? null,
+      enabled: existing?.enabled ?? false,
+      bizumEnabled: existing?.bizumEnabled ?? false,
+      cardOnFileEnabled: existing?.cardOnFileEnabled ?? false,
+    };
+    const after = {
+      merchantCode: data.merchantCode,
+      terminal: data.terminal,
+      environment: data.environment,
+      enabled: data.enabled,
+      bizumEnabled: data.bizumEnabled,
+      cardOnFileEnabled: data.cardOnFileEnabled,
+    };
+    const changed: Record<string, { from: unknown; to: unknown }> = {};
+    for (const key of Object.keys(after) as (keyof typeof after)[]) {
+      if (before[key] !== after[key]) changed[key] = { from: before[key], to: after[key] };
+    }
+    await this.superAdminAudit.record({
+      superAdminId: meta.superAdminId ?? null,
+      action: 'admin.platform_redsys.settings_updated',
+      targetType: 'platform_redsys_settings',
+      changes: { ...changed, secretKeyChanged: !!input.secretKey },
+      ipAddress: meta.ipAddress ?? null,
+      userAgent: meta.userAgent ?? null,
+    });
     return this.getSettings();
   }
 
   async resolved(): Promise<ResolvedSettings | null> {
     const row = await this.admin.platformRedsysSettings.findFirst();
     if (!row?.secretKeyEncrypted || !row.merchantCode) return null;
+    const secretKey = this.crypto.decryptString(row.secretKeyEncrypted, SECRET_AAD);
+    // Con una clave imposible no se puede firmar: mejor «no configurado» que un 500.
+    if (!isValidRedsysSecretKey(secretKey)) {
+      this.logger.error('[redsys-platform] la clave guardada del TPV no es válida (32 caracteres)');
+      return null;
+    }
     return {
       merchantCode: row.merchantCode,
       terminal: row.terminal,
-      secretKey: this.crypto.decryptString(row.secretKeyEncrypted, SECRET_AAD),
+      secretKey,
       environment: row.environment as 'test' | 'live',
       enabled: row.enabled,
       bizumEnabled: row.bizumEnabled,
@@ -166,9 +318,13 @@ export class PlatformRedsysService {
         where: { tenantId },
         include: { plan: { select: { name: true, priceMonthly: true, includedUnits: true } } },
       }),
-      this.admin.tenant.findUnique({ where: { id: tenantId }, select: { billingExempt: true } }),
+      this.admin.tenant.findUnique({
+        where: { id: tenantId },
+        select: { billingExempt: true, status: true, deletedAt: true },
+      }),
       this.admin.platformRedsysCard.findUnique({ where: { tenantId } }),
     ]);
+    const cardMode = sub?.billingMode === 'redsys' && !!card;
     const base: TenantRedsysPaymentOptionsDto = {
       available: false,
       cardEnabled: false,
@@ -182,53 +338,112 @@ export class PlatformRedsysService {
       planName: sub?.plan.name ?? null,
       cardOnFileAvailable: false,
       autoCharge: false,
+      // La tarjeta guardada se ve (y se puede quitar) aunque el TPV esté apagado.
+      autoChargePaused: cardMode && !(cfg?.enabled && cfg.cardOnFileEnabled),
       savedCard: card
         ? {
             last4: card.last4,
             brand: card.brand,
             expMonth: card.expMonth,
             expYear: card.expYear,
-            lastError: card.lastError,
+            // El motivo en palabras («Denegada por el banco (0190)» → «el banco…»).
+            lastError: readableCardError(card.lastError),
           }
         : null,
+      monthOptions: [],
+      monthOptionsWithCard: [],
+      pendingCharge: null,
       reason: null,
     };
-    if (!cfg?.enabled) return { ...base, reason: 'not_configured' };
     if (!sub) return { ...base, reason: 'no_subscription' };
+    // Dado de baja: no puede pagar (que nos escriba).
+    if (tenant?.deletedAt || tenant?.status === 'cancelled' || sub.status === 'cancelled') {
+      return { ...base, reason: 'cancelled' };
+    }
     if (tenant?.billingExempt) return { ...base, reason: 'exempt' };
-    if (sub.billingMode !== 'manual' && sub.billingMode !== 'redsys') {
+    if (!cfg?.enabled) return { ...base, reason: 'not_configured' };
+    // Domiciliado: solo puede pagar con tarjeta lo que es impago (adeudos
+    // devueltos o, si salió de las remesas, todo lo vencido), y nunca con un
+    // adeudo en el banco (se cobraría dos veces). Lo demás lo cobra la remesa.
+    let sepaArrears = 0;
+    if (sub.billingMode === 'sepa') {
+      const sepaDue = await this.dueFor(tenantId);
+      const o = sepaDue?.overdue;
+      if (!o || o.pendingAmount <= 0 || o.installments.some((i) => i.inBank)) {
+        return { ...base, reason: 'not_manual' };
+      }
+      sepaArrears = o.installments.filter((i) => !i.awaitingRemittance).length;
+      if (sepaArrears === 0) return { ...base, reason: 'not_manual' };
+    } else if (sub.billingMode !== 'manual' && sub.billingMode !== 'redsys') {
       return { ...base, reason: 'not_manual' };
     }
     const due = await this.dueFor(tenantId);
     const charge = due ? chargeForPeriods(due, 1) : null;
-    if (!charge || charge.gross <= 0) return { ...base, reason: 'free_plan' };
-    const amount = charge.total;
+    if (!due || !charge || charge.gross <= 0) return { ...base, reason: 'free_plan' };
     const now = new Date();
     // Las cuotas que debe (la misma cuenta que Cobros pendientes). En solo
     // lectura no debe nada atrás: paga desde hoy.
-    const monthsOwed = due?.overdue?.periods ?? 1;
+    const monthsOwed = sepaArrears > 0 ? sepaArrears : (due.overdue?.periods ?? 1);
+    // Un plan por trastero se paga mes a mes (los trasteros cambian): como
+    // mucho, lo que debe. Domiciliado: solo lo impagado.
+    const maxMonths =
+      sepaArrears > 0 ? sepaArrears : sub.plan.includedUnits != null ? Math.max(1, monthsOwed) : 12;
+    const options = (d: SubscriptionDue) =>
+      Array.from({ length: maxMonths }, (_, i) => ({
+        months: i + 1,
+        amount: chargeForPeriods(d, i + 1).total,
+      }));
+    const monthOptions = options(due);
+    // Guardando la tarjeta, la cuota pasa a llevar también los extras.
+    const withCardDue =
+      cfg.cardOnFileEnabled && sub.billingMode === 'manual' && sepaArrears === 0
+        ? await this.dueFor(tenantId, { asBillingMode: 'redsys', syncUnits: false })
+        : null;
     return {
       ...base,
       available: true,
       cardEnabled: true,
       bizumEnabled: cfg.bizumEnabled,
-      cardOnFileAvailable: cfg.cardOnFileEnabled,
-      autoCharge: sub.billingMode === 'redsys' && !!card,
-      amount,
+      // Domiciliado: un pago suelto; la cuota la sigue cobrando la remesa.
+      cardOnFileAvailable: cfg.cardOnFileEnabled && sepaArrears === 0,
+      sepaArrears: sepaArrears > 0,
+      autoCharge: cardMode && cfg.cardOnFileEnabled,
+      amount: charge.total,
       monthsOwed,
-      // Un plan por trastero se paga mes a mes (los trasteros cambian): como
-      // mucho, lo que debe.
-      maxMonths: sub.plan.includedUnits != null ? Math.max(1, monthsOwed) : 12,
+      maxMonths,
+      monthOptions,
+      monthOptionsWithCard: withCardDue ? options(withCardDue) : monthOptions,
+      pendingCharge: cardMode ? await this.pendingChargeOf(tenantId, sub, due, now) : null,
       // En solo lectura el mes que paga empieza hoy.
       ...(sub.status === 'expired' ? { currentPeriodEnd: now.toISOString() } : {}),
       reason: null,
     };
   }
 
+  /** El cobro automático en marcha (para que el tenant no vea una fecha pasada sin más). */
+  private async pendingChargeOf(
+    tenantId: string,
+    sub: { currentPeriodEnd: Date },
+    due: SubscriptionDue,
+    now: Date,
+  ): Promise<TenantRedsysPaymentOptionsDto['pendingCharge']> {
+    const collecting = due.overdue?.collecting;
+    if (collecting === 'redsys_charging') return { state: 'charging', nextAttemptAt: null };
+    if (collecting === 'redsys_unanswered') return { state: 'unanswered', nextAttemptAt: null };
+    if (collecting !== 'redsys_retrying') return null;
+    const attempts = await this.periodAttempts(tenantId, sub.currentPeriodEnd);
+    const last = attempts[0];
+    const from = last ? autoChargeRetryFrom(last.createdAt) : now;
+    return {
+      state: 'retrying',
+      nextAttemptAt: nextAutoChargeRun(from > now ? from : now).toISOString(),
+    };
+  }
+
   /**
-   * Formulario firmado para pagar un mes de la suscripción en el TPV de la
-   * plataforma. Una orden pendiente por tenant: un doble clic reutiliza la
-   * misma si el importe no ha cambiado.
+   * Formulario firmado para pagar uno o varios meses de la suscripción en el
+   * TPV de la plataforma. Una orden pendiente por tenant: un doble clic
+   * reutiliza la misma si el importe no ha cambiado.
    */
   async createRedirect(
     tenantId: string,
@@ -243,11 +458,18 @@ export class PlatformRedsysService {
     const options = await this.paymentOptions(tenantId);
     if (!cfg || !options.available) {
       throw new BadRequestException({
-        code: options.reason === 'not_configured' ? 'redsys_not_enabled' : 'redsys_not_available',
+        code:
+          options.reason === 'not_configured'
+            ? 'redsys_not_enabled'
+            : options.reason === 'cancelled'
+              ? 'tenant_cancelled'
+              : 'redsys_not_available',
         message:
           options.reason === 'not_manual'
             ? 'Tu suscripción ya se cobra sola (tarjeta o domiciliación).'
-            : 'El pago con tarjeta no está disponible para tu suscripción.',
+            : options.reason === 'cancelled'
+              ? 'Tu cuenta está dada de baja. Si quieres volver, contacta con nosotros.'
+              : 'El pago con tarjeta no está disponible para tu suscripción.',
       });
     }
     if (opts.payMethod === 'bizum' && !cfg.bizumEnabled) {
@@ -258,17 +480,26 @@ export class PlatformRedsysService {
     }
     // Sin razón social, NIF válido y domicilio, la factura saldría sin ellos.
     await assertTenantFiscalData(this.admin, tenantId);
-    // Un plan por trastero se paga mes a mes (los trasteros cambian): como
-    // mucho, lo que debe.
-    const perUnit = await this.admin.tenantSubscription.findFirst({
-      where: { tenantId, plan: { includedUnits: { not: null } } },
-      select: { id: true },
+    const months = Math.min(options.maxMonths, Math.max(1, Math.floor(opts.months ?? 1)));
+    const payMethod = opts.payMethod ?? null;
+    // Guardar la tarjeta para cobrar sola cada mes (solo tarjeta, si el banco lo permite).
+    // Un domiciliado con impago paga suelto: su cuota la sigue cobrando la remesa.
+    const saveCard =
+      !!opts.saveCard &&
+      options.cardOnFileAvailable &&
+      cfg.cardOnFileEnabled &&
+      payMethod !== 'bizum';
+    const sub = await this.admin.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { billingMode: true },
     });
-    const maxMonths = perUnit ? Math.max(1, options.monthsOwed) : 12;
-    const months = Math.min(maxMonths, Math.max(1, Math.floor(opts.months ?? 1)));
-    // Lo que se cobra: las cuotas que paga, con el cupón vigente en las que le
-    // queden (antes se cobraba el precio de lista).
-    const due = await this.dueFor(tenantId);
+    // Al guardar la tarjeta, desde este pago la cuota lleva los extras (van con
+    // el cobro automático y dejan de tener cobro aparte): se cobran ya.
+    const includesAddons = saveCard && sub?.billingMode === 'manual';
+    // Lo que se cobra: las cuotas que paga, con el cupón vigente en las que le queden.
+    const due = await this.dueFor(tenantId, {
+      ...(includesAddons ? { asBillingMode: 'redsys' } : {}),
+    });
     const charge = due ? chargeForPeriods(due, months) : null;
     const amountCents = toCents(charge?.total ?? options.amount * months);
     const coupon =
@@ -279,9 +510,20 @@ export class PlatformRedsysService {
             couponPeriods: charge.couponPeriods,
           }
         : { couponId: null, couponDiscountCents: null, couponPeriods: null };
-    const payMethod = opts.payMethod ?? null;
-    // Guardar la tarjeta para cobrar sola cada mes (solo tarjeta, si el banco lo permite).
-    const saveCard = !!opts.saveCard && cfg.cardOnFileEnabled && payMethod !== 'bizum';
+
+    // Cupón del 100 %: el periodo avanza y el cupón cuenta, sin ir al banco.
+    if (amountCents <= 0) {
+      await this.registerWithoutCharge(tenantId, months, coupon, 'redirect');
+      return {
+        url: '',
+        signatureVersion: REDSYS_SIGNATURE_VERSION,
+        merchantParameters: '',
+        signature: '',
+        paidWithoutCharge: true,
+      };
+    }
+
+    const reuseAfter = new Date(Date.now() - ORDER_REUSE_MS);
     const orderRow = await this.admin.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`platform-redsys:${tenantId}`}))`;
       const existing = await tx.platformRedsysOrder.findFirst({
@@ -290,9 +532,11 @@ export class PlatformRedsysService {
       });
       if (
         existing &&
+        existing.createdAt > reuseAfter &&
         existing.amountCents === amountCents &&
         existing.payMethod === payMethod &&
         existing.saveCard === saveCard &&
+        existing.includesAddons === includesAddons &&
         existing.months === months &&
         existing.couponId === coupon.couponId
       ) {
@@ -311,6 +555,7 @@ export class PlatformRedsysService {
           amountCents,
           payMethod,
           saveCard,
+          includesAddons,
           months,
           status: 'pending',
           ...coupon,
@@ -356,6 +601,49 @@ export class PlatformRedsysService {
     };
   }
 
+  /**
+   * Cuota sin nada que cobrar (cupón del 100 %): se registra el pago de 0 € —
+   * avanza el periodo y cuenta el uso del cupón— sin pasar por el banco. Queda
+   * una orden `paid` para que la tarea del cobro automático no lo intente.
+   */
+  private async registerWithoutCharge(
+    tenantId: string,
+    months: number,
+    coupon: {
+      couponId: string | null;
+      couponDiscountCents: number | null;
+      couponPeriods: number | null;
+    },
+    kind: 'redirect' | 'auto',
+  ): Promise<void> {
+    // Doble clic: una cuota sin cobro por minuto.
+    const recent = await this.admin.platformRedsysOrder.count({
+      where: {
+        tenantId,
+        kind,
+        amountCents: 0,
+        status: 'paid',
+        createdAt: { gte: new Date(Date.now() - 60_000) },
+      },
+    });
+    if (recent > 0) return;
+    const orderRow = await this.admin.platformRedsysOrder.create({
+      data: {
+        order: generateRedsysOrder(),
+        tenantId,
+        amountCents: 0,
+        payMethod: null,
+        kind,
+        months,
+        status: 'paid',
+        paidAt: new Date(),
+        dsResponse: 'sin cobro',
+        ...coupon,
+      },
+    });
+    await this.recordPayment(orderRow);
+  }
+
   /** Aviso servidor a servidor de Redsys para un pago de suscripción. */
   async handleNotification(body: {
     Ds_MerchantParameters?: string | undefined;
@@ -375,6 +663,10 @@ export class PlatformRedsysService {
       this.logger.warn('[redsys-platform] aviso con parámetros ilegibles');
       return;
     }
+    if (!ORDER_RE.test(order)) {
+      this.logger.warn('[redsys-platform] aviso con un número de pedido no válido');
+      return;
+    }
     const orderRow = await this.admin.platformRedsysOrder.findUnique({ where: { order } });
     if (!orderRow) {
       this.logger.warn(`[redsys-platform] pedido ${order} desconocido`);
@@ -383,21 +675,48 @@ export class PlatformRedsysService {
     const cfg = await this.resolved();
     if (!cfg) {
       this.logger.error('[redsys-platform] sin configuración del TPV; no se verifica');
+      await this.notifyReview(
+        orderRow,
+        'Llegó el aviso del banco de un pedido pero el TPV no tiene una clave válida para comprobarlo. Comprueba el pedido en el panel del banco y revisa los datos del TPV.',
+      );
       return;
     }
     const { valid, params } = verifyNotification(mp, sig, cfg.secretKey);
     if (!valid) {
       this.logger.error(`[redsys-platform] firma no válida en el pedido ${order}`);
+      // Con la clave cambiada, los pagos en vuelo quedarían cobrados sin registrar.
+      await this.notifyReview(
+        orderRow,
+        'Llegó un aviso del banco con una firma que no cuadra con la clave del TPV (¿se cambió la clave?). No se ha registrado nada: comprueba el pedido en el panel del banco.',
+      );
       return;
     }
     const dsResponse = params.Ds_Response ?? params.DS_RESPONSE ?? '';
-    const code = Number(dsResponse);
-    const approved = Number.isFinite(code) && code >= 0 && code <= 99;
+    const approved = isApprovedDsResponse(dsResponse);
+
+    // Lo que dice el aviso tiene que ser lo de la orden (importe, comercio,
+    // terminal y moneda; los que vengan).
+    if (approved) {
+      const mismatch = notificationMismatch(params, orderRow.amountCents, cfg);
+      if (mismatch) {
+        this.logger.error(`[redsys-platform] pedido ${order}: el aviso no cuadra (${mismatch})`);
+        await this.notifyReview(
+          orderRow,
+          `El aviso del banco del pedido no cuadra con lo que se pidió (${mismatch}). No se ha registrado: compruébalo en el panel del banco.`,
+        );
+        return;
+      }
+    }
 
     // Solo la primera notificación cambia el estado (Redsys puede reenviarla).
-    // `charging` = cobro automático cuya respuesta aún no ha llegado.
+    // `charging` = cobro automático cuya respuesta aún no ha llegado. Un aprobado
+    // sobre una orden denegada también vale: el titular puede reintentar en la
+    // página del banco con el mismo pedido y vale la primera autorización.
+    const fromStatuses = approved
+      ? ['pending', 'replaced', 'charging', 'failed']
+      : ['pending', 'replaced', 'charging'];
     const { count } = await this.admin.platformRedsysOrder.updateMany({
-      where: { order, status: { in: ['pending', 'replaced', 'charging'] } },
+      where: { order, status: { in: fromStatuses } },
       data: {
         status: approved ? 'paid' : 'failed',
         dsResponse,
@@ -410,28 +729,83 @@ export class PlatformRedsysService {
         await this.autoChargeFailed(orderRow.tenantId, `Redsys ${dsResponse}`);
       return;
     }
+    if (orderRow.status === 'failed') {
+      await this.notifyReview(
+        orderRow,
+        `El banco aprobó un pedido que antes había denegado (o que se marcó como no cobrado). Se registra el pago; si ya se había cobrado de otra forma, devuélvelo.`,
+      );
+    }
+    // Un tenant dado de baja no puede pagar: el dinero se devuelve a mano.
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: orderRow.tenantId },
+      select: { status: true, deletedAt: true },
+    });
+    if (tenant?.status === 'cancelled' || tenant?.deletedAt) {
+      await this.admin.platformRedsysOrder.update({
+        where: { order },
+        data: { registerError: 'tenant_cancelled' },
+      });
+      await this.notifyReview(
+        orderRow,
+        'Un tenant dado de baja ha pagado la suscripción con tarjeta. No se ha registrado: devuélvele el dinero desde el panel del banco o reactívalo y registra el pago a mano.',
+      );
+      return;
+    }
     if (orderRow.saveCard) await this.saveCard(orderRow.tenantId, params);
     await this.recordPayment(orderRow);
+    if (
+      orderRow.kind === 'redirect' &&
+      orderRow.createdAt.getTime() < Date.now() - ORDER_REUSE_MS
+    ) {
+      await this.notifyReview(
+        orderRow,
+        'Se ha pagado un pedido de más de un día (con el importe y los meses de entonces). Comprueba que cuadra con su plan actual.',
+      );
+    }
   }
 
-  /** Registra el pago de la suscripción de una orden cobrada (una sola vez). */
-  private async recordPayment(orderRow: {
-    order: string;
-    tenantId: string;
-    amountCents: number;
-    payMethod: string | null;
-    kind: string;
-    months: number;
-    couponId?: string | null;
-    couponDiscountCents?: number | null;
-    couponPeriods?: number | null;
-  }): Promise<void> {
+  /**
+   * Registra el pago de la suscripción de una orden cobrada (una sola vez). Si
+   * falla, la orden queda cobrada sin registrar (`registerError`): la tarea lo
+   * vuelve a intentar —el registro, nunca el cargo— y el super admin recibe el
+   * aviso.
+   */
+  private async recordPayment(orderRow: OrderRow): Promise<boolean> {
     const order = orderRow.order;
     const how =
       orderRow.kind === 'auto'
         ? 'Cobro automático con tarjeta (Redsys)'
-        : `${orderRow.payMethod === 'bizum' ? 'Bizum' : 'Tarjeta'} (Redsys)`;
+        : orderRow.amountCents === 0
+          ? 'Cuota sin cobro (cupón)'
+          : `${orderRow.payMethod === 'bizum' ? 'Bizum' : 'Tarjeta'} (Redsys)`;
+    const description = `${how}${orderRow.months > 1 ? ` · ${orderRow.months} meses` : ''} · pedido ${order}`;
     try {
+      // ¿Ya se registró (el pago se creó pero no se enlazó a la orden)?
+      const already = await this.admin.tenantSubscriptionPayment.findFirst({
+        where: {
+          tenantId: orderRow.tenantId,
+          provider: 'redsys',
+          description: { endsWith: `pedido ${order}` },
+        },
+        select: { id: true },
+      });
+      if (already) {
+        await this.admin.platformRedsysOrder.update({
+          where: { order },
+          data: { paymentId: already.id, registerError: null },
+        });
+        return true;
+      }
+      const [subBefore, tenantBefore] = await Promise.all([
+        this.admin.tenantSubscription.findUnique({
+          where: { tenantId: orderRow.tenantId },
+          select: { cancelRequestedAt: true, billingMode: true },
+        }),
+        this.admin.tenant.findUnique({
+          where: { id: orderRow.tenantId },
+          select: { name: true, cancelScheduledAt: true, status: true },
+        }),
+      ]);
       const payment = await this.billing.recordManualPayment({
         tenantId: orderRow.tenantId,
         provider: 'redsys',
@@ -439,7 +813,11 @@ export class PlatformRedsysService {
         currency: 'EUR',
         durationMonths: orderRow.months,
         extendsPeriod: true,
-        description: `${how}${orderRow.months > 1 ? ` · ${orderRow.months} meses` : ''} · pedido ${order}`,
+        // El TPV cobra meses: la cuota queda mensual (antes un tenant anual
+        // pagaba meses y seguía «anual»).
+        billingCycle: 'monthly',
+        dedupe: false,
+        description,
         // El cupón que se aplicó al preparar la orden: solo se anota su uso.
         ...(orderRow.couponId && orderRow.couponDiscountCents
           ? {
@@ -453,7 +831,7 @@ export class PlatformRedsysService {
       });
       await this.admin.platformRedsysOrder.update({
         where: { order },
-        data: { paymentId: payment.id },
+        data: { paymentId: payment.id, registerError: null },
       });
       if (orderRow.kind === 'auto') {
         await this.admin.platformRedsysCard.updateMany({
@@ -461,21 +839,115 @@ export class PlatformRedsysService {
           data: { lastError: null },
         });
       }
+      // Pagó los extras con la cuota pero sigue pagando a mano (no se guardó la
+      // tarjeta): su próximo cobro aparte pasa al final de lo pagado.
+      if (orderRow.includesAddons && payment.periodStart && payment.periodEnd) {
+        await this.advanceAddonsIfManual(
+          orderRow.tenantId,
+          new Date(payment.periodStart),
+          new Date(payment.periodEnd),
+        );
+      }
+      await this.afterPaymentCancellation(orderRow, subBefore, tenantBefore);
+      return true;
     } catch (err) {
       // El dinero ya está cobrado: que no quede solo en un log.
       const reason = err instanceof Error ? err.message : String(err);
       this.logger.error(`[redsys-platform] pedido ${order} cobrado pero sin registrar: ${reason}`);
+      await this.admin.platformRedsysOrder
+        .update({ where: { order }, data: { registerError: reason.slice(0, 500) } })
+        .catch(() => undefined);
       await this.admin.superAdminNotification
         .create({
           data: {
             type: 'platform_redsys.payment_unapplied',
             title: 'Pago de suscripción por Redsys sin registrar',
-            body: `Se cobraron ${(orderRow.amountCents / 100).toFixed(2)} € (pedido ${order}) pero no se pudo registrar el pago: ${reason}. Regístralo a mano en la ficha del tenant.`,
+            body: `Se cobraron ${(orderRow.amountCents / 100).toFixed(2)} € (pedido ${order}) pero no se pudo registrar el pago: ${reason}. Se reintentará el registro (no el cobro); si sigue fallando, regístralo a mano en la ficha del tenant.`,
             link: `/admin/tenants/${orderRow.tenantId}?tab=payments`,
           },
         })
         .catch(() => undefined);
+      return false;
     }
+  }
+
+  /** Extras pagados con la cuota sin pasar al cobro automático: su cobro aparte se adelanta. */
+  private async advanceAddonsIfManual(tenantId: string, from: Date, to: Date): Promise<void> {
+    const sub = await this.admin.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { billingMode: true },
+    });
+    if (!sub || sub.billingMode === 'redsys') return;
+    // Solo los meses pagados ahora: lo atrasado de antes sigue debiéndose.
+    await this.admin.tenantSubscriptionAddon.updateMany({
+      where: {
+        tenantId,
+        billingMode: { not: 'stripe' },
+        suspendedAt: null,
+        addon: { isSystem: false },
+        nextChargeAt: { gte: from, lt: to },
+      },
+      data: { nextChargeAt: to },
+    });
+  }
+
+  /**
+   * Pagar anula la baja: la pedida (`recordManualPayment` ya la borra) y la
+   * programada por el super admin. En los dos casos se avisa al super admin.
+   */
+  private async afterPaymentCancellation(
+    orderRow: OrderRow,
+    subBefore: { cancelRequestedAt: Date | null } | null,
+    tenantBefore: { name: string; cancelScheduledAt: Date | null; status: string } | null,
+  ): Promise<void> {
+    const tenantId = orderRow.tenantId;
+    const scheduled = !!tenantBefore?.cancelScheduledAt && tenantBefore.status !== 'cancelled';
+    const requested = !!subBefore?.cancelRequestedAt;
+    if (!scheduled && !requested) return;
+    if (scheduled) {
+      const sub = await this.admin.tenantSubscription.findUnique({
+        where: { tenantId },
+        select: { currentPeriodEnd: true },
+      });
+      const now = new Date();
+      const periodEnd = sub?.currentPeriodEnd ?? now;
+      await this.admin.$transaction([
+        this.admin.tenant.update({
+          where: { id: tenantId },
+          data: {
+            cancelScheduledAt: null,
+            cancelScheduledReason: null,
+            cancelScheduledNote: null,
+            cancelScheduledBy: null,
+          },
+        }),
+        // Los extras a mano vuelven a cobrarse al acabar el periodo pagado.
+        this.admin.tenantSubscriptionAddon.updateMany({
+          where: { tenantId, billingMode: 'manual', suspendedAt: null, nextChargeAt: null },
+          data: { nextChargeAt: periodEnd > now ? periodEnd : now },
+        }),
+      ]);
+      await this.audit.write({
+        tenantId,
+        userId: null,
+        action: 'saas_billing.cancel_scheduled_voided',
+        entityType: 'Tenant',
+        entityId: tenantId,
+        changes: { byOrder: orderRow.order },
+      });
+    }
+    await this.admin.superAdminNotification
+      .create({
+        data: {
+          type: 'saas_cancel.voided_by_payment',
+          title: `${tenantBefore?.name ?? 'Un tenant'} ha pagado y sigue`,
+          body: scheduled
+            ? `Tenía la baja programada y ha pagado la suscripción con tarjeta (pedido ${orderRow.order}): la baja queda anulada.`
+            : `Había pedido la baja y ha pagado la suscripción con tarjeta (pedido ${orderRow.order}): la baja queda anulada.`,
+          link: `/admin/tenants/${tenantId}`,
+        },
+      })
+      .catch(() => undefined);
   }
 
   /**
@@ -486,6 +958,17 @@ export class PlatformRedsysService {
     const card = savedCardFromNotification(params);
     if (!card) {
       this.logger.warn(`[redsys-platform] pago con «guardar tarjeta» sin referencia (${tenantId})`);
+      // Sin la referencia no se ha guardado: el tenant cree que sí.
+      await this.admin.superAdminNotification
+        .create({
+          data: {
+            type: 'platform_redsys.notification_review',
+            title: 'Tarjeta sin guardar en el TPV',
+            body: 'Un tenant pagó con «Guardar la tarjeta» pero el banco no devolvió la referencia: sigue pagando a mano. Comprueba que el pago por referencia está activo en el TPV.',
+            link: `/admin/tenants/${tenantId}?tab=payments`,
+          },
+        })
+        .catch(() => undefined);
       return;
     }
     try {
@@ -520,6 +1003,15 @@ export class PlatformRedsysService {
         // El cobro automático cobra siempre la cuota mensual.
         data: { billingMode: 'redsys', billingCycle: 'monthly' },
       });
+      if (moved.count > 0) {
+        await this.audit.write({
+          tenantId,
+          userId: null,
+          action: 'saas_billing.redsys_auto_charge_enabled',
+          entityType: 'TenantSubscription',
+          changes: { last4: card.last4, brand: card.brand },
+        });
+      }
       if (moved.count > 0 && lapsedAddons > 0) {
         await this.admin.superAdminNotification
           .create({
@@ -540,7 +1032,10 @@ export class PlatformRedsysService {
   }
 
   /** El tenant deja de pagar con la tarjeta guardada: vuelve al pago a mano. */
-  async disableAutoCharge(tenantId: string): Promise<void> {
+  async disableAutoCharge(
+    tenantId: string,
+    meta: { userId?: string | null; ipAddress?: string | null; userAgent?: string | null } = {},
+  ): Promise<void> {
     const sub = await this.admin.tenantSubscription.findUnique({
       where: { tenantId },
       select: { billingMode: true, currentPeriodEnd: true },
@@ -570,46 +1065,140 @@ export class PlatformRedsysService {
           ]
         : []),
     ]);
+    await this.audit.write({
+      tenantId,
+      userId: meta.userId ?? null,
+      action: 'saas_billing.redsys_auto_charge_disabled',
+      entityType: 'TenantSubscription',
+      changes: { previousMode: sub?.billingMode ?? null },
+      ipAddress: meta.ipAddress ?? null,
+      userAgent: meta.userAgent ?? null,
+    });
   }
 
   // --------------------------- cobro automático ---------------------------
 
   /**
-   * Cobra con la tarjeta guardada las suscripciones en modo `redsys` cuyo
-   * periodo ha vencido. Hasta 3 intentos por periodo, separados 2 días; un
-   * cobro sin respuesta queda en curso y lo resuelve el aviso de Redsys.
+   * Intentos automáticos que cuentan para el cobro que toca (los del periodo
+   * desde el último cobro registrado), del más reciente al más antiguo.
    */
-  async runAutoCharges(now = new Date()): Promise<{ charged: number; failed: number }> {
+  private async periodAttempts(
+    tenantId: string,
+    currentPeriodEnd: Date,
+  ): Promise<{ order: string; status: string; createdAt: Date }[]> {
+    const orders = await this.admin.platformRedsysOrder.findMany({
+      where: {
+        tenantId,
+        kind: 'auto',
+        createdAt: { gte: new Date(currentPeriodEnd.getTime() - DAY_MS) },
+      },
+      orderBy: [{ createdAt: 'desc' }, { order: 'asc' }],
+      select: { order: true, status: true, createdAt: true, paymentId: true },
+    });
+    return currentRedsysAttempts(orders);
+  }
+
+  /**
+   * Cobra con la tarjeta guardada las suscripciones en modo `redsys` cuyo
+   * periodo ha vencido. Hasta 3 intentos rechazados por cuota, separados 2
+   * días. Nunca vuelve a cobrar un periodo con un cobro sin respuesta o ya
+   * cobrado (aunque falte registrarlo): eso lo resuelven el aviso de Redsys, el
+   * reintento del registro o el super admin.
+   */
+  async runAutoCharges(
+    now = new Date(),
+  ): Promise<{ charged: number; failed: number; errors: number }> {
     const cfg = await this.resolved();
-    if (!cfg?.enabled || !cfg.cardOnFileEnabled) return { charged: 0, failed: 0 };
+    if (!cfg?.enabled || !cfg.cardOnFileEnabled) {
+      await this.warnAutoChargePaused(cfg);
+      return { charged: 0, failed: 0, errors: 0 };
+    }
     const subs = await this.admin.tenantSubscription.findMany({
       where: {
         billingMode: 'redsys',
         status: { in: ['active', 'past_due'] },
         currentPeriodEnd: { lte: now },
         plan: { priceMonthly: { gt: 0 } },
-        tenant: { deletedAt: null, billingExempt: false, platformRedsysCard: { isNot: null } },
+        tenant: {
+          deletedAt: null,
+          billingExempt: false,
+          status: { not: 'cancelled' },
+          // Con la baja programada no se le cobra (la baja ya lo saca del cobro automático).
+          cancelScheduledAt: null,
+          platformRedsysCard: { isNot: null },
+        },
       },
+      orderBy: { tenantId: 'asc' },
       select: { tenantId: true, currentPeriodEnd: true },
     });
+    // Con una promesa de pago vigente no se intenta (lo pagará como dijo).
+    const paused = await this.promises.pausedTenantIds(
+      subs.map((s) => s.tenantId),
+      now,
+    );
     let charged = 0;
     let failed = 0;
+    const errors: { tenantId: string; reason: string }[] = [];
     for (const sub of subs) {
-      const since = new Date(sub.currentPeriodEnd.getTime() - DAY_MS);
-      const attempts = await this.admin.platformRedsysOrder.findMany({
-        where: { tenantId: sub.tenantId, kind: 'auto', createdAt: { gte: since } },
-        orderBy: { createdAt: 'desc' },
-        select: { status: true, createdAt: true },
-      });
-      if (attempts.some((a) => a.status === 'charging')) continue;
-      if (attempts.length >= AUTO_CHARGE_MAX_ATTEMPTS) continue;
-      const last = attempts[0];
-      if (last && now.getTime() < autoChargeRetryFrom(last.createdAt).getTime()) continue;
-      const result = await this.chargeSavedCard(sub.tenantId, cfg);
-      if (result === 'paid') charged++;
-      if (result === 'failed') failed++;
+      if (paused.has(sub.tenantId)) continue;
+      // Un fallo con un tenant no corta el cobro de los demás.
+      try {
+        const attempts = await this.periodAttempts(sub.tenantId, sub.currentPeriodEnd);
+        if (attempts.some((a) => a.status === 'charging' || a.status === 'paid_unregistered'))
+          continue;
+        if (attempts.filter((a) => a.status === 'failed').length >= AUTO_CHARGE_MAX_ATTEMPTS)
+          continue;
+        const last = attempts[0];
+        if (last && now.getTime() < autoChargeRetryFrom(last.createdAt).getTime()) continue;
+        const result = await this.chargeSavedCard(sub.tenantId, cfg);
+        if (result === 'paid') charged++;
+        if (result === 'failed') failed++;
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        this.logger.error(`[redsys-platform] cobro automático de ${sub.tenantId}: ${reason}`);
+        errors.push({ tenantId: sub.tenantId, reason });
+      }
     }
-    return { charged, failed };
+    if (errors.length > 0) {
+      await this.admin.superAdminNotification
+        .create({
+          data: {
+            type: 'platform_redsys.auto_charge_errors',
+            title: `El cobro automático con tarjeta falló con ${errors.length} tenant(s)`,
+            body: `No se pudo intentar el cobro de ${errors.length} tenant(s) por un error (no del banco): ${errors
+              .slice(0, 3)
+              .map((e) => e.reason)
+              .join(' · ')
+              .slice(0, 300)}. Mañana se vuelve a intentar.`,
+            link:
+              errors.length === 1
+                ? `/admin/tenants/${errors[0]!.tenantId}?tab=payments`
+                : '/admin/receivables',
+          },
+        })
+        .catch(() => undefined);
+    }
+    return { charged, failed, errors: errors.length };
+  }
+
+  /**
+   * Con el TPV o el pago por referencia apagados no se cobra a nadie: un aviso
+   * al día al super admin mientras queden tenants en cobro automático.
+   */
+  private async warnAutoChargePaused(cfg: ResolvedSettings | null): Promise<void> {
+    const count = await this.autoChargeTenantCount();
+    if (count === 0) return;
+    if (!(await claimAlert(this.admin, 'platform_redsys_paused', 'all', 20 * 60))) return;
+    await this.admin.superAdminNotification
+      .create({
+        data: {
+          type: 'platform_redsys.auto_charge_paused',
+          title: `${count} tenant(s) en cobro automático con el TPV ${cfg?.enabled ? 'sin pago por referencia' : 'apagado'}`,
+          body: `Hoy no se les ha cobrado: se cobran solos con su tarjeta guardada y el ${cfg?.enabled ? 'pago por referencia' : 'TPV'} está apagado (o la clave no es válida). Vuelve a activarlo o pásalos a pago a mano.`,
+          link: '/admin/platform-redsys',
+        },
+      })
+      .catch(() => undefined);
   }
 
   /** Un cobro con la tarjeta guardada (operación sin el cliente, MIT). */
@@ -621,8 +1210,21 @@ export class PlatformRedsysService {
     if (!card) return 'failed';
     const due = await this.dueFor(tenantId);
     const charge = due ? chargeForPeriods(due, 1) : null;
-    const amountCents = toCents(charge?.total ?? 0);
-    if (amountCents <= 0) return 'failed';
+    if (!charge || charge.gross <= 0) return 'failed';
+    const amountCents = toCents(charge.total);
+    const coupon =
+      due?.coupon && charge.discount > 0
+        ? {
+            couponId: due.coupon.couponId,
+            couponDiscountCents: toCents(charge.discount),
+            couponPeriods: charge.couponPeriods,
+          }
+        : { couponId: null, couponDiscountCents: null, couponPeriods: null };
+    // Cupón del 100 %: el periodo avanza y el cupón cuenta, sin cargo de 0 €.
+    if (amountCents <= 0) {
+      await this.registerWithoutCharge(tenantId, 1, coupon, 'auto');
+      return 'paid';
+    }
     const identifier = this.crypto.decryptString(card.identifierEncrypted, tenantId);
     const order = generateRedsysOrder();
     // Orden registrada ANTES de cobrar: si se pierde la respuesta, el aviso de
@@ -635,13 +1237,7 @@ export class PlatformRedsysService {
         status: 'charging',
         kind: 'auto',
         payMethod: 'card',
-        ...(due?.coupon && charge && charge.discount > 0
-          ? {
-              couponId: due.coupon.couponId,
-              couponDiscountCents: toCents(charge.discount),
-              couponPeriods: charge.couponPeriods,
-            }
-          : {}),
+        ...(coupon.couponId ? coupon : {}),
       },
     });
 
@@ -692,7 +1288,7 @@ export class PlatformRedsysService {
     return 'failed';
   }
 
-  /** Anota el rechazo; al último intento del periodo, avisa al super admin. */
+  /** Anota el rechazo; al último intento de la cuota, avisa al super admin. */
   private async autoChargeFailed(tenantId: string, reason: string): Promise<void> {
     await this.admin.platformRedsysCard.updateMany({
       where: { tenantId },
@@ -703,14 +1299,8 @@ export class PlatformRedsysService {
       select: { currentPeriodEnd: true },
     });
     if (!sub) return;
-    const failures = await this.admin.platformRedsysOrder.count({
-      where: {
-        tenantId,
-        kind: 'auto',
-        status: 'failed',
-        createdAt: { gte: new Date(sub.currentPeriodEnd.getTime() - DAY_MS) },
-      },
-    });
+    const attempts = await this.periodAttempts(tenantId, sub.currentPeriodEnd);
+    const failures = attempts.filter((a) => a.status === 'failed').length;
     if (failures < AUTO_CHARGE_MAX_ATTEMPTS) return;
     const tenant = await this.admin.tenant.findUnique({
       where: { id: tenantId },
@@ -721,8 +1311,155 @@ export class PlatformRedsysService {
         data: {
           type: 'platform_redsys.auto_charge_failed',
           title: `No se pudo cobrar la suscripción de ${tenant?.name ?? 'un tenant'}`,
-          body: `Tres intentos con la tarjeta guardada rechazados (${reason}). Queda en impago hasta que pague o cambie la tarjeta.`,
+          body: `Tres intentos con la tarjeta guardada sin cobrar (${readableCardError(reason) ?? reason}). Queda en impago hasta que pague o cambie la tarjeta.`,
           link: `/admin/tenants/${tenantId}?tab=payments`,
+        },
+      })
+      .catch(() => undefined);
+  }
+
+  // ------------------------ cobros sin respuesta ------------------------
+
+  /**
+   * Cobros automáticos que llevan 48 h sin respuesta del banco: un aviso al
+   * super admin por cada uno (campana, móvil y «Hoy»). Nunca se reintentan
+   * solos; los resuelve él («Se cobró» / «No se cobró»).
+   */
+  async notifyUnanswered(now = new Date()): Promise<number> {
+    const rows = await this.admin.platformRedsysOrder.findMany({
+      where: {
+        status: 'charging',
+        unansweredNotifiedAt: null,
+        createdAt: { lte: new Date(now.getTime() - REDSYS_UNANSWERED_AFTER_MS) },
+      },
+      include: { tenant: { select: { name: true } } },
+      take: 100,
+    });
+    let sent = 0;
+    for (const row of rows) {
+      // Una vez por orden (aunque corran dos réplicas).
+      const claimed = await this.admin.platformRedsysOrder.updateMany({
+        where: { order: row.order, status: 'charging', unansweredNotifiedAt: null },
+        data: { unansweredNotifiedAt: now },
+      });
+      if (claimed.count === 0) continue;
+      await this.admin.superAdminNotification
+        .create({
+          data: {
+            type: 'platform_redsys.charge_unanswered',
+            title: `Cobro con tarjeta sin respuesta: ${row.tenant.name}`,
+            body: `El cobro automático de ${(row.amountCents / 100).toFixed(2)} € (pedido ${row.order}) lleva 48 h sin respuesta del banco. Compruébalo en el panel del banco y márcalo en «Hoy» como «Se cobró» o «No se cobró». No se vuelve a cobrar hasta entonces.`,
+            link: '/admin/today',
+          },
+        })
+        .catch(() => undefined);
+      sent++;
+    }
+    return sent;
+  }
+
+  /**
+   * El super admin resuelve un cobro automático sin respuesta: «Se cobró»
+   * registra el pago con su orden; «No se cobró» la marca fallida (cuenta como
+   * un intento) y queda lista para el reintento.
+   */
+  async resolveCharge(
+    order: string,
+    charged: boolean,
+    meta: { superAdminId: string; ipAddress?: string | null; userAgent?: string | null },
+  ): Promise<{ order: string; status: string; paymentId: string | null }> {
+    const row = await this.admin.platformRedsysOrder.findUnique({ where: { order } });
+    if (!row) {
+      throw new NotFoundException({ code: 'order_not_found', message: 'Pedido no encontrado' });
+    }
+    const now = new Date();
+    const { count } = await this.admin.platformRedsysOrder.updateMany({
+      where: { order, status: 'charging' },
+      data: charged
+        ? {
+            status: 'paid',
+            paidAt: now,
+            dsResponse: 'manual',
+            resolvedAt: now,
+            resolvedBy: meta.superAdminId,
+          }
+        : {
+            status: 'failed',
+            dsResponse: 'sin respuesta',
+            resolvedAt: now,
+            resolvedBy: meta.superAdminId,
+          },
+    });
+    if (count === 0) {
+      throw new ConflictException({
+        code: 'order_not_charging',
+        message:
+          'Ese cobro ya no está pendiente de respuesta (el banco ya avisó o ya se resolvió).',
+      });
+    }
+    if (charged) {
+      await this.recordPayment(row);
+    } else {
+      await this.autoChargeFailed(row.tenantId, 'El banco no respondió y se marcó como no cobrado');
+    }
+    await this.superAdminAudit.record({
+      superAdminId: meta.superAdminId,
+      action: charged
+        ? 'admin.platform_redsys.charge_resolved_paid'
+        : 'admin.platform_redsys.charge_resolved_failed',
+      targetType: 'platform_redsys_order',
+      targetTenantId: row.tenantId,
+      changes: { order, amount: row.amountCents / 100 },
+      ipAddress: meta.ipAddress ?? null,
+      userAgent: meta.userAgent ?? null,
+    });
+    // Se quita su aviso de «Hoy» (la campana se queda como historial).
+    const after = await this.admin.platformRedsysOrder.findUniqueOrThrow({ where: { order } });
+    return { order, status: after.status, paymentId: after.paymentId };
+  }
+
+  /**
+   * Órdenes cobradas cuyo pago no se pudo registrar: se reintenta el registro
+   * (nunca el cargo). Las de un tenant dado de baja no (se devuelven a mano).
+   */
+  async retryUnregistered(now = new Date()): Promise<number> {
+    // Una réplica cada vez (dos a la vez podrían registrar el mismo pago).
+    if (!(await claimAlert(this.admin, 'platform_redsys_retry_register', 'all', 30))) return 0;
+    const rows = await this.admin.platformRedsysOrder.findMany({
+      where: {
+        status: 'paid',
+        paymentId: null,
+        paidAt: { lte: new Date(now.getTime() - REGISTER_RETRY_AFTER_MS) },
+        OR: [{ registerError: null }, { registerError: { not: 'tenant_cancelled' } }],
+        tenant: { deletedAt: null, status: { not: 'cancelled' } },
+      },
+      orderBy: { paidAt: 'asc' },
+      take: 50,
+    });
+    let done = 0;
+    for (const row of rows) {
+      if (await this.recordPayment(row)) done++;
+    }
+    return done;
+  }
+
+  /** Un aviso del TPV que no cuadra: una vez por orden al super admin. */
+  private async notifyReview(
+    orderRow: { order: string; tenantId: string; amountCents: number },
+    body: string,
+  ): Promise<void> {
+    const claimed = await this.admin.platformRedsysOrder.updateMany({
+      where: { order: orderRow.order, reviewNotifiedAt: null },
+      data: { reviewNotifiedAt: new Date() },
+    });
+    if (claimed.count === 0) return;
+    await this.admin.superAdminNotification
+      .create({
+        data: {
+          type: 'platform_redsys.notification_review',
+          title: `Revisa el pedido ${orderRow.order} del TPV`,
+          body: `${body} Importe del pedido: ${(orderRow.amountCents / 100).toFixed(2)} €.`,
+          link: `/admin/tenants/${orderRow.tenantId}?tab=payments`,
         },
       })
       .catch(() => undefined);
@@ -764,8 +1501,9 @@ export class PlatformRedsysService {
     );
     if (!valid) return { approved: null, dsResponse: '' };
     const dsResponse = response.Ds_Response ?? response.DS_RESPONSE ?? '';
-    const code = Number(dsResponse);
-    return { approved: Number.isFinite(code) && code >= 0 && code <= 99, dsResponse };
+    // Sin un código de 4 cifras no se sabe qué pasó: sin respuesta fiable.
+    if (!/^\d{4}$/.test(dsResponse)) return { approved: null, dsResponse };
+    return { approved: isApprovedDsResponse(dsResponse), dsResponse };
   }
 
   /**
@@ -775,8 +1513,38 @@ export class PlatformRedsysService {
    * remesa SEPA; pagando a mano, el plan y los trasteros de más (cada extra
    * tiene su propio cobro). Los trasteros de más se cuentan antes.
    */
-  private async dueFor(tenantId: string): Promise<SubscriptionDue | null> {
-    await this.addons.syncExtraUnits(tenantId);
-    return subscriptionDueOf(this.admin, tenantId, new Date(), { forceMonthly: true });
+  private async dueFor(
+    tenantId: string,
+    opts: { asBillingMode?: string; syncUnits?: boolean } = {},
+  ): Promise<SubscriptionDue | null> {
+    if (opts.syncUnits !== false) await this.addons.syncExtraUnits(tenantId);
+    return subscriptionDueOf(this.admin, tenantId, new Date(), {
+      forceMonthly: true,
+      ...(opts.asBillingMode ? { asBillingMode: opts.asBillingMode } : {}),
+    });
   }
+}
+
+/**
+ * Lo que no cuadra entre un aviso aprobado y su orden (importe, comercio,
+ * terminal, moneda); null si todo cuadra. Solo se comparan los campos que
+ * vienen.
+ */
+export function notificationMismatch(
+  params: Record<string, string>,
+  amountCents: number,
+  cfg: { merchantCode: string; terminal: string },
+): string | null {
+  const get = (k: string) => params[k] ?? params[k.toUpperCase()];
+  const amount = get('Ds_Amount');
+  if (amount !== undefined && amount !== '' && Number(amount) !== amountCents) {
+    return `importe ${amount} céntimos frente a ${amountCents}`;
+  }
+  const merchant = get('Ds_MerchantCode');
+  if (merchant && merchant.trim() !== cfg.merchantCode.trim()) return 'otro código de comercio';
+  const terminal = get('Ds_Terminal');
+  if (terminal && Number(terminal) !== Number(cfg.terminal)) return 'otro terminal';
+  const currency = get('Ds_Currency');
+  if (currency && currency !== '978') return `moneda ${currency}`;
+  return null;
 }

@@ -20,7 +20,9 @@ const COLLECTING: Record<string, string> = {
   sepa_bank: 'Hay un adeudo SEPA en el banco: no se le recuerda ni suspende mientras tanto.',
   sepa_awaiting_remittance:
     'Domiciliada con el mandato firmado y la remesa de este periodo sin presentar: no es impago.',
-  redsys_charging: 'Hay un cobro con su tarjeta guardada sin respuesta del banco.',
+  redsys_charging: 'Hay un cobro con su tarjeta guardada esperando la respuesta del banco.',
+  redsys_unanswered:
+    'Un cobro con su tarjeta guardada lleva más de 48 h sin respuesta del banco: compruébalo y resuélvelo en «Hoy» (no cuenta como impago).',
   redsys_retrying: 'Su tarjeta guardada aún tiene reintentos del cobro automático.',
 };
 

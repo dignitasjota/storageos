@@ -11,6 +11,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
 import { Prisma, type ContractAnnex } from '@storageos/database';
+import { isSignatureImageDataUrl } from '@storageos/shared';
 
 import { assertFacilityAllowed, type FacilityScope } from '../../common/facility-scope';
 import { loadPuppeteer } from '../../common/puppeteer';
@@ -674,9 +675,8 @@ export class ContractAnnexesService {
         }).format(annex.signedAt)
       : '';
     const signature =
-      annex.signatureMethod === 'drawn' &&
-      annex.signatureImage?.startsWith('data:image/png;base64,')
-        ? `<img src="${annex.signatureImage}" style="max-height:80px" alt="">`
+      annex.signatureMethod === 'drawn' && isSignatureImageDataUrl(annex.signatureImage)
+        ? `<img src="${annex.signatureImage}" style="max-height:80px;max-width:260px" alt="">`
         : `<p style="font-family:cursive;font-size:20px">${escapeHtml(annex.typedSignature ?? '')}</p>`;
     const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><style>
 body{font-family:Helvetica,Arial,sans-serif;font-size:11px;color:#111}

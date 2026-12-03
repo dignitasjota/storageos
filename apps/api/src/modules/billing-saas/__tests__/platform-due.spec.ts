@@ -2,6 +2,7 @@ import {
   addMonthsUtc,
   chargeForPeriods,
   computeSubscriptionDue,
+  currentRedsysAttempts,
   cycleMonths,
   effectiveCycle,
   periodsOwed,
@@ -127,6 +128,38 @@ describe('computeSubscriptionDue (definición única de la deuda)', () => {
     expect(due.addons).toEqual([]);
   });
 
+  it('SEPA: un extra pagado a mano por adelantado no entra en la cuota hasta su fecha', () => {
+    const due = computeSubscriptionDue(
+      input({
+        billingMode: 'sepa',
+        currentPeriodEnd: new Date('2026-05-10T00:00:00Z'),
+        addons: [
+          {
+            id: 'x',
+            name: 'Extra',
+            priceMonthly: 15,
+            quantity: 1,
+            billingMode: 'manual',
+            // Pagado a mano hasta el 10 de julio.
+            nextChargeAt: new Date('2026-07-10T00:00:00Z'),
+            suspendedAt: null,
+            isSystem: false,
+          },
+        ],
+      }),
+      now,
+      withVat,
+    );
+    expect(due.periodGross).toBe(94);
+    // Vencidas el 10-5 y el 10-6: sin el extra (ya pagado).
+    expect(due.overdue?.installments.map((i) => i.amount)).toEqual([79, 79]);
+    expect(due.nextCharge?.total).toBe(79);
+    // La tercera (10-7) ya lo lleva.
+    expect(due.chargeSchedule[2]?.gross).toBe(94);
+    expect(chargeForPeriods(due, 2).total).toBe(158);
+    expect(chargeForPeriods(due, 3).total).toBe(252);
+  });
+
   it('Stripe impagado: una cuota (la que reintenta Stripe), desde el inicio del periodo', () => {
     const due = computeSubscriptionDue(
       input({
@@ -186,6 +219,117 @@ describe('computeSubscriptionDue (definición única de la deuda)', () => {
     expect(noMandate.overdue?.pendingAmount).toBe(79);
   });
 
+  it('SEPA: la devolución se decide por lo que pasó después, no por la fecha de la cuota', () => {
+    // Venía de solo lectura: el cobro empezó «hoy» y el adeudo devuelto cubría
+    // otra fecha. Antes la cuota quedaba «esperando remesa» y no se reclamaba.
+    const base = input({ billingMode: 'sepa', currentPeriodEnd: new Date('2026-06-03T00:00:00Z') });
+    const bounced = computeSubscriptionDue(
+      {
+        ...base,
+        sepa: {
+          mandateSigned: true,
+          items: [
+            {
+              periodCovered: new Date('2026-05-20T00:00:00Z'),
+              itemStatus: 'bounced',
+              createdAt: new Date('2026-05-15T00:00:00Z'),
+              bouncedAt: new Date('2026-06-05T00:00:00Z'),
+            },
+          ],
+        },
+      },
+      now,
+      withVat,
+    );
+    expect(bounced.overdue?.collecting).toBeNull();
+    expect(bounced.overdue?.pendingAmount).toBe(79);
+    expect(bounced.overdue?.sepaBounced).toBe(true);
+
+    // Tras la devolución ya hay otro adeudo (el reintento, cobrado): resuelta.
+    const retried = computeSubscriptionDue(
+      {
+        ...base,
+        sepa: {
+          mandateSigned: true,
+          items: [
+            {
+              periodCovered: new Date('2026-05-20T00:00:00Z'),
+              itemStatus: 'bounced',
+              createdAt: new Date('2026-05-15T00:00:00Z'),
+              bouncedAt: new Date('2026-05-25T00:00:00Z'),
+            },
+            {
+              periodCovered: new Date('2026-05-20T00:00:00Z'),
+              itemStatus: 'collected',
+              createdAt: new Date('2026-05-28T00:00:00Z'),
+            },
+          ],
+        },
+      },
+      now,
+      withVat,
+    );
+    expect(retried.overdue?.collecting).toBe('sepa_awaiting_remittance');
+    expect(retried.overdue?.pendingAmount).toBe(0);
+    expect(retried.overdue?.sepaBounced).toBe(false);
+  });
+
+  it('SEPA: cuota a cuota; la devuelta es impago aunque la siguiente espere remesa', () => {
+    const due = computeSubscriptionDue(
+      {
+        ...input({ billingMode: 'sepa', currentPeriodEnd: new Date('2026-05-10T00:00:00Z') }),
+        sepa: {
+          mandateSigned: true,
+          items: [
+            {
+              periodCovered: new Date('2026-05-10T00:00:00Z'),
+              itemStatus: 'bounced',
+              createdAt: new Date('2026-05-05T00:00:00Z'),
+              bouncedAt: new Date('2026-05-20T00:00:00Z'),
+            },
+          ],
+        },
+      },
+      now,
+      withVat,
+    );
+    expect(due.overdue?.periods).toBe(2);
+    expect(due.overdue?.installments.map((i) => i.awaitingRemittance)).toEqual([false, true]);
+    expect(due.overdue?.pendingAmount).toBe(79);
+  });
+
+  it('SEPA: fuera de las remesas (dos devoluciones) todo lo vencido es impago', () => {
+    const due = computeSubscriptionDue(
+      {
+        ...input({ billingMode: 'sepa', currentPeriodEnd: new Date('2026-05-10T00:00:00Z') }),
+        sepa: { mandateSigned: true, excluded: true, items: [] },
+      },
+      now,
+      withVat,
+    );
+    expect(due.overdue?.collecting).toBeNull();
+    expect(due.overdue?.pendingAmount).toBe(158);
+  });
+
+  it('SEPA: un adeudo de varias cuotas las pone todas en el banco', () => {
+    const due = computeSubscriptionDue(
+      {
+        ...input({ billingMode: 'sepa', currentPeriodEnd: new Date('2026-04-10T00:00:00Z') }),
+        sepa: {
+          mandateSigned: true,
+          items: [
+            { periodCovered: new Date('2026-04-10T00:00:00Z'), itemStatus: 'pending', periods: 3 },
+          ],
+        },
+      },
+      now,
+      withVat,
+    );
+    expect(due.overdue?.periods).toBe(3);
+    expect(due.overdue?.installments.every((i) => i.inBank)).toBe(true);
+    expect(due.overdue?.collecting).toBe('sepa_bank');
+  });
+
   it('Redsys: un cobro sin respuesta no es impago; con intentos por delante, sí, marcado', () => {
     const base = input({
       billingMode: 'redsys',
@@ -205,6 +349,56 @@ describe('computeSubscriptionDue (definición única de la deuda)', () => {
     );
     expect(retrying.overdue?.collecting).toBe('redsys_retrying');
     expect(retrying.overdue?.pendingAmount).toBe(79);
+    // 48 h sin respuesta: lo resuelve el super admin; tampoco es impago.
+    const unanswered = computeSubscriptionDue(
+      {
+        ...base,
+        redsys: {
+          hasCard: true,
+          attempts: [{ status: 'charging', createdAt: new Date(now.getTime() - 49 * 3_600_000) }],
+        },
+      },
+      now,
+      withVat,
+    );
+    expect(unanswered.overdue?.collecting).toBe('redsys_unanswered');
+    expect(unanswered.overdue?.pendingAmount).toBe(0);
+    // Cobrado y sin registrar: no es impago (se reintenta el registro).
+    const unregistered = computeSubscriptionDue(
+      {
+        ...base,
+        redsys: { hasCard: true, attempts: [{ status: 'paid_unregistered', createdAt: now }] },
+      },
+      now,
+      withVat,
+    );
+    expect(unregistered.overdue?.collecting).toBe('redsys_charging');
+    expect(unregistered.overdue?.pendingAmount).toBe(0);
+    // Tres rechazados: ya no hay reintentos.
+    const exhausted = computeSubscriptionDue(
+      {
+        ...base,
+        redsys: {
+          hasCard: true,
+          attempts: [1, 2, 3].map(() => ({ status: 'failed', createdAt: now })),
+        },
+      },
+      now,
+      withVat,
+    );
+    expect(exhausted.overdue?.collecting).toBeNull();
+    expect(exhausted.overdue?.redsysAttempts).toBe(3);
+  });
+
+  it('los intentos cuentan desde el último cobro registrado', () => {
+    const t = (h: number) => new Date(now.getTime() - h * 3_600_000);
+    const attempts = currentRedsysAttempts([
+      { status: 'failed', createdAt: t(100), paymentId: null },
+      { status: 'paid', createdAt: t(50), paymentId: 'p1' },
+      { status: 'failed', createdAt: t(10), paymentId: null },
+      { status: 'paid', createdAt: t(1), paymentId: null },
+    ]);
+    expect(attempts.map((a) => a.status)).toEqual(['paid_unregistered', 'failed']);
   });
 
   it('prueba, solo lectura, exenta o de baja: no debe ni se le cobra', () => {

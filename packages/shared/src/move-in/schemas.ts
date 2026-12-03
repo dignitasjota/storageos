@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { calendarDate } from '../common/calendar-date';
+import { SignatureImageSchema } from '../common/signature-image';
 import { AdClickIdsSchema, utmFields } from '../communications/schemas';
 import { FirstPaymentMonthsSchema } from '../coupons';
 import { Ga4ClientContextSchema } from '../web/ga4-measurement';
@@ -12,8 +13,8 @@ export const PublicSignSubmitSchema = z
   .object({
     signerName: z.string().trim().min(2, 'Nombre requerido').max(160),
     method: z.enum(['drawn', 'typed']),
-    /** Data URL PNG de la firma dibujada (si method=drawn). Máx ~2 MB. */
-    signatureImage: z.string().max(2_000_000).optional(),
+    /** Data URL PNG o JPEG de la firma dibujada (si method=drawn). */
+    signatureImage: SignatureImageSchema.optional(),
     typedSignature: z.string().trim().max(160).optional(),
     accept: z.literal(true, { errorMap: () => ({ message: 'Debes aceptar para firmar' }) }),
     /**

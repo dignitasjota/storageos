@@ -248,7 +248,7 @@ describe('TPV Redsys de la plataforma (e2e)', () => {
 
     const service = app.get(PlatformRedsysService);
     // Aún no vence: no cobra.
-    expect(await service.runAutoCharges()).toEqual({ charged: 0, failed: 0 });
+    expect(await service.runAutoCharges()).toEqual({ charged: 0, failed: 0, errors: 0 });
 
     await makeDue(owner.tenantId);
     const run = await service.runAutoCharges();

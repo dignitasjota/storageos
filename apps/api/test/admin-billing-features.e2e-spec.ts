@@ -131,7 +131,13 @@ describe('Admin: mejoras de Cobros (e2e)', () => {
       data: { billingMode: 'redsys' },
     });
     const withAddon = await http().get('/settings/saas-billing/redsys').set(tAuth).expect(200);
-    expect(withAddon.body.amount).toBeGreaterThan(monthly + 9);
+    // Contratado hoy: no se cobra por los meses atrasados, sí desde la cuota
+    // siguiente (la cuarta opción lo lleva).
+    expect(withAddon.body.amount).toBe(monthly);
+    const four = (withAddon.body.monthOptions as { months: number; amount: number }[]).find(
+      (o) => o.months === 4,
+    );
+    expect(four?.amount).toBeCloseTo(monthly * 4 + 10, 2);
   });
 
   it('recordatorio a demanda y avisos al super admin de impagos y cuentas exentas domiciliadas', async () => {
@@ -229,7 +235,7 @@ describe('Admin: mejoras de Cobros (e2e)', () => {
       .send({
         creditorName: 'TrasterOS SL',
         ...PLATFORM_CREDITOR_ADDRESS,
-        creditorId: 'ES98ZZZ12345678',
+        creditorId: 'ES23ZZZ47690558N',
         creditorIban: 'ES9121000418450200051332',
         creditorBic: 'BBVAESMMXXX',
         enabled: true,

@@ -873,11 +873,15 @@ export class AdminBillingOpsService {
       // primera pasada de la tarea diaria desde esa fecha.
       const chargeDay = (d: Date) => (autoCard ? nextAutoChargeRun(d) : d);
       const step = due.periodMonths;
+      // Cuota a cuota (un extra pagado por adelantado no entra hasta su fecha).
+      const scheduled = (i: number) => due.chargeSchedule?.[i];
       const discountAt = (i: number) =>
-        due.coupon && (due.coupon.remainingPeriods == null || i < due.coupon.remainingPeriods)
+        scheduled(i)?.discount ??
+        (due.coupon && (due.coupon.remainingPeriods == null || i < due.coupon.remainingPeriods)
           ? due.coupon.discountPerPeriod
-          : 0;
-      const amountAt = (i: number) => round2(due.periodGross - discountAt(i));
+          : 0);
+      const amountAt = (i: number) =>
+        round2((scheduled(i)?.gross ?? due.periodGross) - discountAt(i));
       const couponNote = (i: number) =>
         discountAt(i) > 0 ? `Cupón ${due.coupon!.code}: −${eurText(discountAt(i))}` : undefined;
       const planConcept = due.periodLines.map((l) => l.label).join(' + ');
@@ -890,14 +894,10 @@ export class AdminBillingOpsService {
       // ---- vencido (lo mismo que «Cobros pendientes»)
       const o = due.overdue;
       if (o) {
-        const bounced = (d: Date) =>
-          (sepa?.items ?? []).some(
-            (i) => i.itemStatus === 'bounced' && sameUtcDay(i.periodCovered, d),
-          );
         const impago: typeof o.installments = [];
         o.installments.forEach((inst, i) => {
           if (inst.inBank) return; // sale con el adeudo de la remesa
-          if (method === 'sepa' && sepa?.mandateSigned && !bounced(inst.date)) {
+          if (inst.awaitingRemittance) {
             // Mandato firmado y sin remesa de ese periodo: no es impago.
             out.push({
               ...base,
@@ -909,14 +909,20 @@ export class AdminBillingOpsService {
             });
             return;
           }
-          if (o.collecting === 'redsys_charging' && i === 0) {
+          if (
+            (o.collecting === 'redsys_charging' || o.collecting === 'redsys_unanswered') &&
+            i === 0
+          ) {
             out.push({
               ...base,
               date: now,
               concept: planConcept,
               amount: inst.amount,
               state: 'charging',
-              detail: 'Cobro con la tarjeta guardada sin respuesta del banco',
+              detail:
+                o.collecting === 'redsys_unanswered'
+                  ? 'Cobro con la tarjeta guardada sin respuesta del banco (revísalo en «Hoy»)'
+                  : 'Cobro con la tarjeta guardada esperando la respuesta del banco',
             });
             return;
           }

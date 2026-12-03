@@ -125,8 +125,16 @@ export class BillingSaasController {
   /** Deja de cobrar solo con la tarjeta guardada (vuelve al pago a mano). */
   @Delete('redsys/card')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async redsysDisableAutoCharge(@CurrentUser() user: AuthenticatedUser): Promise<void> {
-    await this.redsys.disableAutoCharge(user.tenantId);
+  async redsysDisableAutoCharge(
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+  ): Promise<void> {
+    const meta = extractMeta(req);
+    await this.redsys.disableAutoCharge(user.tenantId, {
+      userId: user.sub,
+      ipAddress: meta.ipAddress ?? null,
+      userAgent: meta.userAgent ?? null,
+    });
   }
 
   /** Datos fiscales del tenant para sus facturas de suscripción (razón social, NIF, domicilio). */
@@ -375,7 +383,9 @@ export class BillingSaasController {
     @CurrentUser() user: AuthenticatedUser,
     @Res() res: Response,
   ): Promise<void> {
-    const { filename, pdf } = await this.sepaMandate.mandatePdf(user.tenantId);
+    const { filename, pdf } = await this.sepaMandate.mandatePdf(user.tenantId, {
+      forTenant: true,
+    });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.end(pdf);
@@ -385,6 +395,6 @@ export class BillingSaasController {
   @Delete('sepa-mandate')
   @HttpCode(HttpStatus.NO_CONTENT)
   async cancelSepaMandate(@CurrentUser() user: AuthenticatedUser): Promise<void> {
-    await this.sepaMandate.cancelMandate(user.tenantId);
+    await this.sepaMandate.cancelMandate(user.tenantId, { by: 'tenant', userId: user.sub });
   }
 }

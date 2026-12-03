@@ -1,4 +1,4 @@
-import type { SepaMandateDocument } from '@storageos/shared';
+import { isSignatureImageDataUrl, type SepaMandateDocument } from '@storageos/shared';
 
 /**
  * HTML del mandato firmado (para el PDF): el documento, la firma y la
@@ -47,8 +47,8 @@ export function renderMandateHtml(doc: SepaMandateDocument, ev: MandateEvidence)
     .join('');
   const clauses = doc.clauses.map((c) => `<p>${esc(c)}</p>`).join('');
   const signature =
-    ev.method === 'drawn' && ev.signatureImage?.startsWith('data:image/')
-      ? `<img src="${esc(ev.signatureImage)}" alt="Firma" style="max-height:90px">`
+    ev.method === 'drawn' && isSignatureImageDataUrl(ev.signatureImage)
+      ? `<img src="${esc(ev.signatureImage)}" alt="Firma" style="max-height:90px;max-width:260px">`
       : `<span style="font-family:'Brush Script MT',cursive;font-size:28px">${esc(ev.typedSignature ?? '')}</span>`;
   const when = new Intl.DateTimeFormat('es-ES', {
     dateStyle: 'long',

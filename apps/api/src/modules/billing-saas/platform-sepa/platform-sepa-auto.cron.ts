@@ -5,10 +5,13 @@ import { claimDailyCronRun } from '../../../common/cron-claim';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 
 import { PlatformSepaRemittanceService } from './platform-sepa-remittance.service';
+import { PlatformSepaRetentionService } from './platform-sepa-retention.service';
 
 /**
- * Remesa SEPA de la plataforma preparada sola (si está activado) y aviso de
- * remesas sin confirmar. Ligero y sin BullMQ: corre en el API, como el escalado.
+ * Cada mañana (07:30, hora de España): caduca los mandatos de 36 meses sin
+ * adeudos, salda las cuotas de 0 € (cupón), prepara la remesa sola si está
+ * activado y avisa de las remesas sin confirmar. Ligero y sin BullMQ: corre en
+ * el API, como el escalado.
  */
 @Injectable()
 export class PlatformSepaAutoCron {
@@ -17,15 +20,31 @@ export class PlatformSepaAutoCron {
   constructor(
     private readonly remittances: PlatformSepaRemittanceService,
     private readonly admin: PrismaAdminService,
+    private readonly retention: PlatformSepaRetentionService,
   ) {}
 
-  @Cron('30 7 * * *', { name: 'platform-sepa.auto-prepare' })
+  @Cron('30 7 * * *', { name: 'platform-sepa.auto-prepare', timeZone: 'Europe/Madrid' })
   async daily(): Promise<void> {
     try {
       if (!(await claimDailyCronRun(this.admin, 'platform-sepa.auto-prepare'))) return;
       await this.remittances.autoPrepare();
     } catch (err) {
       this.logger.error(`Remesa automática falló: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Cada madrugada (04:40, hora de España): borra la prueba de los mandatos de
+   * tenants anonimizados cuando pasan sus 14 meses y los ficheros de las
+   * remesas de hace más de 14 meses (cifra antes los que siguieran en claro).
+   */
+  @Cron('40 4 * * *', { name: 'platform-sepa.evidence-purge', timeZone: 'Europe/Madrid' })
+  async evidencePurge(): Promise<void> {
+    try {
+      if (!(await claimDailyCronRun(this.admin, 'platform-sepa.evidence-purge'))) return;
+      await this.retention.run();
+    } catch (err) {
+      this.logger.error(`Retención SEPA falló: ${(err as Error).message}`);
     }
   }
 }

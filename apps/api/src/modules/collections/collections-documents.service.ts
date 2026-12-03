@@ -18,7 +18,7 @@ import {
 
 import { formatDateLong, todayInTimezone } from '../../common/format';
 import { toCents } from '../../common/money';
-import { loadPuppeteer } from '../../common/puppeteer';
+import { IdlePdfBrowser } from '../../common/puppeteer';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
 
@@ -30,9 +30,6 @@ import {
 } from './collections-documents-template';
 
 import type { Prisma } from '@storageos/database';
-
-// Puppeteer 25+ es ESM only → dynamic import() para no romper Jest (CJS).
-type Browser = import('puppeteer').Browser;
 
 const DAY = 86_400_000;
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -98,7 +95,7 @@ const dayLong = (d: Date) =>
 @Injectable()
 export class CollectionsDocumentsService implements OnModuleDestroy {
   private readonly logger = new Logger(CollectionsDocumentsService.name);
-  private browserPromise: Promise<Browser> | null = null;
+  private readonly pdfBrowser = new IdlePdfBrowser();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -106,14 +103,7 @@ export class CollectionsDocumentsService implements OnModuleDestroy {
   ) {}
 
   async onModuleDestroy(): Promise<void> {
-    if (this.browserPromise) {
-      try {
-        const b = await this.browserPromise;
-        await b.close();
-      } catch {
-        // ignore
-      }
-    }
+    await this.pdfBrowser.close();
   }
 
   async custodyAct(args: {
@@ -425,8 +415,7 @@ export class CollectionsDocumentsService implements OnModuleDestroy {
     kind: 'custody_act' | 'dossier' | 'monitorio_draft',
     html: string,
   ): Promise<{ url: string }> {
-    const browser = await this.getBrowser();
-    const page = await browser.newPage();
+    const { page, release } = await this.pdfBrowser.openPage();
     try {
       await page.setContent(html, { waitUntil: 'load' });
       const pdf = Buffer.from(
@@ -466,28 +455,8 @@ export class CollectionsDocumentsService implements OnModuleDestroy {
       }, args.tenantId);
       return { url: await this.files.getPresignedGetUrl('uploads', objectKey) };
     } finally {
-      await page.close();
+      await release();
     }
-  }
-
-  private async getBrowser(): Promise<Browser> {
-    if (!this.browserPromise) this.browserPromise = this.launchBrowser();
-    try {
-      const b = await this.browserPromise;
-      if (b.connected) return b;
-    } catch (err) {
-      this.logger.warn(`Browser reset: ${(err as Error).message}`);
-    }
-    this.browserPromise = this.launchBrowser();
-    return this.browserPromise;
-  }
-
-  private async launchBrowser(): Promise<Browser> {
-    const puppeteer = await loadPuppeteer();
-    return puppeteer.launch({
-      headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox'],
-    });
   }
 }
 

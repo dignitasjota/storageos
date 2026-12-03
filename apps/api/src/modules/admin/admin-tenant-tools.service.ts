@@ -12,6 +12,7 @@ import { hash as argonHash } from '@node-rs/argon2';
 import { Prisma } from '@storageos/database';
 import { isSimilarCompanyName, normalizeTaxId } from '@storageos/shared';
 
+import { formatDateLong, formatEur } from '../../common/format';
 import {
   PLATFORM_TENANT_REGISTERED,
   type PlatformTenantRegisteredEvent,
@@ -206,8 +207,39 @@ export class AdminTenantToolsService {
     if (mandate) {
       warnings.push({
         code: 'sepa_mandate',
-        message:
-          'Tiene un mandato SEPA activo con TrasterOS: cancélalo si no debe cobrarse nada más.',
+        message: 'Tiene un mandato SEPA activo con TrasterOS: se cancela.',
+      });
+    }
+    // Adeudos de la domiciliación: los que están en una remesa sin confirmar
+    // salen de ella; los cobrados se pueden reclamar 13 meses y la prueba del
+    // mandato se conserva (sin enseñarla) hasta 14 meses después.
+    const [pendingDebits, lastDebit] = await Promise.all([
+      this.admin.platformSepaRemittanceItem.findMany({
+        where: { tenantId, itemStatus: 'pending', remittance: { status: 'generated' } },
+        select: { amount: true, remittance: { select: { collectionDate: true } } },
+      }),
+      this.admin.platformSepaMandate.findFirst({
+        where: { tenantId, lastCollectedAt: { not: null }, evidencePurgedAt: null },
+        orderBy: { lastCollectedAt: 'desc' },
+        select: { lastCollectedAt: true },
+      }),
+    ]);
+    if (pendingDebits.length > 0) {
+      const total = pendingDebits.reduce((sum, d) => sum + Number(d.amount), 0);
+      const dates = [
+        ...new Set(pendingDebits.map((d) => formatDateLong(d.remittance.collectionDate))),
+      ].join(', ');
+      warnings.push({
+        code: 'sepa_pending_debit',
+        message: `Tiene ${pendingDebits.length === 1 ? 'un adeudo' : `${pendingDebits.length} adeudos`} por ${formatEur(total)} en una remesa SEPA sin confirmar (cargo el ${dates}): sale de la remesa al anonimizar. Si ya enviaste el fichero al banco, regenera la remesa antes de la fecha de cargo.`,
+      });
+    }
+    if (lastDebit?.lastCollectedAt) {
+      const since = new Date(Math.max(lastDebit.lastCollectedAt.getTime(), Date.now()));
+      since.setUTCMonth(since.getUTCMonth() + 14);
+      warnings.push({
+        code: 'sepa_evidence_retained',
+        message: `Le domiciliamos la cuota hasta el ${formatDateLong(lastDebit.lastCollectedAt)}: la prueba de su mandato (texto firmado, firma y cuenta) se conserva sin mostrarse hasta el ${formatDateLong(since)} por si reclama un adeudo, y después se borra sola.`,
       });
     }
     if (activeContracts > 0) {

@@ -15,11 +15,12 @@ export function fakePlatformPdfBrowser(app: INestApplication): jest.SpyInstance 
     pdf: async () => Buffer.from('%PDF-1.4\n% factura de prueba\n%%EOF\n'),
     close: async () => undefined,
   };
-  const browser = { connected: true, newPage: async () => page, close: async () => undefined };
+  // El servicio usa un `IdlePdfBrowser` (se cierra solo tras un minuto sin uso):
+  // se sustituye la página que abre.
+  const service = app.get(PlatformInvoicesService) as unknown as {
+    pdfBrowser: { openPage: () => Promise<unknown> };
+  };
   return jest
-    .spyOn(
-      app.get(PlatformInvoicesService) as unknown as { getBrowser: () => Promise<unknown> },
-      'getBrowser',
-    )
-    .mockResolvedValue(browser);
+    .spyOn(service.pdfBrowser, 'openPage')
+    .mockResolvedValue({ page, release: async () => undefined });
 }

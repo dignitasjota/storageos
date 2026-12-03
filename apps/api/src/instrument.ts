@@ -1,6 +1,6 @@
 import * as Sentry from '@sentry/nestjs';
 
-import { sanitizeHeaders, sanitizeUrl, REDACTED } from './common/logging/sanitize';
+import { scrubBreadcrumbData, scrubSentryEvent } from './common/logging/sentry-scrub';
 
 /**
  * Inicializacion de Sentry. DEBE importarse como PRIMERA linea de `main.ts`
@@ -19,27 +19,14 @@ if (dsn) {
     environment: process.env.NODE_ENV ?? 'development',
     // Solo errores por defecto; subir via env si queremos tracing APM.
     tracesSampleRate: Number(process.env.SENTRY_TRACES_SAMPLE_RATE ?? '0'),
+    // El cuerpo de las peticiones no se adjunta nunca (IBAN, firmas, claves de
+    // Redsys, contraseñas); `beforeSend` lo vuelve a quitar por si acaso.
+    integrations: [Sentry.httpIntegration({ maxIncomingRequestBodySize: 'none' })],
     // Las peticiones salientes (Google, Meta, Redsys…) dejan su dirección en las
     // migas: con la query saneada no viaja ningún token.
-    beforeBreadcrumb(breadcrumb) {
-      const data = breadcrumb.data as Record<string, unknown> | undefined;
-      if (data) {
-        if (typeof data.url === 'string') data.url = sanitizeUrl(data.url) ?? REDACTED;
-        if ('http.query' in data) data['http.query'] = REDACTED;
-      }
-      return breadcrumb;
-    },
-    // La instrumentación http adjunta url/query/cabeceras de la request al
-    // evento: mismo saneado que los logs (device key/PIN, tokens en la ruta).
-    beforeSend(event) {
-      if (event.request) {
-        if (event.request.url) event.request.url = sanitizeUrl(event.request.url) ?? REDACTED;
-        if (event.request.query_string) event.request.query_string = REDACTED;
-        if (event.request.headers) {
-          event.request.headers = sanitizeHeaders(event.request.headers) as Record<string, string>;
-        }
-      }
-      return event;
-    },
+    beforeBreadcrumb: (breadcrumb) => scrubBreadcrumbData(breadcrumb),
+    // Dirección, query y cabeceras saneadas como en los logs; sin cuerpo ni
+    // cookies; campos con nombre de secreto tapados en `extra` y `contexts`.
+    beforeSend: (event) => scrubSentryEvent(event),
   });
 }

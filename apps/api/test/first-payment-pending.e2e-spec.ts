@@ -157,16 +157,21 @@ describe('Primer pago pendiente (e2e)', () => {
     // Sin navegador en las pruebas: se captura el HTML que iría al PDF.
     const pdf = app.get(InvoicePdfService);
     const pages: string[] = [];
+    // El servicio usa un `IdlePdfBrowser`: se sustituye la página que abre.
     const browser = jest
-      .spyOn(pdf as unknown as { getBrowser: () => Promise<unknown> }, 'getBrowser')
+      .spyOn(
+        (pdf as unknown as { pdfBrowser: { openPage: () => Promise<unknown> } }).pdfBrowser,
+        'openPage',
+      )
       .mockResolvedValue({
-        newPage: async () => ({
+        page: {
           setContent: async (html: string) => {
             pages.push(html);
           },
           pdf: async () => Buffer.from('%PDF-1.4 primer pago'),
           close: async () => undefined,
-        }),
+        },
+        release: async () => undefined,
       });
     try {
       const owner = await registerVerifiedUser(app, 'fppdf');

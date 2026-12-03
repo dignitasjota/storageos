@@ -150,7 +150,7 @@ export function RedsysSettingsForm({
 
       <label className="flex items-center gap-2 text-sm">
         <Checkbox
-          checked={bizumEnabled}
+          checked={enabled && bizumEnabled}
           onCheckedChange={(v) => setBizumEnabled(v === true)}
           disabled={readOnly || !enabled}
         />
@@ -164,7 +164,7 @@ export function RedsysSettingsForm({
         <div className="space-y-1">
           <label className="flex items-center gap-2 text-sm">
             <Checkbox
-              checked={cardOnFileEnabled}
+              checked={enabled && cardOnFileEnabled}
               onCheckedChange={(v) => setCardOnFileEnabled(v === true)}
               disabled={readOnly || !enabled}
             />

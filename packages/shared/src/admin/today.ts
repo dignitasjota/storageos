@@ -34,6 +34,7 @@ export const ADMIN_TODAY_SECTION_LABELS: Record<string, string> = {
   workload: 'reparto del trabajo',
   done: 'lo hecho hoy',
   paymentFailures: 'cobros rechazados',
+  redsysUnanswered: 'cobros con tarjeta sin respuesta',
   inactivePaying: 'clientes que han dejado de entrar',
   monthly: 'cuotas de los tenants',
   responseTargets: 'plazos de respuesta',
@@ -63,6 +64,7 @@ export type AdminTodayUrgencySource = Pick<
   | 'newLeads'
   | 'assignedLeads'
   | 'paymentFailures'
+  | 'redsysUnanswered'
   | 'leadFollowupsDue'
   | 'staleLeads'
   | 'domainsReady'
@@ -112,6 +114,7 @@ export function adminTodayUrgentCounts(
     d.newLeads.filter((l) => !l.assignedToId).length +
     (options.mine ? d.assignedLeads.length : 0) +
     d.paymentFailures.length +
+    d.redsysUnanswered.length +
     d.leadFollowupsDue.length +
     d.staleLeads.filter((l) => l.highValue).length +
     d.domainsReady.length +
@@ -175,6 +178,14 @@ export function adminTodayVisitItems(d: AdminTodayDto): AdminTodayVisitSnapshotI
       p.tenantName,
       `${tenant(p.tenantId)}?tab=payments`,
       p.reappeared,
+    ),
+  );
+  d.redsysUnanswered.forEach((r) =>
+    add(
+      'redsysUnanswered',
+      `redsys_unanswered:${r.order}`,
+      r.tenantName,
+      `${tenant(r.tenantId)}?tab=payments`,
     ),
   );
   d.manualRenewalsDue.forEach((r) =>

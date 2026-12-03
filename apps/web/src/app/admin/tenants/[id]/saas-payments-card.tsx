@@ -39,11 +39,13 @@ import {
   useAdminTenantPlatformInvoices,
   useAdminTenantSaasPayments,
   useIssuePlatformInvoice,
+  useRecordRedsysRefund,
   useSyncTenantSaasPayments,
 } from '@/lib/admin/hooks';
 import { useVoidSaasPayment } from '@/lib/admin/tenant-lifecycle-hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
+import { parseAmount } from '@/lib/format';
 
 function fmtDate(iso: string | null): string {
   return iso ? new Date(iso).toLocaleDateString('es-ES') : '—';
@@ -102,6 +104,51 @@ export function SaasPaymentsCard({
   const canEdit = useIsSuperadmin() && !readOnly;
   const ask = useConfirm();
   const voidPayment = useVoidSaasPayment(tenantId);
+  const refundPayment = useRecordRedsysRefund(tenantId);
+
+  /**
+   * Devolución o contracargo de un pago con tarjeta del TPV hecho en el panel
+   * del banco: el banco no avisa a la aplicación, se registra aquí.
+   */
+  async function onRefund(paymentId: string, left: number, currency: string) {
+    const amountRes = await ask({
+      title: 'Registrar devolución del pago con tarjeta',
+      description: `Para una devolución o un contracargo hecho en el panel del banco (el banco no avisa a la aplicación). Si se devuelve todo (${fmtMoney(left, currency)}), se deshace el periodo que dio y el cupón recupera su uso; la factura recibe su rectificativa.`,
+      confirmLabel: 'Siguiente',
+      input: {
+        label: 'Importe devuelto (€)',
+        required: true,
+        defaultValue: String(left).replace('.', ','),
+      },
+    });
+    if (!amountRes) return;
+    const amount = parseAmount(amountRes.value);
+    if (amount === null || !(amount > 0) || amount > left + 0.001) {
+      toast.error(`El importe debe estar entre 0,01 y ${fmtMoney(left, currency)}.`);
+      return;
+    }
+    const reasonRes = await ask({
+      title: 'Motivo de la devolución',
+      confirmLabel: 'Registrar la devolución',
+      destructive: true,
+      input: {
+        label: 'Motivo',
+        required: true,
+        placeholder: 'Devolución pedida por el cliente, contracargo…',
+      },
+    });
+    if (!reasonRes) return;
+    try {
+      await refundPayment.mutateAsync({
+        paymentId,
+        reason: reasonRes.value,
+        ...(Math.abs(amount - left) < 0.005 ? {} : { amount }),
+      });
+      toast.success('Devolución registrada.');
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo registrar.');
+    }
+  }
 
   async function onVoid(paymentId: string, amount: string) {
     const res = await ask({
@@ -243,6 +290,22 @@ export function SaasPaymentsCard({
                                 {p.voidReason}
                               </span>
                             )}
+                            {canEdit && p.refundable && (
+                              <button
+                                type="button"
+                                className="block text-xs text-destructive hover:underline"
+                                disabled={refundPayment.isPending}
+                                onClick={() =>
+                                  void onRefund(
+                                    p.id,
+                                    Math.round((p.amount - p.refundedAmount) * 100) / 100,
+                                    p.currency,
+                                  )
+                                }
+                              >
+                                Registrar devolución
+                              </button>
+                            )}
                             {canEdit && p.voidable && (
                               <button
                                 type="button"
@@ -364,7 +427,9 @@ export function AddManualPaymentDialog({
 }) {
   const add = useAddManualSaasPayment(tenantId);
   const qc = useQueryClient();
-  const account = useAdminTenantAccount(tenantId);
+  // Solo con el diálogo abierto (la tarjeta también sale en la ficha de un
+  // tenant anonimizado, que ya no tiene estado de cuenta).
+  const account = useAdminTenantAccount(tenantId, open);
   const { planPriceMonthly, effectiveMonthly, planCurrency, periodEnd, hasStripe } =
     useAddManualPaymentDeps(tenantId);
   const overdue = account.data?.overdue ?? null;
@@ -597,7 +662,8 @@ export function AddManualPaymentDialog({
                 confirmar la remesa se extenderá otro periodo.
               </p>
             ) : null}
-            {overdue?.collecting === 'redsys_charging' ? (
+            {overdue?.collecting === 'redsys_charging' ||
+            overdue?.collecting === 'redsys_unanswered' ? (
               <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
                 Hay un cobro con su tarjeta guardada sin respuesta del banco.
               </p>

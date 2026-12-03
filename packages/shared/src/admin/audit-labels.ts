@@ -92,6 +92,11 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.tenant.billing_mode_changed': { label: 'Forma de cobro cambiada' },
     'admin.tenant.switched_to_manual_billing': { label: 'Pasada a pago manual' },
     'admin.tenant.sepa_mandate_cancelled': { label: 'Mandato SEPA cancelado', tone: 'destructive' },
+    'admin.tenant.sepa_mandate_document_downloaded': { label: 'PDF del mandato SEPA descargado' },
+    'admin.tenant.sepa_mandate_evidence_viewed': {
+      label: 'Prueba del mandato SEPA de un tenant anonimizado descargada',
+      tone: 'destructive',
+    },
     'admin.tenant.quote_sent': { label: 'Propuesta enviada' },
     'admin.tenant.quote_status_changed': { label: 'Propuesta actualizada' },
     'admin.billing.reminder_sent': { label: 'Recordatorio de pago enviado' },

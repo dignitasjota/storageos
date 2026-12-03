@@ -1,3 +1,5 @@
+import { isSignatureImageDataUrl } from '@storageos/shared';
+
 import { termsHash } from './contract-terms';
 
 export interface ContractPdfSignature {
@@ -64,8 +66,7 @@ function madrid(d: Date): string {
 
 /** Solo imágenes PNG/JPEG en base64: nada que el navegador pueda ejecutar. */
 function safeImage(src: string | null): string | null {
-  if (!src) return null;
-  return /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(src) ? src : null;
+  return isSignatureImageDataUrl(src) ? src : null;
 }
 
 function signatureBlock(sig: ContractPdfSignature, termsText: string, frozen: boolean): string {

@@ -7,7 +7,7 @@ import { loadPendingFirstPayment } from '../../common/first-payment';
 import { todayInTimezone } from '../../common/format';
 import { invoiceDownloadKey, invoiceDownloadUrl } from '../../common/invoice-download-token';
 import { loadInvoicePaymentHint, type InvoicePaymentHint } from '../../common/invoice-payment-hint';
-import { loadPuppeteer } from '../../common/puppeteer';
+import { IdlePdfBrowser } from '../../common/puppeteer';
 import { HoldedSyncService } from '../accounting/holded-sync.service';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
@@ -17,13 +17,10 @@ import { InvoicesService } from './invoices.service';
 
 import type { Env } from '../../config/env.schema';
 
-// Puppeteer ESM-only (ADR-023). Dynamic import + type-only.
-type Browser = import('puppeteer').Browser;
-
 @Injectable()
 export class InvoicePdfService implements OnModuleDestroy {
   private readonly logger = new Logger(InvoicePdfService.name);
-  private browserPromise: Promise<Browser> | null = null;
+  private readonly pdfBrowser = new IdlePdfBrowser();
   private readonly s3: S3Client;
   private readonly bucket: string;
   private readonly apiBaseUrl: string;
@@ -51,14 +48,7 @@ export class InvoicePdfService implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    if (this.browserPromise) {
-      try {
-        const b = await this.browserPromise;
-        await b.close();
-      } catch {
-        // ignore
-      }
-    }
+    await this.pdfBrowser.close();
   }
 
   /** El PDF guardado o, si aún no lo tiene, lo genera ahora. */
@@ -130,8 +120,7 @@ export class InvoicePdfService implements OnModuleDestroy {
             }
           : null,
     });
-    const browser = await this.getBrowser();
-    const page = await browser.newPage();
+    const { page, release } = await this.pdfBrowser.openPage();
     try {
       await page.setContent(html, { waitUntil: 'load' });
       const pdfBuffer = await page.pdf({
@@ -141,7 +130,7 @@ export class InvoicePdfService implements OnModuleDestroy {
       });
       return await this.store(tenantId, invoiceId, invoice.invoiceNumber, pdfBuffer);
     } finally {
-      await page.close();
+      await release();
     }
   }
 
@@ -182,8 +171,7 @@ export class InvoicePdfService implements OnModuleDestroy {
       brandColor: owner ? null : tenant.portalBrandColor,
       pending: { deadline, deposit: due.deposit, total: due.total },
     });
-    const browser = await this.getBrowser();
-    const page = await browser.newPage();
+    const { page, release } = await this.pdfBrowser.openPage();
     try {
       await page.setContent(html, { waitUntil: 'load' });
       const pdf = await page.pdf({
@@ -194,7 +182,7 @@ export class InvoicePdfService implements OnModuleDestroy {
       const ref = (invoice.contractNumber ?? 'contrato').replace(/[^A-Za-z0-9-]/g, '_');
       return { pdf, filename: `primer-pago-${ref}.pdf` };
     } finally {
-      await page.close();
+      await release();
     }
   }
 
@@ -343,25 +331,5 @@ export class InvoicePdfService implements OnModuleDestroy {
     // días después) — pero NUNCA se devuelve tal cual en la respuesta.
     const url = await this.files.getPresignedGetUrl('invoices', key, 300);
     return { pdfUrl: url };
-  }
-
-  private async getBrowser(): Promise<Browser> {
-    if (!this.browserPromise) this.browserPromise = this.launchBrowser();
-    try {
-      const b = await this.browserPromise;
-      if (b.connected) return b;
-    } catch (err) {
-      this.logger.warn(`Browser reset: ${(err as Error).message}`);
-    }
-    this.browserPromise = this.launchBrowser();
-    return this.browserPromise;
-  }
-
-  private async launchBrowser(): Promise<Browser> {
-    const puppeteer = await loadPuppeteer();
-    return puppeteer.launch({
-      headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox'],
-    });
   }
 }

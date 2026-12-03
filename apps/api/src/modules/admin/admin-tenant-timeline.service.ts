@@ -26,6 +26,13 @@ const ACTION_LABELS: Record<string, string> = {
   'admin.tenant.switched_to_manual_billing': 'Pasado a pago manual',
   'admin.tenant.saas_payment_manual_created': 'Pago manual registrado',
   'admin.tenant.sepa_mandate_cancelled': 'Mandato SEPA cancelado',
+  'admin.tenant.sepa_mandate_document_downloaded': 'PDF del mandato SEPA descargado',
+  'admin.tenant.sepa_mandate_evidence_viewed':
+    'Prueba del mandato SEPA descargada (tenant anonimizado)',
+  'admin.platform_sepa.item_removed': 'Adeudo SEPA quitado de una remesa',
+  'admin.platform_sepa.tenant_reincluded': 'Vuelve a entrar en las remesas SEPA',
+  'admin.platform_redsys.charge_resolved_paid': 'Cobro con tarjeta sin respuesta: se cobró',
+  'admin.platform_redsys.charge_resolved_failed': 'Cobro con tarjeta sin respuesta: no se cobró',
   'admin.tenant.features_changed': 'Funciones cambiadas',
   'admin.tenant.notes_updated': 'Notas y valor actualizados',
   'admin.tenant.retention_playbook': 'Playbook de retención lanzado',

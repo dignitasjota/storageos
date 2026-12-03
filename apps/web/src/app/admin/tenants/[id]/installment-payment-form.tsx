@@ -258,7 +258,8 @@ export function InstallmentPaymentForm({
               Con el cupón {overdue.coupon.code} (ya descontado en las cuotas que le tocan).
             </p>
           ) : null}
-          {overdue?.collecting === 'redsys_charging' ? (
+          {overdue?.collecting === 'redsys_charging' ||
+          overdue?.collecting === 'redsys_unanswered' ? (
             <p className="text-xs text-amber-700 dark:text-amber-400">
               Hay un cobro con su tarjeta guardada sin respuesta del banco: comprueba que no se ha
               cobrado antes de registrar otro pago.

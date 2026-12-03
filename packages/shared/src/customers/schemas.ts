@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { calendarDate } from '../common/calendar-date';
+import { SignatureImageSchema } from '../common/signature-image';
 import { FirstPaymentMonthsSchema } from '../coupons';
 import { MESSAGE_MAX_ATTACHMENTS, MessageAttachmentSchema } from '../messages';
 
@@ -285,7 +286,7 @@ export const SignContractSchema = z
   .object({
     signerName: optionalText(160),
     method: z.enum(['drawn', 'typed']).optional(),
-    signatureImage: z.string().max(2_000_000).optional(),
+    signatureImage: SignatureImageSchema.optional(),
     typedSignature: optionalText(160),
     /**
      * Firma asistida: huella de las condiciones generales que el inquilino

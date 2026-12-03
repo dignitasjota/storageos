@@ -108,6 +108,32 @@ export function cycleMonths(cycle: SubscriptionCycle): number {
 /** Intentos del cobro automático con la tarjeta guardada por periodo. */
 export const REDSYS_AUTO_CHARGE_MAX_ATTEMPTS = 3;
 
+/**
+ * Un cobro automático sin respuesta del banco pasado este tiempo se revisa a
+ * mano (se avisa al super admin). Nunca se reintenta a ciegas: podría estar
+ * cobrado.
+ */
+export const REDSYS_UNANSWERED_AFTER_MS = 48 * 3_600_000;
+
+/**
+ * Los intentos del cobro automático que cuentan para el cobro que toca: los
+ * del periodo (desde un día antes del vencimiento) posteriores al último
+ * cobro ya registrado. Con varias cuotas debidas, cada cobro registrado
+ * empieza otra cuenta (antes los cobrados gastaban intentos y la tarea se
+ * paraba con cuotas pendientes). Un cobro hecho pero aún sin registrar cuenta
+ * como `paid_unregistered`: no se vuelve a cobrar, se reintenta el registro.
+ */
+export function currentRedsysAttempts<
+  T extends { status: string; createdAt: Date; paymentId?: string | null },
+>(orders: T[]): (T & { status: string })[] {
+  const sorted = [...orders].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  const registered = sorted.findIndex((o) => o.status === 'paid' && !!o.paymentId);
+  const current = registered >= 0 ? sorted.slice(0, registered) : sorted;
+  return current.map((o) =>
+    o.status === 'paid' && !o.paymentId ? { ...o, status: 'paid_unregistered' } : o,
+  );
+}
+
 export interface DueAddonInput {
   id: string;
   name: string;
@@ -130,17 +156,54 @@ export interface DueCouponInput {
   remainingPeriods: number | null;
 }
 
+export interface DueSepaItemInput {
+  periodCovered: Date;
+  itemStatus: string;
+  /** Cuotas que cubre el adeudo (las vencidas van juntas). */
+  periods?: number;
+  /** Cuándo se generó su remesa (para saber qué pasó después de una devolución). */
+  createdAt?: Date;
+  bouncedAt?: Date | null;
+}
+
 export interface DueSepaInput {
   /** Mandato firmado y vigente. */
   mandateSigned: boolean;
+  /** Fuera de las remesas (dos devoluciones seguidas): lo vencido es impago. */
+  excluded?: boolean;
   /** Adeudos de las remesas: el periodo que cubren y su estado. */
-  items: { periodCovered: Date; itemStatus: string }[];
+  items: DueSepaItemInput[];
+}
+
+/**
+ * Cuotas devueltas por el banco que aún no se han vuelto a presentar ni pagar:
+ * las de cada devolución tras la que no se ha generado otro adeudo. Se decide
+ * por lo que pasó después (no por la fecha de la cuota, que cambia si el cobro
+ * empezó en otro día, como al salir de solo lectura).
+ */
+export function unresolvedBouncedPeriods(items: DueSepaItemInput[]): number {
+  let n = 0;
+  for (const b of items) {
+    if (b.itemStatus !== 'bounced') continue;
+    const at = (b.bouncedAt ?? b.createdAt ?? b.periodCovered).getTime();
+    const later = items.some(
+      (x) =>
+        x !== b &&
+        (x.itemStatus === 'pending' || x.itemStatus === 'collected') &&
+        (x.createdAt ?? x.periodCovered).getTime() > at,
+    );
+    if (!later) n += Math.max(1, b.periods ?? 1);
+  }
+  return n;
 }
 
 export interface DueRedsysInput {
   /** Tiene la tarjeta guardada para el cobro automático. */
   hasCard: boolean;
-  /** Intentos automáticos de este periodo (cualquier orden). */
+  /**
+   * Intentos automáticos que cuentan (`currentRedsysAttempts`): `charging`,
+   * `failed` o `paid_unregistered` (cobrado y pendiente de registrar).
+   */
   attempts: { status: string; createdAt: Date }[];
 }
 
@@ -192,6 +255,8 @@ export interface DueInstallment {
   discount: number;
   /** El adeudo SEPA de esta cuota está en el banco (remesa sin confirmar). */
   inBank: boolean;
+  /** Domiciliada con el mandato firmado: espera remesa (no es impago). */
+  awaitingRemittance: boolean;
 }
 
 /**
@@ -199,13 +264,17 @@ export interface DueInstallment {
  *  - `sepa_bank`: el adeudo está en una remesa sin confirmar.
  *  - `sepa_awaiting_remittance`: domiciliada con el mandato firmado; la
  *    plataforma aún no ha presentado la remesa de ese periodo. No es impago.
- *  - `redsys_charging`: un cobro con la tarjeta guardada sin respuesta.
+ *  - `redsys_charging`: un cobro con la tarjeta guardada esperando al banco
+ *    (o cobrado y pendiente de registrar).
+ *  - `redsys_unanswered`: ese cobro lleva 48 h sin respuesta; lo resuelve el
+ *    super admin. Tampoco es impago.
  *  - `redsys_retrying`: la tarjeta guardada aún tiene intentos por delante.
  */
 export type DueCollecting =
   | 'sepa_bank'
   | 'sepa_awaiting_remittance'
   | 'redsys_charging'
+  | 'redsys_unanswered'
   | 'redsys_retrying'
   | null;
 
@@ -266,6 +335,13 @@ export interface SubscriptionDue {
   addons: AddonDue[];
   /** Impago total (cuota + extras aparte), sin lo que está en el banco ni en curso. */
   pendingTotal: number;
+  /**
+   * Las próximas cuotas a cobrar, desde la primera sin pagar (hasta 12). Una
+   * cuota puede valer menos que `periodGross`: un extra pagado a mano por
+   * adelantado no se vuelve a cobrar con la cuota de SEPA o Redsys hasta que
+   * llega su fecha de cobro (`nextChargeAt`).
+   */
+  chargeSchedule: { date: Date; gross: number; discount: number }[];
 }
 
 const round2c = (n: number): number => Math.round(n * 100) / 100;
@@ -342,6 +418,11 @@ export function computeSubscriptionDue(
       quantity: 1,
     },
   ];
+  /**
+   * Extras que se cobraban a mano y ya están pagados hasta `until`: con la
+   * cuota de SEPA o Redsys no se vuelven a cobrar hasta esa fecha.
+   */
+  const prepaid: { line: DueLine; until: Date }[] = [];
   for (const a of input.addons) {
     if (a.suspendedAt) continue;
     const withPlan =
@@ -349,20 +430,33 @@ export function computeSubscriptionDue(
         ? a.billingMode === 'stripe'
         : (method === 'sepa' || method === 'redsys' || a.isSystem) && a.billingMode !== 'stripe';
     if (!withPlan) continue;
-    periodLines.push({
+    const line: DueLine = {
       label: a.quantity > 1 ? `${a.name} × ${a.quantity}` : a.name,
       amount: amountToCharge(Number(a.priceMonthly) * a.quantity * periodMonths, pricing),
       kind: a.isSystem ? 'plan' : 'addon',
       name: a.name,
       quantity: a.quantity,
-    });
+    };
+    periodLines.push(line);
+    if ((method === 'sepa' || method === 'redsys') && !a.isSystem && a.nextChargeAt) {
+      prepaid.push({ line, until: a.nextChargeAt });
+    }
   }
   const periodGross = round2c(periodLines.reduce((s, l) => s + l.amount, 0));
+  /** Lo que lleva la cuota de esa fecha (sin los extras ya pagados hasta después). */
+  const linesAt = (date: Date): DueLine[] => {
+    const skip = new Set(
+      prepaid.filter((p) => p.until.getTime() > date.getTime() + DAY_MS).map((p) => p.line),
+    );
+    return skip.size === 0 ? periodLines : periodLines.filter((l) => !skip.has(l));
+  };
+  const grossAt = (date: Date): number =>
+    round2c(linesAt(date).reduce((sum, l) => sum + l.amount, 0));
   const coupon = input.coupon && input.coupon.remainingPeriods !== 0 ? input.coupon : null;
   /** Descuento de la cuota número `index` (0 = la primera sin pagar). */
-  const discountAt = (index: number): number =>
+  const discountAt = (index: number, gross: number = periodGross): number =>
     coupon && (coupon.remainingPeriods == null || index < coupon.remainingPeriods)
-      ? couponDiscount(coupon, periodGross)
+      ? couponDiscount(coupon, gross)
       : 0;
 
   // Fecha de la baja (si se va a ir).
@@ -378,43 +472,68 @@ export function computeSubscriptionDue(
     const chargedByStripe = method === 'stripe' && !!input.stripeSubscriptionId;
     const periods = periodsOwed(since, now, periodMonths, chargedByStripe);
     owedPeriods = periods;
-    const pendingSepa = (input.sepa?.items ?? []).filter((i) => i.itemStatus === 'pending');
-    const bounced = (input.sepa?.items ?? []).filter((i) => i.itemStatus === 'bounced');
+    const sepaItems = input.sepa?.items ?? [];
+    const pendingSepa = sepaItems.filter((i) => i.itemStatus === 'pending');
+    /** La cuota de esa fecha va en un adeudo pendiente (que puede reunir varias). */
+    const inPending = (date: Date): boolean =>
+      pendingSepa.some((p) => {
+        const n = Math.max(1, p.periods ?? 1);
+        if (n === 1) return sameDay(p.periodCovered, date);
+        const from = p.periodCovered.toISOString().slice(0, 10);
+        const to = addMonthsUtc(p.periodCovered, n).toISOString().slice(0, 10);
+        const d = date.toISOString().slice(0, 10);
+        return d >= from && d < to;
+      });
+    // Con el mandato firmado, una cuota que la plataforma aún no ha presentado
+    // al banco no es impago; las devueltas (y todo, si salió de las remesas
+    // tras dos devoluciones) sí.
+    const awaitingOk = method === 'sepa' && !!input.sepa?.mandateSigned && !input.sepa?.excluded;
+    let impagoLeft = method === 'sepa' ? unresolvedBouncedPeriods(sepaItems) : 0;
     const installments: DueInstallment[] = [];
     for (let i = 0; i < periods; i++) {
       const date = addMonthsUtc(since, i * periodMonths);
-      const discount = discountAt(i);
+      const gross = grossAt(date);
+      const discount = discountAt(i, gross);
+      const inBank = method === 'sepa' && inPending(date);
+      let awaitingRemittance = false;
+      if (!inBank && awaitingOk) {
+        if (impagoLeft > 0) impagoLeft--;
+        else awaitingRemittance = true;
+      }
       installments.push({
         date,
-        amount: round2c(periodGross - discount),
+        amount: round2c(gross - discount),
         discount,
-        inBank: method === 'sepa' && pendingSepa.some((p) => sameDay(p.periodCovered, date)),
+        inBank,
+        awaitingRemittance,
       });
     }
     const amount = round2c(installments.reduce((s, x) => s + x.amount, 0));
     let collecting: DueCollecting = null;
     let notImpago = installments.filter((x) => x.inBank);
     if (notImpago.length > 0) collecting = 'sepa_bank';
-    if (method === 'sepa' && input.sepa?.mandateSigned) {
-      // Con el mandato firmado, una cuota que la plataforma aún no ha presentado
-      // al banco no es impago (solo cuenta si el adeudo se devuelve).
-      const awaiting = installments.filter(
-        (x) => !x.inBank && !bounced.some((b) => sameDay(b.periodCovered, x.date)),
-      );
-      if (awaiting.length > 0) {
-        if (!collecting) collecting = 'sepa_awaiting_remittance';
-        notImpago = [...notImpago, ...awaiting];
-      }
+    const awaiting = installments.filter((x) => x.awaitingRemittance);
+    if (awaiting.length > 0) {
+      if (!collecting) collecting = 'sepa_awaiting_remittance';
+      notImpago = [...notImpago, ...awaiting];
     }
     const attempts = input.redsys?.attempts ?? [];
+    const failedAttempts = attempts.filter((a) => a.status === 'failed').length;
     if (method === 'redsys' && input.redsys?.hasCard && !collecting) {
-      if (attempts.some((a) => a.status === 'charging')) {
-        collecting = 'redsys_charging';
+      const inFlight = attempts.filter(
+        (a) => a.status === 'charging' || a.status === 'paid_unregistered',
+      );
+      if (inFlight.length > 0) {
+        // Sin respuesta del banco (o cobrado sin registrar): no es impago. Pasadas
+        // 48 h sin respuesta lo revisa el super admin («cobro sin respuesta»).
+        const unanswered = attempts.some(
+          (a) =>
+            a.status === 'charging' &&
+            now.getTime() - a.createdAt.getTime() >= REDSYS_UNANSWERED_AFTER_MS,
+        );
+        collecting = unanswered ? 'redsys_unanswered' : 'redsys_charging';
         notImpago = installments.slice(0, 1);
-      } else if (
-        attempts.length < REDSYS_AUTO_CHARGE_MAX_ATTEMPTS &&
-        !attempts.some((a) => a.status === 'paid')
-      ) {
+      } else if (failedAttempts < REDSYS_AUTO_CHARGE_MAX_ATTEMPTS) {
         // Aún le quedan intentos (o el cobro automático no ha pasado todavía).
         collecting = 'redsys_retrying';
       }
@@ -431,12 +550,8 @@ export function computeSubscriptionDue(
       amount,
       pendingAmount: round2c(Math.max(0, amount - notImpagoAmount)),
       collecting,
-      sepaBounced:
-        bounced.length > 0 &&
-        [...(input.sepa?.items ?? [])].sort(
-          (a, b) => b.periodCovered.getTime() - a.periodCovered.getTime(),
-        )[0]?.itemStatus === 'bounced',
-      redsysAttempts: attempts.length,
+      sepaBounced: method === 'sepa' && unresolvedBouncedPeriods(sepaItems) > 0,
+      redsysAttempts: failedAttempts,
     };
   }
 
@@ -446,12 +561,12 @@ export function computeSubscriptionDue(
     const date = input.currentPeriodEnd;
     const goingAway = cancelAt != null && cancelAt.getTime() <= date.getTime();
     if (!goingAway) {
-      const discount = discountAt(owedPeriods);
+      const gross = grossAt(date);
+      const discount = discountAt(owedPeriods, gross);
+      const base = linesAt(date);
       const lines =
-        discount > 0
-          ? [...periodLines, { label: `Cupón ${coupon!.code}`, amount: -discount }]
-          : periodLines;
-      nextCharge = { date, lines, total: round2c(periodGross - discount) };
+        discount > 0 ? [...base, { label: `Cupón ${coupon!.code}`, amount: -discount }] : base;
+      nextCharge = { date, lines, total: round2c(gross - discount) };
     }
   }
 
@@ -490,6 +605,16 @@ export function computeSubscriptionDue(
   const pendingTotal = round2c(
     (overdue?.pendingAmount ?? 0) + addons.reduce((s, a) => s + (a.overdue?.amount ?? 0), 0),
   );
+  // Las próximas cuotas, desde la primera sin pagar.
+  const chargeSchedule: SubscriptionDue['chargeSchedule'] = [];
+  if (periodGross > 0) {
+    const first = overdue ? overdue.since : input.currentPeriodEnd;
+    for (let i = 0; i < 12; i++) {
+      const date = addMonthsUtc(first, i * periodMonths);
+      const gross = grossAt(date);
+      chargeSchedule.push({ date, gross, discount: discountAt(i, gross) });
+    }
+  }
   return {
     cycle,
     periodMonths,
@@ -509,6 +634,7 @@ export function computeSubscriptionDue(
     overdue,
     addons,
     pendingTotal,
+    chargeSchedule,
   };
 }
 
@@ -522,8 +648,16 @@ export function chargeForPeriods(
   count: number,
 ): { gross: number; discount: number; total: number; couponPeriods: number } {
   const n = Math.max(1, Math.floor(count));
-  const gross = round2c(due.periodGross * n);
   const couponPeriods = due.coupon ? Math.min(n, due.coupon.remainingPeriods ?? n) : 0;
+  const schedule = due.chargeSchedule ?? [];
+  if (schedule.length >= n) {
+    // Cuota a cuota: un extra pagado por adelantado no entra hasta su fecha.
+    const take = schedule.slice(0, n);
+    const gross = round2c(take.reduce((s, c) => s + c.gross, 0));
+    const discount = round2c(take.reduce((s, c) => s + c.discount, 0));
+    return { gross, discount, total: round2c(gross - discount), couponPeriods };
+  }
+  const gross = round2c(due.periodGross * n);
   const discount = due.coupon ? round2c(due.coupon.discountPerPeriod * couponPeriods) : 0;
   return { gross, discount, total: round2c(gross - discount), couponPeriods };
 }

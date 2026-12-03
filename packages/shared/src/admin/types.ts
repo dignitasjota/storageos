@@ -1053,6 +1053,8 @@ export interface TenantSubscriptionPaymentDto {
   voidReason?: string | null;
   /** Se puede anular (pago a mano cobrado, sin devoluciones). */
   voidable?: boolean;
+  /** Pago con tarjeta o Bizum (TPV): se puede registrar su devolución. */
+  refundable?: boolean;
   /**
    * El mismo pago se registró hace menos de un minuto (doble clic): no se ha
    * creado otro.
@@ -1753,6 +1755,20 @@ export interface AdminTodayPaymentFailureDto {
   reappearedReason?: string | null;
 }
 
+/**
+ * Cobro automático con la tarjeta guardada sin respuesta del banco pasadas
+ * 48 h: el super admin lo comprueba en el panel del banco y lo resuelve
+ * («Se cobró» / «No se cobró»). Nunca se reintenta a ciegas.
+ */
+export interface AdminTodayRedsysUnansweredDto {
+  order: string;
+  tenantId: string;
+  tenantName: string;
+  amount: number;
+  createdAt: string;
+  hours: number;
+}
+
 /** Cliente de pago cuyo equipo no entra desde hace 14 días o más. */
 export interface AdminTodayInactiveDto {
   tenantId: string;
@@ -1923,6 +1939,8 @@ export interface AdminTodayDto {
   assignedLeads: AdminTodayLeadDto[];
   /** Cobros de la suscripción rechazados en las últimas 48 h. */
   paymentFailures: AdminTodayPaymentFailureDto[];
+  /** Cobros con tarjeta guardada sin respuesta del banco pasadas 48 h. */
+  redsysUnanswered: AdminTodayRedsysUnansweredDto[];
   /** Clientes de pago cuyo equipo no entra desde hace 14 días. */
   inactivePaying: AdminTodayInactiveDto[];
   /** Fallidos de las colas de las últimas 24 h sin revisar (los 20 más recientes). */
@@ -2088,6 +2106,17 @@ export interface TenantBillingStatusDto {
   heldAmount: number;
   /** Prueba o plan gratuito terminados sin pagar: el panel queda en solo lectura. */
   expired: boolean;
+  /**
+   * En solo lectura pero ya ha firmado la domiciliación: se le cobrará en la
+   * próxima remesa (no tiene que elegir cómo pagar ni se le suspende).
+   * `nextDebitDate` es la fecha del cargo si ya está en una remesa.
+   */
+  sepaAwaitingFirstDebit?: { nextDebitDate: string | null } | null;
+  /**
+   * Cuenta dada de baja (sin anonimizar): el panel queda en solo lectura, puede
+   * descargar sus datos y escribir a soporte, pero no pagar.
+   */
+  cancelled: boolean;
   /** Hay algo pendiente de pagar (plan o algún add-on). */
   hasIssue: boolean;
   /**

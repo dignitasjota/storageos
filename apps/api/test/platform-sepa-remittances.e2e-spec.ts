@@ -3,6 +3,7 @@ import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { madridToday } from './helpers/madrid-date';
 import {
   futureCollectionDate,
   PLATFORM_CREDITOR_ADDRESS,
@@ -124,7 +125,7 @@ describe('Platform SEPA — remesas (e2e)', () => {
       .send({
         creditorName: 'TrasterOS SL',
         ...PLATFORM_CREDITOR_ADDRESS,
-        creditorId: 'ES98ZZZ12345678',
+        creditorId: 'ES23ZZZ47690558N',
         creditorIban: 'ES9121000418450200051332',
         creditorBic: 'BBVAESMMXXX',
         enabled: true,
@@ -202,6 +203,11 @@ describe('Platform SEPA — remesas (e2e)', () => {
 
     // Confirma el cobro: reutiliza recordManualPayment (extiende periodo +
     // registra el pago) y rota el mandato FRST→RCUR.
+    // El banco ya ha cobrado: la fecha de cobro pasa a hoy (no se confirma antes).
+    await adminClient.platformSepaRemittance.update({
+      where: { id: created.body.id },
+      data: { collectionDate: new Date(`${madridToday()}T00:00:00Z`) },
+    });
     const confirm = await request(app.getHttpServer())
       .post(`/admin/platform-sepa/remittances/${created.body.id}/confirm`)
       .set(adminAuth());
@@ -263,7 +269,7 @@ describe('Platform SEPA — remesas (e2e)', () => {
       .send({
         creditorName: 'TrasterOS SL',
         ...PLATFORM_CREDITOR_ADDRESS,
-        creditorId: 'ES98ZZZ12345678',
+        creditorId: 'ES23ZZZ47690558N',
         enabled: true,
       });
     expect(settings.status).toBe(200);
@@ -303,7 +309,7 @@ describe('Platform SEPA — remesas (e2e)', () => {
       .send({
         creditorName: 'TrasterOS SL',
         ...PLATFORM_CREDITOR_ADDRESS,
-        creditorId: 'ES98ZZZ12345678',
+        creditorId: 'ES23ZZZ47690558N',
         creditorIban: 'ES9121000418450200051332',
         enabled: true,
       })
@@ -414,7 +420,7 @@ describe('Platform SEPA — remesas (e2e)', () => {
       .send({
         creditorName: 'TrasterOS SL',
         ...PLATFORM_CREDITOR_ADDRESS,
-        creditorId: 'ES98ZZZ12345678',
+        creditorId: 'ES23ZZZ47690558N',
         enabled: true,
         prenoticeDays: 2,
       })
@@ -456,7 +462,7 @@ describe('Platform SEPA — remesas (e2e)', () => {
       .send({
         creditorName: 'TrasterOS SL',
         ...PLATFORM_CREDITOR_ADDRESS,
-        creditorId: 'ES98ZZZ12345678',
+        creditorId: 'ES23ZZZ47690558N',
         creditorIban: 'ES9121000418450200051332',
         creditorBic: 'BBVAESMMXXX',
         enabled: true,

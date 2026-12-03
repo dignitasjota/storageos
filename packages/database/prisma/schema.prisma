@@ -1363,6 +1363,9 @@ model TenantSubscription {
   cancelledDebtAmount  Decimal?           @map("cancelled_debt_amount") @db.Decimal(12, 2)
   cancelledDebtPeriods Int?               @map("cancelled_debt_periods")
   cancelledDebtSince   DateTime?          @map("cancelled_debt_since") @db.Timestamptz(6)
+  /// Fuera de las remesas SEPA (dos devoluciones seguidas) hasta que el super admin lo reactive.
+  sepaExcludedAt       DateTime?          @map("sepa_excluded_at") @db.Timestamptz(6)
+  sepaExcludedReason   String?            @map("sepa_excluded_reason")
   createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -7593,6 +7596,10 @@ model PlatformSepaSettings {
   prenoticeDays         Int      @default(5) @map("prenotice_days")
   /// Preparar la remesa sola antes del vencimiento (sin confirmar).
   autoPrepare           Boolean  @default(false) @map("auto_prepare")
+  /// Un solo registro (índice único + CHECK en SQL).
+  singleton             Boolean  @default(true) @unique
+  /// Última vez que cambiaron los datos del acreedor que van en el fichero.
+  creditorChangedAt     DateTime? @map("creditor_changed_at") @db.Timestamptz(6)
   createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -7624,7 +7631,7 @@ model PlatformRedsysOrder {
   amountCents Int       @map("amount_cents")
   /// `card` | `bizum` | null (lo que ofrezca el TPV).
   payMethod   String?   @map("pay_method")
-  /// `pending` | `paid` | `failed` | `replaced`.
+  /// `pending` | `charging` | `paid` | `failed` | `replaced`.
   status      String    @default("pending")
   dsResponse  String?   @map("ds_response")
   /// Pago de la suscripción registrado al confirmarse.
@@ -7641,10 +7648,22 @@ model PlatformRedsysOrder {
   couponPeriods       Int?    @map("coupon_periods")
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   paidAt      DateTime? @map("paid_at") @db.Timestamptz(6)
+  /// Cobro automático sin respuesta: aviso al super admin a las 48 h (una vez).
+  unansweredNotifiedAt DateTime? @map("unanswered_notified_at") @db.Timestamptz(6)
+  /// Resuelto a mano por el super admin («Se cobró» / «No se cobró»).
+  resolvedAt           DateTime? @map("resolved_at") @db.Timestamptz(6)
+  resolvedBy           String?   @map("resolved_by") @db.Uuid
+  /// Cobrada pero sin registrar: motivo del último fallo (se reintenta el registro).
+  registerError        String?   @map("register_error")
+  /// Cobra también los extras de la cuota (al guardar la tarjeta).
+  includesAddons       Boolean   @default(false) @map("includes_addons")
+  /// Aviso al super admin de un aviso del TPV que no cuadra (una vez).
+  reviewNotifiedAt     DateTime? @map("review_notified_at") @db.Timestamptz(6)
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, status], map: "platform_redsys_orders_tenant_status_idx")
+  @@index([status, createdAt], map: "platform_redsys_orders_status_created_idx")
   @@map("platform_redsys_orders")
 }
 
@@ -7706,6 +7725,16 @@ model PlatformSepaMandate {
   signedAtTs      DateTime? @map("signed_at_ts") @db.Timestamptz(6)
   /// Preaviso pactado en este mandato (días); null = el del ajuste de la plataforma.
   prenoticeDays   Int?      @map("prenotice_days")
+  /// Email de la cuenta con la que se firmó (guardado al firmar).
+  signerEmail     String?   @map("signer_email")
+  cancelledAt     DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  /// tenant | admin | system (quién lo canceló).
+  cancelledBy     String?   @map("cancelled_by")
+  /// Tenant anonimizado: hasta esta fecha se conserva la prueba del mandato
+  /// (14 meses desde el último adeudo o la anonimización), sin enseñarla.
+  evidencePurgeAfter DateTime? @map("evidence_purge_after") @db.Timestamptz(6)
+  /// Cuándo la tarea diaria borró la prueba (texto, firma, evidencia, IBAN).
+  evidencePurgedAt   DateTime? @map("evidence_purged_at") @db.Timestamptz(6)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -7731,11 +7760,15 @@ model PlatformSepaRemittance {
   /// total en céntimos.
   totalAmount           Int       @default(0) @map("total_amount")
   xml                   String?
+  /// El fichero se borra a los 14 meses de la fecha de cargo (lleva IBAN y nombres).
+  xmlPurgedAt           DateTime? @map("xml_purged_at") @db.Timestamptz(6)
   createdBySuperAdminId String?   @map("created_by_super_admin_id") @db.Uuid
   createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   confirmedAt           DateTime? @map("confirmed_at") @db.Timestamptz(6)
   /// Aviso al super admin de que lleva días sin confirmar (una vez).
   staleNotifiedAt       DateTime? @map("stale_notified_at") @db.Timestamptz(6)
+  /// El fichero se regeneró tras quitar un adeudo (avisar si ya se subió).
+  fileChangedAt         DateTime? @map("file_changed_at") @db.Timestamptz(6)
 
   items PlatformSepaRemittanceItem[]
 
@@ -7764,10 +7797,11 @@ model PlatformSepaRemittanceItem {
   prenoticeStatus     String?   @map("prenotice_status")
   /// Periodo de suscripción que este cargo cubre (= currentPeriodEnd del
   /// tenant al generar la remesa). Único junto a tenantId entre los adeudos
-  /// pendientes o cobrados (índice parcial `platform_sepa_remittance_items_live_period`,
-  /// solo en SQL): un adeudo devuelto se puede volver a domiciliar.
+  /// pendientes (índice parcial `platform_sepa_remittance_items_live_period`,
+  /// solo en SQL): un adeudo devuelto o cobrado no bloquea volver a domiciliarlo.
   periodCovered DateTime  @map("period_covered") @db.Date
-  /// pending | collected | bounced | cancelled (remesa cancelada) — estado de ESTE item; confirmar la
+  /// pending | collected | bounced (también rechazado al confirmar) | cancelled (remesa
+  /// cancelada o adeudo quitado: ver `removedReason`) — estado de ESTE item; confirmar la
   /// remesa pasa los no-bounced a collected. bounced lo pone un admin a
   /// mano cuando el banco devuelve el adeudo (Fase 3).
   itemStatus    String    @default("pending") @map("item_status")
@@ -7778,6 +7812,16 @@ model PlatformSepaRemittanceItem {
   /// Cupón vigente aplicado (su uso se anota al confirmar la remesa).
   couponId            String? @map("coupon_id") @db.Uuid
   couponDiscountCents Int?    @map("coupon_discount_cents")
+  /// Cuotas que cubre (las vencidas van en un solo adeudo, tope 3).
+  periods             Int     @default(1)
+  /// Cuotas con el descuento del cupón.
+  couponPeriods       Int?    @map("coupon_periods")
+  /// Detalle de las cuotas: [{date, amount, discount}].
+  installments        Json?
+  /// Por qué se quitó de la remesa (baja, cambio de forma de pago…).
+  removedReason       String? @map("removed_reason")
+  /// El tenant estaba en solo lectura al cobrarse (una devolución lo devuelve ahí).
+  fromReadOnly        Boolean @default(false) @map("from_read_only")
 
   remittance PlatformSepaRemittance @relation(fields: [remittanceId], references: [id], onDelete: Cascade)
   payment    TenantSubscriptionPayment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)

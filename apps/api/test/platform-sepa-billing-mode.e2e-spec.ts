@@ -75,7 +75,7 @@ describe('Platform SEPA — billingMode (e2e)', () => {
       .send({
         creditorName: 'TrasterOS SL',
         ...PLATFORM_CREDITOR_ADDRESS,
-        creditorId: 'ES98ZZZ12345678',
+        creditorId: 'ES23ZZZ47690558N',
         enabled: false,
       });
     expect(noIban.status).toBe(400);
@@ -88,7 +88,7 @@ describe('Platform SEPA — billingMode (e2e)', () => {
       .send({
         creditorName: 'TrasterOS SL',
         ...PLATFORM_CREDITOR_ADDRESS,
-        creditorId: 'ES98ZZZ12345678',
+        creditorId: 'ES23ZZZ47690558N',
         creditorIban: 'ES0000000000000000000000',
         enabled: false,
       });
@@ -101,7 +101,7 @@ describe('Platform SEPA — billingMode (e2e)', () => {
       .send({
         creditorName: 'TrasterOS SL',
         ...PLATFORM_CREDITOR_ADDRESS,
-        creditorId: 'ES98ZZZ12345678',
+        creditorId: 'ES23ZZZ47690558N',
         creditorIban: 'ES9121000418450200051332',
         creditorBic: 'BBVAESMMXXX',
         enabled: true,
@@ -118,7 +118,7 @@ describe('Platform SEPA — billingMode (e2e)', () => {
       .send({
         creditorName: 'TrasterOS SL',
         ...PLATFORM_CREDITOR_ADDRESS,
-        creditorId: 'ES98ZZZ12345678',
+        creditorId: 'ES23ZZZ47690558N',
         enabled: true,
       });
     expect(keepIban.status).toBe(200);
@@ -285,14 +285,27 @@ describe('Platform SEPA — billingMode (e2e)', () => {
       .post(`/admin/tenants/${owner.tenantId}/billing-mode`)
       .set(adminAuth())
       .send({ mode: 'manual' });
+    // Sin motivo, 400 (queda en el registro de acciones).
+    const noReason = await request(app.getHttpServer())
+      .post(`/admin/tenants/${owner.tenantId}/sepa-mandate/cancel`)
+      .set(adminAuth())
+      .send({});
+    expect(noReason.status).toBe(400);
     const adminCancel = await request(app.getHttpServer())
       .post(`/admin/tenants/${owner.tenantId}/sepa-mandate/cancel`)
-      .set(adminAuth());
+      .set(adminAuth())
+      .send({ reason: 'Lo pide el cliente' });
     expect(adminCancel.status).toBe(200);
     const afterAdminCancel = await request(app.getHttpServer())
       .get(`/admin/tenants/${owner.tenantId}/sepa-mandate`)
       .set(adminAuth());
     expect(afterAdminCancel.body.mandate).toBeNull();
+    // El historial lo conserva, con quién y cuándo lo canceló.
+    const history = await request(app.getHttpServer())
+      .get(`/admin/tenants/${owner.tenantId}/sepa-mandates`)
+      .set(adminAuth());
+    expect(history.status).toBe(200);
+    expect(history.body[0]).toMatchObject({ status: 'cancelled', cancelledBy: 'admin' });
 
     // Sin token → 401.
     const noAuth = await request(app.getHttpServer())

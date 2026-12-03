@@ -55,6 +55,7 @@ import { WhatsappAiCard } from './whatsapp-ai-card';
 import { AdminError } from '@/components/admin/admin-error';
 import { PlatformEmailLog } from '@/components/admin/platform-email-log';
 import { TenantRepCard } from '@/components/admin/sales/tenant-rep-card';
+import { SepaMandateHistory } from '@/components/admin/sepa-mandate-history';
 import { SupportTicketList } from '@/components/admin/support-ticket-list';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -93,7 +94,6 @@ import {
 } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
-import { adminApiFetchBlob } from '@/lib/admin/api';
 import { CHURN_REASONS, churnReasonLabel } from '@/lib/admin/churn';
 import {
   useAdminSubscriptionPlans,
@@ -1467,6 +1467,15 @@ function AnonymizedTenant({ t }: { t: AdminTenantDto }) {
         <TabsContent value="payments" className="mt-4 space-y-4">
           <SaasPaymentsCard tenantId={t.id} readOnly />
           <PlatformInvoicesCard tenantId={t.id} />
+          {/* La prueba del mandato SEPA se conserva 14 meses por si reclama un adeudo. */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Mandatos SEPA</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <SepaMandateHistory tenantId={t.id} showEmpty />
+            </CardContent>
+          </Card>
         </TabsContent>
       </Tabs>
     </div>
@@ -1528,40 +1537,18 @@ function BillingModeControl({ tenantId, billingMode }: { tenantId: string; billi
             : mandate.isError
               ? 'No se pudo cargar'
               : hasMandate
-                ? `····${mandate.data!.ibanLast4} (${mandate.data!.status === 'active' ? 'activo' : mandate.data!.status === 'expired' ? 'caducado' : 'cancelado'}${
+                ? `····${mandate.data!.ibanLast4} (${mandate.data!.status === 'active' ? 'vigente' : 'caducado'}${
                     mandate.data!.signatureStatus === 'signed'
-                      ? `, firmado por ${mandate.data!.signedByName ?? 'el tenant'}`
+                      ? `, titular ${mandate.data!.signedByName ?? '—'}`
                       : mandate.data!.signatureStatus === 'external'
                         ? ', firmado antes de la firma en la app'
                         : ''
                   })`
-                : 'Sin mandato'
+                : 'Sin mandato vigente'
         }
       />
+      <SepaMandateHistory tenantId={tenantId} />
       <div className="flex flex-wrap gap-2">
-        {hasMandate && mandate.data!.signatureStatus === 'signed' && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={async () => {
-              try {
-                const blob = await adminApiFetchBlob(
-                  `/admin/tenants/${tenantId}/sepa-mandate/document`,
-                );
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `mandato-${mandate.data!.reference}.pdf`;
-                a.click();
-                URL.revokeObjectURL(url);
-              } catch {
-                toast.error('No se pudo descargar el mandato.');
-              }
-            }}
-          >
-            Descargar mandato
-          </Button>
-        )}
         {billingMode !== 'manual' && (
           <Button variant="secondary" size="sm" onClick={() => setConfirmMode('manual')}>
             Pasar a manual
@@ -1601,8 +1588,9 @@ function BillingModeControl({ tenantId, billingMode }: { tenantId: string; billi
           />
           {sepaInProgress && (
             <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
-              Hay un adeudo SEPA de su cuota en el banco sin confirmar: si se cobra, regístralo en
-              la remesa aunque haya cambiado la forma de cobro.
+              Hay un adeudo SEPA de su cuota en una remesa sin confirmar: al cambiar la forma de
+              cobro se quita de ella y se genera otro fichero. Si ya lo subiste al banco, anula allí
+              ese adeudo.
             </p>
           )}
           <DialogFooter>

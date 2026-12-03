@@ -4386,3 +4386,60 @@ Sale **apagado**. Se activa en **Cobros → Recordatorios de impago → «Aviso 
 4. «Qué pasaría hoy» antes de la primera tarea del día y, al día siguiente, el «Historial de envíos» con lo que hizo la tarea.
 5. Decidir si se activa el aviso de renovación; si se activa, mirar en «Correos enviados» el primero.
 6. Un tenant sin NIF o sin domicilio que intente pagar desde Suscripción ve «Antes de pagar».
+
+## 245. Cuenta SEPA, Remesas SEPA y TPV Redsys del panel admin: arreglos
+
+Arreglos de la revisión de las tres pantallas (domiciliación de la cuota de los tenants a la cuenta de la plataforma y TPV Redsys de la plataforma), con lo transversal que salió en ella: firmas dibujadas, Sentry, impersonación, navegadores de PDF y tenants dados de baja. **Tres migraciones** (se aplican solas), **sin variables nuevas**. Redesplegar **api, worker y web juntos** (comparten el cliente Prisma y los tipos de aviso push; la web manda firmas más pequeñas).
+
+### Migraciones
+
+- **`20270502100000_platform_sepa_review`**: el índice de «un adeudo vivo por periodo» de `platform_sepa_remittance_items` pasa a contar solo los `pending` (una devolución fuera de orden ya no deja al tenant fuera); `periods`, `coupon_periods`, `installments` (jsonb: cada cuota del adeudo), `removed_reason` y `from_read_only` en los adeudos; `platform_sepa_mandates` con `signer_email`, `cancelled_at`, `cancelled_by` e índice único parcial **un mandato activo por tenant** (la migración cancela los duplicados y deja el más reciente); `platform_sepa_settings` con `singleton` (CHECK e índice único; se depuran duplicados) y `creditor_changed_at`; `platform_sepa_remittances.file_changed_at`; `tenant_subscriptions.sepa_excluded_at` / `sepa_excluded_reason`.
+- **`20270502110000_platform_redsys_fixes`**: en `platform_redsys_orders`, `unanswered_notified_at`, `resolved_at`, `resolved_by`, `register_error`, `includes_addons` y `review_notified_at`, más el índice `(status, created_at)`.
+- **`20270502130000_platform_sepa_evidence_retention`**: `platform_sepa_mandates.evidence_purge_after` / `evidence_purged_at` (con índice parcial) y `platform_sepa_remittances.xml_purged_at`.
+
+### Decisiones del dueño aplicadas
+
+1. **Cuotas atrasadas** en un solo adeudo, con tope de **3 cuotas**, detalladas en el preaviso (fecha e importe de cada una).
+2. **Devoluciones**: un solo reintento automático. A la segunda devolución seguida del mismo periodo la cuota es impago normal (escalado) y el tenant sale de las remesas hasta que el super admin pulsa **«Volver a incluir en remesas»** (ficha del tenant o lista de mandatos de «Cuenta SEPA»).
+3. **Cupón del 100 %**: el periodo avanza y el uso del cupón cuenta, sin adeudo de 0 € ni cargo en el TPV.
+4. **Pagar estando de baja**: un tenant dado de baja no paga (ni tarjeta, ni mandato, ni Checkout: «contacta con nosotros»; tampoco se le pasa a domiciliación desde el panel, 400 `tenant_cancelled`). Con la baja pedida o programada, pagar la anula, con aviso al super admin.
+5. **Desactivar SEPA**: desactivado no se puede firmar un mandato. Desactivarlo con tenants domiciliados enseña la lista y, al confirmar, pasan a pago manual con un correo.
+6. **Cobro de Redsys sin respuesta**: nunca se reintenta a ciegas. A las 48 h, aviso al super admin (campana, móvil y «Hoy») con **«Se cobró»** (registra el pago con su pedido) y **«No se cobró»** (orden fallida, lista para el reintento). Mientras no se resuelve no es impago; Cobros pendientes lo enseña como «cobro sin respuesta».
+
+### Qué más cambia
+
+- **Prueba del mandato tras anonimizar un tenant** (el deudor puede reclamar un adeudo hasta 13 meses después del cargo): se conserva **14 meses desde el último adeudo o la anonimización** (lo que sea más tarde) el texto firmado, la huella, la firma, la evidencia (IP, navegador, cuenta que firmó) y el IBAN cifrado. No sale en ninguna pantalla: en la ficha del tenant anonimizado (pestaña Pagos → Mandatos SEPA) se ve la referencia, las cuatro últimas cifras y hasta cuándo se guarda; el PDF solo lo descarga un **superadmin indicando el motivo** (400 `evidence_reason_required` sin él), que queda en el registro de acciones (`admin.tenant.sepa_mandate_evidence_viewed`). Pasado el plazo, la tarea diaria lo borra (404 `mandate_evidence_purged`). La vista previa de anonimizar avisa de los adeudos que están en una remesa sin confirmar (salen de ella) y de hasta cuándo se guardará la prueba. Cada descarga del PDF de un mandato queda también en el registro.
+- **Ficheros de las remesas**: se guardan **cifrados** (`enc:`, clave `MASTER_ENCRYPTION_KEY`); los antiguos que seguían en claro los cifra la primera pasada de la tarea diaria, y **cada fichero se borra a los 14 meses de su fecha de cargo** (llevan el IBAN y el nombre de cada deudor). Solo un superadmin descarga el fichero.
+- **Extras pagados a mano por adelantado**: al domiciliar (o con la tarjeta guardada) no se vuelven a cobrar con la cuota hasta su fecha de cobro. Un extra contratado hoy entra desde la cuota siguiente, no en las atrasadas.
+- **Domiciliado con impago** (adeudos devueltos o fuera de las remesas, sin adeudo en el banco): puede pagar lo pendiente con tarjeta o Bizum desde Suscripción (pago suelto, sin guardar la tarjeta).
+- **Remesas**: una cuenta en solo lectura entra aunque su periodo acabe más tarde (paga desde hoy); la primera fecha de cobro deja siempre un día para subir el fichero al banco (con preaviso de 1 día, el cargo sería pasado mañana); confirmar solo desde el día del cargo y con los rechazados aparte; la baja, pasar a otra forma de pago, cancelar el mandato o pagar por otra vía sacan el adeudo de la remesa sin confirmar.
+- **Firmas dibujadas** (contrato, anexo, mandato del inquilino y de la plataforma): el pad las reduce antes de enviar (unos 150 KB como mucho) y esas rutas admiten hasta **1 MB**; el resto del API sigue en 100 KB. Un cuerpo demasiado grande da **413 `payload_too_large`** con mensaje (antes 500). Solo PNG o JPEG.
+- **Sentry** ya no recibe el cuerpo de las peticiones ni campos con IBAN, firma, claves, tokens o contraseñas (API y worker).
+- **Impersonación con cambios**: no firma ni cancela el mandato, no paga, no cambia de plan ni contrata extras ni abre la cuenta de Stripe del tenant (403 `not_allowed_while_impersonating`); los datos fiscales sí se pueden corregir.
+- **Tenant dado de baja** (`cancelled`, sin anonimizar): el panel queda en **solo lectura** (403 `tenant_cancelled_read_only`) salvo exportar sus datos, escribir a soporte y corregir sus datos fiscales; banner «Tu cuenta está dada de baja».
+- **Navegadores de PDF**: se cierran tras un minuto sin uso y al apagar el API (antes quedaban abiertos, unos 500 MB cada uno); el API ya atiende SIGTERM y para en segundos.
+
+### Validaciones más estrictas
+
+- **Identificador del acreedor**: el español de **15 caracteres ya no vale** (debe tener 16 y los dígitos de control bien). Revisar el de «Cuenta SEPA (BBVA)» y los de los tenants antes de generar remesas.
+- **BIC**: patrón ISO; uno guardado que no lo cumpla sale en el fichero como `NOTPROVIDED`. **IBAN**: país de la zona SEPA y longitud de su país.
+- **Redsys** (plataforma **y tenants**): código de comercio de 9 cifras, terminal de 1 a 3 cifras y clave en Base64 de 24 bytes. Un tenant con un comercio o terminal mal guardado tendrá que corregirlo la próxima vez que guarde; una clave de la plataforma imposible deja el TPV como «no configurado» hasta reescribirla.
+
+### Tareas programadas
+
+- **`platform-redsys.watch`**, cada hora (minuto 25, en el API): avisa de los cobros sin respuesta a las 48 h y reintenta registrar los cobrados sin registrar.
+- **`platform-redsys.auto-charge`** pasa a las **06:00 de España** (antes las 06:00 del contenedor, en UTC). La remesa automática (`platform-sepa.auto-prepare`) también en hora de España (07:30).
+- **`platform-sepa.evidence-purge`**, cada día a las **04:40 de España** (en el API, reservada por día): borra la prueba de los mandatos de tenants anonimizados al cumplir sus 14 meses, borra los ficheros de remesas de hace más de 14 meses y cifra los que seguían en claro.
+
+### Nginx Proxy Manager
+
+En el Proxy Host de **`api.trasteros.pro`**, el cuerpo de la petición debe admitir **1 MB** (`client_max_body_size 1m;` en «Advanced», o más). Con un límite menor, una firma legítima no llegaría al API; el pad la deja en unos 150 KB, así que 1 MB sobra.
+
+### Comprobar tras desplegar
+
+1. «Cuenta SEPA (BBVA)»: el identificador guarda (16 caracteres) y la lista de mandatos se ve con «Firmado y aún en pago manual» y «Fuera de las remesas».
+2. Generar una remesa de prueba (sin subirla al banco): la vista previa enseña el tope de 3 cuotas y la primera fecha válida; cancelarla después.
+3. TPV Redsys: guardar sin cambiar la clave funciona y la pantalla dice cuántos tenants se cobran solos.
+4. Firmar un mandato o un contrato con una firma dibujada grande desde un móvil: entra sin error.
+5. Al día siguiente, en «Sistema y colas», que `platform-sepa.evidence-purge` y `platform-redsys.watch` han corrido.
+6. `docker stats`: sin Chrome colgando un minuto después de generar PDF; «Update the stack» para el API en segundos.

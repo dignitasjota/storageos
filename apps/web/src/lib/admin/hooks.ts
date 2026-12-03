@@ -110,6 +110,7 @@ import type {
   PlatformSepaSettingsDto,
   UpdatePlatformSepaSettingsInput,
   PlatformSepaMandateDto,
+  PlatformSepaMandateRowDto,
   PlatformSepaRemittanceDto,
   PlatformSepaRemittancePreviewDto,
   CreatePlatformSepaRemittanceInput,
@@ -683,15 +684,56 @@ export function useAdminTenantSepaMandate(id: string) {
   });
 }
 
+/** Todos los mandatos del tenant (también cancelados, sustituidos y caducados). */
+export function useAdminTenantSepaMandates(id: string) {
+  return useQuery({
+    queryKey: ['admin', 'tenants', id, 'sepa-mandates'] as const,
+    queryFn: () => adminApiFetch<PlatformSepaMandateDto[]>(`/admin/tenants/${id}/sepa-mandates`),
+    enabled: !!id,
+  });
+}
+
+/**
+ * Cancela el mandato del tenant: si su cuota se domiciliaba, pasa a pago manual
+ * en el mismo paso (y su adeudo sale de la remesa sin confirmar).
+ */
 export function useCancelTenantSepaMandate() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) =>
-      adminApiFetch<{ cancelled: true }>(`/admin/tenants/${id}/sepa-mandate/cancel`, {
+    mutationFn: (args: { id: string; reason: string }) =>
+      adminApiFetch<{ cancelled: true }>(`/admin/tenants/${args.id}/sepa-mandate/cancel`, {
+        method: 'POST',
+        json: { reason: args.reason },
+      }),
+    onSuccess: (_data, args) => {
+      invalidateTenant(qc, args.id);
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenants', args.id, 'sepa-mandate'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenants', args.id, 'sepa-mandates'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'platform-sepa'] });
+    },
+  });
+}
+
+/** Mandatos de los tenants para la pantalla «Cuenta SEPA». */
+export function useAdminPlatformSepaMandates() {
+  return useQuery({
+    queryKey: ['admin', 'platform-sepa', 'mandates'] as const,
+    queryFn: () => adminApiFetch<PlatformSepaMandateRowDto[]>('/admin/platform-sepa/mandates'),
+  });
+}
+
+/** Vuelve a incluir en las remesas a un tenant que salió tras dos devoluciones. */
+export function useReincludePlatformSepaTenant() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (tenantId: string) =>
+      adminApiFetch<{ reincluded: true }>(`/admin/platform-sepa/tenants/${tenantId}/reinclude`, {
         method: 'POST',
       }),
-    onSuccess: (_data, id) =>
-      void qc.invalidateQueries({ queryKey: ['admin', 'tenants', id, 'sepa-mandate'] }),
+    onSuccess: (_data, tenantId) => {
+      invalidateTenant(qc, tenantId);
+      void qc.invalidateQueries({ queryKey: ['admin', 'platform-sepa'] });
+    },
   });
 }
 
@@ -759,10 +801,11 @@ export function useCreatePlatformSepaRemittance() {
 export function useConfirmPlatformSepaRemittance() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) =>
-      adminApiFetch<PlatformSepaRemittanceDto>(`/admin/platform-sepa/remittances/${id}/confirm`, {
-        method: 'POST',
-      }),
+    mutationFn: (args: { id: string; rejectedItemIds?: string[] }) =>
+      adminApiFetch<PlatformSepaRemittanceDto>(
+        `/admin/platform-sepa/remittances/${args.id}/confirm`,
+        { method: 'POST', json: { rejectedItemIds: args.rejectedItemIds ?? [] } },
+      ),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: platformSepaRemittancesKey });
       void qc.invalidateQueries({ queryKey: ['admin', 'tenants'] });
@@ -793,6 +836,24 @@ export function useRetryPlatformSepaPrenotices() {
       ),
     onSuccess: (_data, id) => {
       void qc.invalidateQueries({ queryKey: [...platformSepaRemittancesKey, id] });
+    },
+  });
+}
+
+/** Quita un adeudo de una remesa sin confirmar (se genera otro fichero). */
+export function useRemovePlatformSepaRemittanceItem() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { itemId: string; remittanceId: string; reason: string }) =>
+      adminApiFetch<PlatformSepaRemittanceDto>(
+        `/admin/platform-sepa/remittance-items/${args.itemId}/remove`,
+        { method: 'POST', json: { reason: args.reason } },
+      ),
+    onSuccess: (_data, variables) => {
+      void qc.invalidateQueries({ queryKey: platformSepaRemittancesKey });
+      void qc.invalidateQueries({
+        queryKey: [...platformSepaRemittancesKey, variables.remittanceId],
+      });
     },
   });
 }
@@ -3423,10 +3484,11 @@ export function useUpdateAdminPaymentSettings() {
 // --- Pagos de los tenants: cuenta, cobros pendientes y calendario ---------
 
 /** Estado de cuenta de un tenant (próximo cargo, deuda, historial). */
-export function useAdminTenantAccount(id: string) {
+export function useAdminTenantAccount(id: string, enabled = true) {
   return useQuery({
     queryKey: ['admin', 'tenants', id, 'account'] as const,
     queryFn: () => adminApiFetch<AdminTenantAccountDto>(`/admin/tenants/${id}/account`),
+    enabled,
   });
 }
 
@@ -3620,6 +3682,48 @@ export function useUpdatePlatformRedsysSettings() {
         json: input,
       }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: platformRedsysKey }),
+  });
+}
+
+/**
+ * Cobro automático sin respuesta del banco: «Se cobró» (registra el pago) o
+ * «No se cobró» (queda listo para el reintento).
+ */
+export function useResolveRedsysCharge() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { order: string; charged: boolean }) =>
+      adminApiFetch<{ order: string; status: string; paymentId: string | null }>(
+        `/admin/platform-redsys/orders/${encodeURIComponent(args.order)}/resolve`,
+        { method: 'POST', json: { charged: args.charged } },
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'today'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenants'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'billing'] });
+    },
+  });
+}
+
+/** Registra la devolución (o el contracargo) de un pago con tarjeta del TPV. */
+export function useRecordRedsysRefund(tenantId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { paymentId: string; reason: string; amount?: number }) =>
+      adminApiFetch<TenantSubscriptionPaymentDto>(
+        `/admin/platform-redsys/tenants/${tenantId}/payments/${args.paymentId}/refund`,
+        {
+          method: 'POST',
+          json: {
+            reason: args.reason,
+            ...(args.amount !== undefined ? { amount: args.amount } : {}),
+          },
+        },
+      ),
+    onSuccess: () => {
+      invalidateTenant(qc, tenantId);
+      void qc.invalidateQueries({ queryKey: ['admin', 'billing'] });
+    },
   });
 }
 
