@@ -40,7 +40,7 @@ export interface AdminPaymentPromisesDto {
 }
 
 /** Tope de días de una promesa (desde hoy). */
-export const PAYMENT_PROMISE_MAX_DAYS = 120;
+export const PAYMENT_PROMISE_MAX_DAYS = 60;
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 

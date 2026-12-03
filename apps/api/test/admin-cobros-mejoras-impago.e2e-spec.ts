@@ -131,7 +131,7 @@ describe('Cobros: mejoras del impago (e2e)', () => {
           await http()
             .put(base)
             .set(auth())
-            .send({ until: madridDay(200), reason: 'Lejos' })
+            .send({ until: madridDay(61), reason: 'Lejos' })
         ).body.code,
       ).toBe('date_too_far');
       expect(
@@ -169,6 +169,13 @@ describe('Cobros: mejoras del impago (e2e)', () => {
       expect(item.promise).toMatchObject({ until: madridDay(3), reason: expect.any(String) });
       const account = await http().get(`/admin/tenants/${t.tenantId}/account`).set(auth());
       expect(account.body.promise?.until).toBe(madridDay(3));
+
+      // El banner del tenant sigue («pago pendiente») y dice hasta qué día tiene plazo.
+      const status = await http()
+        .get('/settings/billing-status')
+        .set({ Authorization: `Bearer ${t.accessToken}` })
+        .expect(200);
+      expect(status.body).toMatchObject({ pastDue: true, promiseUntil: madridDay(3) });
 
       // Otra promesa sustituye a la vigente; quitarla deja el historial.
       await http()

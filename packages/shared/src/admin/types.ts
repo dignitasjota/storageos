@@ -2090,6 +2090,11 @@ export interface TenantBillingStatusDto {
   expired: boolean;
   /** Hay algo pendiente de pagar (plan o algún add-on). */
   hasIssue: boolean;
+  /**
+   * Promesa de pago vigente (YYYY-MM-DD, día de Madrid): hasta ese día no se le
+   * reclama. El banner sigue y dice el plazo. null sin promesa vigente.
+   */
+  promiseUntil: string | null;
 }
 
 /** Impacto (sin aplicar) de cambiar el plan de un tenant. */

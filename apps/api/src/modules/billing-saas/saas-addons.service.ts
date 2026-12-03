@@ -30,6 +30,7 @@ import { PlanLimitsService } from '../plan-limits/plan-limits.service';
 
 import { billableUnits } from './billable-units';
 import { CatalogPriceHistoryService } from './catalog-price-history.service';
+import { promisePausesOn } from './platform-dunning-schedule';
 import { amountToCharge, platformPricing } from './platform-pricing';
 import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from './subscription-due.loader';
 
@@ -120,7 +121,7 @@ export class SaasAddonsService {
 
   /** Estado de cuenta del tenant: pagos pendientes (plan past_due + add-ons suspendidos). */
   async billingStatus(tenantId: string): Promise<TenantBillingStatusDto> {
-    const [subscription, suspended] = await Promise.all([
+    const [subscription, suspended, promise] = await Promise.all([
       this.admin.tenantSubscription.findUnique({
         where: { tenantId },
         select: { status: true, stripeSubscriptionId: true },
@@ -128,6 +129,10 @@ export class SaasAddonsService {
       this.admin.tenantSubscriptionAddon.findMany({
         where: { tenantId, suspendedAt: { not: null } },
         select: { addon: { select: { name: true, feature: true } } },
+      }),
+      this.admin.platformPaymentPromise.findFirst({
+        where: { tenantId, endedAt: null },
+        select: { until: true },
       }),
     ]);
     const tenantRow = await this.admin.tenant.findUnique({
@@ -181,6 +186,11 @@ export class SaasAddonsService {
       heldAmount,
       expired,
       hasIssue: pastDue || suspendedAccount || expired || suspendedAddons.length > 0,
+      // Con una promesa vigente el banner sigue, diciendo hasta qué día tiene plazo.
+      promiseUntil:
+        promise && promisePausesOn(promise.until, new Date())
+          ? promise.until.toISOString().slice(0, 10)
+          : null,
     };
   }
 
