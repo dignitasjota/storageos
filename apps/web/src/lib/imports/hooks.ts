@@ -3,10 +3,12 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../auth/api';
 
 import type {
+  ImportColumnMap,
   ImportCommitDto,
   ImportDuplicatePolicy,
   ImportFormat,
   ImportPreviewDto,
+  ImportTemplateDto,
 } from '@storageos/shared';
 
 export type ImportEntity =
@@ -29,7 +31,7 @@ const INVALIDATE_KEYS: Record<ImportEntity, string[]> = {
 
 export function useImportPreview(entity: ImportEntity) {
   return useMutation({
-    mutationFn: (args: { csv: string; format: ImportFormat }) =>
+    mutationFn: (args: { csv: string; format: ImportFormat; columnMap?: ImportColumnMap }) =>
       apiFetch<ImportPreviewDto>(`/imports/${entity}/preview`, {
         method: 'POST',
         json: args,
@@ -40,7 +42,12 @@ export function useImportPreview(entity: ImportEntity) {
 export function useImportCommit(entity: ImportEntity) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: { csv: string; format: ImportFormat; onDuplicate: ImportDuplicatePolicy }) =>
+    mutationFn: (args: {
+      csv: string;
+      format: ImportFormat;
+      onDuplicate: ImportDuplicatePolicy;
+      columnMap?: ImportColumnMap;
+    }) =>
       apiFetch<ImportCommitDto>(`/imports/${entity}/commit`, {
         method: 'POST',
         json: args,
@@ -51,17 +58,36 @@ export function useImportCommit(entity: ImportEntity) {
   });
 }
 
-/** Descarga la plantilla CSV de la entidad como archivo. */
+/**
+ * Descarga la plantilla de la entidad: CSV o Excel (con una hoja de
+ * instrucciones). `filename` lleva la extensión del CSV; para Excel se cambia.
+ */
 export async function downloadImportTemplate(
   entity: ImportEntity,
   filename: string,
+  format: ImportFormat = 'csv',
 ): Promise<void> {
-  const { csv } = await apiFetch<{ csv: string }>(`/imports/${entity}/template`);
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const tpl = await apiFetch<ImportTemplateDto>(
+    `/imports/${entity}/template${format === 'xlsx' ? '?format=xlsx' : ''}`,
+  );
+  let blob: Blob;
+  let name = filename;
+  if (format === 'xlsx' && tpl.xlsx) {
+    const binary = atob(tpl.xlsx);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    blob = new Blob([bytes], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    name = filename.replace(/\.csv$/i, '') + '.xlsx';
+  } else {
+    // BOM para que Excel lea bien los acentos del CSV.
+    blob = new Blob([String.fromCharCode(0xfeff) + tpl.csv], { type: 'text/csv;charset=utf-8;' });
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = filename;
+  a.download = name;
   a.click();
   URL.revokeObjectURL(url);
 }

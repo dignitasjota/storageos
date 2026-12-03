@@ -847,6 +847,7 @@ model Tenant {
   unitSavedViews             UnitSavedView[]
   unitCessions               UnitCession[]
   invoiceSavedViews          InvoiceSavedView[]
+  importColumnMappings       ImportColumnMapping[]
   facilitySlugRedirects      FacilitySlugRedirect[]
   webSlugRedirects           WebSlugRedirect[]
   owners                         Owner[]
@@ -1794,6 +1795,29 @@ model InvoiceSavedView {
 
   @@unique([tenantId, name])
   @@map("invoice_saved_views")
+}
+
+/// Relación de columnas que el negocio eligió al importar un fichero: se propone
+/// sola en el siguiente fichero del mismo importador con las mismas cabeceras.
+model ImportColumnMapping {
+  id              String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  /// customers, units, contracts, sepa-mandates, expenses, leads…
+  importer        String
+  /// Cabeceras normalizadas y ordenadas (`importHeadersKey`).
+  headersKey      String   @map("headers_key")
+  /// Cabeceras tal como venían en el fichero.
+  headers         String[]
+  /// Cabecera normalizada → clave del campo o `__ignore`.
+  columnMap       Json     @map("column_map")
+  updatedByUserId String?  @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, importer, headersKey])
+  @@map("import_column_mappings")
 }
 
 /// Cada tramo de un contrato en un trastero: un traslado cierra uno y abre otro.

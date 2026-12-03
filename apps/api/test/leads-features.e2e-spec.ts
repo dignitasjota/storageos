@@ -112,7 +112,7 @@ describe('Mejoras de leads, seguimientos y oportunidades (e2e)', () => {
 
     // Importación: plantilla, vista previa (uno repetido por email) y alta.
     const tpl = await http().get('/imports/leads/template').set(auth).expect(200);
-    expect(tpl.body.csv).toContain('nombre');
+    expect(tpl.body.csv).toContain('Nombre');
     const csv = [
       'nombre,apellidos,email,telefono,origen,estado,fecha',
       `Pepa,López,pepa-${stamp}@e2e.local,600222333,Fotocasa,contactado,01/10/2026`,

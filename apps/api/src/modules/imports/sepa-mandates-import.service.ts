@@ -4,33 +4,32 @@ import {
   type ImportCommitDto,
   type ImportDuplicatePolicy,
   type ImportPreviewDto,
+  type ImportFieldKey,
+  SEPA_MANDATE_IMPORT_FIELDS,
   isSepaMandateExpired,
 } from '@storageos/shared';
-import Papa from 'papaparse';
 
 import { todayInTimezone } from '../../common/format';
 import { PrismaService } from '../database/prisma.service';
 import { SepaService } from '../sepa/sepa.service';
 
+import { ImportColumnMappingsService } from './import-column-mappings.service';
 import {
   buildPreview,
   flattenZodErrors,
   normalizeDate,
   parseRaw,
-  resolveColumns,
+  buildTemplateCsv,
+  buildTemplateXlsx,
   runCommit,
   type RowEval,
   type RowEvaluator,
 } from './import-engine';
 
-type MandateField =
-  | 'customerEmail'
-  | 'customerDocument'
-  | 'iban'
-  | 'bic'
-  | 'signedAt'
-  | 'reference'
-  | 'alreadyCollected';
+/** Importador (para la relación de columnas guardada). */
+const IMPORTER = 'sepa-mandates';
+
+type MandateField = ImportFieldKey<typeof SEPA_MANDATE_IMPORT_FIELDS>;
 
 const MANDATE_ALIASES: Record<string, MandateField> = {
   customeremail: 'customerEmail',
@@ -58,17 +57,29 @@ const MANDATE_ALIASES: Record<string, MandateField> = {
   yacobrado: 'alreadyCollected',
   cobrado: 'alreadyCollected',
   recurrente: 'alreadyCollected',
+  // Nombres habituales de otros programas (SpaceManager y similares).
+  emailcliente: 'customerEmail',
+  emailinquilino: 'customerEmail',
+  mail: 'customerEmail',
+  dnicliente: 'customerDocument',
+  nifcliente: 'customerDocument',
+  nifcif: 'customerDocument',
+  nie: 'customerDocument',
+  cuentabancaria: 'iban',
+  numerodecuenta: 'iban',
+  bankaccount: 'iban',
+  fechamandato: 'signedAt',
+  fechadefirma: 'signedAt',
+  fechafirmamandato: 'signedAt',
+  mandatedate: 'signedAt',
+  datesigned: 'signedAt',
+  refmandato: 'reference',
+  idmandato: 'reference',
+  mandatereference: 'reference',
+  mandateref: 'reference',
+  mandateid: 'reference',
+  primeradeudo: 'alreadyCollected',
 };
-
-const TEMPLATE_HEADERS = [
-  'customerEmail',
-  'customerDocument',
-  'iban',
-  'bic',
-  'signedAt',
-  'reference',
-  'alreadyCollected',
-] as const;
 
 /** Caracteres que admite una referencia de mandato SEPA (máx. 35). */
 const REFERENCE_RE = /^[A-Za-z0-9+?/:().,' -]{1,35}$/;
@@ -97,38 +108,74 @@ export class SepaMandatesImportService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly sepa: SepaService,
+    private readonly mappings: ImportColumnMappingsService,
   ) {}
 
   template(): string {
-    const example: Record<string, string> = {
-      customerEmail: 'ana.garcia@example.com',
-      customerDocument: '12345678Z',
-      iban: 'ES91 2100 0418 4502 0005 1332',
-      bic: 'CAIXESBBXXX',
-      signedAt: '2024-03-15',
-      reference: 'MND-000123',
-      alreadyCollected: 'sí',
-    };
-    return Papa.unparse({
-      fields: [...TEMPLATE_HEADERS],
-      data: [TEMPLATE_HEADERS.map((h) => example[h] ?? '')],
-    });
+    return buildTemplateCsv(SEPA_MANDATE_IMPORT_FIELDS);
   }
 
-  async preview(tenantId: string, csv: string): Promise<ImportPreviewDto> {
+  templateXlsx(): Promise<string> {
+    return buildTemplateXlsx(SEPA_MANDATE_IMPORT_FIELDS, 'Plantilla de importación: Mandatos SEPA');
+  }
+
+  async preview(
+    tenantId: string,
+    csv: string,
+    columnMap?: Record<string, string> | null,
+  ): Promise<ImportPreviewDto> {
     const { columns, records } = parseRaw(csv);
+    const cols = await this.columns(tenantId, columns, records, columnMap);
     const ctx = await this.prepare(tenantId);
-    return buildPreview(columns, records, this.makeEvaluator(columns, ctx));
+    return buildPreview(
+      columns,
+      records,
+      this.makeEvaluator(cols.fieldByColumn, ctx),
+      cols.mapping,
+    );
   }
 
   async commit(args: {
     tenantId: string;
     csv: string;
     onDuplicate: ImportDuplicatePolicy;
+    columnMap?: Record<string, string> | null;
   }): Promise<ImportCommitDto> {
     const { columns, records } = parseRaw(args.csv);
+    const cols = await this.columns(args.tenantId, columns, records, args.columnMap);
     const ctx = await this.prepare(args.tenantId);
-    return runCommit(records, this.makeEvaluator(columns, ctx), args.onDuplicate);
+    const result = await runCommit(
+      records,
+      this.makeEvaluator(cols.fieldByColumn, ctx),
+      args.onDuplicate,
+    );
+    await this.mappings
+      .remember({
+        tenantId: args.tenantId,
+        importer: IMPORTER,
+        columns,
+        mapping: cols.mapping,
+        userId: null,
+      })
+      .catch(() => undefined);
+    return result;
+  }
+
+  private columns(
+    tenantId: string,
+    columns: string[],
+    records: Record<string, string>[],
+    columnMap?: Record<string, string> | null,
+  ) {
+    return this.mappings.resolve({
+      tenantId,
+      importer: IMPORTER,
+      columns,
+      records,
+      fields: SEPA_MANDATE_IMPORT_FIELDS,
+      aliases: MANDATE_ALIASES,
+      columnMap: columnMap ?? null,
+    });
   }
 
   private async prepare(tenantId: string): Promise<MandatesCtx> {
@@ -161,8 +208,7 @@ export class SepaMandatesImportService {
     };
   }
 
-  private makeEvaluator(columns: string[], ctx: MandatesCtx): RowEvaluator {
-    const fieldByColumn = resolveColumns(columns, MANDATE_ALIASES);
+  private makeEvaluator(fieldByColumn: Map<string, MandateField>, ctx: MandatesCtx): RowEvaluator {
     // Referencias ya vistas en el propio fichero (dos filas con la misma).
     const seenReferences = new Set<string>();
 

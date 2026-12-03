@@ -5,37 +5,31 @@ import {
   type ImportCommitDto,
   type ImportDuplicatePolicy,
   type ImportPreviewDto,
+  type ImportFieldKey,
+  LEAD_IMPORT_FIELDS,
 } from '@storageos/shared';
-import Papa from 'papaparse';
 
 import { withLeadChannel } from '../../common/marketing/lead-channel';
 import { PrismaService } from '../database/prisma.service';
 
+import { ImportColumnMappingsService } from './import-column-mappings.service';
 import {
   buildPreview,
   facilitiesByName,
   normalizeDate,
   parseDecimal,
   parseRaw,
-  resolveColumns,
+  buildTemplateCsv,
+  buildTemplateXlsx,
   runCommit,
   type RowEval,
   type RowEvaluator,
 } from './import-engine';
 
-type LeadField =
-  | 'firstName'
-  | 'lastName'
-  | 'companyName'
-  | 'email'
-  | 'phone'
-  | 'source'
-  | 'facility'
-  | 'unitType'
-  | 'status'
-  | 'budget'
-  | 'message'
-  | 'date';
+/** Importador (para la relación de columnas guardada). */
+const IMPORTER = 'leads';
+
+type LeadField = ImportFieldKey<typeof LEAD_IMPORT_FIELDS>;
 
 const ALIASES: Record<string, LeadField> = {
   firstname: 'firstName',
@@ -76,22 +70,16 @@ const ALIASES: Record<string, LeadField> = {
   fecha: 'date',
   fechaalta: 'date',
   fechadecontacto: 'date',
+  // Nombres habituales de otros programas (SpaceManager y similares).
+  surname: 'lastName',
+  emailaddress: 'email',
+  mobile: 'phone',
+  telephone: 'phone',
+  site: 'facility',
+  store: 'facility',
+  enquirydate: 'date',
+  fechaconsulta: 'date',
 };
-
-const TEMPLATE_HEADERS = [
-  'nombre',
-  'apellidos',
-  'empresa',
-  'email',
-  'telefono',
-  'origen',
-  'local',
-  'tamaño',
-  'estado',
-  'presupuesto',
-  'mensaje',
-  'fecha',
-] as const;
 
 const fold = (v: string): string => v.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const phoneKey = (v: string): string | null => {
@@ -121,43 +109,76 @@ interface LeadsCtx {
  */
 @Injectable()
 export class LeadsImportService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly mappings: ImportColumnMappingsService,
+  ) {}
 
   template(): string {
-    const example: Record<string, string> = {
-      nombre: 'Ana',
-      apellidos: 'García',
-      empresa: '',
-      email: 'ana@ejemplo.com',
-      telefono: '600111222',
-      origen: 'Idealista',
-      local: '',
-      tamaño: '',
-      estado: 'Nuevo',
-      presupuesto: '60',
-      mensaje: 'Busca un trastero de 5 m² para muebles',
-      fecha: '01/10/2026',
-    };
-    return Papa.unparse({
-      fields: [...TEMPLATE_HEADERS],
-      data: [TEMPLATE_HEADERS.map((h) => example[h] ?? '')],
-    });
+    return buildTemplateCsv(LEAD_IMPORT_FIELDS);
   }
 
-  async preview(tenantId: string, csv: string): Promise<ImportPreviewDto> {
+  templateXlsx(): Promise<string> {
+    return buildTemplateXlsx(LEAD_IMPORT_FIELDS, 'Plantilla de importación: Contactos');
+  }
+
+  async preview(
+    tenantId: string,
+    csv: string,
+    columnMap?: Record<string, string> | null,
+  ): Promise<ImportPreviewDto> {
     const { columns, records } = parseRaw(csv);
+    const cols = await this.columns(tenantId, columns, records, columnMap);
     const ctx = await this.prepare(tenantId);
-    return buildPreview(columns, records, this.makeEvaluator(columns, ctx));
+    return buildPreview(
+      columns,
+      records,
+      this.makeEvaluator(cols.fieldByColumn, ctx),
+      cols.mapping,
+    );
   }
 
   async commit(args: {
     tenantId: string;
     csv: string;
     onDuplicate: ImportDuplicatePolicy;
+    columnMap?: Record<string, string> | null;
   }): Promise<ImportCommitDto> {
     const { columns, records } = parseRaw(args.csv);
+    const cols = await this.columns(args.tenantId, columns, records, args.columnMap);
     const ctx = await this.prepare(args.tenantId);
-    return runCommit(records, this.makeEvaluator(columns, ctx), args.onDuplicate);
+    const result = await runCommit(
+      records,
+      this.makeEvaluator(cols.fieldByColumn, ctx),
+      args.onDuplicate,
+    );
+    await this.mappings
+      .remember({
+        tenantId: args.tenantId,
+        importer: IMPORTER,
+        columns,
+        mapping: cols.mapping,
+        userId: null,
+      })
+      .catch(() => undefined);
+    return result;
+  }
+
+  private columns(
+    tenantId: string,
+    columns: string[],
+    records: Record<string, string>[],
+    columnMap?: Record<string, string> | null,
+  ) {
+    return this.mappings.resolve({
+      tenantId,
+      importer: IMPORTER,
+      columns,
+      records,
+      fields: LEAD_IMPORT_FIELDS,
+      aliases: ALIASES,
+      columnMap: columnMap ?? null,
+    });
   }
 
   private async prepare(tenantId: string): Promise<LeadsCtx> {
@@ -192,8 +213,7 @@ export class LeadsImportService {
     };
   }
 
-  private makeEvaluator(columns: string[], ctx: LeadsCtx): RowEvaluator {
-    const fieldByColumn = resolveColumns(columns, ALIASES);
+  private makeEvaluator(fieldByColumn: Map<string, LeadField>, ctx: LeadsCtx): RowEvaluator {
     const seenEmails = new Set<string>();
     const seenPhones = new Set<string>();
     return (raw): RowEval => {

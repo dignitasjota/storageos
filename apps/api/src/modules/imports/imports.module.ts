@@ -9,6 +9,7 @@ import { SepaModule } from '../sepa/sepa.module';
 
 import { ContractsImportService } from './contracts-import.service';
 import { ExpensesImportService } from './expenses-import.service';
+import { ImportColumnMappingsService } from './import-column-mappings.service';
 import { ImportsController } from './imports.controller';
 import { ImportsService } from './imports.service';
 import { LeadsImportService } from './leads-import.service';
@@ -26,6 +27,7 @@ import { UnitsImportService } from './units-import.service';
   ],
   controllers: [ImportsController],
   providers: [
+    ImportColumnMappingsService,
     ImportsService,
     UnitsImportService,
     ContractsImportService,
@@ -33,5 +35,6 @@ import { UnitsImportService } from './units-import.service';
     ExpensesImportService,
     LeadsImportService,
   ],
+  exports: [ImportColumnMappingsService],
 })
 export class ImportsModule {}

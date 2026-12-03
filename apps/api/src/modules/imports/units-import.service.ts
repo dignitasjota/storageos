@@ -4,19 +4,22 @@ import {
   type ImportCommitDto,
   type ImportDuplicatePolicy,
   type ImportPreviewDto,
+  type ImportFieldKey,
+  UNIT_IMPORT_FIELDS,
 } from '@storageos/shared';
-import Papa from 'papaparse';
 
 import { PrismaService } from '../database/prisma.service';
 import { UnitsService } from '../facilities/units.service';
 
+import { ImportColumnMappingsService } from './import-column-mappings.service';
 import {
   buildPreview,
   facilitiesByName,
   flattenZodErrors,
   parseDecimal,
   parseRaw,
-  resolveColumns,
+  buildTemplateCsv,
+  buildTemplateXlsx,
   runCommit,
   type RowEval,
   type RowEvaluator,
@@ -24,15 +27,10 @@ import {
 
 import type { RequestMeta } from '../auth/auth.service';
 
-type UnitField =
-  | 'facility'
-  | 'unitType'
-  | 'code'
-  | 'widthM'
-  | 'depthM'
-  | 'heightM'
-  | 'basePriceMonthly'
-  | 'notes';
+/** Importador (para la relación de columnas guardada). */
+const IMPORTER = 'units';
+
+type UnitField = ImportFieldKey<typeof UNIT_IMPORT_FIELDS>;
 
 const UNIT_ALIASES: Record<string, UnitField> = {
   facility: 'facility',
@@ -63,18 +61,42 @@ const UNIT_ALIASES: Record<string, UnitField> = {
   notes: 'notes',
   notas: 'notes',
   observaciones: 'notes',
+  // Nombres habituales de otros programas (SpaceManager y similares).
+  centro: 'facility',
+  site: 'facility',
+  store: 'facility',
+  location: 'facility',
+  almacen: 'facility',
+  instalacion: 'facility',
+  tipodetrastero: 'unitType',
+  unittypename: 'unitType',
+  tamano: 'unitType',
+  size: 'unitType',
+  categoria: 'unitType',
+  unit: 'code',
+  unitno: 'code',
+  unitnumber: 'code',
+  unidad: 'code',
+  nunidad: 'code',
+  numerounidad: 'code',
+  numero: 'code',
+  trastero: 'code',
+  ntrastero: 'code',
+  width: 'widthM',
+  anchom: 'widthM',
+  depth: 'depthM',
+  length: 'depthM',
+  fondom: 'depthM',
+  height: 'heightM',
+  altom: 'heightM',
+  tarifa: 'basePriceMonthly',
+  rate: 'basePriceMonthly',
+  monthlyrate: 'basePriceMonthly',
+  rent: 'basePriceMonthly',
+  cuota: 'basePriceMonthly',
+  pvp: 'basePriceMonthly',
+  comentarios: 'notes',
 };
-
-const TEMPLATE_HEADERS = [
-  'facility',
-  'unitType',
-  'code',
-  'widthM',
-  'depthM',
-  'heightM',
-  'basePriceMonthly',
-  'notes',
-] as const;
 
 interface UnitsCtx {
   facilityByName: Map<string, string>;
@@ -92,29 +114,31 @@ export class UnitsImportService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly units: UnitsService,
+    private readonly mappings: ImportColumnMappingsService,
   ) {}
 
   template(): string {
-    const example: Record<string, string> = {
-      facility: 'Local Centro',
-      unitType: 'Mediano',
-      code: 'A-101',
-      widthM: '2',
-      depthM: '2,5',
-      heightM: '2,4',
-      basePriceMonthly: '75',
-      notes: '',
-    };
-    return Papa.unparse({
-      fields: [...TEMPLATE_HEADERS],
-      data: [TEMPLATE_HEADERS.map((h) => example[h] ?? '')],
-    });
+    return buildTemplateCsv(UNIT_IMPORT_FIELDS);
   }
 
-  async preview(tenantId: string, csv: string): Promise<ImportPreviewDto> {
+  templateXlsx(): Promise<string> {
+    return buildTemplateXlsx(UNIT_IMPORT_FIELDS, 'Plantilla de importación: Trasteros');
+  }
+
+  async preview(
+    tenantId: string,
+    csv: string,
+    columnMap?: Record<string, string> | null,
+  ): Promise<ImportPreviewDto> {
     const { columns, records } = parseRaw(csv);
+    const cols = await this.columns(tenantId, columns, records, columnMap);
     const ctx = await this.prepare(tenantId, '', {});
-    return buildPreview(columns, records, this.makeEvaluator(columns, ctx));
+    return buildPreview(
+      columns,
+      records,
+      this.makeEvaluator(cols.fieldByColumn, ctx),
+      cols.mapping,
+    );
   }
 
   async commit(args: {
@@ -123,10 +147,43 @@ export class UnitsImportService {
     meta: RequestMeta;
     csv: string;
     onDuplicate: ImportDuplicatePolicy;
+    columnMap?: Record<string, string> | null;
   }): Promise<ImportCommitDto> {
     const { columns, records } = parseRaw(args.csv);
+    const cols = await this.columns(args.tenantId, columns, records, args.columnMap);
     const ctx = await this.prepare(args.tenantId, args.userId, args.meta);
-    return runCommit(records, this.makeEvaluator(columns, ctx), args.onDuplicate);
+    const result = await runCommit(
+      records,
+      this.makeEvaluator(cols.fieldByColumn, ctx),
+      args.onDuplicate,
+    );
+    await this.mappings
+      .remember({
+        tenantId: args.tenantId,
+        importer: IMPORTER,
+        columns,
+        mapping: cols.mapping,
+        userId: args.userId,
+      })
+      .catch(() => undefined);
+    return result;
+  }
+
+  private columns(
+    tenantId: string,
+    columns: string[],
+    records: Record<string, string>[],
+    columnMap?: Record<string, string> | null,
+  ) {
+    return this.mappings.resolve({
+      tenantId,
+      importer: IMPORTER,
+      columns,
+      records,
+      fields: UNIT_IMPORT_FIELDS,
+      aliases: UNIT_ALIASES,
+      columnMap: columnMap ?? null,
+    });
   }
 
   private async prepare(tenantId: string, userId: string, meta: RequestMeta): Promise<UnitsCtx> {
@@ -154,9 +211,7 @@ export class UnitsImportService {
     };
   }
 
-  private makeEvaluator(columns: string[], ctx: UnitsCtx): RowEvaluator {
-    const fieldByColumn = resolveColumns(columns, UNIT_ALIASES);
-
+  private makeEvaluator(fieldByColumn: Map<string, UnitField>, ctx: UnitsCtx): RowEvaluator {
     return (raw): RowEval => {
       const get = (field: UnitField): string => {
         for (const [col, f] of fieldByColumn) if (f === field) return (raw[col] ?? '').trim();

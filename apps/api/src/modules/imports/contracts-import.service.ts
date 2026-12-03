@@ -5,12 +5,14 @@ import {
   type ImportCommitDto,
   type ImportDuplicatePolicy,
   type ImportPreviewDto,
+  type ImportFieldKey,
+  CONTRACT_IMPORT_FIELDS,
 } from '@storageos/shared';
-import Papa from 'papaparse';
 
 import { ContractsService } from '../contracts/contracts.service';
 import { PrismaService } from '../database/prisma.service';
 
+import { ImportColumnMappingsService } from './import-column-mappings.service';
 import {
   buildPreview,
   facilitiesByName,
@@ -18,7 +20,8 @@ import {
   normalizeDate,
   parseDecimal,
   parseRaw,
-  resolveColumns,
+  buildTemplateCsv,
+  buildTemplateXlsx,
   runCommit,
   type RowEval,
   type RowEvaluator,
@@ -26,18 +29,10 @@ import {
 
 import type { RequestMeta } from '../auth/auth.service';
 
-type ContractField =
-  | 'customerEmail'
-  | 'customerDocument'
-  | 'unitCode'
-  | 'facility'
-  | 'startDate'
-  | 'endDate'
-  | 'priceMonthly'
-  | 'billingCycle'
-  | 'depositAmount'
-  | 'discountAmount'
-  | 'notes';
+/** Importador (para la relación de columnas guardada). */
+const IMPORTER = 'contracts';
+
+type ContractField = ImportFieldKey<typeof CONTRACT_IMPORT_FIELDS>;
 
 const CONTRACT_ALIASES: Record<string, ContractField> = {
   customeremail: 'customerEmail',
@@ -73,6 +68,59 @@ const CONTRACT_ALIASES: Record<string, ContractField> = {
   notes: 'notes',
   notas: 'notes',
   observaciones: 'notes',
+  // Nombres habituales de otros programas (SpaceManager y similares).
+  emailcliente: 'customerEmail',
+  emailinquilino: 'customerEmail',
+  emailaddress: 'customerEmail',
+  mail: 'customerEmail',
+  dnicliente: 'customerDocument',
+  nifcliente: 'customerDocument',
+  documentocliente: 'customerDocument',
+  documentoinquilino: 'customerDocument',
+  nifcif: 'customerDocument',
+  nie: 'customerDocument',
+  unit: 'unitCode',
+  unitno: 'unitCode',
+  unitnumber: 'unitCode',
+  unidad: 'unitCode',
+  nunidad: 'unitCode',
+  ntrastero: 'unitCode',
+  codigotrastero: 'unitCode',
+  codigounidad: 'unitCode',
+  centro: 'facility',
+  site: 'facility',
+  store: 'facility',
+  location: 'facility',
+  fechaalta: 'startDate',
+  fechaentrada: 'startDate',
+  fechadeinicio: 'startDate',
+  fechadealta: 'startDate',
+  movein: 'startDate',
+  moveindate: 'startDate',
+  alta: 'startDate',
+  fechabaja: 'endDate',
+  fechasalida: 'endDate',
+  fechadefin: 'endDate',
+  fechadebaja: 'endDate',
+  moveout: 'endDate',
+  moveoutdate: 'endDate',
+  baja: 'endDate',
+  cuota: 'priceMonthly',
+  cuotamensual: 'priceMonthly',
+  tarifa: 'priceMonthly',
+  importemensual: 'priceMonthly',
+  alquiler: 'priceMonthly',
+  rent: 'priceMonthly',
+  rate: 'priceMonthly',
+  monthlyrate: 'priceMonthly',
+  monthlyrent: 'priceMonthly',
+  periodicidad: 'billingCycle',
+  frecuencia: 'billingCycle',
+  deposit: 'depositAmount',
+  importefianza: 'depositAmount',
+  discount: 'discountAmount',
+  descuentomensual: 'discountAmount',
+  comentarios: 'notes',
 };
 
 const BILLING_CYCLE_ALIASES: Record<string, ContractBillingCycleValue> = {
@@ -83,18 +131,6 @@ const BILLING_CYCLE_ALIASES: Record<string, ContractBillingCycleValue> = {
   daily: 'daily',
   diario: 'daily',
 };
-
-const TEMPLATE_HEADERS = [
-  'customerEmail',
-  'customerDocument',
-  'unitCode',
-  'facility',
-  'startDate',
-  'priceMonthly',
-  'billingCycle',
-  'depositAmount',
-  'notes',
-] as const;
 
 interface ContractsCtx {
   customerByEmail: Map<string, string>;
@@ -112,30 +148,31 @@ export class ContractsImportService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly contracts: ContractsService,
+    private readonly mappings: ImportColumnMappingsService,
   ) {}
 
   template(): string {
-    const example: Record<string, string> = {
-      customerEmail: 'ana.garcia@example.com',
-      customerDocument: '12345678Z',
-      unitCode: 'A-101',
-      facility: 'Local Centro',
-      startDate: '2026-01-01',
-      priceMonthly: '75',
-      billingCycle: 'monthly',
-      depositAmount: '75',
-      notes: 'Importado',
-    };
-    return Papa.unparse({
-      fields: [...TEMPLATE_HEADERS],
-      data: [TEMPLATE_HEADERS.map((h) => example[h] ?? '')],
-    });
+    return buildTemplateCsv(CONTRACT_IMPORT_FIELDS);
   }
 
-  async preview(tenantId: string, csv: string): Promise<ImportPreviewDto> {
+  templateXlsx(): Promise<string> {
+    return buildTemplateXlsx(CONTRACT_IMPORT_FIELDS, 'Plantilla de importación: Contratos');
+  }
+
+  async preview(
+    tenantId: string,
+    csv: string,
+    columnMap?: Record<string, string> | null,
+  ): Promise<ImportPreviewDto> {
     const { columns, records } = parseRaw(csv);
+    const cols = await this.columns(tenantId, columns, records, columnMap);
     const ctx = await this.prepare(tenantId, '', {});
-    return buildPreview(columns, records, this.makeEvaluator(columns, ctx));
+    return buildPreview(
+      columns,
+      records,
+      this.makeEvaluator(cols.fieldByColumn, ctx),
+      cols.mapping,
+    );
   }
 
   async commit(args: {
@@ -144,10 +181,43 @@ export class ContractsImportService {
     meta: RequestMeta;
     csv: string;
     onDuplicate: ImportDuplicatePolicy;
+    columnMap?: Record<string, string> | null;
   }): Promise<ImportCommitDto> {
     const { columns, records } = parseRaw(args.csv);
+    const cols = await this.columns(args.tenantId, columns, records, args.columnMap);
     const ctx = await this.prepare(args.tenantId, args.userId, args.meta);
-    return runCommit(records, this.makeEvaluator(columns, ctx), args.onDuplicate);
+    const result = await runCommit(
+      records,
+      this.makeEvaluator(cols.fieldByColumn, ctx),
+      args.onDuplicate,
+    );
+    await this.mappings
+      .remember({
+        tenantId: args.tenantId,
+        importer: IMPORTER,
+        columns,
+        mapping: cols.mapping,
+        userId: args.userId,
+      })
+      .catch(() => undefined);
+    return result;
+  }
+
+  private columns(
+    tenantId: string,
+    columns: string[],
+    records: Record<string, string>[],
+    columnMap?: Record<string, string> | null,
+  ) {
+    return this.mappings.resolve({
+      tenantId,
+      importer: IMPORTER,
+      columns,
+      records,
+      fields: CONTRACT_IMPORT_FIELDS,
+      aliases: CONTRACT_ALIASES,
+      columnMap: columnMap ?? null,
+    });
   }
 
   private async prepare(
@@ -195,9 +265,10 @@ export class ContractsImportService {
     };
   }
 
-  private makeEvaluator(columns: string[], ctx: ContractsCtx): RowEvaluator {
-    const fieldByColumn = resolveColumns(columns, CONTRACT_ALIASES);
-
+  private makeEvaluator(
+    fieldByColumn: Map<string, ContractField>,
+    ctx: ContractsCtx,
+  ): RowEvaluator {
     return (raw): RowEval => {
       const get = (field: ContractField): string => {
         for (const [col, f] of fieldByColumn) if (f === field) return (raw[col] ?? '').trim();

@@ -10,13 +10,15 @@ import {
   type ImportCommitDto,
   type ImportDuplicatePolicy,
   type ImportPreviewDto,
+  type ImportFieldKey,
+  EXPENSE_IMPORT_FIELDS,
 } from '@storageos/shared';
-import Papa from 'papaparse';
 
 import { closedQuarters, isClosed } from '../../common/fiscal-closure';
 import { PrismaService } from '../database/prisma.service';
 import { ExpensesService } from '../expenses/expenses.service';
 
+import { ImportColumnMappingsService } from './import-column-mappings.service';
 import {
   buildPreview,
   facilitiesByName,
@@ -24,29 +26,17 @@ import {
   normalizeDate,
   parseDecimal,
   parseRaw,
-  resolveColumns,
+  buildTemplateCsv,
+  buildTemplateXlsx,
   runCommit,
   type RowEval,
   type RowEvaluator,
 } from './import-engine';
 
-type ExpenseField =
-  | 'expenseDate'
-  | 'description'
-  | 'amount'
-  | 'baseAmount'
-  | 'vatRate'
-  | 'withholdingRate'
-  | 'withholdingModel'
-  | 'category'
-  | 'facility'
-  | 'vendor'
-  | 'vendorTaxId'
-  | 'invoiceNumber'
-  | 'paid'
-  | 'paymentMethod'
-  | 'dueDate'
-  | 'notes';
+/** Importador (para la relación de columnas guardada). */
+const IMPORTER = 'expenses';
+
+type ExpenseField = ImportFieldKey<typeof EXPENSE_IMPORT_FIELDS>;
 
 const ALIASES: Record<string, ExpenseField> = {
   expensedate: 'expenseDate',
@@ -95,26 +85,17 @@ const ALIASES: Record<string, ExpenseField> = {
   vence: 'dueDate',
   notes: 'notes',
   notas: 'notes',
+  // Nombres habituales de otros programas (SpaceManager y similares).
+  fechagasto: 'expenseDate',
+  fechadefactura: 'expenseDate',
+  importetotal: 'amount',
+  totalconiva: 'amount',
+  'iva%': 'vatRate',
+  porcentajeiva: 'vatRate',
+  numerodefactura: 'invoiceNumber',
+  nfra: 'invoiceNumber',
+  observaciones: 'notes',
 };
-
-const TEMPLATE_HEADERS = [
-  'fecha',
-  'concepto',
-  'importe',
-  'base',
-  'iva',
-  'retencion',
-  'modelo',
-  'categoria',
-  'local',
-  'proveedor',
-  'nif',
-  'factura',
-  'pagado',
-  'forma de pago',
-  'vencimiento',
-  'notas',
-] as const;
 
 const YES = new Set(['si', 'sí', 's', 'yes', 'y', 'true', '1', 'x', 'pagado']);
 const NO = new Set(['no', 'n', 'false', '0', 'pendiente']);
@@ -144,37 +125,31 @@ export class ExpensesImportService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly expenses: ExpensesService,
+    private readonly mappings: ImportColumnMappingsService,
   ) {}
 
   template(): string {
-    const example: Record<string, string> = {
-      fecha: '05/10/2026',
-      concepto: 'Luz del local',
-      importe: '',
-      base: '100,00',
-      iva: '21',
-      retencion: '0',
-      modelo: '',
-      categoria: 'Suministros',
-      local: '',
-      proveedor: 'Eléctrica Ejemplo SA',
-      nif: 'A12345674',
-      factura: 'E-2026-1234',
-      pagado: 'sí',
-      'forma de pago': 'Domiciliación',
-      vencimiento: '',
-      notas: '',
-    };
-    return Papa.unparse({
-      fields: [...TEMPLATE_HEADERS],
-      data: [TEMPLATE_HEADERS.map((h) => example[h] ?? '')],
-    });
+    return buildTemplateCsv(EXPENSE_IMPORT_FIELDS);
   }
 
-  async preview(tenantId: string, csv: string): Promise<ImportPreviewDto> {
+  templateXlsx(): Promise<string> {
+    return buildTemplateXlsx(EXPENSE_IMPORT_FIELDS, 'Plantilla de importación: Gastos');
+  }
+
+  async preview(
+    tenantId: string,
+    csv: string,
+    columnMap?: Record<string, string> | null,
+  ): Promise<ImportPreviewDto> {
     const { columns, records } = parseRaw(csv);
+    const cols = await this.columns(tenantId, columns, records, columnMap);
     const ctx = await this.prepare(tenantId);
-    return buildPreview(columns, records, this.makeEvaluator(columns, ctx, null));
+    return buildPreview(
+      columns,
+      records,
+      this.makeEvaluator(cols.fieldByColumn, ctx, null),
+      cols.mapping,
+    );
   }
 
   async commit(args: {
@@ -182,10 +157,43 @@ export class ExpensesImportService {
     userId: string;
     csv: string;
     onDuplicate: ImportDuplicatePolicy;
+    columnMap?: Record<string, string> | null;
   }): Promise<ImportCommitDto> {
     const { columns, records } = parseRaw(args.csv);
+    const cols = await this.columns(args.tenantId, columns, records, args.columnMap);
     const ctx = await this.prepare(args.tenantId);
-    return runCommit(records, this.makeEvaluator(columns, ctx, args.userId), args.onDuplicate);
+    const result = await runCommit(
+      records,
+      this.makeEvaluator(cols.fieldByColumn, ctx, args.userId),
+      args.onDuplicate,
+    );
+    await this.mappings
+      .remember({
+        tenantId: args.tenantId,
+        importer: IMPORTER,
+        columns,
+        mapping: cols.mapping,
+        userId: args.userId,
+      })
+      .catch(() => undefined);
+    return result;
+  }
+
+  private columns(
+    tenantId: string,
+    columns: string[],
+    records: Record<string, string>[],
+    columnMap?: Record<string, string> | null,
+  ) {
+    return this.mappings.resolve({
+      tenantId,
+      importer: IMPORTER,
+      columns,
+      records,
+      fields: EXPENSE_IMPORT_FIELDS,
+      aliases: ALIASES,
+      columnMap: columnMap ?? null,
+    });
   }
 
   private async prepare(tenantId: string): Promise<ExpensesCtx> {
@@ -242,8 +250,11 @@ export class ExpensesImportService {
     return `row:${date}|${amount.toFixed(2)}|${fold(description)}`;
   }
 
-  private makeEvaluator(columns: string[], ctx: ExpensesCtx, userId: string | null): RowEvaluator {
-    const fieldByColumn = resolveColumns(columns, ALIASES);
+  private makeEvaluator(
+    fieldByColumn: Map<string, ExpenseField>,
+    ctx: ExpensesCtx,
+    userId: string | null,
+  ): RowEvaluator {
     const seen = new Set<string>();
     const methodByLabel = new Map<string, ExpensePaymentMethod>();
     for (const m of ExpensePaymentMethodEnum.options) {
