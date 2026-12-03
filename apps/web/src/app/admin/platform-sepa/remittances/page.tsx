@@ -179,9 +179,12 @@ export default function PlatformSepaRemittancesPage() {
             {r.itemCount}
             {r.status === 'confirmed' && (
               <p className="text-xs text-muted-foreground">
-                {r.collectedCount} cobrados
+                {plural(r.collectedCount, 'cobrado', 'cobrados')}
                 {r.bouncedCount > 0 && (
-                  <span className="text-destructive"> · {r.bouncedCount} devueltos</span>
+                  <span className="text-destructive">
+                    {' '}
+                    · {plural(r.bouncedCount, 'devuelto', 'devueltos')}
+                  </span>
                 )}
               </p>
             )}
@@ -1038,8 +1041,10 @@ function BankResponseDialog() {
                   <span>
                     Confirmar a la vez la remesa
                     <span className="block text-xs text-muted-foreground">
-                      Los {data.counts.accept} adeudos aceptados quedan cobrados (con su factura) y
-                      los rechazados, sin cobrar.
+                      {data.counts.accept === 1
+                        ? 'El adeudo aceptado queda cobrado (con su factura)'
+                        : `Los ${data.counts.accept} adeudos aceptados quedan cobrados (con su factura)`}{' '}
+                      y los rechazados, sin cobrar.
                     </span>
                   </span>
                 </label>
