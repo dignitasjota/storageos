@@ -38,6 +38,30 @@ export const AUTO_CHARGE_RETRY_DAYS = 2;
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 const REST_TIMEOUT_MS = 20_000;
+/** Hora (local del proceso) de la tarea diaria `platform-redsys.auto-charge`. */
+export const AUTO_CHARGE_CRON_HOUR = 6;
+
+/**
+ * Desde cuándo puede ir el siguiente intento tras uno rechazado: dos días con
+ * una hora de margen (el intento se crea unos segundos después de arrancar la
+ * tarea; sin margen, el reintento caía al día siguiente, cada tres días).
+ */
+export function autoChargeRetryFrom(lastAttemptAt: Date): Date {
+  return new Date(lastAttemptAt.getTime() + AUTO_CHARGE_RETRY_DAYS * DAY_MS - HOUR_MS);
+}
+
+/**
+ * Cuándo pasa la tarea diaria del cobro automático a partir de `after` (la
+ * primera ejecución a las `AUTO_CHARGE_CRON_HOUR` en punto, en la hora local
+ * del proceso, igual que `@Cron('0 6 * * *')`). Lo usa el calendario para pintar
+ * cada cobro y reintento el día en que de verdad se hace.
+ */
+export function nextAutoChargeRun(after: Date): Date {
+  const d = new Date(after.getTime());
+  d.setHours(AUTO_CHARGE_CRON_HOUR, 0, 0, 0);
+  if (d.getTime() < after.getTime()) d.setDate(d.getDate() + 1);
+  return d;
+}
 
 interface ResolvedSettings {
   merchantCode: string;
@@ -577,15 +601,7 @@ export class PlatformRedsysService {
       if (attempts.some((a) => a.status === 'charging')) continue;
       if (attempts.length >= AUTO_CHARGE_MAX_ATTEMPTS) continue;
       const last = attempts[0];
-      // Una hora de margen: el intento de hace dos días se creó unos segundos
-      // después de arrancar la tarea y, sin margen, el reintento caía al día
-      // siguiente (cada tres días en vez de cada dos).
-      if (
-        last &&
-        now.getTime() - last.createdAt.getTime() < AUTO_CHARGE_RETRY_DAYS * DAY_MS - HOUR_MS
-      ) {
-        continue;
-      }
+      if (last && now.getTime() < autoChargeRetryFrom(last.createdAt).getTime()) continue;
       const result = await this.chargeSavedCard(sub.tenantId, cfg);
       if (result === 'paid') charged++;
       if (result === 'failed') failed++;

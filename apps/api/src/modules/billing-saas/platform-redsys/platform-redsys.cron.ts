@@ -21,6 +21,7 @@ export class PlatformRedsysCron {
     private readonly redsys: PlatformRedsysService,
   ) {}
 
+  // La hora debe coincidir con `AUTO_CHARGE_CRON_HOUR` (el calendario la usa).
   @Cron('0 6 * * *', { name: 'platform-redsys.auto-charge' })
   async daily(): Promise<void> {
     try {
