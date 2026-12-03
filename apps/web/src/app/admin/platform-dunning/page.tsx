@@ -3,7 +3,10 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { DunningHistoryCard } from './history-card';
+import { DunningPreviewCard } from './preview-card';
 import { RenewalNoticeCard } from './renewal-notice-card';
+import { DunningTemplatesCard } from './templates-card';
 
 import type { DunningRunResultDto, PlatformDunningSettingsDto } from '@storageos/shared';
 
@@ -93,6 +96,12 @@ function runSummary(r: DunningRunResultDto): string {
   if (r.addonsSuspended) {
     parts.push(plural(r.addonsSuspended, 'extra suspendido', 'extras suspendidos'));
   }
+  if (r.paused) {
+    parts.push(plural(r.paused, 'tenant con promesa de pago', 'tenants con promesa de pago'));
+  }
+  if (r.promisesExpired) {
+    parts.push(plural(r.promisesExpired, 'promesa vencida', 'promesas vencidas'));
+  }
   if (r.undelivered) {
     parts.push(plural(r.undelivered, 'aviso no ha llegado', 'avisos no han llegado'));
   }
@@ -125,7 +134,7 @@ export default function PlatformDunningPage() {
 
   if (settings.isError) {
     return (
-      <div className="mx-auto max-w-2xl space-y-4 px-4 py-4 sm:px-6 sm:py-6">
+      <div className="mx-auto max-w-4xl space-y-4 px-4 py-4 sm:px-6 sm:py-6">
         {header}
         <AdminError
           message="No se ha podido cargar la configuración."
@@ -136,7 +145,7 @@ export default function PlatformDunningPage() {
   }
   if (!form || !data) {
     return (
-      <div className="mx-auto max-w-2xl space-y-4 px-4 py-4 sm:px-6 sm:py-6">
+      <div className="mx-auto max-w-4xl space-y-4 px-4 py-4 sm:px-6 sm:py-6">
         {header}
         <Skeleton className="h-64 w-full" />
       </div>
@@ -207,7 +216,7 @@ export default function PlatformDunningPage() {
   }
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4 px-4 py-4 sm:px-6 sm:py-6">
+    <div className="mx-auto max-w-4xl space-y-4 px-4 py-4 sm:px-6 sm:py-6">
       {header}
 
       <Card>
@@ -302,6 +311,9 @@ export default function PlatformDunningPage() {
       </Card>
 
       <RenewalNoticeCard />
+      <DunningPreviewCard />
+      <DunningHistoryCard />
+      <DunningTemplatesCard />
     </div>
   );
 }

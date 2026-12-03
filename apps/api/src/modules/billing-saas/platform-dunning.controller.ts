@@ -94,7 +94,7 @@ export class PlatformDunningController {
     return this.service.getTemplates();
   }
 
-  @RequireSuperadmin()
+  /** Vista previa con datos de ejemplo (no envía ni guarda nada: también soporte). */
   @Post('templates/preview')
   @HttpCode(HttpStatus.OK)
   previewTemplate(@Body() body: DunningTemplatePreviewDtoIn): Promise<DunningTemplatePreviewDto> {

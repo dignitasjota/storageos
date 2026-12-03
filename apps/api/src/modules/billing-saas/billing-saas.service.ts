@@ -23,6 +23,7 @@ import { amountToCharge, platformPricing, type PlatformPricing } from './platfor
 import { PlatformSepaMandateService } from './platform-sepa/platform-sepa-mandate.service';
 import { addonFitsPlan, SaasAddonsService } from './saas-addons.service';
 import { subscriptionDueOf } from './subscription-due.loader';
+import { assertTenantFiscalData } from './tenant-fiscal-data';
 
 import type { RequestMeta } from '../auth/auth.service';
 import type { SubscriptionStatus } from '@storageos/database';
@@ -443,6 +444,9 @@ export class BillingSaasService {
     const coupon = args.couponCode
       ? await this.stripeCouponFor(args.couponCode, args.tenantId, plan, yearly)
       : null;
+
+    // Sin razón social, NIF válido y domicilio, la factura saldría sin ellos.
+    await assertTenantFiscalData(this.admin, args.tenantId);
 
     // Obtener o crear el Stripe Customer.
     const stripeCustomerId = await this.getOrCreateStripeCustomer({

@@ -34,6 +34,7 @@ import {
   type PlatformInvoiceResendDto,
   type PlatformInvoicesPdfRepairDto,
   type PlatformInvoicesReviewDto,
+  type FiscalDataRequestResultDto,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
@@ -45,6 +46,7 @@ import { AdminGuard } from '../admin/admin.guard';
 import { RequireSuperadmin } from '../admin/require-superadmin.decorator';
 
 import { AccountantExportService } from './accountant-export.service';
+import { FiscalDataRequestService } from './fiscal-data-request.service';
 import { PlatformHoldedService } from './platform-holded.service';
 import { PlatformInvoicesService } from './platform-invoices.service';
 
@@ -68,6 +70,7 @@ export class PlatformInvoicesController {
     private readonly service: PlatformInvoicesService,
     private readonly accountant: AccountantExportService,
     private readonly holded: PlatformHoldedService,
+    private readonly fiscalData: FiscalDataRequestService,
   ) {}
 
   // ---- copia contable en Holded (desactivada hasta contratarlo) ----
@@ -142,6 +145,20 @@ export class PlatformInvoicesController {
   @Get('platform-invoices/review')
   review(): Promise<PlatformInvoicesReviewDto> {
     return this.service.review();
+  }
+
+  /**
+   * «Pedir datos»: correo al propietario con el enlace a sus datos de
+   * facturación (como mucho uno cada 3 días por tenant).
+   */
+  @Post('platform-invoices/request-fiscal-data/:tenantId')
+  @HttpCode(HttpStatus.OK)
+  @RequireSuperadmin()
+  @AdminAudit('admin.billing.fiscal_data_requested', 'tenant', { result: true })
+  requestFiscalData(
+    @Param('tenantId', new ParseUUIDPipe()) tenantId: string,
+  ): Promise<FiscalDataRequestResultDto> {
+    return this.fiscalData.request(tenantId);
   }
 
   /** Genera los PDF que faltan (por tandas de 50; idempotente). */

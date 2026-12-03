@@ -31,6 +31,7 @@ import type {
 
 import { AddManualPaymentDialog } from '@/app/admin/tenants/[id]/saas-payments-card';
 import { AdminError } from '@/components/admin/admin-error';
+import { PaymentPromiseButton } from '@/components/admin/payment-promise';
 import { useConfirm } from '@/components/confirm-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -577,6 +578,14 @@ function TenantRow({ row: t }: { row: AdminReceivableTenantDto }) {
               >
                 Enviar recordatorio
               </Button>
+            ) : null}
+            {/* Promesa de pago (Recordatorios de impago): «no reclamar hasta el día X». */}
+            {t.promise || t.pendingAmount > 0 ? (
+              <PaymentPromiseButton
+                tenantId={t.tenantId}
+                tenantName={t.tenantName}
+                promise={t.promise}
+              />
             ) : null}
             {sub && !suspended ? (
               <Button

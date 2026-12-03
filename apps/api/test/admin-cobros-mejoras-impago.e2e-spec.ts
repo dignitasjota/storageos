@@ -5,6 +5,7 @@ import request from 'supertest';
 import { PlatformDunningService } from '../src/modules/billing-saas/platform-dunning.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { PLATFORM_CREDITOR_ADDRESS, platformMandateBody } from './helpers/platform-sepa';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -368,6 +369,79 @@ describe('Cobros: mejoras del impago (e2e)', () => {
       expect(
         restored.body.templates.find((t: { kind: string }) => t.kind === 'reminder_1').custom,
       ).toBeNull();
+    });
+  });
+
+  describe('datos fiscales antes de pagar', () => {
+    it('la orden SEPA pide razón social, NIF y domicilio; «Pedir datos» con enfriamiento', async () => {
+      await http()
+        .put('/admin/platform-sepa/settings')
+        .set(auth())
+        .send({
+          creditorName: 'TrasterOS SL',
+          ...PLATFORM_CREDITOR_ADDRESS,
+          creditorId: 'ES98ZZZ12345678',
+          creditorIban: 'ES9121000418450200051332',
+          creditorBic: 'BBVAESMMXXX',
+          enabled: true,
+        })
+        .expect(200);
+      const owner = await registerVerifiedUser(app, 'mejfiscal');
+      const tenantAuth = { Authorization: `Bearer ${owner.accessToken}` };
+      const prev = process.env.E2E_SKIP_READINESS;
+      process.env.E2E_SKIP_READINESS = 'false';
+      try {
+        const blocked = await http()
+          .post('/settings/saas-billing/sepa-mandate')
+          .set(tenantAuth)
+          .send(platformMandateBody('ES9121000418450200051332', 'BBVAESMMXXX'));
+        expect(blocked.status).toBe(400);
+        expect(blocked.body.code).toBe('billing_details_required');
+        expect(blocked.body.details.missing).toEqual(expect.arrayContaining(['Razón social']));
+
+        // «Pedir datos» desde Facturas emitidas: correo y enfriamiento de 3 días.
+        const ask = await http()
+          .post(`/admin/platform-invoices/request-fiscal-data/${owner.tenantId}`)
+          .set(auth())
+          .expect(200);
+        expect(ask.body.recipients).toBeGreaterThanOrEqual(1);
+        expect(ask.body.missing).toEqual(expect.arrayContaining(['NIF']));
+        const mail = await db.platformEmailLog.findFirst({
+          where: { recipient: owner.email.toLowerCase(), kind: 'saas_invoice' },
+        });
+        expect(mail?.bodyText).toContain('/settings/saas-billing');
+        const again = await http()
+          .post(`/admin/platform-invoices/request-fiscal-data/${owner.tenantId}`)
+          .set(auth());
+        expect(again.status).toBe(409);
+        expect(again.body.code).toBe('fiscal_data_recently_requested');
+
+        // Los completa y ya puede firmar.
+        await http()
+          .post('/settings/saas-billing/billing-details')
+          .set(tenantAuth)
+          .send({
+            legalName: 'Trasteros Fiscal SL',
+            taxId: 'B12345674',
+            address: 'Calle Mayor 1',
+            city: 'Valencia',
+            postalCode: '46001',
+            country: 'ES',
+          })
+          .expect((r) => expect([200, 201]).toContain(r.status));
+        const signed = await http()
+          .post('/settings/saas-billing/sepa-mandate')
+          .set(tenantAuth)
+          .send(platformMandateBody('ES9121000418450200051332', 'BBVAESMMXXX'));
+        expect(signed.status).toBe(200);
+        const nothing = await http()
+          .post(`/admin/platform-invoices/request-fiscal-data/${owner.tenantId}`)
+          .set(auth());
+        expect(nothing.body.code).toBe('nothing_missing');
+      } finally {
+        process.env.E2E_SKIP_READINESS = prev;
+        await db.platformSepaSettings.deleteMany({});
+      }
     });
   });
 });

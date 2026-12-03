@@ -5,6 +5,8 @@ import { CreditCard, Loader2, Smartphone } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { useFiscalDataGate } from './fiscal-data-gate';
+
 import type { RedsysPayMethod } from '@storageos/shared';
 
 import { useConfirm } from '@/components/confirm-provider';
@@ -36,6 +38,7 @@ export function RedsysPaySection() {
   const options = useSaasRedsysOptions();
   const disable = useDisableSaasRedsysAutoCharge();
   const ask = useConfirm();
+  const gate = useFiscalDataGate();
   const qc = useQueryClient();
   const [busy, setBusy] = useState<RedsysPayMethod | null>(null);
   const [saveCard, setSaveCard] = useState(true);
@@ -62,16 +65,19 @@ export function RedsysPaySection() {
   const o = options.data;
   if (!o?.available) return null;
 
-  async function pay(method: RedsysPayMethod) {
+  async function payNow(method: RedsysPayMethod) {
     setBusy(method);
     try {
       const keepCard = method === 'card' && o!.cardOnFileAvailable && saveCard;
       submitRedsysForm(await fetchSaasRedsysRedirect(method, keepCard, payMonths));
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo abrir el pago');
       setBusy(null);
+      // Sin datos de facturación: se le piden y se sigue con el pago.
+      if (gate.handleError(err, () => payNow(method))) return;
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo abrir el pago');
     }
   }
+  const pay = (method: RedsysPayMethod) => gate.run(() => payNow(method));
 
   const maxMonths = Math.min(12, Math.max(1, o.maxMonths));
   const owed = Math.min(maxMonths, Math.max(1, o.monthsOwed));
@@ -89,6 +95,7 @@ export function RedsysPaySection() {
 
   return (
     <Card className={o.pastDue ? 'border-destructive/50' : undefined}>
+      {gate.dialog}
       <CardHeader>
         <CardTitle className="text-base">
           {o.autoCharge ? 'Cobro automático con tarjeta' : 'Pagar con tarjeta o Bizum'}

@@ -2530,6 +2530,7 @@ export function useRunDunning() {
       void qc.invalidateQueries({ queryKey: ['admin', 'tenants'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'tenants', 'at-risk'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'today'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'platform-dunning'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'billing', 'receivables'] });
     },
   });

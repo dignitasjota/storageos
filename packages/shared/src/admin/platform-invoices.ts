@@ -172,6 +172,8 @@ export interface PlatformUninvoicedPaymentDto {
   /** Motivo del último intento fallido (null = aún no se ha intentado). */
   error: string | null;
   failedAt: string | null;
+  /** Datos fiscales que le faltan al tenant («Pedir datos»); vacío = completos. */
+  fiscalMissing?: string[];
 }
 
 /** Abono pendiente: dinero devuelto cuya factura aún no tiene su rectificativa. */

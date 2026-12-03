@@ -149,6 +149,19 @@ export class PlatformPaymentPromisesService {
         message: `La promesa no puede ir más allá de ${PAYMENT_PROMISE_MAX_DAYS} días.`,
       });
     }
+    // Solo con algo que reclamar (la cuota o un extra vencidos): si no, la
+    // tarea diaria la cerraría como pagada al momento.
+    const sub = await this.admin.tenantSubscription.findUnique({
+      where: { tenantId },
+      include: DUE_SUBSCRIPTION_INCLUDE,
+    });
+    const due = sub ? (await computeDues(this.admin, [sub], now)).dues.get(tenantId) : undefined;
+    if (!due?.overdue && !due?.addons.some((a) => a.overdue)) {
+      throw new BadRequestException({
+        code: 'nothing_overdue',
+        message: 'No tiene cuotas ni extras vencidos: no hace falta una promesa de pago.',
+      });
+    }
     const author = superAdminId
       ? await this.admin.superAdmin.findUnique({
           where: { id: superAdminId },
@@ -222,7 +235,7 @@ export class PlatformPaymentPromisesService {
       try {
         const gone = !!p.tenant.deletedAt || p.tenant.status === 'cancelled';
         const due = dues.get(p.tenantId);
-        const owes = !!due?.overdue;
+        const owes = !!due?.overdue || !!due?.addons.some((a) => a.overdue);
         if (gone || !owes) {
           const { count } = await this.admin.platformPaymentPromise.updateMany({
             where: { id: p.id, endedAt: null },
@@ -238,14 +251,17 @@ export class PlatformPaymentPromisesService {
         });
         if (!count) continue;
         expired += 1;
-        const o = due!.overdue!;
+        const o = due!.overdue;
+        const owed =
+          (o ? (o.pendingAmount > 0 ? o.pendingAmount : o.amount) : 0) +
+          due!.addons.reduce((sum, a) => sum + (a.overdue?.amount ?? 0), 0);
         await this.admin.superAdminNotification.create({
           data: {
             type: 'platform_dunning.promise_expired',
             title: `${p.tenant.name} no ha pagado en la fecha prometida`,
             body:
               `Prometió pagar antes del ${formatDateLong(madridDayDate(dateColumnDay(p.until)))} ` +
-              `(${p.reason}). Debe ${formatEur(o.pendingAmount > 0 ? o.pendingAmount : o.amount)}; ` +
+              `(${p.reason}). Debe ${formatEur(owed)}; ` +
               'los recordatorios siguen desde donde iban.',
             link: `/admin/tenants/${p.tenantId}?tab=payments`,
           },
