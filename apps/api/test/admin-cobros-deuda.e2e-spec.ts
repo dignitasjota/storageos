@@ -172,7 +172,7 @@ describe('Cobros: deuda y ciclo únicos (e2e)', () => {
         .expect((r) => expect([200, 201]).toContain(r.status));
     }
     const payments = await db.tenantSubscriptionPayment.count({
-      where: { tenantId, description: 'Add-on: Seguros' },
+      where: { tenantId, description: 'Extra: Seguros' },
     });
     expect(payments).toBe(2);
   });
