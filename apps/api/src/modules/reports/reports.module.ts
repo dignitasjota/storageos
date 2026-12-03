@@ -4,6 +4,7 @@ import { WORKERS_ENABLED_IN_API } from '../../config/workers-enabled';
 import { TenantDataExportModule } from '../admin/tenant-data-export.module';
 import { AnalyticsModule } from '../analytics/analytics.module';
 import { AuthModule } from '../auth/auth.module';
+import { InsuranceModule } from '../insurance/insurance.module';
 import { OwnersModule } from '../owners/owners.module';
 
 import { AgingGenerator } from './generators/aging.generator';
@@ -11,6 +12,7 @@ import { AnalyticsMonthGenerator } from './generators/analytics-month.generator'
 import { CollectionsMonthGenerator } from './generators/collections-month.generator';
 import { ContractsActiveGenerator } from './generators/contracts-active.generator';
 import { EXTRA_REPORT_GENERATORS } from './generators/extra-reports.generators';
+import { INSURANCE_REPORT_GENERATORS } from './generators/insurance.generators';
 import { InvoicesPeriodGenerator } from './generators/invoices-period.generator';
 import { MoveOutsPeriodGenerator } from './generators/move-outs-period.generator';
 import { OccupancySnapshotGenerator } from './generators/occupancy-snapshot.generator';
@@ -34,6 +36,7 @@ const GENERATORS = [
   OwnerStatementGenerator,
   AnalyticsMonthGenerator,
   ...EXTRA_REPORT_GENERATORS,
+  ...INSURANCE_REPORT_GENERATORS,
 ];
 
 /**
@@ -42,7 +45,7 @@ const GENERATORS = [
  * para encolar nuevos runs y consultar progreso) sigue siempre activo.
  */
 @Module({
-  imports: [AuthModule, OwnersModule, AnalyticsModule, TenantDataExportModule],
+  imports: [AuthModule, OwnersModule, AnalyticsModule, TenantDataExportModule, InsuranceModule],
   controllers: [ReportsController, ReportFileDownloadController],
   providers: [
     ReportsService,

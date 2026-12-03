@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { AuthModule } from '../auth/auth.module';
 
+import { InsuranceReportsService } from './insurance-reports.service';
 import { InsuranceController } from './insurance.controller';
 import { InsuranceService } from './insurance.service';
 
@@ -13,7 +14,7 @@ import { InsuranceService } from './insurance.service';
 @Module({
   imports: [AuthModule],
   controllers: [InsuranceController],
-  providers: [InsuranceService],
-  exports: [InsuranceService],
+  providers: [InsuranceService, InsuranceReportsService],
+  exports: [InsuranceService, InsuranceReportsService],
 })
 export class InsuranceModule {}

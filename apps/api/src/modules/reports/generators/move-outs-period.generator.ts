@@ -29,7 +29,7 @@ export class MoveOutsPeriodGenerator implements ReportGenerator {
   readonly code = 'move_outs_period';
   readonly name = 'Bajas del periodo';
   readonly description =
-    'Inquilinos que se fueron entre dos fechas: trastero, local, cuánto tiempo estuvieron y la cuota que pagaban.';
+    'Inquilinos que se fueron entre dos fechas: cuándo avisaron, trastero, local, cuánto tiempo estuvieron y la cuota que pagaban.';
   readonly formats = ['pdf', 'xlsx'] as const as ('pdf' | 'xlsx')[];
   readonly requires = ['contracts:read'] as const as ['contracts:read'];
   readonly byFacility = true;
@@ -68,6 +68,7 @@ export class MoveOutsPeriodGenerator implements ReportGenerator {
             ...LIFECYCLE_SELECT,
             ...MONTHLY_FEE_SELECT,
             contractNumber: true,
+            noticeReceivedOn: true,
             customer: { select: CUSTOMER_NAME_SELECT },
             unit: { select: { code: true, facility: { select: { name: true } } } },
           },
@@ -88,6 +89,8 @@ export class MoveOutsPeriodGenerator implements ReportGenerator {
         lostCents += fee;
         return {
           date: dayLabel(zonedDayKey(life!.end!, ctx.timezone)),
+          // Día en que avisó (el preaviso cuenta desde él); vacío si no consta.
+          notice: c.noticeReceivedOn ? dayLabel(c.noticeReceivedOn) : '',
           contract: c.contractNumber,
           customer: customerDisplay(c.customer),
           unit: c.unit.code,
@@ -105,6 +108,7 @@ export class MoveOutsPeriodGenerator implements ReportGenerator {
       timezone: ctx.timezone,
       columns: [
         { key: 'date', label: 'Fecha', width: 12 },
+        { key: 'notice', label: 'Aviso', width: 12 },
         { key: 'contract', label: 'Contrato', width: 16 },
         { key: 'customer', label: 'Inquilino', width: 26 },
         { key: 'unit', label: 'Trastero', width: 10 },
