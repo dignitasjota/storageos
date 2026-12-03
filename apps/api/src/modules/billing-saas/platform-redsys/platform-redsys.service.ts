@@ -19,6 +19,7 @@ import { BillingSaasService } from '../billing-saas.service';
 import { chargeForPeriods, type SubscriptionDue } from '../platform-due';
 import { SaasAddonsService } from '../saas-addons.service';
 import { subscriptionDueOf } from '../subscription-due.loader';
+import { assertTenantFiscalData } from '../tenant-fiscal-data';
 
 import type { Env } from '../../../config/env.schema';
 import type {
@@ -255,6 +256,8 @@ export class PlatformRedsysService {
         message: 'El pago con Bizum no está activo',
       });
     }
+    // Sin razón social, NIF válido y domicilio, la factura saldría sin ellos.
+    await assertTenantFiscalData(this.admin, tenantId);
     // Un plan por trastero se paga mes a mes (los trasteros cambian): como
     // mucho, lo que debe.
     const perUnit = await this.admin.tenantSubscription.findFirst({

@@ -10,6 +10,7 @@ import type { AdminCancelledDebtorDto, AdminReceivableDto } from '@storageos/sha
 
 import { AddManualPaymentDialog } from '@/app/admin/tenants/[id]/saas-payments-card';
 import { AdminError } from '@/components/admin/admin-error';
+import { PaymentPromiseButton } from '@/components/admin/payment-promise';
 import { useConfirm } from '@/components/confirm-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -463,6 +464,14 @@ function ReceivableRow({ item: i }: { item: AdminReceivableDto }) {
             >
               Enviar recordatorio
             </Button>
+          )}
+          {i.kind === 'subscription' && (
+            // Promesa de pago (área impago): «no reclamar hasta el día X».
+            <PaymentPromiseButton
+              tenantId={i.tenantId}
+              tenantName={i.tenantName}
+              promise={i.promise ?? null}
+            />
           )}
           {i.kind === 'subscription' && i.tenantStatus !== 'suspended' && (
             <Button

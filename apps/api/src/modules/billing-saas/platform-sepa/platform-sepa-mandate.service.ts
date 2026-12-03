@@ -18,6 +18,7 @@ import {
 } from '../../../common/sepa-mandate/sepa-mandate-html';
 import { SepaMandatePdfService } from '../../../common/sepa-mandate/sepa-mandate-pdf.service';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
+import { assertTenantFiscalData } from '../tenant-fiscal-data';
 
 import type { PlatformSepaMandate } from '@storageos/database';
 
@@ -155,6 +156,8 @@ export class PlatformSepaMandateService {
         message: 'La domiciliación de la suscripción aún no está disponible.',
       });
     }
+    // Sin razón social, NIF válido y domicilio, la factura saldría sin ellos.
+    await assertTenantFiscalData(this.admin, tenantId);
     const reference = `MND-${rand(12)}`;
     const now = new Date();
     const date = new Intl.DateTimeFormat('es-ES', {

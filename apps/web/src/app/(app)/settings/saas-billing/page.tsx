@@ -9,6 +9,7 @@ import { toast } from 'sonner';
 
 import { BillingDetailsSection } from './billing-details-section';
 import { CancelRequestSection } from './cancel-request-section';
+import { useFiscalDataGate } from './fiscal-data-gate';
 import { RedsysPaySection } from './redsys-pay-section';
 import { SepaMandateSection } from './sepa-mandate-section';
 
@@ -66,6 +67,7 @@ export default function SaasBillingPage() {
   const subscription = useSaasSubscription();
   const plans = useSubscriptionPlans();
   const checkout = useCreateCheckoutSession();
+  const gate = useFiscalDataGate();
   const portal = useCreatePortalSession();
   const changePlan = useChangePlan();
   const selfAddons = useSelfAddons();
@@ -177,6 +179,11 @@ export default function SaasBillingPage() {
   }
 
   async function onCheckout(planId: string) {
+    // Antes de pagar, los datos de facturación (van en la factura).
+    await gate.run(() => checkoutNow(planId));
+  }
+
+  async function checkoutNow(planId: string) {
     setPendingPlanId(planId);
     try {
       const session = await checkout.mutateAsync({
@@ -188,9 +195,10 @@ export default function SaasBillingPage() {
       });
       window.location.href = session.url;
     } catch (err) {
+      setPendingPlanId(null);
+      if (gate.handleError(err, () => checkoutNow(planId))) return;
       if (err instanceof ApiError) toast.error(err.body.message);
       else toast.error('Error iniciando el checkout.');
-      setPendingPlanId(null);
     }
   }
 
@@ -576,6 +584,7 @@ export default function SaasBillingPage() {
       </section>
 
       <BillingDetailsSection />
+      {gate.dialog}
       {!exempt && (
         <SepaMandateSection
           billingMode={sub.billingMode}

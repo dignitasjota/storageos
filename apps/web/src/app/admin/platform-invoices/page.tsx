@@ -35,6 +35,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { useRequestFiscalData } from '@/lib/admin/dunning-hooks';
 import {
   fetchPlatformInvoicePdf,
   useAdminPlatformInvoices,
@@ -414,6 +415,7 @@ function ReviewCard({ canEdit }: { canEdit: boolean }) {
   const issue = useIssuePlatformInvoice();
   const retry = useRetryPlatformCredit();
   const pdfs = useGenerateMissingPlatformPdfs();
+  const askData = useRequestFiscalData();
   const data = review.data;
   if (!data) return null;
   const empty =
@@ -458,7 +460,31 @@ function ReviewCard({ canEdit }: { canEdit: boolean }) {
                     <p className="text-xs text-amber-700 dark:text-amber-400">
                       {u.error ?? 'Sin intentar (la facturación no estaba activada al cobrarlo)'}
                     </p>
+                    {(u.fiscalMissing?.length ?? 0) > 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        Le faltan: {u.fiscalMissing!.join(', ')}.
+                      </p>
+                    )}
                   </div>
+                  {canEdit && (u.fiscalMissing?.length ?? 0) > 0 && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={askData.isPending}
+                      onClick={async () => {
+                        try {
+                          const r = await askData.mutateAsync(u.tenantId);
+                          toast.success(
+                            `Datos pedidos por correo a ${r.recipients} ${r.recipients === 1 ? 'dirección' : 'direcciones'}.`,
+                          );
+                        } catch (err) {
+                          toast.error(errMsg(err, 'No se pudieron pedir los datos.'));
+                        }
+                      }}
+                    >
+                      Pedir datos
+                    </Button>
+                  )}
                   {canEdit && (
                     <Button
                       size="sm"

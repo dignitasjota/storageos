@@ -31,8 +31,12 @@ type Form = {
  */
 export function BillingDetailsSection({
   variant = 'subscription',
+  onSaved,
 }: {
-  variant?: 'subscription' | 'company';
+  /** `gate`: dentro del aviso «Antes de pagar» (sin título de sección). */
+  variant?: 'subscription' | 'company' | 'gate';
+  /** Tras guardar, con lo que aún falte (vacío = completos). */
+  onSaved?: (missing: string[]) => void;
 }) {
   const { data, isError, refetch } = useSaasBillingDetails();
   const update = useUpdateSaasBillingDetails();
@@ -61,7 +65,7 @@ export function BillingDetailsSection({
   async function onSave() {
     if (!form) return;
     try {
-      await update.mutateAsync({
+      const saved = await update.mutateAsync({
         legalName: form.legalName,
         taxId: form.taxId,
         address: form.address,
@@ -71,13 +75,17 @@ export function BillingDetailsSection({
         billingEmail: form.billingEmail,
       });
       toast.success('Datos de facturación guardados.');
+      onSaved?.(saved.missing);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudieron guardar.');
     }
   }
 
   return (
-    <section className="space-y-3">
+    <section
+      className="space-y-3"
+      id={variant === 'subscription' ? 'datos-facturacion' : undefined}
+    >
       {variant === 'subscription' && (
         <h2 className="text-lg font-semibold">Datos de facturación</h2>
       )}
@@ -87,9 +95,11 @@ export function BillingDetailsSection({
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-sm text-muted-foreground">
-            {variant === 'company'
-              ? 'Salen como emisor en las facturas a tus inquilinos, en tus textos legales y en las facturas de tu suscripción a TrasterOS. La razón social, el NIF y el domicilio fiscal son obligatorios en una factura.'
-              : 'Aparecen en las facturas de tu suscripción a TrasterOS y como emisor en las facturas a tus inquilinos. La razón social, el NIF y el domicilio fiscal son obligatorios para que la factura sea completa (y deducible).'}
+            {variant === 'gate'
+              ? 'Antes de pagar necesitamos la razón social, el NIF y el domicilio fiscal de tu empresa: van en la factura de tu suscripción.'
+              : variant === 'company'
+                ? 'Salen como emisor en las facturas a tus inquilinos, en tus textos legales y en las facturas de tu suscripción a TrasterOS. La razón social, el NIF y el domicilio fiscal son obligatorios en una factura.'
+                : 'Aparecen en las facturas de tu suscripción a TrasterOS y como emisor en las facturas a tus inquilinos. La razón social, el NIF y el domicilio fiscal son obligatorios para que la factura sea completa (y deducible).'}
           </p>
           {data.missing.length > 0 && (
             <p className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">

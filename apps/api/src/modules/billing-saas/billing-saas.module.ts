@@ -16,6 +16,7 @@ import { BillingSaasService } from './billing-saas.service';
 import { BillingStatusController } from './billing-status.controller';
 import { CatalogPriceHistoryService } from './catalog-price-history.service';
 import { ExtraUnitsCron } from './extra-units.cron';
+import { FiscalDataRequestService } from './fiscal-data-request.service';
 import { PlatformCouponsController } from './platform-coupons.controller';
 import { PlatformCouponsService } from './platform-coupons.service';
 import { PlatformDunningHistoryService } from './platform-dunning-history.service';
@@ -112,6 +113,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     PlatformDunningService,
     PlatformPaymentPromisesService,
     PlatformDunningHistoryService,
+    FiscalDataRequestService,
     PlatformDunningCron,
     PlatformInvoicesRepairCron,
     ExtraUnitsCron,

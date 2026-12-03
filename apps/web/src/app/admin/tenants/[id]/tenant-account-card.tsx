@@ -6,6 +6,7 @@ import { useState } from 'react';
 import type { AdminAccountEventDto, AdminScheduledChargeDto } from '@storageos/shared';
 
 import { AdminError } from '@/components/admin/admin-error';
+import { PaymentPromiseBadge, PaymentPromiseButton } from '@/components/admin/payment-promise';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useAdminTenantAccount } from '@/lib/admin/hooks';
@@ -128,6 +129,11 @@ export function TenantAccountCard({ tenantId }: { tenantId: string }) {
                     El escalado automático está apagado (Cobros → Recordatorios de impago).
                   </p>
                 )}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {a.promise && <PaymentPromiseBadge promise={a.promise} />}
+                  <PaymentPromiseButton tenantId={tenantId} promise={a.promise ?? null} />
+                </div>
+                {a.promise && <p className="text-xs text-muted-foreground">{a.promise.reason}</p>}
               </div>
             </div>
           </div>
