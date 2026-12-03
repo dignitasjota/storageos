@@ -7,6 +7,7 @@ import { RedsysSettingsService } from './redsys-settings.service';
 import {
   encodeMerchantParameters,
   generateRedsysOrder,
+  isApprovedDsResponse,
   REDSYS_REST_ENDPOINTS,
   REDSYS_SIGNATURE_VERSION,
   signRequest,
@@ -328,8 +329,7 @@ export class RedsysChargeService {
       };
     }
     const dsResponse = response.Ds_Response ?? response.DS_RESPONSE ?? '';
-    const code = Number(dsResponse);
-    const approved = Number.isFinite(code) && code >= 0 && code <= 99;
+    const approved = isApprovedDsResponse(dsResponse);
     return this.resolve(
       order,
       approved,

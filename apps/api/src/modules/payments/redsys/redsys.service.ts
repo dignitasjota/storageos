@@ -29,6 +29,7 @@ import {
   decodeMerchantParameters,
   encodeMerchantParameters,
   generateRedsysOrder,
+  isApprovedDsResponse,
   REDSYS_ENDPOINTS,
   REDSYS_SIGNATURE_VERSION,
   signRequest,
@@ -435,8 +436,7 @@ export class RedsysService {
     }
 
     const dsResponse = params.Ds_Response ?? params.DS_RESPONSE ?? '';
-    const code = Number(dsResponse);
-    const approved = Number.isFinite(code) && code >= 0 && code <= 99;
+    const approved = isApprovedDsResponse(dsResponse);
 
     // Transición ATÓMICA: `updateMany` condicionado a `status: 'pending'` → solo
     // la PRIMERA notificación cambia el estado (count 1) y procede al cobro; una
