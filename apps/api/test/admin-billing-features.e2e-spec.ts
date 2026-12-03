@@ -186,6 +186,9 @@ describe('Admin: mejoras de Cobros (e2e)', () => {
   });
 
   it('el calendario enseña el reintento de un cobro con tarjeta rechazado', async () => {
+    // El cobro automático solo pasa con el TPV activo y el pago por referencia.
+    await db.platformRedsysSettings.deleteMany({});
+    await db.platformRedsysSettings.create({ data: { enabled: true, cardOnFileEnabled: true } });
     const owner = await registerVerifiedUser(app, 'billfeatretry');
     await db.tenant.update({ where: { id: owner.tenantId }, data: { status: 'active' } });
     const end = new Date(Date.now() - DAY);
@@ -209,8 +212,14 @@ describe('Admin: mejoras de Cobros (e2e)', () => {
     const cal = await http().get('/admin/billing/calendar?days=30').set(auth()).expect(200);
     const retry = (
       cal.body.charges as { tenantId: string; state: string; attempt?: number }[]
-    ).find((c) => c.tenantId === owner.tenantId);
+    ).find((c) => c.tenantId === owner.tenantId && c.state === 'retry');
     expect(retry).toMatchObject({ state: 'retry', attempt: 2 });
+    // El intento rechazado sale también, en lo pasado, como «Fallido».
+    expect(
+      (cal.body.charges as { tenantId: string; state: string }[]).some(
+        (c) => c.tenantId === owner.tenantId && c.state === 'failed',
+      ),
+    ).toBe(true);
   });
 
   it('la remesa SEPA se prepara sola y avisa si queda sin confirmar', async () => {

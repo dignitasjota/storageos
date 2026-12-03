@@ -27,7 +27,12 @@ export function ForecastCard() {
         <CardTitle className="text-base">Previsión de cobros</CardTitle>
         <p className="text-xs text-muted-foreground">
           Cuotas y extras que vencen en los próximos 90 días según cómo paga cada tenant
-          {d ? (d.pricesIncludeVat ? ' (IVA incluido)' : ' (más IVA)') : ''}.
+          {d ? ` (importes ${d.pricesIncludeVat ? 'con IVA incluido' : 'con IVA'})` : ''}. Los
+          «Próximos 30 días» son el «Previsto 30 días» del{' '}
+          <Link href="/admin/billing-calendar" className="underline">
+            calendario de cobros
+          </Link>
+          .
         </p>
       </CardHeader>
       <CardContent>
@@ -71,7 +76,7 @@ export function ForecastCard() {
                   {formatEur(d.overdue.total)}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {plural(d.overdue.count, 'cobro', 'cobros')}
+                  {plural(d.overdue.count, 'tenant', 'tenants')} · como en Cobros pendientes
                 </p>
               </Link>
               <div className="rounded-lg border p-3">
@@ -79,6 +84,10 @@ export function ForecastCard() {
                 <p className="font-semibold tabular-nums">{formatEur(d.inSepaRemittance.total)}</p>
                 <p className="text-xs text-muted-foreground">
                   {plural(d.inSepaRemittance.count, 'adeudo', 'adeudos')} por confirmar
+                  {d.redsysCharging && d.redsysCharging.count > 0
+                    ? ` · ${formatEur(d.redsysCharging.total)} con tarjeta sin respuesta`
+                    : ''}
+                  . No cuenta en los tramos.
                 </p>
               </div>
               <div className="rounded-lg border p-3">

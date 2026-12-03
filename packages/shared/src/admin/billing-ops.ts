@@ -174,6 +174,56 @@ export interface AdminReceivablesDto {
   cancelledDebtTotal: number;
 }
 
+/**
+ * Estado de un cargo del calendario:
+ *  - Lo que se espera cobrar: `scheduled` (cuota o extra en su fecha),
+ *    `trial_end` (fin de una prueba que ya domicilió o guardó la tarjeta) y
+ *    `pending_remittance` (domiciliada con el mandato firmado; falta preparar la
+ *    remesa de ese periodo).
+ *  - Cobrándose: `in_remittance` (adeudo en una remesa sin confirmar, en la fecha
+ *    de cargo de la remesa) y `charging` (cobro con la tarjeta guardada sin
+ *    respuesta).
+ *  - Vencido: `overdue` (impago) y `retry` (cobro automático con la tarjeta
+ *    guardada, el día en que lo hará la tarea diaria).
+ *  - Aviso: `cancelling` (baja prevista: no se le cobrará más; no suma).
+ *  - Pasado: `paid`, `refunded` (devolución o contracargo de un pago), `failed`
+ *    y `bounced` (adeudo SEPA devuelto).
+ */
+export type AdminCalendarChargeState =
+  | 'scheduled'
+  | 'trial_end'
+  | 'pending_remittance'
+  | 'in_remittance'
+  | 'charging'
+  | 'retry'
+  | 'overdue'
+  | 'cancelling'
+  | 'paid'
+  | 'refunded'
+  | 'failed'
+  | 'bounced';
+
+/** En qué total cuenta cada estado del calendario. */
+export type AdminCalendarChargeGroup = 'expected' | 'collecting' | 'overdue' | 'info' | 'past';
+
+export const ADMIN_CALENDAR_STATE_GROUP: Record<
+  AdminCalendarChargeState,
+  AdminCalendarChargeGroup
+> = {
+  scheduled: 'expected',
+  trial_end: 'expected',
+  pending_remittance: 'expected',
+  in_remittance: 'collecting',
+  charging: 'collecting',
+  retry: 'overdue',
+  overdue: 'overdue',
+  cancelling: 'info',
+  paid: 'past',
+  refunded: 'past',
+  failed: 'past',
+  bounced: 'past',
+};
+
 /** Un cargo del calendario (`GET /admin/billing/calendar`). */
 export interface AdminCalendarChargeDto {
   date: string;
@@ -181,11 +231,29 @@ export interface AdminCalendarChargeDto {
   tenantName: string;
   method: AdminChargeMethod;
   concept: string;
+  /** Con IVA. En `refunded` y `bounced`, lo devuelto; en `cancelling`, la cuota que ya no se cobrará. */
   amount: number;
-  /** Futuro: previsto o reintento de un cobro con tarjeta rechazado. Pasado: cobrado, fallido o devuelto. */
-  state: 'scheduled' | 'retry' | 'paid' | 'failed' | 'bounced';
+  state: AdminCalendarChargeState;
   /** Reintentos: número del intento (de 3). */
   attempt?: number;
+  /** Cuotas o meses que suma la fila (vencidos). */
+  periods?: number;
+  /** Aclaración: desde cuándo se debe, la remesa, el motivo del rechazo… */
+  detail?: string;
+}
+
+/** Totales del calendario (con IVA). */
+export interface AdminBillingCalendarTotalsDto {
+  /** Lo que se espera cobrar en el periodo futuro (previsto, fin de prueba y pendiente de remesa). */
+  expected: number;
+  /** En una remesa SEPA sin confirmar o en un cobro con tarjeta sin respuesta. */
+  collecting: number;
+  /** Vencido sin cobrar: lo mismo que el total de «Cobros pendientes». */
+  overdue: number;
+  /** Cobrado en los días pasados, menos lo devuelto en ellos. */
+  collected: number;
+  /** Devuelto (reembolsos, contracargos y adeudos devueltos) en los días pasados. */
+  refunded: number;
 }
 
 export interface AdminBillingCalendarDto {
@@ -193,6 +261,7 @@ export interface AdminBillingCalendarDto {
   to: string;
   pricesIncludeVat: boolean;
   charges: AdminCalendarChargeDto[];
-  /** Totales previstos por método en el periodo futuro. */
+  /** Lo que se espera cobrar en el periodo futuro, por forma de cobro. */
   scheduledByMethod: Record<AdminChargeMethod, number>;
+  totals: AdminBillingCalendarTotalsDto;
 }
