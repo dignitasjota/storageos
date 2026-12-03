@@ -1091,12 +1091,25 @@ export class BillingSaasService {
     // el tenant pasa a `active`: sale del dunning (`suspended`) Y del periodo de
     // prueba (`trial`) — al pagar de verdad ya no es un trial.
     if (newStatus === 'active') {
-      await this.admin.tenant.updateMany({
+      const leftTrial = await this.admin.tenant.updateMany({
         where: { id: tenantId, status: 'trial' },
         // Sin la fecha de fin de prueba: «Reactivar» la usa para decidir si
         // vuelve a prueba, y un tenant que ya pagó no vuelve a ella.
         data: { status: 'active', trialEndsAt: null },
       });
+      // Los extras a mano contratados en la prueba empiezan a cobrarse con el plan.
+      if (leftTrial.count > 0) {
+        await this.admin.tenantSubscriptionAddon.updateMany({
+          where: {
+            tenantId,
+            billingMode: { not: 'stripe' },
+            suspendedAt: null,
+            nextChargeAt: null,
+            addon: { isSystem: false },
+          },
+          data: { nextChargeAt: periodStart },
+        });
+      }
       // Solo levanta la suspensión por impago; una suspensión a mano por otro
       // motivo la quita el super admin.
       await this.admin.tenant.updateMany({

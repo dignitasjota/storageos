@@ -9,9 +9,19 @@ import { AdminError } from '@/components/admin/admin-error';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useAdminTenantAccount } from '@/lib/admin/hooks';
+import { formatEur } from '@/lib/format';
 
-const eur = (n: number) => n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
-const day = (iso: string) => new Date(iso).toLocaleDateString('es-ES');
+const eur = (n: number) => formatEur(n);
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid' });
+
+const COLLECTING: Record<string, string> = {
+  sepa_bank: 'Hay un adeudo SEPA en el banco: no se le recuerda ni suspende mientras tanto.',
+  sepa_awaiting_remittance:
+    'Domiciliada con el mandato firmado y la remesa de este periodo sin presentar: no es impago.',
+  redsys_charging: 'Hay un cobro con su tarjeta guardada sin respuesta del banco.',
+  redsys_retrying: 'Su tarjeta guardada aún tiene reintentos del cobro automático.',
+};
 
 const METHOD: Record<string, string> = {
   stripe: 'Stripe',
@@ -61,6 +71,17 @@ export function TenantAccountCard({ tenantId }: { tenantId: string }) {
       <CardContent className="space-y-4 text-sm">
         {a.billingExempt ? (
           <p className="text-muted-foreground">Cuenta exenta: no se le cobra nada.</p>
+        ) : a.cancelledDebt ? (
+          <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3">
+            <p className="font-medium text-destructive">
+              Se dio de baja debiendo {eur(a.cancelledDebt.amount)} ({a.cancelledDebt.periods}{' '}
+              {a.cancelledDebt.periods === 1 ? 'cuota' : 'cuotas'} desde el{' '}
+              {day(a.cancelledDebt.since)}).
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Queda anotada en Cobros pendientes → Bajas con deuda; ya no se le reclama solo.
+            </p>
+          </div>
         ) : a.overdue ? (
           <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3">
             <div className="flex items-start gap-2">
@@ -72,13 +93,19 @@ export function TenantAccountCard({ tenantId }: { tenantId: string }) {
                 </p>
                 {a.overdue.periods > 1 && (
                   <p className="text-xs">
-                    {a.overdue.periods} cuotas de {eur(a.overdue.periodAmount)} sin pagar.
+                    {a.overdue.periods} cuotas{a.overdue.periodMonths > 1 ? ' anuales' : ''} sin
+                    pagar:{' '}
+                    {a.overdue.installments
+                      .map((i) => `${day(i.date)} (${eur(i.amount)})`)
+                      .join(', ')}
+                    .
                   </p>
                 )}
-                {a.overdue.sepaInProgress && (
-                  <p className="text-xs">
-                    Hay un adeudo SEPA en el banco: no se le recuerda ni suspende mientras tanto.
-                  </p>
+                {a.overdue.collecting && (
+                  <p className="text-xs">{COLLECTING[a.overdue.collecting]}</p>
+                )}
+                {a.overdue.coupon && (
+                  <p className="text-xs">Con el cupón {a.overdue.coupon.code}.</p>
                 )}
                 {a.overdue.sepaBounced && (
                   <p className="text-xs">El último adeudo SEPA se devolvió.</p>
@@ -98,15 +125,28 @@ export function TenantAccountCard({ tenantId }: { tenantId: string }) {
                   </ol>
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    El escalado automático está apagado (Facturación → Dunning SaaS).
+                    El escalado automático está apagado (Cobros → Recordatorios de impago).
                   </p>
                 )}
               </div>
             </div>
           </div>
+        ) : a.subscriptionStatus === 'expired' ? (
+          <p className="flex items-center gap-2 text-amber-700 dark:text-amber-400">
+            <AlertTriangle className="size-4" /> En solo lectura: la prueba (o su suscripción de
+            Stripe) terminó sin pagar. Al pagar, el periodo empieza ese día.
+          </p>
+        ) : a.tenantStatus === 'trial' ? (
+          <p className="text-muted-foreground">En prueba: aún no se le cobra.</p>
         ) : (
           <p className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
             <CheckCircle2 className="size-4" /> Al día
+          </p>
+        )}
+        {a.cancelAt && (
+          <p className="text-xs text-muted-foreground">
+            Tiene la baja pedida o programada para el {day(a.cancelAt)}: no se le cobra la siguiente
+            cuota.
           </p>
         )}
 
@@ -119,7 +159,11 @@ export function TenantAccountCard({ tenantId }: { tenantId: string }) {
                 ? 'En prueba: aún no se le cobra.'
                 : a.billingExempt
                   ? 'Exenta.'
-                  : 'Sin cargos previstos.'
+                  : a.cancelAt
+                    ? 'Se da de baja: no hay más cargos.'
+                    : a.subscriptionStatus === 'expired'
+                      ? 'En solo lectura: hasta que pague.'
+                      : 'Sin cargos previstos.'
             }
             vat={vat}
             cycle={a.cycle}
@@ -135,6 +179,12 @@ export function TenantAccountCard({ tenantId }: { tenantId: string }) {
                     <span>
                       {c.lines[0]?.label}{' '}
                       <span className="text-xs text-muted-foreground">· {day(c.date)}</span>
+                      {c.overduePeriods ? (
+                        <span className="block text-xs text-destructive">
+                          {c.overduePeriods} {c.overduePeriods === 1 ? 'mes' : 'meses'} sin cobrar (
+                          {eur(c.overdueAmount ?? 0)})
+                        </span>
+                      ) : null}
                     </span>
                     <span className="tabular-nums">{eur(c.total)}</span>
                   </li>
