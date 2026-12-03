@@ -104,6 +104,7 @@ const COLLECTING: Record<string, string> = {
   sepa_bank: 'Adeudo SEPA en el banco',
   sepa_awaiting_remittance: 'Esperando remesa SEPA',
   redsys_charging: 'Cobrándose con tarjeta',
+  redsys_unanswered: 'Cobro sin respuesta',
   redsys_retrying: 'Reintentando con tarjeta',
 };
 
@@ -120,7 +121,9 @@ function collectingText(i: AdminReceivableDto): string | null {
     case 'sepa_awaiting_remittance':
       return 'Domiciliada con el mandato firmado: falta presentar la remesa de este periodo (no es impago).';
     case 'redsys_charging':
-      return 'Cobro con la tarjeta guardada sin respuesta del banco.';
+      return 'Cobro con la tarjeta guardada esperando la respuesta del banco.';
+    case 'redsys_unanswered':
+      return 'Cobro con la tarjeta guardada sin respuesta del banco desde hace más de 48 h: compruébalo en el panel del banco y resuélvelo en «Hoy» (no cuenta como impago).';
     case 'redsys_retrying': {
       const o = i.overdue;
       const attempts = o.redsysAttempts ?? 0;
@@ -530,7 +533,11 @@ function TenantRow({ row: t }: { row: AdminReceivableTenantDto }) {
                   Sin mandato SEPA
                 </Badge>
               ) : null}
-              {t.collecting && t.collecting !== 'redsys_retrying' ? (
+              {t.collecting === 'redsys_unanswered' ? (
+                <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100 dark:bg-amber-950 dark:text-amber-300">
+                  Cobro sin respuesta · resuélvelo en «Hoy»
+                </Badge>
+              ) : t.collecting && t.collecting !== 'redsys_retrying' ? (
                 <Badge variant="secondary">Cobro en curso · {COLLECTING[t.collecting]}</Badge>
               ) : null}
             </div>

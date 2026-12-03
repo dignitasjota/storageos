@@ -3623,6 +3623,48 @@ export function useUpdatePlatformRedsysSettings() {
   });
 }
 
+/**
+ * Cobro automático sin respuesta del banco: «Se cobró» (registra el pago) o
+ * «No se cobró» (queda listo para el reintento).
+ */
+export function useResolveRedsysCharge() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { order: string; charged: boolean }) =>
+      adminApiFetch<{ order: string; status: string; paymentId: string | null }>(
+        `/admin/platform-redsys/orders/${encodeURIComponent(args.order)}/resolve`,
+        { method: 'POST', json: { charged: args.charged } },
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'today'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenants'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'billing'] });
+    },
+  });
+}
+
+/** Registra la devolución (o el contracargo) de un pago con tarjeta del TPV. */
+export function useRecordRedsysRefund(tenantId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { paymentId: string; reason: string; amount?: number }) =>
+      adminApiFetch<TenantSubscriptionPaymentDto>(
+        `/admin/platform-redsys/tenants/${tenantId}/payments/${args.paymentId}/refund`,
+        {
+          method: 'POST',
+          json: {
+            reason: args.reason,
+            ...(args.amount !== undefined ? { amount: args.amount } : {}),
+          },
+        },
+      ),
+    onSuccess: () => {
+      invalidateTenant(qc, tenantId);
+      void qc.invalidateQueries({ queryKey: ['admin', 'billing'] });
+    },
+  });
+}
+
 // ── Blog de TrasterOS ────────────────────────────────────────────────────────
 
 const PLATFORM_BLOG_KEY = ['admin', 'platform', 'blog'] as const;

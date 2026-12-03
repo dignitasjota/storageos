@@ -168,7 +168,7 @@ export default function SaasBillingPage() {
     sub.billingMode === 'sepa'
       ? 'Tu cuota se cobra por domiciliación SEPA en tu cuenta (más abajo, en «Domiciliación SEPA»).'
       : sub.billingMode === 'redsys'
-        ? 'Tu cuota se cobra sola con tu tarjeta guardada (más arriba, en «Cobro automático con tarjeta»).'
+        ? 'Tu cuota se cobra sola con tu tarjeta guardada (más abajo, en «Cobro automático con tarjeta»).'
         : canSubscribe
           ? 'Aún no tienes método de pago. Elige un plan abajo para suscribirte, o paga con tarjeta o domiciliación más abajo.'
           : 'Pagas tu cuota a mano (tarjeta o transferencia). Para cambiar de forma de pago, escríbenos desde Soporte.';
