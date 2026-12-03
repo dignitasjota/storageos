@@ -232,6 +232,7 @@ const KEPT_ON_ANONYMIZE = [
   'facility_documents',
   'facility_slug_redirects',
   'faq_entries',
+  'import_column_mappings',
   'insurance_plans',
   'invoice_saved_views',
   'legal_doc_versions',
