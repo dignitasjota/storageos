@@ -50,6 +50,7 @@ export class DunningRestartService {
       select: {
         status: true,
         kind: true,
+        dunningPaused: true,
         total: true,
         invoiceNumber: true,
         lateFeeForInvoiceId: true,
@@ -69,11 +70,23 @@ export class DunningRestartService {
     });
     // Solo una factura que vuelve a deber (vencida). Si aún no ha vencido, el
     // cron la marcará vencida a su fecha y programará el calendario normal.
-    if (!invoice || invoice.status !== 'overdue' || invoice.kind !== 'invoice') return 0;
+    // Facturas y saldos del sistema anterior con los recordatorios activos.
+    if (
+      !invoice ||
+      invoice.status !== 'overdue' ||
+      (invoice.kind !== 'invoice' && invoice.kind !== 'legacy_balance') ||
+      invoice.dunningPaused
+    ) {
+      return 0;
+    }
     if (Number(invoice.total) <= 0) return 0;
 
     const calendar = dunningCalendar(
-      { enabled: invoice.tenant.lateFeeEnabled, graceDays: invoice.tenant.lateFeeGraceDays },
+      {
+        // Un saldo del sistema anterior no lleva recargo (no es factura nuestra).
+        enabled: invoice.tenant.lateFeeEnabled && invoice.kind !== 'legacy_balance',
+        graceDays: invoice.tenant.lateFeeGraceDays,
+      },
       { mode: invoice.tenant.accessCutMode, days: invoice.tenant.accessCutDays },
       // El aviso legal en los días del negocio (antes, siempre 30).
       invoice.tenant.collectionsOpenAfterDays,

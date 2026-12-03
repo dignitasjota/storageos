@@ -29,6 +29,7 @@ import {
 import { claimDailyCronRun } from '../../common/cron-claim';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { formatDateLong, formatEur, todayInTimezone, zonedDayStart } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { toCents } from '../../common/money';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
 import { tenantHasFeature } from '../../common/tenant-features';
@@ -702,7 +703,7 @@ export class CollectionsExtrasService {
           where: {
             tenantId,
             contractId: row.contractId,
-            kind: 'invoice',
+            kind: RECEIVABLE_KIND,
             deletedAt: null,
             OR: [{ status: 'overdue' }, { status: 'issued', dueDate: { lt: today } }],
           },

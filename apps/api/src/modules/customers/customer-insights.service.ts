@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import { type FacilityScope, invoiceFacilityWhere } from '../../common/facility-scope';
 import { todayInTimezone } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { resolveAnalyticsScope } from '../analytics/analytics-scope';
 import { InsightsService } from '../analytics/insights.service';
 import { PrismaService } from '../database/prisma.service';
@@ -51,7 +52,7 @@ export class CustomerInsightsService {
           where: {
             customerId,
             deletedAt: null,
-            kind: 'invoice',
+            kind: RECEIVABLE_KIND,
             status: { in: ['issued', 'overdue', 'paid'] },
             dueDate: { gte: since, not: null },
             ...inScope,

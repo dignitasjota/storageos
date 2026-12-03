@@ -28,6 +28,7 @@ import {
   MarkPaymentReturnedSchema,
   RectifyInvoiceSchema,
   RefundInvoiceSchema,
+  SetInvoiceRemindersSchema,
   type SignedDownloadDto,
   UpdateInvoiceSchema,
   VoidInvoiceSchema,
@@ -63,6 +64,7 @@ class LinkHoldedCreditNoteDto extends createZodDto(LinkHoldedCreditNoteSchema) {
 class RectifyInvoiceDto extends createZodDto(RectifyInvoiceSchema) {}
 class MarkPaymentReturnedDto extends createZodDto(MarkPaymentReturnedSchema) {}
 class ApplyReturnFeeDto extends createZodDto(ApplyReturnFeeSchema) {}
+class SetInvoiceRemindersDto extends createZodDto(SetInvoiceRemindersSchema) {}
 
 function extractMeta(req: Request): RequestMeta {
   const ua = req.header('user-agent');
@@ -354,6 +356,29 @@ export class InvoicesController {
       invoiceId: id,
       facilityScope: user.facilityScope ?? null,
       input,
+      meta: extractMeta(req),
+    });
+  }
+
+  /**
+   * Saldo del sistema anterior: activa (o pausa) sus recordatorios de impago y
+   * cobros automáticos. Lo importado nace con ellos pausados.
+   */
+  @RequirePermission('invoices:manage')
+  @Post(':id/reminders')
+  @HttpCode(HttpStatus.OK)
+  setReminders(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: SetInvoiceRemindersDto,
+    @Req() req: Request,
+  ): Promise<{ updated: number }> {
+    return this.invoices.setLegacyReminders({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      enabled: input.enabled,
+      invoiceId: id,
+      facilityScope: user.facilityScope ?? null,
       meta: extractMeta(req),
     });
   }

@@ -68,6 +68,7 @@ export function ContractBillingTab({
                   >
                     {invoiceNumberLabel(i)}
                     {i.kind === 'deposit_receipt' ? ' · fianza' : ''}
+                    {i.kind === 'legacy_balance' ? ' · saldo anterior' : ''}
                   </Link>
                   <span className="text-muted-foreground">
                     {i.issueDate

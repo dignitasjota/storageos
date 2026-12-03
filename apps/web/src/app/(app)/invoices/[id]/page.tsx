@@ -36,6 +36,7 @@ import { toast } from 'sonner';
 
 import { EditDraftDialog } from './edit-draft-dialog';
 import { InvoiceActivityCard } from './invoice-activity';
+import { LegacyBalanceInfo } from './legacy-balance-info';
 import { VerifactuRecords } from './verifactu-records';
 
 import { AskAssistantButton } from '@/components/ai/ask-assistant-button';
@@ -165,6 +166,18 @@ function addDays(date: string, days: number): string {
 /** Lo que pasará al anular, en frases. */
 function cancelEffects(p: InvoiceCancelPreviewDto): string[] {
   const out: string[] = [];
+  if (p.action === 'cancel_legacy') {
+    out.push(
+      'Un saldo del sistema anterior no es una factura: se anula sin rectificativa y no cuenta en ningún libro.',
+    );
+    out.push(
+      'Si ya tiene cobros, lo cobrado se queda y el resto deja de deberse. El motivo queda en el registro.',
+    );
+    if (p.accessRestored) {
+      out.push('El inquilino recupera el acceso, que estaba cortado por esta deuda.');
+    }
+    return out;
+  }
   if (p.action === 'cancel_receipt') {
     out.push(
       'Un justificante de fianza no es una factura: se anula sin rectificativa y no cuenta en ningún libro.',
@@ -548,6 +561,34 @@ export default function InvoiceDetailPage() {
       return;
     }
     const receipt = preview.action === 'cancel_receipt';
+    const legacy = preview.action === 'cancel_legacy';
+    if (legacy) {
+      const answer = await ask({
+        title: '¿Anular el saldo del sistema anterior?',
+        description: cancelEffects(preview).map((line) => (
+          <span key={line} className="mt-1 block">
+            • {line}
+          </span>
+        )),
+        confirmLabel: 'Anular el saldo',
+        destructive: true,
+        input: {
+          label: 'Motivo',
+          placeholder: 'Lo pagó en el sistema anterior',
+          required: true,
+        },
+      });
+      if (!answer) return;
+      if (answer.value.length < 3) {
+        toast.error('Indica el motivo para anular el saldo.');
+        return;
+      }
+      await safe(
+        () => cancel.mutateAsync({ id: i.id, body: { reason: answer.value } }),
+        'Saldo anulado.',
+      );
+      return;
+    }
     const confirmed = await ask({
       title: receipt
         ? '¿Anular el justificante de fianza?'
@@ -688,7 +729,17 @@ export default function InvoiceDetailPage() {
                   Justificante de fianza
                 </Badge>
               )}
-              {i.invoiceType === 'F2' && <Badge variant="outline">Simplificada</Badge>}
+              {i.kind === 'legacy_balance' && (
+                <Badge
+                  variant="outline"
+                  title="Deuda de una factura del sistema anterior: se cobra aquí, pero no es una factura"
+                >
+                  Saldo anterior
+                </Badge>
+              )}
+              {i.kind === 'invoice' && i.invoiceType === 'F2' && (
+                <Badge variant="outline">Simplificada</Badge>
+              )}
               {i.lateFeeForInvoiceId && <Badge variant="outline">Recargo por mora</Badge>}
               {isRectification && (
                 <TooltipProvider>
@@ -765,7 +816,16 @@ export default function InvoiceDetailPage() {
               )}
               {i.ownerName && <> · emitida por {i.ownerName}</>}
             </p>
-            {i.voidedAt && (
+            {i.kind === 'legacy_balance' && (
+              <LegacyBalanceInfo invoice={i} canManage={canManageInv} />
+            )}
+            {i.voidedAt && i.kind === 'legacy_balance' && (
+              <p className="text-sm text-amber-700 dark:text-amber-300">
+                Saldo anulado el {formatDateTime(i.voidedAt)}
+                {i.voidReason ? `: ${i.voidReason}` : ''}.
+              </p>
+            )}
+            {i.voidedAt && i.kind !== 'legacy_balance' && (
               <p className="text-sm text-amber-700 dark:text-amber-300">
                 Anulada el {formatDateTime(i.voidedAt)} por haberse emitido por error
                 {i.voidReason ? `: ${i.voidReason}` : ''}. No cuenta en los libros ni en los
@@ -838,6 +898,7 @@ export default function InvoiceDetailPage() {
                 )}
                 {canManageInv &&
                   i.status === 'overdue' &&
+                  i.kind === 'invoice' &&
                   !i.lateFeeInvoiceId &&
                   !i.lateFeeForInvoiceId && (
                     <Button
@@ -861,6 +922,7 @@ export default function InvoiceDetailPage() {
               </Button>
             )}
             {canRefund &&
+              i.kind !== 'legacy_balance' &&
               i.total > 0 &&
               (i.status === 'paid' || i.status === 'partially_refunded') &&
               refundable > 0 && (
@@ -876,7 +938,8 @@ export default function InvoiceDetailPage() {
                   disabled={cancel.isPending}
                   onClick={() => void handleCancel()}
                 >
-                  <Ban className="mr-1 h-4 w-4" /> {isDraft ? 'Cancelar' : 'Anular'}
+                  <Ban className="mr-1 h-4 w-4" />{' '}
+                  {isDraft ? 'Cancelar' : i.kind === 'legacy_balance' ? 'Anular saldo' : 'Anular'}
                 </Button>
               )}
             {canRectify && (

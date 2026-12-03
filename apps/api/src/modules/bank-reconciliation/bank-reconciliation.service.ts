@@ -52,6 +52,8 @@ import type {
 interface CandidateInvoice {
   id: string;
   invoiceNumber: string;
+  /** Saldo del sistema anterior: número de la factura original (lo que pone el inquilino). */
+  legacyNumber: string | null;
   customerId: string | null;
   customerName: string;
   amountPendingCents: number;
@@ -1545,6 +1547,7 @@ export class BankReconciliationService {
           select: {
             id: true,
             invoiceNumber: true,
+            legacyNumber: true,
             customerId: true,
             total: true,
             amountPaid: true,
@@ -1564,6 +1567,7 @@ export class BankReconciliationService {
       .map((inv) => ({
         id: inv.id,
         invoiceNumber: inv.invoiceNumber,
+        legacyNumber: inv.legacyNumber,
         customerId: inv.customerId,
         customerName: customerName(inv.customer),
         amountPendingCents: toCents(inv.total) - toCents(inv.amountPaid),
@@ -1608,7 +1612,7 @@ export class BankReconciliationService {
       [...names].filter(([, name]) => nameMatches(text, name)).map(([id]) => id),
     );
     const reasonOf = (c: CandidateInvoice): NonNullable<BankTransactionSuggestionDto['reason']> =>
-      containsInvoiceNumber(haystack, c.invoiceNumber)
+      matchesInvoiceReference(haystack, c)
         ? 'reference'
         : c.customerId && ruleCustomers.has(c.customerId)
           ? 'rule'
@@ -1957,7 +1961,9 @@ export function containsInvoiceNumber(haystack: string, invoiceNumber: string): 
 }
 
 /** Facturas que casan para la conciliación automática: importe exacto + número en el texto. */
-export function uniqueAutoMatch<T extends { invoiceNumber: string; amountPendingCents: number }>(
+export function uniqueAutoMatch<
+  T extends { invoiceNumber: string; legacyNumber?: string | null; amountPendingCents: number },
+>(
   amountCents: number,
   tx: {
     reference1: string | null;
@@ -1971,6 +1977,22 @@ export function uniqueAutoMatch<T extends { invoiceNumber: string; amountPending
     .filter(Boolean)
     .join(' ');
   return candidates.filter(
-    (c) => c.amountPendingCents === amountCents && containsInvoiceNumber(haystack, c.invoiceNumber),
+    (c) => c.amountPendingCents === amountCents && matchesInvoiceReference(haystack, c),
+  );
+}
+
+/**
+ * El apunte nombra el documento: su número o, en un saldo del sistema
+ * anterior, el de la factura original (con al menos 5 caracteres y una cifra,
+ * para que un «153» suelto no case con cualquier cosa).
+ */
+export function matchesInvoiceReference(
+  haystack: string,
+  c: { invoiceNumber: string; legacyNumber?: string | null },
+): boolean {
+  if (containsInvoiceNumber(haystack, c.invoiceNumber)) return true;
+  const legacy = c.legacyNumber?.trim();
+  return (
+    !!legacy && legacy.length >= 5 && /\d/.test(legacy) && containsInvoiceNumber(haystack, legacy)
   );
 }

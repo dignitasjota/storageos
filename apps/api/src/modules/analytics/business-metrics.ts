@@ -1,6 +1,7 @@
 import { NON_CASH_PAYMENT_METHODS } from '@storageos/shared';
 
 import { todayInTimezone, zonedDayStart } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 
 import {
   contractLifecycle,
@@ -249,7 +250,7 @@ export async function receivables(
     where: {
       status: { in: ['issued', 'overdue', 'partially_refunded'] },
       deletedAt: null,
-      kind: 'invoice',
+      kind: RECEIVABLE_KIND,
       ...invoiceWhere(scope),
     },
     select: { dueDate: true, total: true, amountPaid: true },

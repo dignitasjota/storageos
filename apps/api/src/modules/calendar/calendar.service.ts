@@ -3,6 +3,7 @@ import { leadDisplayName, nextOccurrence, type RecurrenceSpec } from '@storageos
 
 import { optionalFacilityWhere, resolveFacilityFilter } from '../../common/facility-scope';
 import { formatEur } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { CONFIRMED_START_WHERE } from '../../common/pre-opening';
 import { nextPriceChange, pendingPriceChanges } from '../../common/price-changes';
 import { tenantFeatures } from '../../common/tenant-features';
@@ -357,7 +358,7 @@ export class CalendarService {
         const invoices = await tx.invoice.findMany({
           where: {
             status: { in: ['issued', 'overdue'] },
-            kind: 'invoice',
+            kind: RECEIVABLE_KIND,
             deletedAt: null,
             dueDate: range,
             ...(ids ? { contract: { unit: { facilityId: { in: ids } } } } : {}),

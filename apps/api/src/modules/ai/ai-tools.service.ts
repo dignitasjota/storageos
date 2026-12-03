@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { customerScopeWhere } from '../../common/customer-scope';
 import { invoiceFacilityWhere } from '../../common/facility-scope';
 import { todayInTimezone } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { leadScopeWhere } from '../../common/lead-scope';
 import { liveMrr } from '../analytics/analytics-scope';
 import {
@@ -441,7 +442,7 @@ export class AiToolsService {
                 status: { in: ['issued', 'overdue'] },
                 deletedAt: null,
                 // Las fianzas no son deuda de alquiler.
-                kind: 'invoice',
+                kind: RECEIVABLE_KIND,
                 ...invoiceScope(scope),
               },
               select: { total: true, amountPaid: true },
@@ -504,7 +505,7 @@ export class AiToolsService {
           tenantId,
           status: 'overdue',
           deletedAt: null,
-          kind: 'invoice',
+          kind: RECEIVABLE_KIND,
           ...invoiceScope(scope),
         },
         select: {
@@ -597,7 +598,7 @@ export class AiToolsService {
               customerId,
               status: { in: ['issued', 'overdue'] },
               deletedAt: null,
-              kind: 'invoice',
+              kind: RECEIVABLE_KIND,
               ...invoiceScope(scope),
             },
             select: { invoiceNumber: true, total: true, amountPaid: true, status: true },

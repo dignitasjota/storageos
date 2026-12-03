@@ -659,7 +659,9 @@ export class HoldedSyncService {
       return true;
     }
     if (invoice.status === 'draft' || invoice.status === 'cancelled') return false;
-    if (invoice.kind === 'deposit_receipt') return false;
+    // Ni la fianza ni un saldo del sistema anterior son facturas nuestras: no
+    // van a la contabilidad (el saldo ya está en la del sistema anterior).
+    if (invoice.kind === 'deposit_receipt' || invoice.kind === 'legacy_balance') return false;
     // Otra copia en curso (o pendiente de revisar): no se crea una segunda.
     if (invoice.holdedSyncState) return false;
     if (isCreditNote && !cfg.creditNoteSeriesId) {

@@ -552,6 +552,16 @@ export class InvoiceToolsService {
         }
         return { ...base, action: 'cancel_receipt' as const };
       }
+      // Saldo del sistema anterior: «Anular saldo» (sin rectificativa: no es una factura).
+      if (dto.kind === 'legacy_balance') {
+        if (dto.status !== 'issued' && dto.status !== 'overdue') {
+          return blocked('El saldo ya está cobrado o anulado.');
+        }
+        if (await hasPaymentInFlight(tx, invoiceId)) {
+          return blocked('Tiene un cobro en curso o está en una remesa SEPA sin confirmar.');
+        }
+        return { ...base, periodic: false, action: 'cancel_legacy' as const };
+      }
       if (dto.status === 'draft') return { ...base, action: 'cancel_draft' as const };
       if (dto.kind !== 'invoice' || !['F1', 'F2'].includes(dto.invoiceType)) {
         return blocked('Esta factura no se anula: rectifícala.');

@@ -253,6 +253,7 @@
         "addDialogTitle": "Add payment method",
         "addDialogDescription": "Your IBAN for SEPA direct debit (you'll accept the mandate in this form) or a card.",
         "conceptDeposit": "Deposit (receipt, not an invoice)",
+        "conceptLegacy": "Outstanding balance of invoice {number} from the previous system",
         "conceptLateFee": "Late payment fee for invoice {number}",
         "conceptRentUnit": "Unit {unit} · {period}",
         "conceptRent": "Rent · {period}",

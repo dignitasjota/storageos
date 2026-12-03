@@ -331,6 +331,13 @@ function invoiceConcept(inv: InvoiceDto): {
   if (inv.kind === 'deposit_receipt') {
     return { badge: 'Fianza', variant: 'outline', detail: 'Justificante de fianza' };
   }
+  if (inv.kind === 'legacy_balance') {
+    return {
+      badge: 'Saldo anterior',
+      variant: 'outline',
+      detail: `Factura ${inv.legacy?.number ?? 'sin número'} del sistema anterior`,
+    };
+  }
   if (inv.contractId || inv.periodStart) {
     const hasInsurance = inv.items.some((it) => /protecci|seguro/i.test(it.description));
     const month = inv.periodStart ? formatMonth(inv.periodStart) : 'Alquiler';

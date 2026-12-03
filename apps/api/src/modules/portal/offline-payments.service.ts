@@ -8,6 +8,7 @@ import {
 } from '@storageos/shared';
 
 import { emailLocale, formatDateLong, formatEur, type EmailLocale } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { PAYABLE_INVOICE_WHERE } from '../../common/sepa-remittance-guard';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { CommunicationsService } from '../communications/communications.service';
@@ -94,7 +95,7 @@ export class OfflinePaymentsService {
     const invoice = await this.prisma.withTenant(
       (tx) =>
         tx.invoice.findFirst({
-          where: { id: invoiceId, tenantId, customerId, kind: 'invoice', deletedAt: null },
+          where: { id: invoiceId, tenantId, customerId, kind: RECEIVABLE_KIND, deletedAt: null },
           select: {
             id: true,
             invoiceNumber: true,

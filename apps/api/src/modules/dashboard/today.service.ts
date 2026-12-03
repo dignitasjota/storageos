@@ -8,6 +8,7 @@ import {
   resolveFacilityFilter,
 } from '../../common/facility-scope';
 import { formatEur, todayInTimezone } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { leadScopeWhere } from '../../common/lead-scope';
 import { MARKETING_RENEWAL_SOON_DAYS } from '../../common/marketing/renewal-soon';
 import { CONFIRMED_START_WHERE } from '../../common/pre-opening';
@@ -288,7 +289,7 @@ export class TodayService {
     }) as Prisma.InvoiceWhereInput;
     const dueTodayWhere: Prisma.InvoiceWhereInput = {
       AND: [
-        { kind: 'invoice', deletedAt: null, status: 'issued', dueDate: today },
+        { kind: RECEIVABLE_KIND, deletedAt: null, status: 'issued', dueDate: today },
         notSnoozed('invoice'),
         facInvoice,
       ],

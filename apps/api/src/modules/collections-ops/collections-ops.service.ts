@@ -22,6 +22,7 @@ import {
 import { accessCutApplied } from '../../common/access-cut';
 import { type FacilityScope, invoiceFacilityWhere } from '../../common/facility-scope';
 import { todayInTimezone, zonedDayStart } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { toCents } from '../../common/money';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
 import { CHARGEABLE_MANDATE_WHERE } from '../../common/sepa-remittance-guard';
@@ -171,7 +172,7 @@ export class CollectionsOpsService {
     }
     const invWhere = facility as Prisma.InvoiceWhereInput;
     // Fianzas fuera: no son cobros de facturas (como el Resumen).
-    const invoiceOnly: Prisma.InvoiceWhereInput = { kind: 'invoice', ...invWhere };
+    const invoiceOnly: Prisma.InvoiceWhereInput = { kind: RECEIVABLE_KIND, ...invWhere };
     const from = zonedDayStart(first, tz);
     const to = zonedDayStart(next, tz);
     // Intentos de cobro rechazados por la pasarela (un cobro a mano deshecho
@@ -201,7 +202,7 @@ export class CollectionsOpsService {
     const dueIn = (a: string, b: string): Prisma.InvoiceWhereInput => ({
       ...invWhere,
       deletedAt: null,
-      kind: 'invoice',
+      kind: RECEIVABLE_KIND,
       status: { notIn: ['draft', 'cancelled', 'rectified'] },
       total: { gt: 0 },
       dueDate: { gte: new Date(a), lt: new Date(b) },
@@ -489,7 +490,7 @@ export class CollectionsOpsService {
         where: {
           ...(facility as Prisma.InvoiceWhereInput),
           deletedAt: null,
-          kind: 'invoice',
+          kind: RECEIVABLE_KIND,
           AND: [
             { OR: [{ status: 'overdue' }, { status: 'issued', dueDate: { lt: startOfToday } }] },
           ],
@@ -809,7 +810,7 @@ export class CollectionsOpsService {
           ...(facility as Prisma.InvoiceWhereInput),
           customerId,
           deletedAt: null,
-          kind: 'invoice',
+          kind: RECEIVABLE_KIND,
           AND: [
             { OR: [{ status: 'overdue' }, { status: 'issued', dueDate: { lt: startOfToday } }] },
           ],

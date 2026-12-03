@@ -197,6 +197,8 @@ const KEPT_ON_ANONYMIZE = [
   'invoice_refunds',
   'invoice_series',
   'invoices',
+  // Lotes de saldos importados del sistema anterior (recuentos, sin datos de personas).
+  'legacy_balance_imports',
   'payments',
   'platform_coupon_redemptions',
   'platform_domain_cleanups',

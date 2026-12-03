@@ -30,6 +30,7 @@ export * from './search';
 export * from './admin';
 export * from './integrations';
 export * from './imports';
+export * from './legacy-balances';
 export * from './move-in';
 export * from './landing';
 export * from './web';

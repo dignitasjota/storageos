@@ -8,6 +8,7 @@ import {
   isFacilityAllowed,
 } from '../../common/facility-scope';
 import { todayInTimezone } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { nextContractCharge } from '../../common/next-charge';
 import { isPendingPreOpening } from '../../common/pre-opening';
 import { CHARGEABLE_MANDATE_WHERE } from '../../common/sepa-remittance-guard';
@@ -37,7 +38,7 @@ function scopedInvoices(scope: FacilityScope | undefined): Prisma.InvoiceWhereIn
 function overdueOf(today: Date): Prisma.InvoiceWhereInput {
   return {
     deletedAt: null,
-    kind: 'invoice',
+    kind: RECEIVABLE_KIND,
     OR: [{ status: 'overdue' }, { status: 'issued', dueDate: { lt: today } }],
   };
 }
@@ -45,7 +46,7 @@ function overdueOf(today: Date): Prisma.InvoiceWhereInput {
 function notDueOf(today: Date): Prisma.InvoiceWhereInput {
   return {
     deletedAt: null,
-    kind: 'invoice',
+    kind: RECEIVABLE_KIND,
     status: 'issued',
     OR: [{ dueDate: null }, { dueDate: { gte: today } }],
   };

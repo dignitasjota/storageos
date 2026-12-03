@@ -1,3 +1,5 @@
+import { RECEIVABLE_KIND } from '../invoice-kinds';
+
 import type { Prisma } from '@storageos/database';
 
 /**
@@ -29,7 +31,7 @@ export function noDebtWhere(now = new Date()): Prisma.CustomerWhereInput {
     invoices: {
       none: {
         deletedAt: null,
-        kind: 'invoice',
+        kind: RECEIVABLE_KIND,
         OR: [{ status: 'overdue' }, { status: 'issued', dueDate: { lt: now } }],
       },
     },
