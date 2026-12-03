@@ -1,7 +1,12 @@
 'use client';
 
 import {
-  PLATFORM_SEPA_EXCLUDED_REASON_LABELS,
+  PLATFORM_SEPA_NOT_INCLUDED_LABELS,
+  returnCodeLabel,
+  SEPA_RETURN_CODES,
+  type PlatformSepaBankAction,
+  type PlatformSepaBankResponsePreviewDto,
+  type PlatformSepaDebitBreakdownDto,
   type PlatformSepaEligibleTenantDto,
   type PlatformSepaInstallmentDto,
   type PlatformSepaRemittanceDto,
@@ -18,6 +23,7 @@ import {
   MinusCircle,
   Plus,
   Undo2,
+  Upload,
   XCircle,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -43,6 +49,8 @@ import { Label } from '@/components/ui/label';
 import {
   downloadPlatformSepaRemittanceXml,
   useAdminPlatformSepaRemittance,
+  useApplyPlatformSepaBankResponse,
+  usePlatformSepaBankResponsePreview,
   useAdminPlatformSepaRemittances,
   useAdminPlatformSepaSettings,
   useBouncePlatformSepaRemittanceItem,
@@ -127,6 +135,24 @@ export default function PlatformSepaRemittancesPage() {
               generarla: cancélala y genera otra
             </p>
           )}
+          {row.original.status === 'generated' && row.original.uploadDeadline && (
+            <p
+              className={
+                !row.original.fileDownloadedAt && madridToday() >= row.original.uploadDeadline
+                  ? 'text-xs text-amber-700 dark:text-amber-400'
+                  : 'text-xs text-muted-foreground'
+              }
+            >
+              {row.original.fileDownloadedAt
+                ? `Fichero descargado el ${formatDate(row.original.fileDownloadedAt)}`
+                : `Súbela al banco como tarde el ${formatDate(row.original.uploadDeadline)}`}
+            </p>
+          )}
+          {row.original.bankResponseAt && (
+            <p className="text-xs text-muted-foreground">
+              Respuesta del banco cargada el {formatDate(row.original.bankResponseAt)}
+            </p>
+          )}
           {row.original.status === 'generated' && row.original.fileChangedAt && (
             <p className="flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400">
               <AlertTriangle className="h-3 w-3 shrink-0" /> Se quitó un adeudo: descarga el fichero
@@ -189,9 +215,9 @@ export default function PlatformSepaRemittancesPage() {
               variant="outline"
               size="sm"
               onClick={() =>
-                void downloadPlatformSepaRemittanceXml(row.original.id).catch(() =>
-                  toast.error('No se pudo descargar.'),
-                )
+                void downloadPlatformSepaRemittanceXml(row.original.id)
+                  .then(() => void list.refetch())
+                  .catch(() => toast.error('No se pudo descargar.'))
               }
             >
               <Download className="mr-1 h-4 w-4" /> Fichero
@@ -251,7 +277,14 @@ export default function PlatformSepaRemittancesPage() {
           isLoading={list.isLoading}
           searchPlaceholder="Buscar remesa..."
           emptyText="Aún no se ha generado ninguna remesa."
-          toolbarRight={configured && canEdit ? <CreateRemittanceDialog /> : null}
+          toolbarRight={
+            canEdit ? (
+              <div className="flex flex-wrap gap-2">
+                <BankResponseDialog />
+                {configured && <CreateRemittanceDialog />}
+              </div>
+            ) : null
+          }
         />
       )}
 
@@ -282,23 +315,27 @@ function RemittanceDetailDialog({ id, onClose }: { id: string | null; onClose: (
   const remove = useRemovePlatformSepaRemittanceItem();
   const retry = useRetryPlatformSepaPrenotices();
 
-  async function handleBounce(item: PlatformSepaRemittanceItemDto) {
-    const ok = await confirm({
-      title: `Devolución del adeudo de ${item.tenantName}`,
-      description:
-        'Se deshace el cobro (su factura recibe el abono) y se le avisa. Si su periodo ya venció, la cuota pasa a impago. A la segunda devolución seguida deja de entrar en las remesas.',
-      confirmLabel: 'Marcar como devuelto',
-      destructive: true,
-      input: { label: 'Motivo (opcional)', placeholder: 'AM04, MD06, cuenta cancelada…' },
-    });
-    if (!ok) return;
+  const [bouncing, setBouncing] = useState<PlatformSepaRemittanceItemDto | null>(null);
+  const [bounceCode, setBounceCode] = useState('');
+  const [bounceNote, setBounceNote] = useState('');
+
+  function handleBounce(item: PlatformSepaRemittanceItemDto) {
+    setBounceCode('');
+    setBounceNote('');
+    setBouncing(item);
+  }
+
+  async function submitBounce() {
+    if (!bouncing) return;
     try {
       await bounce.mutateAsync({
-        itemId: item.id,
+        itemId: bouncing.id,
         remittanceId: id!,
-        reason: ok.value || undefined,
+        ...(bounceNote.trim() ? { reason: bounceNote.trim() } : {}),
+        ...(bounceCode ? { returnCode: bounceCode } : {}),
       });
       toast.success('Adeudo marcado como devuelto.');
+      setBouncing(null);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo.');
     }
@@ -383,7 +420,12 @@ function RemittanceDetailDialog({ id, onClose }: { id: string | null; onClose: (
                 </p>
                 <p>
                   <span className="font-medium">{ITEM_STATUS[item.itemStatus]}</span>
-                  {item.itemStatus === 'bounced' && item.bounceReason && ` · ${item.bounceReason}`}
+                  {item.itemStatus === 'bounced' &&
+                    (item.bounceReason
+                      ? ` · ${item.bounceReason}`
+                      : item.returnCode
+                        ? ` · ${returnCodeLabel(item.returnCode) ?? item.returnCode}`
+                        : '')}
                   {item.itemStatus === 'cancelled' &&
                     item.removedReason &&
                     ` · ${item.removedReason}`}
@@ -407,7 +449,7 @@ function RemittanceDetailDialog({ id, onClose }: { id: string | null; onClose: (
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => void handleBounce(item)}
+                        onClick={() => handleBounce(item)}
                         disabled={bounce.isPending}
                       >
                         <Undo2 className="mr-1 h-4 w-4" /> Marcar como devuelto
@@ -452,6 +494,58 @@ function RemittanceDetailDialog({ id, onClose }: { id: string | null; onClose: (
           </Button>
         </DialogFooter>
       </DialogContent>
+      <Dialog open={bouncing !== null} onOpenChange={(o) => !o && setBouncing(null)}>
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-md">
+          <DialogHeader>
+            <DialogTitle>Devolución del adeudo de {bouncing?.tenantName}</DialogTitle>
+            <DialogDescription>
+              Se deshace el cobro (su factura recibe el abono) y se le avisa. Si su periodo ya
+              venció, la cuota pasa a impago. A la segunda devolución seguida deja de entrar en las
+              remesas.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Label htmlFor="bounce-code">Código del banco</Label>
+              <select
+                id="bounce-code"
+                className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+                value={bounceCode}
+                onChange={(e) => setBounceCode(e.target.value)}
+              >
+                <option value="">No lo sé</option>
+                {Object.entries(SEPA_RETURN_CODES).map(([code, label]) => (
+                  <option key={code} value={code}>
+                    {code} · {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="bounce-note">Nota (opcional)</Label>
+              <Input
+                id="bounce-note"
+                value={bounceNote}
+                maxLength={300}
+                onChange={(e) => setBounceNote(e.target.value)}
+                placeholder="Lo que dice el banco"
+              />
+            </div>
+          </div>
+          <DialogFooter className="flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setBouncing(null)}>
+              Cancelar
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => void submitBounce()}
+              disabled={bounce.isPending}
+            >
+              Marcar como devuelto
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Dialog>
   );
 }
@@ -685,15 +779,31 @@ function CreateRemittanceDialog() {
                         <span className="text-sm tabular-nums">{formatEur(e.amount)}</span>
                       </div>
                       <p className="text-muted-foreground">
-                        ····{e.ibanLast4} · {e.mandateReference} ·{' '}
+                        IBAN ****{e.ibanLast4} · {e.mandateReference} ·{' '}
                         {e.sequenceType === 'FRST' ? 'primer adeudo' : 'recurrente'}
-                        {e.retry && ' · reintento tras una devolución'}
                       </p>
+                      {e.retry && (
+                        <p className="flex flex-wrap items-center gap-1 text-amber-700 dark:text-amber-400">
+                          <Badge variant="outline" className="border-amber-400 text-[10px]">
+                            Reintento
+                          </Badge>
+                          {e.lastBounceReason
+                            ? `Se devolvió: ${e.lastBounceReason}`
+                            : 'Se devolvió el adeudo anterior'}
+                        </p>
+                      )}
                       <p className="text-muted-foreground">
                         {e.periods > 1
                           ? `${e.periods} cuotas: ${installmentsText(e.installments)}`
                           : `Cuota del ${formatDate(e.periodCovered)}`}
                       </p>
+                      {e.dueAfterEarliest && (
+                        <p className="text-amber-700 dark:text-amber-400">
+                          Vence el {formatDate(e.periodCovered)}: no pongas una fecha de cobro
+                          anterior.
+                        </p>
+                      )}
+                      {e.breakdown && <BreakdownDetails breakdown={e.breakdown} />}
                     </div>
                   </li>
                 ))}
@@ -703,25 +813,18 @@ function CreateRemittanceDialog() {
                   </li>
                 )}
               </ul>
-              {(data.excluded.length > 0 || data.withoutMandate.length > 0) && (
+              {(data.notIncluded ?? []).length > 0 && (
                 <div className="space-y-1 rounded-md border bg-muted/30 p-2 text-xs">
                   <p className="flex items-center gap-1 font-medium">
-                    <FileText className="h-3 w-3" /> No incluidos
+                    <FileText className="h-3 w-3" /> No incluidos y por qué (
+                    {(data.notIncluded ?? []).length})
                   </p>
-                  <ul className="space-y-0.5 text-muted-foreground">
-                    {data.withoutMandate.map((w) => (
-                      <li key={w.tenantId}>
-                        {w.tenantName}:{' '}
-                        {w.expiredMandate
-                          ? 'mandato caducado (36 meses sin adeudos)'
-                          : w.pendingSignature
-                            ? 'mandato sin firmar'
-                            : 'sin mandato'}
-                      </li>
-                    ))}
-                    {data.excluded.map((x) => (
-                      <li key={x.tenantId}>
-                        {x.tenantName}: {PLATFORM_SEPA_EXCLUDED_REASON_LABELS[x.reason]}
+                  <ul className="space-y-1">
+                    {(data.notIncluded ?? []).map((x) => (
+                      <li key={`${x.tenantId}-${x.reason}`} className="flex flex-wrap gap-x-1">
+                        <span className="font-medium">{x.tenantName}:</span>
+                        <span>{PLATFORM_SEPA_NOT_INCLUDED_LABELS[x.reason]}</span>
+                        {x.detail && <span className="text-muted-foreground">— {x.detail}</span>}
                       </li>
                     ))}
                   </ul>
@@ -745,6 +848,216 @@ function CreateRemittanceDialog() {
             disabled={create.isPending || selected.size === 0 || tooSoon}
           >
             {create.isPending ? 'Generando…' : 'Generar remesa'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Desglose del importe de un adeudo (plan, extras, cupón e IVA incluido). */
+function BreakdownDetails({ breakdown }: { breakdown: PlatformSepaDebitBreakdownDto }) {
+  return (
+    <details className="mt-1">
+      <summary className="cursor-pointer text-primary">Ver desglose</summary>
+      <dl className="mt-1 space-y-0.5 rounded-md border bg-background p-2">
+        {breakdown.lines.map((l) => (
+          <div key={l.label} className="flex justify-between gap-2">
+            <dt className="min-w-0 truncate">{l.label}</dt>
+            <dd className="tabular-nums">{formatEur(l.amount)}</dd>
+          </div>
+        ))}
+        {breakdown.couponDiscount > 0 && (
+          <div className="flex justify-between gap-2 text-emerald-700 dark:text-emerald-400">
+            <dt>Cupón{breakdown.couponCode ? ` ${breakdown.couponCode}` : ''}</dt>
+            <dd className="tabular-nums">−{formatEur(breakdown.couponDiscount)}</dd>
+          </div>
+        )}
+        <div className="flex justify-between gap-2 border-t pt-0.5 font-medium">
+          <dt>Total</dt>
+          <dd className="tabular-nums">{formatEur(breakdown.total)}</dd>
+        </div>
+        {breakdown.vatAmount > 0 && (
+          <p className="text-muted-foreground">
+            Incluye {formatEur(breakdown.vatAmount)} de IVA ({breakdown.vatRate} %).
+          </p>
+        )}
+      </dl>
+    </details>
+  );
+}
+
+const BANK_ACTION: Record<
+  PlatformSepaBankAction,
+  { label: string; variant: 'default' | 'secondary' | 'outline' | 'destructive' }
+> = {
+  reject: { label: 'Rechazado: no se cobra', variant: 'destructive' },
+  return: { label: 'Devuelto: se deshace el cobro', variant: 'destructive' },
+  accept: { label: 'Aceptado', variant: 'default' },
+  already: { label: 'Ya estaba así', variant: 'outline' },
+  unmatched: { label: 'No es de ninguna remesa', variant: 'secondary' },
+};
+
+/**
+ * Respuesta del banco (pain.002): se sube el fichero, se ve qué pasa con cada
+ * adeudo (rechazado, devuelto, aceptado) con su motivo y se aplica. Con la
+ * remesa sin confirmar y el cargo ya hecho, se puede confirmar a la vez.
+ */
+function BankResponseDialog() {
+  const [open, setOpen] = useState(false);
+  const [file, setFile] = useState<{ name: string; content: string } | null>(null);
+  const [data, setData] = useState<PlatformSepaBankResponsePreviewDto | null>(null);
+  const [confirmToo, setConfirmToo] = useState(true);
+  const preview = usePlatformSepaBankResponsePreview();
+  const apply = useApplyPlatformSepaBankResponse();
+
+  function reset() {
+    setFile(null);
+    setData(null);
+    setConfirmToo(true);
+  }
+
+  async function onFile(f: File | undefined) {
+    if (!f) return;
+    if (f.size > 5_000_000) {
+      toast.error('El fichero es demasiado grande (máximo 5 MB).');
+      return;
+    }
+    const content = await f.text();
+    setFile({ name: f.name, content });
+    setData(null);
+    try {
+      setData(await preview.mutateAsync({ content, filename: f.name }));
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo leer el fichero.');
+    }
+  }
+
+  async function submit() {
+    if (!file || !data) return;
+    try {
+      const r = await apply.mutateAsync({
+        content: file.content,
+        filename: file.name,
+        ...(data.canConfirm && confirmToo ? { confirmAccepted: true } : {}),
+      });
+      const parts = [
+        r.confirmed ? 'remesa confirmada' : null,
+        r.rejected ? plural(r.rejected, 'rechazado', 'rechazados') : null,
+        r.returned ? plural(r.returned, 'devuelto', 'devueltos') : null,
+        r.unmatched.length ? `${r.unmatched.length} sin remesa` : null,
+      ].filter(Boolean);
+      toast.success(`Respuesta del banco aplicada${parts.length ? `: ${parts.join(', ')}` : ''}.`);
+      setOpen(false);
+      reset();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo aplicar.');
+    }
+  }
+
+  const changes = data ? data.counts.reject + data.counts.return : 0;
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (!o) reset();
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="outline">
+          <Upload className="mr-1 h-4 w-4" /> Respuesta del banco
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] max-w-2xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Respuesta del banco</DialogTitle>
+          <DialogDescription>
+            Sube el fichero de respuesta o de devoluciones que da la banca online (pain.002). Antes
+            de aplicar verás qué pasa con cada adeudo y por qué.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <Input
+            type="file"
+            accept=".xml,text/xml,application/xml"
+            aria-label="Fichero de respuesta del banco"
+            onChange={(e) => void onFile(e.target.files?.[0])}
+          />
+          {preview.isPending && (
+            <p className="text-center text-sm text-muted-foreground">Leyendo el fichero…</p>
+          )}
+          {data && (
+            <>
+              <p className="text-sm">
+                {data.remittanceName ? (
+                  <>
+                    Remesa <strong>{data.remittanceName}</strong>
+                  </>
+                ) : (
+                  'No se reconoce la remesa del fichero: se buscan los adeudos uno a uno.'
+                )}
+                {data.wholeRejected && (
+                  <span className="text-destructive"> · El banco rechaza la remesa entera.</span>
+                )}
+              </p>
+              {data.rows.length === 0 ? (
+                <p className="text-sm text-muted-foreground">El fichero no trae adeudos.</p>
+              ) : (
+                <ul className="max-h-80 divide-y overflow-auto rounded-md border">
+                  {data.rows.map((r) => (
+                    <li key={`${r.endToEndId}-${r.itemId ?? ''}`} className="space-y-1 p-2 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-medium">{r.tenantName ?? r.endToEndId}</span>
+                        {r.amount !== null && (
+                          <span className="tabular-nums">{formatEur(r.amount)}</span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Badge variant={BANK_ACTION[r.action].variant}>
+                          {BANK_ACTION[r.action].label}
+                        </Badge>
+                        {r.reason && <span className="text-muted-foreground">{r.reason}</span>}
+                      </div>
+                      {r.remittanceName && data.remittanceId !== r.remittanceId && (
+                        <p className="text-muted-foreground">Remesa «{r.remittanceName}»</p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {data.canConfirm && (
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={confirmToo}
+                    onChange={(e) => setConfirmToo(e.target.checked)}
+                  />
+                  <span>
+                    Confirmar a la vez la remesa
+                    <span className="block text-xs text-muted-foreground">
+                      Los {data.counts.accept} adeudos aceptados quedan cobrados (con su factura) y
+                      los rechazados, sin cobrar.
+                    </span>
+                  </span>
+                </label>
+              )}
+            </>
+          )}
+        </div>
+        <DialogFooter className="flex-wrap gap-2">
+          <Button variant="outline" onClick={() => setOpen(false)}>
+            Cancelar
+          </Button>
+          <Button
+            onClick={() => void submit()}
+            disabled={
+              !data || apply.isPending || (changes === 0 && !(data.canConfirm && confirmToo))
+            }
+          >
+            {apply.isPending ? 'Aplicando…' : 'Aplicar'}
           </Button>
         </DialogFooter>
       </DialogContent>

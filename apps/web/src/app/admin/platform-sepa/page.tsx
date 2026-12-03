@@ -7,7 +7,10 @@ import { toast } from 'sonner';
 import type { PlatformSepaMandateRowDto, PlatformSepaSettingsDto } from '@storageos/shared';
 
 import { AdminError } from '@/components/admin/admin-error';
-import { downloadSepaMandatePdf } from '@/components/admin/sepa-mandate-history';
+import {
+  downloadSepaMandatePdf,
+  SepaMandateHistory,
+} from '@/components/admin/sepa-mandate-history';
 import { useConfirm } from '@/components/confirm-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -18,12 +21,13 @@ import {
   useAdminPlatformSepaMandates,
   useAdminPlatformSepaSettings,
   useReincludePlatformSepaTenant,
+  useRequestPlatformSepaNewAccount,
   useSetBillingMode,
   useUpdatePlatformSepaSettings,
 } from '@/lib/admin/hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
-import { formatDate } from '@/lib/format';
+import { formatDate, formatEur } from '@/lib/format';
 
 const MODE: Record<string, string> = {
   sepa: 'Domiciliación',
@@ -76,6 +80,7 @@ function SettingsCard({ s }: { s: PlatformSepaSettingsDto }) {
   const [creditorCity, setCreditorCity] = useState(s.creditorCity ?? '');
   const [prenoticeDays, setPrenoticeDays] = useState(String(s.prenoticeDays));
   const [autoPrepare, setAutoPrepare] = useState(s.autoPrepare);
+  const [autoDays, setAutoDays] = useState<number[]>(s.autoPrepareDays ?? []);
 
   const addressMissing =
     !creditorAddress.trim() || !creditorPostalCode.trim() || !creditorCity.trim();
@@ -144,6 +149,7 @@ function SettingsCard({ s }: { s: PlatformSepaSettingsDto }) {
         creditorCity: creditorCity.trim(),
         prenoticeDays: days,
         autoPrepare,
+        autoPrepareDays: autoDays,
         ...(confirmDisable ? { confirmDisable: true } : {}),
       });
       setCreditorIban('');
@@ -302,22 +308,63 @@ function SettingsCard({ s }: { s: PlatformSepaSettingsDto }) {
               los ya firmados.
             </p>
           </div>
-          <label className="flex items-start gap-2 text-sm sm:col-span-2">
-            <input
-              type="checkbox"
-              className="mt-1"
-              checked={autoPrepare}
-              onChange={(e) => setAutoPrepare(e.target.checked)}
-            />
-            <span>
-              Preparar la remesa automáticamente
-              <span className="block text-xs text-muted-foreground">
-                Cada mañana, si hay cuotas que domiciliar, se genera la remesa con la primera fecha
-                que respeta el preaviso y se avisa a los tenants. Queda sin confirmar: te llega un
-                aviso para descargar el fichero y subirlo al banco.
+          <div className="space-y-2 sm:col-span-2">
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={autoPrepare}
+                onChange={(e) => setAutoPrepare(e.target.checked)}
+              />
+              <span>
+                Preparar la remesa automáticamente
+                <span className="block text-xs text-muted-foreground">
+                  Los días elegidos (o cada mañana, si no eliges ninguno) se genera la remesa con
+                  las cuotas que ya vencen en la primera fecha de cobro que respeta el preaviso
+                  (nunca antes del vencimiento) y se avisa a los tenants. Queda sin confirmar: te
+                  llega un aviso al móvil y por correo con la fecha límite para subir el fichero al
+                  banco, y otro ese último día si aún no lo has descargado.
+                </span>
               </span>
-            </span>
-          </label>
+            </label>
+            {autoPrepare && (
+              <div className="space-y-1 pl-6">
+                <p className="text-xs font-medium">Días del mes (opcional)</p>
+                <div
+                  className="flex flex-wrap gap-1"
+                  role="group"
+                  aria-label="Días del mes de la remesa automática"
+                >
+                  {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => {
+                    const on = autoDays.includes(d);
+                    return (
+                      <button
+                        key={d}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() =>
+                          setAutoDays((prev) =>
+                            on ? prev.filter((x) => x !== d) : [...prev, d].sort((a, b) => a - b),
+                          )
+                        }
+                        className={`h-8 w-8 rounded-md border text-xs tabular-nums ${
+                          on ? 'border-primary bg-primary text-primary-foreground' : 'bg-background'
+                        }`}
+                      >
+                        {d}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {autoDays.length === 0
+                    ? 'Sin días elegidos: cada día que haya cuotas.'
+                    : `Los días ${autoDays.join(', ')} de cada mes: menos ficheros que subir; una cuota que vence entre dos lotes espera al siguiente.`}
+                  {s.nextAutoPrepareOn ? ` Próxima: ${formatDate(s.nextAutoPrepareOn)}.` : ''}
+                </p>
+              </div>
+            )}
+          </div>
         </fieldset>
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => void save(s.enabled)} disabled={update.isPending || !canEdit}>
@@ -352,10 +399,16 @@ function MandatesCard() {
   const mandates = useAdminPlatformSepaMandates();
   const setMode = useSetBillingMode();
   const reinclude = useReincludePlatformSepaTenant();
-  const [filter, setFilter] = useState<'all' | 'signed_manual' | 'excluded'>('all');
+  const requestAccount = useRequestPlatformSepaNewAccount();
+  const [filter, setFilter] = useState<
+    'all' | 'signed_manual' | 'excluded' | 'expiring' | 'pending'
+  >('all');
+  const [open, setOpen] = useState<string | null>(null);
   useEffect(() => {
     const f = new URLSearchParams(window.location.search).get('filter');
-    if (f === 'signed_manual' || f === 'excluded') setFilter(f);
+    if (f === 'signed_manual' || f === 'excluded' || f === 'expiring' || f === 'pending') {
+      setFilter(f);
+    }
   }, []);
 
   const rows = (mandates.data ?? []).filter((r) =>
@@ -363,8 +416,32 @@ function MandatesCard() {
       ? r.signedButNotSepa
       : filter === 'excluded'
         ? r.excludedFromRemittances
-        : true,
+        : filter === 'expiring'
+          ? r.expiresInDays != null
+          : filter === 'pending'
+            ? r.pendingDebit
+            : true,
   );
+
+  async function askNewAccount(r: PlatformSepaMandateRowDto) {
+    const ok = await confirm({
+      title: `Pedir otra cuenta a ${r.tenantName}`,
+      description: `Le llega un correo para que firme la domiciliación con otra cuenta (ahora ····${r.ibanLast4}) desde Configuración → Suscripción.`,
+      confirmLabel: 'Enviar el correo',
+      input: { label: 'Mensaje (opcional)', placeholder: 'Su banco devuelve los adeudos…' },
+    });
+    if (!ok) return;
+    try {
+      const res = await requestAccount.mutateAsync({
+        tenantId: r.tenantId,
+        ...(ok.value ? { message: ok.value } : {}),
+      });
+      if (res.recipients > 0) toast.success('Correo enviado al tenant.');
+      else toast.warning('No hay a quién enviarlo: revisa el email de facturación del tenant.');
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo.');
+    }
+  }
 
   async function toSepa(r: PlatformSepaMandateRowDto) {
     const ok = await confirm({
@@ -396,8 +473,8 @@ function MandatesCard() {
       <CardHeader>
         <CardTitle>Mandatos de los tenants</CardTitle>
         <CardDescription>
-          El vigente de cada tenant (o el último, si ya no tiene ninguno). El historial completo y
-          los PDF de los anteriores están en la ficha de cada tenant.
+          El vigente de cada tenant (o el último, si ya no tiene ninguno). En «Historial» están los
+          anteriores (cancelados y sustituidos) con su PDF y el botón para cancelar el vigente.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -406,6 +483,8 @@ function MandatesCard() {
             [
               ['all', 'Todos'],
               ['signed_manual', 'Firmado y aún en pago manual'],
+              ['pending', 'Adeudo en curso'],
+              ['expiring', 'Caducan en 60 días'],
               ['excluded', 'Fuera de las remesas'],
             ] as const
           ).map(([key, label]) => (
@@ -447,7 +526,15 @@ function MandatesCard() {
                           ? 'Caducado'
                           : 'Cancelado'}
                     </Badge>
-                    {r.pendingDebit && <Badge variant="secondary">Adeudo en remesa</Badge>}
+                    {r.pendingDebit && <Badge variant="secondary">Adeudo en curso</Badge>}
+                    {r.expiresInDays != null && (
+                      <Badge
+                        variant="outline"
+                        className="border-amber-400 text-amber-800 dark:text-amber-300"
+                      >
+                        Caduca en {r.expiresInDays} {r.expiresInDays === 1 ? 'día' : 'días'}
+                      </Badge>
+                    )}
                     {r.excludedFromRemittances && (
                       <Badge variant="destructive">Fuera de las remesas</Badge>
                     )}
@@ -460,6 +547,28 @@ function MandatesCard() {
                     {r.status === 'active' ? ` · caduca el ${formatDate(r.expiresOn)}` : ''} ·{' '}
                     {MODE[r.billingMode ?? ''] ?? 'Sin suscripción'}
                   </p>
+                  {r.pendingDebitInfo && (
+                    <p className="text-xs">
+                      Adeudo de {formatEur(r.pendingDebitInfo.amount)} el{' '}
+                      {formatDate(r.pendingDebitInfo.collectionDate)} ·{' '}
+                      <Link
+                        href={`/admin/platform-sepa/remittances?id=${r.pendingDebitInfo.remittanceId}`}
+                        className="text-primary underline"
+                      >
+                        ver remesa
+                      </Link>
+                    </p>
+                  )}
+                  {r.newAccountRequestedAt && (
+                    <p className="text-xs text-muted-foreground">
+                      Cuenta nueva pedida el {formatDate(r.newAccountRequestedAt)}
+                    </p>
+                  )}
+                  {open === r.tenantId && (
+                    <div className="pt-2">
+                      <SepaMandateHistory tenantId={r.tenantId} />
+                    </div>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-1">
                   {canEdit && r.hasDocument && (
@@ -481,6 +590,26 @@ function MandatesCard() {
                       Volver a incluir
                     </Button>
                   )}
+                  {canEdit && !r.tenantCancelled && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void askNewAccount(r)}
+                      disabled={requestAccount.isPending}
+                    >
+                      Pedir cuenta nueva
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-expanded={open === r.tenantId}
+                    onClick={() => setOpen((o) => (o === r.tenantId ? null : r.tenantId))}
+                  >
+                    {open === r.tenantId
+                      ? 'Ocultar historial'
+                      : `Historial${r.mandateCount && r.mandateCount > 1 ? ` (${r.mandateCount})` : ''} y cancelar`}
+                  </Button>
                 </div>
               </li>
             ))}
