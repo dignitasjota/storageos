@@ -283,15 +283,27 @@ export function SaasPaymentsCard({
                                   </button>
                                 );
                               }
-                              if (p.status === 'paid') {
+                              // También un cobro devuelto antes de facturarse: la
+                              // factura del cobro sale con el abono de lo devuelto.
+                              if (
+                                p.amount > 0 &&
+                                (p.status === 'paid' ||
+                                  p.status === 'refunded' ||
+                                  p.status === 'partially_refunded')
+                              ) {
                                 return (
                                   <button
                                     type="button"
                                     className="text-muted-foreground hover:underline"
                                     disabled={issueInvoice.isPending}
+                                    title={
+                                      p.status === 'paid'
+                                        ? undefined
+                                        : 'Se emite la factura del cobro y el abono de lo devuelto'
+                                    }
                                     onClick={() => onIssue(p.id)}
                                   >
-                                    Emitir
+                                    {p.status === 'paid' ? 'Emitir' : 'Emitir con su abono'}
                                   </button>
                                 );
                               }
@@ -382,6 +394,21 @@ export function AddManualPaymentDialog({
 
   const amountNum = Number(amount) || 0;
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Madrid' });
+  // Lo que se escribe es lo cobrado de verdad, con el IVA: la factura saca de
+  // ahí la base y la cuota. Con precios «+IVA» es fácil escribir el precio de
+  // lista sin IVA; se dice cuánto IVA lleva lo escrito.
+  const taxRate = account.data?.taxRate ?? 21;
+  const pricesIncludeVat = account.data?.pricesIncludeVat ?? true;
+  const vatHint = useMemo(() => {
+    const plusVat = pricesIncludeVat
+      ? null
+      : `Los precios del catálogo son sin IVA: escribe lo cobrado con el ${taxRate} % de IVA.`;
+    if (amountNum <= 0) return plusVat;
+    const base = Math.round((amountNum / (1 + taxRate / 100)) * 100) / 100;
+    const vat = Math.round((amountNum - base) * 100) / 100;
+    const split = `Base ${fmtMoney(base, planCurrency)} + IVA ${fmtMoney(vat, planCurrency)}.`;
+    return plusVat ? `${plusVat} ${split}` : split;
+  }, [amountNum, taxRate, pricesIncludeVat, planCurrency]);
 
   useEffect(() => {
     if (!switchTouched) setSwitchToManual(stripeOwed);
@@ -579,7 +606,8 @@ export function AddManualPaymentDialog({
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs text-muted-foreground">
-                {couponCode.trim() ? 'Precio de lista' : 'Importe'} ({planCurrency})
+                {couponCode.trim() ? 'Precio de lista, con IVA' : 'Importe cobrado, con IVA'} (
+                {planCurrency})
               </Label>
               <Input
                 type="number"
@@ -589,6 +617,7 @@ export function AddManualPaymentDialog({
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder="29.00"
               />
+              {vatHint ? <p className="text-xs text-muted-foreground">{vatHint}</p> : null}
             </div>
             <div className={`space-y-1.5 ${couponCode.trim() ? 'hidden' : ''}`}>
               <Label className="text-xs text-muted-foreground">Descuento (opcional)</Label>

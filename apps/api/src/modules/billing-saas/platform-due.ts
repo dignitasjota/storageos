@@ -174,6 +174,13 @@ export interface DueLine {
   label: string;
   /** Con IVA si los precios van «+IVA». Un descuento va en negativo. */
   amount: number;
+  /**
+   * Qué es (para el desglose de la factura): el plan (y los trasteros de más,
+   * que van con la cuota) o un extra, con su nombre y cantidad.
+   */
+  kind?: 'plan' | 'addon';
+  name?: string;
+  quantity?: number;
 }
 
 /** Una cuota vencida sin pagar. */
@@ -330,6 +337,9 @@ export function computeSubscriptionDue(
     {
       label: `Plan ${input.plan.name}${cycle === 'yearly' ? ' (anual)' : ''}`,
       amount: amountToCharge(Number.isFinite(planPrice) ? planPrice : 0, pricing),
+      kind: 'plan',
+      name: input.plan.name,
+      quantity: 1,
     },
   ];
   for (const a of input.addons) {
@@ -342,6 +352,9 @@ export function computeSubscriptionDue(
     periodLines.push({
       label: a.quantity > 1 ? `${a.name} × ${a.quantity}` : a.name,
       amount: amountToCharge(Number(a.priceMonthly) * a.quantity * periodMonths, pricing),
+      kind: a.isSystem ? 'plan' : 'addon',
+      name: a.name,
+      quantity: a.quantity,
     });
   }
   const periodGross = round2c(periodLines.reduce((s, l) => s + l.amount, 0));

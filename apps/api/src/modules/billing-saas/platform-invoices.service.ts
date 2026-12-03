@@ -45,6 +45,7 @@ import { EUR_FORMAT } from '../reports/generators/report-helpers';
 import { PlatformHoldedService } from './platform-holded.service';
 import { PlatformOwnTenantInvoicingService } from './platform-own-tenant-invoicing.service';
 import { buildStripeInvoiceLines, splitGrossCents } from './stripe-invoice-lines';
+import { subscriptionDueOf } from './subscription-due.loader';
 
 import type { Env } from '../../config/env.schema';
 import type {
@@ -68,6 +69,16 @@ interface LineData {
   total: number;
   position: number;
 }
+
+/** Meses enteros entre dos fechas (día a día; un mes de 28 a 31 días cuenta uno). */
+function monthsBetween(start: Date, end: Date): number {
+  const m =
+    (end.getUTCFullYear() - start.getUTCFullYear()) * 12 + end.getUTCMonth() - start.getUTCMonth();
+  return Math.abs(end.getUTCDate() - start.getUTCDate()) <= 3 ? m : -1;
+}
+
+/** Estados de un cobro que se facturan (lo devuelto después va en su abono). */
+const INVOICEABLE_PAYMENT_STATUSES: readonly string[] = ['paid', 'partially_refunded', 'refunded'];
 
 /** Relaciones que necesita el DTO de una factura de plataforma. */
 const INVOICE_INCLUDE = {
@@ -499,8 +510,26 @@ export class PlatformInvoicesService implements OnModuleDestroy {
    */
   async issueForPayment(paymentId: string): Promise<PlatformInvoiceDto> {
     try {
+      const before = await this.admin.platformInvoice.findUnique({
+        where: { paymentId },
+        select: { id: true },
+      });
       const dto = await this.issueForPaymentInner(paymentId);
       await this.clearInvoicingFailure(paymentId);
+      // Un cobro devuelto (en todo o en parte) antes de facturarse: la factura
+      // es del cobro, en su fecha, y la devolución va en su abono. Con la regla
+      // del neto, un cobro devuelto entero suma cero.
+      if (!before) {
+        const refunded = await this.refundedBeforeInvoice(paymentId);
+        if (refunded > 0) {
+          await this.creditForPayment(paymentId, refunded, 'Devolución del cobro');
+          const after = await this.admin.platformInvoice.findUnique({
+            where: { paymentId },
+            include: INVOICE_INCLUDE,
+          });
+          if (after) return this.invoiceToDto(after);
+        }
+      }
       return dto;
     } catch (err) {
       await this.recordInvoicingFailure(paymentId, err);
@@ -522,7 +551,9 @@ export class PlatformInvoicesService implements OnModuleDestroy {
     if (!payment) {
       throw new NotFoundException({ code: 'payment_not_found', message: 'Pago no encontrado' });
     }
-    if (payment.status !== 'paid') {
+    // Se factura lo cobrado, también si después se devolvió (la devolución va
+    // en su abono). Un pago fallido, pendiente o anulado no se factura.
+    if (!INVOICEABLE_PAYMENT_STATUSES.includes(payment.status)) {
       throw new BadRequestException({
         code: 'payment_not_paid',
         message: 'Solo se factura un pago cobrado',
@@ -819,7 +850,16 @@ export class PlatformInvoicesService implements OnModuleDestroy {
    *   el concepto legal.
    */
   private async buildLines(
-    payment: { provider: string; externalId: string | null; description: string | null },
+    payment: {
+      tenantId: string;
+      provider: string;
+      externalId: string | null;
+      description: string | null;
+      extendedPeriod: boolean;
+      periodStart: Date | null;
+      periodEnd: Date | null;
+      discount: Prisma.Decimal | null;
+    },
     taxRate: number,
     header: { total: number; base: number; taxAmount: number },
     concept: string,
@@ -878,6 +918,19 @@ export class PlatformInvoicesService implements OnModuleDestroy {
       }
     }
 
+    // Cuota pagada a mano, por remesa SEPA o con la tarjeta (Redsys): la cuota
+    // lleva el plan y lo que va en su cargo (trasteros de más; en SEPA y Redsys,
+    // los extras). Se desglosa si lo cobrado cuadra con esas líneas.
+    if (payment.extendedPeriod && !isAddonPaymentDescription(payment.description)) {
+      const built = await this.chargeLines(payment, taxRate, header.total, concept).catch(
+        (err: unknown) => {
+          this.logger.warn(`No se pudo desglosar el cobro: ${String(err)}`);
+          return null;
+        },
+      );
+      if (built) return built;
+    }
+
     return [
       {
         kind: isAddonPaymentDescription(payment.description) ? 'addon' : 'plan',
@@ -891,6 +944,65 @@ export class PlatformInvoicesService implements OnModuleDestroy {
         position: 0,
       },
     ];
+  }
+
+  /**
+   * Líneas de una cuota cobrada fuera de Stripe, con lo que lleva su cargo hoy
+   * (plan, trasteros de más y, en SEPA y Redsys, los extras) por las cuotas que
+   * cubre el cobro, menos su descuento. Null si no cuadra al céntimo con lo
+   * cobrado (un pago a cuenta, otro precio): entonces va en una sola línea.
+   */
+  private async chargeLines(
+    payment: {
+      tenantId: string;
+      periodStart: Date | null;
+      periodEnd: Date | null;
+      discount: Prisma.Decimal | null;
+    },
+    taxRate: number,
+    totalCharged: number,
+    concept: string,
+  ): Promise<LineData[] | null> {
+    const due = await subscriptionDueOf(this.admin, payment.tenantId);
+    if (!due || due.periodLines.length < 2) return null; // solo el plan: una línea
+    if (!payment.periodStart || !payment.periodEnd) return null;
+    const months = monthsBetween(payment.periodStart, payment.periodEnd);
+    if (months <= 0 || months % due.periodMonths !== 0) return null;
+    const periods = months / due.periodMonths;
+    const discountCents = Math.round(Number(payment.discount ?? 0) * 100);
+    const grossCents = due.periodLines.map((l) => Math.round(l.amount * 100) * periods);
+    const expected = grossCents.reduce((a, b) => a + b, 0) - discountCents;
+    if (Math.abs(expected - Math.round(totalCharged * 100)) > 1) return null;
+
+    // El descuento (cupón) va en la línea del plan: la factura del negocio
+    // propio no admite líneas en negativo.
+    grossCents[0] = grossCents[0]! - discountCents;
+    if (grossCents[0] <= 0) return null;
+    const lines: LineData[] = due.periodLines.map((l, i) => {
+      const isPlanItself = i === 0;
+      // El céntimo que pueda faltar o sobrar va a la línea del plan.
+      const gross = grossCents[i]! + (isPlanItself ? Math.round(totalCharged * 100) - expected : 0);
+      const { baseCents, taxCents } = splitGrossCents(gross, taxRate);
+      const quantity = isPlanItself ? periods : Math.max(1, (l.quantity ?? 1) * periods);
+      const discountNote =
+        isPlanItself && discountCents > 0
+          ? ` (descuento de ${(discountCents / 100).toFixed(2).replace('.', ',')} €)`
+          : '';
+      return {
+        kind: l.kind ?? (isPlanItself ? 'plan' : 'addon'),
+        description: isPlanItself
+          ? `${concept}${due.periodMonths > 1 ? ' (anual)' : ''}${discountNote}`
+          : (l.name ?? l.label),
+        quantity,
+        unitAmount: round2(baseCents / 100 / quantity),
+        baseAmount: baseCents / 100,
+        taxRate,
+        taxAmount: taxCents / 100,
+        total: gross / 100,
+        position: i,
+      };
+    });
+    return lines;
   }
 
   /** Para el hook automático: no lanza (best-effort). */
@@ -959,7 +1071,7 @@ export class PlatformInvoicesService implements OnModuleDestroy {
     if (!settings?.enabled) return 0;
     const rows = await this.admin.tenantSubscriptionPayment.findMany({
       where: {
-        status: 'paid',
+        status: { in: [...INVOICEABLE_PAYMENT_STATUSES] },
         invoicingFailedAt: { not: null },
         invoice: null,
         ...(opts.tenantId ? { tenantId: opts.tenantId } : {}),
@@ -999,6 +1111,34 @@ export class PlatformInvoicesService implements OnModuleDestroy {
     } catch (err) {
       await this.recordPendingCredit(pinv.id, amount, reason, err);
     }
+  }
+
+  /**
+   * Lo devuelto de un cobro que aún no está abonado en su factura (la que vale):
+   * la devolución que llegó antes de que hubiera factura.
+   */
+  private async refundedBeforeInvoice(paymentId: string): Promise<number> {
+    const [payment, pinv] = await Promise.all([
+      this.admin.tenantSubscriptionPayment.findUnique({
+        where: { id: paymentId },
+        select: { refundedAmount: true },
+      }),
+      this.admin.platformInvoice.findUnique({ where: { paymentId }, select: { id: true } }),
+    ]);
+    const refunded = Number(payment?.refundedAmount ?? 0);
+    if (!pinv || refunded <= 0) return 0;
+    const target = await this.currentInvoiceOf(pinv.id);
+    if (target.invoiceId) {
+      const real = await this.admin.invoice.findUnique({
+        where: { id: target.invoiceId },
+        select: { amountRefunded: true },
+      });
+      return round2(Math.max(0, refunded - Number(real?.amountRefunded ?? 0)));
+    }
+    const credited = target.rectifications
+      .filter((r) => r.correctionMethod === 'differences')
+      .reduce((acc, r) => acc - Number(r.total), 0);
+    return round2(Math.max(0, refunded - credited));
   }
 
   /** La factura que vale de un cobro: la sustitutiva si se sustituyó (en cadena). */
@@ -1344,7 +1484,8 @@ export class PlatformInvoicesService implements OnModuleDestroy {
     const [payments, credits, withoutPdf] = await Promise.all([
       this.admin.tenantSubscriptionPayment.findMany({
         where: {
-          status: 'paid',
+          status: { in: [...INVOICEABLE_PAYMENT_STATUSES] },
+          voidedAt: null,
           amount: { gt: 0 },
           invoice: null,
           tenant: { billingExempt: false },
@@ -1355,6 +1496,7 @@ export class PlatformInvoicesService implements OnModuleDestroy {
           amount: true,
           provider: true,
           paidAt: true,
+          refundedAmount: true,
           invoicingError: true,
           invoicingFailedAt: true,
           tenant: { select: { name: true } },
@@ -1387,6 +1529,7 @@ export class PlatformInvoicesService implements OnModuleDestroy {
         amount: Number(p.amount),
         provider: p.provider,
         paidAt: p.paidAt?.toISOString() ?? null,
+        refundedAmount: Number(p.refundedAmount),
         error: p.invoicingError,
         failedAt: p.invoicingFailedAt?.toISOString() ?? null,
       })),

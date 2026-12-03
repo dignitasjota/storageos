@@ -451,6 +451,9 @@ function ReviewCard({ canEdit }: { canEdit: boolean }) {
                     <span className="text-muted-foreground">
                       · {formatEur(u.amount)} · {PROVIDERS[u.provider] ?? u.provider}
                       {u.paidAt ? ` · ${day(u.paidAt)}` : ''}
+                      {u.refundedAmount > 0
+                        ? ` · devuelto ${formatEur(u.refundedAmount)} (al emitir, con su abono)`
+                        : ''}
                     </span>
                     <p className="text-xs text-amber-700 dark:text-amber-400">
                       {u.error ?? 'Sin intentar (la facturación no estaba activada al cobrarlo)'}

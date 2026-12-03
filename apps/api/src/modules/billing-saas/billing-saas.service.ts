@@ -1042,7 +1042,12 @@ export class BillingSaasService {
     // admin es owner y la salta. Es legitimo aqui.
     // Un cobro aún sin completar (`incomplete`, el primer pago del Checkout en
     // curso) no cambia el estado: no debe dejar la cuenta en solo lectura.
-    const keepStatus = args.status === 'incomplete';
+    // Un contracargo perdido deja la cuota en impago (`past_due`), pero la
+    // suscripción de Stripe sigue «activa»: su siguiente aviso no puede darla
+    // por pagada mientras no entre un cobro posterior al contracargo.
+    const lostDisputeOpen =
+      newStatus === 'active' ? await this.hasOpenLostDispute(tenantId) : false;
+    const keepStatus = args.status === 'incomplete' || lostDisputeOpen;
     const updated = await this.admin.tenantSubscription.update({
       where: { tenantId },
       data: {
@@ -1090,7 +1095,7 @@ export class BillingSaasService {
     // Si Stripe reporta la suscripción activa (el tenant se suscribió y pagó),
     // el tenant pasa a `active`: sale del dunning (`suspended`) Y del periodo de
     // prueba (`trial`) — al pagar de verdad ya no es un trial.
-    if (newStatus === 'active') {
+    if (newStatus === 'active' && !lostDisputeOpen) {
       const leftTrial = await this.admin.tenant.updateMany({
         where: { id: tenantId, status: 'trial' },
         // Sin la fecha de fin de prueba: «Reactivar» la usa para decidir si
@@ -1331,6 +1336,44 @@ export class BillingSaasService {
    * Contracargo resuelto: si se pierde, el dinero no vuelve → abono por el
    * importe disputado y la suscripción pasa a impagada. Si se gana, se limpia.
    */
+  /**
+   * Hay un contracargo perdido sin un cobro posterior: la cuota que se
+   * devolvió sigue sin pagar (aunque Stripe diga que la suscripción está activa).
+   */
+  private async hasOpenLostDispute(tenantId: string): Promise<boolean> {
+    const lost = await this.admin.tenantSubscriptionPayment.findFirst({
+      where: {
+        tenantId,
+        disputedAt: { not: null },
+        refundedAmount: { gt: 0 },
+        refundedAt: { not: null },
+      },
+      orderBy: { refundedAt: 'desc' },
+      select: { refundedAt: true },
+    });
+    if (!lost?.refundedAt) return false;
+    const later = await this.admin.tenantSubscriptionPayment.count({
+      where: { tenantId, status: 'paid', paidAt: { gt: lost.refundedAt } },
+    });
+    return later === 0;
+  }
+
+  /**
+   * Un cobro de Stripe posterior a un contracargo perdido salda ese impago: la
+   * cuota vuelve a `active` (el aviso de la suscripción no lo hacía mientras
+   * el contracargo seguía abierto). Solo en ese caso.
+   */
+  private async clearLostDisputeDebt(tenantId: string): Promise<void> {
+    const hadLost = await this.admin.tenantSubscriptionPayment.count({
+      where: { tenantId, disputedAt: { not: null }, refundedAmount: { gt: 0 } },
+    });
+    if (hadLost === 0 || (await this.hasOpenLostDispute(tenantId))) return;
+    await this.admin.tenantSubscription.updateMany({
+      where: { tenantId, status: 'past_due', billingMode: 'stripe' },
+      data: { status: 'active' },
+    });
+  }
+
   async closeSubscriptionDispute(paymentId: string, lost: boolean, amount: number): Promise<void> {
     if (!lost) {
       await this.admin.tenantSubscriptionPayment.updateMany({
@@ -1635,6 +1678,11 @@ export class BillingSaasService {
     /** Ciclo de la cuota desde este pago (sin valor, se queda el que tenga). */
     billingCycle?: 'monthly' | 'yearly' | undefined;
     /**
+     * Periodo que paga un cobro puntual (`extendsPeriod: false`), p. ej. el mes
+     * de un extra cobrado aparte. Sin él, el periodo vigente de la suscripción.
+     */
+    period?: { start: Date; end: Date } | undefined;
+    /**
      * Con la cuota en Stripe: cancela la suscripción de Stripe, pasa a pago a
      * mano (con el periodo en el día desde el que debe) y el pago la salda.
      */
@@ -1763,8 +1811,9 @@ export class BillingSaasService {
             planSlug: sub.plan.slug,
             planName: sub.plan.name,
             description: args.description ?? null,
-            periodStart: sub.currentPeriodStart,
-            periodEnd: sub.currentPeriodEnd,
+            // El mes del extra que se cobra (con plan anual, antes decía «un año»).
+            periodStart: args.period?.start ?? sub.currentPeriodStart,
+            periodEnd: args.period?.end ?? sub.currentPeriodEnd,
             paidAt: args.paidAt ?? now,
           },
         });
@@ -2472,6 +2521,9 @@ export class BillingSaasService {
       // es idempotente por pago).
       if (data.status === 'paid' && existing.status !== 'paid') {
         await this.platformInvoices.issueForPaymentBestEffort(existing.id);
+        await this.clearLostDisputeDebt(tenantId).catch((err: unknown) =>
+          this.logger.warn(`[contracargo] no se pudo revisar ${tenantId}: ${String(err)}`),
+        );
       }
       return;
     }
@@ -2480,6 +2532,9 @@ export class BillingSaasService {
       // Factura del SaaS si el pago llegó cobrado (best-effort).
       if (created.status === 'paid') {
         await this.platformInvoices.issueForPaymentBestEffort(created.id);
+        await this.clearLostDisputeDebt(tenantId).catch((err: unknown) =>
+          this.logger.warn(`[contracargo] no se pudo revisar ${tenantId}: ${String(err)}`),
+        );
       }
     } catch (err) {
       // Race con el índice único parcial: ya existe, lo ignoramos.
