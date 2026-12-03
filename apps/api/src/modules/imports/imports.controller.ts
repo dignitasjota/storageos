@@ -1,9 +1,15 @@
-import { Body, Controller, Get, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Req } from '@nestjs/common';
 import {
   type ImportCommitDto,
   ImportCommitSchema,
   type ImportPreviewDto,
   ImportPreviewSchema,
+  type LegacyBalanceImportCommitDto,
+  type LegacyBalanceImportDto,
+  LegacyBalancesCommitSchema,
+  LegacyBalancesPreviewSchema,
+  type LegacyBalanceUndoResultDto,
+  SetInvoiceRemindersSchema,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
@@ -13,12 +19,17 @@ import {
 } from '../../common/decorators/current-user.decorator';
 import { RequireFeature } from '../../common/decorators/require-feature.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { InvoicesService } from '../billing/invoices.service';
 
 import { ContractsImportService } from './contracts-import.service';
 import { ExpensesImportService } from './expenses-import.service';
 import { resolveImportCsv } from './import-engine';
 import { ImportsService } from './imports.service';
 import { LeadsImportService } from './leads-import.service';
+import {
+  LEGACY_BALANCES_IMPORT_FIELDS,
+  LegacyBalancesImportService,
+} from './legacy-balances-import.service';
 import { SepaMandatesImportService } from './sepa-mandates-import.service';
 import { UnitsImportService } from './units-import.service';
 
@@ -28,6 +39,9 @@ import type { Request } from 'express';
 
 class ImportPreviewBody extends createZodDto(ImportPreviewSchema) {}
 class ImportCommitBody extends createZodDto(ImportCommitSchema) {}
+class LegacyBalancesPreviewBody extends createZodDto(LegacyBalancesPreviewSchema) {}
+class LegacyBalancesCommitBody extends createZodDto(LegacyBalancesCommitSchema) {}
+class SetRemindersBody extends createZodDto(SetInvoiceRemindersSchema) {}
 
 function extractMeta(req: Request): RequestMeta {
   const ua = req.header('user-agent');
@@ -47,6 +61,8 @@ export class ImportsController {
     private readonly sepaMandatesImport: SepaMandatesImportService,
     private readonly expensesImport: ExpensesImportService,
     private readonly leadsImport: LeadsImportService,
+    private readonly legacyBalancesImport: LegacyBalancesImportService,
+    private readonly invoices: InvoicesService,
   ) {}
 
   // ----------------------------- Inquilinos --------------------------------
@@ -245,6 +261,88 @@ export class ImportsController {
       tenantId: user.tenantId,
       csv,
       onDuplicate: body.onDuplicate,
+    });
+  }
+
+  // ------------------- Saldos pendientes del sistema anterior -------------------
+
+  @Get('legacy-balances/template')
+  legacyBalancesTemplate(): { csv: string } {
+    return { csv: this.legacyBalancesImport.template() };
+  }
+
+  @Get('legacy-balances/fields')
+  legacyBalancesFields(): { fields: typeof LEGACY_BALANCES_IMPORT_FIELDS } {
+    return { fields: LEGACY_BALANCES_IMPORT_FIELDS };
+  }
+
+  @RequirePermission('imports:manage', 'invoices:manage')
+  @Post('legacy-balances/preview')
+  async previewLegacyBalances(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: LegacyBalancesPreviewBody,
+  ): Promise<ImportPreviewDto> {
+    const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
+    return this.legacyBalancesImport.preview(user.tenantId, csv, body.source);
+  }
+
+  @RequirePermission('imports:manage', 'invoices:manage')
+  @Post('legacy-balances/commit')
+  async commitLegacyBalances(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: LegacyBalancesCommitBody,
+    @Req() req: Request,
+  ): Promise<LegacyBalanceImportCommitDto> {
+    const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
+    return this.legacyBalancesImport.commit({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      csv,
+      onDuplicate: body.onDuplicate,
+      ...(body.source ? { source: body.source } : {}),
+      meta: extractMeta(req),
+    });
+  }
+
+  @RequirePermission('invoices:read')
+  @Get('legacy-balances')
+  listLegacyBalanceImports(
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<LegacyBalanceImportDto[]> {
+    return this.legacyBalancesImport.listImports(user.tenantId);
+  }
+
+  @RequirePermission('imports:manage', 'invoices:manage')
+  @Post('legacy-balances/:importId/undo')
+  undoLegacyBalances(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('importId', new ParseUUIDPipe()) importId: string,
+    @Req() req: Request,
+  ): Promise<LegacyBalanceUndoResultDto> {
+    return this.legacyBalancesImport.undo({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      importId,
+      meta: extractMeta(req),
+    });
+  }
+
+  /** Activa (o pausa) los recordatorios de todos los saldos de un lote. */
+  @RequirePermission('invoices:manage')
+  @Post('legacy-balances/:importId/reminders')
+  setLegacyBalanceReminders(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('importId', new ParseUUIDPipe()) importId: string,
+    @Body() body: SetRemindersBody,
+    @Req() req: Request,
+  ): Promise<{ updated: number }> {
+    return this.invoices.setLegacyReminders({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      enabled: body.enabled,
+      importId,
+      facilityScope: user.facilityScope ?? null,
+      meta: extractMeta(req),
     });
   }
 }

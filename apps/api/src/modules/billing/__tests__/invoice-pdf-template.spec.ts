@@ -27,6 +27,8 @@ function invoice(overrides: Partial<InvoiceDto> = {}): InvoiceDto {
     status: 'issued',
     invoiceType: 'F1',
     kind: 'invoice',
+    legacy: null,
+    dunningPaused: false,
     bundledWithInvoiceId: null,
     bundledDeposit: null,
     issueOnPayment: false,

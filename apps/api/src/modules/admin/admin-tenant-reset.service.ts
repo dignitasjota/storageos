@@ -128,6 +128,8 @@ const PURGE_STEPS: { table: string; where?: string }[] = [
   { table: 'verifactu_records' },
   { table: 'invoice_items' },
   { table: 'invoices' },
+  // Lotes de saldos importados del sistema anterior (sus saldos ya se han borrado).
+  { table: 'legacy_balance_imports' },
   // Los envíos a la AEAT de esas facturas y la espera de cada emisor.
   { table: 'verifactu_submissions' },
   { table: 'verifactu_emitters' },

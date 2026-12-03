@@ -79,8 +79,16 @@ export interface InvoiceDto {
   offlinePaymentMethod: 'bank_transfer' | 'cash' | 'sepa_debit' | null;
   status: InvoiceStatusValue;
   invoiceType: InvoiceTypeValue;
-  /** `deposit_receipt`: justificante de fianza (no es factura: sin IVA ni Veri*Factu). */
+  /**
+   * `deposit_receipt`: justificante de fianza (no es factura: sin IVA ni
+   * Veri*Factu). `legacy_balance`: saldo pendiente de una factura del sistema
+   * anterior (se cobra, pero no es una factura nuestra).
+   */
   kind: InvoiceKind;
+  /** Saldo anterior: la factura original del otro sistema (null en el resto). */
+  legacy: InvoiceLegacyInfoDto | null;
+  /** Sin recordatorios ni cobros automáticos (lo importado, hasta activarlos). */
+  dunningPaused: boolean;
   /** Justificante: factura con la que se cobra en un solo pago. */
   bundledWithInvoiceId: string | null;
   /** Factura: la fianza que se paga con ella (primer pago de un contrato). */
@@ -402,8 +410,13 @@ export interface PortalInvoiceDto {
    * marcar la casilla antes de pagar (null si no hace falta).
    */
   generalTerms: (GeneralTermsToAcceptDto & { contractId: string }) | null;
-  /** `deposit_receipt`: justificante de fianza (se paga junto a su factura). */
+  /**
+   * `deposit_receipt`: justificante de fianza (se paga junto a su factura).
+   * `legacy_balance`: saldo pendiente del sistema anterior.
+   */
   kind: InvoiceKind;
+  /** Saldo anterior: número de la factura original (null en el resto). */
+  legacyNumber: string | null;
   /**
    * Factura: lo pendiente de su justificante de fianza, que se cobra en el
    * mismo pago (0 si no tiene). Justificante: id de la factura con la que se
@@ -428,8 +441,24 @@ export interface PortalInvoiceDto {
   planInstallment: { amount: number; dueDate: string; late: boolean } | null;
 }
 
-/** Factura o justificante de fianza (no es factura: fuera de IVA y Veri*Factu). */
-export type InvoiceKind = 'invoice' | 'deposit_receipt';
+/**
+ * Factura, justificante de fianza (no es factura: fuera de IVA y Veri*Factu) o
+ * saldo anterior (deuda de una factura del sistema anterior: se cobra aquí,
+ * pero no es factura nuestra: fuera de libros, Veri*Factu, Holded y facturado).
+ */
+export type InvoiceKind = 'invoice' | 'deposit_receipt' | 'legacy_balance';
+
+/** La factura del sistema anterior de la que sale un saldo pendiente. */
+export interface InvoiceLegacyInfoDto {
+  /** Número en el sistema anterior (null si se importó un total por inquilino). */
+  number: string | null;
+  /** Fecha de la factura original (YYYY-MM-DD). */
+  issueDate: string | null;
+  /** Programa de origen («SpaceManager»…). */
+  source: string | null;
+  /** Lote de importación (para deshacerlo). */
+  importId: string | null;
+}
 
 export interface PortalSessionDto {
   customerId: string;

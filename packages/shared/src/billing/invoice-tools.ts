@@ -12,8 +12,11 @@ import type { InvoiceStatusValue, PaymentRecordMethodValue, PaymentStatusValue }
 export const InvoiceSortEnum = z.enum(['newest', 'oldest', 'due', 'amount']);
 export type InvoiceSortValue = z.infer<typeof InvoiceSortEnum>;
 
-/** Tipo en la lista: completa, simplificada, rectificativa o justificante de fianza. */
-export const InvoiceTypeFilterEnum = z.enum(['F1', 'F2', 'R', 'deposit']);
+/**
+ * Tipo en la lista: completa, simplificada, rectificativa, justificante de
+ * fianza o saldo anterior (deuda importada del sistema anterior).
+ */
+export const InvoiceTypeFilterEnum = z.enum(['F1', 'F2', 'R', 'deposit', 'legacy']);
 export type InvoiceTypeFilterValue = z.infer<typeof InvoiceTypeFilterEnum>;
 
 /**
