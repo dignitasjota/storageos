@@ -24,6 +24,7 @@ import { AuditService } from '../auth/audit.service';
 import { AuthService, TENANT_OWNER_VERIFIED } from '../auth/auth.service';
 import { billableUnits } from '../billing-saas/billable-units';
 import { isClaimable } from '../billing-saas/platform-dunning-schedule';
+import { promisePausesOn } from '../billing-saas/platform-payment-promises.service';
 import { amountToCharge, platformPricing } from '../billing-saas/platform-pricing';
 import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -414,8 +415,11 @@ export class TenantLifecycleEmailsService {
       }),
     ]);
     const paying = new Set([...mandates, ...inBank, ...charging].map((r) => r.tenantId));
+    // Con una promesa de pago vigente no se le suspende.
+    const promised = await this.pausedByPromise(ids, now);
     let suspended = 0;
     for (const s of subs) {
+      if (promised.has(s.tenantId)) continue;
       try {
         if (paying.has(s.tenantId)) {
           await this.notifyReadOnlyPaying(s.tenantId, s.tenant.name, now);
@@ -537,6 +541,16 @@ export class TenantLifecycleEmailsService {
    * episodio (`suspension_d<días>:<fecha de suspensión>`); si el cron no corrió
    * un día, solo se manda el hito más reciente alcanzado.
    */
+  /** Tenants con una promesa de pago que hoy pausa los avisos de impago. */
+  private async pausedByPromise(tenantIds: string[], now: Date): Promise<Set<string>> {
+    if (tenantIds.length === 0) return new Set();
+    const rows = await this.admin.platformPaymentPromise.findMany({
+      where: { tenantId: { in: tenantIds }, endedAt: null },
+      select: { tenantId: true, until: true },
+    });
+    return new Set(rows.filter((r) => promisePausesOn(r.until, now)).map((r) => r.tenantId));
+  }
+
   async runSuspensionNotices(now = new Date()): Promise<number> {
     const tenants = await this.admin.tenant.findMany({
       // Solo a quien se suspendió por impago: a una suspensión a mano por otro
@@ -551,7 +565,13 @@ export class TenantLifecycleEmailsService {
       take: 500,
     });
     let count = 0;
+    // Con una promesa de pago vigente no se le escribe por la suspensión.
+    const promised = await this.pausedByPromise(
+      tenants.map((t) => t.id),
+      now,
+    );
     for (const t of tenants) {
+      if (promised.has(t.id)) continue;
       const since = t.canceledAt ?? t.updatedAt;
       const days = suspensionDays(since, now);
       const milestone = [...SUSPENSION_NOTICE_DAYS].reverse().find((d) => days >= d);

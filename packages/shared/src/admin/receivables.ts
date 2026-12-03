@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { SaasPaymentProviderEnum } from './schemas';
 
 import type { AdminChargeMethod, AdminDueCollecting, AdminReceivableDto } from './billing-ops';
+import type { AdminPaymentPromiseDto } from './dunning-tools';
 import type { TenantSubscriptionPaymentDto } from './types';
 
 /**
@@ -150,12 +151,6 @@ export interface AdminReceivableContactDto {
 
 export type AdminReceivableReminderKind = 'reminder_1' | 'reminder_2' | 'manual' | 'suspend';
 
-/** Promesa de pago o pausa del escalado: no se le reclama hasta ese día. */
-export interface AdminReceivablePromiseDto {
-  until: string;
-  reason: string | null;
-}
-
 /** Un tenant con cobros pendientes: la cuota y sus extras en una sola fila. */
 export interface AdminReceivableTenantDto {
   tenantId: string;
@@ -181,8 +176,8 @@ export interface AdminReceivableTenantDto {
   noMandate: boolean;
   /** Se está cobrando (adeudo en el banco, esperando remesa o con la tarjeta). */
   collecting: AdminDueCollecting | null;
-  /** Promesa de pago o pausa del escalado (la crea «Recordatorios de impago»). */
-  promise: AdminReceivablePromiseDto | null;
+  /** Promesa de pago vigente: no se le reclama hasta ese día (la crea el escalado). */
+  promise: AdminPaymentPromiseDto | null;
 }
 
 // ============================================================================

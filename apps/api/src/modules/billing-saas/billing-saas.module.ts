@@ -19,6 +19,7 @@ import { ExtraUnitsCron } from './extra-units.cron';
 import { InstallmentPaymentService } from './installment-payment.service';
 import { PlatformCouponsController } from './platform-coupons.controller';
 import { PlatformCouponsService } from './platform-coupons.service';
+import { PlatformDunningHistoryService } from './platform-dunning-history.service';
 import { PlatformDunningController } from './platform-dunning.controller';
 import { PlatformDunningCron } from './platform-dunning.cron';
 import { PlatformDunningService } from './platform-dunning.service';
@@ -27,6 +28,8 @@ import { PlatformInvoicesController } from './platform-invoices.controller';
 import { PlatformInvoicesRepairCron } from './platform-invoices.cron';
 import { PlatformInvoicesService } from './platform-invoices.service';
 import { PlatformOwnTenantInvoicingService } from './platform-own-tenant-invoicing.service';
+import { PlatformPaymentPromisesController } from './platform-payment-promises.controller';
+import { PlatformPaymentPromisesService } from './platform-payment-promises.service';
 import {
   PlatformRedsysController,
   PlatformRedsysWebhookController,
@@ -93,6 +96,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     PlatformInvoicesController,
     PlatformDunningController,
     PlatformRenewalNoticeController,
+    PlatformPaymentPromisesController,
     PlatformCouponsController,
     PlatformSepaController,
     PlatformSepaRemittanceController,
@@ -111,6 +115,8 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     PlatformHoldedService,
     PlatformCouponsService,
     PlatformDunningService,
+    PlatformPaymentPromisesService,
+    PlatformDunningHistoryService,
     PlatformDunningCron,
     InstallmentPaymentService,
     PlatformRenewalNoticeService,
@@ -141,6 +147,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     PlatformInvoicesService,
     AccountantExportService,
     PlatformDunningService,
+    PlatformPaymentPromisesService,
     PlatformCouponsService,
     PlatformSepaSettingsService,
     PlatformSepaMandateService,

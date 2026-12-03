@@ -1,4 +1,4 @@
-import { platformEmailShell } from '@storageos/shared';
+import { fillDunningTemplate, platformEmailShell } from '@storageos/shared';
 
 import { formatDateLong, formatEurGrouped as formatEur } from '../../common/format';
 
@@ -160,17 +160,58 @@ export function howToPay(
 
 function shell(lines: string[], button: string, link: string): string {
   return platformEmailShell(
-    lines.map((l) => `<p style="margin:0 0 12px">${escapeHtml(l)}</p>`).join('') +
+    lines
+      .map((l) => `<p style="margin:0 0 12px">${escapeHtml(l).replace(/\n/g, '<br>')}</p>`)
+      .join('') +
       `<p style="margin:20px 0 4px"><a href="${escapeHtml(link)}" style="display:inline-block;padding:10px 18px;background:#2563eb;color:#ffffff;border-radius:8px;text-decoration:none;font-weight:600">${escapeHtml(button)}</a></p>`,
   );
 }
 
-/** Correo de aviso de impago de la suscripción, con la marca de TrasterOS. */
-export function dunningMessage(m: DunningMessageInput): {
+/** Texto propio de un paso (asunto y cuerpo con variables). */
+export interface DunningCustomText {
+  subject: string;
+  body: string;
+}
+
+/** Correo con el texto propio del super admin (variables rellenadas, con la marca). */
+function customDunningMessage(
+  m: DunningMessageInput,
+  custom: DunningCustomText,
+): { subject: string; html: string; text: string } {
+  const suspended = m.kind === 'suspended' || m.kind === 'still_suspended';
+  const vars = {
+    empresa: m.tenantName,
+    importe: formatEur(m.amount),
+    cuotas: quotaWord(m),
+    fecha_suspension: !suspended && m.suspendOn ? formatDateLong(m.suspendOn) : '',
+    como_pagar: howToPay(m).join('\n\n'),
+    enlace: m.link,
+  };
+  const subject =
+    fillDunningTemplate(custom.subject, vars).replace(/\s+/g, ' ').trim() ||
+    dunningMessage(m).subject;
+  const lines = fillDunningTemplate(custom.body, vars).split(/\n{2,}/);
+  const button = suspended ? 'Pagar y reactivar' : 'Pagar ahora';
+  return {
+    subject,
+    html: shell(lines, button, m.link),
+    text: `${lines.join('\n\n')}\n\n${button}: ${m.link}`,
+  };
+}
+
+/**
+ * Correo de aviso de impago de la suscripción, con la marca de TrasterOS. Con
+ * `custom` (texto propio del paso, guardado en la pantalla) se usa ese texto.
+ */
+export function dunningMessage(
+  m: DunningMessageInput,
+  custom?: DunningCustomText | null,
+): {
   subject: string;
   html: string;
   text: string;
 } {
+  if (custom) return customDunningMessage(m, custom);
   const owed = formatEur(m.amount);
   const since = formatDateLong(m.since);
   const suspendDate = m.suspendOn ? formatDateLong(m.suspendOn) : null;

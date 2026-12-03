@@ -14,6 +14,7 @@ import {
   isClaimable,
   loadDunningState,
 } from '../billing-saas/platform-dunning-schedule';
+import { PlatformPaymentPromisesService } from '../billing-saas/platform-payment-promises.service';
 import { platformPricing } from '../billing-saas/platform-pricing';
 import {
   autoChargeRetryFrom,
@@ -27,8 +28,6 @@ import {
   type DueSubscriptionRow,
 } from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
-
-import { receivablePromises } from './receivable-promises';
 
 import type { SubscriptionDue } from '../billing-saas/platform-due';
 import type { Prisma } from '@storageos/database';
@@ -107,7 +106,10 @@ function asMethod(mode: string | null | undefined): AdminChargeMethod {
  */
 @Injectable()
 export class AdminBillingOpsService {
-  constructor(private readonly admin: PrismaAdminService) {}
+  constructor(
+    private readonly admin: PrismaAdminService,
+    private readonly promises: PlatformPaymentPromisesService,
+  ) {}
 
   // ------------------------------------------------------------- cargos
 
@@ -192,9 +194,10 @@ export class AdminBillingOpsService {
     const redsysIds = late
       .filter((s) => s.billingMode === 'redsys' || dues.get(s.tenantId)?.overdue?.redsysAttempts)
       .map((s) => s.tenantId);
-    const [settings, states, cards, lastAttempts] = await Promise.all([
+    const [settings, states, promises, cards, lastAttempts] = await Promise.all([
       this.admin.platformDunningSettings.findFirst(),
       loadDunningState(this.admin, ids),
+      this.promises.activeFor(ids),
       redsysIds.length
         ? this.admin.platformRedsysCard.findMany({
             where: { tenantId: { in: redsysIds } },
@@ -222,7 +225,14 @@ export class AdminBillingOpsService {
       if (settings?.enabled && s.tenant.status === 'active' && isClaimable(s, due)) {
         // El mismo calendario que usa el escalado (un paso por día, contando
         // desde que se activó, la devolución del adeudo o la reactivación).
-        const plan = dunningPlanFor(settings, s, o, states.get(s.tenantId), now);
+        const plan = dunningPlanFor(
+          settings,
+          s,
+          o,
+          states.get(s.tenantId),
+          now,
+          promises.get(s.tenantId)?.until ?? null,
+        );
         for (const p of plan.steps) {
           steps.push({
             step: p.step,
@@ -272,6 +282,12 @@ export class AdminBillingOpsService {
       });
     }
     return result;
+  }
+
+  /** Promesa de pago vigente de un tenant. */
+  private async promiseOf(tenantId: string, now: Date) {
+    const p = (await this.promises.activeFor([tenantId])).get(tenantId);
+    return p ? this.promises.toDto(p, now) : null;
   }
 
   // ------------------------------------------------------------- cuenta
@@ -422,6 +438,7 @@ export class AdminBillingOpsService {
       cancelledDebt: cancelledDebtOf(sub),
       paid12m: round2(paidNet),
       sepaInProgress: sepaPending > 0,
+      promise: await this.promiseOf(tenantId, now),
       history: history.slice(0, 40),
     };
   }
@@ -585,6 +602,12 @@ export class AdminBillingOpsService {
         });
       }
     }
+    // Promesa de pago vigente de cada tenant (no se le reclama hasta su día).
+    const promises = await this.promises.activeFor([...new Set(items.map((i) => i.tenantId))]);
+    for (const i of items) {
+      const p = promises.get(i.tenantId);
+      i.promise = p ? this.promises.toDto(p, now) : null;
+    }
     items.sort((a, b) => b.days - a.days || b.amount - a.amount);
     // Solo es impago lo que no está en el banco, no espera la remesa con el
     // mandato firmado ni se está cobrando ya con la tarjeta guardada.
@@ -639,7 +662,7 @@ export class AdminBillingOpsService {
     const ids = [...byTenant.keys()];
     if (ids.length === 0) return { tenants: [], activeTotal: 0, suspendedTotal: 0, aging };
 
-    const [owners, tenants, reminders, promises] = await Promise.all([
+    const [owners, tenants, reminders] = await Promise.all([
       this.admin.user.findMany({
         where: { tenantId: { in: ids }, role: 'owner', isActive: true },
         orderBy: { createdAt: 'asc' },
@@ -658,7 +681,6 @@ export class AdminBillingOpsService {
         distinct: ['tenantId'],
         select: { tenantId: true, step: true, sentAt: true },
       }),
-      receivablePromises(this.admin, ids, now),
     ]);
     const ownerOf = new Map<string, (typeof owners)[number]>();
     for (const o of owners) if (!ownerOf.has(o.tenantId)) ownerOf.set(o.tenantId, o);
@@ -758,7 +780,8 @@ export class AdminBillingOpsService {
         cancelAt: due.cancelAt?.toISOString() ?? null,
         noMandate: row.billingMode === 'sepa' && !ctx.sepa.get(tenantId)?.mandateSigned,
         collecting: due.overdue?.collecting ?? null,
-        promise: promises.get(tenantId) ?? null,
+        // La promesa de pago vigente (la pone cada línea; es la misma del tenant).
+        promise: list.find((i) => i.promise)?.promise ?? null,
       });
     }
     out.sort((a, b) => b.days - a.days || b.pendingAmount - a.pendingAmount);

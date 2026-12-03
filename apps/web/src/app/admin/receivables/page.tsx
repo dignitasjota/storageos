@@ -514,7 +514,10 @@ function TenantRow({ row: t }: { row: AdminReceivableTenantDto }) {
               )}
               <Badge variant="outline">{METHOD[t.method] ?? t.method}</Badge>
               {t.promise ? (
-                <Badge className="bg-sky-100 text-sky-800 hover:bg-sky-100 dark:bg-sky-950 dark:text-sky-300">
+                <Badge
+                  title={t.promise.reason}
+                  className="bg-sky-100 text-sky-800 hover:bg-sky-100 dark:bg-sky-950 dark:text-sky-300"
+                >
                   Promesa de pago hasta el {day(t.promise.until)}
                 </Badge>
               ) : null}

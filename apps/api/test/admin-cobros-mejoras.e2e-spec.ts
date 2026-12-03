@@ -266,8 +266,19 @@ describe('Cobros: mejoras (e2e)', () => {
       billingMode: 'sepa',
     });
 
+    // Promesa de pago (la crea «Recordatorios de impago»): la fila la enseña.
+    const until = new Date(Date.now() + 10 * DAY).toLocaleDateString('en-CA', {
+      timeZone: 'Europe/Madrid',
+    });
+    await request(app.getHttpServer())
+      .put(`/admin/tenants/${a.tenantId}/payment-promise`)
+      .set(auth())
+      .send({ until, reason: 'Paga el día 10' })
+      .expect(200);
+
     const rec = await receivables();
     const row = rec.tenants.find((t) => t.tenantId === a.tenantId)!;
+    expect((row.promise as { until: string; reason: string } | null)?.until).toBe(until);
     expect(row.items.map((i) => i.kind).sort()).toEqual(['addon', 'subscription']);
     expect(row.contact.email).toBe(a.email);
     expect(row.contact.whatsapp).toBe('34600111222');

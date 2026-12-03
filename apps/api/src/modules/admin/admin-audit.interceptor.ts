@@ -67,7 +67,7 @@ export class AdminAuditInterceptor implements NestInterceptor {
           action: meta.action,
           targetType: meta.targetType ?? (tenantParam ? 'tenant' : null),
           targetId: target && UUID_REGEX.test(target) ? target : null,
-          targetTenantId: isTenantRoute ? (params.id ?? null) : tenantParam,
+          targetTenantId: isTenantRoute ? (params.id ?? tenantParam) : tenantParam,
           changes: Object.keys(extra).length > 0 ? { ...(base ?? {}), ...extra } : base,
           ipAddress: req.ip ?? null,
           userAgent: req.header('user-agent') ?? null,

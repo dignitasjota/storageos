@@ -1372,6 +1372,12 @@ export interface DunningRunResultDto {
   undelivered?: number;
   /** Tenants en los que algo ha fallado (los demás siguen). */
   failed?: number;
+  /** Con una promesa de pago vigente: hoy no se les reclama. */
+  paused?: number;
+  /** Promesas de pago que han vencido sin pagar (aviso al super admin). */
+  promisesExpired?: number;
+  /** Promesas de pago cerradas porque ya pagó. */
+  promisesPaid?: number;
 }
 
 // --- Banner global + notificaciones del super admin ---
