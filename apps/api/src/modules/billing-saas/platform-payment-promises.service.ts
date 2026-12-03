@@ -5,7 +5,7 @@ import { formatDateLong, formatEurGrouped as formatEur } from '../../common/form
 import { isUniqueViolation } from '../../common/prisma-errors';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
-import { madridDayDate, madridDayIndex } from './platform-dunning-schedule';
+import { madridDayDate, madridDayIndex, promisePausesOn } from './platform-dunning-schedule';
 import { DUE_SUBSCRIPTION_INCLUDE, computeDues } from './subscription-due.loader';
 
 import type {
@@ -32,10 +32,7 @@ interface PromiseRow {
   endedReason: string | null;
 }
 
-/** Una promesa vigente cuyo día aún no ha pasado: el escalado no reclama. */
-export function promisePausesOn(until: Date, now: Date): boolean {
-  return dateColumnDay(until) >= madridDayIndex(now);
-}
+export { promisePausesOn };
 
 /**
  * Promesas de pago de los tenants: «no reclamar hasta el día X». Mientras

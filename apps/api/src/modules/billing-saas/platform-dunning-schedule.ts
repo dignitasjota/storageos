@@ -193,6 +193,48 @@ export interface DunningState {
   bouncedAt: Date | null;
 }
 
+/** Una promesa de pago (columna DATE) cuyo día aún no ha pasado: hoy no se reclama. */
+export function promisePausesOn(until: Date, now: Date): boolean {
+  return Math.round(until.getTime() / DAY_MS) >= madridDayIndex(now);
+}
+
+export type DunningDecision =
+  | { action: 'step'; step: DunningStep; plan: DunningPlan }
+  | { action: 'paused'; plan: DunningPlan }
+  | { action: 'wait'; plan: DunningPlan };
+
+/**
+ * Qué le toca hoy a un tenant (la misma decisión para la tarea diaria y para
+ * la vista previa de la pantalla). Null si no se le puede reclamar.
+ */
+export function decideDunning(args: {
+  settings: DunningThresholds & { enabledAt: Date | null };
+  sub: { currentPeriodEnd: Date; cancelRequestedAt?: Date | null };
+  due: SubscriptionDue;
+  state: DunningState | undefined;
+  promiseUntil: Date | null;
+  now: Date;
+}): DunningDecision | null {
+  const { settings, sub, due, state, promiseUntil, now } = args;
+  if (!isClaimable(sub, due)) return null;
+  const plan = dunningPlanFor(settings, sub, due.overdue!, state, now, promiseUntil);
+  if (!plan.next) {
+    return {
+      action: promiseUntil && promisePausesOn(promiseUntil, now) ? 'paused' : 'wait',
+      plan,
+    };
+  }
+  // Un recordatorio al día como mucho (también si hoy se envió uno a mano).
+  if (
+    plan.next !== 'suspend' &&
+    state?.lastReminderAt &&
+    madridDayIndex(state.lastReminderAt) === madridDayIndex(now)
+  ) {
+    return { action: 'wait', plan };
+  }
+  return { action: 'step', step: plan.next, plan };
+}
+
 /** Pasos, marcas y devoluciones de varios tenants. */
 export async function loadDunningState(
   admin: PrismaAdminService,

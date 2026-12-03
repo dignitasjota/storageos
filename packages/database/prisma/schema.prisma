@@ -7388,6 +7388,9 @@ model PlatformDunningSettings {
   suspendDays   Int      @default(21) @map("suspend_days")
   /// Cuándo se activó el escalado: los impagos anteriores cuentan desde aquí.
   enabledAt     DateTime? @map("enabled_at") @db.Timestamptz(6)
+  /// Textos propios de cada paso: `{ reminder_1: { subject, body }, … }`. Sin
+  /// texto propio, el de por defecto.
+  templates     Json?
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -7499,12 +7502,17 @@ model PlatformDunningEvent {
   tenantId  String   @map("tenant_id") @db.Uuid
   step      String
   periodEnd DateTime @map("period_end") @db.Timestamptz(6)
-  sentAt    DateTime @default(now()) @map("sent_at") @db.Timestamptz(6)
+  sentAt     DateTime @default(now()) @map("sent_at") @db.Timestamptz(6)
+  /// Lo que se reclamaba en ese aviso (null en los anteriores al 2026-12-03 y en las marcas).
+  amount     Decimal? @db.Decimal(12, 2)
+  /// A quién se envió (las direcciones a las que se intentó).
+  recipients String[] @default([])
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, step, periodEnd])
   @@index([tenantId])
+  @@index([sentAt])
   @@map("platform_dunning_events")
 }
 

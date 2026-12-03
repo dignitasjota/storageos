@@ -18,6 +18,7 @@ import { CatalogPriceHistoryService } from './catalog-price-history.service';
 import { ExtraUnitsCron } from './extra-units.cron';
 import { PlatformCouponsController } from './platform-coupons.controller';
 import { PlatformCouponsService } from './platform-coupons.service';
+import { PlatformDunningHistoryService } from './platform-dunning-history.service';
 import { PlatformDunningController } from './platform-dunning.controller';
 import { PlatformDunningCron } from './platform-dunning.cron';
 import { PlatformDunningService } from './platform-dunning.service';
@@ -110,6 +111,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     PlatformCouponsService,
     PlatformDunningService,
     PlatformPaymentPromisesService,
+    PlatformDunningHistoryService,
     PlatformDunningCron,
     PlatformInvoicesRepairCron,
     ExtraUnitsCron,

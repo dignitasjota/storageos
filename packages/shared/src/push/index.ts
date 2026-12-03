@@ -100,6 +100,7 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'platform_dunning.suspended': 'Un tenant se ha suspendido por impago',
   'platform_dunning.no_recipient': 'No hay a quién avisar de un impago',
   'platform_dunning.undelivered': 'Un aviso de impago no ha llegado',
+  'platform_dunning.promise_expired': 'Una promesa de pago ha vencido sin pagar',
   'email.provider_rejected': 'El proveedor de correo rechaza envíos',
   feature_interest: 'Un tenant insiste en una función de pago',
   'security.brute_force': 'Posible ataque de fuerza bruta',

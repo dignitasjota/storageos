@@ -1258,7 +1258,7 @@ export class SaasAddonsService {
    */
   async suspendLapsedManualAddons(
     now = new Date(),
-    opts: { skipTenantIds?: Set<string> } = {},
+    opts: { skipTenantIds?: Set<string>; dryRun?: boolean } = {},
   ): Promise<number> {
     const settings = await this.admin.platformDunningSettings.findFirst();
     if (!settings?.enabled) return 0;
@@ -1294,6 +1294,11 @@ export class SaasAddonsService {
       const lapsed = (dues.get(sub.tenantId)?.addons ?? []).filter(
         (a) => a.overdue && a.overdue.since.getTime() < cutoff.getTime(),
       );
+      if (opts.dryRun) {
+        // Vista previa de la pantalla: solo contar.
+        suspended += lapsed.length;
+        continue;
+      }
       const done: { name: string; amount: number }[] = [];
       for (const a of lapsed) {
         try {
@@ -1306,7 +1311,9 @@ export class SaasAddonsService {
       }
       if (done.length) await this.noticeAutoSuspended(sub.tenantId, sub.tenant.name, done);
     }
-    if (suspended) this.logger.log(`Auto-suspensión: ${suspended} add-ons manuales impagados`);
+    if (suspended && !opts.dryRun) {
+      this.logger.log(`Auto-suspensión: ${suspended} add-ons manuales impagados`);
+    }
     return suspended;
   }
 

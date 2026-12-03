@@ -6,6 +6,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Prisma } from '@storageos/database';
+import {
+  DUNNING_TEMPLATE_KINDS,
+  DUNNING_TEMPLATE_LABELS,
+  dunningTemplateUnknownVariables,
+  type DunningTemplateKind,
+} from '@storageos/shared';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { formatDateLong, formatEurGrouped as formatEur } from '../../common/format';
@@ -25,12 +32,13 @@ import {
   DUNNING_MARK_ALERT,
   DUNNING_MARK_MANUAL,
   MANUAL_REMINDER_COOLDOWN_MS,
+  decideDunning,
   dunningPlanFor,
   isBeingCollected,
   isClaimable,
   isGoingAway,
   loadDunningState,
-  madridDayIndex,
+  type DunningDecision,
   type DunningPlan,
   type DunningStep,
 } from './platform-dunning-schedule';
@@ -49,6 +57,12 @@ import {
 import type { SubscriptionDue } from './platform-due';
 import type { Env } from '../../config/env.schema';
 import type {
+  DunningTemplateInput,
+  DunningTemplatePreviewDto,
+  DunningTemplatePreviewInput,
+  DunningTemplatesDto,
+  DunningPreviewDto,
+  DunningPreviewTenantDto,
   DunningRunResultDto,
   PlatformDunningSettingsDto,
   UpdatePlatformDunningSettingsInput,
@@ -61,6 +75,12 @@ const MODE_LABEL: Record<string, string> = {
   manual: 'pago a mano',
 };
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MADRID_ISO_DAY = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/Madrid',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
 /** IBAN del acreedor SEPA de la plataforma (el de las transferencias). */
 const CREDITOR_AAD = 'platform-sepa-settings';
 /** Cuotas domiciliadas esperando remesa: se avisa al super admin a partir de estos días. */
@@ -74,10 +94,43 @@ interface DunningSettings {
   enabledAt: Date | null;
 }
 
+/** Textos propios guardados: `{ reminder_1: { subject, body, updatedAt }, … }`. */
+type StoredTemplates = Partial<
+  Record<DunningTemplateKind, { subject: string; body: string; updatedAt?: string }>
+>;
+
+function storedTemplates(raw: unknown): StoredTemplates {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: StoredTemplates = {};
+  for (const kind of DUNNING_TEMPLATE_KINDS) {
+    const t = (raw as Record<string, unknown>)[kind] as
+      | { subject?: unknown; body?: unknown; updatedAt?: unknown }
+      | undefined;
+    if (t && typeof t.subject === 'string' && typeof t.body === 'string') {
+      out[kind] = {
+        subject: t.subject,
+        body: t.body,
+        ...(typeof t.updatedAt === 'string' ? { updatedAt: t.updatedAt } : {}),
+      };
+    }
+  }
+  return out;
+}
+
+/** Qué texto propio usa cada correo (el recordatorio a una cuenta suspendida, ninguno). */
+const TEMPLATE_OF: Partial<Record<DunningMessageKind, DunningTemplateKind>> = {
+  reminder_1: 'reminder_1',
+  reminder_2: 'reminder_2',
+  suspended: 'suspended',
+  manual: 'manual',
+};
+
 interface SendOutcome {
   /** Direcciones a las que ha llegado. */
   delivered: number;
   recipients: number;
+  /** Direcciones a las que se intentó. */
+  to?: string[];
   /** Por qué no ha llegado (si no ha llegado a todas). */
   problem: string | null;
 }
@@ -175,6 +228,102 @@ export class PlatformDunningService {
     // `loadSettings` ya ha dejado el registro creado.
     await this.admin.platformDunningSettings.updateMany({ data: { ...next, enabledAt } });
     return this.toDto({ ...next, enabledAt });
+  }
+
+  // ------------------------------------------------------------- textos propios
+
+  private async loadTemplates(): Promise<StoredTemplates> {
+    const row = await this.admin.platformDunningSettings.findFirst({ select: { templates: true } });
+    return storedTemplates(row?.templates);
+  }
+
+  async getTemplates(): Promise<DunningTemplatesDto> {
+    const stored = await this.loadTemplates();
+    return {
+      templates: DUNNING_TEMPLATE_KINDS.map((kind) => {
+        const t = stored[kind];
+        return {
+          kind,
+          label: DUNNING_TEMPLATE_LABELS[kind],
+          custom: t ? { subject: t.subject, body: t.body } : null,
+          updatedAt: t?.updatedAt ?? null,
+        };
+      }),
+    };
+  }
+
+  /** Guarda el texto propio de un paso (o lo quita con `null`: vuelve al de por defecto). */
+  async setTemplate(
+    kind: DunningTemplateKind,
+    input: DunningTemplateInput | null,
+  ): Promise<DunningTemplatesDto> {
+    await this.loadSettings();
+    const stored = await this.loadTemplates();
+    if (input) {
+      stored[kind] = {
+        subject: input.subject,
+        body: input.body,
+        updatedAt: new Date().toISOString(),
+      };
+    } else {
+      delete stored[kind];
+    }
+    await this.admin.platformDunningSettings.updateMany({
+      data: { templates: Object.keys(stored).length ? (stored as object) : Prisma.DbNull },
+    });
+    return this.getTemplates();
+  }
+
+  /**
+   * Vista previa de un correo con datos de ejemplo y la marca: el texto que
+   * llega (sin guardar), el guardado o el de por defecto. «Cómo pagar» sale
+   * con lo que de verdad está activo en la plataforma (pago a mano).
+   */
+  async previewTemplate(
+    input: DunningTemplatePreviewInput,
+    now = new Date(),
+  ): Promise<DunningTemplatePreviewDto> {
+    const stored = (await this.loadTemplates())[input.kind];
+    const sent =
+      input.subject !== undefined && input.body !== undefined
+        ? { subject: input.subject, body: input.body }
+        : null;
+    if (sent) {
+      const unknown = [
+        ...dunningTemplateUnknownVariables(sent.subject),
+        ...dunningTemplateUnknownVariables(sent.body),
+      ];
+      if (unknown.length) {
+        throw new BadRequestException({
+          code: 'invalid_template',
+          message: `Variable desconocida: ${[...new Set(unknown)].map((u) => `{${u}}`).join(', ')}`,
+        });
+      }
+    }
+    const custom = sent ?? stored ?? null;
+    const kind: DunningMessageKind = input.kind;
+    const since = new Date(now.getTime() - 12 * DAY_MS);
+    const message = dunningMessage(
+      {
+        kind,
+        tenantName: 'Trasteros Ribera',
+        planName: 'Pro',
+        amount: 79,
+        periods: 1,
+        periodMonths: 1,
+        since,
+        daysOverdue: 12,
+        billingMode: 'manual',
+        sepaBounced: false,
+        mandateSigned: false,
+        cardError: null,
+        suspendOn: kind === 'suspended' ? null : new Date(now.getTime() + 9 * DAY_MS),
+        payment: await this.paymentOptions('manual', 'TrasterOS trasteros-ribera'),
+        link: `${this.webBaseUrl}/settings/saas-billing`,
+      },
+      custom,
+    );
+    return { ...message, usingDefault: !custom };
   }
 
   // ------------------------------------------------------------- tarea diaria
@@ -431,37 +580,24 @@ export class PlatformDunningService {
       loadDunningState(this.admin, ids),
       this.promises.activeFor(ids),
     ]);
-    const today = madridDayIndex(now);
     for (const row of rows) {
       if (row.tenantId === own) continue;
       const due = dues.get(row.tenantId);
-      if (!due || !isClaimable(row, due)) continue;
+      if (!due) continue;
+      const decision = decideDunning({
+        settings,
+        sub: row,
+        due,
+        state: states.get(row.tenantId),
+        promiseUntil: promises.get(row.tenantId)?.until ?? null,
+        now,
+      });
+      if (!decision) continue;
       result.evaluated += 1;
       try {
-        const state = states.get(row.tenantId);
-        const plan = dunningPlanFor(
-          settings,
-          row,
-          due.overdue!,
-          state,
-          now,
-          promises.get(row.tenantId)?.until ?? null,
-        );
-        if (!plan.next) {
-          const promise = promises.get(row.tenantId);
-          if (promise && promisePausesOn(promise.until, now)) {
-            result.paused = (result.paused ?? 0) + 1;
-          }
-          continue;
-        }
-        // Un recordatorio al día como mucho (también si hoy se envió uno a mano).
-        if (
-          plan.next !== 'suspend' &&
-          state?.lastReminderAt &&
-          madridDayIndex(state.lastReminderAt) === today
-        ) {
-          continue;
-        }
+        if (decision.action === 'paused') result.paused = (result.paused ?? 0) + 1;
+        if (decision.action !== 'step') continue;
+        const plan = decision.plan;
         const outcome = await this.applyStep(row, due, ctx, plan, now);
         if (outcome === 'reminded') result.reminders += 1;
         if (outcome === 'suspended') result.suspended += 1;
@@ -479,6 +615,123 @@ export class PlatformDunningService {
       );
     }
     return result;
+  }
+
+  /**
+   * Vista previa: lo que haría hoy la tarea diaria, sin enviar ni suspender
+   * nada (la misma decisión que `run`). Incluye las cuotas vencidas que la
+   * tarea marcará antes como «pago pendiente». Con el escalado apagado, lo
+   * que pasaría si se activara hoy.
+   */
+  async preview(now = new Date()): Promise<DunningPreviewDto> {
+    const current = await this.loadSettings();
+    const settings = current.enabled ? current : { ...current, enabledAt: now };
+    const own = await this.ownTenantId();
+    const rows = await this.admin.tenantSubscription.findMany({
+      where: {
+        OR: [
+          { status: 'past_due' },
+          { status: 'active', billingMode: { not: 'stripe' }, currentPeriodEnd: { lt: now } },
+        ],
+        plan: { priceMonthly: { gt: 0 } },
+        tenant: { billingExempt: false, deletedAt: null, status: 'active' },
+      },
+      include: DUE_SUBSCRIPTION_INCLUDE,
+    });
+    const ids = rows.map((r) => r.tenantId);
+    const [{ dues }, states, promises, addonsToSuspend, billingEmails] = await Promise.all([
+      computeDues(this.admin, rows, now),
+      loadDunningState(this.admin, ids),
+      this.promises.activeFor(ids),
+      current.enabled
+        ? this.addons
+            .suspendLapsedManualAddons(now, {
+              dryRun: true,
+              skipTenantIds: await this.promises.pausedNow(now),
+            })
+            .catch(() => 0)
+        : Promise.resolve(0),
+      this.admin.tenant.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, billingEmail: true },
+      }),
+    ]);
+    const billingEmailOf = new Map(billingEmails.map((t) => [t.id, t.billingEmail]));
+    const out: DunningPreviewDto = {
+      enabled: current.enabled,
+      date: MADRID_ISO_DAY.format(now),
+      reminder1: [],
+      reminder2: [],
+      suspend: [],
+      paused: [],
+      waiting: 0,
+      addonsToSuspend,
+    };
+    for (const row of rows) {
+      if (row.tenantId === own) continue;
+      const due = dues.get(row.tenantId);
+      if (!due) continue;
+      const promise = promises.get(row.tenantId) ?? null;
+      const decision = decideDunning({
+        settings,
+        sub: row,
+        due,
+        state: states.get(row.tenantId),
+        promiseUntil: promise?.until ?? null,
+        now,
+      });
+      if (!decision) continue;
+      if (decision.action === 'wait') {
+        out.waiting += 1;
+        continue;
+      }
+      const o = due.overdue!;
+      const to = await this.recipients(row.tenantId, billingEmailOf.get(row.tenantId) ?? null);
+      const blocked = to.length
+        ? await this.admin.emailSuppression.count({
+            where: { email: { in: to }, tenantId: null, scope: 'all' },
+          })
+        : 0;
+      const item: DunningPreviewTenantDto = {
+        tenantId: row.tenantId,
+        tenantName: row.tenant.name,
+        amount: o.pendingAmount,
+        since: o.since.toISOString(),
+        days: o.days,
+        method: MODE_LABEL[row.billingMode] ?? row.billingMode,
+        reason: this.previewReason(row, due, decision),
+        recipients: to.length - blocked,
+        willMarkPastDue: row.status !== 'past_due',
+        suspendOn: decision.plan.suspendOn?.toISOString() ?? null,
+      };
+      if (decision.action === 'paused') {
+        out.paused.push({ ...item, promiseUntil: promise!.until.toISOString().slice(0, 10) });
+      } else if (decision.step === 'reminder_1') out.reminder1.push(item);
+      else if (decision.step === 'reminder_2') out.reminder2.push(item);
+      else out.suspend.push(item);
+    }
+    const byDays = (a: DunningPreviewTenantDto, b: DunningPreviewTenantDto) => b.days - a.days;
+    for (const list of [out.reminder1, out.reminder2, out.suspend, out.paused]) list.sort(byDays);
+    return out;
+  }
+
+  /** Por qué le toca lo que le toca, en palabras. */
+  private previewReason(
+    row: DueSubscriptionRow,
+    due: SubscriptionDue,
+    decision: DunningDecision,
+  ): string {
+    const o = due.overdue!;
+    const base = `Debe ${formatEur(o.pendingAmount)} desde el ${formatDateLong(o.since)} (${o.days} días, ${MODE_LABEL[row.billingMode] ?? row.billingMode}).`;
+    const done = decision.plan.steps.filter((s) => s.doneAt);
+    const last = done[done.length - 1];
+    const lastText = last
+      ? ` ${last.step === 'reminder_1' ? 'Primer' : 'Segundo'} recordatorio el ${formatDateLong(last.doneAt!)}.`
+      : '';
+    if (decision.action !== 'step') return `${base} Tiene una promesa de pago.`;
+    if (decision.step === 'suspend') return `${base}${lastText} Se suspendería hoy.`;
+    if (decision.step === 'reminder_2') return `${base}${lastText}`;
+    return `${base} Aún no se le ha avisado en este impago.`;
   }
 
   /** Da un paso: lo reserva, comprueba que sigue debiendo y lo ejecuta. */
@@ -529,10 +782,12 @@ export class PlatformDunningService {
           return 'skipped';
         }
         const sent = await this.notify(row, due, ctx, 'suspended', null, now);
+        await this.recordSent(key, due, sent);
         await this.afterSuspension(row, due, sent);
         return 'suspended';
       }
       const sent = await this.notify(row, due, ctx, step, plan.suspendOn, now);
+      await this.recordSent(key, due, sent);
       if (sent.delivered === 0) {
         await release();
         await this.alertUndelivered(row.tenantId, row.tenant.name, sent, now);
@@ -544,6 +799,24 @@ export class PlatformDunningService {
       if (!suspended) await release();
       throw err;
     }
+  }
+
+  /** Lo que se reclamaba y a quién se envió (historial de la pantalla). */
+  private async recordSent(
+    key: { tenantId: string; step: string; periodEnd: Date },
+    due: SubscriptionDue,
+    sent: SendOutcome,
+  ): Promise<void> {
+    const o = due.overdue!;
+    await this.admin.platformDunningEvent
+      .update({
+        where: { tenantId_step_periodEnd: key },
+        data: {
+          amount: o.pendingAmount > 0 ? o.pendingAmount : o.amount,
+          recipients: sent.to ?? [],
+        },
+      })
+      .catch(() => undefined);
   }
 
   /**
@@ -712,7 +985,7 @@ export class PlatformDunningService {
         problems.push(`${address}: no se ha podido enviar (${(err as Error).message})`);
       }
     }
-    return { delivered, recipients: to.length, problem: problems.join('; ') || null };
+    return { delivered, recipients: to.length, to, problem: problems.join('; ') || null };
   }
 
   /**
@@ -742,26 +1015,31 @@ export class PlatformDunningService {
             select: { lastError: true },
           })
         : null;
-    const message = dunningMessage({
-      kind,
-      tenantName: row.tenant.name,
-      planName: row.plan.name,
-      amount: o.pendingAmount > 0 ? o.pendingAmount : o.amount,
-      periods: unpaid.length || o.periods,
-      periodMonths: o.periodMonths,
-      since: o.since,
-      daysOverdue: Math.max(0, Math.floor((now.getTime() - o.since.getTime()) / DAY_MS)),
-      billingMode: row.billingMode,
-      sepaBounced: o.sepaBounced,
-      mandateSigned: !!ctx.sepa.get(row.tenantId)?.mandateSigned,
-      cardError: card?.lastError ?? null,
-      suspendOn,
-      payment: await this.paymentOptions(
-        row.billingMode,
-        `TrasterOS ${tenant?.slug ?? row.tenant.name}`,
-      ),
-      link: `${this.webBaseUrl}/settings/saas-billing`,
-    });
+    const templateKind = TEMPLATE_OF[kind];
+    const custom = templateKind ? (await this.loadTemplates())[templateKind] : undefined;
+    const message = dunningMessage(
+      {
+        kind,
+        tenantName: row.tenant.name,
+        planName: row.plan.name,
+        amount: o.pendingAmount > 0 ? o.pendingAmount : o.amount,
+        periods: unpaid.length || o.periods,
+        periodMonths: o.periodMonths,
+        since: o.since,
+        daysOverdue: Math.max(0, Math.floor((now.getTime() - o.since.getTime()) / DAY_MS)),
+        billingMode: row.billingMode,
+        sepaBounced: o.sepaBounced,
+        mandateSigned: !!ctx.sepa.get(row.tenantId)?.mandateSigned,
+        cardError: card?.lastError ?? null,
+        suspendOn,
+        payment: await this.paymentOptions(
+          row.billingMode,
+          `TrasterOS ${tenant?.slug ?? row.tenant.name}`,
+        ),
+        link: `${this.webBaseUrl}/settings/saas-billing`,
+      },
+      custom ?? null,
+    );
     return this.send(to, message);
   }
 
@@ -887,7 +1165,14 @@ export class PlatformDunningService {
       });
     }
     await this.admin.platformDunningEvent.create({
-      data: { tenantId, step: DUNNING_MARK_MANUAL, periodEnd: now, sentAt: now },
+      data: {
+        tenantId,
+        step: DUNNING_MARK_MANUAL,
+        periodEnd: now,
+        sentAt: now,
+        amount: o.pendingAmount,
+        recipients: sent.to ?? [],
+      },
     });
     return { recipients: sent.delivered };
   }
@@ -917,7 +1202,14 @@ export class PlatformDunningService {
       const sent = await this.notify(row, due, ctx, 'manual', null, now);
       if (sent.delivered > 0) {
         await this.admin.platformDunningEvent.create({
-          data: { tenantId, step: DUNNING_MARK_MANUAL, periodEnd: now, sentAt: now },
+          data: {
+            tenantId,
+            step: DUNNING_MARK_MANUAL,
+            periodEnd: now,
+            sentAt: now,
+            amount: due.overdue.pendingAmount,
+            recipients: sent.to ?? [],
+          },
         });
       } else {
         await this.alertUndelivered(tenantId, row.tenant.name, sent, now);
