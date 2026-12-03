@@ -8,7 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
-import { formatDateLong, formatEur } from '../../common/format';
+import { formatDateLong, formatEurGrouped as formatEur } from '../../common/format';
 import { isUniqueViolation } from '../../common/prisma-errors';
 import { AuditService } from '../auth/audit.service';
 import { formatIban } from '../customer-emails/customer-emails.templates';

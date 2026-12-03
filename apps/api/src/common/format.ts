@@ -13,6 +13,18 @@ export function emailLocale(locale: string | null | undefined): EmailLocale {
   return locale === 'en' ? 'en' : 'es';
 }
 
+/**
+ * Como `formatEur`, pero con el separador de miles siempre («1.490,00 €»; en
+ * español, Intl no lo pone en los números de cuatro cifras).
+ */
+export function formatEurGrouped(amount: number): string {
+  return new Intl.NumberFormat('es-ES', {
+    style: 'currency',
+    currency: 'EUR',
+    useGrouping: 'always',
+  } as unknown as Intl.NumberFormatOptions).format(Number.isFinite(amount) ? amount : 0);
+}
+
 /** 121 → «121,00 €» (es) / «€121.00» (en). */
 export function formatEur(
   amount: number | string | { toString(): string },

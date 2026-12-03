@@ -734,10 +734,20 @@ export function AddManualPaymentDialog({
             </p>
           ) : null}
           <p className="rounded-md bg-muted/50 p-2 text-xs text-muted-foreground">
-            Periodo actual hasta <span className="font-medium">{fmtDate(periodEnd)}</span>
-            {extendsPeriod
-              ? ` · tras el pago se extiende ${durationMonths} ${durationMonths === 1 ? 'mes' : 'meses'}.`
-              : ' · el pago NO modifica el periodo (solo registra el ingreso + factura).'}
+            {extendsPeriod && stripeOwed && switchToManual ? (
+              <>
+                Al pasar a pago a mano el periodo vuelve al{' '}
+                <span className="font-medium">{fmtDate(overdue?.since ?? null)}</span> y este pago
+                cubre {durationMonths} {durationMonths === 1 ? 'mes' : 'meses'} desde ese día.
+              </>
+            ) : (
+              <>
+                Periodo actual hasta <span className="font-medium">{fmtDate(periodEnd)}</span>
+                {extendsPeriod
+                  ? ` · tras el pago se extiende ${durationMonths} ${durationMonths === 1 ? 'mes' : 'meses'}.`
+                  : ' · el pago NO modifica el periodo (solo registra el ingreso + factura).'}
+              </>
+            )}
           </p>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={close}>

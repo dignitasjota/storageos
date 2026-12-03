@@ -24,6 +24,7 @@ import {
   useTestPlatformHolded,
   useUpdatePlatformHolded,
 } from '@/lib/admin/hooks';
+import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
 
 const NONE = '__none__';
@@ -35,6 +36,8 @@ const NONE = '__none__';
  */
 export function PlatformHoldedCard() {
   const confirm = useConfirm();
+  // Configurar la copia en Holded es cosa del rol superadmin (el API responde 403).
+  const canEdit = useIsSuperadmin();
   const { data } = usePlatformHolded();
   const series = usePlatformHoldedSeries(!!data?.hasApiKey);
   const update = useUpdatePlatformHolded();
@@ -238,7 +241,7 @@ export function PlatformHoldedCard() {
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={resolve.isPending}
+                  disabled={resolve.isPending || !canEdit}
                   onClick={() => void resolveItem(r.invoiceId, r.kind, 'retry')}
                 >
                   No está: reenviar
@@ -246,7 +249,7 @@ export function PlatformHoldedCard() {
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={resolve.isPending}
+                  disabled={resolve.isPending || !canEdit}
                   onClick={() => void resolveItem(r.invoiceId, r.kind, 'already_in_holded')}
                 >
                   Ya está en Holded
@@ -255,21 +258,26 @@ export function PlatformHoldedCard() {
             ))}
           </div>
         )}
+        {!canEdit && (
+          <p className="text-xs text-muted-foreground">
+            Solo un superadmin puede cambiar la copia en Holded o enviar los pendientes.
+          </p>
+        )}
         <div className="flex flex-wrap gap-2">
-          <Button onClick={() => void save()} disabled={update.isPending}>
+          <Button onClick={() => void save()} disabled={update.isPending || !canEdit}>
             Guardar
           </Button>
           <Button
             variant="outline"
             onClick={() => void runTest()}
-            disabled={test.isPending || !data.hasApiKey}
+            disabled={test.isPending || !data.hasApiKey || !canEdit}
           >
             Probar conexión
           </Button>
           <Button
             variant="ghost"
             onClick={() => void runBackfill()}
-            disabled={backfill.isPending || !data.ready || data.pendingCount === 0}
+            disabled={backfill.isPending || !data.ready || data.pendingCount === 0 || !canEdit}
           >
             Enviar pendientes
           </Button>

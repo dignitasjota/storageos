@@ -31,10 +31,10 @@ type Form = {
 
 type DayField = 'reminder1Days' | 'reminder2Days' | 'suspendDays';
 
-const FIELDS: { key: DayField; label: string; min: number }[] = [
-  { key: 'reminder1Days', label: 'Primer recordatorio', min: 0 },
-  { key: 'reminder2Days', label: 'Segundo recordatorio', min: 1 },
-  { key: 'suspendDays', label: 'Suspensión de la cuenta', min: 2 },
+const FIELDS: { key: DayField; label: string; of: string; min: number }[] = [
+  { key: 'reminder1Days', label: 'Primer recordatorio', of: 'del primer recordatorio', min: 0 },
+  { key: 'reminder2Days', label: 'Segundo recordatorio', of: 'del segundo recordatorio', min: 1 },
+  { key: 'suspendDays', label: 'Suspensión de la cuenta', of: 'de la suspensión', min: 2 },
 ];
 
 function toForm(d: PlatformDunningSettingsDto): Form {
@@ -50,14 +50,14 @@ function toForm(d: PlatformDunningSettingsDto): Form {
 function validate(f: Form): Partial<Record<DayField, string>> {
   const errors: Partial<Record<DayField, string>> = {};
   const values: Partial<Record<DayField, number>> = {};
-  for (const { key, label, min } of FIELDS) {
+  for (const { key, of, min } of FIELDS) {
     const raw = f[key].trim();
     if (raw === '') {
-      errors[key] = `Indica los días del ${label.toLowerCase()}.`;
+      errors[key] = `Indica los días ${of}.`;
       continue;
     }
     const n = Number(raw);
-    if (n < min) errors[key] = `No puede ser menor de ${min} días.`;
+    if (n < min) errors[key] = `No puede ser menor de ${min} ${min === 1 ? 'día' : 'días'}.`;
     else if (n > 365) errors[key] = 'No puede pasar de 365 días.';
     else values[key] = n;
   }

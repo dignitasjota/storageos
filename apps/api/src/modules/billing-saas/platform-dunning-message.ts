@@ -1,6 +1,6 @@
 import { platformEmailShell } from '@storageos/shared';
 
-import { formatDateLong, formatEur } from '../../common/format';
+import { formatDateLong, formatEurGrouped as formatEur } from '../../common/format';
 
 /**
  * Qué correo es:
