@@ -2425,7 +2425,7 @@ export async function fetchPlatformInvoicePdf(id: string): Promise<string> {
   return res.url;
 }
 
-// --- Dunning del SaaS ---
+// --- Recordatorios de impago de la suscripción ---
 export function useAdminPlatformDunningSettings() {
   return useQuery({
     queryKey: ['admin', 'platform-dunning', 'settings'] as const,
@@ -2457,6 +2457,7 @@ export function useRunDunning() {
       void qc.invalidateQueries({ queryKey: ['admin', 'tenants'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'tenants', 'at-risk'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'today'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'billing', 'receivables'] });
     },
   });
 }
