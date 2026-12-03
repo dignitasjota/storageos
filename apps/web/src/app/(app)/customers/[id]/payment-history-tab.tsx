@@ -10,6 +10,8 @@ import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 
+import { LegacyInvoicesSection } from './legacy-invoices-section';
+
 import { InvoiceStatusBadge } from '@/components/invoice-status-badge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -213,6 +215,9 @@ export function CustomerPaymentHistoryTab({ customerId }: { customerId: string }
           </>
         )}
       </div>
+
+      {/* Facturas del sistema anterior (histórico importado, solo consulta). */}
+      <LegacyInvoicesSection customerId={customerId} />
 
       {/* Transacciones de cobro (payments) */}
       <div className="space-y-2">

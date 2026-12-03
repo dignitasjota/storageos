@@ -768,6 +768,20 @@
         "copied": "Copiado.",
         "shareText": "Tu código para entrar hoy: {pin}. Vale para una sola entrada, hasta medianoche. {facility}"
       },
+      "legacyInvoices": {
+        "title": "Facturas anteriores",
+        "subtitle": "Tus facturas del programa que usábamos antes ({systems}). Solo para consultar: lo que tengas pendiente de pagar aparece arriba, en tus facturas.",
+        "number": "Factura {number}",
+        "paidOn": "pagada el {date}",
+        "dueOn": "vencía el {date}",
+        "status": {
+          "paid": "Pagada",
+          "pending": "Pendiente",
+          "cancelled": "Anulada"
+        },
+        "showAll": "Ver las {count} facturas",
+        "showLess": "Ver menos"
+      },
       "annualInvoices": {
         "title": "Facturas del año",
         "subtitle": "Descarga todas las facturas de un año en un ZIP: un resumen en Excel (CSV) y el PDF de cada una, para tu asesoría.",
