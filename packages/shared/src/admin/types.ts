@@ -1769,6 +1769,29 @@ export interface AdminTodayRedsysUnansweredDto {
   hours: number;
 }
 
+/**
+ * Remesa SEPA de la plataforma preparada y sin confirmar: subir el fichero al
+ * banco antes de la fecha límite y, llegado el cargo, confirmarla.
+ */
+export interface AdminTodaySepaRemittanceDto {
+  id: string;
+  name: string;
+  collectionDate: string;
+  /** Último día para subir el fichero al banco (día hábil anterior al cargo). */
+  uploadDeadline: string;
+  itemCount: number;
+  total: number;
+  /** Ya se descargó el fichero (se da por subido). */
+  downloaded: boolean;
+  automatic: boolean;
+  /**
+   * `upload`: falta subirla y hoy es el último día (o ya pasó).
+   * `confirm`: el cargo ya llegó; hay que confirmarla.
+   * `waiting`: descargada, esperando al cargo (no es urgente).
+   */
+  state: 'upload' | 'confirm' | 'waiting';
+}
+
 /** Cliente de pago cuyo equipo no entra desde hace 14 días o más. */
 export interface AdminTodayInactiveDto {
   tenantId: string;
@@ -1941,6 +1964,8 @@ export interface AdminTodayDto {
   paymentFailures: AdminTodayPaymentFailureDto[];
   /** Cobros con tarjeta guardada sin respuesta del banco pasadas 48 h. */
   redsysUnanswered: AdminTodayRedsysUnansweredDto[];
+  /** Remesas SEPA de la plataforma preparadas y sin confirmar. */
+  sepaRemittances: AdminTodaySepaRemittanceDto[];
   /** Clientes de pago cuyo equipo no entra desde hace 14 días. */
   inactivePaying: AdminTodayInactiveDto[];
   /** Fallidos de las colas de las últimas 24 h sin revisar (los 20 más recientes). */

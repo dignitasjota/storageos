@@ -264,6 +264,41 @@ export class PlatformSepaDebitsService {
     return delivered;
   }
 
+  /**
+   * Correo a los emails de «Alertas al admin» sobre la domiciliación (remesa
+   * preparada, último día para subirla, mandatos que caducan). Best-effort.
+   */
+  async noticeAdmins(subject: string, lines: string[]): Promise<number> {
+    try {
+      const s = await this.admin.platformAlertSettings.findFirst({ select: { alertEmail: true } });
+      const to = [
+        ...new Set(
+          (s?.alertEmail ?? '')
+            .split(',')
+            .map((e) => e.trim().toLowerCase())
+            .filter(Boolean),
+        ),
+      ];
+      let sent = 0;
+      for (const email of to) {
+        const res = await this.email.sendRendered({
+          to: email,
+          kind: 'admin_alert',
+          subject,
+          html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join(''),
+          text: lines.join('\n\n'),
+        });
+        if (!res.suppressed) sent++;
+      }
+      return sent;
+    } catch (err) {
+      this.logger.warn(
+        `[platform-sepa] aviso por correo al admin falló: ${err instanceof Error ? err.message : err}`,
+      );
+      return 0;
+    }
+  }
+
   /** Correo al tenant sobre su domiciliación (best-effort). */
   async noticeTenant(tenantId: string, subject: string, lines: string[]): Promise<number> {
     try {

@@ -7596,6 +7596,8 @@ model PlatformSepaSettings {
   prenoticeDays         Int      @default(5) @map("prenotice_days")
   /// Preparar la remesa sola antes del vencimiento (sin confirmar).
   autoPrepare           Boolean  @default(false) @map("auto_prepare")
+  /// Días del mes en que se prepara la remesa automática (vacío = cada día).
+  autoPrepareDays       Int[]    @default([]) @map("auto_prepare_days")
   /// Un solo registro (índice único + CHECK en SQL).
   singleton             Boolean  @default(true) @unique
   /// Última vez que cambiaron los datos del acreedor que van en el fichero.
@@ -7735,6 +7737,13 @@ model PlatformSepaMandate {
   evidencePurgeAfter DateTime? @map("evidence_purge_after") @db.Timestamptz(6)
   /// Cuándo la tarea diaria borró la prueba (texto, firma, evidencia, IBAN).
   evidencePurgedAt   DateTime? @map("evidence_purged_at") @db.Timestamptz(6)
+  /// Mandato que lo sustituyó al cambiar de cuenta (un adeudo ya anunciado se
+  /// cobra todavía con este).
+  replacedById       String?   @map("replaced_by_id") @db.Uuid
+  /// Fecha de caducidad de la que ya se avisó (60 días antes), una vez por fecha.
+  expiryNotifiedFor  DateTime? @map("expiry_notified_for") @db.Date
+  /// Última vez que el super admin pidió al tenant una cuenta nueva.
+  newAccountRequestedAt DateTime? @map("new_account_requested_at") @db.Timestamptz(6)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -7769,6 +7778,12 @@ model PlatformSepaRemittance {
   staleNotifiedAt       DateTime? @map("stale_notified_at") @db.Timestamptz(6)
   /// El fichero se regeneró tras quitar un adeudo (avisar si ya se subió).
   fileChangedAt         DateTime? @map("file_changed_at") @db.Timestamptz(6)
+  /// Última respuesta del banco (pain.002) cargada para esta remesa.
+  bankResponseAt        DateTime? @map("bank_response_at") @db.Timestamptz(6)
+  /// Cuándo se descargó el fichero para subirlo al banco.
+  fileDownloadedAt      DateTime? @map("file_downloaded_at") @db.Timestamptz(6)
+  /// Recordatorio del último día para subir el fichero (una vez).
+  uploadRemindedAt      DateTime? @map("upload_reminded_at") @db.Timestamptz(6)
 
   items PlatformSepaRemittanceItem[]
 
@@ -7822,6 +7837,8 @@ model PlatformSepaRemittanceItem {
   removedReason       String? @map("removed_reason")
   /// El tenant estaba en solo lectura al cobrarse (una devolución lo devuelve ahí).
   fromReadOnly        Boolean @default(false) @map("from_read_only")
+  /// Código de rechazo o devolución del banco (AM04, MD06…).
+  returnCode          String? @map("return_code")
 
   remittance PlatformSepaRemittance @relation(fields: [remittanceId], references: [id], onDelete: Cascade)
   payment    TenantSubscriptionPayment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)

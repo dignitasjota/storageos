@@ -1,7 +1,12 @@
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
-import { isValidCreditorId } from '@storageos/shared';
+import {
+  isValidCreditorId,
+  nextAutoPrepareDate,
+  normalizeAutoPrepareDays,
+} from '@storageos/shared';
 
 import { CryptoService } from '../../../common/crypto/crypto.service';
+import { todayInTimezone } from '../../../common/format';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { BillingSaasService } from '../billing-saas.service';
 
@@ -99,12 +104,25 @@ export class PlatformSepaSettingsService {
       creditorCountry: row?.creditorCountry ?? 'ES',
       prenoticeDays: row?.prenoticeDays ?? 5,
       autoPrepare: row?.autoPrepare ?? false,
+      autoPrepareDays: row?.autoPrepareDays ?? [],
+      nextAutoPrepareOn: this.nextAutoPrepare(row),
       ...(iban.unreadable ? { ibanUnreadable: true } : {}),
       sepaTenants,
       lockingMandates,
       awaitingRemittance: awaiting,
       pendingDebits,
     };
+  }
+
+  /** Próximo día en que se prepara la remesa automática (hoy si toca hoy y aún no ha pasado). */
+  private nextAutoPrepare(
+    row: { enabled: boolean; autoPrepare: boolean; autoPrepareDays: number[] } | null,
+  ): string | null {
+    if (!row?.enabled || !row.autoPrepare) return null;
+    const today = todayInTimezone('Europe/Madrid').toISOString().slice(0, 10);
+    if (row.autoPrepareDays.length === 0) return today;
+    if (row.autoPrepareDays.includes(Number(today.slice(8, 10)))) return today;
+    return nextAutoPrepareDate(today, row.autoPrepareDays);
   }
 
   async updateSettings(
@@ -179,6 +197,9 @@ export class PlatformSepaSettingsService {
       prenoticeDays: input.prenoticeDays ?? existing?.prenoticeDays ?? 5,
       autoPrepare: input.autoPrepare ?? existing?.autoPrepare ?? false,
     };
+    const autoPrepareDays = normalizeAutoPrepareDays(
+      input.autoPrepareDays ?? existing?.autoPrepareDays ?? [],
+    );
     // Lo que cambió (para el registro de acciones; del IBAN solo las 4 últimas).
     const changes: PlatformSepaSettingsChanges = {};
     const before: Record<string, unknown> = existing
@@ -198,6 +219,10 @@ export class PlatformSepaSettingsService {
     for (const [k, v] of Object.entries(next)) {
       if ((before[k] ?? null) !== (v ?? null)) changes[k] = { from: before[k] ?? null, to: v };
     }
+    const daysBefore = (existing?.autoPrepareDays ?? []).join(',');
+    if (daysBefore !== autoPrepareDays.join(',')) {
+      changes.autoPrepareDays = { from: existing?.autoPrepareDays ?? [], to: autoPrepareDays };
+    }
     const newLast4 = input.creditorIban ? input.creditorIban.slice(-4) : existingIban.last4;
     if (input.creditorIban && newLast4 !== existingIban.last4) {
       changes.creditorIban = { from: existingIban.last4, to: newLast4 };
@@ -210,6 +235,7 @@ export class PlatformSepaSettingsService {
     );
     const data = {
       ...next,
+      autoPrepareDays,
       creditorIbanEncrypted,
       ...(fileChanged || !existing ? { creditorChangedAt: new Date() } : {}),
     };

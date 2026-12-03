@@ -4,10 +4,15 @@ import {
   creditorIdSchema,
   SepaBicSchema,
   SepaIbanSchema,
+  SepaReturnCodeEnum,
   SignSepaMandateSchema,
   type SepaMandateParty,
   type SepaMandateSignatureStatus,
 } from '../sepa';
+
+import { PLATFORM_SEPA_AUTO_DAY_MAX, type PlatformSepaDebitBreakdownDto } from './improvements';
+
+export * from './improvements';
 
 /**
  * Cobro de la cuota de suscripción SaaS por domiciliación SEPA directa
@@ -50,6 +55,14 @@ export const UpdatePlatformSepaSettingsSchema = z.object({
   /** Preparar la remesa sola antes del vencimiento (queda sin confirmar). */
   autoPrepare: z.boolean().optional(),
   /**
+   * Días del mes (1–28) en que se prepara la remesa automática; vacío = cada
+   * día. Con días fijos, se juntan las cuotas en menos ficheros.
+   */
+  autoPrepareDays: z
+    .array(z.number().int().min(1).max(PLATFORM_SEPA_AUTO_DAY_MAX))
+    .max(10)
+    .optional(),
+  /**
    * Confirma desactivar la domiciliación con tenants domiciliados: pasan a pago
    * manual y reciben un correo. Sin ella, la desactivación responde 409 con la
    * lista de tenants afectados.
@@ -71,6 +84,10 @@ export interface PlatformSepaSettingsDto {
   creditorCountry: string;
   prenoticeDays: number;
   autoPrepare: boolean;
+  /** Días del mes de la remesa automática (vacío = cada día). */
+  autoPrepareDays: number[];
+  /** Próxima remesa automática (null si está apagada). */
+  nextAutoPrepareOn: string | null;
   /** El IBAN guardado no se puede descifrar: hay que volver a escribirlo. */
   ibanUnreadable?: boolean;
   /** Tenants con la cuota domiciliada ahora mismo. */
@@ -113,8 +130,15 @@ export interface PlatformSepaMandateTermsDto {
    * cuenta está dada de baja.
    */
   unavailableReason?: 'disabled' | 'tenant_cancelled' | null;
-  /** Hay un adeudo en una remesa sin confirmar: no se puede cambiar de cuenta ni cancelar. */
+  /** Hay un adeudo en una remesa sin confirmar: no se puede cancelar. */
   pendingDebit?: boolean;
+  /**
+   * El adeudo ya anunciado (si lo hay): al cambiar de cuenta se cobra todavía en
+   * la cuenta anterior; los siguientes, en la nueva.
+   */
+  pendingDebitInfo?: { amount: number; collectionDate: string; ibanLast4: string } | null;
+  /** El equipo de TrasterOS ha pedido una cuenta nueva (fecha). */
+  newAccountRequestedAt?: string | null;
   creditor: (SepaMandateParty & { creditorId: string }) | null;
   prenoticeDays: number;
   /** Datos fiscales del tenant para rellenar el deudor. */
@@ -149,6 +173,34 @@ export interface PlatformSepaMandateDto {
    */
   evidenceRetainedUntil?: string | null;
   evidencePurgedAt?: string | null;
+  /** Lo sustituyó otro mandato al cambiar de cuenta. */
+  replaced?: boolean;
+  /** El equipo pidió una cuenta nueva (fecha). */
+  newAccountRequestedAt?: string | null;
+}
+
+/** Super admin: pedir al tenant que firme la domiciliación con otra cuenta. */
+export const RequestPlatformSepaNewAccountSchema = z.object({
+  message: z.string().trim().max(500).optional(),
+});
+export type RequestPlatformSepaNewAccountInput = z.infer<
+  typeof RequestPlatformSepaNewAccountSchema
+>;
+
+/** Próximo adeudo que verá el tenant en Configuración → Suscripción. */
+export interface PlatformSepaNextDebitDto {
+  /**
+   * `announced`: va en una remesa y ya se le avisó (fecha e importe fijos).
+   * `scheduled`: se domiciliará en la próxima remesa (fecha aproximada).
+   */
+  status: 'announced' | 'scheduled';
+  date: string;
+  amount: number;
+  ibanLast4: string;
+  mandateReference: string;
+  /** Cuotas que reúne (las vencidas van juntas, tope 3). */
+  installments: PlatformSepaInstallmentDto[];
+  breakdown: PlatformSepaDebitBreakdownDto | null;
 }
 
 /** Super admin: cancelar el mandato de un tenant (pasa a pago manual en el mismo paso). */
@@ -173,6 +225,12 @@ export interface PlatformSepaMandateRowDto extends PlatformSepaMandateDto {
   excludedFromRemittances: boolean;
   /** El tenant está dado de baja: no se le domicilia. */
   tenantCancelled?: boolean;
+  /** Días que faltan para que caduque (solo si quedan 60 o menos). */
+  expiresInDays?: number | null;
+  /** Adeudo en una remesa sin confirmar: importe y fecha de cobro. */
+  pendingDebitInfo?: { amount: number; collectionDate: string; remittanceId: string } | null;
+  /** Mandatos que ha firmado (también los cancelados y sustituidos). */
+  mandateCount?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -211,6 +269,12 @@ export interface PlatformSepaEligibleTenantDto {
   installments: PlatformSepaInstallmentDto[];
   /** Es el reintento tras una devolución. */
   retry: boolean;
+  /** Motivo de la última devolución (si es un reintento). */
+  lastBounceReason?: string | null;
+  /** Desglose del importe (plan, extras, cupón, IVA). */
+  breakdown?: PlatformSepaDebitBreakdownDto | null;
+  /** Vence después de la primera fecha de cobro posible (se cobraría antes de tiempo). */
+  dueAfterEarliest?: boolean;
 }
 
 /** Por qué un tenant domiciliado no entra en la remesa. */
@@ -220,16 +284,42 @@ export type PlatformSepaExcludedReason =
   | 'cancel_scheduled'
   | 'excluded_after_bounces'
   | 'zero_amount'
-  | 'in_other_remittance';
+  | 'in_other_remittance'
+  | 'exempt'
+  | 'tenant_cancelled';
 
 export const PLATFORM_SEPA_EXCLUDED_REASON_LABELS: Record<PlatformSepaExcludedReason, string> = {
   suspended: 'Suspendido',
   payment_promise: 'Tiene una promesa de pago vigente',
   cancel_scheduled: 'Se da de baja antes de esa cuota',
   excluded_after_bounces: 'Fuera de las remesas tras dos devoluciones seguidas',
-  zero_amount: 'Cuota de 0 € (cupón): se salda sola, sin adeudo',
-  in_other_remittance: 'Ya va en otra remesa sin confirmar',
+  zero_amount: 'Cuota de 0 € (cupón del 100 %): se salda sola, sin adeudo',
+  in_other_remittance: 'Adeudo en curso: ya va en otra remesa sin confirmar',
+  exempt: 'Cuenta exenta de pago',
+  tenant_cancelled: 'Dado de baja',
 };
+
+/** Por qué no entra un tenant domiciliado (lista única de la vista previa). */
+export type PlatformSepaNotIncludedReason =
+  | PlatformSepaExcludedReason
+  | 'no_mandate'
+  | 'mandate_unsigned'
+  | 'mandate_expired';
+
+export const PLATFORM_SEPA_NOT_INCLUDED_LABELS: Record<PlatformSepaNotIncludedReason, string> = {
+  ...PLATFORM_SEPA_EXCLUDED_REASON_LABELS,
+  no_mandate: 'Sin mandato',
+  mandate_unsigned: 'Mandato sin firmar',
+  mandate_expired: 'Mandato caducado (36 meses sin adeudos)',
+};
+
+export interface PlatformSepaNotIncludedDto {
+  tenantId: string;
+  tenantName: string;
+  reason: PlatformSepaNotIncludedReason;
+  /** Detalle legible (hasta cuándo la promesa, en qué remesa va…). */
+  detail: string | null;
+}
 
 export interface PlatformSepaRemittancePreviewDto {
   eligible: PlatformSepaEligibleTenantDto[];
@@ -243,6 +333,8 @@ export interface PlatformSepaRemittancePreviewDto {
   }[];
   /** Domiciliados que no entran en esta remesa y por qué. */
   excluded: { tenantId: string; tenantName: string; reason: PlatformSepaExcludedReason }[];
+  /** Todos los domiciliados que no entran y por qué (con detalle). */
+  notIncluded?: PlatformSepaNotIncludedDto[];
   /** Preaviso pactado: la fecha de cobro tiene que ser al menos hoy + estos días. */
   prenoticeDays: number;
   /** Primera fecha de cobro posible. */
@@ -270,6 +362,8 @@ export interface PlatformSepaRemittanceItemDto {
   prenoticeStatus: 'sent' | 'failed' | 'no_email' | null;
   prenoticeSentAt: string | null;
   prenoticeRecipients: string | null;
+  /** Código de rechazo o devolución del banco (AM04, MD06…). */
+  returnCode?: string | null;
 }
 
 export interface PlatformSepaRemittanceDto {
@@ -296,6 +390,12 @@ export interface PlatformSepaRemittanceDto {
   fileChangedAt: string | null;
   /** Adeudos quitados de la remesa (baja, cambio de forma de pago…). */
   removedCount: number;
+  /** Última respuesta del banco (pain.002) cargada. */
+  bankResponseAt?: string | null;
+  /** Cuándo se descargó el fichero para subirlo al banco. */
+  fileDownloadedAt?: string | null;
+  /** Último día para subir el fichero al banco (día hábil anterior al cargo). */
+  uploadDeadline?: string;
   /** Adeudos que no se registraron al confirmar porque ya no procedían. */
   skipped?: { itemId: string; tenantName: string; reason: string }[];
   items?: PlatformSepaRemittanceItemDto[];
@@ -320,7 +420,77 @@ export type RemovePlatformSepaRemittanceItemInput = z.infer<
 /** Marca un item de remesa como devuelto por el banco (Fase 3). */
 export const BouncePlatformSepaRemittanceItemSchema = z.object({
   reason: z.string().trim().max(300).optional(),
+  /** Código de devolución del banco (AM04, MD06…), si se conoce. */
+  returnCode: SepaReturnCodeEnum.optional(),
 });
 export type BouncePlatformSepaRemittanceItemInput = z.infer<
   typeof BouncePlatformSepaRemittanceItemSchema
 >;
+
+// ---------------------------------------------------------------------------
+// Respuesta del banco (pain.002): rechazos y devoluciones adeudo a adeudo
+// ---------------------------------------------------------------------------
+
+export const PlatformSepaBankResponseSchema = z.object({
+  filename: z.string().trim().max(200).optional(),
+  content: z.string().min(20).max(5_000_000),
+  /**
+   * Al aplicar: con la remesa sin confirmar y su fecha de cobro ya llegada,
+   * confirmarla a la vez (lo aceptado queda cobrado y lo rechazado, devuelto).
+   */
+  confirmAccepted: z.boolean().optional(),
+});
+export type PlatformSepaBankResponseInput = z.infer<typeof PlatformSepaBankResponseSchema>;
+
+/** Qué se hará (o se hizo) con cada adeudo de la respuesta del banco. */
+export type PlatformSepaBankAction =
+  /** Pendiente que el banco rechaza: no se cobra (sin factura). */
+  | 'reject'
+  /** Ya cobrado que el banco devuelve: se deshace el cobro (abono). */
+  | 'return'
+  /** Aceptado: se cobrará (o queda cobrado al confirmar). */
+  | 'accept'
+  /** Ya estaba como dice el banco (otra carga del mismo fichero). */
+  | 'already'
+  /** No es de ninguna remesa de la plataforma. */
+  | 'unmatched';
+
+export interface PlatformSepaBankResponseRowDto {
+  endToEndId: string;
+  itemId: string | null;
+  remittanceId: string | null;
+  remittanceName: string | null;
+  tenantId: string | null;
+  tenantName: string | null;
+  amount: number | null;
+  itemStatus: PlatformSepaRemittanceItemDto['itemStatus'] | null;
+  /** Estado que da el banco: RJCT, ACCP, ACSC… */
+  bankStatus: string | null;
+  code: string | null;
+  /** «AM04 · Saldo insuficiente» (o el texto del banco). */
+  reason: string | null;
+  action: PlatformSepaBankAction;
+}
+
+export interface PlatformSepaBankResponsePreviewDto {
+  originalMessageId: string | null;
+  remittanceId: string | null;
+  remittanceName: string | null;
+  remittanceStatus: PlatformSepaRemittanceDto['status'] | null;
+  /** El banco rechaza la remesa entera (o un bloque) sin listar los adeudos. */
+  wholeRejected: boolean;
+  rows: PlatformSepaBankResponseRowDto[];
+  counts: Record<PlatformSepaBankAction, number>;
+  /** Se puede confirmar la remesa a la vez (sin confirmar y con la fecha de cobro llegada). */
+  canConfirm: boolean;
+}
+
+export interface PlatformSepaBankResponseResultDto {
+  rejected: number;
+  returned: number;
+  accepted: number;
+  alreadyProcessed: number;
+  unmatched: string[];
+  /** Se confirmó la remesa con lo aceptado. */
+  confirmed: boolean;
+}

@@ -113,6 +113,8 @@ import type {
   PlatformSepaMandateRowDto,
   PlatformSepaRemittanceDto,
   PlatformSepaRemittancePreviewDto,
+  PlatformSepaBankResponsePreviewDto,
+  PlatformSepaBankResponseResultDto,
   CreatePlatformSepaRemittanceInput,
   PlatformFounderOfferDto,
   PlatformLogoUploadDto,
@@ -813,6 +815,47 @@ export function useConfirmPlatformSepaRemittance() {
   });
 }
 
+/** Lee la respuesta del banco (pain.002) sin tocar nada: qué pasará con cada adeudo. */
+export function usePlatformSepaBankResponsePreview() {
+  return useMutation({
+    mutationFn: (args: { content: string; filename?: string }) =>
+      adminApiFetch<PlatformSepaBankResponsePreviewDto>(
+        '/admin/platform-sepa/remittances/bank-response/preview',
+        { method: 'POST', json: args },
+      ),
+  });
+}
+
+/** Aplica la respuesta del banco (rechazos y devoluciones; opcionalmente confirma). */
+export function useApplyPlatformSepaBankResponse() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { content: string; filename?: string; confirmAccepted?: boolean }) =>
+      adminApiFetch<PlatformSepaBankResponseResultDto>(
+        '/admin/platform-sepa/remittances/bank-response',
+        { method: 'POST', json: args },
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: platformSepaRemittancesKey });
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenants'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'today'] });
+    },
+  });
+}
+
+/** Pide al tenant que domicilie la cuota en otra cuenta (correo al tenant). */
+export function useRequestPlatformSepaNewAccount() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { tenantId: string; message?: string }) =>
+      adminApiFetch<{ recipients: number; requestedAt: string }>(
+        `/admin/platform-sepa/tenants/${args.tenantId}/request-new-account`,
+        { method: 'POST', json: args.message ? { message: args.message } : {} },
+      ),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['admin', 'platform-sepa'] }),
+  });
+}
+
 /** Cancela una remesa sin confirmar: sus adeudos vuelven a poder domiciliarse. */
 export function useCancelPlatformSepaRemittance() {
   const qc = useQueryClient();
@@ -862,12 +905,20 @@ export function useRemovePlatformSepaRemittanceItem() {
 export function useBouncePlatformSepaRemittanceItem() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: { itemId: string; remittanceId: string; reason?: string }) =>
+    mutationFn: (args: {
+      itemId: string;
+      remittanceId: string;
+      reason?: string;
+      returnCode?: string;
+    }) =>
       adminApiFetch<{ bounced: true }>(
         `/admin/platform-sepa/remittance-items/${args.itemId}/bounce`,
         {
           method: 'POST',
-          json: { ...(args.reason ? { reason: args.reason } : {}) },
+          json: {
+            ...(args.reason ? { reason: args.reason } : {}),
+            ...(args.returnCode ? { returnCode: args.returnCode } : {}),
+          },
         },
       ),
     onSuccess: (_data, variables) => {

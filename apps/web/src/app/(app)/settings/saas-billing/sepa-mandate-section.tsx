@@ -15,12 +15,13 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ApiError, apiFetchBlob } from '@/lib/auth/api';
-import { formatDate, formatDateTime } from '@/lib/format';
+import { formatDate, formatDateTime, formatEur } from '@/lib/format';
 import {
   useCancelSaasSepaMandate,
   useCreateSaasSepaMandate,
   useSaasSepaMandate,
   useSaasSepaMandateTerms,
+  useSaasSepaNextDebit,
 } from '@/lib/saas-billing/hooks';
 
 /**
@@ -49,6 +50,8 @@ export function SepaMandateSection({
   // Cambiar de cuenta: firmar otra orden que sustituye a la vigente.
   const [changing, setChanging] = useState(false);
   const terms = useSaasSepaMandateTerms(!mandate.isLoading);
+  const nextDebit = useSaasSepaNextDebit(billingMode === 'sepa' && !!m);
+  const [showBreakdown, setShowBreakdown] = useState(false);
   const createMandate = useCreateSaasSepaMandate();
   const gate = useFiscalDataGate();
   const cancelMandate = useCancelSaasSepaMandate();
@@ -265,10 +268,78 @@ export function SepaMandateSection({
                 {m.signedByName ? ` · titular de la cuenta: ${m.signedByName}` : ''}.
               </p>
             )}
-            {t?.pendingDebit && (
+            {t?.newAccountRequestedAt && (
+              <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                Te hemos pedido el {formatDate(t.newAccountRequestedAt)} que domicilies la cuota en
+                otra cuenta: pulsa «Cambiar de cuenta» y firma la orden con la nueva.
+              </p>
+            )}
+            {billingMode === 'sepa' && nextDebit.data && (
+              <div className="rounded-md border p-2 text-xs">
+                <p className="text-sm">
+                  <span className="font-medium">Próximo adeudo:</span>{' '}
+                  {formatEur(nextDebit.data.amount)} el {formatDate(nextDebit.data.date)}
+                  {nextDebit.data.status === 'scheduled' ? ' (aproximado)' : ''} · cuenta ····
+                  {nextDebit.data.ibanLast4}
+                </p>
+                <p className="text-muted-foreground">
+                  {nextDebit.data.status === 'announced'
+                    ? 'Ya te hemos enviado el preaviso con la fecha y el importe.'
+                    : 'Te enviaremos el preaviso por correo antes del cargo.'}
+                  {nextDebit.data.installments.length > 1 &&
+                    ` Reúne ${nextDebit.data.installments.length} cuotas: ${nextDebit.data.installments
+                      .map((i) => `${formatDate(i.date)} (${formatEur(i.amount)})`)
+                      .join(', ')}.`}
+                </p>
+                {nextDebit.data.breakdown && (
+                  <>
+                    <button
+                      type="button"
+                      className="mt-1 text-primary underline underline-offset-2"
+                      aria-expanded={showBreakdown}
+                      onClick={() => setShowBreakdown((v) => !v)}
+                    >
+                      {showBreakdown ? 'Ocultar desglose' : 'Ver desglose'}
+                    </button>
+                    {showBreakdown && (
+                      <dl className="mt-1 space-y-0.5">
+                        {nextDebit.data.breakdown.lines.map((l) => (
+                          <div key={l.label} className="flex justify-between gap-2">
+                            <dt className="min-w-0 truncate">{l.label}</dt>
+                            <dd className="tabular-nums">{formatEur(l.amount)}</dd>
+                          </div>
+                        ))}
+                        {nextDebit.data.breakdown.couponDiscount > 0 && (
+                          <div className="flex justify-between gap-2">
+                            <dt>
+                              Cupón
+                              {nextDebit.data.breakdown.couponCode
+                                ? ` ${nextDebit.data.breakdown.couponCode}`
+                                : ''}
+                            </dt>
+                            <dd className="tabular-nums">
+                              −{formatEur(nextDebit.data.breakdown.couponDiscount)}
+                            </dd>
+                          </div>
+                        )}
+                        {nextDebit.data.breakdown.vatAmount > 0 && (
+                          <p className="text-muted-foreground">
+                            Incluye {formatEur(nextDebit.data.breakdown.vatAmount)} de IVA (
+                            {nextDebit.data.breakdown.vatRate} %).
+                          </p>
+                        )}
+                      </dl>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+            {t?.pendingDebitInfo && (
               <p className="text-xs text-muted-foreground">
-                Tienes un cargo ya anunciado por correo: podrás cambiar de cuenta o cancelar la
-                domiciliación cuando se cobre.
+                Tienes un cargo de {formatEur(t.pendingDebitInfo.amount)} ya anunciado para el{' '}
+                {formatDate(t.pendingDebitInfo.collectionDate)}: podrás cancelar la domiciliación
+                cuando se cobre. Si cambias de cuenta, ese cargo se cobrará en la cuenta ····
+                {t.pendingDebitInfo.ibanLast4}.
               </p>
             )}
             <div className="flex flex-wrap gap-2">
@@ -282,7 +353,7 @@ export function SepaMandateSection({
                   <Download className="mr-1 size-4" /> Descargar mandato
                 </Button>
               )}
-              {t?.available && !t.pendingDebit && (
+              {t?.available && (
                 <Button variant="outline" size="sm" onClick={() => setChanging(true)}>
                   Cambiar de cuenta
                 </Button>
@@ -320,6 +391,8 @@ export function SepaMandateSection({
               <p className="rounded-md border bg-muted/40 p-2 text-xs text-muted-foreground">
                 Firma una orden nueva con la cuenta nueva: sustituye a la de la cuenta ····
                 {m.ibanLast4}, que deja de valer.{' '}
+                {t.pendingDebitInfo &&
+                  `El cargo de ${formatEur(t.pendingDebitInfo.amount)} del ${formatDate(t.pendingDebitInfo.collectionDate)}, ya anunciado, se cobrará todavía en la cuenta ····${t.pendingDebitInfo.ibanLast4}; los siguientes, en la nueva. `}
                 <button
                   type="button"
                   className="underline underline-offset-2"

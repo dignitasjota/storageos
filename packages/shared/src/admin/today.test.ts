@@ -22,6 +22,7 @@ const empty: AdminTodayUrgencySource = {
   assignedLeads: [],
   paymentFailures: [],
   redsysUnanswered: [],
+  sepaRemittances: [],
   leadFollowupsDue: [],
   staleLeads: [],
   domainsReady: [],
