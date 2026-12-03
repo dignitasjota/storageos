@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { ADMIN_CALENDAR_STATE_GROUP } from '@storageos/shared';
 
 import { addMonthsUtc } from '../billing-saas/platform-due';
+import { readableCardError } from '../billing-saas/platform-dunning-message';
 import {
   dunningPlanFor,
   isClaimable,
@@ -105,6 +106,52 @@ export class AdminBillingOpsService {
       }));
   }
 
+  // ------------------------------------------------------------- cobrado
+
+  /**
+   * Cobrado neto entre dos momentos, con la regla del calendario: lo cobrado en
+   * el periodo (aunque luego se devolviera) menos lo devuelto en él (reembolsos
+   * y contracargos por su fecha; un adeudo SEPA devuelto, por la devolución de
+   * su remesa). Sin pagos anulados. Lo usan el calendario y «Hoy».
+   */
+  async collectedBetween(
+    from: Date,
+    to: Date,
+  ): Promise<{ paid: number; refunded: number; net: number }> {
+    const [paid, refundedPayments, bounces] = await Promise.all([
+      this.admin.tenantSubscriptionPayment.aggregate({
+        where: {
+          voidedAt: null,
+          status: { in: ['paid', 'refunded', 'partially_refunded'] },
+          paidAt: { gte: from, lt: to },
+        },
+        _sum: { amount: true },
+      }),
+      this.admin.tenantSubscriptionPayment.aggregate({
+        where: {
+          voidedAt: null,
+          refundedAmount: { gt: 0 },
+          refundedAt: { gte: from, lt: to },
+          // El adeudo SEPA devuelto se cuenta por la devolución de su remesa.
+          NOT: { sepaItems: { some: { itemStatus: 'bounced' } } },
+        },
+        _sum: { refundedAmount: true },
+      }),
+      this.admin.platformSepaRemittanceItem.aggregate({
+        where: { itemStatus: 'bounced', bouncedAt: { gte: from, lt: to } },
+        _sum: { amount: true },
+      }),
+    ]);
+    const paidTotal = Number(paid._sum.amount ?? 0);
+    const refundedTotal =
+      Number(refundedPayments._sum.refundedAmount ?? 0) + (bounces._sum.amount ?? 0) / 100;
+    return {
+      paid: round2(paidTotal),
+      refunded: round2(refundedTotal),
+      net: round2(paidTotal - refundedTotal),
+    };
+  }
+
   // ------------------------------------------------------------- deuda
 
   /** Deuda de la cuota con el escalado automático, para el panel. */
@@ -116,10 +163,29 @@ export class AdminBillingOpsService {
     const late = subs.filter((s) => dues.get(s.tenantId)?.overdue);
     if (late.length === 0) return result;
     const ids = late.map((s) => s.tenantId);
-    const [settings, states] = await Promise.all([
+    const redsysIds = late
+      .filter((s) => s.billingMode === 'redsys' || dues.get(s.tenantId)?.overdue?.redsysAttempts)
+      .map((s) => s.tenantId);
+    const [settings, states, cards, lastAttempts] = await Promise.all([
       this.admin.platformDunningSettings.findFirst(),
       loadDunningState(this.admin, ids),
+      redsysIds.length
+        ? this.admin.platformRedsysCard.findMany({
+            where: { tenantId: { in: redsysIds } },
+            select: { tenantId: true, lastError: true },
+          })
+        : [],
+      redsysIds.length
+        ? this.admin.platformRedsysOrder.findMany({
+            where: { tenantId: { in: redsysIds }, kind: 'auto', status: 'failed' },
+            orderBy: { createdAt: 'desc' },
+            distinct: ['tenantId'],
+            select: { tenantId: true, createdAt: true },
+          })
+        : [],
     ]);
+    const cardErrorOf = new Map(cards.map((c) => [c.tenantId, c.lastError]));
+    const lastAttemptOf = new Map(lastAttempts.map((o) => [o.tenantId, o.createdAt]));
     const now = new Date();
     for (const s of late) {
       const due = dues.get(s.tenantId)!;
@@ -161,6 +227,22 @@ export class AdminBillingOpsService {
         steps,
         sepaBounced: o.sepaBounced,
         sepaInProgress: o.collecting === 'sepa_bank' || o.installments.some((i) => i.inBank),
+        ...(s.billingMode === 'redsys' || o.redsysAttempts > 0
+          ? (() => {
+              const last = lastAttemptOf.get(s.tenantId) ?? null;
+              const retrying = o.collecting === 'redsys_retrying';
+              return {
+                redsysAttempts: o.redsysAttempts,
+                cardError: readableCardError(cardErrorOf.get(s.tenantId) ?? null),
+                // El mismo día y hora que pinta el calendario (la tarea diaria).
+                nextRetryAt: retrying
+                  ? nextAutoChargeRun(
+                      last && o.redsysAttempts > 0 ? autoChargeRetryFrom(last) : now,
+                    ).toISOString()
+                  : null,
+              };
+            })()
+          : {}),
       });
     }
     return result;
@@ -293,7 +375,10 @@ export class AdminBillingOpsService {
       subscriptionStatus: sub?.status ?? null,
       billingMode: sub ? asMethod(sub.billingMode) : null,
       billingExempt: tenant.billingExempt,
-      pricesIncludeVat: (await platformPricing(this.admin)).includeVat,
+      ...(await platformPricing(this.admin).then((p) => ({
+        pricesIncludeVat: p.includeVat,
+        taxRate: p.taxRate,
+      }))),
       cycle: due?.cycle ?? null,
       periodEnd: sub?.currentPeriodEnd.toISOString() ?? null,
       nextCharge:
@@ -468,6 +553,7 @@ export class AdminBillingOpsService {
           days: a.overdue.days,
           overdue: null,
           tenantAddonId: a.id,
+          nextChargeAt: a.nextChargeAt?.toISOString() ?? null,
           periods: a.overdue.periods,
           cancelAt,
         });
@@ -840,7 +926,7 @@ export class AdminBillingOpsService {
   ): Promise<AdminBillingCalendarDto> {
     const from = new Date(now.getTime() - pastDays * DAY);
     const to = new Date(now.getTime() + days * DAY);
-    const [pricing, projected, payments, bounces, redsysFailed] = await Promise.all([
+    const [pricing, projected, payments, bounces, redsysFailed, collectedNet] = await Promise.all([
       platformPricing(this.admin),
       this.projection(now, to),
       // Pagos: cobrados, devueltos (en todo o en parte) y fallidos del periodo.
@@ -868,6 +954,8 @@ export class AdminBillingOpsService {
         where: { kind: 'auto', status: 'failed', createdAt: { gte: from, lt: now } },
         include: { tenant: { select: { name: true } } },
       }),
+      // Los totales, con la misma regla que «Cobrado 7 días» de «Hoy».
+      this.collectedBetween(from, now),
     ]);
     const charges: AdminCalendarChargeDto[] = projected.map(toChargeDto);
     const totals = this.projectionTotals(projected);
@@ -885,14 +973,11 @@ export class AdminBillingOpsService {
         })
       ).map((i) => i.paymentId),
     );
-    let paid = 0;
-    let refunded = 0;
     const inPast = (d: Date | null): d is Date => !!d && d >= from && d < now;
     for (const p of payments) {
       const method = asMethod(p.provider);
       const concept = paymentConcept(p.description, p.planName);
       if (['paid', 'refunded', 'partially_refunded'].includes(p.status) && inPast(p.paidAt)) {
-        paid += Number(p.amount);
         charges.push({
           date: p.paidAt.toISOString(),
           tenantId: p.tenantId,
@@ -905,7 +990,6 @@ export class AdminBillingOpsService {
         });
       }
       if (Number(p.refundedAmount) > 0 && inPast(p.refundedAt) && !bouncedPaymentIds.has(p.id)) {
-        refunded += Number(p.refundedAmount);
         charges.push({
           date: p.refundedAt.toISOString(),
           tenantId: p.tenantId,
@@ -949,7 +1033,6 @@ export class AdminBillingOpsService {
       });
     }
     for (const b of bounces) {
-      refunded += b.amount / 100;
       charges.push({
         date: b.bouncedAt!.toISOString(),
         tenantId: b.tenantId,
@@ -973,8 +1056,8 @@ export class AdminBillingOpsService {
         expected: totals.expected,
         collecting: totals.collecting,
         overdue: totals.overdue,
-        collected: round2(paid - refunded),
-        refunded: round2(refunded),
+        collected: collectedNet.net,
+        refunded: collectedNet.refunded,
       },
     };
   }
@@ -1093,9 +1176,9 @@ function eurText(n: number): string {
   return `${int.replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${dec} €`;
 }
 
-/** Concepto de un pago para el calendario («Add-on: X» → «Extra X»). */
+/** Concepto de un pago para el calendario («Extra: X» o el antiguo «Add-on: X» → «Extra X»). */
 function paymentConcept(description: string | null, planName: string | null): string {
-  if (description) return description.replace(/^Add-on:\s*/i, 'Extra ');
+  if (description) return description.replace(/^(?:Extra|Add-on):\s*/i, 'Extra ');
   return planName ? `Cuota ${planName}` : 'Pago';
 }
 

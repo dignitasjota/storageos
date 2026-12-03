@@ -81,6 +81,12 @@ export interface AdminOverdueDto {
   sepaBounced: boolean;
   /** Hay un adeudo SEPA en el banco: no se recuerda ni se suspende mientras tanto. */
   sepaInProgress: boolean;
+  /** Cobro automático con la tarjeta guardada: intentos de este periodo (de 3). */
+  redsysAttempts?: number;
+  /** Motivo del último rechazo de la tarjeta guardada, en palabras. */
+  cardError?: string | null;
+  /** Cuándo va el siguiente intento del cobro automático (si quedan). */
+  nextRetryAt?: string | null;
 }
 
 /** Deuda que tenía al darse de baja (baja por impago). */
@@ -115,6 +121,8 @@ export interface AdminTenantAccountDto {
   billingExempt: boolean;
   /** Precios con IVA incluido o +IVA (los importes ya llevan el IVA si toca). */
   pricesIncludeVat: boolean;
+  /** Tipo de IVA de las cuotas (%). */
+  taxRate: number;
   cycle: 'monthly' | 'yearly' | null;
   periodEnd: string | null;
   /** Próximo cargo de la cuota (null si es exenta, en prueba o cancelada). */
@@ -150,6 +158,8 @@ export interface AdminReceivableDto {
   overdue: AdminOverdueDto | null;
   /** Extra cobrado aparte (para «Cobrar»). */
   tenantAddonId: string | null;
+  /** Fecha de cobro del extra (para que un segundo clic no cobre el mes siguiente). */
+  nextChargeAt?: string | null;
   /** Meses (extras) o cuotas vencidas. */
   periods?: number;
   /** Pide la baja o la tiene programada: la fecha. */

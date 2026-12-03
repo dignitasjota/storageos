@@ -3002,10 +3002,19 @@ export function useRemoveTodaySnooze() {
 export function useChargeAddon() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ tenantAddonId, provider }: { tenantAddonId: string; provider: string }) =>
+    mutationFn: ({
+      tenantAddonId,
+      provider,
+      expectedDue,
+    }: {
+      tenantAddonId: string;
+      provider: string;
+      /** Fecha de cobro que se veía: si ya cambió, el servidor no cobra otro mes. */
+      expectedDue?: string | null;
+    }) =>
       adminApiFetch<AdminTodayDto>(`/admin/today/addon-charges/${tenantAddonId}/charge`, {
         method: 'POST',
-        json: { provider },
+        json: { provider, ...(expectedDue ? { expectedDue } : {}) },
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['admin', 'today'] });

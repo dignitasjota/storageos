@@ -47,6 +47,14 @@ const day = (iso: string) =>
     month: '2-digit',
     year: 'numeric',
   });
+const dayTime = (iso: string) =>
+  new Date(iso).toLocaleString('es-ES', {
+    timeZone: 'Europe/Madrid',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 /** Importe para el CSV: siempre con dos decimales y coma. */
 const csvEur = (n: number) => n.toFixed(2).replace('.', ',');
 const CHURN: Record<string, string> = {
@@ -72,8 +80,14 @@ function collectingText(i: AdminReceivableDto): string | null {
       return 'Domiciliada con el mandato firmado: falta presentar la remesa de este periodo (no es impago).';
     case 'redsys_charging':
       return 'Cobro con la tarjeta guardada sin respuesta del banco.';
-    case 'redsys_retrying':
-      return 'Tarjeta guardada: el cobro automático aún tiene reintentos por delante.';
+    case 'redsys_retrying': {
+      const o = i.overdue;
+      const attempts = o.redsysAttempts ?? 0;
+      const next = o.nextRetryAt
+        ? ` El ${attempts > 0 ? `intento ${attempts + 1} de 3` : 'primer intento'} va el ${dayTime(o.nextRetryAt)}.`
+        : '';
+      return `Tarjeta guardada: el cobro automático aún tiene reintentos por delante.${next}`;
+    }
     default:
       return null;
   }
@@ -368,6 +382,11 @@ function ReceivableRow({ item: i }: { item: AdminReceivableDto }) {
                   .
                 </p>
               )}
+              {i.overdue.cardError && (
+                <p className="text-red-600 dark:text-red-400">
+                  Último cobro con la tarjeta rechazado: {i.overdue.cardError}.
+                </p>
+              )}
               {i.overdue.sepaBounced && (
                 <p className="text-red-600 dark:text-red-400">El último adeudo SEPA se devolvió.</p>
               )}
@@ -405,7 +424,11 @@ function ReceivableRow({ item: i }: { item: AdminReceivableDto }) {
                     key={p.value}
                     onSelect={() =>
                       void run(
-                        charge.mutateAsync({ tenantAddonId: i.tenantAddonId!, provider: p.value }),
+                        charge.mutateAsync({
+                          tenantAddonId: i.tenantAddonId!,
+                          provider: p.value,
+                          expectedDue: i.nextChargeAt ?? null,
+                        }),
                         'Cobro registrado.',
                       )
                     }
