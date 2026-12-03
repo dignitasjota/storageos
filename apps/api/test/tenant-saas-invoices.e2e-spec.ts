@@ -95,12 +95,12 @@ describe('Facturas SaaS del tenant (e2e)', () => {
       .set(authB);
     expect(pdfB.status).toBe(404);
 
-    // La factura de A sin PDF generado → 404 pdf_not_available (scoping OK).
+    // La factura de A tiene su PDF (se genera al emitirla o al pedirlo): URL firmada.
     const pdfA = await request(app.getHttpServer())
       .get(`/settings/saas-billing/invoices/${invoice.id}/pdf`)
       .set(authA);
-    expect(pdfA.status).toBe(404);
-    expect(pdfA.body.code).toBe('pdf_not_available');
+    expect(pdfA.status).toBe(200);
+    expect(pdfA.body.url).toMatch(/^https?:\/\//);
   });
 
   it('la factura de un cobro de add-on lleva su concepto real (no «Suscripción»)', async () => {
@@ -140,7 +140,8 @@ describe('Facturas SaaS del tenant (e2e)', () => {
     const inv = await request(app.getHttpServer()).get('/settings/saas-billing/invoices').set(auth);
     const row = inv.body.find((f: { paymentId: string }) => f.paymentId === payment.id);
     expect(row).toBeTruthy();
-    expect(row.concept).toBe('Add-on: Asistente IA');
+    // Concepto legal del extra (no la nota interna del pago).
+    expect(row.concept).toBe('Extra de TrasterOS: Asistente IA');
     expect(row.concept).not.toMatch(/Suscripción/);
   });
 

@@ -6812,6 +6812,9 @@ model TenantSubscriptionPayment {
   refundedAt     DateTime? @map("refunded_at") @db.Timestamptz(6)
   disputedAt     DateTime? @map("disputed_at") @db.Timestamptz(6)
   disputeReason  String?   @map("dispute_reason")
+  /// Cobro sin factura: por qué falló la emisión y cuándo (se reintenta sola).
+  invoicingError    String?   @map("invoicing_error")
+  invoicingFailedAt DateTime? @map("invoicing_failed_at") @db.Timestamptz(6)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -7013,6 +7016,13 @@ model PlatformInvoice {
   correctionMethod    String?   @map("correction_method")
   /// Factura real del tenant propio que la respalda (null = numeración propia antigua).
   invoiceId           String?   @unique @map("invoice_id") @db.Uuid
+  /// Abono pendiente: dinero devuelto cuyo abono no se pudo emitir (se reintenta).
+  creditPendingAmount Decimal   @default(0) @map("credit_pending_amount") @db.Decimal(12, 2)
+  creditPendingReason String?   @map("credit_pending_reason")
+  creditError         String?   @map("credit_error")
+  creditFailedAt      DateTime? @map("credit_failed_at") @db.Timestamptz(6)
+  /// Último reenvío por correo (enfriamiento de «Reenviar»).
+  lastSentAt          DateTime? @map("last_sent_at") @db.Timestamptz(6)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   tenant  Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)

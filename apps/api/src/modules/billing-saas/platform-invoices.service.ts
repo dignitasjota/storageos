@@ -1,7 +1,8 @@
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
@@ -10,8 +11,17 @@ import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
 import { Prisma } from '@storageos/database';
 import {
+  isValidSpanishTaxId,
   missingFiscalData,
   normalizeTaxId,
+  platformInvoiceNet,
+  platformInvoiceStatusLabel,
+  platformInvoiceTypeLabel,
+  platformSubscriptionConcept,
+  isAddonPaymentDescription,
+  type PlatformInvoicesPdfRepairDto,
+  type PlatformInvoicesReviewDto,
+  type PlatformInvoiceResendDto,
   type RectifyPlatformInvoiceInput,
   type TenantBillingDetailsDto,
   type TenantBillingDetailsInput,
@@ -29,9 +39,11 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
 import { FilesService } from '../files/files.service';
 import { StripeGateway } from '../payments/stripe.gateway';
+import { EUR_FORMAT } from '../reports/generators/report-helpers';
 
 import { PlatformHoldedService } from './platform-holded.service';
 import { PlatformOwnTenantInvoicingService } from './platform-own-tenant-invoicing.service';
+import { buildStripeInvoiceLines, splitGrossCents } from './stripe-invoice-lines';
 
 import type { Env } from '../../config/env.schema';
 import type {
@@ -59,12 +71,21 @@ interface LineData {
 /** Relaciones que necesita el DTO de una factura de plataforma. */
 const INVOICE_INCLUDE = {
   lines: { orderBy: { position: 'asc' } },
-  rectifiesInvoice: { select: { id: true, fullNumber: true } },
+  rectifiesInvoice: {
+    select: { id: true, fullNumber: true, baseAmount: true, taxAmount: true, total: true },
+  },
   rectifications: {
     select: { id: true, fullNumber: true, correctionMethod: true, total: true },
     orderBy: { issuedAt: 'asc' },
   },
 } satisfies Prisma.PlatformInvoiceInclude;
+
+/** Orden estable: las del mismo día (negocio propio, a medianoche) por su creación. */
+const ISSUED_ORDER = (dir: 'asc' | 'desc') =>
+  [
+    { issuedAt: dir },
+    { createdAt: dir },
+  ] satisfies Prisma.PlatformInvoiceOrderByWithRelationInput[];
 
 /** Datos que pinta el PDF de una factura (o rectificativa) de plataforma. */
 interface RenderInvoice {
@@ -92,22 +113,52 @@ interface RenderInvoice {
 type Browser = import('puppeteer').Browser;
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
-const eur = (n: number): string =>
-  n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+/** Euros con separador de miles siempre («1.490,00 €»; es-ES no lo pone con 4 cifras). */
+const eur = (n: number): string => n.toLocaleString('es-ES', EUR_FORMAT);
 const esc = (s: string): string =>
   s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-/** Escapa un campo de texto para CSV: comillas si contiene `;`, `"` o salto de línea. */
+/** Fecha en hora de España (dd/mm/aaaa): el servidor puede estar en UTC. */
+const madridDate = (d: Date): string =>
+  new Intl.DateTimeFormat('es-ES', {
+    timeZone: 'Europe/Madrid',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(d);
+/** Importe para CSV en español (coma decimal). */
+const csvAmount = (n: number): string => n.toFixed(2).replace('.', ',');
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** Margen entre dos reenvíos por correo de la misma factura. */
+const RESEND_COOLDOWN_MS = 5 * 60_000;
+/** Errores de emisión que no son un fallo (no se anotan en el cobro). */
+const NOT_A_FAILURE = new Set([
+  'platform_billing_disabled',
+  'payment_not_paid',
+  'payment_not_found',
+  'payment_zero_amount',
+  'invoicing_in_progress',
+]);
+
+/** Código y mensaje legibles de un error (HttpException de Nest o error genérico). */
+function errorInfo(err: unknown): { code: string | null; message: string } {
+  if (err instanceof HttpException) {
+    const res = err.getResponse() as { code?: string; message?: string | string[] } | string;
+    if (typeof res === 'string') return { code: null, message: res };
+    const msg = Array.isArray(res.message) ? res.message.join(', ') : res.message;
+    return { code: res.code ?? null, message: msg ?? err.message };
+  }
+  return { code: null, message: err instanceof Error ? err.message : String(err) };
+}
 
 /**
  * Facturación del SaaS: TrasterOS emite facturas de suscripción a sus tenants.
  * Distinto de las facturas del tenant a sus inquilinos (Fase 4 / Veri*Factu).
- * v1: factura conforme (numeración por serie/año + IVA + PDF), SIN Veri*Factu.
+ * Numeración propia (solo en pruebas, sin Veri*Factu) o emitidas por el negocio
+ * propio (`own_tenant_id`), que las registra en Veri*Factu.
  */
 @Injectable()
 export class PlatformInvoicesService {
   private readonly logger = new Logger(PlatformInvoicesService.name);
-  private readonly s3: S3Client;
-  private readonly bucket: string;
   private readonly aeatRealMode: boolean;
   private browserPromise: Promise<Browser> | null = null;
   private readonly stripe: StripeClient;
@@ -123,16 +174,6 @@ export class PlatformInvoicesService {
   ) {
     this.aeatRealMode = config.get('AEAT_MODE', { infer: true }) !== 'stub';
     this.stripe = stripeGateway.getClient();
-    this.s3 = new S3Client({
-      endpoint: config.get('MINIO_ENDPOINT', { infer: true }),
-      region: 'us-east-1',
-      credentials: {
-        accessKeyId: config.get('MINIO_ACCESS_KEY', { infer: true }),
-        secretAccessKey: config.get('MINIO_SECRET_KEY', { infer: true }),
-      },
-      forcePathStyle: true,
-    });
-    this.bucket = config.get('MINIO_BUCKET_INVOICES', { infer: true });
   }
 
   // ---- config del emisor ----
@@ -330,6 +371,11 @@ export class PlatformInvoicesService {
           this.logger.warn(`[datos fiscales] no se pudo auditar el cambio: ${String(err)}`),
         );
     }
+    // Con los datos guardados, los cobros que se quedaron sin factura (p. ej. por
+    // falta de NIF con envío real a la AEAT) se facturan ya.
+    await this.retryFailedInvoicing({ tenantId, limit: 20 }).catch((err: unknown) =>
+      this.logger.warn(`[datos fiscales] reintento de facturas: ${String(err)}`),
+    );
     return this.getTenantBillingDetails(tenantId);
   }
 
@@ -338,7 +384,7 @@ export class PlatformInvoicesService {
   async listForTenant(tenantId: string): Promise<PlatformInvoiceDto[]> {
     const rows = await this.admin.platformInvoice.findMany({
       where: { tenantId },
-      orderBy: { issuedAt: 'desc' },
+      orderBy: ISSUED_ORDER('desc'),
       include: INVOICE_INCLUDE,
     });
     return rows.map((r) => this.invoiceToDto(r));
@@ -346,13 +392,25 @@ export class PlatformInvoicesService {
 
   /** Todas las facturas SaaS (cross-tenant) por fecha de emisión, para el export contable. */
   async listAll(from?: string, to?: string): Promise<PlatformInvoiceDto[]> {
+    for (const d of [from, to]) {
+      if (
+        d !== undefined &&
+        d !== '' &&
+        (!ISO_DAY.test(d) || Number.isNaN(zonedDayStart(d).getTime()))
+      ) {
+        throw new BadRequestException({
+          code: 'invalid_date',
+          message: 'Las fechas van en formato AAAA-MM-DD',
+        });
+      }
+    }
     // Días de España: una factura emitida el 1 a las 00:30 es de ese día.
     const issuedAt: { gte?: Date; lt?: Date } = {};
     if (from) issuedAt.gte = zonedDayStart(from);
     if (to) issuedAt.lt = zonedNextDayStart(to);
     const rows = await this.admin.platformInvoice.findMany({
       where: Object.keys(issuedAt).length ? { issuedAt } : {},
-      orderBy: { issuedAt: 'asc' },
+      orderBy: ISSUED_ORDER('asc'),
       include: INVOICE_INCLUDE,
     });
     return rows.map((r) => this.invoiceToDto(r));
@@ -361,38 +419,70 @@ export class PlatformInvoicesService {
   /**
    * Export contable (CSV) de las facturas SaaS emitidas en un año (por
    * `issuedAt`), para la asesoría. Cabecera + filas separadas por `;` con BOM
-   * UTF-8 (Excel es-ES). Devuelve solo la cabecera si el año no tiene facturas.
+   * UTF-8 (Excel es-ES), fechas dd/mm/aaaa y coma decimal. Las columnas «neto»
+   * siguen la regla común: una sustitutiva solo suma su diferencia con la
+   * sustituida (cero con los mismos importes).
    */
   async exportCsvForYear(year: number): Promise<string> {
     const start = zonedDayStart(`${year}-01-01`);
     const end = zonedDayStart(`${year + 1}-01-01`);
     const rows = await this.admin.platformInvoice.findMany({
       where: { issuedAt: { gte: start, lt: end } },
-      orderBy: [{ issuedAt: 'asc' }, { number: 'asc' }],
+      orderBy: [{ issuedAt: 'asc' }, { createdAt: 'asc' }, { number: 'asc' }],
+      include: {
+        rectifiesInvoice: {
+          select: { fullNumber: true, baseAmount: true, taxAmount: true, total: true },
+        },
+      },
     });
     const header = [
       'Nº factura',
+      'Tipo',
+      'Rectifica a',
       'Fecha emisión',
       'Concepto',
       'Tenant',
+      'NIF',
       'Base imponible',
       'IVA',
       'Total',
+      'Base neta',
+      'IVA neto',
+      'Total neto',
       'Estado',
     ];
     const lines = [header.map(csvCell).join(';')];
     for (const r of rows) {
       const concepto = r.concept ?? (r.planName ? `Suscripción ${r.planName}` : '');
+      const net = platformInvoiceNet({
+        baseAmount: Number(r.baseAmount),
+        taxAmount: Number(r.taxAmount),
+        total: Number(r.total),
+        correctionMethod: r.correctionMethod,
+        rectifies: r.rectifiesInvoice
+          ? {
+              baseAmount: Number(r.rectifiesInvoice.baseAmount),
+              taxAmount: Number(r.rectifiesInvoice.taxAmount),
+              total: Number(r.rectifiesInvoice.total),
+            }
+          : null,
+      });
       lines.push(
         [
           csvCell(r.fullNumber),
-          csvCell(todayInTimezone('Europe/Madrid', r.issuedAt).toISOString().slice(0, 10)),
+          csvCell(platformInvoiceTypeLabel(r)),
+          csvCell(r.rectifiesInvoice?.fullNumber ?? ''),
+          csvCell(madridDate(r.issuedAt)),
           csvCell(concepto),
           csvCell(r.tenantName),
-          Number(r.baseAmount).toFixed(2),
-          Number(r.taxAmount).toFixed(2),
-          Number(r.total).toFixed(2),
-          csvCell(r.status),
+          csvCell(r.tenantTaxId ?? ''),
+          csvAmount(Number(r.baseAmount)),
+          csvAmount(Number(r.taxAmount)),
+          csvAmount(Number(r.total)),
+          csvAmount(net.base),
+          csvAmount(net.tax),
+          csvAmount(net.total),
+          csvCell(platformInvoiceStatusLabel(r.status)),
         ].join(';'),
       );
     }
@@ -401,8 +491,23 @@ export class PlatformInvoicesService {
     return String.fromCharCode(0xfeff) + lines.join('\r\n');
   }
 
-  /** Emite la factura de un pago (idempotente por `payment_id`). */
+  /**
+   * Emite la factura de un pago (idempotente por `payment_id`). Si falla, el
+   * motivo queda en el cobro («Cobros sin factura» de la página) y se avisa al
+   * super admin; la tarea de reparación lo reintenta.
+   */
   async issueForPayment(paymentId: string): Promise<PlatformInvoiceDto> {
+    try {
+      const dto = await this.issueForPaymentInner(paymentId);
+      await this.clearInvoicingFailure(paymentId);
+      return dto;
+    } catch (err) {
+      await this.recordInvoicingFailure(paymentId, err);
+      throw err;
+    }
+  }
+
+  private async issueForPaymentInner(paymentId: string): Promise<PlatformInvoiceDto> {
     const existing = await this.admin.platformInvoice.findUnique({
       where: { paymentId },
       include: INVOICE_INCLUDE,
@@ -422,6 +527,13 @@ export class PlatformInvoicesService {
         message: 'Solo se factura un pago cobrado',
       });
     }
+    // Un cobro de 0 € (cupón del 100 %) no es una operación que facturar.
+    if (Number(payment.amount) <= 0) {
+      throw new BadRequestException({
+        code: 'payment_zero_amount',
+        message: 'Un cobro de 0 € no lleva factura',
+      });
+    }
     const settings = await this.getSettings();
     if (!settings.enabled) {
       throw new BadRequestException({
@@ -432,8 +544,10 @@ export class PlatformInvoicesService {
 
     const total = Number(payment.amount);
     const taxRate = settings.taxRate;
-    const base = round2(total / (1 + taxRate / 100));
-    const taxAmount = round2(total - base);
+    // Base e IVA del total cobrado, en céntimos: total = base + IVA siempre.
+    const split = splitGrossCents(Math.round(total * 100), taxRate);
+    let base = split.baseCents / 100;
+    let taxAmount = split.taxCents / 100;
     // La serie va por el AÑO DE EMISIÓN de la factura (ahora), no por la fecha
     // del pago: un pago manual con `paidAt` retroactivo no debe numerarse en la
     // serie de un año anterior (rompería la secuencia y la coherencia fiscal).
@@ -455,9 +569,15 @@ export class PlatformInvoicesService {
       postalCode: tenant.billingPostalCode,
       country: tenant.country,
     });
-    // Desglose por líneas (plan + add-ons). Se calcula ANTES de la tx (puede
-    // consultar Stripe). La cabecera monolínea (base/IVA/total) no cambia.
-    const lines = await this.buildLines(payment, taxRate, { total, base, taxAmount });
+    // Concepto legal (la descripción del pago es una nota interna y no va a la factura).
+    const concept = platformSubscriptionConcept(payment);
+    // Desglose por líneas. Se calcula ANTES de la tx (puede consultar Stripe).
+    const lines = await this.buildLines(payment, taxRate, { total, base, taxAmount }, concept);
+    if (lines.length > 1) {
+      // Con desglose, la base de la cabecera es la suma de las líneas.
+      base = round2(lines.reduce((s, l) => s + l.baseAmount, 0));
+      taxAmount = round2(total - base);
+    }
 
     // Con «negocio propio», la factura de suscripción es una factura normal de
     // ese tenant (mismo NIF, misma cadena Veri*Factu y mismo modo de emisión).
@@ -467,6 +587,7 @@ export class PlatformInvoicesService {
         payment,
         settings,
         lines,
+        concept,
         recipient: { name: recipientName, address: recipientAddress, missing: recipientMissing },
       });
     }
@@ -507,9 +628,7 @@ export class PlatformInvoicesService {
             tenantAddress: recipientAddress,
             planSlug: payment.planSlug,
             planName: payment.planName,
-            // Concepto real del cobro (p. ej. «Add-on: X»); si el pago no lo trae,
-            // el PDF cae a «Suscripción {plan}».
-            concept: payment.description ?? null,
+            concept,
             periodStart: payment.periodStart,
             periodEnd: payment.periodEnd,
             baseAmount: base,
@@ -540,7 +659,8 @@ export class PlatformInvoicesService {
       throw err;
     }
 
-    // PDF (best-effort: si falla, la factura queda emitida sin PDF y se puede regenerar).
+    // PDF (best-effort: si falla, la factura queda sin PDF y la tarea de
+    // reparación —o «Generar PDF»— lo vuelve a intentar).
     try {
       const key = await this.renderPdf(created.id, settings, { ...created, lines });
       await this.admin.platformInvoice.update({ where: { id: created.id }, data: { pdfUrl: key } });
@@ -588,20 +708,25 @@ export class PlatformInvoicesService {
     payment: {
       id: string;
       provider: string;
+      amount: unknown;
       paidAt: Date | null;
       periodStart: Date | null;
       periodEnd: Date | null;
       planSlug: string | null;
       planName: string | null;
-      description: string | null;
       currency: string;
       tenant: { id: string; name: string; taxId: string | null; billingEmail: string | null };
     };
     settings: PlatformBillingSettingsDto;
     lines: LineData[];
+    concept: string;
     recipient: { name: string; address: string | null; missing: string[] };
   }): Promise<PlatformInvoiceDto> {
     const { payment, settings, lines } = args;
+    const periodText =
+      payment.periodStart && payment.periodEnd
+        ? `, del ${madridDate(payment.periodStart)} al ${madridDate(payment.periodEnd)}`
+        : '';
     const issued = await this.ownTenant.issue({
       ownTenantId: args.ownTenantId,
       payment: {
@@ -612,6 +737,10 @@ export class PlatformInvoicesService {
         periodEnd: payment.periodEnd,
         tenantId: payment.tenant.id,
       },
+      // Lo cobrado manda: la factura real sale por ese total, al céntimo.
+      grossTotal: Number(payment.amount),
+      // Descripción de la operación (Veri*Factu) y nota de la factura.
+      notes: `${args.concept}${periodText}.`,
       lines: lines.map((l) => ({
         description: l.description,
         quantity: l.quantity,
@@ -634,7 +763,7 @@ export class PlatformInvoicesService {
           tenantAddress: args.recipient.address,
           planSlug: payment.planSlug,
           planName: payment.planName,
-          concept: payment.description ?? null,
+          concept: args.concept,
           periodStart: payment.periodStart,
           periodEnd: payment.periodEnd,
           baseAmount: issued.subtotal,
@@ -664,7 +793,7 @@ export class PlatformInvoicesService {
           data: {
             type: 'platform_invoice.incomplete_recipient',
             title: `Factura ${created.fullNumber} sin datos del cliente`,
-            body: `${payment.tenant.name} no tiene completos sus datos de facturación (${args.recipient.missing.join(', ')}). Pídeselos y rectifica la factura desde el negocio propio.`,
+            body: `${payment.tenant.name} no tiene completos sus datos de facturación (${args.recipient.missing.join(', ')}). Pídeselos y, cuando los tenga, corrige la factura con «Corregir datos» en Facturas emitidas.`,
             link: `/admin/tenants/${payment.tenant.id}`,
           },
         })
@@ -682,79 +811,62 @@ export class PlatformInvoicesService {
 
   /**
    * Construye el desglose por líneas de la factura de un pago:
-   * - Pago de Stripe con factura (`in_…`): lee las líneas reales de la factura de
-   *   Stripe (plan + add-ons + proraciones), mapeando cada Price a plan/add-on.
-   * - Resto (pago manual, cobro de add-on de la bandeja «Hoy»): una sola línea
-   *   derivada del pago (kind por el prefijo «Add-on:» de la descripción).
-   * La suma de los totales de las líneas ≈ el total de la cabecera.
+   * - Pago de Stripe con factura (`in_…`): las líneas reales de la factura de
+   *   Stripe (plan + extras + proraciones) con su descuento, cuadradas al
+   *   céntimo con lo cobrado; si no cuadran, una sola línea.
+   * - Resto (pago manual, remesa, Redsys, cobro de un extra): una sola línea con
+   *   el concepto legal.
    */
   private async buildLines(
     payment: { provider: string; externalId: string | null; description: string | null },
     taxRate: number,
     header: { total: number; base: number; taxAmount: number },
+    concept: string,
   ): Promise<LineData[]> {
-    const split = (
-      grossTotal: number,
-      quantity: number,
-      kind: string,
-      description: string,
-      position: number,
-    ): LineData => {
-      const b = round2(grossTotal / (1 + taxRate / 100));
-      return {
-        kind,
-        description,
-        quantity,
-        unitAmount: round2(grossTotal / (quantity || 1)),
-        baseAmount: b,
-        taxRate,
-        taxAmount: round2(grossTotal - b),
-        total: round2(grossTotal),
-        position,
-      };
-    };
-
-    // Factura de Stripe: intenta el desglose real por líneas.
     if (
       payment.provider === 'stripe' &&
       payment.externalId?.startsWith('in_') &&
       this.stripeGateway.isConfigured()
     ) {
       try {
-        const invoice = await this.stripe.invoices.retrieve(payment.externalId, {
-          expand: ['lines.data.price'],
-        });
+        // Sin `expand`: con la API actual el Price va en `pricing.price_details.price`.
+        const invoice = await this.stripe.invoices.retrieve(payment.externalId);
         const stripeLines = invoice.lines?.data ?? [];
-        if (stripeLines.length > 0) {
+        if (stripeLines.length > 0 && !invoice.lines?.has_more) {
           const [plans, addons] = await Promise.all([
             this.admin.subscriptionPlan.findMany({
-              where: { stripePriceId: { not: null } },
-              select: { stripePriceId: true, name: true },
+              where: {
+                OR: [{ stripePriceId: { not: null } }, { stripePriceIdYearly: { not: null } }],
+              },
+              select: { stripePriceId: true, stripePriceIdYearly: true, name: true },
             }),
             this.admin.subscriptionAddon.findMany({
               where: { stripePriceId: { not: null } },
               select: { stripePriceId: true, name: true },
             }),
           ]);
-          const planByPrice = new Map(plans.map((p) => [p.stripePriceId, p.name]));
-          const addonByPrice = new Map(addons.map((a) => [a.stripePriceId, a.name]));
-          // Con precios +IVA, Stripe da cada línea sin el IVA (lo suma aparte):
-          // se escala al total cobrado para que cada línea lleve su IVA.
-          const exclTax = (invoice as { total_excluding_tax?: number | null }).total_excluding_tax;
-          const grossFactor =
-            exclTax && exclTax > 0 && invoice.total > exclTax ? invoice.total / exclTax : 1;
-          return stripeLines.map((line, i) => {
-            const priceId = extractLinePriceId(line);
-            const planName = priceId ? planByPrice.get(priceId) : undefined;
-            const addonName = priceId ? addonByPrice.get(priceId) : undefined;
-            const isProration = extractLineProration(line);
-            const kind = addonName ? 'addon' : isProration ? 'adjustment' : 'plan';
-            const description =
-              addonName ?? planName ?? line.description ?? (isProration ? 'Ajuste' : 'Suscripción');
-            const gross = round2(((line.amount ?? 0) / 100) * grossFactor);
-            const qty = line.quantity ?? 1;
-            return split(gross, qty, kind, description, i);
+          const planByPrice = new Map<string, string>();
+          for (const p of plans) {
+            if (p.stripePriceId) planByPrice.set(p.stripePriceId, p.name);
+            if (p.stripePriceIdYearly) planByPrice.set(p.stripePriceIdYearly, p.name);
+          }
+          const addonByPrice = new Map(
+            addons.flatMap((a) => (a.stripePriceId ? [[a.stripePriceId, a.name] as const] : [])),
+          );
+          const built = buildStripeInvoiceLines({
+            lines: stripeLines as unknown as Parameters<typeof buildStripeInvoiceLines>[0]['lines'],
+            invoiceTotalCents: Math.round(header.total * 100),
+            totalExcludingTaxCents:
+              (invoice as { total_excluding_tax?: number | null }).total_excluding_tax ?? null,
+            taxRate,
+            planByPrice,
+            addonByPrice,
+            fallbackDescription: concept,
           });
+          if (built) return built;
+          this.logger.warn(
+            `Las líneas de la factura Stripe ${payment.externalId} no cuadran con lo cobrado: va en una línea`,
+          );
         }
       } catch (err) {
         this.logger.warn(
@@ -765,12 +877,10 @@ export class PlatformInvoicesService {
       }
     }
 
-    // Pago manual / cobro de add-on / fallback: una sola línea con la cabecera.
-    const isAddon = (payment.description ?? '').startsWith('Add-on:');
     return [
       {
-        kind: isAddon ? 'addon' : 'plan',
-        description: payment.description ?? 'Suscripción',
+        kind: isAddonPaymentDescription(payment.description) ? 'addon' : 'plan',
+        description: concept,
         quantity: 1,
         unitAmount: header.base,
         baseAmount: header.base,
@@ -789,41 +899,244 @@ export class PlatformInvoicesService {
       if (!settings?.enabled) return; // facturación desactivada
       await this.issueForPayment(paymentId);
     } catch (err) {
-      this.logger.warn(`Auto-factura del pago ${paymentId} falló: ${(err as Error).message}`);
+      this.logger.warn(`Auto-factura del pago ${paymentId} falló: ${errorInfo(err).message}`);
     }
+  }
+
+  /** Anota en el cobro por qué no se pudo facturar y avisa (una vez por motivo). */
+  private async recordInvoicingFailure(paymentId: string, err: unknown): Promise<void> {
+    const { code, message } = errorInfo(err);
+    if (code && NOT_A_FAILURE.has(code)) return;
+    try {
+      const payment = await this.admin.tenantSubscriptionPayment.findUnique({
+        where: { id: paymentId },
+        select: {
+          invoicingError: true,
+          amount: true,
+          tenantId: true,
+          tenant: { select: { name: true } },
+          invoice: { select: { id: true } },
+        },
+      });
+      if (!payment || payment.invoice) return;
+      await this.admin.tenantSubscriptionPayment.update({
+        where: { id: paymentId },
+        data: { invoicingError: message.slice(0, 500), invoicingFailedAt: new Date() },
+      });
+      if (payment.invoicingError === message.slice(0, 500)) return; // ya avisado
+      await this.admin.superAdminNotification
+        .create({
+          data: {
+            type: 'platform_invoice.not_issued',
+            title: `Cobro de ${payment.tenant.name} sin factura`,
+            body: `No se pudo emitir la factura del cobro de ${eur(Number(payment.amount))}: ${message}. Se reintenta sola; también puedes emitirla desde Facturas emitidas.`,
+            link: '/admin/platform-invoices',
+          },
+        })
+        .catch(() => undefined);
+    } catch (e) {
+      this.logger.warn(`No se pudo anotar el fallo de facturación de ${paymentId}: ${String(e)}`);
+    }
+  }
+
+  private async clearInvoicingFailure(paymentId: string): Promise<void> {
+    await this.admin.tenantSubscriptionPayment
+      .updateMany({
+        where: { id: paymentId, invoicingFailedAt: { not: null } },
+        data: { invoicingError: null, invoicingFailedAt: null },
+      })
+      .catch(() => undefined);
+  }
+
+  /**
+   * Reintenta los cobros sin factura que fallaron (de un tenant, al completar
+   * sus datos fiscales, o todos en la tarea de reparación). Devuelve cuántas
+   * facturas se emitieron.
+   */
+  async retryFailedInvoicing(opts: { tenantId?: string; limit?: number } = {}): Promise<number> {
+    const settings = await this.admin.platformBillingSettings.findFirst();
+    if (!settings?.enabled) return 0;
+    const rows = await this.admin.tenantSubscriptionPayment.findMany({
+      where: {
+        status: 'paid',
+        invoicingFailedAt: { not: null },
+        invoice: null,
+        ...(opts.tenantId ? { tenantId: opts.tenantId } : {}),
+      },
+      select: { id: true },
+      orderBy: { invoicingFailedAt: 'asc' },
+      take: opts.limit ?? 50,
+    });
+    let issued = 0;
+    for (const r of rows) {
+      try {
+        await this.issueForPayment(r.id);
+        issued += 1;
+      } catch {
+        // El motivo queda anotado en el cobro.
+      }
+    }
+    return issued;
   }
 
   /**
    * Dinero devuelto de un cobro de suscripción (reembolso, contracargo perdido,
-   * adeudo SEPA devuelto): su factura recibe la rectificativa de abono. Con
-   * negocio propio, como reembolso de su factura (abono automático que se
-   * copia aquí solo); sin él, rectificativa por diferencias de la numeración
-   * propia. Sin factura emitida no hay nada que abonar.
+   * adeudo SEPA devuelto, pago anulado): su factura recibe la rectificativa de
+   * abono. No lanza: si el abono falla, queda como «abono pendiente» en la
+   * factura (con aviso al super admin) y se reintenta. Con la factura ya
+   * sustituida, el abono va a la sustitutiva (es la que vale).
    */
   async creditForPayment(paymentId: string, amount: number, reason: string): Promise<void> {
     if (amount <= 0) return;
-    const pinv = await this.admin.platformInvoice.findUnique({ where: { paymentId } });
-    if (!pinv) return;
-    if (pinv.invoiceId) {
-      const real = await this.admin.invoice.findUniqueOrThrow({
-        where: { id: pinv.invoiceId },
-        select: { tenantId: true },
+    const pinv = await this.admin.platformInvoice.findUnique({
+      where: { paymentId },
+      select: { id: true },
+    });
+    if (!pinv) return; // sin factura emitida no hay nada que abonar
+    try {
+      await this.applyCredit(pinv.id, amount, reason);
+    } catch (err) {
+      await this.recordPendingCredit(pinv.id, amount, reason, err);
+    }
+  }
+
+  /** La factura que vale de un cobro: la sustitutiva si se sustituyó (en cadena). */
+  private async currentInvoiceOf(invoiceId: string) {
+    let inv = await this.admin.platformInvoice.findUniqueOrThrow({
+      where: { id: invoiceId },
+      include: INVOICE_INCLUDE,
+    });
+    for (let i = 0; i < 5; i += 1) {
+      const sub = inv.rectifications.find((r) => r.correctionMethod === 'substitution');
+      if (!sub) break;
+      inv = await this.admin.platformInvoice.findUniqueOrThrow({
+        where: { id: sub.id },
+        include: INVOICE_INCLUDE,
       });
+    }
+    return inv;
+  }
+
+  /** Abona `amount` (como mucho lo que quede) a la factura que vale del cobro. */
+  private async applyCredit(invoiceId: string, amount: number, reason: string): Promise<void> {
+    const target = await this.currentInvoiceOf(invoiceId);
+    if (target.invoiceId) {
+      // Emitida por el negocio propio: reembolso de su factura (abono automático
+      // que se copia aquí solo). Como mucho lo cobrado y aún no devuelto.
+      const real = await this.admin.invoice.findUniqueOrThrow({
+        where: { id: target.invoiceId },
+        select: { tenantId: true, amountPaid: true, amountRefunded: true },
+      });
+      const refundable = round2(Number(real.amountPaid) - Number(real.amountRefunded ?? 0));
+      const amt = round2(Math.min(amount, refundable));
+      if (amt <= 0) return;
       await this.ownTenant.refund({
         ownTenantId: real.tenantId,
-        invoiceId: pinv.invoiceId,
-        amount,
+        invoiceId: target.invoiceId,
+        amount: amt,
         reason,
       });
       return;
     }
-    if (pinv.status === 'cancelled') return;
-    await this.rectify(pinv.id, {
+    if (target.status === 'cancelled') return;
+    const credited = target.rectifications
+      .filter((r) => r.correctionMethod === 'differences')
+      .reduce((acc, r) => acc - Number(r.total), 0);
+    const remaining = round2(Number(target.total) - credited);
+    const amt = round2(Math.min(amount, remaining));
+    if (amt <= 0) return;
+    await this.rectify(target.id, {
       method: 'differences',
       rectificationType: 'R4',
       reason,
-      amount: Math.min(amount, Number(pinv.total)),
+      amount: amt,
     });
+  }
+
+  /** Anota un abono que no se pudo emitir y avisa al super admin. */
+  private async recordPendingCredit(
+    invoiceId: string,
+    amount: number,
+    reason: string,
+    err: unknown,
+  ): Promise<void> {
+    const { message } = errorInfo(err);
+    this.logger.warn(`Abono de ${amount} € pendiente en la factura ${invoiceId}: ${message}`);
+    try {
+      const row = await this.admin.platformInvoice.update({
+        where: { id: invoiceId },
+        data: {
+          creditPendingAmount: { increment: round2(amount) },
+          creditPendingReason: reason.slice(0, 500),
+          creditError: message.slice(0, 500),
+          creditFailedAt: new Date(),
+        },
+        select: { fullNumber: true, tenantName: true },
+      });
+      await this.admin.superAdminNotification
+        .create({
+          data: {
+            type: 'platform_invoice.credit_pending',
+            title: `Abono pendiente en la factura ${row.fullNumber}`,
+            body: `Se devolvieron ${eur(amount)} a ${row.tenantName} pero no se pudo emitir el abono: ${message}. Reinténtalo desde Facturas emitidas.`,
+            link: '/admin/platform-invoices',
+          },
+        })
+        .catch(() => undefined);
+    } catch (e) {
+      this.logger.error(`No se pudo anotar el abono pendiente de ${invoiceId}: ${String(e)}`);
+    }
+  }
+
+  /** Reintenta el abono pendiente de una factura («Reintentar» de la página). */
+  async retryPendingCredit(invoiceId: string): Promise<PlatformInvoiceDto> {
+    const inv = await this.admin.platformInvoice.findUnique({
+      where: { id: invoiceId },
+      select: { creditPendingAmount: true, creditPendingReason: true },
+    });
+    if (!inv) throw new NotFoundException({ code: 'invoice_not_found', message: 'No encontrada' });
+    const amount = Number(inv.creditPendingAmount);
+    if (amount <= 0) {
+      throw new BadRequestException({
+        code: 'no_pending_credit',
+        message: 'Esta factura no tiene ningún abono pendiente',
+      });
+    }
+    // Reserva: dos reintentos a la vez no abonan dos veces.
+    const claimed = await this.admin.platformInvoice.updateMany({
+      where: { id: invoiceId, creditPendingAmount: inv.creditPendingAmount },
+      data: { creditPendingAmount: 0 },
+    });
+    if (claimed.count === 0) {
+      throw new ConflictException({
+        code: 'credit_in_progress',
+        message: 'El abono se está reintentando',
+      });
+    }
+    const reason = inv.creditPendingReason ?? 'Devolución del cobro';
+    try {
+      await this.applyCredit(invoiceId, amount, reason);
+      await this.admin.platformInvoice.update({
+        where: { id: invoiceId },
+        data: { creditPendingReason: null, creditError: null, creditFailedAt: null },
+      });
+    } catch (err) {
+      const { message } = errorInfo(err);
+      await this.admin.platformInvoice.update({
+        where: { id: invoiceId },
+        data: {
+          creditPendingAmount: { increment: amount },
+          creditError: message.slice(0, 500),
+          creditFailedAt: new Date(),
+        },
+      });
+      throw new BadRequestException({ code: 'credit_failed', message });
+    }
+    const row = await this.admin.platformInvoice.findUniqueOrThrow({
+      where: { id: invoiceId },
+      include: INVOICE_INCLUDE,
+    });
+    return this.invoiceToDto(row);
   }
 
   /**
@@ -866,50 +1179,58 @@ export class PlatformInvoicesService {
     if (already) return;
     const substitution = rect.correctionMethod === 'by_substitution';
     const total = Number(rect.total);
-    const created = await this.admin.platformInvoice.create({
-      data: {
-        series: 'own',
-        number: 0,
-        fullNumber: rect.invoiceNumber,
-        invoiceId: rect.id,
-        tenantId: original.tenantId,
-        tenantName: original.tenantName,
-        tenantTaxId: original.tenantTaxId,
-        tenantEmail: original.tenantEmail,
-        tenantAddress: original.tenantAddress,
-        planSlug: original.planSlug,
-        planName: original.planName,
-        concept: original.concept,
-        periodStart: original.periodStart,
-        periodEnd: original.periodEnd,
-        baseAmount: Number(rect.subtotal),
-        taxRate: original.taxRate,
-        taxAmount: Number(rect.taxAmount),
-        total,
-        currency: original.currency,
-        issuedAt: rect.issueDate ?? new Date(),
-        invoiceType: rect.invoiceType,
-        rectifiesInvoiceId: original.id,
-        rectificationReason: rect.rectificationReason,
-        correctionMethod: substitution ? 'substitution' : 'differences',
-        pdfUrl: await this.ownTenant.pdfKeyFor(tenantId, rect.id),
-        lines: {
-          create: [
-            {
-              kind: 'adjustment',
-              description: rect.rectificationReason ?? 'Rectificación',
-              quantity: 1,
-              unitAmount: Number(rect.subtotal),
-              baseAmount: Number(rect.subtotal),
-              taxRate: original.taxRate,
-              taxAmount: Number(rect.taxAmount),
-              total,
-              position: 0,
-            },
-          ],
+    const pdfKey = await this.ownTenant.pdfKeyFor(tenantId, rect.id);
+    let created;
+    try {
+      created = await this.admin.platformInvoice.create({
+        data: {
+          series: 'own',
+          number: 0,
+          fullNumber: rect.invoiceNumber,
+          invoiceId: rect.id,
+          tenantId: original.tenantId,
+          tenantName: original.tenantName,
+          tenantTaxId: original.tenantTaxId,
+          tenantEmail: original.tenantEmail,
+          tenantAddress: original.tenantAddress,
+          planSlug: original.planSlug,
+          planName: original.planName,
+          concept: original.concept,
+          periodStart: original.periodStart,
+          periodEnd: original.periodEnd,
+          baseAmount: Number(rect.subtotal),
+          taxRate: original.taxRate,
+          taxAmount: Number(rect.taxAmount),
+          total,
+          currency: original.currency,
+          issuedAt: rect.issueDate ?? new Date(),
+          invoiceType: rect.invoiceType,
+          rectifiesInvoiceId: original.id,
+          rectificationReason: rect.rectificationReason,
+          correctionMethod: substitution ? 'substitution' : 'differences',
+          pdfUrl: pdfKey,
+          lines: {
+            create: [
+              {
+                kind: 'adjustment',
+                description: rect.rectificationReason ?? 'Rectificación',
+                quantity: 1,
+                unitAmount: Number(rect.subtotal),
+                baseAmount: Number(rect.subtotal),
+                taxRate: original.taxRate,
+                taxAmount: Number(rect.taxAmount),
+                total,
+                position: 0,
+              },
+            ],
+          },
         },
-      },
-    });
+      });
+    } catch (err) {
+      // Copiada a la vez por el aviso de emisión y por «Corregir datos».
+      if (isUniqueViolation(err)) return;
+      throw err;
+    }
     // La original queda sustituida, o anulada si el abono la cubre entera.
     const credited = await this.admin.platformInvoice.aggregate({
       where: { rectifiesInvoiceId: original.id, correctionMethod: 'differences' },
@@ -917,9 +1238,10 @@ export class PlatformInvoicesService {
     });
     const fullyCredited =
       !substitution && -Number(credited._sum.total ?? 0) >= Number(original.total) - 0.005;
+    // Una sustituida sigue «Sustituida» aunque después se abone (no se pisa).
     if (substitution || fullyCredited) {
-      await this.admin.platformInvoice.update({
-        where: { id: original.id },
+      await this.admin.platformInvoice.updateMany({
+        where: { id: original.id, status: 'issued' },
         data: { status: substitution ? 'rectified' : 'cancelled' },
       });
     }
@@ -927,30 +1249,203 @@ export class PlatformInvoicesService {
     await this.sendEmail(created, settings).catch(() => undefined);
   }
 
-  /** URL firmada (GET) del PDF; el bucket de facturas es privado. */
+  /**
+   * URL firmada (GET) del PDF; el bucket de facturas es privado. Si la factura
+   * aún no tiene PDF (falló al emitirla), se genera ahora.
+   */
   async getPdfUrl(id: string): Promise<{ url: string }> {
     const inv = await this.admin.platformInvoice.findUnique({ where: { id } });
-    if (!inv?.pdfUrl) {
-      throw new NotFoundException({ code: 'pdf_not_available', message: 'Sin PDF' });
-    }
-    return { url: await this.files.getPresignedGetUrl('invoices', inv.pdfUrl, 300) };
+    if (!inv) throw new NotFoundException({ code: 'invoice_not_found', message: 'No encontrada' });
+    const key = inv.pdfUrl ?? (await this.ensurePdf(id));
+    return { url: await this.files.getPresignedGetUrl('invoices', key, 300) };
   }
 
   /** PDF de una factura, verificando que pertenece al tenant (self-service). */
   async getPdfUrlForTenant(id: string, tenantId: string): Promise<{ url: string }> {
     const inv = await this.admin.platformInvoice.findFirst({ where: { id, tenantId } });
     if (!inv) throw new NotFoundException({ code: 'invoice_not_found', message: 'No encontrada' });
-    if (!inv.pdfUrl) {
-      throw new NotFoundException({ code: 'pdf_not_available', message: 'Sin PDF' });
-    }
-    return { url: await this.files.getPresignedGetUrl('invoices', inv.pdfUrl, 300) };
+    const key = inv.pdfUrl ?? (await this.ensurePdf(id));
+    return { url: await this.files.getPresignedGetUrl('invoices', key, 300) };
   }
 
-  async resend(id: string): Promise<void> {
-    const inv = await this.admin.platformInvoice.findUnique({ where: { id } });
+  /**
+   * Genera (o vuelve a generar) el PDF de una factura y devuelve su clave. La
+   * del negocio propio la pide a su factura real; la de numeración propia se
+   * pinta aquí. 404 `pdf_not_available` si no se puede.
+   */
+  async ensurePdf(id: string, force = false): Promise<string> {
+    const inv = await this.admin.platformInvoice.findUnique({
+      where: { id },
+      include: {
+        lines: { orderBy: { position: 'asc' } },
+        rectifiesInvoice: { select: { fullNumber: true, issuedAt: true } },
+        invoice: { select: { tenantId: true } },
+      },
+    });
     if (!inv) throw new NotFoundException({ code: 'invoice_not_found', message: 'No encontrada' });
+    if (inv.pdfUrl && !force) return inv.pdfUrl;
+    let key: string | null = null;
+    let reason = 'no se pudo generar';
+    try {
+      if (inv.invoiceId) {
+        key = inv.invoice
+          ? await this.ownTenant.pdfKeyFor(inv.invoice.tenantId, inv.invoiceId, force)
+          : null;
+      } else {
+        const settings = await this.getSettings();
+        key = await this.renderPdf(inv.id, settings, {
+          ...inv,
+          lines: inv.lines,
+          rectifies: inv.rectifiesInvoice,
+        });
+      }
+    } catch (err) {
+      reason = errorInfo(err).message;
+      this.logger.warn(`PDF de la factura ${inv.fullNumber}: ${reason}`);
+    }
+    if (!key) {
+      throw new NotFoundException({
+        code: 'pdf_not_available',
+        message: `No se pudo generar el PDF de la factura ${inv.fullNumber} (${reason}). Vuelve a intentarlo en unos minutos.`,
+      });
+    }
+    await this.admin.platformInvoice.update({ where: { id }, data: { pdfUrl: key } });
+    return key;
+  }
+
+  /**
+   * Genera los PDF que faltan (facturas emitidas cuando la subida fallaba).
+   * Idempotente: solo toca las que no tienen PDF. Por tandas.
+   */
+  async generateMissingPdfs(limit = 50): Promise<PlatformInvoicesPdfRepairDto> {
+    const rows = await this.admin.platformInvoice.findMany({
+      where: { pdfUrl: null },
+      select: { id: true },
+      orderBy: ISSUED_ORDER('asc'),
+      take: limit,
+    });
+    let generated = 0;
+    let failed = 0;
+    for (const r of rows) {
+      try {
+        await this.ensurePdf(r.id);
+        generated += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    const remaining = await this.admin.platformInvoice.count({ where: { pdfUrl: null } });
+    return { generated, failed, remaining };
+  }
+
+  /** Lo que hay que revisar: cobros sin factura, abonos pendientes y facturas sin PDF. */
+  async review(): Promise<PlatformInvoicesReviewDto> {
+    const [payments, credits, withoutPdf] = await Promise.all([
+      this.admin.tenantSubscriptionPayment.findMany({
+        where: {
+          status: 'paid',
+          amount: { gt: 0 },
+          invoice: null,
+          tenant: { billingExempt: false },
+        },
+        select: {
+          id: true,
+          tenantId: true,
+          amount: true,
+          provider: true,
+          paidAt: true,
+          invoicingError: true,
+          invoicingFailedAt: true,
+          tenant: { select: { name: true } },
+        },
+        orderBy: [{ invoicingFailedAt: { sort: 'desc', nulls: 'last' } }, { paidAt: 'desc' }],
+        take: 200,
+      }),
+      this.admin.platformInvoice.findMany({
+        where: { creditPendingAmount: { gt: 0 } },
+        select: {
+          id: true,
+          fullNumber: true,
+          tenantId: true,
+          tenantName: true,
+          creditPendingAmount: true,
+          creditPendingReason: true,
+          creditError: true,
+          creditFailedAt: true,
+        },
+        orderBy: { creditFailedAt: 'desc' },
+        take: 200,
+      }),
+      this.admin.platformInvoice.count({ where: { pdfUrl: null } }),
+    ]);
+    return {
+      uninvoiced: payments.map((p) => ({
+        paymentId: p.id,
+        tenantId: p.tenantId,
+        tenantName: p.tenant.name,
+        amount: Number(p.amount),
+        provider: p.provider,
+        paidAt: p.paidAt?.toISOString() ?? null,
+        error: p.invoicingError,
+        failedAt: p.invoicingFailedAt?.toISOString() ?? null,
+      })),
+      pendingCredits: credits.map((c) => ({
+        invoiceId: c.id,
+        fullNumber: c.fullNumber,
+        tenantId: c.tenantId,
+        tenantName: c.tenantName,
+        amount: Number(c.creditPendingAmount),
+        reason: c.creditPendingReason,
+        error: c.creditError,
+        failedAt: c.creditFailedAt?.toISOString() ?? null,
+      })),
+      withoutPdf,
+    };
+  }
+
+  /**
+   * Reenvía la factura por correo al email de facturación ACTUAL del tenant.
+   * Dice a quién se envió; 400 si no hay a quién o la dirección está bloqueada;
+   * 429 si se reenvió hace menos de 5 minutos.
+   */
+  async resend(id: string): Promise<PlatformInvoiceResendDto> {
+    const inv = await this.admin.platformInvoice.findUnique({
+      where: { id },
+      include: { tenant: { select: { billingEmail: true, deletedAt: true } } },
+    });
+    if (!inv) throw new NotFoundException({ code: 'invoice_not_found', message: 'No encontrada' });
+    if (inv.tenant.deletedAt) {
+      throw new BadRequestException({
+        code: 'tenant_anonymized',
+        message: 'El tenant se dio de baja y sus datos se borraron: no se le puede escribir',
+      });
+    }
+    const to = inv.tenant.billingEmail ?? inv.tenantEmail;
+    if (!to) {
+      throw new BadRequestException({
+        code: 'no_billing_email',
+        message: 'El tenant no tiene email de facturación: añádelo en su ficha',
+      });
+    }
+    if (inv.lastSentAt && Date.now() - inv.lastSentAt.getTime() < RESEND_COOLDOWN_MS) {
+      throw new HttpException(
+        {
+          code: 'resent_recently',
+          message: 'Ya se reenvió hace menos de 5 minutos: espera un poco antes de repetirlo',
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
     const settings = await this.getSettings();
-    await this.sendEmail(inv, settings);
+    const result = await this.sendEmail({ ...inv, tenantEmail: to }, settings);
+    if (result.suppressed) {
+      throw new BadRequestException({
+        code: 'email_not_sent',
+        message: `No se envió: ${result.suppressed}`,
+      });
+    }
+    await this.admin.platformInvoice.update({ where: { id }, data: { lastSentAt: new Date() } });
+    return { sentTo: to };
   }
 
   // ---- rectificativas ----
@@ -960,11 +1455,14 @@ export class PlatformInvoicesService {
    * - `substitution`: la sustituye con los mismos importes y los datos fiscales
    *   actuales del tenant (corrige razón social, NIF o domicilio);
    * - `differences`: abono en negativo, total (anula la factura) o parcial.
+   * Una factura sustituida ya no se rectifica: se rectifica su sustitutiva.
+   * Lo ya abonado se calcula dentro de la transacción con la factura
+   * bloqueada: dos abonos a la vez no pasan de su total.
    */
   async rectify(id: string, input: RectifyPlatformInvoiceInput): Promise<PlatformInvoiceDto> {
     const original = await this.admin.platformInvoice.findUnique({
       where: { id },
-      include: { ...INVOICE_INCLUDE, tenant: true },
+      include: { tenant: true },
     });
     if (!original) {
       throw new NotFoundException({ code: 'invoice_not_found', message: 'Factura no encontrada' });
@@ -974,19 +1472,20 @@ export class PlatformInvoicesService {
       // rectificativa aparece aquí sola.
       throw new BadRequestException({
         code: 'rectify_in_own_tenant',
-        message: `Rectifica la factura ${original.fullNumber} desde Facturas del negocio propio: la rectificativa aparecerá aquí sola`,
+        message:
+          input.method === 'substitution'
+            ? `Para corregir los datos del cliente de ${original.fullNumber} usa «Corregir datos»`
+            : `Abona la factura ${original.fullNumber} desde Facturas del negocio propio: la rectificativa aparecerá aquí sola`,
       });
     }
-    if (original.invoiceType !== 'F1') {
+    // Una sustitutiva es la factura que vale: se puede volver a rectificar. Un
+    // abono, no.
+    const rectifiable =
+      original.invoiceType === 'F1' || original.correctionMethod === 'substitution';
+    if (!rectifiable) {
       throw new BadRequestException({
         code: 'invoice_not_rectifiable',
-        message: 'Una rectificativa no se puede rectificar: rectifica la factura original',
-      });
-    }
-    if (original.status === 'cancelled') {
-      throw new BadRequestException({
-        code: 'invoice_already_cancelled',
-        message: 'Esta factura ya está abonada por completo',
+        message: 'Un abono no se puede rectificar: rectifica la factura que abona',
       });
     }
     const settings = await this.getSettings();
@@ -997,11 +1496,6 @@ export class PlatformInvoicesService {
       });
     }
 
-    const total = Number(original.total);
-    const credited = original.rectifications
-      .filter((r) => r.correctionMethod === 'differences')
-      .reduce((acc, r) => acc - Number(r.total), 0);
-    const remaining = round2(total - credited);
     const taxRate = Number(original.taxRate);
     const tenant = original.tenant;
     const current = {
@@ -1022,99 +1516,133 @@ export class PlatformInvoicesService {
       postalCode: tenant.billingPostalCode,
       country: tenant.country,
     });
-
-    let recipient: { name: string; taxId: string | null; address: string | null };
-    let header: { base: number; taxAmount: number; total: number };
-    let lines: LineData[];
-    let originalStatus: string | null = null;
-
-    if (input.method === 'substitution') {
-      if (original.rectifications.some((r) => r.correctionMethod === 'substitution')) {
-        throw new BadRequestException({
-          code: 'invoice_already_substituted',
-          message: 'Esta factura ya tiene una rectificativa que la sustituye',
-        });
-      }
-      if (credited > 0) {
-        throw new BadRequestException({
-          code: 'invoice_partially_credited',
-          message: 'La factura tiene abonos: no se puede sustituir',
-        });
-      }
-      if (currentMissing.length > 0) {
-        throw new BadRequestException({
-          code: 'tenant_billing_incomplete',
-          message: `El tenant aún no tiene completos sus datos de facturación: ${currentMissing.join(', ')}`,
-          details: { missing: currentMissing },
-        });
-      }
-      recipient = current;
-      header = { base: Number(original.baseAmount), taxAmount: Number(original.taxAmount), total };
-      lines =
-        original.lines.length > 0
-          ? original.lines.map((l, i) => ({
-              kind: l.kind,
-              description: l.description,
-              quantity: l.quantity,
-              unitAmount: Number(l.unitAmount),
-              baseAmount: Number(l.baseAmount),
-              taxRate: Number(l.taxRate),
-              taxAmount: Number(l.taxAmount),
-              total: Number(l.total),
-              position: i,
-            }))
-          : [
-              {
-                kind: 'plan',
-                description: original.concept ?? `Suscripción ${original.planName ?? ''}`.trim(),
-                quantity: 1,
-                unitAmount: header.base,
-                baseAmount: header.base,
-                taxRate,
-                taxAmount: header.taxAmount,
-                total,
-                position: 0,
-              },
-            ];
-      originalStatus = 'rectified';
-    } else {
-      const gross = round2(input.amount ?? remaining);
-      if (gross <= 0 || gross > remaining + 0.005) {
-        throw new BadRequestException({
-          code: 'credit_exceeds_invoice',
-          message: `Como máximo se pueden abonar ${eur(remaining)} de esta factura`,
-        });
-      }
-      const base = round2(gross / (1 + taxRate / 100));
-      header = { base: -base, taxAmount: -round2(gross - base), total: -gross };
-      recipient =
-        currentMissing.length === 0
-          ? current
-          : {
-              name: original.tenantName,
-              taxId: original.tenantTaxId,
-              address: original.tenantAddress,
-            };
-      lines = [
-        {
-          kind: 'adjustment',
-          description: `Abono de la factura ${original.fullNumber}`,
-          quantity: 1,
-          unitAmount: header.base,
-          baseAmount: header.base,
-          taxRate,
-          taxAmount: header.taxAmount,
-          total: header.total,
-          position: 0,
-        },
-      ];
-      if (remaining - gross < 0.005) originalStatus = 'cancelled';
-    }
+    const originalLines = await this.admin.platformInvoiceLine.findMany({
+      where: { platformInvoiceId: original.id },
+      orderBy: { position: 'asc' },
+    });
 
     // Serie propia de rectificativas por año de emisión.
     const year = String(todayInTimezone('Europe/Madrid').getUTCFullYear());
     const series = `R${year}`;
-    const created = await this.admin.$transaction(async (tx) => {
+    const { created, lines } = await this.admin.$transaction(async (tx) => {
+      // La factura rectificada, bloqueada: lo abonado se lee dentro.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`platform_invoice_rectify:${original.id}`}))`;
+      const fresh = await tx.platformInvoice.findUniqueOrThrow({
+        where: { id: original.id },
+        select: {
+          status: true,
+          rectifications: { select: { fullNumber: true, correctionMethod: true, total: true } },
+        },
+      });
+      const substitute = fresh.rectifications.find((r) => r.correctionMethod === 'substitution');
+      if (fresh.status === 'rectified' || substitute) {
+        throw new BadRequestException({
+          code: 'invoice_substituted',
+          message: `Esta factura está sustituida${substitute ? ` por la ${substitute.fullNumber}` : ''}: rectifica la sustitutiva`,
+        });
+      }
+      if (fresh.status === 'cancelled') {
+        throw new BadRequestException({
+          code: 'invoice_already_cancelled',
+          message: 'Esta factura ya está abonada por completo',
+        });
+      }
+      const total = Number(original.total);
+      const credited = fresh.rectifications
+        .filter((r) => r.correctionMethod === 'differences')
+        .reduce((acc, r) => acc - Number(r.total), 0);
+      const remaining = round2(total - credited);
+
+      let recipient: { name: string; taxId: string | null; address: string | null };
+      let header: { base: number; taxAmount: number; total: number };
+      let rectLines: LineData[];
+      let originalStatus: string | null = null;
+
+      if (input.method === 'substitution') {
+        if (credited > 0) {
+          throw new BadRequestException({
+            code: 'invoice_partially_credited',
+            message: 'La factura tiene abonos: no se puede sustituir',
+          });
+        }
+        if (currentMissing.length > 0) {
+          throw new BadRequestException({
+            code: 'tenant_billing_incomplete',
+            message: `El tenant aún no tiene completos sus datos de facturación: ${currentMissing.join(', ')}`,
+            details: { missing: currentMissing },
+          });
+        }
+        recipient = current;
+        header = {
+          base: Number(original.baseAmount),
+          taxAmount: Number(original.taxAmount),
+          total,
+        };
+        rectLines =
+          originalLines.length > 0
+            ? originalLines.map((l, i) => ({
+                kind: l.kind,
+                description: l.description,
+                quantity: l.quantity,
+                unitAmount: Number(l.unitAmount),
+                baseAmount: Number(l.baseAmount),
+                taxRate: Number(l.taxRate),
+                taxAmount: Number(l.taxAmount),
+                total: Number(l.total),
+                position: i,
+              }))
+            : [
+                {
+                  kind: 'plan',
+                  description: original.concept ?? `Suscripción ${original.planName ?? ''}`.trim(),
+                  quantity: 1,
+                  unitAmount: header.base,
+                  baseAmount: header.base,
+                  taxRate,
+                  taxAmount: header.taxAmount,
+                  total,
+                  position: 0,
+                },
+              ];
+        originalStatus = 'rectified';
+      } else {
+        const gross = round2(input.amount ?? remaining);
+        if (gross <= 0 || gross > remaining + 0.005) {
+          throw new BadRequestException({
+            code: 'credit_exceeds_invoice',
+            message: `Como máximo se pueden abonar ${eur(remaining)} de esta factura`,
+          });
+        }
+        const split = splitGrossCents(Math.round(gross * 100), taxRate);
+        header = {
+          base: -split.baseCents / 100,
+          taxAmount: -split.taxCents / 100,
+          total: -gross,
+        };
+        recipient =
+          currentMissing.length === 0
+            ? current
+            : {
+                name: original.tenantName,
+                taxId: original.tenantTaxId,
+                address: original.tenantAddress,
+              };
+        rectLines = [
+          {
+            kind: 'adjustment',
+            description: `Abono de la factura ${original.fullNumber}`,
+            quantity: 1,
+            unitAmount: header.base,
+            baseAmount: header.base,
+            taxRate,
+            taxAmount: header.taxAmount,
+            total: header.total,
+            position: 0,
+          },
+        ];
+        if (remaining - gross < 0.005) originalStatus = 'cancelled';
+      }
+
       // Serializa la numeración de la serie (dos rectificativas a la vez).
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`platform_invoice:${series}`}))`;
       const last = await tx.platformInvoice.findFirst({
@@ -1151,7 +1679,7 @@ export class PlatformInvoicesService {
         },
       });
       await tx.platformInvoiceLine.createMany({
-        data: lines.map((l) => ({ ...l, platformInvoiceId: invoice.id })),
+        data: rectLines.map((l) => ({ ...l, platformInvoiceId: invoice.id })),
       });
       if (originalStatus) {
         await tx.platformInvoice.update({
@@ -1159,7 +1687,7 @@ export class PlatformInvoicesService {
           data: { status: originalStatus },
         });
       }
-      return invoice;
+      return { created: invoice, lines: rectLines };
     });
 
     try {
@@ -1187,6 +1715,60 @@ export class PlatformInvoicesService {
     return this.invoiceToDto(row);
   }
 
+  /**
+   * «Corregir datos» de una factura de suscripción emitida por el negocio
+   * propio: la sustituye allí con los mismos importes y los datos fiscales
+   * actuales del tenant; el cobro pasa a la sustitutiva, que se copia aquí sola.
+   */
+  async substituteOwnTenant(id: string, reason: string): Promise<PlatformInvoiceDto> {
+    const pinv = await this.admin.platformInvoice.findUnique({
+      where: { id },
+      include: { invoice: { select: { tenantId: true } }, tenant: true },
+    });
+    if (!pinv) throw new NotFoundException({ code: 'invoice_not_found', message: 'No encontrada' });
+    if (!pinv.invoiceId || !pinv.invoice) {
+      throw new BadRequestException({
+        code: 'not_own_tenant_invoice',
+        message: 'Esta factura no la emitió el negocio propio: usa «Rectificar»',
+      });
+    }
+    const t = pinv.tenant;
+    const missing = missingFiscalData({
+      name: t.billingLegalName?.trim() || t.name,
+      taxId: t.taxId,
+      address: t.billingAddress,
+      city: t.billingCity,
+      postalCode: t.billingPostalCode,
+      country: t.country,
+    });
+    if (missing.length > 0) {
+      throw new BadRequestException({
+        code: 'tenant_billing_incomplete',
+        message: `El tenant aún no tiene completos sus datos de facturación: ${missing.join(', ')}`,
+        details: { missing },
+      });
+    }
+    const substituteId = await this.ownTenant.substitute({
+      ownTenantId: pinv.invoice.tenantId,
+      invoiceId: pinv.invoiceId,
+      tenantId: pinv.tenantId,
+      reason,
+    });
+    // La copia la hace el aviso de emisión; por si llegó antes de mover el cobro.
+    await this.mirrorOwnTenantRectification(pinv.invoice.tenantId, substituteId);
+    const copy = await this.admin.platformInvoice.findUnique({
+      where: { invoiceId: substituteId },
+      include: INVOICE_INCLUDE,
+    });
+    if (!copy) {
+      throw new ConflictException({
+        code: 'substitute_not_copied',
+        message: 'La sustitutiva se emitió en el negocio propio pero aún no aparece aquí',
+      });
+    }
+    return this.invoiceToDto(copy);
+  }
+
   // ---- helpers ----
 
   private async sendEmail(
@@ -1196,24 +1778,37 @@ export class PlatformInvoicesService {
       total: unknown;
       currency: string;
       invoiceType?: string;
+      concept?: string | null;
+      issuedAt?: Date;
     },
     settings: PlatformBillingSettingsDto,
-  ): Promise<void> {
-    if (!inv.tenantEmail) return;
+  ): Promise<{ suppressed?: string | null }> {
+    if (!inv.tenantEmail) return { suppressed: 'sin email de facturación' };
     const isRect = !!inv.invoiceType && inv.invoiceType !== 'F1';
     const title = isRect ? 'Factura rectificativa' : 'Factura';
-    const html = `<p>Tu ${title.toLowerCase()} <strong>${esc(inv.fullNumber)}</strong> por ${eur(
+    const emitter = settings.legalName || 'TrasterOS';
+    const date = inv.issuedAt ? ` del ${madridDate(inv.issuedAt)}` : '';
+    const concept = inv.concept ? ` (${inv.concept})` : '';
+    const html = `<p>Tu ${title.toLowerCase()} <strong>${esc(inv.fullNumber)}</strong>${esc(date)} por ${eur(
       Number(inv.total),
-    )} ya está disponible.</p><p>Puedes descargarla desde tu panel, en <strong>Ajustes → Suscripción → Facturas y pagos</strong>. Gracias por confiar en ${esc(
-      settings.legalName || 'TrasterOS',
+    )}${esc(concept)} ya está disponible.</p><p>Puedes descargarla desde tu panel, en <strong>Configuración → Suscripción → Facturas y pagos</strong>. Gracias por confiar en ${esc(
+      emitter,
     )}.</p>`;
-    await this.email.sendRendered({
+    const text = [
+      `Tu ${title.toLowerCase()} ${inv.fullNumber}${date} por ${eur(Number(inv.total))}${concept} ya está disponible.`,
+      '',
+      'Puedes descargarla desde tu panel, en Configuración → Suscripción → Facturas y pagos.',
+      '',
+      `Gracias por confiar en ${emitter}.`,
+    ].join('\n');
+    const result = await this.email.sendRendered({
       to: inv.tenantEmail,
       kind: 'saas_invoice',
       subject: `${title} ${inv.fullNumber}`,
       html,
-      text: `${title} ${inv.fullNumber} por ${eur(Number(inv.total))}.`,
+      text,
     });
+    return { suppressed: result.suppressed ?? null };
   }
 
   private async renderPdf(
@@ -1232,15 +1827,14 @@ export class PlatformInvoicesService {
         printBackground: true,
       });
       const key = `platform/${id}-${inv.fullNumber.replace(/\//g, '_')}.pdf`;
-      await this.s3.send(
-        new PutObjectCommand({
-          Bucket: this.bucket,
-          Key: key,
-          Body: pdf,
-          ContentType: 'application/pdf',
-        }),
-      );
-      return key;
+      // Por `FilesService`: construye el endpoint de MinIO con protocolo y puerto
+      // (el cliente propio que había aquí usaba solo el host y fallaba siempre).
+      return await this.files.putObject({
+        bucket: 'invoices',
+        key,
+        body: Buffer.from(pdf),
+        contentType: 'application/pdf',
+      });
     } finally {
       await page.close();
     }
@@ -1249,7 +1843,7 @@ export class PlatformInvoicesService {
   private renderHtml(s: PlatformBillingSettingsDto, inv: RenderInvoice): string {
     const period =
       inv.periodStart && inv.periodEnd
-        ? `${inv.periodStart.toLocaleDateString('es-ES')} – ${inv.periodEnd.toLocaleDateString('es-ES')}`
+        ? `${madridDate(inv.periodStart)} – ${madridDate(inv.periodEnd)}`
         : '';
     const issuer = [
       s.legalName,
@@ -1291,7 +1885,7 @@ export class PlatformInvoicesService {
           inv.correctionMethod === 'substitution' ? 'Por sustitución' : 'Por diferencias'
         }${
           inv.rectifies
-            ? ` · Rectifica la factura ${esc(inv.rectifies.fullNumber)} de ${inv.rectifies.issuedAt.toLocaleDateString('es-ES')}`
+            ? ` · Rectifica la factura ${esc(inv.rectifies.fullNumber)} de ${madridDate(inv.rectifies.issuedAt)}`
             : ''
         }</div>${
           inv.rectificationReason
@@ -1314,7 +1908,7 @@ export class PlatformInvoicesService {
     </style></head><body>
       <h1>${isRect ? 'Factura rectificativa' : 'Factura'} ${esc(inv.fullNumber)}</h1>
       ${rectBlock}
-      <div class="muted">Fecha de expedición: ${inv.issuedAt.toLocaleDateString('es-ES')}</div>
+      <div class="muted">Fecha de expedición: ${madridDate(inv.issuedAt)}</div>
       ${period ? `<div class="muted">Periodo facturado: ${esc(period)}</div>` : ''}
       <div class="row">
         <div class="box"><strong>Emisor</strong><br>${issuer || '—'}</div>
@@ -1409,7 +2003,15 @@ export class PlatformInvoicesService {
     rectificationReason: string | null;
     correctionMethod: string | null;
     invoiceId?: string | null;
-    rectifiesInvoice?: { id: string; fullNumber: string } | null;
+    creditPendingAmount?: unknown;
+    creditError?: string | null;
+    rectifiesInvoice?: {
+      id: string;
+      fullNumber: string;
+      baseAmount: unknown;
+      taxAmount: unknown;
+      total: unknown;
+    } | null;
     rectifications?: {
       id: string;
       fullNumber: string;
@@ -1438,9 +2040,24 @@ export class PlatformInvoicesService {
       hasPdf: Boolean(r.pdfUrl),
       paymentId: r.paymentId,
       ownTenantInvoiceId: r.invoiceId ?? null,
-      missing: [...(r.tenantTaxId ? [] : ['NIF']), ...(r.tenantAddress ? [] : ['Domicilio'])],
+      missing: [
+        ...(!r.tenantTaxId
+          ? ['NIF']
+          : isValidSpanishTaxId(r.tenantTaxId) || isForeignAddress(r.tenantAddress)
+            ? []
+            : ['NIF válido']),
+        ...(r.tenantAddress ? [] : ['Domicilio']),
+      ],
       invoiceType: r.invoiceType,
-      rectifies: r.rectifiesInvoice ?? null,
+      rectifies: r.rectifiesInvoice
+        ? {
+            id: r.rectifiesInvoice.id,
+            fullNumber: r.rectifiesInvoice.fullNumber,
+            baseAmount: Number(r.rectifiesInvoice.baseAmount),
+            taxAmount: Number(r.rectifiesInvoice.taxAmount),
+            total: Number(r.rectifiesInvoice.total),
+          }
+        : null,
       rectificationReason: r.rectificationReason,
       correctionMethod: r.correctionMethod,
       rectifiedBy: (r.rectifications ?? []).map((x) => ({
@@ -1462,6 +2079,10 @@ export class PlatformInvoicesService {
           total: Number(l.total),
         }),
       ),
+      creditPending:
+        Number(r.creditPendingAmount ?? 0) > 0
+          ? { amount: Number(r.creditPendingAmount), error: r.creditError ?? null }
+          : null,
     };
   }
 }
@@ -1480,6 +2101,12 @@ export function formatAddress(
     .join('\n');
 }
 
+/** Domicilio de fuera de España (`formatAddress` pone el país en la última línea). */
+function isForeignAddress(address: string | null): boolean {
+  const last = address?.split('\n').pop()?.trim() ?? '';
+  return /^[A-Z]{2}$/.test(last) && last !== 'ES';
+}
+
 /** Fila de detalle para el render (desde Prisma o construida en `issueForPayment`). */
 interface LineRow {
   kind: string;
@@ -1490,24 +2117,4 @@ interface LineRow {
   taxRate: unknown;
   taxAmount: unknown;
   total: unknown;
-}
-
-/**
- * Id del Price de una línea de factura de Stripe, tolerante a la versión de API:
- * `line.price.id` (API antigua) o `line.pricing.price_details.price` (API 2025+).
- */
-function extractLinePriceId(line: unknown): string | null {
-  const l = line as {
-    price?: string | { id?: string } | null;
-    pricing?: { price_details?: { price?: string } } | null;
-  };
-  if (typeof l.price === 'string') return l.price;
-  if (l.price && typeof l.price === 'object' && l.price.id) return l.price.id;
-  return l.pricing?.price_details?.price ?? null;
-}
-
-/** True si la línea de Stripe es una proración (campo movido según versión de API). */
-function extractLineProration(line: unknown): boolean {
-  const l = line as { proration?: boolean; parent?: { type?: string } };
-  return Boolean(l.proration);
 }

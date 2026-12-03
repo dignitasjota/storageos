@@ -4,6 +4,7 @@ import {
   BadGatewayException,
   BadRequestException,
   ConflictException,
+  HttpException,
   Inject,
   Injectable,
   Logger,
@@ -4199,7 +4200,15 @@ export class InvoicesService {
     try {
       await this.issueRefundCreditNote(p.tenantId, p.invoiceId, p.amount);
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
+      // El mensaje de una excepción de Nest va en su respuesta (no en `message`).
+      const res =
+        err instanceof HttpException
+          ? (err.getResponse() as { message?: string | string[] } | string)
+          : null;
+      const resMsg = typeof res === 'string' ? res : res?.message;
+      const reason =
+        (Array.isArray(resMsg) ? resMsg.join(', ') : resMsg) ||
+        (err instanceof Error ? err.message : String(err));
       this.logger.error(`[invoices] abono por reembolso de ${p.invoiceId} sin emitir: ${reason}`);
       // El dinero ya se devolvió: sin la rectificativa los libros no cuadran.
       // Se avisa al equipo para que la emita (o lo resuelva) desde la factura.
@@ -4290,10 +4299,14 @@ export class InvoicesService {
           ? refundCents - assigned
           : Math.round((refundCents * gross) / totalCents);
       assigned += share;
-      // Base tal que base + cuota (redondeada por línea) = lo devuelto.
+      // Base tal que base + cuota (redondeada por línea) = lo devuelto; si ese
+      // total no existe (con IVA incluido hay importes que el redondeo salta:
+      // 24,00 € → 23,99 o 24,01), la que se queda justo por debajo, y el céntimo
+      // que falta se pone en la cuota tras crear el borrador.
       let netCents = Math.round(share / (1 + rate / 100));
-      const tax = Math.round((netCents * rate) / 100);
-      netCents += share - (netCents + tax);
+      const totalOf = (n: number) => n + Math.round((n * rate) / 100);
+      netCents += share - totalOf(netCents);
+      while (netCents > 0 && totalOf(netCents) > share) netCents -= 1;
       return {
         description: `Abono por reembolso de la factura ${original.invoiceNumber}`,
         quantity: 1,
@@ -4332,6 +4345,34 @@ export class InvoicesService {
       meta: {},
       allowRectifiedOriginal: true,
     });
+    // El abono es exactamente lo devuelto (el céntimo del redondeo va a la cuota).
+    await this.prisma.withTenant(async (tx) => {
+      const d = await tx.invoice.findUniqueOrThrow({
+        where: { id: draft.id },
+        select: {
+          total: true,
+          taxAmount: true,
+          items: { select: { id: true, total: true, taxAmount: true, taxRate: true } },
+        },
+      });
+      const diff = -refundCents - toCents(d.total);
+      const item = d.items.find((it) => Number(it.taxRate) > 0);
+      if (diff === 0 || !item || Math.abs(diff) > d.items.length) return;
+      await tx.invoiceItem.update({
+        where: { id: item.id },
+        data: {
+          taxAmount: (toCents(item.taxAmount) + diff) / 100,
+          total: (toCents(item.total) + diff) / 100,
+        },
+      });
+      await tx.invoice.update({
+        where: { id: draft.id },
+        data: {
+          taxAmount: (toCents(d.taxAmount) + diff) / 100,
+          total: (toCents(d.total) + diff) / 100,
+        },
+      });
+    }, tenantId);
     await this.issue({ tenantId, userId: null, invoiceId: draft.id, meta: {} });
     // Compensada: el dinero ya se devolvió.
     await this.prisma.withTenant(async (tx) => {
