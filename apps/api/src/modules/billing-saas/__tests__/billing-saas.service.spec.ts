@@ -29,6 +29,7 @@ interface AdminMock {
   platformRedsysCard?: { updateMany: jest.Mock };
   tenant: {
     updateMany: jest.Mock;
+    findUnique: jest.Mock;
   };
   superAdminNotification: {
     create: jest.Mock;
@@ -73,6 +74,7 @@ function buildAdmin(): AdminMock {
     },
     tenant: {
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      findUnique: jest.fn().mockResolvedValue({ status: 'active', deletedAt: null }),
     },
     tenantSubscriptionAddon: {
       count: jest.fn().mockResolvedValue(0),
