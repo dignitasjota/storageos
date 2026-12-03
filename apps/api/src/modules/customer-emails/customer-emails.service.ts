@@ -1122,11 +1122,14 @@ export class CustomerEmailsService {
         customerType: true,
         locale: true,
         ownerId: true,
+        platformTenantId: true,
       },
     });
     // El cliente de un propietario (facturas de honorarios del plan
     // Administrador) no es un inquilino: sus avisos van con la liquidación.
-    if (c?.ownerId) return null;
+    // Tampoco el tenant-cliente del negocio propio (sus facturas de suscripción
+    // ya le llegan por su lado).
+    if (c?.ownerId || c?.platformTenantId) return null;
     const email = (billing ? c?.billingEmail : null) ?? c?.email;
     if (!c || !email) return null;
     const name = (c.customerType === 'business' ? c.companyName : c.firstName) ?? '';
