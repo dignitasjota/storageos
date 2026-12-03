@@ -69,9 +69,11 @@ describe('Tenant suspendido: escalado (e2e)', () => {
     const tenant = await admin.tenant.findUniqueOrThrow({ where: { slug: owner.slug } });
     const svc = app.get(TenantLifecycleEmailsService);
     const since = new Date(Date.now() - 8 * DAY);
+    // Solo la suspensión por impago lleva estos avisos (una a mano por otro
+    // motivo no dice que sea por un pago).
     await admin.tenant.update({
       where: { id: tenant.id },
-      data: { status: 'suspended', canceledAt: since },
+      data: { status: 'suspended', canceledAt: since, churnReason: 'nonpayment' },
     });
 
     expect(await svc.runSuspensionNotices()).toBe(1);
