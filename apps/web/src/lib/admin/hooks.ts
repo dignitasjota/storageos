@@ -113,6 +113,8 @@ import type {
   PlatformSepaMandateRowDto,
   PlatformSepaRemittanceDto,
   PlatformSepaRemittancePreviewDto,
+  PlatformSepaBankResponsePreviewDto,
+  PlatformSepaBankResponseResultDto,
   CreatePlatformSepaRemittanceInput,
   PlatformFounderOfferDto,
   PlatformLogoUploadDto,
@@ -226,6 +228,13 @@ import type {
   TransitionTicketInput,
   RedsysSettingsDto as PlatformRedsysSettingsDto,
   UpdateRedsysSettingsInput as UpdatePlatformRedsysSettingsInput,
+  PlatformRedsysActivityDto,
+  PlatformRedsysCardNoticesDto,
+  PlatformRedsysCardNoticesRunDto,
+  PlatformRedsysOrdersPageDto,
+  RedsysOrderViewStatus,
+  RedsysTestResultDto,
+  TestRedsysSettingsInput,
   TenantResetInput,
   TenantResetPreviewDto,
   TenantResetResultDto,
@@ -813,6 +822,47 @@ export function useConfirmPlatformSepaRemittance() {
   });
 }
 
+/** Lee la respuesta del banco (pain.002) sin tocar nada: qué pasará con cada adeudo. */
+export function usePlatformSepaBankResponsePreview() {
+  return useMutation({
+    mutationFn: (args: { content: string; filename?: string }) =>
+      adminApiFetch<PlatformSepaBankResponsePreviewDto>(
+        '/admin/platform-sepa/remittances/bank-response/preview',
+        { method: 'POST', json: args },
+      ),
+  });
+}
+
+/** Aplica la respuesta del banco (rechazos y devoluciones; opcionalmente confirma). */
+export function useApplyPlatformSepaBankResponse() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { content: string; filename?: string; confirmAccepted?: boolean }) =>
+      adminApiFetch<PlatformSepaBankResponseResultDto>(
+        '/admin/platform-sepa/remittances/bank-response',
+        { method: 'POST', json: args },
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: platformSepaRemittancesKey });
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenants'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'today'] });
+    },
+  });
+}
+
+/** Pide al tenant que domicilie la cuota en otra cuenta (correo al tenant). */
+export function useRequestPlatformSepaNewAccount() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { tenantId: string; message?: string }) =>
+      adminApiFetch<{ recipients: number; requestedAt: string }>(
+        `/admin/platform-sepa/tenants/${args.tenantId}/request-new-account`,
+        { method: 'POST', json: args.message ? { message: args.message } : {} },
+      ),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['admin', 'platform-sepa'] }),
+  });
+}
+
 /** Cancela una remesa sin confirmar: sus adeudos vuelven a poder domiciliarse. */
 export function useCancelPlatformSepaRemittance() {
   const qc = useQueryClient();
@@ -862,12 +912,20 @@ export function useRemovePlatformSepaRemittanceItem() {
 export function useBouncePlatformSepaRemittanceItem() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: { itemId: string; remittanceId: string; reason?: string }) =>
+    mutationFn: (args: {
+      itemId: string;
+      remittanceId: string;
+      reason?: string;
+      returnCode?: string;
+    }) =>
       adminApiFetch<{ bounced: true }>(
         `/admin/platform-sepa/remittance-items/${args.itemId}/bounce`,
         {
           method: 'POST',
-          json: { ...(args.reason ? { reason: args.reason } : {}) },
+          json: {
+            ...(args.reason ? { reason: args.reason } : {}),
+            ...(args.returnCode ? { returnCode: args.returnCode } : {}),
+          },
         },
       ),
     onSuccess: (_data, variables) => {
@@ -3681,7 +3739,90 @@ export function useUpdatePlatformRedsysSettings() {
         method: 'PUT',
         json: input,
       }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: platformRedsysKey }),
+    // Ajustes y actividad (si el cobro automático va o no).
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['admin', 'platform-redsys'] }),
+  });
+}
+
+/** «Probar TPV» con lo escrito en el formulario (sin guardarlo). No cobra nada. */
+export function useTestPlatformRedsys() {
+  return useMutation({
+    mutationFn: (input: TestRedsysSettingsInput) =>
+      adminApiFetch<RedsysTestResultDto>('/admin/platform-redsys/test', {
+        method: 'POST',
+        json: input,
+      }),
+  });
+}
+
+/** Actividad del TPV de la plataforma (cobro automático, pendientes, rechazos, último aviso). */
+export function useAdminPlatformRedsysActivity() {
+  return useQuery({
+    queryKey: ['admin', 'platform-redsys', 'activity'] as const,
+    queryFn: () => adminApiFetch<PlatformRedsysActivityDto>('/admin/platform-redsys/activity'),
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+  });
+}
+
+export interface PlatformRedsysOrdersFilters {
+  status?: RedsysOrderViewStatus | undefined;
+  kind?: 'redirect' | 'auto' | undefined;
+  payMethod?: 'card' | 'bizum' | undefined;
+  search?: string | undefined;
+}
+
+/** Pedidos del TPV de la plataforma con filtros («Cargar más»). */
+export function useAdminPlatformRedsysOrders(filters: PlatformRedsysOrdersFilters) {
+  return useInfiniteQuery({
+    queryKey: ['admin', 'platform-redsys', 'orders', filters] as const,
+    queryFn: ({ pageParam }: { pageParam: string | undefined }) => {
+      const qs = new URLSearchParams();
+      if (filters.status) qs.set('status', filters.status);
+      if (filters.kind) qs.set('kind', filters.kind);
+      if (filters.payMethod) qs.set('payMethod', filters.payMethod);
+      if (filters.search) qs.set('search', filters.search);
+      if (pageParam) qs.set('cursor', pageParam);
+      return adminApiFetch<PlatformRedsysOrdersPageDto>(
+        `/admin/platform-redsys/orders${qs.toString() ? `?${qs}` : ''}`,
+      );
+    },
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+  });
+}
+
+const cardNoticesKey = ['admin', 'platform-redsys', 'card-notices'] as const;
+
+/** Avisos al tenant del cobro automático con tarjeta (interruptor y los últimos enviados). */
+export function usePlatformRedsysCardNotices() {
+  return useQuery({
+    queryKey: cardNoticesKey,
+    queryFn: () =>
+      adminApiFetch<PlatformRedsysCardNoticesDto>('/admin/platform-redsys/card-notices'),
+  });
+}
+
+export function useUpdatePlatformRedsysCardNotices() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (enabled: boolean) =>
+      adminApiFetch<PlatformRedsysCardNoticesDto>('/admin/platform-redsys/card-notices', {
+        method: 'PUT',
+        json: { enabled },
+      }),
+    onSuccess: (data) => qc.setQueryData(cardNoticesKey, data),
+  });
+}
+
+export function useRunPlatformRedsysCardNotices() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      adminApiFetch<PlatformRedsysCardNoticesRunDto>('/admin/platform-redsys/card-notices/run', {
+        method: 'POST',
+      }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: cardNoticesKey }),
   });
 }
 
@@ -3701,6 +3842,7 @@ export function useResolveRedsysCharge() {
       void qc.invalidateQueries({ queryKey: ['admin', 'today'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'tenants'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'billing'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'platform-redsys'] });
     },
   });
 }

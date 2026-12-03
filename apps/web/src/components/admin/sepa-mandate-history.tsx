@@ -177,7 +177,7 @@ export function SepaMandateHistory({
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">Cuenta ····{m.ibanLast4}</span>
                   <Badge variant={m.status === 'active' ? 'default' : 'outline'}>
-                    {STATUS[m.status]}
+                    {m.replaced ? 'Sustituido' : STATUS[m.status]}
                   </Badge>
                   <span className="text-muted-foreground">{m.reference}</span>
                 </div>
@@ -187,7 +187,9 @@ export function SepaMandateHistory({
                   {m.lastCollectedAt ? ` · último adeudo ${formatDate(m.lastCollectedAt)}` : ''}
                   {m.status === 'active' ? ` · caduca el ${formatDate(m.expiresOn)}` : ''}
                   {m.cancelledAt
-                    ? ` · cancelado el ${formatDate(m.cancelledAt)} ${CANCELLED_BY[m.cancelledBy ?? ''] ?? ''}`
+                    ? m.replaced
+                      ? ` · sustituido por otra cuenta el ${formatDate(m.cancelledAt)}`
+                      : ` · cancelado el ${formatDate(m.cancelledAt)} ${CANCELLED_BY[m.cancelledBy ?? ''] ?? ''}`
                     : ''}
                 </p>
                 {m.evidenceRetainedUntil && (

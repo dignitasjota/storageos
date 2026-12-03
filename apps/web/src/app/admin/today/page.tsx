@@ -59,6 +59,7 @@ import {
   ResponseTargets,
   TicketRow,
 } from './today-sections';
+import { SepaRemittanceRow } from './today-sepa';
 import { TodayVisitCard } from './today-visit';
 
 import type {
@@ -148,6 +149,7 @@ function onlyMine(data: AdminTodayDto, me: string | undefined): AdminTodayDto {
     staleLeads: data.staleLeads.filter((l) => l.assignedToId === me),
     paymentFailures: [],
     redsysUnanswered: [],
+    sepaRemittances: [],
     inactivePaying: [],
     domainsReady: [],
     subdomainsPending: [],
@@ -250,6 +252,7 @@ export default function AdminTodayPage() {
     data.pastDue.length +
     data.paymentFailures.length +
     data.redsysUnanswered.length +
+    data.sepaRemittances.length +
     renewalsNow.length +
     trialsNow.length +
     data.followupsDue.length +
@@ -431,6 +434,19 @@ export default function AdminTodayPage() {
               >
                 {data.redsysUnanswered.map((r) => (
                   <RedsysUnansweredRow key={r.order} item={r} />
+                ))}
+              </SimpleCard>
+            )}
+
+            {data.sepaRemittances.length > 0 && (
+              <SimpleCard
+                title={`Remesas SEPA sin confirmar (${data.sepaRemittances.length})`}
+                icon={<AlertTriangle className="size-4 text-amber-500" />}
+                action={{ href: '/admin/platform-sepa/remittances', label: 'Remesas SEPA →' }}
+                description="Remesas preparadas que esperan a que subas el fichero al banco (como tarde el día hábil anterior al cargo) o, llegado el cargo, a que las confirmes."
+              >
+                {data.sepaRemittances.map((r) => (
+                  <SepaRemittanceRow key={r.id} item={r} onChanged={() => void today.refetch()} />
                 ))}
               </SimpleCard>
             )}

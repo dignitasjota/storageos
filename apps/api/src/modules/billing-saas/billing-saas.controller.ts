@@ -25,6 +25,7 @@ import {
   type TenantBillingDetailsDto,
   type PlatformInvoiceDto,
   type PlatformSepaMandateDto,
+  type PlatformSepaNextDebitDto,
   type PlatformSepaMandateTermsDto,
   type RedsysRedirectDto,
   type SelfAddonTrialResultDto,
@@ -47,6 +48,7 @@ import { BillingSaasService } from './billing-saas.service';
 import { PlatformInvoicesService } from './platform-invoices.service';
 import { PlatformRedsysService } from './platform-redsys/platform-redsys.service';
 import { PlatformSepaMandateService } from './platform-sepa/platform-sepa-mandate.service';
+import { PlatformSepaRemittanceService } from './platform-sepa/platform-sepa-remittance.service';
 import { SaasAddonsService } from './saas-addons.service';
 import { SaasCancelRequestService } from './saas-cancel-request.service';
 import { SubscriptionPlansService } from './subscription-plans.service';
@@ -90,6 +92,7 @@ export class BillingSaasController {
     private readonly addons_: SaasAddonsService,
     private readonly invoices: PlatformInvoicesService,
     private readonly sepaMandate: PlatformSepaMandateService,
+    private readonly sepaRemittances: PlatformSepaRemittanceService,
     private readonly redsys: PlatformRedsysService,
     private readonly audit: AuditService,
     private readonly plans: SubscriptionPlansService,
@@ -355,6 +358,17 @@ export class BillingSaasController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<{ mandate: PlatformSepaMandateDto | null }> {
     return { mandate: await this.sepaMandate.getMandate(user.tenantId) };
+  }
+
+  /**
+   * Próximo adeudo de la domiciliación: fecha, importe y desglose (null si no
+   * se domicilia o no hay nada que cobrar). Envuelto, como el mandato.
+   */
+  @Get('sepa-mandate/next-debit')
+  async sepaNextDebit(
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<{ nextDebit: PlatformSepaNextDebitDto | null }> {
+    return { nextDebit: await this.sepaRemittances.nextDebitFor(user.tenantId) };
   }
 
   /** Datos para mostrar la orden de domiciliación antes de firmarla. */
