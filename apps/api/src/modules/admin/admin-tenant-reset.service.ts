@@ -122,6 +122,9 @@ const PURGE_STEPS: { table: string; where?: string }[] = [
   { table: 'product_stock_movements', where: 'sale_id IS NOT NULL' },
   { table: 'product_sale_items' },
   { table: 'product_sales' },
+  // Histórico de facturación de otro programa (solo consulta) y sus lotes.
+  { table: 'legacy_invoices' },
+  { table: 'legacy_invoice_batches' },
   { table: 'invoice_refunds' },
   { table: 'payments' },
   // Sus registros de Veri*Factu (alta, subsanaciones y anulación).

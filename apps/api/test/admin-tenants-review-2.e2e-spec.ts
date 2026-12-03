@@ -71,6 +71,8 @@ const TREATED_ON_ANONYMIZE = [
   'lead_followups',
   'lead_visits',
   'leads',
+  // Histórico de otro programa: sin concepto ni trastero.
+  'legacy_invoices',
   'legal_doc_acceptances',
   'meta_ads_settings',
   'notifications',
@@ -234,6 +236,8 @@ const KEPT_ON_ANONYMIZE = [
   'faq_entries',
   'insurance_plans',
   'invoice_saved_views',
+  // Lotes de la importación del histórico (programa, fichero y totales).
+  'legacy_invoice_batches',
   'legal_doc_versions',
   'maintenance_plans',
   'marketing_annotations',
