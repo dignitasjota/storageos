@@ -1,6 +1,6 @@
 'use client';
 
-import { earliestMoveOutDate, monthEndOf } from '@storageos/shared';
+import { monthEndOf, moveOutDateFromNotice } from '@storageos/shared';
 import {
   ArrowLeft,
   CircleSlash,
@@ -38,6 +38,7 @@ import { WithdrawalCard } from './withdrawal-card';
 import { AskAssistantButton } from '@/components/ai/ask-assistant-button';
 import { useConfirm } from '@/components/confirm-provider';
 import { ContractStatusBadge } from '@/components/contract-status-badge';
+import { DateSelect } from '@/components/month-year-select';
 import { SignaturePad } from '@/components/move-in/signature-pad';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -114,6 +115,9 @@ export default function ContractDetailPage() {
   const cancelScheduled = useCancelScheduled();
   const [endOpen, setEndOpen] = useState(false);
   const [endDate, setEndDate] = useState('');
+  const [noticeOn, setNoticeOn] = useState('');
+  // Mientras no se toque, la fecha de fin sigue a la del aviso.
+  const [endTouched, setEndTouched] = useState(false);
   const [renewOpen, setRenewOpen] = useState(false);
   const [renewMonths, setRenewMonths] = useState(12);
   const [moveOpen, setMoveOpen] = useState(false);
@@ -237,9 +241,12 @@ export default function ContractDetailPage() {
               <Button
                 variant="outline"
                 onClick={() => {
+                  const today = localDateString();
+                  setNoticeOn(today);
+                  setEndTouched(false);
                   setEndDate(
-                    earliestMoveOutDate({
-                      today: localDateString(),
+                    moveOutDateFromNotice({
+                      noticeOn: today,
                       noticeDays: c.cancellationNoticeDays,
                       endOfMonth: c.moveOutEndOfMonth,
                     }),
@@ -459,6 +466,11 @@ export default function ContractDetailPage() {
           </CardHeader>
           <CardContent>
             <p className="text-sm">{c.endDate ? formatDate(c.endDate) : 'Sin fecha'}</p>
+            {c.noticeReceivedOn && (c.status === 'ending' || c.status === 'ended') && (
+              <p className="text-xs text-muted-foreground">
+                Avisó el {formatDate(c.noticeReceivedOn)}
+              </p>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -652,41 +664,97 @@ export default function ContractDetailPage() {
           <DialogHeader>
             <DialogTitle>Solicitar baja</DialogTitle>
           </DialogHeader>
-          <div className="space-y-3">
-            <div>
-              <Label htmlFor="end-date">Último día del contrato</Label>
-              <Input
-                id="end-date"
-                type="date"
-                min={c.startDate}
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
+          <div className="space-y-4">
+            <div className="space-y-1">
+              <Label>Fecha del aviso</Label>
+              <DateSelect
+                value={noticeOn || undefined}
+                max={localDateString()}
+                onChange={(v) => {
+                  if (!v) return;
+                  setNoticeOn(v);
+                  if (!endTouched) {
+                    setEndDate(
+                      moveOutDateFromNotice({
+                        noticeOn: v,
+                        noticeDays: c.cancellationNoticeDays,
+                        endOfMonth: c.moveOutEndOfMonth,
+                      }),
+                    );
+                  }
+                }}
               />
+              {noticeOn && c.signedAt && noticeOn < localDateString(new Date(c.signedAt)) && (
+                <p className="text-xs text-destructive">
+                  No puede ser anterior a la firma del contrato ({formatDate(c.signedAt)}).
+                </p>
+              )}
+              <p className="text-xs text-muted-foreground">
+                El día en que el inquilino avisó de que se va. Si avisó antes de hoy, pon esa fecha:
+                el preaviso ({c.cancellationNoticeDays} días) cuenta desde ella.
+              </p>
+            </div>
+            {noticeOn && (
+              <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
+                Fecha efectiva de baja según el contrato:{' '}
+                <span className="font-medium">
+                  {formatDate(
+                    moveOutDateFromNotice({
+                      noticeOn,
+                      noticeDays: c.cancellationNoticeDays,
+                      endOfMonth: c.moveOutEndOfMonth,
+                    }),
+                  )}
+                </span>{' '}
+                <span className="text-muted-foreground">
+                  (aviso + {c.cancellationNoticeDays} días
+                  {c.moveOutEndOfMonth ? ', llevada a final de mes' : ''})
+                </span>
+              </p>
+            )}
+            <div className="space-y-1">
+              <Label>Último día del contrato</Label>
+              <DateSelect
+                value={endDate || undefined}
+                around
+                onChange={(v) => {
+                  if (!v) return;
+                  setEndDate(v);
+                  setEndTouched(true);
+                }}
+              />
+              {endDate && endDate < c.startDate && (
+                <p className="text-xs text-destructive">
+                  No puede ser anterior al inicio del contrato ({formatDate(c.startDate)}).
+                </p>
+              )}
               {endDate && endDate < localDateString() && (
-                <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                <p className="text-xs text-amber-700 dark:text-amber-400">
                   Es una fecha pasada: el contrato se cerrará en la próxima revisión diaria.
                 </p>
               )}
               {endDate &&
-                endDate >= localDateString() &&
+                noticeOn &&
                 endDate <
-                  localDateString(new Date(Date.now() + c.cancellationNoticeDays * 86_400_000)) && (
-                  <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
-                    No respeta el preaviso del contrato ({c.cancellationNoticeDays} días).
+                  moveOutDateFromNotice({
+                    noticeOn,
+                    noticeDays: c.cancellationNoticeDays,
+                    endOfMonth: false,
+                  }) && (
+                  <p className="text-xs text-amber-700 dark:text-amber-400">
+                    No respeta el preaviso del contrato ({c.cancellationNoticeDays} días desde el
+                    aviso). Ponla solo si la habéis pactado así.
                   </p>
                 )}
               {c.moveOutEndOfMonth && endDate && endDate !== monthEndOf(endDate) && (
-                <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                <p className="text-xs text-amber-700 dark:text-amber-400">
                   No es fin de mes: según el contrato, la baja surte efecto a final de mes. Ponla
                   solo si la habéis pactado así.
                 </p>
               )}
-              <p className="mt-1 text-xs text-muted-foreground">
-                Se propone la primera fecha posible: hoy más el preaviso del contrato (
-                {c.cancellationNoticeDays} días)
-                {c.moveOutEndOfMonth ? ', llevada a final de mes' : ''}. No se facturará más allá de
-                esta fecha y, si está activada la finalización automática, el contrato se cerrará
-                solo al día siguiente.
+              <p className="text-xs text-muted-foreground">
+                Se propone la fecha efectiva. No se facturará más allá de esta fecha y, si está
+                activada la finalización automática, el contrato se cerrará solo al día siguiente.
               </p>
             </div>
           </div>
@@ -695,10 +763,13 @@ export default function ContractDetailPage() {
               Cancelar
             </Button>
             <Button
-              disabled={!endDate}
+              disabled={!endDate || !noticeOn || endDate < c.startDate}
               onClick={() =>
                 handle(async () => {
-                  await requestEnd.mutateAsync({ id: c.id, body: { endDate } });
+                  await requestEnd.mutateAsync({
+                    id: c.id,
+                    body: { endDate, noticeReceivedOn: noticeOn },
+                  });
                   setEndOpen(false);
                 }, 'Baja solicitada.')
               }
