@@ -536,6 +536,7 @@
       "signatureEmpty": "Draw your signature in the box",
       "signatureFilled": "Signature captured",
       "signatureClear": "Clear",
+      "signatureTooLarge": "Your signature is too large to send: clear it and sign again with a simpler stroke.",
       "payWithBizum": "Pay with Bizum",
       "acceptGeneralTerms": "I have read and accept the <link>Terms and Conditions</link>.",
       "acceptGeneralTermsLabel": "I accept the Terms and Conditions",

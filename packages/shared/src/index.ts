@@ -106,6 +106,7 @@ export * from './pagination';
 export * from './messages';
 export * from './app-lock';
 export * from './common/calendar-date';
+export * from './common/signature-image';
 export * from './sales';
 export * from './help';
 export * from './seo';

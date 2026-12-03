@@ -149,7 +149,10 @@ export class SaasAddonsService {
     // tenant regulariza avisando a soporte («He realizado el pago»).
     const planManual = pastDue && !subscription?.stripeSubscriptionId;
     // Prueba o plan gratuito terminados sin pagar: solo lectura hasta que pague.
-    const expired = !exempt && !suspendedAccount && subscription?.status === 'expired';
+    // Dada de baja (sin anonimizar): solo lectura, sin poder pagar.
+    const cancelledAccount = tenantRow?.status === 'cancelled';
+    const expired =
+      !exempt && !suspendedAccount && !cancelledAccount && subscription?.status === 'expired';
     // Solo lectura que ya ha firmado la domiciliación: ya ha elegido cómo pagar.
     let sepaAwaitingFirstDebit: TenantBillingStatusDto['sepaAwaitingFirstDebit'] = null;
     if (expired && subscription?.billingMode === 'sepa') {
@@ -205,7 +208,9 @@ export class SaasAddonsService {
       heldAmount,
       expired,
       sepaAwaitingFirstDebit,
-      hasIssue: pastDue || suspendedAccount || expired || suspendedAddons.length > 0,
+      cancelled: cancelledAccount,
+      hasIssue:
+        pastDue || suspendedAccount || expired || cancelledAccount || suspendedAddons.length > 0,
       // Con una promesa vigente el banner sigue, diciendo hasta qué día tiene plazo.
       promiseUntil:
         promise && promisePausesOn(promise.until, new Date())

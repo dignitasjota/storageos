@@ -17,6 +17,7 @@ import { cleanupOpenApiDoc } from 'nestjs-zod';
 import { AppModule } from './app.module';
 import { createCorsOrigin, createTenantHostCheck } from './common/cors-origin';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+import { signatureJsonParser } from './common/http/signature-body';
 import { configureTrustProxy } from './common/http/trust-proxy';
 import { legacyRedirectHandler } from './common/middleware/legacy-redirect.middleware';
 import { PrismaAdminService } from './modules/database/prisma-admin.service';
@@ -31,6 +32,10 @@ async function bootstrap() {
 
   // Usar nestjs-pino como logger global (config en LoggerModule del AppModule).
   app.useLogger(app.get(Logger));
+  // SIGTERM/SIGINT cierran la app en orden (`onModuleDestroy`: navegadores de
+  // PDF, colas, Prisma). Sin esto Nest no se entera de la señal y el proceso
+  // seguía vivo hasta que Docker lo mataba a los 10 s.
+  app.enableShutdownHooks();
 
   const config = app.get<ConfigService<Env, true>>(ConfigService);
 
@@ -47,6 +52,9 @@ async function bootstrap() {
   app.use('/webhooks/email-inbound', (req: Request, res: Response, next: NextFunction) =>
     inboundJson(req, res, next),
   );
+  // Firmas dibujadas (contratos, anexos, mandatos SEPA): admiten un cuerpo mayor
+  // que los 100 KB del resto; uno más grande da 413 con mensaje, no 500.
+  app.use(signatureJsonParser());
   app.use('/webhooks/stripe', raw({ type: 'application/json' }));
   app.use('/webhooks/stripe-connect', raw({ type: 'application/json' }));
   // GoCardless firma el raw body; la URL lleva el :tenantId.

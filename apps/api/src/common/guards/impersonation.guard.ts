@@ -17,6 +17,7 @@ import type { Request } from 'express';
  *   - nunca se crean accesos que duren más que la sesión de soporte: traspasar
  *     la propiedad, invitar usuarios, claves de API, webhooks, quitar el 2FA
  *     de alguien ni enlaces de acceso al área de clientes;
+ *   - nunca se paga ni se firma en su nombre (ver `PAYMENT_PATHS`);
  *   - en solo lectura, solo se admiten peticiones de lectura.
  */
 const ACCOUNT_PATHS = new RegExp(
@@ -31,6 +32,25 @@ const ACCOUNT_PATHS = new RegExp(
       'settings/webhooks(?:/[^/]+)?(?:/rotate-secret)?/?$',
       'customers/[^/]+/portal-link(?:/|$)',
       'customers/bulk/portal-access',
+    ].join('|') +
+    ')',
+);
+/**
+ * Pagos y compromisos de pago del negocio: nunca en su nombre durante una
+ * sesión de soporte, aunque sea «con cambios». Firmar o cancelar la orden de
+ * domiciliación (la firma tiene que ser del titular: es la prueba ante el banco
+ * si reclama un adeudo), pagar con tarjeta o Bizum, guardar o quitar la tarjeta
+ * del cobro automático, suscribirse o cambiar de plan, contratar o quitar
+ * extras, pedir o retirar la baja, y abrir los paneles de Stripe (portal de la
+ * suscripción y panel de la cuenta de cobros). Los datos fiscales sí se pueden
+ * corregir. Desde el panel admin el equipo tiene sus propias acciones, con
+ * registro.
+ */
+const PAYMENT_PATHS = new RegExp(
+  '^/(?:v\\d+/)?(?:' +
+    [
+      'settings/saas-billing/(?:sepa-mandate|redsys/(?:redirect|card)|checkout|portal|change-plan|addons|cancel-request)(?:/|$)',
+      'settings/stripe-connect/(?:onboarding-link|dashboard-link)/?$',
     ].join('|') +
     ')',
 );
@@ -56,6 +76,13 @@ export class ImpersonationGuard implements CanActivate {
         code: 'not_allowed_while_impersonating',
         message:
           'Durante una sesión de soporte no se cambian los datos de acceso ni se crean accesos (usuarios, claves de API, webhooks o enlaces del área de clientes).',
+      });
+    }
+    if (!SAFE_METHODS.has(req.method) && PAYMENT_PATHS.test(path)) {
+      throw new ForbiddenException({
+        code: 'not_allowed_while_impersonating',
+        message:
+          'Durante una sesión de soporte no se paga ni se firma en nombre del negocio (domiciliación, tarjeta, plan, extras o baja): tiene que hacerlo el propio negocio.',
       });
     }
     if (

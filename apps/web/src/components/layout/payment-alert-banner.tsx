@@ -31,6 +31,30 @@ export function PaymentAlertBanner() {
   const data = status.data;
   if (!data?.hasIssue) return null;
 
+  // Cuenta dada de baja: solo lectura, sin pagos; para volver, por soporte.
+  if (data.cancelled) {
+    return (
+      <div className="border-b border-slate-300 bg-slate-100 text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+        <div className="container flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 py-1.5 text-xs font-medium">
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
+            Tu cuenta está dada de baja: el panel está en solo lectura. Puedes consultar y descargar
+            tus datos.
+          </span>
+          <Link
+            href="/settings/data-export"
+            className="underline underline-offset-2 hover:opacity-80"
+          >
+            Descargar mis datos
+          </Link>
+          <Link href="/support" className="underline underline-offset-2 hover:opacity-80">
+            Escribir a soporte
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   // Solo lectura que ya ha firmado la domiciliación: ya ha elegido cómo pagar;
   // el panel vuelve a la normalidad cuando se cobre el adeudo.
   if (data.expired && data.sepaAwaitingFirstDebit && !data.pastDue) {

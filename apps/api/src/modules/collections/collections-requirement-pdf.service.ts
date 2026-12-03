@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   Injectable,
-  Logger,
   NotFoundException,
   OnModuleDestroy,
 } from '@nestjs/common';
@@ -13,7 +12,7 @@ import { CLOSED_CASE_STATUSES, MIN_NOTICE_DAYS } from '@storageos/shared';
 import { formatDateLong, todayInTimezone } from '../../common/format';
 import { toCents } from '../../common/money';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
-import { loadPuppeteer } from '../../common/puppeteer';
+import { IdlePdfBrowser } from '../../common/puppeteer';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
 
@@ -22,9 +21,6 @@ import { renderRequirementHtml, type RequirementData } from './requirement-templ
 import type { Env } from '../../config/env.schema';
 import type { Prisma } from '@storageos/database';
 import type { DelinquencyRequirementPdfDto } from '@storageos/shared';
-
-// Puppeteer 25+ es ESM only → dynamic import() para no romper Jest (CJS).
-type Browser = import('puppeteer').Browser;
 
 /**
  * Genera el PDF del **requerimiento fehaciente de pago** de un expediente de
@@ -44,8 +40,7 @@ type Browser = import('puppeteer').Browser;
  */
 @Injectable()
 export class CollectionsRequirementPdfService implements OnModuleDestroy {
-  private readonly logger = new Logger(CollectionsRequirementPdfService.name);
-  private browserPromise: Promise<Browser> | null = null;
+  private readonly pdfBrowser = new IdlePdfBrowser();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -54,14 +49,7 @@ export class CollectionsRequirementPdfService implements OnModuleDestroy {
   ) {}
 
   async onModuleDestroy(): Promise<void> {
-    if (this.browserPromise) {
-      try {
-        const b = await this.browserPromise;
-        await b.close();
-      } catch {
-        // ignore
-      }
-    }
+    await this.pdfBrowser.close();
   }
 
   async generate(args: {
@@ -80,8 +68,7 @@ export class CollectionsRequirementPdfService implements OnModuleDestroy {
     );
     const html = renderRequirementHtml(data);
 
-    const browser = await this.getBrowser();
-    const page = await browser.newPage();
+    const { page, release } = await this.pdfBrowser.openPage();
     try {
       await page.setContent(html, { waitUntil: 'load' });
       const pdfBuffer = Buffer.from(
@@ -123,7 +110,7 @@ export class CollectionsRequirementPdfService implements OnModuleDestroy {
       const url = await this.files.getPresignedGetUrl('uploads', objectKey);
       return { url };
     } finally {
-      await page.close();
+      await release();
     }
   }
 
@@ -310,25 +297,5 @@ export class CollectionsRequirementPdfService implements OnModuleDestroy {
         today: formatDateLong(new Date(), tz),
       };
     }, tenantId);
-  }
-
-  private async getBrowser(): Promise<Browser> {
-    if (!this.browserPromise) this.browserPromise = this.launchBrowser();
-    try {
-      const b = await this.browserPromise;
-      if (b.connected) return b;
-    } catch (err) {
-      this.logger.warn(`Browser reset: ${(err as Error).message}`);
-    }
-    this.browserPromise = this.launchBrowser();
-    return this.browserPromise;
-  }
-
-  private async launchBrowser(): Promise<Browser> {
-    const puppeteer = await loadPuppeteer();
-    return puppeteer.launch({
-      headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox'],
-    });
   }
 }

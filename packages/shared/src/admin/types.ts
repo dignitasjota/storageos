@@ -2112,6 +2112,11 @@ export interface TenantBillingStatusDto {
    * `nextDebitDate` es la fecha del cargo si ya está en una remesa.
    */
   sepaAwaitingFirstDebit?: { nextDebitDate: string | null } | null;
+  /**
+   * Cuenta dada de baja (sin anonimizar): el panel queda en solo lectura, puede
+   * descargar sus datos y escribir a soporte, pero no pagar.
+   */
+  cancelled: boolean;
   /** Hay algo pendiente de pagar (plan o algún add-on). */
   hasIssue: boolean;
   /**

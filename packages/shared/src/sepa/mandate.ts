@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { SignatureImageSchema } from '../common/signature-image';
+
 /**
  * Mandato de adeudo directo SEPA (esquema básico, CORE): el documento que firma
  * el deudor. Lleva los campos que exige el contrato de adeudos del banco
@@ -119,7 +121,7 @@ export const SignSepaMandateSchema = z
     /** Lugar de la firma (ciudad). */
     place: oneLine(2, 70),
     method: z.enum(['drawn', 'typed']),
-    signatureImage: z.string().max(2_000_000).optional(),
+    signatureImage: SignatureImageSchema.optional(),
     typedSignature: z.string().trim().max(160).optional(),
     accept: z.literal(true, { errorMap: () => ({ message: 'Debes aceptar para firmar' }) }),
   })

@@ -3,7 +3,7 @@ import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
 
-import { loadPuppeteer } from '../../common/puppeteer';
+import { IdlePdfBrowser } from '../../common/puppeteer';
 import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
@@ -14,11 +14,6 @@ import { ContractsService } from './contracts.service';
 
 import type { Env } from '../../config/env.schema';
 import type { RequestMeta } from '../auth/auth.service';
-
-// Puppeteer 25+ es ESM only. Usamos dynamic import() para que Jest (CJS)
-// no rompa al cargar el modulo. El tipo `Browser` lo importamos
-// estaticamente como type (no genera codigo en runtime).
-type Browser = import('puppeteer').Browser;
 
 /**
  * Genera el PDF del contrato con Puppeteer headless a partir del texto
@@ -34,7 +29,7 @@ type Browser = import('puppeteer').Browser;
 @Injectable()
 export class ContractPdfService implements OnModuleDestroy {
   private readonly logger = new Logger(ContractPdfService.name);
-  private browserPromise: Promise<Browser> | null = null;
+  private readonly pdfBrowser = new IdlePdfBrowser();
   private readonly s3: S3Client;
   private readonly bucket: string;
 
@@ -57,14 +52,7 @@ export class ContractPdfService implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    if (this.browserPromise) {
-      try {
-        const b = await this.browserPromise;
-        await b.close();
-      } catch {
-        // ignore
-      }
-    }
+    await this.pdfBrowser.close();
   }
 
   /**
@@ -158,8 +146,7 @@ export class ContractPdfService implements OnModuleDestroy {
     }, args.tenantId);
     const html = renderContractHtml(input);
 
-    const browser = await this.getBrowser();
-    const page = await browser.newPage();
+    const { page, release } = await this.pdfBrowser.openPage();
     try {
       await page.setContent(html, { waitUntil: 'load' });
       const pdfBuffer = await page.pdf({
@@ -190,29 +177,7 @@ export class ContractPdfService implements OnModuleDestroy {
       const url = await this.files.getPresignedGetUrl('uploads', key, 300);
       return { pdfUrl: url };
     } finally {
-      await page.close();
+      await release();
     }
-  }
-
-  private async getBrowser(): Promise<Browser> {
-    if (!this.browserPromise) {
-      this.browserPromise = this.launchBrowser();
-    }
-    try {
-      const b = await this.browserPromise;
-      if (b.connected) return b;
-    } catch (err) {
-      this.logger.warn(`Browser reset: ${(err as Error).message}`);
-    }
-    this.browserPromise = this.launchBrowser();
-    return this.browserPromise;
-  }
-
-  private async launchBrowser(): Promise<Browser> {
-    const puppeteer = await loadPuppeteer();
-    return puppeteer.launch({
-      headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox'],
-    });
   }
 }

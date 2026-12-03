@@ -405,6 +405,7 @@ export function SignPageBody({
               emptyLabel={t('signatureEmpty')}
               filledLabel={t('signatureFilled')}
               clearLabel={t('signatureClear')}
+              tooLargeLabel={t('signatureTooLarge')}
             />
           ) : (
             <div className="space-y-1">

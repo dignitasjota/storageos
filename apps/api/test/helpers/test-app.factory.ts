@@ -7,6 +7,7 @@ import { json, raw } from 'express';
 
 import { AppModule } from '../../src/app.module';
 import { HttpExceptionFilter } from '../../src/common/filters/http-exception.filter';
+import { signatureJsonParser } from '../../src/common/http/signature-body';
 import { configureTrustProxy } from '../../src/common/http/trust-proxy';
 import { legacyRedirectHandler } from '../../src/common/middleware/legacy-redirect.middleware';
 
@@ -63,6 +64,9 @@ export async function createTestApp(options: CreateTestAppOptions = {}): Promise
   app.use('/webhooks/email-inbound', (req: Request, res: Response, next: NextFunction) =>
     inboundJson(req, res, next),
   );
+  // Firmas dibujadas (contratos, anexos, mandatos SEPA): admiten un cuerpo mayor
+  // que los 100 KB del resto; uno más grande da 413 con mensaje, no 500.
+  app.use(signatureJsonParser());
   app.use('/webhooks/stripe', raw({ type: 'application/json' }));
   app.use('/webhooks/stripe-connect', raw({ type: 'application/json' }));
   app.use('/webhooks/gocardless', raw({ type: 'application/json' }));

@@ -41,6 +41,48 @@ interface NormalizedError {
 }
 
 /**
+ * Errores del lector del cuerpo (`body-parser`/`raw-body`): son de la petición,
+ * no del servidor. Llegan como `http-errors` con `type` y `status`; antes
+ * acababan en un 500 «Error interno del servidor» (y en Sentry). El caso real:
+ * una firma dibujada que pasaba del tamaño admitido. (Un JSON roto ya llega
+ * como 400: Nest convierte el `SyntaxError` antes de este filtro.)
+ */
+export function bodyParserError(exception: unknown): NormalizedError | null {
+  if (!exception || typeof exception !== 'object' || exception instanceof HttpException) {
+    return null;
+  }
+  const e = exception as { type?: unknown; status?: unknown; expose?: unknown };
+  if (typeof e.type !== 'string' || typeof e.status !== 'number') return null;
+  if (e.status < 400 || e.status >= 500) return null;
+  switch (e.type) {
+    case 'entity.too.large':
+      return {
+        statusCode: HttpStatus.PAYLOAD_TOO_LARGE,
+        error: 'Payload Too Large',
+        message:
+          'Lo que has enviado ocupa demasiado. Si es una firma dibujada, bórrala y vuelve a firmar con un trazo más sencillo.',
+        code: 'payload_too_large',
+      };
+    case 'encoding.unsupported':
+    case 'charset.unsupported':
+      return {
+        statusCode: HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+        error: 'Unsupported Media Type',
+        message: 'El formato del contenido enviado no se admite.',
+        code: 'unsupported_body',
+      };
+    default:
+      if (e.expose !== true) return null;
+      return {
+        statusCode: e.status,
+        error: statusText(e.status),
+        message: 'El contenido enviado no es válido.',
+        code: 'invalid_body',
+      };
+  }
+}
+
+/**
  * Filtro global: convierte cualquier excepcion en una respuesta JSON con la
  * envoltura definida en docs/API.md.
  *
@@ -129,6 +171,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
         ...(obj.code ? { code: obj.code } : {}),
       };
     }
+
+    const bodyError = bodyParserError(exception);
+    if (bodyError) return bodyError;
 
     // Errores de Prisma que son de la petición, no del servidor (un registro que
     // otro usa, uno que ya no existe): 409/404 en vez de un 500 crudo.
