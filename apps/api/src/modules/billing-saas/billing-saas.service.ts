@@ -27,7 +27,7 @@ import { subscriptionDueOf } from './subscription-due.loader';
 import { assertTenantFiscalData } from './tenant-fiscal-data';
 
 import type { RequestMeta } from '../auth/auth.service';
-import type { SubscriptionStatus } from '@storageos/database';
+import type { Prisma, SubscriptionStatus } from '@storageos/database';
 import type {
   BillingCycle,
   BillingSessionResponseDto,
@@ -120,6 +120,7 @@ function toPaymentDto(r: {
     voidedAt: r.voidedAt?.toISOString() ?? null,
     voidReason: r.voidReason ?? null,
     voidable: isVoidableManualPayment(r),
+    refundable: isRefundableGatewayPayment(r),
   };
 }
 
@@ -130,6 +131,25 @@ const AUTOMATIC_PROVIDERS = new Set(['sepa', 'redsys']);
  * Un pago registrado a mano (sin id de Stripe, ni remesa SEPA ni Redsys),
  * cobrado y sin devoluciones: se puede anular si se registró por error.
  */
+/**
+ * Un pago de la cuota cobrado por el TPV (Redsys) de la plataforma y no
+ * devuelto entero: se puede registrar su devolución o contracargo.
+ */
+export function isRefundableGatewayPayment(r: {
+  provider: string;
+  status: string;
+  refundedAmount?: unknown;
+  voidedAt?: Date | null;
+  amount?: unknown;
+}): boolean {
+  return (
+    r.provider === 'redsys' &&
+    (r.status === 'paid' || r.status === 'partially_refunded') &&
+    !r.voidedAt &&
+    Number(r.refundedAmount ?? 0) < Number(r.amount ?? 0)
+  );
+}
+
 export function isVoidableManualPayment(r: {
   provider: string;
   status: string;
@@ -2306,6 +2326,85 @@ export class BillingSaasService {
   }
 
   /**
+   * Deshace lo que dio un pago de la cuota (dentro de la transacción del
+   * llamador, con el candado del tenant): quita la ampliación del periodo
+   * (aunque después hubiera otros pagos), devuelve el uso del cupón y, si queda
+   * debiendo y el periodo ya venció, vuelve a pago pendiente. Lo usan anular un
+   * pago a mano y registrar la devolución de un pago con tarjeta.
+   */
+  private async undoPaymentInTx(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    payment: {
+      id: string;
+      extendedPeriod: boolean;
+      periodStart: Date | null;
+      periodEnd: Date | null;
+    },
+    now: Date,
+  ): Promise<{ periodEnd: Date | null; pastDue: boolean; coupons: number }> {
+    const [sub, tenant] = await Promise.all([
+      tx.tenantSubscription.findUnique({ where: { tenantId: tenantId } }),
+      tx.tenant.findUnique({
+        where: { id: tenantId },
+        select: { status: true, billingExempt: true },
+      }),
+    ]);
+    let periodEnd: Date | null = null;
+    let pastDue = false;
+    if (payment.extendedPeriod && payment.periodStart && payment.periodEnd && sub) {
+      // Se quita lo que alargó (aunque después hubiera otros pagos).
+      const shift = payment.periodEnd.getTime() - payment.periodStart.getTime();
+      periodEnd = new Date(sub.currentPeriodEnd.getTime() - shift);
+      const days = diffInDays(payment.periodStart, payment.periodEnd);
+      pastDue =
+        periodEnd < now &&
+        !tenant?.billingExempt &&
+        tenant?.status !== 'trial' &&
+        (sub.status === 'active' || sub.status === 'past_due');
+      await tx.tenantSubscription.update({
+        where: { tenantId: tenantId },
+        data: {
+          currentPeriodEnd: periodEnd,
+          ...(sub.stripeSubscriptionId
+            ? { manualExtensionDays: Math.max(0, sub.manualExtensionDays - days) }
+            : // Fuera de Stripe el periodo pagado no puede empezar después de acabar.
+              sub.currentPeriodStart > periodEnd
+              ? { currentPeriodStart: periodEnd }
+              : {}),
+          ...(pastDue ? { status: 'past_due' as const } : {}),
+        },
+      });
+      // Los pasos del escalado de ese periodo ya se dieron antes del pago: se
+      // borran para que, si vuelve a deber, el escalado actúe de nuevo.
+      if (pastDue) {
+        await tx.platformDunningEvent.deleteMany({
+          where: { tenantId: tenantId, periodEnd },
+        });
+      }
+    }
+    // El cupón vuelve a tener ese uso.
+    const redemptions = await tx.platformCouponRedemption.findMany({
+      where: { paymentId: payment.id },
+      select: { id: true, couponId: true },
+    });
+    if (redemptions.length > 0) {
+      await tx.platformCouponRedemption.deleteMany({
+        where: { id: { in: redemptions.map((r) => r.id) } },
+      });
+      // El contador general suma un uso por pago (aunque el pago anote una
+      // redención por cuota): se devuelve uno por cupón, no uno por cuota.
+      for (const couponId of new Set(redemptions.map((r) => r.couponId))) {
+        await tx.$executeRaw`
+            UPDATE platform_coupons
+            SET used_count = GREATEST(0, used_count - 1), updated_at = now()
+            WHERE id = ${couponId}::uuid`;
+      }
+    }
+    return { periodEnd, pastDue, coupons: redemptions.length };
+  }
+
+  /**
    * Anula un pago de la cuota registrado a mano por error: deshace la
    * ampliación del periodo que dio, devuelve el uso del cupón, marca el pago
    * como anulado (no se borra) y su factura recibe la rectificativa de abono.
@@ -2332,69 +2431,12 @@ export class BillingSaasService {
             'Solo se anula un pago registrado a mano, cobrado y sin devoluciones (los de Stripe, SEPA o Redsys se devuelven desde allí).',
         });
       }
-      const [sub, tenant] = await Promise.all([
-        tx.tenantSubscription.findUnique({ where: { tenantId: args.tenantId } }),
-        tx.tenant.findUnique({
-          where: { id: args.tenantId },
-          select: { status: true, billingExempt: true },
-        }),
-      ]);
-      let periodEnd: Date | null = null;
-      let pastDue = false;
-      if (payment.extendedPeriod && payment.periodStart && payment.periodEnd && sub) {
-        // Se quita lo que alargó (aunque después hubiera otros pagos).
-        const shift = payment.periodEnd.getTime() - payment.periodStart.getTime();
-        periodEnd = new Date(sub.currentPeriodEnd.getTime() - shift);
-        const days = diffInDays(payment.periodStart, payment.periodEnd);
-        pastDue =
-          periodEnd < now &&
-          !tenant?.billingExempt &&
-          tenant?.status !== 'trial' &&
-          (sub.status === 'active' || sub.status === 'past_due');
-        await tx.tenantSubscription.update({
-          where: { tenantId: args.tenantId },
-          data: {
-            currentPeriodEnd: periodEnd,
-            ...(sub.stripeSubscriptionId
-              ? { manualExtensionDays: Math.max(0, sub.manualExtensionDays - days) }
-              : // Fuera de Stripe el periodo pagado no puede empezar después de acabar.
-                sub.currentPeriodStart > periodEnd
-                ? { currentPeriodStart: periodEnd }
-                : {}),
-            ...(pastDue ? { status: 'past_due' as const } : {}),
-          },
-        });
-        // Los pasos del escalado de ese periodo ya se dieron antes del pago: se
-        // borran para que, si vuelve a deber, el escalado actúe de nuevo.
-        if (pastDue) {
-          await tx.platformDunningEvent.deleteMany({
-            where: { tenantId: args.tenantId, periodEnd },
-          });
-        }
-      }
-      // El cupón vuelve a tener ese uso.
-      const redemptions = await tx.platformCouponRedemption.findMany({
-        where: { paymentId: payment.id },
-        select: { id: true, couponId: true },
-      });
-      if (redemptions.length > 0) {
-        await tx.platformCouponRedemption.deleteMany({
-          where: { id: { in: redemptions.map((r) => r.id) } },
-        });
-        // El contador general suma un uso por pago (aunque el pago anote una
-        // redención por cuota): se devuelve uno por cupón, no uno por cuota.
-        for (const couponId of new Set(redemptions.map((r) => r.couponId))) {
-          await tx.$executeRaw`
-            UPDATE platform_coupons
-            SET used_count = GREATEST(0, used_count - 1), updated_at = now()
-            WHERE id = ${couponId}::uuid`;
-        }
-      }
+      const undone = await this.undoPaymentInTx(tx, args.tenantId, payment, now);
       const updated = await tx.tenantSubscriptionPayment.update({
         where: { id: payment.id },
         data: { status: 'voided', voidedAt: now, voidReason: args.reason },
       });
-      return { payment: updated, periodEnd, pastDue, coupons: redemptions.length };
+      return { payment: updated, ...undone };
     });
 
     // La factura de ese pago recibe su abono (si se emitió).
@@ -2418,6 +2460,91 @@ export class BillingSaasService {
       changes: {
         reason: args.reason,
         amount: Number(result.payment.amount),
+        currentPeriodEnd: result.periodEnd?.toISOString() ?? null,
+        pastDue: result.pastDue,
+        couponUsesReturned: result.coupons,
+      },
+      ipAddress: null,
+      userAgent: null,
+    });
+    return toPaymentDto(result.payment);
+  }
+
+  /**
+   * Devolución (o contracargo) de un pago de la cuota hecho con tarjeta o Bizum
+   * por el TPV de la plataforma, hecha en el panel del banco: el banco no avisa
+   * a la aplicación, así que el super admin la registra aquí. Devolución total:
+   * deshace el periodo que dio y el uso del cupón (como anular un pago) y la
+   * factura recibe su abono. Parcial: solo el abono por lo devuelto.
+   */
+  async recordGatewayRefund(args: {
+    tenantId: string;
+    paymentId: string;
+    amount?: number | undefined;
+    reason: string;
+  }): Promise<TenantSubscriptionPaymentDto> {
+    const now = new Date();
+    const result = await this.admin.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${args.tenantId}::text))`;
+      const payment = await tx.tenantSubscriptionPayment.findFirst({
+        where: { id: args.paymentId, tenantId: args.tenantId },
+      });
+      if (!payment) {
+        throw new NotFoundException({ code: 'payment_not_found', message: 'Pago no encontrado' });
+      }
+      if (!isRefundableGatewayPayment(payment)) {
+        throw new BadRequestException({
+          code: 'payment_not_refundable',
+          message: 'Solo se registra la devolución de un pago con tarjeta o Bizum (TPV) cobrado.',
+        });
+      }
+      const total = Number(payment.amount);
+      const before = Number(payment.refundedAmount ?? 0);
+      const left = round2(total - before);
+      const delta = round2(Math.min(args.amount ?? left, left));
+      if (!(delta > 0)) {
+        throw new BadRequestException({
+          code: 'refund_amount_invalid',
+          message: `El importe a devolver debe estar entre 0,01 € y ${left.toFixed(2)} €.`,
+        });
+      }
+      const refunded = round2(before + delta);
+      const full = refunded >= total;
+      // Devuelto entero: el pago deja de pagar su periodo (y el cupón recupera el uso).
+      const undone = full
+        ? await this.undoPaymentInTx(tx, args.tenantId, payment, now)
+        : { periodEnd: null, pastDue: false, coupons: 0 };
+      const updated = await tx.tenantSubscriptionPayment.update({
+        where: { id: payment.id },
+        data: {
+          refundedAmount: refunded,
+          refundedAt: now,
+          status: full ? 'refunded' : 'partially_refunded',
+        },
+      });
+      return { payment: updated, delta, full, ...undone };
+    });
+    try {
+      await this.platformInvoices.creditForPayment(
+        result.payment.id,
+        result.delta,
+        `Devolución del cobro con tarjeta: ${args.reason}`,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `No se pudo abonar la factura del pago devuelto ${result.payment.id}: ${String(err)}`,
+      );
+    }
+    await this.audit.write({
+      tenantId: args.tenantId,
+      userId: null,
+      action: 'saas_billing.gateway_refund_recorded',
+      entityType: 'TenantSubscriptionPayment',
+      entityId: result.payment.id,
+      changes: {
+        reason: args.reason,
+        amount: result.delta,
+        full: result.full,
         currentPeriodEnd: result.periodEnd?.toISOString() ?? null,
         pastDue: result.pastDue,
         couponUsesReturned: result.coupons,

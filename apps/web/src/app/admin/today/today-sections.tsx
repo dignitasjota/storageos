@@ -10,6 +10,7 @@ import {
   type AdminTodayInactiveDto,
   type AdminTodayLeadDto,
   type AdminTodayPaymentFailureDto,
+  type AdminTodayRedsysUnansweredDto,
   type SupportTicketPriorityValue,
 } from '@storageos/shared';
 import { AlertTriangle } from 'lucide-react';
@@ -22,6 +23,7 @@ import { TenantEmailDialog } from '../tenants/[id]/tenant-email-dialog';
 import { reportBatch } from './today-batch-bar';
 import { ReappearedBadge, Row, RowShell, SimpleCard, SnoozeMenu, TenantRow } from './today-rows';
 
+import { useConfirm } from '@/components/confirm-provider';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -40,6 +42,7 @@ import {
   useAssignTicket,
   useCreateFollowup,
   useRemindReceivable,
+  useResolveRedsysCharge,
   useTodayFailedJobs,
 } from '@/lib/admin/hooks';
 import { useSendLeadEmail, useUpdateLead } from '@/lib/admin/leads-hooks';
@@ -329,6 +332,64 @@ export function LeadRow({ lead: c, urgent }: { lead: AdminTodayLeadDto; urgent: 
       />
       {replying && <LeadReplyDialog lead={c} open={replying} onClose={() => setReplying(false)} />}
     </>
+  );
+}
+
+/**
+ * Cobro automático con la tarjeta guardada sin respuesta del banco (48 h): se
+ * comprueba en el panel del banco y se marca. Nunca se reintenta solo.
+ */
+export function RedsysUnansweredRow({ item: r }: { item: AdminTodayRedsysUnansweredDto }) {
+  const resolve = useResolveRedsysCharge();
+  const canResolve = useIsSuperadmin();
+  const ask = useConfirm();
+  async function mark(charged: boolean) {
+    const ok = await ask({
+      title: charged ? 'El banco lo cobró' : 'El banco no lo cobró',
+      description: charged
+        ? `Se registra el pago de ${eur(r.amount)} (pedido ${r.order}): extiende el periodo y emite la factura.`
+        : `El pedido ${r.order} queda como no cobrado y cuenta como un intento: la tarjeta se vuelve a intentar en el siguiente cobro automático.`,
+      confirmLabel: charged ? 'Registrar el pago' : 'Marcar como no cobrado',
+      destructive: !charged,
+    });
+    if (!ok) return;
+    resolve.mutate(
+      { order: r.order, charged },
+      {
+        onSuccess: () => toast.success(charged ? 'Pago registrado.' : 'Marcado como no cobrado.'),
+        onError: (err) => toast.error(errorText(err)),
+      },
+    );
+  }
+  return (
+    <TenantRow
+      id={r.tenantId}
+      name={r.tenantName}
+      urgent
+      detail={`Tarjeta guardada · ${eur(r.amount)} · pedido ${r.order} · sin respuesta desde hace ${hoursText(r.hours)}`}
+      actions={
+        canResolve ? (
+          <>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={resolve.isPending}
+              onClick={() => void mark(true)}
+            >
+              Se cobró
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={resolve.isPending}
+              onClick={() => void mark(false)}
+            >
+              No se cobró
+            </Button>
+          </>
+        ) : undefined
+      }
+    />
   );
 }
 

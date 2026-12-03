@@ -1,6 +1,6 @@
 import { isSepaMandateExpired } from '@storageos/shared';
 
-import { computeSubscriptionDue, type DueCouponInput } from './platform-due';
+import { computeSubscriptionDue, currentRedsysAttempts, type DueCouponInput } from './platform-due';
 import { platformPricing, type PlatformPricing } from './platform-pricing';
 
 import type {
@@ -170,7 +170,8 @@ export async function loadDueContext(
               createdAt: { gte: new Date(s.currentPeriodEnd.getTime() - DAY_MS) },
             })),
           },
-          select: { tenantId: true, status: true, createdAt: true },
+          select: { tenantId: true, status: true, createdAt: true, paymentId: true },
+          orderBy: [{ createdAt: 'desc' }, { order: 'asc' }],
         })
       : Promise.resolve([]),
   ]);
@@ -203,7 +204,7 @@ export async function loadDueContext(
   for (const s of redsysSubs) {
     redsys.set(s.tenantId, {
       hasCard: cards.some((c) => c.tenantId === s.tenantId),
-      attempts: orders.filter((o) => o.tenantId === s.tenantId),
+      attempts: currentRedsysAttempts(orders.filter((o) => o.tenantId === s.tenantId)),
     });
   }
   return { pricing, coupons, sepa, redsys };
@@ -268,7 +269,14 @@ export async function subscriptionDueOf(
   admin: PrismaAdminService,
   tenantId: string,
   now = new Date(),
-  opts: { forceMonthly?: boolean } = {},
+  opts: {
+    forceMonthly?: boolean;
+    /**
+     * Calcula la cuota como si cobrara con ese modo (al guardar la tarjeta, la
+     * cuota del cobro automático: con los extras en el mismo cargo).
+     */
+    asBillingMode?: string;
+  } = {},
 ): Promise<SubscriptionDue | null> {
   const row = await admin.tenantSubscription.findUnique({
     where: { tenantId },
@@ -278,6 +286,7 @@ export async function subscriptionDueOf(
   const ctx = await loadDueContext(admin, [row]);
   const input = dueInputOf(row, ctx);
   if (opts.forceMonthly) input.billingCycle = 'monthly';
+  if (opts.asBillingMode) input.billingMode = opts.asBillingMode;
   return computeSubscriptionDue(input, now, ctx.pricing);
 }
 

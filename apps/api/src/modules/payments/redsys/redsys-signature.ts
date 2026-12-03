@@ -25,6 +25,16 @@ export const REDSYS_REST_ENDPOINTS = {
 export const REDSYS_SIGNATURE_VERSION = 'HMAC_SHA256_V1';
 
 /** Número de pedido de Redsys: 4 cifras + 8 alfanuméricos (único por pago). */
+/**
+ * ¿Operación autorizada? Solo un `Ds_Response` de 4 cifras entre 0000 y 0099
+ * (antes un aviso firmado sin el código daba 0 —`Number('')`— y contaba como
+ * cobrado, igual que `' '`, `'0x10'` o `'1e1'`).
+ */
+export function isApprovedDsResponse(raw: string | null | undefined): boolean {
+  if (typeof raw !== 'string' || !/^\d{4}$/.test(raw)) return false;
+  return Number(raw) <= 99;
+}
+
 export function generateRedsysOrder(): string {
   const numeric = String(Math.floor(1000 + Math.random() * 9000));
   const rest = randomBytes(8).toString('hex').slice(0, 8);

@@ -125,8 +125,16 @@ export class BillingSaasController {
   /** Deja de cobrar solo con la tarjeta guardada (vuelve al pago a mano). */
   @Delete('redsys/card')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async redsysDisableAutoCharge(@CurrentUser() user: AuthenticatedUser): Promise<void> {
-    await this.redsys.disableAutoCharge(user.tenantId);
+  async redsysDisableAutoCharge(
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+  ): Promise<void> {
+    const meta = extractMeta(req);
+    await this.redsys.disableAutoCharge(user.tenantId, {
+      userId: user.sub,
+      ipAddress: meta.ipAddress ?? null,
+      userAgent: meta.userAgent ?? null,
+    });
   }
 
   /** Datos fiscales del tenant para sus facturas de suscripción (razón social, NIF, domicilio). */

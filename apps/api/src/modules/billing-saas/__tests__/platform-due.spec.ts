@@ -2,6 +2,7 @@ import {
   addMonthsUtc,
   chargeForPeriods,
   computeSubscriptionDue,
+  currentRedsysAttempts,
   cycleMonths,
   effectiveCycle,
   periodsOwed,
@@ -316,6 +317,56 @@ describe('computeSubscriptionDue (definición única de la deuda)', () => {
     );
     expect(retrying.overdue?.collecting).toBe('redsys_retrying');
     expect(retrying.overdue?.pendingAmount).toBe(79);
+    // 48 h sin respuesta: lo resuelve el super admin; tampoco es impago.
+    const unanswered = computeSubscriptionDue(
+      {
+        ...base,
+        redsys: {
+          hasCard: true,
+          attempts: [{ status: 'charging', createdAt: new Date(now.getTime() - 49 * 3_600_000) }],
+        },
+      },
+      now,
+      withVat,
+    );
+    expect(unanswered.overdue?.collecting).toBe('redsys_unanswered');
+    expect(unanswered.overdue?.pendingAmount).toBe(0);
+    // Cobrado y sin registrar: no es impago (se reintenta el registro).
+    const unregistered = computeSubscriptionDue(
+      {
+        ...base,
+        redsys: { hasCard: true, attempts: [{ status: 'paid_unregistered', createdAt: now }] },
+      },
+      now,
+      withVat,
+    );
+    expect(unregistered.overdue?.collecting).toBe('redsys_charging');
+    expect(unregistered.overdue?.pendingAmount).toBe(0);
+    // Tres rechazados: ya no hay reintentos.
+    const exhausted = computeSubscriptionDue(
+      {
+        ...base,
+        redsys: {
+          hasCard: true,
+          attempts: [1, 2, 3].map(() => ({ status: 'failed', createdAt: now })),
+        },
+      },
+      now,
+      withVat,
+    );
+    expect(exhausted.overdue?.collecting).toBeNull();
+    expect(exhausted.overdue?.redsysAttempts).toBe(3);
+  });
+
+  it('los intentos cuentan desde el último cobro registrado', () => {
+    const t = (h: number) => new Date(now.getTime() - h * 3_600_000);
+    const attempts = currentRedsysAttempts([
+      { status: 'failed', createdAt: t(100), paymentId: null },
+      { status: 'paid', createdAt: t(50), paymentId: 'p1' },
+      { status: 'failed', createdAt: t(10), paymentId: null },
+      { status: 'paid', createdAt: t(1), paymentId: null },
+    ]);
+    expect(attempts.map((a) => a.status)).toEqual(['paid_unregistered', 'failed']);
   });
 
   it('prueba, solo lectura, exenta o de baja: no debe ni se le cobra', () => {

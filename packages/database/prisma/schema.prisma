@@ -7631,7 +7631,7 @@ model PlatformRedsysOrder {
   amountCents Int       @map("amount_cents")
   /// `card` | `bizum` | null (lo que ofrezca el TPV).
   payMethod   String?   @map("pay_method")
-  /// `pending` | `paid` | `failed` | `replaced`.
+  /// `pending` | `charging` | `paid` | `failed` | `replaced`.
   status      String    @default("pending")
   dsResponse  String?   @map("ds_response")
   /// Pago de la suscripción registrado al confirmarse.
@@ -7648,10 +7648,22 @@ model PlatformRedsysOrder {
   couponPeriods       Int?    @map("coupon_periods")
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   paidAt      DateTime? @map("paid_at") @db.Timestamptz(6)
+  /// Cobro automático sin respuesta: aviso al super admin a las 48 h (una vez).
+  unansweredNotifiedAt DateTime? @map("unanswered_notified_at") @db.Timestamptz(6)
+  /// Resuelto a mano por el super admin («Se cobró» / «No se cobró»).
+  resolvedAt           DateTime? @map("resolved_at") @db.Timestamptz(6)
+  resolvedBy           String?   @map("resolved_by") @db.Uuid
+  /// Cobrada pero sin registrar: motivo del último fallo (se reintenta el registro).
+  registerError        String?   @map("register_error")
+  /// Cobra también los extras de la cuota (al guardar la tarjeta).
+  includesAddons       Boolean   @default(false) @map("includes_addons")
+  /// Aviso al super admin de un aviso del TPV que no cuadra (una vez).
+  reviewNotifiedAt     DateTime? @map("review_notified_at") @db.Timestamptz(6)
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, status], map: "platform_redsys_orders_tenant_status_idx")
+  @@index([status, createdAt], map: "platform_redsys_orders_status_created_idx")
   @@map("platform_redsys_orders")
 }
 

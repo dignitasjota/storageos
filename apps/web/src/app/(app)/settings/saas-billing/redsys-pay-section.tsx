@@ -63,13 +63,39 @@ export function RedsysPaySection() {
   }, [qc]);
 
   const o = options.data;
-  if (!o?.available) return null;
+  if (!o) return null;
+  if (!o.available) {
+    // De baja: no se puede pagar desde aquí.
+    if (o.reason === 'cancelled') {
+      return (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Pagar con tarjeta o Bizum</CardTitle>
+            <CardDescription>
+              Tu cuenta está dada de baja. Si quieres volver, contacta con nosotros desde Soporte.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      );
+    }
+    // Con el TPV apagado, la tarjeta guardada se sigue viendo y se puede quitar.
+    if (o.savedCard && o.autoChargePaused) return <PausedCard />;
+    return null;
+  }
 
   async function payNow(method: RedsysPayMethod) {
     setBusy(method);
     try {
       const keepCard = method === 'card' && o!.cardOnFileAvailable && saveCard;
-      submitRedsysForm(await fetchSaasRedsysRedirect(method, keepCard, payMonths));
+      const redirect = await fetchSaasRedsysRedirect(method, keepCard, payMonths);
+      if (redirect.paidWithoutCharge) {
+        // Cupón del 100 %: no hay nada que cobrar; el periodo ya está pagado.
+        setBusy(null);
+        toast.success('Cuota pagada con tu cupón: no se te ha cobrado nada.');
+        void qc.invalidateQueries({ queryKey: ['saas-billing'] });
+        return;
+      }
+      submitRedsysForm(redirect);
     } catch (err) {
       setBusy(null);
       // Sin datos de facturación: se le piden y se sigue con el pago.
@@ -84,6 +110,13 @@ export function RedsysPaySection() {
   const payMonths = Math.min(maxMonths, months ?? owed);
   // Lo que puede elegir: con un plan por trastero, solo los meses que debe.
   const monthChoices = Math.min(maxMonths, Math.max(owed, 3));
+  // Lo que cobra el TPV por cada opción (con un cupón de cuotas limitadas no es
+  // la cuota por N); guardando la tarjeta, la cuota lleva también los extras.
+  const withCard = o.cardOnFileAvailable && saveCard && !o.autoCharge;
+  const table = withCard ? o.monthOptionsWithCard : o.monthOptions;
+  const priceFor = (n: number) => table.find((x) => x.months === n)?.amount ?? o.amount * n;
+  const owedTotal = o.monthOptions.find((x) => x.months === o.monthsOwed)?.amount;
+  const pending = o.pendingCharge;
   const card = o.savedCard;
   const cardName = card
     ? `${card.brand ? (BRANDS[card.brand] ?? card.brand) : 'Tarjeta'}${card.last4 ? ` ···· ${card.last4}` : ''}`
@@ -109,7 +142,7 @@ export function RedsysPaySection() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
-        {o.autoCharge && card ? (
+        {(o.autoCharge || o.autoChargePaused) && card ? (
           <div className="rounded-md border p-3">
             <p className="font-medium">
               {cardName}
@@ -118,8 +151,15 @@ export function RedsysPaySection() {
               ) : null}
             </p>
             <p className="text-muted-foreground">
-              Próximo cobro: {formatEur(o.amount)}
-              {o.currentPeriodEnd ? ` el ${formatDate(o.currentPeriodEnd)}` : ''}.
+              {o.autoChargePaused
+                ? 'El cobro automático está parado por ahora: paga tu cuota aquí con tarjeta o Bizum.'
+                : pending?.state === 'charging'
+                  ? `Estamos cobrando ${formatEur(o.amount)}: esperando la respuesta del banco.`
+                  : pending?.state === 'unanswered'
+                    ? `El banco no ha respondido al cobro de ${formatEur(o.amount)}: lo estamos comprobando y no se te cobrará dos veces.`
+                    : pending?.state === 'retrying' && pending.nextAttemptAt
+                      ? `Cobro pendiente: ${formatEur(o.amount)}. Lo volvemos a intentar el ${formatDate(pending.nextAttemptAt)}.`
+                      : `Próximo cobro: ${formatEur(o.amount)}${o.currentPeriodEnd ? ` el ${formatDate(o.currentPeriodEnd)}` : ''}.`}
             </p>
             {card.lastError ? (
               <p className="mt-1 text-destructive">
@@ -129,8 +169,9 @@ export function RedsysPaySection() {
           </div>
         ) : (
           <p>
-            <span className="font-medium">{formatEur(o.amount)}</span> (IVA incluido) · un mes del
-            plan {o.planName}
+            <span className="font-medium">{formatEur(priceFor(1))}</span> (IVA incluido) · un mes
+            del plan {o.planName}
+            {withCard && priceFor(1) !== o.amount ? ' con sus extras' : ''}
             {o.currentPeriodEnd ? ` desde el ${formatDate(o.currentPeriodEnd)}` : ''}.
           </p>
         )}
@@ -139,7 +180,8 @@ export function RedsysPaySection() {
           <div className="space-y-1">
             {o.monthsOwed > 1 ? (
               <p className="text-destructive">
-                Debes {o.monthsOwed} meses ({formatEur(o.amount * o.monthsOwed)}).
+                Debes {o.monthsOwed} meses
+                {owedTotal !== undefined ? ` (${formatEur(owedTotal)})` : ''}.
                 {o.monthsOwed > maxMonths
                   ? ` De una vez se pueden pagar como mucho ${maxMonths}; el resto, en otro pago.`
                   : ''}
@@ -154,7 +196,7 @@ export function RedsysPaySection() {
               >
                 {Array.from({ length: monthChoices }, (_, i) => i + 1).map((n) => (
                   <option key={n} value={n}>
-                    {n === 1 ? '1 mes' : `${n} meses`} · {formatEur(o.amount * n)}
+                    {n === 1 ? '1 mes' : `${n} meses`} · {formatEur(priceFor(n))}
                   </option>
                 ))}
               </select>
@@ -175,6 +217,9 @@ export function RedsysPaySection() {
                 : 'Guardar la tarjeta y cobrar automáticamente cada mes'}
               <span className="block text-xs text-muted-foreground">
                 Solo con tarjeta. Puedes desactivarlo cuando quieras.
+                {!o.autoCharge && o.monthOptionsWithCard[0]?.amount !== o.monthOptions[0]?.amount
+                  ? ' Desde este pago la cuota lleva también tus extras (se cobran juntos).'
+                  : ''}
               </span>
             </span>
           </label>
@@ -205,7 +250,7 @@ export function RedsysPaySection() {
               Pagar con Bizum
             </Button>
           ) : null}
-          {o.autoCharge ? (
+          {o.autoCharge || (o.autoChargePaused && card) ? (
             <Button
               variant="ghost"
               disabled={disable.isPending}
@@ -234,6 +279,54 @@ export function RedsysPaySection() {
           Se abre la pasarela segura del banco. La factura te llega por correo y queda en «Facturas
           y pagos».
         </p>
+      </CardContent>
+    </Card>
+  );
+}
+
+/**
+ * Tarjeta guardada con el cobro automático parado (TPV o pago por referencia
+ * apagados): se ve y se puede quitar.
+ */
+function PausedCard() {
+  const options = useSaasRedsysOptions();
+  const disable = useDisableSaasRedsysAutoCharge();
+  const ask = useConfirm();
+  const card = options.data?.savedCard;
+  if (!card) return null;
+  const name = `${card.brand ? (BRANDS[card.brand] ?? card.brand) : 'Tarjeta'}${card.last4 ? ` ···· ${card.last4}` : ''}`;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Cobro automático con tarjeta</CardTitle>
+        <CardDescription>
+          El cobro automático con tu tarjeta guardada está parado por ahora. Mientras tanto, paga tu
+          cuota por transferencia o escríbenos desde Soporte.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        <p className="font-medium">{name}</p>
+        <Button
+          variant="ghost"
+          disabled={disable.isPending}
+          onClick={async () => {
+            const ok = await ask({
+              title: 'Quitar la tarjeta guardada',
+              description: 'Se borra la tarjeta guardada y pasas a pagar tu cuota a mano.',
+              confirmLabel: 'Quitar',
+              destructive: true,
+            });
+            if (!ok) return;
+            try {
+              await disable.mutateAsync();
+              toast.success('Tarjeta quitada.');
+            } catch (err) {
+              toast.error(err instanceof ApiError ? err.body.message : 'No se pudo quitar');
+            }
+          }}
+        >
+          Quitar la tarjeta guardada
+        </Button>
       </CardContent>
     </Card>
   );

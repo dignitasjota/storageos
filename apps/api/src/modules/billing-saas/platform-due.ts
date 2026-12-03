@@ -108,6 +108,32 @@ export function cycleMonths(cycle: SubscriptionCycle): number {
 /** Intentos del cobro automático con la tarjeta guardada por periodo. */
 export const REDSYS_AUTO_CHARGE_MAX_ATTEMPTS = 3;
 
+/**
+ * Un cobro automático sin respuesta del banco pasado este tiempo se revisa a
+ * mano (se avisa al super admin). Nunca se reintenta a ciegas: podría estar
+ * cobrado.
+ */
+export const REDSYS_UNANSWERED_AFTER_MS = 48 * 3_600_000;
+
+/**
+ * Los intentos del cobro automático que cuentan para el cobro que toca: los
+ * del periodo (desde un día antes del vencimiento) posteriores al último
+ * cobro ya registrado. Con varias cuotas debidas, cada cobro registrado
+ * empieza otra cuenta (antes los cobrados gastaban intentos y la tarea se
+ * paraba con cuotas pendientes). Un cobro hecho pero aún sin registrar cuenta
+ * como `paid_unregistered`: no se vuelve a cobrar, se reintenta el registro.
+ */
+export function currentRedsysAttempts<
+  T extends { status: string; createdAt: Date; paymentId?: string | null },
+>(orders: T[]): (T & { status: string })[] {
+  const sorted = [...orders].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  const registered = sorted.findIndex((o) => o.status === 'paid' && !!o.paymentId);
+  const current = registered >= 0 ? sorted.slice(0, registered) : sorted;
+  return current.map((o) =>
+    o.status === 'paid' && !o.paymentId ? { ...o, status: 'paid_unregistered' } : o,
+  );
+}
+
 export interface DueAddonInput {
   id: string;
   name: string;
@@ -174,7 +200,10 @@ export function unresolvedBouncedPeriods(items: DueSepaItemInput[]): number {
 export interface DueRedsysInput {
   /** Tiene la tarjeta guardada para el cobro automático. */
   hasCard: boolean;
-  /** Intentos automáticos de este periodo (cualquier orden). */
+  /**
+   * Intentos automáticos que cuentan (`currentRedsysAttempts`): `charging`,
+   * `failed` o `paid_unregistered` (cobrado y pendiente de registrar).
+   */
   attempts: { status: string; createdAt: Date }[];
 }
 
@@ -235,13 +264,17 @@ export interface DueInstallment {
  *  - `sepa_bank`: el adeudo está en una remesa sin confirmar.
  *  - `sepa_awaiting_remittance`: domiciliada con el mandato firmado; la
  *    plataforma aún no ha presentado la remesa de ese periodo. No es impago.
- *  - `redsys_charging`: un cobro con la tarjeta guardada sin respuesta.
+ *  - `redsys_charging`: un cobro con la tarjeta guardada esperando al banco
+ *    (o cobrado y pendiente de registrar).
+ *  - `redsys_unanswered`: ese cobro lleva 48 h sin respuesta; lo resuelve el
+ *    super admin. Tampoco es impago.
  *  - `redsys_retrying`: la tarjeta guardada aún tiene intentos por delante.
  */
 export type DueCollecting =
   | 'sepa_bank'
   | 'sepa_awaiting_remittance'
   | 'redsys_charging'
+  | 'redsys_unanswered'
   | 'redsys_retrying'
   | null;
 
@@ -459,14 +492,22 @@ export function computeSubscriptionDue(
       notImpago = [...notImpago, ...awaiting];
     }
     const attempts = input.redsys?.attempts ?? [];
+    const failedAttempts = attempts.filter((a) => a.status === 'failed').length;
     if (method === 'redsys' && input.redsys?.hasCard && !collecting) {
-      if (attempts.some((a) => a.status === 'charging')) {
-        collecting = 'redsys_charging';
+      const inFlight = attempts.filter(
+        (a) => a.status === 'charging' || a.status === 'paid_unregistered',
+      );
+      if (inFlight.length > 0) {
+        // Sin respuesta del banco (o cobrado sin registrar): no es impago. Pasadas
+        // 48 h sin respuesta lo revisa el super admin («cobro sin respuesta»).
+        const unanswered = attempts.some(
+          (a) =>
+            a.status === 'charging' &&
+            now.getTime() - a.createdAt.getTime() >= REDSYS_UNANSWERED_AFTER_MS,
+        );
+        collecting = unanswered ? 'redsys_unanswered' : 'redsys_charging';
         notImpago = installments.slice(0, 1);
-      } else if (
-        attempts.length < REDSYS_AUTO_CHARGE_MAX_ATTEMPTS &&
-        !attempts.some((a) => a.status === 'paid')
-      ) {
+      } else if (failedAttempts < REDSYS_AUTO_CHARGE_MAX_ATTEMPTS) {
         // Aún le quedan intentos (o el cobro automático no ha pasado todavía).
         collecting = 'redsys_retrying';
       }
@@ -484,7 +525,7 @@ export function computeSubscriptionDue(
       pendingAmount: round2c(Math.max(0, amount - notImpagoAmount)),
       collecting,
       sepaBounced: method === 'sepa' && unresolvedBouncedPeriods(sepaItems) > 0,
-      redsysAttempts: attempts.length,
+      redsysAttempts: failedAttempts,
     };
   }
 

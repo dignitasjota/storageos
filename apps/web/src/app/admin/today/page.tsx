@@ -55,6 +55,7 @@ import {
   InactiveRow,
   LeadRow,
   PaymentFailureRow,
+  RedsysUnansweredRow,
   ResponseTargets,
   TicketRow,
 } from './today-sections';
@@ -146,6 +147,7 @@ function onlyMine(data: AdminTodayDto, me: string | undefined): AdminTodayDto {
     leadFollowupsDue: data.leadFollowupsDue.filter((f) => f.assignedToId === me),
     staleLeads: data.staleLeads.filter((l) => l.assignedToId === me),
     paymentFailures: [],
+    redsysUnanswered: [],
     inactivePaying: [],
     domainsReady: [],
     subdomainsPending: [],
@@ -247,6 +249,7 @@ export default function AdminTodayPage() {
     data.addonCharges.length +
     data.pastDue.length +
     data.paymentFailures.length +
+    data.redsysUnanswered.length +
     renewalsNow.length +
     trialsNow.length +
     data.followupsDue.length +
@@ -418,6 +421,19 @@ export default function AdminTodayPage() {
 
           <TabsContent value="business" className="mt-4 space-y-6">
             <ApprovalsSection items={data.pendingApprovals} />
+
+            {data.redsysUnanswered.length > 0 && (
+              <SimpleCard
+                title={`Cobros con tarjeta sin respuesta del banco (${data.redsysUnanswered.length})`}
+                icon={<AlertTriangle className="size-4 text-amber-500" />}
+                action={{ href: '/admin/receivables', label: 'Cobros pendientes →' }}
+                description="Cobros automáticos con la tarjeta guardada que llevan más de 48 horas sin respuesta. Compruébalo en el panel del banco y márcalo: no se vuelven a cobrar hasta entonces y no cuentan como impago."
+              >
+                {data.redsysUnanswered.map((r) => (
+                  <RedsysUnansweredRow key={r.order} item={r} />
+                ))}
+              </SimpleCard>
+            )}
 
             {data.paymentFailures.length > 0 && (
               <SimpleCard
