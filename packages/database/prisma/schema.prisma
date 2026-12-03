@@ -775,6 +775,7 @@ model Tenant {
   platformRedsysOrders    PlatformRedsysOrder[]
   userPasskeys            UserPasskey[]
   platformRedsysCard      PlatformRedsysCard?
+  platformRedsysCardNotices PlatformRedsysCardNotice[]
   faqEntries              FaqEntry[]
   blogPosts               BlogPost[]
   promoLandings           PromoLanding[]
@@ -7596,6 +7597,8 @@ model PlatformSepaSettings {
   prenoticeDays         Int      @default(5) @map("prenotice_days")
   /// Preparar la remesa sola antes del vencimiento (sin confirmar).
   autoPrepare           Boolean  @default(false) @map("auto_prepare")
+  /// Días del mes en que se prepara la remesa automática (vacío = cada día).
+  autoPrepareDays       Int[]    @default([]) @map("auto_prepare_days")
   /// Un solo registro (índice único + CHECK en SQL).
   singleton             Boolean  @default(true) @unique
   /// Última vez que cambiaron los datos del acreedor que van en el fichero.
@@ -7618,6 +7621,13 @@ model PlatformRedsysSettings {
   enabled            Boolean  @default(false)
   bizumEnabled       Boolean  @default(false) @map("bizum_enabled")
   cardOnFileEnabled  Boolean  @default(false) @map("card_on_file_enabled")
+  /// Último aviso recibido del banco (cualquier resultado) y de qué pedido.
+  lastNotificationAt     DateTime? @map("last_notification_at") @db.Timestamptz(6)
+  lastNotificationOrder  String?   @map("last_notification_order")
+  /// `approved` | `denied` | `bad_signature` | `unknown_order` | `mismatch` | `no_key`.
+  lastNotificationResult String?   @map("last_notification_result")
+  /// Avisos al tenant del cobro automático (primer rechazo y caducidad de la tarjeta).
+  cardNoticesEnabled     Boolean   @default(true) @map("card_notices_enabled")
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -7659,6 +7669,8 @@ model PlatformRedsysOrder {
   includesAddons       Boolean   @default(false) @map("includes_addons")
   /// Aviso al super admin de un aviso del TPV que no cuadra (una vez).
   reviewNotifiedAt     DateTime? @map("review_notified_at") @db.Timestamptz(6)
+  /// Cuándo llegó el aviso del banco de este pedido.
+  notifiedAt           DateTime? @map("notified_at") @db.Timestamptz(6)
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
@@ -7685,6 +7697,28 @@ model PlatformRedsysCard {
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@map("platform_redsys_cards")
+}
+
+/// Aviso al tenant del cobro automático con tarjeta (primer rechazo de una
+/// cuota, tarjeta que caduca o caducada): uno por tenant, tipo y clave.
+model PlatformRedsysCardNotice {
+  id         String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  /// `charge_failed` | `card_expiring` | `card_expired`.
+  kind       String
+  /// El periodo (primer rechazo) o la tarjeta y su caducidad.
+  key        String
+  detail     String?
+  recipients Int      @default(0)
+  delivered  Int      @default(0)
+  problem    String?
+  sentAt     DateTime @default(now()) @map("sent_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, kind, key], map: "platform_redsys_card_notices_tenant_kind_key")
+  @@index([sentAt], map: "platform_redsys_card_notices_sent_at_idx")
+  @@map("platform_redsys_card_notices")
 }
 
 /// Mandato SEPA de un TENANT autorizando a la plataforma a domiciliar su
@@ -7735,6 +7769,13 @@ model PlatformSepaMandate {
   evidencePurgeAfter DateTime? @map("evidence_purge_after") @db.Timestamptz(6)
   /// Cuándo la tarea diaria borró la prueba (texto, firma, evidencia, IBAN).
   evidencePurgedAt   DateTime? @map("evidence_purged_at") @db.Timestamptz(6)
+  /// Mandato que lo sustituyó al cambiar de cuenta (un adeudo ya anunciado se
+  /// cobra todavía con este).
+  replacedById       String?   @map("replaced_by_id") @db.Uuid
+  /// Fecha de caducidad de la que ya se avisó (60 días antes), una vez por fecha.
+  expiryNotifiedFor  DateTime? @map("expiry_notified_for") @db.Date
+  /// Última vez que el super admin pidió al tenant una cuenta nueva.
+  newAccountRequestedAt DateTime? @map("new_account_requested_at") @db.Timestamptz(6)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -7769,6 +7810,12 @@ model PlatformSepaRemittance {
   staleNotifiedAt       DateTime? @map("stale_notified_at") @db.Timestamptz(6)
   /// El fichero se regeneró tras quitar un adeudo (avisar si ya se subió).
   fileChangedAt         DateTime? @map("file_changed_at") @db.Timestamptz(6)
+  /// Última respuesta del banco (pain.002) cargada para esta remesa.
+  bankResponseAt        DateTime? @map("bank_response_at") @db.Timestamptz(6)
+  /// Cuándo se descargó el fichero para subirlo al banco.
+  fileDownloadedAt      DateTime? @map("file_downloaded_at") @db.Timestamptz(6)
+  /// Recordatorio del último día para subir el fichero (una vez).
+  uploadRemindedAt      DateTime? @map("upload_reminded_at") @db.Timestamptz(6)
 
   items PlatformSepaRemittanceItem[]
 
@@ -7822,6 +7869,8 @@ model PlatformSepaRemittanceItem {
   removedReason       String? @map("removed_reason")
   /// El tenant estaba en solo lectura al cobrarse (una devolución lo devuelve ahí).
   fromReadOnly        Boolean @default(false) @map("from_read_only")
+  /// Código de rechazo o devolución del banco (AM04, MD06…).
+  returnCode          String? @map("return_code")
 
   remittance PlatformSepaRemittance @relation(fields: [remittanceId], references: [id], onDelete: Cascade)
   payment    TenantSubscriptionPayment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)

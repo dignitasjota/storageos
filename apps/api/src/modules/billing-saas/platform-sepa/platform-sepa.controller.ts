@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -12,6 +13,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
+  RequestPlatformSepaNewAccountSchema,
   UpdatePlatformSepaSettingsSchema,
   type PlatformSepaMandateRowDto,
   type PlatformSepaSettingsDto,
@@ -83,6 +85,40 @@ export class PlatformSepaController {
   @Get('mandates')
   listMandates(): Promise<PlatformSepaMandateRowDto[]> {
     return this.mandates.listMandateRows();
+  }
+
+  /** Pide al tenant que firme la domiciliación con otra cuenta (correo al tenant). */
+  @RequireSuperadmin()
+  @Post('tenants/:tenantId/request-new-account')
+  @HttpCode(HttpStatus.OK)
+  async requestNewAccount(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('tenantId', new ParseUUIDPipe()) tenantId: string,
+    @Body() raw: unknown,
+    @Req() req: Request,
+  ): Promise<{ recipients: number; requestedAt: string }> {
+    // El mensaje es opcional: un POST sin cuerpo también vale.
+    const parsed = RequestPlatformSepaNewAccountSchema.safeParse(raw ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        code: 'validation_error',
+        message: 'El mensaje no puede pasar de 500 caracteres',
+      });
+    }
+    const body = parsed.data;
+    const out = await this.mandates.requestNewAccount(tenantId, body.message);
+    const m = meta(req);
+    await this.audit.record({
+      superAdminId: admin.sub,
+      action: 'admin.platform_sepa.new_account_requested',
+      targetType: 'tenant',
+      targetId: tenantId,
+      targetTenantId: tenantId,
+      changes: { recipients: out.recipients, message: body.message ?? null },
+      ipAddress: m.ipAddress,
+      userAgent: m.userAgent,
+    });
+    return out;
   }
 
   /** Vuelve a incluir en las remesas a un tenant que salió tras dos devoluciones. */

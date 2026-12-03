@@ -86,6 +86,7 @@ const TREATED_ON_ANONYMIZE = [
   'platform_legal_acceptances',
   'platform_nps_responses',
   'platform_payment_promises',
+  'platform_redsys_card_notices',
   'platform_redsys_cards',
   'platform_renewal_notices',
   'platform_sepa_mandates',

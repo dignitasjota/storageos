@@ -9,6 +9,7 @@ import {
 import {
   buildSepaMandateDocument,
   isSepaMandateExpired,
+  mandateExpiryNotice,
   sepaMandateExpiresOn,
   sepaMandateText,
   type CreatePlatformSepaMandateInput,
@@ -18,7 +19,7 @@ import {
 } from '@storageos/shared';
 
 import { CryptoService } from '../../../common/crypto/crypto.service';
-import { todayInTimezone } from '../../../common/format';
+import { formatDateLong, formatEur, todayInTimezone } from '../../../common/format';
 import {
   parseStoredDocument,
   renderMandateHtml,
@@ -107,6 +108,8 @@ export class PlatformSepaMandateService {
       evidenceRetainedUntil:
         m.evidencePurgeAfter && !m.evidencePurgedAt ? iso(m.evidencePurgeAfter) : null,
       evidencePurgedAt: m.evidencePurgedAt?.toISOString() ?? null,
+      replaced: !!m.replacedById,
+      newAccountRequestedAt: m.newAccountRequestedAt?.toISOString() ?? null,
     };
   }
 
@@ -172,9 +175,30 @@ export class PlatformSepaMandateService {
     });
   }
 
+  /** El adeudo ya anunciado del tenant (si lo hay): importe, fecha y cuenta. */
+  private async pendingDebitInfo(
+    tenantId: string,
+  ): Promise<{ amount: number; collectionDate: string; ibanLast4: string } | null> {
+    const item = await this.admin.platformSepaRemittanceItem.findFirst({
+      where: { tenantId, itemStatus: 'pending', remittance: { status: 'generated' } },
+      include: {
+        remittance: { select: { collectionDate: true } },
+        mandate: { select: { ibanLast4: true } },
+      },
+      orderBy: { id: 'desc' },
+    });
+    return item
+      ? {
+          amount: item.amount / 100,
+          collectionDate: iso(item.remittance.collectionDate),
+          ibanLast4: item.mandate.ibanLast4,
+        }
+      : null;
+  }
+
   /** Lo que muestra el panel del tenant antes de firmar: acreedor, preaviso y sus datos. */
   async terms(tenantId: string): Promise<PlatformSepaMandateTermsDto> {
-    const [c, tenant, pending] = await Promise.all([
+    const [c, tenant, pending, active] = await Promise.all([
       this.creditor(),
       this.admin.tenant.findUnique({
         where: { id: tenantId },
@@ -188,13 +212,20 @@ export class PlatformSepaMandateService {
           country: true,
         },
       }),
-      this.pendingDebits(tenantId),
+      this.pendingDebitInfo(tenantId),
+      this.admin.platformSepaMandate.findFirst({
+        where: { tenantId, status: 'active' },
+        orderBy: { createdAt: 'desc' },
+        select: { newAccountRequestedAt: true },
+      }),
     ]);
     const cancelled = tenant?.status === 'cancelled';
     return {
       available: !!c && !cancelled,
       unavailableReason: cancelled ? 'tenant_cancelled' : !c ? 'disabled' : null,
-      pendingDebit: pending > 0,
+      pendingDebit: !!pending,
+      pendingDebitInfo: pending,
+      newAccountRequestedAt: active?.newAccountRequestedAt?.toISOString() ?? null,
       creditor: c?.creditor ?? null,
       prenoticeDays: c?.prenoticeDays ?? 5,
       debtor: {
@@ -269,27 +300,24 @@ export class PlatformSepaMandateService {
     });
     const text = sepaMandateText(doc);
     const hash = createHash('sha256').update(`${text}\nIBAN: ${input.iban}`).digest('hex');
+    const pendingBefore = await this.pendingDebitInfo(tenantId);
     const { created, replaced } = await this.admin.$transaction(async (tx) => {
       // Una firma a la vez por tenant (dos pestañas o dos personas): sin esto
       // quedaban varios mandatos activos.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`platform-sepa-mandate:${tenantId}`}::text))`;
-      // Con un adeudo ya en una remesa, cambiar de cuenta haría que se cobrara
-      // con un mandato cancelado (devolvible durante 13 meses).
-      const pending = await tx.platformSepaRemittanceItem.count({
-        where: { tenantId, itemStatus: 'pending', remittance: { status: 'generated' } },
+      // Solo un mandato activo por tenant: el anterior queda sustituido. Un
+      // adeudo ya anunciado se cobra todavía con él (se le dice al firmar y
+      // queda en el registro): el mandato anterior apunta al nuevo y la
+      // confirmación de la remesa lo acepta (no queda huérfano).
+      const previous = await tx.platformSepaMandate.findMany({
+        where: { tenantId, status: 'active' },
+        select: { id: true },
       });
-      if (pending > 0) {
-        throw new ConflictException({
-          code: 'mandate_debit_pending',
-          message:
-            'Tienes un cargo ya anunciado por domiciliación. Podrás cambiar de cuenta cuando se cobre.',
-        });
-      }
-      // Solo un mandato activo por tenant: el anterior queda sustituido.
-      const prev = await tx.platformSepaMandate.updateMany({
+      await tx.platformSepaMandate.updateMany({
         where: { tenantId, status: 'active' },
         data: { status: 'cancelled', cancelledAt: now, cancelledBy: 'tenant' },
       });
+      const prev = { count: previous.length };
       const row = await tx.platformSepaMandate.create({
         data: {
           tenantId,
@@ -322,6 +350,12 @@ export class PlatformSepaMandateService {
           signedAtTs: now,
         },
       });
+      if (previous.length > 0) {
+        await tx.platformSepaMandate.updateMany({
+          where: { id: { in: previous.map((p) => p.id) } },
+          data: { replacedById: row.id },
+        });
+      }
       return { created: row, replaced: prev.count > 0 };
     });
     // En prueba o en solo lectura, firmar es elegir cómo pagar: la cuota pasa a
@@ -351,11 +385,36 @@ export class PlatformSepaMandateService {
         reference,
         ibanLast4: created.ibanLast4,
         billingModeChangedToSepa: switched.count > 0,
+        // El cargo ya anunciado se cobra en la cuenta anterior (lo vio al firmar).
+        ...(replaced && pendingBefore
+          ? {
+              pendingDebitStaysOnPreviousAccount: {
+                amount: pendingBefore.amount,
+                collectionDate: pendingBefore.collectionDate,
+                ibanLast4: pendingBefore.ibanLast4,
+              },
+            }
+          : {}),
       },
       ipAddress: meta.ipAddress ?? null,
       userAgent: meta.userAgent ?? null,
     });
     const notDomiciled = sub?.billingMode !== 'sepa';
+    if (replaced) {
+      await this.debits.noticeTenant(
+        tenantId,
+        `Domiciliación cambiada a la cuenta terminada en ${created.ibanLast4}`,
+        [
+          `Hemos recibido la nueva orden de domiciliación de tu suscripción a TrasterOS: los próximos cargos irán a la cuenta terminada en ${created.ibanLast4}.`,
+          ...(pendingBefore
+            ? [
+                `El cargo de ${formatEur(pendingBefore.amount)} del ${formatDateLong(new Date(`${pendingBefore.collectionDate}T12:00:00Z`))} ya estaba anunciado y se cobrará todavía en la cuenta terminada en ${pendingBefore.ibanLast4}.`,
+              ]
+            : []),
+          'Si no has hecho tú este cambio, escríbenos desde Soporte en tu panel.',
+        ],
+      );
+    }
     await this.admin.superAdminNotification
       .create({
         data: {
@@ -554,6 +613,108 @@ export class PlatformSepaMandateService {
   }
 
   /**
+   * El super admin pide al tenant que firme la domiciliación con otra cuenta
+   * (la suya se cerró, el banco devuelve los adeudos…): correo al tenant con
+   * el enlace a Configuración → Suscripción y aviso en su panel. La fecha queda
+   * en el mandato vigente.
+   */
+  async requestNewAccount(
+    tenantId: string,
+    message?: string,
+  ): Promise<{ recipients: number; requestedAt: string }> {
+    const mandate = await this.admin.platformSepaMandate.findFirst({
+      where: { tenantId, status: { in: ['active', 'expired', 'cancelled'] } },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, ibanLast4: true, status: true },
+    });
+    if (!mandate) {
+      throw new NotFoundException({
+        code: 'mandate_not_found',
+        message: 'Este tenant no tiene ningún mandato SEPA',
+      });
+    }
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { status: true, deletedAt: true },
+    });
+    if (!tenant || tenant.deletedAt || tenant.status === 'cancelled') {
+      throw new BadRequestException({
+        code: 'tenant_cancelled',
+        message: 'El tenant está dado de baja: no se le pide una cuenta nueva.',
+      });
+    }
+    const now = new Date();
+    await this.admin.platformSepaMandate.update({
+      where: { id: mandate.id },
+      data: { newAccountRequestedAt: now },
+    });
+    const base = (process.env.WEB_BASE_URL ?? '').replace(/\/+$/, '');
+    const recipients = await this.debits.noticeTenant(
+      tenantId,
+      'Necesitamos que domicilies tu suscripción en otra cuenta',
+      [
+        `No podemos seguir cobrando tu suscripción a TrasterOS en la cuenta terminada en ${mandate.ibanLast4}.`,
+        ...(message ? [message] : []),
+        `Firma la orden de domiciliación con tu cuenta nueva en Configuración → Suscripción → «Cambiar de cuenta»${base ? `: ${base}/settings/saas-billing` : '.'}`,
+        'Si tienes cualquier duda, escríbenos desde Soporte en tu panel.',
+      ],
+    );
+    return { recipients, requestedAt: now.toISOString() };
+  }
+
+  /**
+   * Aviso 60 días antes de que caduque un mandato sin cobros (36 meses sin
+   * adeudos): al tenant (correo) y al super admin (campana y móvil), una vez
+   * por fecha de caducidad. Lo hace la tarea diaria.
+   */
+  async notifyExpiringMandates(now = new Date()): Promise<number> {
+    const today = iso(todayInTimezone('Europe/Madrid', now));
+    const rows = await this.admin.platformSepaMandate.findMany({
+      where: {
+        status: 'active',
+        signatureStatus: { in: ['signed', 'external'] },
+        tenant: { deletedAt: null, status: { not: 'cancelled' } },
+      },
+      include: { tenant: { select: { name: true } } },
+    });
+    let notified = 0;
+    for (const m of rows) {
+      const n = mandateExpiryNotice(
+        m.lastCollectedAt ? iso(m.lastCollectedAt) : null,
+        iso(m.signedAt),
+        today,
+      );
+      if (!n.due) continue;
+      const expiresOn = new Date(`${n.expiresOn}T00:00:00Z`);
+      const { count } = await this.admin.platformSepaMandate.updateMany({
+        where: {
+          id: m.id,
+          OR: [{ expiryNotifiedFor: null }, { expiryNotifiedFor: { not: expiresOn } }],
+        },
+        data: { expiryNotifiedFor: expiresOn },
+      });
+      if (count === 0) continue;
+      notified++;
+      const date = formatDateLong(new Date(`${n.expiresOn}T12:00:00Z`));
+      await this.debits.noticeTenant(m.tenantId, `Tu orden de domiciliación caduca el ${date}`, [
+        `La orden de domiciliación de tu suscripción a TrasterOS (cuenta terminada en ${m.ibanLast4}) caduca el ${date}: un mandato SEPA deja de valer tras 36 meses sin ningún cargo.`,
+        'Si quieres seguir pagando por domiciliación, no tienes que hacer nada si antes se te cobra alguna cuota; si no, vuelve a firmarla en Configuración → Suscripción.',
+      ]);
+      await this.admin.superAdminNotification
+        .create({
+          data: {
+            type: 'platform_sepa.mandate_expiring',
+            title: `${m.tenant.name}: su mandato SEPA caduca el ${date}`,
+            body: `Lleva casi 36 meses sin adeudos (cuenta terminada en ${m.ibanLast4}). Si se le va a domiciliar, preséntale un adeudo antes o pídele que firme otra orden.`,
+            link: `/admin/platform-sepa?filter=expiring`,
+          },
+        })
+        .catch(() => undefined);
+    }
+    return notified;
+  }
+
+  /**
    * Lista de mandatos de la pantalla «Cuenta SEPA»: el vigente de cada tenant
    * (o el último, si no tiene ninguno activo), con su modo de cobro.
    */
@@ -572,12 +733,20 @@ export class PlatformSepaMandateService {
         },
       },
     });
-    const pending = await this.admin.platformSepaRemittanceItem.groupBy({
-      by: ['tenantId'],
+    const pending = await this.admin.platformSepaRemittanceItem.findMany({
       where: { itemStatus: 'pending', remittance: { status: 'generated' } },
-      _count: { _all: true },
+      select: {
+        tenantId: true,
+        amount: true,
+        remittanceId: true,
+        remittance: { select: { collectionDate: true } },
+      },
     });
+    const pendingByTenant = new Map(pending.map((p) => [p.tenantId, p]));
     const pendingTenants = new Set(pending.map((p) => p.tenantId));
+    const countByTenant = new Map<string, number>();
+    for (const r of rows) countByTenant.set(r.tenantId, (countByTenant.get(r.tenantId) ?? 0) + 1);
+    const today = iso(todayInTimezone('Europe/Madrid'));
     const seen = new Set<string>();
     const out: PlatformSepaMandateRowDto[] = [];
     // El activo de cada tenant primero; si no tiene, el más reciente.
@@ -602,7 +771,25 @@ export class PlatformSepaMandateService {
           dto.signatureStatus !== 'pending' &&
           mode !== 'sepa',
         pendingDebit: pendingTenants.has(r.tenantId),
+        pendingDebitInfo: (() => {
+          const p = pendingByTenant.get(r.tenantId);
+          return p
+            ? {
+                amount: p.amount / 100,
+                collectionDate: iso(p.remittance.collectionDate),
+                remittanceId: p.remittanceId,
+              }
+            : null;
+        })(),
         excludedFromRemittances: !!r.tenant.subscription?.sepaExcludedAt,
+        expiresInDays:
+          dto.status === 'active'
+            ? (() => {
+                const n = mandateExpiryNotice(dto.lastCollectedAt, dto.signedAt, today);
+                return n.daysLeft <= 60 ? n.daysLeft : null;
+              })()
+            : null,
+        mandateCount: countByTenant.get(r.tenantId) ?? 1,
       });
     }
     return out.sort((a, b) => a.tenantName.localeCompare(b.tenantName, 'es'));

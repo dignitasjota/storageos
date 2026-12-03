@@ -35,6 +35,7 @@ export const ADMIN_TODAY_SECTION_LABELS: Record<string, string> = {
   done: 'lo hecho hoy',
   paymentFailures: 'cobros rechazados',
   redsysUnanswered: 'cobros con tarjeta sin respuesta',
+  sepaRemittances: 'remesas SEPA sin confirmar',
   inactivePaying: 'clientes que han dejado de entrar',
   monthly: 'cuotas de los tenants',
   responseTargets: 'plazos de respuesta',
@@ -65,6 +66,7 @@ export type AdminTodayUrgencySource = Pick<
   | 'assignedLeads'
   | 'paymentFailures'
   | 'redsysUnanswered'
+  | 'sepaRemittances'
   | 'leadFollowupsDue'
   | 'staleLeads'
   | 'domainsReady'
@@ -115,6 +117,7 @@ export function adminTodayUrgentCounts(
     (options.mine ? d.assignedLeads.length : 0) +
     d.paymentFailures.length +
     d.redsysUnanswered.length +
+    d.sepaRemittances.filter((r) => r.state !== 'waiting').length +
     d.leadFollowupsDue.length +
     d.staleLeads.filter((l) => l.highValue).length +
     d.domainsReady.length +
@@ -188,6 +191,16 @@ export function adminTodayVisitItems(d: AdminTodayDto): AdminTodayVisitSnapshotI
       `${tenant(r.tenantId)}?tab=payments`,
     ),
   );
+  d.sepaRemittances
+    .filter((r) => r.state !== 'waiting')
+    .forEach((r) =>
+      add(
+        'sepaRemittances',
+        `sepa_remittance:${r.id}:${r.state}`,
+        r.name,
+        `/admin/platform-sepa/remittances?id=${r.id}`,
+      ),
+    );
   d.manualRenewalsDue.forEach((r) =>
     add(
       'manualRenewalsDue',

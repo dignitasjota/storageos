@@ -4,6 +4,7 @@ import { Cron } from '@nestjs/schedule';
 import { claimDailyCronRun } from '../../../common/cron-claim';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 
+import { PlatformRedsysCardNoticesService } from './platform-redsys-card-notices.service';
 import { AUTO_CHARGE_TIMEZONE, PlatformRedsysService } from './platform-redsys.service';
 
 /**
@@ -20,6 +21,7 @@ export class PlatformRedsysCron {
   constructor(
     private readonly admin: PrismaAdminService,
     private readonly redsys: PlatformRedsysService,
+    private readonly cardNotices: PlatformRedsysCardNoticesService,
   ) {}
 
   // La hora debe coincidir con `AUTO_CHARGE_CRON_HOUR` (el calendario la usa).
@@ -56,6 +58,26 @@ export class PlatformRedsysCron {
       }
     } catch (err) {
       this.logger.error(`Revisión del TPV Redsys falló: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Cada mañana: avisa a los tenants cuya tarjeta guardada caduca en los
+   * próximos 30 días (o ya caducó), una vez por tarjeta y hito. Con varias
+   * réplicas solo una lo ejecuta (y cada aviso se reserva por tenant).
+   */
+  @Cron('30 9 * * *', { name: 'platform-redsys.card-expiry', timeZone: AUTO_CHARGE_TIMEZONE })
+  async cardExpiry(): Promise<void> {
+    try {
+      if (!(await claimDailyCronRun(this.admin, 'platform-redsys.card-expiry'))) return;
+      const res = await this.cardNotices.runExpiryNotices();
+      if (res.expiring || res.expired) {
+        this.logger.log(
+          `Avisos de caducidad de tarjeta: ${res.expiring} por caducar, ${res.expired} caducadas`,
+        );
+      }
+    } catch (err) {
+      this.logger.error(`Avisos de caducidad de tarjeta fallaron: ${(err as Error).message}`);
     }
   }
 }

@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@storageos/database';
-import { platformLeadName } from '@storageos/shared';
+import { platformLeadName, sepaUploadDeadline } from '@storageos/shared';
 
 import { todayInTimezone, zonedDayStart } from '../../common/format';
 import { loadMrrContext, mrrFor, MRR_SUBSCRIPTION_SELECT } from '../../common/saas-metrics';
@@ -9,6 +9,7 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import type { TodayFingerprint } from './today-fingerprint';
 import type {
+  AdminTodaySepaRemittanceDto,
   AdminAtRiskTenantDto,
   AdminTenantIssueCountDto,
   AdminTodayActivationDto,
@@ -332,6 +333,44 @@ export class AdminTodayExtrasService {
       createdAt: r.createdAt.toISOString(),
       hours: Math.floor((now.getTime() - r.createdAt.getTime()) / 3_600_000),
     }));
+  }
+
+  /**
+   * Remesas SEPA de la plataforma preparadas y sin confirmar que piden algo
+   * hoy: subir el fichero al banco (último día o pasado, sin descargar) o
+   * confirmarla (el cargo ya llegó). Las descargadas que esperan al cargo salen
+   * como «esperando», sin contar como urgentes.
+   */
+  async sepaRemittances(now = new Date()): Promise<AdminTodaySepaRemittanceDto[]> {
+    const today = todayInTimezone('Europe/Madrid', now).toISOString().slice(0, 10);
+    const rows = await this.admin.platformSepaRemittance.findMany({
+      where: { status: 'generated' },
+      omit: { xml: true },
+      orderBy: { collectionDate: 'asc' },
+      take: 20,
+    });
+    return rows.map((r) => {
+      const collectionDate = r.collectionDate.toISOString().slice(0, 10);
+      const uploadDeadline = sepaUploadDeadline(collectionDate);
+      const downloaded = !!r.fileDownloadedAt;
+      const state: AdminTodaySepaRemittanceDto['state'] =
+        today >= collectionDate
+          ? 'confirm'
+          : !downloaded && today >= uploadDeadline
+            ? 'upload'
+            : 'waiting';
+      return {
+        id: r.id,
+        name: r.name,
+        collectionDate,
+        uploadDeadline,
+        itemCount: r.itemCount,
+        total: r.totalAmount / 100,
+        downloaded,
+        automatic: r.createdBySuperAdminId === null,
+        state,
+      };
+    });
   }
 
   /**

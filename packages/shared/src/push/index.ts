@@ -111,6 +111,8 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'platform_sepa.mandate_cancelled': 'Un tenant ha cancelado su domiciliación SEPA',
   'platform_sepa.cancel_voided': 'Un cobro SEPA anula una baja programada',
   'platform_sepa.creditor_changed': 'Ha cambiado la cuenta de cobro SEPA de la plataforma',
+  'platform_sepa.upload_reminder': 'Último día para subir una remesa SEPA al banco',
+  'platform_sepa.mandate_expiring': 'Un mandato SEPA sin cobros caduca pronto',
   'platform_redsys.charge_unanswered': 'Un cobro con tarjeta lleva 48 h sin respuesta del banco',
   'platform_redsys.payment_unapplied': 'Un pago con tarjeta cobrado no se ha podido registrar',
   'platform_redsys.notification_review': 'Un aviso del TPV necesita revisión',

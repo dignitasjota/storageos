@@ -4,13 +4,15 @@ import { Cron } from '@nestjs/schedule';
 import { claimDailyCronRun } from '../../../common/cron-claim';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 
+import { PlatformSepaMandateService } from './platform-sepa-mandate.service';
 import { PlatformSepaRemittanceService } from './platform-sepa-remittance.service';
 import { PlatformSepaRetentionService } from './platform-sepa-retention.service';
 
 /**
  * Cada mañana (07:30, hora de España): caduca los mandatos de 36 meses sin
  * adeudos, salda las cuotas de 0 € (cupón), prepara la remesa sola si está
- * activado y avisa de las remesas sin confirmar. Ligero y sin BullMQ: corre en
+ * activado (los días elegidos), recuerda el último día para subirla al banco,
+ * avisa de las remesas sin confirmar y de los mandatos que caducan en 60 días. Ligero y sin BullMQ: corre en
  * el API, como el escalado.
  */
 @Injectable()
@@ -21,6 +23,7 @@ export class PlatformSepaAutoCron {
     private readonly remittances: PlatformSepaRemittanceService,
     private readonly admin: PrismaAdminService,
     private readonly retention: PlatformSepaRetentionService,
+    private readonly mandates: PlatformSepaMandateService,
   ) {}
 
   @Cron('30 7 * * *', { name: 'platform-sepa.auto-prepare', timeZone: 'Europe/Madrid' })
@@ -30,6 +33,12 @@ export class PlatformSepaAutoCron {
       await this.remittances.autoPrepare();
     } catch (err) {
       this.logger.error(`Remesa automática falló: ${(err as Error).message}`);
+    }
+    try {
+      // Mandatos sin cobros que caducan en 60 días: aviso al tenant y al admin.
+      await this.mandates.notifyExpiringMandates();
+    } catch (err) {
+      this.logger.error(`Aviso de caducidad de mandatos falló: ${(err as Error).message}`);
     }
   }
 

@@ -4443,3 +4443,33 @@ En el Proxy Host de **`api.trasteros.pro`**, el cuerpo de la petición debe admi
 4. Firmar un mandato o un contrato con una firma dibujada grande desde un móvil: entra sin error.
 5. Al día siguiente, en «Sistema y colas», que `platform-sepa.evidence-purge` y `platform-redsys.watch` han corrido.
 6. `docker stats`: sin Chrome colgando un minuto después de generar PDF; «Update the stack» para el API en segundos.
+
+## 246. Cuenta SEPA, Remesas SEPA y TPV Redsys del panel admin: mejoras
+
+Siete mejoras de la revisión (va después de los arreglos del §245): resultado del banco por adeudo, lista de mandatos y «Cambiar de cuenta» / «Próximo adeudo» del tenant, remesa automática por días, «No incluidos y por qué», «Probar TPV», actividad del TPV y avisos al tenant del cobro automático con tarjeta. **Dos migraciones** (se aplican solas), **sin variables nuevas**. Redesplegar **api, worker y web juntos** (cliente Prisma, tipos de aviso push y `AdminTodayDto`).
+
+### Migraciones
+
+- **`20270503100000_platform_sepa_improvements`**: `platform_sepa_remittance_items.return_code`; `platform_sepa_remittances.bank_response_at`, `file_downloaded_at`, `upload_reminded_at`; `platform_sepa_settings.auto_prepare_days` (INTEGER[], vacío = cada día, como antes); `platform_sepa_mandates.replaced_by_id`, `expiry_notified_for`, `new_account_requested_at`. Sin tablas nuevas.
+- **`20270503110000_platform_redsys_improvements`**: `platform_redsys_settings.last_notification_at` / `last_notification_order` / `last_notification_result` y `card_notices_enabled` (**true**); `platform_redsys_orders.notified_at` e índice `(created_at DESC, order)`; tabla global nueva `platform_redsys_card_notices` **con REVOKE** para el rol de la app.
+
+### Tareas programadas
+
+- **`platform-redsys.card-expiry`** (nueva), cada día a las **09:30 de España**, en el API (reservada por día): avisa por correo a los tenants en cobro automático cuya tarjeta guardada caduca en 30 días o ha caducado (hasta 60 días después), una vez por tarjeta y hito.
+- **`platform-sepa.auto-prepare`** (07:30, ya existía) hace además: el **aviso de caducidad del mandato** (60 días antes de que caduque, a los 36 meses sin cobros: correo al tenant y aviso `platform_sepa.mandate_expiring` al super admin, una vez por fecha de caducidad) y la **remesa automática por días**: si en «Cuenta SEPA» se eligen días del mes (por ejemplo 1 y 15), solo prepara la remesa esos días y solo con las cuotas que vencen como tarde el día del cargo; al prepararla avisa (campana, móvil y correo a los emails de «Alertas al admin») con la **fecha límite para subir el fichero al banco** y, el último día, si el fichero no se ha descargado, recuerda una vez (`platform_sepa.upload_reminder`). Sin días elegidos, cada día como hasta ahora.
+
+### Antes de desplegar
+
+- **Avisos de la tarjeta encendidos por defecto**: el primer día, a las 09:30, avisarán **de golpe** a todos los tenants en cobro automático con la tarjeta caducando en 30 días o caducada en los últimos 60. Si se prefiere estrenarlo apagado, apagarlo en **Cobros → Recordatorios de impago → «Avisos del cobro automático con tarjeta»** justo después de desplegar y antes de las 09:30 (también el aviso del primer rechazo de cada cuota sale con este interruptor).
+- **Nginx Proxy Manager**: las rutas que reciben el **fichero de respuesta del banco** (pain.002: `POST /admin/platform-sepa/remittances/bank-response[/preview]` y `POST /sepa/remittances/bank-response` de los tenants) admiten hasta **6 MB**. En el Proxy Host de **`api.trasteros.pro`**, el cuerpo debe admitir 6 MB (`client_max_body_size 6m;` en «Advanced»; el §245 pedía 1 MB para las firmas: subirlo a 6 MB cubre los dos).
+- Para recibir por correo el aviso de la remesa automática, tener al menos un email en **Alertas al admin**; sin ninguno solo llegan la campana y el móvil.
+
+### Comprobar tras desplegar
+
+1. **TPV Redsys → Actividad**: se ven los tenants en cobro automático con su tarjeta y caducidad, los pedidos con filtros y el último aviso del banco. En **Configuración**, «Probar TPV» con los datos guardados responde «datos correctos» (es una devolución de 0,01 € de un pedido que no existe: no mueve dinero).
+2. **Cuenta SEPA**: elegir los días del mes de la remesa automática (si se quieren lotes) y ver «Próxima: …»; la lista de mandatos con «Historial» y «Pedir cuenta nueva».
+3. **Remesas SEPA → Nueva remesa**: la vista previa enseña «No incluidos y por qué» y el desglose de cada adeudo, sin generar nada.
+4. Con la primera respuesta real de **BBVA net cash** (pain.002 de rechazos o de devoluciones): cargarla en «Respuesta del banco», revisar la vista previa y aplicar. Comprobar antes con un fichero real que reconoce los adeudos (por el `OrgnlMsgId` y los EndToEndId).
+5. **«Hoy» del super admin**: la tarjeta «Remesas SEPA sin confirmar» aparece con una remesa preparada.
+6. En un tenant domiciliado, **Configuración → Suscripción** enseña «Próximo adeudo» (fecha, importe y desglose) y «Cambiar de cuenta».
+7. Al día siguiente, en «Sistema y colas», que `platform-redsys.card-expiry` ha corrido; en Recordatorios de impago, la lista de los últimos avisos de tarjeta.

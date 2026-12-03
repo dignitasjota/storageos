@@ -11,6 +11,7 @@ import type {
   PlatformInvoiceDto,
   PlatformSepaMandateDto,
   PlatformSepaMandateTermsDto,
+  PlatformSepaNextDebitDto,
   SelfAssignAddonInput,
   SubscriptionPlanDto,
   TenantBillingDetailsDto,
@@ -193,6 +194,19 @@ export function useSaasSepaMandateTerms(enabled = true) {
     queryKey: [...sepaMandateKey, 'terms'],
     queryFn: () =>
       apiFetch<PlatformSepaMandateTermsDto>('/settings/saas-billing/sepa-mandate/terms'),
+    enabled,
+  });
+}
+
+/** Próximo adeudo de la domiciliación (fecha, importe y desglose). */
+export function useSaasSepaNextDebit(enabled = true) {
+  return useQuery({
+    queryKey: [...sepaMandateKey, 'next-debit'],
+    queryFn: () =>
+      apiFetch<{ nextDebit: PlatformSepaNextDebitDto | null }>(
+        '/settings/saas-billing/sepa-mandate/next-debit',
+      ),
+    select: (r) => r.nextDebit,
     enabled,
   });
 }

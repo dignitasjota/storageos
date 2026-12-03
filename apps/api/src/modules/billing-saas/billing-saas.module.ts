@@ -8,6 +8,7 @@ import { AuthModule } from '../auth/auth.module';
 import { EmailModule } from '../email/email.module';
 import { FilesModule } from '../files/files.module';
 import { PaymentsModule } from '../payments/payments.module';
+import { RedsysCoreModule } from '../payments/redsys/redsys-core.module';
 
 import { AccountantExportService } from './accountant-export.service';
 import { AdminCatalogController } from './admin-catalog.controller';
@@ -31,6 +32,8 @@ import { PlatformInvoicesService } from './platform-invoices.service';
 import { PlatformOwnTenantInvoicingService } from './platform-own-tenant-invoicing.service';
 import { PlatformPaymentPromisesController } from './platform-payment-promises.controller';
 import { PlatformPaymentPromisesService } from './platform-payment-promises.service';
+import { PlatformRedsysActivityService } from './platform-redsys/platform-redsys-activity.service';
+import { PlatformRedsysCardNoticesService } from './platform-redsys/platform-redsys-card-notices.service';
 import {
   PlatformRedsysController,
   PlatformRedsysWebhookController,
@@ -89,6 +92,8 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     JwtModule.register({}),
     EmailModule,
     FilesModule,
+    // «Probar TPV» del TPV de la plataforma (la misma prueba que el Redsys de los tenants).
+    RedsysCoreModule,
   ],
   controllers: [
     AdminCatalogController,
@@ -137,6 +142,8 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     SepaMandatePdfService,
     PlatformSepaRemittanceService,
     PlatformRedsysService,
+    PlatformRedsysActivityService,
+    PlatformRedsysCardNoticesService,
     PlatformRedsysCron,
     AdminGuard,
     // Auditoría del super admin sobre el catálogo de add-ons/planes. Solo

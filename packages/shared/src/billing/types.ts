@@ -470,6 +470,8 @@ export interface RedsysSettingsDto {
    * (para avisar antes de apagar el TPV o el pago por referencia).
    */
   autoChargeTenants?: number;
+  /** Cuáles (los 30 primeros por nombre), para avisar antes de guardar. */
+  autoChargeTenantList?: { id: string; name: string }[];
 }
 
 /**
