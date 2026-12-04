@@ -193,10 +193,19 @@ export function TenantAccountCard({ tenantId }: { tenantId: string }) {
                       {c.lines[0]?.label}{' '}
                       <span className="text-xs text-muted-foreground">· {day(c.date)}</span>
                       {c.overduePeriods ? (
-                        <span className="block text-xs text-destructive">
-                          {c.overduePeriods} {c.overduePeriods === 1 ? 'mes' : 'meses'} sin cobrar (
-                          {eur(c.overdueAmount ?? 0)})
-                        </span>
+                        // El mes que vence hoy aún no es un impago: se cobra hoy.
+                        c.overduePeriods === 1 &&
+                        c.overdueSince &&
+                        Date.now() - new Date(c.overdueSince).getTime() < 86_400_000 ? (
+                          <span className="block text-xs text-muted-foreground">
+                            Se cobra hoy ({eur(c.overdueAmount ?? 0)})
+                          </span>
+                        ) : (
+                          <span className="block text-xs text-destructive">
+                            {c.overduePeriods} {c.overduePeriods === 1 ? 'mes' : 'meses'} sin cobrar
+                            ({eur(c.overdueAmount ?? 0)})
+                          </span>
+                        )
                       ) : null}
                     </span>
                     <span className="tabular-nums">{eur(c.total)}</span>

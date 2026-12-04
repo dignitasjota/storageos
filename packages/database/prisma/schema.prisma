@@ -8806,6 +8806,9 @@ model TenantSubscriptionAddon {
   billingMode              String    @default("manual") @map("billing_mode")
   /// Id del subscription item de Stripe si billingMode='stripe'.
   stripeSubscriptionItemId String?   @map("stripe_subscription_item_id")
+  /// Cancelado con meses sin pagar: la fila sigue (suspendida, con la deuda
+  /// congelada hasta `suspendedAt`) hasta que se cobre o se condone.
+  cancelledAt              DateTime? @map("cancelled_at") @db.Timestamptz(6)
   createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   tenant Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)

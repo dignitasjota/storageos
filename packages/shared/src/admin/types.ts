@@ -1615,12 +1615,26 @@ export interface TenantAddonDto {
   isSystem: boolean;
   /** Próximo cobro a mano (null si va con la cuota, por Stripe o suspendido). */
   nextChargeAt?: string | null;
+  /**
+   * Cancelado con meses sin pagar: la fila sigue (suspendida) con la deuda
+   * hasta que se cobre o se condone.
+   */
+  cancelled?: boolean;
+  /** Lo que debe de este extra ahora (meses vencidos sin cobrar; 0 si nada). */
+  pendingAmount?: number;
+  /** Meses que debe (0 si nada). */
+  pendingPeriods?: number;
 }
 
 /** Resumen de la facturación efectiva del tenant (plan + add-ons). */
 export interface TenantBillingSummaryDto {
   planName: string | null;
   planSlug: string | null;
+  /**
+   * Funciones que ya tiene sin pagar un extra (las de su plan y lo que traen
+   * consigo el plan y sus extras): un extra de estas no se ofrece ni se asigna.
+   */
+  includedFeatures?: string[];
   planMonthly: number;
   addons: TenantAddonDto[];
   addonsMonthly: number;
@@ -1650,6 +1664,15 @@ export interface TenantSelfAddonsDto {
   billingExempt: boolean;
   /** Extras en prueba gratis, con su fin (para contratarlos antes de perderlos). */
   trials: { addonId: string; expiresAt: string }[];
+  /** Extras de los que ya tuvo la prueba gratis (no se ofrece otra). */
+  triedAddonIds?: string[];
+  /**
+   * Cómo se cobran sus extras: `with_plan` (en el cargo de la cuota: SEPA,
+   * tarjeta guardada o Stripe) o `separately` (aparte, a mano).
+   */
+  addonCharging?: 'with_plan' | 'separately';
+  /** Puede contratar (no está en solo lectura ni suspendido). */
+  canContract?: boolean;
 }
 
 /** Un add-on cuyo cobro manual toca (bandeja «Hoy» del super admin). */

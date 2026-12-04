@@ -275,7 +275,7 @@ export class SalesCommissionsService {
         }),
         this.admin.salesAddonClaim.findMany({
           where: { tenantId: { in: ids } },
-          select: { tenantAddonId: true },
+          select: { tenantAddonId: true, tenantId: true, addonId: true },
         }),
         this.firstPaidByTenant(ids),
         this.admin.salesAssignment.findMany({
@@ -283,8 +283,13 @@ export class SalesCommissionsService {
           select: { tenantId: true, startedAt: true },
         }),
       ]);
+      // Una reclamación por extra y cliente: cancelarlo y volver a contratarlo
+      // (fila nueva) no genera otra.
       const seen = new Set(claimed.map((c) => c.tenantAddonId));
-      const assigned = all.filter((ta) => !seen.has(ta.id));
+      const seenAddon = new Set(claimed.map((c) => `${c.tenantId}:${c.addonId}`));
+      const assigned = all.filter(
+        (ta) => !seen.has(ta.id) && !seenAddon.has(`${ta.tenantId}:${ta.addonId}`),
+      );
       if (assigned.length === 0) continue;
       const assignedSince = new Map(openAssignments.map((a) => [a.tenantId!, a.startedAt]));
       const tenantById = new Map(chunk.map((t) => [t.id, t]));

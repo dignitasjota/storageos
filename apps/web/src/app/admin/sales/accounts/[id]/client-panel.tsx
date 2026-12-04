@@ -155,8 +155,13 @@ export function AddonOfferDialog({
   const client = account.client!;
   const catalog = useSalesCatalog();
   const offer = useSalesAddonOffer(client.tenantId);
-  const owned = new Set(client.addons.filter((a) => !a.suspended).map((a) => a.addonId));
-  const addons = (catalog.data?.addons ?? []).filter((a) => !owned.has(a.id));
+  // También los suspendidos (primero se cobran) y solo los que admite su plan.
+  const owned = new Set(client.addons.map((a) => a.addonId));
+  const addons = (catalog.data?.addons ?? []).filter(
+    (a) =>
+      !owned.has(a.id) &&
+      (a.planSlugs.length === 0 || (!!client.planSlug && a.planSlugs.includes(client.planSlug))),
+  );
   const [addonId, setAddonId] = useState(initialAddonId ?? '');
   const [message, setMessage] = useState('');
   const [trial, setTrial] = useState(false);
@@ -345,11 +350,17 @@ function ApprovalDialog({ client, onClose }: { client: Sheet; onClose: () => voi
                     <SelectValue placeholder="Elige un extra" />
                   </SelectTrigger>
                   <SelectContent>
-                    {(catalog.data?.addons ?? []).map((a) => (
-                      <SelectItem key={a.id} value={a.id}>
-                        {a.name} · {formatEur(a.priceMonthly)}/mes
-                      </SelectItem>
-                    ))}
+                    {(catalog.data?.addons ?? [])
+                      .filter(
+                        (a) =>
+                          a.planSlugs.length === 0 ||
+                          (!!client.planSlug && a.planSlugs.includes(client.planSlug)),
+                      )
+                      .map((a) => (
+                        <SelectItem key={a.id} value={a.id}>
+                          {a.name} · {formatEur(a.priceMonthly)}/mes
+                        </SelectItem>
+                      ))}
                   </SelectContent>
                 </Select>
               </Field>

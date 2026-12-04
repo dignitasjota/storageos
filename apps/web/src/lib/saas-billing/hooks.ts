@@ -23,6 +23,7 @@ import type {
   RedsysPayMethod,
   RedsysRedirectDto,
   TenantRedsysPaymentOptionsDto,
+  SelfAddonTrialResultDto,
 } from '@storageos/shared';
 
 /**
@@ -207,6 +208,8 @@ export function useContractAddon() {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['saas-billing', 'addons'] });
+      // El importe de «Pagar con tarjeta o Bizum» lleva los extras.
+      void qc.invalidateQueries({ queryKey: ['saas-billing', 'redsys'] });
       void qc.invalidateQueries({ queryKey: ['auth', 'me'] }); // features pueden cambiar
     },
   });
@@ -221,6 +224,22 @@ export function useCancelAddon() {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['saas-billing', 'addons'] });
+      void qc.invalidateQueries({ queryKey: ['saas-billing', 'redsys'] });
+      void qc.invalidateQueries({ queryKey: ['auth', 'me'] });
+    },
+  });
+}
+
+/** Prueba gratis de un extra desde Suscripción (una por extra y negocio). */
+export function useSelfAddonTrial() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (addonId: string) =>
+      apiFetch<SelfAddonTrialResultDto>(`/settings/saas-billing/addons/${addonId}/trial`, {
+        method: 'POST',
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['saas-billing'] });
       void qc.invalidateQueries({ queryKey: ['auth', 'me'] });
     },
   });

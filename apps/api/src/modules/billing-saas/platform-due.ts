@@ -159,6 +159,8 @@ export interface DueAddonInput {
   billingMode: string | null;
   nextChargeAt: Date | null;
   suspendedAt: Date | null;
+  /** Cancelado con meses sin pagar (la fila sigue hasta que se cobre o se condone). */
+  cancelledAt?: Date | null;
   /** Extra de la plataforma (trasteros de más): va siempre con la cuota. */
   isSystem: boolean;
 }
@@ -340,6 +342,13 @@ export interface AddonDue {
   nextChargeAt: Date | null;
   /** Meses vencidos sin cobrar (null si está al día). */
   overdue: { since: Date; days: number; periods: number; amount: number } | null;
+  /**
+   * Suspendido (o cancelado con deuda): su deuda se congeló el día de la
+   * suspensión y no sigue sumando; no tiene próximos cobros.
+   */
+  frozen?: boolean;
+  /** Cancelado con meses sin pagar (decisión 9). */
+  cancelled?: boolean;
 }
 
 export interface SubscriptionDue {
@@ -656,35 +665,43 @@ export function computeSubscriptionDue(
   }
 
   // ---- extras que se cobran aparte (pago a mano)
+  // Un extra suspendido o cancelado con meses sin pagar conserva su deuda
+  // (decisión 9): se congela el día de la suspensión y sigue en Cobros
+  // pendientes y en el estado de cuenta hasta que se cobre o se condone. En
+  // SEPA y Redsys los extras van en la cuota y solo salen aquí con esa deuda.
   const addons: AddonDue[] = [];
-  if (method !== 'sepa' && method !== 'redsys') {
-    for (const a of input.addons) {
-      if (a.suspendedAt || a.isSystem || a.billingMode === 'stripe') continue;
-      const monthly = amountToCharge(Number(a.priceMonthly) * a.quantity, pricing);
-      let addonOverdue: AddonDue['overdue'] = null;
-      if (charging && a.nextChargeAt && monthly > 0) {
-        // Un extra contratado en la prueba no se cobra hasta que paga el plan.
-        const trialEnd = input.tenant.trialEndedAt;
-        const since =
-          trialEnd && a.nextChargeAt.getTime() < trialEnd.getTime() ? trialEnd : a.nextChargeAt;
-        if (since.getTime() <= now.getTime()) {
-          const periods = periodsOwed(since, now, 1, false);
-          addonOverdue = {
-            since,
-            days: Math.max(0, Math.floor((now.getTime() - since.getTime()) / DAY_MS)),
-            periods,
-            amount: round2c(monthly * periods),
-          };
-        }
+  const separately = method !== 'sepa' && method !== 'redsys';
+  for (const a of input.addons) {
+    if (a.isSystem || a.billingMode === 'stripe') continue;
+    const frozenAt = a.suspendedAt;
+    if (!separately && !frozenAt) continue;
+    const monthly = amountToCharge(Number(a.priceMonthly) * a.quantity, pricing);
+    let addonOverdue: AddonDue['overdue'] = null;
+    if ((charging || frozenAt) && a.nextChargeAt && monthly > 0) {
+      // Un extra contratado en la prueba no se cobra hasta que paga el plan.
+      const trialEnd = input.tenant.trialEndedAt;
+      const since =
+        trialEnd && a.nextChargeAt.getTime() < trialEnd.getTime() ? trialEnd : a.nextChargeAt;
+      const until = frozenAt ?? now;
+      if (since.getTime() <= until.getTime()) {
+        const periods = periodsOwed(since, until, 1, false);
+        addonOverdue = {
+          since,
+          days: Math.max(0, Math.floor((now.getTime() - since.getTime()) / DAY_MS)),
+          periods,
+          amount: round2c(monthly * periods),
+        };
       }
-      addons.push({
-        id: a.id,
-        name: a.name,
-        monthly,
-        nextChargeAt: a.nextChargeAt,
-        overdue: addonOverdue,
-      });
     }
+    if (frozenAt && !addonOverdue) continue;
+    addons.push({
+      id: a.id,
+      name: a.name,
+      monthly,
+      nextChargeAt: a.nextChargeAt,
+      overdue: addonOverdue,
+      ...(frozenAt ? { frozen: true, cancelled: !!a.cancelledAt } : {}),
+    });
   }
 
   const pendingTotal = round2c(

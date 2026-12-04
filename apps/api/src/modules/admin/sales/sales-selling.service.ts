@@ -36,7 +36,14 @@ export interface SalesCatalogDto {
     priceMonthly: number;
     priceYearly: number | null;
   }[];
-  addons: { id: string; name: string; description: string | null; priceMonthly: number }[];
+  addons: {
+    id: string;
+    name: string;
+    description: string | null;
+    priceMonthly: number;
+    /** Planes en los que se puede tener (vacío = en cualquiera). */
+    planSlugs: string[];
+  }[];
   coupons: {
     code: string;
     discountType: string;
@@ -86,7 +93,7 @@ export class SalesSellingService {
       this.admin.subscriptionAddon.findMany({
         where: { isActive: true, isSystem: false },
         orderBy: { name: 'asc' },
-        select: { id: true, name: true, description: true, priceMonthly: true },
+        select: { id: true, name: true, description: true, priceMonthly: true, planSlugs: true },
       }),
       this.admin.platformCoupon.findMany({
         where: {
@@ -111,6 +118,7 @@ export class SalesSellingService {
         name: a.name,
         description: a.description,
         priceMonthly: Number(a.priceMonthly),
+        planSlugs: a.planSlugs,
       })),
       coupons: coupons
         .filter((c) => c.maxUses == null || c.usedCount < c.maxUses)

@@ -245,6 +245,15 @@ export function QuoteDialog({
   const [quote, setQuote] = useState<AdminQuoteDto | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const tenantId = account.client?.tenantId;
+  // Solo los extras que se pueden tener en el plan elegido.
+  const planSlug = catalog.data?.plans.find((p) => p.id === planId)?.slug ?? null;
+  const planAddons = useMemo(
+    () =>
+      (catalog.data?.addons ?? []).filter(
+        (a) => a.planSlugs.length === 0 || (!!planSlug && a.planSlugs.includes(planSlug)),
+      ),
+    [catalog.data, planSlug],
+  );
 
   useEffect(() => {
     if (planId || !catalog.data?.plans.length) return;
@@ -259,10 +268,12 @@ export function QuoteDialog({
     () => ({
       planId,
       cycle,
-      addons: addonIds.map((addonId) => ({ addonId, quantity: 1 })),
+      addons: addonIds
+        .filter((id) => planAddons.some((a) => a.id === id))
+        .map((addonId) => ({ addonId, quantity: 1 })),
       ...(couponCode.trim() ? { couponCode: couponCode.trim().toUpperCase() } : {}),
     }),
-    [planId, cycle, addonIds, couponCode],
+    [planId, cycle, addonIds, couponCode, planAddons],
   );
   const key = JSON.stringify(input);
   useEffect(() => {
@@ -343,10 +354,10 @@ export function QuoteDialog({
               </SelectContent>
             </Select>
           </Field>
-          {(catalog.data?.addons.length ?? 0) > 0 && (
+          {planAddons.length > 0 && (
             <Field label="Extras" className="sm:col-span-2">
               <div className="flex flex-wrap gap-x-4 gap-y-1">
-                {catalog.data!.addons.map((a) => (
+                {planAddons.map((a) => (
                   <label key={a.id} className="flex items-center gap-1.5 text-sm">
                     <input
                       type="checkbox"
