@@ -29,6 +29,7 @@ import {
   isRealIsoDay,
   parseRecoverMonths,
   platformLeadName,
+  quoteOfferEmailLines,
   proposeRecoverOn,
   scorePlatformLead,
   similarCompanyNames,
@@ -1841,11 +1842,12 @@ export class PlatformLeadsService {
           message: 'Este lead no tiene email',
         });
       }
-      const { quote, registerUrl, trackedUrl, offerId } = await this.quotes.createLeadOffer(
-        { id, email: lead.email, companyName: lead.companyName, contactName: lead.contactName },
-        input,
-        actor.superAdminId,
-      );
+      const { quote, registerUrl, trackedUrl, offerId, expiresAt } =
+        await this.quotes.createLeadOffer(
+          { id, email: lead.email, companyName: lead.companyName, contactName: lead.contactName },
+          input,
+          actor.superAdminId,
+        );
       summary = quoteSummary(quote);
       const money = (n: number) =>
         n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
@@ -1857,15 +1859,9 @@ export class PlatformLeadsService {
         ...(input.message ? [input.message, ''] : []),
         `Esta es la propuesta de TrasterOS${lead.companyName ? ` para ${lead.companyName}` : ''}:`,
         '',
-        ...quote.lines.map((l) => `- ${l.label}: ${money(l.amount)}`),
-        ...(quote.discount > 0
-          ? [`- Descuento (${quote.couponCode}): -${money(quote.discount)}`]
-          : []),
+        ...quoteOfferEmailLines(quote, { expiresAt }),
         '',
-        `Base: ${money(quote.base)} · IVA (${quote.taxRate} %): ${money(quote.vat)}`,
-        `**Total: ${money(quote.total)} ${period}**${quote.cycle === 'yearly' ? ` (${money(quote.monthlyEquivalent)} al mes)` : ''}`,
-        '',
-        'Para empezar, crea tu cuenta (tienes la prueba gratis) y, cuando quieras contratar, la propuesta te estará esperando en «Suscripción».',
+        'Para empezar, crea tu cuenta con este mismo email (tienes la prueba gratis). La propuesta te estará esperando en «Suscripción»: pulsa «Aceptar la propuesta» cuando quieras contratarla.',
         '',
         `[[boton: Crear mi cuenta | ${trackedUrl ?? registerUrl}]]`,
         '',
@@ -1887,6 +1883,7 @@ export class PlatformLeadsService {
         await this.admin.platformQuoteOffer.deleteMany({ where: { id: offerId } });
         throw err;
       }
+      await this.quotes.leadOfferSent(id, offerId);
       await this.audit.record({
         superAdminId: actor.superAdminId,
         action: 'admin.platform_lead.quote_sent',

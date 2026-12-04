@@ -1,5 +1,6 @@
 'use client';
 
+import { QUOTE_OFFER_STATUS_LABELS } from '@storageos/shared';
 import { Loader2 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -103,13 +104,7 @@ export default function SalesOffersPage() {
                     </TableCell>
                     <TableCell>
                       <Badge variant={o.status === 'accepted' ? 'default' : 'outline'}>
-                        {o.status === 'accepted'
-                          ? 'Aceptada'
-                          : o.status === 'rejected'
-                            ? 'Rechazada'
-                            : o.expired
-                              ? 'Caducada'
-                              : 'Pendiente'}
+                        {o.status === 'sent' ? 'Pendiente' : QUOTE_OFFER_STATUS_LABELS[o.status]}
                       </Badge>
                       {o.status === 'sent' && !o.expired && o.expiresAt && (
                         <span className="mt-0.5 block text-xs text-muted-foreground">

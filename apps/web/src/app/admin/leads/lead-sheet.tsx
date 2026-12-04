@@ -17,6 +17,7 @@ import {
   type PlatformLeadDetailDto,
   type PlatformLeadDuplicateDto,
   type PlatformLeadSource,
+  QUOTE_OFFER_STATUS_LABELS,
 } from '@storageos/shared';
 import {
   AlertTriangle,
@@ -821,13 +822,7 @@ function DataTab({ lead }: { lead: PlatformLeadDetailDto }) {
                 </span>
               </span>
               <span className="flex items-center gap-2">
-                <Badge variant="outline">
-                  {o.status === 'accepted'
-                    ? 'Aceptada'
-                    : o.status === 'rejected'
-                      ? 'Rechazada'
-                      : 'Enviada'}
-                </Badge>
+                <Badge variant="outline">{QUOTE_OFFER_STATUS_LABELS[o.status]}</Badge>
                 <Button
                   size="sm"
                   variant="ghost"

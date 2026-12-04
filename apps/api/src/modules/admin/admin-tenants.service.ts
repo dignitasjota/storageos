@@ -2407,19 +2407,8 @@ export class AdminTenantsService {
       userAgent: args.userAgent ?? null,
       changes,
     });
-    // Una propuesta de cuota con este plan queda aceptada.
-    await this.admin.platformQuoteOffer
-      .updateMany({
-        where: {
-          tenantId,
-          planId: plan.id,
-          status: 'sent',
-          // Una caducada ya no se acepta sola.
-          OR: [{ expiresAt: null }, { expiresAt: { gte: new Date() } }],
-        },
-        data: { status: 'accepted', resolvedAt: new Date() },
-      })
-      .catch(() => undefined);
+    // Una propuesta solo la acepta el tenant (decisión 10): que el super admin
+    // le cambie el plan no la da por aceptada.
     // Un plan sin dominio propio deja el suyo en pausa (y al revés).
     await reconcileCustomDomainPause(this.admin, tenantId);
     return this.detail(tenantId);

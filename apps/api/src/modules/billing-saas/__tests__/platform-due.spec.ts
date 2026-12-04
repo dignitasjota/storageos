@@ -466,7 +466,8 @@ describe('computeSubscriptionDue (definición única de la deuda)', () => {
           couponId: 'c',
           discountType: 'percentage',
           discountValue: 50,
-          remainingPeriods: 1,
+          months: 1,
+          startsAt: null,
         },
       }),
       now,
@@ -474,8 +475,10 @@ describe('computeSubscriptionDue (definición única de la deuda)', () => {
     );
     expect(due.overdue?.installments.map((i) => i.amount)).toEqual([39.5, 79]);
     expect(due.overdue?.amount).toBe(118.5);
-    // La siguiente cuota ya va sin descuento.
-    expect(due.nextCharge?.total).toBe(79);
+    // La próxima cuota es la del 10-5 (la primera sin pagar), con el descuento;
+    // la del mes siguiente ya va sin él.
+    expect(due.nextCharge?.total).toBe(39.5);
+    expect(due.chargeSchedule[1]?.discount).toBe(0);
     expect(chargeForPeriods(due, 2)).toEqual({
       gross: 158,
       discount: 39.5,
@@ -495,5 +498,97 @@ describe('computeSubscriptionDue (definición única de la deuda)', () => {
     );
     expect(due.nextCharge).toBeNull();
     expect(due.cancelAt?.toISOString().slice(0, 10)).toBe('2026-07-10');
+  });
+
+  it('decisión 8: un anual de un plan sin precio anual se cobra mensual (antes, 0 €)', () => {
+    const due = computeSubscriptionDue(
+      input({
+        billingCycle: 'yearly',
+        plan: { name: 'Sin anual', priceMonthly: 99, priceYearly: 0 },
+        currentPeriodEnd: new Date('2026-03-01T00:00:00Z'),
+      }),
+      now,
+      withVat,
+    );
+    expect(due.cycle).toBe('monthly');
+    expect(due.overdue?.periods).toBe(4);
+    expect(due.overdue?.amount).toBe(396);
+    expect(effectiveCycle({ billingMode: 'manual', billingCycle: 'yearly' }, starter)).toBe(
+      'yearly',
+    );
+  });
+
+  it('decisión 1: con SEPA el cupón descuenta el plan y los trasteros de más, no los extras', () => {
+    const due = computeSubscriptionDue(
+      input({
+        billingMode: 'sepa',
+        currentPeriodEnd: new Date('2026-07-01T00:00:00Z'),
+        addons: [
+          {
+            id: 'x',
+            name: 'Extra',
+            priceMonthly: 18,
+            quantity: 1,
+            billingMode: 'manual',
+            nextChargeAt: null,
+            suspendedAt: null,
+            isSystem: false,
+          },
+        ],
+        coupon: {
+          code: 'DIEZ',
+          couponId: 'c',
+          discountType: 'percentage',
+          discountValue: 10,
+          months: null,
+          startsAt: null,
+        },
+      }),
+      now,
+      withVat,
+    );
+    expect(due.nextCharge?.total).toBe(89.1);
+  });
+
+  it('decisión 2: «tres meses» en anual descuenta 3/12 de la anualidad, una vez', () => {
+    const due = computeSubscriptionDue(
+      input({
+        billingCycle: 'yearly',
+        currentPeriodEnd: new Date('2026-07-01T00:00:00Z'),
+        coupon: {
+          code: 'MITAD',
+          couponId: 'c',
+          discountType: 'percentage',
+          discountValue: 50,
+          months: 3,
+          startsAt: null,
+        },
+      }),
+      now,
+      withVat,
+    );
+    expect(due.nextCharge?.total).toBe(691.25);
+    expect(due.chargeSchedule[1]?.discount).toBe(0);
+    expect(due.coupon?.remainingPeriods).toBe(1);
+  });
+
+  it('el cupón ya empezado cuenta sus meses desde su inicio', () => {
+    const due = computeSubscriptionDue(
+      input({
+        currentPeriodEnd: new Date('2026-07-01T00:00:00Z'),
+        coupon: {
+          code: 'TRES',
+          couponId: 'c',
+          discountType: 'fixed',
+          discountValue: 10,
+          months: 3,
+          startsAt: new Date('2026-05-01T00:00:00Z'),
+        },
+      }),
+      now,
+      plusVat,
+    );
+    // 1-5 y 1-6 ya pagadas; queda el 1-7 con 10 € de base (12,10 € con IVA).
+    expect(due.chargeSchedule.map((c) => c.discount).slice(0, 2)).toEqual([12.1, 0]);
   });
 });

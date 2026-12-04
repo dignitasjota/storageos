@@ -6,6 +6,7 @@ import {
   PLATFORM_LEAD_STAGE_LABELS,
   SALES_CADENCE_CHANNEL_LABELS,
   type SalesAccountDto,
+  QUOTE_OFFER_STATUS_LABELS,
 } from '@storageos/shared';
 import { CheckCircle2, Circle, Loader2, Trash2 } from 'lucide-react';
 import { useState } from 'react';
@@ -271,13 +272,7 @@ export function OffersCard({ account }: { account: SalesAccountDto }) {
                 </p>
               </div>
               <Badge variant={o.status === 'accepted' ? 'default' : 'outline'}>
-                {o.status === 'accepted'
-                  ? 'Aceptada'
-                  : o.status === 'rejected'
-                    ? 'Rechazada'
-                    : o.expired
-                      ? 'Caducada'
-                      : 'Pendiente'}
+                {o.status === 'sent' ? 'Pendiente' : QUOTE_OFFER_STATUS_LABELS[o.status]}
               </Badge>
             </li>
           ))}

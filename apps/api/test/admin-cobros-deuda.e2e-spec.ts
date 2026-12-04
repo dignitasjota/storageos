@@ -342,10 +342,15 @@ describe('Cobros: deuda y ciclo únicos (e2e)', () => {
       (await db.platformCoupon.findUniqueOrThrow({ where: { id: coupon.id } })).usedCount,
     ).toBe(6);
     await billing.voidManualPayment({ tenantId, paymentId: payment.id, reason: 'Error' });
-    // Un uso por pago (no uno por cuota).
+    // Un canje por tenant (decisión 3): anular el pago no deshace el canje (el
+    // cupón sigue asignado); su descuento sale del canje.
     expect(
       (await db.platformCoupon.findUniqueOrThrow({ where: { id: coupon.id } })).usedCount,
-    ).toBe(5);
+    ).toBe(6);
+    const redemption = await db.platformCouponRedemption.findFirstOrThrow({
+      where: { couponId: coupon.id, tenantId },
+    });
+    expect(Number(redemption.discount)).toBe(0);
 
     await request(app.getHttpServer())
       .post(`/admin/tenants/${tenantId}/saas-payments/manual`)

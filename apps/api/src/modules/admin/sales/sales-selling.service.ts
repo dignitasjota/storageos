@@ -93,6 +93,7 @@ export class SalesSellingService {
           salesAllowed: true,
           isActive: true,
           OR: [{ validUntil: null }, { validUntil: { gt: now } }],
+          AND: [{ OR: [{ validFrom: null }, { validFrom: { lte: now } }] }],
         },
         orderBy: { code: 'asc' },
       }),
@@ -138,8 +139,32 @@ export class SalesSellingService {
     }
   }
 
+  /**
+   * El comercial solo propone planes de su catálogo (activos y públicos), salvo
+   * el que ya tiene ese cliente: un plan oculto se le abriría al cliente.
+   */
+  private async assertPlan(planId: string, tenantId: string | null): Promise<void> {
+    const plan = await this.admin.subscriptionPlan.findUnique({
+      where: { id: planId },
+      select: { isActive: true, isPublic: true },
+    });
+    if (plan?.isActive && plan.isPublic) return;
+    if (tenantId) {
+      const sub = await this.admin.tenantSubscription.findUnique({
+        where: { tenantId },
+        select: { planId: true },
+      });
+      if (sub?.planId === planId) return;
+    }
+    throw new ForbiddenException({
+      code: 'plan_not_allowed',
+      message: 'Ese plan no está en tu catálogo: no lo puedes proponer.',
+    });
+  }
+
   async simulate(input: AdminQuoteInput, tenantId: string | null): Promise<AdminQuoteDto> {
     await this.assertCoupon(input.couponCode);
+    await this.assertPlan(input.planId, tenantId);
     return this.quotes.quote(input, tenantId);
   }
 
@@ -156,6 +181,7 @@ export class SalesSellingService {
     const lead = await this.assignment.leadOf(repId, leadId);
     if (lead.tenantId) await this.assignment.clientOf(repId, lead.tenantId);
     await this.assertCoupon(input.couponCode);
+    await this.assertPlan(input.planId, lead.tenantId ?? null);
     const sender = await this.accounts.sender(repId);
     // El seguimiento lo lleva su cartera (no el de la ficha del tenant).
     await this.leads.sendQuote(leadId, { ...input, followupDays: 0 }, this.actor(actor), sender);

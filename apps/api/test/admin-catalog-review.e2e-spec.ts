@@ -57,14 +57,13 @@ describe('Catálogo y precios: revisión (e2e)', () => {
       .set({ Authorization: `Bearer ${owner.accessToken}` });
     expect(me.body.features).toEqual([]);
 
-    // Simulador anual con un plan sin precio anual: 12 cuotas.
+    // Simulador anual con un plan sin precio anual: no se puede (decisión 8).
     const quote = await request(app.getHttpServer())
       .post('/admin/quote')
       .set(auth)
       .send({ planId: created.body.id, cycle: 'yearly' });
-    expect(quote.status).toBe(200);
-    expect(quote.body.lines[0].amount).toBe(348);
-    expect(quote.body.yearlySaving).toBe(0);
+    expect(quote.status).toBe(400);
+    expect(quote.body.code).toBe('yearly_not_available');
 
     // Slug repetido.
     const dup = await request(app.getHttpServer())

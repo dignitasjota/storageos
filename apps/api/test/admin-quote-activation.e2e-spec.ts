@@ -73,7 +73,8 @@ describe('Admin: simulador de cuota y ayuda para arrancar (e2e)', () => {
       .send({ planId: plan.id, cycle: 'monthly', addons: [{ addonId: addon.id, quantity: 2 }] })
       .expect(200);
     const sub = Number(plan.priceMonthly) + 20;
-    expect(monthly.body.subtotal).toBeCloseTo(sub, 2);
+    // Las líneas y el subtotal son lo que se cobra (con IVA si los precios son «+IVA»).
+    expect(monthly.body.subtotal).toBeCloseTo(includeVat ? sub : sub * 1.21, 2);
     expect(monthly.body.total).toBeCloseTo(includeVat ? sub : sub * 1.21, 2);
     expect(monthly.body.base + monthly.body.vat).toBeCloseTo(monthly.body.total, 2);
 
@@ -82,7 +83,8 @@ describe('Admin: simulador de cuota y ayuda para arrancar (e2e)', () => {
       .set(auth)
       .send({ planId: plan.id, cycle: 'yearly', addons: [{ addonId: addon.id }] })
       .expect(200);
-    expect(yearly.body.subtotal).toBeCloseTo(Number(plan.priceYearly) + 120, 2);
+    const yearlySub = Number(plan.priceYearly) + 120;
+    expect(yearly.body.subtotal).toBeCloseTo(includeVat ? yearlySub : yearlySub * 1.21, 2);
     expect(yearly.body.yearlySaving).toBeCloseTo(
       Math.max(0, Number(plan.priceMonthly) * 12 - Number(plan.priceYearly)),
       2,

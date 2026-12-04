@@ -8,6 +8,8 @@ import {
   EXTRA_UNITS_ADDON_SLUG,
   extraUnitsFor,
   platformEmailShell,
+  quoteOfferEmailLines,
+  renderAdminEmail,
   SUSPENSION_NOTICE_DAYS,
   SUSPENSION_WEB_OFFLINE_DAYS,
   suspensionDays,
@@ -807,7 +809,15 @@ export class TenantLifecycleEmailsService {
     });
   }
 
-  /** Propuesta de cuota (plan + extras) con su desglose y el enlace para contratar. */
+  /** A cuántas direcciones iría una propuesta de cuota (0 = no se puede enviar). */
+  async quoteRecipientCount(tenantId: string): Promise<number> {
+    return (await this.recipientsFor(tenantId)).length;
+  }
+
+  /**
+   * Propuesta de cuota (plan + extras) con su desglose, cuánto dura el
+   * descuento, hasta cuándo vale y el botón para aceptarla.
+   */
   async sendQuoteOffer(
     tenantId: string,
     args: {
@@ -816,6 +826,8 @@ export class TenantLifecycleEmailsService {
       message: string | null;
       /** Enlace a Suscripción con el plan, el ciclo y el cupón ya elegidos. */
       acceptUrl?: string | null;
+      /** Hasta cuándo vale la propuesta. */
+      expiresAt?: Date | null;
       /** La envía un comercial: sale a su nombre y las respuestas le llegan a él. */
       sender?: EmailSenderOverride;
     },
@@ -831,14 +843,11 @@ export class TenantLifecycleEmailsService {
       ...(args.message ? [args.message, ''] : []),
       `Esta es la propuesta para ${args.tenantName}:`,
       '',
-      ...q.lines.map((l) => `• ${l.label}: ${money(l.amount)}`),
-      ...(q.discount > 0 ? [`• Descuento (${q.couponCode}): -${money(q.discount)}`] : []),
+      ...quoteOfferEmailLines(q, { expiresAt: args.expiresAt ?? null }),
       '',
-      `Base: ${money(q.base)} · IVA (${q.taxRate} %): ${money(q.vat)}`,
-      `Total: ${money(q.total)} ${period}${q.cycle === 'yearly' ? ` (${money(q.monthlyEquivalent)} al mes)` : ''}`,
-      ...(q.yearlySaving ? [`Ahorras ${money(q.yearlySaving)} frente a pagar mes a mes.`] : []),
+      'Para aceptarla, entra en Suscripción y pulsa «Aceptar la propuesta»: se te aplican el plan, los extras y el descuento, y se cobra por donde pagas tu cuota (si aún no pagas, allí mismo eliges cómo).',
       '',
-      `Aceptar la propuesta: ${args.acceptUrl ?? this.billingUrl}`,
+      `[[boton: Ver y aceptar la propuesta | ${args.acceptUrl ?? this.billingUrl}]]`,
       '',
       'Si tienes dudas, responde a este correo.',
       '',
@@ -849,7 +858,7 @@ export class TenantLifecycleEmailsService {
       `quote_offer:${Date.now()}`,
       {
         subject: `Tu propuesta de TrasterOS: ${money(q.total)} ${period}`,
-        ...renderEmail(body),
+        ...renderAdminEmail(body),
       },
       args.sender ? { sender: args.sender } : {},
     );

@@ -1,6 +1,11 @@
-import { ADDON_PAYMENT_PREFIXES } from '@storageos/shared';
+import { computeSubscriptionCharge, monthlyNetOf } from '@storageos/shared';
 
-import { effectiveCycle } from '../modules/billing-saas/platform-due';
+import {
+  couponEndsAt,
+  couponMonthsLeftAt,
+  effectiveCycle,
+  subscriptionDueDate,
+} from '../modules/billing-saas/platform-due';
 import { platformPricing, type PlatformPricing } from '../modules/billing-saas/platform-pricing';
 
 import { todayInTimezone, zonedMonthStart } from './format';
@@ -206,8 +211,18 @@ export const OWN_KEY_AI_FEATURES = ['whatsapp_own'];
 export function subscriptionCycle(sub: {
   billingMode: string;
   billingCycle?: string | null;
+  planPriceYearly?: unknown;
+  plan?: { priceYearly: unknown; includedUnits?: number | null } | null;
 }): 'monthly' | 'yearly' {
-  return effectiveCycle(sub);
+  return effectiveCycle(
+    sub,
+    sub.plan
+      ? {
+          priceYearly: sub.planPriceYearly ?? sub.plan.priceYearly,
+          includedUnits: sub.plan.includedUnits ?? null,
+        }
+      : null,
+  );
 }
 
 /** Precio sin IVA de un precio de lista de la plataforma. */
@@ -223,7 +238,18 @@ export function chargedWithoutVat(amount: number, pricing: PlatformPricing): num
 export interface MrrSubscriptionInput {
   billingMode: string;
   billingCycle: string;
-  plan: { priceMonthly: unknown; priceYearly: unknown };
+  /** Precio congelado de la suscripción (decisión 6); si no, el del plan. */
+  planPriceMonthly?: unknown;
+  planPriceYearly?: unknown;
+  plan: { priceMonthly: unknown; priceYearly: unknown; includedUnits?: number | null };
+}
+
+/** Precio del plan de ESTA suscripción (el congelado o, si no hay, el del catálogo). */
+function subPlanPrices(sub: MrrSubscriptionInput): { monthly: number; yearly: number } {
+  return {
+    monthly: Number(sub.planPriceMonthly ?? sub.plan.priceMonthly) || 0,
+    yearly: Number(sub.planPriceYearly ?? sub.plan.priceYearly) || 0,
+  };
 }
 
 export interface TenantMrrBreakdown {
@@ -236,10 +262,11 @@ export interface TenantMrrBreakdown {
 
 /**
  * MRR de un tenant: lo que aporta al mes, **sin IVA**.
- *  - Cuota del plan: la mensual o, si paga por años, la anual entre 12.
- *  - Descuento: la proporción de descuento de su último pago del plan (cupón
- *    o descuento a mano) se aplica a la cuota. Los cupones de Stripe no se
- *    guardan en el pago, así que con Stripe cuenta el precio de lista.
+ *  - Cuota del plan: la de ESTA suscripción (precio congelado), la mensual o,
+ *    si paga por años (y el plan tiene precio anual), la anual entre 12.
+ *  - Descuento: el del cupón asignado a la suscripción en su cuota actual, al
+ *    mes y sin IVA (`discountMonthly`, con el cálculo único; vale también para
+ *    Stripe). `discountRatio` queda para quien aún no lo tiene.
  *  - Extras: los activos (sin suspender), a su precio congelado.
  *  - IVA: si los precios lo incluyen, se descuenta (precio / (1 + tipo)).
  * No mira si el tenant paga: eso lo decide `isPayingSubscription` (una prueba
@@ -247,12 +274,21 @@ export interface TenantMrrBreakdown {
  */
 export function tenantMrr(
   sub: MrrSubscriptionInput,
-  opts: { addonsMonthly: number; discountRatio: number; pricing: PlatformPricing },
+  opts: {
+    addonsMonthly: number;
+    discountRatio?: number;
+    discountMonthly?: number;
+    pricing: PlatformPricing;
+  },
 ): TenantMrrBreakdown {
+  const prices = subPlanPrices(sub);
   const yearly = subscriptionCycle(sub) === 'yearly';
-  const list = yearly ? Number(sub.plan.priceYearly) / 12 : Number(sub.plan.priceMonthly);
-  const ratio = Math.min(Math.max(opts.discountRatio, 0), 1);
-  const plan = round2(listPriceWithoutVat(list * (1 - ratio), opts.pricing));
+  const list = yearly ? prices.yearly / 12 : prices.monthly;
+  const ratio = Math.min(Math.max(opts.discountRatio ?? 0, 0), 1);
+  const plan = Math.max(
+    0,
+    round2(listPriceWithoutVat(list * (1 - ratio), opts.pricing) - (opts.discountMonthly ?? 0)),
+  );
   const addons = round2(listPriceWithoutVat(opts.addonsMonthly, opts.pricing));
   return { plan, addons, total: round2(plan + addons) };
 }
@@ -266,14 +302,23 @@ export interface TenantMrrDetail extends TenantMrrBreakdown {
 /** `tenantMrr` con el descuento que se deja de ingresar y el ciclo de pago. */
 export function tenantMrrDetail(
   sub: MrrSubscriptionInput,
-  opts: { addonsMonthly: number; discountRatio: number; pricing: PlatformPricing },
+  opts: {
+    addonsMonthly: number;
+    discountRatio?: number;
+    discountMonthly?: number;
+    pricing: PlatformPricing;
+  },
 ): TenantMrrDetail {
   const base = tenantMrr(sub, opts);
   const cycle = subscriptionCycle(sub);
-  const list =
-    cycle === 'yearly' ? Number(sub.plan.priceYearly) / 12 : Number(sub.plan.priceMonthly);
-  const ratio = Math.min(Math.max(opts.discountRatio, 0), 1);
-  return { ...base, discount: round2(listPriceWithoutVat(list * ratio, opts.pricing)), cycle };
+  const prices = subPlanPrices(sub);
+  const list = cycle === 'yearly' ? prices.yearly / 12 : prices.monthly;
+  const ratio = Math.min(Math.max(opts.discountRatio ?? 0, 0), 1);
+  return {
+    ...base,
+    discount: round2(listPriceWithoutVat(list * ratio, opts.pricing) + (opts.discountMonthly ?? 0)),
+    cycle,
+  };
 }
 
 /** Datos para calcular el MRR de varios tenants con pocas consultas. */
@@ -281,7 +326,11 @@ export interface MrrContext {
   pricing: PlatformPricing;
   /** Extras activos al mes (precio de lista) por tenant. */
   addonsByTenant: Map<string, number>;
-  /** Proporción de descuento (0-1) del último pago del plan por tenant. */
+  /**
+   * Lo que descuenta al mes, sin IVA, el cupón asignado a su suscripción en la
+   * cuota actual (cálculo único). Antes se tomaba la proporción del último
+   * pago, que no conocía los cupones de Stripe ni los que ya habían acabado.
+   */
   discountByTenant: Map<string, number>;
 }
 
@@ -290,47 +339,95 @@ export async function loadMrrContext(
   tenantIds?: string[],
 ): Promise<MrrContext> {
   const scope = tenantIds ? { tenantId: { in: tenantIds } } : {};
-  const [pricing, addons, lastPayments] = await Promise.all([
+  const [pricing, addons, withCoupon] = await Promise.all([
     platformPricing(admin),
     admin.tenantSubscriptionAddon.findMany({
       where: { ...scope, suspendedAt: null },
-      select: { tenantId: true, priceMonthly: true, quantity: true },
-    }),
-    // Último pago del plan de cada tenant (los cobros sueltos de un extra no
-    // llevan el descuento del plan).
-    admin.tenantSubscriptionPayment.findMany({
-      where: {
-        ...scope,
-        status: { in: ['paid', 'partially_refunded'] },
-        paidAt: { not: null },
-        planSlug: { not: null },
-        // Ojo: `NOT startsWith` deja fuera los NULL en SQL; por eso el OR.
-        OR: [
-          { description: null },
-          {
-            AND: ADDON_PAYMENT_PREFIXES.map((prefix) => ({
-              NOT: { description: { startsWith: prefix } },
-            })),
-          },
-        ],
+      select: {
+        tenantId: true,
+        priceMonthly: true,
+        quantity: true,
+        addon: { select: { isSystem: true } },
       },
-      orderBy: [{ tenantId: 'asc' }, { paidAt: 'desc' }],
-      distinct: ['tenantId'],
-      select: { tenantId: true, amount: true, discount: true },
+    }),
+    admin.tenantSubscription.findMany({
+      // Con cupón o con precio de trastero congelado (decisión 14).
+      where: { ...scope, OR: [{ couponId: { not: null } }, { extraUnitPrice: { not: null } }] },
+      select: {
+        tenantId: true,
+        planId: true,
+        billingMode: true,
+        billingCycle: true,
+        stripeSubscriptionId: true,
+        currentPeriodStart: true,
+        currentPeriodEnd: true,
+        manualExtensionDays: true,
+        status: true,
+        planPriceMonthly: true,
+        planPriceYearly: true,
+        extraUnitPrice: true,
+        couponMonths: true,
+        couponStartsAt: true,
+        plan: {
+          select: { name: true, priceMonthly: true, priceYearly: true, includedUnits: true },
+        },
+        coupon: {
+          select: { code: true, discountType: true, discountValue: true, planIds: true },
+        },
+      },
     }),
   ]);
   const addonsByTenant = new Map<string, number>();
+  const unitsByTenant = new Map<string, { quantity: number; unitPrice: number }>();
   for (const a of addons) {
     addonsByTenant.set(
       a.tenantId,
       (addonsByTenant.get(a.tenantId) ?? 0) + Number(a.priceMonthly) * a.quantity,
     );
+    if (a.addon.isSystem) {
+      unitsByTenant.set(a.tenantId, { quantity: a.quantity, unitPrice: Number(a.priceMonthly) });
+    }
+  }
+  // Trasteros de más al precio congelado en la suscripción (decisión 14).
+  for (const s of withCoupon) {
+    const units = unitsByTenant.get(s.tenantId);
+    if (!units || s.extraUnitPrice == null) continue;
+    const frozen = Number(s.extraUnitPrice);
+    addonsByTenant.set(
+      s.tenantId,
+      (addonsByTenant.get(s.tenantId) ?? 0) + (frozen - units.unitPrice) * units.quantity,
+    );
+    units.unitPrice = frozen;
   }
   const discountByTenant = new Map<string, number>();
-  for (const p of lastPayments) {
-    const discount = Number(p.discount ?? 0);
-    const gross = Number(p.amount) + discount;
-    if (discount > 0 && gross > 0) discountByTenant.set(p.tenantId, discount / gross);
+  const now = new Date();
+  for (const s of withCoupon) {
+    const c = s.coupon;
+    if (!c) continue;
+    if (c.planIds.length > 0 && !c.planIds.includes(s.planId)) continue;
+    const plan = {
+      name: s.plan.name,
+      priceMonthly: Number(s.planPriceMonthly ?? s.plan.priceMonthly) || 0,
+      priceYearly: Number(s.planPriceYearly ?? s.plan.priceYearly) || 0,
+      includedUnits: s.plan.includedUnits,
+    };
+    const owes = s.status === 'past_due' || s.currentPeriodEnd < now;
+    const first = owes ? subscriptionDueDate(s) : s.currentPeriodEnd;
+    const endsAt = couponEndsAt({ months: s.couponMonths, startsAt: s.couponStartsAt }, first);
+    const charge = computeSubscriptionCharge({
+      plan,
+      cycle: effectiveCycle(s, plan),
+      extraUnits: unitsByTenant.get(s.tenantId) ?? null,
+      coupon: {
+        code: c.code,
+        discountType: c.discountType === 'fixed' ? 'fixed' : 'percentage',
+        discountValue: Number(c.discountValue),
+        monthsLeft: couponMonthsLeftAt(first, endsAt),
+      },
+      pricing,
+    });
+    const monthly = monthlyNetOf(charge).discount;
+    if (monthly > 0) discountByTenant.set(s.tenantId, monthly);
   }
   return { pricing, addonsByTenant, discountByTenant };
 }
@@ -342,7 +439,7 @@ export function mrrFor(
 ): TenantMrrDetail {
   return tenantMrrDetail(sub, {
     addonsMonthly: ctx.addonsByTenant.get(tenantId) ?? 0,
-    discountRatio: ctx.discountByTenant.get(tenantId) ?? 0,
+    discountMonthly: ctx.discountByTenant.get(tenantId) ?? 0,
     pricing: ctx.pricing,
   });
 }
@@ -354,7 +451,11 @@ export const MRR_SUBSCRIPTION_SELECT = {
   currentPeriodStart: true,
   billingCycle: true,
   currentPeriodEnd: true,
-  plan: { select: { slug: true, name: true, priceMonthly: true, priceYearly: true } },
+  planPriceMonthly: true,
+  planPriceYearly: true,
+  plan: {
+    select: { slug: true, name: true, priceMonthly: true, priceYearly: true, includedUnits: true },
+  },
 } satisfies Prisma.TenantSubscriptionSelect;
 
 export interface PayingTenantMrr extends TenantMrrDetail {

@@ -24,6 +24,7 @@ import { RequireSuperadmin } from './require-superadmin.decorator';
 
 import type {
   AdminQuoteDto,
+  AdminQuoteStartDto,
   PlatformQuoteOfferDto,
   PlatformQuoteOffersDto,
 } from '@storageos/shared';
@@ -42,10 +43,17 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export class AdminQuoteController {
   constructor(private readonly service: AdminQuoteService) {}
 
+  /** Lo que tiene hoy un tenant: punto de partida del simulador. */
+  @Get('quote/start')
+  start(@Query('tenantId', new ParseUUIDPipe()) tenantId: string): Promise<AdminQuoteStartDto> {
+    return this.service.quoteStart(tenantId);
+  }
+
+  /** Vista previa: con `tenantId`, lo mismo que se le enviará (sus trasteros, precios y cupón). */
   @Post('quote')
   @HttpCode(HttpStatus.OK)
   quote(@Body() body: AdminQuoteBody): Promise<AdminQuoteDto> {
-    return this.service.quote(body);
+    return this.service.quote(body, body.tenantId ?? null);
   }
 
   @RequireSuperadmin()

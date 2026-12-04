@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { BillingDetailsSection } from './billing-details-section';
 import { CancelRequestSection } from './cancel-request-section';
 import { useFiscalDataGate } from './fiscal-data-gate';
+import { QuoteOffersSection } from './quote-offers-section';
 import { RedsysPaySection } from './redsys-pay-section';
 import { SepaMandateSection } from './sepa-mandate-section';
 
@@ -24,6 +25,7 @@ import { ApiError } from '@/lib/auth/api';
 import { formatDate, formatEur } from '@/lib/format';
 import {
   useCancelAddon,
+  useApplySaasCoupon,
   useChangePlan,
   useContractAddon,
   useCreateCheckoutSession,
@@ -82,6 +84,7 @@ export default function SaasBillingPage() {
   };
   const [coupon, setCoupon] = useState('');
   const [offeredPlanId, setOfferedPlanId] = useState<string | null>(null);
+  const [offerId, setOfferId] = useState<string | null>(null);
   // Enlace de una propuesta (`?offer=&plan=&cycle=&coupon=`): deja elegidos el
   // plan, la periodicidad y el cupón.
   const qc = useQueryClient();
@@ -115,8 +118,11 @@ export default function SaasBillingPage() {
     if (code) setCoupon(code.toUpperCase());
     const plan = q.get('plan');
     if (plan) setOfferedPlanId(plan);
+    const offer = q.get('offer');
+    if (offer) setOfferId(offer);
   }, []);
   const couponCode = coupon.trim() || undefined;
+  const applyCoupon = useApplySaasCoupon();
   const currentCycle = subscription.data?.billingCycle ?? null;
   useEffect(() => {
     if (!cycleChosen.current && currentCycle) setCycleState(currentCycle);
@@ -158,8 +164,8 @@ export default function SaasBillingPage() {
   const currentPriceLabel =
     sub.plan.priceMonthly === 0 && sub.plan.includedUnits == null
       ? 'Gratis'
-      : sub.billingCycle === 'yearly' && catalogPlan && catalogPlan.priceYearly > 0
-        ? `${money(catalogPlan.priceYearly)} al año${vatSuffix}`
+      : sub.billingCycle === 'yearly' && sub.plan.priceYearly > 0
+        ? `${money(sub.plan.priceYearly)} al año${vatSuffix}`
         : sub.plan.includedUnits != null
           ? `${money(sub.plan.priceMonthly)} al mes${vatSuffix} (incluye ${sub.plan.includedUnits} trasteros; los demás, en «Extras»)`
           : `${money(sub.plan.priceMonthly)} al mes${vatSuffix}`;
@@ -344,7 +350,19 @@ export default function SaasBillingPage() {
           ) : (
             <>
               <Row label="Precio" value={currentPriceLabel} />
-              {sub.billingCycle && <CycleNote sub={sub} catalogPlan={catalogPlan} money={money} />}
+              {sub.billingCycle && (
+                <CycleNote
+                  sub={sub}
+                  catalogPlan={
+                    catalogPlan && {
+                      ...catalogPlan,
+                      priceMonthly: sub.plan.priceMonthly,
+                      priceYearly: sub.plan.priceYearly,
+                    }
+                  }
+                  money={money}
+                />
+              )}
               <Row
                 label="Periodo actual"
                 value={`${formatDate(sub.currentPeriodStart)} → ${formatDate(sub.currentPeriodEnd)}`}
@@ -373,6 +391,12 @@ export default function SaasBillingPage() {
           </div>
         </CardContent>
       </Card>
+
+      <QuoteOffersSection
+        highlightId={offerId}
+        billingMode={sub.billingMode}
+        hasStripe={hasStripeSub}
+      />
 
       {exempt ? null : <CancelRequestSection sub={sub} />}
 
@@ -406,23 +430,60 @@ export default function SaasBillingPage() {
         </div>
 
         <p className="text-xs text-muted-foreground">
-          El pago con tarjeta se gestiona con Stripe. Si prefieres domiciliar tu cuota (sin comisión
-          de tarjeta), configúralo más abajo en «Domiciliación SEPA».
+          {hasStripeSub
+            ? 'Tu cuota se cobra con Stripe: al cambiar de plan, Stripe ajusta la diferencia.'
+            : canSubscribe
+              ? 'Puedes suscribirte con tarjeta (Stripe), pagar con tarjeta o Bizum más arriba, o domiciliar tu cuota más abajo en «Domiciliación SEPA».'
+              : 'Para cambiar de plan, acepta una propuesta o escríbenos desde Soporte.'}
         </p>
 
-        {(canSubscribe || hasStripeSub) && !exempt && (
-          <div className="flex max-w-sm flex-col gap-1">
+        {!exempt && (
+          <div className="flex max-w-md flex-col gap-1">
             <label htmlFor="saas-coupon" className="text-sm font-medium">
               Cupón de descuento
             </label>
-            <Input
-              id="saas-coupon"
-              value={coupon}
-              onChange={(e) => setCoupon(e.target.value.toUpperCase())}
-              placeholder="Si tienes uno"
-            />
+            {sub.coupon && (
+              <p className="text-xs">
+                Tienes el cupón <span className="font-medium">{sub.coupon.code}</span>:{' '}
+                {sub.coupon.discountType === 'percentage'
+                  ? `${sub.coupon.discountValue} %`
+                  : `${money(sub.coupon.discountValue)} al mes`}{' '}
+                de la cuota de tu plan
+                {sub.coupon.months == null
+                  ? ''
+                  : sub.coupon.endsAt
+                    ? ` hasta el ${formatDate(sub.coupon.endsAt)}`
+                    : ` durante ${sub.coupon.months} ${sub.coupon.months === 1 ? 'mes' : 'meses'}`}
+                .
+              </p>
+            )}
+            <div className="flex gap-2">
+              <Input
+                id="saas-coupon"
+                value={coupon}
+                onChange={(e) => setCoupon(e.target.value.toUpperCase())}
+                placeholder="Si tienes uno"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!couponCode || applyCoupon.isPending}
+                onClick={async () => {
+                  if (!couponCode) return;
+                  try {
+                    await applyCoupon.mutateAsync(couponCode);
+                    toast.success('Cupón aplicado a tu suscripción.');
+                  } catch (err) {
+                    if (err instanceof ApiError) toast.error(err.body.message);
+                  }
+                }}
+              >
+                Aplicar
+              </Button>
+            </div>
             <p className="text-xs text-muted-foreground">
-              Se aplica al suscribirte o al cambiar de plan.
+              Queda en tu suscripción y descuenta la cuota de tu plan (no los extras), pagues con
+              tarjeta, por domiciliación o por transferencia.
             </p>
           </div>
         )}
@@ -712,18 +773,19 @@ function PlanCta({
       </Button>
     );
   }
-  if (!hasStripePrice) {
+  if (mode === 'manual') {
+    // Sin Stripe (a mano, domiciliación, tarjeta guardada): el cambio lo gestiona
+    // soporte, o se acepta una propuesta (arriba, «Tu propuesta»).
     return (
-      <Button className="w-full" variant="outline" disabled>
-        Próximamente
+      <Button asChild className="w-full" variant="outline">
+        <Link href="/support">Pedir este plan</Link>
       </Button>
     );
   }
-  if (mode === 'manual') {
-    // Suscripción de pago manual: el cambio lo gestiona soporte.
+  if (!hasStripePrice) {
     return (
       <Button asChild className="w-full" variant="outline">
-        <Link href="/support">Contactar con soporte</Link>
+        <Link href="/support">Pedir este plan</Link>
       </Button>
     );
   }

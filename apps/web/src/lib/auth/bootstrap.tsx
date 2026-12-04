@@ -10,6 +10,17 @@ import { useAuthStore } from './store';
 
 import { Button } from '@/components/ui/button';
 
+/** Al login por sesión caducada, volviendo después a la página (con su consulta). */
+function expiredLoginUrl(): string {
+  if (typeof window === 'undefined') return '/login?reason=expired';
+  const here = `${window.location.pathname}${window.location.search}`;
+  const params = new URLSearchParams({ reason: 'expired' });
+  if (here.startsWith('/') && !here.startsWith('//') && !here.startsWith('/login')) {
+    params.set('next', here);
+  }
+  return `/login?${params.toString()}`;
+}
+
 /**
  * Al montarse, dispara una llamada a `/auth/refresh` para recuperar el
  * access token desde la cookie httpOnly. Si funciona, lo guarda en el
@@ -26,6 +37,7 @@ import { Button } from '@/components/ui/button';
  * token) y en la sesión caducada se ve un loader limpio → login, no un muro
  * de errores en consola.
  */
+
 export function AuthBootstrap({ children }: { children: ReactNode }) {
   const accessToken = useAuthStore((s) => s.accessToken);
   const isBootstrapping = useAuthStore((s) => s.isBootstrapping);
@@ -59,7 +71,7 @@ export function AuthBootstrap({ children }: { children: ReactNode }) {
         setOffline(false);
         if (!token) {
           setAccessToken(null);
-          router.replace('/login?reason=expired');
+          router.replace(expiredLoginUrl());
           return;
         }
         setAccessToken(token);
@@ -70,7 +82,7 @@ export function AuthBootstrap({ children }: { children: ReactNode }) {
           return;
         }
         setAccessToken(null);
-        router.replace('/login?reason=expired');
+        router.replace(expiredLoginUrl());
       } finally {
         if (!cancelled) {
           setBootstrapping(false);
