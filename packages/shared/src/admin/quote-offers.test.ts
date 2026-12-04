@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  acceptedOfferPrice,
   quoteCouponDurationText,
   quoteOfferContracted,
   quoteOfferEmailLines,
@@ -82,5 +83,19 @@ describe('correo de la propuesta', () => {
   it('duración del cupón', () => {
     expect(quoteCouponDurationText(null)).toBe('mientras tengas el plan');
     expect(quoteCouponDurationText(1)).toBe('el primer mes');
+  });
+});
+
+describe('acceptedOfferPrice (M1: el menor entre la foto y el precio de hoy)', () => {
+  it('si el catálogo ha bajado, el de hoy', () => {
+    expect(acceptedOfferPrice(49, 39)).toBe(39);
+  });
+  it('si ha subido, el de la foto', () => {
+    expect(acceptedOfferPrice(49, 59)).toBe(49);
+  });
+  it('sin foto, el de hoy; sin precio de hoy, el de la foto', () => {
+    expect(acceptedOfferPrice(null, 59)).toBe(59);
+    expect(acceptedOfferPrice(490, null)).toBe(490);
+    expect(acceptedOfferPrice(undefined, undefined)).toBeNull();
   });
 });

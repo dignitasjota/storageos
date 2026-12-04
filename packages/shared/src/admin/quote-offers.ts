@@ -203,3 +203,21 @@ export interface AdminQuoteStartDto {
   /** Cupón que tiene asignado (lo conserva si la propuesta no trae otro). */
   couponCode: string | null;
 }
+
+/**
+ * Precio que se cobra al aceptar una propuesta (decisión M1 del dueño): el
+ * menor entre el de la foto y el que tiene hoy el catálogo. Si el catálogo ha
+ * subido mientras valía se respeta la foto (decisión 23); si ha bajado, se
+ * cobra el precio de hoy. Sin precio de foto (propuestas antiguas), el de hoy.
+ * `null` = sin precio (p. ej. plan sin pago anual: pasa `null`, no 0).
+ */
+export function acceptedOfferPrice(
+  snapshot: number | null | undefined,
+  current: number | null | undefined,
+): number | null {
+  const snap = snapshot == null || !Number.isFinite(snapshot) ? null : snapshot;
+  const now = current == null || !Number.isFinite(current) ? null : current;
+  if (snap == null) return now;
+  if (now == null) return snap;
+  return Math.min(snap, now);
+}
