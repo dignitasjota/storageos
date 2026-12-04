@@ -1232,6 +1232,13 @@ export class AdminTodayService {
       });
     }
     const due = row.nextChargeAt;
+    // Con la baja programada no se cobra ningún mes que empiece desde la baja.
+    if (!frozen && due && row.cancelAt && due.getTime() >= row.cancelAt.getTime() - 1000) {
+      throw new ConflictException({
+        code: 'addon_cancel_scheduled',
+        message: 'Se da de baja antes de ese mes: no hay nada más que cobrar.',
+      });
+    }
     if (!due || (!frozen && !opts.allowEarly && due.getTime() > Date.now())) {
       throw new ConflictException({
         code: 'addon_already_charged',

@@ -1602,11 +1602,17 @@ export function useRemoveAddon(tenantId: string) {
   const qc = useQueryClient();
   return useMutation({
     /** `forgiveDebt`: quitarlo condonando lo que debe (si no, queda «cancelado con deuda»). */
-    mutationFn: (args: string | { assignmentId: string; forgiveDebt?: boolean }) => {
-      const { assignmentId, forgiveDebt } =
-        typeof args === 'string' ? { assignmentId: args, forgiveDebt: false } : args;
+    mutationFn: (
+      args: string | { assignmentId: string; forgiveDebt?: boolean; atPeriodEnd?: boolean },
+    ) => {
+      const { assignmentId, forgiveDebt, atPeriodEnd } =
+        typeof args === 'string'
+          ? { assignmentId: args, forgiveDebt: false, atPeriodEnd: false }
+          : args;
+      // `atPeriodEnd`: al final del mes pagado (como cuando lo cancela el tenant).
+      const query = forgiveDebt ? '?forgiveDebt=true' : atPeriodEnd ? '?atPeriodEnd=true' : '';
       return adminApiFetch<TenantBillingSummaryDto>(
-        `/admin/tenants/${tenantId}/addons/${assignmentId}${forgiveDebt ? '?forgiveDebt=true' : ''}`,
+        `/admin/tenants/${tenantId}/addons/${assignmentId}${query}`,
         { method: 'DELETE' },
       );
     },
@@ -1616,6 +1622,23 @@ export function useRemoveAddon(tenantId: string) {
       void qc.invalidateQueries({ queryKey: ['admin', 'tenants', tenantId] });
       void qc.invalidateQueries({ queryKey: ['admin', 'tenant-limits', tenantId] });
       void qc.invalidateQueries({ queryKey: ['admin', 'tenant', tenantId, 'features'] });
+    },
+  });
+}
+
+/** Deja sin efecto la baja programada de un extra del tenant. */
+export function useKeepTenantAddon(tenantId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (assignmentId: string) =>
+      adminApiFetch<TenantBillingSummaryDto>(
+        `/admin/tenants/${tenantId}/addons/${assignmentId}/keep`,
+        { method: 'POST' },
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'billing'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenant-billing-summary', tenantId] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenants', tenantId] });
     },
   });
 }

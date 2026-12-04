@@ -262,7 +262,7 @@ describe('SaaS add-ons (e2e)', () => {
     await adminClient.subscriptionAddon.deleteMany({ where: { slug: 'e2e-manual-today' } });
   });
 
-  it('auto-suspensión: un add-on manual impagado más de suspendDays se suspende (con dunning activo)', async () => {
+  it('auto-suspensión: un add-on manual impagado, tras los recordatorios, se suspende (con dunning activo)', async () => {
     const owner = await registerVerifiedUser(app, 'addon-autosuspend');
     const tenant = await adminClient.tenant.findUnique({ where: { slug: owner.slug } });
     const tenantId = tenant!.id;
@@ -291,16 +291,32 @@ describe('SaaS add-ons (e2e)', () => {
     if (existing) {
       await adminClient.platformDunningSettings.update({
         where: { id: existing.id },
-        data: { enabled: true, suspendDays: 7 },
+        data: {
+          enabled: true,
+          suspendDays: 7,
+          enabledAt: new Date(Date.now() - 100 * 24 * 3600 * 1000),
+        },
       });
     } else {
       await adminClient.platformDunningSettings.create({
-        data: { enabled: true, suspendDays: 7 },
+        data: {
+          enabled: true,
+          suspendDays: 7,
+          enabledAt: new Date(Date.now() - 100 * 24 * 3600 * 1000),
+        },
       });
     }
+    // Mejora 6: antes de suspenderlo salen los dos recordatorios del escalado
+    // (aquí ya enviados, con los días entre uno y otro).
+    const owedSince = new Date(Date.now() - 30 * 24 * 3600 * 1000);
     await adminClient.tenantSubscriptionAddon.update({
       where: { id: assignmentId },
-      data: { nextChargeAt: new Date(Date.now() - 10 * 24 * 3600 * 1000) },
+      data: {
+        nextChargeAt: owedSince,
+        remindersFor: owedSince,
+        reminder1At: new Date(Date.now() - 20 * 24 * 3600 * 1000),
+        reminder2At: new Date(Date.now() - 10 * 24 * 3600 * 1000),
+      },
     });
     // Salió de la prueba hace tiempo (un extra de la prueba se cobra desde que acaba).
     await adminClient.tenant.update({

@@ -30,6 +30,7 @@ describe('SaasAddonsService · extras en Stripe', () => {
       {} as never,
       gateway as never,
       {} as never,
+      { emit: jest.fn() } as never,
     );
     jest.spyOn(service, 'billingSummary').mockResolvedValue({} as never);
     return { service, stripe, admin };

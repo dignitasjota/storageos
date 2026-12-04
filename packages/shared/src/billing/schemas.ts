@@ -284,6 +284,12 @@ export const RedsysRedirectRequestSchema = z.object({
   /** Idioma de la página de vuelta. */
   locale: z.enum(['es', 'en']).optional(),
 });
+
+/** Pagar lo que se debe de un extra con tarjeta o Bizum (TPV de la plataforma). */
+export const AddonRedsysRedirectSchema = z.object({
+  payMethod: RedsysPayMethodEnum.optional(),
+});
+export type AddonRedsysRedirectInput = z.infer<typeof AddonRedsysRedirectSchema>;
 export type RedsysRedirectRequestInput = z.infer<typeof RedsysRedirectRequestSchema>;
 
 /** `POST /portal/me/invoices/:id/charge`: el total pendiente o la cuota de su plan. */

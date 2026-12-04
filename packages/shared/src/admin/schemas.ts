@@ -1238,6 +1238,14 @@ export const RemoveTenantAddonQuerySchema = z.object({
     .union([z.literal('true'), z.literal('false'), z.boolean()])
     .optional()
     .transform((v) => v === true || v === 'true'),
+  /**
+   * Darlo de baja al final del mes pagado (como cuando lo cancela el tenant)
+   * en vez de quitarlo ya.
+   */
+  atPeriodEnd: z
+    .union([z.literal('true'), z.literal('false'), z.boolean()])
+    .optional()
+    .transform((v) => v === true || v === 'true'),
 });
 
 /** El tenant contrata un add-on por self-service (quantity opcional). */

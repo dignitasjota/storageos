@@ -8,6 +8,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@storageos/database';
 import {
   addonUnitPrice,
@@ -32,6 +33,8 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { StripeGateway } from '../payments/stripe.gateway';
 import { PlanLimitsService } from '../plan-limits/plan-limits.service';
 
+import { addonCancelPlan, type AddonCancelPlan } from './addon-cancel-plan';
+import { addonDunningPlan, remindedToday, type AddonDunningMarks } from './addon-dunning';
 import { billableUnits } from './billable-units';
 import { CatalogPriceHistoryService } from './catalog-price-history.service';
 import { addMonthsUtc, periodsOwed } from './platform-due';
@@ -59,6 +62,16 @@ type StripeClient = InstanceType<typeof StripeSDK>;
 
 /** Extras de serie: los crea el bootstrap por su identificador. */
 const SEEDED_ADDON_SLUGS = new Set(DEFAULT_SAAS_ADDONS.map((a) => a.slug));
+
+/**
+ * Un extra se contrató (o empezó a contar) y se cobra aparte de la cuota: lo
+ * escucha el escalado para mandar al tenant el importe y cómo pagarlo.
+ */
+export const ADDON_CONTRACTED_EVENT = 'saas_addon.contracted';
+export interface AddonContractedEvent {
+  tenantId: string;
+  tenantAddonId: string;
+}
 
 /** Un extra contratado hace menos de esto se puede cancelar sin deber el mes. */
 const CANCEL_GRACE_MS = 24 * 60 * 60 * 1000;
@@ -106,6 +119,24 @@ function assertAddonAllowed(
       details: { maxQuantity: addon.maxQuantity },
     });
   }
+}
+
+/** Un tenant con extras que debe, y el paso del escalado de cada uno. */
+export interface AddonDunningTenant {
+  tenantId: string;
+  tenantName: string;
+  /** Ya salió hoy un recordatorio de sus extras (uno al día como mucho). */
+  remindedToday: boolean;
+  addons: {
+    id: string;
+    name: string;
+    amount: number;
+    months: number;
+    since: Date;
+    step: 'reminder_1' | 'reminder_2' | 'suspend' | null;
+    suspendOn: Date | null;
+    marks: AddonDunningMarks;
+  }[];
 }
 
 interface PlanContext {
@@ -214,6 +245,7 @@ export class SaasAddonsService {
     private readonly limits: PlanLimitsService,
     private readonly stripeGateway: StripeGateway,
     private readonly priceHistory: CatalogPriceHistoryService,
+    private readonly events: EventEmitter2,
   ) {
     this.stripe = stripeGateway.getClient();
   }
@@ -1095,7 +1127,11 @@ export class SaasAddonsService {
       trials,
       triedAddonIds: tried.map((t) => t.addonId),
       addonCharging:
-        ctx.billingMode === 'sepa' || ctx.billingMode === 'redsys' ? 'with_plan' : 'separately',
+        ctx.billingMode === 'sepa' || ctx.billingMode === 'redsys'
+          ? 'with_plan'
+          : (await this.stripeAutoTarget(tenantId))
+            ? 'stripe'
+            : 'separately',
       canContract: contractBlock(ctx) === null,
     };
   }
@@ -1343,8 +1379,14 @@ export class SaasAddonsService {
     }
     const existing = await this.admin.tenantSubscriptionAddon.findUnique({
       where: { tenantId_addonId: { tenantId, addonId } },
-      select: { suspendedAt: true, cancelledAt: true },
+      select: { suspendedAt: true, cancelledAt: true, cancelAt: true },
     });
+    if (existing?.cancelAt && !existing.suspendedAt) {
+      throw new ConflictException({
+        code: 'addon_cancel_scheduled',
+        message: `Ya lo tienes, con la baja para el ${spanishDate(existing.cancelAt)}: pulsa «Mantener» para seguir con él.`,
+      });
+    }
     if (existing) {
       // Un add-on suspendido por impago (o cancelado con meses sin pagar) NO se
       // reactiva por self-service: sería escapar de la deuda.
@@ -1385,6 +1427,12 @@ export class SaasAddonsService {
     const existing = await this.admin.tenantSubscriptionAddon.findFirst({
       where: { id: tenantAddonId, tenantId },
       select: {
+        id: true,
+        billingMode: true,
+        createdAt: true,
+        nextChargeAt: true,
+        stripeSubscriptionItemId: true,
+        cancelAt: true,
         suspendedAt: true,
         priceMonthly: true,
         quantity: true,
@@ -1418,6 +1466,12 @@ export class SaasAddonsService {
         message: 'Este extra está suspendido por un pago pendiente. Contacta para regularizarlo.',
       });
     }
+    if (existing.cancelAt) {
+      throw new BadRequestException({
+        code: 'addon_cancel_scheduled',
+        message: `Ya está dado de baja: sigue activo hasta el ${spanishDate(existing.cancelAt)}.`,
+      });
+    }
     // Si es un add-on de capacidad y el tenant ya usa más de lo que su plan
     // permitiría sin él, no dejar cancelar (evita quedarse por encima del límite
     // sin pagar el extra que lo habilitaba).
@@ -1425,6 +1479,12 @@ export class SaasAddonsService {
     // Si el add-on tenía configuración especial del admin (precio negociado,
     // cantidad>1 o notas internas), avisar al super admin de la cancelación.
     await this.notifyManagedAddonRemoval(tenantId, existing);
+
+    // Mejora 6: la baja es al final del mes pagado (o del mes empezado, que se
+    // paga: decisión 17). Sin nada pagado por delante (prueba, recién
+    // contratado sin cobros), se quita ya.
+    const plan = await this.scheduleCancel(tenantId, existing);
+    if (plan.kind === 'scheduled') return this.selfServiceView(tenantId);
 
     // Con meses sin pagar, cancelar no borra la deuda: queda anotada hasta que
     // la pague (decisión 9). Se avisa al super admin para que la cobre.
@@ -1582,8 +1642,9 @@ export class SaasAddonsService {
     // En prueba (o en solo lectura) un extra no se cobra hasta que pague el
     // plan: su primer cobro lo pone el pago del plan (decisión del 03-12).
     const firstCharge = (await this.paysPlan(tenantId)) ? new Date() : null;
+    let createdId: string;
     try {
-      await this.admin.tenantSubscriptionAddon.create({
+      const created = await this.admin.tenantSubscriptionAddon.create({
         data: {
           tenantId,
           addonId: input.addonId,
@@ -1593,7 +1654,9 @@ export class SaasAddonsService {
           // Programa el primer cobro para ya (aparece en la bandeja «Hoy»).
           nextChargeAt: firstCharge,
         },
+        select: { id: true },
       });
+      createdId = created.id;
     } catch (err) {
       // Doble clic: la segunda petición choca con la única (tenant, extra).
       if ((err as { code?: string }).code === 'P2002') {
@@ -1604,8 +1667,19 @@ export class SaasAddonsService {
       }
       throw err;
     }
+    // Mejora 6: se cobra por la misma vía que la cuota. Con la cuota en Stripe
+    // (mensual), una línea más de su suscripción (también los de una propuesta
+    // aceptada, con su precio); si Stripe no la acepta, queda en cobro a mano.
+    if (firstCharge) {
+      const target = await this.stripeAutoTarget(tenantId);
+      if (target) await this.tryAttachToStripe(tenantId, createdId, target, true);
+    }
     // Reconcilia la feature del add-on (activa el override si procede).
     await this.reconcileFeatureOverride(tenantId, addon.feature);
+    this.events.emit(ADDON_CONTRACTED_EVENT, {
+      tenantId,
+      tenantAddonId: createdId,
+    } satisfies AddonContractedEvent);
     // Si trae consigo otras funciones (SEO Avanzado → SEO local), los extras de
     // esas funciones ya no hacen falta: se dan de baja con aviso.
     if (addon.feature && (INCLUDED_FEATURES[addon.feature as TenantFeature]?.length ?? 0) > 0) {
@@ -1719,7 +1793,7 @@ export class SaasAddonsService {
   async remove(
     tenantId: string,
     tenantAddonId: string,
-    opts: { forgiveDebt?: boolean } = {},
+    opts: { forgiveDebt?: boolean; atPeriodEnd?: boolean } = {},
   ): Promise<TenantBillingSummaryDto> {
     const row = await this.admin.tenantSubscriptionAddon.findFirst({
       where: { id: tenantAddonId, tenantId },
@@ -1737,6 +1811,17 @@ export class SaasAddonsService {
         code: 'addon_already_cancelled',
         message: 'Ya está cancelado con un pago pendiente: cóbralo o condona la deuda.',
       });
+    }
+    // Al final del mes pagado (como cuando lo cancela el tenant).
+    if (opts.atPeriodEnd && !opts.forgiveDebt && !row.cancelledAt) {
+      if (row.cancelAt) {
+        throw new BadRequestException({
+          code: 'addon_cancel_scheduled',
+          message: `Ya tiene la baja programada para el ${spanishDate(row.cancelAt)}.`,
+        });
+      }
+      const plan = await this.scheduleCancel(tenantId, row);
+      if (plan.kind === 'scheduled') return this.billingSummary(tenantId);
     }
     const debt = opts.forgiveDebt ? null : await this.debtOnCancel(tenantId, row);
     // Modo Stripe: borra también el subscription item (crédito prorrateado).
@@ -1873,26 +1958,24 @@ export class SaasAddonsService {
   }
 
   /**
-   * Enforcement de add-ons de cobro MANUAL: suspende los que llevan impagos más
-   * de `suspendDays` desde su `next_charge_at` (mismo umbral que la suspensión
-   * del plan). Solo actúa si el dunning del SaaS está activado (igual que la
-   * suspensión del plan; sin dunning, el operador gestiona a mano desde «Hoy»).
-   * Excluye exentos y los de Stripe (esos los cobra Stripe). Best-effort por
-   * add-on. Devuelve cuántos suspendió.
+   * Escalado de los extras que se cobran aparte (mejora 6): por tenant, lo
+   * que debe cada uno y el paso que le toca hoy (recordatorio 1, recordatorio
+   * 2 o suspensión), con los mismos días que la cuota y contando desde que
+   * debe el extra (nunca antes de que se activara el escalado). Fuera los
+   * exentos, los de prueba o solo lectura, los de baja, los que pagan la cuota
+   * por domiciliación o con la tarjeta guardada (sus extras van en el mismo
+   * cargo) y los que tienen una promesa de pago vigente. Null si el escalado
+   * está apagado.
    */
-  async suspendLapsedManualAddons(
+  async addonDunningCandidates(
     now = new Date(),
-    opts: { skipTenantIds?: Set<string>; dryRun?: boolean } = {},
-  ): Promise<number> {
+    opts: { skipTenantIds?: Set<string> } = {},
+  ): Promise<AddonDunningTenant[] | null> {
     const settings = await this.admin.platformDunningSettings.findFirst();
-    if (!settings?.enabled) return 0;
-    const cutoff = new Date(now.getTime() - settings.suspendDays * 24 * 60 * 60 * 1000);
-    // La deuda de cada extra la decide la definición única: en prueba o en
-    // solo lectura no se cobra (y no se suspende), ni a un tenant dado de baja.
+    if (!settings?.enabled) return null;
+    const cutoff = new Date(now.getTime() - settings.reminder1Days * 24 * 60 * 60 * 1000);
     const subs = await this.admin.tenantSubscription.findMany({
       where: {
-        // Con la cuota domiciliada o cobrada sola con tarjeta, los extras van
-        // en el mismo cargo: su impago es el de la suscripción.
         billingMode: { notIn: ['sepa', 'redsys'] },
         tenant: {
           deletedAt: null,
@@ -1910,20 +1993,77 @@ export class SaasAddonsService {
       },
       include: DUE_SUBSCRIPTION_INCLUDE,
     });
+    if (subs.length === 0) return [];
     const { dues } = await computeDues(this.admin, subs, now);
-    let suspended = 0;
+    const marksRows = await this.admin.tenantSubscriptionAddon.findMany({
+      where: { tenantId: { in: subs.map((s) => s.tenantId) }, suspendedAt: null },
+      select: { id: true, reminder1At: true, reminder2At: true, remindersFor: true },
+    });
+    const marks = new Map(marksRows.map((m) => [m.id, m]));
+    const out: AddonDunningTenant[] = [];
     for (const sub of subs) {
-      // Con una promesa de pago vigente no se le quita nada.
       if (opts.skipTenantIds?.has(sub.tenantId)) continue;
-      // Como la cuota: el plazo cuenta desde que se activó el escalado (al
-      // activarlo no se suspende de golpe todo lo que ya pasaba del plazo).
-      const enabledAt = settings.enabledAt?.getTime() ?? 0;
-      const lapsed = (dues.get(sub.tenantId)?.addons ?? []).filter(
-        (a) =>
-          !a.frozen &&
-          a.overdue &&
-          Math.max(a.overdue.since.getTime(), enabledAt) < cutoff.getTime(),
-      );
+      const owed = (dues.get(sub.tenantId)?.addons ?? []).filter((a) => !a.frozen && a.overdue);
+      if (owed.length === 0) continue;
+      const addons = owed.map((a) => {
+        const m = marks.get(a.id) ?? { reminder1At: null, reminder2At: null, remindersFor: null };
+        const plan = addonDunningPlan(settings, a.overdue!.since, m, now);
+        return {
+          id: a.id,
+          name: a.name,
+          amount: a.overdue!.amount,
+          months: a.overdue!.periods,
+          since: a.overdue!.since,
+          step: plan.next,
+          suspendOn: plan.suspendOn,
+          marks: m,
+        };
+      });
+      out.push({
+        tenantId: sub.tenantId,
+        tenantName: sub.tenant.name,
+        remindedToday: remindedToday(
+          addons.map((a) => a.marks),
+          now,
+        ),
+        addons,
+      });
+    }
+    return out;
+  }
+
+  /** Anota el recordatorio de impago de unos extras (de la deuda que empieza en su `since`). */
+  async markAddonReminders(
+    items: { id: string; step: 'reminder_1' | 'reminder_2'; since: Date }[],
+    at = new Date(),
+  ): Promise<void> {
+    for (const it of items) {
+      await this.admin.tenantSubscriptionAddon.update({
+        where: { id: it.id },
+        data:
+          it.step === 'reminder_1'
+            ? { reminder1At: at, reminder2At: null, remindersFor: it.since }
+            : { reminder2At: at, remindersFor: it.since },
+      });
+    }
+  }
+
+  /**
+   * Enforcement de add-ons de cobro MANUAL: suspende los que llevan impagos y
+   * ya recibieron los dos recordatorios del escalado (mismo calendario que la
+   * cuota; antes se suspendían sin ningún aviso). Solo actúa si el escalado
+   * del SaaS está activado. Excluye exentos y los de Stripe. Best-effort por
+   * add-on. Devuelve cuántos suspendió (o suspendería, con `dryRun`).
+   */
+  async suspendLapsedManualAddons(
+    now = new Date(),
+    opts: { skipTenantIds?: Set<string>; dryRun?: boolean } = {},
+  ): Promise<number> {
+    const tenants = await this.addonDunningCandidates(now, opts);
+    if (!tenants) return 0;
+    let suspended = 0;
+    for (const t of tenants) {
+      const lapsed = t.addons.filter((a) => a.step === 'suspend');
       if (opts.dryRun) {
         // Vista previa de la pantalla: solo contar.
         suspended += lapsed.length;
@@ -1932,14 +2072,14 @@ export class SaasAddonsService {
       const done: { name: string; amount: number }[] = [];
       for (const a of lapsed) {
         try {
-          await this.suspend(sub.tenantId, a.id);
-          done.push({ name: a.name, amount: a.overdue!.amount });
+          await this.suspend(t.tenantId, a.id);
+          done.push({ name: a.name, amount: a.amount });
           suspended += 1;
         } catch (err) {
           this.logger.warn(`No se pudo auto-suspender el add-on ${a.id}: ${String(err)}`);
         }
       }
-      if (done.length) await this.noticeAutoSuspended(sub.tenantId, sub.tenant.name, done);
+      if (done.length) await this.noticeAutoSuspended(t.tenantId, t.tenantName, done);
     }
     if (suspended && !opts.dryRun) {
       this.logger.log(`Auto-suspensión: ${suspended} add-ons manuales impagados`);
@@ -2108,6 +2248,12 @@ export class SaasAddonsService {
         message: 'Regulariza el add-on suspendido antes de cambiar su cobro.',
       });
     }
+    if (row.cancelAt && mode === 'stripe') {
+      throw new BadRequestException({
+        code: 'addon_cancel_scheduled',
+        message: 'Tiene la baja programada: pulsa «Mantener» antes de pasarlo a Stripe.',
+      });
+    }
     const current: AddonBillingMode = row.billingMode === 'stripe' ? 'stripe' : 'manual';
     if (current === mode) {
       throw new BadRequestException({ code: 'already_in_mode', message: 'Ya está en ese modo' });
@@ -2126,16 +2272,8 @@ export class SaasAddonsService {
             'El tenant no paga el plan por Stripe; no hay suscripción donde añadir el add-on.',
         });
       }
-      // Stripe cobraría el precio del catálogo: si a este tenant se le congeló
-      // otro precio, el cambio le cobraría distinto de lo acordado.
-      if (
-        Math.round(num(row.priceMonthly) * 100) !== Math.round(num(row.addon.priceMonthly) * 100)
-      ) {
-        throw new BadRequestException({
-          code: 'addon_price_differs',
-          message: `Este tenant paga ${num(row.priceMonthly).toFixed(2)} € por el extra y la tarifa es ${num(row.addon.priceMonthly).toFixed(2)} €: Stripe cobraría la tarifa. Déjalo en cobro manual o pon el precio de tarifa.`,
-        });
-      }
+      // Un precio pactado distinto de la tarifa va con su propio importe
+      // (`price_data`): Stripe cobra lo acordado.
       // El Price de un extra es mensual: en una suscripción anual Stripe lo
       // rechaza (o lo cobraría cada mes mientras la deuda lo cuenta en la anualidad).
       if (sub.billingCycle === 'yearly') {
@@ -2157,14 +2295,7 @@ export class SaasAddonsService {
       }
       let item: { id: string };
       try {
-        const priceId = await this.ensureStripePrice(row.addon);
-        item = await this.stripe.subscriptionItems.create({
-          subscription: sub.stripeSubscriptionId,
-          price: priceId,
-          quantity: row.quantity,
-          proration_behavior: 'create_prorations',
-          metadata: { kind: 'addon', tenantAddonId: row.id, addonId: row.addonId },
-        });
+        item = await this.createStripeLine(row, sub.stripeSubscriptionId, true);
       } catch (err) {
         this.logger.warn(
           `No se pudo añadir el extra ${row.id} a la suscripción de Stripe: ${
@@ -2218,14 +2349,7 @@ export class SaasAddonsService {
     stripeProductId: string | null;
   }): Promise<string> {
     if (addon.stripePriceId) return addon.stripePriceId;
-    let productId = addon.stripeProductId;
-    if (!productId) {
-      const product = await this.stripe.products.create({
-        name: addonPaymentDescription(addon.name),
-        metadata: { addonId: addon.id, slug: addon.slug },
-      });
-      productId = product.id;
-    }
+    const productId = await this.ensureStripeProduct(addon);
     const price = await this.stripe.prices.create({
       product: productId,
       currency: 'eur',
@@ -2238,6 +2362,364 @@ export class SaasAddonsService {
       data: { stripeProductId: productId, stripePriceId: price.id },
     });
     return price.id;
+  }
+
+  /** Producto de Stripe del extra (se crea la primera vez y se guarda). */
+  private async ensureStripeProduct(addon: {
+    id: string;
+    slug: string;
+    name: string;
+    stripeProductId: string | null;
+  }): Promise<string> {
+    if (addon.stripeProductId) return addon.stripeProductId;
+    const product = await this.stripe.products.create({
+      name: addonPaymentDescription(addon.name),
+      metadata: { addonId: addon.id, slug: addon.slug },
+    });
+    await this.admin.subscriptionAddon.update({
+      where: { id: addon.id },
+      data: { stripeProductId: product.id },
+    });
+    return product.id;
+  }
+
+  /**
+   * Crea la línea del extra en la suscripción de Stripe. Con el precio de
+   * tarifa, su Price del catálogo; con un precio pactado (o el de la foto de
+   * una propuesta), un importe propio (`price_data`) sobre su producto, que
+   * las facturas reconocen igual. Lanza si Stripe no la acepta.
+   */
+  private async createStripeLine(
+    row: {
+      id: string;
+      addonId: string;
+      priceMonthly: Prisma.Decimal;
+      quantity: number;
+      addon: {
+        id: string;
+        slug: string;
+        name: string;
+        priceMonthly: Prisma.Decimal;
+        stripePriceId: string | null;
+        stripeProductId: string | null;
+      };
+    },
+    subscriptionId: string,
+    prorate: boolean,
+  ): Promise<{ id: string }> {
+    const cents = Math.round(num(row.priceMonthly) * 100);
+    const atTariff = cents === Math.round(num(row.addon.priceMonthly) * 100);
+    const pricing = atTariff
+      ? { price: await this.ensureStripePrice(row.addon) }
+      : {
+          price_data: {
+            currency: 'eur',
+            product: await this.ensureStripeProduct(row.addon),
+            unit_amount: cents,
+            recurring: { interval: 'month' as const },
+          },
+        };
+    return this.stripe.subscriptionItems.create({
+      subscription: subscriptionId,
+      ...pricing,
+      quantity: row.quantity,
+      proration_behavior: prorate ? 'create_prorations' : 'none',
+      metadata: { kind: 'addon', tenantAddonId: row.id, addonId: row.addonId },
+    });
+  }
+
+  /**
+   * La suscripción de Stripe donde va un extra que se contrata (mejora 6):
+   * paga la cuota por Stripe, mensual (el Price del extra es mensual), activa
+   * o con un pago pendiente, no exento ni en prueba. Null = se cobra a mano.
+   */
+  private async stripeAutoTarget(tenantId: string): Promise<{ subscriptionId: string } | null> {
+    if (!this.stripeGateway.isConfigured()) return null;
+    const t = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: {
+        billingExempt: true,
+        status: true,
+        subscription: {
+          select: {
+            stripeSubscriptionId: true,
+            billingMode: true,
+            billingCycle: true,
+            status: true,
+          },
+        },
+      },
+    });
+    const sub = t?.subscription;
+    if (!t || t.billingExempt || t.status === 'trial' || t.status === 'cancelled') return null;
+    if (!sub?.stripeSubscriptionId || sub.billingMode !== 'stripe') return null;
+    if (sub.status !== 'active' && sub.status !== 'past_due') return null;
+    if (sub.billingCycle === 'yearly') return null;
+    return { subscriptionId: sub.stripeSubscriptionId };
+  }
+
+  /**
+   * Pasa un extra a una línea de Stripe sin pedir confirmación (al contratarlo,
+   * al salir de la prueba o al mantenerlo tras pedir la baja). Si Stripe no la
+   * acepta, se queda en cobro a mano y se avisa al super admin. Devuelve si
+   * quedó en Stripe.
+   */
+  private async tryAttachToStripe(
+    tenantId: string,
+    tenantAddonId: string,
+    target: { subscriptionId: string },
+    prorate: boolean,
+  ): Promise<boolean> {
+    const row = await this.admin.tenantSubscriptionAddon.findFirst({
+      where: { id: tenantAddonId, tenantId },
+      include: { addon: true },
+    });
+    if (!row || row.addon.isSystem || row.suspendedAt || row.billingMode === 'stripe') {
+      return false;
+    }
+    try {
+      const item = await this.createStripeLine(row, target.subscriptionId, prorate);
+      await this.admin.tenantSubscriptionAddon.update({
+        where: { id: row.id },
+        data: { billingMode: 'stripe', stripeSubscriptionItemId: item.id, nextChargeAt: null },
+      });
+      return true;
+    } catch (err) {
+      this.logger.warn(
+        `[extras] no se pudo pasar ${row.id} a Stripe: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      const tenant = await this.admin.tenant.findUnique({
+        where: { id: tenantId },
+        select: { name: true },
+      });
+      await this.admin.superAdminNotification
+        .create({
+          data: {
+            type: 'saas_addon.stripe_attach_failed',
+            title: 'Extra sin línea de Stripe',
+            body: `${tenant?.name ?? 'Un tenant'} paga por Stripe, pero Stripe no ha aceptado «${row.addon.name}»: queda en cobro a mano. Pásalo a Stripe desde su ficha cuando se pueda.`,
+            link: `/admin/tenants/${tenantId}?tab=payments`,
+          },
+        })
+        .catch(() => undefined);
+      return false;
+    }
+  }
+
+  /**
+   * Primer pago por Stripe tras la prueba o el solo lectura: los extras que
+   * esperaban al pago del plan (sin fecha o con una anterior, que en el solo
+   * lectura no se pudo usar) pasan a ser líneas de su suscripción. Lo que
+   * Stripe no acepte sigue a mano (`startAddonCharges` le pone la fecha).
+   */
+  async attachPendingToStripe(tenantId: string, base: Date): Promise<number> {
+    const target = await this.stripeAutoTarget(tenantId);
+    if (!target) return 0;
+    const rows = await this.admin.tenantSubscriptionAddon.findMany({
+      where: {
+        tenantId,
+        billingMode: { not: 'stripe' },
+        suspendedAt: null,
+        cancelledAt: null,
+        cancelAt: null,
+        addon: { isSystem: false },
+        OR: [{ nextChargeAt: null }, { nextChargeAt: { lt: base } }],
+      },
+      select: { id: true },
+    });
+    let done = 0;
+    for (const r of rows) {
+      if (await this.tryAttachToStripe(tenantId, r.id, target, true)) done += 1;
+    }
+    return done;
+  }
+
+  // ---- baja al final del mes pagado (mejora 6) ----
+
+  /** Cuándo se da de baja un extra si se cancela hoy (ver `addonCancelPlan`). */
+  private async cancelPlanFor(
+    tenantId: string,
+    row: {
+      id: string;
+      billingMode: string;
+      createdAt: Date;
+      nextChargeAt: Date | null;
+    },
+    now: Date,
+  ): Promise<AddonCancelPlan> {
+    const [ctx, sub] = await Promise.all([
+      this.planContext(tenantId),
+      this.admin.tenantSubscription.findUnique({
+        where: { tenantId },
+        select: { currentPeriodEnd: true },
+      }),
+    ]);
+    const charging = !ctx.billingExempt && (await this.paysPlan(tenantId));
+    const recent = now.getTime() - row.createdAt.getTime() < CANCEL_GRACE_MS;
+    let recentWithoutCharges = false;
+    let enteredCuotaCharge = false;
+    if (charging && row.billingMode !== 'stripe') {
+      const inCuota = ctx.billingMode === 'sepa' || ctx.billingMode === 'redsys';
+      if (inCuota) {
+        enteredCuotaCharge = await this.enteredCuotaCharge(tenantId, row.createdAt);
+        recentWithoutCharges = recent && !enteredCuotaCharge;
+      } else if (recent) {
+        const charged = await this.admin.tenantSubscriptionPayment.count({
+          where: { tenantId, extendedPeriod: false, createdAt: { gte: row.createdAt } },
+        });
+        recentWithoutCharges = charged === 0;
+      }
+    } else if (charging && recent) {
+      // Línea de Stripe recién puesta: se quita con su abono, como un error.
+      recentWithoutCharges = true;
+    }
+    return addonCancelPlan(
+      {
+        rowBillingMode: row.billingMode,
+        nextChargeAt: row.nextChargeAt,
+        createdAt: row.createdAt,
+        subscriptionBillingMode: ctx.billingMode,
+        currentPeriodEnd: sub?.currentPeriodEnd ?? null,
+        charging,
+        recentWithoutCharges,
+        enteredCuotaCharge,
+      },
+      now,
+    );
+  }
+
+  /** En la cuota: el extra ya entró en un cargo (pago del plan o adeudo) desde que se contrató. */
+  private async enteredCuotaCharge(tenantId: string, since: Date): Promise<boolean> {
+    const [planPayment, sepaItem] = await Promise.all([
+      this.admin.tenantSubscriptionPayment.findFirst({
+        where: {
+          tenantId,
+          extendedPeriod: true,
+          status: { in: ['paid', 'partially_refunded'] },
+          createdAt: { gte: since },
+        },
+        select: { id: true },
+      }),
+      this.admin.platformSepaRemittanceItem.findFirst({
+        where: {
+          tenantId,
+          itemStatus: { in: ['pending', 'collected'] },
+          remittance: { createdAt: { gte: since } },
+        },
+        select: { id: true },
+      }),
+    ]);
+    return !!(planPayment || sepaItem);
+  }
+
+  /**
+   * Programa la baja de un extra al final del mes pagado. Devuelve el plan
+   * aplicado; con `now` no toca nada (quien llama lo quita ya).
+   */
+  private async scheduleCancel(
+    tenantId: string,
+    row: {
+      id: string;
+      billingMode: string;
+      createdAt: Date;
+      nextChargeAt: Date | null;
+      stripeSubscriptionItemId: string | null;
+    },
+  ): Promise<AddonCancelPlan> {
+    const plan = await this.cancelPlanFor(tenantId, row, new Date());
+    if (plan.kind === 'now') return plan;
+    // La renovación de Stripe ya no lo cobra (el periodo en curso ya está pagado).
+    if (plan.dropStripeLine && row.stripeSubscriptionItemId) {
+      await this.deleteStripeItem(row.stripeSubscriptionItemId, false);
+    }
+    await this.admin.tenantSubscriptionAddon.update({
+      where: { id: row.id },
+      data: {
+        cancelAt: plan.cancelAt,
+        nextChargeAt: plan.nextChargeAt,
+        ...(plan.dropStripeLine ? { billingMode: 'manual', stripeSubscriptionItemId: null } : {}),
+      },
+    });
+    return plan;
+  }
+
+  /**
+   * Deja sin efecto la baja programada: el extra sigue. Con la cuota en
+   * Stripe vuelve a ser una línea de su suscripción (sin prorrateo: el periodo
+   * en curso ya está pagado); en la cuota, vuelve a ir en el cargo.
+   */
+  async keep(tenantId: string, tenantAddonId: string): Promise<TenantBillingSummaryDto> {
+    const row = await this.admin.tenantSubscriptionAddon.findFirst({
+      where: { id: tenantAddonId, tenantId },
+      select: { id: true, cancelAt: true, cancelledAt: true, nextChargeAt: true },
+    });
+    if (!row) throw new NotFoundException({ code: 'addon_not_found', message: 'No asignado' });
+    const now = new Date();
+    if (!row.cancelAt || row.cancelledAt || row.cancelAt.getTime() <= now.getTime()) {
+      throw new BadRequestException({
+        code: 'addon_not_cancelling',
+        message: 'Este extra no tiene una baja programada.',
+      });
+    }
+    const ctx = await this.planContext(tenantId);
+    const inCuota = ctx.billingMode === 'sepa' || ctx.billingMode === 'redsys';
+    // Lo que se debía aparte hasta la baja se olvida al volver a la cuota (como
+    // antes de pedirla); lo pagado por adelantado se respeta.
+    const keepDate = row.nextChargeAt && row.nextChargeAt.getTime() > now.getTime();
+    await this.admin.tenantSubscriptionAddon.update({
+      where: { id: row.id },
+      data: {
+        cancelAt: null,
+        ...(inCuota && !keepDate ? { nextChargeAt: null } : {}),
+      },
+    });
+    const target = await this.stripeAutoTarget(tenantId);
+    if (target) {
+      const owed = (await this.addonDues(tenantId, now)).get(row.id)?.overdue;
+      if (!owed) await this.tryAttachToStripe(tenantId, row.id, target, false);
+    }
+    return this.billingSummary(tenantId);
+  }
+
+  /**
+   * Tarea diaria: los extras cuya baja programada ha llegado se quitan. Si
+   * deben algo de antes de la baja, quedan «cancelados con deuda» hasta que se
+   * cobre o se condone (decisión 9). Devuelve cuántos.
+   */
+  async applyScheduledCancellations(now = new Date()): Promise<number> {
+    const rows = await this.admin.tenantSubscriptionAddon.findMany({
+      where: { cancelAt: { lte: now }, cancelledAt: null },
+      include: { addon: { select: { feature: true } } },
+    });
+    let done = 0;
+    for (const row of rows) {
+      try {
+        if (row.billingMode === 'stripe' && row.stripeSubscriptionItemId) {
+          await this.deleteStripeItem(row.stripeSubscriptionItemId, false);
+        }
+        const owed = (await this.addonDues(row.tenantId, now)).get(row.id)?.overdue;
+        if (owed) {
+          await this.admin.tenantSubscriptionAddon.update({
+            where: { id: row.id },
+            data: {
+              cancelledAt: now,
+              // La deuda se congela justo antes de la baja: los meses que
+              // empiezan desde la baja no se cobran.
+              suspendedAt: row.suspendedAt ?? new Date(row.cancelAt!.getTime() - 1000),
+              billingMode: 'manual',
+              stripeSubscriptionItemId: null,
+            },
+          });
+        } else {
+          await this.admin.tenantSubscriptionAddon.delete({ where: { id: row.id } });
+        }
+        await this.reconcileFeatureOverride(row.tenantId, row.addon.feature);
+        done += 1;
+      } catch (err) {
+        this.logger.warn(`[extras] baja programada ${row.id}: ${String(err)}`);
+      }
+    }
+    return done;
   }
 
   /**
@@ -2443,6 +2925,7 @@ export class SaasAddonsService {
     billingMode: string;
     nextChargeAt?: Date | null;
     cancelledAt?: Date | null;
+    cancelAt?: Date | null;
     addon: { name: string; slug: string; feature: string | null; isSystem?: boolean };
   }): TenantAddonDto {
     const price = num(r.priceMonthly);
@@ -2461,6 +2944,7 @@ export class SaasAddonsService {
       isSystem: r.addon.isSystem ?? false,
       nextChargeAt: r.nextChargeAt?.toISOString() ?? null,
       cancelled: !!r.cancelledAt,
+      cancelAt: r.cancelAt?.toISOString() ?? null,
     };
   }
 }

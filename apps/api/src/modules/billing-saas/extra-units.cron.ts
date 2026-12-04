@@ -30,6 +30,9 @@ export class ExtraUnitsCron {
       // Extras cancelados cuya deuda ya se pagó (p. ej. por cuotas): fuera.
       const purged = await this.addons.purgeSettledCancelledAddons();
       if (purged) this.logger.log(`[extras] ${purged} extras cancelados ya pagados, quitados`);
+      // Bajas programadas al final del mes pagado que ya han llegado.
+      const ended = await this.addons.applyScheduledCancellations();
+      if (ended) this.logger.log(`[extras] ${ended} extras dados de baja al acabar su mes`);
     } catch (err) {
       this.logger.error(`[basic] trasteros de más: ${String(err)}`);
     }

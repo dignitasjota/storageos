@@ -160,6 +160,83 @@ describe('computeSubscriptionDue (definición única de la deuda)', () => {
     expect(chargeForPeriods(due, 3).total).toBe(252);
   });
 
+  it('baja programada: aparte no cobra meses desde la baja; en la cuota, la cuota de esa fecha ya no lo lleva', () => {
+    const extra = {
+      id: 'x',
+      name: 'Extra',
+      priceMonthly: 15,
+      quantity: 1,
+      billingMode: 'manual',
+      suspendedAt: null,
+      isSystem: false,
+    };
+    // Aparte: debe desde el 1-4 y la baja es el 1-5 → un mes, aunque hoy sea junio.
+    const manual = computeSubscriptionDue(
+      input({
+        currentPeriodEnd: new Date('2026-07-10T00:00:00Z'),
+        addons: [
+          {
+            ...extra,
+            nextChargeAt: new Date('2026-04-01T00:00:00Z'),
+            cancelAt: new Date('2026-05-01T00:00:00Z'),
+          },
+        ],
+      }),
+      now,
+      withVat,
+    );
+    expect(manual.addons[0]?.overdue).toMatchObject({ periods: 1, amount: 15 });
+    // Pagado hasta la baja: nada.
+    const paidUp = computeSubscriptionDue(
+      input({
+        addons: [
+          {
+            ...extra,
+            nextChargeAt: new Date('2026-07-01T00:00:00Z'),
+            cancelAt: new Date('2026-07-01T00:00:00Z'),
+          },
+        ],
+      }),
+      now,
+      withVat,
+    );
+    expect(paidUp.addons[0]?.overdue).toBeNull();
+
+    // En la cuota (SEPA) sin deuda aparte: va en las cuotas anteriores a la baja.
+    const sepa = computeSubscriptionDue(
+      input({
+        billingMode: 'sepa',
+        currentPeriodEnd: new Date('2026-07-10T00:00:00Z'),
+        addons: [{ ...extra, nextChargeAt: null, cancelAt: new Date('2026-08-10T00:00:00Z') }],
+      }),
+      now,
+      withVat,
+    );
+    expect(sepa.nextCharge?.total).toBe(94);
+    expect(sepa.chargeSchedule[1]?.gross).toBe(79);
+    expect(sepa.addons).toHaveLength(0);
+
+    // En la cuota con un mes que debe aparte (contratado tras la última cuota):
+    // fuera de las cuotas y cobrado aparte hasta la baja.
+    const owed = computeSubscriptionDue(
+      input({
+        billingMode: 'sepa',
+        currentPeriodEnd: new Date('2026-07-10T00:00:00Z'),
+        addons: [
+          {
+            ...extra,
+            nextChargeAt: new Date('2026-06-12T00:00:00Z'),
+            cancelAt: new Date('2026-07-10T00:00:00Z'),
+          },
+        ],
+      }),
+      now,
+      withVat,
+    );
+    expect(owed.nextCharge?.total).toBe(79);
+    expect(owed.addons[0]?.overdue).toMatchObject({ periods: 1, amount: 15 });
+  });
+
   it('Stripe impagado: una cuota (la que reintenta Stripe), desde el inicio del periodo', () => {
     const due = computeSubscriptionDue(
       input({
