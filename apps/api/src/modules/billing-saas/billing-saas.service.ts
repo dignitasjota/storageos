@@ -461,6 +461,48 @@ export class BillingSaasService {
     }
   }
 
+  /**
+   * Línea del plan en el Checkout. Quien conserva su plan paga el precio
+   * congelado en su suscripción (decisión 6): si ya no es el del Price del
+   * catálogo, la línea lleva su propio importe sobre el mismo producto.
+   */
+  private async checkoutPlanLine(
+    priceId: string,
+    plan: { priceMonthly: unknown; priceYearly: unknown },
+    yearly: boolean,
+    frozen: { planPriceMonthly: unknown; planPriceYearly: unknown } | null,
+  ): Promise<
+    | { price: string; quantity: number }
+    | {
+        price_data: {
+          currency: string;
+          product: string;
+          unit_amount: number;
+          recurring: { interval: 'month' | 'year' };
+        };
+        quantity: number;
+      }
+  > {
+    const frozenPrice = frozen ? (yearly ? frozen.planPriceYearly : frozen.planPriceMonthly) : null;
+    const catalogPrice = yearly ? plan.priceYearly : plan.priceMonthly;
+    if (frozenPrice == null || Number(frozenPrice) === Number(catalogPrice)) {
+      return { price: priceId, quantity: 1 };
+    }
+    // Con «+IVA» el Price es la base (el IVA lo suma el tipo impositivo): el
+    // importe congelado está en la misma base que el del catálogo.
+    const price = await this.stripe.prices.retrieve(priceId);
+    const product = typeof price.product === 'string' ? price.product : price.product.id;
+    return {
+      price_data: {
+        currency: price.currency,
+        product,
+        unit_amount: Math.round(Number(frozenPrice) * 100),
+        recurring: { interval: yearly ? 'year' : 'month' },
+      },
+      quantity: 1,
+    };
+  }
+
   async createCheckoutSession(args: {
     tenantId: string;
     userId: string;
@@ -479,7 +521,15 @@ export class BillingSaasService {
       this.admin.subscriptionPlan.findUnique({ where: { id: args.planId } }),
       this.admin.tenantSubscription.findUnique({
         where: { tenantId: args.tenantId },
-        select: { stripeSubscriptionId: true, status: true, billingMode: true, planId: true },
+        select: {
+          stripeSubscriptionId: true,
+          status: true,
+          billingMode: true,
+          planId: true,
+          planPriceMonthly: true,
+          planPriceYearly: true,
+          extraUnitPrice: true,
+        },
       }),
     ]);
     if (!tenant) {
@@ -535,6 +585,7 @@ export class BillingSaasService {
       throw new BadRequestException({ code: 'plan_not_available', message: 'Plan no disponible' });
     }
     const yearly = args.billingCycle === 'yearly';
+    const samePlan = currentSub?.planId === plan.id;
     const priceId = yearly ? plan.stripePriceIdYearly : plan.stripePriceId;
     if (!priceId) {
       throw new BadRequestException({
@@ -578,9 +629,16 @@ export class BillingSaasService {
         payment_method_types: ['card'],
         customer: stripeCustomerId,
         line_items: [
-          { price: priceId, quantity: 1 },
-          // Plan por trastero: los que pasan de los incluidos, ya en el primer pago.
-          ...(await this.addons.extraUnitsCheckoutLine(args.tenantId, plan.includedUnits)),
+          await this.checkoutPlanLine(priceId, plan, yearly, samePlan ? currentSub : null),
+          // Plan por trastero: los que pasan de los incluidos, ya en el primer pago,
+          // al precio congelado en su suscripción si conserva el plan (decisión 14).
+          ...(await this.addons.extraUnitsCheckoutLine(
+            args.tenantId,
+            plan.includedUnits,
+            samePlan && currentSub?.extraUnitPrice != null
+              ? Number(currentSub.extraUnitPrice)
+              : null,
+          )),
         ],
         ...(coupon ? { discounts: [{ coupon: coupon.stripeCouponId }] } : {}),
         success_url: args.successUrl,

@@ -138,16 +138,27 @@ export function QuoteOffersSection({
                   Cuando se acabe el descuento: {formatEur(o.totalAfterCoupon)} {period}.
                 </p>
               )}
-              <Button
-                className="w-full sm:w-auto"
-                disabled={accept.isPending}
-                onClick={() => void onAccept(o)}
-              >
-                {accept.isPending && accept.variables === o.id ? (
-                  <Loader2 className="mr-1.5 size-4 animate-spin" />
-                ) : null}
-                Aceptar la propuesta
-              </Button>
+              {o.cycle === 'yearly' &&
+              !hasStripe &&
+              (billingMode === 'sepa' || billingMode === 'redsys') ? (
+                <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                  Tu cuota se cobra cada mes{' '}
+                  {billingMode === 'sepa' ? 'por domiciliación' : 'con tu tarjeta guardada'}, que no
+                  admite pagos anuales. Para pagar el año entero, hazlo con tarjeta en el momento o
+                  por transferencia: escríbenos desde Soporte y te dejamos la propuesta lista.
+                </p>
+              ) : (
+                <Button
+                  className="w-full sm:w-auto"
+                  disabled={accept.isPending}
+                  onClick={() => void onAccept(o)}
+                >
+                  {accept.isPending && accept.variables === o.id ? (
+                    <Loader2 className="mr-1.5 size-4 animate-spin" />
+                  ) : null}
+                  Aceptar la propuesta
+                </Button>
+              )}
             </CardContent>
           </Card>
         );

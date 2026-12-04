@@ -160,9 +160,19 @@ export class SubscriptionPlansService {
   async listAll(): Promise<SubscriptionPlanDto[]> {
     const [rows, live, mrrByTenant] = await Promise.all([
       this.admin.subscriptionPlan.findMany({ orderBy: [{ priceMonthly: 'asc' }] }),
+      // El número enlaza con la pestaña «Clientes» de Tenants: mismo criterio
+      // (sin los suspendidos por un motivo que no es el impago, que salen en Bajas).
       this.admin.tenantSubscription.groupBy({
         by: ['planId'],
-        where: LIVE_IN_PLAN,
+        where: {
+          ...LIVE_IN_PLAN,
+          NOT: {
+            tenant: {
+              status: 'suspended',
+              AND: [{ churnReason: { not: null } }, { churnReason: { not: 'nonpayment' } }],
+            },
+          },
+        },
         _count: { _all: true },
       }),
       currentMrrByTenant(this.admin),

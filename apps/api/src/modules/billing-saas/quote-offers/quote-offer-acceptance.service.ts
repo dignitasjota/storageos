@@ -214,8 +214,11 @@ export class QuoteOfferAcceptanceService {
     if (cycle === 'yearly' && (sub.billingMode === 'sepa' || sub.billingMode === 'redsys')) {
       throw new ConflictException({
         code: 'offer_cycle_not_available',
-        message:
-          'Esta propuesta es de pago anual y tu cuota se cobra cada mes (domiciliación o tarjeta guardada). Escríbenos desde Soporte para aceptarla.',
+        // Decisión 21: sigue bloqueada, con cómo se paga la anualidad.
+        message: `Esta propuesta es de pago anual y tu cuota se cobra cada mes ${
+          sub.billingMode === 'sepa' ? 'por domiciliación bancaria' : 'con tu tarjeta guardada'
+        }, que no admite cobros anuales. Para pagar el año entero hay dos formas: con tarjeta en el momento o por transferencia. Escríbenos desde Soporte con la que prefieras y te dejamos la propuesta lista para pagarla.`,
+        details: { billingMode: sub.billingMode, payOptions: ['card_once', 'bank_transfer'] },
       });
     }
     const features = resolvePlanFeatures(plan);

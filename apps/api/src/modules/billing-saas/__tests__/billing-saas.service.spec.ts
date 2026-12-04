@@ -116,7 +116,6 @@ function buildService(admin: AdminMock): {
     { write: audit } as unknown as AuditService,
     { issueForPaymentBestEffort: issueBestEffort } as unknown as PlatformInvoicesService,
     {
-      validateAndComputeDiscount: jest.fn(),
       incrementUsage: jest.fn(),
     } as unknown as PlatformCouponsService,
     { hasActiveMandate: jest.fn() } as unknown as PlatformSepaMandateService,

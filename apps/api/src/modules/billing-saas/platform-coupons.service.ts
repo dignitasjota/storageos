@@ -11,7 +11,6 @@ import {
   couponDurationMonths,
   EXTRA_UNITS_ADDON_SLUG,
   type ChargeCycle,
-  type ChargePricing,
 } from '@storageos/shared';
 
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -700,45 +699,6 @@ export class PlatformCouponsService {
         message: 'El cupón no vale para este plan.',
       });
     }
-  }
-
-  /**
-   * Valida un cupón (sin canjearlo) y calcula lo que descuenta sobre `amount`
-   * como si fuera una cuota mensual del plan con IVA incluido. Lo usa el
-   * simulador de cuota hasta pasar al cálculo único con su plan y extras.
-   */
-  async validateAndComputeDiscount(
-    code: string,
-    amount: number,
-    ctx: { tenantId?: string | null; planId?: string | null; months?: number | null } = {},
-    pricing?: ChargePricing,
-  ): Promise<{
-    couponId: string;
-    discount: number;
-    stripeCouponId: string | null;
-    periods: number;
-  }> {
-    const coupon = await this.resolveRedeemable(code, ctx);
-    const months = Math.max(1, Math.floor(ctx.months ?? 1));
-    const p = pricing ?? { includeVat: true, taxRate: 21 };
-    const charge = computeSubscriptionCharge({
-      plan: { name: 'Plan', priceMonthly: amount / months, priceYearly: 0 },
-      cycle: 'monthly',
-      coupon: {
-        code: coupon.code,
-        discountType: coupon.discountType === 'fixed' ? 'fixed' : 'percentage',
-        discountValue: Number(coupon.discountValue),
-        monthsLeft: couponDurationMonths(coupon),
-      },
-      pricing: { ...p, includeVat: true },
-    });
-    const covered = Math.min(months, couponDurationMonths(coupon) ?? months);
-    return {
-      couponId: coupon.id,
-      discount: round2(charge.discount * covered),
-      stripeCouponId: coupon.stripeCouponId,
-      periods: covered,
-    };
   }
 }
 

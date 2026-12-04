@@ -641,6 +641,7 @@ export class SaasAddonsService {
         select: {
           billingMode: true,
           stripeSubscriptionId: true,
+          extraUnitPrice: true,
           plan: { select: { includedUnits: true } },
           tenant: { select: { billingExempt: true, deletedAt: true } },
         },
@@ -648,6 +649,10 @@ export class SaasAddonsService {
       this.admin.subscriptionAddon.findUnique({ where: { slug: EXTRA_UNITS_ADDON_SLUG } }),
     ]);
     if (!sub || !addon) return false;
+    // Decisión 14: el precio por trastero va congelado en la suscripción (no en
+    // la fila, que se borra al quedarse sin trasteros de más). La fila, la línea
+    // de Stripe y la cuota toman siempre este precio.
+    const unitPrice = sub.extraUnitPrice ?? addon.priceMonthly;
     const row = await this.admin.tenantSubscriptionAddon.findUnique({
       where: { tenantId_addonId: { tenantId, addonId: addon.id } },
     });
@@ -671,16 +676,23 @@ export class SaasAddonsService {
         data: {
           tenantId,
           addonId: addon.id,
-          priceMonthly: addon.priceMonthly,
+          priceMonthly: unitPrice,
           quantity: extra,
           // Nunca un cobro aparte (no sale en «Hoy»): va con la cuota.
           nextChargeAt: null,
         },
       }));
+    const samePrice = num(current.priceMonthly) === num(unitPrice);
+    if (!samePrice) {
+      await this.admin.tenantSubscriptionAddon.update({
+        where: { id: current.id },
+        data: { priceMonthly: unitPrice },
+      });
+    }
     const onStripe = sub.billingMode === 'stripe' && !!sub.stripeSubscriptionId;
     if (onStripe) {
       const linked = current.billingMode === 'stripe' && !!current.stripeSubscriptionItemId;
-      if (linked && current.quantity === extra && !row?.suspendedAt) return !row;
+      if (linked && samePrice && current.quantity === extra && !row?.suspendedAt) return !row;
       // Si Stripe falla no se marca nada: mañana se vuelve a intentar.
       await this.attachExtraUnitsItem(current.id, sub.stripeSubscriptionId!, addon, extra).catch(
         (err: unknown) =>
@@ -690,6 +702,7 @@ export class SaasAddonsService {
     }
     if (
       row &&
+      samePrice &&
       row.quantity === extra &&
       row.billingMode !== 'stripe' &&
       !row.suspendedAt &&
@@ -738,39 +751,44 @@ export class SaasAddonsService {
       (linkedId ? items.data.find((i) => i.id === linkedId) : undefined) ??
       items.data.find((i) => i.metadata?.tenantAddonId === tenantAddonId) ??
       items.data.find((i) => i.price.id === priceId);
-    // El precio por trastero va congelado en la fila, como el de cualquier
-    // extra: la línea conserva su Price y solo cambia la cantidad. Una línea
-    // nueva lleva el precio de la fila; si ya no es el del catálogo, con su
-    // propio importe sobre el mismo producto de Stripe.
+    // Decisión 14: Stripe cobra el precio congelado en la suscripción (que la
+    // fila ya lleva). Si la línea (nueva o la que ya existe) no lo tiene, se le
+    // pone con su propio importe sobre el mismo producto de Stripe.
     const frozenCents = row ? Math.round(num(row.priceMonthly) * 100) : null;
     const catalogCents = Math.round(num(addon.priceMonthly) * 100);
-    const productId =
-      frozenCents != null && frozenCents !== catalogCents
-        ? (
-            await this.admin.subscriptionAddon.findUnique({
-              where: { id: addon.id },
-              select: { stripeProductId: true },
-            })
-          )?.stripeProductId
+    const lineCents = existing ? existing.price.unit_amount : catalogCents;
+    const needsOwnPrice = frozenCents != null && frozenCents !== lineCents;
+    const productId = needsOwnPrice
+      ? ((typeof existing?.price.product === 'string' ? existing.price.product : null) ??
+        (
+          await this.admin.subscriptionAddon.findUnique({
+            where: { id: addon.id },
+            select: { stripeProductId: true },
+          })
+        )?.stripeProductId ??
+        null)
+      : null;
+    const ownPrice =
+      needsOwnPrice && productId && frozenCents != null
+        ? {
+            price_data: {
+              currency: 'eur',
+              product: productId,
+              unit_amount: frozenCents,
+              recurring: { interval: 'month' as const },
+            },
+          }
         : null;
     const item = existing
       ? await this.stripe.subscriptionItems.update(existing.id, {
+          ...(ownPrice ?? {}),
           quantity,
           proration_behavior: 'none',
           metadata: { kind: 'addon', tenantAddonId, addonId: addon.id },
         })
       : await this.stripe.subscriptionItems.create({
           subscription: stripeSubscriptionId,
-          ...(productId && frozenCents != null
-            ? {
-                price_data: {
-                  currency: 'eur',
-                  product: productId,
-                  unit_amount: frozenCents,
-                  recurring: { interval: 'month' },
-                },
-              }
-            : { price: priceId }),
+          ...(ownPrice ?? { price: priceId }),
           quantity,
           proration_behavior: 'none',
           metadata: { kind: 'addon', tenantAddonId, addonId: addon.id },
@@ -791,7 +809,22 @@ export class SaasAddonsService {
   async extraUnitsCheckoutLine(
     tenantId: string,
     includedUnits: number | null,
-  ): Promise<{ price: string; quantity: number }[]> {
+    /** Precio por trastero congelado en la suscripción (decisión 14), si se conserva. */
+    frozenUnitPrice: number | null = null,
+  ): Promise<
+    (
+      | { price: string; quantity: number }
+      | {
+          price_data: {
+            currency: string;
+            product: string;
+            unit_amount: number;
+            recurring: { interval: 'month' };
+          };
+          quantity: number;
+        }
+    )[]
+  > {
     if (includedUnits == null) return [];
     const extra = extraUnitsFor(await billableUnits(this.admin, tenantId), includedUnits);
     if (extra === 0) return [];
@@ -799,7 +832,30 @@ export class SaasAddonsService {
       where: { slug: EXTRA_UNITS_ADDON_SLUG },
     });
     if (!addon) return [];
-    return [{ price: await this.ensureStripePrice(addon), quantity: extra }];
+    const price = await this.ensureStripePrice(addon);
+    const frozenCents = frozenUnitPrice != null ? Math.round(frozenUnitPrice * 100) : null;
+    if (frozenCents != null && frozenCents !== Math.round(num(addon.priceMonthly) * 100)) {
+      const product = (
+        await this.admin.subscriptionAddon.findUnique({
+          where: { id: addon.id },
+          select: { stripeProductId: true },
+        })
+      )?.stripeProductId;
+      if (product) {
+        return [
+          {
+            price_data: {
+              currency: 'eur',
+              product,
+              unit_amount: frozenCents,
+              recurring: { interval: 'month' },
+            },
+            quantity: extra,
+          },
+        ];
+      }
+    }
+    return [{ price, quantity: extra }];
   }
 
   /**
