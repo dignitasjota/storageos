@@ -28,6 +28,8 @@ export const ReportGeneratorCodeEnum = z.enum([
   'deposits_held',
   'invoicing_by_unit_type',
   'leads_by_source',
+  'insured_units',
+  'insurance_month',
 ]);
 export type ReportGeneratorCode = z.infer<typeof ReportGeneratorCodeEnum>;
 

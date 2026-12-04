@@ -13,6 +13,8 @@ import {
   CLOSED_CASE_STATUSES,
   earliestMoveOutDate,
   effectiveMoveOutDate,
+  moveOutDateFromNotice,
+  noticeDateIssue,
   rentTax,
   resolvePlanFeatures,
   UNIT_STATUS_TEXT,
@@ -42,6 +44,13 @@ import { FilesService } from '../files/files.service';
 import { PromotionsService } from '../promotions/promotions.service';
 
 import { composeContractTerms, termsHash } from './contract-terms';
+import {
+  closeInsurancePeriods,
+  INSURANCE_PLAN_SNAPSHOT_SELECT,
+  type InsurancePlanSnapshot,
+  insuranceSnapshot,
+  switchInsurancePeriod,
+} from './insurance-periods';
 import {
   creditForLine,
   prepaidPeriodMonths,
@@ -626,6 +635,10 @@ export class ContractsService {
 
   /** Hoy en la zona del local del trastero. */
   private async todayAtUnit(tenantId: string, unitId: string): Promise<Date> {
+    return todayInTimezone(await this.timezoneOfUnit(tenantId, unitId));
+  }
+
+  private async timezoneOfUnit(tenantId: string, unitId: string): Promise<string> {
     const unit = await this.prisma.withTenant(
       (tx) =>
         tx.unit.findUnique({
@@ -634,7 +647,7 @@ export class ContractsService {
         }),
       tenantId,
     );
-    return todayInTimezone(unit?.facility.timezone ?? 'Europe/Madrid');
+    return unit?.facility.timezone ?? 'Europe/Madrid';
   }
 
   /**
@@ -994,10 +1007,11 @@ export class ContractsService {
       // Seguro opcional: congela la prima del plan activo en el contrato.
       let insurancePlanId: string | null = null;
       let insurancePrice: number | null = null;
+      let insurancePlan: InsurancePlanSnapshot | null = null;
       if (input.insurancePlanId) {
         const plan = await tx.insurancePlan.findFirst({
           where: { id: input.insurancePlanId, tenantId, isActive: true },
-          select: { id: true, monthlyPrice: true },
+          select: INSURANCE_PLAN_SNAPSHOT_SELECT,
         });
         if (!plan) {
           throw new NotFoundException({
@@ -1007,6 +1021,7 @@ export class ContractsService {
         }
         insurancePlanId = plan.id;
         insurancePrice = Number(plan.monthlyPrice);
+        insurancePlan = insuranceSnapshot(plan);
       }
 
       // Cupón: descuento solo sobre el primer pago. Se reserva el uso aquí;
@@ -1124,6 +1139,16 @@ export class ContractsService {
           customerId: input.customerId,
           contractId: row.id,
           invoiceId: null,
+        });
+      }
+      if (insurancePlan) {
+        // El seguro del alta empieza con el contrato.
+        await switchInsurancePeriod(tx, {
+          tenantId,
+          contractId: row.id,
+          plan: insurancePlan,
+          effectiveOn: row.startDate,
+          startsWithContract: true,
         });
       }
       if (input.waitlistEntryId) {
@@ -1886,8 +1911,10 @@ export class ContractsService {
     tenantId: string;
     userId: string;
     contractId: string;
-    /** Último día del contrato (YYYY-MM-DD). Sin ella: hoy + días de preaviso. */
+    /** Último día del contrato (YYYY-MM-DD). Sin ella: el aviso + días de preaviso. */
     endDate?: string;
+    /** Día en que avisó el inquilino (YYYY-MM-DD). Sin él: hoy. */
+    noticeReceivedOn?: string;
     facilityScope?: string[] | null;
     meta: RequestMeta;
   }): Promise<ContractDto> {
@@ -1900,14 +1927,36 @@ export class ContractsService {
       });
     }
     // Sin fecha de fin la recurrente seguía facturando y la baja no salía en «Hoy».
-    // Sin fecha, la primera posible (a final de mes si el contrato se firmó así);
-    // con fecha, la que ponga el equipo (puede ser una baja pactada).
-    const today = await this.todayAtUnit(args.tenantId, existing.unitId);
+    // Sin fecha, la primera posible desde el día del aviso (a final de mes si el
+    // contrato se firmó así); con fecha, la que ponga el equipo (puede ser una
+    // baja pactada).
+    const timezone = await this.timezoneOfUnit(args.tenantId, existing.unitId);
+    const todayYmd = todayInTimezone(timezone).toISOString().slice(0, 10);
+    const noticeOn = args.noticeReceivedOn ?? todayYmd;
+    const issue = noticeDateIssue({
+      noticeOn,
+      today: todayYmd,
+      signedOn: existing.signedAt
+        ? todayInTimezone(timezone, existing.signedAt).toISOString().slice(0, 10)
+        : null,
+    });
+    if (issue === 'future') {
+      throw new BadRequestException({
+        code: 'notice_date_in_future',
+        message: 'La fecha del aviso no puede ser posterior a hoy',
+      });
+    }
+    if (issue === 'before_signature') {
+      throw new BadRequestException({
+        code: 'notice_date_before_signature',
+        message: 'La fecha del aviso no puede ser anterior a la firma del contrato',
+      });
+    }
     const endDate = new Date(
       `${
         args.endDate ??
-        earliestMoveOutDate({
-          today: today.toISOString().slice(0, 10),
+        moveOutDateFromNotice({
+          noticeOn,
           noticeDays: existing.cancellationNoticeDays,
           endOfMonth: existing.moveOutEndOfMonth === true,
         })
@@ -1925,6 +1974,7 @@ export class ContractsService {
         data: {
           status: 'ending',
           endingRequestedAt: new Date(),
+          noticeReceivedOn: new Date(`${noticeOn}T00:00:00Z`),
           endDate,
           endDateBeforeEnding: existing.endDate,
         },
@@ -1956,7 +2006,7 @@ export class ContractsService {
           tenantId: args.tenantId,
           contractId: args.contractId,
           eventType: 'ending_requested',
-          payload: { endDate: endDate.toISOString().slice(0, 10) },
+          payload: { endDate: endDate.toISOString().slice(0, 10), noticeReceivedOn: noticeOn },
           createdByUserId: args.userId,
         },
       });
@@ -2230,6 +2280,8 @@ export class ContractsService {
       });
     }
     const requested = await this.customerMoveOutDate(args.tenantId, existing, args.endDate);
+    // Desde el área de clientes, el aviso es de hoy.
+    const noticeOn = await this.todayAtUnit(args.tenantId, existing.unitId);
 
     const updated = await this.prisma.withTenant(async (tx) => {
       const row = await tx.contract.update({
@@ -2238,6 +2290,7 @@ export class ContractsService {
           status: 'ending',
           endDate: requested,
           endingRequestedAt: new Date(),
+          noticeReceivedOn: noticeOn,
           endDateBeforeEnding: existing.endDate,
         },
         include: {
@@ -2273,6 +2326,7 @@ export class ContractsService {
           payload: {
             requestedEndDate: args.endDate,
             endDate: requested.toISOString().slice(0, 10),
+            noticeReceivedOn: noticeOn.toISOString().slice(0, 10),
             channel: 'portal',
           },
           createdByUserId: null,
@@ -2425,6 +2479,7 @@ export class ContractsService {
           endDate: endDateAfterCancellingMoveOut(existing.endDateBeforeEnding),
           endDateBeforeEnding: null,
           endingRequestedAt: null,
+          noticeReceivedOn: null,
         },
         include: {
           customer: {
@@ -2534,6 +2589,8 @@ export class ContractsService {
           createdByUserId: args.userId,
         },
       });
+      // El seguro cubre hasta el último día del contrato.
+      await closeInsurancePeriods(tx, args.contractId, effectiveEnd);
       // Liberar el unit -> available. Con un expediente de impago abierto los
       // bienes siguen dentro: el trastero queda bloqueado (fuera de la venta)
       // hasta que se vacíe.
@@ -3577,6 +3634,7 @@ export class ContractsService {
     // Cancelar un contrato VIVO (no un draft) equivale a una baja: hay que
     // revocar accesos y disparar las automatizaciones de fin de contrato.
     const wasLive = existing.status === 'active' || existing.status === 'ending';
+    const cancelDay = await this.todayAtUnit(args.tenantId, existing.unitId);
     let released = false;
     const updated = await this.prisma.withTenant(async (tx) => {
       const row = await tx.contract.update({
@@ -3614,6 +3672,12 @@ export class ContractsService {
           createdByUserId: args.userId,
         },
       });
+      // En marcha, el seguro cubre hasta hoy; sin empezar, no llegó a cubrir nada.
+      await closeInsurancePeriods(
+        tx,
+        args.contractId,
+        wasLive ? cancelDay : new Date(existing.startDate.getTime() - 86_400_000),
+      );
       // Si el contrato estaba activo, liberar el unit.
       // Libera la unidad si estaba ocupada (contrato firmado) o RESERVADA (hold
       // de un booking self-service que se cancela sin firmar, p. ej. por impago
@@ -4001,7 +4065,12 @@ export class ContractsService {
           termMonths: args.months,
           // Renovar reactiva un contrato en baja y limpia la solicitud.
           ...(existing.status === 'ending'
-            ? { status: 'active' as const, endingRequestedAt: null, endDateBeforeEnding: null }
+            ? {
+                status: 'active' as const,
+                endingRequestedAt: null,
+                noticeReceivedOn: null,
+                endDateBeforeEnding: null,
+              }
             : {}),
           endingSoonNotifiedAt: null,
           ...(priceChanges
@@ -4510,16 +4579,23 @@ export class ContractsService {
     facilityScope?: string[] | null;
     planId: string | null;
   }): Promise<ContractDto> {
-    await this.findOrThrow(args.tenantId, args.contractId, args.facilityScope);
+    const existing = await this.findOrThrow(args.tenantId, args.contractId, args.facilityScope);
     if (args.planId) await this.assertInsuranceFeature(args.tenantId);
+    if (args.planId && (existing.status === 'ended' || existing.status === 'cancelled')) {
+      throw new BadRequestException({
+        code: 'contract_closed',
+        message: 'El contrato ya ha terminado: no se le puede poner seguro',
+      });
+    }
     let insurancePlanId: string | null = null;
     let insurancePrice: number | null = null;
+    let insurancePlan: InsurancePlanSnapshot | null = null;
     if (args.planId) {
       const plan = await this.prisma.withTenant(
         (tx) =>
           tx.insurancePlan.findFirst({
             where: { id: args.planId!, tenantId: args.tenantId, isActive: true },
-            select: { id: true, monthlyPrice: true },
+            select: INSURANCE_PLAN_SNAPSHOT_SELECT,
           }),
         args.tenantId,
       );
@@ -4531,27 +4607,38 @@ export class ContractsService {
       }
       insurancePlanId = plan.id;
       insurancePrice = Number(plan.monthlyPrice);
+      insurancePlan = insuranceSnapshot(plan);
     }
-    const updated = await this.prisma.withTenant(
-      (tx) =>
-        tx.contract.update({
-          where: { id: args.contractId },
-          data: { insurancePlanId, insurancePrice },
-          include: {
-            customer: {
-              select: { firstName: true, lastName: true, companyName: true, customerType: true },
-            },
-            unit: {
-              select: { code: true, facilityId: true, facility: { select: { name: true } } },
-            },
-            insurancePlan: { select: { name: true } },
-            owner: { select: { legalName: true } },
-            invoices: DEPOSIT_RECEIPT_SELECT,
-            couponRedemptions: COUPON_SELECT,
+    // Antes de firmar, el seguro empieza con el contrato; después, desde hoy
+    // (o desde el inicio, si aún no ha empezado).
+    const draft = existing.status === 'draft';
+    const today = draft ? null : await this.todayAtUnit(args.tenantId, existing.unitId);
+    const effectiveOn = !today || today < existing.startDate ? existing.startDate : today;
+    const updated = await this.prisma.withTenant(async (tx) => {
+      await switchInsurancePeriod(tx, {
+        tenantId: args.tenantId,
+        contractId: args.contractId,
+        plan: insurancePlan,
+        effectiveOn,
+        startsWithContract: draft,
+      });
+      return tx.contract.update({
+        where: { id: args.contractId },
+        data: { insurancePlanId, insurancePrice },
+        include: {
+          customer: {
+            select: { firstName: true, lastName: true, companyName: true, customerType: true },
           },
-        }),
-      args.tenantId,
-    );
+          unit: {
+            select: { code: true, facilityId: true, facility: { select: { name: true } } },
+          },
+          insurancePlan: { select: { name: true } },
+          owner: { select: { legalName: true } },
+          invoices: DEPOSIT_RECEIPT_SELECT,
+          couponRedemptions: COUPON_SELECT,
+        },
+      });
+    }, args.tenantId);
     return this.toDto(updated);
   }
 
@@ -4821,6 +4908,9 @@ export class ContractsService {
       endDate: row.endDate ? row.endDate.toISOString().slice(0, 10) : null,
       signedAt: row.signedAt ? row.signedAt.toISOString() : null,
       endingRequestedAt: row.endingRequestedAt ? row.endingRequestedAt.toISOString() : null,
+      noticeReceivedOn: row.noticeReceivedOn
+        ? row.noticeReceivedOn.toISOString().slice(0, 10)
+        : null,
       endedAt: row.endedAt ? row.endedAt.toISOString() : null,
       cancelledAt: row.cancelledAt ? row.cancelledAt.toISOString() : null,
       billingCycle: row.billingCycle,

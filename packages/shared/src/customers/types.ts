@@ -126,6 +126,8 @@ export interface ContractDto {
   endDate: string | null;
   signedAt: string | null;
   endingRequestedAt: string | null;
+  /** Día en que el inquilino avisó de la baja (`YYYY-MM-DD`). */
+  noticeReceivedOn: string | null;
   endedAt: string | null;
   cancelledAt: string | null;
   billingCycle: ContractBillingCycleValue;

@@ -4474,7 +4474,35 @@ Siete mejoras de la revisión (va después de los arreglos del §245): resultado
 6. En un tenant domiciliado, **Configuración → Suscripción** enseña «Próximo adeudo» (fecha, importe y desglose) y «Cambiar de cuenta».
 7. Al día siguiente, en «Sistema y colas», que `platform-redsys.card-expiry` ha corrido; en Recordatorios de impago, la lista de los últimos avisos de tarjeta.
 
-## 247. Migración desde otro programa (SpaceManager y similares): relacionar columnas, saldos pendientes e histórico de facturación
+## 247. Seguros: unidades aseguradas, resumen mensual y fecha del aviso de la baja
+
+Para un operador que llega de SpaceManager y pidió «ver qué unidades tienen seguro y exportar el resumen mensual de seguros» y «registrar la fecha del aviso de salida y calcular la fecha efectiva con 15 días de preaviso». **Una migración** (se aplica sola), **sin variables nuevas**. Redesplegar **api, worker y web juntos** (cliente Prisma y tipos compartidos nuevos; los informes se generan en el worker).
+
+### Migración `20270504100000_insurance_periods_notice`
+
+- Tabla **`contract_insurance_periods`** (RLS): cada contrato guarda los periodos en que tuvo seguro (plan, prima, cobertura e IVA congelados, desde y hasta, ambos incluidos). Un solo periodo abierto por contrato. `starts_with_contract`: el periodo empieza con el contrato y sigue su fecha de inicio si cambia (borrador editado, apertura de un local).
+- **Relleno**: cada contrato con seguro recibe un periodo desde su fecha de inicio con la prima que tiene; los terminados o cancelados lo cierran en su fecha de fin. No hay forma de saber si antes tuvo otro plan: ese historial empieza con este despliegue.
+- **`contracts.notice_received_on`** (DATE): el día en que el inquilino avisó de la baja. Los contratos que ya tenían la baja pedida toman el día en que se pidió.
+
+### Qué cambia
+
+- **Periodos de seguro**: se escriben al dar de alta un contrato con seguro (desde su inicio), al poner, cambiar o quitar el seguro (antes de firmar, desde el inicio; después, desde hoy, cerrando el anterior el día antes; el mismo plan con la misma prima no abre otro), al terminar el contrato (hasta su último día) y al cancelarlo (hasta hoy, o se borra si no llegó a empezar). Lo mismo desde el área de clientes. A un contrato terminado o cancelado no se le puede poner seguro (400 `contract_closed`).
+- **Seguros → pestaña «Asegurados»** (`/insurance-plans?tab=insured`): las unidades con seguro hoy (local, unidad, inquilino, contrato, plan, cobertura, prima con y sin IVA, desde), con totales y enlaces a los dos informes. Sigue el local de la cabecera. `GET /insurance-plans/insured?atDate=&facilityId=`.
+- **Informes nuevos** (Excel y PDF, con filtro por local y envío programado por correo):
+  - **«Unidades con seguro»** (`insured_units`, a una fecha; vacío = hoy): la misma lista con totales. Pide `contracts:read` e `insurance:read`.
+  - **«Resumen mensual de seguros»** (`insurance_month`, un mes): unidad a unidad los días cubiertos, altas, bajas y cambios de plan, la prima del mes en proporción a los días (sin IVA, IVA y con IVA), el total por plan y lo **facturado por seguro** (las líneas «Protección de contenido…» de las facturas emitidas en el mes, como en Analítica). Pide además `invoices:read`. **Límite**: los abonos por devoluciones no llevan esa descripción, así que no se restan de lo facturado (marcar el concepto por línea sería otra PR).
+  - Solo salen en el catálogo de los negocios con la función de seguros o con algún periodo guardado.
+- **Fecha del aviso al pedir la baja** (ficha del contrato → «Solicitar baja»): por defecto hoy; admite fechas pasadas, nunca futuras (400 `notice_date_in_future`) ni anteriores a la firma (400 `notice_date_before_signature`). El preaviso y la regla de fin de mes cuentan desde esa fecha y el diálogo enseña la **fecha efectiva**; el último día propuesto la sigue hasta que se cambie a mano (una baja pactada). Se guarda en el contrato, sale en la ficha («Avisó el …»), en el historial del contrato y en la columna **«Aviso»** del informe «Bajas del periodo». Desde el área de clientes el aviso es del día en que el inquilino la pide. Anular la baja (o renovar, o aceptar una oferta de retención) la borra.
+- **Informes**: la vista previa de un informe ancho se desplaza dentro del diálogo (antes lo ensanchaba y tapaba los botones).
+- **Vaciar datos de prueba** borra también los periodos de seguro; **anonimizar** los conserva (no llevan datos personales).
+
+### Comprobar tras desplegar
+
+1. Seguros → «Asegurados»: salen las unidades con seguro de hoy y los totales cuadran con la prima de los contratos.
+2. Informes → «Resumen mensual de seguros» del mes pasado: vista previa y Excel; lo facturado por seguro cuadra con las líneas de protección de las facturas de ese mes.
+3. En un contrato activo, «Solicitar baja» con una fecha del aviso de hace días: la fecha efectiva es esa fecha más el preaviso (a final de mes si el contrato lo dice), y la ficha enseña «Avisó el …».
+
+## 248. Migración desde otro programa (SpaceManager y similares): relacionar columnas, saldos pendientes e histórico de facturación
 
 Lo necesario para traer a TrasterOS un negocio que viene de otro programa de trasteros conservando contratos, fianzas, mandatos, lo que cada inquilino debe y su histórico de facturación. **Tres migraciones** (se aplican solas), **sin variables nuevas**. Redesplegar **api, worker y web juntos** (cliente Prisma: el worker lee `invoices.dunning_paused` en el escalado y los reintentos).
 
