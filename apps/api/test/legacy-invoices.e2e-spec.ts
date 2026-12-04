@@ -6,6 +6,7 @@ import { LegacyInvoicesService } from '../src/modules/legacy-invoices/legacy-inv
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { signedContractFor } from './helpers/contract-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
+import { madridYearMonth } from './helpers/madrid-date';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -249,6 +250,139 @@ describe('Histórico de facturación de otro programa (e2e)', () => {
     });
     expect(row).toMatchObject({ concept: null, unitLabel: null });
     expect(Number(row.total)).toBe(30);
+  });
+
+  it('relaciona columnas, guarda el programa de origen y crea los saldos de las pendientes', async () => {
+    const owner = await registerVerifiedUser(app, 'legacybal');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    const ana = await createCustomer(app, owner.accessToken, {
+      firstName: 'Ana',
+      lastName: 'Ruiz',
+      email: 'ana@legacybal.local',
+    });
+    const { contractId } = await signedContractFor(app, owner.accessToken, { id: ana });
+
+    // Cabeceras que no casan con ningún alias: se relacionan a mano.
+    const header = 'Mail del cliente,Ref doc,Emitida el,Bruto,Ya pagado,Situación';
+    const csv = [
+      header,
+      'ana@legacybal.local,SM-100,10/01/2024,"121,00","121,00",pagada',
+      'ana@legacybal.local,SM-101,10/02/2024,"121,00","21,00",pendiente',
+      'ana@legacybal.local,SM-102,10/03/2024,"60,50",,pendiente',
+      'ana@legacybal.local,SM-103,10/04/2024,"60,50",,anulada',
+    ].join('\n');
+    const columnMap = {
+      'Mail del cliente': 'customerEmail',
+      'Ref doc': 'number',
+      'Emitida el': 'issueDate',
+      Bruto: 'total',
+      'Ya pagado': 'amountPaid',
+      Situación: 'status',
+    };
+    const bare = await http().post('/imports/legacy-invoices/preview').set(auth).send({ csv });
+    expect(bare.status).toBe(201);
+    expect(bare.body.mapping.missingRequired.length).toBeGreaterThan(0);
+    const preview = await http()
+      .post('/imports/legacy-invoices/preview')
+      .set(auth)
+      .send({ csv, columnMap, source: 'SpaceManager' });
+    expect(preview.body.summary).toMatchObject({ valid: 4, invalid: 0 });
+    expect(preview.body.mapping.missingRequired).toEqual([]);
+
+    const commit = await http().post('/imports/legacy-invoices/commit').set(auth).send({
+      csv,
+      columnMap,
+      source: 'SpaceManager',
+      createBalances: true,
+      onDuplicate: 'skip',
+    });
+    expect(commit.status).toBe(201);
+    expect(commit.body.summary.created).toBe(4);
+    expect(commit.body.balances).toMatchObject({ created: 2, linked: 0, failed: [], total: 160.5 });
+    const batch = await admin.legacyInvoiceBatch.findUniqueOrThrow({
+      where: { id: commit.body.batchId },
+    });
+    expect(batch.sourceSystem).toBe('SpaceManager');
+
+    const balances = await admin.invoice.findMany({
+      where: { tenantId: owner.tenantId, kind: 'legacy_balance' },
+      orderBy: { legacyNumber: 'asc' },
+    });
+    expect(balances.map((b) => [b.legacyNumber, Number(b.total)])).toEqual([
+      ['SM-101', 100],
+      ['SM-102', 60.5],
+    ]);
+    expect(balances[0]).toMatchObject({
+      legacySource: 'SpaceManager',
+      dunningPaused: true,
+      contractId,
+      legacyImportId: commit.body.balances.importId,
+    });
+    const linkedRows = await admin.legacyInvoice.findMany({
+      where: { tenantId: owner.tenantId, balanceInvoiceId: { not: null } },
+    });
+    expect(linkedRows.map((r) => r.number).sort()).toEqual(['SM-101', 'SM-102']);
+    // Volver a pedirlo no crea nada más.
+    const again = await http()
+      .post(`/legacy-invoices/batches/${commit.body.batchId}/balances`)
+      .set(auth)
+      .expect(201);
+    expect(again.body).toMatchObject({ created: 0, linked: 0 });
+
+    // La relación se recuerda: el mismo fichero sin columnMap ya casa.
+    const remembered = await http()
+      .post('/imports/legacy-invoices/preview')
+      .set(auth)
+      .send({ csv: `${header}\nana@legacybal.local,SM-200,10/05/2024,10,10,pagada` });
+    expect(remembered.body.mapping.savedApplied).toBe(true);
+    expect(remembered.body.summary.valid).toBe(1);
+
+    // Área de clientes: sin la anulada.
+    const token = await portalToken(auth, ana);
+    const portal = await http()
+      .get('/portal/me/legacy-invoices')
+      .set({ Authorization: `Bearer ${token}` })
+      .expect(200);
+    expect(portal.body.map((i: { number: string }) => i.number).sort()).toEqual([
+      'SM-100',
+      'SM-101',
+      'SM-102',
+    ]);
+
+    // «Enviar por correo» un saldo: correo propio, no el de una factura.
+    const sm101 = balances[0]!;
+    await http().post(`/invoices/${sm101.id}/send`).set(auth).send({}).expect(200);
+    const mail = await admin.communication.findFirstOrThrow({
+      where: { tenantId: owner.tenantId, invoiceId: sm101.id },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(mail.subject).toBe('Recibo pendiente — factura SM-101 del sistema anterior');
+    expect(mail.source).toBe('legacy_balance.sent');
+    expect(mail.bodyText).toContain('No es una factura nueva');
+
+    // Lo cobrado de un saldo suma al cobrado, no a lo facturado.
+    await http()
+      .post(`/invoices/${sm101.id}/mark-paid`)
+      .set(auth)
+      .send({ amount: 100, methodType: 'cash' })
+      .expect(200);
+    const revenue = await http().get('/analytics/monthly-revenue?months=1').set(auth).expect(200);
+    const month = revenue.body.points.find(
+      (p: { yearMonth: string }) => p.yearMonth === madridYearMonth(),
+    );
+    expect(month.collected).toBeGreaterThanOrEqual(100);
+
+    // Anular el otro saldo lo desenlaza de su factura del histórico.
+    const sm102 = balances[1]!;
+    await http()
+      .post(`/invoices/${sm102.id}/cancel`)
+      .set(auth)
+      .send({ reason: 'Se pagó en el sistema anterior' })
+      .expect(200);
+    const row102 = await admin.legacyInvoice.findFirstOrThrow({
+      where: { tenantId: owner.tenantId, number: 'SM-102' },
+    });
+    expect(row102.balanceInvoiceId).toBeNull();
   });
 
   it('exige sesión y permiso', async () => {

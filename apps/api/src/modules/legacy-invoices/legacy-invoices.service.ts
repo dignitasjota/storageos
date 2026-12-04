@@ -362,25 +362,53 @@ export class LegacyInvoicesService {
         }),
       args.tenantId,
     );
+    // Contratos: el de la factura o, si no lo tiene, el único vivo del inquilino
+    // (como en la importación de saldos), para que el saldo vaya a su local y
+    // a la liquidación de su propietario.
     const contracts = await this.prisma.withTenant(
       (tx) =>
         tx.contract.findMany({
-          where: { id: { in: pending.map((p) => p.contractId).filter((x): x is string => !!x) } },
-          select: { id: true, unit: { select: { facilityId: true } } },
+          where: {
+            deletedAt: null,
+            OR: [
+              { id: { in: pending.map((p) => p.contractId).filter((x): x is string => !!x) } },
+              {
+                customerId: { in: [...new Set(pending.map((p) => p.customerId))] },
+                status: { in: ['active', 'ending'] },
+              },
+            ],
+          },
+          select: {
+            id: true,
+            customerId: true,
+            status: true,
+            unit: { select: { facilityId: true } },
+          },
         }),
       args.tenantId,
     );
     const facilityOf = new Map(contracts.map((c) => [c.id, c.unit?.facilityId ?? null]));
+    const liveByCustomer = new Map<string, string[]>();
+    for (const c of contracts) {
+      if (c.status !== 'active' && c.status !== 'ending') continue;
+      liveByCustomer.set(c.customerId, [...(liveByCustomer.get(c.customerId) ?? []), c.id]);
+    }
+    const contractFor = (p: LegacyPendingInvoiceDto): string | null => {
+      if (p.contractId) return p.contractId;
+      const live = liveByCustomer.get(p.customerId) ?? [];
+      return live.length === 1 ? live[0]! : null;
+    };
     let totalCents = 0;
     for (const p of pending) {
       try {
         const issue = new Date(`${p.issueDate}T00:00:00Z`);
+        const contractId = contractFor(p);
         const created = await this.invoices.createLegacyBalance({
           tenantId: args.tenantId,
           userId: args.userId,
           customerId: p.customerId,
-          contractId: p.contractId,
-          facilityId: p.contractId ? (facilityOf.get(p.contractId) ?? null) : null,
+          contractId,
+          facilityId: contractId ? (facilityOf.get(contractId) ?? null) : null,
           legacyNumber: p.number,
           legacyIssueDate: issue,
           // Sin vencimiento: ya se debía (vence el día de la factura).
