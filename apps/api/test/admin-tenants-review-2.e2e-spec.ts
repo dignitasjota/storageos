@@ -71,6 +71,8 @@ const TREATED_ON_ANONYMIZE = [
   'lead_followups',
   'lead_visits',
   'leads',
+  // Histórico de otro programa: sin concepto ni trastero.
+  'legacy_invoices',
   'legal_doc_acceptances',
   'meta_ads_settings',
   'notifications',
@@ -199,6 +201,8 @@ const KEPT_ON_ANONYMIZE = [
   'invoice_refunds',
   'invoice_series',
   'invoices',
+  // Lotes de saldos importados del sistema anterior (recuentos, sin datos de personas).
+  'legacy_balance_imports',
   'payments',
   'platform_coupon_redemptions',
   'platform_domain_cleanups',
@@ -234,8 +238,11 @@ const KEPT_ON_ANONYMIZE = [
   'facility_documents',
   'facility_slug_redirects',
   'faq_entries',
+  'import_column_mappings',
   'insurance_plans',
   'invoice_saved_views',
+  // Lotes de la importación del histórico (programa, fichero y totales).
+  'legacy_invoice_batches',
   'legal_doc_versions',
   'maintenance_plans',
   'marketing_annotations',

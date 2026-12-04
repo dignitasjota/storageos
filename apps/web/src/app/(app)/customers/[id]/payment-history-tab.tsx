@@ -10,6 +10,8 @@ import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 
+import { LegacyInvoicesSection } from './legacy-invoices-section';
+
 import { InvoiceStatusBadge } from '@/components/invoice-status-badge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -214,6 +216,9 @@ export function CustomerPaymentHistoryTab({ customerId }: { customerId: string }
         )}
       </div>
 
+      {/* Facturas del sistema anterior (histórico importado, solo consulta). */}
+      <LegacyInvoicesSection customerId={customerId} />
+
       {/* Transacciones de cobro (payments) */}
       <div className="space-y-2">
         <h3 className="text-sm font-medium">Transacciones de cobro</h3>
@@ -330,6 +335,13 @@ function invoiceConcept(inv: InvoiceDto): {
   }
   if (inv.kind === 'deposit_receipt') {
     return { badge: 'Fianza', variant: 'outline', detail: 'Justificante de fianza' };
+  }
+  if (inv.kind === 'legacy_balance') {
+    return {
+      badge: 'Saldo anterior',
+      variant: 'outline',
+      detail: `Factura ${inv.legacy?.number ?? 'sin número'} del sistema anterior`,
+    };
   }
   if (inv.contractId || inv.periodStart) {
     const hasInsurance = inv.items.some((it) => /protecci|seguro/i.test(it.description));

@@ -17,6 +17,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  History,
   Loader2,
   Plus,
   Trash2,
@@ -79,6 +80,7 @@ const TYPE_LABELS: Record<InvoiceTypeFilterValue, string> = {
   F2: 'Simplificadas',
   R: 'Rectificativas',
   deposit: 'Justificantes de fianza',
+  legacy: 'Saldos del sistema anterior',
 };
 
 const PAYMENT_LABELS: Record<InvoicePaymentFilterValue, string> = {
@@ -133,6 +135,7 @@ function periodRange(key: PeriodKey, from?: string, to?: string): { from?: strin
 
 function typeLabel(i: InvoiceDto): string {
   if (i.kind === 'deposit_receipt') return 'Fianza';
+  if (i.kind === 'legacy_balance') return 'Saldo anterior';
   if (i.invoiceType === 'F2') return 'Simplificada';
   if (i.invoiceType.startsWith('R')) return 'Rectificativa';
   return i.lateFeeForInvoiceId ? 'Recargo' : 'Completa';
@@ -519,7 +522,18 @@ export default function InvoicesPage() {
                 Fianza
               </Badge>
             )}
-            {i.invoiceType === 'F2' && <Badge variant="outline">Simplificada</Badge>}
+            {i.kind === 'legacy_balance' && (
+              <Badge
+                variant="outline"
+                title={`Saldo pendiente de la factura ${i.legacy?.number ?? ''} del sistema anterior: se cobra aquí, pero no es una factura`}
+              >
+                Saldo anterior
+                {i.legacy?.number ? ` · ${i.legacy.number}` : ''}
+              </Badge>
+            )}
+            {i.kind === 'invoice' && i.invoiceType === 'F2' && (
+              <Badge variant="outline">Simplificada</Badge>
+            )}
             {i.invoiceType.startsWith('R') && <Badge variant="outline">Rectificativa</Badge>}
             {i.lateFeeForInvoiceId && <Badge variant="outline">Recargo</Badge>}
             <InvoiceCollectionBadges invoice={i} compact />
@@ -610,6 +624,13 @@ export default function InvoicesPage() {
               <CalendarCheck className="mr-1 h-4 w-4" /> Cierre del mes
             </Link>
           </Button>
+          <Can permission="invoices:manage">
+            <Button variant="outline" asChild>
+              <Link href="/invoices/import-legacy">
+                <History className="mr-1 h-4 w-4" /> Saldos del sistema anterior
+              </Link>
+            </Button>
+          </Can>
           <Can permission="invoices:write">
             <Button onClick={() => setCreateOpen(true)}>
               <Plus className="mr-1 h-4 w-4" /> Nueva factura

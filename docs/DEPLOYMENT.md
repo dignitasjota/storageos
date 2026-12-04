@@ -4501,3 +4501,45 @@ Para un operador que llega de SpaceManager y pidió «ver qué unidades tienen s
 1. Seguros → «Asegurados»: salen las unidades con seguro de hoy y los totales cuadran con la prima de los contratos.
 2. Informes → «Resumen mensual de seguros» del mes pasado: vista previa y Excel; lo facturado por seguro cuadra con las líneas de protección de las facturas de ese mes.
 3. En un contrato activo, «Solicitar baja» con una fecha del aviso de hace días: la fecha efectiva es esa fecha más el preaviso (a final de mes si el contrato lo dice), y la ficha enseña «Avisó el …».
+
+## 248. Migración desde otro programa (SpaceManager y similares): relacionar columnas, saldos pendientes e histórico de facturación
+
+Lo necesario para traer a TrasterOS un negocio que viene de otro programa de trasteros conservando contratos, fianzas, mandatos, lo que cada inquilino debe y su histórico de facturación. **Tres migraciones** (se aplican solas), **sin variables nuevas**. Redesplegar **api, worker y web juntos** (cliente Prisma: el worker lee `invoices.dunning_paused` en el escalado y los reintentos).
+
+### Migraciones
+
+- **`20270505100000_import_column_mappings`**: tabla `import_column_mappings` (RLS) con la relación de columnas que guardó cada negocio para cada importador y cada juego de cabeceras. Es configuración: anonimizar la conserva y el vaciado de datos de prueba no la borra.
+- **`20270505110000_legacy_balances`**: tabla `legacy_balance_imports` (RLS; lotes de saldos importados) y en `invoices` las columnas `legacy_number`, `legacy_issue_date`, `legacy_source`, `legacy_import_id` y `dunning_paused` (false por defecto: las facturas de siempre no cambian), más el índice único parcial `invoices_legacy_number_unique`. Las facturas existentes no se tocan.
+- **`20270505120000_legacy_invoices`**: tablas `legacy_invoice_batches` y `legacy_invoices` (RLS) para el histórico de solo consulta.
+
+### Qué comprobar tras desplegar
+
+1. **Configuración → Empresa → Migrar desde otro programa** abre la guía con los ocho pasos y sus plantillas Excel y CSV.
+2. Importar un fichero con cabeceras que no sean las nuestras: aparece «Relaciona las columnas»; tras importar, otro fichero con las mismas cabeceras se relaciona solo («Como la última vez»).
+3. **Facturas → Saldos del sistema anterior** (`/invoices/import-legacy`): importar un saldo de prueba, verlo en Facturas con el filtro «Saldos del sistema anterior», en Deudores y en el área de clientes del inquilino; deshacer el lote.
+4. **Histórico de facturación** (`/legacy-invoices`): importar unas facturas antiguas, verlas en la ficha del inquilino (Historial de pagos) y deshacer el lote.
+5. En «Sistema y colas», que el escalado de impagos y los reintentos de cobro corren sin errores (ahora saltan los saldos con los recordatorios pausados).
+
+### Guía de migración para el operador
+
+Orden (cada paso necesita el anterior; todo se importa desde CSV o Excel, con su plantilla en la guía):
+
+1. **Locales y tipos de trastero**, a mano en Locales, con los mismos nombres que en el programa anterior.
+2. **Trasteros** (`/units/import`): código, local, tipo y precio. Si el programa solo da los m², la columna «Superficie (m²)» basta: se toma ancho = fondo = √m² (2 decimales) y 2,5 m de alto si no se indica. Con medidas, mandan las medidas.
+3. **Inquilinos** (`/customers/import`).
+4. **Contratos** (`/contracts/import`): entran como borradores.
+5. **Activar los contratos en bloque** (al terminar el paso 4): fecha desde la que factura TrasterOS y «Las fianzas ya están cobradas». No se envía ningún correo a los inquilinos.
+6. **Mandatos SEPA** (`/sepa-remittances/import-mandates`), con su referencia y fecha de firma originales.
+7. **Saldos pendientes** (`/invoices/import-legacy`): lo que cada inquilino debía, factura a factura con su número original (o un total por inquilino), y los saldos a favor (importe negativo o «a favor»: se descuentan de la siguiente factura de su contrato).
+8. **Histórico de facturación** (`/legacy-invoices/import`), solo para consulta. La casilla «Crear también el saldo pendiente» convierte las facturas que quedaron por cobrar en saldos (si ya se importaron en el paso 7 con el mismo número, solo se enlazan).
+
+Y además:
+
+- **Programa de origen**: en los pasos 7 y 8 el asistente pide el programa (por defecto «SpaceManager»); queda guardado en el lote y sale en el PDF del recibo, en los conceptos de las remesas y en la exportación para la asesoría.
+- **Qué no se migra**: el histórico **no se vuelve a facturar** ni suma a lo facturado, a los libros de IVA, al 303, al 347 ni a Veri\*Factu (las facturas ya se declararon en el programa anterior). Los saldos tampoco son facturas: no van a Veri\*Factu, ni a Holded, ni a los libros; son deuda que se cobra aquí. Lo cobrado de ellos sí suma al «Cobrado» del Resumen y de Analítica, a la caja, a los cobros de la exportación para la asesoría (con el número original) y a la liquidación del propietario. No se migran los PDF de las facturas antiguas, los accesos (PIN, tarjetas) ni los pagos con tarjeta guardada del otro programa.
+- **Recordatorios apagados**: los saldos importados llegan **sin recordatorios ni cobros automáticos** (ni escalado, ni recargo, ni reintentos). Se activan después a mano, por saldo (ficha del saldo) o por lote (Saldos del sistema anterior → «Activar recordatorios»); el escalado cuenta desde ese día, no desde el vencimiento original, y nunca pone recargo. Sí entran en las remesas SEPA y en los recordatorios manuales.
+- **Deshacer**: cada lote de saldos se deshace mientras sus saldos no tengan cobros, remesa ni pasos del escalado hechos; un lote del histórico, si ninguna de sus facturas tiene un saldo enlazado (anular o deshacer antes esos saldos).
+- **Quién**: importar y deshacer saldos e histórico, solo quien ve todos los locales; crear saldos pide además `invoices:manage`.
+- **Antes del día de la migración**: pedir al cliente una exportación real de cada listado del programa anterior y probarla en una cuenta de prueba (los nombres de columna de SpaceManager que conocemos son supuestos; el paso «Relaciona las columnas» cubre cualquier otro y se recuerda).
+
+**Pendiente de la asesoría**: (1) si el efectivo cobrado de un saldo anterior cuenta en el 347 del año en que se cobra (hoy sí, solo en la columna de cobros en metálico de clientes que ya superan el umbral); (2) si es correcto que lo cobrado de un saldo cuente en la liquidación y los honorarios del propietario; (3) que el recibo «Esto no es una factura» basta como justificante del cobro de una factura emitida en el programa anterior.

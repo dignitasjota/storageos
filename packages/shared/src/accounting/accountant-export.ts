@@ -14,7 +14,9 @@ export const AccountantExportQuerySchema = z.object({
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   format: z.enum(['json', 'csv', 'xlsx']).default('json'),
   /** Solo para CSV (un fichero por tabla). */
-  kind: z.enum(['invoices', 'payments', 'deposits', 'expenses']).default('invoices'),
+  kind: z
+    .enum(['invoices', 'payments', 'deposits', 'expenses', 'legacy_balances'])
+    .default('invoices'),
 });
 export type AccountantExportQuery = z.infer<typeof AccountantExportQuerySchema>;
 
@@ -111,6 +113,33 @@ export interface AccountantExpenseRow {
   payment: string;
 }
 
+/**
+ * Saldo pendiente de una factura del sistema anterior (migración): no es una
+ * factura de este periodo (la original ya se declaró en el otro sistema). Va
+ * aparte para que la asesoría vea qué se cobra de lo antiguo y qué queda.
+ */
+export interface AccountantLegacyBalanceRow {
+  source: AccountantSource;
+  /** Número de la factura en el sistema anterior. */
+  legacyNumber: string | null;
+  /** DD/MM/AAAA de la factura original. */
+  legacyDate: string | null;
+  /** Programa de origen. */
+  origin: string | null;
+  customerNif: string | null;
+  customerName: string;
+  contractNumber: string | null;
+  /** DD/MM/AAAA en que se importó. */
+  importedAt: string;
+  /** Importe pendiente que se importó (con IVA). */
+  imported: number;
+  /** Cobrado en el periodo (neto de devoluciones). */
+  collected: number;
+  /** Lo que queda pendiente hoy. */
+  pending: number;
+  status: string;
+}
+
 export interface AccountantExportWarning {
   invoiceNumber: string;
   source: AccountantSource;
@@ -128,6 +157,8 @@ export interface AccountantExportDto {
   deposits: AccountantDepositRow[];
   /** Facturas recibidas (gastos) del periodo. Vacío en la de la plataforma. */
   expenses: AccountantExpenseRow[];
+  /** Saldos del sistema anterior (no son facturas del periodo). */
+  legacyBalances: AccountantLegacyBalanceRow[];
   /** Facturas a las que les faltan datos obligatorios del destinatario. */
   warnings: AccountantExportWarning[];
 }
@@ -192,6 +223,21 @@ export const ACCOUNTANT_EXPENSE_COLUMNS: Column<AccountantExpenseRow>[] = [
   { header: 'Modelo', value: (r) => r.withholdingModel },
   { header: 'Total', value: (r) => r.total },
   { header: 'Pago', value: (r) => r.payment },
+];
+
+export const ACCOUNTANT_LEGACY_BALANCE_COLUMNS: Column<AccountantLegacyBalanceRow>[] = [
+  { header: 'Actividad', value: (r) => ACCOUNTANT_SOURCE_LABELS[r.source] },
+  { header: 'Nº factura original', value: (r) => r.legacyNumber },
+  { header: 'Fecha original', value: (r) => r.legacyDate },
+  { header: 'Sistema', value: (r) => r.origin },
+  { header: 'NIF', value: (r) => r.customerNif },
+  { header: 'Cliente', value: (r) => r.customerName },
+  { header: 'Contrato', value: (r) => r.contractNumber },
+  { header: 'Importado el', value: (r) => r.importedAt },
+  { header: 'Importe importado', value: (r) => r.imported },
+  { header: 'Cobrado en el periodo', value: (r) => r.collected },
+  { header: 'Pendiente hoy', value: (r) => r.pending },
+  { header: 'Estado', value: (r) => r.status },
 ];
 
 /** En la exportación de un tenant sobra la columna «Actividad» (solo hay una). */

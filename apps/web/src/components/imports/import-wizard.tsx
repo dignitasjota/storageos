@@ -1,11 +1,14 @@
 'use client';
 
-import { Download, Loader2, Upload } from 'lucide-react';
+import { Columns3, Download, Loader2, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 
+import { ColumnMappingCard } from './column-mapping-card';
+
 import type {
+  ImportColumnMap,
   ImportCommitDto,
   ImportDuplicatePolicy,
   ImportFormat,
@@ -17,6 +20,8 @@ import { BackLink } from '@/components/layout/back-link';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Table,
   TableBody,
@@ -25,6 +30,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { ApiError } from '@/lib/auth/api';
 import {
   downloadImportTemplate,
   useImportCommit,
@@ -37,6 +43,11 @@ const STATUS_LABEL: Record<ImportRowStatus, string> = {
   duplicate: 'Duplicado',
   error: 'Error',
 };
+
+/** Mensaje del API si lo hay. */
+function errorMessage(err: unknown): string | null {
+  return err instanceof ApiError && err.message ? err.message : null;
+}
 
 function StatusBadge({ status }: { status: ImportRowStatus }) {
   const variant =
@@ -58,6 +69,17 @@ interface ImportWizardProps {
   note?: string;
   /** Contenido extra tras importar (p. ej. activar los contratos creados). */
   afterCommit?: (result: ImportCommitDto) => ReactNode;
+  /**
+   * Campo «Programa de origen» (importadores de la migración): se manda como
+   * `source` al analizar y al importar, y queda guardado en el lote.
+   */
+  sourceProgram?: { defaultValue: string };
+  /** Opciones del importador junto al botón de importar (p. ej. casillas). */
+  commitOptions?: ReactNode;
+  /** Campos extra que se mandan al importar (p. ej. `{ createBalances: true }`). */
+  extraCommitBody?: Record<string, unknown>;
+  /** Manda también el nombre del fichero al importar (`fileName`). */
+  sendFileName?: boolean;
 }
 
 const BACK_LABELS: Record<string, string> = {
@@ -78,13 +100,22 @@ export function ImportWizard({
   doneLabel,
   note,
   afterCommit,
+  sourceProgram,
+  commitOptions,
+  extraCommitBody,
+  sendFileName,
 }: ImportWizardProps) {
   const [csv, setCsv] = useState('');
+  const [source, setSource] = useState(sourceProgram?.defaultValue ?? '');
+  const sourceBody = sourceProgram && source.trim() ? { source: source.trim() } : {};
   const [format, setFormat] = useState<ImportFormat>('csv');
   const [fileName, setFileName] = useState<string | null>(null);
   const [preview, setPreview] = useState<ImportPreviewDto | null>(null);
   const [onDuplicate, setOnDuplicate] = useState<ImportDuplicatePolicy>('skip');
   const [result, setResult] = useState<ImportCommitDto | null>(null);
+  /** Relación de columnas enviada en el último análisis (la del usuario). */
+  const [appliedMap, setAppliedMap] = useState<ImportColumnMap | null>(null);
+  const [mappingOpen, setMappingOpen] = useState(false);
 
   const previewMutation = useImportPreview(entity);
   const commitMutation = useImportCommit(entity);
@@ -107,23 +138,48 @@ export function ImportWizard({
       setFileName(file.name);
       setPreview(null);
       setResult(null);
+      setAppliedMap(null);
+      setMappingOpen(false);
     };
     if (isXlsx) reader.readAsArrayBuffer(file);
     else reader.readAsText(file);
   }
 
-  async function analyze() {
+  async function analyze(columnMap: ImportColumnMap | null = appliedMap) {
     try {
       setResult(null);
-      setPreview(await previewMutation.mutateAsync({ csv, format }));
-    } catch {
-      toast.error('No se pudo analizar el archivo.');
+      const res = await previewMutation.mutateAsync({
+        csv,
+        format,
+        ...(columnMap ? { columnMap } : {}),
+        ...sourceBody,
+      });
+      setPreview(res);
+      setAppliedMap(columnMap);
+      const m = res.mapping;
+      // Se abre solo si falta un obligatorio o hay columnas sin relacionar que
+      // nadie ha decidido todavía (ni el usuario ni una relación guardada).
+      setMappingOpen(
+        !!m &&
+          (m.missingRequired.length > 0 ||
+            (!columnMap && !m.savedApplied && m.unusedColumns.length > 0)),
+      );
+    } catch (err) {
+      toast.error(errorMessage(err) ?? 'No se pudo analizar el archivo.');
     }
   }
 
   async function commit() {
     try {
-      const res = await commitMutation.mutateAsync({ csv, format, onDuplicate });
+      const res = await commitMutation.mutateAsync({
+        csv,
+        format,
+        onDuplicate,
+        ...(appliedMap ? { columnMap: appliedMap } : {}),
+        ...sourceBody,
+        ...(sendFileName && fileName ? { fileName: fileName.slice(0, 200) } : {}),
+        ...(extraCommitBody ?? {}),
+      });
       setResult(res);
       toast.success(`Importación completada: ${res.summary.created} creados.`);
     } catch {
@@ -174,10 +230,19 @@ export function ImportWizard({
               variant="ghost"
               size="sm"
               onClick={() => {
+                void downloadImportTemplate(entity, templateFilename, 'xlsx');
+              }}
+            >
+              <Download className="mr-1 h-4 w-4" /> Plantilla Excel
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
                 void downloadImportTemplate(entity, templateFilename);
               }}
             >
-              <Download className="mr-1 h-4 w-4" /> Descargar plantilla
+              <Download className="mr-1 h-4 w-4" /> Plantilla CSV
             </Button>
             {fileName && (
               <span className="text-sm text-muted-foreground">
@@ -186,23 +251,80 @@ export function ImportWizard({
               </span>
             )}
           </div>
+          {sourceProgram && (
+            <div className="max-w-xs space-y-1">
+              <Label htmlFor="import-source">Programa de origen</Label>
+              <Input
+                id="import-source"
+                value={source}
+                maxLength={60}
+                onChange={(e) => setSource(e.target.value)}
+                placeholder={sourceProgram.defaultValue}
+              />
+              <p className="text-xs text-muted-foreground">
+                El programa del que vienen los datos. Se guarda con la importación.
+              </p>
+            </div>
+          )}
           <p className="text-xs text-muted-foreground">
             Admite CSV y Excel (.xlsx). En Excel se usa la primera hoja; la primera fila son las
-            cabeceras.
+            cabeceras. Si vienes de otro programa, sube su exportación tal cual: después podrás
+            decir qué es cada columna.{' '}
+            <Link href="/settings/migration" className="underline underline-offset-2">
+              Guía para migrar desde otro programa
+            </Link>
           </p>
-          <Button onClick={analyze} disabled={!csv || previewMutation.isPending}>
+          <Button
+            onClick={() => {
+              void analyze(null);
+            }}
+            disabled={!csv || previewMutation.isPending}
+          >
             {previewMutation.isPending && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
             Analizar archivo
           </Button>
         </CardContent>
       </Card>
 
+      {preview?.mapping && mappingOpen && (
+        <ColumnMappingCard
+          key={JSON.stringify(preview.mapping.columnMap)}
+          mapping={preview.mapping}
+          pending={previewMutation.isPending}
+          onApply={(map) => {
+            void analyze(map);
+          }}
+          onClose={() => setMappingOpen(false)}
+        />
+      )}
+
       {preview && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">2. Vista previa</CardTitle>
+            <CardTitle className="text-base">
+              {preview.mapping && mappingOpen ? '3' : '2'}. Vista previa
+            </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
+            {preview.mapping && !mappingOpen && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md bg-muted/40 p-3 text-sm">
+                <span>
+                  {preview.mapping.columns.length - preview.mapping.unusedColumns.length} de{' '}
+                  {preview.mapping.columns.length} columnas relacionadas
+                  {preview.mapping.unusedColumns.length > 0 &&
+                    ` · sin importar: ${preview.mapping.unusedColumns.join(', ')}`}
+                </span>
+                {preview.mapping.savedApplied && !appliedMap && (
+                  <span className="text-muted-foreground">
+                    Se ha usado la relación de columnas que guardaste la última vez.
+                  </span>
+                )}
+                <Button variant="outline" size="sm" onClick={() => setMappingOpen(true)}>
+                  <Columns3 className="mr-1 h-4 w-4" /> Relacionar columnas
+                </Button>
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-4 text-sm">
               <span>
                 Total: <strong>{preview.summary.total}</strong>
@@ -275,7 +397,16 @@ export function ImportWizard({
               </Table>
             </div>
 
-            <Button onClick={commit} disabled={importableCount === 0 || commitMutation.isPending}>
+            {commitOptions}
+
+            <Button
+              onClick={commit}
+              disabled={
+                importableCount === 0 ||
+                commitMutation.isPending ||
+                (preview.mapping?.missingRequired.length ?? 0) > 0
+              }
+            >
               {commitMutation.isPending && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
               Importar {importableCount} registro{importableCount === 1 ? '' : 's'}
             </Button>
@@ -286,7 +417,9 @@ export function ImportWizard({
       {result && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">3. Resultado</CardTitle>
+            <CardTitle className="text-base">
+              {preview?.mapping && mappingOpen ? '4' : '3'}. Resultado
+            </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="flex flex-wrap gap-4 text-sm">

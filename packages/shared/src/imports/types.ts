@@ -1,3 +1,5 @@
+import type { ImportColumnMappingDto } from './columns';
+
 export type ImportRowStatus = 'valid' | 'error' | 'duplicate';
 
 export interface ImportPreviewRowDto {
@@ -22,6 +24,8 @@ export interface ImportCustomersPreviewDto {
   columns: string[];
   summary: ImportPreviewSummary;
   rows: ImportPreviewRowDto[];
+  /** Cómo ha casado cada columna con los campos del importador. */
+  mapping?: ImportColumnMappingDto;
 }
 
 export type ImportCommitRowStatus = 'created' | 'skipped' | 'error';
@@ -50,9 +54,27 @@ export interface ImportPreviewDto {
   columns: string[];
   summary: ImportPreviewSummary;
   rows: ImportPreviewRowDto[];
+  /** Cómo ha casado cada columna con los campos del importador. */
+  mapping?: ImportColumnMappingDto;
 }
 
 export interface ImportCommitDto {
   summary: ImportCommitSummary;
   rows: ImportCommitRowResult[];
+}
+
+/** Plantilla de un importador: CSV siempre y, si se pide, Excel en base64. */
+export interface ImportTemplateDto {
+  csv: string;
+  /** XLSX en base64 (con `?format=xlsx`). */
+  xlsx?: string;
+}
+
+/** Relación de columnas recordada por el negocio. */
+export interface ImportColumnMappingSavedDto {
+  id: string;
+  importer: string;
+  /** Cabeceras del fichero con el que se guardó. */
+  headers: string[];
+  updatedAt: string;
 }

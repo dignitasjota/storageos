@@ -24,6 +24,7 @@ import {
 import { customerScopeWhere } from '../../common/customer-scope';
 import { type FacilityScope } from '../../common/facility-scope';
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { tenantPortalLoginUrl } from '../../common/portal-url';
 import { CHARGEABLE_MANDATE_WHERE } from '../../common/sepa-remittance-guard';
 import { tenantHasFeature } from '../../common/tenant-features';
@@ -286,7 +287,7 @@ export class OpportunitiesService {
           where: {
             customerId: onlyCustomerId ?? { not: null },
             deletedAt: null,
-            kind: 'invoice',
+            kind: RECEIVABLE_KIND,
             dueDate: { gte: new Date(now.getTime() - 90 * DAY) },
             OR: [{ status: 'overdue' }, { status: 'paid', paidAt: { not: null } }],
           },

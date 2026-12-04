@@ -31,6 +31,7 @@ import {
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { customerScopeWhere } from '../../common/customer-scope';
 import { todayInTimezone, zonedDayStart } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { subtractAmounts, toCents } from '../../common/money';
 import { isUniqueViolation } from '../../common/prisma-errors';
 import { assertCollectionDate } from '../../common/sepa-mandate/collection-date';
@@ -860,9 +861,9 @@ export class SepaService {
         tx.invoice.findMany({
           where: {
             tenantId,
-            // Solo facturas: un justificante de fianza (también las pactadas
-            // en efectivo) no se domicilia.
-            kind: 'invoice',
+            // Facturas y saldos del sistema anterior: un justificante de fianza
+            // (también las pactadas en efectivo) no se domicilia.
+            kind: RECEIVABLE_KIND,
             status: { in: ['issued', 'overdue'] },
             deletedAt: null,
             // Ni en otra remesa viva ni con un cobro por pasarela en curso.
@@ -873,6 +874,9 @@ export class SepaService {
           select: {
             id: true,
             invoiceNumber: true,
+            kind: true,
+            legacyNumber: true,
+            legacySource: true,
             total: true,
             amountPaid: true,
             dueDate: true,
@@ -1108,7 +1112,12 @@ export class SepaService {
               mandate.debtorName?.trim() || (inv.customer ? customerName(inv.customer) : 'Cliente'),
             debtorIban: this.crypto.decryptString(mandate.ibanEncrypted, tenantId),
             debtorBic: mandate.bic,
-            remittanceInfo: `Factura ${inv.invoiceNumber}`,
+            // Un saldo del sistema anterior lleva el número de su factura original:
+            // es el que el inquilino reconoce en su banco.
+            remittanceInfo:
+              inv.kind === 'legacy_balance' && inv.legacyNumber
+                ? `Factura ${inv.legacyNumber}${inv.legacySource ? ` (${inv.legacySource})` : ''}`
+                : `Factura ${inv.invoiceNumber}`,
           });
           items.push({
             invoiceId: inv.id,

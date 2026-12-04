@@ -122,12 +122,17 @@ const PURGE_STEPS: { table: string; where?: string }[] = [
   { table: 'product_stock_movements', where: 'sale_id IS NOT NULL' },
   { table: 'product_sale_items' },
   { table: 'product_sales' },
+  // Histórico de facturación de otro programa (solo consulta) y sus lotes.
+  { table: 'legacy_invoices' },
+  { table: 'legacy_invoice_batches' },
   { table: 'invoice_refunds' },
   { table: 'payments' },
   // Sus registros de Veri*Factu (alta, subsanaciones y anulación).
   { table: 'verifactu_records' },
   { table: 'invoice_items' },
   { table: 'invoices' },
+  // Lotes de saldos importados del sistema anterior (sus saldos ya se han borrado).
+  { table: 'legacy_balance_imports' },
   // Los envíos a la AEAT de esas facturas y la espera de cada emisor.
   { table: 'verifactu_submissions' },
   { table: 'verifactu_emitters' },

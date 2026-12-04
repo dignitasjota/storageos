@@ -283,9 +283,15 @@ describe('DunningService.dailyTick (marcar overdue)', () => {
       data: { status: 'overdue' },
     });
     expect(events.emit).toHaveBeenCalledTimes(1);
-    // Los justificantes de fianza no entran en el dunning.
+    // Los justificantes de fianza no entran en el dunning; los saldos del
+    // sistema anterior, solo con los recordatorios activados.
     expect(admin.invoice.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ kind: 'invoice' }) }),
+      expect.objectContaining({
+        where: expect.objectContaining({
+          kind: { in: ['invoice', 'legacy_balance'] },
+          dunningPaused: false,
+        }),
+      }),
     );
     expect(queue.add).toHaveBeenCalledWith(
       JOB_DUNNING_PROCESS_INVOICE,

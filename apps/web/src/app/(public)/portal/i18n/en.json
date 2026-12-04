@@ -253,6 +253,7 @@
         "addDialogTitle": "Add payment method",
         "addDialogDescription": "Your IBAN for SEPA direct debit (you'll accept the mandate in this form) or a card.",
         "conceptDeposit": "Deposit (receipt, not an invoice)",
+        "conceptLegacy": "Outstanding balance of invoice {number} from the previous system",
         "conceptLateFee": "Late payment fee for invoice {number}",
         "conceptRentUnit": "Unit {unit} · {period}",
         "conceptRent": "Rent · {period}",
@@ -767,6 +768,21 @@
         "copy": "Copy",
         "copied": "Copied.",
         "shareText": "Your code to get in today: {pin}. Valid for one entry, until midnight. {facility}"
+      },
+      "legacyInvoices": {
+        "title": "Previous invoices",
+        "subtitle": "Your invoices from the software we used before ({systems}). For reference only: anything you still owe is shown above, in your invoices.",
+        "number": "Invoice {number}",
+        "paidOn": "paid on {date}",
+        "dueOn": "due on {date}",
+        "pendingNote": "Anything still owed on this invoice is shown above, in your invoices: pay it from there.",
+        "status": {
+          "paid": "Paid",
+          "pending": "Unpaid",
+          "cancelled": "Cancelled"
+        },
+        "showAll": "Show all {count} invoices",
+        "showLess": "Show less"
       },
       "annualInvoices": {
         "title": "Invoices for the year",

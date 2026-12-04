@@ -71,6 +71,7 @@ import { FacilityInfoCard } from './facility-info-card';
 import { FaqCard } from './faq-card';
 import { InsuranceCard } from './insurance-card';
 import { InvoicesList } from './invoices-list';
+import { LegacyInvoicesCard } from './legacy-invoices-card';
 import { NightAccessCard } from './night-access-card';
 import { NoticesCard } from './notices-card';
 import { OffersCard } from './offers-card';
@@ -1499,6 +1500,8 @@ function PortalConsumeContent() {
             )}
 
             <AnnualInvoicesCard session={session} invoices={invoices} />
+
+            <LegacyInvoicesCard session={session} />
 
             {session && <ShopCard session={session} onPurchased={reloadInvoices} />}
 

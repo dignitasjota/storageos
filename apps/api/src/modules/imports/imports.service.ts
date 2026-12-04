@@ -2,11 +2,14 @@ import { Injectable } from '@nestjs/common';
 import {
   CreateCustomerSchema,
   type CreateCustomerInput,
+  type ImportColumnMappingDto,
   type ImportCommitRowResult,
   type ImportCustomersCommitDto,
   type ImportCustomersPreviewDto,
   type ImportDuplicatePolicy,
   type ImportPreviewRowDto,
+  type ImportFieldKey,
+  CUSTOMER_IMPORT_FIELDS,
 } from '@storageos/shared';
 import Papa from 'papaparse';
 
@@ -14,80 +17,95 @@ import { AuditService } from '../auth/audit.service';
 import { CustomersService } from '../customers/customers.service';
 import { PrismaService } from '../database/prisma.service';
 
+import { ImportColumnMappingsService } from './import-column-mappings.service';
+import { buildTemplateCsv, buildTemplateXlsx, fieldReader } from './import-engine';
+
 import type { RequestMeta } from '../auth/auth.service';
 
-/** Cabeceras canónicas (= nombres de campo) que exporta la plantilla. */
-const TEMPLATE_HEADERS = [
-  'customerType',
-  'firstName',
-  'lastName',
-  'companyName',
-  'documentType',
-  'documentNumber',
-  'email',
-  'phone',
-  'address',
-  'city',
-  'postalCode',
-  'country',
-  'notes',
-  'tags',
-] as const;
+/** Importador (para la relación de columnas guardada). */
+const IMPORTER = 'customers';
 
-/** Normaliza una cabecera para casarla con alias (sin acentos, espacios ni mayúsculas). */
-function normalizeHeader(h: string): string {
-  return h
-    .trim()
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[\s_]+/g, '');
-}
+type CustomerField = ImportFieldKey<typeof CUSTOMER_IMPORT_FIELDS>;
 
-/** Mapa alias normalizado -> campo del schema. */
-const HEADER_ALIASES: Record<string, keyof CreateCustomerInput> = {
+/**
+ * Mapa alias normalizado -> campo. Además valen la clave y la etiqueta de cada
+ * campo del catálogo. Incluye los nombres habituales de otros programas de
+ * trasteros (SpaceManager y similares) en español e inglés.
+ */
+const HEADER_ALIASES: Record<string, CustomerField> = {
   customertype: 'customerType',
   tipo: 'customerType',
   tipocliente: 'customerType',
+  tipodecliente: 'customerType',
+  clienttype: 'customerType',
   firstname: 'firstName',
   nombre: 'firstName',
+  forename: 'firstName',
   lastname: 'lastName',
   apellidos: 'lastName',
   apellido: 'lastName',
+  surname: 'lastName',
   companyname: 'companyName',
+  company: 'companyName',
   empresa: 'companyName',
   razonsocial: 'companyName',
   nombreempresa: 'companyName',
+  nombrefiscal: 'companyName',
   documenttype: 'documentType',
   tipodocumento: 'documentType',
+  tipodedocumento: 'documentType',
   documentnumber: 'documentNumber',
   documento: 'documentNumber',
   dni: 'documentNumber',
+  nie: 'documentNumber',
   nif: 'documentNumber',
   cif: 'documentNumber',
   nifcif: 'documentNumber',
+  dninie: 'documentNumber',
+  dninif: 'documentNumber',
+  cifnif: 'documentNumber',
+  idnumber: 'documentNumber',
   email: 'email',
   correo: 'email',
   correoelectronico: 'email',
   mail: 'email',
+  emailaddress: 'email',
   phone: 'phone',
   telefono: 'phone',
+  telefono1: 'phone',
+  telefonomovil: 'phone',
   movil: 'phone',
   tel: 'phone',
+  mobile: 'phone',
+  mobilephone: 'phone',
+  telephone: 'phone',
   address: 'address',
+  address1: 'address',
+  addressline1: 'address',
   direccion: 'address',
+  domicilio: 'address',
   city: 'city',
+  town: 'city',
   ciudad: 'city',
   poblacion: 'city',
   localidad: 'city',
+  municipio: 'city',
   postalcode: 'postalCode',
+  postcode: 'postalCode',
+  zip: 'postalCode',
   cp: 'postalCode',
   codigopostal: 'postalCode',
   country: 'country',
   pais: 'country',
+  emergencycontact: 'emergencyContactName',
+  contactoemergencia: 'emergencyContactName',
+  contactoalternativo: 'emergencyContactName',
+  emergencyphone: 'emergencyContactPhone',
+  telefonoemergencia: 'emergencyContactPhone',
   notes: 'notes',
   notas: 'notes',
   observaciones: 'notes',
+  comentarios: 'notes',
   tags: 'tags',
   etiquetas: 'tags',
 };
@@ -96,9 +114,38 @@ const CUSTOMER_TYPE_ALIASES: Record<string, 'individual' | 'business'> = {
   individual: 'individual',
   particular: 'individual',
   persona: 'individual',
+  'persona fisica': 'individual',
+  'persona física': 'individual',
+  private: 'individual',
+  personal: 'individual',
   business: 'business',
   empresa: 'business',
   company: 'business',
+  'persona juridica': 'business',
+  'persona jurídica': 'business',
+};
+
+const fold = (v: string): string =>
+  v
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+/** Países escritos con su nombre en vez del código de 2 letras. */
+const COUNTRY_ALIASES: Record<string, string> = {
+  espana: 'ES',
+  spain: 'ES',
+  portugal: 'PT',
+  francia: 'FR',
+  france: 'FR',
+  andorra: 'AD',
+  'reino unido': 'GB',
+  'united kingdom': 'GB',
+  alemania: 'DE',
+  germany: 'DE',
+  italia: 'IT',
+  italy: 'IT',
 };
 
 interface ParsedRow {
@@ -114,34 +161,24 @@ export class ImportsService {
     private readonly prisma: PrismaService,
     private readonly customers: CustomersService,
     private readonly audit: AuditService,
+    private readonly mappings: ImportColumnMappingsService,
   ) {}
 
-  /** CSV de plantilla con cabeceras canónicas + una fila de ejemplo. */
+  /** CSV de plantilla: las etiquetas del catálogo y una fila de ejemplo. */
   customersTemplate(): string {
-    const example: Record<string, string> = {
-      customerType: 'individual',
-      firstName: 'Ana',
-      lastName: 'García',
-      companyName: '',
-      documentType: 'DNI',
-      documentNumber: '12345678Z',
-      email: 'ana.garcia@example.com',
-      phone: '+34 600 123 456',
-      address: 'Calle Mayor 1',
-      city: 'Madrid',
-      postalCode: '28001',
-      country: 'ES',
-      notes: '',
-      tags: 'vip;moroso',
-    };
-    return Papa.unparse({
-      fields: [...TEMPLATE_HEADERS],
-      data: [TEMPLATE_HEADERS.map((h) => example[h] ?? '')],
-    });
+    return buildTemplateCsv(CUSTOMER_IMPORT_FIELDS);
   }
 
-  async previewCustomers(tenantId: string, csv: string): Promise<ImportCustomersPreviewDto> {
-    const { columns, rows } = this.parse(csv);
+  customersTemplateXlsx(): Promise<string> {
+    return buildTemplateXlsx(CUSTOMER_IMPORT_FIELDS, 'Plantilla de importación: Inquilinos');
+  }
+
+  async previewCustomers(
+    tenantId: string,
+    csv: string,
+    columnMap?: Record<string, string> | null,
+  ): Promise<ImportCustomersPreviewDto> {
+    const { columns, rows, mapping } = await this.parse(tenantId, csv, columnMap ?? null);
     const existing = await this.loadExistingKeys(tenantId, rows);
 
     const seenEmails = new Set<string>();
@@ -174,6 +211,7 @@ export class ImportsService {
         duplicates: previewRows.filter((r) => r.status === 'duplicate').length,
       },
       rows: previewRows,
+      mapping,
     };
   }
 
@@ -183,8 +221,13 @@ export class ImportsService {
     meta: RequestMeta;
     csv: string;
     onDuplicate: ImportDuplicatePolicy;
+    columnMap?: Record<string, string> | null;
   }): Promise<ImportCustomersCommitDto> {
-    const { rows } = this.parse(args.csv);
+    const { columns, rows, mapping } = await this.parse(
+      args.tenantId,
+      args.csv,
+      args.columnMap ?? null,
+    );
     const existing = await this.loadExistingKeys(args.tenantId, rows);
 
     const seenEmails = new Set<string>();
@@ -219,6 +262,16 @@ export class ImportsService {
       }
     }
 
+    await this.mappings
+      .remember({
+        tenantId: args.tenantId,
+        importer: IMPORTER,
+        columns,
+        mapping,
+        userId: args.userId,
+      })
+      .catch(() => undefined);
+
     await this.audit.write({
       tenantId: args.tenantId,
       userId: args.userId,
@@ -248,23 +301,34 @@ export class ImportsService {
   // Internos
   // --------------------------------------------------------------------------
 
-  private parse(csv: string): { columns: string[]; rows: ParsedRow[] } {
+  private async parse(
+    tenantId: string,
+    csv: string,
+    columnMap: Record<string, string> | null,
+  ): Promise<{ columns: string[]; rows: ParsedRow[]; mapping: ImportColumnMappingDto }> {
     const result = Papa.parse<Record<string, string>>(csv, {
       header: true,
       skipEmptyLines: 'greedy',
       transformHeader: (h) => h.trim(),
     });
     const columns = result.meta.fields ?? [];
-    const headerToField = new Map<string, keyof CreateCustomerInput>();
-    for (const col of columns) {
-      const field = HEADER_ALIASES[normalizeHeader(col)];
-      if (field) headerToField.set(col, field);
-    }
+    const records = result.data ?? [];
+    const { fieldByColumn, mapping } = await this.mappings.resolve({
+      tenantId,
+      importer: IMPORTER,
+      columns,
+      records,
+      fields: CUSTOMER_IMPORT_FIELDS,
+      aliases: HEADER_ALIASES,
+      columnMap,
+    });
+    const read = fieldReader(fieldByColumn);
+    const fields = [...new Set(fieldByColumn.values())];
 
-    const rows: ParsedRow[] = (result.data ?? []).map((record, i) => {
+    const rows: ParsedRow[] = records.map((record, i) => {
       const mapped: Record<string, unknown> = {};
-      for (const [col, field] of headerToField) {
-        const value = (record[col] ?? '').trim();
+      for (const field of fields) {
+        const value = read(record, field);
         if (!value) continue;
         if (field === 'customerType') {
           mapped.customerType = CUSTOMER_TYPE_ALIASES[value.toLowerCase()] ?? value;
@@ -273,6 +337,8 @@ export class ImportsService {
             .split(/[;,]/)
             .map((t) => t.trim())
             .filter(Boolean);
+        } else if (field === 'country') {
+          mapped.country = COUNTRY_ALIASES[fold(value)] ?? value;
         } else {
           mapped[field] = value;
         }
@@ -280,7 +346,7 @@ export class ImportsService {
       return { index: i + 1, raw: record, mapped };
     });
 
-    return { columns, rows };
+    return { columns, rows, mapping };
   }
 
   /** Carga emails y documentos ya existentes en el tenant para detectar duplicados. */

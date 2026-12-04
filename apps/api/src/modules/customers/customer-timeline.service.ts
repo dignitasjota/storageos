@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import { type FacilityScope, invoiceFacilityWhere } from '../../common/facility-scope';
 import { formatEur } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { PrismaService } from '../database/prisma.service';
 
 import type { Prisma } from '@storageos/database';
@@ -78,7 +79,7 @@ export class CustomerTimelineService {
                 where: {
                   customerId,
                   deletedAt: null,
-                  kind: 'invoice',
+                  kind: RECEIVABLE_KIND,
                   status: { notIn: ['draft', 'cancelled'] },
                   ...inScope,
                 },
@@ -87,6 +88,8 @@ export class CustomerTimelineService {
                 select: {
                   id: true,
                   invoiceNumber: true,
+                  kind: true,
+                  legacyNumber: true,
                   total: true,
                   issueDate: true,
                   createdAt: true,
@@ -169,7 +172,10 @@ export class CustomerTimelineService {
         ...invoices.map((i) => ({
           id: `invoice-${i.id}`,
           kind: 'invoice' as const,
-          title: `Factura ${i.invoiceNumber}`,
+          title:
+            i.kind === 'legacy_balance'
+              ? `Saldo anterior (factura ${i.legacyNumber ?? i.invoiceNumber})`
+              : `Factura ${i.invoiceNumber}`,
           detail: formatEur(Number(i.total)),
           at: (i.issueDate ?? i.createdAt).toISOString(),
           dateOnly: true,

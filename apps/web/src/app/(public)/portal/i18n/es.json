@@ -253,6 +253,7 @@
         "addDialogTitle": "Añadir método de pago",
         "addDialogDescription": "Tu IBAN para domiciliación SEPA (aceptarás el mandato en este formulario) o una tarjeta.",
         "conceptDeposit": "Fianza (justificante, no es una factura)",
+        "conceptLegacy": "Saldo pendiente de la factura {number} del sistema anterior",
         "conceptLateFee": "Recargo por retraso de la factura {number}",
         "conceptRentUnit": "Trastero {unit} · {period}",
         "conceptRent": "Alquiler · {period}",
@@ -767,6 +768,21 @@
         "copy": "Copiar",
         "copied": "Copiado.",
         "shareText": "Tu código para entrar hoy: {pin}. Vale para una sola entrada, hasta medianoche. {facility}"
+      },
+      "legacyInvoices": {
+        "title": "Facturas anteriores",
+        "subtitle": "Tus facturas del programa que usábamos antes ({systems}). Solo para consultar: lo que tengas pendiente de pagar aparece arriba, en tus facturas.",
+        "number": "Factura {number}",
+        "paidOn": "pagada el {date}",
+        "dueOn": "vencía el {date}",
+        "pendingNote": "Lo que quede por pagar de esta factura está arriba, en tus facturas: págalo desde allí.",
+        "status": {
+          "paid": "Pagada",
+          "pending": "Pendiente",
+          "cancelled": "Anulada"
+        },
+        "showAll": "Ver las {count} facturas",
+        "showLess": "Ver menos"
       },
       "annualInvoices": {
         "title": "Facturas del año",

@@ -259,7 +259,12 @@ export class TenantDataExportService {
       { header: 'Tipo', value: (i) => i.invoiceType },
       {
         header: 'Clase',
-        value: (i) => (i.kind === 'invoice' ? 'Factura' : 'Justificante de fianza'),
+        value: (i) =>
+          i.kind === 'invoice'
+            ? 'Factura'
+            : i.kind === 'legacy_balance'
+              ? `Saldo anterior${i.legacyNumber ? ` (factura ${i.legacyNumber})` : ''}`
+              : 'Justificante de fianza',
       },
       { header: 'Estado', value: (i) => i.status },
       { header: 'Fecha', value: (i) => i.issueDate },
@@ -408,6 +413,7 @@ export class TenantDataExportService {
     ]);
 
     await this.extraSheets(wb, tenantId);
+    await this.legacyInvoicesSheet(wb, tenantId);
     await this.seoSheets(wb, tenantId);
     // Filas por hoja (sin la cabecera).
     const counts: Record<string, number> = {};
@@ -891,6 +897,33 @@ export class TenantDataExportService {
       { header: 'URLs', width: 40, value: (c) => c.urls.join(', ') },
       { header: 'Palabras', width: 28, value: (c) => c.keywords.join(', ') },
       { header: 'Notas', width: 32, value: (c) => c.notes },
+    ]);
+  }
+
+  /** El histórico de facturación importado de otro programa (solo consulta). */
+  private async legacyInvoicesSheet(wb: ExcelJS.Workbook, tenantId: string): Promise<void> {
+    const rows = await this.admin.legacyInvoice.findMany({
+      where: { tenantId },
+      orderBy: [{ issueDate: 'asc' }, { number: 'asc' }],
+      include: { customer: { select: { email: true, documentNumber: true } } },
+    });
+    this.sheet(wb, 'Histórico de facturación', rows, [
+      { header: 'Programa de origen', value: (r) => r.sourceSystem },
+      { header: 'Número', width: 20, value: (r) => r.number },
+      { header: 'Fecha', value: (r) => r.issueDate },
+      { header: 'Vencimiento', value: (r) => r.dueDate },
+      { header: 'Id del inquilino', width: 38, value: (r) => r.customerId },
+      { header: 'Inquilino (email)', width: 28, value: (r) => r.customer.email },
+      { header: 'Inquilino (documento)', value: (r) => r.customer.documentNumber },
+      { header: 'Trastero', value: (r) => r.unitLabel },
+      { header: 'Concepto', width: 36, value: (r) => r.concept },
+      { header: 'Base', value: (r) => num(r.base) },
+      { header: 'IVA', value: (r) => num(r.taxAmount) },
+      { header: 'Total', value: (r) => num(r.total) },
+      { header: 'Cobrado', value: (r) => num(r.amountPaid) },
+      { header: 'Estado', value: (r) => r.status },
+      { header: 'Fecha de pago', value: (r) => r.paidAt },
+      { header: 'Lote de importación', width: 38, value: (r) => r.batchId },
     ]);
   }
 

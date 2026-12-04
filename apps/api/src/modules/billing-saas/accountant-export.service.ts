@@ -3,6 +3,7 @@ import {
   ACCOUNTANT_DEPOSIT_COLUMNS,
   ACCOUNTANT_EXPENSE_COLUMNS,
   ACCOUNTANT_INVOICE_COLUMNS,
+  ACCOUNTANT_LEGACY_BALANCE_COLUMNS,
   ACCOUNTANT_PAYMENT_COLUMNS,
   defaultTaxCategory,
   withoutActivity,
@@ -11,6 +12,7 @@ import {
   type AccountantExportDto,
   type AccountantExportWarning,
   type AccountantInvoiceRow,
+  type AccountantLegacyBalanceRow,
   type AccountantPaymentRow,
   type InvoiceTaxCategory,
   EXPENSE_PAYMENT_METHOD_LABELS,
@@ -82,6 +84,7 @@ export class AccountantExportService {
     const payments: AccountantPaymentRow[] = [];
     const deposits: AccountantDepositRow[] = [];
     const expenses: AccountantExpenseRow[] = [];
+    const legacyBalances: AccountantLegacyBalanceRow[] = [];
     const warnings: AccountantExportWarning[] = [];
 
     await this.addSubscriptionInvoices(fromT, toT, invoices, warnings);
@@ -91,6 +94,7 @@ export class AccountantExportService {
       await this.addOwnPayments(own.id, fromT, toT, payments);
       await this.addDeposits(own.id, fromT, toT, deposits);
       await this.addExpenses(own.id, fromD, toD, expenses);
+      await this.addLegacyBalances(own.id, fromT, toT, legacyBalances);
     }
     return this.sorted({
       from,
@@ -100,6 +104,7 @@ export class AccountantExportService {
       payments,
       deposits,
       expenses,
+      legacyBalances,
       warnings,
     });
   }
@@ -137,11 +142,13 @@ export class AccountantExportService {
     const payments: AccountantPaymentRow[] = [];
     const deposits: AccountantDepositRow[] = [];
     const expenses: AccountantExpenseRow[] = [];
+    const legacyBalances: AccountantLegacyBalanceRow[] = [];
     const warnings: AccountantExportWarning[] = [];
     await this.addOwnInvoices(tenantId, fromD, toD, invoices, warnings, ownerId);
     await this.addOwnPayments(tenantId, fromT, toT, payments, ownerId);
     await this.addDeposits(tenantId, fromT, toT, deposits, ownerId);
     await this.addExpenses(tenantId, fromD, toD, expenses, ownerId);
+    await this.addLegacyBalances(tenantId, fromT, toT, legacyBalances, ownerId);
     return this.sorted({
       from,
       to,
@@ -150,6 +157,7 @@ export class AccountantExportService {
       payments,
       deposits,
       expenses,
+      legacyBalances,
       warnings,
     });
   }
@@ -213,6 +221,9 @@ export class AccountantExportService {
     addSheet('Fianzas', cols(ACCOUNTANT_DEPOSIT_COLUMNS), dto.deposits);
     if (dto.expenses.length > 0 || single) {
       addSheet('Gastos', ACCOUNTANT_EXPENSE_COLUMNS, dto.expenses);
+    }
+    if (dto.legacyBalances.length > 0) {
+      addSheet('Saldos anteriores', cols(ACCOUNTANT_LEGACY_BALANCE_COLUMNS), dto.legacyBalances);
     }
     return Buffer.from(await wb.xlsx.writeBuffer());
   }
@@ -575,7 +586,7 @@ export class AccountantExportService {
         ],
       },
       include: {
-        invoice: { select: { invoiceNumber: true } },
+        invoice: { select: { invoiceNumber: true, kind: true, legacyNumber: true } },
         customer: {
           select: {
             customerType: true,
@@ -596,7 +607,11 @@ export class AccountantExportService {
           : [c.firstName, c.lastName].filter(Boolean).join(' ') || 'Cliente';
       const base = {
         source: 'own_business' as const,
-        invoiceNumber: p.invoice?.invoiceNumber ?? null,
+        // Un saldo del sistema anterior se cobra contra su factura original.
+        invoiceNumber:
+          p.invoice?.kind === 'legacy_balance'
+            ? `${p.invoice.legacyNumber ?? p.invoice.invoiceNumber} (sistema anterior)`
+            : (p.invoice?.invoiceNumber ?? null),
         customerNif: c?.documentNumber ?? null,
         customerName: name,
         method: METHOD_LABELS[p.methodType] ?? p.methodType,
@@ -628,6 +643,102 @@ export class AccountantExportService {
           method: `Devuelto por el banco (${base.method})`,
         });
       }
+    }
+  }
+
+  /**
+   * Saldos del sistema anterior que estaban pendientes en algún momento del
+   * periodo: importados antes de su fin y no saldados (cobrados o anulados)
+   * antes de su inicio. Lo cobrado de ellos ya va en «Cobros» con el número
+   * original; aquí, el resumen por saldo.
+   */
+  private async addLegacyBalances(
+    tenantId: string,
+    fromT: Date,
+    toT: Date,
+    out: AccountantLegacyBalanceRow[],
+    ownerId: string | null = null,
+  ): Promise<void> {
+    const rows = await this.admin.invoice.findMany({
+      where: {
+        tenantId,
+        kind: 'legacy_balance',
+        deletedAt: null,
+        ownerId,
+        createdAt: { lte: toT },
+        NOT: {
+          OR: [
+            { status: 'paid', paidAt: { lt: fromT } },
+            { status: 'cancelled', cancelledAt: { lt: fromT } },
+          ],
+        },
+      },
+      orderBy: [{ legacyIssueDate: 'asc' }, { createdAt: 'asc' }],
+      select: {
+        legacyNumber: true,
+        legacyIssueDate: true,
+        legacySource: true,
+        invoiceNumber: true,
+        status: true,
+        total: true,
+        amountPaid: true,
+        createdAt: true,
+        voidedAt: true,
+        contract: { select: { contractNumber: true } },
+        customer: {
+          select: {
+            customerType: true,
+            firstName: true,
+            lastName: true,
+            companyName: true,
+            documentNumber: true,
+          },
+        },
+        payments: {
+          where: {
+            methodType: { notIn: [...NON_CASH_PAYMENT_METHODS] },
+            status: { in: ['succeeded', 'partially_refunded', 'refunded'] },
+            paidAt: { gte: fromT, lte: toT },
+          },
+          select: { amount: true, refundedAmount: true, returnedAt: true },
+        },
+      },
+    });
+    for (const r of rows) {
+      const c = r.customer;
+      const collected = r.payments.reduce(
+        (sum, p) => (p.returnedAt ? sum : sum + Number(p.amount) - Number(p.refundedAmount)),
+        0,
+      );
+      const pending =
+        r.status === 'issued' || r.status === 'overdue'
+          ? Math.max(0, Number(r.total) - Number(r.amountPaid))
+          : 0;
+      out.push({
+        source: 'own_business',
+        legacyNumber: r.legacyNumber,
+        legacyDate: r.legacyIssueDate ? ddmmyyyy(r.legacyIssueDate) : null,
+        origin: r.legacySource,
+        customerNif: c?.documentNumber ?? null,
+        customerName: !c
+          ? 'Cliente'
+          : c.customerType === 'business'
+            ? (c.companyName ?? 'Empresa')
+            : [c.firstName, c.lastName].filter(Boolean).join(' ') || 'Cliente',
+        contractNumber: r.contract?.contractNumber ?? null,
+        importedAt: ddmmyyyyAt(r.createdAt),
+        imported: round2(Number(r.total)),
+        collected: round2(collected),
+        pending: round2(pending),
+        status:
+          r.status === 'cancelled'
+            ? 'Anulado'
+            : r.status === 'paid'
+              ? r.voidedAt
+                ? 'Saldado (resto anulado)'
+                : 'Cobrado'
+              : 'Pendiente',
+      });
     }
   }
 

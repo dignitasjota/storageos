@@ -14,6 +14,7 @@ import {
 } from '@storageos/shared';
 
 import { formatEur, zonedDayStart, zonedNextDayStart } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { addAmounts, subtractAmounts, toCents } from '../../common/money';
 import { ownerStatementKey, ownerStatementPdfUrl } from '../../common/owner-statement-token';
 import { escapeHtml, tenantEmailShell } from '../../common/tenant-email-layout';
@@ -101,7 +102,7 @@ export class OwnerStatementsService {
     // Columnas con hora (cobros, devoluciones): días en hora de España.
     const startAt = zonedDayStart(from);
     const endAtExclusive = zonedNextDayStart(to);
-    const ownerInvoice = { ownerId, kind: 'invoice' as const, deletedAt: null };
+    const ownerInvoice = { ownerId, kind: RECEIVABLE_KIND, deletedAt: null };
     const notCash = { notIn: [...NON_CASH_PAYMENT_METHODS] };
 
     const [paid, refunds, returned, expenses, withheld, pendingRows] = await this.prisma.withTenant(

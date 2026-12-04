@@ -42,6 +42,7 @@ export const CUSTOMER_REFERENCES: readonly (readonly [string, string])[] = [
   ['incidents', 'customer_id'],
   ['invoices', 'customer_id'],
   ['leads', 'converted_customer_id'],
+  ['legacy_invoices', 'customer_id'],
   ['legal_doc_acceptances', 'customer_id'],
   ['payment_methods', 'customer_id'],
   ['payment_plans', 'customer_id'],

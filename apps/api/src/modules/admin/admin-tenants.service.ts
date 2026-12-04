@@ -16,6 +16,7 @@ import {
 import { TtlCache } from '../../common/cache/ttl-cache';
 import { reconcileCustomDomainPause } from '../../common/custom-domain-pause';
 import { todayInTimezone, zonedNextDayStart } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { attachmentKeysOf } from '../../common/message-attachments';
 import {
   isPayingSubscription,
@@ -1471,7 +1472,7 @@ export class AdminTenantsService {
           customerId: { in: ids },
           status: { in: ['issued', 'overdue', 'partially_refunded'] },
           deletedAt: null,
-          kind: 'invoice',
+          kind: RECEIVABLE_KIND,
         },
         select: { customerId: true, dueDate: true, total: true, amountPaid: true },
       }),
@@ -2627,6 +2628,12 @@ export class AdminTenantsService {
         },
       });
       await tx.customerInteraction.updateMany({ where: { tenantId }, data: { content: ANON } });
+      // Histórico de facturación de otro programa: se conservan número, fechas e
+      // importes; el concepto y el trastero tal como venían, no.
+      await tx.legacyInvoice.updateMany({
+        where: { tenantId },
+        data: { concept: null, unitLabel: null },
+      });
       await tx.customerFollowup.updateMany({
         where: { tenantId },
         data: { title: ANON, note: null },

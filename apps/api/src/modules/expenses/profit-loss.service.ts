@@ -154,7 +154,10 @@ export class ProfitLossService {
           : Promise.resolve([]),
         paymentsVisible
           ? tx.payment.findMany({
-              where: collectedWhere(scope, zonedDayStart(from!, tz), zonedNextDayStart(to!, tz)),
+              // La cuenta de resultados mide lo de este sistema: sin saldos anteriores.
+              where: collectedWhere(scope, zonedDayStart(from!, tz), zonedNextDayStart(to!, tz), {
+                invoicesOnly: true,
+              }),
               select: { amount: true, refundedAmount: true, invoice: { select: FACILITY_OF } },
             })
           : Promise.resolve([]),
@@ -379,6 +382,7 @@ export class ProfitLossService {
                 scope,
                 zonedDayStart(from!, tz),
                 zonedNextDayStart(periodTo, tz),
+                { invoicesOnly: true },
               ),
               select: {
                 amount: true,

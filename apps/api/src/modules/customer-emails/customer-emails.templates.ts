@@ -60,6 +60,24 @@ export type CustomerEmailData =
       deposit?: { number: string; amount: number } | null;
     }
   | {
+      /**
+       * Saldo de una factura del sistema anterior que el equipo envía a mano: no
+       * es una factura nuestra, es un recibo de lo que queda por pagar.
+       */
+      kind: 'legacy_balance_copy';
+      /** Número de la factura original (null en un total sin número). */
+      legacyNumber: string | null;
+      /** Programa de origen («SpaceManager»…). */
+      source: string | null;
+      legacyIssueDate: Date | null;
+      /** Lo que queda por pagar (0 si ya está pagado). */
+      pending: number;
+      dueDate: Date | null;
+      paidAt: Date | null;
+      payment: InvoicePaymentHint | null;
+      pdfUrl: string | null;
+    }
+  | {
       kind: 'contract_signed';
       contractNumber: string;
       unitCode: string;
@@ -393,6 +411,64 @@ function content(data: CustomerEmailData, l: Locale, base?: CustomerEmailBase): 
         link: pdfLink(data.pdfUrl, l),
         cta: en ? 'View my invoices' : 'Ver mis facturas',
       };
+    case 'legacy_balance_copy': {
+      const ref = data.legacyNumber
+        ? en
+          ? `invoice ${data.legacyNumber}`
+          : `la factura ${data.legacyNumber}`
+        : en
+          ? 'your previous invoices'
+          : 'tus facturas anteriores';
+      const from = data.source
+        ? en
+          ? ` (from ${data.source}, the software we used before)`
+          : ` (de ${data.source}, el programa que usábamos antes)`
+        : en
+          ? ' (from the software we used before)'
+          : ' (del programa que usábamos antes)';
+      const issued = data.legacyIssueDate
+        ? en
+          ? ` dated ${day(data.legacyIssueDate, l)}`
+          : ` del ${day(data.legacyIssueDate, l)}`
+        : '';
+      return {
+        subject: data.legacyNumber
+          ? en
+            ? `Outstanding payment — invoice ${data.legacyNumber} from our previous system`
+            : `Recibo pendiente — factura ${data.legacyNumber} del sistema anterior`
+          : en
+            ? 'Outstanding payment from our previous system'
+            : 'Recibo pendiente del sistema anterior',
+        paragraphs: [
+          data.paidAt
+            ? en
+              ? `The amount outstanding on ${ref}${issued}${from} is paid (${day(data.paidAt, l)}). Thank you!`
+              : `Lo que quedaba por pagar de ${ref}${issued}${from} está pagado (${day(data.paidAt, l)}). ¡Gracias!`
+            : en
+              ? `${eur(data.pending, l)} (VAT included) is still outstanding on ${ref}${issued}${from}.`
+              : `De ${ref}${issued}${from} quedan por pagar ${eur(data.pending, l)} (IVA incluido).`,
+          !data.paidAt && data.dueDate
+            ? en
+              ? `It was due on ${day(data.dueDate, l)}.`
+              : `Vencía el ${day(data.dueDate, l)}.`
+            : '',
+          en
+            ? 'This is not a new invoice: the valid invoice is the original one. The attached document is just a receipt of what is still outstanding.'
+            : 'No es una factura nueva: la factura que vale es la original. El documento adjunto solo es un recibo de lo que queda por pagar.',
+          ...(data.payment && !data.paidAt
+            ? paymentParagraphs(data.payment, data.legacyNumber ?? '', l)
+            : []),
+        ].filter(Boolean),
+        link: pdfLink(data.pdfUrl, l),
+        cta: data.paidAt
+          ? en
+            ? 'View my invoices'
+            : 'Ver mis facturas'
+          : en
+            ? 'Pay now'
+            : 'Pagar ahora',
+      };
+    }
     case 'payment_failed':
       return {
         subject: en

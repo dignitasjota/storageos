@@ -56,6 +56,13 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
         permission: 'facilities:manage',
       },
       {
+        href: '/settings/migration',
+        label: 'Migrar desde otro programa',
+        description:
+          'Trae trasteros, inquilinos, contratos, mandatos, saldos e histórico de tu programa anterior, en orden.',
+        permission: 'imports:manage',
+      },
+      {
         href: '/settings/company',
         label: 'Datos de tu empresa',
         description:

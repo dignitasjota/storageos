@@ -1,9 +1,30 @@
-import { Body, Controller, Get, Post, Req } from '@nestjs/common';
 import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
+import {
+  type ImportColumnMappingSavedDto,
   type ImportCommitDto,
   ImportCommitSchema,
   type ImportPreviewDto,
   ImportPreviewSchema,
+  type ImportTemplateDto,
+  ImportTemplateQuerySchema,
+  type LegacyBalanceImportCommitDto,
+  type LegacyBalanceImportDto,
+  LegacyBalancesCommitSchema,
+  LegacyBalancesPreviewSchema,
+  type LegacyBalanceUndoResultDto,
+  LEGACY_BALANCES_IMPORT_FIELDS,
+  SetInvoiceRemindersSchema,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
@@ -13,12 +34,16 @@ import {
 } from '../../common/decorators/current-user.decorator';
 import { RequireFeature } from '../../common/decorators/require-feature.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { assertAllFacilities } from '../../common/facility-scope';
+import { InvoicesService } from '../billing/invoices.service';
 
 import { ContractsImportService } from './contracts-import.service';
 import { ExpensesImportService } from './expenses-import.service';
+import { ImportColumnMappingsService } from './import-column-mappings.service';
 import { resolveImportCsv } from './import-engine';
 import { ImportsService } from './imports.service';
 import { LeadsImportService } from './leads-import.service';
+import { LegacyBalancesImportService } from './legacy-balances-import.service';
 import { SepaMandatesImportService } from './sepa-mandates-import.service';
 import { UnitsImportService } from './units-import.service';
 
@@ -28,6 +53,20 @@ import type { Request } from 'express';
 
 class ImportPreviewBody extends createZodDto(ImportPreviewSchema) {}
 class ImportCommitBody extends createZodDto(ImportCommitSchema) {}
+class LegacyBalancesPreviewBody extends createZodDto(LegacyBalancesPreviewSchema) {}
+class LegacyBalancesCommitBody extends createZodDto(LegacyBalancesCommitSchema) {}
+class SetRemindersBody extends createZodDto(SetInvoiceRemindersSchema) {}
+
+/** Plantilla en CSV y, con `?format=xlsx`, también en Excel. */
+async function template(
+  format: unknown,
+  csv: () => string,
+  xlsx: () => Promise<string>,
+): Promise<ImportTemplateDto> {
+  const parsed = ImportTemplateQuerySchema.safeParse({ format: format ?? undefined });
+  const wantsXlsx = parsed.success && parsed.data.format === 'xlsx';
+  return wantsXlsx ? { csv: csv(), xlsx: await xlsx() } : { csv: csv() };
+}
 
 function extractMeta(req: Request): RequestMeta {
   const ua = req.header('user-agent');
@@ -47,13 +86,41 @@ export class ImportsController {
     private readonly sepaMandatesImport: SepaMandatesImportService,
     private readonly expensesImport: ExpensesImportService,
     private readonly leadsImport: LeadsImportService,
+    private readonly columnMappings: ImportColumnMappingsService,
+    private readonly legacyBalancesImport: LegacyBalancesImportService,
+    private readonly invoices: InvoicesService,
   ) {}
+
+  // ------------------------ Relaciones de columnas --------------------------
+
+  @RequirePermission('imports:manage')
+  @Get('column-mappings')
+  listColumnMappings(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('importer') importer?: string,
+  ): Promise<ImportColumnMappingSavedDto[]> {
+    return this.columnMappings.list(user.tenantId, importer || undefined);
+  }
+
+  @RequirePermission('imports:manage')
+  @Delete('column-mappings/:id')
+  @HttpCode(204)
+  async removeColumnMapping(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<void> {
+    await this.columnMappings.remove(user.tenantId, id);
+  }
 
   // ----------------------------- Inquilinos --------------------------------
 
   @Get('customers/template')
-  customersTemplate(): { csv: string } {
-    return { csv: this.imports.customersTemplate() };
+  customersTemplate(@Query('format') format?: string): Promise<ImportTemplateDto> {
+    return template(
+      format,
+      () => this.imports.customersTemplate(),
+      () => this.imports.customersTemplateXlsx(),
+    );
   }
 
   @RequirePermission('imports:manage')
@@ -63,7 +130,7 @@ export class ImportsController {
     @Body() body: ImportPreviewBody,
   ): Promise<ImportPreviewDto> {
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.imports.previewCustomers(user.tenantId, csv);
+    return this.imports.previewCustomers(user.tenantId, csv, body.columnMap ?? null);
   }
 
   @RequirePermission('imports:manage')
@@ -80,14 +147,19 @@ export class ImportsController {
       meta: extractMeta(req),
       csv,
       onDuplicate: body.onDuplicate,
+      columnMap: body.columnMap ?? null,
     });
   }
 
   // ------------------------------ Trasteros --------------------------------
 
   @Get('units/template')
-  unitsTemplate(): { csv: string } {
-    return { csv: this.unitsImport.template() };
+  unitsTemplate(@Query('format') format?: string): Promise<ImportTemplateDto> {
+    return template(
+      format,
+      () => this.unitsImport.template(),
+      () => this.unitsImport.templateXlsx(),
+    );
   }
 
   @RequirePermission('imports:manage')
@@ -97,7 +169,7 @@ export class ImportsController {
     @Body() body: ImportPreviewBody,
   ): Promise<ImportPreviewDto> {
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.unitsImport.preview(user.tenantId, csv);
+    return this.unitsImport.preview(user.tenantId, csv, body.columnMap ?? null);
   }
 
   @RequirePermission('imports:manage')
@@ -114,14 +186,19 @@ export class ImportsController {
       meta: extractMeta(req),
       csv,
       onDuplicate: body.onDuplicate,
+      columnMap: body.columnMap ?? null,
     });
   }
 
   // ------------------------------ Contratos --------------------------------
 
   @Get('contracts/template')
-  contractsTemplate(): { csv: string } {
-    return { csv: this.contractsImport.template() };
+  contractsTemplate(@Query('format') format?: string): Promise<ImportTemplateDto> {
+    return template(
+      format,
+      () => this.contractsImport.template(),
+      () => this.contractsImport.templateXlsx(),
+    );
   }
 
   @RequirePermission('imports:manage')
@@ -131,7 +208,7 @@ export class ImportsController {
     @Body() body: ImportPreviewBody,
   ): Promise<ImportPreviewDto> {
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.contractsImport.preview(user.tenantId, csv);
+    return this.contractsImport.preview(user.tenantId, csv, body.columnMap ?? null);
   }
 
   @RequirePermission('imports:manage')
@@ -148,6 +225,7 @@ export class ImportsController {
       meta: extractMeta(req),
       csv,
       onDuplicate: body.onDuplicate,
+      columnMap: body.columnMap ?? null,
     });
   }
 
@@ -155,8 +233,12 @@ export class ImportsController {
 
   @RequireFeature('sepa')
   @Get('sepa-mandates/template')
-  sepaMandatesTemplate(): { csv: string } {
-    return { csv: this.sepaMandatesImport.template() };
+  sepaMandatesTemplate(@Query('format') format?: string): Promise<ImportTemplateDto> {
+    return template(
+      format,
+      () => this.sepaMandatesImport.template(),
+      () => this.sepaMandatesImport.templateXlsx(),
+    );
   }
 
   @RequireFeature('sepa')
@@ -167,7 +249,7 @@ export class ImportsController {
     @Body() body: ImportPreviewBody,
   ): Promise<ImportPreviewDto> {
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.sepaMandatesImport.preview(user.tenantId, csv);
+    return this.sepaMandatesImport.preview(user.tenantId, csv, body.columnMap ?? null);
   }
 
   @RequireFeature('sepa')
@@ -182,14 +264,19 @@ export class ImportsController {
       tenantId: user.tenantId,
       csv,
       onDuplicate: body.onDuplicate,
+      columnMap: body.columnMap ?? null,
     });
   }
 
   // ---------------------------- Gastos ------------------------------------
 
   @Get('expenses/template')
-  expensesTemplate(): { csv: string } {
-    return { csv: this.expensesImport.template() };
+  expensesTemplate(@Query('format') format?: string): Promise<ImportTemplateDto> {
+    return template(
+      format,
+      () => this.expensesImport.template(),
+      () => this.expensesImport.templateXlsx(),
+    );
   }
 
   @RequirePermission('imports:manage', 'expenses:manage')
@@ -199,7 +286,7 @@ export class ImportsController {
     @Body() body: ImportPreviewBody,
   ): Promise<ImportPreviewDto> {
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.expensesImport.preview(user.tenantId, csv);
+    return this.expensesImport.preview(user.tenantId, csv, body.columnMap ?? null);
   }
 
   @RequirePermission('imports:manage', 'expenses:manage')
@@ -214,14 +301,19 @@ export class ImportsController {
       userId: user.sub,
       csv,
       onDuplicate: body.onDuplicate,
+      columnMap: body.columnMap ?? null,
     });
   }
 
   // ---------------------------- Contactos ---------------------------------
 
   @Get('leads/template')
-  leadsTemplate(): { csv: string } {
-    return { csv: this.leadsImport.template() };
+  leadsTemplate(@Query('format') format?: string): Promise<ImportTemplateDto> {
+    return template(
+      format,
+      () => this.leadsImport.template(),
+      () => this.leadsImport.templateXlsx(),
+    );
   }
 
   @RequirePermission('imports:manage', 'leads:write')
@@ -231,7 +323,7 @@ export class ImportsController {
     @Body() body: ImportPreviewBody,
   ): Promise<ImportPreviewDto> {
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.leadsImport.preview(user.tenantId, csv);
+    return this.leadsImport.preview(user.tenantId, csv, body.columnMap ?? null);
   }
 
   @RequirePermission('imports:manage', 'leads:write')
@@ -245,6 +337,104 @@ export class ImportsController {
       tenantId: user.tenantId,
       csv,
       onDuplicate: body.onDuplicate,
+      columnMap: body.columnMap ?? null,
+    });
+  }
+
+  // ------------------- Saldos pendientes del sistema anterior -------------------
+
+  @Get('legacy-balances/template')
+  legacyBalancesTemplate(@Query('format') format?: string): Promise<ImportTemplateDto> {
+    return template(
+      format,
+      () => this.legacyBalancesImport.template(),
+      () => this.legacyBalancesImport.templateXlsx(),
+    );
+  }
+
+  @Get('legacy-balances/fields')
+  legacyBalancesFields(): { fields: typeof LEGACY_BALANCES_IMPORT_FIELDS } {
+    return { fields: LEGACY_BALANCES_IMPORT_FIELDS };
+  }
+
+  @RequirePermission('imports:manage', 'invoices:manage')
+  @Post('legacy-balances/preview')
+  async previewLegacyBalances(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: LegacyBalancesPreviewBody,
+  ): Promise<ImportPreviewDto> {
+    // Saldos de cualquier inquilino del negocio: solo quien ve todos los locales.
+    assertAllFacilities(user.facilityScope ?? null);
+    const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
+    return this.legacyBalancesImport.preview(user.tenantId, csv, {
+      source: body.source,
+      columnMap: body.columnMap ?? null,
+    });
+  }
+
+  @RequirePermission('imports:manage', 'invoices:manage')
+  @Post('legacy-balances/commit')
+  async commitLegacyBalances(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: LegacyBalancesCommitBody,
+    @Req() req: Request,
+  ): Promise<LegacyBalanceImportCommitDto> {
+    // Saldos de cualquier inquilino del negocio: solo quien ve todos los locales.
+    assertAllFacilities(user.facilityScope ?? null);
+    const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
+    return this.legacyBalancesImport.commit({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      csv,
+      onDuplicate: body.onDuplicate,
+      ...(body.source ? { source: body.source } : {}),
+      columnMap: body.columnMap ?? null,
+      meta: extractMeta(req),
+    });
+  }
+
+  @RequirePermission('invoices:read')
+  @Get('legacy-balances')
+  listLegacyBalanceImports(
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<LegacyBalanceImportDto[]> {
+    assertAllFacilities(user.facilityScope ?? null);
+    return this.legacyBalancesImport.listImports(user.tenantId);
+  }
+
+  @RequirePermission('imports:manage', 'invoices:manage')
+  @Post('legacy-balances/:importId/undo')
+  undoLegacyBalances(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('importId', new ParseUUIDPipe()) importId: string,
+    @Req() req: Request,
+  ): Promise<LegacyBalanceUndoResultDto> {
+    // Saldos de cualquier inquilino del negocio: solo quien ve todos los locales.
+    assertAllFacilities(user.facilityScope ?? null);
+    return this.legacyBalancesImport.undo({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      importId,
+      meta: extractMeta(req),
+    });
+  }
+
+  /** Activa (o pausa) los recordatorios de todos los saldos de un lote. */
+  @RequirePermission('invoices:manage')
+  @Post('legacy-balances/:importId/reminders')
+  setLegacyBalanceReminders(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('importId', new ParseUUIDPipe()) importId: string,
+    @Body() body: SetRemindersBody,
+    @Req() req: Request,
+  ): Promise<{ updated: number }> {
+    return this.invoices.setLegacyReminders({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      enabled: body.enabled,
+      importId,
+      facilityScope: user.facilityScope ?? null,
+      meta: extractMeta(req),
     });
   }
 }

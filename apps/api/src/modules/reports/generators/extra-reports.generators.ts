@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { leadSourceLabel } from '@storageos/shared';
 
 import { todayInTimezone, zonedDayStart, zonedNextDayStart } from '../../../common/format';
+import { RECEIVABLE_KIND } from '../../../common/invoice-kinds';
 import { toCents } from '../../../common/money';
 import {
   contractWhere,
@@ -65,7 +66,7 @@ export class DebtorsByCustomerGenerator implements ReportGenerator {
       const invoices = await tx.invoice.findMany({
         where: {
           deletedAt: null,
-          kind: 'invoice',
+          kind: RECEIVABLE_KIND,
           customerId: { not: null },
           status: { in: ['issued', 'overdue'] },
           ...invoiceWhere(ctx.scope),

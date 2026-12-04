@@ -17,6 +17,7 @@ import {
 } from '@storageos/shared';
 
 import { formatDateLong, todayInTimezone } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { toCents } from '../../common/money';
 import { IdlePdfBrowser } from '../../common/puppeteer';
 import { PrismaService } from '../database/prisma.service';
@@ -325,7 +326,7 @@ export class CollectionsDocumentsService implements OnModuleDestroy {
         where: {
           tenantId,
           contractId: row.contractId,
-          kind: 'invoice',
+          kind: RECEIVABLE_KIND,
           deletedAt: null,
           OR: [{ status: 'overdue' }, { status: 'issued', dueDate: { lt: today } }],
         },

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { AuthModule } from '../auth/auth.module';
+import { BillingModule } from '../billing/billing.module';
 import { ContractsModule } from '../contracts/contracts.module';
 import { CustomersModule } from '../customers/customers.module';
 import { ExpensesModule } from '../expenses/expenses.module';
@@ -9,15 +10,18 @@ import { SepaModule } from '../sepa/sepa.module';
 
 import { ContractsImportService } from './contracts-import.service';
 import { ExpensesImportService } from './expenses-import.service';
+import { ImportColumnMappingsService } from './import-column-mappings.service';
 import { ImportsController } from './imports.controller';
 import { ImportsService } from './imports.service';
 import { LeadsImportService } from './leads-import.service';
+import { LegacyBalancesImportService } from './legacy-balances-import.service';
 import { SepaMandatesImportService } from './sepa-mandates-import.service';
 import { UnitsImportService } from './units-import.service';
 
 @Module({
   imports: [
     AuthModule,
+    BillingModule,
     CustomersModule,
     FacilitiesModule,
     ContractsModule,
@@ -26,12 +30,15 @@ import { UnitsImportService } from './units-import.service';
   ],
   controllers: [ImportsController],
   providers: [
+    ImportColumnMappingsService,
     ImportsService,
     UnitsImportService,
     ContractsImportService,
     SepaMandatesImportService,
     ExpensesImportService,
     LeadsImportService,
+    LegacyBalancesImportService,
   ],
+  exports: [ImportColumnMappingsService],
 })
 export class ImportsModule {}

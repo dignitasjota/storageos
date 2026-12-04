@@ -22,6 +22,7 @@ import {
   taxCategoryAllowsRate,
   type InvoiceTaxCategory,
   NON_CASH_PAYMENT_METHODS,
+  legacyBalanceNumber,
 } from '@storageos/shared';
 
 import { assertCashDayOpen, invoiceFacilityId } from '../../common/cash-day';
@@ -66,6 +67,7 @@ import {
   type InvoiceRefundedPayload,
   type PaymentDisputeWonPayload,
   type InvoiceVoidedPayload,
+  type InvoiceRemindersEnabledPayload,
 } from '../automations/domain-events';
 import { CommunicationsService } from '../communications/communications.service';
 import { overdueInvoiceWhere } from '../dashboard/today-filters';
@@ -426,6 +428,7 @@ export class InvoicesService {
     if (filters.from) and.push({ issueDate: { gte: new Date(`${filters.from}T00:00:00Z`) } });
     if (filters.to) and.push({ issueDate: { lte: new Date(`${filters.to}T00:00:00Z`) } });
     if (filters.type === 'deposit') and.push({ kind: 'deposit_receipt' });
+    else if (filters.type === 'legacy') and.push({ kind: 'legacy_balance' });
     else if (filters.type === 'R') {
       and.push({ kind: 'invoice', invoiceType: { in: ['R1', 'R2', 'R3', 'R4', 'R5'] } });
     } else if (filters.type) and.push({ kind: 'invoice', invoiceType: filters.type });
@@ -899,6 +902,12 @@ export class InvoicesService {
     settleZero?: boolean;
   }): Promise<InvoiceDto> {
     const existing = await this.findOrThrow(args.tenantId, args.invoiceId, args.facilityScope);
+    if (existing.kind === 'legacy_balance') {
+      throw new BadRequestException({
+        code: 'legacy_balance_not_issuable',
+        message: 'Un saldo del sistema anterior no se emite: ya está pendiente de cobro',
+      });
+    }
     if (existing.kind === 'deposit_receipt') {
       throw new BadRequestException({
         code: 'invoice_already_issued',
@@ -2015,6 +2024,12 @@ export class InvoicesService {
     if (!original) {
       throw new NotFoundException({ code: 'invoice_not_found', message: 'Factura no encontrada' });
     }
+    if (original.kind === 'legacy_balance') {
+      throw new BadRequestException({
+        code: 'invoice_not_chargeable',
+        message: 'Un saldo del sistema anterior no lleva recargo por mora',
+      });
+    }
     if (original.kind === 'deposit_receipt') {
       throw new BadRequestException({
         code: 'invoice_not_chargeable',
@@ -2217,6 +2232,12 @@ export class InvoicesService {
       });
     }
     // Un justificante de fianza no es una factura: no va a la AEAT.
+    if (existing.kind === 'legacy_balance') {
+      throw new BadRequestException({
+        code: 'not_an_invoice',
+        message: 'Un saldo del sistema anterior no es una factura nuestra: no va a la AEAT',
+      });
+    }
     if (existing.kind === 'deposit_receipt') {
       throw new BadRequestException({
         code: 'not_an_invoice',
@@ -2362,6 +2383,12 @@ export class InvoicesService {
     facilityScope?: string[] | null,
   ): Promise<InvoiceDto> {
     const existing = await this.findOrThrow(tenantId, invoiceId, facilityScope);
+    if (existing.kind === 'legacy_balance') {
+      throw new BadRequestException({
+        code: 'not_an_invoice',
+        message: 'Un saldo del sistema anterior no es una factura nuestra: no va a la AEAT',
+      });
+    }
     if (existing.kind === 'deposit_receipt') {
       throw new BadRequestException({
         code: 'not_an_invoice',
@@ -2400,6 +2427,9 @@ export class InvoicesService {
     const existing = await this.findOrThrow(args.tenantId, args.invoiceId, args.facilityScope);
     if (existing.kind === 'deposit_receipt') {
       return this.cancelDepositReceipt(args);
+    }
+    if (existing.kind === 'legacy_balance') {
+      return this.cancelLegacyBalance(args);
     }
     if (existing.status !== 'draft') {
       return this.cancelIssued(args);
@@ -2607,6 +2637,310 @@ export class InvoicesService {
       } satisfies InvoicePdfRequestedPayload);
     }
     return this.toDto(created);
+  }
+
+  /**
+   * Saldo pendiente de una factura del sistema anterior (migración desde otro
+   * programa). Es deuda del inquilino y se cobra como una factura (Deudores,
+   * remesas, caja, portal…), pero no es una factura nuestra: número interno
+   * `SA-<número original>` fuera de la numeración fiscal, sin IVA desglosado,
+   * sin Veri*Factu y sin el aviso de «factura emitida». Nace con los
+   * recordatorios y cobros automáticos pausados (`dunningPaused`) salvo que se
+   * pida lo contrario.
+   */
+  async createLegacyBalance(args: {
+    tenantId: string;
+    userId: string | null;
+    customerId: string;
+    contractId: string | null;
+    /** Local al que se imputa (el del contrato; sin contrato, el que se indique). */
+    facilityId: string | null;
+    legacyNumber: string | null;
+    legacyIssueDate: Date | null;
+    dueDate: Date;
+    concept: string;
+    /** Lo que falta por pagar, con IVA (> 0). */
+    amount: number;
+    source: string;
+    importId: string | null;
+    dunningPaused?: boolean;
+  }): Promise<InvoiceDto> {
+    if (!(args.amount > 0)) {
+      throw new BadRequestException({
+        code: 'invalid_amount',
+        message: 'El importe pendiente tiene que ser mayor que 0',
+      });
+    }
+    const series = await this.series.getDefault(args.tenantId);
+    if (!series) {
+      throw new BadRequestException({
+        code: 'invoice_series_required',
+        message: 'Crea una serie de facturación antes de importar saldos',
+      });
+    }
+    const created = await this.prisma.withTenant(async (tx) => {
+      const tenant = await tx.tenant.findFirst({ select: { timezone: true } });
+      const today = todayInTimezone(tenant?.timezone ?? 'Europe/Madrid');
+      const contract = args.contractId
+        ? await tx.contract.findFirst({
+            where: { id: args.contractId, customerId: args.customerId },
+            select: { ownerId: true, unit: { select: { facilityId: true } } },
+          })
+        : null;
+      if (args.contractId && !contract) {
+        throw new BadRequestException({
+          code: 'contract_not_found',
+          message: 'El contrato no es de este inquilino',
+        });
+      }
+      const base = legacyBalanceNumber(args.legacyNumber, new Set());
+      const taken = await tx.invoice.findMany({
+        where: { invoiceNumber: { startsWith: base } },
+        select: { invoiceNumber: true },
+      });
+      const invoiceNumber = legacyBalanceNumber(
+        args.legacyNumber,
+        new Set(taken.map((t) => t.invoiceNumber)),
+      );
+      const amount = toCents(args.amount) / 100;
+      return tx.invoice.create({
+        data: {
+          tenantId: args.tenantId,
+          customerId: args.customerId,
+          contractId: args.contractId,
+          ...(contract?.unit?.facilityId
+            ? {}
+            : args.facilityId
+              ? { facilityId: args.facilityId }
+              : {}),
+          // Del propietario del contrato (su liquidación lo cuenta al cobrarse).
+          ...(contract?.ownerId ? { ownerId: contract.ownerId } : {}),
+          seriesId: series.id,
+          sequenceNumber: 0,
+          invoiceNumber,
+          kind: 'legacy_balance',
+          status: args.dueDate < today ? 'overdue' : 'issued',
+          invoiceType: 'F1',
+          issueDate: args.legacyIssueDate ?? today,
+          dueDate: args.dueDate,
+          subtotal: amount,
+          taxAmount: 0,
+          total: amount,
+          legacyNumber: args.legacyNumber,
+          legacyIssueDate: args.legacyIssueDate,
+          legacySource: args.source,
+          legacyImportId: args.importId,
+          dunningPaused: args.dunningPaused ?? true,
+          notes: 'Saldo pendiente de una factura del sistema anterior. No es una factura.',
+          items: {
+            create: [
+              {
+                tenantId: args.tenantId,
+                description: args.concept,
+                quantity: 1,
+                unitPrice: amount,
+                taxRate: 0,
+                // No es una operación nuestra: fuera del IVA (no se declara aquí).
+                taxCategory: 'N1',
+                taxAmount: 0,
+                total: amount,
+                ...(args.contractId ? { relatedContractId: args.contractId } : {}),
+                position: 0,
+              },
+            ],
+          },
+        },
+        include: this.includeRelations(),
+      });
+    }, args.tenantId);
+    await this.audit.write({
+      tenantId: args.tenantId,
+      userId: args.userId,
+      action: 'invoice.legacy_balance_created',
+      entityType: 'Invoice',
+      entityId: created.id,
+      changes: {
+        legacyNumber: args.legacyNumber,
+        amount: toCents(args.amount) / 100,
+        importId: args.importId,
+      },
+      ipAddress: null,
+      userAgent: null,
+    });
+    // El PDF («Recibo pendiente… Esto no es una factura»), para el portal y el correo.
+    this.events.emit(INVOICE_PDF_REQUESTED, {
+      tenantId: args.tenantId,
+      invoiceId: created.id,
+    } satisfies InvoicePdfRequestedPayload);
+    return this.toDto(created);
+  }
+
+  /**
+   * «Anular saldo»: un saldo del sistema anterior que ya no se debe (se pagó
+   * allí, se perdonó, era un error). Sin rectificativa: no es una factura. Sin
+   * cobros queda anulado; con cobros, lo cobrado se queda y el resto se da por
+   * saldado (el total baja a lo cobrado). Siempre con motivo.
+   */
+  private async cancelLegacyBalance(args: {
+    tenantId: string;
+    userId: string | null;
+    invoiceId: string;
+    input: CancelInvoiceInput;
+    meta: RequestMeta;
+  }): Promise<InvoiceDto> {
+    const reason = args.input.reason?.trim();
+    if (!reason) {
+      throw new BadRequestException({
+        code: 'reason_required',
+        message: 'Indica por qué se anula el saldo',
+      });
+    }
+    const updated = await this.prisma.withTenant(async (tx) => {
+      await lockInvoiceRow(tx, args.invoiceId);
+      const fresh = await tx.invoice.findUniqueOrThrow({ where: { id: args.invoiceId } });
+      if (fresh.status !== 'issued' && fresh.status !== 'overdue') {
+        throw new BadRequestException({
+          code: 'invoice_not_cancellable',
+          message: 'El saldo ya está cobrado o anulado',
+        });
+      }
+      if (await hasPaymentInFlight(tx, args.invoiceId)) {
+        throw new ConflictException({
+          code: 'payment_in_progress',
+          message: 'Hay un cobro en curso para este saldo: espera a que se resuelva',
+        });
+      }
+      await assertNotInSepaRemittance(tx, args.invoiceId);
+      // Los pasos del escalado que quedaban dejan de tener sentido.
+      await tx.dunningAction.updateMany({
+        where: { invoiceId: args.invoiceId, status: 'scheduled' },
+        data: { status: 'cancelled' },
+      });
+      // La factura del histórico de la que salía deja de estar enlazada: el lote
+      // del histórico se puede deshacer y, si sigue pendiente, volver a crearlo.
+      await tx.legacyInvoice.updateMany({
+        where: { balanceInvoiceId: args.invoiceId },
+        data: { balanceInvoiceId: null },
+      });
+      const paid = Number(fresh.amountPaid);
+      const now = new Date();
+      return tx.invoice.update({
+        where: { id: args.invoiceId },
+        data:
+          paid > 0
+            ? {
+                // Lo cobrado se queda; lo demás ya no se debe.
+                total: paid,
+                subtotal: paid,
+                status: 'paid',
+                paidAt: fresh.paidAt ?? now,
+                voidedAt: now,
+                voidReason: reason,
+                voidedByUserId: args.userId,
+              }
+            : {
+                status: 'cancelled',
+                cancelledAt: now,
+                voidedAt: now,
+                voidReason: reason,
+                voidedByUserId: args.userId,
+              },
+        include: this.includeRelations(),
+      });
+    }, args.tenantId);
+    await this.audit.write({
+      tenantId: args.tenantId,
+      userId: args.userId,
+      action: 'invoice.legacy_balance_cancelled',
+      entityType: 'Invoice',
+      entityId: updated.id,
+      changes: { reason, writtenOff: updated.status === 'paid' },
+      ipAddress: args.meta.ipAddress ?? null,
+      userAgent: args.meta.userAgent ?? null,
+    });
+    // Quien tenía el acceso cortado o un expediente solo por esta deuda, lo recupera.
+    this.events.emit(DOMAIN_EVENTS.invoice_voided, {
+      tenantId: args.tenantId,
+      invoiceId: updated.id,
+    } satisfies InvoiceVoidedPayload);
+    return this.toDto(updated);
+  }
+
+  /**
+   * Activa o pausa los recordatorios de impago y los cobros automáticos de
+   * saldos anteriores. Al activarlos, el escalado los programa desde hoy (no
+   * desde el vencimiento original: no salta todo de golpe). Al pausarlos se
+   * cancelan los pasos que quedaban. `importId` = todos los del lote.
+   */
+  async setLegacyReminders(args: {
+    tenantId: string;
+    userId: string | null;
+    enabled: boolean;
+    invoiceId?: string;
+    importId?: string;
+    facilityScope?: string[] | null;
+    meta: RequestMeta;
+  }): Promise<{ updated: number }> {
+    if (args.invoiceId) {
+      const existing = await this.findOrThrow(args.tenantId, args.invoiceId, args.facilityScope);
+      if (existing.kind !== 'legacy_balance') {
+        throw new BadRequestException({
+          code: 'not_a_legacy_balance',
+          message: 'Solo los saldos del sistema anterior tienen los recordatorios pausados',
+        });
+      }
+    }
+    const ids = await this.prisma.withTenant(async (tx) => {
+      const rows = await tx.invoice.findMany({
+        where: {
+          kind: 'legacy_balance',
+          deletedAt: null,
+          status: { in: ['issued', 'overdue'] },
+          // Los que hay que cambiar: pausados para activarlos, activos para pausarlos.
+          dunningPaused: args.enabled,
+          ...(args.invoiceId ? { id: args.invoiceId } : {}),
+          ...(args.importId ? { legacyImportId: args.importId } : {}),
+          ...(args.facilityScope
+            ? { AND: [invoiceFacilityWhere(args.facilityScope) as Prisma.InvoiceWhereInput] }
+            : {}),
+        },
+        select: { id: true },
+      });
+      const list = rows.map((r) => r.id);
+      if (list.length === 0) return list;
+      await tx.invoice.updateMany({
+        where: { id: { in: list } },
+        data: { dunningPaused: !args.enabled },
+      });
+      if (!args.enabled) {
+        await tx.dunningAction.updateMany({
+          where: { invoiceId: { in: list }, status: 'scheduled' },
+          data: { status: 'cancelled' },
+        });
+      }
+      return list;
+    }, args.tenantId);
+    if (ids.length > 0) {
+      await this.audit.write({
+        tenantId: args.tenantId,
+        userId: args.userId,
+        action: args.enabled
+          ? 'invoice.legacy_reminders_enabled'
+          : 'invoice.legacy_reminders_paused',
+        entityType: 'Invoice',
+        entityId: args.invoiceId ?? ids[0]!,
+        changes: { count: ids.length, importId: args.importId ?? null },
+        ipAddress: args.meta.ipAddress ?? null,
+        userAgent: args.meta.userAgent ?? null,
+      });
+      if (args.enabled) {
+        this.events.emit(DOMAIN_EVENTS.invoice_reminders_enabled, {
+          tenantId: args.tenantId,
+          invoiceIds: ids,
+        } satisfies InvoiceRemindersEnabledPayload);
+      }
+    }
+    return { updated: ids.length };
   }
 
   /**
@@ -2848,6 +3182,12 @@ export class InvoicesService {
     meta: RequestMeta;
   }): Promise<InvoiceDto> {
     const existing = await this.findOrThrow(args.tenantId, args.invoiceId, args.facilityScope);
+    if (existing.kind === 'legacy_balance') {
+      throw new BadRequestException({
+        code: 'not_an_invoice',
+        message: 'Un saldo del sistema anterior no es una factura: se anula con «Anular saldo»',
+      });
+    }
     if (existing.kind === 'deposit_receipt') {
       throw new BadRequestException({
         code: 'not_an_invoice',
@@ -3879,6 +4219,13 @@ export class InvoicesService {
           where: { id: args.invoiceId },
           select: { status: true, total: true, amountRefunded: true, kind: true, contractId: true },
         });
+        if (existing.kind === 'legacy_balance') {
+          throw new BadRequestException({
+            code: 'invoice_not_refundable',
+            message:
+              'Un saldo del sistema anterior no se reembolsa desde aquí: deshaz el cobro o devuélvelo a mano',
+          });
+        }
         if (existing.kind === 'deposit_receipt' && !args.allowDepositReceipt) {
           throw new BadRequestException({
             code: 'invoice_not_refundable',
@@ -4416,6 +4763,13 @@ export class InvoicesService {
       args.facilityScope,
     );
 
+    if (original.kind === 'legacy_balance') {
+      throw new BadRequestException({
+        code: 'invoice_not_rectifiable',
+        message:
+          'Un saldo del sistema anterior no es una factura nuestra: rectifícala en el sistema anterior o anula el saldo',
+      });
+    }
     if (original.kind === 'deposit_receipt') {
       throw new BadRequestException({
         code: 'invoice_not_rectifiable',
@@ -5125,7 +5479,19 @@ export class InvoicesService {
       customerEmail: row.customer?.billingEmail ?? row.customer?.email ?? null,
       contractId: row.contractId,
       contractNumber: row.contract?.contractNumber ?? null,
-      kind: row.kind === 'deposit_receipt' ? 'deposit_receipt' : 'invoice',
+      kind: row.kind === 'deposit_receipt' || row.kind === 'legacy_balance' ? row.kind : 'invoice',
+      legacy:
+        row.kind === 'legacy_balance'
+          ? {
+              number: row.legacyNumber,
+              issueDate: row.legacyIssueDate
+                ? row.legacyIssueDate.toISOString().slice(0, 10)
+                : null,
+              source: row.legacySource,
+              importId: row.legacyImportId,
+            }
+          : null,
+      dunningPaused: row.dunningPaused,
       bundledWithInvoiceId: row.bundledWithInvoiceId,
       bundledDeposit: row.bundledReceipts?.[0]
         ? {

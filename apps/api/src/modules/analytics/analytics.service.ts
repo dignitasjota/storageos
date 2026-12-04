@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { effectiveFeaturesFromList, resolvePlanFeatures } from '@storageos/shared';
 
 import { todayInTimezone, zonedDayStart, zonedNextDayStart } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { liveOverrideWhere } from '../../common/tenant-features';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -758,7 +759,8 @@ export class AnalyticsService {
             customerId: { not: null },
             status: { in: ['succeeded', 'partially_refunded', 'refunded'] },
             methodType: CASH_METHOD_WHERE,
-            invoice: { kind: 'invoice', deletedAt: null, ...invoiceWhere(scope) },
+            // También lo cobrado de sus saldos anteriores (dinero que ha entrado).
+            invoice: { kind: RECEIVABLE_KIND, deletedAt: null, ...invoiceWhere(scope) },
           },
           _sum: { amount: true, refundedAmount: true },
         }),

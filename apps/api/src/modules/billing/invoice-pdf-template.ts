@@ -90,6 +90,7 @@ export function paymentLines(p: InvoicePaymentHint, invoiceNumber: string): stri
 /** Título del documento según lo que es. */
 export function invoiceDocTitle(i: Pick<InvoiceDto, 'kind' | 'invoiceType'>): string {
   if (i.kind === 'deposit_receipt') return 'Justificante de fianza';
+  if (i.kind === 'legacy_balance') return 'Recibo pendiente';
   if (i.invoiceType.startsWith('R')) return 'Factura rectificativa';
   if (i.invoiceType === 'F2') return 'Factura simplificada';
   return 'Factura';
@@ -190,6 +191,9 @@ export function renderInvoiceHtml(args: {
       : null;
   const issuer = args.issuer;
   const isReceipt = i.kind === 'deposit_receipt';
+  // Saldo pendiente de una factura del sistema anterior: no es una factura.
+  const isLegacy = i.kind === 'legacy_balance';
+  const legacy = isLegacy ? (i.legacy ?? null) : null;
   const isRectification = i.invoiceType.startsWith('R');
   const pending = args.pending ?? null;
   const title = pending ? 'Primer pago' : invoiceDocTitle(i);
@@ -203,8 +207,9 @@ export function renderInvoiceHtml(args: {
   const itemsRows = i.items
     .map((it) => {
       const category = it.taxCategory as InvoiceTaxCategory;
-      const vat =
-        category === 'S1'
+      const vat = isLegacy
+        ? '—'
+        : category === 'S1'
           ? `${it.taxRate.toLocaleString('es-ES')} %`
           : isExemptCategory(category)
             ? 'Exenta'
@@ -219,32 +224,36 @@ export function renderInvoiceHtml(args: {
           <td class="num">${it.quantity.toLocaleString('es-ES')}</td>
           <td class="num">${eur(it.unitPrice)}</td>
           <td class="num">${vat}</td>
-          <td class="num">${eur(it.total - it.taxAmount)}</td>
+          <td class="num">${eur(isLegacy ? it.total : it.total - it.taxAmount)}</td>
         </tr>`;
     })
     .join('');
 
   const b = invoiceBreakdown(i.items);
-  const breakdownRows = [
-    ...b.taxed.flatMap((t) => [
-      `<div class="row"><span>Base imponible ${t.rate.toLocaleString('es-ES')} %</span><span class="num">${eur(t.base)}</span></div>`,
-      `<div class="row"><span>IVA ${t.rate.toLocaleString('es-ES')} %</span><span class="num">${eur(t.tax)}</span></div>`,
-    ]),
-    ...(b.exempt !== 0
-      ? [`<div class="row"><span>Exento</span><span class="num">${eur(b.exempt)}</span></div>`]
-      : []),
-    ...(b.notSubject !== 0
-      ? [
-          `<div class="row"><span>No sujeto</span><span class="num">${eur(b.notSubject)}</span></div>`,
-        ]
-      : []),
-  ].join('');
+  const breakdownRows = isLegacy
+    ? ''
+    : [
+        ...b.taxed.flatMap((t) => [
+          `<div class="row"><span>Base imponible ${t.rate.toLocaleString('es-ES')} %</span><span class="num">${eur(t.base)}</span></div>`,
+          `<div class="row"><span>IVA ${t.rate.toLocaleString('es-ES')} %</span><span class="num">${eur(t.tax)}</span></div>`,
+        ]),
+        ...(b.exempt !== 0
+          ? [`<div class="row"><span>Exento</span><span class="num">${eur(b.exempt)}</span></div>`]
+          : []),
+        ...(b.notSubject !== 0
+          ? [
+              `<div class="row"><span>No sujeto</span><span class="num">${eur(b.notSubject)}</span></div>`,
+            ]
+          : []),
+      ].join('');
 
   // Mención legal de las líneas exentas o no sujetas (art. 6.1.j del
   // Reglamento de facturación): una vez por tipo fiscal presente.
-  const legalNotes = [...new Set(i.items.map((it) => it.taxCategory as InvoiceTaxCategory))]
-    .map((cat) => INVOICE_TAX_CATEGORY_LEGAL_TEXT[cat])
-    .filter((t): t is string => Boolean(t));
+  const legalNotes = isLegacy
+    ? []
+    : [...new Set(i.items.map((it) => it.taxCategory as InvoiceTaxCategory))]
+        .map((cat) => INVOICE_TAX_CATEGORY_LEGAL_TEXT[cat])
+        .filter((t): t is string => Boolean(t));
 
   // Rectificativa: a qué factura rectifica, por qué y cómo (RD 1619/2012, art. 15).
   const rectification = isRectification
@@ -272,7 +281,9 @@ export function renderInvoiceHtml(args: {
   const stamp = pending
     ? `<div class="stamp pending">PENDIENTE DE PAGO</div>`
     : i.voidedAt
-      ? `<div class="stamp void">ANULADA<small>${day(i.voidedAt.slice(0, 10))} · emitida por error</small></div>`
+      ? isLegacy
+        ? `<div class="stamp void">ANULADO<small>${day(i.voidedAt.slice(0, 10))}</small></div>`
+        : `<div class="stamp void">ANULADA<small>${day(i.voidedAt.slice(0, 10))} · emitida por error</small></div>`
       : args.paid
         ? `<div class="stamp">PAGADA<small>${day(args.paid.at)}${
             args.paid.method && METHOD_WORDS[args.paid.method]
@@ -370,7 +381,14 @@ export function renderInvoiceHtml(args: {
       pending
         ? `<div class="meta">Sin número: la factura se emite cuando se paga.</div>
     ${pending.deadline ? `<div class="meta">Pagar antes del <strong>${escapeHtml(pending.deadline)}</strong></div>` : ''}`
-        : `<div class="meta">N.º <strong>${escapeHtml(i.invoiceNumber)}</strong></div>
+        : legacy
+          ? `<div class="meta">Factura n.º <strong>${escapeHtml(legacy.number ?? '—')}</strong> del sistema anterior${
+              legacy.source ? ` (${escapeHtml(legacy.source)})` : ''
+            }</div>
+    ${legacy.issueDate ? `<div class="meta">Fecha de la factura original: ${day(legacy.issueDate)}</div>` : ''}
+    <div class="meta">Referencia: ${escapeHtml(i.invoiceNumber)}</div>
+    ${due}`
+          : `<div class="meta">N.º <strong>${escapeHtml(i.invoiceNumber)}</strong></div>
     <div class="meta">Fecha de emisión: ${day(i.issueDate)}</div>
     ${due}`
     }
@@ -421,7 +439,7 @@ ${rectification}
       ? `<div class="row"><span>Total con IVA</span><span class="num">${eur(i.total)}</span></div>
   <div class="row"><span>Fianza (sin IVA)</span><span class="num">${eur(pending.deposit)}</span></div>
   <div class="row grand"><span>Total a pagar</span><span class="num">${eur(pending.total)}</span></div>`
-      : `<div class="row grand"><span>${pending ? 'Total a pagar' : 'Total'}</span><span class="num">${eur(pending ? pending.total : i.total)}</span></div>`
+      : `<div class="row grand"><span>${pending ? 'Total a pagar' : isLegacy ? 'Pendiente (IVA incluido)' : 'Total'}</span><span class="num">${eur(pending ? pending.total : i.total)}</span></div>`
   }
   ${
     !pending && i.withholdingAmount > 0
@@ -439,6 +457,16 @@ ${
     pending.deposit > 0 ? ' y el justificante de la fianza' : ''
   }, y te llega por correo.</div>
   <div class="row">Puedes pagarlo con el botón «Pagar ahora» del correo o desde tu área de clientes.</div>
+</div>`
+    : ''
+}
+
+${
+  isLegacy
+    ? `<div class="box pay"><strong>Esto no es una factura</strong>
+  <div class="row">Es el importe pendiente de la factura n.º ${escapeHtml(legacy?.number ?? '—')} emitida en el sistema anterior${
+    legacy?.source ? ` (${escapeHtml(legacy.source)})` : ''
+  }, con su IVA. La factura que vale es la original.</div>
 </div>`
     : ''
 }

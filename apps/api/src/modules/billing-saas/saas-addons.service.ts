@@ -23,6 +23,7 @@ import {
 import StripeSDK from 'stripe';
 
 import { reconcileCustomDomainPause } from '../../common/custom-domain-pause';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { StripeGateway } from '../payments/stripe.gateway';
@@ -185,7 +186,7 @@ export class SaasAddonsService {
       const agg = await this.admin.invoice.aggregate({
         where: {
           tenantId,
-          kind: 'invoice',
+          kind: RECEIVABLE_KIND,
           deletedAt: null,
           status: { in: ['issued', 'overdue'] },
           total: { gt: 0 },

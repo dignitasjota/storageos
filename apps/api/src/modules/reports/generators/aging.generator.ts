@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { todayInTimezone, zonedNextDayStart } from '../../../common/format';
+import { RECEIVABLE_KIND } from '../../../common/invoice-kinds';
 import { toCents } from '../../../common/money';
 import { invoiceWhere } from '../../analytics/analytics-scope';
 import { PrismaService } from '../../database/prisma.service';
@@ -58,7 +59,7 @@ export class AgingGenerator implements ReportGenerator {
           where: {
             deletedAt: null,
             // Las fianzas no son deuda del alquiler.
-            kind: 'invoice',
+            kind: RECEIVABLE_KIND,
             dueDate: { lt: at },
             ...(past
               ? {

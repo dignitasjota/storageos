@@ -3,6 +3,7 @@ import { NON_CASH_PAYMENT_METHODS } from '@storageos/shared';
 import { customerScopeWhere } from '../../common/customer-scope';
 import { invoiceFacilityWhere } from '../../common/facility-scope';
 import { zonedDayStart, zonedNextDayStart } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { leadScopeWhere } from '../../common/lead-scope';
 import { CASH_METHOD_WHERE } from '../analytics/business-metrics';
 import { communicationScopeWhere } from '../communications/communications.service';
@@ -585,7 +586,7 @@ export class AiBusinessTools {
         where: {
           customerId: id,
           deletedAt: null,
-          kind: 'invoice',
+          kind: RECEIVABLE_KIND,
           status: { in: ['issued', 'overdue'] },
           ...invoiceScope(ctx.scope),
         },
@@ -1783,7 +1784,7 @@ export class AiBusinessTools {
       tx.invoice.findMany({
         where: {
           deletedAt: null,
-          kind: 'invoice',
+          kind: RECEIVABLE_KIND,
           status: { in: ['issued', 'overdue', 'paid'] },
           dueDate: dueRange,
           ...invoiceScope(ctx.scope),
@@ -1796,7 +1797,7 @@ export class AiBusinessTools {
           paidAt: { gte: start, lt: end },
           // Como «Cobrado» en el Resumen: sin fianzas ni compensaciones.
           methodType: CASH_METHOD_WHERE,
-          invoice: { kind: 'invoice', ...invoiceScope(ctx.scope) },
+          invoice: { kind: RECEIVABLE_KIND, ...invoiceScope(ctx.scope) },
         },
         select: { amount: true, refundedAmount: true, methodType: true },
       }),
@@ -1823,7 +1824,7 @@ export class AiBusinessTools {
     const rows = await tx.invoice.findMany({
       where: {
         deletedAt: null,
-        kind: 'invoice',
+        kind: RECEIVABLE_KIND,
         status: 'overdue',
         customerId: { not: null },
         ...invoiceScope(ctx.scope),

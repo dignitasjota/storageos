@@ -266,6 +266,24 @@ export class RgpdService {
           },
         },
       });
+      const legacyInvoices = await tx.legacyInvoice.findMany({
+        where: { customerId },
+        orderBy: [{ issueDate: 'asc' }, { number: 'asc' }],
+        select: {
+          sourceSystem: true,
+          number: true,
+          issueDate: true,
+          dueDate: true,
+          concept: true,
+          unitLabel: true,
+          base: true,
+          taxAmount: true,
+          total: true,
+          amountPaid: true,
+          status: true,
+          paidAt: true,
+        },
+      });
       const [messages, communications, credentials, accessLogs, incidents, mandates] =
         await Promise.all([
           // El chat con el equipo (sin las notas internas que el inquilino no ve).
@@ -366,6 +384,8 @@ export class RgpdService {
         })),
         whatsappConversations,
         webChatConversations,
+        // Facturas del sistema anterior (histórico importado).
+        legacyInvoices,
       };
     }, tenantId);
     if (actor) {
@@ -532,6 +552,12 @@ export class RgpdService {
         },
       });
       await tx.customerInteraction.updateMany({ where: { customerId }, data: { content: ANON } });
+      // Facturas del sistema anterior: se conservan el número, las fechas y los
+      // importes; el concepto y el trastero tal como venían, no.
+      await tx.legacyInvoice.updateMany({
+        where: { customerId },
+        data: { concept: null, unitLabel: null },
+      });
       // Las personas autorizadas son datos de terceros: se borran.
       await tx.customerAuthorizedPerson.deleteMany({ where: { customerId } });
       await tx.customerFollowup.updateMany({
@@ -989,6 +1015,7 @@ export class RgpdService {
         incidentsWithPhotos,
         waitlist,
         invoices,
+        legacyInvoices,
         contracts,
         mandates,
         liveContracts,
@@ -1015,6 +1042,7 @@ export class RgpdService {
           where: { customerId, status: { in: ['waiting', 'notified'] } },
         }),
         tx.invoice.count({ where: { customerId, deletedAt: null } }),
+        tx.legacyInvoice.count({ where: { customerId } }),
         tx.contract.count({ where: { customerId, deletedAt: null } }),
         tx.sepaMandate.count({ where: { customerId } }),
         tx.contract.count({
@@ -1057,6 +1085,11 @@ export class RgpdService {
           'Facturas',
           invoices,
           'Obligación fiscal: se conservan, con el inquilino como «anonimizado».',
+        ),
+        ...item(
+          'Facturas del sistema anterior',
+          legacyInvoices,
+          'Se conservan el número, las fechas y los importes; se vacía el concepto.',
         ),
         ...item(
           'Contratos y su firma',

@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { isUniqueViolation } from '../../common/prisma-errors';
 import { AuditService } from '../auth/audit.service';
 import { PrismaService } from '../database/prisma.service';
@@ -173,7 +174,7 @@ export class OwnersService {
             status: { in: ['succeeded', 'partially_refunded', 'refunded'] },
             paidAt: { gte: lastMonthStart, lt: monthStart },
             methodType: { notIn: ['credit_note', 'withholding'] },
-            invoice: { ownerId: { not: null }, kind: 'invoice' },
+            invoice: { ownerId: { not: null }, kind: RECEIVABLE_KIND },
           },
           select: { amount: true, refundedAmount: true, invoice: { select: { ownerId: true } } },
         }),

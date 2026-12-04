@@ -81,6 +81,11 @@ export const DOMAIN_EVENTS = {
    * ella lo recupera.
    */
   invoice_voided: 'domain.invoice_voided',
+  /**
+   * Se activan a mano los recordatorios de un saldo anterior importado: el
+   * escalado de impagos los programa desde hoy. No es trigger.
+   */
+  invoice_reminders_enabled: 'domain.invoice_reminders_enabled',
   /** Un plan de pagos se crea, se rompe, se cancela o se completa. */
   payment_plan_status: 'domain.payment_plan_status',
   /**
@@ -104,6 +109,11 @@ export interface InvoiceCancelledPayload {
 export interface InvoiceVoidedPayload {
   tenantId: string;
   invoiceId: string;
+}
+
+export interface InvoiceRemindersEnabledPayload {
+  tenantId: string;
+  invoiceIds: string[];
 }
 
 export interface PaymentPlanStatusPayload {

@@ -1,17 +1,22 @@
+import {
+  aliasFieldFor,
+  buildImportAliases,
+  IMPORT_COLUMN_IGNORE,
+  normalizeImportHeader,
+  type ImportColumnMappingDto,
+  type ImportCommitDto,
+  type ImportCommitRowResult,
+  type ImportDuplicatePolicy,
+  type ImportFieldDef,
+  type ImportFormat,
+  type ImportPreviewDto,
+  type ImportPreviewRowDto,
+  type ImportRowStatus,
+} from '@storageos/shared';
 import ExcelJS from 'exceljs';
 import Papa from 'papaparse';
 
 import { normalizeOpenXmlPackage } from './openxml-normalize';
-
-import type {
-  ImportCommitDto,
-  ImportCommitRowResult,
-  ImportDuplicatePolicy,
-  ImportFormat,
-  ImportPreviewDto,
-  ImportPreviewRowDto,
-  ImportRowStatus,
-} from '@storageos/shared';
 
 /** Resultado de evaluar una fila: estado + errores + (si procede) la acción de creación. */
 export interface RowEval {
@@ -131,25 +136,121 @@ export function parseRaw(csv: string): { columns: string[]; records: Record<stri
 
 /** Normaliza una cabecera para casarla con alias (sin acentos, espacios ni mayúsculas). */
 export function normalizeHeader(h: string): string {
-  return h
-    .trim()
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[\s_]+/g, '');
+  return normalizeImportHeader(h);
 }
 
-/** Casa las cabeceras del CSV con campos canónicos vía alias. */
+/**
+ * Casa las cabeceras del CSV con campos canónicos vía alias. Con `columnMap`
+ * (cabecera → campo o `'__ignore'`) manda lo elegido por el usuario y el resto
+ * se casa por alias sin repetir un campo ya asignado.
+ */
 export function resolveColumns<F extends string>(
   columns: string[],
   aliases: Record<string, F>,
+  columnMap?: Record<string, string> | null,
 ): Map<string, F> {
+  const valid = new Set<string>(Object.values(aliases));
   const map = new Map<string, F>();
-  for (const col of columns) {
-    const field = aliases[normalizeHeader(col)];
-    if (field) map.set(col, field);
+  const taken = new Set<string>();
+  if (columnMap) {
+    for (const col of columns) {
+      const target = columnMap[col];
+      if (target && target !== IMPORT_COLUMN_IGNORE && valid.has(target) && !taken.has(target)) {
+        map.set(col, target as F);
+        taken.add(target);
+      }
+    }
   }
-  return map;
+  for (const col of columns) {
+    if (columnMap && col in columnMap) continue;
+    const field = aliasFieldFor(col, aliases);
+    if (field && !taken.has(field)) {
+      map.set(col, field);
+      taken.add(field);
+    }
+  }
+  const ordered = new Map<string, F>();
+  for (const col of columns) {
+    const field = map.get(col);
+    if (field) ordered.set(col, field);
+  }
+  return ordered;
+}
+
+/** Alias de un importador más los de su catálogo (clave y etiqueta de cada campo). */
+export function importAliases<F extends string>(
+  fields: readonly ImportFieldDef[],
+  aliases: Record<string, F>,
+): Record<string, F> {
+  return buildImportAliases(fields, aliases);
+}
+
+/** Lee el valor de un campo en una fila según la relación de columnas. */
+export function fieldReader<F extends string>(
+  fieldByColumn: Map<string, F>,
+): (raw: Record<string, string>, field: F) => string {
+  const columnByField = new Map<F, string>();
+  for (const [col, f] of fieldByColumn) if (!columnByField.has(f)) columnByField.set(f, col);
+  return (raw, field) => {
+    const col = columnByField.get(field);
+    return col ? (raw[col] ?? '').trim() : '';
+  };
+}
+
+/** Plantilla CSV de un importador: etiquetas como cabecera y una fila de ejemplo. */
+export function buildTemplateCsv(fields: readonly ImportFieldDef[]): string {
+  return Papa.unparse({
+    fields: fields.map((f) => f.label),
+    data: [fields.map((f) => f.example ?? '')],
+  });
+}
+
+/**
+ * Plantilla Excel (base64): hoja «Datos» con las cabeceras (obligatorias en
+ * negrita y con fondo) y una fila de ejemplo, y hoja «Instrucciones» con qué es
+ * cada columna. Se importa la primera hoja, así que vale tal cual.
+ */
+export async function buildTemplateXlsx(
+  fields: readonly ImportFieldDef[],
+  title: string,
+): Promise<string> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'TrasterOS';
+  const data = wb.addWorksheet('Datos');
+  data.addRow(fields.map((f) => f.label));
+  data.addRow(fields.map((f) => f.example ?? ''));
+  const header = data.getRow(1);
+  fields.forEach((f, i) => {
+    const cell = header.getCell(i + 1);
+    cell.font = { bold: true };
+    if (f.required || f.anyOf) {
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFDE68A' } };
+    }
+    data.getColumn(i + 1).width = Math.max(14, Math.min(40, f.label.length + 6));
+  });
+  data.views = [{ state: 'frozen', ySplit: 1 }];
+
+  const help = wb.addWorksheet('Instrucciones');
+  help.addRow([title]).font = { bold: true, size: 14 };
+  help.addRow([
+    'Rellena la hoja «Datos»: una fila por registro. Borra la fila de ejemplo. Las columnas con fondo amarillo son obligatorias. Si tu programa exporta otros nombres de columna, súbelo tal cual: al importar podrás relacionar cada columna con su campo.',
+  ]);
+  help.addRow([]);
+  help.addRow(['Columna', 'Obligatoria', 'Qué poner', 'Ejemplo']).font = { bold: true };
+  for (const f of fields) {
+    help.addRow([
+      f.label,
+      f.required ? 'Sí' : f.anyOf ? `Una de: ${f.anyOf}` : 'No',
+      f.hint ?? '',
+      f.example ?? '',
+    ]);
+  }
+  help.getColumn(1).width = 28;
+  help.getColumn(2).width = 34;
+  help.getColumn(3).width = 52;
+  help.getColumn(4).width = 28;
+  const buffer = await wb.xlsx.writeBuffer();
+  return Buffer.from(buffer).toString('base64');
 }
 
 /**
@@ -200,6 +301,7 @@ export function buildPreview(
   columns: string[],
   records: Record<string, string>[],
   evaluate: RowEvaluator,
+  mapping?: ImportColumnMappingDto,
 ): ImportPreviewDto {
   const rows: ImportPreviewRowDto[] = records.map((raw, i) => {
     const ev = evaluate(raw, i);
@@ -214,6 +316,7 @@ export function buildPreview(
       duplicates: rows.filter((r) => r.status === 'duplicate').length,
     },
     rows,
+    ...(mapping ? { mapping } : {}),
   };
 }
 

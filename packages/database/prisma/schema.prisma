@@ -848,6 +848,7 @@ model Tenant {
   unitCessions               UnitCession[]
   contractInsurancePeriods   ContractInsurancePeriod[]
   invoiceSavedViews          InvoiceSavedView[]
+  importColumnMappings       ImportColumnMapping[]
   facilitySlugRedirects      FacilitySlugRedirect[]
   webSlugRedirects           WebSlugRedirect[]
   owners                         Owner[]
@@ -884,6 +885,8 @@ model Tenant {
   aiUsageEvents       AiUsageEvent[]
   webChatConversations WebChatConversation[]
   webChatMessages      WebChatMessage[]
+  legacyInvoiceBatches LegacyInvoiceBatch[]
+  legacyInvoices       LegacyInvoice[]
   storageUsage        TenantStorageUsage?
   storageUsageHistory TenantStorageUsageHistory[]
   activityDays        TenantActivityDay[]
@@ -894,6 +897,7 @@ model Tenant {
   customerDocumentRequests  CustomerDocumentRequest[]
   customerSavedViews        CustomerSavedView[]
   platformLegalAcceptances  PlatformLegalAcceptance[]
+  legacyBalanceImports LegacyBalanceImport[]
 }
 
 /// Staff interno del tenant.
@@ -1052,6 +1056,8 @@ model User {
   fiscalClosuresReopened FiscalPeriodClosure[] @relation("FiscalClosureReopener")
   unitCessionsCreated    UnitCession[]         @relation("UnitCessionCreatedBy")
   unitCessionsEnded      UnitCession[]         @relation("UnitCessionEndedBy")
+  legacyBalanceImportsCreated LegacyBalanceImport[] @relation("LegacyBalanceImportCreatedBy")
+  legacyBalanceImportsUndone  LegacyBalanceImport[] @relation("LegacyBalanceImportUndoneBy")
 }
 
 /// Permisos por local: a qué facilities está restringido un usuario. Sin filas
@@ -1797,6 +1803,29 @@ model InvoiceSavedView {
   @@map("invoice_saved_views")
 }
 
+/// Relación de columnas que el negocio eligió al importar un fichero: se propone
+/// sola en el siguiente fichero del mismo importador con las mismas cabeceras.
+model ImportColumnMapping {
+  id              String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  /// customers, units, contracts, sepa-mandates, expenses, leads…
+  importer        String
+  /// Cabeceras normalizadas y ordenadas (`importHeadersKey`).
+  headersKey      String   @map("headers_key")
+  /// Cabeceras tal como venían en el fichero.
+  headers         String[]
+  /// Cabecera normalizada → clave del campo o `__ignore`.
+  columnMap       Json     @map("column_map")
+  updatedByUserId String?  @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, importer, headersKey])
+  @@map("import_column_mappings")
+}
+
 /// Cada tramo de un contrato en un trastero: un traslado cierra uno y abre otro.
 /// La mantiene un disparador sobre `contracts` (`contracts_sync_unit_tenancy`).
 model UnitTenancy {
@@ -1996,6 +2025,7 @@ model Customer {
   delinquencyPickupRequests DelinquencyPickupRequest[]
   bankMatchRules            BankMatchRule[]
   unitCessions              UnitCession[]
+  legacyInvoices            LegacyInvoice[]
   @@index([tenantId])
   @@index([tenantId, deletedAt])
   @@index([tenantId, documentNumber])
@@ -2275,6 +2305,7 @@ model Contract {
   waitlistConversions WaitlistEntry[] @relation("WaitlistConvertedContract")
 
   adConversionUploads AdConversionUpload[]
+  legacyInvoices      LegacyInvoice[]
   @@unique([tenantId, contractNumber])
   @@index([tenantId])
   @@index([tenantId, status])
@@ -2910,7 +2941,8 @@ model Invoice {
   previousInvoice    Invoice?                   @relation("InvoiceChain", fields: [previousInvoiceId], references: [id], onDelete: SetNull)
   nextInvoices       Invoice[]                  @relation("InvoiceChain")
   aeatRecordTimestamp String?                   @map("aeat_record_timestamp")
-  /// 'invoice' (factura) | 'deposit_receipt' (justificante de fianza: sin IVA, sin Veri*Factu, fuera de informes fiscales).
+  /// 'invoice' (factura) | 'deposit_receipt' (justificante de fianza: sin IVA, sin Veri*Factu, fuera de informes fiscales)
+  /// | 'legacy_balance' (saldo pendiente de una factura del sistema anterior: se cobra, no es factura nuestra).
   kind               String                     @default("invoice")
   /// Borrador que se emite al cobrarse (primera factura de una reserva online).
   issueOnPayment     Boolean                    @default(false) @map("issue_on_payment")
@@ -2918,6 +2950,15 @@ model Invoice {
   customerNameSnapshot    String?               @map("customer_name_snapshot")
   customerTaxIdSnapshot   String?               @map("customer_tax_id_snapshot")
   customerAddressSnapshot String?               @map("customer_address_snapshot")
+  /// Saldo anterior (`kind = 'legacy_balance'`): número y fecha de la factura
+  /// en el sistema anterior, programa de origen y lote de importación.
+  legacyNumber       String?                    @map("legacy_number")
+  legacyIssueDate    DateTime?                  @map("legacy_issue_date") @db.Date
+  legacySource       String?                    @map("legacy_source")
+  legacyImportId     String?                    @map("legacy_import_id") @db.Uuid
+  legacyImport       LegacyBalanceImport?       @relation(fields: [legacyImportId], references: [id], onDelete: SetNull)
+  /// Sin recordatorios ni cobros automáticos (lo importado, hasta activarlos).
+  dunningPaused      Boolean                    @default(false) @map("dunning_paused")
   /// Justificante que se cobra junto con esta factura en un solo pago.
   bundledWithInvoiceId String?                  @map("bundled_with_invoice_id") @db.Uuid
   bundledWithInvoice Invoice?                   @relation("InvoiceBundle", fields: [bundledWithInvoiceId], references: [id], onDelete: SetNull)
@@ -2947,6 +2988,31 @@ model Invoice {
   referralRewards Referral[] @relation("ReferralRewardInvoice")
   reservationDeposits Reservation[] @relation("ReservationDepositInvoice")
   ownerStatementsFee OwnerStatement[] @relation("OwnerStatementFeeInvoice")
+}
+
+/// Lote de importación de saldos pendientes del sistema anterior (se puede deshacer).
+model LegacyBalanceImport {
+  id              String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  createdByUserId String?   @map("created_by_user_id") @db.Uuid
+  source          String    @default("SpaceManager")
+  debtsCount      Int       @default(0) @map("debts_count")
+  debtsTotal      Decimal   @default(0) @map("debts_total") @db.Decimal(12, 2)
+  creditsCount    Int       @default(0) @map("credits_count")
+  creditsTotal    Decimal   @default(0) @map("credits_total") @db.Decimal(12, 2)
+  /// Saldos a favor sumados a `contracts.credit_balance`: [{contractId, amount}].
+  credits         Json      @default("[]")
+  undoneAt        DateTime? @map("undone_at") @db.Timestamptz(6)
+  undoneByUserId  String?   @map("undone_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdBy User?     @relation("LegacyBalanceImportCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  undoneBy  User?     @relation("LegacyBalanceImportUndoneBy", fields: [undoneByUserId], references: [id], onDelete: SetNull)
+  invoices  Invoice[]
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("legacy_balance_imports")
 }
 
 /// Linea de factura. `unit_price` snapshot del precio aplicado tras
@@ -11723,4 +11789,63 @@ model Ga4MeasurementEvent {
   @@index([status, nextAttemptAt], map: "ga4_measurement_events_due_idx")
   @@index([tenantId], map: "ga4_measurement_events_tenant_id_idx")
   @@map("ga4_measurement_events")
+}
+
+/// Importación del histórico de facturación de otro programa (un lote).
+/// Deshacerla borra sus facturas.
+model LegacyInvoiceBatch {
+  id              String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  sourceSystem    String   @map("source_system")
+  fileName        String?  @map("file_name")
+  rowCount        Int      @default(0) @map("row_count")
+  total           Decimal  @default(0) @db.Decimal(12, 2)
+  /// Sin relación declarada: FK en SQL con ON DELETE SET NULL.
+  createdByUserId String?  @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  invoices LegacyInvoice[]
+
+  @@index([tenantId, createdAt], map: "legacy_invoice_batches_tenant_idx")
+  @@map("legacy_invoice_batches")
+}
+
+/// Factura del sistema anterior, de solo consulta: no la lee ningún proceso
+/// de cobro, fiscal ni de informes. Estado `paid` | `pending` | `cancelled`.
+model LegacyInvoice {
+  id               String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  batchId          String    @map("batch_id") @db.Uuid
+  customerId       String    @map("customer_id") @db.Uuid
+  contractId       String?   @map("contract_id") @db.Uuid
+  sourceSystem     String    @map("source_system")
+  number           String
+  issueDate        DateTime  @map("issue_date") @db.Date
+  dueDate          DateTime? @map("due_date") @db.Date
+  concept          String?
+  unitLabel        String?   @map("unit_label")
+  base             Decimal   @db.Decimal(12, 2)
+  taxAmount        Decimal   @default(0) @map("tax_amount") @db.Decimal(12, 2)
+  total            Decimal   @db.Decimal(12, 2)
+  amountPaid       Decimal   @default(0) @map("amount_paid") @db.Decimal(12, 2)
+  status           String
+  paidAt           DateTime? @map("paid_at") @db.Date
+  /// Saldo pendiente creado a partir de esta factura. Sin relación declarada:
+  /// FK en SQL a `invoices` con ON DELETE SET NULL.
+  balanceInvoiceId String?   @map("balance_invoice_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant   Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  batch    LegacyInvoiceBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  customer Customer           @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  contract Contract?          @relation(fields: [contractId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, sourceSystem, number], map: "legacy_invoices_number_key")
+  @@index([tenantId, customerId, issueDate], map: "legacy_invoices_customer_idx")
+  @@index([batchId], map: "legacy_invoices_batch_idx")
+  @@index([contractId], map: "legacy_invoices_contract_idx")
+  @@map("legacy_invoices")
 }

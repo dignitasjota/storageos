@@ -38,14 +38,14 @@ describe('Import customers (e2e)', () => {
     expect(res.status).toBe(401);
   });
 
-  it('la plantilla incluye las cabeceras canónicas', async () => {
+  it('la plantilla incluye las cabeceras con su nombre en español', async () => {
     const owner = await registerVerifiedUser(app, 'imp-template');
     const res = await request(app.getHttpServer())
       .get('/imports/customers/template')
       .set('Authorization', `Bearer ${owner.accessToken}`);
     expect(res.status).toBe(200);
-    expect(res.body.csv).toContain('customerType');
-    expect(res.body.csv).toContain('documentNumber');
+    expect(res.body.csv).toContain('Tipo de cliente');
+    expect(res.body.csv).toContain('Documento');
   });
 
   it('preview detecta válidos, errores y duplicados', async () => {

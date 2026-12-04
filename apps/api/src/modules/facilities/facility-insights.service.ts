@@ -4,6 +4,7 @@ import { tenantWebAddress, UNIT_HOLD_LABELS } from '@storageos/shared';
 
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
 import { todayInTimezone, zonedDayStart } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { assertUuid } from '../../common/pagination';
 import { withWildcardSubdomains } from '../../common/platform-subdomains';
 import { tenantPublicUrl, tenantWebSite, type TenantWebRef } from '../../common/tenant-web-origin';
@@ -538,7 +539,7 @@ export class FacilityInsightsService {
                 lastName: true,
                 companyName: true,
                 invoices: {
-                  where: { status: 'overdue', kind: 'invoice', deletedAt: null },
+                  where: { status: 'overdue', kind: RECEIVABLE_KIND, deletedAt: null },
                   select: { total: true, amountPaid: true },
                 },
               },

@@ -19,6 +19,7 @@ import { claimDailyCronRun } from '../../common/cron-claim';
 import { customerScopeWhere } from '../../common/customer-scope';
 import { type FacilityScope, invoiceFacilityWhere } from '../../common/facility-scope';
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { toCents } from '../../common/money';
 import { AuditService } from '../auth/audit.service';
 import {
@@ -173,7 +174,7 @@ export class PaymentPlansService {
         where: {
           customerId: input.customerId,
           deletedAt: null,
-          kind: 'invoice',
+          kind: RECEIVABLE_KIND,
           status: { in: [...OPEN_STATUSES] },
           ...(facility ?? {}),
           ...(input.invoiceIds?.length ? { id: { in: input.invoiceIds } } : {}),

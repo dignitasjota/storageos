@@ -48,6 +48,8 @@ export class PaymentRetryService {
           deletedAt: null,
           status: 'overdue',
           customerId: { not: null },
+          // Lo importado del sistema anterior no se cobra solo hasta activarlo.
+          dunningPaused: false,
           autoRetryCount: { lt: t.autoChargeRetryMax },
           OR: [{ autoRetryLastAt: null }, { autoRetryLastAt: { lte: retryBefore } }],
           // Ni con un cobro en curso ni en una remesa SEPA sin resolver: el

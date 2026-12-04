@@ -17,6 +17,7 @@ import {
   ACCOUNTANT_DEPOSIT_COLUMNS,
   ACCOUNTANT_EXPENSE_COLUMNS,
   ACCOUNTANT_INVOICE_COLUMNS,
+  ACCOUNTANT_LEGACY_BALANCE_COLUMNS,
   ACCOUNTANT_PAYMENT_COLUMNS,
   AccountantExportQuerySchema,
   CloseFiscalQuarterSchema,
@@ -260,12 +261,18 @@ export class FiscalController {
           ? toAccountantCsv(withoutActivity(ACCOUNTANT_DEPOSIT_COLUMNS), dto.deposits)
           : kind === 'expenses'
             ? toAccountantCsv(ACCOUNTANT_EXPENSE_COLUMNS, dto.expenses)
-            : toAccountantCsv(withoutActivity(ACCOUNTANT_INVOICE_COLUMNS), dto.invoices);
+            : kind === 'legacy_balances'
+              ? toAccountantCsv(
+                  withoutActivity(ACCOUNTANT_LEGACY_BALANCE_COLUMNS),
+                  dto.legacyBalances,
+                )
+              : toAccountantCsv(withoutActivity(ACCOUNTANT_INVOICE_COLUMNS), dto.invoices);
     const suffix = {
       invoices: 'facturas',
       payments: 'cobros',
       deposits: 'fianzas',
       expenses: 'gastos',
+      legacy_balances: 'saldos-anteriores',
     }[kind];
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${name}-${suffix}.csv"`);
