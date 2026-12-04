@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { legacyBalanceLabel, legacyBalanceNumber, parseLegacyAmount } from './index';
+import { parseLegacyAmount } from '../legacy-invoices/parse';
+
+import { legacyBalanceLabel, legacyBalanceNumber } from './index';
 
 describe('parseLegacyAmount', () => {
   it('lee los formatos habituales', () => {

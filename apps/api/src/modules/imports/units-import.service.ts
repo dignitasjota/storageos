@@ -96,7 +96,23 @@ const UNIT_ALIASES: Record<string, UnitField> = {
   cuota: 'basePriceMonthly',
   pvp: 'basePriceMonthly',
   comentarios: 'notes',
+  // Solo la superficie (SpaceManager y otros dan los m², no las medidas).
+  aream2: 'areaM2',
+  area: 'areaM2',
+  superficie: 'areaM2',
+  superficiem2: 'areaM2',
+  m2: 'areaM2',
+  metros: 'areaM2',
+  metroscuadrados: 'areaM2',
+  sqm: 'areaM2',
+  squaremeters: 'areaM2',
+  squaremetres: 'areaM2',
+  unitarea: 'areaM2',
+  sizem2: 'areaM2',
 };
+
+/** Alto por defecto cuando el fichero no lo trae (m). */
+const DEFAULT_HEIGHT_M = 2.5;
 
 interface UnitsCtx {
   facilityByName: Map<string, string>;
@@ -240,13 +256,35 @@ export class UnitsImportService {
 
       if (errors.length) return { status: 'error', errors };
 
+      // Medidas: mandan ancho y fondo; si no vienen, la superficie se reparte
+      // en un cuadrado (ancho = fondo = √m², 2 decimales). Sin alto, 2,5 m.
+      let widthM = parseDecimal(get('widthM'));
+      let depthM = parseDecimal(get('depthM'));
+      if (widthM == null && depthM == null) {
+        const area = parseDecimal(get('areaM2').replace(/\s*m(²|2)\s*$/i, ''));
+        if (area != null && area > 0) {
+          const side = Math.round(Math.sqrt(area) * 100) / 100;
+          widthM = side;
+          depthM = side;
+        } else if (get('areaM2')) {
+          return {
+            status: 'error',
+            errors: ['areaM2: la superficie debe ser un número mayor que 0'],
+          };
+        } else {
+          return {
+            status: 'error',
+            errors: ['Medidas: indica el ancho y el fondo, o la superficie (m²)'],
+          };
+        }
+      }
       const candidate = {
         facilityId,
         unitTypeId,
         code: get('code'),
-        widthM: parseDecimal(get('widthM')) ?? undefined,
-        depthM: parseDecimal(get('depthM')) ?? undefined,
-        heightM: parseDecimal(get('heightM')) ?? undefined,
+        widthM: widthM ?? undefined,
+        depthM: depthM ?? undefined,
+        heightM: parseDecimal(get('heightM')) ?? DEFAULT_HEIGHT_M,
         basePriceMonthly: parseDecimal(get('basePriceMonthly')) ?? undefined,
         notes: get('notes') || undefined,
       };

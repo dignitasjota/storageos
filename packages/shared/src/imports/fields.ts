@@ -9,6 +9,9 @@ import type { ImportFieldDef } from './columns';
 const CUSTOMER_NAME = 'Nombre y apellidos o razón social';
 const TENANT_CUSTOMER = 'Email o documento del inquilino';
 const DATE_HINT = 'dd/mm/aaaa o aaaa-mm-dd';
+const UNIT_SIZE = 'Ancho y fondo, o superficie (m²)';
+const LEGACY_CUSTOMER = 'Email, documento o nombre del inquilino';
+const LEGACY_AMOUNT = 'Total o base imponible';
 
 export const CUSTOMER_IMPORT_FIELDS = [
   {
@@ -82,9 +85,23 @@ export const UNIT_IMPORT_FIELDS = [
     hint: 'nombre exacto del tipo en TrasterOS',
   },
   { key: 'code', label: 'Código', required: true, example: 'A-101' },
-  { key: 'widthM', label: 'Ancho (m)', required: true, example: '2' },
-  { key: 'depthM', label: 'Fondo (m)', required: true, example: '2,5' },
-  { key: 'heightM', label: 'Alto (m)', required: true, example: '2,4' },
+  { key: 'widthM', label: 'Ancho (m)', required: false, example: '2', anyOf: UNIT_SIZE },
+  { key: 'depthM', label: 'Fondo (m)', required: false, example: '2,5', anyOf: UNIT_SIZE },
+  {
+    key: 'areaM2',
+    label: 'Superficie (m²)',
+    required: false,
+    example: '',
+    hint: 'si no hay ancho y fondo: se reparte en un cuadrado (ancho = fondo = √m²)',
+    anyOf: UNIT_SIZE,
+  },
+  {
+    key: 'heightM',
+    label: 'Alto (m)',
+    required: false,
+    example: '2,4',
+    hint: 'vacío = 2,5 m',
+  },
   {
     key: 'basePriceMonthly',
     label: 'Precio mensual',
@@ -272,6 +289,128 @@ export const LEAD_IMPORT_FIELDS = [
 ] as const satisfies readonly ImportFieldDef[];
 
 /** Importadores con relación de columnas guardable. */
+/** Saldos pendientes del sistema anterior (deudas o saldos a favor). */
+export const LEGACY_BALANCES_IMPORT_FIELDS = [
+  {
+    key: 'customerEmail',
+    label: 'Email del inquilino',
+    required: false,
+    example: 'ana.garcia@example.com',
+    anyOf: TENANT_CUSTOMER,
+  },
+  {
+    key: 'customerDocument',
+    label: 'DNI, NIE o CIF del inquilino',
+    required: false,
+    example: '12345678Z',
+    anyOf: TENANT_CUSTOMER,
+  },
+  {
+    key: 'contractNumber',
+    label: 'Número de contrato',
+    required: false,
+    example: '',
+    hint: 'el de TrasterOS; vacío = el único contrato vivo del inquilino',
+  },
+  { key: 'unitCode', label: 'Código del trastero', required: false, example: 'A-12' },
+  {
+    key: 'legacyNumber',
+    label: 'Número de la factura original',
+    required: false,
+    example: 'F-2024-0153',
+    hint: 'vacío = un total único por inquilino',
+  },
+  {
+    key: 'legacyIssueDate',
+    label: 'Fecha de la factura original',
+    required: false,
+    example: '01/11/2024',
+    hint: DATE_HINT,
+  },
+  {
+    key: 'dueDate',
+    label: 'Vencimiento',
+    required: false,
+    example: '15/11/2024',
+    hint: 'vacío = ya vencido',
+  },
+  { key: 'concept', label: 'Concepto', required: false, example: 'Alquiler noviembre 2024' },
+  {
+    key: 'amount',
+    label: 'Importe pendiente con IVA',
+    required: true,
+    example: '60,50',
+    hint: 'negativo = a favor del inquilino',
+  },
+  {
+    key: 'balanceType',
+    label: 'Tipo (deuda o a favor)',
+    required: false,
+    example: 'deuda',
+  },
+] as const satisfies readonly ImportFieldDef[];
+
+/** Histórico de facturación del sistema anterior (solo consulta). */
+export const LEGACY_INVOICE_IMPORT_FIELDS = [
+  {
+    key: 'customerEmail',
+    label: 'Email del inquilino',
+    required: false,
+    example: 'ana.garcia@example.com',
+    anyOf: LEGACY_CUSTOMER,
+  },
+  {
+    key: 'customerDocument',
+    label: 'DNI/NIE/CIF del inquilino',
+    required: false,
+    example: '12345678Z',
+    anyOf: LEGACY_CUSTOMER,
+  },
+  {
+    key: 'customerName',
+    label: 'Nombre del inquilino',
+    required: false,
+    example: 'Ana García',
+    anyOf: LEGACY_CUSTOMER,
+  },
+  {
+    key: 'contractNumber',
+    label: 'Número de contrato (de TrasterOS)',
+    required: false,
+    example: '',
+  },
+  { key: 'unitCode', label: 'Trastero', required: false, example: 'A12' },
+  { key: 'number', label: 'Número de factura', required: true, example: 'F2024/0153' },
+  {
+    key: 'issueDate',
+    label: 'Fecha de la factura',
+    required: true,
+    example: '01/03/2024',
+    hint: DATE_HINT,
+  },
+  { key: 'dueDate', label: 'Vencimiento', required: false, example: '15/03/2024' },
+  { key: 'concept', label: 'Concepto', required: false, example: 'Alquiler marzo 2024' },
+  {
+    key: 'base',
+    label: 'Base imponible',
+    required: false,
+    example: '50,00',
+    anyOf: LEGACY_AMOUNT,
+  },
+  { key: 'taxAmount', label: 'IVA', required: false, example: '10,50' },
+  { key: 'total', label: 'Total', required: false, example: '60,50', anyOf: LEGACY_AMOUNT },
+  { key: 'amountPaid', label: 'Cobrado', required: false, example: '60,50' },
+  { key: 'outstanding', label: 'Pendiente', required: false, example: '' },
+  {
+    key: 'status',
+    label: 'Estado (pagada, pendiente o anulada)',
+    required: false,
+    example: 'pagada',
+  },
+  { key: 'paidAt', label: 'Fecha de pago', required: false, example: '10/03/2024' },
+  { key: 'sourceSystem', label: 'Programa de origen', required: false, example: '' },
+] as const satisfies readonly ImportFieldDef[];
+
 export const IMPORTERS = [
   'customers',
   'units',
@@ -279,6 +418,8 @@ export const IMPORTERS = [
   'sepa-mandates',
   'expenses',
   'leads',
+  'legacy-balances',
+  'legacy-invoices',
 ] as const;
 export type Importer = (typeof IMPORTERS)[number];
 
@@ -290,6 +431,8 @@ export const IMPORT_FIELDS_BY_IMPORTER: Record<Importer, readonly ImportFieldDef
   'sepa-mandates': SEPA_MANDATE_IMPORT_FIELDS,
   expenses: EXPENSE_IMPORT_FIELDS,
   leads: LEAD_IMPORT_FIELDS,
+  'legacy-balances': LEGACY_BALANCES_IMPORT_FIELDS,
+  'legacy-invoices': LEGACY_INVOICE_IMPORT_FIELDS,
 };
 
 /** Clave de campo de un catálogo. */

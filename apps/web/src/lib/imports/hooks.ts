@@ -35,7 +35,13 @@ const INVALIDATE_KEYS: Record<ImportEntity, string[]> = {
 
 export function useImportPreview(entity: ImportEntity) {
   return useMutation({
-    mutationFn: (args: { csv: string; format: ImportFormat; columnMap?: ImportColumnMap }) =>
+    mutationFn: (args: {
+      csv: string;
+      format: ImportFormat;
+      columnMap?: ImportColumnMap;
+      /** «Programa de origen» (importadores de la migración). */
+      source?: string;
+    }) =>
       apiFetch<ImportPreviewDto>(`/imports/${entity}/preview`, {
         method: 'POST',
         json: args,
@@ -51,6 +57,9 @@ export function useImportCommit(entity: ImportEntity) {
       format: ImportFormat;
       onDuplicate: ImportDuplicatePolicy;
       columnMap?: ImportColumnMap;
+      source?: string;
+      /** Opciones propias del importador (p. ej. crear los saldos del histórico). */
+      [extra: string]: unknown;
     }) =>
       apiFetch<ImportCommitDto>(`/imports/${entity}/commit`, {
         method: 'POST',

@@ -61,8 +61,8 @@ export function parseLegacyStatus(value: string | undefined): LegacyInvoiceStatu
  * Importe en texto → número con 2 decimales, o null. Admite «1.234,56»,
  * «1,234.56», «1234,5», «€ 12», «-12,00» y «(12,00)» (negativo).
  */
-export function parseLegacyAmount(value: string | undefined): number | null {
-  let v = (value ?? '').trim();
+export function parseLegacyAmount(value: string | undefined | null): number | null {
+  let v = String(value ?? '').trim();
   if (!v) return null;
   let negative = false;
   if (/^\(.*\)$/.test(v)) {
@@ -77,6 +77,7 @@ export function parseLegacyAmount(value: string | undefined): number | null {
     negative = !negative;
     v = v.slice(0, -1);
   }
+  if (v.startsWith('+')) v = v.slice(1);
   if (!/^[\d.,]+$/.test(v)) return null;
   const lastComma = v.lastIndexOf(',');
   const lastDot = v.lastIndexOf('.');

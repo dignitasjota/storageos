@@ -2,7 +2,9 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { Prisma } from '@storageos/database';
 import {
   type ImportDuplicatePolicy,
+  type ImportFieldKey,
   type ImportPreviewDto,
+  LEGACY_BALANCES_IMPORT_FIELDS,
   LEGACY_DEFAULT_CONCEPT,
   LEGACY_DEFAULT_SOURCE,
   type LegacyBalanceImportCommitDto,
@@ -10,7 +12,6 @@ import {
   type LegacyBalanceUndoResultDto,
   parseLegacyAmount,
 } from '@storageos/shared';
-import Papa from 'papaparse';
 
 import { todayInTimezone } from '../../common/format';
 import { toCents } from '../../common/money';
@@ -18,11 +19,13 @@ import { AuditService } from '../auth/audit.service';
 import { InvoicesService } from '../billing/invoices.service';
 import { PrismaService } from '../database/prisma.service';
 
+import { ImportColumnMappingsService } from './import-column-mappings.service';
 import {
   buildPreview,
+  buildTemplateCsv,
+  buildTemplateXlsx,
   normalizeDate,
   parseRaw,
-  resolveColumns,
   runCommit,
   type RowEval,
   type RowEvaluator,
@@ -30,69 +33,10 @@ import {
 
 import type { RequestMeta } from '../auth/auth.service';
 
-type LegacyBalanceField =
-  | 'customerEmail'
-  | 'customerDocument'
-  | 'contractNumber'
-  | 'unitCode'
-  | 'legacyNumber'
-  | 'legacyIssueDate'
-  | 'dueDate'
-  | 'concept'
-  | 'amount'
-  | 'balanceType';
+/** Importador (para la relación de columnas guardada). */
+const IMPORTER = 'legacy-balances';
 
-/**
- * Catálogo de campos del importador «Saldos pendientes» (contrato común de los
- * importadores: el asistente lo usa para relacionar columnas).
- */
-export const LEGACY_BALANCES_IMPORT_FIELDS: {
-  key: LegacyBalanceField;
-  label: string;
-  required: boolean;
-  example?: string;
-}[] = [
-  {
-    key: 'customerEmail',
-    label: 'Email del inquilino',
-    required: false,
-    example: 'ana.garcia@example.com',
-  },
-  {
-    key: 'customerDocument',
-    label: 'DNI, NIE o CIF del inquilino',
-    required: false,
-    example: '12345678Z',
-  },
-  { key: 'contractNumber', label: 'Número de contrato', required: false, example: 'C-2024-0012' },
-  { key: 'unitCode', label: 'Código del trastero', required: false, example: 'A-12' },
-  {
-    key: 'legacyNumber',
-    label: 'Número de la factura original',
-    required: false,
-    example: 'F-2024-0153',
-  },
-  {
-    key: 'legacyIssueDate',
-    label: 'Fecha de la factura original',
-    required: false,
-    example: '01/11/2024',
-  },
-  { key: 'dueDate', label: 'Vencimiento', required: false, example: '15/11/2024' },
-  { key: 'concept', label: 'Concepto', required: false, example: 'Alquiler noviembre 2024' },
-  {
-    key: 'amount',
-    label: 'Importe pendiente con IVA (negativo = a favor del inquilino)',
-    required: true,
-    example: '60,50',
-  },
-  {
-    key: 'balanceType',
-    label: 'Tipo (deuda o a favor)',
-    required: false,
-    example: 'deuda',
-  },
-];
+type LegacyBalanceField = ImportFieldKey<typeof LEGACY_BALANCES_IMPORT_FIELDS>;
 
 /** Alias de cabecera (normalizados: sin acentos, espacios ni mayúsculas). */
 export const LEGACY_BALANCES_ALIASES: Record<string, LegacyBalanceField> = {
@@ -154,19 +98,30 @@ export const LEGACY_BALANCES_ALIASES: Record<string, LegacyBalanceField> = {
   tipo: 'balanceType',
   tiposaldo: 'balanceType',
   signo: 'balanceType',
+  // Nombres habituales de otros programas (SpaceManager exporta en inglés).
+  mail: 'customerEmail',
+  emailinquilino: 'customerEmail',
+  vatnumber: 'customerDocument',
+  taxid: 'customerDocument',
+  nifcif: 'customerDocument',
+  dninie: 'customerDocument',
+  agreement: 'contractNumber',
+  agreementno: 'contractNumber',
+  unit: 'unitCode',
+  unitno: 'unitCode',
+  invoice: 'legacyNumber',
+  invoiceno: 'legacyNumber',
+  invoicenumber: 'legacyNumber',
+  invoicedate: 'legacyIssueDate',
+  date: 'legacyIssueDate',
+  description: 'concept',
+  outstanding: 'amount',
+  balance: 'amount',
+  balancedue: 'amount',
+  amountdue: 'amount',
+  saldodeudor: 'amount',
+  importeadeudado: 'amount',
 };
-
-const TEMPLATE_HEADERS = [
-  'customerEmail',
-  'customerDocument',
-  'contractNumber',
-  'unitCode',
-  'legacyNumber',
-  'legacyIssueDate',
-  'dueDate',
-  'concept',
-  'amount',
-] as const;
 
 /** «a favor», «abono», «credito»… → saldo a favor del inquilino. */
 const CREDIT_WORDS = new Set([
@@ -247,30 +202,51 @@ export class LegacyBalancesImportService {
     private readonly prisma: PrismaService,
     private readonly invoices: InvoicesService,
     private readonly audit: AuditService,
+    private readonly mappings: ImportColumnMappingsService,
   ) {}
 
   template(): string {
-    const example: Record<string, string> = {
-      customerEmail: 'ana.garcia@example.com',
-      customerDocument: '12345678Z',
-      contractNumber: '',
-      unitCode: 'A-12',
-      legacyNumber: 'F-2024-0153',
-      legacyIssueDate: '01/11/2024',
-      dueDate: '15/11/2024',
-      concept: 'Alquiler noviembre 2024',
-      amount: '60,50',
-    };
-    return Papa.unparse({
-      fields: [...TEMPLATE_HEADERS],
-      data: [TEMPLATE_HEADERS.map((h) => example[h] ?? '')],
+    return buildTemplateCsv(LEGACY_BALANCES_IMPORT_FIELDS);
+  }
+
+  templateXlsx(): Promise<string> {
+    return buildTemplateXlsx(
+      LEGACY_BALANCES_IMPORT_FIELDS,
+      'Plantilla de importación: Saldos pendientes del sistema anterior',
+    );
+  }
+
+  private columns(
+    tenantId: string,
+    columns: string[],
+    records: Record<string, string>[],
+    columnMap?: Record<string, string> | null,
+  ) {
+    return this.mappings.resolve({
+      tenantId,
+      importer: IMPORTER,
+      columns,
+      records,
+      fields: LEGACY_BALANCES_IMPORT_FIELDS,
+      aliases: LEGACY_BALANCES_ALIASES,
+      columnMap: columnMap ?? null,
     });
   }
 
-  async preview(tenantId: string, csv: string, source?: string): Promise<ImportPreviewDto> {
+  async preview(
+    tenantId: string,
+    csv: string,
+    opts: { source?: string | undefined; columnMap?: Record<string, string> | null } = {},
+  ): Promise<ImportPreviewDto> {
     const { columns, records } = parseRaw(csv);
-    const ctx = await this.prepare(tenantId, null, source);
-    return buildPreview(columns, records, this.makeEvaluator(columns, ctx));
+    const cols = await this.columns(tenantId, columns, records, opts.columnMap);
+    const ctx = await this.prepare(tenantId, null, opts.source);
+    return buildPreview(
+      columns,
+      records,
+      this.makeEvaluator(cols.fieldByColumn, ctx),
+      cols.mapping,
+    );
   }
 
   async commit(args: {
@@ -278,10 +254,12 @@ export class LegacyBalancesImportService {
     userId: string;
     csv: string;
     onDuplicate: ImportDuplicatePolicy;
-    source?: string;
+    source?: string | undefined;
+    columnMap?: Record<string, string> | null;
     meta: RequestMeta;
   }): Promise<LegacyBalanceImportCommitDto> {
     const { columns, records } = parseRaw(args.csv);
+    const cols = await this.columns(args.tenantId, columns, records, args.columnMap);
     const ctx = await this.prepare(args.tenantId, args.userId, args.source);
     const batch = await this.prisma.withTenant(
       (tx) =>
@@ -292,7 +270,20 @@ export class LegacyBalancesImportService {
       args.tenantId,
     );
     ctx.importId = batch.id;
-    const result = await runCommit(records, this.makeEvaluator(columns, ctx), args.onDuplicate);
+    const result = await runCommit(
+      records,
+      this.makeEvaluator(cols.fieldByColumn, ctx),
+      args.onDuplicate,
+    );
+    await this.mappings
+      .remember({
+        tenantId: args.tenantId,
+        importer: IMPORTER,
+        columns,
+        mapping: cols.mapping,
+        userId: args.userId,
+      })
+      .catch(() => undefined);
     const creditsCents = ctx.credits.reduce((s, c) => s + toCents(c.amount), 0);
     if (result.summary.created === 0) {
       await this.prisma.withTenant(
@@ -582,8 +573,10 @@ export class LegacyBalancesImportService {
     };
   }
 
-  private makeEvaluator(columns: string[], ctx: LegacyCtx): RowEvaluator {
-    const fieldByColumn = resolveColumns(columns, LEGACY_BALANCES_ALIASES);
+  private makeEvaluator(
+    fieldByColumn: Map<string, LegacyBalanceField>,
+    ctx: LegacyCtx,
+  ): RowEvaluator {
     const seenNumbers = new Set<string>();
 
     return (raw): RowEval => {

@@ -20,6 +20,8 @@ import { BackLink } from '@/components/layout/back-link';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Table,
   TableBody,
@@ -67,6 +69,17 @@ interface ImportWizardProps {
   note?: string;
   /** Contenido extra tras importar (p. ej. activar los contratos creados). */
   afterCommit?: (result: ImportCommitDto) => ReactNode;
+  /**
+   * Campo «Programa de origen» (importadores de la migración): se manda como
+   * `source` al analizar y al importar, y queda guardado en el lote.
+   */
+  sourceProgram?: { defaultValue: string };
+  /** Opciones del importador junto al botón de importar (p. ej. casillas). */
+  commitOptions?: ReactNode;
+  /** Campos extra que se mandan al importar (p. ej. `{ createBalances: true }`). */
+  extraCommitBody?: Record<string, unknown>;
+  /** Manda también el nombre del fichero al importar (`fileName`). */
+  sendFileName?: boolean;
 }
 
 const BACK_LABELS: Record<string, string> = {
@@ -87,8 +100,14 @@ export function ImportWizard({
   doneLabel,
   note,
   afterCommit,
+  sourceProgram,
+  commitOptions,
+  extraCommitBody,
+  sendFileName,
 }: ImportWizardProps) {
   const [csv, setCsv] = useState('');
+  const [source, setSource] = useState(sourceProgram?.defaultValue ?? '');
+  const sourceBody = sourceProgram && source.trim() ? { source: source.trim() } : {};
   const [format, setFormat] = useState<ImportFormat>('csv');
   const [fileName, setFileName] = useState<string | null>(null);
   const [preview, setPreview] = useState<ImportPreviewDto | null>(null);
@@ -133,6 +152,7 @@ export function ImportWizard({
         csv,
         format,
         ...(columnMap ? { columnMap } : {}),
+        ...sourceBody,
       });
       setPreview(res);
       setAppliedMap(columnMap);
@@ -156,6 +176,9 @@ export function ImportWizard({
         format,
         onDuplicate,
         ...(appliedMap ? { columnMap: appliedMap } : {}),
+        ...sourceBody,
+        ...(sendFileName && fileName ? { fileName: fileName.slice(0, 200) } : {}),
+        ...(extraCommitBody ?? {}),
       });
       setResult(res);
       toast.success(`Importación completada: ${res.summary.created} creados.`);
@@ -228,6 +251,21 @@ export function ImportWizard({
               </span>
             )}
           </div>
+          {sourceProgram && (
+            <div className="max-w-xs space-y-1">
+              <Label htmlFor="import-source">Programa de origen</Label>
+              <Input
+                id="import-source"
+                value={source}
+                maxLength={60}
+                onChange={(e) => setSource(e.target.value)}
+                placeholder={sourceProgram.defaultValue}
+              />
+              <p className="text-xs text-muted-foreground">
+                El programa del que vienen los datos. Se guarda con la importación.
+              </p>
+            </div>
+          )}
           <p className="text-xs text-muted-foreground">
             Admite CSV y Excel (.xlsx). En Excel se usa la primera hoja; la primera fila son las
             cabeceras. Si vienes de otro programa, sube su exportación tal cual: después podrás
@@ -358,6 +396,8 @@ export function ImportWizard({
                 </TableBody>
               </Table>
             </div>
+
+            {commitOptions}
 
             <Button
               onClick={commit}

@@ -36,7 +36,7 @@ const STEPS: MigrationStep[] = [
   {
     title: 'Trasteros',
     description:
-      'Código, local, tipo, medidas y precio de cada trastero. Si tu programa solo da los m², pon el ancho y el fondo aproximados.',
+      'Código, local, tipo, medidas y precio de cada trastero. Si tu programa solo da los m², usa la columna «Superficie (m²)»: se toma un ancho y un fondo iguales (√m²) y 2,5 m de alto si no lo indicas.',
     entity: 'units',
     templateFilename: 'plantilla-trasteros.csv',
     href: '/units/import',
@@ -80,15 +80,19 @@ const STEPS: MigrationStep[] = [
   {
     title: 'Saldos pendientes',
     description:
-      'Lo que cada inquilino debía en el programa anterior, recibo a recibo (o un total por inquilino). Entra como deuda para cobrarla, sin ser una factura nueva.',
-    href: '/invoices/import-balances',
+      'Lo que cada inquilino debía en el programa anterior, recibo a recibo (o un total por inquilino), y los saldos a favor. Entra como deuda para cobrarla, sin ser una factura nueva ni ir a Veri*Factu, y sin recordatorios automáticos hasta que los actives. Si vas a importar también el histórico, puedes crear allí los saldos de sus facturas pendientes en vez de importarlos aquí.',
+    entity: 'legacy-balances',
+    templateFilename: 'plantilla-saldos-pendientes.csv',
+    href: '/invoices/import-legacy',
     linkLabel: 'Importar saldos',
   },
   {
     title: 'Histórico de facturación',
     description:
-      'Las facturas antiguas, solo para consulta: el inquilino y tú las veis en su ficha, pero no suman a la deuda ni a los informes.',
-    href: '/customers/import-history',
+      'Las facturas antiguas, solo para consulta: el inquilino y tú las veis en su ficha, pero no suman a la deuda ni a los informes, y no se vuelven a facturar. Al importarlas puedes crear el saldo pendiente de las que quedaron por cobrar.',
+    entity: 'legacy-invoices',
+    templateFilename: 'plantilla-historico-facturacion.csv',
+    href: '/legacy-invoices/import',
     linkLabel: 'Importar el histórico',
   },
 ];

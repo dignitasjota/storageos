@@ -97,46 +97,8 @@ export interface LegacyBalanceUndoResultDto {
   creditsKept: number;
 }
 
-/**
- * Importe de un fichero de otro programa: «1.234,56», «1,234.56», «-50»,
- * «50 €», «(50)» (negativo de contabilidad). Null si no es un número.
- */
-export function parseLegacyAmount(value: string | undefined | null): number | null {
-  if (value == null) return null;
-  let v = String(value).trim();
-  if (!v) return null;
-  let negative = false;
-  if (/^\(.*\)$/.test(v)) {
-    negative = true;
-    v = v.slice(1, -1);
-  }
-  v = v.replace(/[€\s]|EUR/gi, '');
-  if (v.startsWith('-')) {
-    negative = !negative;
-    v = v.slice(1);
-  } else if (v.endsWith('-')) {
-    negative = !negative;
-    v = v.slice(0, -1);
-  }
-  if (v.startsWith('+')) v = v.slice(1);
-  const lastDot = v.lastIndexOf('.');
-  const lastComma = v.lastIndexOf(',');
-  if (lastDot >= 0 && lastComma >= 0) {
-    // El separador que va último es el decimal.
-    if (lastComma > lastDot) v = v.replace(/\./g, '').replace(',', '.');
-    else v = v.replace(/,/g, '');
-  } else if (lastComma >= 0) {
-    // Solo coma: decimal, salvo que agrupe miles («1,234,567»).
-    v = /^\d{1,3}(,\d{3}){2,}$/.test(v) ? v.replace(/,/g, '') : v.replace(',', '.');
-  } else if (lastDot >= 0 && /^\d{1,3}(\.\d{3})+$/.test(v)) {
-    // «1.234» o «12.345.678»: puntos de miles.
-    v = v.replace(/\./g, '');
-  }
-  if (!/^\d+(\.\d+)?$/.test(v)) return null;
-  const n = Math.round(Number(v) * 100) / 100;
-  if (!Number.isFinite(n)) return null;
-  return negative ? -n : n;
-}
+// El importe se lee con `parseLegacyAmount` de `legacy-invoices/parse` (una sola
+// lectura para los dos importadores de la migración).
 
 /**
  * Número interno de un saldo anterior (único por negocio): `SA-<número

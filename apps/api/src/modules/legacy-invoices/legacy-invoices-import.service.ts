@@ -1,23 +1,26 @@
 import { Injectable } from '@nestjs/common';
 import {
   type ImportDuplicatePolicy,
+  type ImportFieldKey,
   type ImportPreviewDto,
   LEGACY_DEFAULT_SOURCE_SYSTEM,
+  LEGACY_INVOICE_IMPORT_FIELDS,
   type LegacyInvoicesImportCommitDto,
   parseLegacyAmount,
   parseLegacyDate,
   parseLegacyStatus,
   resolveLegacyAmounts,
 } from '@storageos/shared';
-import Papa from 'papaparse';
 
 import { todayInTimezone } from '../../common/format';
 import { AuditService } from '../auth/audit.service';
 import { PrismaService } from '../database/prisma.service';
+import { ImportColumnMappingsService } from '../imports/import-column-mappings.service';
 import {
   buildPreview,
+  buildTemplateCsv,
+  buildTemplateXlsx,
   parseRaw,
-  resolveColumns,
   runCommit,
   type RowEval,
   type RowEvaluator,
@@ -25,73 +28,10 @@ import {
 
 import type { RequestMeta } from '../auth/auth.service';
 
-export type LegacyInvoiceField =
-  | 'customerEmail'
-  | 'customerDocument'
-  | 'customerName'
-  | 'contractNumber'
-  | 'unitCode'
-  | 'number'
-  | 'issueDate'
-  | 'dueDate'
-  | 'concept'
-  | 'base'
-  | 'taxAmount'
-  | 'total'
-  | 'amountPaid'
-  | 'outstanding'
-  | 'status'
-  | 'paidAt'
-  | 'sourceSystem';
+/** Importador (para la relación de columnas guardada). */
+const IMPORTER = 'legacy-invoices';
 
-/**
- * Catálogo de campos del importador «Histórico de facturación» (contrato común
- * de los importadores: lo usa el asistente para relacionar columnas).
- */
-export const LEGACY_INVOICE_IMPORT_FIELDS: {
-  key: LegacyInvoiceField;
-  label: string;
-  required: boolean;
-  example?: string;
-}[] = [
-  {
-    key: 'customerEmail',
-    label: 'Email del inquilino',
-    required: false,
-    example: 'ana.garcia@example.com',
-  },
-  {
-    key: 'customerDocument',
-    label: 'DNI/NIE/CIF del inquilino',
-    required: false,
-    example: '12345678Z',
-  },
-  { key: 'customerName', label: 'Nombre del inquilino', required: false, example: 'Ana García' },
-  {
-    key: 'contractNumber',
-    label: 'Número de contrato (de TrasterOS)',
-    required: false,
-    example: 'C-2024-0012',
-  },
-  { key: 'unitCode', label: 'Trastero', required: false, example: 'A12' },
-  { key: 'number', label: 'Número de factura', required: true, example: 'F2024/0153' },
-  { key: 'issueDate', label: 'Fecha de la factura', required: true, example: '01/03/2024' },
-  { key: 'dueDate', label: 'Vencimiento', required: false, example: '15/03/2024' },
-  { key: 'concept', label: 'Concepto', required: false, example: 'Alquiler marzo 2024' },
-  { key: 'base', label: 'Base imponible', required: false, example: '50,00' },
-  { key: 'taxAmount', label: 'IVA', required: false, example: '10,50' },
-  { key: 'total', label: 'Total', required: false, example: '60,50' },
-  { key: 'amountPaid', label: 'Cobrado', required: false, example: '60,50' },
-  { key: 'outstanding', label: 'Pendiente', required: false, example: '0,00' },
-  {
-    key: 'status',
-    label: 'Estado (pagada, pendiente o anulada)',
-    required: false,
-    example: 'pagada',
-  },
-  { key: 'paidAt', label: 'Fecha de pago', required: false, example: '10/03/2024' },
-  { key: 'sourceSystem', label: 'Programa de origen', required: false, example: 'SpaceManager' },
-];
+export type LegacyInvoiceField = ImportFieldKey<typeof LEGACY_INVOICE_IMPORT_FIELDS>;
 
 /**
  * Alias de cabecera (normalizados: sin acentos, espacios, guiones bajos ni
@@ -209,23 +149,6 @@ export const LEGACY_INVOICE_ALIASES: Record<string, LegacyInvoiceField> = {
   source: 'sourceSystem',
 };
 
-const TEMPLATE_HEADERS: LegacyInvoiceField[] = [
-  'customerEmail',
-  'customerDocument',
-  'customerName',
-  'unitCode',
-  'number',
-  'issueDate',
-  'dueDate',
-  'concept',
-  'base',
-  'taxAmount',
-  'total',
-  'amountPaid',
-  'status',
-  'paidAt',
-];
-
 /** Texto para comparar nombres: sin acentos, mayúsculas ni espacios de más. */
 const nameKey = (v: string) =>
   v
@@ -309,42 +232,53 @@ export class LegacyInvoicesImportService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly mappings: ImportColumnMappingsService,
   ) {}
 
   template(): string {
-    const example: Partial<Record<LegacyInvoiceField, string>> = {
-      customerEmail: 'ana.garcia@example.com',
-      customerDocument: '12345678Z',
-      customerName: 'Ana García',
-      unitCode: 'A12',
-      number: 'F2024/0153',
-      issueDate: '01/03/2024',
-      dueDate: '15/03/2024',
-      concept: 'Alquiler marzo 2024',
-      base: '50,00',
-      taxAmount: '10,50',
-      total: '60,50',
-      amountPaid: '60,50',
-      status: 'pagada',
-      paidAt: '10/03/2024',
-    };
-    return Papa.unparse({
-      fields: [...TEMPLATE_HEADERS],
-      data: [TEMPLATE_HEADERS.map((h) => example[h] ?? '')],
+    return buildTemplateCsv(LEGACY_INVOICE_IMPORT_FIELDS);
+  }
+
+  templateXlsx(): Promise<string> {
+    return buildTemplateXlsx(
+      LEGACY_INVOICE_IMPORT_FIELDS,
+      'Plantilla de importación: Histórico de facturación',
+    );
+  }
+
+  private columns(
+    tenantId: string,
+    columns: string[],
+    records: Record<string, string>[],
+    columnMap?: Record<string, string> | null,
+  ) {
+    return this.mappings.resolve({
+      tenantId,
+      importer: IMPORTER,
+      columns,
+      records,
+      fields: LEGACY_INVOICE_IMPORT_FIELDS,
+      aliases: LEGACY_INVOICE_ALIASES,
+      columnMap: columnMap ?? null,
     });
   }
 
   async preview(
     tenantId: string,
     csv: string,
-    opts: { sourceSystem?: string | undefined } = {},
+    opts: {
+      sourceSystem?: string | undefined;
+      columnMap?: Record<string, string> | null;
+    } = {},
   ): Promise<ImportPreviewDto> {
     const { columns, records } = parseRaw(csv);
+    const cols = await this.columns(tenantId, columns, records, opts.columnMap);
     const ctx = await this.prepare(tenantId, opts.sourceSystem);
     return buildPreview(
       columns,
       records,
-      this.makeEvaluator(columns, ctx, async () => ''),
+      this.makeEvaluator(cols.fieldByColumn, ctx, async () => ''),
+      cols.mapping,
     );
   }
 
@@ -355,9 +289,11 @@ export class LegacyInvoicesImportService {
     onDuplicate: ImportDuplicatePolicy;
     sourceSystem?: string | undefined;
     fileName?: string | undefined;
+    columnMap?: Record<string, string> | null;
     meta?: RequestMeta;
   }): Promise<LegacyInvoicesImportCommitDto> {
     const { columns, records } = parseRaw(args.csv);
+    const cols = await this.columns(args.tenantId, columns, records, args.columnMap);
     const ctx = await this.prepare(args.tenantId, args.sourceSystem);
     // El lote se crea con la primera factura que entra.
     let batchId: string | null = null;
@@ -381,9 +317,18 @@ export class LegacyInvoicesImportService {
     };
     const result = await runCommit(
       records,
-      this.makeEvaluator(columns, ctx, ensureBatch),
+      this.makeEvaluator(cols.fieldByColumn, ctx, ensureBatch),
       args.onDuplicate,
     );
+    await this.mappings
+      .remember({
+        tenantId: args.tenantId,
+        importer: IMPORTER,
+        columns,
+        mapping: cols.mapping,
+        userId: args.userId,
+      })
+      .catch(() => undefined);
 
     // Lotes que se han quedado sin facturas (todas sustituidas por esta importación).
     await this.prisma.withTenant(
@@ -523,11 +468,10 @@ export class LegacyInvoicesImportService {
   }
 
   private makeEvaluator(
-    columns: string[],
+    fieldByColumn: Map<string, LegacyInvoiceField>,
     ctx: LegacyCtx,
     ensureBatch: () => Promise<string>,
   ): RowEvaluator {
-    const fieldByColumn = resolveColumns(columns, LEGACY_INVOICE_ALIASES);
     // Facturas ya vistas en el propio fichero (dos filas con el mismo número).
     const seen = new Set<string>();
 

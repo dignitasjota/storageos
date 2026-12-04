@@ -1,5 +1,7 @@
 'use client';
 
+import { LEGACY_DEFAULT_SOURCE } from '@storageos/shared';
+
 import { LegacyImportsCard } from './legacy-imports-card';
 
 import { ImportWizard } from '@/components/imports/import-wizard';
@@ -16,6 +18,7 @@ export default function ImportLegacyBalancesPage() {
         backLabel="Facturas"
         doneHref="/invoices?type=legacy"
         doneLabel="Ver los saldos importados"
+        sourceProgram={{ defaultValue: LEGACY_DEFAULT_SOURCE }}
         note="Una fila por factura pendiente (con su número y fecha) o un total por inquilino. El importe es lo que falta por pagar, IVA incluido; si es negativo (o el tipo dice «a favor»), es un saldo a favor que se descuenta de la siguiente factura de su contrato. Los saldos no son facturas nuestras: no van a Veri*Factu ni a los libros, se cobran como cualquier deuda y llegan sin recordatorios automáticos (actívalos cuando quieras). Una factura ya importada sale como repetida."
       />
       <div className="px-4 pb-6 sm:px-6">

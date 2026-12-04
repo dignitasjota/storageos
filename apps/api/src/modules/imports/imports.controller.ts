@@ -23,6 +23,7 @@ import {
   LegacyBalancesCommitSchema,
   LegacyBalancesPreviewSchema,
   type LegacyBalanceUndoResultDto,
+  LEGACY_BALANCES_IMPORT_FIELDS,
   SetInvoiceRemindersSchema,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
@@ -42,10 +43,7 @@ import { ImportColumnMappingsService } from './import-column-mappings.service';
 import { resolveImportCsv } from './import-engine';
 import { ImportsService } from './imports.service';
 import { LeadsImportService } from './leads-import.service';
-import {
-  LEGACY_BALANCES_IMPORT_FIELDS,
-  LegacyBalancesImportService,
-} from './legacy-balances-import.service';
+import { LegacyBalancesImportService } from './legacy-balances-import.service';
 import { SepaMandatesImportService } from './sepa-mandates-import.service';
 import { UnitsImportService } from './units-import.service';
 
@@ -346,8 +344,12 @@ export class ImportsController {
   // ------------------- Saldos pendientes del sistema anterior -------------------
 
   @Get('legacy-balances/template')
-  legacyBalancesTemplate(): { csv: string } {
-    return { csv: this.legacyBalancesImport.template() };
+  legacyBalancesTemplate(@Query('format') format?: string): Promise<ImportTemplateDto> {
+    return template(
+      format,
+      () => this.legacyBalancesImport.template(),
+      () => this.legacyBalancesImport.templateXlsx(),
+    );
   }
 
   @Get('legacy-balances/fields')
@@ -364,7 +366,10 @@ export class ImportsController {
     // Saldos de cualquier inquilino del negocio: solo quien ve todos los locales.
     assertAllFacilities(user.facilityScope ?? null);
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.legacyBalancesImport.preview(user.tenantId, csv, body.source);
+    return this.legacyBalancesImport.preview(user.tenantId, csv, {
+      source: body.source,
+      columnMap: body.columnMap ?? null,
+    });
   }
 
   @RequirePermission('imports:manage', 'invoices:manage')
@@ -383,6 +388,7 @@ export class ImportsController {
       csv,
       onDuplicate: body.onDuplicate,
       ...(body.source ? { source: body.source } : {}),
+      columnMap: body.columnMap ?? null,
       meta: extractMeta(req),
     });
   }
