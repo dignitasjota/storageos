@@ -548,8 +548,20 @@ export class PlatformRedsysService {
         : { couponId: null, couponDiscountCents: null, couponPeriods: null };
 
     // Cupón del 100 %: el periodo avanza y el cupón cuenta, sin ir al banco.
+    // Solo lo que ya toca pagar (lo vencido o la próxima cuota si vence en un
+    // mes): antes se podían adelantar 12 meses gratis cada minuto.
     if (amountCents <= 0) {
-      await this.registerWithoutCharge(tenantId, months, coupon, 'redirect');
+      const owed = due?.overdue?.periods ?? 0;
+      const nextAt = due?.nextCharge?.date ?? null;
+      const soon = !!nextAt && nextAt.getTime() <= Date.now() + 31 * 86_400_000;
+      // En prueba o en solo lectura es el primer pago (empieza ya).
+      if (due?.charging && owed === 0 && !soon) {
+        throw new BadRequestException({
+          code: 'nothing_to_pay',
+          message: 'Tu próxima cuota no vence todavía: no hay nada que pagar.',
+        });
+      }
+      await this.registerWithoutCharge(tenantId, Math.max(1, owed), coupon, 'redirect');
       return {
         url: '',
         signatureVersion: REDSYS_SIGNATURE_VERSION,

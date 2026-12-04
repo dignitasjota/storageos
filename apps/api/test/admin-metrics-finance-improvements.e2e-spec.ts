@@ -14,6 +14,7 @@ import { AdminFinanceInsightsService } from '../src/modules/admin/admin-finance-
 import { MrrSnapshotService } from '../src/modules/admin/mrr-snapshot.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { assignPlatformCoupon } from './helpers/platform-coupon';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -123,6 +124,11 @@ describe('Métricas y Finanzas del super admin: mejoras (e2e)', () => {
   });
 
   afterAll(async () => {
+    // El extra propio de la prueba del MRR (sus asignaciones caen con los tenants de prueba).
+    await db.tenantSubscriptionAddon.deleteMany({
+      where: { addon: { slug: { startsWith: 'e2e-mrr-addon-' } } },
+    });
+    await db.subscriptionAddon.deleteMany({ where: { slug: { startsWith: 'e2e-mrr-addon-' } } });
     await db.platformInvoice.deleteMany({ where: { series: TEST_SERIES } });
     await db.platformMetricAnnotation.deleteMany({ where: { text: { startsWith: 'MFI ' } } });
     await db.platformFinanceSettings.updateMany({
@@ -154,8 +160,9 @@ describe('Métricas y Finanzas del super admin: mejoras (e2e)', () => {
     await db.superAdmin.deleteMany({
       where: { email: { in: [ADMIN_EMAIL, SUPPORT_EMAIL, SALES_EMAIL] } },
     });
-    await db.$disconnect();
     await cleanupTestTenants();
+    await db.platformCoupon.deleteMany({ where: { code: { startsWith: 'E2EMRR' } } });
+    await db.$disconnect();
   });
 
   const metrics = async () => (await http().get('/admin/metrics').set(auth).expect(200)).body;
@@ -170,22 +177,31 @@ describe('Métricas y Finanzas del super admin: mejoras (e2e)', () => {
       start,
       end: new Date(start.getTime() + 365 * DAY),
     });
-    await db.tenantSubscriptionPayment.create({
+    // Cupón del 10 % asignado a su suscripción para siempre: el MRR lleva su
+    // descuento (antes se tomaba la proporción del último pago).
+    const mrrCoupon = await db.platformCoupon.create({
       data: {
-        tenantId: yearly,
-        provider: 'manual',
-        status: 'paid',
-        amount: 90,
-        discount: 10,
-        planSlug: 'starter',
-        paidAt: new Date(),
-        periodStart: start,
-        periodEnd: new Date(start.getTime() + 365 * DAY),
+        code: `E2EMRR${yearly
+          .slice(-8)
+          .toUpperCase()
+          .replace(/[^A-Z0-9]/g, '')}`,
+        discountType: 'percentage',
+        discountValue: 10,
       },
     });
+    await assignPlatformCoupon(db, yearly, mrrCoupon.id, null);
     // Paga por meses con un extra.
     const monthly = await tenantWith('mfimonth', 'active', 'active');
-    const addon = await db.subscriptionAddon.findFirstOrThrow({ where: { isActive: true } });
+    // Extra propio de la prueba: sin función ni plan restringido, para que cuente
+    // siempre en el MRR (uno que el plan ya incluye no cuenta, y el «primero
+    // activo» de la base depende de lo que hayan creado otras suites).
+    const addon = await db.subscriptionAddon.create({
+      data: {
+        slug: `e2e-mrr-addon-${monthly.slice(-8)}`,
+        name: 'Extra de prueba MRR',
+        priceMonthly: 12.1,
+      },
+    });
     await db.tenantSubscriptionAddon.create({
       data: { tenantId: monthly, addonId: addon.id, priceMonthly: 12.1, quantity: 1 },
     });

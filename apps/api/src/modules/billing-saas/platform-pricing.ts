@@ -1,3 +1,5 @@
+import { chargeAmount } from '@storageos/shared';
+
 import type { PrismaAdminService } from '../database/prisma-admin.service';
 
 export interface PlatformPricing {
@@ -5,8 +7,6 @@ export interface PlatformPricing {
   includeVat: boolean;
   taxRate: number;
 }
-
-const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /** Cómo se cobran los precios de la plataforma (IVA incluido o +IVA). */
 export async function platformPricing(admin: PrismaAdminService): Promise<PlatformPricing> {
@@ -22,5 +22,6 @@ export async function platformPricing(admin: PrismaAdminService): Promise<Platfo
  * cobrado en ambos casos.
  */
 export function amountToCharge(listPrice: number, p: PlatformPricing): number {
-  return p.includeVat ? round2(listPrice) : round2(listPrice * (1 + p.taxRate / 100));
+  // El mismo redondeo que el cálculo único de la cuota (shared): una sola fórmula.
+  return chargeAmount(listPrice, p);
 }

@@ -13,6 +13,7 @@ import {
   Res,
 } from '@nestjs/common';
 import {
+  AssignSubscriptionCouponSchema,
   CreateCheckoutSessionSchema,
   CreatePlatformSepaMandateSchema,
   SaasCancelRequestSchema,
@@ -57,6 +58,7 @@ import type { RequestMeta } from '../auth/auth.service';
 import type { Request, Response } from 'express';
 
 class CreateCheckoutSessionDto extends createZodDto(CreateCheckoutSessionSchema) {}
+class AssignSubscriptionCouponDto extends createZodDto(AssignSubscriptionCouponSchema) {}
 class CreatePortalSessionDto extends createZodDto(CreatePortalSessionSchema) {}
 class SelfAssignAddonDto extends createZodDto(SelfAssignAddonSchema) {}
 class SelfChangePlanDto extends createZodDto(SelfChangePlanSchema) {}
@@ -231,6 +233,36 @@ export class BillingSaasController {
     });
   }
 
+  /**
+   * El tenant aplica un cupón a su suscripción, pague como pague: queda
+   * asignado y descuenta sus próximas cuotas (antes solo valía en el Checkout
+   * de Stripe y por SEPA o Redsys se ignoraba).
+   */
+  @Post('coupon')
+  @HttpCode(HttpStatus.OK)
+  async applyCoupon(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() input: AssignSubscriptionCouponDto,
+    @Req() req: Request,
+  ): Promise<TenantSubscriptionDto> {
+    const result = await this.service.applyCouponToSubscription({
+      tenantId: user.tenantId,
+      code: input.code,
+      source: 'self',
+    });
+    await this.audit.write({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      action: 'saas_billing.coupon_applied',
+      entityType: 'TenantSubscription',
+      entityId: result.id,
+      changes: { code: result.coupon?.code ?? input.code },
+      ipAddress: extractMeta(req).ipAddress ?? null,
+      userAgent: extractMeta(req).userAgent ?? null,
+    });
+    return result;
+  }
+
   /** Cambio de plan (upgrade/downgrade) sobre la suscripción Stripe existente. */
   @Post('change-plan')
   @HttpCode(HttpStatus.OK)
@@ -258,11 +290,28 @@ export class BillingSaasController {
 
   @Post('addons')
   @HttpCode(HttpStatus.OK)
-  contractAddon(
+  async contractAddon(
     @CurrentUser() user: AuthenticatedUser,
     @Body() body: SelfAssignAddonDto,
+    @Req() req: Request,
   ): Promise<TenantSelfAddonsDto> {
-    return this.addons_.selfAssign(user.tenantId, body.addonId, body.quantity);
+    const view = await this.addons_.selfAssign(user.tenantId, body.addonId, body.quantity);
+    // Constancia de quién contrató qué (como al cancelar o probar uno).
+    const meta = extractMeta(req);
+    const row = view.summary.addons.find((a) => a.addonId === body.addonId);
+    await this.audit
+      .write({
+        tenantId: user.tenantId,
+        userId: user.sub,
+        action: 'saas_billing.addon_assigned',
+        entityType: 'TenantSubscriptionAddon',
+        entityId: row?.id ?? body.addonId,
+        changes: { addonName: row?.name ?? null, quantity: body.quantity ?? 1 },
+        ipAddress: meta.ipAddress ?? null,
+        userAgent: meta.userAgent ?? null,
+      })
+      .catch(() => undefined);
+    return view;
   }
 
   /**

@@ -262,10 +262,11 @@ export class PaymentsService {
     // plataforma en instalaciones antiguas). Se mira fuera de la transacción.
     const cardCtx = await this.paymentMethods.cardContext(args.tenantId);
     const ctxStripeAccount = cardCtx?.mode === 'connect' ? cardCtx.accountId : null;
-    // Comisión de la plataforma solo sobre la factura: la fianza que va en el
-    // mismo cargo es una garantía que se devuelve.
+    // Comisión de la plataforma solo sobre la factura: la fianza es una
+    // garantía que se devuelve, vaya en el mismo cargo que su factura o se
+    // cobre sola (justificante de fianza).
     const feeCents =
-      cardCtx?.mode === 'connect'
+      cardCtx?.mode === 'connect' && invoice.kind !== 'deposit_receipt'
         ? applicationFeeCents(toCents(amount), cardCtx.applicationFeePct)
         : 0;
 
@@ -442,7 +443,8 @@ export class PaymentsService {
           methodType: pm.type,
           gateway: pm.gateway,
           stripeAccountId: pm.gateway === 'stripe' ? pmStripeAccount : null,
-          // Comisión de la plataforma de todo el cargo (también la fianza que va en él).
+          // Comisión de la plataforma de todo el cargo: solo la de la factura
+          // (la fianza que va en él no lleva).
           ...(pm.gateway === 'stripe' && pmStripeAccount && feeCents > 0
             ? { applicationFeeAmount: feeCents / 100 }
             : {}),

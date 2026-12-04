@@ -595,7 +595,8 @@ describe('Comerciales (e2e)', () => {
     expect(
       (await db.platformQuoteOffer.findUniqueOrThrow({ where: { id: offer.id } })).openedAt,
     ).toBeNull();
-    const opened = await http().get(path);
+    // Con un navegador (sin agente o un robot, no cuenta como abierta).
+    const opened = await http().get(path).set('User-Agent', 'Mozilla/5.0 (Macintosh)');
     expect(opened.status).toBe(302);
     expect(opened.headers.location).toContain(`team=${repACode}`);
     expect(
@@ -696,8 +697,26 @@ describe('Comerciales (e2e)', () => {
       .send({ note: 'De acuerdo' });
     expect(approved.status).toBe(200);
     expect(approved.body.status).toBe('approved');
+    // Decisión 18: el fijo del extra se gana con su primer cobro, no al aprobarlo.
+    view = await http().get('/admin/sales/commissions').set('Authorization', `Bearer ${repAToken}`);
+    expect(view.body.items.find((i: { kind: string }) => i.kind === 'addon_sale')).toBeUndefined();
+    const addonCharge = await db.tenantSubscriptionPayment.create({
+      data: {
+        tenantId: paidTenantId,
+        provider: 'manual',
+        status: 'paid',
+        amount: 24.2,
+        paidAt: new Date(),
+        description: `Extra: Extra ventas ${STAMP}`,
+      },
+    });
+    await revenueSum();
     view = await http().get('/admin/sales/commissions').set('Authorization', `Bearer ${repAToken}`);
     expect(view.body.items.find((i: { kind: string }) => i.kind === 'addon_sale').amount).toBe(20);
+    // Ese cobro de prueba se retira para que las cifras siguientes no cambien.
+    await db.salesCommissionItem.deleteMany({ where: { paymentId: addonCharge.id } });
+    await db.tenantSubscriptionPayment.delete({ where: { id: addonCharge.id } });
+    expect(await revenueSum()).toBeCloseTo(20, 2);
 
     // Devolución de la mitad del primer cobro, por la vía real (el cobro pasa
     // a «devuelto en parte»): se descuenta del %.

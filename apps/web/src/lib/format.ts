@@ -20,6 +20,18 @@ export function formatEur(n: number | string | null | undefined): string {
   return `${negative ? '-' : ''}${groupThousands(int)},${dec} €`;
 }
 
+/**
+ * Precio de catálogo para la web: sin decimales si es redondo y con punto de
+ * miles también en 4 cifras: «19 €», «1.490 €», «1,20 €».
+ */
+export function formatPriceEur(n: number): string {
+  const round = Number.isInteger(n);
+  const [int, dec] = Math.abs(n)
+    .toFixed(round ? 0 : 2)
+    .split('.') as [string, string?];
+  return `${n < 0 ? '-' : ''}${groupThousands(int)}${dec ? `,${dec}` : ''} €`;
+}
+
 /** Porcentaje con coma decimal: «12,5 %». */
 export function formatPct(n: number | null | undefined, decimals = 1): string {
   const v = n == null || Number.isNaN(n) ? 0 : n;

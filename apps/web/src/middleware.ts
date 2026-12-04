@@ -389,7 +389,10 @@ function platformProtection(req: NextRequest): NextResponse {
 
   const url = req.nextUrl.clone();
   url.pathname = '/login';
-  url.searchParams.set('next', pathname);
+  // Vuelve a la misma página con su consulta (el enlace de una propuesta lleva
+  // el plan, el ciclo y el cupón: sin ellos se perdían al iniciar sesión).
+  url.search = '';
+  url.searchParams.set('next', `${pathname}${req.nextUrl.search}`);
   return NextResponse.redirect(url);
 }
 

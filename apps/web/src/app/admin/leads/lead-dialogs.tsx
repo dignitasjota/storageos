@@ -12,6 +12,7 @@ import {
   type PlatformLeadDuplicateDto,
   type PlatformLeadLostReason,
   type PlatformLeadSource,
+  quoteCouponDurationText,
 } from '@storageos/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
@@ -624,6 +625,7 @@ export function QuoteLeadDialog({
   const [message, setMessage] = useState('');
   const [followupDays, setFollowupDays] = useState(3);
   const [quote, setQuote] = useState<AdminQuoteDto | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const selectedPlan = plans.data?.find((p) => p.id === planId);
   const perUnitPlan = selectedPlan?.includedUnits != null;
   // Un plan por trastero solo se paga cada mes.
@@ -655,6 +657,8 @@ export function QuoteLeadDialog({
     ...(perUnitPlan && units.trim() !== '' && Number(units) >= 0
       ? { units: Math.floor(Number(units)) }
       : {}),
+    // Ya tiene cuenta: la vista previa con sus trasteros, precios y cupón (lo que se le enviará).
+    ...(lead.tenant ? { tenantId: lead.tenant.id } : {}),
   };
   const key = JSON.stringify(input);
   useEffect(() => {
@@ -663,8 +667,16 @@ export function QuoteLeadDialog({
     const t = setTimeout(() => {
       preview
         .mutateAsync(JSON.parse(key) as typeof input)
-        .then((q) => alive && setQuote(q))
-        .catch(() => alive && setQuote(null));
+        .then((q) => {
+          if (!alive) return;
+          setQuote(q);
+          setPreviewError(null);
+        })
+        .catch((err: unknown) => {
+          if (!alive) return;
+          setQuote(null);
+          setPreviewError(errorText(err, 'No se pudo calcular.'));
+        });
     }, 250);
     return () => {
       alive = false;
@@ -801,7 +813,9 @@ export function QuoteLeadDialog({
             ))}
             {quote.discount > 0 && (
               <div className="flex justify-between gap-2 text-emerald-700 dark:text-emerald-400">
-                <span>Descuento ({quote.couponCode})</span>
+                <span>
+                  Descuento ({quote.couponCode}, {quoteCouponDurationText(quote.couponMonths)})
+                </span>
                 <span className="tabular-nums">-{eur(quote.discount)}</span>
               </div>
             )}
@@ -815,14 +829,25 @@ export function QuoteLeadDialog({
             <p className="text-xs text-muted-foreground">
               Base {eur(quote.base)} · IVA ({quote.taxRate} %) {eur(quote.vat)}
             </p>
+            {quote.totalAfterCoupon != null && (
+              <p className="text-xs text-muted-foreground">
+                Cuando se acabe el descuento: {eur(quote.totalAfterCoupon)}
+              </p>
+            )}
+            {quote.warnings.map((w) => (
+              <p key={w} className="text-xs text-amber-700 dark:text-amber-400">
+                {w}
+              </p>
+            ))}
           </div>
         )}
+        {previewError && <p className="text-sm text-destructive">{previewError}</p>}
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
             Cancelar
           </Button>
           <Button
-            disabled={!planId || !quote || !!quote.couponError || send.isPending}
+            disabled={!planId || !quote || !!quote.couponError || !!previewError || send.isPending}
             onClick={() => void submit()}
           >
             {send.isPending && <Loader2 className="mr-1.5 size-4 animate-spin" />}

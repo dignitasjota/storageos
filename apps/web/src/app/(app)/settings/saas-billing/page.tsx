@@ -1,6 +1,6 @@
 'use client';
 
-import { BASIC_PLAN_SLUG, BASIC_USER_ADDON_SLUG, FEATURE_LABELS } from '@storageos/shared';
+import { FEATURE_LABELS } from '@storageos/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { Check, Loader2 } from 'lucide-react';
 import Link from 'next/link';
@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { BillingDetailsSection } from './billing-details-section';
 import { CancelRequestSection } from './cancel-request-section';
 import { useFiscalDataGate } from './fiscal-data-gate';
+import { QuoteOffersSection } from './quote-offers-section';
 import { RedsysPaySection } from './redsys-pay-section';
 import { SepaMandateSection } from './sepa-mandate-section';
 
@@ -24,6 +25,7 @@ import { ApiError } from '@/lib/auth/api';
 import { formatDate, formatEur } from '@/lib/format';
 import {
   useCancelAddon,
+  useApplySaasCoupon,
   useChangePlan,
   useContractAddon,
   useCreateCheckoutSession,
@@ -32,6 +34,7 @@ import {
   useSaasInvoices,
   useSaasPayments,
   useSaasSubscription,
+  useSelfAddonTrial,
   useSelfAddons,
   useSubscriptionPlans,
 } from '@/lib/saas-billing/hooks';
@@ -82,6 +85,7 @@ export default function SaasBillingPage() {
   };
   const [coupon, setCoupon] = useState('');
   const [offeredPlanId, setOfferedPlanId] = useState<string | null>(null);
+  const [offerId, setOfferId] = useState<string | null>(null);
   // Enlace de una propuesta (`?offer=&plan=&cycle=&coupon=`): deja elegidos el
   // plan, la periodicidad y el cupón.
   const qc = useQueryClient();
@@ -115,8 +119,11 @@ export default function SaasBillingPage() {
     if (code) setCoupon(code.toUpperCase());
     const plan = q.get('plan');
     if (plan) setOfferedPlanId(plan);
+    const offer = q.get('offer');
+    if (offer) setOfferId(offer);
   }, []);
   const couponCode = coupon.trim() || undefined;
+  const applyCoupon = useApplySaasCoupon();
   const currentCycle = subscription.data?.billingCycle ?? null;
   useEffect(() => {
     if (!cycleChosen.current && currentCycle) setCycleState(currentCycle);
@@ -158,8 +165,8 @@ export default function SaasBillingPage() {
   const currentPriceLabel =
     sub.plan.priceMonthly === 0 && sub.plan.includedUnits == null
       ? 'Gratis'
-      : sub.billingCycle === 'yearly' && catalogPlan && catalogPlan.priceYearly > 0
-        ? `${money(catalogPlan.priceYearly)} al año${vatSuffix}`
+      : sub.billingCycle === 'yearly' && sub.plan.priceYearly > 0
+        ? `${money(sub.plan.priceYearly)} al año${vatSuffix}`
         : sub.plan.includedUnits != null
           ? `${money(sub.plan.priceMonthly)} al mes${vatSuffix} (incluye ${sub.plan.includedUnits} trasteros; los demás, en «Extras»)`
           : `${money(sub.plan.priceMonthly)} al mes${vatSuffix}`;
@@ -292,15 +299,13 @@ export default function SaasBillingPage() {
           { duration: 12_000 },
         );
       }
-      // El servidor da de baja los extras que el plan nuevo ya incluye o no admite.
-      const newPlan = plans.data?.find((p) => p.id === planId);
-      const included = new Set<string>(newPlan?.tenantFeatures ?? []);
-      const removed = (selfAddons.data?.summary.addons ?? []).filter(
-        (a) =>
-          !a.isSystem &&
-          ((a.feature && included.has(a.feature)) ||
-            (a.slug === BASIC_USER_ADDON_SLUG && newPlan?.slug !== BASIC_PLAN_SLUG)),
+      // El servidor da de baja los extras que el plan nuevo ya incluye o no
+      // admite: se comparan los contratados antes y después.
+      const before = (selfAddons.data?.summary.addons ?? []).filter(
+        (a) => !a.isSystem && !a.cancelled,
       );
+      const after = (await selfAddons.refetch()).data?.summary.addons ?? [];
+      const removed = before.filter((b) => !after.some((x) => x.id === b.id && !x.cancelled));
       if (removed.length > 0) {
         toast.info(
           `Con tu plan nuevo ya no pagas aparte ${removed.map((a) => a.name).join(', ')}: ${
@@ -344,7 +349,19 @@ export default function SaasBillingPage() {
           ) : (
             <>
               <Row label="Precio" value={currentPriceLabel} />
-              {sub.billingCycle && <CycleNote sub={sub} catalogPlan={catalogPlan} money={money} />}
+              {sub.billingCycle && (
+                <CycleNote
+                  sub={sub}
+                  catalogPlan={
+                    catalogPlan && {
+                      ...catalogPlan,
+                      priceMonthly: sub.plan.priceMonthly,
+                      priceYearly: sub.plan.priceYearly,
+                    }
+                  }
+                  money={money}
+                />
+              )}
               <Row
                 label="Periodo actual"
                 value={`${formatDate(sub.currentPeriodStart)} → ${formatDate(sub.currentPeriodEnd)}`}
@@ -373,6 +390,12 @@ export default function SaasBillingPage() {
           </div>
         </CardContent>
       </Card>
+
+      <QuoteOffersSection
+        highlightId={offerId}
+        billingMode={sub.billingMode}
+        hasStripe={hasStripeSub}
+      />
 
       {exempt ? null : <CancelRequestSection sub={sub} />}
 
@@ -406,23 +429,60 @@ export default function SaasBillingPage() {
         </div>
 
         <p className="text-xs text-muted-foreground">
-          El pago con tarjeta se gestiona con Stripe. Si prefieres domiciliar tu cuota (sin comisión
-          de tarjeta), configúralo más abajo en «Domiciliación SEPA».
+          {hasStripeSub
+            ? 'Tu cuota se cobra con Stripe: al cambiar de plan, Stripe ajusta la diferencia.'
+            : canSubscribe
+              ? 'Puedes suscribirte con tarjeta (Stripe), pagar con tarjeta o Bizum más arriba, o domiciliar tu cuota más abajo en «Domiciliación SEPA».'
+              : 'Para cambiar de plan, acepta una propuesta o escríbenos desde Soporte.'}
         </p>
 
-        {(canSubscribe || hasStripeSub) && !exempt && (
-          <div className="flex max-w-sm flex-col gap-1">
+        {!exempt && (
+          <div className="flex max-w-md flex-col gap-1">
             <label htmlFor="saas-coupon" className="text-sm font-medium">
               Cupón de descuento
             </label>
-            <Input
-              id="saas-coupon"
-              value={coupon}
-              onChange={(e) => setCoupon(e.target.value.toUpperCase())}
-              placeholder="Si tienes uno"
-            />
+            {sub.coupon && (
+              <p className="text-xs">
+                Tienes el cupón <span className="font-medium">{sub.coupon.code}</span>:{' '}
+                {sub.coupon.discountType === 'percentage'
+                  ? `${sub.coupon.discountValue} %`
+                  : `${money(sub.coupon.discountValue)} al mes`}{' '}
+                de la cuota de tu plan
+                {sub.coupon.months == null
+                  ? ''
+                  : sub.coupon.endsAt
+                    ? ` hasta el ${formatDate(sub.coupon.endsAt)}`
+                    : ` durante ${sub.coupon.months} ${sub.coupon.months === 1 ? 'mes' : 'meses'}`}
+                .
+              </p>
+            )}
+            <div className="flex gap-2">
+              <Input
+                id="saas-coupon"
+                value={coupon}
+                onChange={(e) => setCoupon(e.target.value.toUpperCase())}
+                placeholder="Si tienes uno"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!couponCode || applyCoupon.isPending}
+                onClick={async () => {
+                  if (!couponCode) return;
+                  try {
+                    await applyCoupon.mutateAsync(couponCode);
+                    toast.success('Cupón aplicado a tu suscripción.');
+                  } catch (err) {
+                    if (err instanceof ApiError) toast.error(err.body.message);
+                  }
+                }}
+              >
+                Aplicar
+              </Button>
+            </div>
             <p className="text-xs text-muted-foreground">
-              Se aplica al suscribirte o al cambiar de plan.
+              Queda en tu suscripción y descuenta la cuota de tu plan (no los extras), pagues con
+              tarjeta, por domiciliación o por transferencia.
             </p>
           </div>
         )}
@@ -484,7 +544,7 @@ export default function SaasBillingPage() {
                             al mes. Solo pago mensual.
                           </p>
                         </div>
-                      ) : cycle === 'yearly' ? (
+                      ) : cycle === 'yearly' && p.priceYearly > 0 ? (
                         <div>
                           <div className="text-2xl font-semibold">
                             {p.priceYearly.toLocaleString('es-ES', {
@@ -504,14 +564,20 @@ export default function SaasBillingPage() {
                           )}
                         </div>
                       ) : (
-                        <div className="text-2xl font-semibold">
-                          {p.priceMonthly.toLocaleString('es-ES', {
-                            style: 'currency',
-                            currency: p.currency,
-                          })}
-                          <span className="ml-1 text-xs font-normal text-muted-foreground">
-                            /mes{p.pricesIncludeVat === false ? ' + IVA' : ' IVA incl.'}
-                          </span>
+                        <div>
+                          <div className="text-2xl font-semibold">
+                            {p.priceMonthly.toLocaleString('es-ES', {
+                              style: 'currency',
+                              currency: p.currency,
+                            })}
+                            <span className="ml-1 text-xs font-normal text-muted-foreground">
+                              /mes{p.pricesIncludeVat === false ? ' + IVA' : ' IVA incl.'}
+                            </span>
+                          </div>
+                          {/* Con «Anual» elegido, un plan sin precio anual pintaba «0,00 €/año». */}
+                          {cycle === 'yearly' && (
+                            <p className="text-xs text-muted-foreground">Solo pago mensual.</p>
+                          )}
                         </div>
                       )}
 
@@ -712,18 +778,19 @@ function PlanCta({
       </Button>
     );
   }
-  if (!hasStripePrice) {
+  if (mode === 'manual') {
+    // Sin Stripe (a mano, domiciliación, tarjeta guardada): el cambio lo gestiona
+    // soporte, o se acepta una propuesta (arriba, «Tu propuesta»).
     return (
-      <Button className="w-full" variant="outline" disabled>
-        Próximamente
+      <Button asChild className="w-full" variant="outline">
+        <Link href="/support">Pedir este plan</Link>
       </Button>
     );
   }
-  if (mode === 'manual') {
-    // Suscripción de pago manual: el cambio lo gestiona soporte.
+  if (!hasStripePrice) {
     return (
       <Button asChild className="w-full" variant="outline">
-        <Link href="/support">Contactar con soporte</Link>
+        <Link href="/support">Pedir este plan</Link>
       </Button>
     );
   }
@@ -886,26 +953,73 @@ function SelfAddonsSection() {
   const data = useSelfAddons();
   const contract = useContractAddon();
   const cancel = useCancelAddon();
+  const trial = useSelfAddonTrial();
+  const ask = useConfirm();
+  const withPlan = data.data?.addonCharging === 'with_plan';
+  const vat = data.data?.summary.pricesIncludeVat === false ? ' + IVA' : ' (IVA incluido)';
 
-  async function doContract(addonId: string) {
+  async function doContract(addon: { id: string; name: string; priceMonthly: number }) {
+    const exemptNow = data.data?.billingExempt ?? false;
+    if (!exemptNow) {
+      const ok = await ask({
+        title: `¿Contratar ${addon.name}?`,
+        description: withPlan
+          ? `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya y se cobra en el mismo cargo que tu cuota.`
+          : `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya; el primer mes se cobra ahora, aparte de la cuota (te lo pediremos con tu forma de pago habitual).`,
+        confirmLabel: 'Contratar',
+      });
+      if (!ok) return;
+    }
     try {
-      await contract.mutateAsync({ addonId, quantity: 1 });
-      toast.success('Extra contratado. Se añadirá a tu próxima factura.');
+      await contract.mutateAsync({ addonId: addon.id, quantity: 1 });
+      toast.success(
+        exemptNow
+          ? 'Extra activado.'
+          : withPlan
+            ? 'Extra contratado. Va en el próximo cargo de tu cuota.'
+            : 'Extra contratado. Te pediremos el pago de este mes aparte de la cuota.',
+      );
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo contratar.');
     }
   }
-  async function doCancel(assignmentId: string) {
+  async function doCancel(a: { id: string; name: string; pendingAmount?: number }) {
+    const owes = (a.pendingAmount ?? 0) > 0;
+    const ok = await ask({
+      title: `¿Cancelar ${a.name}?`,
+      description: owes
+        ? `Pierdes su función ya. Tienes ${eur(a.pendingAmount ?? 0)} pendientes de este extra: no se borran al cancelarlo y tendrás que pagarlos.`
+        : 'Pierdes su función ya. Lo que ya está pagado o preparado para cobrarse no se devuelve.',
+      confirmLabel: 'Cancelar el extra',
+      destructive: true,
+    });
+    if (!ok) return;
     try {
-      await cancel.mutateAsync(assignmentId);
-      toast.success('Extra cancelado.');
+      await cancel.mutateAsync(a.id);
+      toast.success(owes ? 'Extra cancelado. Queda pendiente lo que debías.' : 'Extra cancelado.');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo cancelar.');
     }
   }
+  async function doTrial(addon: { id: string; name: string }) {
+    const ok = await ask({
+      title: `¿Probar ${addon.name} gratis?`,
+      description: 'Unos días sin coste. Al terminar se desactiva sola si no lo contratas.',
+      confirmLabel: 'Probar gratis',
+    });
+    if (!ok) return;
+    try {
+      const res = await trial.mutateAsync(addon.id);
+      toast.success(`Prueba activada hasta el ${formatDate(res.expiresAt)}.`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo activar la prueba.');
+    }
+  }
 
-  const eur = (n: number) => n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+  const eur = formatEur;
   const owned = data.data?.summary.addons ?? [];
+  const tried = new Set(data.data?.triedAddonIds ?? []);
+  const canContract = data.data?.canContract ?? true;
   const available = data.data?.available ?? [];
   const trials = data.data?.trials ?? [];
   const trialUntil = (addonId: string) => {
@@ -934,10 +1048,22 @@ function SelfAddonsSection() {
                 {owned.map((a) => (
                   <div
                     key={a.id}
-                    className="flex items-center justify-between gap-2 rounded-md border p-2 text-sm"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm"
                   >
-                    <span className="font-medium">
+                    <span
+                      className={a.suspended ? 'font-medium text-muted-foreground' : 'font-medium'}
+                    >
                       {a.name}
+                      {a.suspended && (
+                        <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                          {a.cancelled ? 'Cancelado' : 'Suspendido por un pago pendiente'}
+                        </span>
+                      )}
+                      {(a.pendingAmount ?? 0) > 0 && (
+                        <span className="block text-xs font-normal text-red-600 dark:text-red-400">
+                          Pendiente de pago: {eur(a.pendingAmount ?? 0)}
+                        </span>
+                      )}
                       {a.isSystem && (
                         <span className="block text-xs font-normal text-muted-foreground">
                           {a.quantity} {a.quantity === 1 ? 'trastero' : 'trasteros'} por encima de
@@ -946,12 +1072,18 @@ function SelfAddonsSection() {
                       )}
                     </span>
                     <div className="flex items-center gap-2">
-                      <span className="font-semibold">{price(a.lineTotal)}</span>
-                      {!a.isSystem && (
+                      <span
+                        className={
+                          a.suspended ? 'text-muted-foreground line-through' : 'font-semibold'
+                        }
+                      >
+                        {price(a.lineTotal)}
+                      </span>
+                      {!a.isSystem && !a.suspended && (
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => doCancel(a.id)}
+                          onClick={() => void doCancel(a)}
                           disabled={cancel.isPending}
                         >
                           Cancelar
@@ -978,7 +1110,7 @@ function SelfAddonsSection() {
                 {available.map((a) => (
                   <div
                     key={a.id}
-                    className="flex items-center justify-between gap-2 rounded-md border p-2 text-sm"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm"
                   >
                     <div>
                       <span className="font-medium">{a.name}</span>
@@ -993,10 +1125,20 @@ function SelfAddonsSection() {
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="font-semibold">{price(a.priceMonthly)}</span>
+                      {a.feature && !exempt && !tried.has(a.id) && !trialUntil(a.id) && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => void doTrial(a)}
+                          disabled={trial.isPending || !canContract}
+                        >
+                          Probar gratis
+                        </Button>
+                      )}
                       <Button
                         size="sm"
-                        onClick={() => doContract(a.id)}
-                        disabled={contract.isPending}
+                        onClick={() => void doContract(a)}
+                        disabled={contract.isPending || !canContract}
                       >
                         {trialUntil(a.id) ? 'Contratar y quedármelo' : 'Contratar'}
                       </Button>
@@ -1004,9 +1146,13 @@ function SelfAddonsSection() {
                   </div>
                 ))}
                 <p className="text-xs text-muted-foreground">
-                  {exempt
-                    ? 'Tu cuenta está exenta: los extras no se te cobran. Se activan al instante.'
-                    : 'Los extras se facturan con tu suscripción. Al contratarlos se activan al instante.'}
+                  {!canContract
+                    ? 'Para contratar extras, primero paga tu plan.'
+                    : exempt
+                      ? 'Tu cuenta está exenta: los extras no se te cobran. Se activan al instante.'
+                      : withPlan
+                        ? `Precios al mes${vat}. Se activan al instante y se cobran en el mismo cargo que tu cuota.`
+                        : `Precios al mes${vat}. Se activan al instante y se cobran aparte de la cuota, mes a mes.`}
                 </p>
               </div>
             )}

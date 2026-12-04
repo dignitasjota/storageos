@@ -1135,8 +1135,13 @@ model SubscriptionPlan {
   /// interno «Trasteros de más» (plan Basic). null = cuota fija.
   includedUnits       Int?     @map("included_units")
   features            Json     @default("{}")
+  /// Descripción corta (panel del tenant y tarjeta de la web).
+  description         String?
   /// Features premium gateadas por este plan (editable desde /admin/plans).
   tenantFeatures      String[] @map("tenant_features")
+  /// Funciones del código que el arranque ya sembró en este plan de serie: solo
+  /// se añaden las nuevas, una vez, sin pisar lo editado en el panel.
+  seededFeatures      String[] @default([]) @map("seeded_features")
   stripePriceId       String?  @map("stripe_price_id")
   /// Stripe Price anual (opcional): el checkout/cambio de plan lo usa cuando
   /// el tenant elige facturación anual.
@@ -1374,13 +1379,33 @@ model TenantSubscription {
   /// Fuera de las remesas SEPA (dos devoluciones seguidas) hasta que el super admin lo reactive.
   sepaExcludedAt       DateTime?          @map("sepa_excluded_at") @db.Timestamptz(6)
   sepaExcludedReason   String?            @map("sepa_excluded_reason")
+  /// Precio del plan congelado para esta suscripción (decisión 6). Lo pone un
+  /// disparador al crearla y al cambiar de plan; cambiar el precio del catálogo
+  /// no lo toca. null solo en filas anteriores a la migración (precio del plan).
+  planPriceMonthly     Decimal?           @map("plan_price_monthly") @db.Decimal(10, 2)
+  planPriceYearly      Decimal?           @map("plan_price_yearly") @db.Decimal(10, 2)
+  /// Precio de un trastero de más (plan por trastero) congelado en la
+  /// suscripción (decisión 14); lo usa el cálculo de la cuota en vez del de la
+  /// fila del extra interno. Lo pone el mismo disparador.
+  extraUnitPrice       Decimal?           @map("extra_unit_price") @db.Decimal(10, 2)
+  /// Cupón asignado (decisiones 2-5): descuenta la cuota del plan desde
+  /// `couponStartsAt` (null = desde la primera cuota que lo lleve) durante
+  /// `couponMonths` meses (null = siempre). Desactivar o caducar el cupón no lo quita.
+  couponId             String?            @map("coupon_id") @db.Uuid
+  /// El canje (`platform_coupon_redemptions`) al que se suma lo descontado.
+  couponRedemptionId   String?            @map("coupon_redemption_id") @db.Uuid
+  couponMonths         Int?               @map("coupon_months")
+  couponStartsAt       DateTime?          @map("coupon_starts_at") @db.Timestamptz(6)
+  couponAssignedAt     DateTime?          @map("coupon_assigned_at") @db.Timestamptz(6)
   createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   tenant Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   plan   SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  coupon PlatformCoupon?  @relation(fields: [couponId], references: [id], onDelete: SetNull)
 
   @@index([tenantId])
+  @@index([couponId])
   @@map("tenant_subscriptions")
 }
 
@@ -3091,6 +3116,8 @@ model Payment {
   stripeAccountId  String?                @map("stripe_account_id")
   /// Comisión de la plataforma cobrada en este pago.
   applicationFeeAmount Decimal?           @map("application_fee_amount") @db.Decimal(12, 2)
+  /// Parte de la comisión que la plataforma devolvió al reembolsar el cobro.
+  applicationFeeRefunded Decimal          @default(0) @map("application_fee_refunded") @db.Decimal(12, 2)
   paidAt           DateTime?              @map("paid_at") @db.Timestamptz(6)
   refundedAt       DateTime?              @map("refunded_at") @db.Timestamptz(6)
   /// Cobro ya cobrado que luego se devolvió (banco, contracargo, fallo tardío).
@@ -3120,6 +3147,7 @@ model Payment {
   @@index([invoiceId])
   @@index([customerId])
   @@index([gatewayPaymentId])
+  @@index([stripeAccountId])
   @@index([tenantId, status, paidAt])
   sepaRemittanceItems SepaRemittanceItem[] @relation("SepaRemittanceItemPayment")
   @@map("payments")
@@ -6927,6 +6955,8 @@ model TenantSubscriptionPayment {
   /// Cobro sin factura: por qué falló la emisión y cuándo (se reintenta sola).
   invoicingError    String?   @map("invoicing_error")
   invoicingFailedAt DateTime? @map("invoicing_failed_at") @db.Timestamptz(6)
+  /// Cupón con el que se cobró (su descuento va en `discount`).
+  couponId       String?   @map("coupon_id") @db.Uuid
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -6967,12 +6997,14 @@ model PlatformCoupon {
   salesAllowed  Boolean   @default(false) @map("sales_allowed")
   updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  redemptions PlatformCouponRedemption[]
+  redemptions   PlatformCouponRedemption[]
+  subscriptions TenantSubscription[]
 
   @@map("platform_coupons")
 }
 
-/// Cada uso de un cupón de plataforma (tabla global, solo administración).
+/// Cada canje de un cupón de plataforma: uno por cupón y tenant (decisión 3).
+/// `discount` acumula lo que ha descontado en sus cobros (tabla global).
 model PlatformCouponRedemption {
   id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   couponId  String   @map("coupon_id") @db.Uuid
@@ -6986,6 +7018,7 @@ model PlatformCouponRedemption {
   coupon PlatformCoupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
   tenant Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
+  @@unique([couponId, tenantId], map: "platform_coupon_redemptions_coupon_tenant_key")
   @@index([couponId, createdAt])
   @@index([tenantId, couponId])
   @@map("platform_coupon_redemptions")
@@ -7021,8 +7054,11 @@ model PlatformQuoteOffer {
   addons       Json      @default("[]")
   couponCode   String?   @map("coupon_code")
   total        Decimal   @db.Decimal(12, 2)
-  /// `sent` · `accepted` · `rejected`.
+  /// `sent` · `accepted` · `rejected` · `expired` (caducada) · `superseded` (sustituida).
   status       String    @default("sent")
+  /// Foto al enviarla: precios, cupón y desglose, y lo que el tenant tenía
+  /// (`QuoteOfferSnapshot` de shared). null en las anteriores al 2026-12-04.
+  snapshot     Json?
   resolvedAt   DateTime? @map("resolved_at") @db.Timestamptz(6)
   /// Primera vez que abrió el enlace del correo.
   openedAt     DateTime? @map("opened_at") @db.Timestamptz(6)
@@ -7044,6 +7080,7 @@ model PlatformQuoteOffer {
   @@index([tenantId, status], map: "platform_quote_offers_tenant_idx")
   @@index([createdAt], map: "platform_quote_offers_created_idx")
   @@index([leadId], map: "platform_quote_offers_lead_idx")
+  @@index([leadId, status], map: "platform_quote_offers_lead_status_idx")
   @@map("platform_quote_offers")
 }
 
@@ -8772,6 +8809,9 @@ model TenantSubscriptionAddon {
   billingMode              String    @default("manual") @map("billing_mode")
   /// Id del subscription item de Stripe si billingMode='stripe'.
   stripeSubscriptionItemId String?   @map("stripe_subscription_item_id")
+  /// Cancelado con meses sin pagar: la fila sigue (suspendida, con la deuda
+  /// congelada hasta `suspendedAt`) hasta que se cobre o se condone.
+  cancelledAt              DateTime? @map("cancelled_at") @db.Timestamptz(6)
   createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   tenant Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)

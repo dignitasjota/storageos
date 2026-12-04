@@ -73,8 +73,10 @@ describe('Catálogo y precios: mejoras (e2e)', () => {
 
     const list = await http().get('/subscription-plans/admin').set(auth).expect(200);
     const row = list.body.find((p: { id: string }) => p.id === plan.id);
-    expect(row).toMatchObject({ tenantCount: 1, payingTenants: 1, mrr: 50, isPublic: true });
+    // MRR como en Métricas: la cuota sin IVA (50 € con IVA incluido = 41,32 €).
+    expect(row).toMatchObject({ tenantCount: 1, payingTenants: 1, mrr: 41.32, isPublic: true });
 
+    // El precio va congelado en cada suscripción: el cambio no mueve el MRR de hoy.
     const preview = await http()
       .get(`/subscription-plans/admin/${plan.id}/price-preview?priceMonthly=60`)
       .set(auth)
@@ -82,9 +84,10 @@ describe('Catálogo y precios: mejoras (e2e)', () => {
     expect(preview.body).toMatchObject({
       tenants: 1,
       payingTenants: 1,
-      currentMrr: 50,
-      newMrr: 60,
-      delta: 10,
+      monthlyPayers: 1,
+      currentMrr: 41.32,
+      newMrr: 41.32,
+      delta: 0,
     });
 
     await http()
@@ -199,7 +202,7 @@ describe('Catálogo y precios: mejoras (e2e)', () => {
     const pay = () =>
       http().post(`/admin/tenants/${owner.tenantId}/saas-payments/manual`).set(auth).send({
         provider: 'bank_transfer',
-        amount: 100,
+        amount: 79,
         durationMonths: 1,
         couponCode: 'E2ECATFONE',
       });
@@ -208,7 +211,7 @@ describe('Catálogo y precios: mejoras (e2e)', () => {
     const again = await http()
       .post(`/admin/tenants/${owner.tenantId}/saas-payments/manual`)
       .set(auth)
-      .send({ provider: 'cash', amount: 100, durationMonths: 1, couponCode: 'E2ECATFONE' });
+      .send({ provider: 'cash', amount: 79, durationMonths: 1, couponCode: 'E2ECATFONE' });
     expect(again.status).toBe(400);
     expect(again.body.code).toBe('coupon_already_used');
 
@@ -216,8 +219,9 @@ describe('Catálogo y precios: mejoras (e2e)', () => {
       .get(`/admin/coupons/${coupon.body.id}/redemptions`)
       .set(auth)
       .expect(200);
-    expect(uses.body).toMatchObject({ totalDiscount: 20, tenants: 1 });
-    expect(uses.body.items[0]).toMatchObject({ source: 'manual', discount: 20 });
+    // 20 % de la cuota del plan (Starter, 79 €).
+    expect(uses.body).toMatchObject({ totalDiscount: 15.8, tenants: 1 });
+    expect(uses.body.items[0]).toMatchObject({ source: 'manual', discount: 15.8 });
 
     // Con usos no se borra; sin usos sí.
     expect((await http().delete(`/admin/coupons/${coupon.body.id}`).set(auth)).status).toBe(409);
@@ -264,7 +268,7 @@ describe('Catálogo y precios: mejoras (e2e)', () => {
     expect(checkout.body.code).toBe('coupon_not_in_stripe');
   });
 
-  it('propuestas: se guardan con su enlace, se aceptan al cambiar de plan y se rechazan a mano', async () => {
+  it('propuestas: se guardan con su enlace, las acepta el tenant y se rechazan a mano', async () => {
     const owner = await registerVerifiedUser(app, 'catfoffer');
     const pro = await db.subscriptionPlan.findUniqueOrThrow({ where: { slug: 'pro' } });
     const sent = await http()
@@ -282,10 +286,11 @@ describe('Catálogo y precios: mejoras (e2e)', () => {
     expect(list.body.items[0].acceptUrl).toContain(`plan=${pro.id}`);
     expect(list.body.items[0].acceptUrl).toContain('cycle=yearly');
 
+    // Decisión 10: la acepta el tenant (botón de Suscripción), no un cambio de plan del admin.
     await http()
-      .post(`/admin/tenants/${owner.tenantId}/change-plan`)
-      .set(auth)
-      .send({ planSlug: 'pro', reason: 'acepta la propuesta' });
+      .post(`/settings/saas-billing/offers/${sent.body.offerId}/accept`)
+      .set({ Authorization: `Bearer ${owner.accessToken}` })
+      .expect(200);
     const after = await http()
       .get(`/admin/quote-offers?tenantId=${owner.tenantId}`)
       .set(auth)

@@ -1,5 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { FEATURE_LABELS, type TenantFeature } from '@storageos/shared';
+import {
+  FEATURE_LABELS,
+  INCLUDED_FEATURES,
+  resolvePlanFeatures,
+  type TenantFeature,
+} from '@storageos/shared';
 
 import { reconcileCustomDomainPause } from '../../common/custom-domain-pause';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -30,6 +35,29 @@ export class FeatureExpiryService {
     return FEATURE_LABELS[feature as TenantFeature] ?? feature;
   }
 
+  /**
+   * Si el tenant ya tiene la función por su plan (o porque la trae consigo el
+   * plan u otro extra suyo): entonces el fin de la prueba no le quita nada y
+   * no se le avisa de que «se desactiva».
+   */
+  private async keepsFeature(tenantId: string, feature: string): Promise<boolean> {
+    const [sub, addons] = await Promise.all([
+      this.admin.tenantSubscription.findUnique({
+        where: { tenantId },
+        select: { plan: { select: { slug: true, tenantFeatures: true } } },
+      }),
+      this.admin.tenantSubscriptionAddon.findMany({
+        where: { tenantId, suspendedAt: null },
+        select: { addon: { select: { feature: true } } },
+      }),
+    ]);
+    const have = new Set<string>(sub ? resolvePlanFeatures(sub.plan) : []);
+    for (const f of [...have, ...addons.map((a) => a.addon.feature)]) {
+      for (const i of INCLUDED_FEATURES[f as TenantFeature] ?? []) have.add(i);
+    }
+    return have.has(feature);
+  }
+
   async run(now = new Date()): Promise<{ notified: number; expired: number }> {
     let notified = 0;
     let expired = 0;
@@ -48,6 +76,7 @@ export class FeatureExpiryService {
         data: { expiryNotifiedAt: now },
       });
       if (claimed.count === 0) continue;
+      if (await this.keepsFeature(o.tenantId, o.feature)) continue;
       await this.lifecycle.sendFeatureTrialNotice(o.tenantId, `feature_trial_ending:${o.id}`, {
         tenantName: o.tenant.name,
         addonName: o.trialAddon?.name ?? this.label(o.feature),
@@ -88,6 +117,8 @@ export class FeatureExpiryService {
       // Sin la función, su dominio propio queda en pausa.
       if (o.feature === 'custom_domain') await reconcileCustomDomainPause(this.admin, o.tenantId);
       const name = o.trialAddon?.name ?? this.label(o.feature);
+      // Su plan ya se la da (p. ej. cambió a uno que la incluye): no pierde nada.
+      if (await this.keepsFeature(o.tenantId, o.feature)) continue;
       if (o.source === 'trial') {
         await this.lifecycle.sendFeatureTrialNotice(o.tenantId, `feature_trial_ended:${o.id}`, {
           tenantName: o.tenant.name,

@@ -27,6 +27,13 @@ import { lastTenantSlug, rememberTenantSlug } from '@/lib/auth/last-tenant';
 import { savePendingVerification } from '@/lib/auth/pending-verification';
 import { useChallenge2fa } from '@/lib/two-factor/hooks';
 
+/** Solo rutas de la propia web (nada de `//otro-dominio`). */
+function safeNext(next: string | null): string {
+  return next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\')
+    ? next
+    : '/dashboard';
+}
+
 export function LoginForm() {
   const t = useTranslations('auth.login');
   const tCommon = useTranslations('common');
@@ -94,7 +101,7 @@ export function LoginForm() {
         setPendingToken(result.pendingToken);
         return;
       }
-      leaveTo(next && next.startsWith('/') ? next : '/dashboard');
+      leaveTo(safeNext(next));
     } catch (err) {
       // Limpiar password tras cualquier fallo: estandar de UX seguro.
       form.setValue('password', '');
@@ -138,7 +145,7 @@ export function LoginForm() {
     return (
       <ChallengeStep
         pendingToken={pendingToken}
-        onSuccess={() => leaveTo(next && next.startsWith('/') ? next : '/dashboard')}
+        onSuccess={() => leaveTo(safeNext(next))}
         onExpired={() => {
           setPendingToken(null);
           form.setValue('password', '');

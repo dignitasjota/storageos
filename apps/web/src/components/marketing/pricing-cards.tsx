@@ -6,6 +6,7 @@ import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { formatPriceEur } from '@/lib/format';
 
 export interface PricingPlanView {
   /** Slug del plan: el botón lleva al registro con ese plan elegido. */
@@ -23,11 +24,7 @@ export interface PricingPlanView {
   perUnit?: { included: number; unitPrice: number } | null;
 }
 
-const eur = (n: number) =>
-  `${n.toLocaleString('es-ES', {
-    minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
-    maximumFractionDigits: 2,
-  })} €`;
+const eur = formatPriceEur;
 
 /** Tarjetas de precios con el cambio mensual / anual (el ahorro anual, a la vista). */
 export function PricingCards({

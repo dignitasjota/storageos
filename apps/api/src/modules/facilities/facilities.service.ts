@@ -841,6 +841,24 @@ export class FacilitiesService {
       }
       const live = await tx.facility.count({ where: { deletedAt: null } });
       await this.limits.assertCanCreate(args.tenantId, 'facilities', live);
+      // Sus trasteros vuelven a contar para el límite del plan: los de un
+      // local borrado no cuentan, y sin esto se pasaba del tope restaurando.
+      await this.limits.lockForCreate(tx, args.tenantId, 'units');
+      const [liveUnits, ownUnits] = await Promise.all([
+        tx.unit.count({ where: { facility: { deletedAt: null } } }),
+        tx.unit.count({ where: { facilityId: args.facilityId } }),
+      ]);
+      await this.limits
+        .assertCanCreate(args.tenantId, 'units', liveUnits, ownUnits)
+        .catch((err: unknown) => {
+          if (!(err instanceof ForbiddenException)) throw err;
+          const body = err.getResponse() as { details?: { limit?: number } };
+          throw new ForbiddenException({
+            code: 'units_limit_reached',
+            message: `Este local tiene ${ownUnits} ${ownUnits === 1 ? 'trastero' : 'trasteros'}: al restaurarlo tendrías ${liveUnits + ownUnits} y tu plan permite ${body.details?.limit ?? '—'}. Borra o mueve trasteros, o amplía el plan, antes de restaurarlo.`,
+            details: body.details,
+          });
+        });
       await this.assertNameFree(tx, deleted.name, args.facilityId);
 
       const snapshot = (deleted.deletedSnapshot ?? {}) as Partial<DeletedSnapshot>;

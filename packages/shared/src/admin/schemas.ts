@@ -564,7 +564,17 @@ export type PlatformCouponDiscountTypeValue = z.infer<typeof PlatformCouponDisco
 
 export const CreatePlatformCouponSchema = z
   .object({
-    code: z.string().trim().min(2).max(60).toUpperCase(),
+    code: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .pipe(
+        z
+          .string()
+          .min(2)
+          .max(60)
+          .regex(/^[A-Z0-9_-]+$/, 'El código solo admite letras, números, guiones y guiones bajos'),
+      ),
     discountType: PlatformCouponDiscountTypeEnum,
     /** % (percentage) o importe fijo en la divisa del pago (fixed). */
     discountValue: z.number().positive().max(1_000_000),
@@ -587,6 +597,10 @@ export const CreatePlatformCouponSchema = z
   .refine((v) => v.discountType !== 'percentage' || v.discountValue <= 100, {
     message: 'Un descuento porcentual no puede superar el 100 %',
     path: ['discountValue'],
+  })
+  .refine((v) => !v.validFrom || !v.validUntil || v.validFrom < v.validUntil, {
+    message: '«Válido desde» tiene que ser anterior a «Caduca»',
+    path: ['validFrom'],
   });
 export type CreatePlatformCouponInput = z.infer<typeof CreatePlatformCouponSchema>;
 
@@ -607,8 +621,22 @@ export const UpdatePlatformCouponSchema = z
   .refine(
     (v) => v.discountType !== 'percentage' || v.discountValue == null || v.discountValue <= 100,
     { message: 'Un descuento porcentual no puede superar el 100 %', path: ['discountValue'] },
-  );
+  )
+  .refine((v) => !v.validFrom || !v.validUntil || v.validFrom < v.validUntil, {
+    message: '«Válido desde» tiene que ser anterior a «Caduca»',
+    path: ['validFrom'],
+  });
 export type UpdatePlatformCouponInput = z.infer<typeof UpdatePlatformCouponSchema>;
+
+/**
+ * Asignar un cupón a la suscripción (el super admin desde el estado de cuenta,
+ * o el propio tenant en Suscripción). Queda asignado y lo aplican todas las
+ * vías de cobro (Stripe, remesa SEPA, Redsys, pago a mano).
+ */
+export const AssignSubscriptionCouponSchema = z.object({
+  code: z.string().trim().min(2).max(60),
+});
+export type AssignSubscriptionCouponInput = z.infer<typeof AssignSubscriptionCouponSchema>;
 
 /** Extensión de trial a VARIOS tenants a la vez. */
 export const ExtendTrialsBatchSchema = z.object({
@@ -1200,6 +1228,18 @@ export const AssignAddonSchema = z.object({
 });
 export type AssignAddonInput = z.infer<typeof AssignAddonSchema>;
 
+/** Quitar un extra del tenant (super admin). */
+export const RemoveTenantAddonQuerySchema = z.object({
+  /**
+   * Condonar lo que debe de este extra. Sin esto, un extra con meses sin
+   * pagar no se borra: queda «cancelado con deuda» hasta que se cobre.
+   */
+  forgiveDebt: z
+    .union([z.literal('true'), z.literal('false'), z.boolean()])
+    .optional()
+    .transform((v) => v === true || v === 'true'),
+});
+
 /** El tenant contrata un add-on por self-service (quantity opcional). */
 export const SelfAssignAddonSchema = z.object({
   addonId: z.string().uuid(),
@@ -1709,6 +1749,11 @@ export const AdminQuoteSchema = z.object({
   couponCode: z.string().trim().max(60).optional(),
   /** Plan por trastero (Basic): trasteros que tendrá; sin ellos, los del cliente. */
   units: z.number().int().min(0).max(100000).optional(),
+  /**
+   * Tenant para el que se calcula (vista previa): sus trasteros, sus precios
+   * congelados, sus extras y su cupón, lo mismo que se le enviará.
+   */
+  tenantId: z.string().uuid().optional(),
 });
 export type AdminQuoteInput = z.infer<typeof AdminQuoteSchema>;
 

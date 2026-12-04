@@ -4557,3 +4557,69 @@ Qué comprobar tras desplegar:
 **Cambio de criterio**: con una tarjeta guardada y el cobro automático del negocio apagado, el panel decía «tarjeta» aunque el inquilino tuviera un mandato SEPA (sus recibos van en la remesa). Ahora el panel, el área de clientes y los correos de factura dicen lo mismo: tarjeta o adeudo si el negocio cobra solo al emitir; si no, la domiciliación SEPA; si no, el método guardado (a mano).
 
 **Pendiente de la asesoría**: que un cliente vaya al 347 solo por pasar de 6.000 € cobrados en efectivo en el año (aunque sus operaciones no lleguen a 3.005,06 €) y que cuente también el efectivo cobrado de facturas del programa anterior (saldos anteriores) en el año en que se cobra.
+
+## 250. Catálogo y precios del panel admin: arreglos (planes, extras, cupones, simulador y comisión)
+
+Revisión de Planes, Extras, Cupones, Simulador de cuota y Comisión por cobros con tarjeta, con las decisiones 1-24 del dueño. **Cinco migraciones** (se aplican solas, en este orden), **sin variables nuevas**. Redesplegar **api, worker y web juntos** (cliente Prisma y tipos compartidos nuevos: el cálculo de la cuota vive en `@storageos/shared` y lo usan el API y el worker).
+
+### Un solo cálculo de la cuota
+
+La deuda (Cobros pendientes, estado de cuenta, escalado), la remesa SEPA, el cobro con tarjeta de Redsys, el pago a mano, el simulador, los cupones de Stripe y el MRR usan ahora el mismo cálculo (`computeSubscriptionCharge` en shared): plan al precio de la suscripción, trasteros de más del Basic, extras, cupón e IVA incluido o «+IVA». Antes había cinco cálculos que no coincidían. Reglas:
+
+- Un cupón de **porcentaje** descuenta solo la cuota del plan (con los trasteros de más del Basic), **no los extras**; uno **fijo**, igual, con tope en esa cuota. Con «+IVA» el descuento va sobre la base y después el IVA.
+- «**Primeras N cuotas**» son N **meses**; en anual se descuenta N/12 de la anualidad, una vez.
+- «**Usos máximos**» = tenants que lo canjean; las renovaciones no gastan usos. «Un solo uso» sin meses = 1 mes.
+- El cupón queda **asignado a la suscripción**: desactivarlo o que caduque solo impide canjes nuevos; quien lo tiene lo conserva lo que dure. Se quita con «Quitar cupón» en el estado de cuenta del tenant. Un cupón ya canjeado no cambia de tipo ni de valor (409 `coupon_locked`).
+- **Precio del plan congelado por suscripción**: cambiar el precio en Planes no cambia lo que pagan los tenants actuales (ni sus cuotas vencidas); solo las altas y los cambios de plan toman el precio nuevo. Subir a los actuales con fecha y aviso es una mejora pendiente.
+- **Precio del trastero de más del Basic** congelado en la suscripción (`extra_unit_price`): la fila «Trasteros de más», su línea de Stripe y el Checkout lo toman aunque la fila se borre y se vuelva a crear.
+- **Pago anual solo con precio anual**: sin él, 400 `yearly_not_available` (pago a mano, cambio de plan, simulador) y 409 `plan_has_yearly_accounts` al quitar el precio anual a un plan con cuentas anuales.
+- **Extras impagados** que se suspenden o cancelan conservan su deuda: siguen en Cobros pendientes y en el estado de cuenta hasta que se cobran («Cobrar lo que debe») o se condonan (papelera → «Condonar»).
+
+### Migraciones
+
+- **`20270506100000_catalog_pricing`**: en `tenant_subscriptions`, `plan_price_monthly`, `plan_price_yearly`, `extra_unit_price`, `coupon_id` (FK SET NULL), `coupon_redemption_id`, `coupon_months`, `coupon_starts_at`, `coupon_assigned_at`; `tenant_subscription_payments.coupon_id`; disparador `tenant_subscriptions_freeze_plan_price` (congela precios al crear la suscripción y al cambiar de plan; deja en mensual un anual sin precio anual o de plan por trastero). **Datos**: congela el precio de hoy de **todas** las suscripciones; el trastero de más con el que pagaba (o el del catálogo); las cuentas anuales de planes sin precio anual pasan a mensual con el mismo periodo pagado; asigna a cada suscripción el cupón de su último uso con cuotas pendientes; reduce los canjes a uno por cupón y tenant, `used_count` = tenants e índice único `platform_coupon_redemptions_coupon_tenant_key`.
+- **`20270506110000_catalog_plans`**: `subscription_plans.description` y `seeded_features` (relleno con las funciones de serie de starter, pro y administrador).
+- **`20270506120000_addon_debts_and_charge_dates`**: `tenant_subscription_addons.cancelled_at`. **Datos**: los extras activos de cobro aparte sin fecha de cobro en tenants que pagan pasan a cobrarse desde hoy (sin atrasos); las fechas que caían dentro de la prueba pasan al fin de la prueba.
+- **`20270506130000_payment_application_fee_refunded`**: `payments.application_fee_refunded` (relleno con la comisión que devolvió Stripe en los reembolsos hechos desde la app) e índice `payments_stripe_account_id_idx`.
+- **`20270506140000_quote_offer_snapshot`**: `platform_quote_offers.snapshot` (foto de precios), las enviadas ya caducadas pasan a `expired` e índice `(lead_id, status)`.
+
+Ninguna crea tablas con `tenant_id` (nada nuevo para anonimizar ni para el vaciado).
+
+### Pasos tras desplegar
+
+1. **Cupones que quedan para siempre.** El relleno asigna a cada suscripción el cupón de su último uso; los de duración «siempre» (`coupon_months IS NULL`) conviene revisarlos uno a uno:
+
+   ```sql
+   SELECT t.name, c.code, c.discount_type, c.discount_value, s.coupon_months, s.coupon_starts_at
+   FROM tenant_subscriptions s
+   JOIN tenants t ON t.id = s.tenant_id
+   JOIN platform_coupons c ON c.id = s.coupon_id
+   WHERE s.coupon_id IS NOT NULL
+   ORDER BY s.coupon_months NULLS FIRST, t.name;
+   ```
+
+   Los que no deban seguir: ficha del tenant → estado de cuenta → «Quitar cupón».
+
+2. **Cupones usados por Stripe**: en Panel admin → Cupones, pulsar **«Rehacer en Stripe»** en cada cupón que se cobre por Stripe (el espejo cambia de semántica: `repeating N` o `forever`, limitado a los productos de los planes, sin `max_redemptions`; en anual, un cupón `once` por la parte N/12). Las suscripciones de Stripe que ya llevan el cupón antiguo lo conservan hasta que se les aplique otro.
+3. **Cuentas que pasan de anual a mensual**: comparar antes y después las suscripciones `billing_cycle = 'yearly'` de planes sin precio anual (el periodo pagado se conserva).
+4. **Comisión de Stripe Connect en un reembolso** (cambia el mecanismo): el reembolso va sin comisión y la comisión se devuelve aparte (`POST /v1/application_fees/{id}/refunds`) por la parte del documento devuelto. **No se ha probado contra Stripe**: hacer en **modo test** con una cuenta conectada un cobro de factura + fianza y un **reembolso parcial**, y comprobar en Stripe → Connect → Comisiones que la comisión devuelta coincide con `payments.application_fee_refunded`. Si falla, llega el aviso «Comisión sin devolver en un reembolso» y se devuelve a mano.
+5. **Bootstrap**: ya **no pisa las funciones** de los planes editadas en el panel. Solo las rellena si el plan no existe o no tiene ninguna y añade a `pro` (o donde diga el código) una función **nueva** del código, una sola vez, sin quitar nada. Para volver a las de serie: Planes → «Restaurar valores de serie» (solo funciones; precio y límites no). Revisar tras el primer arranque que starter, pro y administrador conservan sus funciones.
+6. **Extras que empiezan a cobrarse** por la migración de addons: revisar Cobros pendientes (se cobran desde el día del despliegue).
+7. **Price de Stripe de los planes**: al editar un plan con Price, el Price tiene que cobrar exactamente su precio (con «+IVA», la base) en euros y con la periodicidad del ciclo; si no, 400 `stripe_price_mismatch`.
+
+### Qué cambia para el equipo
+
+- **Planes**: descripción, MRR sin IVA igual que Métricas, nº de tenants con el criterio de la pestaña «Clientes» de Tenants, vista previa del cambio de precio («quien ya está conserva su precio»), auditoría con antes y después, «Restaurar valores de serie», Basic obligatorio y coherente (cuota = incluidos × precio por trastero; solo mensual), incluir una función que se vendía como extra da de baja ese extra a sus cuentas con aviso.
+- **Extras**: cantidad por tramos recalculada en el servidor, sin prueba gratis de un extra suspendido por impago ni con un pago pendiente (409 `payment_pending`), no se ofrece ni se asigna lo que el plan ya incluye (400 `addon_included_in_plan`), reasignar uno que ya tiene → 409 `addon_already_assigned`, «Cobrar ahora» con forma de pago, extra cancelado con deuda hasta cobrarlo o condonarlo. El tenant puede cancelar con deuda (queda anotada; sin deuda en las primeras 24 h sin cobros). Un extra se paga por meses empezados.
+- **Cupones**: estados (activo, caducado, agotado, aún no vale, inactivo), códigos `[A-Z0-9_-]`, fechas en hora de España, «Aplicar» cupón desde Suscripción pague como pague.
+- **Simulador y propuestas**: parte de lo que tiene el tenant (sus trasteros, precios congelados, su cupón y su ciclo); la propuesta guarda una foto de los precios que se respeta al aceptarla. El tenant la acepta en **Suscripción → «Tu propuesta» → «Aceptar la propuesta»** y se le asignan plan, ciclo, extras y cupón pague como pague (con Stripe, con prorrateo; los extras quedan en cobro manual). Aceptar en prueba no acaba la prueba. Estados nuevos «Caducada» y «Sustituida». Una propuesta anual a quien paga por domiciliación o tarjeta guardada sigue bloqueada (409 `offer_cycle_not_available`) y se le explica cómo pagar el año: con tarjeta en el momento o por transferencia, pidiéndolo a Soporte. Las propuestas anteriores al despliegue no tienen foto: al aceptarlas se usan los precios del día.
+- **Comercial**: el fijo por un extra aprobado se gana con el **primer cobro** de ese extra (antes, al aprobarlo).
+- **Comisión por cobros con tarjeta**: la fianza cobrada sola no paga comisión; el informe es neto de devoluciones, con contracargos, en hora de España y sin el negocio propio; porcentaje vacío = error (antes 0 %).
+
+### Comprobar tras desplegar
+
+1. Un tenant con cupón: Cobros pendientes, su estado de cuenta, el simulador con el tenant elegido y la vista previa de una remesa dan la misma cuota.
+2. Cambiar el precio de un plan de prueba: los tenants actuales siguen con el suyo (estado de cuenta) y una cuenta nueva toma el nuevo.
+3. Planes: tras el arranque, las funciones de los planes editados siguen como estaban.
+4. Una propuesta enviada, abierta desde el correo tras iniciar sesión y aceptada desde Suscripción.
+5. Comisión por cobros con tarjeta: el informe del mes carga y el porcentaje no admite vacío.

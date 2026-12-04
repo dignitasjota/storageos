@@ -1,7 +1,9 @@
 import {
+  BASIC_USER_ADDON_SLUG,
   FEATURE_LABELS,
   TenantFeatures,
   commercialExtras,
+  expandIncludedFeatures,
   localsLimitSentence,
   type PublicAddonCatalogDto,
   type SubscriptionPlanDto,
@@ -23,6 +25,7 @@ import {
 import { PricingSection } from '@/components/marketing/pricing';
 import { StickyMobileCta } from '@/components/marketing/sticky-cta';
 import { PlatformAttribution } from '@/components/public/platform-attribution';
+import { formatPriceEur } from '@/lib/format';
 import { fetchFounderOffer } from '@/lib/founder-offer';
 import { platformCoreLd } from '@/lib/marketing/organization-ld';
 import { SITE_URL } from '@/lib/marketing/site';
@@ -31,16 +34,40 @@ import { fetchPlatformWebsite } from '@/lib/platform-website';
 import { shareMetadata } from '@/lib/seo/share';
 
 const TITLE = 'Precios del software de gestión de trasteros | TrasterOS';
-// ≤160 caracteres: lo que Google enseña sin cortar (SEO M9).
-const DESCRIPTION =
-  'Precios claros: desde 1 € por trastero al mes (mínimo 19 €) y planes por trasteros y locales. Prueba 30 días gratis, sin tarjeta ni permanencia.';
 
-export const metadata: Metadata = {
-  title: { absolute: TITLE },
-  description: DESCRIPTION,
-  alternates: { canonical: '/precios' },
-  ...shareMetadata({ path: '/precios', title: TITLE, description: DESCRIPTION }),
-};
+/** El plan por trastero (Basic) del catálogo, si lo hay. */
+function perUnitPlan(plans: SubscriptionPlanDto[]): SubscriptionPlanDto | undefined {
+  return plans.find((p) => p.includedUnits != null && p.extraUnitPrice != null);
+}
+
+/** «desde 1 € por trastero al mes (mínimo 19 €)» o «desde 79 € al mes», con el catálogo. */
+function fromPrice(plans: SubscriptionPlanDto[]): string {
+  const unit = perUnitPlan(plans);
+  if (unit) {
+    return `desde ${eur(unit.extraUnitPrice!)} por trastero al mes (mínimo ${eur(unit.priceMonthly)})`;
+  }
+  const cheapest = plans.find((p) => p.priceMonthly > 0);
+  return cheapest ? `desde ${eur(cheapest.priceMonthly)} al mes` : 'planes por trasteros y locales';
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  const plans = sortedPlans(await fetchPublicPlans());
+  // ≤160 caracteres: lo que Google enseña sin cortar (SEO M9). Sale del
+  // catálogo: cambiar un precio en el panel cambia también este texto.
+  const description = `Precios claros: ${fromPrice(plans)} y planes por trasteros y locales. Prueba 30 días gratis, sin tarjeta ni permanencia.`;
+  return {
+    title: { absolute: TITLE },
+    description,
+    alternates: { canonical: '/precios' },
+    ...shareMetadata({ path: '/precios', title: TITLE, description }),
+  };
+}
+
+function sortedPlans(catalog: SubscriptionPlanDto[] | null): SubscriptionPlanDto[] {
+  return (catalog ?? [])
+    .filter((p) => p.isActive && p.isPublic !== false)
+    .sort((a, b) => a.priceMonthly - b.priceMonthly);
+}
 
 const CRUMBS = [
   { name: 'Inicio', href: '/' },
@@ -74,15 +101,60 @@ const BASE_PRICING_FAQ = [
   },
 ];
 
-/** Preguntas de precios. El límite de locales sale del catálogo de planes, no de un texto fijo. */
-function pricingFaq(plans: SubscriptionPlanDto[]) {
+/** «1 local», «50 trasteros», «sin límite de usuarios». */
+const count = (n: number | null, one: string, many: string) =>
+  n == null
+    ? `${many} sin límite`
+    : `${String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.')} ${n === 1 ? one : many}`;
+
+/** Cómo funciona el plan por trastero, con sus datos del catálogo. */
+function perUnitAnswer(plan: SubscriptionPlanDto, addons: PublicAddonCatalogDto | null): string {
+  const secondUser = addons?.addons.find((a) => a.slug === BASIC_USER_ADDON_SLUG);
+  return [
+    `Pagas ${eur(plan.extraUnitPrice!)} al mes por cada trastero, con un mínimo de ${eur(plan.priceMonthly)}.`,
+    'Contamos los trasteros que tienes antes de cada cobro (con la domiciliación y con Redsys, en el momento; con tarjeta por Stripe, esa misma mañana o la anterior), sin prorrateos.',
+    `Llega hasta ${count(plan.maxUnits, 'trastero', 'trasteros')}, ${count(plan.maxFacilities, 'local', 'locales')} y ${count(plan.maxUsers, 'usuario', 'usuarios')}.`,
+    secondUser
+      ? `Si más adelante necesitas otro usuario, lo añades como extra desde Configuración → Suscripción (${eur(secondUser.priceMonthly)} al mes).`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** «¿Qué pasa si supero…?» con los máximos de los planes del catálogo. */
+function overLimitAnswer(plans: SubscriptionPlanDto[]): string {
+  const tops = plans.filter((p) => p.maxUnits != null && p.maxUnits >= 1000);
+  const custom =
+    tops.length > 0
+      ? ` En ${tops.map((p) => `${p.name} (hasta ${count(p.maxUnits, 'trastero', 'trasteros')})`).join(' y ')} te contactamos para darte un precio a medida.`
+      : '';
+  return `No puedes dar de alta más hasta subir de plan; nunca se borra nada de lo que ya tienes.${custom}`;
+}
+
+/**
+ * Preguntas de precios. Las cifras (precio por trastero, mínimo, límites,
+ * segundo usuario) salen del catálogo de planes y complementos, no de un texto
+ * fijo: cambiar un plan en el panel cambia también estas respuestas.
+ */
+function pricingFaq(plans: SubscriptionPlanDto[], addons: PublicAddonCatalogDto | null) {
   const locales =
     localsLimitSentence(plans) ||
     'Basic incluye 1 local, Starter llega a 3 y Pro y Administrador no tienen límite.';
+  const unit = perUnitPlan(plans);
+  const base = BASE_PRICING_FAQ.map((item) => {
+    if (item.q === '¿Cómo funciona el plan Basic?' && unit) {
+      return { q: `¿Cómo funciona el plan ${unit.name}?`, a: perUnitAnswer(unit, addons) };
+    }
+    if (item.q === '¿Qué pasa si supero los trasteros de mi plan?' && plans.length > 0) {
+      return { ...item, a: overLimitAnswer(plans) };
+    }
+    return item;
+  });
   return [
-    ...BASE_PRICING_FAQ.slice(0, 2),
+    ...base.slice(0, 2),
     { q: '¿Cuántos locales puedo gestionar?', a: locales },
-    ...BASE_PRICING_FAQ.slice(2),
+    ...base.slice(2),
   ];
 }
 
@@ -90,8 +162,7 @@ function pricingFaq(plans: SubscriptionPlanDto[]) {
 const limit = (n: number | null, noun: string) =>
   n === null ? 'Ilimitados' : `${String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.')} ${noun}`;
 
-const eur = (n: number) =>
-  `${n.toLocaleString('es-ES', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2 })} €`;
+const eur = formatPriceEur;
 
 /** Precio de cada plan en la comparativa («1 € por trastero, mínimo 19 €» en Basic). */
 const planPrice = (p: SubscriptionPlanDto) =>
@@ -150,7 +221,9 @@ function Complements({
 
 /** Tabla de lo que incluye cada plan (sale del catálogo: panel admin → Planes). */
 function PlanComparison({ plans }: { plans: SubscriptionPlanDto[] }) {
-  const features = TenantFeatures.filter((f) => plans.some((p) => p.tenantFeatures.includes(f)));
+  // Las de cada plan con las que traen otras («SEO Avanzado» incluye «SEO local»).
+  const byPlan = plans.map((p) => new Set(expandIncludedFeatures(p.tenantFeatures)));
+  const features = TenantFeatures.filter((f) => byPlan.some((set) => set.has(f)));
   const rows: { label: string; values: (string | boolean)[] }[] = [
     { label: 'Precio', values: plans.map((p) => planPrice(p)) },
     { label: 'Trasteros', values: plans.map((p) => limit(p.maxUnits, '')) },
@@ -162,7 +235,7 @@ function PlanComparison({ plans }: { plans: SubscriptionPlanDto[] }) {
     },
     ...features.map((f) => ({
       label: FEATURE_LABELS[f],
-      values: plans.map((p) => p.tenantFeatures.includes(f)),
+      values: byPlan.map((set) => set.has(f)),
     })),
   ];
   return (
@@ -217,10 +290,8 @@ export default async function PricingPage() {
     fetchPlatformWebsite(),
     platformCoreLd(),
   ]);
-  const plans = (catalog ?? [])
-    .filter((p) => p.isActive && p.isPublic !== false)
-    .sort((a, b) => a.priceMonthly - b.priceMonthly);
-  const faq = pricingFaq(plans);
+  const plans = sortedPlans(catalog);
+  const faq = pricingFaq(plans, addons);
 
   return (
     <>
@@ -233,8 +304,9 @@ export default async function PricingPage() {
             Precios del software de gestión de trasteros
           </h1>
           <p className="mt-4 text-lg text-muted-foreground">
-            Sin cuota de alta ni permanencia. Desde 1 € por trastero al mes: pruébalo 30 días gratis
-            y elige el plan que encaja con tu negocio.
+            Sin cuota de alta ni permanencia.{' '}
+            {plans.length > 0 ? `${fromPrice(plans).replace(/^d/, 'D')}: pruébalo` : 'Pruébalo'} 30
+            días gratis y elige el plan que encaja con tu negocio.
           </p>
         </div>
         {offer && (

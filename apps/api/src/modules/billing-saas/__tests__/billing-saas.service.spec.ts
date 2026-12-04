@@ -116,7 +116,6 @@ function buildService(admin: AdminMock): {
     { write: audit } as unknown as AuditService,
     { issueForPaymentBestEffort: issueBestEffort } as unknown as PlatformInvoicesService,
     {
-      validateAndComputeDiscount: jest.fn(),
       incrementUsage: jest.fn(),
     } as unknown as PlatformCouponsService,
     { hasActiveMandate: jest.fn() } as unknown as PlatformSepaMandateService,
@@ -538,12 +537,16 @@ describe('BillingSaasService.swapStripePlan', () => {
         stripePriceIdYearly: 'price_starter_y',
       }),
     };
+    // El ciclo que paga es el guardado en la suscripción (anual).
+    admin.tenantSubscription.findUnique.mockResolvedValue({ billingCycle: 'yearly' });
     const update = jest.fn().mockResolvedValue({});
+    // La línea del plan lleva un Price antiguo (se cambió el del plan): antes
+    // se deducía «mensual» y el anual pasaba a mensual sin pedirlo.
     const retrieve = jest.fn().mockResolvedValue({
       items: {
         data: [
           { id: 'si_addon', price: { id: 'price_addon' }, metadata: { kind: 'addon' } },
-          { id: 'si_plan', price: { id: 'price_starter_y' }, metadata: {} },
+          { id: 'si_plan', price: { id: 'price_starter_y_ANTIGUO' }, metadata: {} },
         ],
       },
     });

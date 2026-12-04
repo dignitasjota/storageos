@@ -1766,7 +1766,7 @@ function ChangePlanControl({
             <DialogTitle>Cambiar de plan</DialogTitle>
             <DialogDescription>
               {preview.data
-                ? `${preview.data.currentPlanName} → ${preview.data.newPlanName}: ${eurFmt(preview.data.newPriceMonthly)}/mes.`
+                ? `${preview.data.currentPlanName} → ${preview.data.newPlanName}: ${eurFmt(preview.data.newPriceMonthly)}/${preview.data.newCycle === 'yearly' ? 'año' : 'mes'}.`
                 : 'Se cambia su plan.'}
             </DialogDescription>
           </DialogHeader>
@@ -1780,6 +1780,11 @@ function ChangePlanControl({
             )}
             {preview.data?.chargedByStripe && (
               <p>Paga por Stripe: Stripe prorratea la diferencia en su próxima factura.</p>
+            )}
+            {preview.data?.cycle === 'yearly' && preview.data.newCycle === 'monthly' && (
+              <p className="text-amber-700 dark:text-amber-300">
+                Paga por años y el plan nuevo no tiene precio anual: pasará a pagar por meses.
+              </p>
             )}
             {(preview.data?.owedPeriods ?? 0) > 0 && (
               <p className="text-amber-700 dark:text-amber-300">
@@ -1817,7 +1822,7 @@ function ChangePlanControl({
               }
             >
               {preview.data.priceDelta >= 0 ? '+' : ''}
-              {eurFmt(preview.data.priceDelta)}/mes
+              {eurFmt(preview.data.priceDelta)}/{preview.data.newCycle === 'yearly' ? 'año' : 'mes'}
             </span>
           </div>
           {!preview.data.newPlanActive && (

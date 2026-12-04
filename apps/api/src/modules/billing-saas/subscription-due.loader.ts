@@ -19,7 +19,10 @@ const DAY_MS = 86_400_000;
  * `computeSubscriptionDue`. Úsalo como `include` de `tenantSubscription`.
  */
 export const DUE_SUBSCRIPTION_INCLUDE = {
-  plan: { select: { name: true, priceMonthly: true, priceYearly: true } },
+  plan: { select: { name: true, priceMonthly: true, priceYearly: true, includedUnits: true } },
+  coupon: {
+    select: { id: true, code: true, discountType: true, discountValue: true, planIds: true },
+  },
   tenant: {
     select: {
       id: true,
@@ -38,6 +41,7 @@ export const DUE_SUBSCRIPTION_INCLUDE = {
           billingMode: true,
           nextChargeAt: true,
           suspendedAt: true,
+          cancelledAt: true,
           addon: { select: { name: true, isSystem: true } },
         },
       },
@@ -49,71 +53,41 @@ export type DueSubscriptionRow = Prisma.TenantSubscriptionGetPayload<{
   include: typeof DUE_SUBSCRIPTION_INCLUDE;
 }>;
 
-/** Datos de cobro de varios tenants (cupones, remesas SEPA, tarjeta de Redsys). */
+/** Datos de cobro de varios tenants (remesas SEPA, tarjeta de Redsys). */
 export interface DueContext {
   pricing: PlatformPricing;
-  coupons: Map<string, DueCouponInput>;
   sepa: Map<string, DueSepaInput>;
   redsys: Map<string, DueRedsysInput>;
 }
 
 /**
- * Cupón vigente de cada tenant: el de su último uso, si aún le quedan cuotas
- * (las «primeras N cuotas» o «un solo uso» se cuentan por los usos del
- * tenant) y vale para su plan. Un cupón «para siempre» sigue vigente.
+ * Cupón asignado de una suscripción (decisiones 2-5): el guardado en
+ * `tenant_subscriptions.coupon_*`, no «el del último uso». Desactivarlo o que
+ * caduque no lo quita; deja de descontar si no vale para el plan que tiene ahora.
  */
-async function loadCoupons(
-  admin: PrismaAdminService,
-  tenantIds: string[],
-  planByTenant: Map<string, string>,
-): Promise<Map<string, DueCouponInput>> {
-  const out = new Map<string, DueCouponInput>();
-  if (tenantIds.length === 0) return out;
-  const last = await admin.platformCouponRedemption.findMany({
-    where: { tenantId: { in: tenantIds } },
-    orderBy: [{ tenantId: 'asc' }, { createdAt: 'desc' }],
-    distinct: ['tenantId'],
-    select: {
-      tenantId: true,
-      coupon: {
-        select: {
-          id: true,
-          code: true,
-          discountType: true,
-          discountValue: true,
-          durationMonths: true,
-          oncePerTenant: true,
-          planIds: true,
-        },
-      },
-    },
-  });
-  if (last.length === 0) return out;
-  const used = await admin.platformCouponRedemption.groupBy({
-    by: ['tenantId', 'couponId'],
-    where: {
-      tenantId: { in: last.map((l) => l.tenantId) },
-      couponId: { in: [...new Set(last.map((l) => l.coupon.id))] },
-    },
-    _count: { _all: true },
-  });
-  for (const l of last) {
-    const c = l.coupon;
-    const planId = planByTenant.get(l.tenantId);
-    if (c.planIds.length > 0 && planId && !c.planIds.includes(planId)) continue;
-    const perTenant = c.durationMonths ?? (c.oncePerTenant ? 1 : null);
-    const n = used.find((u) => u.tenantId === l.tenantId && u.couponId === c.id)?._count._all ?? 0;
-    const remaining = perTenant == null ? null : Math.max(0, perTenant - n);
-    if (remaining === 0) continue;
-    out.set(l.tenantId, {
-      code: c.code,
-      couponId: c.id,
-      discountType: c.discountType,
-      discountValue: Number(c.discountValue),
-      remainingPeriods: remaining,
-    });
-  }
-  return out;
+export function assignedCouponOf(row: {
+  planId: string;
+  couponMonths: number | null;
+  couponStartsAt: Date | null;
+  coupon: {
+    id: string;
+    code: string;
+    discountType: string;
+    discountValue: unknown;
+    planIds: string[];
+  } | null;
+}): DueCouponInput | null {
+  const c = row.coupon;
+  if (!c) return null;
+  if (c.planIds.length > 0 && !c.planIds.includes(row.planId)) return null;
+  return {
+    code: c.code,
+    couponId: c.id,
+    discountType: c.discountType,
+    discountValue: Number(c.discountValue),
+    months: row.couponMonths,
+    startsAt: row.couponStartsAt,
+  };
 }
 
 /** Carga lo necesario para calcular la deuda de estas suscripciones. */
@@ -124,9 +98,8 @@ export async function loadDueContext(
   const tenantIds = subs.map((s) => s.tenantId);
   const sepaTenants = subs.filter((s) => s.billingMode === 'sepa').map((s) => s.tenantId);
   const redsysSubs = subs.filter((s) => s.billingMode === 'redsys');
-  const [pricing, coupons, mandates, items, cards, orders] = await Promise.all([
+  const [pricing, mandates, items, cards, orders] = await Promise.all([
     platformPricing(admin),
-    loadCoupons(admin, tenantIds, new Map(subs.map((s) => [s.tenantId, s.planId]))),
     sepaTenants.length
       ? admin.platformSepaMandate.findMany({
           where: {
@@ -207,7 +180,7 @@ export async function loadDueContext(
       attempts: currentRedsysAttempts(orders.filter((o) => o.tenantId === s.tenantId)),
     });
   }
-  return { pricing, coupons, sepa, redsys };
+  return { pricing, sepa, redsys };
 }
 
 /** Pasa una fila de `DUE_SUBSCRIPTION_INCLUDE` a la entrada del cálculo. */
@@ -229,18 +202,27 @@ export function dueInputOf(row: DueSubscriptionRow, ctx: DueContext): Subscripti
     manualExtensionDays: row.manualExtensionDays,
     cancelAtPeriodEnd: row.cancelAtPeriodEnd,
     cancelRequestedAt: row.cancelRequestedAt,
-    plan: row.plan,
+    // El precio congelado de esta suscripción (decisión 6); el del catálogo si no lo tiene.
+    plan: {
+      name: row.plan.name,
+      priceMonthly: row.planPriceMonthly ?? row.plan.priceMonthly,
+      priceYearly: row.planPriceYearly ?? row.plan.priceYearly,
+      includedUnits: row.plan.includedUnits,
+    },
     addons: row.tenant.subscriptionAddons.map((a) => ({
       id: a.id,
       name: a.addon.name,
-      priceMonthly: a.priceMonthly,
+      // Trasteros de más: al precio congelado en la suscripción (decisión 14).
+      priceMonthly:
+        a.addon.isSystem && row.extraUnitPrice != null ? row.extraUnitPrice : a.priceMonthly,
       quantity: a.quantity,
       billingMode: a.billingMode,
       nextChargeAt: a.nextChargeAt,
       suspendedAt: a.suspendedAt,
+      cancelledAt: a.cancelledAt,
       isSystem: a.addon.isSystem,
     })),
-    coupon: ctx.coupons.get(row.tenantId) ?? null,
+    coupon: assignedCouponOf(row),
     sepa: ctx.sepa.has(row.tenantId)
       ? { ...ctx.sepa.get(row.tenantId)!, excluded: !!row.sepaExcludedAt }
       : null,

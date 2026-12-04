@@ -82,7 +82,9 @@ describe('Configuración: cobros, escalado y suscripción (e2e)', () => {
       .expect(200);
     const sub = await http().get('/settings/saas-billing').set(auth).expect(200);
     expect(sub.body.billingMode).toBe('sepa');
-    expect(sub.body.billingCycle).toBeNull();
+    // El ciclo guardado se enseña también sin Stripe (antes salía null y quien
+    // pagaba el año a mano veía la cuota como mensual).
+    expect(sub.body.billingCycle).toBe('monthly');
 
     const cancel = await http().delete('/settings/saas-billing/sepa-mandate').set(auth);
     expect(cancel.status).toBe(204);

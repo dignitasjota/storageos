@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { ApplicationFeePctSchema } from '../stripe-connect';
+
 /** Tramo de precio de un extra: desde `minQuantity` unidades, `unitPrice` cada una. */
 export const AddonPriceTierSchema = z.object({
   minQuantity: z.number().int().min(1).max(100000),
@@ -44,11 +46,21 @@ export interface PlanPricePreviewDto {
   tenants: number;
   /** De ellos, los que pagan (suscripción activa, sin exentos). */
   payingTenants: number;
-  /** De los que pagan, los que lo hacen por Stripe: su cargo no cambia hasta cambiar el Price. */
+  /** De los que pagan, los que pagan por meses y los que pagan por años. */
+  monthlyPayers: number;
+  yearlyPayers: number;
+  /** De los que pagan, los que lo hacen por Stripe. */
   stripeTenants: number;
+  /** MRR del plan sin IVA (como en Métricas). */
   currentMrr: number;
+  /**
+   * El precio va congelado en cada suscripción: quien ya está en el plan
+   * conserva el suyo, así que el MRR de hoy no cambia (`newMrr = currentMrr`).
+   */
   newMrr: number;
   delta: number;
+  newPriceMonthly: number | null;
+  newPriceYearly: number | null;
 }
 
 /** Un cambio de precio de un plan o extra. */
@@ -81,11 +93,31 @@ export interface PlatformCouponRedemptionsDto {
   tenants: number;
 }
 
-export const QuoteOfferStatusEnum = z.enum(['sent', 'accepted', 'rejected']);
+/**
+ * Estado de una propuesta: enviada, aceptada (por el tenant, o marcada a mano),
+ * rechazada, caducada (pasó su fecha sin aceptarla) o sustituida (se le envió
+ * otra después).
+ */
+export const QuoteOfferStatusEnum = z.enum([
+  'sent',
+  'accepted',
+  'rejected',
+  'expired',
+  'superseded',
+]);
 export type QuoteOfferStatus = z.infer<typeof QuoteOfferStatusEnum>;
 
+export const QUOTE_OFFER_STATUS_LABELS: Record<QuoteOfferStatus, string> = {
+  sent: 'Enviada',
+  accepted: 'Aceptada',
+  rejected: 'Rechazada',
+  expired: 'Caducada',
+  superseded: 'Sustituida',
+};
+
+/** A mano, el super admin solo marca aceptada, rechazada o la vuelve a «enviada». */
 export const UpdateQuoteOfferSchema = z.object({
-  status: QuoteOfferStatusEnum,
+  status: z.enum(['sent', 'accepted', 'rejected']),
 });
 export type UpdateQuoteOfferInput = z.infer<typeof UpdateQuoteOfferSchema>;
 
@@ -114,8 +146,10 @@ export interface PlatformQuoteOfferDto {
   lastOpenedAt: string | null;
   /** Hasta cuándo vale (null = sin fecha). */
   expiresAt: string | null;
-  /** Enviada y ya fuera de plazo. */
+  /** Caducada (o enviada y ya fuera de plazo). */
   expired: boolean;
+  /** Cuánto dura el descuento del cupón (null = siempre o sin cupón). */
+  couponMonths: number | null;
   superAdminName: string | null;
   /** Enlace para aceptarla: Suscripción del tenant, o el registro si es de un lead. */
   acceptUrl: string;
@@ -124,13 +158,20 @@ export interface PlatformQuoteOfferDto {
 export interface PlatformQuoteOffersDto {
   items: PlatformQuoteOfferDto[];
   /** Últimos 90 días. */
-  stats: { sent: number; accepted: number; rejected: number; conversionPct: number | null };
+  stats: {
+    /** Enviadas (todas menos las sustituidas antes de contestar). */
+    sent: number;
+    accepted: number;
+    rejected: number;
+    expired: number;
+    conversionPct: number | null;
+  };
 }
 
 /** Comisión propia de un tenant por los cobros con tarjeta. */
 export const SetTenantApplicationFeeSchema = z.object({
   /** null = vuelve a la comisión general. */
-  applicationFeePct: z.number().min(0).max(10).nullable(),
+  applicationFeePct: ApplicationFeePctSchema.nullable(),
 });
 export type SetTenantApplicationFeeInput = z.infer<typeof SetTenantApplicationFeeSchema>;
 
@@ -139,9 +180,17 @@ export interface TenantApplicationFeeDto {
   tenantName: string;
   tenantSlug: string;
   applicationFeePct: number;
+  /**
+   * Cobra la tarjeta de sus inquilinos con su Stripe ahora mismo. Si no, la
+   * comisión no se aplica a nada hasta que lo active.
+   */
+  chargesWithStripe: boolean;
 }
 
-/** Comisión cobrada por mes y por tenant. */
+/**
+ * Comisión que se ha quedado la plataforma, neta de lo devuelto en los
+ * reembolsos (un contracargo no la devuelve), por mes en hora de España.
+ */
 export interface ApplicationFeeReportDto {
   months: { month: string; fee: number; charges: number }[];
   topTenants: { tenantId: string; tenantName: string; fee: number }[];

@@ -60,22 +60,25 @@ describe('Analítica global de add-ons (e2e)', () => {
       .send({ addonId: created.body.id, quantity: 1 })
       .expect(201);
 
-    // En prueba aún no paga: cuenta como contratado, pero no suma MRR.
+    // En prueba aún no paga: con la definición de Métricas no cuenta (ni como
+    // activo ni en el MRR).
     const trial = await request(app.getHttpServer()).get('/admin/addons/analytics').set(bearer);
     const inTrial = trial.body.find((r: { slug: string }) => r.slug === 'e2e-aa');
-    expect(inTrial.tenantsActive).toBe(1);
+    expect(inTrial.tenantsActive).toBe(0);
     expect(inTrial.monthlyRevenue).toBe(0);
 
     await admin.tenantSubscription.update({
       where: { tenantId: tenant!.id },
       data: { status: 'active' },
     });
+    await admin.tenant.update({ where: { id: tenant!.id }, data: { status: 'active' } });
     const res = await request(app.getHttpServer()).get('/admin/addons/analytics').set(bearer);
     expect(res.status).toBe(200);
     const mine = res.body.find((r: { slug: string }) => r.slug === 'e2e-aa');
     expect(mine).toBeTruthy();
     expect(mine.tenantsActive).toBe(1);
-    expect(mine.monthlyRevenue).toBe(20);
+    // Sin IVA, como Métricas (precios con IVA incluido: 20 / 1,21).
+    expect(mine.monthlyRevenue).toBe(16.53);
   });
 
   it('sin token → 401', async () => {

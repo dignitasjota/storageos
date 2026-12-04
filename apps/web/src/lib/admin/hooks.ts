@@ -40,7 +40,6 @@ import type {
   PlatformCouponRedemptionsDto,
   PlatformQuoteOfferDto,
   PlatformQuoteOffersDto,
-  QuoteOfferStatus,
   TenantApplicationFeeDto,
   MessageAttachmentUploadDto,
   AdminSearchResultDto,
@@ -50,6 +49,7 @@ import type {
   AdminTenantAccountDto,
   AdminQuoteDto,
   AdminQuoteInput,
+  AdminQuoteStartDto,
   SendAdminQuoteInput,
   AdminAddonOpportunityDto,
   AdminProposeAddonResultDto,
@@ -1556,6 +1556,7 @@ export function useUpsertAddon(id?: string) {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['admin', 'addons'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'addon-analytics'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'price-history'] });
     },
   });
@@ -1600,11 +1601,17 @@ export function useAssignAddon(tenantId: string) {
 export function useRemoveAddon(tenantId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (assignmentId: string) =>
-      adminApiFetch<TenantBillingSummaryDto>(`/admin/tenants/${tenantId}/addons/${assignmentId}`, {
-        method: 'DELETE',
-      }),
+    /** `forgiveDebt`: quitarlo condonando lo que debe (si no, queda «cancelado con deuda»). */
+    mutationFn: (args: string | { assignmentId: string; forgiveDebt?: boolean }) => {
+      const { assignmentId, forgiveDebt } =
+        typeof args === 'string' ? { assignmentId: args, forgiveDebt: false } : args;
+      return adminApiFetch<TenantBillingSummaryDto>(
+        `/admin/tenants/${tenantId}/addons/${assignmentId}${forgiveDebt ? '?forgiveDebt=true' : ''}`,
+        { method: 'DELETE' },
+      );
+    },
     onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'billing'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'tenant-billing-summary', tenantId] });
       void qc.invalidateQueries({ queryKey: ['admin', 'tenants', tenantId] });
       void qc.invalidateQueries({ queryKey: ['admin', 'tenant-limits', tenantId] });
@@ -2369,6 +2376,20 @@ export function useUpdatePlan() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['admin', 'subscription-plans'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'price-history'] });
+    },
+  });
+}
+
+/** «Restaurar valores de serie»: las funciones del código en un plan de serie. */
+export function useRestorePlanDefaults() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      adminApiFetch<SubscriptionPlanDto>(`/subscription-plans/${id}/restore-defaults`, {
+        method: 'POST',
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'subscription-plans'] });
     },
   });
 }
@@ -3606,6 +3627,15 @@ export function useProposeAddon(tenantId: string) {
 // --- Simulador de cuota ----------------------------------------------------
 
 /** Calcula una cuota (plan + extras + ciclo + cupón) sin guardar nada. */
+/** Lo que tiene hoy un tenant: punto de partida del simulador. */
+export function useAdminQuoteStart(tenantId: string | null) {
+  return useQuery({
+    queryKey: ['admin', 'quote-start', tenantId] as const,
+    queryFn: () => adminApiFetch<AdminQuoteStartDto>(`/admin/quote/start?tenantId=${tenantId}`),
+    enabled: Boolean(tenantId),
+  });
+}
+
 export function useAdminQuote() {
   return useMutation({
     mutationFn: (input: AdminQuoteInput) =>
@@ -3645,7 +3675,7 @@ export function useQuoteOffers(tenantId?: string) {
 export function useSetQuoteOfferStatus() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, status }: { id: string; status: QuoteOfferStatus }) =>
+    mutationFn: ({ id, status }: { id: string; status: 'sent' | 'accepted' | 'rejected' }) =>
       adminApiFetch<PlatformQuoteOfferDto>(`/admin/quote-offers/${id}`, {
         method: 'PATCH',
         json: { status },
@@ -3665,14 +3695,24 @@ export function useCatalogPriceHistory(kind: 'plan' | 'addon', itemId: string | 
   });
 }
 
-export function usePlanPricePreview(planId: string | null, priceMonthly: number | null) {
+/** A quién afecta un precio nuevo del plan (mensual, anual o los dos). */
+export function usePlanPricePreview(
+  planId: string | null,
+  price: { monthly: number | null; yearly: number | null } | null,
+) {
+  const monthly = price?.monthly ?? null;
+  const yearly = price?.yearly ?? null;
   return useQuery({
-    queryKey: ['admin', 'plan-price-preview', planId, priceMonthly] as const,
-    enabled: !!planId && priceMonthly != null && Number.isFinite(priceMonthly),
-    queryFn: () =>
-      adminApiFetch<PlanPricePreviewDto>(
-        `/subscription-plans/admin/${planId}/price-preview?priceMonthly=${priceMonthly}`,
-      ),
+    queryKey: ['admin', 'plan-price-preview', planId, monthly, yearly] as const,
+    enabled: !!planId && (monthly != null || yearly != null),
+    queryFn: () => {
+      const qs = new URLSearchParams();
+      if (monthly != null) qs.set('priceMonthly', String(monthly));
+      if (yearly != null) qs.set('priceYearly', String(yearly));
+      return adminApiFetch<PlanPricePreviewDto>(
+        `/subscription-plans/admin/${planId}/price-preview?${qs.toString()}`,
+      );
+    },
   });
 }
 
@@ -3682,6 +3722,48 @@ export function useCouponRedemptions(couponId: string | null) {
     enabled: !!couponId,
     queryFn: () =>
       adminApiFetch<PlatformCouponRedemptionsDto>(`/admin/coupons/${couponId}/redemptions`),
+  });
+}
+
+/** Vuelve a crear el cupón en Stripe. */
+export function useResyncCouponStripe() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      adminApiFetch<PlatformCouponDto>(`/admin/coupons/${id}/stripe-resync`, { method: 'POST' }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['admin', 'coupons'] }),
+  });
+}
+
+/** Quita el cupón asignado a la suscripción de un tenant. */
+export function useRemoveSubscriptionCoupon(tenantId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      adminApiFetch<{ removed: boolean; code: string | null }>(
+        `/admin/tenants/${tenantId}/subscription-coupon`,
+        { method: 'DELETE' },
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenants', tenantId] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'coupons'] });
+    },
+  });
+}
+
+/** Asigna un cupón a la suscripción de un tenant. */
+export function useAssignSubscriptionCoupon(tenantId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) =>
+      adminApiFetch<unknown>(`/admin/tenants/${tenantId}/subscription-coupon`, {
+        method: 'POST',
+        json: { code },
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenants', tenantId] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'coupons'] });
+    },
   });
 }
 

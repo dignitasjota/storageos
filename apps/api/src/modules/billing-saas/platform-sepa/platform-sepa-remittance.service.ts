@@ -1588,22 +1588,19 @@ export class PlatformSepaRemittanceService {
             ...(backTo ? { status: backTo } : {}),
           },
         });
-        // El uso del cupón vuelve (el cobro no existió).
+        // Lo que descontó el cupón sale de su canje (el cobro no existió). El
+        // uso no se devuelve: el cupón sigue asignado y las renovaciones no
+        // gastan usos (antes restaba un uso por cuota y regalaba usos).
         if (row.paymentId) {
-          const redemptions = await tx.platformCouponRedemption.findMany({
-            where: { paymentId: row.paymentId },
-            select: { id: true, couponId: true },
+          const paid = await tx.tenantSubscriptionPayment.findUnique({
+            where: { id: row.paymentId },
+            select: { tenantId: true, couponId: true, discount: true },
           });
-          if (redemptions.length > 0) {
-            await tx.platformCouponRedemption.deleteMany({ where: { paymentId: row.paymentId } });
-            const byCoupon = new Map<string, number>();
-            for (const r of redemptions)
-              byCoupon.set(r.couponId, (byCoupon.get(r.couponId) ?? 0) + 1);
-            for (const [couponId, n] of byCoupon) {
-              await tx.$executeRaw`
-                UPDATE platform_coupons SET used_count = GREATEST(0, used_count - ${n}::int), updated_at = now()
-                WHERE id = ${couponId}::uuid`;
-            }
+          if (paid) {
+            await tx.$executeRaw`
+              UPDATE platform_coupon_redemptions
+              SET discount = GREATEST(0, COALESCE(discount, 0) - ${Number(paid.discount ?? 0)}::numeric)
+              WHERE coupon_id = ${paid.couponId}::uuid AND tenant_id = ${paid.tenantId}::uuid`;
           }
         }
         // Si era el primer cobro del mandato, el siguiente vuelve a ser FRST.

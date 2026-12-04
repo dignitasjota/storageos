@@ -104,6 +104,22 @@ function asMethod(mode: string | null | undefined): AdminChargeMethod {
  * definición que «Hoy», «En riesgo», la lista de Tenants, el correo de impago,
  * Redsys y la remesa SEPA).
  */
+/** « (suspendido)» o « (cancelado)» para un extra que conserva su deuda. */
+function addonState(a: { frozen?: boolean; cancelled?: boolean }): string {
+  return a.cancelled ? ' (cancelado)' : a.frozen ? ' (suspendido)' : '';
+}
+
+/** Cómo se cobró un pago de la suscripción, en el estado de cuenta. */
+const SAAS_PROVIDER_LABEL: Record<string, string> = {
+  stripe: 'Stripe',
+  sepa: 'Domiciliación SEPA',
+  redsys: 'Tarjeta (Redsys)',
+  bank_transfer: 'Transferencia',
+  cash: 'Efectivo',
+  paypal: 'PayPal',
+  other: 'Otro',
+};
+
 @Injectable()
 export class AdminBillingOpsService {
   constructor(
@@ -115,6 +131,7 @@ export class AdminBillingOpsService {
 
   /** Extras que se cobran aparte (pago manual), con su propia fecha. */
   private addonChargesOf(due: SubscriptionDue): AdminScheduledChargeDto[] {
+    // También los suspendidos o cancelados con deuda: se ve y se cobra lo que deben.
     return due.addons
       .filter((a) => a.nextChargeAt)
       .map((a) => ({
@@ -349,8 +366,7 @@ export class AdminBillingOpsService {
 
     const history: AdminAccountEventDto[] = [];
     for (const p of payments) {
-      const method =
-        p.provider === 'stripe' ? 'Stripe' : p.provider === 'sepa' ? 'SEPA' : p.provider;
+      const method = SAAS_PROVIDER_LABEL[p.provider] ?? p.provider;
       // Un pago devuelto (en todo o en parte) sigue siendo un pago: se enseña
       // y, aparte, su devolución.
       const collected = ['paid', 'refunded', 'partially_refunded'].includes(p.status);
@@ -439,6 +455,16 @@ export class AdminBillingOpsService {
       paid12m: round2(paidNet),
       sepaInProgress: sepaPending > 0,
       promise: await this.promiseOf(tenantId, now),
+      coupon: sub?.coupon
+        ? {
+            code: sub.coupon.code,
+            discountType: sub.coupon.discountType === 'fixed' ? 'fixed' : 'percentage',
+            discountValue: Number(sub.coupon.discountValue),
+            months: sub.couponMonths,
+            endsAt: due?.coupon?.endsAt?.toISOString() ?? null,
+            finished: !due?.coupon,
+          }
+        : null,
       history: history.slice(0, 40),
     };
   }
@@ -496,6 +522,8 @@ export class AdminBillingOpsService {
             priceYearly: patch.plan.priceYearly,
           } as unknown as SubRow['plan'])
         : row.plan,
+      // Con otro plan, su precio de hoy (el congelado es el del plan actual).
+      ...(patch.plan ? { planPriceMonthly: null, planPriceYearly: null } : {}),
       tenant: {
         ...row.tenant,
         status: tenantStatus as SubRow['tenant']['status'],
@@ -526,23 +554,43 @@ export class AdminBillingOpsService {
   async receivables(now = new Date()): Promise<AdminReceivablesDto> {
     const [subs, addonSubs, cancelled] = await Promise.all([
       this.admin.tenantSubscription.findMany({ where: maybeOwingWhere(now), include: SUB_INCLUDE }),
-      // Suscripciones con algún extra aparte vencido (pago a mano o Stripe).
+      // Suscripciones con algún extra aparte vencido (pago a mano o Stripe), o
+      // con un extra suspendido o cancelado que conserva su deuda (decisión 9,
+      // por la vía que sea).
       this.admin.tenantSubscription.findMany({
         where: {
-          billingMode: { notIn: ['sepa', 'redsys'] },
           tenant: {
             deletedAt: null,
             billingExempt: false,
             status: { notIn: ['trial', 'cancelled'] },
-            subscriptionAddons: {
-              some: {
-                nextChargeAt: { lte: now },
-                suspendedAt: null,
-                billingMode: { not: 'stripe' },
-                addon: { isSystem: false },
+          },
+          OR: [
+            {
+              billingMode: { notIn: ['sepa', 'redsys'] },
+              tenant: {
+                subscriptionAddons: {
+                  some: {
+                    nextChargeAt: { lte: now },
+                    suspendedAt: null,
+                    billingMode: { not: 'stripe' },
+                    addon: { isSystem: false },
+                  },
+                },
               },
             },
-          },
+            {
+              tenant: {
+                subscriptionAddons: {
+                  some: {
+                    nextChargeAt: { lte: now },
+                    suspendedAt: { not: null },
+                    billingMode: { not: 'stripe' },
+                    addon: { isSystem: false },
+                  },
+                },
+              },
+            },
+          ],
         },
         include: SUB_INCLUDE,
       }),
@@ -589,7 +637,7 @@ export class AdminBillingOpsService {
           tenantName: s.tenant.name,
           tenantStatus: s.tenant.status,
           kind: 'addon',
-          concept: `Extra ${a.name}`,
+          concept: `Extra ${a.name}${addonState(a)}`,
           amount: a.overdue.amount,
           method: 'manual',
           since: a.overdue.since.toISOString(),
@@ -974,7 +1022,7 @@ export class AdminBillingOpsService {
           ...base,
           method: 'manual',
           date: a.overdue.since,
-          concept: `Extra ${a.name}`,
+          concept: `Extra ${a.name}${addonState(a)}`,
           amount: a.overdue.amount,
           state: 'overdue',
           periods: a.overdue.periods,
@@ -1063,7 +1111,8 @@ export class AdminBillingOpsService {
       }
       if (due.charging) {
         for (const a of due.addons) {
-          if (a.monthly <= 0) continue;
+          // Suspendido o cancelado: debe lo que debía, pero no tiene más cobros.
+          if (a.monthly <= 0 || a.frozen) continue;
           const start = a.overdue
             ? addMonthsUtc(a.overdue.since, a.overdue.periods)
             : a.nextChargeAt;

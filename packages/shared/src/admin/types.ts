@@ -914,7 +914,12 @@ export interface SubscriptionPlanDto {
   isActive: boolean;
   /** false = oculto: no sale en la web ni en el autoservicio. */
   isPublic: boolean;
-  /** Solo en la lista del admin: tenants en el plan, los que pagan y su MRR. */
+  /** Plan de serie (su slug está en el código): admite «Restaurar valores de serie». */
+  seeded?: boolean;
+  /**
+   * Solo en la lista del admin: cuentas en el plan sin dar de baja, las que
+   * pagan y su MRR (la cuota del plan sin IVA, como en Métricas).
+   */
   tenantCount?: number;
   payingTenants?: number;
   mrr?: number;
@@ -940,10 +945,13 @@ export interface TenantSubscriptionDto {
   /** Cuenta exenta (no paga cuota ni vence): la marca el super admin. */
   billingExempt: boolean;
   /**
-   * Periodicidad que paga hoy por Stripe (`monthly` | `yearly`); null si no
-   * paga por Stripe.
+   * Periodicidad de su cuota (`monthly` | `yearly`), pague como pague. Antes
+   * era null fuera de Stripe y quien pagaba el año a mano veía el precio
+   * mensual.
    */
   billingCycle: 'monthly' | 'yearly' | null;
+  /** Cupón asignado a la suscripción (descuenta la cuota del plan). */
+  coupon?: SubscriptionCouponDto | null;
   /**
    * Solo en la respuesta de un cambio de plan con cupón: false si el plan se
    * cambió pero el cupón no se pudo aplicar.
@@ -1607,12 +1615,26 @@ export interface TenantAddonDto {
   isSystem: boolean;
   /** Próximo cobro a mano (null si va con la cuota, por Stripe o suspendido). */
   nextChargeAt?: string | null;
+  /**
+   * Cancelado con meses sin pagar: la fila sigue (suspendida) con la deuda
+   * hasta que se cobre o se condone.
+   */
+  cancelled?: boolean;
+  /** Lo que debe de este extra ahora (meses vencidos sin cobrar; 0 si nada). */
+  pendingAmount?: number;
+  /** Meses que debe (0 si nada). */
+  pendingPeriods?: number;
 }
 
 /** Resumen de la facturación efectiva del tenant (plan + add-ons). */
 export interface TenantBillingSummaryDto {
   planName: string | null;
   planSlug: string | null;
+  /**
+   * Funciones que ya tiene sin pagar un extra (las de su plan y lo que traen
+   * consigo el plan y sus extras): un extra de estas no se ofrece ni se asigna.
+   */
+  includedFeatures?: string[];
   planMonthly: number;
   addons: TenantAddonDto[];
   addonsMonthly: number;
@@ -1642,6 +1664,15 @@ export interface TenantSelfAddonsDto {
   billingExempt: boolean;
   /** Extras en prueba gratis, con su fin (para contratarlos antes de perderlos). */
   trials: { addonId: string; expiresAt: string }[];
+  /** Extras de los que ya tuvo la prueba gratis (no se ofrece otra). */
+  triedAddonIds?: string[];
+  /**
+   * Cómo se cobran sus extras: `with_plan` (en el cargo de la cuota: SEPA,
+   * tarjeta guardada o Stripe) o `separately` (aparte, a mano).
+   */
+  addonCharging?: 'with_plan' | 'separately';
+  /** Puede contratar (no está en solo lectura ni suspendido). */
+  canContract?: boolean;
 }
 
 /** Un add-on cuyo cobro manual toca (bandeja «Hoy» del super admin). */
@@ -2154,11 +2185,21 @@ export interface TenantBillingStatusDto {
 /** Impacto (sin aplicar) de cambiar el plan de un tenant. */
 export interface AdminChangePlanPreviewDto {
   currentPlanName: string;
+  /**
+   * Precio de hoy en el ciclo del plan nuevo (`newCycle`): la cuota anual si
+   * sigue pagando por años; si no, la mensual (un anual que pasa a mensual,
+   * su anual entre 12).
+   */
   currentPriceMonthly: number;
   newPlanName: string;
+  /** Precio del plan nuevo por cada periodo de `newCycle`. */
   newPriceMonthly: number;
-  /** newPrice − currentPrice (negativo = más barato). */
+  /** newPrice − currentPrice en el mismo ciclo (negativo = más barato). */
   priceDelta: number;
+  /** Cómo paga hoy. */
+  cycle: 'monthly' | 'yearly';
+  /** Cómo pagará: anual solo si el plan nuevo tiene precio anual. */
+  newCycle: 'monthly' | 'yearly';
   isDowngrade: boolean;
   newPlanActive: boolean;
   /** Extras que se dan de baja al cambiar: el plan nuevo ya los incluye o no los admite. */
@@ -2447,8 +2488,27 @@ export interface PlatformCouponDto {
   stripeReady: boolean;
   /** Lo pueden usar los comerciales en sus propuestas. */
   salesAllowed: boolean;
+  /** Suscripciones que lo tienen asignado ahora. */
+  assignedTenants: number;
   createdAt: string;
   updatedAt: string;
+}
+
+/** Cupón asignado a la suscripción de un tenant. */
+export interface SubscriptionCouponDto {
+  couponId: string;
+  code: string;
+  discountType: 'percentage' | 'fixed';
+  discountValue: number;
+  /** Meses de descuento (null = siempre). */
+  months: number | null;
+  /** Desde cuándo descuenta (null = desde su próxima cuota). */
+  startsAt: string | null;
+  /** Hasta cuándo descuenta (null = siempre o aún no ha empezado a contar). */
+  endsAt: string | null;
+  assignedAt: string | null;
+  /** El cupón ya no se puede canjear (desactivado o caducado); quien lo tiene lo conserva. */
+  inactive: boolean;
 }
 
 /** Resultado de la extensión de trial por lote. */
@@ -2988,8 +3048,11 @@ export interface AdminActivityItemDto {
 /** Resultado del simulador de cuota (`POST /admin/quote`). */
 export interface AdminQuoteDto {
   cycle: 'monthly' | 'yearly';
-  /** Líneas a precio de lista del periodo (mes o año). */
-  lines: { label: string; amount: number }[];
+  /**
+   * Líneas del periodo (mes o año), lo que se cobra (con IVA si los precios son
+   * «+IVA»). `included`: un extra que ya trae el plan (a 0).
+   */
+  lines: { label: string; amount: number; kind?: 'plan' | 'extra_units' | 'addon' | 'included' }[];
   subtotal: number;
   couponCode: string | null;
   discount: number;
@@ -3004,8 +3067,18 @@ export interface AdminQuoteDto {
   monthlyEquivalent: number;
   /** En anual: lo que se ahorra frente a pagar 12 meses. */
   yearlySaving: number | null;
-  /** Extras elegidos cuya función ya incluye el plan. */
+  /** Extras elegidos cuya función ya incluye el plan (no se cobran). */
   includedAddonIds: string[];
+  /** Meses que dura el descuento del cupón (null = siempre o sin cupón). */
+  couponMonths: number | null;
+  /** Cuota cuando se acaba el descuento (null si no acaba o no hay cupón). */
+  totalAfterCoupon: number | null;
+  /** El cupón es el que el tenant ya tiene asignado (lo conserva). */
+  couponAssigned: boolean;
+  /** Trasteros con los que se calcula un plan por trastero (null = no aplica). */
+  units: number | null;
+  /** Avisos (no impiden enviarla): el tenant no cabe en el plan, etc. */
+  warnings: string[];
 }
 
 /** Mensaje de TrasterOS al tenant (lo ve en Soporte → Mensajes de TrasterOS). */

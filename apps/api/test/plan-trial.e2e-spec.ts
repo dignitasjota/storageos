@@ -74,8 +74,9 @@ describe('Prueba con plan elegido y fin del plan gratuito (e2e)', () => {
     expect(tenant.subscription?.plan.slug).toBe('basic');
     expect(tenant.subscription?.status).toBe('trial');
 
-    // Un plan que no se ofrece cae en el de siempre.
-    await http()
+    // Un plan que no se ofrece (no público) cae en el de siempre: el registro
+    // admite cualquier plan público del catálogo, no una lista fija.
+    const free = await http()
       .post('/auth/register')
       .send({
         tenantName: `Libre ${stamp}`,
@@ -85,7 +86,8 @@ describe('Prueba con plan elegido y fin del plan gratuito (e2e)', () => {
         acceptTerms: true,
         planSlug: 'free',
       })
-      .expect(400);
+      .expect(201);
+    expect(free.body.subscription.planSlug).toBe('starter');
   });
 
   it('avisa con 30 días a quien tiene el plan gratuito y ese día pasa a Basic en solo lectura', async () => {

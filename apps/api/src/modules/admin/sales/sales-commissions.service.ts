@@ -275,7 +275,7 @@ export class SalesCommissionsService {
         }),
         this.admin.salesAddonClaim.findMany({
           where: { tenantId: { in: ids } },
-          select: { tenantAddonId: true },
+          select: { tenantAddonId: true, tenantId: true, addonId: true },
         }),
         this.firstPaidByTenant(ids),
         this.admin.salesAssignment.findMany({
@@ -283,8 +283,13 @@ export class SalesCommissionsService {
           select: { tenantId: true, startedAt: true },
         }),
       ]);
+      // Una reclamación por extra y cliente: cancelarlo y volver a contratarlo
+      // (fila nueva) no genera otra.
       const seen = new Set(claimed.map((c) => c.tenantAddonId));
-      const assigned = all.filter((ta) => !seen.has(ta.id));
+      const seenAddon = new Set(claimed.map((c) => `${c.tenantId}:${c.addonId}`));
+      const assigned = all.filter(
+        (ta) => !seen.has(ta.id) && !seenAddon.has(`${ta.tenantId}:${ta.addonId}`),
+      );
       if (assigned.length === 0) continue;
       const assignedSince = new Map(openAssignments.map((a) => [a.tenantId!, a.startedAt]));
       const tenantById = new Map(chunk.map((t) => [t.id, t]));
@@ -502,30 +507,10 @@ export class SalesCommissionsService {
     });
     if (!original) {
       if (!approve) return;
-      const plan = await this.admin.salesCommissionPlan.findUnique({
-        where: { repId: claim.repId },
-      });
-      const fixed = Number(plan?.perAddonAmount ?? 0);
-      if (!(fixed > 0)) return;
-      await this.admin.salesCommissionItem
-        .create({
-          data: {
-            repId: claim.repId,
-            tenantId: claim.tenantId,
-            kind: 'addon_sale',
-            claimId: claim.id,
-            addonId: claim.addonId,
-            description: `Extra vendido: ${addonName}`,
-            month: salesMonth(now),
-            amount: fixed,
-            status: 'approved',
-            decidedById: byId,
-            decidedAt: now,
-          },
-        })
-        .catch((err: unknown) => {
-          if (!isUniqueViolation(err)) throw err;
-        });
+      // Decisión 18: el fijo de un extra se gana con su primer cobro, no al
+      // asignarlo. Sin cobro todavía, lo crea `computeTenant` cuando llegue.
+      if (!(await this.addonFirstChargedAt(claim.tenantId, claim.addonId))) return;
+      await this.createAddonFixed(claim, addonName, byId, now);
       return;
     }
     if (!original.settlementId) {
@@ -561,6 +546,103 @@ export class SalesCommissionsService {
         decidedAt: now,
       },
     });
+  }
+
+  /** Partida del fijo por un extra aprobado (una por reclamación). */
+  private async createAddonFixed(
+    claim: { id: string; repId: string; tenantId: string; addonId: string },
+    addonName: string,
+    byId: string | null,
+    now: Date,
+  ): Promise<boolean> {
+    const plan = await this.admin.salesCommissionPlan.findUnique({
+      where: { repId: claim.repId },
+    });
+    const fixed = Number(plan?.perAddonAmount ?? 0);
+    if (!(fixed > 0)) return false;
+    try {
+      await this.admin.salesCommissionItem.create({
+        data: {
+          repId: claim.repId,
+          tenantId: claim.tenantId,
+          kind: 'addon_sale',
+          claimId: claim.id,
+          addonId: claim.addonId,
+          description: `Extra vendido: ${addonName}`,
+          month: salesMonth(now),
+          amount: fixed,
+          status: 'approved',
+          decidedById: byId,
+          decidedAt: now,
+        },
+      });
+      return true;
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+      return false;
+    }
+  }
+
+  /**
+   * Primer cobro de un extra (decisión 18): el primer pago del tenant en el
+   * que entra ese extra según el mismo reparto que usan las comisiones (cobro
+   * del extra a solas, su línea en la factura o su parte de la cuota).
+   */
+  private async addonFirstChargedAt(tenantId: string, addonId: string): Promise<Date | null> {
+    const [ta, payments, settings] = await Promise.all([
+      this.admin.tenantSubscriptionAddon.findMany({
+        where: { tenantId },
+        select: {
+          addonId: true,
+          priceMonthly: true,
+          quantity: true,
+          billingMode: true,
+          createdAt: true,
+          addon: { select: { name: true, isSystem: true } },
+        },
+      }),
+      this.admin.tenantSubscriptionPayment.findMany({
+        where: { tenantId, status: { in: PAID_STATUSES }, amount: { gt: 0 } },
+        orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }],
+        include: { invoice: { select: { taxRate: true, lines: true } } },
+      }),
+      this.admin.platformBillingSettings.findFirst({ select: { taxRate: true } }),
+    ]);
+    const own = ta.find((a) => a.addonId === addonId);
+    if (!own) return null;
+    const sub = await this.admin.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { plan: { select: { priceMonthly: true } } },
+    });
+    for (const p of payments) {
+      const paidAt = p.paidAt ?? p.createdAt;
+      if (paidAt.getTime() < own.createdAt.getTime()) continue;
+      const split = splitPaymentForCommission({
+        gross: Number(p.amount),
+        refunded: 0,
+        taxRate: p.invoice ? Number(p.invoice.taxRate) : Number(settings?.taxRate ?? 21),
+        provider: p.provider,
+        description: p.description,
+        lines: (p.invoice?.lines ?? []).map((l) => ({
+          kind: l.kind,
+          description: l.description,
+          total: Number(l.total),
+        })),
+        planMonthly: Number(sub?.plan.priceMonthly ?? 0),
+        addons: ta
+          .filter((a) => a.addon.isSystem || a.createdAt.getTime() <= paidAt.getTime())
+          .map(
+            (a): SplitAddon => ({
+              addonId: a.addonId,
+              name: a.addon.name,
+              monthly: Number(a.priceMonthly) * a.quantity,
+              billingMode: a.billingMode,
+            }),
+          ),
+      });
+      if (split.addons.some((a) => a.addonId === addonId && a.net > 0.005)) return paidAt;
+    }
+    return null;
   }
 
   /**
@@ -834,6 +916,28 @@ export class SalesCommissionsService {
         },
       });
       created += 1;
+    }
+
+    // Decisión 18: el fijo de los extras aprobados se crea con su primer cobro.
+    const pendingFixed = await this.admin.salesAddonClaim.findMany({
+      where: {
+        tenantId,
+        status: 'approved',
+        partOfSale: false,
+        repId: { in: [...activeRep] },
+        items: { none: { kind: 'addon_sale' } },
+      },
+      select: {
+        id: true,
+        repId: true,
+        tenantId: true,
+        addonId: true,
+        addon: { select: { name: true } },
+      },
+    });
+    for (const claim of pendingFixed) {
+      if (!(await this.addonFirstChargedAt(tenantId, claim.addonId))) continue;
+      if (await this.createAddonFixed(claim, claim.addon.name, null, now)) created += 1;
     }
 
     // Fijo por la venta: el primer cobro del cliente con el comercial.

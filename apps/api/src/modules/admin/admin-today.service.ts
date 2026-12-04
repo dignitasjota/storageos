@@ -24,6 +24,7 @@ import { todayInTimezone } from '../../common/format';
 import { BillingSaasService } from '../billing-saas/billing-saas.service';
 import { PlatformDunningService } from '../billing-saas/platform-dunning.service';
 import { amountToCharge, platformPricing } from '../billing-saas/platform-pricing';
+import { SaasAddonsService } from '../billing-saas/saas-addons.service';
 import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import {
@@ -190,6 +191,7 @@ export class AdminTodayService {
     private readonly tickets: SupportTicketsService,
     private readonly dunning: PlatformDunningService,
     private readonly subdomains: AdminSubdomainsService,
+    private readonly saasAddons: SaasAddonsService,
     @InjectQueue(QUEUE_BILLING) billingQueue: Queue,
     @InjectQueue(QUEUE_DUNNING) dunningQueue: Queue,
     @InjectQueue(QUEUE_PAYMENTS) paymentsQueue: Queue,
@@ -1137,7 +1139,8 @@ export class AdminTodayService {
     const out: AdminAddonChargeDueDto[] = [];
     for (const s of subs) {
       for (const a of dues.get(s.tenantId)?.addons ?? []) {
-        if (!a.overdue || !a.nextChargeAt) continue;
+        // Los suspendidos o cancelados con deuda están en Cobros pendientes.
+        if (!a.overdue || !a.nextChargeAt || a.frozen) continue;
         out.push({
           tenantAddonId: a.id,
           tenantId: s.tenantId,
@@ -1202,21 +1205,25 @@ export class AdminTodayService {
         message: 'Los trasteros de más se cobran con la cuota, no aparte.',
       });
     }
-    // Pudo suspenderse entre que se pintó la bandeja «Hoy» y este cobro.
-    if (row.suspendedAt) {
+    // Suspendido o cancelado con meses sin pagar: se cobra lo que debía
+    // (decisión 9), un mes por cobro; al saldarlo se reactiva (o se borra el
+    // cancelado). Sin deuda no hay nada que cobrar hasta reactivarlo.
+    const frozen = !!row.suspendedAt;
+    if (frozen && (!row.nextChargeAt || row.nextChargeAt.getTime() > row.suspendedAt!.getTime())) {
       throw new BadRequestException({
         code: 'addon_suspended',
-        message: 'El add-on está suspendido; reactívalo antes de cobrarlo.',
+        message: 'El add-on está suspendido y no debe nada: reactívalo para volver a cobrarlo.',
       });
     }
     const chargedAlone =
       row.billingMode === 'stripe' ||
-      row.tenant.subscription?.billingMode === 'sepa' ||
-      row.tenant.subscription?.billingMode === 'redsys';
+      (!frozen &&
+        (row.tenant.subscription?.billingMode === 'sepa' ||
+          row.tenant.subscription?.billingMode === 'redsys'));
     if (
       chargedAlone ||
       row.tenant.deletedAt ||
-      row.tenant.status === 'cancelled' ||
+      (!frozen && row.tenant.status === 'cancelled') ||
       row.tenant.billingExempt
     ) {
       throw new ConflictException({
@@ -1225,7 +1232,7 @@ export class AdminTodayService {
       });
     }
     const due = row.nextChargeAt;
-    if (!due || (!opts.allowEarly && due.getTime() > Date.now())) {
+    if (!due || (!frozen && !opts.allowEarly && due.getTime() > Date.now())) {
       throw new ConflictException({
         code: 'addon_already_charged',
         message: 'Este cobro ya está registrado.',
@@ -1304,6 +1311,8 @@ export class AdminTodayService {
       userAgent: actor.userAgent,
       changes: { addon: row.addon.name, amount, provider },
     });
+    // Saldada la deuda de un suspendido: se reactiva (o se borra el cancelado).
+    if (frozen) await this.saasAddons.settleFrozenAddon(tenantAddonId).catch(() => null);
     return this.getToday({ fresh: true });
   }
 }

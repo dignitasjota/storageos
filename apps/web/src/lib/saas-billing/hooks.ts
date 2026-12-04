@@ -17,11 +17,13 @@ import type {
   TenantBillingDetailsDto,
   TenantBillingDetailsInput,
   TenantSelfAddonsDto,
+  TenantQuoteOfferDto,
   TenantSubscriptionDto,
   TenantSubscriptionPaymentDto,
   RedsysPayMethod,
   RedsysRedirectDto,
   TenantRedsysPaymentOptionsDto,
+  SelfAddonTrialResultDto,
 } from '@storageos/shared';
 
 /**
@@ -83,6 +85,55 @@ export function useChangePlan() {
       void qc.invalidateQueries({ queryKey: ['auth', 'me'] }); // features del plan
       // El servidor quita los extras que el plan nuevo ya incluye o no admite.
       void qc.invalidateQueries({ queryKey: ['saas-billing', 'addons'] });
+      void qc.invalidateQueries({ queryKey: ['billing-status'] });
+    },
+  });
+}
+
+// --- Propuestas de cuota de TrasterOS: verlas y aceptarlas ---
+export const saasQuoteOffersKey = ['saas-billing', 'offers'] as const;
+
+export function useSaasQuoteOffers() {
+  return useQuery({
+    queryKey: saasQuoteOffersKey,
+    queryFn: () => apiFetch<TenantQuoteOfferDto[]>('/settings/saas-billing/offers'),
+  });
+}
+
+/** Acepta una propuesta: plan, ciclo, extras y cupón quedan en la suscripción. */
+export function useAcceptSaasQuoteOffer() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (offerId: string) =>
+      apiFetch<TenantSubscriptionDto>(`/settings/saas-billing/offers/${offerId}/accept`, {
+        method: 'POST',
+      }),
+    onSuccess: (data) => {
+      qc.setQueryData(saasSubscriptionKey, data);
+      // Cambian el plan, los extras, el cupón y lo que se cobra (tarjeta, Bizum, domiciliación).
+      void qc.invalidateQueries({ queryKey: ['saas-billing'] });
+      void qc.invalidateQueries({ queryKey: ['auth', 'me'] });
+      void qc.invalidateQueries({ queryKey: ['billing-status'] });
+    },
+  });
+}
+
+/**
+ * Aplica un cupón a la suscripción (pague como pague): queda asignado y
+ * descuenta sus próximas cuotas.
+ */
+export function useApplySaasCoupon() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) =>
+      apiFetch<TenantSubscriptionDto>('/settings/saas-billing/coupon', {
+        method: 'POST',
+        json: { code },
+      }),
+    onSuccess: (data) => {
+      qc.setQueryData(saasSubscriptionKey, data);
+      // El importe de «Pagar con tarjeta o Bizum» y de la domiciliación cambian.
+      void qc.invalidateQueries({ queryKey: ['saas-billing'] });
       void qc.invalidateQueries({ queryKey: ['billing-status'] });
     },
   });
@@ -157,6 +208,8 @@ export function useContractAddon() {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['saas-billing', 'addons'] });
+      // El importe de «Pagar con tarjeta o Bizum» lleva los extras.
+      void qc.invalidateQueries({ queryKey: ['saas-billing', 'redsys'] });
       void qc.invalidateQueries({ queryKey: ['auth', 'me'] }); // features pueden cambiar
     },
   });
@@ -171,6 +224,22 @@ export function useCancelAddon() {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['saas-billing', 'addons'] });
+      void qc.invalidateQueries({ queryKey: ['saas-billing', 'redsys'] });
+      void qc.invalidateQueries({ queryKey: ['auth', 'me'] });
+    },
+  });
+}
+
+/** Prueba gratis de un extra desde Suscripción (una por extra y negocio). */
+export function useSelfAddonTrial() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (addonId: string) =>
+      apiFetch<SelfAddonTrialResultDto>(`/settings/saas-billing/addons/${addonId}/trial`, {
+        method: 'POST',
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['saas-billing'] });
       void qc.invalidateQueries({ queryKey: ['auth', 'me'] });
     },
   });

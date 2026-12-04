@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, Res } from '@nestjs/common';
+import { Controller, Get, Param, Query, Req, Res } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 
 import { Public } from '../../../common/decorators/public.decorator';
@@ -7,7 +7,7 @@ import { AdminQuoteService } from '../admin-quote.service';
 import { SalesAssignmentService } from './sales-assignment.service';
 
 import type { SalesCodeCheckDto } from '@storageos/shared';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 
 /** Comprobar un código de comercial (registro y formularios de la web). */
 @Public()
@@ -36,9 +36,14 @@ export class QuoteOfferOpenController {
   async open(
     @Param('id') id: string,
     @Query('sig') sig: string | undefined,
+    @Req() req: Request,
     @Res() res: Response,
   ): Promise<void> {
-    const url = await this.quotes.openOffer(id, sig);
+    // Un HEAD o un robot (los filtros de correo abren los enlaces) no cuenta.
+    const url = await this.quotes.openOffer(id, sig, {
+      method: req.method,
+      userAgent: req.headers['user-agent'],
+    });
     res.redirect(302, url);
   }
 }

@@ -6,8 +6,16 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
-import { normalizePlanFeatures, saasCancelVoidedByPayment } from '@storageos/shared';
+import {
+  computeChargeSeries,
+  couponDurationMonths,
+  extraUnitsFor,
+  normalizePlanFeatures,
+  planSupportsYearly,
+  saasCancelVoidedByPayment,
+} from '@storageos/shared';
 import StripeSDK from 'stripe';
 
 import { AuditService } from '../auth/audit.service';
@@ -15,13 +23,21 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { StripeGateway } from '../payments/stripe.gateway';
 
+import { startAddonCharges } from './addon-charge-start';
 import { billableUnits } from './billable-units';
 import { PlatformCouponsService } from './platform-coupons.service';
-import { SUSPENDED_FOR_NONPAYMENT, subscriptionDueDate } from './platform-due';
+import {
+  addMonthsUtc,
+  couponMonthsLeftAt,
+  effectiveCycle,
+  SUSPENDED_FOR_NONPAYMENT,
+  subscriptionDueDate,
+} from './platform-due';
 import { PlatformInvoicesService } from './platform-invoices.service';
 import { amountToCharge, platformPricing, type PlatformPricing } from './platform-pricing';
 import { PlatformSepaDebitsService } from './platform-sepa/platform-sepa-debits.service';
 import { PlatformSepaMandateService } from './platform-sepa/platform-sepa-mandate.service';
+import { acceptContractedQuoteOffers } from './quote-offers/quote-offer-state';
 import { addonFitsPlan, SaasAddonsService } from './saas-addons.service';
 import { subscriptionDueOf } from './subscription-due.loader';
 import { assertTenantFiscalData } from './tenant-fiscal-data';
@@ -277,7 +293,11 @@ export class BillingSaasService {
         message: 'El tenant no tiene suscripcion',
       });
     }
-    return this.toDto(sub);
+    // Los cupones de la plataforma son globales (sin acceso desde el rol de la app).
+    const coupon = sub.couponId
+      ? await this.admin.platformCoupon.findUnique({ where: { id: sub.couponId } })
+      : null;
+    return this.toDto(sub, coupon);
   }
 
   /**
@@ -326,54 +346,162 @@ export class BillingSaasService {
 
   /**
    * Comprueba un cupón para pagar por Stripe (Checkout o cambio de plan): tiene
-   * que valer para el tenant y el plan y existir en Stripe.
+   * que poder canjearlo el tenant con ese plan, y tener su cupón en Stripe con
+   * las mismas reglas que las demás vías (solo el plan; «primeras N cuotas» =
+   * N meses; en anual, la parte proporcional una vez).
    */
   private async stripeCouponFor(
     code: string,
     tenantId: string,
-    plan: { id: string; priceMonthly: unknown; priceYearly: unknown },
+    plan: {
+      id: string;
+      name: string;
+      priceMonthly: unknown;
+      priceYearly: unknown;
+      includedUnits: number | null;
+    },
     yearly: boolean,
-  ): Promise<{ couponId: string; stripeCouponId: string; discount: number }> {
-    const amount = yearly ? Number(plan.priceYearly) : Number(plan.priceMonthly);
-    const res = await this.coupons.validateAndComputeDiscount(code, amount, {
-      tenantId,
-      planId: plan.id,
+  ): Promise<{ couponId: string; code: string; stripeCouponId: string }> {
+    const coupon = await this.coupons.resolveRedeemable(code, { tenantId, planId: plan.id });
+    const extraUnits =
+      plan.includedUnits != null
+        ? extraUnitsFor(await billableUnits(this.admin, tenantId), plan.includedUnits)
+        : 0;
+    const frozen = await this.admin.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { extraUnitPrice: true },
     });
-    if (!res.stripeCouponId) {
+    const stripeCouponId = await this.coupons.stripeCouponForSubscription(coupon, {
+      cycle: yearly ? 'yearly' : 'monthly',
+      plan,
+      extraUnits,
+      extraUnitPrice: frozen?.extraUnitPrice != null ? Number(frozen.extraUnitPrice) : null,
+    });
+    if (!stripeCouponId) {
       throw new BadRequestException({
         code: 'coupon_not_in_stripe',
         message: 'Este cupón no se puede usar al pagar con tarjeta. Contacta con soporte.',
       });
     }
-    return { couponId: res.couponId, stripeCouponId: res.stripeCouponId, discount: res.discount };
+    return { couponId: coupon.id, code: coupon.code, stripeCouponId };
   }
 
   /**
-   * Las propuestas de cuota enviadas con el plan que ya tiene el tenant quedan
-   * aceptadas (al contratarlo, cambiar a él o pagarlo). Best-effort.
+   * Asigna un cupón a la suscripción del tenant (G3: el que escribe el propio
+   * tenant en Suscripción; o el super admin desde el estado de cuenta). Queda
+   * asignado y lo aplican todas las vías: con Stripe se pone en su
+   * suscripción; con SEPA, Redsys o pago a mano, la deuda única lo descuenta
+   * de las próximas cuotas.
+   */
+  async applyCouponToSubscription(args: {
+    tenantId: string;
+    code: string;
+    source: 'self' | 'manual';
+  }): Promise<TenantSubscriptionDto> {
+    await this.assertNotExempt(args.tenantId);
+    const sub = await this.admin.tenantSubscription.findUnique({
+      where: { tenantId: args.tenantId },
+      include: { plan: true },
+    });
+    if (!sub) {
+      throw new NotFoundException({
+        code: 'subscription_not_found',
+        message: 'El tenant no tiene suscripción',
+      });
+    }
+    const plan = {
+      id: sub.plan.id,
+      name: sub.plan.name,
+      priceMonthly: sub.planPriceMonthly ?? sub.plan.priceMonthly,
+      priceYearly: sub.planPriceYearly ?? sub.plan.priceYearly,
+      includedUnits: sub.plan.includedUnits,
+    };
+    if (sub.billingMode === 'stripe' && sub.stripeSubscriptionId) {
+      const yearly =
+        effectiveCycle(sub, {
+          priceYearly: plan.priceYearly,
+          includedUnits: plan.includedUnits,
+        }) === 'yearly';
+      const coupon = await this.stripeCouponFor(args.code, args.tenantId, plan, yearly);
+      try {
+        await this.stripe.subscriptions.update(sub.stripeSubscriptionId, {
+          discounts: [{ coupon: coupon.stripeCouponId }],
+        });
+      } catch (err) {
+        this.logger.warn(
+          `No se pudo aplicar el cupón en Stripe (${args.tenantId}): ${String(err)}`,
+        );
+        throw new BadRequestException({
+          code: 'stripe_api_error',
+          message: 'No se pudo aplicar el cupón en Stripe. Inténtalo más tarde.',
+        });
+      }
+      await this.coupons.assignToTenant(args.tenantId, coupon.code, {
+        source: 'stripe',
+        startsAt: new Date(),
+      });
+    } else {
+      await this.coupons.assignToTenant(args.tenantId, args.code, { source: args.source });
+    }
+    return this.getCurrentSubscription(args.tenantId);
+  }
+
+  /**
+   * Propuestas de cuota: se dan por aceptadas solas solo si el tenant ha
+   * contratado exactamente lo propuesto (plan, ciclo, extras y cupón) y no lo
+   * tenía ya al enviarla (decisión 10). Un cobro de lo de siempre no acepta
+   * nada. Best-effort.
    */
   async acceptQuoteOffers(tenantId: string): Promise<void> {
     try {
-      const sub = await this.admin.tenantSubscription.findUnique({
-        where: { tenantId },
-        select: { planId: true },
-      });
-      if (!sub) return;
-      await this.admin.platformQuoteOffer.updateMany({
-        where: {
-          tenantId,
-          planId: sub.planId,
-          status: 'sent',
-          // Una caducada ya no se acepta sola.
-          OR: [{ expiresAt: null }, { expiresAt: { gte: new Date() } }],
-        },
-        data: { status: 'accepted', resolvedAt: new Date() },
-      });
+      await acceptContractedQuoteOffers(this.admin, tenantId);
     } catch (err) {
       this.logger.warn(
         `No se pudieron cerrar las propuestas del tenant ${tenantId}: ${String(err)}`,
       );
     }
+  }
+
+  /**
+   * Línea del plan en el Checkout. Quien conserva su plan paga el precio
+   * congelado en su suscripción (decisión 6): si ya no es el del Price del
+   * catálogo, la línea lleva su propio importe sobre el mismo producto.
+   */
+  private async checkoutPlanLine(
+    priceId: string,
+    plan: { priceMonthly: unknown; priceYearly: unknown },
+    yearly: boolean,
+    frozen: { planPriceMonthly: unknown; planPriceYearly: unknown } | null,
+  ): Promise<
+    | { price: string; quantity: number }
+    | {
+        price_data: {
+          currency: string;
+          product: string;
+          unit_amount: number;
+          recurring: { interval: 'month' | 'year' };
+        };
+        quantity: number;
+      }
+  > {
+    const frozenPrice = frozen ? (yearly ? frozen.planPriceYearly : frozen.planPriceMonthly) : null;
+    const catalogPrice = yearly ? plan.priceYearly : plan.priceMonthly;
+    if (frozenPrice == null || Number(frozenPrice) === Number(catalogPrice)) {
+      return { price: priceId, quantity: 1 };
+    }
+    // Con «+IVA» el Price es la base (el IVA lo suma el tipo impositivo): el
+    // importe congelado está en la misma base que el del catálogo.
+    const price = await this.stripe.prices.retrieve(priceId);
+    const product = typeof price.product === 'string' ? price.product : price.product.id;
+    return {
+      price_data: {
+        currency: price.currency,
+        product,
+        unit_amount: Math.round(Number(frozenPrice) * 100),
+        recurring: { interval: yearly ? 'year' : 'month' },
+      },
+      quantity: 1,
+    };
   }
 
   async createCheckoutSession(args: {
@@ -394,7 +522,15 @@ export class BillingSaasService {
       this.admin.subscriptionPlan.findUnique({ where: { id: args.planId } }),
       this.admin.tenantSubscription.findUnique({
         where: { tenantId: args.tenantId },
-        select: { stripeSubscriptionId: true, status: true, billingMode: true, planId: true },
+        select: {
+          stripeSubscriptionId: true,
+          status: true,
+          billingMode: true,
+          planId: true,
+          planPriceMonthly: true,
+          planPriceYearly: true,
+          extraUnitPrice: true,
+        },
       }),
     ]);
     if (!tenant) {
@@ -450,6 +586,7 @@ export class BillingSaasService {
       throw new BadRequestException({ code: 'plan_not_available', message: 'Plan no disponible' });
     }
     const yearly = args.billingCycle === 'yearly';
+    const samePlan = currentSub?.planId === plan.id;
     const priceId = yearly ? plan.stripePriceIdYearly : plan.stripePriceId;
     if (!priceId) {
       throw new BadRequestException({
@@ -469,6 +606,8 @@ export class BillingSaasService {
 
     // Sin razón social, NIF válido y domicilio, la factura saldría sin ellos.
     await assertTenantFiscalData(this.admin, args.tenantId);
+    // Antes de la primera llamada a Stripe.
+    this.assertStripeAvailable();
 
     // Obtener o crear el Stripe Customer.
     const stripeCustomerId = await this.getOrCreateStripeCustomer({
@@ -493,9 +632,16 @@ export class BillingSaasService {
         payment_method_types: ['card'],
         customer: stripeCustomerId,
         line_items: [
-          { price: priceId, quantity: 1 },
-          // Plan por trastero: los que pasan de los incluidos, ya en el primer pago.
-          ...(await this.addons.extraUnitsCheckoutLine(args.tenantId, plan.includedUnits)),
+          await this.checkoutPlanLine(priceId, plan, yearly, samePlan ? currentSub : null),
+          // Plan por trastero: los que pasan de los incluidos, ya en el primer pago,
+          // al precio congelado en su suscripción si conserva el plan (decisión 14).
+          ...(await this.addons.extraUnitsCheckoutLine(
+            args.tenantId,
+            plan.includedUnits,
+            samePlan && currentSub?.extraUnitPrice != null
+              ? Number(currentSub.extraUnitPrice)
+              : null,
+          )),
         ],
         ...(coupon ? { discounts: [{ coupon: coupon.stripeCouponId }] } : {}),
         success_url: args.successUrl,
@@ -572,6 +718,7 @@ export class BillingSaasService {
         message: 'El tenant todavia no esta vinculado a Stripe. Inicia primero un checkout.',
       });
     }
+    this.assertStripeAvailable();
 
     let session: BillingPortalSession;
     try {
@@ -612,15 +759,22 @@ export class BillingSaasService {
    * plan). Un tenant de pago manual no puede cambiar solo → contacta con soporte.
    */
   /** Tras cambiar de plan (también desde el panel admin): extras que sobran y trasteros de más. */
-  reconcileAddonsAfterPlanChange(tenantId: string): Promise<string[]> {
-    return this.addons.reconcileAfterPlanChange(tenantId);
+  async reconcileAddonsAfterPlanChange(tenantId: string): Promise<string[]> {
+    const removed = await this.addons.reconcileAfterPlanChange(tenantId);
+    // Un cupón asignado que no vale para el plan nuevo deja de aplicarse.
+    await this.coupons
+      .reconcileAfterPlanChange(tenantId)
+      .catch((err: unknown) =>
+        this.logger.warn(`[cupones] tras el cambio de plan de ${tenantId}: ${String(err)}`),
+      );
+    return removed;
   }
 
   /**
    * Un plan más pequeño solo si lo que ya tiene cabe (con sus extras de
    * capacidad que sigan valiendo): nunca se borra nada al cambiar de plan.
    */
-  private async assertFitsPlan(
+  async assertFitsPlan(
     tenantId: string,
     plan: {
       includedUnits?: number | null;
@@ -699,10 +853,14 @@ export class BillingSaasService {
     if (!sub) {
       throw new NotFoundException({ code: 'no_subscription', message: 'Sin suscripción' });
     }
+    // Un plan oculto lo puede seguir usando quien ya lo tiene (p. ej. para
+    // pasar de mensual a anual), como en el Checkout.
     if (
       !plan ||
       !plan.isActive ||
-      (!plan.isPublic && !(await this.planOfferedTo(args.tenantId, plan.id)))
+      (!plan.isPublic &&
+        plan.id !== sub.planId &&
+        !(await this.planOfferedTo(args.tenantId, plan.id)))
     ) {
       throw new BadRequestException({ code: 'plan_not_available', message: 'Plan no disponible' });
     }
@@ -755,22 +913,16 @@ export class BillingSaasService {
     if (coupon) {
       couponApplied = false;
       try {
-        // Conserva los descuentos que ya tuviera la suscripción y suma el nuevo.
-        const current = await this.stripe.subscriptions.retrieve(sub.stripeSubscriptionId);
-        const kept = (current.discounts ?? [])
-          .map((d) => (typeof d === 'string' ? d : d?.id))
-          .filter((id): id is string => !!id)
-          .map((id) => ({ discount: id }));
+        // Un cupón por suscripción: el nuevo sustituye al que tuviera (antes se
+        // sumaban y cambiando de plan dos veces se acumulaban descuentos).
         await this.stripe.subscriptions.update(sub.stripeSubscriptionId, {
-          discounts: [...kept, { coupon: coupon.stripeCouponId }],
+          discounts: [{ coupon: coupon.stripeCouponId }],
         });
         couponApplied = true;
-        await this.coupons.incrementUsage(coupon.couponId).catch(() => undefined);
-        await this.coupons.recordRedemption({
-          couponId: coupon.couponId,
-          tenantId: args.tenantId,
+        await this.coupons.assignToTenant(args.tenantId, coupon.code, {
           source: 'stripe',
-          discount: coupon.discount,
+          planId: plan.id,
+          startsAt: new Date(),
         });
       } catch (err) {
         this.logger.warn(
@@ -786,6 +938,8 @@ export class BillingSaasService {
     });
     // Extras que el plan nuevo ya incluye o no admite, y trasteros de más.
     await this.addons.reconcileAfterPlanChange(args.tenantId);
+    // Un cupón asignado que no vale para el plan nuevo deja de aplicarse.
+    if (!couponApplied) await this.coupons.reconcileAfterPlanChange(args.tenantId);
     await this.audit.write({
       tenantId: args.tenantId,
       userId: args.userId,
@@ -860,7 +1014,8 @@ export class BillingSaasService {
       where: {
         tenantId,
         planId,
-        status: 'sent',
+        // `accepting`: la está aceptando ahora (desde el botón de Suscripción).
+        status: { in: ['sent', 'accepting'] },
         OR: [{ expiresAt: null }, { expiresAt: { gte: new Date() } }],
       },
     });
@@ -936,11 +1091,20 @@ export class BillingSaasService {
         message: 'La suscripción de Stripe no tiene líneas',
       });
     }
-    const yearly =
-      args.billingCycle === 'current'
-        ? !!currentPlan?.stripePriceIdYearly &&
-          planItem.price?.id === currentPlan.stripePriceIdYearly
-        : args.billingCycle === 'yearly';
+    // «La de hoy» es el ciclo guardado en la suscripción, no el que se deduce
+    // del Price: si el Price del plan se cambió, el de la línea ya no casa y un
+    // anual pasaba a mensual sin pedirlo. Un plan sin precio anual en Stripe no
+    // admite anual: pasa a mensual.
+    let yearly: boolean;
+    if (args.billingCycle === 'current') {
+      const stored = await this.admin.tenantSubscription.findUnique({
+        where: { tenantId: args.tenantId },
+        select: { billingCycle: true },
+      });
+      yearly = stored?.billingCycle === 'yearly' && !!plan.stripePriceIdYearly;
+    } else {
+      yearly = args.billingCycle === 'yearly';
+    }
     const newPriceId = yearly ? plan.stripePriceIdYearly : plan.stripePriceId;
     if (!newPriceId) {
       throw new BadRequestException({
@@ -1031,7 +1195,7 @@ export class BillingSaasService {
     // Así un pago manual no se pisa con el siguiente cobro de Stripe.
     const current = await this.admin.tenantSubscription.findUnique({
       where: { tenantId },
-      select: { manualExtensionDays: true, stripeSubscriptionId: true },
+      select: { manualExtensionDays: true, stripeSubscriptionId: true, status: true },
     });
     // Aviso de una suscripción que ya no es la nuestra y está terminada (p. ej.
     // la que se canceló al pasar el tenant a pago manual o SEPA, o una anterior
@@ -1101,12 +1265,21 @@ export class BillingSaasService {
     // aceptada la propuesta de cuota de ese plan.
     if (applyPlanHint) {
       if (args.couponIdHint) {
-        await this.coupons.incrementUsage(args.couponIdHint).catch(() => undefined);
-        await this.coupons.recordRedemption({
-          couponId: args.couponIdHint,
-          tenantId,
-          source: 'stripe',
+        // El cupón del Checkout queda asignado a la suscripción (un canje; los
+        // dos avisos de Stripe que llegan a la vez no cuentan dos).
+        const coupon = await this.admin.platformCoupon.findUnique({
+          where: { id: args.couponIdHint },
+          select: { code: true },
         });
+        if (coupon) {
+          await this.coupons
+            .assignToTenant(tenantId, coupon.code, { source: 'stripe', startsAt: periodStart })
+            .catch((err: unknown) =>
+              this.logger.warn(
+                `[cupones] no se pudo asignar el cupón del Checkout a ${tenantId}: ${String(err)}`,
+              ),
+            );
+        }
       }
       await this.acceptQuoteOffers(tenantId);
       // Plan nuevo: fuera los extras que ya incluye o no admite, y los trasteros
@@ -1128,18 +1301,10 @@ export class BillingSaasService {
         // vuelve a prueba, y un tenant que ya pagó no vuelve a ella.
         data: { status: 'active', trialEndsAt: null },
       });
-      // Los extras a mano contratados en la prueba empiezan a cobrarse con el plan.
-      if (leftTrial.count > 0) {
-        await this.admin.tenantSubscriptionAddon.updateMany({
-          where: {
-            tenantId,
-            billingMode: { not: 'stripe' },
-            suspendedAt: null,
-            nextChargeAt: null,
-            addon: { isSystem: false },
-          },
-          data: { nextChargeAt: periodStart },
-        });
+      // Los extras a mano contratados en la prueba (o en el solo lectura)
+      // empiezan a cobrarse con el plan, también si venía del solo lectura.
+      if (leftTrial.count > 0 || current?.status === 'trial' || current?.status === 'expired') {
+        await startAddonCharges(this.admin, tenantId, periodStart);
       }
       // Solo levanta la suspensión por impago; una suspensión a mano por otro
       // motivo la quita el super admin.
@@ -1298,6 +1463,19 @@ export class BillingSaasService {
 
   private stripeConfigured(): boolean {
     return this.stripeGateway.isConfigured();
+  }
+
+  /**
+   * Sin Stripe configurado, el pago con tarjeta de la suscripción no está
+   * disponible (antes el Checkout llamaba a Stripe con la clave de relleno y
+   * respondía 500).
+   */
+  private assertStripeAvailable(): void {
+    if (this.stripeConfigured()) return;
+    throw new ServiceUnavailableException({
+      code: 'payments_not_configured',
+      message: 'El pago con tarjeta no está disponible ahora. Escríbenos desde Soporte.',
+    });
   }
 
   /**
@@ -1572,39 +1750,64 @@ export class BillingSaasService {
     return null;
   }
 
-  private toDto(row: {
-    id: string;
-    tenantId: string;
-    status: SubscriptionStatus;
-    currentPeriodStart: Date;
-    currentPeriodEnd: Date;
-    cancelAtPeriodEnd: boolean;
-    cancelRequestedAt: Date | null;
-    cancelRequestReason: string | null;
-    stripeCustomerId: string | null;
-    stripeSubscriptionId: string | null;
-    billingMode: string;
-    billingCycle: string;
-    tenant: { billingExempt: boolean };
-    plan: {
+  private toDto(
+    row: {
       id: string;
-      slug: string;
-      name: string;
-      priceMonthly: { toString(): string };
-      features: unknown;
-      tenantFeatures?: string[];
-      stripePriceId: string | null;
-      includedUnits?: number | null;
+      tenantId: string;
+      status: SubscriptionStatus;
+      currentPeriodStart: Date;
+      currentPeriodEnd: Date;
+      cancelAtPeriodEnd: boolean;
+      cancelRequestedAt: Date | null;
+      cancelRequestReason: string | null;
+      stripeCustomerId: string | null;
+      stripeSubscriptionId: string | null;
+      billingMode: string;
+      billingCycle: string;
+      planPriceMonthly?: { toString(): string } | null;
+      planPriceYearly?: { toString(): string } | null;
+      couponId?: string | null;
+      couponMonths?: number | null;
+      couponStartsAt?: Date | null;
+      couponAssignedAt?: Date | null;
+      tenant: { billingExempt: boolean };
+      plan: {
+        id: string;
+        slug: string;
+        name: string;
+        priceMonthly: { toString(): string };
+        priceYearly?: { toString(): string };
+        features: unknown;
+        tenantFeatures?: string[];
+        stripePriceId: string | null;
+        includedUnits?: number | null;
+        isActive: boolean;
+      };
+    },
+    coupon?: {
+      id: string;
+      code: string;
+      discountType: string;
+      discountValue: { toString(): string };
       isActive: boolean;
-    };
-  }): TenantSubscriptionDto {
+      validUntil: Date | null;
+    } | null,
+  ): TenantSubscriptionDto {
+    // El precio de ESTA suscripción (congelado, decisión 6).
+    const priceMonthly = Number((row.planPriceMonthly ?? row.plan.priceMonthly).toString());
+    const priceYearly = Number((row.planPriceYearly ?? row.plan.priceYearly ?? 0).toString());
+    const cycle = effectiveCycle(row, {
+      priceYearly,
+      includedUnits: row.plan.includedUnits ?? null,
+    });
+    const startsAt = row.couponStartsAt ?? null;
     const plan: SubscriptionPlanDto = {
       id: row.plan.id,
       slug: row.plan.slug,
       name: row.plan.name,
       description: null,
-      priceMonthly: Number(row.plan.priceMonthly.toString()),
-      priceYearly: 0,
+      priceMonthly,
+      priceYearly,
       currency: 'EUR',
       features: (row.plan.features ?? {}) as Record<string, unknown>,
       tenantFeatures: normalizePlanFeatures(row.plan.tenantFeatures),
@@ -1637,11 +1840,26 @@ export class BillingSaasService {
       stripeSubscriptionId: row.stripeSubscriptionId,
       billingMode: row.billingMode,
       plan,
-      billingCycle: row.stripeSubscriptionId
-        ? row.billingCycle === 'yearly'
-          ? 'yearly'
-          : 'monthly'
-        : null,
+      billingCycle: cycle,
+      coupon:
+        coupon && row.couponId === coupon.id
+          ? {
+              couponId: coupon.id,
+              code: coupon.code,
+              discountType: coupon.discountType === 'fixed' ? 'fixed' : 'percentage',
+              discountValue: Number(coupon.discountValue.toString()),
+              months: row.couponMonths ?? null,
+              startsAt: startsAt ? startsAt.toISOString() : null,
+              endsAt:
+                startsAt && row.couponMonths != null
+                  ? addMonthsUtc(startsAt, row.couponMonths).toISOString()
+                  : null,
+              assignedAt: row.couponAssignedAt ? row.couponAssignedAt.toISOString() : null,
+              inactive:
+                !coupon.isActive ||
+                (!!coupon.validUntil && coupon.validUntil.getTime() < Date.now()),
+            }
+          : null,
     };
   }
 
@@ -1723,44 +1941,112 @@ export class BillingSaasService {
       });
     }
     const extendsPeriod = args.extendsPeriod !== false;
-    // Cliente de Stripe que paga por transferencia: deja de ser de Stripe (para
-    // que Stripe no lo vuelva a cobrar ni lo deje en impago) y el periodo vuelve
-    // al día desde el que debe; el pago lo extiende desde ahí.
-    if (args.switchToManual && extendsPeriod) {
-      const current = await this.admin.tenantSubscription.findUnique({
-        where: { tenantId: args.tenantId },
-        select: { billingMode: true },
-      });
-      if (current?.billingMode === 'stripe') await this.setBillingMode(args.tenantId, 'manual');
-    }
 
-    // Cupón de plataforma: valida y calcula el descuento server-side. NO se
-    // confía en `args.discount` cuando hay cupón; el cupón manda. El uso se
-    // incrementa más abajo, tras el guard de dedup (para no consumirlo en un
-    // doble-submit que devuelve el pago existente).
-    // Con cupón, `args.amount` es el PRECIO DE LISTA: se cobra y factura el
-    // neto (lista − descuento). Sin cupón, `args.amount` es lo cobrado y
-    // `args.discount` solo es informativo.
+    // Todo lo que puede rechazar el pago, ANTES de tocar nada (antes «pasar a
+    // pago a mano» cancelaba Stripe y después fallaba el cupón).
+    const pre = await this.admin.tenantSubscription.findUnique({
+      where: { tenantId: args.tenantId },
+      include: {
+        plan: {
+          select: { name: true, priceMonthly: true, priceYearly: true, includedUnits: true },
+        },
+      },
+    });
+    const prePlan = pre
+      ? {
+          name: pre.plan.name,
+          priceMonthly: Number(pre.planPriceMonthly ?? pre.plan.priceMonthly),
+          priceYearly: Number(pre.planPriceYearly ?? pre.plan.priceYearly),
+          includedUnits: pre.plan.includedUnits,
+        }
+      : null;
+    // Decisión 8: sin precio anual (o con cuota por trastero) no hay ciclo anual.
+    if (args.billingCycle === 'yearly' && prePlan && !planSupportsYearly(prePlan)) {
+      throw new BadRequestException({
+        code: 'yearly_not_available',
+        message: 'Este plan no tiene precio anual: la cuota se paga por meses.',
+      });
+    }
+    // Cupón de plataforma: el descuento lo calcula el servidor con el cálculo
+    // único (solo la cuota del plan, por meses). Con cupón, `args.amount` es el
+    // precio de lista y se cobra y factura el neto; sin él, `args.amount` es lo
+    // cobrado y `args.discount` solo informa. El cupón queda asignado a la
+    // suscripción (un canje); el que ya tiene asignado vale aunque esté
+    // desactivado o caducado (decisión 4).
     let couponId: string | null = args.appliedCoupon?.couponId ?? null;
-    let couponPeriods = args.appliedCoupon ? Math.max(1, args.appliedCoupon.periods) : 1;
+    let couponCode: string | null = null;
     let discount = args.appliedCoupon ? args.appliedCoupon.discount : (args.discount ?? null);
     let amount = args.amount;
     if (args.couponCode && !args.appliedCoupon) {
-      const current = await this.admin.tenantSubscription.findUnique({
-        where: { tenantId: args.tenantId },
-        select: { planId: true },
-      });
-      const res = await this.coupons.validateAndComputeDiscount(args.couponCode, args.amount, {
+      if (!extendsPeriod) {
+        throw new BadRequestException({
+          code: 'coupon_not_for_addon',
+          message: 'El cupón solo descuenta la cuota del plan, no los extras.',
+        });
+      }
+      if (!pre || !prePlan) {
+        throw new NotFoundException({
+          code: 'subscription_not_found',
+          message: 'El tenant no tiene una suscripción.',
+        });
+      }
+      const coupon = await this.coupons.resolveRedeemable(args.couponCode, {
         tenantId: args.tenantId,
-        planId: current?.planId ?? null,
-        // Un pago de varios meses con un cupón «primeras N cuotas» solo lleva
-        // descuento en las cuotas que le quedan.
-        months: extendsPeriod ? args.durationMonths : 1,
+        planId: pre.planId,
       });
-      couponId = res.couponId;
-      couponPeriods = res.periods;
-      discount = res.discount;
-      amount = Math.max(0, Math.round((args.amount - res.discount) * 100) / 100);
+      couponId = coupon.id;
+      couponCode = coupon.code;
+      const assignedNow = pre.couponId === coupon.id;
+      const base = pre.status === 'expired' ? new Date() : pre.currentPeriodEnd;
+      const months = assignedNow ? pre.couponMonths : couponDurationMonths(coupon);
+      const startsAt = (assignedNow ? pre.couponStartsAt : null) ?? base;
+      const endsAt = months == null ? null : addMonthsUtc(startsAt, months);
+      const cycle = args.billingCycle ?? effectiveCycle(pre, prePlan);
+      const perCuota = cycle === 'yearly' && args.durationMonths % 12 === 0 ? 12 : 1;
+      const units = await this.admin.tenantSubscriptionAddon.findFirst({
+        where: { tenantId: args.tenantId, suspendedAt: null, addon: { isSystem: true } },
+        select: { quantity: true, priceMonthly: true, addon: { select: { name: true } } },
+      });
+      const pricing = await platformPricing(this.admin);
+      const series = computeChargeSeries(
+        {
+          plan: prePlan,
+          cycle: perCuota === 12 ? 'yearly' : 'monthly',
+          extraUnits: units
+            ? {
+                quantity: units.quantity,
+                // Al precio congelado en la suscripción (decisión 14).
+                unitPrice: Number(pre.extraUnitPrice ?? units.priceMonthly),
+                name: units.addon.name,
+              }
+            : null,
+          coupon: {
+            code: coupon.code,
+            discountType: coupon.discountType === 'fixed' ? 'fixed' : 'percentage',
+            discountValue: Number(coupon.discountValue),
+            monthsLeft: couponMonthsLeftAt(base, endsAt),
+          },
+          pricing,
+        },
+        Math.max(1, Math.floor(args.durationMonths / perCuota)),
+      );
+      // Ya no le quedan meses (p. ej. «un solo uso» ya gastado): mejor avisar
+      // que registrar el pago a precio completo creyendo que lleva descuento.
+      if (series.couponMonthsUsed === 0) {
+        throw new BadRequestException({
+          code: 'coupon_already_used',
+          message: 'Este tenant ya ha gastado los meses de descuento de este cupón.',
+        });
+      }
+      discount = Math.min(series.discount, round2(args.amount));
+      amount = Math.max(0, round2(args.amount - discount));
+    }
+
+    // Cliente de Stripe que paga por transferencia: deja de ser de Stripe (para
+    // que Stripe no lo vuelva a cobrar ni lo deje en impago) y el periodo vuelve
+    // al día desde el que debe; el pago lo extiende desde ahí.
+    if (args.switchToManual && extendsPeriod && pre?.billingMode === 'stripe') {
+      await this.setBillingMode(args.tenantId, 'manual');
     }
     // Solo hace falta para deducir el ciclo de un pago de años enteros.
     const pricing =
@@ -1811,14 +2097,11 @@ export class BillingSaasService {
         });
         if (recent) return { payment: recent, couponAlreadyRecent: true };
       }
-      // El uso del cupón se reserva dentro de la transacción: si se ha agotado
-      // entretanto, el pago no se aplica. Un cupón ya cobrado (SEPA, Redsys) no
-      // se vuelve a validar: solo se anota.
-      if (couponId && !args.appliedCoupon) await this.coupons.incrementUsage(couponId, tx);
-      if (couponId && args.appliedCoupon) {
-        await tx.$executeRaw`
-          UPDATE platform_coupons SET used_count = used_count + 1, updated_at = now()
-          WHERE id = ${couponId}::uuid`;
+      // El canje del cupón se hace dentro de la transacción: si se ha agotado
+      // entretanto, el pago no se aplica. Un cupón ya cobrado (SEPA, Redsys,
+      // por cuotas) ya está asignado: las renovaciones no gastan usos.
+      if (couponCode && !args.appliedCoupon) {
+        await this.coupons.assignToTenant(args.tenantId, couponCode, { tx, source: 'manual' });
       }
 
       // Cobro puntual (add-on) que NO extiende el periodo: registra el pago
@@ -1833,6 +2116,7 @@ export class BillingSaasService {
             status: 'paid',
             amount,
             discount,
+            couponId,
             currency: args.currency,
             planSlug: sub.plan.slug,
             planName: sub.plan.name,
@@ -1889,6 +2173,7 @@ export class BillingSaasService {
           status: 'paid',
           amount,
           discount,
+          couponId,
           currency: args.currency,
           planSlug: sub.plan.slug,
           planName: sub.plan.name,
@@ -1899,6 +2184,15 @@ export class BillingSaasService {
           extendedPeriod: true,
         },
       });
+      // Lo descontado suma al canje y, la primera vez, empiezan a contar sus meses.
+      if (couponId) {
+        await this.coupons.recordApplied(tx, {
+          tenantId: args.tenantId,
+          couponId,
+          discount: Number(discount ?? 0),
+          periodStart: base,
+        });
+      }
       await tx.tenantSubscription.update({
         where: { tenantId: args.tenantId },
         data: {
@@ -1925,18 +2219,7 @@ export class BillingSaasService {
       const startsPaying =
         covered &&
         (sub.tenant.status === 'trial' || sub.status === 'trial' || sub.status === 'expired');
-      if (startsPaying) {
-        await tx.tenantSubscriptionAddon.updateMany({
-          where: {
-            tenantId: args.tenantId,
-            billingMode: { not: 'stripe' },
-            suspendedAt: null,
-            OR: [{ nextChargeAt: null }, { nextChargeAt: { lt: base } }],
-            addon: { isSystem: false },
-          },
-          data: { nextChargeAt: base },
-        });
-      }
+      if (startsPaying) await startAddonCharges(tx, args.tenantId, base);
       // Un pago que cubre el periodo activa el tenant: sale del periodo de
       // prueba (`trial`, ya está pagando) o del dunning (`suspended`, pago
       // regularizado). El filtro por estado no toca `active` ni `cancelled`
@@ -1966,18 +2249,6 @@ export class BillingSaasService {
     // Un doble clic devuelve el pago ya registrado: no se vuelve a anotar nada.
     if (couponAlreadyRecent) return { ...toPaymentDto(payment), deduplicated: true };
 
-    // Un uso por cuota que cubre (para «las primeras N cuotas»).
-    if (couponId) {
-      for (let i = 0; i < couponPeriods; i++) {
-        await this.coupons.recordRedemption({
-          couponId,
-          tenantId: args.tenantId,
-          source: 'manual',
-          paymentId: payment.id,
-          discount: round2((discount ?? 0) / couponPeriods),
-        });
-      }
-    }
     // Una propuesta de cuota con este plan queda aceptada al pagarla.
     if (extendsPeriod) await this.acceptQuoteOffers(args.tenantId);
     // Pagado por otra vía con un adeudo SEPA ya en una remesa sin confirmar: se
@@ -2327,6 +2598,8 @@ export class BillingSaasService {
       extendedPeriod: boolean;
       periodStart: Date | null;
       periodEnd: Date | null;
+      couponId: string | null;
+      discount: unknown;
     },
     now: Date,
   ): Promise<{ periodEnd: Date | null; pastDue: boolean; coupons: number }> {
@@ -2370,25 +2643,10 @@ export class BillingSaasService {
         });
       }
     }
-    // El cupón vuelve a tener ese uso.
-    const redemptions = await tx.platformCouponRedemption.findMany({
-      where: { paymentId: payment.id },
-      select: { id: true, couponId: true },
-    });
-    if (redemptions.length > 0) {
-      await tx.platformCouponRedemption.deleteMany({
-        where: { id: { in: redemptions.map((r) => r.id) } },
-      });
-      // El contador general suma un uso por pago (aunque el pago anote una
-      // redención por cuota): se devuelve uno por cupón, no uno por cuota.
-      for (const couponId of new Set(redemptions.map((r) => r.couponId))) {
-        await tx.$executeRaw`
-            UPDATE platform_coupons
-            SET used_count = GREATEST(0, used_count - 1), updated_at = now()
-            WHERE id = ${couponId}::uuid`;
-      }
-    }
-    return { periodEnd, pastDue, coupons: redemptions.length };
+    // Lo que descontó el cupón sale de su canje (el cupón sigue asignado: el
+    // canje no se deshace por anular un cobro).
+    await this.coupons.reverseApplied(tx, { ...payment, tenantId });
+    return { periodEnd, pastDue, coupons: payment.couponId ? 1 : 0 };
   }
 
   /**
