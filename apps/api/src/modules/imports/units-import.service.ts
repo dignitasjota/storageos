@@ -98,6 +98,8 @@ const UNIT_ALIASES: Record<string, UnitField> = {
   comentarios: 'notes',
   // Solo la superficie (SpaceManager y otros dan los m², no las medidas).
   aream2: 'areaM2',
+  areasqm: 'areaM2',
+  superficiem: 'areaM2',
   area: 'areaM2',
   superficie: 'areaM2',
   superficiem2: 'areaM2',

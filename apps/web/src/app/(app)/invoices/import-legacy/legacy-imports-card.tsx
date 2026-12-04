@@ -36,8 +36,14 @@ export function LegacyImportsCard() {
     try {
       const r = await undo.mutateAsync(id);
       toast.success(
-        `Borrados ${r.removed} saldos${r.kept > 0 ? `; ${r.kept} se quedan porque ya tienen cobros` : ''}${
-          r.creditsReverted > 0 ? `; ${r.creditsReverted} saldos a favor restados` : ''
+        `${r.removed === 1 ? 'Borrado 1 saldo' : `Borrados ${r.removed} saldos`}${
+          r.kept > 0
+            ? `; ${r.kept === 1 ? 'se queda 1 porque ya tiene' : `se quedan ${r.kept} porque ya tienen`} cobros, remesa o avisos`
+            : ''
+        }${
+          r.creditsReverted > 0
+            ? `; ${r.creditsReverted === 1 ? '1 saldo a favor restado' : `${r.creditsReverted} saldos a favor restados`}`
+            : ''
         }.`,
       );
     } catch (err) {

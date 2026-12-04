@@ -645,11 +645,18 @@ export default function InvoiceDetailPage() {
   }
 
   async function handleSend(): Promise<void> {
+    const legacy = i.kind === 'legacy_balance';
     const res = await ask({
-      title: awaitingPayment ? '¿Reenviarle el primer pago?' : '¿Enviar la factura por correo?',
+      title: awaitingPayment
+        ? '¿Reenviarle el primer pago?'
+        : legacy
+          ? '¿Enviar el recibo pendiente por correo?'
+          : '¿Enviar la factura por correo?',
       description: awaitingPayment
         ? 'Le llega lo que tiene que pagar (desglose, fianza, total y plazo), el detalle en PDF sin número y el botón «Pagar ahora». El enlace para pagar del correo anterior deja de valer.'
-        : 'Le llega un correo con el importe y un enlace para descargar el PDF.',
+        : legacy
+          ? 'Le llega «Recibo pendiente del sistema anterior»: lo que queda por pagar de la factura original, el recibo en PDF («Esto no es una factura») y el botón para pagar.'
+          : 'Le llega un correo con el importe y un enlace para descargar el PDF.',
       confirmLabel: 'Enviar',
       // El email del inquilino ya escrito (el de facturación si lo tiene); se puede cambiar.
       input: {
@@ -669,7 +676,9 @@ export default function InvoiceDetailPage() {
       toast.success(
         awaitingPayment
           ? `Primer pago reenviado a ${sent.recipient}.`
-          : `Factura enviada a ${sent.recipient}.`,
+          : legacy
+            ? `Recibo pendiente enviado a ${sent.recipient}.`
+            : `Factura enviada a ${sent.recipient}.`,
       );
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se ha podido enviar.');

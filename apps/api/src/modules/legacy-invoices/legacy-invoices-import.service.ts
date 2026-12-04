@@ -606,14 +606,6 @@ export class LegacyInvoicesImportService {
       }
       seen.add(key);
       const existing = ctx.existing.get(key);
-      if (existing?.hasBalance) {
-        return {
-          status: 'error',
-          errors: [
-            `número: la factura ${number} ya está importada y tiene su saldo pendiente creado; no se puede sustituir`,
-          ],
-        };
-      }
 
       const row: LegacyRowValue = {
         customerId,
@@ -629,7 +621,14 @@ export class LegacyInvoicesImportService {
       };
       return {
         status: existing ? 'duplicate' : 'valid',
-        errors: existing ? ['Ya importada (se sustituiría)', ...notes] : notes,
+        errors: existing
+          ? [
+              existing.hasBalance
+                ? 'Ya importada y con su saldo pendiente creado: no se sustituye'
+                : 'Ya importada (se sustituiría)',
+              ...notes,
+            ]
+          : notes,
         create: async () => {
           const batchId = await ensureBatch();
           return this.prisma.withTenant(async (tx) => {

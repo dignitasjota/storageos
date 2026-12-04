@@ -68,6 +68,10 @@ describe('parseLegacyStatus', () => {
     expect(parseLegacyStatus('impagada')).toBe('pending');
     expect(parseLegacyStatus('Anulada')).toBe('cancelled');
     expect(parseLegacyStatus('cancelled')).toBe('cancelled');
+    // Como los exporta SpaceManager (en inglés).
+    expect(parseLegacyStatus('Outstanding')).toBe('pending');
+    expect(parseLegacyStatus('Part Paid')).toBe('pending');
+    expect(parseLegacyStatus('Voided')).toBe('cancelled');
     expect(parseLegacyStatus('')).toBeNull();
     expect(parseLegacyStatus('quizá')).toBeNull();
   });
