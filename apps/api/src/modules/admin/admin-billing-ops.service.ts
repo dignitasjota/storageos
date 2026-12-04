@@ -115,6 +115,7 @@ export class AdminBillingOpsService {
 
   /** Extras que se cobran aparte (pago manual), con su propia fecha. */
   private addonChargesOf(due: SubscriptionDue): AdminScheduledChargeDto[] {
+    // También los suspendidos o cancelados con deuda: se ve y se cobra lo que deben.
     return due.addons
       .filter((a) => a.nextChargeAt)
       .map((a) => ({
@@ -1063,7 +1064,8 @@ export class AdminBillingOpsService {
       }
       if (due.charging) {
         for (const a of due.addons) {
-          if (a.monthly <= 0) continue;
+          // Suspendido o cancelado: debe lo que debía, pero no tiene más cobros.
+          if (a.monthly <= 0 || a.frozen) continue;
           const start = a.overdue
             ? addMonthsUtc(a.overdue.since, a.overdue.periods)
             : a.nextChargeAt;

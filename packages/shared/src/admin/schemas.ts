@@ -1200,6 +1200,18 @@ export const AssignAddonSchema = z.object({
 });
 export type AssignAddonInput = z.infer<typeof AssignAddonSchema>;
 
+/** Quitar un extra del tenant (super admin). */
+export const RemoveTenantAddonQuerySchema = z.object({
+  /**
+   * Condonar lo que debe de este extra. Sin esto, un extra con meses sin
+   * pagar no se borra: queda «cancelado con deuda» hasta que se cobre.
+   */
+  forgiveDebt: z
+    .union([z.literal('true'), z.literal('false'), z.boolean()])
+    .optional()
+    .transform((v) => v === true || v === 'true'),
+});
+
 /** El tenant contrata un add-on por self-service (quantity opcional). */
 export const SelfAssignAddonSchema = z.object({
   addonId: z.string().uuid(),

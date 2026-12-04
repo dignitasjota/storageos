@@ -27,6 +27,9 @@ export class ExtraUnitsCron {
       if (!(await claimDailyCronRun(this.admin, 'extra-units.daily'))) return;
       const changed = await this.addons.syncAllExtraUnits();
       if (changed) this.logger.log(`[basic] trasteros de más fijados en ${changed} cuentas`);
+      // Extras cancelados cuya deuda ya se pagó (p. ej. por cuotas): fuera.
+      const purged = await this.addons.purgeSettledCancelledAddons();
+      if (purged) this.logger.log(`[extras] ${purged} extras cancelados ya pagados, quitados`);
     } catch (err) {
       this.logger.error(`[basic] trasteros de más: ${String(err)}`);
     }

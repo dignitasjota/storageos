@@ -258,11 +258,28 @@ export class BillingSaasController {
 
   @Post('addons')
   @HttpCode(HttpStatus.OK)
-  contractAddon(
+  async contractAddon(
     @CurrentUser() user: AuthenticatedUser,
     @Body() body: SelfAssignAddonDto,
+    @Req() req: Request,
   ): Promise<TenantSelfAddonsDto> {
-    return this.addons_.selfAssign(user.tenantId, body.addonId, body.quantity);
+    const view = await this.addons_.selfAssign(user.tenantId, body.addonId, body.quantity);
+    // Constancia de quién contrató qué (como al cancelar o probar uno).
+    const meta = extractMeta(req);
+    const row = view.summary.addons.find((a) => a.addonId === body.addonId);
+    await this.audit
+      .write({
+        tenantId: user.tenantId,
+        userId: user.sub,
+        action: 'saas_billing.addon_assigned',
+        entityType: 'TenantSubscriptionAddon',
+        entityId: row?.id ?? body.addonId,
+        changes: { addonName: row?.name ?? null, quantity: body.quantity ?? 1 },
+        ipAddress: meta.ipAddress ?? null,
+        userAgent: meta.userAgent ?? null,
+      })
+      .catch(() => undefined);
+    return view;
   }
 
   /**

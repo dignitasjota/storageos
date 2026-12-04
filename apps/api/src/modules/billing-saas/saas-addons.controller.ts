@@ -7,11 +7,13 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
 import {
   AssignAddonSchema,
+  RemoveTenantAddonQuerySchema,
   SetAddonBillingModeSchema,
   StartAddonTrialSchema,
   UpsertSaasAddonSchema,
@@ -37,8 +39,39 @@ import type { Request } from 'express';
 
 class UpsertSaasAddonDto extends createZodDto(UpsertSaasAddonSchema) {}
 class AssignAddonDto extends createZodDto(AssignAddonSchema) {}
+class RemoveTenantAddonQueryDto extends createZodDto(RemoveTenantAddonQuerySchema) {}
 class SetAddonBillingModeDto extends createZodDto(SetAddonBillingModeSchema) {}
 class StartAddonTrialDto extends createZodDto(StartAddonTrialSchema) {}
+
+const AUDITED_FIELDS = [
+  'slug',
+  'name',
+  'description',
+  'priceMonthly',
+  'feature',
+  'grantsUnits',
+  'grantsFacilities',
+  'grantsUsers',
+  'grantsAiQueries',
+  'priceTiers',
+  'planSlugs',
+  'maxQuantity',
+  'isActive',
+] as const;
+
+/** Campos del extra que han cambiado: `{campo: {from, to}}`. */
+function catalogDiff(
+  before: SaasAddonDto | null,
+  after: SaasAddonDto,
+): Record<string, { from: unknown; to: unknown }> {
+  const out: Record<string, { from: unknown; to: unknown }> = {};
+  for (const k of AUDITED_FIELDS) {
+    const from = before ? before[k] : null;
+    const to = after[k];
+    if (JSON.stringify(from ?? null) !== JSON.stringify(to ?? null)) out[k] = { from, to };
+  }
+  return out;
+}
 
 /** Extrae IP + user-agent del request para dejar rastro en la auditoría. */
 function extractMeta(req: Request): { ipAddress: string | null; userAgent: string | null } {
@@ -99,13 +132,15 @@ export class SaasAddonsController {
     @Body() body: UpsertSaasAddonDto,
     @Req() req: Request,
   ): Promise<SaasAddonDto> {
+    const before = (await this.service.listCatalog()).find((a) => a.id === id) ?? null;
     const updated = await this.service.updateAddon(id, body, admin.sub);
     await this.audit.record({
       superAdminId: admin.sub,
       action: 'admin.saas_addon.updated',
       targetType: 'saas_addon',
       targetId: id,
-      changes: { slug: updated.slug, name: updated.name, priceMonthly: updated.priceMonthly },
+      // Lo que cambió, con su valor anterior (activo, capacidad, planes, tramos…).
+      changes: { slug: updated.slug, name: updated.name, changed: catalogDiff(before, updated) },
       ...extractMeta(req),
     });
     return updated;
@@ -148,17 +183,26 @@ export class SaasAddonsController {
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
     @Param('id', new ParseUUIDPipe()) id: string,
     @Param('assignmentId', new ParseUUIDPipe()) assignmentId: string,
+    @Query() query: RemoveTenantAddonQueryDto,
     @Req() req: Request,
   ): Promise<TenantBillingSummaryDto> {
     const addonName = await this.service.assignmentName(id, assignmentId);
-    const summary = await this.service.remove(id, assignmentId);
+    const forgiveDebt = query.forgiveDebt === true;
+    const summary = await this.service.remove(id, assignmentId, { forgiveDebt });
+    // Con meses sin pagar no se borra: queda cancelado con su deuda.
+    const kept = summary.addons.find((a) => a.id === assignmentId);
     await this.audit.record({
       superAdminId: admin.sub,
-      action: 'admin.saas_addon.removed',
+      action: kept ? 'admin.saas_addon.cancelled_with_debt' : 'admin.saas_addon.removed',
       targetType: 'tenant',
       targetId: id,
       targetTenantId: id,
-      changes: { assignmentId, addonName },
+      changes: {
+        assignmentId,
+        addonName,
+        ...(forgiveDebt ? { forgiveDebt: true } : {}),
+        ...(kept ? { pendingAmount: kept.pendingAmount ?? 0 } : {}),
+      },
       ...extractMeta(req),
     });
     return summary;
