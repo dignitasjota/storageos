@@ -1213,7 +1213,8 @@ export class AdminTodayService {
     if (row.addon.isSystem) {
       throw new BadRequestException({
         code: 'addon_managed_by_platform',
-        message: 'Los trasteros de más se cobran con la cuota, no aparte.',
+        message:
+          'Los extras de la plataforma (trasteros de más, tramo de domiciliaciones SEPA) se cobran con la cuota, no aparte.',
       });
     }
     // Suspendido o cancelado con meses sin pagar: se cobra lo que debía

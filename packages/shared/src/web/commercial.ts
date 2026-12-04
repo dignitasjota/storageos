@@ -1,5 +1,7 @@
 import { DEFAULT_SAAS_ADDONS, type DefaultAddon } from '../admin/default-addons';
 
+import type { SepaTiersCatalogDto } from '../admin/sepa-mandate-tiers';
+
 /**
  * Textos comerciales de la web de TrasterOS que dependen de datos reales:
  * qué complementos (add-ons) existen y cuántos locales admite cada plan.
@@ -24,6 +26,8 @@ export interface CommercialExtra {
 export interface PublicAddonCatalogDto {
   pricesIncludeVat: boolean;
   addons: DefaultAddon[];
+  /** Tramos de la domiciliación SEPA por clientes domiciliados (con sus notas). */
+  sepaTiers?: SepaTiersCatalogDto;
 }
 
 /**

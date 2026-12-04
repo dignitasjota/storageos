@@ -23,6 +23,8 @@ export interface PriceChangeNoticeInput {
 export interface PriceChangeCancelledInput {
   tenantName: string;
   kind: 'plan' | 'addon';
+  /** Qué se anula, si no es un plan ni un extra (p. ej. los tramos de la domiciliación). */
+  custom?: string;
   itemName: string;
   effectiveDate: Date;
   link: string;
@@ -93,7 +95,8 @@ export function priceChangeCancelledMessage(m: PriceChangeCancelledInput): {
   html: string;
   text: string;
 } {
-  const what = m.kind === 'plan' ? `el plan ${m.itemName}` : `el extra «${m.itemName}»`;
+  const what =
+    m.custom ?? (m.kind === 'plan' ? `el plan ${m.itemName}` : `el extra «${m.itemName}»`);
   const date = formatDateLong(m.effectiveDate);
   return {
     subject: `Anulado el cambio de precio del ${date}`,

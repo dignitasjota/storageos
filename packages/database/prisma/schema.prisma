@@ -1400,6 +1400,16 @@ model TenantSubscription {
   /// Bajada de plan programada al final del periodo pagado (decisión M6). Hasta
   /// `scheduledPlanAt` conserva su plan; las cuotas desde esa fecha ya se
   /// calculan con el plan nuevo. Cambiar `planId` por otra vía lo borra (disparador).
+  /// Desde cuándo se le aplican los tramos de domiciliaciones SEPA (null = aún
+  /// no: cuenta anterior al cambio, con su precio congelado).
+  sepaTiersSince           DateTime? @default(now()) @map("sepa_tiers_since") @db.Timestamptz(6)
+  /// Tramos congelados al empezar a aplicarlos.
+  sepaTierBands            Json?     @map("sepa_tier_bands")
+  /// Último recuento de domiciliaciones SEPA activas.
+  sepaMandatesCount        Int?      @map("sepa_mandates_count")
+  sepaMandatesCountedAt    DateTime? @map("sepa_mandates_counted_at") @db.Timestamptz(6)
+  /// Avisos de tramo ya enviados (`grupo:hasta` o `grupo:over`).
+  sepaTierNotices          String[]  @default([]) @map("sepa_tier_notices")
   scheduledPlanId          String?   @map("scheduled_plan_id") @db.Uuid
   scheduledBillingCycle    String?   @map("scheduled_billing_cycle")
   scheduledPlanAt          DateTime? @map("scheduled_plan_at") @db.Timestamptz(6)
@@ -7061,7 +7071,7 @@ model CatalogPriceHistory {
 /// cambio programado por plan o extra (índice parcial en SQL).
 model PlatformPriceChange {
   id                  String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
-  /// `plan` o `addon`.
+  /// `plan`, `addon` o `sepa_tiers` (empezar a aplicar los tramos de domiciliaciones).
   kind                String
   itemId              String    @map("item_id") @db.Uuid
   itemName            String    @map("item_name")
@@ -7069,6 +7079,8 @@ model PlatformPriceChange {
   newPriceYearly      Decimal?  @map("new_price_yearly") @db.Decimal(10, 2)
   stripePriceId       String?   @map("stripe_price_id")
   stripePriceIdYearly String?   @map("stripe_price_id_yearly")
+  /// Cambio `sepa_tiers`: los tramos que se aplicarán.
+  sepaBands           Json?     @map("sepa_bands")
   effectiveDate       DateTime  @map("effective_date") @db.Date
   /// `scheduled` · `applied` · `cancelled`.
   status              String    @default("scheduled")
@@ -8870,6 +8882,8 @@ model SubscriptionAddon {
   stripeProductId  String?  @map("stripe_product_id")
   /// Precio por tramos de cantidad: [{ minQuantity, unitPrice }]; null = precio único.
   priceTiers       Json?    @map("price_tiers")
+  /// Tramos de importe fijo (domiciliaciones SEPA): `{ addonPlans, includedPlans }`.
+  amountBands      Json?    @map("amount_bands")
   /// Planes en los que se puede tener (slugs); vacío = en cualquiera.
   planSlugs        String[] @default([]) @map("plan_slugs")
   /// Cantidad máxima por cliente (null = sin tope).

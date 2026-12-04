@@ -19,7 +19,7 @@
  * escribir en tablas globales (subscription_plans, super_admins).
  */
 import { hash as argonHash } from '@node-rs/argon2';
-import { type Prisma, PrismaClient } from '@storageos/database';
+import { Prisma, PrismaClient } from '@storageos/database';
 import {
   DEFAULT_INVOICE_SERIES,
   DEFAULT_SAAS_ADDONS,
@@ -135,8 +135,17 @@ async function main(): Promise<void> {
           planSlugs: a.planSlugs ?? [],
           maxQuantity: a.maxQuantity ?? null,
           isSystem: a.isSystem ?? false,
+          ...(a.amountBands ? { amountBands: a.amountBands } : {}),
         },
       });
+      // Tramos de importe fijo (domiciliaciones SEPA): solo si aún no tiene
+      // (no se pisan los editados en el panel).
+      if (a.amountBands) {
+        await prisma.subscriptionAddon.updateMany({
+          where: { slug: a.slug, amountBands: { equals: Prisma.DbNull } },
+          data: { amountBands: a.amountBands },
+        });
+      }
     }
     console.info(`[bootstrap] add-ons OK: ${DEFAULT_SAAS_ADDONS.length}`);
 

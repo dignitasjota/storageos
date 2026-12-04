@@ -257,6 +257,7 @@ async function seedAddons() {
     planSlugs?: string[];
     maxQuantity?: number;
     isSystem?: boolean;
+    amountBands?: unknown;
   }[] = [
     {
       slug: 'addon-extra-units',
@@ -288,6 +289,25 @@ async function seedAddons() {
       name: 'Domiciliación SEPA / GoCardless',
       priceMonthly: 9,
       feature: 'sepa',
+    },
+    {
+      // Suplemento por tramos de clientes domiciliados (ver DEFAULT_SEPA_MANDATE_BANDS en shared).
+      slug: 'addon-sepa-mandates',
+      name: 'Domiciliaciones adicionales',
+      priceMonthly: 0,
+      feature: null,
+      isSystem: true,
+      amountBands: {
+        addonPlans: [
+          { upTo: 150, amount: 0 },
+          { upTo: 200, amount: 6 },
+        ],
+        includedPlans: [
+          { upTo: 500, amount: 0 },
+          { upTo: 1000, amount: 15 },
+          { upTo: 1500, amount: 25 },
+        ],
+      },
     },
     {
       slug: 'addon-bank-reconciliation',
@@ -347,6 +367,7 @@ async function seedAddons() {
         planSlugs: a.planSlugs ?? [],
         maxQuantity: a.maxQuantity ?? null,
         isSystem: a.isSystem ?? false,
+        ...(a.amountBands ? { amountBands: a.amountBands as Prisma.InputJsonValue } : {}),
       },
     });
   }

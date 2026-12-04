@@ -1,4 +1,4 @@
-import { computeSubscriptionCharge, monthlyNetOf } from '@storageos/shared';
+import { computeSubscriptionCharge, EXTRA_UNITS_ADDON_SLUG, monthlyNetOf } from '@storageos/shared';
 
 import {
   couponEndsAt,
@@ -347,7 +347,7 @@ export async function loadMrrContext(
         tenantId: true,
         priceMonthly: true,
         quantity: true,
-        addon: { select: { isSystem: true } },
+        addon: { select: { isSystem: true, slug: true } },
       },
     }),
     admin.tenantSubscription.findMany({
@@ -384,7 +384,8 @@ export async function loadMrrContext(
       a.tenantId,
       (addonsByTenant.get(a.tenantId) ?? 0) + Number(a.priceMonthly) * a.quantity,
     );
-    if (a.addon.isSystem) {
+    // Solo los trasteros de más llevan el precio congelado y el cupón del plan.
+    if (a.addon.isSystem && a.addon.slug === EXTRA_UNITS_ADDON_SLUG) {
       unitsByTenant.set(a.tenantId, { quantity: a.quantity, unitPrice: Number(a.priceMonthly) });
     }
   }

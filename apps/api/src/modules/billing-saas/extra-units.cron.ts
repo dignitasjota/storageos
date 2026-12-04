@@ -5,10 +5,11 @@ import { claimDailyCronRun } from '../../common/cron-claim';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { SaasAddonsService } from './saas-addons.service';
+import { SepaMandateTiersService } from './sepa-mandate-tiers.service';
 
 /**
  * Cada mañana, antes de preparar remesas y cobros: pone al día los trasteros de
- * más de todas las cuentas por trastero (con Stripe, es lo que cobra la próxima
+ * más de todas las cuentas por trastero y el tramo de domiciliaciones SEPA (con Stripe, es lo que cobra la próxima
  * factura; la remesa SEPA y Redsys los vuelven a contar justo antes de cobrar).
  * Corre en el API (ligero) y se reserva para que con varias réplicas no se repita.
  */
@@ -19,6 +20,7 @@ export class ExtraUnitsCron {
   constructor(
     private readonly addons: SaasAddonsService,
     private readonly admin: PrismaAdminService,
+    private readonly sepaTiers: SepaMandateTiersService,
   ) {}
 
   @Cron('15 6 * * *', { name: 'extra-units.daily', timeZone: 'Europe/Madrid' })
@@ -27,6 +29,9 @@ export class ExtraUnitsCron {
       if (!(await claimDailyCronRun(this.admin, 'extra-units.daily'))) return;
       const changed = await this.addons.syncAllExtraUnits();
       if (changed) this.logger.log(`[basic] trasteros de más fijados en ${changed} cuentas`);
+      // Tramos de la domiciliación SEPA (clientes domiciliados) y su aviso al 90 %.
+      const sepa = await this.sepaTiers.syncAll();
+      if (sepa) this.logger.log(`[sepa] tramo de domiciliaciones puesto al día en ${sepa} cuentas`);
       // Extras cancelados cuya deuda ya se pagó (p. ej. por cuotas): fuera.
       const purged = await this.addons.purgeSettledCancelledAddons();
       if (purged) this.logger.log(`[extras] ${purged} extras cancelados ya pagados, quitados`);

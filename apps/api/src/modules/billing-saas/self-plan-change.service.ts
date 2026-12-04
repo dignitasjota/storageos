@@ -27,6 +27,7 @@ import { billableUnits } from './billable-units';
 import { BillingSaasService } from './billing-saas.service';
 import { computeSubscriptionDue, type SubscriptionDueInput } from './platform-due';
 import { addonFitsPlan } from './saas-addons.service';
+import { SepaMandateTiersService } from './sepa-mandate-tiers.service';
 import {
   DUE_SUBSCRIPTION_INCLUDE,
   currentDueInputOf,
@@ -93,6 +94,7 @@ export class SelfPlanChangeService {
     private readonly admin: PrismaAdminService,
     private readonly billing: BillingSaasService,
     private readonly audit: AuditService,
+    private readonly sepaTiers: SepaMandateTiersService,
   ) {}
 
   /** Vista previa del cambio (también para quien paga por Stripe, sin aplicar). */
@@ -668,9 +670,31 @@ export class SelfPlanChangeService {
       // Trasteros de más con el plan nuevo (plan por trastero).
       const units = plan.includedUnits != null ? await billableUnits(this.admin, tenantId) : 0;
       const extra = extraUnitsFor(units, plan.includedUnits);
-      const systemName = currentInput.addons.find((a) => a.isSystem)?.name;
+      const systemName = currentInput.addons.find(
+        (a) => a.isSystem && a.extraUnits !== false,
+      )?.name;
+      // Tramo de domiciliaciones SEPA con el plan nuevo (se aplica desde el cambio).
+      const keepsSepaAddon = owned.some((a) => a.addon.feature === 'sepa' && !goneIds.has(a.id));
+      const sepaAmount = await this.sepaTiers
+        .supplementForPlan(tenantId, [...newFeatures], keepsSepaAddon)
+        .catch(() => 0);
       nextInput.addons = [
         ...currentInput.addons.filter((a) => !a.isSystem && !goneIds.has(a.id)),
+        ...(sepaAmount > 0
+          ? [
+              {
+                id: 'sepa-mandates',
+                name: 'Domiciliaciones adicionales',
+                priceMonthly: sepaAmount,
+                quantity: 1,
+                billingMode: 'manual',
+                nextChargeAt: null,
+                suspendedAt: null,
+                isSystem: true,
+                extraUnits: false,
+              },
+            ]
+          : []),
         ...(extra > 0
           ? [
               {

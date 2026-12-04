@@ -1,7 +1,9 @@
 import {
+  EXTRA_UNITS_ADDON_SLUG,
   expandIncludedFeatures,
   isSepaMandateExpired,
   resolvePlanFeatures,
+  SEPA_MANDATES_ADDON_SLUG,
 } from '@storageos/shared';
 
 import { computeSubscriptionDue, currentRedsysAttempts, type DueCouponInput } from './platform-due';
@@ -47,7 +49,9 @@ export const DUE_SUBSCRIPTION_INCLUDE = {
           suspendedAt: true,
           cancelledAt: true,
           cancelAt: true,
-          addon: { select: { name: true, isSystem: true, feature: true, planSlugs: true } },
+          addon: {
+            select: { name: true, slug: true, isSystem: true, feature: true, planSlugs: true },
+          },
         },
       },
     },
@@ -254,9 +258,12 @@ function withScheduledPlan(
   const kept = new Set(
     row.tenant.subscriptionAddons
       .filter((a) =>
-        a.addon.isSystem
-          ? plan.includedUnits != null
-          : !(a.addon.feature && features.has(a.addon.feature)) && fits(a.addon.planSlugs),
+        a.addon.slug === SEPA_MANDATES_ADDON_SLUG
+          ? // El tramo de domiciliaciones se vuelve a contar con el plan nuevo antes de cobrar.
+            true
+          : a.addon.isSystem
+            ? plan.includedUnits != null
+            : !(a.addon.feature && features.has(a.addon.feature)) && fits(a.addon.planSlugs),
       )
       .map((a) => a.id),
   );
@@ -312,7 +319,9 @@ export function currentDueInputOf(row: DueSubscriptionRow, ctx: DueContext): Sub
       name: a.addon.name,
       // Trasteros de más: al precio congelado en la suscripción (decisión 14).
       priceMonthly:
-        a.addon.isSystem && row.extraUnitPrice != null ? row.extraUnitPrice : a.priceMonthly,
+        a.addon.slug === EXTRA_UNITS_ADDON_SLUG && row.extraUnitPrice != null
+          ? row.extraUnitPrice
+          : a.priceMonthly,
       quantity: a.quantity,
       billingMode: a.billingMode,
       nextChargeAt: a.nextChargeAt,
@@ -320,6 +329,7 @@ export function currentDueInputOf(row: DueSubscriptionRow, ctx: DueContext): Sub
       cancelledAt: a.cancelledAt,
       cancelAt: a.cancelAt,
       isSystem: a.addon.isSystem,
+      extraUnits: a.addon.slug === EXTRA_UNITS_ADDON_SLUG,
     })),
     coupon: assignedCouponOf(row),
     sepa: ctx.sepa.has(row.tenantId)

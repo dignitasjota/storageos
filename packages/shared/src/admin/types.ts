@@ -16,6 +16,7 @@ import type {
 } from './metrics-insights';
 import type { ScheduledPlanChangeDto } from './price-changes';
 import type { SaasCancelRequestDto } from './saas-cancel-request';
+import type { SepaMandateBands, SepaMandateTierStatusDto } from './sepa-mandate-tiers';
 import type { SupportTicketWatcherDto } from './support';
 import type { EmailDnsRecordDto } from '../email-domains';
 import type { TenantFeature } from '../features';
@@ -1596,6 +1597,11 @@ export interface SaasAddonDto {
   maxQuantity: number | null;
   /** De la plataforma: no se contrata ni se quita a mano. */
   isSystem: boolean;
+  /**
+   * Tramos de importe fijo (extra interno «Domiciliaciones adicionales»: el
+   * suplemento por clientes domiciliados). null en los demás.
+   */
+  amountBands?: SepaMandateBands | null;
   /** Tenants que lo tienen contratado (activo o suspendido). */
   tenantCount: number;
 }
@@ -1684,6 +1690,11 @@ export interface TenantBillingSummaryDto {
   totalMonthly?: number;
   /** Lo que se cobra al mes con el cupón (con IVA si los precios son «+IVA»). */
   totalMonthlyToCharge?: number;
+  /**
+   * Domiciliaciones SEPA (clientes domiciliados) y su tramo, si tiene SEPA (por
+   * el plan o con el extra). null si no la tiene.
+   */
+  sepaMandates?: SepaMandateTierStatusDto | null;
 }
 
 /** Límites efectivos del tenant (plan + add-ons de capacidad; null = ilimitado) con el uso actual. */
@@ -1716,6 +1727,25 @@ export interface TenantSelfAddonsDto {
   canContract?: boolean;
   /** Cómo pagar lo que deba de un extra que se cobra aparte. */
   addonPayment?: AddonPaymentOptionsDto;
+  /**
+   * Para contratar el extra «Domiciliación SEPA»: los tramos y cuántos
+   * clientes domiciliados tiene ahora y en qué tramo caería.
+   */
+  sepaContract?: SepaContractPreviewDto | null;
+}
+
+/** Lo que vería al contratar la domiciliación SEPA (o al asignársela). */
+export interface SepaContractPreviewDto {
+  /** Clientes domiciliados (mandatos activos) que tiene ahora. */
+  count: number;
+  /** «9 €/mes» o «15 €/mes»: lo que pagaría por el extra con ese número. */
+  priceText: string;
+  /** «42 clientes domiciliados · tramo hasta 150 · próximo cambio a partir de 151». */
+  summary: string;
+  /** Nota de los tramos (la del asterisco). */
+  note: string;
+  /** Se le aplicarán los tramos (cuenta nueva o ya con ellos). */
+  applies: boolean;
 }
 
 /** Un add-on cuyo cobro manual toca (bandeja «Hoy» del super admin). */
@@ -3122,6 +3152,11 @@ export interface AdminQuoteDto {
   couponAssigned: boolean;
   /** Trasteros con los que se calcula un plan por trastero (null = no aplica). */
   units: number | null;
+  /**
+   * Domiciliaciones SEPA con las que se calcula el tramo (null si el plan no
+   * tiene SEPA ni se ha elegido el extra) y el texto del tramo.
+   */
+  sepaMandates?: { count: number; amount: number; summary: string; note: string } | null;
   /** Avisos (no impiden enviarla): el tenant no cabe en el plan, etc. */
   warnings: string[];
 }

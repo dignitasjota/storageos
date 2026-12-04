@@ -113,6 +113,11 @@ describe('SaasAddonsService.syncExtraUnits con Stripe', () => {
       gateway,
       {} as CatalogPriceHistoryService,
       { emit: jest.fn() } as never,
+      {
+        sync: jest.fn().mockResolvedValue(false),
+        status: jest.fn().mockResolvedValue(null),
+        startApplying: jest.fn(),
+      } as never,
     );
     return { service, stripe, admin };
   }
