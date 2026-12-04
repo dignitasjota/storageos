@@ -1027,6 +1027,11 @@ export class CustomerEmailsService {
         dueDate: true,
         paidAt: true,
         contractId: true,
+        kind: true,
+        amountPaid: true,
+        legacyNumber: true,
+        legacyIssueDate: true,
+        legacySource: true,
         bundledReceipts: {
           where: { status: { in: ['issued', 'overdue'] }, deletedAt: null },
           select: { invoiceNumber: true, total: true, amountPaid: true },
@@ -1081,16 +1086,29 @@ export class CustomerEmailsService {
         brandColor: tenant.portalBrandColor,
         portalUrl: tenantPortalLoginUrl(this.config.get('WEB_BASE_URL', { infer: true }), tenant),
       },
-      {
-        kind: 'invoice_copy',
-        invoiceNumber: inv.invoiceNumber,
-        total: Number(inv.total) - Number(inv.withholdingAmount),
-        dueDate: pending ? inv.dueDate : null,
-        paidAt: paid ? (inv.paidAt ?? null) : null,
-        payment: pending ? await this.paymentHint(args.tenantId, inv.customerId) : null,
-        pdfUrl: this.pdfUrl(args.tenantId, invoiceId),
-        deposit: pending ? bundledDeposit(inv.bundledReceipts) : null,
-      },
+      inv.kind === 'legacy_balance'
+        ? {
+            // Saldo del sistema anterior: recibo de lo pendiente, no una factura.
+            kind: 'legacy_balance_copy',
+            legacyNumber: inv.legacyNumber,
+            source: inv.legacySource,
+            legacyIssueDate: inv.legacyIssueDate,
+            pending: pending ? Math.max(0, Number(inv.total) - Number(inv.amountPaid)) : 0,
+            dueDate: pending ? inv.dueDate : null,
+            paidAt: paid ? (inv.paidAt ?? null) : null,
+            payment: pending ? await this.legacyPaymentHint(args.tenantId, inv.customerId) : null,
+            pdfUrl: this.pdfUrl(args.tenantId, invoiceId),
+          }
+        : {
+            kind: 'invoice_copy',
+            invoiceNumber: inv.invoiceNumber,
+            total: Number(inv.total) - Number(inv.withholdingAmount),
+            dueDate: pending ? inv.dueDate : null,
+            paidAt: paid ? (inv.paidAt ?? null) : null,
+            payment: pending ? await this.paymentHint(args.tenantId, inv.customerId) : null,
+            pdfUrl: this.pdfUrl(args.tenantId, invoiceId),
+            deposit: pending ? bundledDeposit(inv.bundledReceipts) : null,
+          },
     );
     const comm = await this.communications.enqueue({
       tenantId: args.tenantId,
@@ -1102,7 +1120,7 @@ export class CustomerEmailsService {
       customerId: inv.customerId,
       invoiceId,
       ...(inv.contractId ? { contractId: inv.contractId } : {}),
-      source: 'invoice.sent',
+      source: inv.kind === 'legacy_balance' ? 'legacy_balance.sent' : 'invoice.sent',
     });
     return { communicationId: comm.id, recipient: email };
   }
@@ -1143,6 +1161,24 @@ export class CustomerEmailsService {
    */
   private paymentHint(tenantId: string, customerId: string): Promise<InvoicePaymentHint> {
     return loadInvoicePaymentHint(this.admin, tenantId, customerId);
+  }
+
+  /**
+   * Forma de pago de un saldo anterior: nace sin cobros automáticos, así que no
+   * se promete un cargo en la tarjeta; sí la remesa SEPA (los saldos se
+   * domicilian) o pagar desde el área de clientes / por transferencia.
+   */
+  private async legacyPaymentHint(
+    tenantId: string,
+    customerId: string,
+  ): Promise<InvoicePaymentHint> {
+    const hint = await this.paymentHint(tenantId, customerId);
+    if (hint.via !== 'auto_card' && hint.via !== 'auto_debit') return hint;
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { transferIban: true },
+    });
+    return { via: 'manual', transferIban: tenant?.transferIban ?? null };
   }
 
   /** Descarga de la factura sin iniciar sesión (enlace firmado). */

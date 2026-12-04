@@ -247,7 +247,7 @@ describe('Histórico de facturación de otro programa (e2e)', () => {
     const row = await admin.legacyInvoice.findFirstOrThrow({
       where: { tenantId: owner.tenantId, number: 'B-1' },
     });
-    expect(row).toMatchObject({ concept: '*** ANONIMIZADO ***', unitLabel: null });
+    expect(row).toMatchObject({ concept: null, unitLabel: null });
     expect(Number(row.total)).toBe(30);
   });
 

@@ -2632,7 +2632,7 @@ export class AdminTenantsService {
       // importes; el concepto y el trastero tal como venían, no.
       await tx.legacyInvoice.updateMany({
         where: { tenantId },
-        data: { concept: ANON, unitLabel: null },
+        data: { concept: null, unitLabel: null },
       });
       await tx.customerFollowup.updateMany({
         where: { tenantId },

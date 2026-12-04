@@ -7,6 +7,7 @@ import {
   type WithholdingsDto,
 } from '@storageos/shared';
 
+import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { rectifiedStatusLabel } from '../billing/rectified-status';
 import { PrismaService } from '../database/prisma.service';
 
@@ -493,7 +494,9 @@ export class FiscalService {
             methodType: 'cash',
             status: { in: ['succeeded', 'partially_refunded', 'refunded'] },
             paidAt: { gte: from, lt: new Date(Date.UTC(year + 1, 0, 1)) },
-            invoice: { kind: 'invoice', ownerId, deletedAt: null },
+            // También lo cobrado en efectivo de los saldos anteriores: cuenta en el
+            // año en que se cobra (pendiente de confirmar con la asesoría).
+            invoice: { kind: RECEIVABLE_KIND, ownerId, deletedAt: null },
           },
           select: {
             amount: true,

@@ -556,7 +556,7 @@ export class RgpdService {
       // importes; el concepto y el trastero tal como venían, no.
       await tx.legacyInvoice.updateMany({
         where: { customerId },
-        data: { concept: ANON, unitLabel: null },
+        data: { concept: null, unitLabel: null },
       });
       // Las personas autorizadas son datos de terceros: se borran.
       await tx.customerAuthorizedPerson.deleteMany({ where: { customerId } });

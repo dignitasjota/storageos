@@ -19,7 +19,9 @@ const FIRST = 6;
 
 /**
  * Las facturas del programa que usaba el negocio antes (histórico importado),
- * en solo lectura. Si no tiene ninguna, no se enseña.
+ * en solo lectura. Las anuladas no se enseñan; las pendientes remiten a «Tus
+ * facturas» (la deuda la lleva el saldo anterior, para no enseñarla dos veces).
+ * Si no tiene ninguna, no se enseña.
  */
 export function LegacyInvoicesCard({ session }: { session: PortalSessionDto }) {
   const t = useTranslations('portal.consume.legacyInvoices');
@@ -81,6 +83,9 @@ export function LegacyInvoicesCard({ session }: { session: PortalSessionDto }) {
                   <p className="text-xs text-muted-foreground">
                     {t('dueOn', { date: date(i.dueDate) })}
                   </p>
+                )}
+                {i.status === 'pending' && (
+                  <p className="text-xs text-amber-700 dark:text-amber-300">{t('pendingNote')}</p>
                 )}
               </div>
               <div className="flex shrink-0 flex-col items-end gap-1">

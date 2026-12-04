@@ -775,6 +775,7 @@
         "number": "Invoice {number}",
         "paidOn": "paid on {date}",
         "dueOn": "due on {date}",
+        "pendingNote": "Anything still owed on this invoice is shown above, in your invoices: pay it from there.",
         "status": {
           "paid": "Paid",
           "pending": "Unpaid",

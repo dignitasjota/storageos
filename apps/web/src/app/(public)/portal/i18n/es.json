@@ -775,6 +775,7 @@
         "number": "Factura {number}",
         "paidOn": "pagada el {date}",
         "dueOn": "vencía el {date}",
+        "pendingNote": "Lo que quede por pagar de esta factura está arriba, en tus facturas: págalo desde allí.",
         "status": {
           "paid": "Pagada",
           "pending": "Pendiente",

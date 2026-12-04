@@ -204,11 +204,21 @@ export const CASH_METHOD_WHERE = {
   notIn: [...NON_CASH_PAYMENT_METHODS, 'deposit' as const],
 };
 
-export function collectedWhere(scope: AnalyticsScope, from: Date, to: Date) {
+/**
+ * Lo cobrado incluye lo cobrado de los saldos anteriores (deuda del sistema
+ * anterior que se cobra aquí: es dinero que entra), aunque no sume a lo
+ * facturado. La cuenta de resultados pide solo facturas (`invoicesOnly`).
+ */
+export function collectedWhere(
+  scope: AnalyticsScope,
+  from: Date,
+  to: Date,
+  opts: { invoicesOnly?: boolean } = {},
+) {
   return {
     status: { in: ['succeeded', 'partially_refunded', 'refunded'] },
     paidAt: { gte: from, lt: to },
-    invoice: { kind: 'invoice', ...invoiceWhere(scope) },
+    invoice: { kind: opts.invoicesOnly ? 'invoice' : RECEIVABLE_KIND, ...invoiceWhere(scope) },
     methodType: CASH_METHOD_WHERE,
   } satisfies Prisma.PaymentWhereInput;
 }
