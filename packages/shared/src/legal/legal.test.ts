@@ -16,7 +16,7 @@ function fingerprint(text: string): string {
  * del sitemap salen de esa fecha).
  */
 const KNOWN: Record<string, { updatedOn: string; fingerprint: string }> = {
-  terms: { updatedOn: '2026-07-18', fingerprint: '1duq9n0' },
+  terms: { updatedOn: '2026-12-04', fingerprint: 'ox7dbd' },
   privacy: { updatedOn: '2026-10-15', fingerprint: '1jsad3q' },
   cookies: { updatedOn: '2026-07-02', fingerprint: '13s19e8' },
   'data-deletion': { updatedOn: '2026-10-15', fingerprint: '1y90ifr' },

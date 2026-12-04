@@ -310,7 +310,7 @@ export const DEFAULT_LEGAL_DOCUMENTS: Record<
   LegalSlug,
   { title: string; content: string; updatedOn: string }
 > = {
-  terms: { title: 'Términos y Condiciones de Uso', content: TERMS_MD, updatedOn: '2026-07-18' },
+  terms: { title: 'Términos y Condiciones de Uso', content: TERMS_MD, updatedOn: '2026-12-04' },
   privacy: { title: 'Política de Privacidad', content: PRIVACY_MD, updatedOn: '2026-10-15' },
   cookies: { title: 'Política de Cookies', content: COOKIES_MD, updatedOn: '2026-07-02' },
   'data-deletion': {
