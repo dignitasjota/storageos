@@ -44,11 +44,21 @@ export interface PlanPricePreviewDto {
   tenants: number;
   /** De ellos, los que pagan (suscripción activa, sin exentos). */
   payingTenants: number;
-  /** De los que pagan, los que lo hacen por Stripe: su cargo no cambia hasta cambiar el Price. */
+  /** De los que pagan, los que pagan por meses y los que pagan por años. */
+  monthlyPayers: number;
+  yearlyPayers: number;
+  /** De los que pagan, los que lo hacen por Stripe. */
   stripeTenants: number;
+  /** MRR del plan sin IVA (como en Métricas). */
   currentMrr: number;
+  /**
+   * El precio va congelado en cada suscripción: quien ya está en el plan
+   * conserva el suyo, así que el MRR de hoy no cambia (`newMrr = currentMrr`).
+   */
   newMrr: number;
   delta: number;
+  newPriceMonthly: number | null;
+  newPriceYearly: number | null;
 }
 
 /** Un cambio de precio de un plan o extra. */

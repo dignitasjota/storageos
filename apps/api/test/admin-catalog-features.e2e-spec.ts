@@ -73,8 +73,10 @@ describe('Catálogo y precios: mejoras (e2e)', () => {
 
     const list = await http().get('/subscription-plans/admin').set(auth).expect(200);
     const row = list.body.find((p: { id: string }) => p.id === plan.id);
-    expect(row).toMatchObject({ tenantCount: 1, payingTenants: 1, mrr: 50, isPublic: true });
+    // MRR como en Métricas: la cuota sin IVA (50 € con IVA incluido = 41,32 €).
+    expect(row).toMatchObject({ tenantCount: 1, payingTenants: 1, mrr: 41.32, isPublic: true });
 
+    // El precio va congelado en cada suscripción: el cambio no mueve el MRR de hoy.
     const preview = await http()
       .get(`/subscription-plans/admin/${plan.id}/price-preview?priceMonthly=60`)
       .set(auth)
@@ -82,9 +84,10 @@ describe('Catálogo y precios: mejoras (e2e)', () => {
     expect(preview.body).toMatchObject({
       tenants: 1,
       payingTenants: 1,
-      currentMrr: 50,
-      newMrr: 60,
-      delta: 10,
+      monthlyPayers: 1,
+      currentMrr: 41.32,
+      newMrr: 41.32,
+      delta: 0,
     });
 
     await http()
