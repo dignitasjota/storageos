@@ -4542,4 +4542,18 @@ Y además:
 - **Quién**: importar y deshacer saldos e histórico, solo quien ve todos los locales; crear saldos pide además `invoices:manage`.
 - **Antes del día de la migración**: pedir al cliente una exportación real de cada listado del programa anterior y probarla en una cuenta de prueba (los nombres de columna de SpaceManager que conocemos son supuestos; el paso «Relaciona las columnas» cubre cualquier otro y se recuerda).
 
-**Pendiente de la asesoría**: (1) si el efectivo cobrado de un saldo anterior cuenta en el 347 del año en que se cobra (hoy sí, solo en la columna de cobros en metálico de clientes que ya superan el umbral); (2) si es correcto que lo cobrado de un saldo cuente en la liquidación y los honorarios del propietario; (3) que el recibo «Esto no es una factura» basta como justificante del cobro de una factura emitida en el programa anterior.
+**Pendiente de la asesoría**: (1) si el efectivo cobrado de un saldo anterior cuenta en el 347 del año en que se cobra (hoy sí, en la columna de cobros en metálico; desde el §249 también lleva al 347 a quien pase de 6.000 € en efectivo aunque no llegue al umbral de operaciones); (2) si es correcto que lo cobrado de un saldo cuente en la liquidación y los honorarios del propietario; (3) que el recibo «Esto no es una factura» basta como justificante del cobro de una factura emitida en el programa anterior.
+
+## 249. Área de clientes con mandato SEPA, próxima factura del mes en curso y 347 por efectivo
+
+Sin migración ni variables nuevas.
+
+Qué comprobar tras desplegar:
+
+1. **Área de clientes de un inquilino con mandato SEPA firmado** (importado o firmado aquí) y sin tarjeta: en «Inicio» → «Mi cuenta» dice «Se cobra solo con tu domiciliación SEPA en la cuenta ··1234»; en «Facturas» → «Método de pago» aparece la domiciliación con la referencia del mandato y ya no «Sin método de pago guardado».
+2. **Ficha de un contrato activado hoy en bloque** con «facturar desde» el día 1 del mes: en la pestaña Facturas, «Próxima factura» es la del mes en curso con la fecha de hoy (la crea la facturación de esta noche). Al día siguiente, la del mes que viene. Lo mismo en el estado de cuenta del inquilino y en su área de clientes.
+3. **Fiscalidad → Modelo 347**: un cliente que ha pagado más de 6.000 € en efectivo este año (también de saldos del sistema anterior) sale aunque no llegue a 3.005,06 € en facturas, con la marca «Por el efectivo»; el CSV lo lleva con operaciones 0 y su importe en la columna «Efectivo».
+
+**Cambio de criterio**: con una tarjeta guardada y el cobro automático del negocio apagado, el panel decía «tarjeta» aunque el inquilino tuviera un mandato SEPA (sus recibos van en la remesa). Ahora el panel, el área de clientes y los correos de factura dicen lo mismo: tarjeta o adeudo si el negocio cobra solo al emitir; si no, la domiciliación SEPA; si no, el método guardado (a mano).
+
+**Pendiente de la asesoría**: que un cliente vaya al 347 solo por pasar de 6.000 € cobrados en efectivo en el año (aunque sus operaciones no lleguen a 3.005,06 €) y que cuente también el efectivo cobrado de facturas del programa anterior (saldos anteriores) en el año en que se cobra.
