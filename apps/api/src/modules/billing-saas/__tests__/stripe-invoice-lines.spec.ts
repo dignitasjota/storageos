@@ -77,4 +77,22 @@ describe('líneas de una factura de Stripe', () => {
       }),
     ).toBeNull();
   });
+
+  it('extra con el Price anterior: se reconoce por su producto, no sale como el plan', () => {
+    const lines = buildStripeInvoiceLines({
+      ...base,
+      addonByProduct: new Map([['prod_cam', 'Cámaras']]),
+      lines: [
+        { amount: 14900, quantity: 1, pricing: { price_details: { price: 'price_pro' } } },
+        {
+          amount: 1500,
+          quantity: 1,
+          pricing: { price_details: { price: 'price_cam_viejo', product: 'prod_cam' } },
+        },
+      ],
+      invoiceTotalCents: 16400,
+      totalExcludingTaxCents: 16400,
+    })!;
+    expect(lines[1]).toMatchObject({ kind: 'addon', description: 'Extra de TrasterOS: Cámaras' });
+  });
 });

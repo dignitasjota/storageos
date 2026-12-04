@@ -880,8 +880,8 @@ export class PlatformInvoicesService implements OnModuleDestroy {
               select: { stripePriceId: true, stripePriceIdYearly: true, name: true },
             }),
             this.admin.subscriptionAddon.findMany({
-              where: { stripePriceId: { not: null } },
-              select: { stripePriceId: true, name: true },
+              where: { OR: [{ stripePriceId: { not: null } }, { stripeProductId: { not: null } }] },
+              select: { stripePriceId: true, stripeProductId: true, name: true },
             }),
           ]);
           const planByPrice = new Map<string, string>();
@@ -892,6 +892,11 @@ export class PlatformInvoicesService implements OnModuleDestroy {
           const addonByPrice = new Map(
             addons.flatMap((a) => (a.stripePriceId ? [[a.stripePriceId, a.name] as const] : [])),
           );
+          const addonByProduct = new Map(
+            addons.flatMap((a) =>
+              a.stripeProductId ? [[a.stripeProductId, a.name] as const] : [],
+            ),
+          );
           const built = buildStripeInvoiceLines({
             lines: stripeLines as unknown as Parameters<typeof buildStripeInvoiceLines>[0]['lines'],
             invoiceTotalCents: Math.round(header.total * 100),
@@ -900,6 +905,7 @@ export class PlatformInvoicesService implements OnModuleDestroy {
             taxRate,
             planByPrice,
             addonByPrice,
+            addonByProduct,
             fallbackDescription: concept,
           });
           if (built) return built;

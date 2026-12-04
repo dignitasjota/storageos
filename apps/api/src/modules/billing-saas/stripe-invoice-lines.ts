@@ -19,14 +19,14 @@ export interface StripeLineLike {
   description?: string | null;
   discount_amounts?: Array<{ amount: number }> | null;
   pretax_credit_amounts?: Array<{ amount: number; type?: string | null }> | null;
-  pricing?: { price_details?: { price?: string | null } | null } | null;
+  pricing?: { price_details?: { price?: string | null; product?: string | null } | null } | null;
   parent?: {
     type?: string | null;
     subscription_item_details?: { proration?: boolean | null } | null;
     invoice_item_details?: { proration?: boolean | null } | null;
   } | null;
   /** API antigua (por si llega una factura antigua). */
-  price?: string | { id?: string } | null;
+  price?: string | { id?: string; product?: string | { id?: string } | null } | null;
   proration?: boolean | null;
 }
 
@@ -48,6 +48,16 @@ export function stripeLinePriceId(line: StripeLineLike): string | null {
   if (typeof line.price === 'string') return line.price;
   if (line.price && typeof line.price === 'object' && line.price.id) return line.price.id;
   return line.pricing?.price_details?.price ?? null;
+}
+
+/** Id del producto de Stripe de una línea (no cambia al cambiar el precio). */
+export function stripeLineProductId(line: StripeLineLike): string | null {
+  if (line.price && typeof line.price === 'object') {
+    const product = line.price.product;
+    if (typeof product === 'string') return product;
+    if (product && typeof product === 'object' && product.id) return product.id;
+  }
+  return line.pricing?.price_details?.product ?? null;
 }
 
 /** True si la línea es una proración (cambio de plan a mitad de periodo). */
@@ -95,6 +105,12 @@ export function buildStripeInvoiceLines(args: {
   taxRate: number;
   planByPrice: ReadonlyMap<string, string>;
   addonByPrice: ReadonlyMap<string, string>;
+  /**
+   * Extras por su producto de Stripe: tras cambiar el precio de un extra, quien
+   * conserva el Price anterior sigue con el mismo producto (sin esto su línea
+   * salía con el concepto del plan).
+   */
+  addonByProduct?: ReadonlyMap<string, string>;
   /** Concepto de una línea que no es de un plan ni de un extra conocido. */
   fallbackDescription: string;
 }): SplitLine[] | null {
@@ -129,7 +145,10 @@ export function buildStripeInvoiceLines(args: {
   return lines.map((line, i): SplitLine => {
     const priceId = stripeLinePriceId(line);
     const planName = priceId ? args.planByPrice.get(priceId) : undefined;
-    const addonName = priceId ? args.addonByPrice.get(priceId) : undefined;
+    const productId = stripeLineProductId(line);
+    const addonName =
+      (priceId ? args.addonByPrice.get(priceId) : undefined) ??
+      (productId && !planName ? args.addonByProduct?.get(productId) : undefined);
     const proration = stripeLineIsProration(line);
     const kind = addonName ? 'addon' : proration ? 'adjustment' : 'plan';
     const name = addonName
