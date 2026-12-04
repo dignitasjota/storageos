@@ -124,6 +124,11 @@ describe('Métricas y Finanzas del super admin: mejoras (e2e)', () => {
   });
 
   afterAll(async () => {
+    // El extra propio de la prueba del MRR (sus asignaciones caen con los tenants de prueba).
+    await db.tenantSubscriptionAddon.deleteMany({
+      where: { addon: { slug: { startsWith: 'e2e-mrr-addon-' } } },
+    });
+    await db.subscriptionAddon.deleteMany({ where: { slug: { startsWith: 'e2e-mrr-addon-' } } });
     await db.platformInvoice.deleteMany({ where: { series: TEST_SERIES } });
     await db.platformMetricAnnotation.deleteMany({ where: { text: { startsWith: 'MFI ' } } });
     await db.platformFinanceSettings.updateMany({
@@ -187,7 +192,16 @@ describe('Métricas y Finanzas del super admin: mejoras (e2e)', () => {
     await assignPlatformCoupon(db, yearly, mrrCoupon.id, null);
     // Paga por meses con un extra.
     const monthly = await tenantWith('mfimonth', 'active', 'active');
-    const addon = await db.subscriptionAddon.findFirstOrThrow({ where: { isActive: true } });
+    // Extra propio de la prueba: sin función ni plan restringido, para que cuente
+    // siempre en el MRR (uno que el plan ya incluye no cuenta, y el «primero
+    // activo» de la base depende de lo que hayan creado otras suites).
+    const addon = await db.subscriptionAddon.create({
+      data: {
+        slug: `e2e-mrr-addon-${monthly.slice(-8)}`,
+        name: 'Extra de prueba MRR',
+        priceMonthly: 12.1,
+      },
+    });
     await db.tenantSubscriptionAddon.create({
       data: { tenantId: monthly, addonId: addon.id, priceMonthly: 12.1, quantity: 1 },
     });
