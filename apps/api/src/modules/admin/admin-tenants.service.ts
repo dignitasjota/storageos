@@ -40,6 +40,7 @@ import {
   zonedMonthStart,
 } from '../analytics/business-metrics';
 import { AuditService } from '../auth/audit.service';
+import { startAddonCharges } from '../billing-saas/addon-charge-start';
 import { billableUnits } from '../billing-saas/billable-units';
 import { BillingSaasService } from '../billing-saas/billing-saas.service';
 import {
@@ -2274,6 +2275,26 @@ export class AdminTenantsService {
           ]
         : []),
     ]);
+    // Un extra contratado sostiene su función aunque se retire la cortesía que
+    // la daba (antes el tenant pagaba el extra y la perdía). Un «desactivar»
+    // explícito del admin se respeta.
+    const [paid, left] = await Promise.all([
+      this.admin.tenantSubscriptionAddon.findMany({
+        where: { tenantId, suspendedAt: null, addon: { feature: { not: null } } },
+        select: { addon: { select: { feature: true } } },
+      }),
+      this.admin.tenantFeatureOverride.findMany({ where: { tenantId }, select: { feature: true } }),
+    ]);
+    const kept = new Set(left.map((o) => o.feature));
+    const missing = [...new Set(paid.map((p) => p.addon.feature!))].filter(
+      (f) => !kept.has(f) && (TenantFeatures as readonly string[]).includes(f),
+    );
+    if (missing.length > 0) {
+      await this.admin.tenantFeatureOverride.createMany({
+        data: missing.map((feature) => ({ tenantId, feature, enabled: true, source: 'addon' })),
+        skipDuplicates: true,
+      });
+    }
     await this.audit.write({
       tenantId,
       userId: null,
@@ -2373,6 +2394,11 @@ export class AdminTenantsService {
         where: { id: tenantId },
         data: { status: 'active', trialEndsAt: null },
       });
+    }
+    // Acaba la prueba: los extras a mano contratados en ella empiezan a
+    // cobrarse hoy (antes se quedaban sin fecha y no se cobraban nunca).
+    if (endsTrial && !tenant.billingExempt) {
+      await startAddonCharges(this.admin, tenantId, new Date());
     }
     // Extras que el plan nuevo ya incluye o no admite (con aviso) y trasteros de más.
     const removedAddons = await this.saasBilling

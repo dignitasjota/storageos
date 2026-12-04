@@ -15,6 +15,7 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { StripeGateway } from '../payments/stripe.gateway';
 
+import { startAddonCharges } from './addon-charge-start';
 import { billableUnits } from './billable-units';
 import { PlatformCouponsService } from './platform-coupons.service';
 import { SUSPENDED_FOR_NONPAYMENT, subscriptionDueDate } from './platform-due';
@@ -1031,7 +1032,7 @@ export class BillingSaasService {
     // Así un pago manual no se pisa con el siguiente cobro de Stripe.
     const current = await this.admin.tenantSubscription.findUnique({
       where: { tenantId },
-      select: { manualExtensionDays: true, stripeSubscriptionId: true },
+      select: { manualExtensionDays: true, stripeSubscriptionId: true, status: true },
     });
     // Aviso de una suscripción que ya no es la nuestra y está terminada (p. ej.
     // la que se canceló al pasar el tenant a pago manual o SEPA, o una anterior
@@ -1128,18 +1129,10 @@ export class BillingSaasService {
         // vuelve a prueba, y un tenant que ya pagó no vuelve a ella.
         data: { status: 'active', trialEndsAt: null },
       });
-      // Los extras a mano contratados en la prueba empiezan a cobrarse con el plan.
-      if (leftTrial.count > 0) {
-        await this.admin.tenantSubscriptionAddon.updateMany({
-          where: {
-            tenantId,
-            billingMode: { not: 'stripe' },
-            suspendedAt: null,
-            nextChargeAt: null,
-            addon: { isSystem: false },
-          },
-          data: { nextChargeAt: periodStart },
-        });
+      // Los extras a mano contratados en la prueba (o en el solo lectura)
+      // empiezan a cobrarse con el plan, también si venía del solo lectura.
+      if (leftTrial.count > 0 || current?.status === 'trial' || current?.status === 'expired') {
+        await startAddonCharges(this.admin, tenantId, periodStart);
       }
       // Solo levanta la suspensión por impago; una suspensión a mano por otro
       // motivo la quita el super admin.
@@ -1925,18 +1918,7 @@ export class BillingSaasService {
       const startsPaying =
         covered &&
         (sub.tenant.status === 'trial' || sub.status === 'trial' || sub.status === 'expired');
-      if (startsPaying) {
-        await tx.tenantSubscriptionAddon.updateMany({
-          where: {
-            tenantId: args.tenantId,
-            billingMode: { not: 'stripe' },
-            suspendedAt: null,
-            OR: [{ nextChargeAt: null }, { nextChargeAt: { lt: base } }],
-            addon: { isSystem: false },
-          },
-          data: { nextChargeAt: base },
-        });
-      }
+      if (startsPaying) await startAddonCharges(tx, args.tenantId, base);
       // Un pago que cubre el periodo activa el tenant: sale del periodo de
       // prueba (`trial`, ya está pagando) o del dunning (`suspended`, pago
       // regularizado). El filtro por estado no toca `active` ni `cancelled`
