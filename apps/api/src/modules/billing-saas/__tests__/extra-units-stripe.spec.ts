@@ -50,7 +50,12 @@ describe('SaasAddonsService.syncExtraUnits con Stripe', () => {
         findUnique: jest.fn().mockResolvedValue({
           billingMode: 'stripe',
           stripeSubscriptionId: 'sub_1',
-          extraUnitPrice: opts.frozen === undefined ? dec(opts.rowPrice) : opts.frozen,
+          extraUnitPrice:
+            opts.frozen === undefined
+              ? dec(opts.rowPrice)
+              : opts.frozen === null
+                ? null
+                : dec(opts.frozen),
           plan: { includedUnits: 19 },
           tenant: { billingExempt: false, deletedAt: null },
         }),
@@ -150,7 +155,7 @@ describe('SaasAddonsService.syncExtraUnits con Stripe', () => {
       linkedItem: 'si_units',
       rowPrice: 1.2,
       catalogPrice: 1.2,
-      frozen: dec(1),
+      frozen: 1,
       linkedCents: 120,
     });
     await service.syncExtraUnits(TENANT);
