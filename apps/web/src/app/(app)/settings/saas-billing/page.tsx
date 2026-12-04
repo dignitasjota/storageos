@@ -24,6 +24,7 @@ import { ApiError } from '@/lib/auth/api';
 import { formatDate, formatEur } from '@/lib/format';
 import {
   useCancelAddon,
+  useApplySaasCoupon,
   useChangePlan,
   useContractAddon,
   useCreateCheckoutSession,
@@ -117,6 +118,7 @@ export default function SaasBillingPage() {
     if (plan) setOfferedPlanId(plan);
   }, []);
   const couponCode = coupon.trim() || undefined;
+  const applyCoupon = useApplySaasCoupon();
   const currentCycle = subscription.data?.billingCycle ?? null;
   useEffect(() => {
     if (!cycleChosen.current && currentCycle) setCycleState(currentCycle);
@@ -158,8 +160,8 @@ export default function SaasBillingPage() {
   const currentPriceLabel =
     sub.plan.priceMonthly === 0 && sub.plan.includedUnits == null
       ? 'Gratis'
-      : sub.billingCycle === 'yearly' && catalogPlan && catalogPlan.priceYearly > 0
-        ? `${money(catalogPlan.priceYearly)} al año${vatSuffix}`
+      : sub.billingCycle === 'yearly' && sub.plan.priceYearly > 0
+        ? `${money(sub.plan.priceYearly)} al año${vatSuffix}`
         : sub.plan.includedUnits != null
           ? `${money(sub.plan.priceMonthly)} al mes${vatSuffix} (incluye ${sub.plan.includedUnits} trasteros; los demás, en «Extras»)`
           : `${money(sub.plan.priceMonthly)} al mes${vatSuffix}`;
@@ -344,7 +346,19 @@ export default function SaasBillingPage() {
           ) : (
             <>
               <Row label="Precio" value={currentPriceLabel} />
-              {sub.billingCycle && <CycleNote sub={sub} catalogPlan={catalogPlan} money={money} />}
+              {sub.billingCycle && (
+                <CycleNote
+                  sub={sub}
+                  catalogPlan={
+                    catalogPlan && {
+                      ...catalogPlan,
+                      priceMonthly: sub.plan.priceMonthly,
+                      priceYearly: sub.plan.priceYearly,
+                    }
+                  }
+                  money={money}
+                />
+              )}
               <Row
                 label="Periodo actual"
                 value={`${formatDate(sub.currentPeriodStart)} → ${formatDate(sub.currentPeriodEnd)}`}
@@ -410,19 +424,53 @@ export default function SaasBillingPage() {
           de tarjeta), configúralo más abajo en «Domiciliación SEPA».
         </p>
 
-        {(canSubscribe || hasStripeSub) && !exempt && (
-          <div className="flex max-w-sm flex-col gap-1">
+        {!exempt && (
+          <div className="flex max-w-md flex-col gap-1">
             <label htmlFor="saas-coupon" className="text-sm font-medium">
               Cupón de descuento
             </label>
-            <Input
-              id="saas-coupon"
-              value={coupon}
-              onChange={(e) => setCoupon(e.target.value.toUpperCase())}
-              placeholder="Si tienes uno"
-            />
+            {sub.coupon && (
+              <p className="text-xs">
+                Tienes el cupón <span className="font-medium">{sub.coupon.code}</span>:{' '}
+                {sub.coupon.discountType === 'percentage'
+                  ? `${sub.coupon.discountValue} %`
+                  : `${money(sub.coupon.discountValue)} al mes`}{' '}
+                de la cuota de tu plan
+                {sub.coupon.months == null
+                  ? ''
+                  : sub.coupon.endsAt
+                    ? ` hasta el ${formatDate(sub.coupon.endsAt)}`
+                    : ` durante ${sub.coupon.months} ${sub.coupon.months === 1 ? 'mes' : 'meses'}`}
+                .
+              </p>
+            )}
+            <div className="flex gap-2">
+              <Input
+                id="saas-coupon"
+                value={coupon}
+                onChange={(e) => setCoupon(e.target.value.toUpperCase())}
+                placeholder="Si tienes uno"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!couponCode || applyCoupon.isPending}
+                onClick={async () => {
+                  if (!couponCode) return;
+                  try {
+                    await applyCoupon.mutateAsync(couponCode);
+                    toast.success('Cupón aplicado a tu suscripción.');
+                  } catch (err) {
+                    if (err instanceof ApiError) toast.error(err.body.message);
+                  }
+                }}
+              >
+                Aplicar
+              </Button>
+            </div>
             <p className="text-xs text-muted-foreground">
-              Se aplica al suscribirte o al cambiar de plan.
+              Queda en tu suscripción y descuenta la cuota de tu plan (no los extras), pagues con
+              tarjeta, por domiciliación o por transferencia.
             </p>
           </div>
         )}
