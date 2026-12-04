@@ -28,3 +28,4 @@ export * from './receivables';
 export * from './dunning-tools';
 export * from './subscription-charge';
 export * from './quote-offers';
+export * from './coupon-tools';

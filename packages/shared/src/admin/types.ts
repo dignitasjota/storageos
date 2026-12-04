@@ -1,4 +1,5 @@
 import type { AdminBusinessGoalsDto, AdminPeriodComparisonDto } from './business';
+import type { PlatformCouponResultsDto } from './coupon-tools';
 import type {
   TenantChurnRiskLevel,
   HealthMainDragDto,
@@ -2490,6 +2491,8 @@ export interface PlatformCouponDto {
   salesAllowed: boolean;
   /** Suscripciones que lo tienen asignado ahora. */
   assignedTenants: number;
+  /** Resultado: captados, descuento concedido y cuántos siguen pagando al acabar. */
+  results: PlatformCouponResultsDto;
   createdAt: string;
   updatedAt: string;
 }

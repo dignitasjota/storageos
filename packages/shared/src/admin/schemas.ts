@@ -1670,6 +1670,7 @@ export const ApprovalActionEnum = z.enum([
   'update_tenant',
   'assign_addon',
   'remove_addon',
+  'send_quote_offer',
 ]);
 export type ApprovalAction = z.infer<typeof ApprovalActionEnum>;
 
@@ -1685,6 +1686,11 @@ export const ApprovalRequestBodySchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('remove_addon'),
     payload: z.object({ assignmentId: z.string().uuid() }),
+  }),
+  // El rol soporte pide enviar la propuesta del simulador (se define más abajo).
+  z.object({
+    action: z.literal('send_quote_offer'),
+    payload: z.lazy(() => SendAdminQuoteSchema),
   }),
 ]);
 export type ApprovalRequestBody = z.infer<typeof ApprovalRequestBodySchema>;
@@ -1712,6 +1718,7 @@ export const APPROVAL_ACTION_LABELS: Record<ApprovalAction, string> = {
   update_tenant: 'Editar datos del tenant',
   assign_addon: 'Añadir un extra',
   remove_addon: 'Quitar un extra',
+  send_quote_offer: 'Enviar una propuesta de cuota',
 };
 
 /** Un usuario del tenant entra en una función que su plan no incluye. */
