@@ -512,7 +512,7 @@ function UsesDialog({
     <Dialog open={!!coupon} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Usos del cupón {coupon?.code}</DialogTitle>
+          <DialogTitle className="pr-6">Usos del cupón {coupon?.code}</DialogTitle>
           {d && (
             <DialogDescription>
               {d.tenants} {d.tenants === 1 ? 'tenant lo ha' : 'tenants lo han'} canjeado ·{' '}
@@ -669,7 +669,7 @@ function TenantsDialog({
     <Dialog open={!!coupon} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Tenants con el cupón {coupon?.code}</DialogTitle>
+          <DialogTitle className="pr-6">Tenants con el cupón {coupon?.code}</DialogTitle>
           {d && (
             <DialogDescription>
               {d.items.length} {d.items.length === 1 ? 'tenant lo tiene' : 'tenants lo tienen'}{' '}
