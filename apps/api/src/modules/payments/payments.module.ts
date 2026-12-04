@@ -20,6 +20,7 @@ import { SavedMethodsSummaryController } from './saved-methods-summary.controlle
 import { SavedMethodsSummaryService } from './saved-methods-summary.service';
 import { StaleChargesCron } from './stale-charges.cron';
 import { StaleChargesService } from './stale-charges.service';
+import { ApplicationFeeRefundsService } from './stripe-connect/application-fee-refunds.service';
 import { StripeConnectWebhookController } from './stripe-connect/stripe-connect-webhook.controller';
 import { StripeConnectModule } from './stripe-connect/stripe-connect.module';
 import { StripeEventsCleanupCron } from './stripe-events-cleanup.cron';
@@ -53,6 +54,7 @@ import { StripeGateway } from './stripe.gateway';
     PaymentMethodsService,
     PaymentsService,
     StripeEventsService,
+    ApplicationFeeRefundsService,
     // Listener de domain.invoice_issued: SIEMPRE en el API (encola); el
     // processor de la cola `payments` solo con workers activos.
     AutoChargeService,

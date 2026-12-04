@@ -9,6 +9,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   Req,
   Res,
 } from '@nestjs/common';
@@ -30,6 +31,7 @@ import {
   type PlatformSepaMandateTermsDto,
   type RedsysRedirectDto,
   type SelfAddonTrialResultDto,
+  type SubscriptionCouponPreviewDto,
   type SubscriptionPlanDto,
   type TenantRedsysPaymentOptionsDto,
   type TenantSelfAddonsDto,
@@ -65,6 +67,18 @@ class SelfChangePlanDto extends createZodDto(SelfChangePlanSchema) {}
 class CreatePlatformSepaMandateDto extends createZodDto(CreatePlatformSepaMandateSchema) {}
 class TenantBillingDetailsBody extends createZodDto(TenantBillingDetailsSchema) {}
 class RedsysRedirectBody extends createZodDto(RedsysRedirectRequestSchema) {}
+
+/** Código de cupón de la consulta (`?code=`): 400 si falta o es absurdo. */
+function requireCouponCode(code: string | undefined): string {
+  const trimmed = (code ?? '').trim();
+  if (trimmed.length < 2 || trimmed.length > 60) {
+    throw new BadRequestException({
+      code: 'coupon_invalid',
+      message: 'Escribe el código del cupón.',
+    });
+  }
+  return trimmed;
+}
 
 function extractMeta(req: Request): RequestMeta {
   const ua = req.header('user-agent');
@@ -261,6 +275,18 @@ export class BillingSaasController {
       userAgent: extractMeta(req).userAgent ?? null,
     });
     return result;
+  }
+
+  /**
+   * Lo que pagaría con un cupón antes de aplicarlo: su próxima cuota sin el
+   * cupón y con él, cuántos meses y si sustituye al que tiene.
+   */
+  @Get('coupon/preview')
+  couponPreview(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('code') code: string | undefined,
+  ): Promise<SubscriptionCouponPreviewDto> {
+    return this.service.couponPreview(user.tenantId, requireCouponCode(code));
   }
 
   /** Cambio de plan (upgrade/downgrade) sobre la suscripción Stripe existente. */

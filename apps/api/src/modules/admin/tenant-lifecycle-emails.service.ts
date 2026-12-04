@@ -866,6 +866,25 @@ export class TenantLifecycleEmailsService {
   }
 
   /**
+   * Aviso al tenant sobre una propuesta abierta (mejora 3): que va a caducar o
+   * que ya no se puede aceptar. Una vez por propuesta y tipo (`key`). Sale a
+   * nombre del comercial si la envió él. Devuelve si se ha enviado.
+   */
+  async sendQuoteOfferNotice(
+    tenantId: string,
+    key: string,
+    mail: { subject: string; body: string },
+    sender?: EmailSenderOverride,
+  ): Promise<boolean> {
+    return this.dispatch(
+      tenantId,
+      `quote_offer_notice:${key}`,
+      { subject: mail.subject, ...renderAdminEmail(mail.body) },
+      sender ? { sender } : {},
+    );
+  }
+
+  /**
    * Ayuda para arrancar según el uso de la prueba: al día 3 sin locales, al 7
    * sin inquilinos y al 12 sin facturas, un correo con los pasos y la oferta
    * de ayuda. El del día 12 deja además un seguimiento al super admin para

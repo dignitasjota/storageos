@@ -18,6 +18,7 @@ import {
   parseAddonPriceTiers,
   planSupportsYearly,
   platformLeadName,
+  quoteOfferInvalidLabel,
   resolvePlanFeatures,
   SALES_CODE_PARAM,
   type QuoteOfferSnapshot,
@@ -30,6 +31,7 @@ import { billableUnits } from '../billing-saas/billable-units';
 import { PlatformCouponsService } from '../billing-saas/platform-coupons.service';
 import { couponEndsAt, couponMonthsLeftAt } from '../billing-saas/platform-due';
 import { platformPricing } from '../billing-saas/platform-pricing';
+import { refreshOfferValidity } from '../billing-saas/quote-offers/quote-offer-validity';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { AdminTenantFollowupsService } from './admin-tenant-followups.service';
@@ -424,6 +426,17 @@ export class AdminQuoteService {
             addons: ownedAddons,
           }
         : null,
+      // El catálogo de hoy: si cambia mientras está abierta, se avisa a quien la envió.
+      catalog: {
+        planPriceMonthly: Number(plan.priceMonthly),
+        planPriceYearly: plan.priceYearly != null ? Number(plan.priceYearly) : null,
+        planPublic: plan.isPublic,
+        addons: addons.map((a) => ({
+          addonId: a.id,
+          name: a.name,
+          price: Number(a.priceMonthly),
+        })),
+      },
     };
     return { quote, snapshot, couponValidUntil };
   }
@@ -500,6 +513,8 @@ export class AdminQuoteService {
         ? { tenantId: f.tenantId }
         : {};
     await this.expireStale(where);
+    // Las abiertas que ya no se pueden aceptar se marcan al momento (mejora 3).
+    await refreshOfferValidity(this.admin, where);
     const [rows, recent] = await Promise.all([
       this.admin.platformQuoteOffer.findMany({
         where,
@@ -876,6 +891,8 @@ export class AdminQuoteService {
       lastOpenedAt: Date | null;
       expiresAt: Date | null;
       snapshot: Prisma.JsonValue;
+      invalidReason: string | null;
+      reminderSentAt: Date | null;
       tenant: { name: string } | null;
       lead: {
         email: string | null;
@@ -917,6 +934,10 @@ export class AdminQuoteService {
         r.tenantId || !r.lead
           ? this.acceptUrl(r)
           : this.registerUrl({ ...r.lead, planSlug: r.plan.isPublic ? r.plan.slug : null }),
+      invalidReason: r.status === 'sent' && !expired ? r.invalidReason : null,
+      invalidLabel:
+        r.status === 'sent' && !expired ? quoteOfferInvalidLabel(r.invalidReason) : null,
+      reminderSentAt: r.reminderSentAt?.toISOString() ?? null,
     };
   }
 
@@ -926,6 +947,7 @@ export class AdminQuoteService {
     take = 200,
   ): Promise<PlatformQuoteOfferDto[]> {
     await this.expireStale(where);
+    await refreshOfferValidity(this.admin, where);
     const rows = await this.admin.platformQuoteOffer.findMany({
       where,
       orderBy: { createdAt: 'desc' },

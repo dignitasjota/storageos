@@ -47,6 +47,7 @@ import type { Prisma, SubscriptionStatus } from '@storageos/database';
 import type {
   BillingCycle,
   BillingSessionResponseDto,
+  SubscriptionCouponPreviewDto,
   SubscriptionPlanDto,
   TenantSubscriptionDto,
   TenantSubscriptionPaymentDto,
@@ -396,7 +397,8 @@ export class BillingSaasService {
   async applyCouponToSubscription(args: {
     tenantId: string;
     code: string;
-    source: 'self' | 'manual';
+    /** `self` (el tenant en Suscripción), `admin` (estado de cuenta) u `offer` (propuesta). */
+    source: 'self' | 'admin' | 'offer';
   }): Promise<TenantSubscriptionDto> {
     await this.assertNotExempt(args.tenantId);
     const sub = await this.admin.tenantSubscription.findUnique({
@@ -437,13 +439,22 @@ export class BillingSaasService {
         });
       }
       await this.coupons.assignToTenant(args.tenantId, coupon.code, {
-        source: 'stripe',
+        source: args.source,
         startsAt: new Date(),
       });
     } else {
       await this.coupons.assignToTenant(args.tenantId, args.code, { source: args.source });
     }
     return this.getCurrentSubscription(args.tenantId);
+  }
+
+  /**
+   * Lo que pagaría el tenant en su próxima cuota con un cupón, antes de
+   * aplicarlo (Suscripción). 400 con el motivo si no lo puede canjear.
+   */
+  async couponPreview(tenantId: string, code: string): Promise<SubscriptionCouponPreviewDto> {
+    await this.assertNotExempt(tenantId);
+    return this.coupons.previewForTenant(tenantId, code);
   }
 
   /**
