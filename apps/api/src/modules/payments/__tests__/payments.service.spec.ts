@@ -763,6 +763,47 @@ describe('PaymentsService.chargeInvoice (Stripe Connect)', () => {
     );
   });
 
+  it('una fianza cobrada sola no lleva comisión de la plataforma', async () => {
+    const tx = buildTx();
+    tx.invoice.findFirst.mockResolvedValue({ ...invoice(), kind: 'deposit_receipt', total: 100 });
+    tx.paymentMethod.findUniqueOrThrow.mockResolvedValue({
+      customerId: CUSTOMER_ID,
+      id: PM_ID,
+      type: 'card',
+      gateway: 'stripe',
+      gatewayCustomerId: 'cus_tenant',
+      stripeAccountId: 'acct_tenant',
+    });
+    tx.payment.create.mockResolvedValue({ id: PAYMENT_ID });
+    tx.payment.findFirst.mockResolvedValue(null);
+    const gateway = {
+      charge: jest.fn().mockResolvedValue({ gatewayPaymentId: 'pi_x', status: 'failed' }),
+    };
+    const service = buildService(tx, {
+      gateway,
+      paymentMethods: {
+        decryptToken: jest.fn().mockResolvedValue('pm_card'),
+        cardContext: jest
+          .fn()
+          .mockResolvedValue({ mode: 'connect', accountId: 'acct_tenant', applicationFeePct: 2 }),
+      },
+    });
+    await service
+      .chargeInvoice({
+        tenantId: TENANT,
+        userId: null,
+        invoiceId: INVOICE_ID,
+        input: { paymentMethodId: PM_ID },
+        meta: {},
+      })
+      .catch(() => undefined);
+    const call = gateway.charge.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(call).toMatchObject({ amountCents: 10000, stripeAccount: 'acct_tenant' });
+    expect(call.applicationFeeCents).toBeUndefined();
+    const created = tx.payment.create.mock.calls[0]?.[0] as { data: Record<string, unknown> };
+    expect(created.data.applicationFeeAmount).toBeUndefined();
+  });
+
   it('una tarjeta guardada en otra cuenta de Stripe no se cobra', async () => {
     const tx = buildTx();
     tx.invoice.findFirst.mockResolvedValue(invoice());
