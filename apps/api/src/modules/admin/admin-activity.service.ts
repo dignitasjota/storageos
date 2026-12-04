@@ -69,7 +69,9 @@ export class AdminActivityService {
         },
       }),
       this.admin.tenantSubscriptionAddon.findMany({
-        where: { createdAt: window },
+        // «Trasteros de más» lo crea y lo borra la plataforma con los trasteros:
+        // no es un extra contratado.
+        where: { createdAt: window, addon: { isSystem: false } },
         select: {
           tenantId: true,
           createdAt: true,

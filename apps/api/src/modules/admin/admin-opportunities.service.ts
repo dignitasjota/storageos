@@ -15,7 +15,7 @@ import {
 import { currentMonth } from '../../common/format';
 import { liveOverrideWhere } from '../../common/tenant-features';
 import { platformPricing } from '../billing-saas/platform-pricing';
-import { SaasAddonsService } from '../billing-saas/saas-addons.service';
+import { addonFitsPlan, SaasAddonsService } from '../billing-saas/saas-addons.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { AdminTenantFollowupsService } from './admin-tenant-followups.service';
@@ -169,12 +169,15 @@ export class AdminOpportunitiesService {
         where: { ...liveOverrideWhere(now), ...scope },
         select: { tenantId: true, feature: true, enabled: true },
       }),
+      // También los suspendidos o cancelados con deuda: quien lo tiene así no
+      // es candidato a que se le proponga otra vez (primero se cobra).
       this.admin.tenantSubscriptionAddon.findMany({
-        where: { suspendedAt: null, ...scope },
+        where: { ...scope },
         select: {
           tenantId: true,
           addonId: true,
           quantity: true,
+          suspendedAt: true,
           addon: { select: { grantsUnits: true, grantsFacilities: true, grantsUsers: true } },
         },
       }),
@@ -314,6 +317,7 @@ export class AdminOpportunitiesService {
     // Capacidad que ya aportan los extras contratados (como el límite efectivo).
     const grantsBy = new Map<string, { units: number; facilities: number; users: number }>();
     for (const o of owned) {
+      if (o.suspendedAt) continue;
       const g = grantsBy.get(o.tenantId) ?? { units: 0, facilities: 0, users: 0 };
       g.units += (o.addon.grantsUnits ?? 0) * o.quantity;
       g.facilities += (o.addon.grantsFacilities ?? 0) * o.quantity;
@@ -373,6 +377,8 @@ export class AdminOpportunitiesService {
       const candidates: AdminOpportunityCandidateDto[] = [];
       for (const t of tenants) {
         if (ownedSet.has(`${t.id}:${addon.id}`)) continue;
+        // Solo los que se pueden tener en su plan (el «Segundo usuario» es de Basic).
+        if (!addonFitsPlan(addon, t.subscription?.plan.slug ?? null)) continue;
         const s = signals.get(t.id)!;
         if (feature && s.features.has(feature)) continue;
         // Las consultas extra solo sirven a quien tiene un asistente (el del panel o el de SEO Avanzado).
@@ -543,9 +549,7 @@ export class AdminOpportunitiesService {
     }
     const since = new Date(Date.now() - ADDON_OFFER_COOLDOWN_DAYS * DAY);
     const [owned, recentOffers, triedBefore] = await Promise.all([
-      this.admin.tenantSubscriptionAddon.count({
-        where: { tenantId, addonId: addon.id, suspendedAt: null },
-      }),
+      this.admin.tenantSubscriptionAddon.count({ where: { tenantId, addonId: addon.id } }),
       this.admin.superAdminAuditLog.findMany({
         where: { action: OFFER_ACTION, targetTenantId: tenantId, occurredAt: { gte: since } },
         select: { changes: true, occurredAt: true },
@@ -558,7 +562,17 @@ export class AdminOpportunitiesService {
     if (owned > 0) {
       throw new BadRequestException({
         code: 'addon_already_assigned',
-        message: 'El tenant ya tiene este extra.',
+        message: 'El tenant ya tiene este extra (o lo tiene suspendido por impago).',
+      });
+    }
+    const sub = await this.admin.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { plan: { select: { slug: true } } },
+    });
+    if (!addonFitsPlan(addon, sub?.plan.slug ?? null)) {
+      throw new BadRequestException({
+        code: 'addon_not_for_plan',
+        message: 'Este extra no se puede tener en su plan.',
       });
     }
     const lastOffer = recentOffers.find(

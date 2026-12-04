@@ -65,7 +65,14 @@ export interface SalesCatalogDto {
     priceMonthly: number;
     priceYearly: number | null;
   }[];
-  addons: { id: string; name: string; description: string | null; priceMonthly: number }[];
+  addons: {
+    id: string;
+    name: string;
+    description: string | null;
+    priceMonthly: number;
+    /** Planes en los que se puede tener (vacío = en cualquiera). */
+    planSlugs: string[];
+  }[];
   coupons: {
     code: string;
     discountType: string;
