@@ -345,6 +345,7 @@ export function TenantAddonsCard({
                       {canEdit &&
                         !a.isSystem &&
                         !a.suspended &&
+                        !a.cancelAt &&
                         (a.billingMode === 'stripe' ? (
                           <Button
                             variant="ghost"
@@ -380,6 +381,8 @@ export function TenantAddonsCard({
                         !a.isSystem &&
                         a.billingMode === 'manual' &&
                         a.nextChargeAt &&
+                        // Con la baja programada solo se cobra lo que debe de antes.
+                        (!a.cancelAt || (a.pendingAmount ?? 0) > 0) &&
                         (!a.suspended || (a.pendingAmount ?? 0) > 0) && (
                           <Button
                             variant="ghost"

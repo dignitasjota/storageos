@@ -357,6 +357,8 @@ export interface AddonDue {
   frozen?: boolean;
   /** Cancelado con meses sin pagar (decisión 9). */
   cancelled?: boolean;
+  /** Baja programada: no tiene cobros desde ese día. */
+  cancelAt?: Date | null;
 }
 
 export interface SubscriptionDue {
@@ -723,6 +725,7 @@ export function computeSubscriptionDue(
       nextChargeAt: a.nextChargeAt,
       overdue: addonOverdue,
       ...(frozenAt ? { frozen: true, cancelled: !!a.cancelledAt } : {}),
+      ...(a.cancelAt ? { cancelAt: a.cancelAt } : {}),
     });
   }
 

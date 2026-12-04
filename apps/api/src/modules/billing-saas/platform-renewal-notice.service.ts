@@ -178,6 +178,8 @@ export class PlatformRenewalNoticeService {
         (a) =>
           !a.overdue &&
           a.nextChargeAt &&
+          // Con la baja programada no hay más cobros.
+          !(a.cancelAt && a.nextChargeAt.getTime() >= a.cancelAt.getTime()) &&
           a.nextChargeAt.getTime() > now.getTime() &&
           a.nextChargeAt.getTime() <= row.currentPeriodEnd.getTime() + DAY,
       )

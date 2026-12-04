@@ -2227,6 +2227,12 @@ export class SaasAddonsService {
         message: 'Regulariza el add-on suspendido antes de cambiar su cobro.',
       });
     }
+    if (row.cancelAt && mode === 'stripe') {
+      throw new BadRequestException({
+        code: 'addon_cancel_scheduled',
+        message: 'Tiene la baja programada: pulsa «Mantener» antes de pasarlo a Stripe.',
+      });
+    }
     const current: AddonBillingMode = row.billingMode === 'stripe' ? 'stripe' : 'manual';
     if (current === mode) {
       throw new BadRequestException({ code: 'already_in_mode', message: 'Ya está en ese modo' });
