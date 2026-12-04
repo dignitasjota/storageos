@@ -37,6 +37,7 @@ import { CatalogPriceHistoryService } from './catalog-price-history.service';
 import { addMonthsUtc, periodsOwed } from './platform-due';
 import { promisePausesOn } from './platform-dunning-schedule';
 import { amountToCharge, platformPricing } from './platform-pricing';
+import { subscriptionCouponMonthly } from './subscription-coupon-summary';
 import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from './subscription-due.loader';
 
 import type { AddonDue } from './platform-due';
@@ -571,7 +572,10 @@ export class SaasAddonsService {
         orderBy: { createdAt: 'asc' },
       }),
     ]);
-    const planMonthly = subscription ? num(subscription.plan.priceMonthly) : 0;
+    // El precio congelado de su suscripción (decisión 6), no el del catálogo.
+    const planMonthly = subscription
+      ? num(subscription.planPriceMonthly ?? subscription.plan.priceMonthly)
+      : 0;
     const owed = await this.addonDues(tenantId);
     const addonDtos = addons.map((a) => {
       const due = owed.get(a.id)?.overdue;
@@ -587,7 +591,24 @@ export class SaasAddonsService {
     );
     const effectiveMonthly = round2(planMonthly + addonsMonthly);
     const pricing = await platformPricing(this.admin);
+    // El cupón asignado resta la cuota del plan (y sus trasteros de más), nunca los extras.
+    const system = addonDtos.find((a) => a.isSystem && !a.suspended);
+    const coupon = subscription
+      ? await subscriptionCouponMonthly(this.admin, tenantId, pricing, {
+          planName: subscription.plan.name,
+          planMonthly,
+          extraUnits: system?.quantity ?? 0,
+          // Trasteros de más al precio congelado en la suscripción (decisión 14).
+          extraUnitPrice: system
+            ? num(subscription.extraUnitPrice ?? system.lineTotal / Math.max(1, system.quantity))
+            : 0,
+        }).catch(() => null)
+      : null;
+    const totalMonthly = round2(effectiveMonthly - (coupon?.discountMonthly ?? 0));
     return {
+      coupon,
+      totalMonthly,
+      totalMonthlyToCharge: amountToCharge(totalMonthly, pricing),
       planName: subscription?.plan.name ?? null,
       planSlug: subscription?.plan.slug ?? null,
       includedFeatures: [...(await this.coveredFeatures(tenantId))],

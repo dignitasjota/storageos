@@ -10,9 +10,12 @@ import { toast } from 'sonner';
 import { BillingDetailsSection } from './billing-details-section';
 import { CancelRequestSection } from './cancel-request-section';
 import { useFiscalDataGate } from './fiscal-data-gate';
+import { PlanChangeDialog } from './plan-change-dialog';
 import { QuoteOffersSection } from './quote-offers-section';
 import { RedsysPaySection } from './redsys-pay-section';
 import { SepaMandateSection } from './sepa-mandate-section';
+
+import type { TenantSelfAddonsDto } from '@storageos/shared';
 
 import { SalesRepCard } from '@/components/billing/sales-rep-card';
 import { useConfirm } from '@/components/confirm-provider';
@@ -76,6 +79,11 @@ export default function SaasBillingPage() {
   const selfAddons = useSelfAddons();
   const confirm = useConfirm();
   const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
+  // Cambio de plan o de periodicidad sin Stripe (con su vista previa).
+  const [selfChange, setSelfChange] = useState<{
+    planId: string;
+    billingCycle: 'monthly' | 'yearly';
+  } | null>(null);
   const [cycle, setCycleState] = useState<'monthly' | 'yearly'>('monthly');
   // La periodicidad empieza en la que paga hoy, salvo que la elija él o una propuesta.
   const cycleChosen = useRef(false);
@@ -178,7 +186,7 @@ export default function SaasBillingPage() {
         ? 'Tu cuota se cobra sola con tu tarjeta guardada (más abajo, en «Cobro automático con tarjeta»).'
         : canSubscribe
           ? 'Aún no tienes método de pago. Elige un plan abajo para suscribirte, o paga con tarjeta o domiciliación más abajo.'
-          : 'Pagas tu cuota a mano (tarjeta o transferencia). Para cambiar de forma de pago, escríbenos desde Soporte.';
+          : 'Pagas tu cuota a mano (tarjeta o transferencia). Puedes cambiar de plan tú mismo abajo; para cambiar de forma de pago, escríbenos desde Soporte.';
 
   function originUrl() {
     if (typeof window === 'undefined') return '';
@@ -407,7 +415,7 @@ export default function SaasBillingPage() {
           <p className="text-sm text-muted-foreground">
             {hasStripeSub
               ? 'Compara los planes y cambia cuando quieras. Al cambiar, Stripe ajusta la diferencia en tu próxima factura.'
-              : 'Elige el plan que mejor se ajuste a tu operativa.'}
+              : 'Compara los planes y cambia cuando quieras: el cambio es inmediato y el precio nuevo se cobra desde tu siguiente cuota.'}
           </p>
         </div>
 
@@ -432,8 +440,10 @@ export default function SaasBillingPage() {
           {hasStripeSub
             ? 'Tu cuota se cobra con Stripe: al cambiar de plan, Stripe ajusta la diferencia.'
             : canSubscribe
-              ? 'Puedes suscribirte con tarjeta (Stripe), pagar con tarjeta o Bizum más arriba, o domiciliar tu cuota más abajo en «Domiciliación SEPA».'
-              : 'Para cambiar de plan, acepta una propuesta o escríbenos desde Soporte.'}
+              ? 'Puedes suscribirte con tarjeta (Stripe), pagar con tarjeta o Bizum más arriba, o domiciliar tu cuota más abajo en «Domiciliación SEPA». También puedes elegir otro plan ahora y pagarlo después.'
+              : exempt
+                ? 'Tu cuenta está exenta: para cambiar de plan, escríbenos desde Soporte.'
+                : 'Antes de cambiar verás lo que pagas hoy y lo que pagarás. Lo ya pagado no cambia.'}
         </p>
 
         {!exempt && (
@@ -626,20 +636,26 @@ export default function SaasBillingPage() {
                           isCurrent && !exempt && cycle !== (currentCycle ?? 'monthly')
                             ? hasStripeSub
                               ? { to: cycle, onClick: () => void onChangeCycle(cycle) }
-                              : canSubscribe
-                                ? null
-                                : { to: cycle, support: true }
+                              : {
+                                  to: cycle,
+                                  onClick: () =>
+                                    setSelfChange({ planId: p.id, billingCycle: cycle }),
+                                }
                             : null
                         }
                         mode={
-                          exempt || !(canSubscribe || hasStripeSub)
+                          exempt
                             ? 'manual'
-                            : canSubscribe
-                              ? 'subscribe'
-                              : 'change'
+                            : hasStripeSub
+                              ? 'change'
+                              : canSubscribe
+                                ? 'subscribe'
+                                : 'self'
                         }
+                        inTrial={sub.status === 'trial'}
                         onSubscribe={() => onCheckout(p.id)}
                         onChange={() => onChangePlan(p.id)}
+                        onSelfChange={() => setSelfChange({ planId: p.id, billingCycle: cycle })}
                       />
                     </CardContent>
                   </Card>
@@ -649,6 +665,7 @@ export default function SaasBillingPage() {
         )}
       </section>
 
+      <PlanChangeDialog target={selfChange} onClose={() => setSelfChange(null)} />
       <BillingDetailsSection />
       {gate.dialog}
       {!exempt && (
@@ -707,8 +724,10 @@ function PlanCta({
   pending,
   cycleSwitch,
   mode,
+  inTrial,
   onSubscribe,
   onChange,
+  onSelfChange,
 }: {
   isCurrent: boolean;
   /** Es su plan (para el plan gratuito, que no se paga). */
@@ -725,9 +744,12 @@ function PlanCta({
     /** Sin Stripe: lo gestiona soporte. */
     support?: boolean;
   } | null;
-  mode: 'subscribe' | 'change' | 'manual';
+  /** `self`: sin Stripe, el tenant cambia él solo (con vista previa). */
+  mode: 'subscribe' | 'change' | 'manual' | 'self';
+  inTrial: boolean;
   onSubscribe: () => void;
   onChange: () => void;
+  onSelfChange: () => void;
 }) {
   if (cycleSwitch && !isFree && !monthlyOnly) {
     const label = cycleSwitch.to === 'yearly' ? 'Pasar a pago anual' : 'Pasar a pago mensual';
@@ -743,7 +765,7 @@ function PlanCta({
         </div>
       );
     }
-    if (!hasStripePrice) {
+    if (!hasStripePrice && mode === 'change') {
       return (
         <Button className="w-full" variant="outline" disabled>
           {cycleSwitch.to === 'yearly' ? 'Sin pago anual por ahora' : 'Sin pago mensual por ahora'}
@@ -779,12 +801,53 @@ function PlanCta({
     );
   }
   if (mode === 'manual') {
-    // Sin Stripe (a mano, domiciliación, tarjeta guardada): el cambio lo gestiona
-    // soporte, o se acepta una propuesta (arriba, «Tu propuesta»).
+    // Cuenta exenta: el plan lo cambia soporte.
     return (
       <Button asChild className="w-full" variant="outline">
         <Link href="/support">Pedir este plan</Link>
       </Button>
+    );
+  }
+  if (mode === 'self') {
+    // Sin Stripe (a mano, domiciliación, tarjeta guardada): lo cambia él solo.
+    return (
+      <Button className="w-full" disabled={pending} onClick={onSelfChange}>
+        Cambiar a este plan
+      </Button>
+    );
+  }
+  if (mode === 'subscribe') {
+    // En prueba o sin pagar: suscribirse con Stripe (si el plan tiene Price) o
+    // elegir el plan ahora y pagarlo después con otra forma de pago.
+    const choose = inTrial ? 'Cambiar el plan de la prueba' : 'Elegir este plan';
+    // Su propio plan: solo pagarlo (no hay nada que cambiar).
+    if (isCurrentFree) {
+      return hasStripePrice ? (
+        <Button className="w-full" disabled={pending} onClick={onSubscribe}>
+          {pending ? 'Procesando...' : 'Suscribirse ahora'}
+        </Button>
+      ) : (
+        <Button className="w-full" variant="outline" disabled>
+          Plan actual
+        </Button>
+      );
+    }
+    if (!hasStripePrice) {
+      return (
+        <Button className="w-full" disabled={pending} onClick={onSelfChange}>
+          {choose}
+        </Button>
+      );
+    }
+    return (
+      <div className="space-y-1.5">
+        <Button className="w-full" disabled={pending} onClick={onSubscribe}>
+          {pending ? 'Procesando...' : 'Suscribirse ahora'}
+        </Button>
+        <Button className="w-full" variant="outline" disabled={pending} onClick={onSelfChange}>
+          {choose}
+        </Button>
+      </div>
     );
   }
   if (!hasStripePrice) {
@@ -795,16 +858,8 @@ function PlanCta({
     );
   }
   return (
-    <Button
-      className="w-full"
-      disabled={pending}
-      onClick={mode === 'subscribe' ? onSubscribe : onChange}
-    >
-      {pending
-        ? 'Procesando...'
-        : mode === 'subscribe'
-          ? 'Suscribirse ahora'
-          : 'Cambiar a este plan'}
+    <Button className="w-full" disabled={pending} onClick={onChange}>
+      {pending ? 'Procesando...' : 'Cambiar a este plan'}
     </Button>
   );
 }
@@ -1092,16 +1147,13 @@ function SelfAddonsSection() {
                     </div>
                   </div>
                 ))}
-                {!exempt && (
-                  <div className="flex justify-between border-t pt-2 text-sm font-semibold">
-                    <span>
-                      Total mensual (plan + extras)
-                      {data.data?.summary.pricesIncludeVat === false ? ' + IVA' : ', IVA incl.'}
-                    </span>
-                    <span>{eur(data.data?.summary.effectiveMonthly ?? 0)}</span>
-                  </div>
-                )}
+                {!exempt && data.data && <MonthlyTotal summary={data.data.summary} />}
               </div>
+            )}
+
+            {/* Sin extras pero con cupón: el total de la cuota con el descuento. */}
+            {owned.length === 0 && !exempt && data.data?.summary.coupon && (
+              <MonthlyTotal summary={data.data.summary} />
             )}
 
             {available.length > 0 && (
@@ -1184,6 +1236,57 @@ function SelfAddonsSection() {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * «Total mensual»: el plan (al precio de su suscripción), los extras y el
+ * cupón asignado restado (solo descuenta la cuota del plan, no los extras).
+ */
+function MonthlyTotal({ summary }: { summary: TenantSelfAddonsDto['summary'] }) {
+  const plusVat = summary.pricesIncludeVat === false;
+  const coupon = summary.coupon ?? null;
+  const total = summary.totalMonthly ?? summary.effectiveMonthly;
+  return (
+    <div className="space-y-1 border-t pt-2 text-sm">
+      <div className="flex justify-between gap-2 text-muted-foreground">
+        <span>Plan {summary.planName ?? ''}</span>
+        <span className="shrink-0 whitespace-nowrap tabular-nums">
+          {formatEur(summary.planMonthly)}
+        </span>
+      </div>
+      {summary.addonsMonthly > 0 && (
+        <div className="flex justify-between gap-2 text-muted-foreground">
+          <span>Extras</span>
+          <span className="shrink-0 whitespace-nowrap tabular-nums">
+            {formatEur(summary.addonsMonthly)}
+          </span>
+        </div>
+      )}
+      {coupon && (
+        <div className="flex justify-between gap-2 text-green-700 dark:text-green-400">
+          <span>
+            Cupón {coupon.code}
+            {coupon.endsAt ? ` (hasta el ${formatDate(coupon.endsAt)})` : ''}
+          </span>
+          <span className="shrink-0 whitespace-nowrap tabular-nums">
+            −{formatEur(coupon.discountMonthly)}
+          </span>
+        </div>
+      )}
+      <div className="flex justify-between gap-2 font-semibold">
+        <span>
+          Total mensual{coupon ? ' (con el cupón)' : ' (plan + extras)'}
+          {plusVat ? ' + IVA' : ', IVA incl.'}
+        </span>
+        <span className="shrink-0 whitespace-nowrap tabular-nums">{formatEur(total)}</span>
+      </div>
+      {plusVat && summary.totalMonthlyToCharge != null && (
+        <p className="text-right text-xs text-muted-foreground">
+          Con IVA: {formatEur(summary.totalMonthlyToCharge)} al mes
+        </p>
+      )}
+    </div>
   );
 }
 
