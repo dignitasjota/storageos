@@ -117,6 +117,27 @@ export function useAcceptSaasQuoteOffer() {
   });
 }
 
+/**
+ * Aplica un cupón a la suscripción (pague como pague): queda asignado y
+ * descuenta sus próximas cuotas.
+ */
+export function useApplySaasCoupon() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) =>
+      apiFetch<TenantSubscriptionDto>('/settings/saas-billing/coupon', {
+        method: 'POST',
+        json: { code },
+      }),
+    onSuccess: (data) => {
+      qc.setQueryData(saasSubscriptionKey, data);
+      // El importe de «Pagar con tarjeta o Bizum» y de la domiciliación cambian.
+      void qc.invalidateQueries({ queryKey: ['saas-billing'] });
+      void qc.invalidateQueries({ queryKey: ['billing-status'] });
+    },
+  });
+}
+
 // --- Baja con pago manual: pedirla o retirar la petición ---
 export function useRequestSaasCancel() {
   const qc = useQueryClient();

@@ -82,6 +82,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   bank_transfer: 'Transferencia',
   redsys: 'Tarjeta o Bizum (Redsys)',
   sepa: 'Domiciliación SEPA',
+  coupon: 'Cuota a 0 € por cupón',
   other: 'Otro',
 };
 

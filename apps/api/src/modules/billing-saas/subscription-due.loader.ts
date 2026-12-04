@@ -211,7 +211,9 @@ export function dueInputOf(row: DueSubscriptionRow, ctx: DueContext): Subscripti
     addons: row.tenant.subscriptionAddons.map((a) => ({
       id: a.id,
       name: a.addon.name,
-      priceMonthly: a.priceMonthly,
+      // Trasteros de más: al precio congelado en la suscripción (decisión 14).
+      priceMonthly:
+        a.addon.isSystem && row.extraUnitPrice != null ? row.extraUnitPrice : a.priceMonthly,
       quantity: a.quantity,
       billingMode: a.billingMode,
       nextChargeAt: a.nextChargeAt,

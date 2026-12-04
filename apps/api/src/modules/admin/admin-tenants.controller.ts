@@ -454,6 +454,7 @@ export class AdminTenantsController {
         amount: payment.amount,
         durationMonths: input.durationMonths,
         periodEnd: payment.periodEnd,
+        ...(input.couponCode ? { couponCode: input.couponCode, discount: payment.discount } : {}),
         ...(input.billingCycle ? { billingCycle: input.billingCycle } : {}),
         ...(input.switchToManual ? { switchedToManual: true } : {}),
         ...(payment.deduplicated ? { deduplicated: true } : {}),

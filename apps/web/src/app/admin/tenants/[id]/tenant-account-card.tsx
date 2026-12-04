@@ -2,14 +2,18 @@
 
 import { AlertTriangle, CheckCircle2, Circle, Loader2 } from 'lucide-react';
 import { useState } from 'react';
+import { toast } from 'sonner';
 
 import type { AdminAccountEventDto, AdminScheduledChargeDto } from '@storageos/shared';
 
 import { AdminError } from '@/components/admin/admin-error';
 import { PaymentPromiseBadge, PaymentPromiseButton } from '@/components/admin/payment-promise';
+import { useConfirm } from '@/components/confirm-provider';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { useAdminTenantAccount } from '@/lib/admin/hooks';
+import { useAdminTenantAccount, useRemoveSubscriptionCoupon } from '@/lib/admin/hooks';
+import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
+import { ApiError } from '@/lib/auth/api';
 import { formatEur } from '@/lib/format';
 
 const eur = (n: number) => formatEur(n);
@@ -72,6 +76,7 @@ export function TenantAccountCard({ tenantId }: { tenantId: string }) {
         <CardTitle className="text-base">Estado de cuenta</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
+        {a.coupon && !a.billingExempt && <AssignedCoupon tenantId={tenantId} coupon={a.coupon} />}
         {a.billingExempt ? (
           <p className="text-muted-foreground">Cuenta exenta: no se le cobra nada.</p>
         ) : a.cancelledDebt ? (
@@ -290,6 +295,65 @@ function ChargeBox({
           </ul>
         </>
       )}
+    </div>
+  );
+}
+
+/**
+ * Cupón asignado a la suscripción (descuenta la cuota del plan por cualquier
+ * vía). El super admin lo puede quitar: deja de descontar desde la próxima cuota.
+ */
+function AssignedCoupon({
+  tenantId,
+  coupon,
+}: {
+  tenantId: string;
+  coupon: NonNullable<ReturnType<typeof useAdminTenantAccount>['data']>['coupon'] & object;
+}) {
+  const remove = useRemoveSubscriptionCoupon(tenantId);
+  const ask = useConfirm();
+  const isSuperadmin = useIsSuperadmin();
+  const value =
+    coupon.discountType === 'percentage'
+      ? `${coupon.discountValue} %`
+      : `${eur(coupon.discountValue)} al mes`;
+  const length =
+    coupon.months == null
+      ? 'para siempre'
+      : coupon.endsAt
+        ? `hasta el ${day(coupon.endsAt)}`
+        : `${coupon.months} ${coupon.months === 1 ? 'mes' : 'meses'} desde su próxima cuota`;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3">
+      <p className="text-xs">
+        <span className="font-medium">Cupón {coupon.code}</span>: {value} de la cuota del plan,{' '}
+        {coupon.finished ? 'ya no descuenta' : length}.
+      </p>
+      <Button
+        size="sm"
+        variant="outline"
+        className="h-7 text-xs"
+        disabled={!isSuperadmin || remove.isPending}
+        title={isSuperadmin ? undefined : 'Solo el rol superadmin quita cupones'}
+        onClick={async () => {
+          const ok = await ask({
+            title: `¿Quitar el cupón ${coupon.code}?`,
+            description:
+              'Sus próximas cuotas se cobrarán sin el descuento. Lo ya cobrado no cambia y el canje no se devuelve.',
+            confirmLabel: 'Quitar cupón',
+            destructive: true,
+          });
+          if (!ok) return;
+          try {
+            await remove.mutateAsync();
+            toast.success('Cupón quitado.');
+          } catch (err) {
+            toast.error(err instanceof ApiError ? err.body.message : 'No se pudo quitar.');
+          }
+        }}
+      >
+        Quitar cupón
+      </Button>
     </div>
   );
 }

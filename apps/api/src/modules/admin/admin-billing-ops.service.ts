@@ -439,6 +439,16 @@ export class AdminBillingOpsService {
       paid12m: round2(paidNet),
       sepaInProgress: sepaPending > 0,
       promise: await this.promiseOf(tenantId, now),
+      coupon: sub?.coupon
+        ? {
+            code: sub.coupon.code,
+            discountType: sub.coupon.discountType === 'fixed' ? 'fixed' : 'percentage',
+            discountValue: Number(sub.coupon.discountValue),
+            months: sub.couponMonths,
+            endsAt: due?.coupon?.endsAt?.toISOString() ?? null,
+            finished: !due?.coupon,
+          }
+        : null,
       history: history.slice(0, 40),
     };
   }
@@ -496,6 +506,8 @@ export class AdminBillingOpsService {
             priceYearly: patch.plan.priceYearly,
           } as unknown as SubRow['plan'])
         : row.plan,
+      // Con otro plan, su precio de hoy (el congelado es el del plan actual).
+      ...(patch.plan ? { planPriceMonthly: null, planPriceYearly: null } : {}),
       tenant: {
         ...row.tenant,
         status: tenantStatus as SubRow['tenant']['status'],

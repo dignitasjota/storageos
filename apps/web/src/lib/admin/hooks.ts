@@ -3694,6 +3694,48 @@ export function useCouponRedemptions(couponId: string | null) {
   });
 }
 
+/** Vuelve a crear el cupón en Stripe. */
+export function useResyncCouponStripe() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      adminApiFetch<PlatformCouponDto>(`/admin/coupons/${id}/stripe-resync`, { method: 'POST' }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['admin', 'coupons'] }),
+  });
+}
+
+/** Quita el cupón asignado a la suscripción de un tenant. */
+export function useRemoveSubscriptionCoupon(tenantId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      adminApiFetch<{ removed: boolean; code: string | null }>(
+        `/admin/tenants/${tenantId}/subscription-coupon`,
+        { method: 'DELETE' },
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenants', tenantId] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'coupons'] });
+    },
+  });
+}
+
+/** Asigna un cupón a la suscripción de un tenant. */
+export function useAssignSubscriptionCoupon(tenantId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) =>
+      adminApiFetch<unknown>(`/admin/tenants/${tenantId}/subscription-coupon`, {
+        method: 'POST',
+        json: { code },
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenants', tenantId] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'coupons'] });
+    },
+  });
+}
+
 export function useDeleteCoupon() {
   const qc = useQueryClient();
   return useMutation({

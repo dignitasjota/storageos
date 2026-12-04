@@ -522,6 +522,8 @@ export class PlatformCouponsService {
         includedUnits?: number | null;
       };
       extraUnits?: number;
+      /** Precio del trastero de más congelado en la suscripción (decisión 14). */
+      extraUnitPrice?: number | null;
     },
   ): Promise<string | null> {
     if (!this.stripeGateway.isConfigured()) return null;
@@ -530,7 +532,7 @@ export class PlatformCouponsService {
       return coupon.stripeCouponId;
     }
     const pricing = await platformPricing(this.admin);
-    const unitPrice = await this.extraUnitPrice();
+    const unitPrice = args.extraUnitPrice ?? (await this.extraUnitPrice());
     const charge = computeSubscriptionCharge({
       plan: {
         name: args.plan.name,
