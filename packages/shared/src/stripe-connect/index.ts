@@ -44,12 +44,27 @@ export interface StripeConnectLinkDto {
 
 export interface PlatformPaymentSettingsDto {
   applicationFeePct: number;
-  /** Tenants con la cuenta de Stripe conectada y activa. */
+  /**
+   * Tenants que cobran la tarjeta de sus inquilinos con su Stripe (cuenta
+   * activa y Stripe elegido para la tarjeta): los únicos cuyos cobros llevan
+   * comisión.
+   */
   connectedTenants: number;
+  /** De ellos, los que no tienen comisión propia: a los que afecta la general. */
+  generalFeeTenants: number;
 }
 
+/** Porcentaje de comisión por cobro: de 0 a 10, con dos decimales como mucho. */
+export const ApplicationFeePctSchema = z
+  .number({ invalid_type_error: 'La comisión tiene que ser un número' })
+  .min(0, 'La comisión no puede ser negativa')
+  .max(10, 'La comisión no puede pasar del 10 %')
+  .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, {
+    message: 'La comisión admite como mucho dos decimales',
+  });
+
 export const UpdatePlatformPaymentSettingsSchema = z.object({
-  applicationFeePct: z.number().min(0).max(10),
+  applicationFeePct: ApplicationFeePctSchema,
 });
 export type UpdatePlatformPaymentSettingsInput = z.infer<
   typeof UpdatePlatformPaymentSettingsSchema

@@ -56,11 +56,12 @@ export class AdminPaymentSettingsController {
     @CurrentSuperAdmin('sub') superAdminId: string,
     @Req() req: Request,
   ): Promise<PlatformPaymentSettingsDto> {
+    const before = await this.settings.applicationFeePct();
     const result = await this.settings.update(input);
     await this.audit.record({
       superAdminId,
       action: 'admin.payment_settings.updated',
-      changes: { applicationFeePct: input.applicationFeePct },
+      changes: { previousApplicationFeePct: before, applicationFeePct: input.applicationFeePct },
       ipAddress: req.ip ?? null,
       userAgent: req.header('user-agent') ?? null,
     });
@@ -82,6 +83,7 @@ export class AdminPaymentSettingsController {
     @CurrentSuperAdmin('sub') superAdminId: string,
     @Req() req: Request,
   ): Promise<TenantApplicationFeeDto[]> {
+    const before = await this.settings.tenantFeePct(tenantId);
     const result = await this.settings.setTenantFee(tenantId, input.applicationFeePct);
     await this.audit.record({
       superAdminId,
@@ -89,7 +91,8 @@ export class AdminPaymentSettingsController {
       targetType: 'tenant',
       targetId: tenantId,
       targetTenantId: tenantId,
-      changes: { applicationFeePct: input.applicationFeePct },
+      // null = la comisión general.
+      changes: { previousApplicationFeePct: before, applicationFeePct: input.applicationFeePct },
       ipAddress: req.ip ?? null,
       userAgent: req.header('user-agent') ?? null,
     });

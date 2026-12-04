@@ -107,11 +107,22 @@ export class StripeConnectWebhookController {
       where: { stripeAccountId: accountId },
       select: { tenantId: true },
     });
-    if (!linked) {
+    // Un tenant que desconectó su Stripe (o cambió de cuenta) ya no la tiene
+    // enlazada, pero sus cobros antiguos siguen en ella: un reembolso o un
+    // contracargo posterior llega igual y tiene que aplicarse a su factura. El
+    // tenant sale del cobro hecho con esa cuenta.
+    const tenantId =
+      linked?.tenantId ??
+      (
+        await this.admin.payment.findFirst({
+          where: { stripeAccountId: accountId, gateway: 'stripe' },
+          select: { tenantId: true },
+        })
+      )?.tenantId;
+    if (!tenantId) {
       this.logger.warn(`Cuenta de Stripe ${accountId} sin tenant (${event.type})`);
       return;
     }
-    const tenantId = linked.tenantId;
 
     switch (event.type) {
       case 'payment_intent.succeeded':
