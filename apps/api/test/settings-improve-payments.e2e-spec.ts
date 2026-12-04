@@ -55,14 +55,13 @@ describe('Configuración: suscripción, cobros y escalado (mejoras, e2e)', () =>
       .expect(400);
     expect(same.body.code).toBe('already_on_plan');
 
-    // Sin Stripe, pasar a anual lo hace soporte (y lo dice).
+    // Sin Stripe, pasa él solo a anual (mejora 4): desde la siguiente cuota.
     const yearly = await http()
       .post('/settings/saas-billing/change-plan')
       .set(auth)
       .send({ planId, billingCycle: 'yearly' })
-      .expect(400);
-    expect(yearly.body.code).toBe('manual_plan_change');
-    expect(yearly.body.message).toContain('anual');
+      .expect(200);
+    expect(yearly.body.billingCycle).toBe('yearly');
   });
 
   it('Cobros: «Probar TPV» comprueba los datos de Redsys sin guardarlos', async () => {

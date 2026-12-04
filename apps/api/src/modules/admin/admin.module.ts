@@ -57,6 +57,7 @@ import { AdminOpportunitiesService } from './admin-opportunities.service';
 import { AdminOpsHealthController } from './admin-ops-health.controller';
 import { AdminOpsHealthService } from './admin-ops-health.service';
 import { AdminPaymentSettingsController } from './admin-payment-settings.controller';
+import { AdminPlanImpactController, AdminPlanImpactService } from './admin-plan-impact.service';
 import { AdminPushController } from './admin-push.controller';
 import { AdminQueuesController } from './admin-queues.controller';
 import { AdminQuoteController } from './admin-quote.controller';
@@ -231,6 +232,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminBusinessController,
     AdminPushController,
     AdminTenantsOverviewController,
+    AdminPlanImpactController,
     AdminBillingOpsController,
     AdminWebIndexingController,
     AdminQuoteController,
@@ -280,6 +282,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     TenantDataExportController,
   ],
   providers: [
+    AdminPlanImpactService,
     SalesNotifyService,
     AdminWebIndexingService,
     AdminFollowupsInboxService,

@@ -1644,6 +1644,21 @@ export interface TenantBillingSummaryDto {
   pricesIncludeVat: boolean;
   /** Lo que se cobra al mes: igual que `effectiveMonthly` con IVA incluido, o más el IVA. */
   effectiveMonthlyToCharge: number;
+  /**
+   * Cupón asignado que descuenta la cuota del plan este mes (solo el plan y
+   * sus trasteros de más, nunca los extras; decisión 1). null sin cupón o si
+   * ya no descuenta. Importe de lista (como `effectiveMonthly`).
+   */
+  coupon?: {
+    code: string;
+    discountMonthly: number;
+    /** Cuándo deja de descontar (null = siempre). */
+    endsAt: string | null;
+  } | null;
+  /** `effectiveMonthly` menos el cupón (precio de lista). */
+  totalMonthly?: number;
+  /** Lo que se cobra al mes con el cupón (con IVA si los precios son «+IVA»). */
+  totalMonthlyToCharge?: number;
 }
 
 /** Límites efectivos del tenant (plan + add-ons de capacidad; null = ilimitado) con el uso actual. */

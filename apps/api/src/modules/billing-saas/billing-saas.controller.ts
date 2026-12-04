@@ -9,6 +9,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   Req,
   Res,
 } from '@nestjs/common';
@@ -21,7 +22,9 @@ import {
   RedsysRedirectRequestSchema,
   SelfAssignAddonSchema,
   SelfChangePlanSchema,
+  SelfPlanChangePreviewSchema,
   TenantBillingDetailsSchema,
+  type SelfPlanChangePreviewDto,
   type BillingSessionResponseDto,
   type TenantBillingDetailsDto,
   type PlatformInvoiceDto,
@@ -52,6 +55,7 @@ import { PlatformSepaMandateService } from './platform-sepa/platform-sepa-mandat
 import { PlatformSepaRemittanceService } from './platform-sepa/platform-sepa-remittance.service';
 import { SaasAddonsService } from './saas-addons.service';
 import { SaasCancelRequestService } from './saas-cancel-request.service';
+import { SelfPlanChangeService } from './self-plan-change.service';
 import { SubscriptionPlansService } from './subscription-plans.service';
 
 import type { RequestMeta } from '../auth/auth.service';
@@ -99,6 +103,7 @@ export class BillingSaasController {
     private readonly audit: AuditService,
     private readonly plans: SubscriptionPlansService,
     private readonly cancelRequests: SaasCancelRequestService,
+    private readonly selfPlanChange: SelfPlanChangeService,
   ) {}
 
   /** Planes que puede ver: los públicos, el suyo y los de sus propuestas. */
@@ -263,7 +268,35 @@ export class BillingSaasController {
     return result;
   }
 
-  /** Cambio de plan (upgrade/downgrade) sobre la suscripción Stripe existente. */
+  /**
+   * Vista previa del cambio de plan o de periodicidad: la cuota de hoy y la del
+   * plan nuevo (el cálculo único), desde cuándo, qué se gana y qué se pierde, y
+   * si algo lo impide (deuda, límites, anual con domiciliación o tarjeta).
+   */
+  @Get('change-plan/preview')
+  previewChangePlan(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('planId') planId: string,
+    @Query('billingCycle') billingCycle?: string,
+  ): Promise<SelfPlanChangePreviewDto> {
+    const parsed = SelfPlanChangePreviewSchema.safeParse({
+      planId,
+      ...(billingCycle ? { billingCycle } : {}),
+    });
+    if (!parsed.success) {
+      throw new BadRequestException({
+        code: 'invalid_input',
+        message: 'Plan o periodicidad no válidos',
+      });
+    }
+    return this.selfPlanChange.preview(user.tenantId, parsed.data.planId, parsed.data.billingCycle);
+  }
+
+  /**
+   * Cambio de plan (upgrade/downgrade) o de periodicidad. Con Stripe, sobre su
+   * suscripción (prorrateo de Stripe); sin Stripe (a mano, domiciliación o
+   * tarjeta guardada), inmediato y con el precio nuevo desde la siguiente cuota.
+   */
   @Post('change-plan')
   @HttpCode(HttpStatus.OK)
   async changePlan(
@@ -271,7 +304,7 @@ export class BillingSaasController {
     @Body() input: SelfChangePlanDto,
     @Req() req: Request,
   ): Promise<TenantSubscriptionDto> {
-    return this.service.changePlanSelfService({
+    return this.selfPlanChange.change({
       tenantId: user.tenantId,
       userId: user.sub,
       planId: input.planId,

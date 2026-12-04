@@ -7042,6 +7042,70 @@ model CatalogPriceHistory {
   @@map("catalog_price_history")
 }
 
+/// Cambio de precio de un plan o un extra para quien YA lo tiene, con fecha de
+/// entrada en vigor (≥ 30 días). El precio va congelado en cada suscripción: al
+/// programarlo se fija a quién se aplica (`targets`), se le avisa, y una tarea
+/// diaria lo aplica ese día (también en Stripe). Global (REVOKE). Un solo
+/// cambio programado por plan o extra (índice parcial en SQL).
+model PlatformPriceChange {
+  id                  String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  /// `plan` o `addon`.
+  kind                String
+  itemId              String    @map("item_id") @db.Uuid
+  itemName            String    @map("item_name")
+  newPriceMonthly     Decimal   @map("new_price_monthly") @db.Decimal(10, 2)
+  newPriceYearly      Decimal?  @map("new_price_yearly") @db.Decimal(10, 2)
+  stripePriceId       String?   @map("stripe_price_id")
+  stripePriceIdYearly String?   @map("stripe_price_id_yearly")
+  effectiveDate       DateTime  @map("effective_date") @db.Date
+  /// `scheduled` · `applied` · `cancelled`.
+  status              String    @default("scheduled")
+  targetsCount        Int       @default(0) @map("targets_count")
+  note                String?
+  notifiedAt          DateTime? @map("notified_at") @db.Timestamptz(6)
+  appliedAt           DateTime? @map("applied_at") @db.Timestamptz(6)
+  cancelledAt         DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  createdById         String?   @map("created_by_id") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  targets PlatformPriceChangeTarget[]
+
+  @@index([status, effectiveDate], map: "platform_price_changes_status_date_idx")
+  @@map("platform_price_changes")
+}
+
+/// A quién se aplica un cambio de precio (fijado al programarlo), con su precio
+/// de antes, el aviso y el resultado. Global (REVOKE).
+model PlatformPriceChangeTarget {
+  id              String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  priceChangeId   String    @map("price_change_id") @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  /// Fila del extra contratado (cambio de un extra); null en el de un plan.
+  tenantAddonId   String?   @map("tenant_addon_id") @db.Uuid
+  oldPriceMonthly Decimal?  @map("old_price_monthly") @db.Decimal(10, 2)
+  oldPriceYearly  Decimal?  @map("old_price_yearly") @db.Decimal(10, 2)
+  billingCycle    String?   @map("billing_cycle")
+  billingMode     String?   @map("billing_mode")
+  viaStripe       Boolean   @default(false) @map("via_stripe")
+  /// `pending` · `sent` · `no_recipients` · `failed` · `not_needed`.
+  noticeStatus    String    @default("pending") @map("notice_status")
+  notifiedAt      DateTime? @map("notified_at") @db.Timestamptz(6)
+  /// `pending` · `applied` · `skipped`.
+  status          String    @default("pending")
+  skipReason      String?   @map("skip_reason")
+  appliedAt       DateTime? @map("applied_at") @db.Timestamptz(6)
+  /// null (no paga por Stripe) · `updated` · `failed`.
+  stripeStatus    String?   @map("stripe_status")
+  stripeError     String?   @map("stripe_error")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  change PlatformPriceChange @relation(fields: [priceChangeId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId], map: "platform_price_change_targets_tenant_idx")
+  @@map("platform_price_change_targets")
+}
+
 /// Propuesta de cuota enviada a un tenant desde el simulador (tabla global).
 model PlatformQuoteOffer {
   id           String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
