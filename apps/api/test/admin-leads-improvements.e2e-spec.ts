@@ -293,8 +293,8 @@ describe('Mejoras de los leads del panel admin (e2e)', () => {
     const offer = await db.platformQuoteOffer.findFirstOrThrow({ where: { leadId: lead.id } });
     const url = new URL(app.get(AdminQuoteService).trackedUrl(offer.id));
     const path = url.pathname.replace(/^\/v1/, '') + url.search;
-    await http().get(path).expect(302);
-    await http().get(path).expect(302);
+    await http().get(path).set('User-Agent', 'Mozilla/5.0 (Macintosh)').expect(302);
+    await http().get(path).set('User-Agent', 'Mozilla/5.0 (Macintosh)').expect(302);
     const after = await detail(lead.id);
     expect(after.quoteOffers[0]?.openCount).toBe(2);
     expect(after.quoteOffers[0]?.lastOpenedAt).not.toBeNull();

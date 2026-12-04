@@ -1,4 +1,10 @@
-import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  HttpException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   chargeCycleFor,
   resolvePlanFeatures,
@@ -232,6 +238,25 @@ export class QuoteOfferAcceptanceService {
     const onStripe =
       sub.billingMode === 'stripe' && !!sub.stripeSubscriptionId && !sub.tenant.billingExempt;
 
+    // El cupón se comprueba antes de tocar nada: desactivado, caducado, agotado o
+    // borrado, la propuesta ya no se puede cumplir tal cual.
+    if (couponCode && couponCode !== assignedCode) {
+      try {
+        await this.coupons.resolveRedeemable(couponCode, { tenantId, planId: plan.id });
+      } catch (err) {
+        const reason =
+          err instanceof HttpException
+            ? ((err.getResponse() as { message?: string }).message ?? null)
+            : null;
+        throw new ConflictException({
+          code: 'offer_coupon_unavailable',
+          message: `El cupón ${couponCode} de esta propuesta ya no se puede usar${
+            reason ? ` (${reason.replace(/\.$/, '').toLowerCase()})` : ''
+          }. Pide otra propuesta desde Soporte.`,
+        });
+      }
+    }
+
     if (onStripe) {
       // En Stripe: el cambio de plan (con prorrateo) y el cupón en su suscripción.
       if (!samePlan || currentCycle !== cycle) {
@@ -259,9 +284,6 @@ export class QuoteOfferAcceptanceService {
       }
     } else {
       // Se comprueba todo antes de tocar nada.
-      if (couponCode && couponCode !== assignedCode) {
-        await this.coupons.resolveRedeemable(couponCode, { tenantId, planId: plan.id });
-      }
       await this.billing.assertFitsPlan(tenantId, plan, cycle === 'yearly', samePlan);
       await this.admin.$transaction(async (tx) => {
         await tx.tenantSubscription.update({

@@ -230,6 +230,20 @@ export class PlatformCouponsService {
         message: 'El cupón ya se ha usado: desactívalo en vez de borrarlo.',
       });
     }
+    // Una propuesta abierta con este cupón se quedaría con un enlace que falla.
+    const offers = await this.admin.platformQuoteOffer.count({
+      where: {
+        couponCode: row.code,
+        status: 'sent',
+        OR: [{ expiresAt: null }, { expiresAt: { gte: new Date() } }],
+      },
+    });
+    if (offers > 0) {
+      throw new ConflictException({
+        code: 'coupon_in_offers',
+        message: `Hay ${offers} ${offers === 1 ? 'propuesta abierta' : 'propuestas abiertas'} con este cupón: desactívalo en vez de borrarlo.`,
+      });
+    }
     await this.deleteStripeCoupon(row.stripeCouponId);
     await this.admin.platformCoupon.delete({ where: { id } });
     return { code: row.code };

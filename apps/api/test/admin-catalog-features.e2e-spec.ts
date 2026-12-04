@@ -265,7 +265,7 @@ describe('Catálogo y precios: mejoras (e2e)', () => {
     expect(checkout.body.code).toBe('coupon_not_in_stripe');
   });
 
-  it('propuestas: se guardan con su enlace, se aceptan al cambiar de plan y se rechazan a mano', async () => {
+  it('propuestas: se guardan con su enlace, las acepta el tenant y se rechazan a mano', async () => {
     const owner = await registerVerifiedUser(app, 'catfoffer');
     const pro = await db.subscriptionPlan.findUniqueOrThrow({ where: { slug: 'pro' } });
     const sent = await http()
@@ -283,10 +283,11 @@ describe('Catálogo y precios: mejoras (e2e)', () => {
     expect(list.body.items[0].acceptUrl).toContain(`plan=${pro.id}`);
     expect(list.body.items[0].acceptUrl).toContain('cycle=yearly');
 
+    // Decisión 10: la acepta el tenant (botón de Suscripción), no un cambio de plan del admin.
     await http()
-      .post(`/admin/tenants/${owner.tenantId}/change-plan`)
-      .set(auth)
-      .send({ planSlug: 'pro', reason: 'acepta la propuesta' });
+      .post(`/settings/saas-billing/offers/${sent.body.offerId}/accept`)
+      .set({ Authorization: `Bearer ${owner.accessToken}` })
+      .expect(200);
     const after = await http()
       .get(`/admin/quote-offers?tenantId=${owner.tenantId}`)
       .set(auth)

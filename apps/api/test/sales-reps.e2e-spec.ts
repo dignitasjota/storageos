@@ -595,7 +595,8 @@ describe('Comerciales (e2e)', () => {
     expect(
       (await db.platformQuoteOffer.findUniqueOrThrow({ where: { id: offer.id } })).openedAt,
     ).toBeNull();
-    const opened = await http().get(path);
+    // Con un navegador (sin agente o un robot, no cuenta como abierta).
+    const opened = await http().get(path).set('User-Agent', 'Mozilla/5.0 (Macintosh)');
     expect(opened.status).toBe(302);
     expect(opened.headers.location).toContain(`team=${repACode}`);
     expect(

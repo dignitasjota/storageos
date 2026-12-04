@@ -351,7 +351,12 @@ export class AdminQuoteService {
     const months = charge.periodMonths;
     const lines: AdminQuoteDto['lines'] = [
       ...charge.lines.map((l) => ({
-        label: l.label,
+        label:
+          l.kind === 'extra_units' && extraUnits
+            ? `Trasteros de más (${extraUnits.quantity} × ${extraUnits.unitPrice.toLocaleString('es-ES')} €)${
+                charge.cycle === 'yearly' ? ' (12 meses)' : ''
+              }`
+            : l.label,
         amount: l.amount,
         kind: l.kind as 'plan' | 'extra_units' | 'addon',
       })),
