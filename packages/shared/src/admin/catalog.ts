@@ -2,6 +2,12 @@ import { z } from 'zod';
 
 import { ApplicationFeePctSchema } from '../stripe-connect';
 
+import type {
+  CouponRedemptionSource,
+  PlatformCouponPaymentDto,
+  PlatformCouponResultsDto,
+} from './coupon-tools';
+
 /** Tramo de precio de un extra: desde `minQuantity` unidades, `unitPrice` cada una. */
 export const AddonPriceTierSchema = z.object({
   minQuantity: z.number().int().min(1).max(100000),
@@ -77,12 +83,13 @@ export interface CatalogPriceChangeDto {
   createdAt: string;
 }
 
-/** Un uso de un cupón de plataforma. */
+/** Un canje de un cupón de plataforma (uno por cupón y tenant). */
 export interface PlatformCouponRedemptionDto {
   id: string;
   tenantId: string;
   tenantName: string;
-  source: 'manual' | 'stripe';
+  /** Cómo se canjeó (`COUPON_REDEMPTION_SOURCE_LABELS`). */
+  source: CouponRedemptionSource;
   discount: number | null;
   createdAt: string;
 }
@@ -91,6 +98,10 @@ export interface PlatformCouponRedemptionsDto {
   items: PlatformCouponRedemptionDto[];
   totalDiscount: number;
   tenants: number;
+  /** Cobros con el cupón aplicado (los 500 más recientes), con su vía. */
+  payments: PlatformCouponPaymentDto[];
+  /** Resultado del cupón: captados, a quién se le acabó y cuántos siguen pagando. */
+  results: PlatformCouponResultsDto;
 }
 
 /**
@@ -153,6 +164,14 @@ export interface PlatformQuoteOfferDto {
   superAdminName: string | null;
   /** Enlace para aceptarla: Suscripción del tenant, o el registro si es de un lead. */
   acceptUrl: string;
+  /**
+   * Abierta pero ya no se puede aceptar (plan desactivado, cupón caducado,
+   * desactivado o agotado): el motivo y su texto. null si aún vale.
+   */
+  invalidReason: string | null;
+  invalidLabel: string | null;
+  /** Se recordó al cliente que iba a caducar. */
+  reminderSentAt: string | null;
 }
 
 export interface PlatformQuoteOffersDto {
@@ -192,7 +211,30 @@ export interface TenantApplicationFeeDto {
  * reembolsos (un contracargo no la devuelve), por mes en hora de España.
  */
 export interface ApplicationFeeReportDto {
-  months: { month: string; fee: number; charges: number }[];
+  /**
+   * Por mes: comisión neta, cobros con comisión, lo cobrado en esos cobros
+   * (neto de reembolsos; un contracargo cuenta como cobrado porque la comisión
+   * se mantiene) y el porcentaje efectivo (comisión / cobrado).
+   */
+  months: {
+    month: string;
+    fee: number;
+    charges: number;
+    collected: number;
+    effectivePct: number | null;
+  }[];
   topTenants: { tenantId: string; tenantName: string; fee: number }[];
+  /** Todos los tenants con comisión en el periodo, con su comisión de cada mes. */
+  tenants: {
+    tenantId: string;
+    tenantName: string;
+    fee: number;
+    collected: number;
+    effectivePct: number | null;
+    /** Comisión por mes (`YYYY-MM`), solo los meses con algo. */
+    byMonth: Record<string, number>;
+  }[];
   total: number;
+  collected: number;
+  effectivePct: number | null;
 }

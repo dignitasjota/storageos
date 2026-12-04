@@ -4417,13 +4417,6 @@ export class InvoicesService {
           await tx.payment.update({
             where: { id: gatewayPayment.id },
             data: {
-              ...(result.applicationFeeRefundedCents
-                ? {
-                    applicationFeeRefunded: {
-                      increment: result.applicationFeeRefundedCents / 100,
-                    },
-                  }
-                : {}),
               refundedAmount: newPaymentRefunded,
               refundedAt: new Date(),
               status: isAtLeast(newPaymentRefunded, gatewayPayment.amount)
@@ -4431,6 +4424,19 @@ export class InvoicesService {
                 : 'partially_refunded',
             },
           });
+          // Comisión devuelta: el total acumulado (lo de antes + este reembolso),
+          // nunca a la baja. El aviso `application_fee.refunded` de Stripe pone
+          // también su total: lleguen en el orden que lleguen, no se suma dos veces.
+          if (result.applicationFeeRefundedCents) {
+            const feeRefundedTotal =
+              (toCents(gatewayPayment.applicationFeeRefunded) +
+                result.applicationFeeRefundedCents) /
+              100;
+            await tx.$executeRaw`
+              UPDATE payments
+              SET application_fee_refunded = GREATEST(application_fee_refunded, ${feeRefundedTotal}::numeric)
+              WHERE id = ${gatewayPayment.id}::uuid`;
+          }
         } else {
           // Cobros a mano (efectivo, transferencia, Bizum, TPV del local): no hay
           // pasarela que devuelva el dinero; se anota en esos cobros (sin pasar

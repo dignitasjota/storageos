@@ -6969,6 +6969,7 @@ model TenantSubscriptionPayment {
 
   @@index([tenantId, paidAt])
   @@index([firstFailedAt])
+  @@index([couponId, createdAt], map: "tenant_subscription_payments_coupon_idx")
   @@map("tenant_subscription_payments")
 }
 
@@ -7009,7 +7010,9 @@ model PlatformCouponRedemption {
   id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   couponId  String   @map("coupon_id") @db.Uuid
   tenantId  String   @map("tenant_id") @db.Uuid
-  /// `manual` (pago registrado a mano) o `stripe` (Checkout o cambio de plan).
+  /// Cómo se canjeó: `admin` (estado de cuenta), `self` (el tenant en
+  /// Suscripción), `offer` (al aceptar una propuesta), `manual` (al registrar un
+  /// pago a mano) o `stripe` (Checkout o cambio de plan).
   source    String
   paymentId String?  @map("payment_id") @db.Uuid
   discount  Decimal? @db.Decimal(12, 2)
@@ -7134,6 +7137,14 @@ model PlatformQuoteOffer {
   /// Hasta cuándo vale (null = sin fecha).
   expiresAt    DateTime? @map("expires_at") @db.Timestamptz(6)
   reminderSentAt DateTime? @map("reminder_sent_at") @db.Timestamptz(6)
+  /// Por qué ya no se puede aceptar mientras sigue abierta (`plan_inactive`,
+  /// `coupon_expired`, `coupon_inactive`, `coupon_exhausted`, `coupon_not_for_plan`).
+  invalidReason     String?   @map("invalid_reason")
+  invalidAt         DateTime? @map("invalid_at") @db.Timestamptz(6)
+  /// Aviso al tenant y a quien la envió de que ya no vale (una vez).
+  invalidNotifiedAt DateTime? @map("invalid_notified_at") @db.Timestamptz(6)
+  /// Aviso a quien la envió de un cambio del catálogo que no la invalida (una vez).
+  changedNotifiedAt DateTime? @map("changed_notified_at") @db.Timestamptz(6)
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   salesAddonClaims SalesAddonClaim[]
@@ -7145,6 +7156,7 @@ model PlatformQuoteOffer {
   @@index([createdAt], map: "platform_quote_offers_created_idx")
   @@index([leadId], map: "platform_quote_offers_lead_idx")
   @@index([leadId, status], map: "platform_quote_offers_lead_status_idx")
+  @@index([status, expiresAt], map: "platform_quote_offers_status_expires_idx")
   @@map("platform_quote_offers")
 }
 

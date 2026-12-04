@@ -39,7 +39,10 @@ import {
 } from '@/lib/admin/hooks';
 import { ApiError } from '@/lib/auth/api';
 
-const ACTIONS = Object.keys(APPROVAL_ACTION_LABELS) as ApprovalAction[];
+// Enviar una propuesta se pide desde el simulador (`/admin/quote`), con su cálculo.
+const ACTIONS = (Object.keys(APPROVAL_ACTION_LABELS) as ApprovalAction[]).filter(
+  (a) => a !== 'send_quote_offer',
+);
 const PROVIDERS: [string, string][] = [
   ['bank_transfer', 'Transferencia'],
   ['cash', 'Efectivo'],
@@ -120,6 +123,9 @@ export function RequestApprovalDialog({
         return addonId ? { action, payload: { addonId, quantity } } : null;
       case 'remove_addon':
         return assignmentId ? { action, payload: { assignmentId } } : null;
+      case 'send_quote_offer':
+        // Se pide desde el simulador, con su cálculo.
+        return null;
     }
   }
 

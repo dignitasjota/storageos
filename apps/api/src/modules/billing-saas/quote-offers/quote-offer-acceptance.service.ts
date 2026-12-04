@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import {
   chargeCycleFor,
+  quoteOfferInvalidLabel,
   resolvePlanFeatures,
   type QuoteOfferSnapshot,
   type TenantFeature,
@@ -20,6 +21,8 @@ import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { BillingSaasService } from '../billing-saas.service';
 import { PlatformCouponsService } from '../platform-coupons.service';
 import { SaasAddonsService } from '../saas-addons.service';
+
+import { refreshOfferValidity } from './quote-offer-validity';
 
 import type { RequestMeta } from '../../auth/auth.service';
 import type { Prisma } from '@storageos/database';
@@ -66,6 +69,8 @@ export class QuoteOfferAcceptanceService {
   /** Propuestas abiertas del tenant (también las que le llegaron siendo lead). */
   async listOpen(tenantId: string): Promise<TenantQuoteOfferDto[]> {
     await this.expireStale(tenantId);
+    // Si ya no se pueden aceptar (plan desactivado, cupón caducado…), se ve al momento.
+    await refreshOfferValidity(this.admin, { tenantId });
     const rows = await this.admin.platformQuoteOffer.findMany({
       where: { tenantId, status: 'sent' },
       orderBy: { createdAt: 'desc' },
@@ -87,6 +92,7 @@ export class QuoteOfferAcceptanceService {
         totalAfterCoupon: snap?.totalAfterCoupon ?? null,
         expiresAt: r.expiresAt?.toISOString() ?? null,
         createdAt: r.createdAt.toISOString(),
+        unavailable: quoteOfferInvalidLabel(r.invalidReason),
       };
     });
   }
@@ -282,7 +288,7 @@ export class QuoteOfferAcceptanceService {
         await this.billing.applyCouponToSubscription({
           tenantId,
           code: couponCode,
-          source: 'self',
+          source: 'offer',
         });
       }
     } else {

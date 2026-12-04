@@ -125,6 +125,8 @@ import { PlatformNpsAdminController, PlatformNpsPublicController } from './platf
 import { PlatformNpsService } from './platform-nps.service';
 import { PlatformSecurityController } from './platform-security.controller';
 import { PlatformSecurityService } from './platform-security.service';
+import { QuoteOfferWatchCron } from './quote-offer-watch.cron';
+import { QuoteOfferWatchService } from './quote-offer-watch.service';
 import { SalesAccountsService } from './sales/sales-accounts.service';
 import { SalesAlertsService } from './sales/sales-alerts.service';
 import { SalesAppointmentsService } from './sales/sales-appointments.service';
@@ -317,6 +319,8 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminBusinessService,
     AdminHealthInsightsService,
     AdminQuoteService,
+    QuoteOfferWatchService,
+    QuoteOfferWatchCron,
     AdminActivityService,
     AdminOpportunitiesService,
     FeatureExpiryService,

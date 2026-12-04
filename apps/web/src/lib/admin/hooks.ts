@@ -55,6 +55,8 @@ import type {
   AdminProposeAddonResultDto,
   ProposeAddonInput,
   AdminApprovalRequestDto,
+  PlatformCouponTenantsDto,
+  SubscriptionCouponPreviewDto,
   ApprovalStatus,
   CreateApprovalRequestInput,
   ChatAlertSendResultDto,
@@ -3788,6 +3790,40 @@ export function useAssignSubscriptionCoupon(tenantId: string) {
       void qc.invalidateQueries({ queryKey: ['admin', 'coupons'] });
     },
   });
+}
+
+/** Tenants que tienen el cupón asignado ahora (mejora 2). */
+export function useCouponTenants(couponId: string | null) {
+  return useQuery({
+    queryKey: ['admin', 'coupons', couponId, 'tenants'] as const,
+    enabled: !!couponId,
+    queryFn: () => adminApiFetch<PlatformCouponTenantsDto>(`/admin/coupons/${couponId}/tenants`),
+  });
+}
+
+/** Lo que pagaría el tenant con ese cupón (diálogo «Asignar cupón»). */
+export function useSubscriptionCouponPreview(tenantId: string, code: string) {
+  const clean = code.trim().toUpperCase();
+  return useQuery({
+    queryKey: ['admin', 'tenants', tenantId, 'coupon-preview', clean] as const,
+    enabled: clean.length >= 2,
+    retry: false,
+    queryFn: () =>
+      adminApiFetch<SubscriptionCouponPreviewDto>(
+        `/admin/tenants/${tenantId}/subscription-coupon/preview?code=${encodeURIComponent(clean)}`,
+      ),
+  });
+}
+
+/** Descarga el informe de comisiones en CSV (aquí y en Finanzas). */
+export async function downloadApplicationFeeCsv(months = 12): Promise<void> {
+  const blob = await adminApiFetchBlob(`/admin/payment-settings/fee-report.csv?months=${months}`);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `comisiones-${months}m.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export function useDeleteCoupon() {

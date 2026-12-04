@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { AddonPayActions, useAddonPayReturn } from './addon-pay-actions';
 import { BillingDetailsSection } from './billing-details-section';
 import { CancelRequestSection } from './cancel-request-section';
+import { CouponPreviewNote } from './coupon-preview-note';
 import { useFiscalDataGate } from './fiscal-data-gate';
 import { PlanChangeDialog } from './plan-change-dialog';
 import { QuoteOffersSection } from './quote-offers-section';
@@ -492,6 +493,7 @@ export default function SaasBillingPage() {
                 Aplicar
               </Button>
             </div>
+            <CouponPreviewNote code={couponCode} />
             <p className="text-xs text-muted-foreground">
               Queda en tu suscripción y descuenta la cuota de tu plan (no los extras), pagues con
               tarjeta, por domiciliación o por transferencia.

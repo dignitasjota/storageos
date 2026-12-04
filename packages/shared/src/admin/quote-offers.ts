@@ -9,6 +9,8 @@
 // enviar otra al mismo tenant deja la anterior «Sustituida».
 // ============================================================================
 
+import type { QuoteOfferSentCatalog } from './coupon-tools';
+
 /** Lo que se propone, comparable con lo que tiene la suscripción. */
 export interface QuoteOfferState {
   planId: string;
@@ -52,6 +54,12 @@ export interface QuoteOfferSnapshot {
   totalAfterCoupon: number | null;
   /** Lo que tenía el tenant al enviarla (null = lead sin cuenta). */
   from: QuoteOfferState | null;
+  /**
+   * El catálogo al enviarla (precio de lista del plan y de los extras, plan
+   * público). Para avisar si cambia mientras está abierta. Falta en las
+   * anteriores al 2026-12-04.
+   */
+  catalog?: QuoteOfferSentCatalog;
 }
 
 /** Clave estable de un estado (orden de los extras indiferente). */
@@ -167,6 +175,8 @@ export interface TenantQuoteOfferDto {
   totalAfterCoupon: number | null;
   expiresAt: string | null;
   createdAt: string;
+  /** Ya no se puede aceptar y por qué (null si aún vale). */
+  unavailable: string | null;
 }
 
 /**
