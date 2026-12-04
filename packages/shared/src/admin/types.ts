@@ -940,10 +940,13 @@ export interface TenantSubscriptionDto {
   /** Cuenta exenta (no paga cuota ni vence): la marca el super admin. */
   billingExempt: boolean;
   /**
-   * Periodicidad que paga hoy por Stripe (`monthly` | `yearly`); null si no
-   * paga por Stripe.
+   * Periodicidad de su cuota (`monthly` | `yearly`), pague como pague. Antes
+   * era null fuera de Stripe y quien pagaba el año a mano veía el precio
+   * mensual.
    */
   billingCycle: 'monthly' | 'yearly' | null;
+  /** Cupón asignado a la suscripción (descuenta la cuota del plan). */
+  coupon?: SubscriptionCouponDto | null;
   /**
    * Solo en la respuesta de un cambio de plan con cupón: false si el plan se
    * cambió pero el cupón no se pudo aplicar.
@@ -2447,8 +2450,27 @@ export interface PlatformCouponDto {
   stripeReady: boolean;
   /** Lo pueden usar los comerciales en sus propuestas. */
   salesAllowed: boolean;
+  /** Suscripciones que lo tienen asignado ahora. */
+  assignedTenants: number;
   createdAt: string;
   updatedAt: string;
+}
+
+/** Cupón asignado a la suscripción de un tenant. */
+export interface SubscriptionCouponDto {
+  couponId: string;
+  code: string;
+  discountType: 'percentage' | 'fixed';
+  discountValue: number;
+  /** Meses de descuento (null = siempre). */
+  months: number | null;
+  /** Desde cuándo descuenta (null = desde su próxima cuota). */
+  startsAt: string | null;
+  /** Hasta cuándo descuenta (null = siempre o aún no ha empezado a contar). */
+  endsAt: string | null;
+  assignedAt: string | null;
+  /** El cupón ya no se puede canjear (desactivado o caducado); quien lo tiene lo conserva. */
+  inactive: boolean;
 }
 
 /** Resultado de la extensión de trial por lote. */

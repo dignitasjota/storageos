@@ -205,7 +205,7 @@ export function computeSubscriptionCharge(input: SubscriptionChargeInput): Subsc
     lines.push(
       line(
         'extra_units',
-        `${name} × ${units.quantity}${yearly ? ' (12 meses)' : ''}`,
+        `${name}${units.quantity > 1 ? ` × ${units.quantity}` : ''}${yearly ? ' (12 meses)' : ''}`,
         name,
         units.quantity,
         units.unitPrice * units.quantity * months,

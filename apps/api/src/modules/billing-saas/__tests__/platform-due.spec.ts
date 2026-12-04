@@ -466,7 +466,8 @@ describe('computeSubscriptionDue (definición única de la deuda)', () => {
           couponId: 'c',
           discountType: 'percentage',
           discountValue: 50,
-          remainingPeriods: 1,
+          months: 1,
+          startsAt: null,
         },
       }),
       now,
@@ -474,8 +475,10 @@ describe('computeSubscriptionDue (definición única de la deuda)', () => {
     );
     expect(due.overdue?.installments.map((i) => i.amount)).toEqual([39.5, 79]);
     expect(due.overdue?.amount).toBe(118.5);
-    // La siguiente cuota ya va sin descuento.
-    expect(due.nextCharge?.total).toBe(79);
+    // La próxima cuota es la del 10-5 (la primera sin pagar), con el descuento;
+    // la del mes siguiente ya va sin él.
+    expect(due.nextCharge?.total).toBe(39.5);
+    expect(due.chargeSchedule[1]?.discount).toBe(0);
     expect(chargeForPeriods(due, 2)).toEqual({
       gross: 158,
       discount: 39.5,

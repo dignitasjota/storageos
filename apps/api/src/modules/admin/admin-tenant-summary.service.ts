@@ -50,7 +50,11 @@ export class AdminTenantSummaryService {
             billingCycle: true,
             currentPeriodEnd: true,
             cancelAtPeriodEnd: true,
-            plan: { select: { name: true, priceMonthly: true, priceYearly: true } },
+            planPriceMonthly: true,
+            planPriceYearly: true,
+            plan: {
+              select: { name: true, priceMonthly: true, priceYearly: true, includedUnits: true },
+            },
           },
         },
       },

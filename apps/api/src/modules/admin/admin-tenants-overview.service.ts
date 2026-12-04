@@ -70,7 +70,17 @@ export class AdminTenantsOverviewService {
               manualExtensionDays: true,
               cancelAtPeriodEnd: true,
               cancelRequestedAt: true,
-              plan: { select: { slug: true, name: true, priceMonthly: true, priceYearly: true } },
+              planPriceMonthly: true,
+              planPriceYearly: true,
+              plan: {
+                select: {
+                  slug: true,
+                  name: true,
+                  priceMonthly: true,
+                  priceYearly: true,
+                  includedUnits: true,
+                },
+              },
             },
           },
         },

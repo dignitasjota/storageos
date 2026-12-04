@@ -564,7 +564,17 @@ export type PlatformCouponDiscountTypeValue = z.infer<typeof PlatformCouponDisco
 
 export const CreatePlatformCouponSchema = z
   .object({
-    code: z.string().trim().min(2).max(60).toUpperCase(),
+    code: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .pipe(
+        z
+          .string()
+          .min(2)
+          .max(60)
+          .regex(/^[A-Z0-9_-]+$/, 'El código solo admite letras, números, guiones y guiones bajos'),
+      ),
     discountType: PlatformCouponDiscountTypeEnum,
     /** % (percentage) o importe fijo en la divisa del pago (fixed). */
     discountValue: z.number().positive().max(1_000_000),
@@ -587,6 +597,10 @@ export const CreatePlatformCouponSchema = z
   .refine((v) => v.discountType !== 'percentage' || v.discountValue <= 100, {
     message: 'Un descuento porcentual no puede superar el 100 %',
     path: ['discountValue'],
+  })
+  .refine((v) => !v.validFrom || !v.validUntil || v.validFrom < v.validUntil, {
+    message: '«Válido desde» tiene que ser anterior a «Caduca»',
+    path: ['validFrom'],
   });
 export type CreatePlatformCouponInput = z.infer<typeof CreatePlatformCouponSchema>;
 
@@ -607,8 +621,22 @@ export const UpdatePlatformCouponSchema = z
   .refine(
     (v) => v.discountType !== 'percentage' || v.discountValue == null || v.discountValue <= 100,
     { message: 'Un descuento porcentual no puede superar el 100 %', path: ['discountValue'] },
-  );
+  )
+  .refine((v) => !v.validFrom || !v.validUntil || v.validFrom < v.validUntil, {
+    message: '«Válido desde» tiene que ser anterior a «Caduca»',
+    path: ['validFrom'],
+  });
 export type UpdatePlatformCouponInput = z.infer<typeof UpdatePlatformCouponSchema>;
+
+/**
+ * Asignar un cupón a la suscripción (el super admin desde el estado de cuenta,
+ * o el propio tenant en Suscripción). Queda asignado y lo aplican todas las
+ * vías de cobro (Stripe, remesa SEPA, Redsys, pago a mano).
+ */
+export const AssignSubscriptionCouponSchema = z.object({
+  code: z.string().trim().min(2).max(60),
+});
+export type AssignSubscriptionCouponInput = z.infer<typeof AssignSubscriptionCouponSchema>;
 
 /** Extensión de trial a VARIOS tenants a la vez. */
 export const ExtendTrialsBatchSchema = z.object({

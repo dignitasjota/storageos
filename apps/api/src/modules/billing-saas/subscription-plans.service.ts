@@ -274,6 +274,30 @@ export class SubscriptionPlansService {
       }
     }
     if (input.isActive === false && existing.isActive) await this.assertCanDeactivate(existing);
+    // Decisión 8: sin precio anual (o con cuota por trastero) no hay ciclo anual.
+    // Con cuentas que pagan por años, primero hay que pasarlas a mensual.
+    const dropsYearly =
+      (input.priceYearly !== undefined && !(Number(input.priceYearly) > 0)) ||
+      (input.includedUnits !== undefined && input.includedUnits !== null);
+    if (dropsYearly) {
+      const yearly = await this.admin.tenantSubscription.findMany({
+        where: {
+          planId,
+          billingCycle: 'yearly',
+          status: { notIn: ['cancelled'] },
+          tenant: { deletedAt: null },
+        },
+        select: { tenant: { select: { id: true, name: true } } },
+        take: 50,
+      });
+      if (yearly.length > 0) {
+        throw new ConflictException({
+          code: 'plan_has_yearly_accounts',
+          message: `${yearly.length === 1 ? 'Hay una cuenta que paga' : `Hay ${yearly.length} cuentas que pagan`} este plan por años: pásalas a mensual antes de quitar el precio anual.`,
+          details: { tenants: yearly.map((y) => ({ id: y.tenant.id, name: y.tenant.name })) },
+        });
+      }
+    }
     const row = await this.admin.subscriptionPlan.update({
       where: { id: planId },
       data: {

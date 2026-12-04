@@ -12,6 +12,7 @@ import { RedsysCoreModule } from '../payments/redsys/redsys-core.module';
 
 import { AccountantExportService } from './accountant-export.service';
 import { AdminCatalogController } from './admin-catalog.controller';
+import { AdminSubscriptionCouponController } from './admin-subscription-coupon.controller';
 import { BillingSaasController } from './billing-saas.controller';
 import { BillingSaasService } from './billing-saas.service';
 import { BillingStatusController } from './billing-status.controller';
@@ -97,6 +98,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
   ],
   controllers: [
     AdminCatalogController,
+    AdminSubscriptionCouponController,
     BillingSaasController,
     BillingStatusController,
     SubscriptionPlansController,

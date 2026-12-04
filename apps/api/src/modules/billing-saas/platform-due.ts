@@ -1,3 +1,10 @@
+import {
+  chargeCycleFor,
+  computeSubscriptionCharge,
+  type ChargeLineAddonInput,
+  type ChargeExtraUnitsInput,
+} from '@storageos/shared';
+
 import { amountToCharge, type PlatformPricing } from './platform-pricing';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -90,14 +97,24 @@ export type SubscriptionCycle = 'monthly' | 'yearly';
 
 /**
  * Ciclo de la cuota: el guardado en la suscripción. La remesa SEPA y el cobro
- * automático de Redsys cobran siempre la cuota mensual.
+ * automático de Redsys cobran siempre la cuota mensual. Con el plan, un anual
+ * de un plan sin precio anual (o por trastero) es mensual (decisión 8: antes
+ * la cuota anual salía a 0 y la cuenta dejaba de deber).
  */
-export function effectiveCycle(sub: {
-  billingMode: string;
-  billingCycle?: string | null;
-}): SubscriptionCycle {
+export function effectiveCycle(
+  sub: {
+    billingMode: string;
+    billingCycle?: string | null;
+  },
+  plan?: { priceYearly: unknown; includedUnits?: number | null } | null,
+): SubscriptionCycle {
   if (sub.billingMode === 'sepa' || sub.billingMode === 'redsys') return 'monthly';
-  return sub.billingCycle === 'yearly' ? 'yearly' : 'monthly';
+  if (sub.billingCycle !== 'yearly') return 'monthly';
+  if (!plan) return 'yearly';
+  return chargeCycleFor(
+    { priceYearly: Number(plan.priceYearly ?? 0), includedUnits: plan.includedUnits ?? null },
+    'yearly',
+  );
 }
 
 /** Meses que cubre una cuota de ese ciclo. */
@@ -146,14 +163,19 @@ export interface DueAddonInput {
   isSystem: boolean;
 }
 
-/** Cupón vigente de la suscripción (el del último uso, si le quedan cuotas). */
+/**
+ * Cupón asignado a la suscripción (`tenant_subscriptions.coupon_*`). Descuenta
+ * la cuota del plan durante `months` meses desde `startsAt` (null = desde la
+ * primera cuota sin pagar; `months` null = siempre). Desactivarlo o que
+ * caduque no lo quita a quien ya lo tiene (decisión 4).
+ */
 export interface DueCouponInput {
   code: string;
   couponId: string;
   discountType: string;
   discountValue: number;
-  /** Cuotas que le quedan con descuento (null = todas). */
-  remainingPeriods: number | null;
+  months: number | null;
+  startsAt: Date | null;
 }
 
 export interface DueSepaItemInput {
@@ -226,7 +248,16 @@ export interface SubscriptionDueInput {
   manualExtensionDays: number;
   cancelAtPeriodEnd?: boolean;
   cancelRequestedAt?: Date | null;
-  plan: { name: string; priceMonthly: unknown; priceYearly: unknown };
+  /**
+   * Plan con el precio de ESTA suscripción (el congelado, decisión 6; si no hay,
+   * el del catálogo).
+   */
+  plan: {
+    name: string;
+    priceMonthly: unknown;
+    priceYearly: unknown;
+    includedUnits?: number | null;
+  };
   addons: DueAddonInput[];
   coupon?: DueCouponInput | null;
   sepa?: DueSepaInput | null;
@@ -319,11 +350,16 @@ export interface SubscriptionDue {
   /** Lo que lleva una cuota (sin cupón). */
   periodLines: DueLine[];
   periodGross: number;
-  /** El cupón vigente (si lo hay) y lo que descuenta en cada cuota. */
+  /** El cupón asignado (si aún descuenta) y lo que descuenta en la primera cuota. */
   coupon: {
     code: string;
     couponId: string;
+    /** Cuotas que aún llevan descuento (null = todas). */
     remainingPeriods: number | null;
+    /** Meses de descuento que le quedan desde la primera cuota sin pagar (null = siempre). */
+    monthsLeft: number | null;
+    /** Cuándo acaba el descuento (null = nunca). */
+    endsAt: Date | null;
     discountPerPeriod: number;
   } | null;
   /** Próxima cuota (null si no se le cobra o se va a dar de baja antes). */
@@ -346,12 +382,24 @@ export interface SubscriptionDue {
 
 const round2c = (n: number): number => Math.round(n * 100) / 100;
 
-function couponDiscount(coupon: DueCouponInput, gross: number): number {
-  const value = Number(coupon.discountValue);
-  if (!(value > 0) || gross <= 0) return 0;
-  return coupon.discountType === 'percentage'
-    ? round2c((gross * Math.min(value, 100)) / 100)
-    : Math.min(round2c(value), gross);
+/**
+ * Meses de descuento que quedan a una cuota que empieza en `date` si el cupón
+ * acaba en `endsAt` (null = siempre). Medio día de margen por la hora.
+ */
+export function couponMonthsLeftAt(date: Date, endsAt: Date | null): number | null {
+  if (!endsAt) return null;
+  let k = 0;
+  while (k < 1200 && addMonthsUtc(date, k).getTime() < endsAt.getTime() - DAY_MS / 2) k++;
+  return k;
+}
+
+/** Fin del descuento de un cupón asignado (null = no acaba). */
+export function couponEndsAt(
+  coupon: Pick<DueCouponInput, 'months' | 'startsAt'>,
+  firstUnpaid: Date,
+): Date | null {
+  if (coupon.months == null) return null;
+  return addMonthsUtc(coupon.startsAt ?? firstUnpaid, coupon.months);
 }
 
 function sameDay(a: Date, b: Date): boolean {
@@ -402,62 +450,99 @@ export function computeSubscriptionDue(
   now: Date,
   pricing: PlatformPricing,
 ): SubscriptionDue {
-  const cycle = effectiveCycle(input);
+  const cycle = effectiveCycle(input, input.plan);
   const periodMonths = cycleMonths(cycle);
   const method = input.billingMode;
   const charging = isCharging(input);
 
-  // Lo que lleva una cuota.
-  const planPrice = Number(cycle === 'yearly' ? input.plan.priceYearly : input.plan.priceMonthly);
-  const periodLines: DueLine[] = [
-    {
-      label: `Plan ${input.plan.name}${cycle === 'yearly' ? ' (anual)' : ''}`,
-      amount: amountToCharge(Number.isFinite(planPrice) ? planPrice : 0, pricing),
-      kind: 'plan',
-      name: input.plan.name,
-      quantity: 1,
-    },
-  ];
+  // Lo que lleva una cuota: el cálculo único (`computeSubscriptionCharge`,
+  // shared) con el plan al precio de esta suscripción, los trasteros de más y
+  // los extras que van en el mismo cargo; el cupón solo descuenta el plan.
+  const planInput = {
+    name: input.plan.name,
+    priceMonthly: Number(input.plan.priceMonthly) || 0,
+    priceYearly: Number(input.plan.priceYearly) || 0,
+    includedUnits: input.plan.includedUnits ?? null,
+  };
   /**
-   * Extras que se cobraban a mano y ya están pagados hasta `until`: con la
-   * cuota de SEPA o Redsys no se vuelven a cobrar hasta esa fecha.
+   * Extras que van con la cuota. Los que se cobraban a mano y ya están pagados
+   * hasta `prepaidUntil` no se vuelven a cobrar con la cuota de SEPA o Redsys
+   * hasta esa fecha.
    */
-  const prepaid: { line: DueLine; until: Date }[] = [];
+  const withPlan: { a: DueAddonInput; prepaidUntil: Date | null }[] = [];
   for (const a of input.addons) {
     if (a.suspendedAt) continue;
-    const withPlan =
+    const goes =
       method === 'stripe'
         ? a.billingMode === 'stripe'
         : (method === 'sepa' || method === 'redsys' || a.isSystem) && a.billingMode !== 'stripe';
-    if (!withPlan) continue;
-    const line: DueLine = {
-      label: a.quantity > 1 ? `${a.name} × ${a.quantity}` : a.name,
-      amount: amountToCharge(Number(a.priceMonthly) * a.quantity * periodMonths, pricing),
-      kind: a.isSystem ? 'plan' : 'addon',
-      name: a.name,
-      quantity: a.quantity,
-    };
-    periodLines.push(line);
-    if ((method === 'sepa' || method === 'redsys') && !a.isSystem && a.nextChargeAt) {
-      prepaid.push({ line, until: a.nextChargeAt });
-    }
+    if (!goes) continue;
+    const prepaidUntil =
+      (method === 'sepa' || method === 'redsys') && !a.isSystem && a.nextChargeAt
+        ? a.nextChargeAt
+        : null;
+    withPlan.push({ a, prepaidUntil });
   }
-  const periodGross = round2c(periodLines.reduce((s, l) => s + l.amount, 0));
-  /** Lo que lleva la cuota de esa fecha (sin los extras ya pagados hasta después). */
-  const linesAt = (date: Date): DueLine[] => {
-    const skip = new Set(
-      prepaid.filter((p) => p.until.getTime() > date.getTime() + DAY_MS).map((p) => p.line),
+  const owes = owesSubscription(input, now);
+  /** Primera cuota sin pagar (desde ella empieza el cupón que aún no ha descontado). */
+  const firstUnpaid = owes ? subscriptionDueDate(input) : input.currentPeriodEnd;
+  const couponIn = input.coupon && Number(input.coupon.discountValue) > 0 ? input.coupon : null;
+  const couponEnd = couponIn ? couponEndsAt(couponIn, firstUnpaid) : null;
+  /** La cuota de esa fecha (sin los extras ya pagados hasta después; con o sin cupón). */
+  const chargeAt = (date: Date | null, withCoupon = true) => {
+    const items = withPlan.filter(
+      (x) => !(date && x.prepaidUntil && x.prepaidUntil.getTime() > date.getTime() + DAY_MS),
     );
-    return skip.size === 0 ? periodLines : periodLines.filter((l) => !skip.has(l));
+    const system = items.filter((x) => x.a.isSystem);
+    const units: ChargeExtraUnitsInput | null = system[0]
+      ? {
+          quantity: system[0].a.quantity,
+          unitPrice: Number(system[0].a.priceMonthly) || 0,
+          name: system[0].a.name,
+        }
+      : null;
+    const addons: ChargeLineAddonInput[] = [
+      ...system.slice(1),
+      ...items.filter((x) => !x.a.isSystem),
+    ].map((x) => ({
+      id: x.a.id,
+      name: x.a.name,
+      unitPrice: Number(x.a.priceMonthly) || 0,
+      quantity: x.a.quantity,
+    }));
+    return computeSubscriptionCharge({
+      plan: planInput,
+      cycle,
+      extraUnits: units,
+      addons,
+      coupon:
+        withCoupon && couponIn && date
+          ? {
+              code: couponIn.code,
+              discountType: couponIn.discountType === 'fixed' ? 'fixed' : 'percentage',
+              discountValue: Number(couponIn.discountValue),
+              monthsLeft: couponMonthsLeftAt(date, couponEnd),
+            }
+          : null,
+      pricing,
+    });
   };
-  const grossAt = (date: Date): number =>
-    round2c(linesAt(date).reduce((sum, l) => sum + l.amount, 0));
-  const coupon = input.coupon && input.coupon.remainingPeriods !== 0 ? input.coupon : null;
-  /** Descuento de la cuota número `index` (0 = la primera sin pagar). */
-  const discountAt = (index: number, gross: number = periodGross): number =>
-    coupon && (coupon.remainingPeriods == null || index < coupon.remainingPeriods)
-      ? couponDiscount(coupon, gross)
-      : 0;
+  const toLines = (c: ReturnType<typeof computeSubscriptionCharge>): DueLine[] =>
+    c.lines.map((l) => ({
+      label: l.label,
+      amount: l.amount,
+      kind: l.kind === 'addon' ? ('addon' as const) : ('plan' as const),
+      name: l.name,
+      quantity: l.quantity,
+    }));
+  const full = chargeAt(null, false);
+  const periodLines = toLines(full);
+  const periodGross = full.gross;
+  const grossAt = (date: Date): number => chargeAt(date, false).gross;
+  /** Descuento del cupón en la cuota que empieza en esa fecha. */
+  const discountAt = (date: Date): number => (couponIn ? chargeAt(date).discount : 0);
+  const firstMonthsLeft = couponIn ? couponMonthsLeftAt(firstUnpaid, couponEnd) : null;
+  const coupon = couponIn && firstMonthsLeft !== 0 ? couponIn : null;
 
   // Fecha de la baja (si se va a ir).
   const cancelAt =
@@ -466,12 +551,10 @@ export function computeSubscriptionDue(
 
   // ---- cuota vencida
   let overdue: SubscriptionOverdue | null = null;
-  let owedPeriods = 0;
-  if (owesSubscription(input, now) && periodGross > 0) {
-    const since = subscriptionDueDate(input);
+  if (owes && periodGross > 0) {
+    const since = firstUnpaid;
     const chargedByStripe = method === 'stripe' && !!input.stripeSubscriptionId;
     const periods = periodsOwed(since, now, periodMonths, chargedByStripe);
-    owedPeriods = periods;
     const sepaItems = input.sepa?.items ?? [];
     const pendingSepa = sepaItems.filter((i) => i.itemStatus === 'pending');
     /** La cuota de esa fecha va en un adeudo pendiente (que puede reunir varias). */
@@ -493,7 +576,7 @@ export function computeSubscriptionDue(
     for (let i = 0; i < periods; i++) {
       const date = addMonthsUtc(since, i * periodMonths);
       const gross = grossAt(date);
-      const discount = discountAt(i, gross);
+      const discount = discountAt(date);
       const inBank = method === 'sepa' && inPending(date);
       let awaitingRemittance = false;
       if (!inBank && awaitingOk) {
@@ -561,12 +644,14 @@ export function computeSubscriptionDue(
     const date = input.currentPeriodEnd;
     const goingAway = cancelAt != null && cancelAt.getTime() <= date.getTime();
     if (!goingAway) {
-      const gross = grossAt(date);
-      const discount = discountAt(owedPeriods, gross);
-      const base = linesAt(date);
+      // La cuota de esa fecha (el cupón se cuenta por fechas, no por índice).
+      const c = chargeAt(date);
+      const base = toLines(c);
       const lines =
-        discount > 0 ? [...base, { label: `Cupón ${coupon!.code}`, amount: -discount }] : base;
-      nextCharge = { date, lines, total: round2c(gross - discount) };
+        c.discount > 0
+          ? [...base, { label: `Cupón ${c.couponLine!.name}`, amount: -c.discount }]
+          : base;
+      nextCharge = { date, lines, total: c.total };
     }
   }
 
@@ -609,10 +694,10 @@ export function computeSubscriptionDue(
   const chargeSchedule: SubscriptionDue['chargeSchedule'] = [];
   if (periodGross > 0) {
     const first = overdue ? overdue.since : input.currentPeriodEnd;
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 24; i++) {
       const date = addMonthsUtc(first, i * periodMonths);
-      const gross = grossAt(date);
-      chargeSchedule.push({ date, gross, discount: discountAt(i, gross) });
+      const c = chargeAt(date);
+      chargeSchedule.push({ date, gross: c.gross, discount: c.discount });
     }
   }
   return {
@@ -625,8 +710,11 @@ export function computeSubscriptionDue(
       ? {
           code: coupon.code,
           couponId: coupon.couponId,
-          remainingPeriods: coupon.remainingPeriods,
-          discountPerPeriod: couponDiscount(coupon, periodGross),
+          remainingPeriods:
+            firstMonthsLeft == null ? null : Math.ceil(firstMonthsLeft / periodMonths),
+          monthsLeft: firstMonthsLeft,
+          endsAt: couponEnd,
+          discountPerPeriod: discountAt(firstUnpaid),
         }
       : null,
     nextCharge,
