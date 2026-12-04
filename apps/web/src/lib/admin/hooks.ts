@@ -1556,6 +1556,7 @@ export function useUpsertAddon(id?: string) {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['admin', 'addons'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'addon-analytics'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'price-history'] });
     },
   });
@@ -1600,11 +1601,17 @@ export function useAssignAddon(tenantId: string) {
 export function useRemoveAddon(tenantId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (assignmentId: string) =>
-      adminApiFetch<TenantBillingSummaryDto>(`/admin/tenants/${tenantId}/addons/${assignmentId}`, {
-        method: 'DELETE',
-      }),
+    /** `forgiveDebt`: quitarlo condonando lo que debe (si no, queda «cancelado con deuda»). */
+    mutationFn: (args: string | { assignmentId: string; forgiveDebt?: boolean }) => {
+      const { assignmentId, forgiveDebt } =
+        typeof args === 'string' ? { assignmentId: args, forgiveDebt: false } : args;
+      return adminApiFetch<TenantBillingSummaryDto>(
+        `/admin/tenants/${tenantId}/addons/${assignmentId}${forgiveDebt ? '?forgiveDebt=true' : ''}`,
+        { method: 'DELETE' },
+      );
+    },
     onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'billing'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'tenant-billing-summary', tenantId] });
       void qc.invalidateQueries({ queryKey: ['admin', 'tenants', tenantId] });
       void qc.invalidateQueries({ queryKey: ['admin', 'tenant-limits', tenantId] });

@@ -15,6 +15,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -31,17 +32,31 @@ import {
 import {
   useAddonAnalytics,
   useAdminAddons,
+  useAdminPlatformBillingSettings,
   useAdminSubscriptionPlans,
   useCatalogPriceHistory,
   useUpsertAddon,
 } from '@/lib/admin/hooks';
+import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
+import { formatEur } from '@/lib/format';
 
-const eur = (n: number) => n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+const eur = formatEur;
 const NO_FEATURE = '__none__';
+const clients = (n: number) => `${n} ${n === 1 ? 'cliente' : 'clientes'}`;
+
+/** «IVA incluido» o «+ IVA», según cómo se publican los precios. */
+function useVatNote(): string {
+  const billing = useAdminPlatformBillingSettings();
+  if (!billing.data) return '';
+  return billing.data.pricesIncludeVat ? 'IVA incluido' : '+ IVA';
+}
 
 export default function AdminAddonsPage() {
   const addons = useAdminAddons();
+  // El rol soporte solo consulta: sin botones que acaban en un 403.
+  const canEdit = useIsSuperadmin();
+  const vatNote = useVatNote();
   const [editing, setEditing] = useState<SaasAddonDto | null>(null);
   const [creating, setCreating] = useState(false);
   const [historyOf, setHistoryOf] = useState<SaasAddonDto | null>(null);
@@ -51,15 +66,18 @@ export default function AdminAddonsPage() {
     <div className="space-y-4 px-4 py-4 sm:px-6 sm:py-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">Add-ons facturables</h1>
+          <h1 className="text-2xl font-semibold">Extras facturables</h1>
           <p className="text-sm text-muted-foreground">
-            Extras recurrentes que se asignan a los tenants (dominio propio, usuarios extra, IA…).
-            Vincular una feature la activa al asignar el add-on.
+            Extras recurrentes que se asignan a los clientes (dominio propio, usuarios extra, IA…).
+            Si activan una función, se activa al asignarlos.
+            {vatNote ? ` Precios al mes, ${vatNote}.` : ''}
           </p>
         </div>
-        <Button onClick={() => setCreating(true)}>
-          <Plus className="mr-1 size-4" /> Nuevo add-on
-        </Button>
+        {canEdit && (
+          <Button onClick={() => setCreating(true)}>
+            <Plus className="mr-1 size-4" /> Nuevo extra
+          </Button>
+        )}
       </div>
 
       <AddonAnalyticsSection />
@@ -85,7 +103,7 @@ export default function AdminAddonsPage() {
                   )}
                   {!a.isActive && (
                     <Badge variant="outline" className="ml-2 text-[10px]">
-                      inactivo
+                      Desactivado
                     </Badge>
                   )}
                   <Badge
@@ -98,10 +116,10 @@ export default function AdminAddonsPage() {
                     title={
                       a.stripePriceId
                         ? 'Tiene un Price recurrente en Stripe'
-                        : 'El Price de Stripe se autocrea al pasar un add-on de un tenant a «Cobrar por Stripe»'
+                        : 'El precio en Stripe se crea al pasar el extra de un cliente a «Cobrar por Stripe»'
                     }
                   >
-                    {a.stripePriceId ? 'Stripe ✓' : 'Sin Price Stripe'}
+                    {a.stripePriceId ? 'En Stripe' : 'Aún no en Stripe'}
                   </Badge>
                   {a.isSystem && (
                     <Badge
@@ -135,9 +153,7 @@ export default function AdminAddonsPage() {
                   )}
                 </div>
                 <div className="flex items-center gap-3">
-                  <span className="text-xs text-muted-foreground">
-                    {a.tenantCount} {a.tenantCount === 1 ? 'tenant' : 'tenants'}
-                  </span>
+                  <span className="text-xs text-muted-foreground">{clients(a.tenantCount)}</span>
                   <span className="font-semibold">{eur(a.priceMonthly)}/mes</span>
                   <Button
                     variant="ghost"
@@ -148,21 +164,23 @@ export default function AdminAddonsPage() {
                   >
                     <History className="size-4" />
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Editar add-on ${a.name}`}
-                    onClick={() => setEditing(a)}
-                  >
-                    <Pencil className="size-4" />
-                  </Button>
+                  {canEdit && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Editar el extra ${a.name}`}
+                      onClick={() => setEditing(a)}
+                    >
+                      <Pencil className="size-4" />
+                    </Button>
+                  )}
                 </div>
               </CardContent>
             </Card>
           ))}
           {(addons.data ?? []).length === 0 && (
             <p className="rounded-md border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
-              Aún no hay add-ons. Crea el primero.
+              Aún no hay extras. Crea el primero.
             </p>
           )}
         </div>
@@ -172,6 +190,9 @@ export default function AdminAddonsPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Historial de precios · {historyOf?.name}</DialogTitle>
+            <DialogDescription>
+              Cada cambio del precio mensual. Quien ya lo tenía conserva su precio.
+            </DialogDescription>
           </DialogHeader>
           <PriceHistoryList loading={history.isLoading} rows={history.data ?? []} />
         </DialogContent>
@@ -214,15 +235,36 @@ function AddonDialog({ addon, onClose }: { addon: SaasAddonDto | null; onClose: 
   const plans = useAdminSubscriptionPlans({ assignable: true });
 
   const toNum = (s: string): number | null => (s.trim() === '' ? null : Number(s) || 0);
+  const isSystem = addon?.isSystem ?? false;
+  const priceValue = price.trim() === '' ? NaN : Number(price.replace(',', '.'));
+  const priceInvalid = !Number.isFinite(priceValue) || priceValue < 0;
 
   async function save() {
+    // Un precio vacío no es 0 €: se avisa y no se guarda.
+    if (priceInvalid) {
+      toast.error('Escribe el precio mensual (0 si es gratis).');
+      return;
+    }
+    // Cambiar el precio: quien ya lo tiene conserva el suyo.
+    if (addon && addon.tenantCount > 0 && Math.abs(priceValue - addon.priceMonthly) > 0.001) {
+      const ok = await ask({
+        title: `¿Cambiar el precio de «${addon.name}»?`,
+        description: `${clients(addon.tenantCount)} lo ${
+          addon.tenantCount === 1 ? 'tiene' : 'tienen'
+        } a ${eur(addon.priceMonthly)} y lo ${
+          addon.tenantCount === 1 ? 'conserva' : 'conservan'
+        }; el precio nuevo (${eur(priceValue)}) vale para las altas a partir de ahora.`,
+        confirmLabel: 'Cambiar el precio',
+      });
+      if (!ok) return;
+    }
     // Desactivar uno que tienen tenants: lo conservan, pero nadie más lo contrata.
     if (addon?.isActive && !isActive && addon.tenantCount > 0) {
       const ok = await ask({
         title: `¿Desactivar «${addon.name}»?`,
-        description: `Lo tienen ${addon.tenantCount} ${
-          addon.tenantCount === 1 ? 'tenant' : 'tenants'
-        }: lo conservan y se les sigue cobrando, pero no se podrá contratar de nuevo.`,
+        description: `Lo ${addon.tenantCount === 1 ? 'tiene' : 'tienen'} ${clients(
+          addon.tenantCount,
+        )}: lo conservan y se les sigue cobrando, pero no se podrá contratar de nuevo.`,
         confirmLabel: 'Desactivar',
         destructive: true,
       });
@@ -237,7 +279,7 @@ function AddonDialog({ addon, onClose }: { addon: SaasAddonDto | null; onClose: 
         slug: slug.trim(),
         name: name.trim(),
         description: description.trim(),
-        priceMonthly: Number(price) || 0,
+        priceMonthly: priceValue,
         feature: feature === NO_FEATURE ? '' : feature,
         grantsUnits: toNum(grantsUnits),
         grantsFacilities: toNum(grantsFacilities),
@@ -251,7 +293,7 @@ function AddonDialog({ addon, onClose }: { addon: SaasAddonDto | null; onClose: 
             : Math.floor(Number(maxQuantity)),
         isActive,
       });
-      toast.success('Add-on guardado.');
+      toast.success('Extra guardado.');
       onClose();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo guardar.');
@@ -262,7 +304,12 @@ function AddonDialog({ addon, onClose }: { addon: SaasAddonDto | null; onClose: 
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{addon ? 'Editar add-on' : 'Nuevo add-on'}</DialogTitle>
+          <DialogTitle>{addon ? 'Editar extra' : 'Nuevo extra'}</DialogTitle>
+          <DialogDescription>
+            {isSystem
+              ? 'Lo calcula la plataforma con los trasteros del cliente: solo se cambian el nombre, la descripción y el precio.'
+              : 'Lo que se cobra al mes y lo que da al cliente.'}
+          </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
@@ -271,9 +318,10 @@ function AddonDialog({ addon, onClose }: { addon: SaasAddonDto | null; onClose: 
               <Input value={name} onChange={(e) => setName(e.target.value)} />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">Slug</Label>
+              <Label className="text-xs">Identificador</Label>
               <Input
                 value={slug}
+                disabled={isSystem}
                 onChange={(e) => setSlug(e.target.value)}
                 placeholder="dominio-propio"
               />
@@ -286,11 +334,19 @@ function AddonDialog({ addon, onClose }: { addon: SaasAddonDto | null; onClose: 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label className="text-xs">Precio mensual (€)</Label>
-              <Input type="number" value={price} onChange={(e) => setPrice(e.target.value)} />
+              <Input
+                inputMode="decimal"
+                value={price}
+                aria-invalid={priceInvalid}
+                onChange={(e) => setPrice(e.target.value)}
+              />
+              {priceInvalid && (
+                <p className="text-xs text-red-600">Escribe un precio (0 si es gratis).</p>
+              )}
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">Feature que activa</Label>
-              <Select value={feature} onValueChange={setFeature}>
+              <Label className="text-xs">Función que activa</Label>
+              <Select value={feature} onValueChange={setFeature} disabled={isSystem}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
@@ -308,8 +364,8 @@ function AddonDialog({ addon, onClose }: { addon: SaasAddonDto | null; onClose: 
           <div className="space-y-2 rounded-md border p-3">
             <p className="text-xs font-medium">Precio por cantidad (opcional)</p>
             <p className="text-xs text-muted-foreground">
-              A partir de cierta cantidad, otro precio por unidad. Se aplica al asignarlo a mano y
-              en el simulador; en Stripe se cobra el precio mensual.
+              A partir de cierta cantidad, otro precio por unidad. Se aplica al asignarlo, al
+              cambiar la cantidad y en el simulador; en Stripe se cobra el precio mensual.
             </p>
             {tiers.map((t, i) => (
               <div key={i} className="flex items-center gap-2">
@@ -354,94 +410,106 @@ function AddonDialog({ addon, onClose }: { addon: SaasAddonDto | null; onClose: 
               <Plus className="mr-1 size-4" /> Añadir tramo
             </Button>
           </div>
-          <div className="space-y-1 rounded-md border p-3">
-            <p className="text-xs font-medium">Capacidad que aporta (por unidad)</p>
-            <p className="text-xs text-muted-foreground">
-              Amplía los límites del plan. Déjalo vacío si el add-on no aporta capacidad.
-            </p>
-            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-4">
-              <div className="space-y-1">
-                <Label className="text-xs">Trasteros</Label>
-                <Input
-                  type="number"
-                  value={grantsUnits}
-                  onChange={(e) => setGrantsUnits(e.target.value)}
-                  placeholder="—"
-                />
+          {!isSystem && (
+            <>
+              <div className="space-y-1 rounded-md border p-3">
+                <p className="text-xs font-medium">Capacidad que aporta (por unidad)</p>
+                <p className="text-xs text-muted-foreground">
+                  Amplía los límites del plan. Déjalo vacío si el extra no aporta capacidad. No se
+                  puede cambiar cuando ya lo tienen clientes.
+                </p>
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-4">
+                  <div className="space-y-1">
+                    <Label className="text-xs">Trasteros</Label>
+                    <Input
+                      type="number"
+                      value={grantsUnits}
+                      onChange={(e) => setGrantsUnits(e.target.value)}
+                      placeholder="—"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Locales</Label>
+                    <Input
+                      type="number"
+                      value={grantsFacilities}
+                      onChange={(e) => setGrantsFacilities(e.target.value)}
+                      placeholder="—"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Usuarios</Label>
+                    <Input
+                      type="number"
+                      value={grantsUsers}
+                      onChange={(e) => setGrantsUsers(e.target.value)}
+                      placeholder="—"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Consultas de IA al mes</Label>
+                    <Input
+                      type="number"
+                      value={grantsAiQueries}
+                      onChange={(e) => setGrantsAiQueries(e.target.value)}
+                      placeholder="—"
+                    />
+                  </div>
+                </div>
               </div>
               <div className="space-y-1">
-                <Label className="text-xs">Locales</Label>
-                <Input
-                  type="number"
-                  value={grantsFacilities}
-                  onChange={(e) => setGrantsFacilities(e.target.value)}
-                  placeholder="—"
-                />
+                <p className="text-sm font-medium" id="addon-plans-label">
+                  Planes en los que se puede tener
+                </p>
+                <div
+                  className="flex flex-wrap gap-3"
+                  role="group"
+                  aria-labelledby="addon-plans-label"
+                >
+                  {(plans.data ?? []).map((p) => (
+                    <label key={p.slug} className="flex items-center gap-1.5 text-sm">
+                      <Checkbox
+                        checked={planSlugs.includes(p.slug)}
+                        onCheckedChange={(v) =>
+                          setPlanSlugs((cur) =>
+                            v === true ? [...cur, p.slug] : cur.filter((x) => x !== p.slug),
+                          )
+                        }
+                      />
+                      {p.name}
+                    </label>
+                  ))}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Sin marcar ninguno, en todos. Al cambiar de plan, el cliente lo pierde si su nuevo
+                  plan no lo admite (con aviso).
+                </p>
               </div>
               <div className="space-y-1">
-                <Label className="text-xs">Usuarios</Label>
+                <Label htmlFor="addon-max-quantity">Cantidad máxima por cliente</Label>
                 <Input
+                  id="addon-max-quantity"
                   type="number"
-                  value={grantsUsers}
-                  onChange={(e) => setGrantsUsers(e.target.value)}
-                  placeholder="—"
+                  min={1}
+                  step={1}
+                  value={maxQuantity}
+                  onChange={(e) => setMaxQuantity(e.target.value)}
+                  placeholder="Sin límite"
+                  className="w-32"
                 />
               </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Consultas de IA al mes</Label>
-                <Input
-                  type="number"
-                  value={grantsAiQueries}
-                  onChange={(e) => setGrantsAiQueries(e.target.value)}
-                  placeholder="—"
-                />
-              </div>
-            </div>
-          </div>
-          <div className="space-y-1">
-            <p className="text-sm font-medium" id="addon-plans-label">
-              Planes en los que se puede tener
-            </p>
-            <div className="flex flex-wrap gap-3" role="group" aria-labelledby="addon-plans-label">
-              {(plans.data ?? []).map((p) => (
-                <label key={p.slug} className="flex items-center gap-1.5 text-sm">
-                  <Checkbox
-                    checked={planSlugs.includes(p.slug)}
-                    onCheckedChange={(v) =>
-                      setPlanSlugs((cur) =>
-                        v === true ? [...cur, p.slug] : cur.filter((x) => x !== p.slug),
-                      )
-                    }
-                  />
-                  {p.name}
-                </label>
-              ))}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Sin marcar ninguno, en todos. Al cambiar de plan, el cliente lo pierde si su nuevo
-              plan no lo admite (con aviso).
-            </p>
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="addon-max-quantity">Cantidad máxima por cliente</Label>
-            <Input
-              id="addon-max-quantity"
-              type="number"
-              min={1}
-              step={1}
-              value={maxQuantity}
-              onChange={(e) => setMaxQuantity(e.target.value)}
-              placeholder="Sin límite"
-              className="w-32"
-            />
-          </div>
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={isActive} onCheckedChange={(v) => setIsActive(v === true)} /> Activo
-            (asignable a tenants)
-          </label>
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox checked={isActive} onCheckedChange={(v) => setIsActive(v === true)} />{' '}
+                Activo (se puede asignar y contratar)
+              </label>
+            </>
+          )}
         </div>
         <DialogFooter>
-          <Button onClick={save} disabled={upsert.isPending || !name.trim() || !slug.trim()}>
+          <Button
+            onClick={save}
+            disabled={upsert.isPending || !name.trim() || !slug.trim() || priceInvalid}
+          >
             {upsert.isPending && <Loader2 className="mr-1 size-4 animate-spin" />}
             Guardar
           </Button>
@@ -451,11 +519,12 @@ function AddonDialog({ addon, onClose }: { addon: SaasAddonDto | null; onClose: 
   );
 }
 
-const eurA = (n: number) => n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+const eurA = formatEur;
 
 function AddonAnalyticsSection() {
   const analytics = useAddonAnalytics();
   const rows = analytics.data ?? [];
+  if (analytics.isError) return <AdminError onRetry={() => void analytics.refetch()} />;
   if (rows.length === 0) return null;
   const totalRevenue = rows.reduce((s, r) => s + r.monthlyRevenue, 0);
   const totalActive = rows.reduce((s, r) => s + r.tenantsActive, 0);
@@ -465,15 +534,18 @@ function AddonAnalyticsSection() {
         <div className="flex items-center justify-between">
           <p className="text-sm font-medium">Adopción del catálogo</p>
           <p className="text-xs text-muted-foreground">
-            {totalActive} contratación(es) · {eurA(totalRevenue)}/mes de MRR
+            {totalActive} {totalActive === 1 ? 'cliente que paga' : 'clientes que pagan'} ·{' '}
+            {eurA(totalRevenue)}/mes de MRR (sin IVA, como Métricas)
           </p>
         </div>
         <div className="overflow-x-auto rounded-md border">
           <table className="w-full text-sm">
             <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
               <tr>
-                <th className="p-2">Add-on</th>
-                <th className="p-2 text-right">Activos</th>
+                <th className="p-2">Extra</th>
+                <th className="p-2 text-right" title="Clientes que lo pagan (como en Métricas)">
+                  Lo pagan
+                </th>
                 <th className="p-2 text-right">Suspendidos</th>
                 <th className="p-2 text-right">MRR</th>
               </tr>
@@ -484,7 +556,7 @@ function AddonAnalyticsSection() {
                   <td className="p-2">
                     {r.name}
                     {!r.isActive && (
-                      <span className="ml-2 text-xs text-muted-foreground">(inactivo)</span>
+                      <span className="ml-2 text-xs text-muted-foreground">(desactivado)</span>
                     )}
                   </td>
                   <td className="p-2 text-right tabular-nums">{r.tenantsActive}</td>

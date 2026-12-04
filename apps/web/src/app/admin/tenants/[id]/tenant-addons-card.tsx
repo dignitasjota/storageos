@@ -1,10 +1,15 @@
 'use client';
 
+import {
+  FEATURE_LABELS,
+  type SaasAddonDto,
+  type SaasPaymentProviderValue,
+  type TenantAddonDto,
+  type TenantFeature,
+} from '@storageos/shared';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
-
-import type { SaasAddonDto, TenantAddonDto } from '@storageos/shared';
 
 import { AdminError } from '@/components/admin/admin-error';
 import { ProposeAddonDialog } from '@/components/admin/propose-addon-dialog';
@@ -49,8 +54,19 @@ import {
 import { useChargeTenantAddonNow, useUpdateTenantAddon } from '@/lib/admin/tenant-lifecycle-hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
+import { formatEur } from '@/lib/format';
 
-const eur = (n: number) => n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+const eur = formatEur;
+
+/** Cómo se registra un cobro a mano (como en «Hoy»). */
+const PROVIDERS: { value: SaasPaymentProviderValue; label: string }[] = [
+  { value: 'bank_transfer', label: 'Transferencia' },
+  { value: 'cash', label: 'Efectivo' },
+  { value: 'paypal', label: 'PayPal' },
+  { value: 'other', label: 'Otro' },
+];
+
+const featureLabel = (f: string) => FEATURE_LABELS[f as TenantFeature] ?? f;
 
 export function TenantAddonsCard({
   tenantId,
@@ -73,23 +89,20 @@ export function TenantAddonsCard({
   const [editing, setEditing] = useState<TenantAddonDto | null>(null);
   const chargeNow = useChargeTenantAddonNow(tenantId);
   const ask = useConfirm();
+  const [charging, setCharging] = useState<TenantAddonDto | null>(null);
+  const [provider, setProvider] = useState<SaasPaymentProviderValue>('bank_transfer');
 
-  async function doChargeNow(a: TenantAddonDto) {
-    const res = await ask({
-      title: `Cobrar ${a.name} ahora`,
-      description: summary.data?.pricesIncludeVat
-        ? `Se registra un cobro de ${eur(a.lineTotal)} (IVA incluido) y su próximo cobro pasa un mes más tarde.`
-        : `Se registra un cobro de ${eur(a.lineTotal)} más el IVA y su próximo cobro pasa un mes más tarde.`,
-      confirmLabel: 'Registrar el cobro',
-    });
-    if (!res) return;
+  async function doChargeNow() {
+    const a = charging;
+    if (!a) return;
     try {
       await chargeNow.mutateAsync({
         assignmentId: a.id,
-        provider: 'bank_transfer',
+        provider,
         expectedDue: a.nextChargeAt ?? null,
       });
       toast.success('Cobro registrado.');
+      setCharging(null);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo cobrar.');
     }
@@ -100,14 +113,14 @@ export function TenantAddonsCard({
       await setBillingMode.mutateAsync({ assignmentId, mode });
       toast.success(
         mode === 'stripe'
-          ? 'El add-on se cobrará por Stripe (sale de la bandeja «Hoy»).'
-          : 'El add-on vuelve a cobro manual (bandeja «Hoy»).',
+          ? 'El extra se cobrará por Stripe (sale de la bandeja «Hoy»).'
+          : 'El extra vuelve a cobro manual (bandeja «Hoy»), desde el fin del periodo ya pagado.',
       );
     } catch (err) {
       const code = (err as { body?: { code?: string } })?.body?.code;
       toast.error(
         code === 'tenant_not_on_stripe'
-          ? 'El tenant no paga el plan por Stripe; no hay suscripción donde añadir el add-on.'
+          ? 'No paga el plan por Stripe: no hay suscripción donde añadir el extra.'
           : code === 'payments_not_configured'
             ? 'Stripe no está configurado todavía.'
             : err instanceof ApiError
@@ -120,13 +133,14 @@ export function TenantAddonsCard({
   async function doSuspend(id: string) {
     const ok = await ask({
       title: '¿Suspender este extra?',
-      description: 'Su función se desactiva y deja de cobrarse hasta que lo reactives.',
+      description:
+        'Su función se desactiva y deja de sumar meses hasta que lo reactives. Lo que ya debe se queda anotado.',
       destructive: true,
     });
     if (!ok) return;
     try {
       await suspend.mutateAsync(id);
-      toast.success('Add-on suspendido. Su funcionalidad queda desactivada.');
+      toast.success('Extra suspendido. Su función queda desactivada.');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo suspender.');
     }
@@ -134,7 +148,7 @@ export function TenantAddonsCard({
   async function doReactivate(id: string) {
     try {
       await reactivate.mutateAsync(id);
-      toast.success('Add-on reactivado.');
+      toast.success('Extra reactivado.');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo reactivar.');
     }
@@ -143,11 +157,23 @@ export function TenantAddonsCard({
   const assigned = summary.data?.addons ?? [];
   const assignedIds = new Set(assigned.map((a) => a.addonId));
   const planSlug = summary.data?.planSlug ?? null;
+  const included = new Set(summary.data?.includedFeatures ?? []);
   const available = (catalog.data ?? []).filter(
     (a: SaasAddonDto) =>
       a.isActive &&
       !a.isSystem &&
       !assignedIds.has(a.id) &&
+      // Lo que ya incluye su plan (o trae consigo otro extra suyo) no se cobra aparte.
+      !(a.feature && included.has(a.feature)) &&
+      // Las consultas de IA solo sirven con el asistente o con SEO Avanzado.
+      !(
+        (a.grantsAiQueries ?? 0) > 0 &&
+        !included.has('ai_assistant') &&
+        !included.has('seo_advanced') &&
+        !assigned.some(
+          (x) => !x.suspended && (x.feature === 'ai_assistant' || x.feature === 'seo_advanced'),
+        )
+      ) &&
       // Solo los que se pueden tener en su plan.
       (a.planSlugs.length === 0 || (!!planSlug && a.planSlugs.includes(planSlug))),
   );
@@ -172,34 +198,57 @@ export function TenantAddonsCard({
     if (!selected) return;
     try {
       await assign.mutateAsync({ addonId: selected, quantity: 1 });
-      toast.success('Add-on añadido. Si tiene feature, se activó en el tenant.');
+      toast.success('Extra añadido. Si activa una función, ya la tiene.');
       setSelected('');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo añadir.');
     }
   }
 
-  async function doRemove(id: string) {
+  async function doRemove(a: TenantAddonDto) {
+    const owes = (a.pendingAmount ?? 0) > 0;
+    // Cancelado con deuda: quitarlo del todo es condonarla.
+    if (a.cancelled) {
+      const ok = await ask({
+        title: `¿Condonar lo que debe de ${a.name}?`,
+        description: `Debe ${eur(a.pendingAmount ?? 0)}. Si lo condonas, se quita y no se le cobra.`,
+        confirmLabel: 'Condonar y quitar',
+        destructive: true,
+      });
+      if (!ok) return;
+      return doRemoveCall(a.id, true);
+    }
     const ok = await ask({
       title: '¿Quitar este extra?',
-      description: 'Se le quita del todo (y su función, si no la tiene por otra vía).',
+      description: owes
+        ? `Se le quita su función. Debe ${eur(a.pendingAmount ?? 0)} de este extra: queda anotado como «Cancelado» hasta que se cobre (o lo condones).`
+        : 'Se le quita del todo (y su función, si no la tiene por otra vía).',
       destructive: true,
     });
     if (!ok) return;
+    return doRemoveCall(a.id, false);
+  }
+
+  async function doRemoveCall(assignmentId: string, forgiveDebt: boolean) {
     try {
-      await remove.mutateAsync(id);
-      toast.success('Add-on retirado.');
+      await remove.mutateAsync({ assignmentId, forgiveDebt });
+      toast.success(forgiveDebt ? 'Deuda condonada y extra quitado.' : 'Extra quitado.');
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo retirar.');
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo quitar.');
     }
   }
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Add-ons facturables</CardTitle>
+        <CardTitle className="text-base">Extras</CardTitle>
         <CardDescription>
-          Extras recurrentes sobre la suscripción. Asignar uno con feature la activa en el tenant.
+          Extras recurrentes sobre la suscripción. Si activan una función, la tiene al asignarlos.
+          {summary.data
+            ? summary.data.pricesIncludeVat
+              ? ' Precios con IVA incluido.'
+              : ' Precios sin IVA.'
+            : ''}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -210,15 +259,15 @@ export function TenantAddonsCard({
         ) : (
           <>
             {assigned.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Sin add-ons contratados.</p>
+              <p className="text-sm text-muted-foreground">Sin extras contratados.</p>
             ) : (
               <div className="space-y-2">
                 {assigned.map((a) => (
                   <div
                     key={a.id}
-                    className="flex items-center justify-between gap-2 rounded-md border p-2 text-sm"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm"
                   >
-                    <div>
+                    <div className="min-w-0">
                       <span
                         className={
                           a.suspended ? 'font-medium line-through opacity-60' : 'font-medium'
@@ -231,7 +280,7 @@ export function TenantAddonsCard({
                       )}
                       {a.feature && (
                         <Badge variant="secondary" className="ml-2 text-[10px]">
-                          {a.feature}
+                          {featureLabel(a.feature)}
                         </Badge>
                       )}
                       {a.isSystem && (
@@ -241,7 +290,15 @@ export function TenantAddonsCard({
                       )}
                       {a.suspended && (
                         <Badge className="ml-2 bg-amber-500 text-[10px] text-white hover:bg-amber-500">
-                          Suspendido
+                          {a.cancelled ? 'Cancelado' : 'Suspendido'}
+                        </Badge>
+                      )}
+                      {(a.pendingAmount ?? 0) > 0 && (
+                        <Badge
+                          variant="outline"
+                          className="ml-2 border-red-300 text-[10px] text-red-600 dark:text-red-400"
+                        >
+                          Debe {eur(a.pendingAmount ?? 0)}
                         </Badge>
                       )}
                       {!a.suspended && (
@@ -257,7 +314,7 @@ export function TenantAddonsCard({
                         </Badge>
                       )}
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center justify-end gap-1 sm:gap-2">
                       <span
                         className={
                           a.suspended ? 'text-muted-foreground line-through' : 'font-semibold'
@@ -289,7 +346,7 @@ export function TenantAddonsCard({
                             Cobrar por Stripe
                           </Button>
                         ))}
-                      {canEdit && !a.isSystem && (
+                      {canEdit && !a.isSystem && !a.cancelled && (
                         <Button
                           variant="ghost"
                           size="sm"
@@ -301,20 +358,25 @@ export function TenantAddonsCard({
                       )}
                       {canEdit &&
                         !a.isSystem &&
-                        !a.suspended &&
                         a.billingMode === 'manual' &&
-                        a.nextChargeAt && (
+                        a.nextChargeAt &&
+                        (!a.suspended || (a.pendingAmount ?? 0) > 0) && (
                           <Button
                             variant="ghost"
                             size="sm"
                             className="h-7 text-xs"
-                            onClick={() => void doChargeNow(a)}
+                            onClick={() => {
+                              setProvider('bank_transfer');
+                              setCharging(a);
+                            }}
                             disabled={chargeNow.isPending}
                           >
-                            Cobrar ahora
+                            {a.suspended ? 'Cobrar lo que debe' : 'Cobrar ahora'}
                           </Button>
                         )}
-                      {!canEdit || (a.isSystem && !a.suspended) ? null : a.suspended ? (
+                      {!canEdit ||
+                      a.cancelled ||
+                      (a.isSystem && !a.suspended) ? null : a.suspended ? (
                         <Button
                           variant="outline"
                           size="sm"
@@ -340,8 +402,9 @@ export function TenantAddonsCard({
                           variant="ghost"
                           size="icon"
                           className="size-7 text-muted-foreground hover:text-red-600"
-                          aria-label={`Quitar ${a.name}`}
-                          onClick={() => doRemove(a.id)}
+                          aria-label={a.cancelled ? `Condonar ${a.name}` : `Quitar ${a.name}`}
+                          title={a.cancelled ? 'Condonar la deuda y quitarlo' : 'Quitar'}
+                          onClick={() => void doRemove(a)}
                           disabled={remove.isPending}
                         >
                           <Trash2 className="size-4" />
@@ -360,7 +423,7 @@ export function TenantAddonsCard({
                 <span>{eur(summary.data?.planMonthly ?? 0)}/mes</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Add-ons</span>
+                <span className="text-muted-foreground">Extras</span>
                 <span>{eur(summary.data?.addonsMonthly ?? 0)}/mes</span>
               </div>
               <div className="mt-1 flex justify-between border-t pt-1 font-semibold">
@@ -401,11 +464,11 @@ export function TenantAddonsCard({
 
             {/* Añadir */}
             {available.length > 0 && (
-              <div className="flex items-end gap-2">
-                <div className="flex-1">
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="min-w-[12rem] flex-1">
                   <Select value={selected} onValueChange={setSelected}>
                     <SelectTrigger>
-                      <SelectValue placeholder="Añadir add-on…" />
+                      <SelectValue placeholder="Añadir un extra…" />
                     </SelectTrigger>
                     <SelectContent>
                       {available.map((a) => (
@@ -472,6 +535,48 @@ export function TenantAddonsCard({
           if (!v) setSelected('');
         }}
       />
+      <Dialog open={charging !== null} onOpenChange={(o) => !o && setCharging(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Cobrar {charging?.name}</DialogTitle>
+            <DialogDescription>
+              {charging?.suspended
+                ? `Se registra un mes de lo que debe (${eur(charging.lineTotal)}${
+                    summary.data?.pricesIncludeVat ? ', IVA incluido' : ' más el IVA'
+                  }). Al saldarlo todo se reactiva${charging.cancelled ? ' (o se quita, si estaba cancelado)' : ''}.`
+                : `Se registra un cobro de ${eur(charging?.lineTotal ?? 0)}${
+                    summary.data?.pricesIncludeVat ? ' (IVA incluido)' : ' más el IVA'
+                  } y su próximo cobro pasa un mes más tarde.`}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1">
+            <Label>Cómo lo ha pagado</Label>
+            <Select
+              value={provider}
+              onValueChange={(v) => setProvider(v as SaasPaymentProviderValue)}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {PROVIDERS.map((p) => (
+                  <SelectItem key={p.value} value={p.value}>
+                    {p.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setCharging(null)}>
+              Cancelar
+            </Button>
+            <Button onClick={() => void doChargeNow()} disabled={chargeNow.isPending}>
+              Registrar el cobro
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <EditAddonDialog tenantId={tenantId} addon={editing} onClose={() => setEditing(null)} />
     </Card>
   );
@@ -508,7 +613,10 @@ function EditAddonDialog({
         assignmentId: addon.id,
         input: {
           quantity: Math.max(1, Number(quantity) || 1),
-          ...(onStripe ? {} : { priceMonthly: Math.max(0, Number(price.replace(',', '.')) || 0) }),
+          // El precio solo si se ha cambiado: con otra cantidad, el tramo lo pone el servidor.
+          ...(onStripe || Number(price.replace(',', '.')) === addon.priceMonthly
+            ? {}
+            : { priceMonthly: Math.max(0, Number(price.replace(',', '.')) || 0) }),
           notes: notes.trim() || null,
           ...(onStripe ? {} : { nextChargeAt: next || null }),
         },
@@ -537,7 +645,7 @@ function EditAddonDialog({
           <DialogDescription>
             {onStripe
               ? 'Se cobra por Stripe: la cantidad se cambia también allí; el precio y la fecha los lleva Stripe.'
-              : 'Cantidad, precio negociado, nota y fecha del próximo cobro.'}
+              : 'Cantidad, precio negociado, nota y fecha del próximo cobro. Con otra cantidad, el precio lo pone su tramo (salvo un precio pactado).'}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-2">
