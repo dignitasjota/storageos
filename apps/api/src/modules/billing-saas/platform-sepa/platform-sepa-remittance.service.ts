@@ -1233,7 +1233,10 @@ export class PlatformSepaRemittanceService {
         mandate: { select: { status: true, replacedById: true } },
       },
     });
-    const paidAt = new Date(`${collection}T10:00:00Z`);
+    // El día del cargo a las 10:00 UTC, pero nunca en el futuro: confirmada ese
+    // mismo día antes de esa hora (de madrugada en España), el pago a mano se
+    // rechazaría por fecha futura y el adeudo se quedaría sin registrar.
+    const paidAt = new Date(Math.min(new Date(`${collection}T10:00:00Z`).getTime(), Date.now()));
     const collectedMandates = new Set<string>();
     const skipped: { itemId: string; tenantName: string; reason: string }[] = [];
     for (const item of items) {
