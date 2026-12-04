@@ -230,6 +230,32 @@ export function useCancelAddon() {
   });
 }
 
+/** Deja sin efecto la baja programada de un extra (sigue con él). */
+export function useKeepAddon() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (assignmentId: string) =>
+      apiFetch<TenantSelfAddonsDto>(`/settings/saas-billing/addons/${assignmentId}/keep`, {
+        method: 'POST',
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['saas-billing', 'addons'] });
+      void qc.invalidateQueries({ queryKey: ['saas-billing', 'redsys'] });
+    },
+  });
+}
+
+/** Formulario del TPV para pagar lo que debe de un extra con tarjeta o Bizum. */
+export function fetchAddonRedsysRedirect(
+  assignmentId: string,
+  payMethod?: RedsysPayMethod,
+): Promise<RedsysRedirectDto> {
+  return apiFetch<RedsysRedirectDto>(`/settings/saas-billing/addons/${assignmentId}/redsys`, {
+    method: 'POST',
+    json: payMethod ? { payMethod } : {},
+  });
+}
+
 /** Prueba gratis de un extra desde Suscripción (una por extra y negocio). */
 export function useSelfAddonTrial() {
   const qc = useQueryClient();

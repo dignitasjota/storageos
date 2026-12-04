@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { AddonPayActions, useAddonPayReturn } from './addon-pay-actions';
 import { BillingDetailsSection } from './billing-details-section';
 import { CancelRequestSection } from './cancel-request-section';
 import { useFiscalDataGate } from './fiscal-data-gate';
@@ -25,6 +26,7 @@ import { ApiError } from '@/lib/auth/api';
 import { formatDate, formatEur } from '@/lib/format';
 import {
   useCancelAddon,
+  useKeepAddon,
   useApplySaasCoupon,
   useChangePlan,
   useContractAddon,
@@ -953,9 +955,13 @@ function SelfAddonsSection() {
   const data = useSelfAddons();
   const contract = useContractAddon();
   const cancel = useCancelAddon();
+  const keep = useKeepAddon();
   const trial = useSelfAddonTrial();
   const ask = useConfirm();
-  const withPlan = data.data?.addonCharging === 'with_plan';
+  useAddonPayReturn();
+  const charging = data.data?.addonCharging ?? 'separately';
+  const withPlan = charging === 'with_plan';
+  const onStripe = charging === 'stripe';
   const vat = data.data?.summary.pricesIncludeVat === false ? ' + IVA' : ' (IVA incluido)';
 
   async function doContract(addon: { id: string; name: string; priceMonthly: number }) {
@@ -965,7 +971,9 @@ function SelfAddonsSection() {
         title: `¿Contratar ${addon.name}?`,
         description: withPlan
           ? `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya y se cobra en el mismo cargo que tu cuota.`
-          : `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya; el primer mes se cobra ahora, aparte de la cuota (te lo pediremos con tu forma de pago habitual).`,
+          : onStripe
+            ? `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya y se añade a tu suscripción: la parte de este mes va en tu próxima factura.`
+            : `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya; el primer mes se paga ahora, aparte de la cuota: te enviamos por correo el importe y cómo pagarlo (también lo puedes pagar aquí).`,
         confirmLabel: 'Contratar',
       });
       if (!ok) return;
@@ -977,7 +985,9 @@ function SelfAddonsSection() {
           ? 'Extra activado.'
           : withPlan
             ? 'Extra contratado. Va en el próximo cargo de tu cuota.'
-            : 'Extra contratado. Te pediremos el pago de este mes aparte de la cuota.',
+            : onStripe
+              ? 'Extra contratado. Se añade a tu suscripción.'
+              : 'Extra contratado. Puedes pagar este mes aquí mismo.',
       );
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo contratar.');
@@ -988,17 +998,32 @@ function SelfAddonsSection() {
     const ok = await ask({
       title: `¿Cancelar ${a.name}?`,
       description: owes
-        ? `Pierdes su función ya. Tienes ${eur(a.pendingAmount ?? 0)} pendientes de este extra: no se borran al cancelarlo y tendrás que pagarlos.`
-        : 'Pierdes su función ya. Lo que ya está pagado o preparado para cobrarse no se devuelve.',
+        ? `Sigue activo hasta el final del mes empezado, que se paga. Tienes ${eur(a.pendingAmount ?? 0)} pendientes de este extra: no se borran al cancelarlo.`
+        : 'Sigue activo hasta el final del mes pagado y después se da de baja; no se te cobra más. Si te arrepientes antes, pulsa «Mantener».',
       confirmLabel: 'Cancelar el extra',
       destructive: true,
     });
     if (!ok) return;
     try {
-      await cancel.mutateAsync(a.id);
-      toast.success(owes ? 'Extra cancelado. Queda pendiente lo que debías.' : 'Extra cancelado.');
+      const view = await cancel.mutateAsync(a.id);
+      const until = view.summary.addons.find((x) => x.id === a.id)?.cancelAt;
+      toast.success(
+        until
+          ? `Se da de baja el ${formatDate(until)}. Hasta entonces sigue activo.`
+          : owes
+            ? 'Extra cancelado. Queda pendiente lo que debías.'
+            : 'Extra cancelado.',
+      );
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo cancelar.');
+    }
+  }
+  async function doKeep(a: { id: string; name: string }) {
+    try {
+      await keep.mutateAsync(a.id);
+      toast.success(`Sigues con ${a.name}.`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo mantener el extra.');
     }
   }
   async function doTrial(addon: { id: string; name: string }) {
@@ -1064,6 +1089,16 @@ function SelfAddonsSection() {
                           Pendiente de pago: {eur(a.pendingAmount ?? 0)}
                         </span>
                       )}
+                      {a.cancelAt && !a.cancelled && (
+                        <span className="block text-xs font-normal text-amber-700 dark:text-amber-300">
+                          Se da de baja el {formatDate(a.cancelAt)}
+                        </span>
+                      )}
+                      {!a.suspended && !a.isSystem && a.billingMode === 'stripe' && (
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          En tu suscripción de Stripe
+                        </span>
+                      )}
                       {a.isSystem && (
                         <span className="block text-xs font-normal text-muted-foreground">
                           {a.quantity} {a.quantity === 1 ? 'trastero' : 'trasteros'} por encima de
@@ -1079,7 +1114,7 @@ function SelfAddonsSection() {
                       >
                         {price(a.lineTotal)}
                       </span>
-                      {!a.isSystem && !a.suspended && (
+                      {!a.isSystem && !a.suspended && !a.cancelAt && (
                         <Button
                           variant="ghost"
                           size="sm"
@@ -1089,7 +1124,24 @@ function SelfAddonsSection() {
                           Cancelar
                         </Button>
                       )}
+                      {!a.isSystem && !a.suspended && a.cancelAt && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void doKeep(a)}
+                          disabled={keep.isPending}
+                        >
+                          Mantener
+                        </Button>
+                      )}
                     </div>
+                    {!exempt && !a.isSystem && (a.pendingAmount ?? 0) > 0 && (
+                      <AddonPayActions
+                        assignmentId={a.id}
+                        amount={a.pendingAmount ?? 0}
+                        payment={data.data?.addonPayment}
+                      />
+                    )}
                   </div>
                 ))}
                 {!exempt && (
@@ -1152,7 +1204,9 @@ function SelfAddonsSection() {
                       ? 'Tu cuenta está exenta: los extras no se te cobran. Se activan al instante.'
                       : withPlan
                         ? `Precios al mes${vat}. Se activan al instante y se cobran en el mismo cargo que tu cuota.`
-                        : `Precios al mes${vat}. Se activan al instante y se cobran aparte de la cuota, mes a mes.`}
+                        : onStripe
+                          ? `Precios al mes${vat}. Se activan al instante y se añaden a tu suscripción de Stripe.`
+                          : `Precios al mes${vat}. Se activan al instante y se pagan aparte de la cuota, mes a mes (con tarjeta, Bizum o transferencia). Al cancelarlos siguen hasta el final del mes pagado.`}
                 </p>
               </div>
             )}

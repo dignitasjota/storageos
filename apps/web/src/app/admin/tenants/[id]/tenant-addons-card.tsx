@@ -45,6 +45,7 @@ import {
   useAddonSuspension,
   useAdminAddons,
   useAssignAddon,
+  useKeepTenantAddon,
   useRemoveAddon,
   useSetAddonBillingMode,
   useStartAddonTrial,
@@ -54,7 +55,7 @@ import {
 import { useChargeTenantAddonNow, useUpdateTenantAddon } from '@/lib/admin/tenant-lifecycle-hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
-import { formatEur } from '@/lib/format';
+import { formatDate, formatEur } from '@/lib/format';
 
 const eur = formatEur;
 
@@ -82,6 +83,8 @@ export function TenantAddonsCard({
   const assign = useAssignAddon(tenantId);
   const trial = useStartAddonTrial(tenantId);
   const remove = useRemoveAddon(tenantId);
+  const keep = useKeepTenantAddon(tenantId);
+  const [removing, setRemoving] = useState<TenantAddonDto | null>(null);
   const suspend = useAddonSuspension(tenantId, 'suspend');
   const reactivate = useAddonSuspension(tenantId, 'reactivate');
   const setBillingMode = useSetAddonBillingMode(tenantId);
@@ -206,7 +209,6 @@ export function TenantAddonsCard({
   }
 
   async function doRemove(a: TenantAddonDto) {
-    const owes = (a.pendingAmount ?? 0) > 0;
     // Cancelado con deuda: quitarlo del todo es condonarla.
     if (a.cancelled) {
       const ok = await ask({
@@ -218,23 +220,33 @@ export function TenantAddonsCard({
       if (!ok) return;
       return doRemoveCall(a.id, true);
     }
-    const ok = await ask({
-      title: '¿Quitar este extra?',
-      description: owes
-        ? `Se le quita su función. Debe ${eur(a.pendingAmount ?? 0)} de este extra: queda anotado como «Cancelado» hasta que se cobre (o lo condones).`
-        : 'Se le quita del todo (y su función, si no la tiene por otra vía).',
-      destructive: true,
-    });
-    if (!ok) return;
-    return doRemoveCall(a.id, false);
+    // Elegir: al final del mes pagado (como el tenant) o quitarlo ya.
+    setRemoving(a);
   }
 
-  async function doRemoveCall(assignmentId: string, forgiveDebt: boolean) {
+  async function doRemoveCall(assignmentId: string, forgiveDebt: boolean, atPeriodEnd = false) {
     try {
-      await remove.mutateAsync({ assignmentId, forgiveDebt });
-      toast.success(forgiveDebt ? 'Deuda condonada y extra quitado.' : 'Extra quitado.');
+      const res = await remove.mutateAsync({ assignmentId, forgiveDebt, atPeriodEnd });
+      const until = res.addons.find((x) => x.id === assignmentId)?.cancelAt;
+      toast.success(
+        forgiveDebt
+          ? 'Deuda condonada y extra quitado.'
+          : until
+            ? `Se da de baja el ${formatDate(until)}.`
+            : 'Extra quitado.',
+      );
+      setRemoving(null);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo quitar.');
+    }
+  }
+
+  async function doKeep(a: TenantAddonDto) {
+    try {
+      await keep.mutateAsync(a.id);
+      toast.success(`${a.name} sigue: se ha anulado la baja.`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo anular la baja.');
     }
   }
 
@@ -299,6 +311,14 @@ export function TenantAddonsCard({
                           className="ml-2 border-red-300 text-[10px] text-red-600 dark:text-red-400"
                         >
                           Debe {eur(a.pendingAmount ?? 0)}
+                        </Badge>
+                      )}
+                      {a.cancelAt && !a.cancelled && (
+                        <Badge
+                          variant="outline"
+                          className="ml-2 border-amber-300 text-[10px] text-amber-700 dark:text-amber-300"
+                        >
+                          Baja el {formatDate(a.cancelAt)}
                         </Badge>
                       )}
                       {!a.suspended && (
@@ -395,6 +415,17 @@ export function TenantAddonsCard({
                           disabled={suspend.isPending}
                         >
                           Suspender
+                        </Button>
+                      )}
+                      {canEdit && !a.isSystem && a.cancelAt && !a.cancelled && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-7 text-xs"
+                          onClick={() => void doKeep(a)}
+                          disabled={keep.isPending}
+                        >
+                          Mantener
                         </Button>
                       )}
                       {canEdit && !a.isSystem && (
@@ -574,6 +605,41 @@ export function TenantAddonsCard({
             <Button onClick={() => void doChargeNow()} disabled={chargeNow.isPending}>
               Registrar el cobro
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={removing !== null} onOpenChange={(o) => !o && setRemoving(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Quitar {removing?.name}</DialogTitle>
+            <DialogDescription>
+              {(removing?.pendingAmount ?? 0) > 0
+                ? `Debe ${eur(removing?.pendingAmount ?? 0)} de este extra: no se borra al quitarlo (queda «Cancelado» hasta que se cobre o lo condones).`
+                : 'Lo que ya está pagado no se devuelve.'}{' '}
+              Al final del mes pagado sigue activo hasta entonces y no se le cobra nada más (como
+              cuando lo cancela el cliente). «Quitar ya» le quita la función hoy.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-col gap-2 sm:flex-row">
+            <Button variant="ghost" onClick={() => setRemoving(null)}>
+              Cancelar
+            </Button>
+            <Button
+              variant="outline"
+              className="text-red-600 hover:text-red-700"
+              onClick={() => removing && void doRemoveCall(removing.id, false)}
+              disabled={remove.isPending}
+            >
+              Quitar ya
+            </Button>
+            {!removing?.cancelAt && (
+              <Button
+                onClick={() => removing && void doRemoveCall(removing.id, false, true)}
+                disabled={remove.isPending}
+              >
+                Al final del mes pagado
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
