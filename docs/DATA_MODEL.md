@@ -448,6 +448,18 @@ Planes de seguro / protección de contenido (catálogo del tenant). RLS por `ten
 - id, tenant_id, name, monthly_price, coverage_amount, tax_rate (default 21), description, is_active
 - Se asigna a un contrato vía `contracts.insurance_plan_id` (FK SET NULL) + `contracts.insurance_price` (**snapshot** de la prima al asignar). La facturación recurrente añade una línea de la prima a la factura mensual del alquiler. CRUD `/insurance-plans` (permisos `insurance:read`/`insurance:manage`); asignación `PUT /contracts/:id/insurance` (`contracts:write`).
 
+### `contract_insurance_periods` (2026-12-03, migración `20270504100000_insurance_periods_notice`)
+
+Historial del seguro de cada contrato: un periodo por plan y prima. RLS por `tenant_id`.
+
+- id, tenant_id, contract_id (FK CASCADE), insurance_plan_id (FK SET NULL), plan_name, monthly_premium, coverage_amount, tax_rate (congelados), starts_on, ends_on (DATE, ambos incluidos; null = sigue), starts_with_contract
+- Un solo periodo abierto por contrato (índice único parcial). `starts_with_contract`: empieza con el contrato y sigue su fecha de inicio si cambia.
+- Se escribe al poner, cambiar o quitar el seguro y al terminar o cancelar el contrato. Lo usan la pestaña «Asegurados» de Seguros y los informes `insured_units` e `insurance_month`, que recortan cada periodo a las fechas del contrato.
+- Relleno inicial: un periodo por contrato con seguro, desde su inicio.
+- El vaciado de datos de prueba lo borra; anonimizar lo conserva (sin datos personales).
+
+`contracts.notice_received_on` (DATE, misma migración): día en que el inquilino avisó de la baja; el preaviso y la regla de fin de mes cuentan desde él.
+
 ## 9. Operativa interna
 
 ### `tasks`

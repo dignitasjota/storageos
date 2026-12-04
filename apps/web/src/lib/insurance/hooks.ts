@@ -5,6 +5,7 @@ import { apiFetch } from '../auth/api';
 import type {
   CreateInsurancePlanInput,
   InsurancePlanDto,
+  InsuredUnitsDto,
   UpdateInsurancePlanInput,
 } from '@storageos/shared';
 
@@ -53,6 +54,18 @@ export function useSetContractInsurance() {
     onSuccess: (_d, vars) => {
       qc.invalidateQueries({ queryKey: ['contracts'] });
       qc.invalidateQueries({ queryKey: ['contracts', vars.contractId] });
+      qc.invalidateQueries({ queryKey: [...key, 'insured'] });
     },
+  });
+}
+
+/** Unidades con seguro hoy (con el local de la cabecera). */
+export function useInsuredUnits(facilityId?: string) {
+  return useQuery({
+    queryKey: [...key, 'insured', { facilityId: facilityId ?? null }] as const,
+    queryFn: () =>
+      apiFetch<InsuredUnitsDto>(
+        `/insurance-plans/insured${facilityId ? `?facilityId=${encodeURIComponent(facilityId)}` : ''}`,
+      ),
   });
 }

@@ -346,6 +346,7 @@ export class ContractsController {
       userId: user.sub,
       contractId: id,
       ...(parsed.data.endDate ? { endDate: parsed.data.endDate } : {}),
+      ...(parsed.data.noticeReceivedOn ? { noticeReceivedOn: parsed.data.noticeReceivedOn } : {}),
       facilityScope: user.facilityScope ?? null,
       meta: extractMeta(req),
     });

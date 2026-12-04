@@ -135,6 +135,8 @@ const PURGE_STEPS: { table: string; where?: string }[] = [
   { table: 'contract_signatures' },
   { table: 'contract_annexes' },
   { table: 'contract_events' },
+  // Periodos de seguro de esos contratos.
+  { table: 'contract_insurance_periods' },
   { table: 'reservations' },
   { table: 'contracts' },
   { table: 'payment_methods' },

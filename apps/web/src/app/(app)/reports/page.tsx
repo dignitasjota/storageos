@@ -479,7 +479,8 @@ function RunReportDialog({ state, onClose }: { state: DialogState; onClose: () =
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className={preview ? 'max-w-4xl' : 'max-w-lg'}>
+      {/* Columna acotada: una vista previa ancha se desplaza dentro, no ensancha el diálogo. */}
+      <DialogContent className={preview ? 'max-w-4xl grid-cols-[minmax(0,1fr)]' : 'max-w-lg'}>
         <DialogHeader>
           <DialogTitle>{entry.name}</DialogTitle>
         </DialogHeader>

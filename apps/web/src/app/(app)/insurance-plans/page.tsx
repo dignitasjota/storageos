@@ -2,8 +2,11 @@
 
 import { type ColumnDef } from '@tanstack/react-table';
 import { Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useState } from 'react';
 import { toast } from 'sonner';
+
+import { InsuredTab } from './insured-tab';
 
 import type { InsurancePlanDto } from '@storageos/shared';
 
@@ -21,6 +24,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { ApiError } from '@/lib/auth/api';
 import { useHasPermission } from '@/lib/auth/hooks';
@@ -35,11 +39,22 @@ const eur = (n: number) =>
   new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(n);
 
 export default function InsurancePlansPage() {
+  return (
+    <Suspense>
+      <InsurancePlansContent />
+    </Suspense>
+  );
+}
+
+function InsurancePlansContent() {
   const ask = useConfirm();
   const plans = useInsurancePlans();
   const del = useDeleteInsurancePlan();
   const canManage = useHasPermission('insurance:manage');
   const [edit, setEdit] = useState<InsurancePlanDto | null>(null);
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const tab = searchParams.get('tab') === 'insured' ? 'insured' : 'plans';
 
   async function handleDelete(id: string) {
     if (
@@ -111,15 +126,33 @@ export default function InsurancePlansPage() {
         </p>
       </div>
 
-      <DataTable
-        columns={columns}
-        data={plans.data ?? []}
-        isLoading={plans.isLoading}
-        searchPlaceholder="Buscar plan..."
-        guide="seguros"
-        emptyText="Un plan de protección se suma cada mes a la factura del inquilino: ingresos recurrentes sin más trabajo."
-        toolbarRight={canManage ? <PlanDialog /> : null}
-      />
+      <Tabs
+        value={tab}
+        onValueChange={(v) =>
+          router.replace(v === 'insured' ? '/insurance-plans?tab=insured' : '/insurance-plans', {
+            scroll: false,
+          })
+        }
+      >
+        <TabsList>
+          <TabsTrigger value="plans">Planes</TabsTrigger>
+          <TabsTrigger value="insured">Asegurados</TabsTrigger>
+        </TabsList>
+        <TabsContent value="plans" className="mt-4">
+          <DataTable
+            columns={columns}
+            data={plans.data ?? []}
+            isLoading={plans.isLoading}
+            searchPlaceholder="Buscar plan..."
+            guide="seguros"
+            emptyText="Un plan de protección se suma cada mes a la factura del inquilino: ingresos recurrentes sin más trabajo."
+            toolbarRight={canManage ? <PlanDialog /> : null}
+          />
+        </TabsContent>
+        <TabsContent value="insured" className="mt-4">
+          <InsuredTab />
+        </TabsContent>
+      </Tabs>
 
       {edit && <PlanDialog plan={edit} open onClose={() => setEdit(null)} />}
     </div>

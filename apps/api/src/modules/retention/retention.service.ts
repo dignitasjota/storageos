@@ -243,6 +243,7 @@ export class RetentionService {
                 endDate: endDateAfterCancellingMoveOut(offer.contract.endDateBeforeEnding),
                 endDateBeforeEnding: null,
                 endingRequestedAt: null,
+                noticeReceivedOn: null,
               }
             : {}),
           discountAmount: disc,

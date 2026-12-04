@@ -64,7 +64,13 @@ export function contractEventText(e: ContractEventDto): { title: string; detail:
       }
       return {
         title,
-        detail: `Último día: ${date}${p.channel === 'portal' ? ' · desde el área de clientes' : ''}`,
+        detail: [
+          p.noticeReceivedOn ? `Avisó el ${day(p.noticeReceivedOn)}` : null,
+          `Último día: ${date}`,
+          p.channel === 'portal' ? 'desde el área de clientes' : null,
+        ]
+          .filter(Boolean)
+          .join(' · '),
       };
     }
     case 'resumed':

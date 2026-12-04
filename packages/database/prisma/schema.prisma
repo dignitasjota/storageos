@@ -846,6 +846,7 @@ model Tenant {
   unitTenancies              UnitTenancy[]
   unitSavedViews             UnitSavedView[]
   unitCessions               UnitCession[]
+  contractInsurancePeriods   ContractInsurancePeriod[]
   invoiceSavedViews          InvoiceSavedView[]
   facilitySlugRedirects      FacilitySlugRedirect[]
   webSlugRedirects           WebSlugRedirect[]
@@ -2100,6 +2101,8 @@ model Contract {
   endDate                DateTime?             @map("end_date") @db.Date
   signedAt               DateTime?             @map("signed_at") @db.Timestamptz(6)
   endingRequestedAt      DateTime?             @map("ending_requested_at") @db.Timestamptz(6)
+  /// Día en que el inquilino avisó de la baja (el preaviso cuenta desde él).
+  noticeReceivedOn       DateTime?             @map("notice_received_on") @db.Date
   endedAt                DateTime?             @map("ended_at") @db.Timestamptz(6)
   cancelledAt            DateTime?             @map("cancelled_at") @db.Timestamptz(6)
   billingCycle           ContractBillingCycle  @default(monthly) @map("billing_cycle")
@@ -2255,6 +2258,7 @@ model Contract {
   reviews            Review[]
   rentIncreaseItems  RentIncreaseItem[]
   insurancePlan      InsurancePlan?            @relation(fields: [insurancePlanId], references: [id], onDelete: SetNull)
+  insurancePeriods   ContractInsurancePeriod[]
   promotion          Promotion?                @relation(fields: [promotionId], references: [id], onDelete: SetNull)
   unitChangeRequests UnitChangeRequest[]
   inspectionPhotos   ContractInspectionPhoto[]
@@ -3520,9 +3524,38 @@ model InsurancePlan {
 
   tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   contracts Contract[]
+  periods   ContractInsurancePeriod[]
 
   @@index([tenantId])
   @@map("insurance_plans")
+}
+
+/// Seguro de un contrato a lo largo del tiempo: un periodo por plan y prima
+/// (desde y hasta, ambos incluidos; sin fin = sigue). Prima, cobertura e IVA
+/// congelados. `startsWithContract`: empieza con el contrato y sigue su fecha
+/// de inicio si cambia.
+model ContractInsurancePeriod {
+  id                 String         @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId           String         @map("tenant_id") @db.Uuid
+  contractId         String         @map("contract_id") @db.Uuid
+  insurancePlanId    String?        @map("insurance_plan_id") @db.Uuid
+  planName           String         @map("plan_name")
+  monthlyPremium     Decimal        @map("monthly_premium") @db.Decimal(10, 2)
+  coverageAmount     Decimal        @default(0) @map("coverage_amount") @db.Decimal(12, 2)
+  taxRate            Decimal        @default(21) @map("tax_rate") @db.Decimal(5, 2)
+  startsOn           DateTime       @map("starts_on") @db.Date
+  endsOn             DateTime?      @map("ends_on") @db.Date
+  startsWithContract Boolean        @default(false) @map("starts_with_contract")
+  createdAt          DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contract      Contract       @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  insurancePlan InsurancePlan? @relation(fields: [insurancePlanId], references: [id], onDelete: SetNull)
+
+  @@index([contractId, startsOn], map: "contract_insurance_periods_contract_idx")
+  @@index([tenantId, startsOn], map: "contract_insurance_periods_tenant_idx")
+  @@map("contract_insurance_periods")
 }
 
 /// Pagos España: config del acreedor para remesas SEPA (adeudos directos).

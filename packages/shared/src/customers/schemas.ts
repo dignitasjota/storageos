@@ -419,9 +419,15 @@ export const ChangeUnitSchema = z.object({
 });
 export type ChangeUnitInput = z.infer<typeof ChangeUnitSchema>;
 
-/** Baja pedida desde el panel. Sin fecha: hoy + los días de preaviso del contrato. */
+/**
+ * Baja pedida desde el panel. `noticeReceivedOn`: día en que avisó el inquilino
+ * (por defecto hoy; puede ser pasado, nunca futuro ni anterior a la firma). Sin
+ * fecha de fin: el aviso + los días de preaviso (a final de mes si el contrato
+ * lo dice).
+ */
 export const RequestContractEndSchema = z.object({
   endDate: dateOnly.optional(),
+  noticeReceivedOn: dateOnly.optional(),
 });
 export type RequestContractEndInput = z.infer<typeof RequestContractEndSchema>;
 
