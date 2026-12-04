@@ -3010,8 +3010,11 @@ export interface AdminActivityItemDto {
 /** Resultado del simulador de cuota (`POST /admin/quote`). */
 export interface AdminQuoteDto {
   cycle: 'monthly' | 'yearly';
-  /** Líneas a precio de lista del periodo (mes o año). */
-  lines: { label: string; amount: number }[];
+  /**
+   * Líneas del periodo (mes o año), lo que se cobra (con IVA si los precios son
+   * «+IVA»). `included`: un extra que ya trae el plan (a 0).
+   */
+  lines: { label: string; amount: number; kind?: 'plan' | 'extra_units' | 'addon' | 'included' }[];
   subtotal: number;
   couponCode: string | null;
   discount: number;
@@ -3026,8 +3029,18 @@ export interface AdminQuoteDto {
   monthlyEquivalent: number;
   /** En anual: lo que se ahorra frente a pagar 12 meses. */
   yearlySaving: number | null;
-  /** Extras elegidos cuya función ya incluye el plan. */
+  /** Extras elegidos cuya función ya incluye el plan (no se cobran). */
   includedAddonIds: string[];
+  /** Meses que dura el descuento del cupón (null = siempre o sin cupón). */
+  couponMonths: number | null;
+  /** Cuota cuando se acaba el descuento (null si no acaba o no hay cupón). */
+  totalAfterCoupon: number | null;
+  /** El cupón es el que el tenant ya tiene asignado (lo conserva). */
+  couponAssigned: boolean;
+  /** Trasteros con los que se calcula un plan por trastero (null = no aplica). */
+  units: number | null;
+  /** Avisos (no impiden enviarla): el tenant no cabe en el plan, etc. */
+  warnings: string[];
 }
 
 /** Mensaje de TrasterOS al tenant (lo ve en Soporte → Mensajes de TrasterOS). */

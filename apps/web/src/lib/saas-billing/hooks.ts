@@ -17,6 +17,7 @@ import type {
   TenantBillingDetailsDto,
   TenantBillingDetailsInput,
   TenantSelfAddonsDto,
+  TenantQuoteOfferDto,
   TenantSubscriptionDto,
   TenantSubscriptionPaymentDto,
   RedsysPayMethod,
@@ -83,6 +84,34 @@ export function useChangePlan() {
       void qc.invalidateQueries({ queryKey: ['auth', 'me'] }); // features del plan
       // El servidor quita los extras que el plan nuevo ya incluye o no admite.
       void qc.invalidateQueries({ queryKey: ['saas-billing', 'addons'] });
+      void qc.invalidateQueries({ queryKey: ['billing-status'] });
+    },
+  });
+}
+
+// --- Propuestas de cuota de TrasterOS: verlas y aceptarlas ---
+export const saasQuoteOffersKey = ['saas-billing', 'offers'] as const;
+
+export function useSaasQuoteOffers() {
+  return useQuery({
+    queryKey: saasQuoteOffersKey,
+    queryFn: () => apiFetch<TenantQuoteOfferDto[]>('/settings/saas-billing/offers'),
+  });
+}
+
+/** Acepta una propuesta: plan, ciclo, extras y cupón quedan en la suscripción. */
+export function useAcceptSaasQuoteOffer() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (offerId: string) =>
+      apiFetch<TenantSubscriptionDto>(`/settings/saas-billing/offers/${offerId}/accept`, {
+        method: 'POST',
+      }),
+    onSuccess: (data) => {
+      qc.setQueryData(saasSubscriptionKey, data);
+      // Cambian el plan, los extras, el cupón y lo que se cobra (tarjeta, Bizum, domiciliación).
+      void qc.invalidateQueries({ queryKey: ['saas-billing'] });
+      void qc.invalidateQueries({ queryKey: ['auth', 'me'] });
       void qc.invalidateQueries({ queryKey: ['billing-status'] });
     },
   });

@@ -40,7 +40,6 @@ import type {
   PlatformCouponRedemptionsDto,
   PlatformQuoteOfferDto,
   PlatformQuoteOffersDto,
-  QuoteOfferStatus,
   TenantApplicationFeeDto,
   MessageAttachmentUploadDto,
   AdminSearchResultDto,
@@ -50,6 +49,7 @@ import type {
   AdminTenantAccountDto,
   AdminQuoteDto,
   AdminQuoteInput,
+  AdminQuoteStartDto,
   SendAdminQuoteInput,
   AdminAddonOpportunityDto,
   AdminProposeAddonResultDto,
@@ -3606,6 +3606,15 @@ export function useProposeAddon(tenantId: string) {
 // --- Simulador de cuota ----------------------------------------------------
 
 /** Calcula una cuota (plan + extras + ciclo + cupón) sin guardar nada. */
+/** Lo que tiene hoy un tenant: punto de partida del simulador. */
+export function useAdminQuoteStart(tenantId: string | null) {
+  return useQuery({
+    queryKey: ['admin', 'quote-start', tenantId] as const,
+    queryFn: () => adminApiFetch<AdminQuoteStartDto>(`/admin/quote/start?tenantId=${tenantId}`),
+    enabled: Boolean(tenantId),
+  });
+}
+
 export function useAdminQuote() {
   return useMutation({
     mutationFn: (input: AdminQuoteInput) =>
@@ -3645,7 +3654,7 @@ export function useQuoteOffers(tenantId?: string) {
 export function useSetQuoteOfferStatus() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, status }: { id: string; status: QuoteOfferStatus }) =>
+    mutationFn: ({ id, status }: { id: string; status: 'sent' | 'accepted' | 'rejected' }) =>
       adminApiFetch<PlatformQuoteOfferDto>(`/admin/quote-offers/${id}`, {
         method: 'PATCH',
         json: { status },

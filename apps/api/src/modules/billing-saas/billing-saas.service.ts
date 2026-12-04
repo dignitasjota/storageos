@@ -35,6 +35,7 @@ import { PlatformInvoicesService } from './platform-invoices.service';
 import { amountToCharge, platformPricing, type PlatformPricing } from './platform-pricing';
 import { PlatformSepaDebitsService } from './platform-sepa/platform-sepa-debits.service';
 import { PlatformSepaMandateService } from './platform-sepa/platform-sepa-mandate.service';
+import { acceptContractedQuoteOffers } from './quote-offers/quote-offer-state';
 import { addonFitsPlan, SaasAddonsService } from './saas-addons.service';
 import { subscriptionDueOf } from './subscription-due.loader';
 import { assertTenantFiscalData } from './tenant-fiscal-data';
@@ -439,26 +440,14 @@ export class BillingSaasService {
   }
 
   /**
-   * Las propuestas de cuota enviadas con el plan que ya tiene el tenant quedan
-   * aceptadas (al contratarlo, cambiar a él o pagarlo). Best-effort.
+   * Propuestas de cuota: se dan por aceptadas solas solo si el tenant ha
+   * contratado exactamente lo propuesto (plan, ciclo, extras y cupón) y no lo
+   * tenía ya al enviarla (decisión 10). Un cobro de lo de siempre no acepta
+   * nada. Best-effort.
    */
   async acceptQuoteOffers(tenantId: string): Promise<void> {
     try {
-      const sub = await this.admin.tenantSubscription.findUnique({
-        where: { tenantId },
-        select: { planId: true },
-      });
-      if (!sub) return;
-      await this.admin.platformQuoteOffer.updateMany({
-        where: {
-          tenantId,
-          planId: sub.planId,
-          status: 'sent',
-          // Una caducada ya no se acepta sola.
-          OR: [{ expiresAt: null }, { expiresAt: { gte: new Date() } }],
-        },
-        data: { status: 'accepted', resolvedAt: new Date() },
-      });
+      await acceptContractedQuoteOffers(this.admin, tenantId);
     } catch (err) {
       this.logger.warn(
         `No se pudieron cerrar las propuestas del tenant ${tenantId}: ${String(err)}`,
@@ -717,7 +706,7 @@ export class BillingSaasService {
    * Un plan más pequeño solo si lo que ya tiene cabe (con sus extras de
    * capacidad que sigan valiendo): nunca se borra nada al cambiar de plan.
    */
-  private async assertFitsPlan(
+  async assertFitsPlan(
     tenantId: string,
     plan: {
       includedUnits?: number | null;
@@ -953,7 +942,8 @@ export class BillingSaasService {
       where: {
         tenantId,
         planId,
-        status: 'sent',
+        // `accepting`: la está aceptando ahora (desde el botón de Suscripción).
+        status: { in: ['sent', 'accepting'] },
         OR: [{ expiresAt: null }, { expiresAt: { gte: new Date() } }],
       },
     });

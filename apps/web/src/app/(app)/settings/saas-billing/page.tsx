@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { BillingDetailsSection } from './billing-details-section';
 import { CancelRequestSection } from './cancel-request-section';
 import { useFiscalDataGate } from './fiscal-data-gate';
+import { QuoteOffersSection } from './quote-offers-section';
 import { RedsysPaySection } from './redsys-pay-section';
 import { SepaMandateSection } from './sepa-mandate-section';
 
@@ -82,6 +83,7 @@ export default function SaasBillingPage() {
   };
   const [coupon, setCoupon] = useState('');
   const [offeredPlanId, setOfferedPlanId] = useState<string | null>(null);
+  const [offerId, setOfferId] = useState<string | null>(null);
   // Enlace de una propuesta (`?offer=&plan=&cycle=&coupon=`): deja elegidos el
   // plan, la periodicidad y el cupón.
   const qc = useQueryClient();
@@ -115,6 +117,8 @@ export default function SaasBillingPage() {
     if (code) setCoupon(code.toUpperCase());
     const plan = q.get('plan');
     if (plan) setOfferedPlanId(plan);
+    const offer = q.get('offer');
+    if (offer) setOfferId(offer);
   }, []);
   const couponCode = coupon.trim() || undefined;
   const currentCycle = subscription.data?.billingCycle ?? null;
@@ -374,6 +378,12 @@ export default function SaasBillingPage() {
         </CardContent>
       </Card>
 
+      <QuoteOffersSection
+        highlightId={offerId}
+        billingMode={sub.billingMode}
+        hasStripe={hasStripeSub}
+      />
+
       {exempt ? null : <CancelRequestSection sub={sub} />}
 
       {exempt ? null : <RedsysPaySection />}
@@ -406,8 +416,11 @@ export default function SaasBillingPage() {
         </div>
 
         <p className="text-xs text-muted-foreground">
-          El pago con tarjeta se gestiona con Stripe. Si prefieres domiciliar tu cuota (sin comisión
-          de tarjeta), configúralo más abajo en «Domiciliación SEPA».
+          {hasStripeSub
+            ? 'Tu cuota se cobra con Stripe: al cambiar de plan, Stripe ajusta la diferencia.'
+            : canSubscribe
+              ? 'Puedes suscribirte con tarjeta (Stripe), pagar con tarjeta o Bizum más arriba, o domiciliar tu cuota más abajo en «Domiciliación SEPA».'
+              : 'Para cambiar de plan, acepta una propuesta o escríbenos desde Soporte.'}
         </p>
 
         {(canSubscribe || hasStripeSub) && !exempt && (
@@ -712,18 +725,19 @@ function PlanCta({
       </Button>
     );
   }
-  if (!hasStripePrice) {
+  if (mode === 'manual') {
+    // Sin Stripe (a mano, domiciliación, tarjeta guardada): el cambio lo gestiona
+    // soporte, o se acepta una propuesta (arriba, «Tu propuesta»).
     return (
-      <Button className="w-full" variant="outline" disabled>
-        Próximamente
+      <Button asChild className="w-full" variant="outline">
+        <Link href="/support">Pedir este plan</Link>
       </Button>
     );
   }
-  if (mode === 'manual') {
-    // Suscripción de pago manual: el cambio lo gestiona soporte.
+  if (!hasStripePrice) {
     return (
       <Button asChild className="w-full" variant="outline">
-        <Link href="/support">Contactar con soporte</Link>
+        <Link href="/support">Pedir este plan</Link>
       </Button>
     );
   }

@@ -55,6 +55,8 @@ import { PlatformSepaRemittanceService } from './platform-sepa/platform-sepa-rem
 import { PlatformSepaRetentionService } from './platform-sepa/platform-sepa-retention.service';
 import { PlatformSepaSettingsService } from './platform-sepa/platform-sepa-settings.service';
 import { PlatformSepaController } from './platform-sepa/platform-sepa.controller';
+import { QuoteOfferAcceptanceService } from './quote-offers/quote-offer-acceptance.service';
+import { TenantQuoteOffersController } from './quote-offers/tenant-quote-offers.controller';
 import { SaasAddonsController } from './saas-addons.controller';
 import { SaasAddonsService } from './saas-addons.service';
 import { SaasCancelRequestCron } from './saas-cancel-request.cron';
@@ -97,6 +99,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     RedsysCoreModule,
   ],
   controllers: [
+    TenantQuoteOffersController,
     AdminCatalogController,
     AdminSubscriptionCouponController,
     BillingSaasController,
@@ -115,6 +118,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     PlatformRedsysWebhookController,
   ],
   providers: [
+    QuoteOfferAcceptanceService,
     CatalogPriceHistoryService,
     BillingSaasService,
     SubscriptionPlansService,

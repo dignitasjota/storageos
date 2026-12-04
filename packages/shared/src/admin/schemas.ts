@@ -1737,6 +1737,11 @@ export const AdminQuoteSchema = z.object({
   couponCode: z.string().trim().max(60).optional(),
   /** Plan por trastero (Basic): trasteros que tendrá; sin ellos, los del cliente. */
   units: z.number().int().min(0).max(100000).optional(),
+  /**
+   * Tenant para el que se calcula (vista previa): sus trasteros, sus precios
+   * congelados, sus extras y su cupón, lo mismo que se le enviará.
+   */
+  tenantId: z.string().uuid().optional(),
 });
 export type AdminQuoteInput = z.infer<typeof AdminQuoteSchema>;
 

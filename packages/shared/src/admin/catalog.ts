@@ -81,11 +81,31 @@ export interface PlatformCouponRedemptionsDto {
   tenants: number;
 }
 
-export const QuoteOfferStatusEnum = z.enum(['sent', 'accepted', 'rejected']);
+/**
+ * Estado de una propuesta: enviada, aceptada (por el tenant, o marcada a mano),
+ * rechazada, caducada (pasó su fecha sin aceptarla) o sustituida (se le envió
+ * otra después).
+ */
+export const QuoteOfferStatusEnum = z.enum([
+  'sent',
+  'accepted',
+  'rejected',
+  'expired',
+  'superseded',
+]);
 export type QuoteOfferStatus = z.infer<typeof QuoteOfferStatusEnum>;
 
+export const QUOTE_OFFER_STATUS_LABELS: Record<QuoteOfferStatus, string> = {
+  sent: 'Enviada',
+  accepted: 'Aceptada',
+  rejected: 'Rechazada',
+  expired: 'Caducada',
+  superseded: 'Sustituida',
+};
+
+/** A mano, el super admin solo marca aceptada, rechazada o la vuelve a «enviada». */
 export const UpdateQuoteOfferSchema = z.object({
-  status: QuoteOfferStatusEnum,
+  status: z.enum(['sent', 'accepted', 'rejected']),
 });
 export type UpdateQuoteOfferInput = z.infer<typeof UpdateQuoteOfferSchema>;
 
@@ -114,8 +134,10 @@ export interface PlatformQuoteOfferDto {
   lastOpenedAt: string | null;
   /** Hasta cuándo vale (null = sin fecha). */
   expiresAt: string | null;
-  /** Enviada y ya fuera de plazo. */
+  /** Caducada (o enviada y ya fuera de plazo). */
   expired: boolean;
+  /** Cuánto dura el descuento del cupón (null = siempre o sin cupón). */
+  couponMonths: number | null;
   superAdminName: string | null;
   /** Enlace para aceptarla: Suscripción del tenant, o el registro si es de un lead. */
   acceptUrl: string;
@@ -124,7 +146,14 @@ export interface PlatformQuoteOfferDto {
 export interface PlatformQuoteOffersDto {
   items: PlatformQuoteOfferDto[];
   /** Últimos 90 días. */
-  stats: { sent: number; accepted: number; rejected: number; conversionPct: number | null };
+  stats: {
+    /** Enviadas (todas menos las sustituidas antes de contestar). */
+    sent: number;
+    accepted: number;
+    rejected: number;
+    expired: number;
+    conversionPct: number | null;
+  };
 }
 
 /** Comisión propia de un tenant por los cobros con tarjeta. */

@@ -7042,8 +7042,11 @@ model PlatformQuoteOffer {
   addons       Json      @default("[]")
   couponCode   String?   @map("coupon_code")
   total        Decimal   @db.Decimal(12, 2)
-  /// `sent` · `accepted` · `rejected`.
+  /// `sent` · `accepted` · `rejected` · `expired` (caducada) · `superseded` (sustituida).
   status       String    @default("sent")
+  /// Foto al enviarla: precios, cupón y desglose, y lo que el tenant tenía
+  /// (`QuoteOfferSnapshot` de shared). null en las anteriores al 2026-12-04.
+  snapshot     Json?
   resolvedAt   DateTime? @map("resolved_at") @db.Timestamptz(6)
   /// Primera vez que abrió el enlace del correo.
   openedAt     DateTime? @map("opened_at") @db.Timestamptz(6)
@@ -7065,6 +7068,7 @@ model PlatformQuoteOffer {
   @@index([tenantId, status], map: "platform_quote_offers_tenant_idx")
   @@index([createdAt], map: "platform_quote_offers_created_idx")
   @@index([leadId], map: "platform_quote_offers_lead_idx")
+  @@index([leadId, status], map: "platform_quote_offers_lead_status_idx")
   @@map("platform_quote_offers")
 }
 

@@ -6,18 +6,18 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useQuoteOffers } from '@/lib/admin/hooks';
 import { formatPct } from '@/lib/format';
 
-/** Conversión de las propuestas de cuota enviadas desde el simulador. */
+/** Conversión de las propuestas de cuota (simulador, leads y comerciales). */
 export function QuoteOffersCard() {
   const q = useQuoteOffers();
   const s = q.data?.stats;
   if (!s || s.sent === 0) return null;
-  const pending = s.sent - s.accepted - s.rejected;
+  const pending = s.sent - s.accepted - s.rejected - s.expired;
   return (
     <Card className="min-w-0">
       <CardHeader className="pb-2">
         <CardTitle className="text-base">Propuestas de cuota</CardTitle>
         <p className="text-xs text-muted-foreground">
-          Enviadas desde el simulador en los últimos 90 días.{' '}
+          Enviadas en los últimos 90 días (simulador, leads y comerciales).{' '}
           <Link href="/admin/quote" className="underline">
             Ver propuestas
           </Link>
