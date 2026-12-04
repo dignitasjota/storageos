@@ -3,14 +3,26 @@
 import { Loader2 } from 'lucide-react';
 import Link from 'next/link';
 
+import { AdminError } from '@/components/admin/admin-error';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useApplicationFeeReport } from '@/lib/admin/hooks';
+import { formatEur, plural } from '@/lib/format';
 
-const eur = (n: number) => n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
-const monthLabel = (key: string) =>
-  new Date(`${key}-15T12:00:00Z`).toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
+const eur = formatEur;
+/** «Diciembre de 2026» (solo la primera letra en mayúscula). */
+const monthLabel = (key: string) => {
+  const label = new Date(`${key}-15T12:00:00Z`).toLocaleDateString('es-ES', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Europe/Madrid',
+  });
+  return label.charAt(0).toUpperCase() + label.slice(1);
+};
 
-/** Comisión cobrada en los cobros con tarjeta de los tenants, por mes y por tenant. */
+/**
+ * Comisión que se ha quedado la plataforma en los cobros con tarjeta de los
+ * tenants, por mes (hora de España) y por tenant, neta de lo devuelto.
+ */
 export function ApplicationFeeReport({ months = 12 }: { months?: number }) {
   const report = useApplicationFeeReport(months);
   const d = report.data;
@@ -18,11 +30,18 @@ export function ApplicationFeeReport({ months = 12 }: { months?: number }) {
     <Card>
       <CardHeader className="pb-2">
         <CardTitle className="text-base">
-          Comisiones por cobros con tarjeta{d ? ` · ${eur(d.total)} en ${months} meses` : ''}
+          Comisiones por cobros con tarjeta
+          {d ? ` · ${eur(d.total)} en ${plural(months, 'mes', 'meses')}` : ''}
         </CardTitle>
+        <p className="text-xs text-muted-foreground">
+          Lo que se queda la plataforma: descuenta la comisión devuelta en los reembolsos y mantiene
+          la de los contracargos. No cuenta el negocio propio.
+        </p>
       </CardHeader>
       <CardContent>
-        {report.isLoading || !d ? (
+        {report.isError ? (
+          <AdminError onRetry={() => void report.refetch()} />
+        ) : report.isLoading || !d ? (
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         ) : d.total === 0 ? (
           <p className="text-sm text-muted-foreground">
@@ -44,7 +63,7 @@ export function ApplicationFeeReport({ months = 12 }: { months?: number }) {
                   .filter((m) => m.charges > 0)
                   .map((m) => (
                     <tr key={m.month} className="border-t">
-                      <td className="py-1 pr-3 capitalize">{monthLabel(m.month)}</td>
+                      <td className="py-1 pr-3">{monthLabel(m.month)}</td>
                       <td className="py-1 pr-3 text-right">{m.charges}</td>
                       <td className="py-1 text-right font-medium">{eur(m.fee)}</td>
                     </tr>

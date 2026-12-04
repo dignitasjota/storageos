@@ -94,6 +94,12 @@ export const DOMAIN_EVENTS = {
    * contar. No es trigger.
    */
   payment_dispute_won: 'domain.payment_dispute_won',
+  /**
+   * Reembolso con Stripe Connect: el dinero volvió al inquilino pero la
+   * comisión de la plataforma no se pudo devolver. Avisa al super admin. No es
+   * trigger.
+   */
+  platform_fee_refund_failed: 'domain.platform_fee_refund_failed',
 } as const;
 
 export interface InvoicePaymentRevertedPayload {
@@ -328,6 +334,15 @@ export interface ContractDepositSettledPayload {
   reason: string | null;
   /** Servicio pagado con la fianza (factura con IVA). */
   service?: { number: string; amount: number; description: string } | null;
+}
+
+/** `platform_fee_refund_failed`: comisión que la plataforma tenía que devolver. */
+export interface PlatformFeeRefundFailedPayload {
+  tenantId: string;
+  paymentId: string;
+  invoiceId: string;
+  /** Comisión que no se pudo devolver (euros). */
+  amount: number;
 }
 
 /** `payment_dispute_won`: el cobro revertido por la disputa. */

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { ApplicationFeePctSchema } from '../stripe-connect';
+
 /** Tramo de precio de un extra: desde `minQuantity` unidades, `unitPrice` cada una. */
 export const AddonPriceTierSchema = z.object({
   minQuantity: z.number().int().min(1).max(100000),
@@ -169,7 +171,7 @@ export interface PlatformQuoteOffersDto {
 /** Comisión propia de un tenant por los cobros con tarjeta. */
 export const SetTenantApplicationFeeSchema = z.object({
   /** null = vuelve a la comisión general. */
-  applicationFeePct: z.number().min(0).max(10).nullable(),
+  applicationFeePct: ApplicationFeePctSchema.nullable(),
 });
 export type SetTenantApplicationFeeInput = z.infer<typeof SetTenantApplicationFeeSchema>;
 
@@ -178,9 +180,17 @@ export interface TenantApplicationFeeDto {
   tenantName: string;
   tenantSlug: string;
   applicationFeePct: number;
+  /**
+   * Cobra la tarjeta de sus inquilinos con su Stripe ahora mismo. Si no, la
+   * comisión no se aplica a nada hasta que lo active.
+   */
+  chargesWithStripe: boolean;
 }
 
-/** Comisión cobrada por mes y por tenant. */
+/**
+ * Comisión que se ha quedado la plataforma, neta de lo devuelto en los
+ * reembolsos (un contracargo no la devuelve), por mes en hora de España.
+ */
 export interface ApplicationFeeReportDto {
   months: { month: string; fee: number; charges: number }[];
   topTenants: { tenantId: string; tenantName: string; fee: number }[];

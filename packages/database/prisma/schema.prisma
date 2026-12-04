@@ -3116,6 +3116,8 @@ model Payment {
   stripeAccountId  String?                @map("stripe_account_id")
   /// Comisión de la plataforma cobrada en este pago.
   applicationFeeAmount Decimal?           @map("application_fee_amount") @db.Decimal(12, 2)
+  /// Parte de la comisión que la plataforma devolvió al reembolsar el cobro.
+  applicationFeeRefunded Decimal          @default(0) @map("application_fee_refunded") @db.Decimal(12, 2)
   paidAt           DateTime?              @map("paid_at") @db.Timestamptz(6)
   refundedAt       DateTime?              @map("refunded_at") @db.Timestamptz(6)
   /// Cobro ya cobrado que luego se devolvió (banco, contracargo, fallo tardío).
@@ -3145,6 +3147,7 @@ model Payment {
   @@index([invoiceId])
   @@index([customerId])
   @@index([gatewayPaymentId])
+  @@index([stripeAccountId])
   @@index([tenantId, status, paidAt])
   sepaRemittanceItems SepaRemittanceItem[] @relation("SepaRemittanceItemPayment")
   @@map("payments")

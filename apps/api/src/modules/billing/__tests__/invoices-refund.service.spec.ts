@@ -105,12 +105,13 @@ function buildService(deps: {
   const goCardlessCharge = {
     refund: deps.goCardlessRefund ?? jest.fn(),
   } as unknown as GoCardlessChargeService;
+  const events = { emit: jest.fn() };
   const service = new InvoicesService(
     prisma,
     audit,
     null as never,
     null as never,
-    { emit: jest.fn() } as never,
+    events as never,
     null as never,
     null as never,
     gateway,
@@ -122,7 +123,7 @@ function buildService(deps: {
     null as never,
     null as never,
   );
-  return { service, tx, gateway, goCardlessCharge };
+  return { service, tx, gateway, goCardlessCharge, events };
 }
 
 describe('InvoicesService.refund — reembolso real vía pasarela', () => {
@@ -162,6 +163,84 @@ describe('InvoicesService.refund — reembolso real vía pasarela', () => {
       }),
     );
     expect(result.status).toBe('partially_refunded');
+  });
+
+  it('Stripe Connect: devuelve la parte de la comisión de lo devuelto y la anota en el pago', async () => {
+    const gatewayRefund = jest.fn().mockResolvedValue({
+      gatewayRefundId: 're_c',
+      status: 'succeeded',
+      applicationFeeRefundedCents: 121,
+    });
+    const { service, tx } = buildService({
+      gatewayPayment: {
+        id: 'pay-c',
+        gatewayPaymentId: 'pi_c',
+        gateway: 'stripe',
+        stripeAccountId: 'acct_t',
+        amount: 121,
+        refundedAmount: 0,
+        applicationFeeAmount: 2.42,
+        applicationFeeRefunded: 0,
+        status: 'succeeded',
+      },
+      gatewayRefund,
+    });
+    await service.refund({
+      tenantId: TENANT,
+      userId: 'user-1',
+      invoiceId: INVOICE,
+      input: { amount: 60.5 },
+      meta: {},
+    });
+    expect(gatewayRefund).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stripeAccount: 'acct_t',
+        amountCents: 6050,
+        applicationFeeRefundCents: 121,
+      }),
+    );
+    expect(tx.payment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'pay-c' },
+        data: expect.objectContaining({ applicationFeeRefunded: { increment: 1.21 } }),
+      }),
+    );
+  });
+
+  it('Stripe Connect: si la comisión no se pudo devolver, avisa y no la da por devuelta', async () => {
+    const gatewayRefund = jest.fn().mockResolvedValue({
+      gatewayRefundId: 're_d',
+      status: 'succeeded',
+      applicationFeeRefundedCents: 0,
+      applicationFeeRefundFailed: true,
+    });
+    const { service, tx, events } = buildService({
+      gatewayPayment: {
+        id: 'pay-d',
+        gatewayPaymentId: 'pi_d',
+        gateway: 'stripe',
+        stripeAccountId: 'acct_t',
+        amount: 100,
+        refundedAmount: 0,
+        applicationFeeAmount: 2,
+        applicationFeeRefunded: 0,
+        status: 'succeeded',
+      },
+      gatewayRefund,
+    });
+    await service.refund({
+      tenantId: TENANT,
+      userId: 'user-1',
+      invoiceId: INVOICE,
+      input: { amount: 100 },
+      meta: {},
+    });
+    expect(events.emit).toHaveBeenCalledWith(
+      'domain.platform_fee_refund_failed',
+      expect.objectContaining({ paymentId: 'pay-d', amount: 2 }),
+    );
+    const data = (tx.payment.update.mock.calls[0]?.[0] as { data: Record<string, unknown> }).data;
+    expect(data.applicationFeeRefunded).toBeUndefined();
   });
 
   it('sin pago de pasarela (cobro manual): NO llama al gateway; anota la devolución y cómo salió el dinero', async () => {
