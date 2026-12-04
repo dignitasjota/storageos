@@ -309,6 +309,12 @@ export interface PortalAccountDto {
   /** Marca de la tarjeta (si es tarjeta). */
   payBrand: string | null;
   payLast4: string | null;
+  /**
+   * Mandato SEPA cobrable (firmado o firmado fuera, activo): sus recibos van en
+   * la remesa del negocio. Es una forma de pago aunque no tenga tarjeta ni IBAN
+   * guardados en la pasarela.
+   */
+  sepaMandate: { reference: string; ibanLast4: string } | null;
   /** Se cobra solo (tarjeta o adeudo guardados con cobro automático, o remesa SEPA). */
   automatic: boolean;
   /** El negocio ofrece domiciliar desde el portal (tarjeta o GoCardless). */

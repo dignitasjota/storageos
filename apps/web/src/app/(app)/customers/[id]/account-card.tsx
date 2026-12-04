@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertTriangle, CheckCircle2, Circle, CreditCard } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Circle, CreditCard, Landmark } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 
@@ -93,7 +93,11 @@ export function CustomerAccountCard({
           <p className="text-xs font-medium text-muted-foreground">Cobro</p>
           {a.payViaLabel ? (
             <p className="flex items-center gap-2 text-sm">
-              <CreditCard className="size-4 text-muted-foreground" />
+              {a.payVia === 'card' ? (
+                <CreditCard className="size-4 text-muted-foreground" />
+              ) : (
+                <Landmark className="size-4 text-muted-foreground" />
+              )}
               {a.payViaLabel}
             </p>
           ) : (
