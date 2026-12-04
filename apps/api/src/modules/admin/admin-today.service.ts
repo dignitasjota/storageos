@@ -1110,10 +1110,21 @@ export class AdminTodayService {
   private async addonChargesDue(now: Date): Promise<AdminAddonChargeDueDto[]> {
     // Lo decide la definición única de la deuda: fuera los de las pruebas y el
     // solo lectura, los de una cuota domiciliada o con tarjeta guardada (van en
-    // su cargo) y los dados de baja.
+    // su cargo) y los dados de baja. Con domiciliación o tarjeta guardada sí
+    // sale el mes de un extra con la baja programada que nunca entró en una
+    // cuota y se debe aparte (decisión M15).
     const subs = await this.admin.tenantSubscription.findMany({
       where: {
-        billingMode: { notIn: ['sepa', 'redsys'] },
+        OR: [
+          { billingMode: { notIn: ['sepa', 'redsys'] } },
+          {
+            tenant: {
+              subscriptionAddons: {
+                some: { cancelAt: { not: null }, nextChargeAt: { lte: now }, suspendedAt: null },
+              },
+            },
+          },
+        ],
         tenant: {
           deletedAt: null,
           billingExempt: false,
@@ -1215,9 +1226,13 @@ export class AdminTodayService {
         message: 'El add-on está suspendido y no debe nada: reactívalo para volver a cobrarlo.',
       });
     }
+    // Con domiciliación o tarjeta guardada el extra va en la cuota, salvo el mes
+    // de uno con la baja programada que se debe aparte (decisión M15).
+    const owedApart = !!(row.cancelAt && row.nextChargeAt);
     const chargedAlone =
       row.billingMode === 'stripe' ||
       (!frozen &&
+        !owedApart &&
         (row.tenant.subscription?.billingMode === 'sepa' ||
           row.tenant.subscription?.billingMode === 'redsys'));
     if (

@@ -514,6 +514,36 @@ describe('Extras: cobro por la misma vía que la cuota (e2e)', () => {
     const after = await subscriptionDueOf(prisma, owner.tenantId);
     expect(after!.nextCharge!.lines.some((l) => l.label.includes('Auto e2e'))).toBe(false);
     expect(after!.nextCharge!.total).toBeLessThan(before!.nextCharge!.total);
+
+    // M15: ese mes que se debe aparte sale en «Hoy» y en los recordatorios.
+    await db.tenantSubscriptionAddon.update({
+      where: { id: row.id },
+      data: { nextChargeAt: new Date(Date.now() - 5 * DAY) },
+    });
+    const today = await http().get('/admin/today?fresh=1').set(adminAuth());
+    expect(today.status).toBe(200);
+    expect(
+      today.body.addonCharges.some((c: { tenantAddonId: string }) => c.tenantAddonId === row.id),
+    ).toBe(true);
+    const cur = await db.platformDunningSettings.findFirst();
+    const data = {
+      enabled: true,
+      enabledAt: new Date(Date.now() - 100 * DAY),
+      reminder1Days: 3,
+      reminder2Days: 10,
+      suspendDays: 21,
+    };
+    if (cur) await db.platformDunningSettings.update({ where: { id: cur.id }, data });
+    else await db.platformDunningSettings.create({ data });
+    await app.get(PlatformDunningService, { strict: false }).runAddonReminders();
+    const marked = await db.tenantSubscriptionAddon.findUniqueOrThrow({ where: { id: row.id } });
+    expect(marked.reminder1At).not.toBeNull();
+    // Y «Cobrar» de «Hoy» registra ese mes aparte (no va en la cuota).
+    const charge = await http()
+      .post(`/admin/today/addon-charges/${row.id}/charge`)
+      .set(adminAuth())
+      .send({ provider: 'bank_transfer' });
+    expect(charge.status).toBe(201);
   });
 
   it('al salir de la prueba pagando por Stripe, los extras de la prueba pasan a su suscripción', async () => {

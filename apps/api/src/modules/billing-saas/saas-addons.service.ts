@@ -1976,7 +1976,19 @@ export class SaasAddonsService {
     const cutoff = new Date(now.getTime() - settings.reminder1Days * 24 * 60 * 60 * 1000);
     const subs = await this.admin.tenantSubscription.findMany({
       where: {
-        billingMode: { notIn: ['sepa', 'redsys'] },
+        // Con domiciliación o tarjeta guardada, solo el mes de un extra con la
+        // baja programada que se debe aparte (decisión M15): la definición
+        // única de la deuda deja fuera el resto (van en la cuota).
+        OR: [
+          { billingMode: { notIn: ['sepa', 'redsys'] } },
+          {
+            tenant: {
+              subscriptionAddons: {
+                some: { cancelAt: { not: null }, nextChargeAt: { lt: cutoff }, suspendedAt: null },
+              },
+            },
+          },
+        ],
         tenant: {
           deletedAt: null,
           billingExempt: false,

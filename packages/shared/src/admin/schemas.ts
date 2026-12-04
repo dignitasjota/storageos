@@ -1362,6 +1362,7 @@ export const PLATFORM_EMAIL_KINDS = [
   'saas_invoice',
   'payment_pending',
   'renewal_notice',
+  'addon_payment',
   'price_change',
   'sepa_prenotice',
   'admin_message',
@@ -1400,6 +1401,11 @@ export const PLATFORM_EMAIL_KIND_INFO: Record<
     category: 'billing',
     label: 'Aviso de renovación (pago a mano)',
     defaultTipo: 'Renovación',
+  },
+  addon_payment: {
+    category: 'billing',
+    label: 'Pago de un extra que se cobra aparte',
+    defaultTipo: 'Pago de un extra',
   },
   price_change: {
     category: 'subscription',

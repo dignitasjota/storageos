@@ -432,7 +432,7 @@ export class PlatformDunningService {
       payment: await this.addonPaymentOptions(tenantId),
       link: `${this.webBaseUrl}/settings/saas-billing`,
     });
-    return this.send(to, message);
+    return this.send(to, message, 'addon_payment');
   }
 
   /**
@@ -1123,6 +1123,7 @@ export class PlatformDunningService {
   private async send(
     to: string[],
     message: { subject: string; html: string; text: string },
+    kind: 'payment_pending' | 'addon_payment' = 'payment_pending',
   ): Promise<SendOutcome> {
     if (to.length === 0) return { delivered: 0, recipients: 0, problem: 'sin dirección' };
     let delivered = 0;
@@ -1131,7 +1132,7 @@ export class PlatformDunningService {
       try {
         const res = await this.email.sendRendered({
           to: address,
-          kind: 'payment_pending',
+          kind,
           ...message,
         });
         if (res.suppressed) problems.push(`${address}: ${res.suppressed}`);
