@@ -104,6 +104,11 @@ function asMethod(mode: string | null | undefined): AdminChargeMethod {
  * definición que «Hoy», «En riesgo», la lista de Tenants, el correo de impago,
  * Redsys y la remesa SEPA).
  */
+/** « (suspendido)» o « (cancelado)» para un extra que conserva su deuda. */
+function addonState(a: { frozen?: boolean; cancelled?: boolean }): string {
+  return a.cancelled ? ' (cancelado)' : a.frozen ? ' (suspendido)' : '';
+}
+
 @Injectable()
 export class AdminBillingOpsService {
   constructor(
@@ -527,23 +532,43 @@ export class AdminBillingOpsService {
   async receivables(now = new Date()): Promise<AdminReceivablesDto> {
     const [subs, addonSubs, cancelled] = await Promise.all([
       this.admin.tenantSubscription.findMany({ where: maybeOwingWhere(now), include: SUB_INCLUDE }),
-      // Suscripciones con algún extra aparte vencido (pago a mano o Stripe).
+      // Suscripciones con algún extra aparte vencido (pago a mano o Stripe), o
+      // con un extra suspendido o cancelado que conserva su deuda (decisión 9,
+      // por la vía que sea).
       this.admin.tenantSubscription.findMany({
         where: {
-          billingMode: { notIn: ['sepa', 'redsys'] },
           tenant: {
             deletedAt: null,
             billingExempt: false,
             status: { notIn: ['trial', 'cancelled'] },
-            subscriptionAddons: {
-              some: {
-                nextChargeAt: { lte: now },
-                suspendedAt: null,
-                billingMode: { not: 'stripe' },
-                addon: { isSystem: false },
+          },
+          OR: [
+            {
+              billingMode: { notIn: ['sepa', 'redsys'] },
+              tenant: {
+                subscriptionAddons: {
+                  some: {
+                    nextChargeAt: { lte: now },
+                    suspendedAt: null,
+                    billingMode: { not: 'stripe' },
+                    addon: { isSystem: false },
+                  },
+                },
               },
             },
-          },
+            {
+              tenant: {
+                subscriptionAddons: {
+                  some: {
+                    nextChargeAt: { lte: now },
+                    suspendedAt: { not: null },
+                    billingMode: { not: 'stripe' },
+                    addon: { isSystem: false },
+                  },
+                },
+              },
+            },
+          ],
         },
         include: SUB_INCLUDE,
       }),
@@ -590,7 +615,7 @@ export class AdminBillingOpsService {
           tenantName: s.tenant.name,
           tenantStatus: s.tenant.status,
           kind: 'addon',
-          concept: `Extra ${a.name}`,
+          concept: `Extra ${a.name}${addonState(a)}`,
           amount: a.overdue.amount,
           method: 'manual',
           since: a.overdue.since.toISOString(),
@@ -975,7 +1000,7 @@ export class AdminBillingOpsService {
           ...base,
           method: 'manual',
           date: a.overdue.since,
-          concept: `Extra ${a.name}`,
+          concept: `Extra ${a.name}${addonState(a)}`,
           amount: a.overdue.amount,
           state: 'overdue',
           periods: a.overdue.periods,

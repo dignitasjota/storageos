@@ -1622,6 +1622,11 @@ export interface TenantAddonDto {
 export interface TenantBillingSummaryDto {
   planName: string | null;
   planSlug: string | null;
+  /**
+   * Funciones que ya tiene sin pagar un extra (las de su plan y lo que traen
+   * consigo el plan y sus extras): un extra de estas no se ofrece ni se asigna.
+   */
+  includedFeatures?: string[];
   planMonthly: number;
   addons: TenantAddonDto[];
   addonsMonthly: number;

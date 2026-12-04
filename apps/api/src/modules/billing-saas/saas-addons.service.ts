@@ -590,6 +590,7 @@ export class SaasAddonsService {
     return {
       planName: subscription?.plan.name ?? null,
       planSlug: subscription?.plan.slug ?? null,
+      includedFeatures: [...(await this.coveredFeatures(tenantId))],
       planMonthly,
       addons: addonDtos,
       addonsMonthly,

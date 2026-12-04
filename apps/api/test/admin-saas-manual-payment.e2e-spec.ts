@@ -476,7 +476,7 @@ describe('Admin SaaS manual payment (e2e)', () => {
     }
   });
 
-  it('reasignar un extra suspendido lo vuelve a poner en la bandeja de cobros', async () => {
+  it('un extra suspendido no se reasigna: se reactiva, con su cobro', async () => {
     const owner = await registerVerifiedUser(app, 'admin-smp-reassign');
     // Un extra contratado en la prueba no se cobra hasta que paga el plan: el
     // tenant ya paga.
@@ -502,16 +502,22 @@ describe('Admin SaaS manual payment (e2e)', () => {
         .post(`/admin/tenants/${owner.tenantId}/addons/${row.id}/suspend`)
         .set(auth)
         .then((r) => expect([200, 201]).toContain(r.status));
+      // La suspensión conserva su fecha de cobro: es su deuda (decisión 9).
       expect(
         (await adminClient.tenantSubscriptionAddon.findUniqueOrThrow({ where: { id: row.id } }))
           .nextChargeAt,
-      ).toBeNull();
+      ).not.toBeNull();
 
-      // Reasignarlo (en vez de «Reactivar») también lo reactiva: con su cobro.
+      // Reasignarlo ya no lo reactiva (pisaba el precio y la nota): 409.
       await request(app.getHttpServer())
         .post(`/admin/tenants/${owner.tenantId}/addons`)
         .set(auth)
         .send({ addonId: addon.id, quantity: 1 })
+        .expect(409);
+      // «Reactivar» lo devuelve a la bandeja con su cobro.
+      await request(app.getHttpServer())
+        .post(`/admin/tenants/${owner.tenantId}/addons/${row.id}/reactivate`)
+        .set(auth)
         .then((r) => expect([200, 201]).toContain(r.status));
       const after = await adminClient.tenantSubscriptionAddon.findUniqueOrThrow({
         where: { id: row.id },
