@@ -2361,11 +2361,17 @@ export class AdminTenantsService {
     // A un plan gratis la cuota deja de deberse: sin esto seguía «pago
     // pendiente» y el escalado de impagos lo acababa suspendiendo.
     const clearsDebt = Number(plan.priceMonthly) <= 0 && subscription.status === 'past_due';
+    // Un plan sin precio anual (o por trastero) no admite anual: quien pagaba
+    // por años pasa a mensual. Si no, se quedaba sin cuota que deber.
+    const toMonthly =
+      subscription.billingCycle === 'yearly' &&
+      (Number(plan.priceYearly) <= 0 || plan.includedUnits != null);
     await this.admin.tenantSubscription.update({
       where: { tenantId },
       data: {
         planId: plan.id,
         ...(subscription.status === 'trial' || clearsDebt ? { status: 'active' as const } : {}),
+        ...(toMonthly ? { billingCycle: 'monthly' } : {}),
       },
     });
     if (tenant.status === 'trial') {
@@ -2448,7 +2454,17 @@ export class AdminTenantsService {
       this.admin.tenantSubscriptionAddon.findMany({
         where: { tenantId, suspendedAt: null },
         include: {
-          addon: { select: { name: true, feature: true, planSlugs: true, isSystem: true } },
+          addon: {
+            select: {
+              name: true,
+              feature: true,
+              planSlugs: true,
+              isSystem: true,
+              grantsUnits: true,
+              grantsFacilities: true,
+              grantsUsers: true,
+            },
+          },
         },
       }),
     ]);
@@ -2464,22 +2480,27 @@ export class AdminTenantsService {
 
     const newFeatures = new Set<string>(resolvePlanFeatures(newPlan));
     // Se dan de baja al cambiar: los que el plan nuevo ya incluye o no admite.
+    const isRedundant = (a: (typeof addons)[number]) =>
+      !a.addon.isSystem &&
+      ((!!a.addon.feature && newFeatures.has(a.addon.feature)) ||
+        (a.addon.planSlugs.length > 0 && !a.addon.planSlugs.includes(newPlan.slug)));
     const redundantAddons = addons
-      .filter(
-        (a) =>
-          !a.addon.isSystem &&
-          ((a.addon.feature && newFeatures.has(a.addon.feature)) ||
-            (a.addon.planSlugs.length > 0 && !a.addon.planSlugs.includes(newPlan.slug))),
-      )
+      .filter(isRedundant)
       .map((a) => ({ name: a.addon.name, feature: a.addon.feature ?? '' }));
 
+    // Los extras de capacidad que se conservan amplían el límite del plan
+    // nuevo (como al cambiarlo de verdad, `assertFitsPlan`).
+    const kept = addons.filter((a) => !isRedundant(a));
+    const extra = (key: 'grantsUnits' | 'grantsFacilities' | 'grantsUsers') =>
+      kept.reduce((s, a) => s + (a.addon[key] ?? 0) * a.quantity, 0);
+    const withExtra = (limit: number | null, add: number) => (limit === null ? null : limit + add);
     const overLimits: { resource: string; used: number; limit: number }[] = [];
     const check = (resource: string, used: number, limit: number | null) => {
       if (limit !== null && used > limit) overLimits.push({ resource, used, limit });
     };
-    check('units', units, newPlan.maxUnits);
-    check('facilities', facilities, newPlan.maxFacilities);
-    check('users', users + invites, newPlan.maxUsers);
+    check('units', units, withExtra(newPlan.maxUnits, extra('grantsUnits')));
+    check('facilities', facilities, withExtra(newPlan.maxFacilities, extra('grantsFacilities')));
+    check('users', users + invites, withExtra(newPlan.maxUsers, extra('grantsUsers')));
 
     // Con un plan por trastero, la cuota lleva los trasteros de más.
     const unitAddon = await this.admin.subscriptionAddon.findUnique({
@@ -2489,8 +2510,23 @@ export class AdminTenantsService {
     const unitPrice = Number(unitAddon?.priceMonthly ?? 0);
     const extraUnits = extraUnitsFor(units, newPlan.includedUnits);
     const currentExtra = extraUnitsFor(units, subscription.plan.includedUnits);
-    const currentPrice = Number(subscription.plan.priceMonthly) + currentExtra * unitPrice;
-    const newPrice = Number(newPlan.priceMonthly) + extraUnits * unitPrice;
+    // Quien paga por años compara precios anuales; un plan sin precio anual
+    // (o por trastero) no admite anual y pasaría a pagar por meses.
+    const cycle = effectiveCycle(subscription);
+    const yearlyOk = (p: { priceYearly: unknown; includedUnits: number | null }) =>
+      Number(p.priceYearly) > 0 && p.includedUnits == null;
+    const newCycle: 'monthly' | 'yearly' =
+      cycle === 'yearly' && yearlyOk(newPlan) ? 'yearly' : 'monthly';
+    const monthlyOf = (p: { priceMonthly: unknown }, extraN: number) =>
+      Number(p.priceMonthly) + extraN * unitPrice;
+    const currentPrice =
+      newCycle === 'yearly'
+        ? Number(subscription.plan.priceYearly)
+        : cycle === 'yearly' && yearlyOk(subscription.plan)
+          ? Math.round((Number(subscription.plan.priceYearly) / 12) * 100) / 100
+          : monthlyOf(subscription.plan, currentExtra);
+    const newPrice =
+      newCycle === 'yearly' ? Number(newPlan.priceYearly) : monthlyOf(newPlan, extraUnits);
     const chargedByStripe =
       !!subscription.stripeSubscriptionId && subscription.billingMode === 'stripe';
     // Cuotas vencidas: se cuentan a la cuota del plan que tenga cuando las pague.
@@ -2517,6 +2553,8 @@ export class AdminTenantsService {
       newPlanName: newPlan.name,
       newPriceMonthly: newPrice,
       priceDelta: Math.round((newPrice - currentPrice) * 100) / 100,
+      cycle,
+      newCycle,
       isDowngrade: newPrice < currentPrice,
       newPlanActive: newPlan.isActive,
       redundantAddons,
