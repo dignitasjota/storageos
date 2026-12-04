@@ -17,6 +17,7 @@ import {
   CreateCheckoutSessionSchema,
   CreatePlatformSepaMandateSchema,
   SaasCancelRequestSchema,
+  AddonRedsysRedirectSchema,
   CreatePortalSessionSchema,
   RedsysRedirectRequestSchema,
   SelfAssignAddonSchema,
@@ -46,6 +47,7 @@ import { RequirePermission } from '../../common/decorators/require-permission.de
 import { AuditService } from '../auth/audit.service';
 
 import { BillingSaasService } from './billing-saas.service';
+import { PlatformDunningService } from './platform-dunning.service';
 import { PlatformInvoicesService } from './platform-invoices.service';
 import { PlatformRedsysService } from './platform-redsys/platform-redsys.service';
 import { PlatformSepaMandateService } from './platform-sepa/platform-sepa-mandate.service';
@@ -65,6 +67,7 @@ class SelfChangePlanDto extends createZodDto(SelfChangePlanSchema) {}
 class CreatePlatformSepaMandateDto extends createZodDto(CreatePlatformSepaMandateSchema) {}
 class TenantBillingDetailsBody extends createZodDto(TenantBillingDetailsSchema) {}
 class RedsysRedirectBody extends createZodDto(RedsysRedirectRequestSchema) {}
+class AddonRedsysRedirectBody extends createZodDto(AddonRedsysRedirectSchema) {}
 
 function extractMeta(req: Request): RequestMeta {
   const ua = req.header('user-agent');
@@ -99,6 +102,7 @@ export class BillingSaasController {
     private readonly audit: AuditService,
     private readonly plans: SubscriptionPlansService,
     private readonly cancelRequests: SaasCancelRequestService,
+    private readonly dunning: PlatformDunningService,
   ) {}
 
   /** Planes que puede ver: los públicos, el suyo y los de sus propuestas. */
@@ -284,8 +288,51 @@ export class BillingSaasController {
   // --- Add-ons self-service (el tenant contrata extras) ---
 
   @Get('addons')
-  addons(@CurrentUser() user: AuthenticatedUser): Promise<TenantSelfAddonsDto> {
-    return this.addons_.selfServiceView(user.tenantId);
+  async addons(@CurrentUser() user: AuthenticatedUser): Promise<TenantSelfAddonsDto> {
+    const [view, addonPayment] = await Promise.all([
+      this.addons_.selfServiceView(user.tenantId),
+      this.dunning.addonPaymentOptions(user.tenantId),
+    ]);
+    return { ...view, addonPayment };
+  }
+
+  /** Pagar lo que debe de un extra con tarjeta o Bizum (TPV de la plataforma). */
+  @Post('addons/:assignmentId/redsys')
+  @HttpCode(HttpStatus.OK)
+  addonRedsysRedirect(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('assignmentId', new ParseUUIDPipe()) assignmentId: string,
+    @Body() body: AddonRedsysRedirectBody,
+  ): Promise<RedsysRedirectDto> {
+    return this.redsys.createAddonRedirect(user.tenantId, assignmentId, {
+      payMethod: body.payMethod,
+    });
+  }
+
+  /** Deja sin efecto la baja programada de un extra (sigue con él). */
+  @Post('addons/:assignmentId/keep')
+  @HttpCode(HttpStatus.OK)
+  async keepAddon(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('assignmentId', new ParseUUIDPipe()) assignmentId: string,
+    @Req() req: Request,
+  ): Promise<TenantSelfAddonsDto> {
+    const addonName = await this.addons_.assignmentName(user.tenantId, assignmentId);
+    await this.addons_.keep(user.tenantId, assignmentId);
+    const meta = extractMeta(req);
+    await this.audit
+      .write({
+        tenantId: user.tenantId,
+        userId: user.sub,
+        action: 'saas_billing.addon_kept',
+        entityType: 'TenantSubscriptionAddon',
+        entityId: assignmentId,
+        changes: { addonName },
+        ipAddress: meta.ipAddress ?? null,
+        userAgent: meta.userAgent ?? null,
+      })
+      .catch(() => undefined);
+    return this.addons(user);
   }
 
   @Post('addons')
@@ -348,7 +395,13 @@ export class BillingSaasController {
     @Param('assignmentId', new ParseUUIDPipe()) assignmentId: string,
   ): Promise<TenantSelfAddonsDto> {
     const addonName = await this.addons_.assignmentName(user.tenantId, assignmentId);
-    const view = await this.addons_.selfRemove(user.tenantId, assignmentId);
+    const removed = await this.addons_.selfRemove(user.tenantId, assignmentId);
+    // Baja al final del mes pagado: sigue en la lista con su fecha.
+    const cancelAt = removed.summary.addons.find((a) => a.id === assignmentId)?.cancelAt ?? null;
+    const view = {
+      ...removed,
+      addonPayment: await this.dunning.addonPaymentOptions(user.tenantId),
+    };
     // Para la actividad del panel admin (quién cancela qué extra).
     await this.audit
       .write({
@@ -357,7 +410,7 @@ export class BillingSaasController {
         action: 'saas_billing.addon_removed',
         entityType: 'TenantSubscriptionAddon',
         entityId: assignmentId,
-        changes: { addonName },
+        changes: { addonName, ...(cancelAt ? { cancelAt } : {}) },
         ipAddress: null,
         userAgent: null,
       })

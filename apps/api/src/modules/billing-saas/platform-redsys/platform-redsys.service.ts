@@ -6,7 +6,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { isValidRedsysSecretKey, madridDayKey, redsysCardExpiry } from '@storageos/shared';
+import {
+  addonPaymentDescription,
+  isValidRedsysSecretKey,
+  madridDayKey,
+  redsysCardExpiry,
+} from '@storageos/shared';
 
 import { CryptoService } from '../../../common/crypto/crypto.service';
 import { toCents } from '../../../common/money';
@@ -31,6 +36,7 @@ import {
 } from '../../payments/redsys/redsys-signature';
 import { BillingSaasService } from '../billing-saas.service';
 import {
+  addMonthsUtc,
   chargeForPeriods,
   currentRedsysAttempts,
   REDSYS_UNANSWERED_AFTER_MS,
@@ -105,6 +111,10 @@ interface OrderRow {
   couponId?: string | null;
   couponDiscountCents?: number | null;
   couponPeriods?: number | null;
+  /** Pago de un extra que se cobra aparte (null = cuota). */
+  tenantAddonId?: string | null;
+  addonDueAt?: Date | null;
+  addonName?: string | null;
 }
 
 /**
@@ -575,7 +585,8 @@ export class PlatformRedsysService {
     const orderRow = await this.admin.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`platform-redsys:${tenantId}`}))`;
       const existing = await tx.platformRedsysOrder.findFirst({
-        where: { tenantId, status: 'pending' },
+        // Las órdenes de un extra van aparte (pagarlo no anula la de la cuota).
+        where: { tenantId, status: 'pending', tenantAddonId: null, addonDueAt: null },
         orderBy: { createdAt: 'desc' },
       });
       if (
@@ -858,6 +869,7 @@ export class PlatformRedsysService {
    * aviso.
    */
   private async recordPayment(orderRow: OrderRow): Promise<boolean> {
+    if (orderRow.addonDueAt) return this.recordAddonPayment(orderRow);
     const order = orderRow.order;
     const how =
       orderRow.kind === 'auto'
@@ -950,6 +962,227 @@ export class PlatformRedsysService {
             type: 'platform_redsys.payment_unapplied',
             title: 'Pago de suscripción por Redsys sin registrar',
             body: `Se cobraron ${(orderRow.amountCents / 100).toFixed(2)} € (pedido ${order}) pero no se pudo registrar el pago: ${reason}. Se reintentará el registro (no el cobro); si sigue fallando, regístralo a mano en la ficha del tenant.`,
+            link: `/admin/tenants/${orderRow.tenantId}?tab=payments`,
+          },
+        })
+        .catch(() => undefined);
+      return false;
+    }
+  }
+
+  // ------------------------------------------------ extras cobrados aparte
+
+  /**
+   * Formulario firmado para pagar con tarjeta o Bizum lo que el tenant debe
+   * de un extra que se cobra aparte (mejora 6): todos los meses vencidos de
+   * ese extra, también la deuda de uno suspendido o cancelado. Vale cualquiera
+   * que sea la forma de pago de la cuota (el extra va aparte). Una orden
+   * pendiente por extra: un doble clic reutiliza la misma.
+   */
+  async createAddonRedirect(
+    tenantId: string,
+    tenantAddonId: string,
+    opts: { payMethod?: RedsysPayMethod | undefined },
+  ): Promise<RedsysRedirectDto> {
+    const cfg = await this.resolved();
+    if (!cfg?.enabled) {
+      throw new BadRequestException({
+        code: 'redsys_not_enabled',
+        message: 'El pago con tarjeta no está disponible: págalo por transferencia.',
+      });
+    }
+    if (opts.payMethod === 'bizum' && !cfg.bizumEnabled) {
+      throw new BadRequestException({
+        code: 'bizum_not_enabled',
+        message: 'El pago con Bizum no está activo',
+      });
+    }
+    const [tenant, row] = await Promise.all([
+      this.admin.tenant.findUnique({
+        where: { id: tenantId },
+        select: { status: true, deletedAt: true, billingExempt: true },
+      }),
+      this.admin.tenantSubscriptionAddon.findFirst({
+        where: { id: tenantAddonId, tenantId },
+        include: { addon: { select: { name: true, isSystem: true } } },
+      }),
+    ]);
+    if (!row || row.addon.isSystem) {
+      throw new NotFoundException({ code: 'addon_not_found', message: 'Extra no encontrado' });
+    }
+    if (tenant?.deletedAt || tenant?.status === 'cancelled') {
+      throw new BadRequestException({
+        code: 'tenant_cancelled',
+        message: 'Tu cuenta está dada de baja. Si quieres volver, contacta con nosotros.',
+      });
+    }
+    const due = await this.dueFor(tenantId, { syncUnits: false });
+    const owed = due?.addons.find((a) => a.id === tenantAddonId)?.overdue;
+    if (tenant?.billingExempt || !owed || owed.amount <= 0 || !row.nextChargeAt) {
+      throw new BadRequestException({
+        code: 'nothing_to_pay',
+        message: 'Este extra no tiene nada pendiente de pago.',
+      });
+    }
+    await assertTenantFiscalData(this.admin, tenantId);
+    const amountCents = toCents(owed.amount);
+    const months = owed.periods;
+    const payMethod = opts.payMethod ?? null;
+    const dueAt = row.nextChargeAt;
+    const reuseAfter = new Date(Date.now() - ORDER_REUSE_MS);
+    const orderRow = await this.admin.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`platform-redsys-addon:${tenantAddonId}`}))`;
+      const existing = await tx.platformRedsysOrder.findFirst({
+        where: { tenantId, tenantAddonId, status: 'pending' },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (
+        existing &&
+        existing.createdAt > reuseAfter &&
+        existing.amountCents === amountCents &&
+        existing.payMethod === payMethod &&
+        existing.months === months &&
+        existing.addonDueAt?.getTime() === dueAt.getTime()
+      ) {
+        return existing;
+      }
+      if (existing) {
+        await tx.platformRedsysOrder.update({
+          where: { order: existing.order },
+          data: { status: 'replaced' },
+        });
+      }
+      return tx.platformRedsysOrder.create({
+        data: {
+          order: generateRedsysOrder(),
+          tenantId,
+          amountCents,
+          payMethod,
+          months,
+          status: 'pending',
+          tenantAddonId,
+          addonDueAt: dueAt,
+          addonName: row.addon.name,
+        },
+      });
+    });
+    const webBase = this.config.get('WEB_BASE_URL', { infer: true });
+    const apiBase = this.config.get('API_BASE_URL', { infer: true });
+    const params: Record<string, string> = {
+      DS_MERCHANT_AMOUNT: String(orderRow.amountCents),
+      DS_MERCHANT_ORDER: orderRow.order,
+      DS_MERCHANT_MERCHANTCODE: cfg.merchantCode,
+      DS_MERCHANT_CURRENCY: '978',
+      DS_MERCHANT_TRANSACTIONTYPE: '0',
+      DS_MERCHANT_TERMINAL: cfg.terminal,
+      DS_MERCHANT_MERCHANTURL: `${apiBase}/webhooks/redsys/platform`,
+      DS_MERCHANT_URLOK: `${webBase}/settings/saas-billing?addonpay=ok`,
+      DS_MERCHANT_URLKO: `${webBase}/settings/saas-billing?addonpay=ko`,
+      DS_MERCHANT_PRODUCTDESCRIPTION: `Extra TrasterOS · ${row.addon.name}${
+        months > 1 ? ` · ${months} meses` : ''
+      }`.slice(0, 125),
+      ...(payMethod ? { DS_MERCHANT_PAYMETHODS: payMethod === 'bizum' ? 'z' : 'C' } : {}),
+    };
+    const merchantParameters = encodeMerchantParameters(params);
+    return {
+      url: REDSYS_ENDPOINTS[cfg.environment],
+      signatureVersion: REDSYS_SIGNATURE_VERSION,
+      merchantParameters,
+      signature: signRequest(merchantParameters, orderRow.order, cfg.secretKey),
+    };
+  }
+
+  /**
+   * Registra el pago de un extra cobrado en el TPV (una sola vez): adelanta su
+   * fecha de cobro los meses pagados y apunta el pago (sin tocar el periodo de
+   * la cuota). Un extra suspendido o cancelado que queda al día se reactiva o
+   * se quita. Si el extra cambió entretanto (lo cobró otra persona, se quitó),
+   * el pago se registra igual (el dinero ya está cobrado) y se avisa.
+   */
+  private async recordAddonPayment(orderRow: OrderRow): Promise<boolean> {
+    const order = orderRow.order;
+    const name = orderRow.addonName ?? 'Extra';
+    const description = addonPaymentDescription(name);
+    const due = orderRow.addonDueAt!;
+    const next = addMonthsUtc(due, Math.max(1, orderRow.months));
+    try {
+      const linked = await this.admin.platformRedsysOrder.findUnique({
+        where: { order },
+        select: { paymentId: true },
+      });
+      if (linked?.paymentId) return true;
+      // ¿Ya se registró (el pago se creó pero no se enlazó a la orden)?
+      const already = await this.admin.tenantSubscriptionPayment.findFirst({
+        where: {
+          tenantId: orderRow.tenantId,
+          provider: 'redsys',
+          description,
+          amount: orderRow.amountCents / 100,
+          createdAt: { gte: orderRow.createdAt ?? new Date(0) },
+        },
+        select: { id: true },
+      });
+      if (already) {
+        await this.admin.platformRedsysOrder.update({
+          where: { order },
+          data: { paymentId: already.id, registerError: null },
+        });
+        return true;
+      }
+      let claimed = false;
+      if (orderRow.tenantAddonId) {
+        const res = await this.admin.tenantSubscriptionAddon.updateMany({
+          where: { id: orderRow.tenantAddonId, nextChargeAt: due },
+          data: { nextChargeAt: next },
+        });
+        claimed = res.count === 1;
+        if (!claimed) {
+          // Un reintento del registro: el extra ya se adelantó la otra vez.
+          const row = await this.admin.tenantSubscriptionAddon.findUnique({
+            where: { id: orderRow.tenantAddonId },
+            select: { nextChargeAt: true },
+          });
+          claimed = row?.nextChargeAt?.getTime() === next.getTime();
+        }
+      }
+      const payment = await this.billing.recordManualPayment({
+        tenantId: orderRow.tenantId,
+        provider: 'redsys',
+        amount: orderRow.amountCents / 100,
+        currency: 'EUR',
+        durationMonths: Math.max(1, orderRow.months),
+        extendsPeriod: false,
+        description,
+        period: { start: due, end: next },
+        dedupe: false,
+      });
+      await this.admin.platformRedsysOrder.update({
+        where: { order },
+        data: { paymentId: payment.id, registerError: null },
+      });
+      if (claimed && orderRow.tenantAddonId) {
+        await this.addons.settleFrozenAddon(orderRow.tenantAddonId).catch(() => null);
+      } else {
+        await this.notifyReview(
+          orderRow,
+          `Se ha pagado con tarjeta el extra «${name}», pero entretanto ya se había cobrado o quitado. El pago queda registrado: revisa si hay que devolverlo o adelantar su próximo cobro.`,
+        );
+      }
+      return true;
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      this.logger.error(
+        `[redsys-platform] pedido ${order} (extra) cobrado sin registrar: ${reason}`,
+      );
+      await this.admin.platformRedsysOrder
+        .update({ where: { order }, data: { registerError: reason.slice(0, 500) } })
+        .catch(() => undefined);
+      await this.admin.superAdminNotification
+        .create({
+          data: {
+            type: 'platform_redsys.payment_unapplied',
+            title: 'Pago de un extra por Redsys sin registrar',
+            body: `Se cobraron ${(orderRow.amountCents / 100).toFixed(2)} € del extra «${name}» (pedido ${order}) pero no se pudo registrar: ${reason}. Se reintentará el registro (no el cobro).`,
             link: `/admin/tenants/${orderRow.tenantId}?tab=payments`,
           },
         })

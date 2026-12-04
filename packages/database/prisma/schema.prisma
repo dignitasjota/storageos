@@ -7807,8 +7807,15 @@ model PlatformRedsysOrder {
   reviewNotifiedAt     DateTime? @map("review_notified_at") @db.Timestamptz(6)
   /// Cuándo llegó el aviso del banco de este pedido.
   notifiedAt           DateTime? @map("notified_at") @db.Timestamptz(6)
+  /// Pago de un extra que se cobra aparte (null = cuota de la suscripción).
+  tenantAddonId        String?   @map("tenant_addon_id") @db.Uuid
+  /// Fecha de cobro del extra que cubre la orden (el primer mes que paga).
+  addonDueAt           DateTime? @map("addon_due_at") @db.Timestamptz(6)
+  /// Nombre del extra (para el concepto del pago aunque luego se borre).
+  addonName            String?   @map("addon_name")
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant      Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantAddon TenantSubscriptionAddon? @relation(fields: [tenantAddonId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, status], map: "platform_redsys_orders_tenant_status_idx")
   @@index([status, createdAt], map: "platform_redsys_orders_status_created_idx")
@@ -8812,10 +8819,18 @@ model TenantSubscriptionAddon {
   /// Cancelado con meses sin pagar: la fila sigue (suspendida, con la deuda
   /// congelada hasta `suspendedAt`) hasta que se cobre o se condone.
   cancelledAt              DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  /// Baja programada al final del mes pagado: sigue activo hasta ese día y
+  /// ningún mes que empiece desde entonces se cobra.
+  cancelAt                 DateTime? @map("cancel_at") @db.Timestamptz(6)
+  /// Recordatorios de impago (escalado) de la deuda que empieza en `remindersFor`.
+  reminder1At              DateTime? @map("reminder_1_at") @db.Timestamptz(6)
+  reminder2At              DateTime? @map("reminder_2_at") @db.Timestamptz(6)
+  remindersFor             DateTime? @map("reminders_for") @db.Timestamptz(6)
   createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  tenant Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  addon  SubscriptionAddon @relation(fields: [addonId], references: [id], onDelete: Cascade)
+  tenant       Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  addon        SubscriptionAddon     @relation(fields: [addonId], references: [id], onDelete: Cascade)
+  redsysOrders PlatformRedsysOrder[]
 
   @@unique([tenantId, addonId])
   @@index([tenantId])

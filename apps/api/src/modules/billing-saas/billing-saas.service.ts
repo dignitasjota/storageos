@@ -1304,6 +1304,13 @@ export class BillingSaasService {
       // Los extras a mano contratados en la prueba (o en el solo lectura)
       // empiezan a cobrarse con el plan, también si venía del solo lectura.
       if (leftTrial.count > 0 || current?.status === 'trial' || current?.status === 'expired') {
+        // Mejora 6: con la cuota en Stripe, sus extras pasan a ser líneas de la
+        // suscripción; lo que Stripe no acepte se cobra a mano desde aquí.
+        await this.addons
+          .attachPendingToStripe(tenantId, periodStart)
+          .catch((err: unknown) =>
+            this.logger.warn(`[extras] a Stripe tras la prueba (${tenantId}): ${String(err)}`),
+          );
         await startAddonCharges(this.admin, tenantId, periodStart);
       }
       // Solo levanta la suspensión por impago; una suspensión a mano por otro

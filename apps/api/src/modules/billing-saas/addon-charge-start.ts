@@ -27,6 +27,7 @@ export function startAddonCharges(
       billingMode: { not: 'stripe' },
       suspendedAt: null,
       cancelledAt: null,
+      cancelAt: null,
       OR: [{ nextChargeAt: null }, { nextChargeAt: { lt: base } }],
       addon: { isSystem: false },
     },
