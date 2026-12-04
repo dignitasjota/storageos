@@ -72,10 +72,11 @@ describe('Admin platform coupons + batch trial extension (e2e)', () => {
     const payment = await request(app.getHttpServer())
       .post(`/admin/tenants/${owner.tenantId}/saas-payments/manual`)
       .set('Authorization', `Bearer ${token}`)
-      .send({ provider: 'bank_transfer', amount: 100, durationMonths: 1, couponCode: code });
+      .send({ provider: 'bank_transfer', amount: 79, durationMonths: 1, couponCode: code });
     expect(payment.status).toBe(201);
-    expect(payment.body.discount).toBe(10);
-    expect(payment.body.amount).toBe(90);
+    // El cupón descuenta la cuota del plan (Starter, 79 €), con el cálculo único.
+    expect(payment.body.discount).toBe(7.9);
+    expect(payment.body.amount).toBe(71.1);
 
     // El uso del cupón subió a 1
     const list = await request(app.getHttpServer())

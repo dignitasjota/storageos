@@ -11,6 +11,7 @@ import {
 } from '../src/modules/payments/redsys/redsys-signature';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { assignPlatformCoupon } from './helpers/platform-coupon';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -469,9 +470,8 @@ describe('TPV Redsys de la plataforma: arreglos (e2e)', () => {
         durationMonths: 2,
       },
     });
-    await admin.platformCouponRedemption.create({
-      data: { couponId: coupon.id, tenantId: owner.tenantId, source: 'manual' },
-    });
+    // Ya se usó en una cuota: le queda un mes.
+    await assignPlatformCoupon(admin, owner.tenantId, coupon.id, 1);
     const opts = await http()
       .get('/settings/saas-billing/redsys')
       .set({ Authorization: `Bearer ${owner.accessToken}` });
@@ -493,9 +493,7 @@ describe('TPV Redsys de la plataforma: arreglos (e2e)', () => {
         durationMonths: 3,
       },
     });
-    await admin.platformCouponRedemption.create({
-      data: { couponId: full.id, tenantId: free.tenantId, source: 'manual' },
-    });
+    await assignPlatformCoupon(admin, free.tenantId, full.id, 3);
     const before = await admin.tenantSubscription.findUniqueOrThrow({
       where: { tenantId: free.tenantId },
     });

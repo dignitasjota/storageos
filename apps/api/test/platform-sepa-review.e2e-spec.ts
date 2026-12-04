@@ -9,6 +9,7 @@ import { PrismaAdminService } from '../src/modules/database/prisma-admin.service
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { madridToday } from './helpers/madrid-date';
+import { assignPlatformCoupon } from './helpers/platform-coupon';
 import {
   futureCollectionDate,
   PLATFORM_CREDITOR_ADDRESS,
@@ -431,9 +432,7 @@ describe('Platform SEPA — revisión (e2e)', () => {
         durationMonths: 3,
       },
     });
-    await db.platformCouponRedemption.create({
-      data: { couponId: coupon.id, tenantId: t.tenantId, source: 'manual' },
-    });
+    await assignPlatformCoupon(db, t.tenantId, coupon.id, 3);
     const before = await db.tenantSubscription.findUniqueOrThrow({
       where: { tenantId: t.tenantId },
     });
@@ -446,11 +445,16 @@ describe('Platform SEPA — revisión (e2e)', () => {
       where: { tenantId: t.tenantId },
     });
     expect(after.currentPeriodEnd.getTime()).toBeGreaterThan(before.currentPeriodEnd.getTime());
+    // Un canje por tenant: las cuotas que salda no gastan usos (decisión 3).
     expect(
       await db.platformCouponRedemption.count({
         where: { couponId: coupon.id, tenantId: t.tenantId },
       }),
-    ).toBe(2);
+    ).toBe(1);
+    expect(
+      (await db.platformCoupon.findUniqueOrThrow({ where: { id: coupon.id } })).usedCount,
+    ).toBe(1);
+    expect(after.couponStartsAt).not.toBeNull();
     const payment = await db.tenantSubscriptionPayment.findFirstOrThrow({
       where: { tenantId: t.tenantId, provider: 'coupon' },
     });

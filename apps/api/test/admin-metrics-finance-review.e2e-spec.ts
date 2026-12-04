@@ -5,6 +5,7 @@ import request from 'supertest';
 import { MrrSnapshotService } from '../src/modules/admin/mrr-snapshot.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { assignPlatformCoupon } from './helpers/platform-coupon';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -54,8 +55,9 @@ describe('Métricas y Finanzas del super admin: revisión (e2e)', () => {
     });
     await app.close();
     await db.superAdmin.deleteMany({ where: { email: ADMIN_EMAIL } });
-    await db.$disconnect();
     await cleanupTestTenants();
+    await db.platformCoupon.deleteMany({ where: { code: { startsWith: 'E2EMRR' } } });
+    await db.$disconnect();
   });
 
   const metrics = async () => (await http().get('/admin/metrics').set(auth).expect(200)).body;
@@ -206,19 +208,19 @@ describe('Métricas y Finanzas del super admin: revisión (e2e)', () => {
     });
     const starter = await db.subscriptionPlan.findUniqueOrThrow({ where: { slug: 'starter' } });
     // Último pago del plan: 10 € de descuento sobre 100 € (un 10 %).
-    await db.tenantSubscriptionPayment.create({
+    // Cupón del 10 % asignado a su suscripción para siempre: el MRR lleva su
+    // descuento (antes se tomaba la proporción del último pago).
+    const mrrCoupon = await db.platformCoupon.create({
       data: {
-        tenantId,
-        provider: 'manual',
-        status: 'paid',
-        amount: 90,
-        discount: 10,
-        planSlug: 'starter',
-        paidAt: new Date(),
-        periodStart: start,
-        periodEnd: new Date(start.getTime() + 365 * DAY),
+        code: `E2EMRR${tenantId
+          .slice(-8)
+          .toUpperCase()
+          .replace(/[^A-Z0-9]/g, '')}`,
+        discountType: 'percentage',
+        discountValue: 10,
       },
     });
+    await assignPlatformCoupon(db, tenantId, mrrCoupon.id, null);
     const expected = round2(await withoutVat((Number(starter.priceYearly) / 12) * 0.9));
     const card = (await http().get(`/admin/business/tenants/${tenantId}`).set(auth).expect(200))
       .body;

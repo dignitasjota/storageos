@@ -199,7 +199,7 @@ describe('Catálogo y precios: mejoras (e2e)', () => {
     const pay = () =>
       http().post(`/admin/tenants/${owner.tenantId}/saas-payments/manual`).set(auth).send({
         provider: 'bank_transfer',
-        amount: 100,
+        amount: 79,
         durationMonths: 1,
         couponCode: 'E2ECATFONE',
       });
@@ -208,7 +208,7 @@ describe('Catálogo y precios: mejoras (e2e)', () => {
     const again = await http()
       .post(`/admin/tenants/${owner.tenantId}/saas-payments/manual`)
       .set(auth)
-      .send({ provider: 'cash', amount: 100, durationMonths: 1, couponCode: 'E2ECATFONE' });
+      .send({ provider: 'cash', amount: 79, durationMonths: 1, couponCode: 'E2ECATFONE' });
     expect(again.status).toBe(400);
     expect(again.body.code).toBe('coupon_already_used');
 
@@ -216,8 +216,9 @@ describe('Catálogo y precios: mejoras (e2e)', () => {
       .get(`/admin/coupons/${coupon.body.id}/redemptions`)
       .set(auth)
       .expect(200);
-    expect(uses.body).toMatchObject({ totalDiscount: 20, tenants: 1 });
-    expect(uses.body.items[0]).toMatchObject({ source: 'manual', discount: 20 });
+    // 20 % de la cuota del plan (Starter, 79 €).
+    expect(uses.body).toMatchObject({ totalDiscount: 15.8, tenants: 1 });
+    expect(uses.body.items[0]).toMatchObject({ source: 'manual', discount: 15.8 });
 
     // Con usos no se borra; sin usos sí.
     expect((await http().delete(`/admin/coupons/${coupon.body.id}`).set(auth)).status).toBe(409);

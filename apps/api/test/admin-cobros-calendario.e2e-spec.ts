@@ -8,6 +8,7 @@ import {
 } from '../src/modules/billing-saas/platform-redsys/platform-redsys.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
+import { assignPlatformCoupon } from './helpers/platform-coupon';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -217,9 +218,7 @@ describe('Cobros: calendario y previsión (e2e)', () => {
       data: { code, discountType: 'percentage', discountValue: 40, durationMonths: 3 },
     });
     // Ya se usó en una cuota: le quedan dos.
-    await db.platformCouponRedemption.create({
-      data: { couponId: coupon.id, tenantId: t.tenantId, source: 'manual' },
-    });
+    await assignPlatformCoupon(db, t.tenantId, coupon.id, 2);
     const rows = mine(await calendar(90), t.tenantId).filter((c) => c.state === 'scheduled');
     const discounted = Math.round(t.price * 0.6 * 100) / 100;
     expect(rows.map((r) => r.amount)).toEqual([discounted, discounted, t.price]);
