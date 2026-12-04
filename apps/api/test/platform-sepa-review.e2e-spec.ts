@@ -277,8 +277,10 @@ describe('Platform SEPA — revisión (e2e)', () => {
     const payment = await db.tenantSubscriptionPayment.findFirstOrThrow({
       where: { tenantId: t.tenantId, provider: 'sepa' },
     });
-    // El cobro va fechado el día del cargo.
-    expect(payment.paidAt?.toISOString().slice(0, 10)).toBe(madridToday());
+    // El cobro va fechado el día del cargo (en hora de España: confirmada de
+    // madrugada, la hora del pago es la de la confirmación, no una futura).
+    expect(madridToday(0, payment.paidAt!)).toBe(madridToday());
+    expect(payment.paidAt!.getTime()).toBeLessThanOrEqual(Date.now());
   });
 
   it('rechazados al confirmar no se registran; dos devoluciones seguidas sacan al tenant de las remesas', async () => {
