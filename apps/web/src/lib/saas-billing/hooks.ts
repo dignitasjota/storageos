@@ -13,6 +13,7 @@ import type {
   PlatformSepaMandateTermsDto,
   PlatformSepaNextDebitDto,
   SelfAssignAddonInput,
+  SubscriptionCouponPreviewDto,
   SubscriptionPlanDto,
   TenantBillingDetailsDto,
   TenantBillingDetailsInput,
@@ -136,6 +137,24 @@ export function useApplySaasCoupon() {
       void qc.invalidateQueries({ queryKey: ['saas-billing'] });
       void qc.invalidateQueries({ queryKey: ['billing-status'] });
     },
+  });
+}
+
+/**
+ * Lo que pagaría con un cupón antes de aplicarlo (su próxima cuota sin el
+ * cupón y con él). Error 400 con el motivo si no lo puede canjear.
+ */
+export function useSaasCouponPreview(code: string | undefined) {
+  const clean = (code ?? '').trim().toUpperCase();
+  return useQuery({
+    queryKey: ['saas-billing', 'coupon-preview', clean] as const,
+    enabled: clean.length >= 2,
+    retry: false,
+    staleTime: 30_000,
+    queryFn: () =>
+      apiFetch<SubscriptionCouponPreviewDto>(
+        `/settings/saas-billing/coupon/preview?code=${encodeURIComponent(clean)}`,
+      ),
   });
 }
 

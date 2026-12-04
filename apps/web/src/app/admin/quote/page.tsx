@@ -7,6 +7,7 @@ import {
   type AdminQuoteDto,
   type PlatformQuoteOfferDto,
   type QuoteOfferStatus,
+  type SendAdminQuoteInput,
   type TenantFeature,
 } from '@storageos/shared';
 import { Loader2, Minus, Plus, Send } from 'lucide-react';
@@ -35,6 +36,7 @@ import {
   useAdminQuoteStart,
   useAdminSubscriptionPlans,
   useAdminTenants,
+  useCreateApproval,
   useQuoteOffers,
   useSendAdminQuote,
   useSetQuoteOfferStatus,
@@ -524,16 +526,95 @@ function QuoteSimulator() {
                 Enviar propuesta
               </Button>
               {!canEdit && (
-                <p className="text-xs text-muted-foreground">
-                  Con el rol de soporte puedes simular, pero enviar la propuesta lo hace un
-                  superadmin.
-                </p>
+                <RequestOfferApproval
+                  tenantId={tenant?.id ?? null}
+                  disabled={
+                    !tenant || !quote || !!quote.couponError || !!calcError || calc.isPending
+                  }
+                  input={{
+                    ...input,
+                    ...(message.trim() ? { message: message.trim() } : {}),
+                    followupDays: Number(followup),
+                  }}
+                />
               )}
             </CardContent>
           </Card>
         </div>
       </div>
       <QuoteOffersCard tenantId={tenant?.id ?? null} />
+    </div>
+  );
+}
+
+/**
+ * El rol soporte no envía propuestas: pide aprobación (mejora 3). Un super
+ * admin la aprueba en «Hoy» o en la ficha del tenant y sale en su nombre.
+ */
+function RequestOfferApproval({
+  tenantId,
+  input,
+  disabled,
+}: {
+  tenantId: string | null;
+  input: SendAdminQuoteInput;
+  disabled: boolean;
+}) {
+  const create = useCreateApproval();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  return (
+    <div className="space-y-2">
+      <p className="text-xs text-muted-foreground">
+        Con el rol de soporte puedes simular; para enviarla, pide aprobación a un superadmin (sale
+        en su nombre cuando la apruebe).
+      </p>
+      {open ? (
+        <div className="space-y-2">
+          <Textarea
+            rows={2}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Por qué hace falta (lo lee quien aprueba)"
+            aria-label="Motivo de la solicitud"
+          />
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              disabled={!tenantId || reason.trim().length < 3 || create.isPending}
+              onClick={async () => {
+                if (!tenantId) return;
+                try {
+                  await create.mutateAsync({
+                    tenantId,
+                    reason: reason.trim(),
+                    request: { action: 'send_quote_offer', payload: input },
+                  });
+                  toast.success('Solicitud enviada: un superadmin la revisará.');
+                  setOpen(false);
+                  setReason('');
+                } catch (err) {
+                  toast.error(err instanceof ApiError ? err.body.message : 'No se pudo pedir.');
+                }
+              }}
+            >
+              Pedir aprobación
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
+              Cancelar
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <Button
+          variant="outline"
+          className="w-full"
+          disabled={disabled}
+          onClick={() => setOpen(true)}
+        >
+          Pedir aprobación para enviarla
+        </Button>
+      )}
     </div>
   );
 }
@@ -741,7 +822,14 @@ function OfferRow({
             ? ` · abierta ${o.openCount} ${o.openCount === 1 ? 'vez' : 'veces'} (última ${formatDate(o.lastOpenedAt ?? o.openedAt)})`
             : ' · sin abrir'}
           {open && o.expiresAt ? ` · vale hasta el ${formatDate(o.expiresAt)}` : ''}
+          {open && o.reminderSentAt ? ' · recordada' : ''}
         </p>
+        {open && o.invalidLabel && (
+          <p className="text-xs text-amber-700 dark:text-amber-400">
+            Ya no se puede aceptar: {o.invalidLabel.charAt(0).toLowerCase()}
+            {o.invalidLabel.slice(1)}. Envíale otra.
+          </p>
+        )}
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         <Badge

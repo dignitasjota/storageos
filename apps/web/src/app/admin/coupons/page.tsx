@@ -1,10 +1,19 @@
 'use client';
 
-import { Loader2, Trash2 } from 'lucide-react';
+import {
+  COUPON_STATUS_LABELS,
+  couponRedemptionSourceLabel,
+  couponStatusOf,
+  duplicateCouponCode,
+  filterCoupons,
+  saasPaymentViaLabel,
+  type CouponStatus,
+  type PlatformCouponDto,
+} from '@storageos/shared';
+import { useQueryClient } from '@tanstack/react-query';
+import { Copy, Download, Loader2, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
-
-import type { PlatformCouponDto } from '@storageos/shared';
 
 import { AdminError } from '@/components/admin/admin-error';
 import { madridIso } from '@/components/admin/sales/appointments';
@@ -30,10 +39,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { adminApiFetch } from '@/lib/admin/api';
 import {
   useAdminAllPlans,
   useAdminCoupons,
   useCouponRedemptions,
+  useCouponTenants,
   useCreateCoupon,
   useDeleteCoupon,
   useResyncCouponStripe,
@@ -41,6 +52,7 @@ import {
 } from '@/lib/admin/hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
+import { downloadCsv } from '@/lib/csv';
 
 type DiscountType = 'percentage' | 'fixed';
 
@@ -54,19 +66,26 @@ function madridDay(iso: string | null): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(iso));
 }
 
+const eur = (n: number) => n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+
+const STATUS_TONE: Record<CouponStatus, 'ok' | 'off'> = {
+  active: 'ok',
+  inactive: 'off',
+  expired: 'off',
+  exhausted: 'off',
+  scheduled: 'off',
+};
+
 /** Estado real del cupón: activo, inactivo, caducado, agotado o aún no vale. */
-function couponStatus(c: PlatformCouponDto): { label: string; tone: 'ok' | 'off' } {
-  const now = Date.now();
-  if (!c.isActive) return { label: 'Inactivo', tone: 'off' };
-  if (c.validUntil && new Date(c.validUntil).getTime() < now)
-    return { label: 'Caducado', tone: 'off' };
-  if (c.maxUses != null && c.usedCount >= c.maxUses) return { label: 'Agotado', tone: 'off' };
-  if (c.validFrom && new Date(c.validFrom).getTime() > now)
-    return { label: `Desde el ${fmtDate(c.validFrom)}`, tone: 'off' };
-  return { label: 'Activo', tone: 'ok' };
+function statusLabel(c: PlatformCouponDto): { label: string; tone: 'ok' | 'off' } {
+  const st = couponStatusOf(c);
+  return {
+    label: st === 'scheduled' ? `Desde el ${fmtDate(c.validFrom)}` : COUPON_STATUS_LABELS[st],
+    tone: STATUS_TONE[st],
+  };
 }
 
-function discountLabel(c: PlatformCouponDto): string {
+function discountLabel(c: Pick<PlatformCouponDto, 'discountType' | 'discountValue'>): string {
   return c.discountType === 'percentage'
     ? `${c.discountValue}%`
     : c.discountValue.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
@@ -88,6 +107,25 @@ function conditionsLabel(c: PlatformCouponDto, planNames: Map<string, string>): 
   return parts.join(' · ') || '—';
 }
 
+/** «2 de 3 siguen pagando» o lo que haya. */
+function resultsLabel(c: PlatformCouponDto): string {
+  const r = c.results;
+  if (r.tenants === 0) return '—';
+  const parts = [`${r.captured} ${r.captured === 1 ? 'captado' : 'captados'}`];
+  if (r.ended > 0) parts.push(`${r.stillPaying} de ${r.ended} siguen pagando al acabar`);
+  return parts.join(' · ');
+}
+
+const MODE_LABEL: Record<string, string> = {
+  stripe: 'Stripe',
+  sepa: 'Domiciliación',
+  redsys: 'Tarjeta guardada',
+  manual: 'Pago a mano',
+};
+
+type StatusFilter = CouponStatus | 'all';
+type TypeFilter = 'percentage' | 'fixed' | 'all';
+
 export default function AdminCouponsPage() {
   const coupons = useAdminCoupons();
   const plans = useAdminAllPlans();
@@ -96,7 +134,14 @@ export default function AdminCouponsPage() {
   const isSuperadmin = useIsSuperadmin();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<PlatformCouponDto | null>(null);
+  const [copyOf, setCopyOf] = useState<PlatformCouponDto | null>(null);
   const [usesOf, setUsesOf] = useState<PlatformCouponDto | null>(null);
+  const [tenantsOf, setTenantsOf] = useState<PlatformCouponDto | null>(null);
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState<StatusFilter>('all');
+  const [type, setType] = useState<TypeFilter>('all');
+  const [salesOnly, setSalesOnly] = useState(false);
+  const [assignedOnly, setAssignedOnly] = useState(false);
   const planNames = new Map((plans.data ?? []).map((p) => [p.id, p.name]));
 
   async function onDelete(c: PlatformCouponDto) {
@@ -126,7 +171,44 @@ export default function AdminCouponsPage() {
     );
   }
 
-  const rows = coupons.data ?? [];
+  const all = coupons.data ?? [];
+  const rows = filterCoupons(all, { search, status, type, salesOnly, assignedOnly });
+  const filtered = rows.length !== all.length;
+
+  function exportCsv() {
+    downloadCsv(`cupones-${new Date().toISOString().slice(0, 10)}.csv`, [
+      [
+        'Código',
+        'Descuento',
+        'Condiciones',
+        'Caduca',
+        'Estado',
+        'Canjes',
+        'Usos máximos',
+        'Lo tienen ahora',
+        'Captados',
+        'Descuento concedido (€)',
+        'Acabados',
+        'Siguen pagando al acabar',
+        '% que siguen',
+      ],
+      ...rows.map((c) => [
+        c.code,
+        discountLabel(c),
+        conditionsLabel(c, planNames),
+        c.validUntil ? fmtDate(c.validUntil) : '',
+        statusLabel(c).label,
+        c.usedCount,
+        c.maxUses ?? '',
+        c.assignedTenants,
+        c.results.captured,
+        c.results.discountTotal,
+        c.results.ended,
+        c.results.stillPaying,
+        c.results.retentionPct ?? '',
+      ]),
+    ]);
+  }
 
   return (
     <div className="space-y-4 px-4 py-4 sm:px-6 sm:py-6">
@@ -139,22 +221,105 @@ export default function AdminCouponsPage() {
             a mano.
           </p>
         </div>
-        <Button
-          disabled={!isSuperadmin}
-          title={isSuperadmin ? undefined : 'Solo el rol superadmin crea cupones'}
-          onClick={() => {
-            setEditing(null);
-            setDialogOpen(true);
-          }}
-        >
-          Nuevo cupón
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={exportCsv} disabled={rows.length === 0}>
+            <Download className="mr-1.5 size-4" />
+            CSV
+          </Button>
+          <Button
+            disabled={!isSuperadmin}
+            title={isSuperadmin ? undefined : 'Solo el rol superadmin crea cupones'}
+            onClick={() => {
+              setEditing(null);
+              setCopyOf(null);
+              setDialogOpen(true);
+            }}
+          >
+            Nuevo cupón
+          </Button>
+        </div>
       </div>
 
-      {rows.length === 0 ? (
+      {all.length > 0 && (
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="w-full space-y-1 sm:w-56">
+            <Label htmlFor="coupon-search" className="text-xs text-muted-foreground">
+              Buscar
+            </Label>
+            <Input
+              id="coupon-search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Código"
+            />
+          </div>
+          <div className="w-[calc(50%-0.375rem)] space-y-1 sm:w-40">
+            <Label htmlFor="coupon-status" className="text-xs text-muted-foreground">
+              Estado
+            </Label>
+            <Select value={status} onValueChange={(v) => setStatus(v as StatusFilter)}>
+              <SelectTrigger id="coupon-status">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todos</SelectItem>
+                {(Object.keys(COUPON_STATUS_LABELS) as CouponStatus[]).map((k) => (
+                  <SelectItem key={k} value={k}>
+                    {COUPON_STATUS_LABELS[k]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="w-[calc(50%-0.375rem)] space-y-1 sm:w-40">
+            <Label htmlFor="coupon-type-filter" className="text-xs text-muted-foreground">
+              Tipo
+            </Label>
+            <Select value={type} onValueChange={(v) => setType(v as TypeFilter)}>
+              <SelectTrigger id="coupon-type-filter">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todos</SelectItem>
+                <SelectItem value="percentage">Porcentaje</SelectItem>
+                <SelectItem value="fixed">Importe fijo</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <label className="flex h-9 items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={salesOnly}
+              onChange={(e) => setSalesOnly(e.target.checked)}
+            />
+            Para comerciales
+          </label>
+          <label className="flex h-9 items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={assignedOnly}
+              onChange={(e) => setAssignedOnly(e.target.checked)}
+            />
+            Con tenants que lo tienen
+          </label>
+          {filtered && (
+            <span className="h-9 text-xs leading-9 text-muted-foreground">
+              {rows.length} de {all.length}
+            </span>
+          )}
+        </div>
+      )}
+
+      {all.length === 0 ? (
         <Card>
           <CardContent className="py-10 text-center text-sm text-muted-foreground">
             No hay cupones. Crea uno para ofrecer un descuento en el cobro de la suscripción.
+          </CardContent>
+        </Card>
+      ) : rows.length === 0 ? (
+        <Card>
+          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+            Ningún cupón cumple los filtros.
           </CardContent>
         </Card>
       ) : (
@@ -169,8 +334,11 @@ export default function AdminCouponsPage() {
                 <th className="p-2" title="Tenants que lo han canjeado / máximo">
                   Canjes
                 </th>
-                <th className="p-2" title="Suscripciones que lo tienen asignado ahora">
-                  Lo tienen
+                <th className="p-2" title="Tenants que lo tienen asignado ahora">
+                  Tenants que lo tienen
+                </th>
+                <th className="p-2" title="Captados, descuento concedido y si siguen pagando">
+                  Resultado
                 </th>
                 <th className="p-2">Estado</th>
                 <th className="p-2 text-right">Acciones</th>
@@ -189,10 +357,30 @@ export default function AdminCouponsPage() {
                     {c.usedCount}
                     {c.maxUses != null ? ` / ${c.maxUses}` : ' / ∞'}
                   </td>
-                  <td className="p-2 whitespace-nowrap">{c.assignedTenants}</td>
+                  <td className="p-2 whitespace-nowrap">
+                    {c.assignedTenants > 0 ? (
+                      <button
+                        type="button"
+                        className="font-medium text-primary hover:underline"
+                        onClick={() => setTenantsOf(c)}
+                      >
+                        {c.assignedTenants} {c.assignedTenants === 1 ? 'tenant' : 'tenants'}
+                      </button>
+                    ) : (
+                      <span className="text-muted-foreground">Ninguno</span>
+                    )}
+                  </td>
+                  <td className="p-2 text-xs">
+                    <span className="block">{resultsLabel(c)}</span>
+                    {c.results.discountTotal > 0 && (
+                      <span className="block text-muted-foreground">
+                        {eur(c.results.discountTotal)} descontados
+                      </span>
+                    )}
+                  </td>
                   <td className="space-x-1 p-2 whitespace-nowrap">
                     {(() => {
-                      const st = couponStatus(c);
+                      const st = statusLabel(c);
                       return (
                         <Badge variant={st.tone === 'ok' ? 'secondary' : 'outline'}>
                           {st.label}
@@ -220,6 +408,25 @@ export default function AdminCouponsPage() {
                     >
                       Usos
                     </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="size-7"
+                      disabled={!isSuperadmin}
+                      aria-label={`Duplicar el cupón ${c.code}`}
+                      title={
+                        isSuperadmin
+                          ? 'Duplicar (crea otro con las mismas condiciones)'
+                          : 'Solo el rol superadmin crea cupones'
+                      }
+                      onClick={() => {
+                        setEditing(null);
+                        setCopyOf(c);
+                        setDialogOpen(true);
+                      }}
+                    >
+                      <Copy className="size-4" />
+                    </Button>
                     {c.usedCount === 0 && c.assignedTenants === 0 && isSuperadmin && (
                       <Button
                         size="icon"
@@ -239,6 +446,7 @@ export default function AdminCouponsPage() {
                       disabled={!isSuperadmin}
                       title={isSuperadmin ? undefined : 'Solo el rol superadmin edita cupones'}
                       onClick={() => {
+                        setCopyOf(null);
                         setEditing(c);
                         setDialogOpen(true);
                       }}
@@ -253,12 +461,20 @@ export default function AdminCouponsPage() {
         </div>
       )}
 
-      <CouponDialog open={dialogOpen} coupon={editing} onClose={() => setDialogOpen(false)} />
+      <CouponDialog
+        open={dialogOpen}
+        coupon={editing}
+        copyOf={copyOf}
+        takenCodes={all.map((c) => c.code)}
+        onClose={() => setDialogOpen(false)}
+      />
       <UsesDialog coupon={usesOf} onClose={() => setUsesOf(null)} />
+      <TenantsDialog coupon={tenantsOf} onClose={() => setTenantsOf(null)} />
     </div>
   );
 }
 
+/** Canjes del cupón (cómo se canjeó) y los cobros que lo llevaron (con su vía). */
 function UsesDialog({
   coupon,
   onClose,
@@ -267,16 +483,40 @@ function UsesDialog({
   onClose: () => void;
 }) {
   const uses = useCouponRedemptions(coupon?.id ?? null);
-  const eur = (n: number) => n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+  const d = uses.data;
+  function exportCsv() {
+    if (!d || !coupon) return;
+    downloadCsv(`cupon-${coupon.code}-usos.csv`, [
+      ['Tipo', 'Tenant', 'Fecha', 'Vía / origen', 'Importe cobrado (€)', 'Descuento (€)', 'Estado'],
+      ...d.items.map((u) => [
+        'Canje',
+        u.tenantName,
+        fmtDate(u.createdAt),
+        couponRedemptionSourceLabel(u.source),
+        '',
+        u.discount ?? 0,
+        '',
+      ]),
+      ...d.payments.map((p) => [
+        'Cobro',
+        p.tenantName,
+        p.paidAt ? fmtDate(p.paidAt) : '',
+        saasPaymentViaLabel(p.provider),
+        p.amount,
+        p.discount,
+        p.reversed ? 'Anulado o devuelto' : 'Cobrado',
+      ]),
+    ]);
+  }
   return (
     <Dialog open={!!coupon} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Canjes del cupón {coupon?.code}</DialogTitle>
-          {uses.data && (
+          <DialogTitle>Usos del cupón {coupon?.code}</DialogTitle>
+          {d && (
             <DialogDescription>
-              {uses.data.tenants} {uses.data.tenants === 1 ? 'tenant lo ha' : 'tenants lo han'}{' '}
-              canjeado · {eur(uses.data.totalDiscount)} descontados en sus cobros
+              {d.tenants} {d.tenants === 1 ? 'tenant lo ha' : 'tenants lo han'} canjeado ·{' '}
+              {eur(d.totalDiscount)} descontados en sus cobros
             </DialogDescription>
           )}
         </DialogHeader>
@@ -284,26 +524,201 @@ function UsesDialog({
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         ) : uses.isError ? (
           <AdminError onRetry={() => void uses.refetch()} />
-        ) : (uses.data?.items ?? []).length === 0 ? (
+        ) : !d || d.items.length === 0 ? (
           <p className="text-sm text-muted-foreground">Aún no lo ha canjeado nadie.</p>
         ) : (
-          <ul className="max-h-80 divide-y overflow-y-auto text-sm">
-            {uses.data!.items.map((u) => (
-              <li key={u.id} className="flex justify-between gap-2 py-2">
-                <span>
-                  <a href={`/admin/tenants/${u.tenantId}`} className="hover:underline">
-                    {u.tenantName}
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <Stat label="Captados" value={String(d.results.captured)} />
+              <Stat label="Descuento concedido" value={eur(d.results.discountTotal)} />
+              <Stat
+                label="Ya sin descuento"
+                value={String(d.results.ended)}
+                hint="Se les acabaron los meses o se les quitó"
+              />
+              <Stat
+                label="Siguen pagando"
+                value={
+                  d.results.ended > 0
+                    ? `${d.results.stillPaying} (${d.results.retentionPct} %)`
+                    : '—'
+                }
+                hint="De los que ya no tienen el descuento"
+              />
+            </div>
+            <section>
+              <h3 className="mb-1 text-sm font-medium">Canjes</h3>
+              <ul className="max-h-60 divide-y overflow-y-auto text-sm">
+                {d.items.map((u) => (
+                  <li key={u.id} className="flex flex-wrap justify-between gap-2 py-2">
+                    <span>
+                      <a href={`/admin/tenants/${u.tenantId}`} className="hover:underline">
+                        {u.tenantName}
+                      </a>
+                      <span className="ml-2 text-xs text-muted-foreground">
+                        {couponRedemptionSourceLabel(u.source)}
+                      </span>
+                    </span>
+                    <span className="text-right text-xs text-muted-foreground">
+                      {u.discount != null && u.discount > 0 && (
+                        <span className="mr-2 font-medium text-foreground">−{eur(u.discount)}</span>
+                      )}
+                      {fmtDate(u.createdAt)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+            <section>
+              <h3 className="mb-1 text-sm font-medium">Cobros con el cupón</h3>
+              {d.payments.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  Aún no se ha cobrado ninguna cuota con él.
+                </p>
+              ) : (
+                <ul className="max-h-60 divide-y overflow-y-auto text-sm">
+                  {d.payments.map((p) => (
+                    <li key={p.id} className="flex flex-wrap justify-between gap-2 py-2">
+                      <span>
+                        <a
+                          href={`/admin/tenants/${p.tenantId}?tab=payments`}
+                          className="hover:underline"
+                          title="Ver el pago en su ficha"
+                        >
+                          {p.tenantName}
+                        </a>
+                        <span className="ml-2 text-xs text-muted-foreground">
+                          {saasPaymentViaLabel(p.provider)}
+                          {p.paidAt ? ` · ${fmtDate(p.paidAt)}` : ''}
+                        </span>
+                      </span>
+                      <span
+                        className={`text-right text-xs tabular-nums ${p.reversed ? 'text-muted-foreground line-through' : ''}`}
+                      >
+                        {eur(p.amount)}
+                        {p.discount > 0 && (
+                          <span className="ml-2 text-muted-foreground">(−{eur(p.discount)})</span>
+                        )}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        )}
+        {d && d.items.length > 0 && (
+          <DialogFooter>
+            <Button variant="outline" onClick={exportCsv}>
+              <Download className="mr-1.5 size-4" />
+              CSV de los usos
+            </Button>
+          </DialogFooter>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <div className="rounded-md border p-2" title={hint}>
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="text-base font-semibold tabular-nums">{value}</p>
+    </div>
+  );
+}
+
+/** Tenants que tienen el cupón asignado ahora, y quitárselo (mejora 2). */
+function TenantsDialog({
+  coupon,
+  onClose,
+}: {
+  coupon: PlatformCouponDto | null;
+  onClose: () => void;
+}) {
+  const list = useCouponTenants(coupon?.id ?? null);
+  const qc = useQueryClient();
+  const ask = useConfirm();
+  const isSuperadmin = useIsSuperadmin();
+  const [removing, setRemoving] = useState<string | null>(null);
+  async function removeFrom(tenantId: string, tenantName: string) {
+    if (!coupon) return;
+    const ok = await ask({
+      title: `¿Quitar el cupón ${coupon.code} a ${tenantName}?`,
+      description:
+        'Sus próximas cuotas se cobrarán sin el descuento. Lo ya cobrado no cambia y el canje no se devuelve.',
+      confirmLabel: 'Quitar cupón',
+      destructive: true,
+    });
+    if (!ok) return;
+    setRemoving(tenantId);
+    try {
+      await adminApiFetch(`/admin/tenants/${tenantId}/subscription-coupon`, { method: 'DELETE' });
+      toast.success('Cupón quitado.');
+      void qc.invalidateQueries({ queryKey: ['admin', 'coupons'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenants', tenantId] });
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo quitar.');
+    } finally {
+      setRemoving(null);
+    }
+  }
+  const d = list.data;
+  return (
+    <Dialog open={!!coupon} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Tenants con el cupón {coupon?.code}</DialogTitle>
+          {d && (
+            <DialogDescription>
+              {d.items.length} {d.items.length === 1 ? 'tenant lo tiene' : 'tenants lo tienen'}{' '}
+              asignado · le descuentan {eur(d.monthlyDiscount)} al mes en total (sin IVA)
+            </DialogDescription>
+          )}
+        </DialogHeader>
+        {list.isLoading ? (
+          <Loader2 className="size-5 animate-spin text-muted-foreground" />
+        ) : list.isError ? (
+          <AdminError onRetry={() => void list.refetch()} />
+        ) : !d || d.items.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Ya no lo tiene ningún tenant.</p>
+        ) : (
+          <ul className="divide-y text-sm">
+            {d.items.map((t) => (
+              <li
+                key={t.tenantId}
+                className="flex flex-wrap items-center justify-between gap-2 py-2"
+              >
+                <div className="min-w-0">
+                  <a href={`/admin/tenants/${t.tenantId}`} className="font-medium hover:underline">
+                    {t.tenantName}
                   </a>
-                  <span className="ml-2 text-xs text-muted-foreground">
-                    {u.source === 'stripe' ? 'Canjeado al pagar con Stripe' : 'Canjeado'}
-                  </span>
-                </span>
-                <span className="text-right text-xs text-muted-foreground">
-                  {u.discount != null && (
-                    <span className="mr-2 font-medium text-foreground">−{eur(u.discount)}</span>
-                  )}
-                  {new Date(u.createdAt).toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid' })}
-                </span>
+                  <p className="text-xs text-muted-foreground">
+                    {t.planName} · {MODE_LABEL[t.billingMode] ?? t.billingMode}
+                    {t.source ? ` · ${couponRedemptionSourceLabel(t.source)}` : ''}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {t.finished
+                      ? 'Ya no le descuenta'
+                      : t.months == null
+                        ? 'Para siempre'
+                        : t.endsAt
+                          ? `Hasta el ${fmtDate(t.endsAt)}`
+                          : `${t.months} ${t.months === 1 ? 'mes' : 'meses'} desde su próxima cuota`}
+                    {t.monthlyDiscount > 0 ? ` · −${eur(t.monthlyDiscount)} al mes` : ''}
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs"
+                  disabled={!isSuperadmin || removing === t.tenantId}
+                  title={isSuperadmin ? undefined : 'Solo el rol superadmin quita cupones'}
+                  onClick={() => void removeFrom(t.tenantId, t.tenantName)}
+                >
+                  Quitar
+                </Button>
               </li>
             ))}
           </ul>
@@ -316,10 +731,15 @@ function UsesDialog({
 function CouponDialog({
   open,
   coupon,
+  copyOf,
+  takenCodes,
   onClose,
 }: {
   open: boolean;
   coupon: PlatformCouponDto | null;
+  /** «Duplicar»: un cupón nuevo con las condiciones de este. */
+  copyOf: PlatformCouponDto | null;
+  takenCodes: string[];
   onClose: () => void;
 }) {
   const create = useCreateCoupon();
@@ -335,6 +755,8 @@ function CouponDialog({
         {open ? (
           <CouponForm
             coupon={coupon}
+            copyOf={coupon ? null : copyOf}
+            takenCodes={takenCodes}
             isEdit={isEdit}
             pending={create.isPending || update.isPending}
             onSubmit={async (values) => {
@@ -419,34 +841,44 @@ interface FormValues {
 
 function CouponForm({
   coupon,
+  copyOf,
+  takenCodes,
   isEdit,
   pending,
   onSubmit,
   onCancel,
 }: {
   coupon: PlatformCouponDto | null;
+  copyOf: PlatformCouponDto | null;
+  takenCodes: string[];
   isEdit: boolean;
   pending: boolean;
   onSubmit: (values: FormValues) => void;
   onCancel: () => void;
 }) {
-  const [code, setCode] = useState(coupon?.code ?? '');
-  const [discountType, setDiscountType] = useState<DiscountType>(
-    coupon?.discountType ?? 'percentage',
+  // «Duplicar» parte de las condiciones del original con otro código; las
+  // fechas, si ya pasaron, no se copian (nacería caducado).
+  const src = coupon ?? copyOf;
+  const now = Date.now();
+  const copyDate = (iso: string | null | undefined) =>
+    copyOf && iso && new Date(iso).getTime() < now ? null : (iso ?? null);
+  const [code, setCode] = useState(
+    coupon?.code ?? (copyOf ? duplicateCouponCode(copyOf.code, takenCodes) : ''),
   );
-  const [discountValue, setDiscountValue] = useState(String(coupon?.discountValue ?? ''));
+  const [discountType, setDiscountType] = useState<DiscountType>(src?.discountType ?? 'percentage');
+  const [discountValue, setDiscountValue] = useState(String(src?.discountValue ?? ''));
   // Los días en hora de España (antes se leía el día en UTC y cada «Guardar»
   // adelantaba «Válido desde» un día).
-  const [validUntil, setValidUntil] = useState(madridDay(coupon?.validUntil ?? null));
-  const [maxUses, setMaxUses] = useState(coupon?.maxUses != null ? String(coupon.maxUses) : '');
+  const [validUntil, setValidUntil] = useState(madridDay(copyDate(src?.validUntil)));
+  const [maxUses, setMaxUses] = useState(src?.maxUses != null ? String(src.maxUses) : '');
   const [isActive, setIsActive] = useState(coupon?.isActive ?? true);
-  const [planIds, setPlanIds] = useState<string[]>(coupon?.planIds ?? []);
+  const [planIds, setPlanIds] = useState<string[]>(src?.planIds ?? []);
   const [durationMonths, setDurationMonths] = useState(
-    coupon?.durationMonths != null ? String(coupon.durationMonths) : '',
+    src?.durationMonths != null ? String(src.durationMonths) : '',
   );
-  const [oncePerTenant, setOncePerTenant] = useState(coupon?.oncePerTenant ?? false);
-  const [salesAllowed, setSalesAllowed] = useState(coupon?.salesAllowed ?? false);
-  const [validFrom, setValidFrom] = useState(madridDay(coupon?.validFrom ?? null));
+  const [oncePerTenant, setOncePerTenant] = useState(src?.oncePerTenant ?? false);
+  const [salesAllowed, setSalesAllowed] = useState(src?.salesAllowed ?? false);
+  const [validFrom, setValidFrom] = useState(madridDay(copyDate(src?.validFrom)));
   const plans = useAdminAllPlans();
   const resync = useResyncCouponStripe();
   // Con canjes, tipo y valor no se cambian (decisión 5): se crea otro cupón.
@@ -507,7 +939,9 @@ function CouponForm({
   return (
     <form onSubmit={submit} className="space-y-4">
       <DialogHeader>
-        <DialogTitle>{isEdit ? 'Editar cupón' : 'Nuevo cupón'}</DialogTitle>
+        <DialogTitle>
+          {isEdit ? 'Editar cupón' : copyOf ? `Duplicar ${copyOf.code}` : 'Nuevo cupón'}
+        </DialogTitle>
         <DialogDescription>
           El tenant lo canjea una vez (el super admin al registrar un pago o desde su estado de
           cuenta, o él mismo en Suscripción) y queda asignado a su suscripción: descuenta la cuota
