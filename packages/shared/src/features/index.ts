@@ -127,6 +127,72 @@ export const INCLUDED_FEATURES: Partial<Record<TenantFeature, TenantFeature[]>> 
   seo_advanced: ['local_seo'],
 };
 
+/** La lista con las funciones que otras traen consigo (`INCLUDED_FEATURES`). */
+export function expandIncludedFeatures(list: readonly TenantFeature[]): TenantFeature[] {
+  const set = new Set(list);
+  for (const feature of [...set]) {
+    for (const included of INCLUDED_FEATURES[feature] ?? []) set.add(included);
+  }
+  return [...set];
+}
+
+/**
+ * Funciones que no van en ningún plan de serie: se venden como extra aparte.
+ * Se pueden marcar en un plan, pero el panel avisa (su coste no va en el plan).
+ */
+export const ADDON_ONLY_FEATURES: readonly TenantFeature[] = [
+  'facial_access',
+  'web_premium',
+  'housing',
+  'whatsapp_business',
+  'local_seo',
+  'seo_advanced',
+];
+
+/** Funciones que solo activa el super admin cuenta a cuenta (ni plan ni extra). */
+export const OVERRIDE_ONLY_FEATURES: readonly TenantFeature[] = ['unit_cession'];
+
+/** Un plan sembrado por el código (su slug es una clave de `PLAN_FEATURES`). */
+export function isSeededPlanSlug(slug: string): boolean {
+  return Object.prototype.hasOwnProperty.call(PLAN_FEATURES, slug);
+}
+
+/**
+ * Qué hace el arranque de cada despliegue con las funciones de un plan de serie
+ * (decisión del dueño: manda lo editado en el panel).
+ *  - Sin funciones guardadas (vacío o nulo): se rellena con las del código.
+ *  - Con funciones: solo se añaden las que el código tiene y nunca había
+ *    sembrado (`seededFeatures`), sin quitar nada de lo editado. Una función
+ *    nueva del código llega una vez a su plan y, si el dueño la quita después,
+ *    no vuelve.
+ * Devuelve null si no hay nada que escribir (sin cambios no se toca la fila:
+ * su `updated_at` es el `lastmod` de /precios en el sitemap).
+ */
+export function mergeSeededPlanFeatures(
+  saved: { tenantFeatures: unknown; seededFeatures: unknown },
+  code: readonly string[],
+): { tenantFeatures: string[]; seededFeatures: string[] } | null {
+  const current = Array.isArray(saved.tenantFeatures) ? saved.tenantFeatures.map(String) : [];
+  const seeded = Array.isArray(saved.seededFeatures) ? saved.seededFeatures.map(String) : [];
+  const sortedCode = [...code].sort();
+  const sortedSeeded = [...seeded].sort();
+  const sameSeeded =
+    sortedSeeded.length === sortedCode.length && sortedSeeded.every((v, i) => v === sortedCode[i]);
+  if (current.length === 0) {
+    if (code.length === 0 && sameSeeded) return null;
+    if (code.length === 0) return { tenantFeatures: [], seededFeatures: [] };
+    return { tenantFeatures: [...code], seededFeatures: [...code] };
+  }
+  // Sin memoria de lo sembrado (filas anteriores a guardarlo): lo guardado se
+  // toma por editado y no se añade nada; desde aquí se recuerda.
+  if (seeded.length === 0) {
+    return sameSeeded ? null : { tenantFeatures: current, seededFeatures: [...code] };
+  }
+  const added = code.filter((f) => !seeded.includes(f) && !current.includes(f));
+  if (added.length === 0 && sameSeeded) return null;
+  return { tenantFeatures: [...current, ...added], seededFeatures: [...code] };
+}
+
 /**
  * Features efectivas a partir de una lista base + overrides (data-driven).
  * Es el único sitio donde se resuelven (lo usan el `FeatureGuard`, `/auth/me`

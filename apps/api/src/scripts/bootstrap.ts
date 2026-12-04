@@ -20,10 +20,16 @@
  */
 import { hash as argonHash } from '@node-rs/argon2';
 import { type Prisma, PrismaClient } from '@storageos/database';
-import { DEFAULT_INVOICE_SERIES, DEFAULT_SAAS_ADDONS } from '@storageos/shared';
+import {
+  DEFAULT_INVOICE_SERIES,
+  DEFAULT_SAAS_ADDONS,
+  PLAN_FEATURES,
+  mergeSeededPlanFeatures,
+} from '@storageos/shared';
 
 import { BUILTIN_TEMPLATES } from '../modules/communications/builtin-templates';
 
+/** Planes de serie (las funciones de cada uno, en `PLAN_FEATURES` de shared). */
 const PLANS: Prisma.SubscriptionPlanCreateInput[] = [
   {
     name: 'Free',
@@ -36,7 +42,6 @@ const PLANS: Prisma.SubscriptionPlanCreateInput[] = [
     maxFacilities: 1,
     maxUsers: 2,
     features: { support: 'community', branding: false, api: false },
-    tenantFeatures: [],
   },
   {
     name: 'Basic',
@@ -50,7 +55,6 @@ const PLANS: Prisma.SubscriptionPlanCreateInput[] = [
     maxUsers: 1,
     includedUnits: 19,
     features: { support: 'email', branding: false, api: false },
-    tenantFeatures: [],
   },
   {
     name: 'Starter',
@@ -61,14 +65,6 @@ const PLANS: Prisma.SubscriptionPlanCreateInput[] = [
     maxFacilities: 3,
     maxUsers: 10,
     features: { support: 'email', branding: false, api: false },
-    tenantFeatures: [
-      'rent_increases',
-      'insurance',
-      'access_control',
-      'automations',
-      'collections',
-      'business_reminders',
-    ],
   },
   {
     name: 'Pro',
@@ -79,20 +75,6 @@ const PLANS: Prisma.SubscriptionPlanCreateInput[] = [
     maxFacilities: null,
     maxUsers: null,
     features: { support: 'priority', branding: true, api: true },
-    tenantFeatures: [
-      'ai_assistant',
-      'sepa',
-      'bank_reconciliation',
-      'rent_increases',
-      'insurance',
-      'access_control',
-      'automations',
-      'custom_domain',
-      'collections',
-      'cameras',
-      'branded_panel',
-      'business_reminders',
-    ],
   },
   {
     name: 'Administrador',
@@ -103,31 +85,8 @@ const PLANS: Prisma.SubscriptionPlanCreateInput[] = [
     maxFacilities: null,
     maxUsers: null,
     features: { support: 'priority', branding: true, api: true },
-    tenantFeatures: [
-      'ai_assistant',
-      'sepa',
-      'bank_reconciliation',
-      'rent_increases',
-      'insurance',
-      'access_control',
-      'automations',
-      'custom_domain',
-      'collections',
-      'cameras',
-      'branded_panel',
-      'multi_owner',
-      'business_reminders',
-    ],
   },
 ];
-
-/** ¿Las funciones guardadas son las mismas que las del código (sin mirar el orden)? */
-function sameFeatures(saved: unknown, wanted: readonly string[]): boolean {
-  if (!Array.isArray(saved) || saved.length !== wanted.length) return false;
-  const a = [...saved].map(String).sort();
-  const b = [...wanted].sort();
-  return a.every((v, i) => v === b[i]);
-}
 
 async function main(): Promise<void> {
   const url = process.env.DATABASE_ADMIN_URL ?? process.env.DATABASE_URL;
@@ -137,21 +96,24 @@ async function main(): Promise<void> {
   const prisma = new PrismaClient({ datasourceUrl: url });
   try {
     for (const data of PLANS) {
-      // Solo se escribe si cambian las funciones: cada escritura renueva
-      // `updated_at`, que es el `lastmod` de /precios en el sitemap, y un
-      // despliegue sin cambios no debe mover esa fecha (SEO rev. 2, M2).
+      // Las funciones de serie salen del código (`PLAN_FEATURES`). Manda lo
+      // editado en el panel: solo se rellenan si el plan no tiene ninguna y
+      // solo se añaden, una vez, las que el código trae nuevas
+      // (`mergeSeededPlanFeatures`). Sin cambios no se escribe: cada escritura
+      // renueva `updated_at`, el `lastmod` de /precios en el sitemap.
+      const code = PLAN_FEATURES[data.slug] ?? [];
       const existing = await prisma.subscriptionPlan.findUnique({
         where: { slug: data.slug },
-        select: { tenantFeatures: true },
+        select: { tenantFeatures: true, seededFeatures: true },
       });
       if (!existing) {
-        await prisma.subscriptionPlan.create({ data });
-      } else if (!sameFeatures(existing.tenantFeatures, data.tenantFeatures as string[])) {
-        await prisma.subscriptionPlan.update({
-          where: { slug: data.slug },
-          data: { tenantFeatures: data.tenantFeatures as string[] },
+        await prisma.subscriptionPlan.create({
+          data: { ...data, tenantFeatures: [...code], seededFeatures: [...code] },
         });
+        continue;
       }
+      const next = mergeSeededPlanFeatures(existing, code);
+      if (next) await prisma.subscriptionPlan.update({ where: { slug: data.slug }, data: next });
     }
     console.info(`[bootstrap] planes OK: ${PLANS.map((p) => p.slug).join(', ')}`);
 

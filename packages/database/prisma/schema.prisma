@@ -1135,8 +1135,13 @@ model SubscriptionPlan {
   /// interno «Trasteros de más» (plan Basic). null = cuota fija.
   includedUnits       Int?     @map("included_units")
   features            Json     @default("{}")
+  /// Descripción corta (panel del tenant y tarjeta de la web).
+  description         String?
   /// Features premium gateadas por este plan (editable desde /admin/plans).
   tenantFeatures      String[] @map("tenant_features")
+  /// Funciones del código que el arranque ya sembró en este plan de serie: solo
+  /// se añaden las nuevas, una vez, sin pisar lo editado en el panel.
+  seededFeatures      String[] @default([]) @map("seeded_features")
   stripePriceId       String?  @map("stripe_price_id")
   /// Stripe Price anual (opcional): el checkout/cambio de plan lo usa cuando
   /// el tenant elige facturación anual.
