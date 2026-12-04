@@ -6,6 +6,7 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import {
   computeChargeSeries,
@@ -605,6 +606,8 @@ export class BillingSaasService {
 
     // Sin razón social, NIF válido y domicilio, la factura saldría sin ellos.
     await assertTenantFiscalData(this.admin, args.tenantId);
+    // Antes de la primera llamada a Stripe.
+    this.assertStripeAvailable();
 
     // Obtener o crear el Stripe Customer.
     const stripeCustomerId = await this.getOrCreateStripeCustomer({
@@ -715,6 +718,7 @@ export class BillingSaasService {
         message: 'El tenant todavia no esta vinculado a Stripe. Inicia primero un checkout.',
       });
     }
+    this.assertStripeAvailable();
 
     let session: BillingPortalSession;
     try {
@@ -1459,6 +1463,19 @@ export class BillingSaasService {
 
   private stripeConfigured(): boolean {
     return this.stripeGateway.isConfigured();
+  }
+
+  /**
+   * Sin Stripe configurado, el pago con tarjeta de la suscripción no está
+   * disponible (antes el Checkout llamaba a Stripe con la clave de relleno y
+   * respondía 500).
+   */
+  private assertStripeAvailable(): void {
+    if (this.stripeConfigured()) return;
+    throw new ServiceUnavailableException({
+      code: 'payments_not_configured',
+      message: 'El pago con tarjeta no está disponible ahora. Escríbenos desde Soporte.',
+    });
   }
 
   /**

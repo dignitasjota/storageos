@@ -107,6 +107,13 @@ export class PlatformCouponsService {
   }
 
   async create(input: CreatePlatformCouponInput): Promise<PlatformCouponDto> {
+    // Un cupón que nace caducado no se podría canjear nunca.
+    if (input.validUntil && new Date(input.validUntil).getTime() < Date.now()) {
+      throw new BadRequestException({
+        code: 'coupon_dates_invalid',
+        message: 'La fecha de caducidad ya ha pasado.',
+      });
+    }
     const existing = await this.admin.platformCoupon.findUnique({ where: { code: input.code } });
     if (existing) throw codeTaken();
     let row: PlatformCoupon;
