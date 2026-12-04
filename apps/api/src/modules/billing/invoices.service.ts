@@ -2816,6 +2816,12 @@ export class InvoicesService {
         where: { invoiceId: args.invoiceId, status: 'scheduled' },
         data: { status: 'cancelled' },
       });
+      // La factura del histórico de la que salía deja de estar enlazada: el lote
+      // del histórico se puede deshacer y, si sigue pendiente, volver a crearlo.
+      await tx.legacyInvoice.updateMany({
+        where: { balanceInvoiceId: args.invoiceId },
+        data: { balanceInvoiceId: null },
+      });
       const paid = Number(fresh.amountPaid);
       const now = new Date();
       return tx.invoice.update({

@@ -17,6 +17,8 @@ export * from './parse';
 const legacyImportOptions = {
   /** Programa de origen; si falta, el de la columna del fichero o «Sistema anterior». */
   sourceSystem: z.string().trim().min(1).max(60).optional(),
+  /** El mismo «Programa de origen» con el nombre que usa el asistente (`sourceSystem` manda). */
+  source: z.string().trim().min(1).max(60).optional(),
   /** Nombre del fichero, para reconocer el lote después. */
   fileName: z.string().trim().max(200).optional(),
 };
@@ -24,12 +26,35 @@ const legacyImportOptions = {
 export const LegacyInvoicesImportPreviewSchema = ImportPreviewSchema.extend(legacyImportOptions);
 export type LegacyInvoicesImportPreviewInput = z.infer<typeof LegacyInvoicesImportPreviewSchema>;
 
-export const LegacyInvoicesImportCommitSchema = ImportCommitSchema.extend(legacyImportOptions);
+export const LegacyInvoicesImportCommitSchema = ImportCommitSchema.extend({
+  ...legacyImportOptions,
+  /**
+   * Crear también el saldo anterior (deuda que se cobra aquí) de cada factura
+   * pendiente que entre en el lote.
+   */
+  createBalances: z.boolean().optional(),
+});
 export type LegacyInvoicesImportCommitInput = z.infer<typeof LegacyInvoicesImportCommitSchema>;
+
+/** Saldos anteriores creados a partir de las facturas pendientes de un lote. */
+export interface LegacyInvoiceBalancesResultDto {
+  /** Saldos nuevos. */
+  created: number;
+  /** Pendientes que ya tenían su saldo (importado aparte) y se han enlazado. */
+  linked: number;
+  /** Pendientes que no se han podido convertir (con el motivo). */
+  failed: { number: string; message: string }[];
+  /** Lote de saldos donde quedan (se deshace en «Saldos del sistema anterior»). */
+  importId: string | null;
+  /** Suma de lo pendiente de los saldos nuevos. */
+  total: number;
+}
 
 /** Resultado de importar: el de siempre más el lote creado (null si no entró nada). */
 export interface LegacyInvoicesImportCommitDto extends ImportCommitDto {
   batchId: string | null;
+  /** Solo con `createBalances`. */
+  balances?: LegacyInvoiceBalancesResultDto | null;
 }
 
 export interface LegacyInvoiceDto {

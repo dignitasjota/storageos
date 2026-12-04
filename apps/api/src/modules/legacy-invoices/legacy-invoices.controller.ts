@@ -6,6 +6,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   Req,
   UnauthorizedException,
   UseGuards,
@@ -14,6 +15,9 @@ import {
   type CustomerLegacyInvoicesDto,
   type ImportFormat,
   type ImportPreviewDto,
+  type ImportTemplateDto,
+  ImportTemplateQuerySchema,
+  type LegacyInvoiceBalancesResultDto,
   type LegacyInvoiceBatchDto,
   LegacyInvoicesImportCommitSchema,
   type LegacyInvoicesImportCommitDto,
@@ -53,11 +57,19 @@ function extractMeta(req: Request): RequestMeta {
 /** Importador «Histórico de facturación» (mismas rutas que el resto de importadores). */
 @Controller('imports/legacy-invoices')
 export class LegacyInvoicesImportController {
-  constructor(private readonly importer: LegacyInvoicesImportService) {}
+  constructor(
+    private readonly importer: LegacyInvoicesImportService,
+    private readonly legacy: LegacyInvoicesService,
+  ) {}
 
+  /** Plantilla en CSV y, con `?format=xlsx`, también en Excel. */
   @Get('template')
-  template(): { csv: string } {
-    return { csv: this.importer.template() };
+  async template(@Query('format') format?: string): Promise<ImportTemplateDto> {
+    const parsed = ImportTemplateQuerySchema.safeParse({ format: format ?? undefined });
+    const csv = this.importer.template();
+    return parsed.success && parsed.data.format === 'xlsx'
+      ? { csv, xlsx: await this.importer.templateXlsx() }
+      : { csv };
   }
 
   @RequirePermission('imports:manage')
@@ -68,7 +80,10 @@ export class LegacyInvoicesImportController {
   ): Promise<ImportPreviewDto> {
     assertWholeBusiness(user.facilityScope);
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.importer.preview(user.tenantId, csv, { sourceSystem: body.sourceSystem });
+    return this.importer.preview(user.tenantId, csv, {
+      sourceSystem: body.sourceSystem ?? body.source,
+      columnMap: body.columnMap ?? null,
+    });
   }
 
   @RequirePermission('imports:manage')
@@ -80,15 +95,29 @@ export class LegacyInvoicesImportController {
   ): Promise<LegacyInvoicesImportCommitDto> {
     assertWholeBusiness(user.facilityScope);
     const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
-    return this.importer.commit({
+    const meta = extractMeta(req);
+    const result = await this.importer.commit({
       tenantId: user.tenantId,
       userId: user.sub,
       csv,
       onDuplicate: body.onDuplicate,
-      sourceSystem: body.sourceSystem,
+      sourceSystem: body.sourceSystem ?? body.source,
       fileName: body.fileName,
-      meta: extractMeta(req),
+      columnMap: body.columnMap ?? null,
+      meta,
     });
+    if (!body.createBalances || !result.batchId) return result;
+    // Crear el saldo de las pendientes también es cobrar deuda: hace falta invoices:manage.
+    if (!user.permissions?.includes('invoices:manage')) {
+      return { ...result, balances: null };
+    }
+    const balances = await this.legacy.createBalancesForBatch({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      batchId: result.batchId,
+      meta,
+    });
+    return { ...result, balances };
   }
 }
 
@@ -113,6 +142,23 @@ export class LegacyInvoicesController {
   ): Promise<LegacyPendingInvoiceDto[]> {
     assertWholeBusiness(user.facilityScope);
     return this.legacy.pendingInBatch(user.tenantId, id);
+  }
+
+  /** Crea el saldo anterior de las facturas pendientes del lote que aún no lo tengan. */
+  @RequirePermission('imports:manage', 'invoices:manage')
+  @Post('batches/:id/balances')
+  async createBalances(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ): Promise<LegacyInvoiceBalancesResultDto> {
+    assertWholeBusiness(user.facilityScope);
+    return this.legacy.createBalancesForBatch({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      batchId: id,
+      meta: extractMeta(req),
+    });
   }
 
   @RequirePermission('imports:manage')

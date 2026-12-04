@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 
 import { AuthModule } from '../auth/auth.module';
+import { BillingModule } from '../billing/billing.module';
+import { ImportColumnMappingsService } from '../imports/import-column-mappings.service';
 import { PortalModule } from '../portal/portal.module';
 
 import { LegacyInvoicesImportService } from './legacy-invoices-import.service';
@@ -18,14 +20,14 @@ import { LegacyInvoicesService } from './legacy-invoices.service';
  * los saldos anteriores recorran las pendientes de un lote y las enlacen.
  */
 @Module({
-  imports: [AuthModule, PortalModule],
+  imports: [AuthModule, BillingModule, PortalModule],
   controllers: [
     LegacyInvoicesImportController,
     LegacyInvoicesController,
     CustomerLegacyInvoicesController,
     PortalLegacyInvoicesController,
   ],
-  providers: [LegacyInvoicesService, LegacyInvoicesImportService],
+  providers: [LegacyInvoicesService, LegacyInvoicesImportService, ImportColumnMappingsService],
   exports: [LegacyInvoicesService],
 })
 export class LegacyInvoicesModule {}

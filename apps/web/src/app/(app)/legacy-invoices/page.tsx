@@ -1,6 +1,6 @@
 'use client';
 
-import { History, Loader2, Trash2, Upload } from 'lucide-react';
+import { FilePlus2, History, Loader2, Trash2, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 
@@ -23,7 +23,11 @@ import {
 import { ApiError } from '@/lib/auth/api';
 import { useCompanyWide, useHasPermission } from '@/lib/auth/hooks';
 import { formatDate, formatDateTime, formatEur } from '@/lib/format';
-import { useLegacyInvoiceBatches, useUndoLegacyInvoiceBatch } from '@/lib/legacy-invoices/hooks';
+import {
+  useCreateLegacyBatchBalances,
+  useLegacyInvoiceBatches,
+  useUndoLegacyInvoiceBatch,
+} from '@/lib/legacy-invoices/hooks';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -42,7 +46,32 @@ export default function LegacyInvoicesPage() {
   const batches = useLegacyInvoiceBatches(companyWide);
   const undo = useUndoLegacyInvoiceBatch();
   const canUndo = useHasPermission('imports:manage');
+  const canCharge = useHasPermission('invoices:manage');
+  const createBalances = useCreateLegacyBatchBalances();
   const ask = useConfirm();
+
+  /** Pendientes del lote que aún no tienen su saldo. */
+  const withoutBalance = (b: LegacyInvoiceBatchDto) =>
+    Math.max(0, b.pendingCount - b.withBalanceCount);
+
+  async function doCreateBalances(b: LegacyInvoiceBatchDto) {
+    const n = withoutBalance(b);
+    const ok = await ask({
+      title: '¿Crear los saldos pendientes?',
+      description: `Las ${plural(n, 'factura pendiente', 'facturas pendientes')} de esta importación sin saldo pasan a ser deuda que se cobra aquí (Deudores, remesas, área de clientes), sin recordatorios automáticos. Si alguna ya tiene su saldo importado aparte, solo se enlaza.`,
+      confirmLabel: 'Crear saldos',
+    });
+    if (!ok) return;
+    try {
+      const res = await createBalances.mutateAsync(b.id);
+      const parts = [`${plural(res.created, 'saldo creado', 'saldos creados')}`];
+      if (res.linked > 0) parts.push(`${res.linked} enlazados`);
+      if (res.failed.length > 0) parts.push(`${res.failed.length} sin crear`);
+      toast.success(parts.join(' · '));
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se han podido crear.');
+    }
+  }
 
   async function doUndo(b: LegacyInvoiceBatchDto) {
     const ok = await ask({
@@ -139,7 +168,17 @@ export default function LegacyInvoicesPage() {
                     </TableCell>
                     <TableCell className="text-sm">{period(b)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatEur(b.total)}</TableCell>
-                    <TableCell className="text-right">
+                    <TableCell className="space-x-1 text-right">
+                      {canUndo && canCharge && withoutBalance(b) > 0 && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={createBalances.isPending}
+                          onClick={() => void doCreateBalances(b)}
+                        >
+                          <FilePlus2 className="mr-1 h-4 w-4" /> Crear saldos
+                        </Button>
+                      )}
                       {canUndo && (
                         <Button
                           variant="ghost"
@@ -173,6 +212,17 @@ export default function LegacyInvoicesPage() {
                   {plural(b.customerCount, 'inquilino', 'inquilinos')}
                 </p>
                 <p className="text-muted-foreground">{period(b)}</p>
+                {canUndo && canCharge && withoutBalance(b) > 0 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="mr-2"
+                    disabled={createBalances.isPending}
+                    onClick={() => void doCreateBalances(b)}
+                  >
+                    <FilePlus2 className="mr-1 h-4 w-4" /> Crear saldos
+                  </Button>
+                )}
                 {canUndo && (
                   <Button
                     variant="outline"

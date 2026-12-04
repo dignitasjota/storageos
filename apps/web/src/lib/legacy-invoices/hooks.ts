@@ -4,6 +4,7 @@ import { apiFetch } from '../auth/api';
 
 import type {
   CustomerLegacyInvoicesDto,
+  LegacyInvoiceBalancesResultDto,
   LegacyInvoiceBatchDto,
   UndoLegacyInvoiceBatchResultDto,
 } from '@storageos/shared';
@@ -36,6 +37,21 @@ export function useUndoLegacyInvoiceBatch() {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['legacy-invoices'] });
+    },
+  });
+}
+
+/** Crea el saldo pendiente de las facturas pendientes de un lote que aún no lo tengan. */
+export function useCreateLegacyBatchBalances() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (batchId: string) =>
+      apiFetch<LegacyInvoiceBalancesResultDto>(`/legacy-invoices/batches/${batchId}/balances`, {
+        method: 'POST',
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['legacy-invoices'] });
+      void qc.invalidateQueries({ queryKey: ['invoices'] });
     },
   });
 }

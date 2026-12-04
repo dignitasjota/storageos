@@ -1,6 +1,9 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Prisma as PrismaNs } from '@storageos/database';
 import {
   type CustomerLegacyInvoicesDto,
+  LEGACY_DEFAULT_CONCEPT,
+  type LegacyInvoiceBalancesResultDto,
   type LegacyInvoiceBatchDto,
   type LegacyInvoiceDto,
   type LegacyInvoiceStatus,
@@ -10,7 +13,9 @@ import {
   legacyPendingAmount,
 } from '@storageos/shared';
 
+import { toCents } from '../../common/money';
 import { AuditService } from '../auth/audit.service';
+import { InvoicesService } from '../billing/invoices.service';
 import { PrismaService } from '../database/prisma.service';
 
 import type { RequestMeta } from '../auth/auth.service';
@@ -49,9 +54,12 @@ type LegacyInvoiceRow = Prisma.LegacyInvoiceGetPayload<{ include: typeof INVOICE
  */
 @Injectable()
 export class LegacyInvoicesService {
+  private readonly logger = new Logger(LegacyInvoicesService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly invoices: InvoicesService,
   ) {}
 
   toDto(row: LegacyInvoiceRow): LegacyInvoiceDto {
@@ -115,7 +123,8 @@ export class LegacyInvoicesService {
     const rows = await this.prisma.withTenant(
       (tx) =>
         tx.legacyInvoice.findMany({
-          where: { customerId },
+          // Las anuladas no se enseñan al inquilino (no le dicen nada útil).
+          where: { customerId, status: { not: 'cancelled' } },
           orderBy: [{ issueDate: 'desc' }, { number: 'desc' }],
         }),
       tenantId,
@@ -302,5 +311,155 @@ export class LegacyInvoicesService {
       data: { balanceInvoiceId },
     });
     return res.count === 1;
+  }
+
+  /**
+   * Crea el saldo anterior (deuda que se cobra aquí) de cada factura pendiente
+   * de un lote del histórico que aún no lo tenga, y las enlaza. Todos van a un
+   * lote de saldos nuevo («Saldos del sistema anterior»), que se puede deshacer
+   * como cualquier otra importación de saldos. Si la factura ya tenía su saldo
+   * (importado aparte con el mismo número), solo se enlaza.
+   */
+  async createBalancesForBatch(args: {
+    tenantId: string;
+    userId: string;
+    batchId: string;
+    meta?: RequestMeta;
+  }): Promise<LegacyInvoiceBalancesResultDto> {
+    const batch = await this.prisma.withTenant(
+      (tx) =>
+        tx.legacyInvoiceBatch.findFirst({
+          where: { id: args.batchId },
+          select: { id: true, sourceSystem: true },
+        }),
+      args.tenantId,
+    );
+    if (!batch) {
+      throw new NotFoundException({
+        code: 'legacy_batch_not_found',
+        message: 'Esa importación no existe o ya se ha deshecho.',
+      });
+    }
+    const pending = await this.pendingInBatch(args.tenantId, args.batchId);
+    const result: LegacyInvoiceBalancesResultDto = {
+      created: 0,
+      linked: 0,
+      failed: [],
+      importId: null,
+      total: 0,
+    };
+    if (pending.length === 0) return result;
+
+    const lot = await this.prisma.withTenant(
+      (tx) =>
+        tx.legacyBalanceImport.create({
+          data: {
+            tenantId: args.tenantId,
+            createdByUserId: args.userId,
+            source: batch.sourceSystem,
+          },
+          select: { id: true },
+        }),
+      args.tenantId,
+    );
+    const contracts = await this.prisma.withTenant(
+      (tx) =>
+        tx.contract.findMany({
+          where: { id: { in: pending.map((p) => p.contractId).filter((x): x is string => !!x) } },
+          select: { id: true, unit: { select: { facilityId: true } } },
+        }),
+      args.tenantId,
+    );
+    const facilityOf = new Map(contracts.map((c) => [c.id, c.unit?.facilityId ?? null]));
+    let totalCents = 0;
+    for (const p of pending) {
+      try {
+        const issue = new Date(`${p.issueDate}T00:00:00Z`);
+        const created = await this.invoices.createLegacyBalance({
+          tenantId: args.tenantId,
+          userId: args.userId,
+          customerId: p.customerId,
+          contractId: p.contractId,
+          facilityId: p.contractId ? (facilityOf.get(p.contractId) ?? null) : null,
+          legacyNumber: p.number,
+          legacyIssueDate: issue,
+          // Sin vencimiento: ya se debía (vence el día de la factura).
+          dueDate: p.dueDate ? new Date(`${p.dueDate}T00:00:00Z`) : issue,
+          concept: (p.concept || LEGACY_DEFAULT_CONCEPT).slice(0, 300),
+          amount: p.pendingAmount,
+          source: p.sourceSystem,
+          importId: lot.id,
+        });
+        await this.prisma.withTenant(
+          (tx) => this.linkBalanceInTx(tx, p.id, created.id),
+          args.tenantId,
+        );
+        result.created++;
+        totalCents += toCents(p.pendingAmount);
+      } catch (err) {
+        // El número ya tiene su saldo (importado aparte): se enlaza con él.
+        if (err instanceof PrismaNs.PrismaClientKnownRequestError && err.code === 'P2002') {
+          const linked = await this.prisma.withTenant(async (tx) => {
+            const existing = await tx.invoice.findFirst({
+              where: {
+                kind: 'legacy_balance',
+                legacyNumber: p.number,
+                status: { not: 'cancelled' },
+                deletedAt: null,
+              },
+              select: { id: true, customerId: true },
+            });
+            if (!existing || existing.customerId !== p.customerId) return false;
+            return this.linkBalanceInTx(tx, p.id, existing.id);
+          }, args.tenantId);
+          if (linked) {
+            result.linked++;
+            continue;
+          }
+          result.failed.push({
+            number: p.number,
+            message: 'Ya hay un saldo con ese número de factura de otro inquilino',
+          });
+          continue;
+        }
+        const message = err instanceof Error ? err.message : 'Error al crear el saldo';
+        this.logger.warn(`[legacy-invoices] saldo de ${p.number}: ${message}`);
+        result.failed.push({ number: p.number, message });
+      }
+    }
+    if (result.created === 0) {
+      await this.prisma.withTenant(
+        (tx) => tx.legacyBalanceImport.delete({ where: { id: lot.id } }),
+        args.tenantId,
+      );
+    } else {
+      result.importId = lot.id;
+      result.total = totalCents / 100;
+      await this.prisma.withTenant(
+        (tx) =>
+          tx.legacyBalanceImport.update({
+            where: { id: lot.id },
+            data: { debtsCount: result.created, debtsTotal: result.total },
+          }),
+        args.tenantId,
+      );
+    }
+    await this.audit.write({
+      tenantId: args.tenantId,
+      userId: args.userId,
+      action: 'legacy_invoices.balances_created',
+      entityType: 'LegacyInvoiceBatch',
+      entityId: args.batchId,
+      changes: {
+        created: result.created,
+        linked: result.linked,
+        failed: result.failed.length,
+        total: result.total,
+        importId: result.importId,
+      },
+      ipAddress: args.meta?.ipAddress ?? null,
+      userAgent: args.meta?.userAgent ?? null,
+    });
+    return result;
   }
 }
