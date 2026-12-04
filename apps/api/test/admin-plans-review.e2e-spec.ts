@@ -182,7 +182,7 @@ describe('Planes: arreglos de la revisión (e2e)', () => {
       .set(auth)
       .send({ priceYearly: 0 });
     expect(noYearly.status).toBe(409);
-    expect(noYearly.body.code).toBe('plan_yearly_in_use');
+    expect(noYearly.body.code).toBe('plan_has_yearly_accounts');
     expect(noYearly.body.details.tenants).toHaveLength(1);
 
     // El registro de acciones guarda lo que cambió, con el valor de antes.

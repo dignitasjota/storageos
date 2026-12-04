@@ -344,9 +344,12 @@ export class SubscriptionPlansService {
       tenantFeatures: input.tenantFeatures ?? normalizePlanFeatures(existing.tenantFeatures),
     };
     await this.assertCoherent(next, existing);
-    if (next.priceYearly <= 0 && Number(existing.priceYearly) > 0) {
-      await this.assertNoYearlyAccounts(existing.id);
-    }
+    // Sin precio anual (o con cuota por trastero) no hay ciclo anual: al
+    // quitárselo a un plan, sus cuentas anuales tienen que pasar antes a mensual.
+    const dropsYearly =
+      (next.priceYearly <= 0 && Number(existing.priceYearly) > 0) ||
+      (next.includedUnits != null && existing.includedUnits == null);
+    if (dropsYearly) await this.assertNoYearlyAccounts(existing.id);
     // Solo se comprueba el Price que cambia (o cuyo precio cambia): un Price
     // antiguo descuadrado no bloquea editar otra cosa del plan.
     await this.assertStripePrices(
@@ -622,7 +625,7 @@ export class SubscriptionPlansService {
     if (rows.length === 0) return;
     const names = rows.map((r) => r.tenant.name);
     throw new ConflictException({
-      code: 'plan_yearly_in_use',
+      code: 'plan_has_yearly_accounts',
       message: `${rows.length === 1 ? 'Una cuenta paga' : `${rows.length} cuentas pagan`} este plan por años: pásalas antes a mensual (${names.slice(0, 5).join(', ')}${names.length > 5 ? '…' : ''}).`,
       details: { tenants: rows.map((r) => ({ id: r.tenant.id, name: r.tenant.name })) },
     });
