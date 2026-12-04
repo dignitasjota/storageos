@@ -364,10 +364,15 @@ export class BillingSaasService {
       plan.includedUnits != null
         ? extraUnitsFor(await billableUnits(this.admin, tenantId), plan.includedUnits)
         : 0;
+    const frozen = await this.admin.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { extraUnitPrice: true },
+    });
     const stripeCouponId = await this.coupons.stripeCouponForSubscription(coupon, {
       cycle: yearly ? 'yearly' : 'monthly',
       plan,
       extraUnits,
+      extraUnitPrice: frozen?.extraUnitPrice != null ? Number(frozen.extraUnitPrice) : null,
     });
     if (!stripeCouponId) {
       throw new BadRequestException({
@@ -1939,7 +1944,8 @@ export class BillingSaasService {
           extraUnits: units
             ? {
                 quantity: units.quantity,
-                unitPrice: Number(units.priceMonthly),
+                // Al precio congelado en la suscripción (decisión 14).
+                unitPrice: Number(pre.extraUnitPrice ?? units.priceMonthly),
                 name: units.addon.name,
               }
             : null,
@@ -1953,6 +1959,14 @@ export class BillingSaasService {
         },
         Math.max(1, Math.floor(args.durationMonths / perCuota)),
       );
+      // Ya no le quedan meses (p. ej. «un solo uso» ya gastado): mejor avisar
+      // que registrar el pago a precio completo creyendo que lleva descuento.
+      if (series.couponMonthsUsed === 0) {
+        throw new BadRequestException({
+          code: 'coupon_already_used',
+          message: 'Este tenant ya ha gastado los meses de descuento de este cupón.',
+        });
+      }
       discount = Math.min(series.discount, round2(args.amount));
       amount = Math.max(0, round2(args.amount - discount));
     }

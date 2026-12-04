@@ -37,8 +37,9 @@ class CreatePlatformCouponDto extends createZodDto(CreatePlatformCouponSchema) {
 class UpdatePlatformCouponDto extends createZodDto(UpdatePlatformCouponSchema) {}
 
 /**
- * Gestión de cupones de plataforma (super admin). Palanca de conversión: un
- * descuento aplicable al cobro manual de la suscripción SaaS de un tenant.
+ * Gestión de cupones de plataforma (super admin). Un cupón se asigna a la
+ * suscripción del tenant y descuenta la cuota del plan por cualquier vía de
+ * cobro (Stripe, remesa SEPA, Redsys, pago a mano).
  */
 @Public()
 @UseGuards(AdminGuard)
@@ -89,7 +90,17 @@ export class PlatformCouponsController {
     @Body() input: UpdatePlatformCouponDto,
     @Req() req: Request,
   ): Promise<PlatformCouponDto> {
+    const before = (await this.coupons.list()).find((c) => c.id === id);
     const coupon = await this.coupons.update(id, input);
+    // Solo lo que ha cambiado, con su valor anterior.
+    const changes: Record<string, { from: unknown; to: unknown }> = {};
+    if (before) {
+      for (const key of Object.keys(input) as (keyof typeof input)[]) {
+        const from = before[key as keyof PlatformCouponDto];
+        const to = coupon[key as keyof PlatformCouponDto];
+        if (JSON.stringify(from) !== JSON.stringify(to)) changes[key] = { from, to };
+      }
+    }
     await this.audit.record({
       superAdminId: admin.sub,
       action: 'admin.coupon.updated',
@@ -97,7 +108,29 @@ export class PlatformCouponsController {
       targetId: coupon.id,
       ipAddress: req.ip ?? null,
       userAgent: req.header('user-agent') ?? null,
-      changes: { ...input },
+      changes: { code: coupon.code, ...changes },
+    });
+    return coupon;
+  }
+
+  /** Vuelve a crear el cupón en Stripe (tras cambiar los planes, sus Price o el IVA). */
+  @RequireSuperadmin()
+  @Post(':id/stripe-resync')
+  @HttpCode(HttpStatus.OK)
+  async resyncStripe(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() req: Request,
+  ): Promise<PlatformCouponDto> {
+    const coupon = await this.coupons.resyncStripe(id);
+    await this.audit.record({
+      superAdminId: admin.sub,
+      action: 'admin.coupon.stripe_resynced',
+      targetType: 'platform_coupon',
+      targetId: coupon.id,
+      ipAddress: req.ip ?? null,
+      userAgent: req.header('user-agent') ?? null,
+      changes: { code: coupon.code, stripeReady: coupon.stripeReady },
     });
     return coupon;
   }
@@ -116,7 +149,7 @@ export class PlatformCouponsController {
     @Param('id', new ParseUUIDPipe()) id: string,
     @Req() req: Request,
   ): Promise<void> {
-    await this.coupons.remove(id);
+    const removed = await this.coupons.remove(id);
     await this.audit.record({
       superAdminId: admin.sub,
       action: 'admin.coupon.deleted',
@@ -124,6 +157,7 @@ export class PlatformCouponsController {
       targetId: id,
       ipAddress: req.ip ?? null,
       userAgent: req.header('user-agent') ?? null,
+      changes: { code: removed.code },
     });
   }
 }

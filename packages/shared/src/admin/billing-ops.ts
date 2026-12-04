@@ -153,6 +153,21 @@ export interface AdminTenantAccountDto {
   sepaInProgress: boolean;
   /** Promesa de pago vigente (no se le reclama hasta su día). */
   promise?: AdminPaymentPromiseDto | null;
+  /**
+   * Cupón asignado a la suscripción: descuenta la cuota del plan por cualquier
+   * vía. Lo conserva aunque se desactive o caduque; el super admin lo quita.
+   */
+  coupon?: {
+    code: string;
+    discountType: 'percentage' | 'fixed';
+    discountValue: number;
+    /** Meses de descuento (null = siempre). */
+    months: number | null;
+    /** Hasta cuándo descuenta (null = siempre o aún no ha empezado). */
+    endsAt: string | null;
+    /** Ya no descuenta (se le acabaron los meses o no vale para su plan). */
+    finished: boolean;
+  } | null;
   history: AdminAccountEventDto[];
 }
 
