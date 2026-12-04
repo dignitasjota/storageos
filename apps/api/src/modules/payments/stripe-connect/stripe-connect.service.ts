@@ -20,11 +20,7 @@ export type StripeCardContext =
   | { mode: 'connect'; accountId: string; applicationFeePct: number }
   | { mode: 'platform' };
 
-/** Comisión de la plataforma en céntimos (redondeo al céntimo). */
-export function applicationFeeCents(amountCents: number, pct: number): number {
-  if (pct <= 0) return 0;
-  return Math.round((amountCents * pct) / 100);
-}
+export { applicationFeeCents } from './application-fee';
 
 /** Pantalla del panel a la que vuelve el tenant desde el registro de Stripe. */
 const SETTINGS_PATH = '/settings/payments';

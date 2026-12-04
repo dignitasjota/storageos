@@ -152,17 +152,51 @@ export class StripeGateway extends PaymentGateway {
         payment_intent: args.gatewayPaymentId,
         amount: args.amountCents,
         ...(args.reason ? { reason: 'requested_by_customer' } : {}),
-        // Stripe Connect: al devolver el cobro la plataforma devuelve también su
-        // comisión (proporcional).
-        ...(args.stripeAccount ? { refund_application_fee: true } : {}),
+        // Stripe Connect: la comisión no se devuelve con `refund_application_fee`
+        // (sería en proporción al cargo entero, fianza incluida) sino aparte,
+        // por el importe exacto que corresponde a lo devuelto.
+        ...(args.stripeAccount ? { refund_application_fee: false } : {}),
       },
       requestOptions(args.stripeAccount, args.idempotencyKey),
     );
-    return {
-      gatewayRefundId: r.id,
-      status:
-        r.status === 'succeeded' ? 'succeeded' : r.status === 'pending' ? 'processing' : 'failed',
-    };
+    const status: RefundResult['status'] =
+      r.status === 'succeeded' ? 'succeeded' : r.status === 'pending' ? 'processing' : 'failed';
+    const feeCents = args.applicationFeeRefundCents ?? 0;
+    if (!args.stripeAccount || feeCents <= 0 || status === 'failed') {
+      return { gatewayRefundId: r.id, status, applicationFeeRefundedCents: 0 };
+    }
+    try {
+      // La comisión es un objeto de la plataforma ligado al cargo de la cuenta
+      // conectada: se busca desde el cobro y se devuelve en la plataforma.
+      const intent = await this.stripe.paymentIntents.retrieve(
+        args.gatewayPaymentId,
+        { expand: ['latest_charge'] },
+        { stripeAccount: args.stripeAccount },
+      );
+      const charge = intent.latest_charge;
+      const fee =
+        charge && typeof charge === 'object'
+          ? typeof charge.application_fee === 'string'
+            ? charge.application_fee
+            : (charge.application_fee?.id ?? null)
+          : null;
+      if (!fee) {
+        return { gatewayRefundId: r.id, status, applicationFeeRefundedCents: 0 };
+      }
+      const feeRefund = await this.stripe.applicationFees.createRefund(
+        fee,
+        { amount: feeCents },
+        args.idempotencyKey ? { idempotencyKey: `${args.idempotencyKey}-fee` } : undefined,
+      );
+      return { gatewayRefundId: r.id, status, applicationFeeRefundedCents: feeRefund.amount };
+    } catch {
+      return {
+        gatewayRefundId: r.id,
+        status,
+        applicationFeeRefundedCents: 0,
+        applicationFeeRefundFailed: true,
+      };
+    }
   }
 
   async getPaymentMethodDetails(

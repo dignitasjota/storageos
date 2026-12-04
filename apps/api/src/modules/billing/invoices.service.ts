@@ -66,6 +66,7 @@ import {
   type InvoicePaymentRevertedPayload,
   type InvoiceRefundedPayload,
   type PaymentDisputeWonPayload,
+  type PlatformFeeRefundFailedPayload,
   type InvoiceVoidedPayload,
   type InvoiceRemindersEnabledPayload,
 } from '../automations/domain-events';
@@ -75,6 +76,7 @@ import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
 import { GoCardlessChargeService } from '../payments/gocardless/gocardless-charge.service';
 import { PAYMENT_GATEWAY, type PaymentGateway } from '../payments/payment-gateway.interface';
+import { applicationFeeRefundCents } from '../payments/stripe-connect/application-fee';
 import { markSepaItemReturned } from '../sepa/sepa-items';
 
 import { InvoiceSeriesService } from './invoice-series.service';
@@ -4352,6 +4354,18 @@ export class InvoicesService {
           // Misma clave para el mismo reembolso del mismo pago (lo ya devuelto +
           // este importe): un reintento idéntico no crea un segundo reembolso.
           const idempotencyKey = `refund-${gatewayPayment.id}-${toCents(newPaymentRefunded)}`;
+          // Stripe Connect: comisión de la plataforma que vuelve con este
+          // reembolso, en proporción a lo devuelto de ESTE documento (la fianza
+          // que iba en el mismo cargo no lleva comisión: no devuelve nada).
+          const feeRefundCents =
+            gatewayPayment.gateway === 'stripe' && gatewayPayment.stripeAccountId
+              ? applicationFeeRefundCents({
+                  feeCents: toCents(gatewayPayment.applicationFeeAmount ?? 0),
+                  feeRefundedCents: toCents(gatewayPayment.applicationFeeRefunded),
+                  amountCents: toCents(gatewayPayment.amount),
+                  refundedAfterCents: toCents(newPaymentRefunded),
+                })
+              : 0;
           // GoCardless usa su propia API (SEPA, reembolso asíncrono); el resto
           // (Stripe) va por el `PAYMENT_GATEWAY` inyectado.
           const result =
@@ -4373,7 +4387,10 @@ export class InvoicesService {
                   ...(args.input.reason ? { reason: args.input.reason } : {}),
                   // Stripe Connect: el cobro está en la cuenta del tenant.
                   ...(gatewayPayment.stripeAccountId
-                    ? { stripeAccount: gatewayPayment.stripeAccountId }
+                    ? {
+                        stripeAccount: gatewayPayment.stripeAccountId,
+                        applicationFeeRefundCents: feeRefundCents,
+                      }
                     : {}),
                 });
           if (result.status === 'failed') {
@@ -4387,11 +4404,26 @@ export class InvoicesService {
           via = 'gateway';
           refundedPaymentId = gatewayPayment.id;
           refundMethod = gatewayPayment.methodType;
+          if (result.applicationFeeRefundFailed) {
+            this.events.emit(DOMAIN_EVENTS.platform_fee_refund_failed, {
+              tenantId: args.tenantId,
+              paymentId: gatewayPayment.id,
+              invoiceId: args.invoiceId,
+              amount: feeRefundCents / 100,
+            } satisfies PlatformFeeRefundFailedPayload);
+          }
           // `payment.refundedAmount` al día: el webhook `charge.refunded`
           // sincroniza por delta contra este campo, así no se cuenta dos veces.
           await tx.payment.update({
             where: { id: gatewayPayment.id },
             data: {
+              ...(result.applicationFeeRefundedCents
+                ? {
+                    applicationFeeRefunded: {
+                      increment: result.applicationFeeRefundedCents / 100,
+                    },
+                  }
+                : {}),
               refundedAmount: newPaymentRefunded,
               refundedAt: new Date(),
               status: isAtLeast(newPaymentRefunded, gatewayPayment.amount)

@@ -94,13 +94,27 @@ export interface RefundParams {
    * reembolso en vez de devolver el dinero dos veces (doble clic, reintento).
    */
   idempotencyKey?: string;
-  /** Stripe Connect: cuenta conectada donde se hizo el cobro (devuelve también la comisión). */
+  /** Stripe Connect: cuenta conectada donde se hizo el cobro. */
   stripeAccount?: string;
+  /**
+   * Stripe Connect: comisión de la plataforma que se devuelve con este
+   * reembolso (céntimos). La calcula quien reembolsa sobre la parte del cargo
+   * que llevaba comisión: Stripe, por su cuenta, la devolvería en proporción al
+   * cargo entero (factura + fianza), y la fianza no lleva comisión.
+   */
+  applicationFeeRefundCents?: number;
 }
 
 export interface RefundResult {
   gatewayRefundId: string;
   status: 'succeeded' | 'processing' | 'failed';
+  /** Stripe Connect: comisión devuelta de verdad (céntimos). */
+  applicationFeeRefundedCents?: number;
+  /**
+   * Stripe Connect: el dinero se devolvió pero la comisión no se pudo devolver
+   * (la plataforma se la queda hasta que alguien la devuelva a mano).
+   */
+  applicationFeeRefundFailed?: boolean;
 }
 
 export interface PaymentMethodDetails {
