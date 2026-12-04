@@ -2373,6 +2373,20 @@ export function useUpdatePlan() {
   });
 }
 
+/** «Restaurar valores de serie»: las funciones del código en un plan de serie. */
+export function useRestorePlanDefaults() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      adminApiFetch<SubscriptionPlanDto>(`/subscription-plans/${id}/restore-defaults`, {
+        method: 'POST',
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'subscription-plans'] });
+    },
+  });
+}
+
 export function useDeactivatePlan() {
   const qc = useQueryClient();
   return useMutation({
@@ -3665,14 +3679,24 @@ export function useCatalogPriceHistory(kind: 'plan' | 'addon', itemId: string | 
   });
 }
 
-export function usePlanPricePreview(planId: string | null, priceMonthly: number | null) {
+/** A quién afecta un precio nuevo del plan (mensual, anual o los dos). */
+export function usePlanPricePreview(
+  planId: string | null,
+  price: { monthly: number | null; yearly: number | null } | null,
+) {
+  const monthly = price?.monthly ?? null;
+  const yearly = price?.yearly ?? null;
   return useQuery({
-    queryKey: ['admin', 'plan-price-preview', planId, priceMonthly] as const,
-    enabled: !!planId && priceMonthly != null && Number.isFinite(priceMonthly),
-    queryFn: () =>
-      adminApiFetch<PlanPricePreviewDto>(
-        `/subscription-plans/admin/${planId}/price-preview?priceMonthly=${priceMonthly}`,
-      ),
+    queryKey: ['admin', 'plan-price-preview', planId, monthly, yearly] as const,
+    enabled: !!planId && (monthly != null || yearly != null),
+    queryFn: () => {
+      const qs = new URLSearchParams();
+      if (monthly != null) qs.set('priceMonthly', String(monthly));
+      if (yearly != null) qs.set('priceYearly', String(yearly));
+      return adminApiFetch<PlanPricePreviewDto>(
+        `/subscription-plans/admin/${planId}/price-preview?${qs.toString()}`,
+      );
+    },
   });
 }
 
