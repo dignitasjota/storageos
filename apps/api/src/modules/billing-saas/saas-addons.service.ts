@@ -552,12 +552,38 @@ export class SaasAddonsService {
     addon: Parameters<SaasAddonsService['ensureStripePrice']>[0],
     quantity: number,
   ): Promise<void> {
+    const row = await this.admin.tenantSubscriptionAddon.findUnique({
+      where: { id: tenantAddonId },
+      select: { stripeSubscriptionItemId: true, priceMonthly: true },
+    });
     const priceId = await this.ensureStripePrice(addon);
     const items = await this.stripe.subscriptionItems.list({
       subscription: stripeSubscriptionId,
       limit: 100,
     });
-    const existing = items.data.find((i) => i.price.id === priceId);
+    // La línea ya enlazada, aunque lleve un Price anterior: buscarla por el
+    // Price de hoy creaba otra tras un cambio de precio y se cobraban las dos.
+    // Sin enlace, la que lleva esta fila en los metadatos o la del Checkout.
+    const linkedId = row?.stripeSubscriptionItemId ?? null;
+    const existing =
+      (linkedId ? items.data.find((i) => i.id === linkedId) : undefined) ??
+      items.data.find((i) => i.metadata?.tenantAddonId === tenantAddonId) ??
+      items.data.find((i) => i.price.id === priceId);
+    // El precio por trastero va congelado en la fila, como el de cualquier
+    // extra: la línea conserva su Price y solo cambia la cantidad. Una línea
+    // nueva lleva el precio de la fila; si ya no es el del catálogo, con su
+    // propio importe sobre el mismo producto de Stripe.
+    const frozenCents = row ? Math.round(num(row.priceMonthly) * 100) : null;
+    const catalogCents = Math.round(num(addon.priceMonthly) * 100);
+    const productId =
+      frozenCents != null && frozenCents !== catalogCents
+        ? (
+            await this.admin.subscriptionAddon.findUnique({
+              where: { id: addon.id },
+              select: { stripeProductId: true },
+            })
+          )?.stripeProductId
+        : null;
     const item = existing
       ? await this.stripe.subscriptionItems.update(existing.id, {
           quantity,
@@ -566,7 +592,16 @@ export class SaasAddonsService {
         })
       : await this.stripe.subscriptionItems.create({
           subscription: stripeSubscriptionId,
-          price: priceId,
+          ...(productId && frozenCents != null
+            ? {
+                price_data: {
+                  currency: 'eur',
+                  product: productId,
+                  unit_amount: frozenCents,
+                  recurring: { interval: 'month' },
+                },
+              }
+            : { price: priceId }),
           quantity,
           proration_behavior: 'none',
           metadata: { kind: 'addon', tenantAddonId, addonId: addon.id },
