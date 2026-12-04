@@ -370,6 +370,15 @@ export class PlatformRedsysService {
       this.admin.platformRedsysCard.findUnique({ where: { tenantId } }),
     ]);
     const cardMode = sub?.billingMode === 'redsys' && !!card;
+    // Con una bajada de plan programada (decisión M6), lo que paga desde el fin
+    // del periodo es ya del plan nuevo: se nombra ese.
+    const scheduledPlan =
+      sub?.scheduledPlanId && !sub.stripeSubscriptionId
+        ? await this.admin.subscriptionPlan.findUnique({
+            where: { id: sub.scheduledPlanId },
+            select: { name: true },
+          })
+        : null;
     const base: TenantRedsysPaymentOptionsDto = {
       available: false,
       cardEnabled: false,
@@ -380,7 +389,7 @@ export class PlatformRedsysService {
       maxMonths: 1,
       currentPeriodEnd: sub?.currentPeriodEnd.toISOString() ?? null,
       pastDue: sub?.status === 'past_due',
-      planName: sub?.plan.name ?? null,
+      planName: scheduledPlan?.name ?? sub?.plan.name ?? null,
       cardOnFileAvailable: false,
       autoCharge: false,
       // La tarjeta guardada se ve (y se puede quitar) aunque el TPV esté apagado.

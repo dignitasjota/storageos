@@ -45,6 +45,7 @@ export function useCancelScheduledPlanChange() {
     onSuccess: (data) => {
       qc.setQueryData(saasSubscriptionKey, data);
       void qc.invalidateQueries({ queryKey: ['saas-billing', 'plan-change-preview'] });
+      void qc.invalidateQueries({ queryKey: ['saas-billing', 'redsys'] });
     },
   });
 }
