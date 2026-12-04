@@ -96,6 +96,7 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'saas_billing.subscription_ended': 'Una suscripción de Stripe ha terminado',
   'saas_billing.unresolved_webhook': 'Pago de Stripe sin tenant',
   'saas_cancel.requested': 'Un tenant de pago manual pide darse de baja',
+  'saas_billing.self_plan_changed': 'Un tenant ha cambiado de plan o lo ha programado',
   'platform_billing.past_due': 'Un tenant tiene la cuota pendiente de pago',
   'platform_dunning.suspended': 'Un tenant se ha suspendido por impago',
   'platform_dunning.no_recipient': 'No hay a quién avisar de un impago',
