@@ -106,6 +106,13 @@ const ACTION_LABELS: Record<string, string> = {
 };
 
 /** Acciones que ya salen por su propio origen (no se duplican). */
+/** Lo que hace el tenant con sus extras desde su panel (registro del tenant). */
+const SELF_ADDON_LABELS: Record<string, string> = {
+  'saas_billing.addon_assigned': 'Contrata un extra desde su panel',
+  'saas_billing.addon_removed': 'Cancela un extra desde su panel',
+  'saas_billing.addon_trial_started': 'Activa la prueba gratis de un extra',
+};
+
 const SKIP_ACTIONS = new Set([
   'admin.tenant.impersonate',
   'admin.impersonation.started',
@@ -349,6 +356,36 @@ export class AdminTenantTimelineService {
                   tone: NEGATIVE_ACTIONS.has(r.action)
                     ? ('negative' as const)
                     : ('neutral' as const),
+                };
+              }),
+            )
+        : none,
+      // Lo que el propio tenant contrata, prueba o cancela desde su panel.
+      want('admin_action') && !actorId
+        ? this.admin.auditLog
+            .findMany({
+              where: {
+                tenantId,
+                occurredAt: lt,
+                action: { in: Object.keys(SELF_ADDON_LABELS) },
+              },
+              orderBy: { occurredAt: 'desc' },
+              take,
+              include: { user: { select: { fullName: true } } },
+            })
+            .then((rows) =>
+              rows.map((r) => {
+                const changes = (r.changes ?? {}) as Record<string, unknown>;
+                const name = typeof changes.addonName === 'string' ? changes.addonName : null;
+                return {
+                  id: `self_addon:${r.id}`,
+                  kind: 'admin_action' as const,
+                  at: r.occurredAt.toISOString(),
+                  title: SELF_ADDON_LABELS[r.action] ?? fallbackLabel(r.action),
+                  detail: name,
+                  actor: r.user?.fullName ?? null,
+                  link: null,
+                  tone: 'neutral' as const,
                 };
               }),
             )
