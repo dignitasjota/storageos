@@ -109,6 +109,17 @@ function addonState(a: { frozen?: boolean; cancelled?: boolean }): string {
   return a.cancelled ? ' (cancelado)' : a.frozen ? ' (suspendido)' : '';
 }
 
+/** Cómo se cobró un pago de la suscripción, en el estado de cuenta. */
+const SAAS_PROVIDER_LABEL: Record<string, string> = {
+  stripe: 'Stripe',
+  sepa: 'Domiciliación SEPA',
+  redsys: 'Tarjeta (Redsys)',
+  bank_transfer: 'Transferencia',
+  cash: 'Efectivo',
+  paypal: 'PayPal',
+  other: 'Otro',
+};
+
 @Injectable()
 export class AdminBillingOpsService {
   constructor(
@@ -355,8 +366,7 @@ export class AdminBillingOpsService {
 
     const history: AdminAccountEventDto[] = [];
     for (const p of payments) {
-      const method =
-        p.provider === 'stripe' ? 'Stripe' : p.provider === 'sepa' ? 'SEPA' : p.provider;
+      const method = SAAS_PROVIDER_LABEL[p.provider] ?? p.provider;
       // Un pago devuelto (en todo o en parte) sigue siendo un pago: se enseña
       // y, aparte, su devolución.
       const collected = ['paid', 'refunded', 'partially_refunded'].includes(p.status);
