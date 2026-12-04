@@ -1397,6 +1397,15 @@ model TenantSubscription {
   couponMonths         Int?               @map("coupon_months")
   couponStartsAt       DateTime?          @map("coupon_starts_at") @db.Timestamptz(6)
   couponAssignedAt     DateTime?          @map("coupon_assigned_at") @db.Timestamptz(6)
+  /// Bajada de plan programada al final del periodo pagado (decisión M6). Hasta
+  /// `scheduledPlanAt` conserva su plan; las cuotas desde esa fecha ya se
+  /// calculan con el plan nuevo. Cambiar `planId` por otra vía lo borra (disparador).
+  scheduledPlanId          String?   @map("scheduled_plan_id") @db.Uuid
+  scheduledBillingCycle    String?   @map("scheduled_billing_cycle")
+  scheduledPlanAt          DateTime? @map("scheduled_plan_at") @db.Timestamptz(6)
+  scheduledPlanCoupon      String?   @map("scheduled_plan_coupon")
+  scheduledPlanRequestedAt DateTime? @map("scheduled_plan_requested_at") @db.Timestamptz(6)
+  scheduledPlanByUserId    String?   @map("scheduled_plan_by_user_id") @db.Uuid
   createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 

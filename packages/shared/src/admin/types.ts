@@ -14,6 +14,7 @@ import type {
   AdminReconciliationInvoiceDto,
   AdminReconciliationPaymentDto,
 } from './metrics-insights';
+import type { ScheduledPlanChangeDto } from './price-changes';
 import type { SaasCancelRequestDto } from './saas-cancel-request';
 import type { SupportTicketWatcherDto } from './support';
 import type { EmailDnsRecordDto } from '../email-domains';
@@ -960,6 +961,8 @@ export interface TenantSubscriptionDto {
   couponApplied?: boolean;
   /** Baja pedida (solo pago manual). Null si no hay petición pendiente. */
   cancelRequest?: SaasCancelRequestDto | null;
+  /** Bajada de plan programada al final del periodo pagado (decisión M6). */
+  scheduledPlanChange?: ScheduledPlanChangeDto | null;
 }
 
 /** Respuesta de POST /settings/saas-billing/checkout y .../portal. */

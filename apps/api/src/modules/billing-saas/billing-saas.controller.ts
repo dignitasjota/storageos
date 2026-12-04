@@ -322,9 +322,27 @@ export class BillingSaasController {
   }
 
   /**
+   * Anula la bajada de plan programada al final del periodo pagado (decisión
+   * M6): se queda en el plan que tiene.
+   */
+  @Delete('change-plan/scheduled')
+  @HttpCode(HttpStatus.OK)
+  cancelScheduledPlanChange(
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+  ): Promise<TenantSubscriptionDto> {
+    return this.selfPlanChange.cancelScheduled({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      meta: extractMeta(req),
+    });
+  }
+
+  /**
    * Cambio de plan (upgrade/downgrade) o de periodicidad. Con Stripe, sobre su
    * suscripción (prorrateo de Stripe); sin Stripe (a mano, domiciliación o
-   * tarjeta guardada), inmediato y con el precio nuevo desde la siguiente cuota.
+   * tarjeta guardada), subir es inmediato (precio nuevo desde la siguiente
+   * cuota) y bajar queda programado al final del periodo pagado (decisión M6).
    */
   @Post('change-plan')
   @HttpCode(HttpStatus.OK)

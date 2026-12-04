@@ -3,6 +3,9 @@ import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
 import { CatalogPriceChangesService } from '../src/modules/billing-saas/catalog-price-changes.service';
+import { SelfPlanChangeService } from '../src/modules/billing-saas/self-plan-change.service';
+import { subscriptionDueOf } from '../src/modules/billing-saas/subscription-due.loader';
+import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
 import { StripeGateway } from '../src/modules/payments/stripe.gateway';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
@@ -243,6 +246,109 @@ describe('Catálogo y precios: mejoras de precios (e2e)', () => {
     expect(tenant.status).toBe('trial');
     expect(tenant.subscription?.status).toBe('trial');
     expect(tenant.subscription?.planId).toBe(to.id);
+  });
+
+  it('M6: bajar de plan sin Stripe se programa al final del periodo pagado, se puede anular y lo aplica la tarea diaria', async () => {
+    const from = await newPlan('m6a', { priceMonthly: 90, priceYearly: 900 });
+    const to = await newPlan('m6b', { priceMonthly: 30, priceYearly: 300 });
+    const t = await payingTenant('cmpm6', from.id);
+    const before = await db.tenantSubscription.findUniqueOrThrow({
+      where: { tenantId: t.tenantId },
+    });
+
+    const pv = await http()
+      .get(`/settings/saas-billing/change-plan/preview?planId=${to.id}`)
+      .set(t.auth)
+      .expect(200);
+    expect(pv.body.allowed).toBe(true);
+    expect(pv.body.timing).toBe('scheduled');
+    expect(pv.body.appliesAt).toBe(before.currentPeriodEnd.toISOString().slice(0, 10));
+    expect(pv.body.current.total).toBe(90);
+    expect(pv.body.next.total).toBe(30);
+
+    const res = await http()
+      .post('/settings/saas-billing/change-plan')
+      .set(t.auth)
+      .send({ planId: to.id })
+      .expect(200);
+    // Conserva su plan hasta el final del periodo pagado.
+    expect(res.body.plan.id).toBe(from.id);
+    expect(res.body.scheduledPlanChange).toMatchObject({ planId: to.id, cycle: 'monthly' });
+    // La próxima cuota (la del periodo que empieza ese día) ya es del plan nuevo.
+    const due = await subscriptionDueOf(app.get(PrismaAdminService), t.tenantId);
+    expect(due!.nextCharge!.total).toBe(30);
+    // Pedirlo otra vez: ya está programado.
+    const again = await http()
+      .get(`/settings/saas-billing/change-plan/preview?planId=${to.id}`)
+      .set(t.auth)
+      .expect(200);
+    expect(again.body.blocked.code).toBe('plan_change_already_scheduled');
+
+    // Anularlo: se queda en su plan y su cuota.
+    const undone = await http()
+      .delete('/settings/saas-billing/change-plan/scheduled')
+      .set(t.auth)
+      .expect(200);
+    expect(undone.body.scheduledPlanChange).toBeNull();
+    const due2 = await subscriptionDueOf(app.get(PrismaAdminService), t.tenantId);
+    expect(due2!.nextCharge!.total).toBe(90);
+    await http().delete('/settings/saas-billing/change-plan/scheduled').set(t.auth).expect(400);
+
+    // Programarlo de nuevo y llegar a la fecha: la tarea diaria lo aplica.
+    await http()
+      .post('/settings/saas-billing/change-plan')
+      .set(t.auth)
+      .send({ planId: to.id })
+      .expect(200);
+    await db.tenantSubscription.update({
+      where: { tenantId: t.tenantId },
+      data: { scheduledPlanAt: new Date(Date.now() - 60_000) },
+    });
+    const run = await app.get(SelfPlanChangeService).applyDue();
+    expect(run.applied).toBeGreaterThanOrEqual(1);
+    const after = await db.tenantSubscription.findUniqueOrThrow({
+      where: { tenantId: t.tenantId },
+    });
+    expect(after.planId).toBe(to.id);
+    expect(Number(after.planPriceMonthly)).toBe(30);
+    expect(after.scheduledPlanId).toBeNull();
+    const notice = await db.notification.findFirst({
+      where: { tenantId: t.tenantId, type: 'billing.plan_changed' },
+    });
+    expect(notice).not.toBeNull();
+    // Subir de plan sigue siendo inmediato.
+    const up = await http()
+      .post('/settings/saas-billing/change-plan')
+      .set(t.auth)
+      .send({ planId: from.id })
+      .expect(200);
+    expect(up.body.plan.id).toBe(from.id);
+    expect(up.body.scheduledPlanChange).toBeNull();
+  });
+
+  it('M6: un cambio programado que ya no se puede aplicar (plan desactivado) se anula y avisa', async () => {
+    const from = await newPlan('m6c', { priceMonthly: 70, priceYearly: 700 });
+    const to = await newPlan('m6d', { priceMonthly: 20, priceYearly: 200 });
+    const t = await payingTenant('cmpm6b', from.id);
+    await http()
+      .post('/settings/saas-billing/change-plan')
+      .set(t.auth)
+      .send({ planId: to.id })
+      .expect(200);
+    await db.subscriptionPlan.update({ where: { id: to.id }, data: { isActive: false } });
+    await db.tenantSubscription.update({
+      where: { tenantId: t.tenantId },
+      data: { scheduledPlanAt: new Date(Date.now() - 60_000) },
+    });
+    const run = await app.get(SelfPlanChangeService).applyDue();
+    expect(run.cancelled).toBeGreaterThanOrEqual(1);
+    const sub = await db.tenantSubscription.findUniqueOrThrow({ where: { tenantId: t.tenantId } });
+    expect(sub.planId).toBe(from.id);
+    expect(sub.scheduledPlanId).toBeNull();
+    const notice = await db.notification.findFirst({
+      where: { tenantId: t.tenantId, type: 'billing.plan_change_cancelled' },
+    });
+    expect(notice?.body).toContain('ya no está disponible');
   });
 
   // ------------------------------------------------- total mensual con el cupón

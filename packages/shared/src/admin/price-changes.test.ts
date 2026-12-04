@@ -6,6 +6,7 @@ import {
   PRICE_CHANGE_MIN_DAYS,
   SchedulePriceChangeSchema,
   earliestPriceChangeDate,
+  isPlanDowngrade,
   listPriceMonthlyNet,
   planFeatureDiff,
   priceChangeDateProblem,
@@ -73,5 +74,16 @@ describe('impacto de editar un plan', () => {
       added: ['ai_assistant'],
     });
     expect(planFeatureDiff([], [])).toEqual({ removed: [], added: [] });
+  });
+});
+
+describe('isPlanDowngrade (M6: bajar se aplica al final del periodo pagado)', () => {
+  it('más barato al mes es bajar; más caro, subir', () => {
+    expect(isPlanDowngrade({ currentMonthly: 149, nextMonthly: 79, featuresLost: 3 })).toBe(true);
+    expect(isPlanDowngrade({ currentMonthly: 79, nextMonthly: 149, featuresLost: 0 })).toBe(false);
+  });
+  it('al mismo precio, bajar solo si pierde funciones', () => {
+    expect(isPlanDowngrade({ currentMonthly: 79, nextMonthly: 79, featuresLost: 1 })).toBe(true);
+    expect(isPlanDowngrade({ currentMonthly: 79, nextMonthly: 79, featuresLost: 0 })).toBe(false);
   });
 });

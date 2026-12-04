@@ -27,7 +27,7 @@ const CYCLE: Record<BillingCycle, string> = { monthly: 'al mes', yearly: 'al añ
  * Cambio de plan o de periodicidad del propio tenant cuando no paga por Stripe
  * (mejora 4): enseña la cuota de hoy y la del plan nuevo con el mismo cálculo
  * que la deuda, desde cuándo vale el precio nuevo y qué gana o pierde, y lo
- * aplica al confirmar.
+ * aplica al confirmar (subir, ya; bajar, al final del periodo pagado: M6).
  */
 export function PlanChangeDialog({
   target,
@@ -45,15 +45,17 @@ export function PlanChangeDialog({
     try {
       await change.mutateAsync({ planId: p.planId, billingCycle: p.cycle });
       toast.success(
-        p.inTrial
-          ? `Tu prueba sigue, ahora con el plan ${p.planName}.`
-          : p.readOnly
-            ? `Plan ${p.planName} elegido. Págalo para reactivar tu cuenta.`
-            : p.effectiveFrom
-              ? `Ya tienes el plan ${p.planName}. El precio nuevo se cobra desde el ${formatDate(p.effectiveFrom)}.`
-              : `Ya tienes el plan ${p.planName}.`,
+        p.timing === 'scheduled' && p.appliesAt
+          ? `Cambio programado: el ${formatDate(p.appliesAt)} pasas al plan ${p.planName}. Hasta entonces sigues con el tuyo.`
+          : p.inTrial
+            ? `Tu prueba sigue, ahora con el plan ${p.planName}.`
+            : p.readOnly
+              ? `Plan ${p.planName} elegido. Págalo para reactivar tu cuenta.`
+              : p.effectiveFrom
+                ? `Ya tienes el plan ${p.planName}. El precio nuevo se cobra desde el ${formatDate(p.effectiveFrom)}.`
+                : `Ya tienes el plan ${p.planName}.`,
       );
-      if (p.removedAddons.length > 0) {
+      if (p.removedAddons.length > 0 && p.timing !== 'scheduled') {
         toast.info(
           `Ya no pagas aparte ${p.removedAddons.join(', ')}: ${
             p.removedAddons.length > 1 ? 'se han dado' : 'se ha dado'
@@ -84,7 +86,9 @@ export function PlanChangeDialog({
               ? 'Estás en prueba: cambias el plan de la prueba. No pagas nada hasta que acabe.'
               : p?.readOnly
                 ? 'Tu cuenta está pendiente de pago: este será el plan que pagues.'
-                : 'El cambio es inmediato. Lo que ya has pagado no cambia: el precio nuevo se cobra desde tu siguiente cuota.'}
+                : p?.timing === 'scheduled' && p.appliesAt
+                  ? `Bajas de plan: el cambio se aplica el ${formatDate(p.appliesAt)}, cuando acaba lo que ya has pagado. Hasta entonces conservas tu plan y sus funciones, y puedes anularlo.`
+                  : 'El cambio es inmediato. Lo que ya has pagado no cambia: el precio nuevo se cobra desde tu siguiente cuota.'}
           </DialogDescription>
         </DialogHeader>
         {preview.isLoading ? (
@@ -126,7 +130,8 @@ export function PlanChangeDialog({
             )}
             {p.removedAddons.length > 0 && (
               <p className="text-xs">
-                Dejas de pagar aparte {p.removedAddons.join(', ')} (el plan nuevo{' '}
+                {p.timing === 'scheduled' ? 'Ese día dejas' : 'Dejas'} de pagar aparte{' '}
+                {p.removedAddons.join(', ')} (el plan nuevo{' '}
                 {p.removedAddons.length > 1
                   ? 'los incluye o no los admite'
                   : 'lo incluye o no lo admite'}
@@ -155,7 +160,11 @@ export function PlanChangeDialog({
             Cancelar
           </Button>
           <Button onClick={() => void confirm()} disabled={!p?.allowed || change.isPending}>
-            {change.isPending ? 'Cambiando…' : 'Confirmar el cambio'}
+            {change.isPending
+              ? 'Cambiando…'
+              : p?.timing === 'scheduled'
+                ? 'Programar el cambio'
+                : 'Confirmar el cambio'}
           </Button>
         </DialogFooter>
       </DialogContent>

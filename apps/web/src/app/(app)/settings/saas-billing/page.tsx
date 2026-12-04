@@ -15,6 +15,7 @@ import { useFiscalDataGate } from './fiscal-data-gate';
 import { PlanChangeDialog } from './plan-change-dialog';
 import { QuoteOffersSection } from './quote-offers-section';
 import { RedsysPaySection } from './redsys-pay-section';
+import { ScheduledPlanChangeNotice } from './scheduled-plan-change';
 import { SepaMandateSection } from './sepa-mandate-section';
 
 import type { TenantSelfAddonsDto } from '@storageos/shared';
@@ -379,6 +380,7 @@ export default function SaasBillingPage() {
               />
             </>
           )}
+          {!exempt && <ScheduledPlanChangeNotice sub={sub} canManage />}
           {sub.cancelAtPeriodEnd && (
             <p className="rounded-md border border-yellow-300 bg-yellow-50 px-3 py-2 text-xs text-yellow-900 dark:border-yellow-900/50 dark:bg-yellow-900/10 dark:text-yellow-200">
               Tu suscripción se cancelará al final del periodo actual.
@@ -623,6 +625,11 @@ export default function SaasBillingPage() {
                         <p className="text-xs text-muted-foreground">Funciones básicas.</p>
                       )}
 
+                      {sub.scheduledPlanChange?.planId === p.id && (
+                        <p className="text-xs font-medium text-sky-700 dark:text-sky-300">
+                          Pasas a este plan el {formatDate(sub.scheduledPlanChange.appliesAt)}.
+                        </p>
+                      )}
                       <PlanCta
                         // Sin pagar todavía (prueba, solo lectura), su propio plan también
                         // se puede pagar.

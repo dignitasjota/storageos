@@ -1,4 +1,8 @@
-import { isSepaMandateExpired } from '@storageos/shared';
+import {
+  expandIncludedFeatures,
+  isSepaMandateExpired,
+  resolvePlanFeatures,
+} from '@storageos/shared';
 
 import { computeSubscriptionDue, currentRedsysAttempts, type DueCouponInput } from './platform-due';
 import { platformPricing, type PlatformPricing } from './platform-pricing';
@@ -43,7 +47,7 @@ export const DUE_SUBSCRIPTION_INCLUDE = {
           suspendedAt: true,
           cancelledAt: true,
           cancelAt: true,
-          addon: { select: { name: true, isSystem: true } },
+          addon: { select: { name: true, isSystem: true, feature: true, planSlugs: true } },
         },
       },
     },
@@ -59,6 +63,22 @@ export interface DueContext {
   pricing: PlatformPricing;
   sepa: Map<string, DueSepaInput>;
   redsys: Map<string, DueRedsysInput>;
+  /**
+   * Planes de las bajadas programadas (decisión M6), por id: las cuotas desde
+   * la fecha del cambio ya se calculan con ellos.
+   */
+  scheduledPlans?: Map<string, ScheduledPlanRow>;
+}
+
+/** Plan al que baja una suscripción con un cambio programado. */
+export interface ScheduledPlanRow {
+  id: string;
+  slug: string;
+  name: string;
+  priceMonthly: unknown;
+  priceYearly: unknown;
+  includedUnits: number | null;
+  tenantFeatures: unknown;
 }
 
 /**
@@ -94,12 +114,21 @@ export function assignedCouponOf(row: {
 /** Carga lo necesario para calcular la deuda de estas suscripciones. */
 export async function loadDueContext(
   admin: PrismaAdminService,
-  subs: { tenantId: string; planId: string; currentPeriodEnd: Date; billingMode: string }[],
+  subs: {
+    tenantId: string;
+    planId: string;
+    currentPeriodEnd: Date;
+    billingMode: string;
+    scheduledPlanId?: string | null;
+  }[],
 ): Promise<DueContext> {
   const tenantIds = subs.map((s) => s.tenantId);
+  const scheduledIds = [
+    ...new Set(subs.map((s) => s.scheduledPlanId).filter((id): id is string => !!id)),
+  ];
   const sepaTenants = subs.filter((s) => s.billingMode === 'sepa').map((s) => s.tenantId);
   const redsysSubs = subs.filter((s) => s.billingMode === 'redsys');
-  const [pricing, mandates, items, cards, orders] = await Promise.all([
+  const [pricing, mandates, items, cards, orders, scheduled] = await Promise.all([
     platformPricing(admin),
     sepaTenants.length
       ? admin.platformSepaMandate.findMany({
@@ -148,6 +177,20 @@ export async function loadDueContext(
           orderBy: [{ createdAt: 'desc' }, { order: 'asc' }],
         })
       : Promise.resolve([]),
+    scheduledIds.length
+      ? admin.subscriptionPlan.findMany({
+          where: { id: { in: scheduledIds } },
+          select: {
+            id: true,
+            slug: true,
+            name: true,
+            priceMonthly: true,
+            priceYearly: true,
+            includedUnits: true,
+            tenantFeatures: true,
+          },
+        })
+      : Promise.resolve([]),
   ]);
   const sepa = new Map<string, DueSepaInput>();
   const today = new Date().toISOString().slice(0, 10);
@@ -181,11 +224,65 @@ export async function loadDueContext(
       attempts: currentRedsysAttempts(orders.filter((o) => o.tenantId === s.tenantId)),
     });
   }
-  return { pricing, sepa, redsys };
+  return { pricing, sepa, redsys, scheduledPlans: new Map(scheduled.map((p) => [p.id, p])) };
 }
 
 /** Pasa una fila de `DUE_SUBSCRIPTION_INCLUDE` a la entrada del cálculo. */
 export function dueInputOf(row: DueSubscriptionRow, ctx: DueContext): SubscriptionDueInput {
+  const input = currentDueInputOf(row, ctx);
+  const scheduled =
+    row.scheduledPlanId && !row.stripeSubscriptionId
+      ? ctx.scheduledPlans?.get(row.scheduledPlanId)
+      : undefined;
+  return scheduled ? withScheduledPlan(input, row, scheduled) : input;
+}
+
+/**
+ * Bajada de plan programada (decisión M6): el periodo pagado ya está cobrado y
+ * cualquier cuota que se calcule es de un periodo que empieza en la fecha del
+ * cambio o después, así que se calcula con el plan nuevo (precio de su
+ * catálogo, que es el que se congelará al aplicarlo), su ciclo, sin los extras
+ * que el plan nuevo incluye o no admite y sin un cupón que no vale para él.
+ */
+function withScheduledPlan(
+  input: SubscriptionDueInput,
+  row: DueSubscriptionRow,
+  plan: ScheduledPlanRow,
+): SubscriptionDueInput {
+  const features = new Set<string>(expandIncludedFeatures(resolvePlanFeatures(plan)));
+  const fits = (planSlugs: string[]) => planSlugs.length === 0 || planSlugs.includes(plan.slug);
+  const kept = new Set(
+    row.tenant.subscriptionAddons
+      .filter((a) =>
+        a.addon.isSystem
+          ? plan.includedUnits != null
+          : !(a.addon.feature && features.has(a.addon.feature)) && fits(a.addon.planSlugs),
+      )
+      .map((a) => a.id),
+  );
+  const coupon =
+    row.coupon && row.coupon.planIds.length > 0 && !row.coupon.planIds.includes(plan.id)
+      ? null
+      : input.coupon;
+  return {
+    ...input,
+    billingCycle: row.scheduledBillingCycle === 'yearly' ? 'yearly' : 'monthly',
+    plan: {
+      name: plan.name,
+      priceMonthly: plan.priceMonthly,
+      priceYearly: plan.priceYearly,
+      includedUnits: plan.includedUnits,
+    },
+    addons: input.addons.filter((a) => kept.has(a.id)),
+    coupon: coupon ?? null,
+  };
+}
+
+/**
+ * La entrada del cálculo con el plan que tiene HOY (sin una bajada programada).
+ * Para enseñar «tu cuota de ahora» al lado de la del plan nuevo.
+ */
+export function currentDueInputOf(row: DueSubscriptionRow, ctx: DueContext): SubscriptionDueInput {
   return {
     tenant: {
       status: row.tenant.status,

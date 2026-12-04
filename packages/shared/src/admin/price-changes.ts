@@ -295,4 +295,37 @@ export interface SelfPlanChangePreviewDto {
   removedAddons: string[];
   /** El cupón asignado deja de descontar con el plan nuevo. */
   couponLost: string | null;
+  /**
+   * Cuándo se aplica (decisión M6): `now` = ya (subir de plan, cambiar solo el
+   * ciclo, en prueba o sin pagar); `scheduled` = al final del periodo pagado
+   * (bajar de plan): hasta `appliesAt` conserva su plan y sus funciones.
+   */
+  timing: 'now' | 'scheduled';
+  /** Día en que se aplica (YYYY-MM-DD) si es programado; null si es ya. */
+  appliesAt: string | null;
+}
+
+/** Bajada de plan programada al final del periodo pagado (decisión M6). */
+export interface ScheduledPlanChangeDto {
+  planId: string;
+  planName: string;
+  cycle: 'monthly' | 'yearly';
+  /** Cuándo se aplica (ISO). */
+  appliesAt: string;
+  requestedAt: string | null;
+}
+
+/**
+ * Una bajada de plan: el plan nuevo es más barato al mes que el que paga, o
+ * cuesta lo mismo y quita funciones. Subir (o quedarse igual sin perder nada)
+ * se aplica ya; bajar, al final del periodo pagado (decisión M6).
+ */
+export function isPlanDowngrade(args: {
+  currentMonthly: number;
+  nextMonthly: number;
+  featuresLost: number;
+}): boolean {
+  const cur = Math.round(args.currentMonthly * 100);
+  const next = Math.round(args.nextMonthly * 100);
+  return next < cur || (next === cur && args.featuresLost > 0);
 }

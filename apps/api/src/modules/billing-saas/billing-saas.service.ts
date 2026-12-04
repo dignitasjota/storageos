@@ -298,7 +298,24 @@ export class BillingSaasService {
     const coupon = sub.couponId
       ? await this.admin.platformCoupon.findUnique({ where: { id: sub.couponId } })
       : null;
-    return this.toDto(sub, coupon);
+    const dto = this.toDto(sub, coupon);
+    // Bajada de plan programada al final del periodo pagado (decisión M6).
+    if (sub.scheduledPlanId && sub.scheduledPlanAt) {
+      const plan = await this.admin.subscriptionPlan.findUnique({
+        where: { id: sub.scheduledPlanId },
+        select: { name: true },
+      });
+      dto.scheduledPlanChange = {
+        planId: sub.scheduledPlanId,
+        planName: plan?.name ?? '—',
+        cycle: sub.scheduledBillingCycle === 'yearly' ? 'yearly' : 'monthly',
+        appliesAt: sub.scheduledPlanAt.toISOString(),
+        requestedAt: sub.scheduledPlanRequestedAt?.toISOString() ?? null,
+      };
+    } else {
+      dto.scheduledPlanChange = null;
+    }
+    return dto;
   }
 
   /**
