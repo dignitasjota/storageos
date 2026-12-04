@@ -1,4 +1,6 @@
 import {
+  FEATURE_LABELS,
+  expandIncludedFeatures,
   planLimitsLine,
   type PublicAddonCatalogDto,
   type SubscriptionPlanDto,
@@ -83,14 +85,44 @@ function formatPrice(n: number): string {
     : `${n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€`;
 }
 
+/** Textos de la tarjeta de un plan del catálogo que no tiene los suyos en `landing.pricing.plans`. */
+export interface GenericPlanCopy {
+  tagline: string;
+  cta: string;
+}
+
+/** Tarjeta de un plan creado en el panel (sin textos propios): todo sale del catálogo. */
+function genericCard(live: SubscriptionPlanDto, generic: GenericPlanCopy): LandingPlan {
+  const card: LandingPlan = {
+    slug: live.slug,
+    name: live.name,
+    price: formatPrice(live.priceMonthly),
+    priceValue: live.priceMonthly,
+    tagline: live.description?.trim() || generic.tagline,
+    cta: generic.cta,
+    features: [
+      planLimitsLine(live),
+      ...expandIncludedFeatures(live.tenantFeatures).map((f) => FEATURE_LABELS[f]),
+    ].filter((f): f is string => !!f),
+  };
+  if (live.priceYearly > 0) card.yearly = live.priceYearly;
+  if (live.includedUnits != null && live.extraUnitPrice != null) {
+    card.perUnit = { included: live.includedUnits, unitPrice: live.extraUnitPrice };
+  }
+  return card;
+}
+
 /**
- * Cruza las tarjetas de la portada con el catálogo: el precio, la anualidad y
- * los límites salen del plan con ese slug y un plan desactivado deja de mostrarse. Sin
- * catálogo (API caída) se usan los precios de los textos.
+ * Cruza las tarjetas de la portada con el catálogo: el nombre, el precio, la
+ * anualidad y los límites salen del plan con ese slug y un plan desactivado
+ * deja de mostrarse. Un plan público creado en el panel (sin textos propios)
+ * sale con una tarjeta hecha con sus datos. Sin catálogo (API caída) se usan
+ * los precios de los textos.
  */
 export function mergeLandingPlans(
   copy: LandingPlanCopy[],
   catalog: SubscriptionPlanDto[] | null,
+  generic?: GenericPlanCopy,
 ): LandingPlan[] {
   const bySlug = new Map((catalog ?? []).map((p) => [p.slug, p]));
   const out: LandingPlan[] = [];
@@ -108,6 +140,7 @@ export function mergeLandingPlans(
     if (!live) continue; // desactivado en el catálogo
     const merged: LandingPlan = {
       ...plan,
+      name: live.name,
       // Los límites, del catálogo: lo que la web promete es lo que el plan permite.
       features: withLimits(plan.features, planLimitsLine(live)),
       price: formatPrice(live.priceMonthly),
@@ -119,6 +152,16 @@ export function mergeLandingPlans(
       merged.perUnit = { included: live.includedUnits, unitPrice: live.extraUnitPrice };
     }
     out.push(merged);
+  }
+  if (catalog && generic) {
+    const withCopy = new Set(copy.map((c) => c.slug).filter(Boolean));
+    for (const live of catalog) {
+      // Un plan gratis no se anuncia (ya no se ofrece ninguno).
+      if (withCopy.has(live.slug) || live.priceMonthly <= 0) continue;
+      out.push(genericCard(live, generic));
+    }
+    // Del más barato al más caro, también con los planes nuevos.
+    out.sort((a, b) => a.priceValue - b.priceValue);
   }
   return out;
 }

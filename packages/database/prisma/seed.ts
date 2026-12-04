@@ -132,8 +132,12 @@ async function seedPlans() {
     plans.map((data) =>
       prisma.subscriptionPlan.upsert({
         where: { slug: data.slug },
-        update: { tenantFeatures: data.tenantFeatures as string[] },
-        create: data,
+        // Las de serie (lo mismo que siembra el arranque de producción).
+        update: {
+          tenantFeatures: data.tenantFeatures as string[],
+          seededFeatures: data.tenantFeatures as string[],
+        },
+        create: { ...data, seededFeatures: data.tenantFeatures as string[] },
       }),
     ),
   );

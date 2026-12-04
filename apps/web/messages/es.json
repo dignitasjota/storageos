@@ -311,7 +311,9 @@
           ]
         }
       ],
-      "ivaIncludedNote": "IVA incluido"
+      "ivaIncludedNote": "IVA incluido",
+      "genericTagline": "Plan de TrasterOS",
+      "genericCta": "Empezar 30 días gratis"
     },
     "faq": {
       "title": "Preguntas frecuentes sobre el software de trasteros",

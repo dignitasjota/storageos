@@ -17,7 +17,11 @@ export async function loadLandingPlans(): Promise<{
   const t = await getTranslations('landing');
   const copy = t.raw('pricing.plans') as LandingPlanCopy[];
   const catalog = await fetchPublicPlans();
-  return { plans: mergeLandingPlans(copy, catalog), includesVat: catalogIncludesVat(catalog) };
+  const generic = { tagline: t('pricing.genericTagline'), cta: t('pricing.genericCta') };
+  return {
+    plans: mergeLandingPlans(copy, catalog, generic),
+    includesVat: catalogIncludesVat(catalog),
+  };
 }
 
 /** Las tarjetas de los planes ya preparadas (las usan `/precios`, la portada y el blog). */

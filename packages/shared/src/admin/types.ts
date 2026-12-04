@@ -914,7 +914,12 @@ export interface SubscriptionPlanDto {
   isActive: boolean;
   /** false = oculto: no sale en la web ni en el autoservicio. */
   isPublic: boolean;
-  /** Solo en la lista del admin: tenants en el plan, los que pagan y su MRR. */
+  /** Plan de serie (su slug está en el código): admite «Restaurar valores de serie». */
+  seeded?: boolean;
+  /**
+   * Solo en la lista del admin: cuentas en el plan sin dar de baja, las que
+   * pagan y su MRR (la cuota del plan sin IVA, como en Métricas).
+   */
   tenantCount?: number;
   payingTenants?: number;
   mrr?: number;
@@ -2157,11 +2162,21 @@ export interface TenantBillingStatusDto {
 /** Impacto (sin aplicar) de cambiar el plan de un tenant. */
 export interface AdminChangePlanPreviewDto {
   currentPlanName: string;
+  /**
+   * Precio de hoy en el ciclo del plan nuevo (`newCycle`): la cuota anual si
+   * sigue pagando por años; si no, la mensual (un anual que pasa a mensual,
+   * su anual entre 12).
+   */
   currentPriceMonthly: number;
   newPlanName: string;
+  /** Precio del plan nuevo por cada periodo de `newCycle`. */
   newPriceMonthly: number;
-  /** newPrice − currentPrice (negativo = más barato). */
+  /** newPrice − currentPrice en el mismo ciclo (negativo = más barato). */
   priceDelta: number;
+  /** Cómo paga hoy. */
+  cycle: 'monthly' | 'yearly';
+  /** Cómo pagará: anual solo si el plan nuevo tiene precio anual. */
+  newCycle: 'monthly' | 'yearly';
   isDowngrade: boolean;
   newPlanActive: boolean;
   /** Extras que se dan de baja al cambiar: el plan nuevo ya los incluye o no los admite. */

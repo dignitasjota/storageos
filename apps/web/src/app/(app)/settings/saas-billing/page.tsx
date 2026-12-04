@@ -545,7 +545,7 @@ export default function SaasBillingPage() {
                             al mes. Solo pago mensual.
                           </p>
                         </div>
-                      ) : cycle === 'yearly' ? (
+                      ) : cycle === 'yearly' && p.priceYearly > 0 ? (
                         <div>
                           <div className="text-2xl font-semibold">
                             {p.priceYearly.toLocaleString('es-ES', {
@@ -565,14 +565,20 @@ export default function SaasBillingPage() {
                           )}
                         </div>
                       ) : (
-                        <div className="text-2xl font-semibold">
-                          {p.priceMonthly.toLocaleString('es-ES', {
-                            style: 'currency',
-                            currency: p.currency,
-                          })}
-                          <span className="ml-1 text-xs font-normal text-muted-foreground">
-                            /mes{p.pricesIncludeVat === false ? ' + IVA' : ' IVA incl.'}
-                          </span>
+                        <div>
+                          <div className="text-2xl font-semibold">
+                            {p.priceMonthly.toLocaleString('es-ES', {
+                              style: 'currency',
+                              currency: p.currency,
+                            })}
+                            <span className="ml-1 text-xs font-normal text-muted-foreground">
+                              /mes{p.pricesIncludeVat === false ? ' + IVA' : ' IVA incl.'}
+                            </span>
+                          </div>
+                          {/* Con «Anual» elegido, un plan sin precio anual pintaba «0,00 €/año». */}
+                          {cycle === 'yearly' && (
+                            <p className="text-xs text-muted-foreground">Solo pago mensual.</p>
+                          )}
                         </div>
                       )}
 

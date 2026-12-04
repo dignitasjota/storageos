@@ -28,9 +28,14 @@ const passwordSchema = z
  * `tenantSlug` es opcional: si se omite, el backend lo deriva de `tenantName`
  * y le aplica un sufijo numerico si colisiona.
  */
-/** Planes que se pueden elegir al darse de alta. */
+/**
+ * Planes de serie que se pueden elegir al darse de alta. No es la lista
+ * cerrada: vale cualquier plan activo y público del catálogo (el servidor lo
+ * comprueba); esta sirve donde no hay catálogo (enlaces del blog).
+ */
 export const REGISTER_PLAN_SLUGS = ['basic', 'starter', 'pro', 'administrador'] as const;
-export type RegisterPlanSlug = (typeof REGISTER_PLAN_SLUGS)[number];
+/** Slug de un plan (los de serie o uno creado en el panel). */
+export type RegisterPlanSlug = string;
 /** Plan de la prueba si no se elige otro. */
 export const DEFAULT_TRIAL_PLAN_SLUG: RegisterPlanSlug = 'starter';
 
@@ -75,7 +80,13 @@ export const RegisterSchema = z.object({
   /** `link` si lo puso el enlace del comercial; `typed` si lo escribió el cliente. */
   salesCodeFrom: z.enum(['link', 'typed']).optional(),
   /** Plan con el que empieza la prueba (sus límites valen desde el primer día). */
-  planSlug: z.enum(REGISTER_PLAN_SLUGS).optional(),
+  planSlug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .max(64)
+    .regex(/^[a-z0-9-]+$/)
+    .optional(),
   /**
    * Identificador de GA4 de trasteros.pro de este navegador (solo con
    * «Aceptar todas»): el alta y la verificación del correo se mandan desde el

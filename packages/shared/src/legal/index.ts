@@ -89,13 +89,13 @@ TrasterOS es una plataforma en la nube (SaaS) para la gestión integral de local
 ## 4. Planes, precios y facturación
 
 - El servicio se ofrece en distintos planes de suscripción, con las funcionalidades y límites que se indiquen en cada momento.
-- Los precios y la periodicidad de cobro son los vigentes en la contratación. Salvo indicación en contrario, los importes se expresan sin IVA, que se añadirá cuando proceda.
+- Los precios y la periodicidad de cobro son los vigentes en la contratación. Cada precio indica si incluye el IVA o si este se añade aparte.
 - La suscripción se renueva automáticamente por periodos iguales salvo cancelación antes de la renovación.
 - El impago habilita al prestador a suspender o cancelar el acceso al servicio, previo aviso, conforme a la política de gestión de cobros.
 
 ## 5. Periodo de prueba
 
-Si se ofrece un periodo de prueba, el servicio se presta durante dicho periodo sin coste y «tal cual». Al finalizar, la suscripción pasará al plan contratado salvo que canceles antes de que termine.
+Si se ofrece un periodo de prueba, el servicio se presta durante dicho periodo sin coste y «tal cual», con el plan elegido al darse de alta. Al finalizar, para seguir usándolo hay que elegir una forma de pago; si no, la cuenta queda en solo lectura (sin perder los datos) hasta que se pague.
 
 ## 6. Uso aceptable y obligaciones del cliente
 
@@ -310,7 +310,7 @@ export const DEFAULT_LEGAL_DOCUMENTS: Record<
   LegalSlug,
   { title: string; content: string; updatedOn: string }
 > = {
-  terms: { title: 'Términos y Condiciones de Uso', content: TERMS_MD, updatedOn: '2026-07-18' },
+  terms: { title: 'Términos y Condiciones de Uso', content: TERMS_MD, updatedOn: '2026-12-04' },
   privacy: { title: 'Política de Privacidad', content: PRIVACY_MD, updatedOn: '2026-10-15' },
   cookies: { title: 'Política de Cookies', content: COOKIES_MD, updatedOn: '2026-07-02' },
   'data-deletion': {

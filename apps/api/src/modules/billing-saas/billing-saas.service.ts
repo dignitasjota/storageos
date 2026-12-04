@@ -790,10 +790,14 @@ export class BillingSaasService {
     if (!sub) {
       throw new NotFoundException({ code: 'no_subscription', message: 'Sin suscripción' });
     }
+    // Un plan oculto lo puede seguir usando quien ya lo tiene (p. ej. para
+    // pasar de mensual a anual), como en el Checkout.
     if (
       !plan ||
       !plan.isActive ||
-      (!plan.isPublic && !(await this.planOfferedTo(args.tenantId, plan.id)))
+      (!plan.isPublic &&
+        plan.id !== sub.planId &&
+        !(await this.planOfferedTo(args.tenantId, plan.id)))
     ) {
       throw new BadRequestException({ code: 'plan_not_available', message: 'Plan no disponible' });
     }
@@ -1024,11 +1028,20 @@ export class BillingSaasService {
         message: 'La suscripción de Stripe no tiene líneas',
       });
     }
-    const yearly =
-      args.billingCycle === 'current'
-        ? !!currentPlan?.stripePriceIdYearly &&
-          planItem.price?.id === currentPlan.stripePriceIdYearly
-        : args.billingCycle === 'yearly';
+    // «La de hoy» es el ciclo guardado en la suscripción, no el que se deduce
+    // del Price: si el Price del plan se cambió, el de la línea ya no casa y un
+    // anual pasaba a mensual sin pedirlo. Un plan sin precio anual en Stripe no
+    // admite anual: pasa a mensual.
+    let yearly: boolean;
+    if (args.billingCycle === 'current') {
+      const stored = await this.admin.tenantSubscription.findUnique({
+        where: { tenantId: args.tenantId },
+        select: { billingCycle: true },
+      });
+      yearly = stored?.billingCycle === 'yearly' && !!plan.stripePriceIdYearly;
+    } else {
+      yearly = args.billingCycle === 'yearly';
+    }
     const newPriceId = yearly ? plan.stripePriceIdYearly : plan.stripePriceId;
     if (!newPriceId) {
       throw new BadRequestException({

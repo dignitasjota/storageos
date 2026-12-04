@@ -45,6 +45,54 @@ function extractMeta(req: Request): { ipAddress: string | null; userAgent: strin
   };
 }
 
+/** Precio de la vista previa: un número ≥ 0, o null si no se manda. */
+function parsePrice(raw: string | undefined): number | null {
+  if (raw === undefined || raw.trim() === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+/** Lo que se guarda de un plan en el registro de acciones. */
+const AUDITED_FIELDS = [
+  'name',
+  'description',
+  'priceMonthly',
+  'priceYearly',
+  'stripePriceId',
+  'stripePriceIdYearly',
+  'maxUnits',
+  'maxFacilities',
+  'maxUsers',
+  'includedUnits',
+  'tenantFeatures',
+  'isActive',
+  'isPublic',
+] as const satisfies readonly (keyof SubscriptionPlanDto)[];
+
+function auditedFields(p: SubscriptionPlanDto): Record<string, unknown> {
+  return Object.fromEntries(AUDITED_FIELDS.map((k) => [k, p[k]]));
+}
+
+/** Solo lo que cambió, con el valor de antes y el de después. */
+function auditDiff(
+  before: SubscriptionPlanDto,
+  after: SubscriptionPlanDto,
+): { before: Record<string, unknown>; after: Record<string, unknown> } {
+  const b: Record<string, unknown> = {};
+  const a: Record<string, unknown> = {};
+  for (const k of AUDITED_FIELDS) {
+    const same =
+      k === 'tenantFeatures'
+        ? [...before[k]].sort().join(',') === [...after[k]].sort().join(',')
+        : before[k] === after[k];
+    if (!same) {
+      b[k] = before[k];
+      a[k] = after[k];
+    }
+  }
+  return { before: b, after: a };
+}
+
 /**
  * CRUD de planes de suscripcion SaaS.
  *
@@ -83,16 +131,19 @@ export class SubscriptionPlansController {
     return this.service.listAll();
   }
 
-  /** Tenants y MRR que cambiarían con un precio mensual nuevo. */
+  /** A quién afecta un precio nuevo (mensual, anual o los dos). */
   @Public()
   @UseGuards(AdminGuard)
   @Get('admin/:id/price-preview')
   pricePreview(
     @Param('id', new ParseUUIDPipe()) id: string,
-    @Query('priceMonthly') priceMonthly: string,
+    @Query('priceMonthly') priceMonthly?: string,
+    @Query('priceYearly') priceYearly?: string,
   ): Promise<PlanPricePreviewDto> {
-    const price = Number(priceMonthly);
-    return this.service.pricePreview(id, Number.isFinite(price) && price >= 0 ? price : 0);
+    return this.service.pricePreview(id, {
+      monthly: parsePrice(priceMonthly),
+      yearly: parsePrice(priceYearly),
+    });
   }
 
   @Public()
@@ -111,7 +162,7 @@ export class SubscriptionPlansController {
       action: 'admin.plan.created',
       targetType: 'subscription_plan',
       targetId: created.id,
-      changes: { slug: created.slug, name: created.name, priceMonthly: created.priceMonthly },
+      changes: { after: auditedFields(created) },
       ...extractMeta(req),
     });
     return created;
@@ -130,6 +181,7 @@ export class SubscriptionPlansController {
     // El DTO partial declara las props como `slug?: string` (sin `| undefined`
     // por exactOptionalPropertyTypes); el service las acepta porque hace
     // spread condicional. Casteamos explicitamente para evitar warning.
+    const before = await this.service.getById(id);
     const updated = await this.service.update(
       id,
       input as Parameters<typeof this.service.update>[1],
@@ -140,7 +192,34 @@ export class SubscriptionPlansController {
       action: 'admin.plan.updated',
       targetType: 'subscription_plan',
       targetId: id,
-      changes: { slug: updated.slug, name: updated.name, priceMonthly: updated.priceMonthly },
+      changes: { slug: updated.slug, ...auditDiff(before, updated) },
+      ...extractMeta(req),
+    });
+    return updated;
+  }
+
+  /**
+   * «Restaurar valores de serie»: vuelve a poner en un plan de serie las
+   * funciones del código (lo editado en el panel manda hasta que se pulse).
+   */
+  @Public()
+  @UseGuards(AdminGuard)
+  @RequireSuperadmin()
+  @Post(':id/restore-defaults')
+  @HttpCode(HttpStatus.OK)
+  async restoreDefaults(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() req: Request,
+  ): Promise<SubscriptionPlanDto> {
+    const before = await this.service.getById(id);
+    const updated = await this.service.restoreDefaults(id, admin.sub);
+    await this.audit.record({
+      superAdminId: admin.sub,
+      action: 'admin.plan.defaults_restored',
+      targetType: 'subscription_plan',
+      targetId: id,
+      changes: { slug: updated.slug, ...auditDiff(before, updated) },
       ...extractMeta(req),
     });
     return updated;

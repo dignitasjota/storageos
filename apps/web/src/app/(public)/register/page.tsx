@@ -1,4 +1,4 @@
-import { normalizeSalesCode, REGISTER_PLAN_SLUGS, SALES_CODE_PARAM } from '@storageos/shared';
+import { normalizeSalesCode, SALES_CODE_PARAM } from '@storageos/shared';
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
 
@@ -7,6 +7,7 @@ import type { Metadata } from 'next';
 import { RegisterForm, type RegisterPlanOption } from '@/components/auth/register-form';
 import { PlatformAttribution } from '@/components/public/platform-attribution';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { formatPriceEur } from '@/lib/format';
 import { fetchPublicPlans } from '@/lib/platform-plans';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -20,35 +21,39 @@ function param(v: string | string[] | undefined, max: number): string | undefine
   return s ? s.slice(0, max) : undefined;
 }
 
-const eur = (n: number) =>
-  `${n.toLocaleString('es-ES', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2 })} €`;
+const eur = formatPriceEur;
 
-/** Planes que se pueden elegir para la prueba, con su precio y límites. */
+/**
+ * Planes que se pueden elegir para la prueba, con su precio y límites: todos
+ * los activos y públicos del catálogo (también los creados en el panel).
+ */
 async function registerPlans(): Promise<RegisterPlanOption[]> {
   const catalog = (await fetchPublicPlans()) ?? [];
   const vat = catalog[0]?.pricesIncludeVat === false ? ' + IVA' : ' IVA incl.';
-  const allowed = new Set<string>(REGISTER_PLAN_SLUGS);
   // Con punto de miles también en 4 cifras («1.000»).
   const num = (v: number) => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   const n = (v: number | null, one: string, many: string) =>
     v == null ? `${many} sin límite` : `${num(v)} ${v === 1 ? one : many}`;
-  return catalog
-    .filter((p) => allowed.has(p.slug))
-    .map((p) => ({
-      slug: p.slug,
-      name: p.name,
-      price:
-        p.includedUnits != null && p.extraUnitPrice != null
-          ? `${eur(p.extraUnitPrice)}/trastero (mín. ${eur(p.priceMonthly)})${vat}`
-          : `${eur(p.priceMonthly)}/mes${vat}`,
-      limits: [
-        n(p.maxUnits, 'trastero', 'trasteros'),
-        n(p.maxFacilities, 'local', 'locales'),
-        n(p.maxUsers, 'usuario', 'usuarios'),
-      ]
-        .join(' · ')
-        .replace(/^./, (c) => c.toUpperCase()),
-    }));
+  return (
+    catalog
+      // Un plan gratis no es una prueba (ya no se ofrece ninguno).
+      .filter((p) => p.priceMonthly > 0)
+      .map((p) => ({
+        slug: p.slug,
+        name: p.name,
+        price:
+          p.includedUnits != null && p.extraUnitPrice != null
+            ? `${eur(p.extraUnitPrice)}/trastero (mín. ${eur(p.priceMonthly)})${vat}`
+            : `${eur(p.priceMonthly)}/mes${vat}`,
+        limits: [
+          n(p.maxUnits, 'trastero', 'trasteros'),
+          n(p.maxFacilities, 'local', 'locales'),
+          n(p.maxUsers, 'usuario', 'usuarios'),
+        ]
+          .join(' · ')
+          .replace(/^./, (c) => c.toUpperCase()),
+      }))
+  );
 }
 
 export default async function RegisterPage({

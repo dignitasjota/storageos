@@ -70,7 +70,7 @@ describe('Catálogo y precios: revisión (e2e)', () => {
       .post('/subscription-plans')
       .set(auth)
       .send({ slug: SLUG, name: 'Otro', priceMonthly: 1, priceYearly: 0 });
-    expect(dup.status).toBe(400);
+    expect(dup.status).toBe(409);
     expect(dup.body.code).toBe('slug_taken');
   });
 

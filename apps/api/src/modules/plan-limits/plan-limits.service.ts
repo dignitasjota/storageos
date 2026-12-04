@@ -153,17 +153,20 @@ export class PlanLimitsService {
   }
 
   /**
-   * Lanza 403 `<resource>_limit_reached` si crear un recurso más superaría el
-   * límite efectivo. `currentCount` es el nº actual del recurso en el tenant.
+   * Lanza 403 `<resource>_limit_reached` si crear `adding` recursos más (uno
+   * por defecto) superaría el límite efectivo. `currentCount` es el nº actual
+   * del recurso en el tenant. Restaurar un local trae de vuelta todos sus
+   * trasteros a la vez.
    */
   async assertCanCreate(
     tenantId: string,
     resource: LimitResource,
     currentCount: number,
+    adding = 1,
   ): Promise<void> {
     const limits = await this.resolveLimits(tenantId);
     const limit = limits[resource];
-    if (limit !== null && currentCount >= limit) {
+    if (limit !== null && adding > 0 && currentCount + adding > limit) {
       const sub = await this.admin.tenantSubscription.findUnique({
         where: { tenantId },
         select: { plan: { select: { slug: true, name: true } } },
@@ -177,7 +180,7 @@ export class PlanLimitsService {
       throw new ForbiddenException({
         code: `${resource}_limit_reached`,
         message: limitMessage(sub?.plan.slug ?? null, resource, limit),
-        details: { resource, limit, current: currentCount },
+        details: { resource, limit, current: currentCount, adding },
       });
     }
   }
