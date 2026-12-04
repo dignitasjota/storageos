@@ -45,7 +45,11 @@ export interface ChargePlanInput {
 /** Trasteros de más del plan por trastero: van con la cuota y llevan el cupón. */
 export interface ChargeExtraUnitsInput {
   quantity: number;
-  /** Precio de un trastero al mes (el congelado de la fila del tenant). */
+  /**
+   * Precio de un trastero al mes: el CONGELADO EN LA SUSCRIPCIÓN
+   * (`tenant_subscriptions.extra_unit_price`, decisión 14), no el de la fila del
+   * extra interno; si la suscripción no lo tiene, el de la fila.
+   */
   unitPrice: number;
   /** Nombre del extra interno («Trasteros de más»). */
   name?: string;

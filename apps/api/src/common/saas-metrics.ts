@@ -351,7 +351,8 @@ export async function loadMrrContext(
       },
     }),
     admin.tenantSubscription.findMany({
-      where: { ...scope, couponId: { not: null } },
+      // Con cupón o con precio de trastero congelado (decisión 14).
+      where: { ...scope, OR: [{ couponId: { not: null } }, { extraUnitPrice: { not: null } }] },
       select: {
         tenantId: true,
         planId: true,
@@ -364,6 +365,7 @@ export async function loadMrrContext(
         status: true,
         planPriceMonthly: true,
         planPriceYearly: true,
+        extraUnitPrice: true,
         couponMonths: true,
         couponStartsAt: true,
         plan: {
@@ -385,6 +387,17 @@ export async function loadMrrContext(
     if (a.addon.isSystem) {
       unitsByTenant.set(a.tenantId, { quantity: a.quantity, unitPrice: Number(a.priceMonthly) });
     }
+  }
+  // Trasteros de más al precio congelado en la suscripción (decisión 14).
+  for (const s of withCoupon) {
+    const units = unitsByTenant.get(s.tenantId);
+    if (!units || s.extraUnitPrice == null) continue;
+    const frozen = Number(s.extraUnitPrice);
+    addonsByTenant.set(
+      s.tenantId,
+      (addonsByTenant.get(s.tenantId) ?? 0) + (frozen - units.unitPrice) * units.quantity,
+    );
+    units.unitPrice = frozen;
   }
   const discountByTenant = new Map<string, number>();
   const now = new Date();

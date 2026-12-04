@@ -16,6 +16,7 @@
 ALTER TABLE "tenant_subscriptions"
   ADD COLUMN "plan_price_monthly" DECIMAL(10, 2),
   ADD COLUMN "plan_price_yearly" DECIMAL(10, 2),
+  ADD COLUMN "extra_unit_price" DECIMAL(10, 2),
   ADD COLUMN "coupon_id" UUID,
   ADD COLUMN "coupon_redemption_id" UUID,
   ADD COLUMN "coupon_months" INTEGER,
@@ -42,22 +43,32 @@ WHERE r."payment_id" = p."id";
 CREATE OR REPLACE FUNCTION tenant_subscriptions_freeze_plan_price() RETURNS trigger AS $$
 DECLARE
   p RECORD;
+  unit_price DECIMAL(10, 2);
 BEGIN
   SELECT price_monthly, price_yearly, included_units INTO p
   FROM subscription_plans WHERE id = NEW.plan_id;
   IF NOT FOUND THEN
     RETURN NEW;
   END IF;
+  -- Precio de un trastero de más (plan por trastero) de hoy (decisión 14).
+  SELECT price_monthly INTO unit_price
+  FROM subscription_addons WHERE slug = 'addon-extra-units';
   IF TG_OP = 'INSERT' THEN
     IF NEW.plan_price_monthly IS NULL THEN
       NEW.plan_price_monthly := p.price_monthly;
       NEW.plan_price_yearly := p.price_yearly;
     END IF;
+    IF NEW.extra_unit_price IS NULL THEN
+      NEW.extra_unit_price := unit_price;
+    END IF;
   ELSIF NEW.plan_id IS DISTINCT FROM OLD.plan_id
     AND NEW.plan_price_monthly IS NOT DISTINCT FROM OLD.plan_price_monthly THEN
-    -- Cambio de plan: el precio del plan nuevo, de hoy.
+    -- Cambio de plan: el precio del plan nuevo, de hoy (y el del trastero de más).
     NEW.plan_price_monthly := p.price_monthly;
     NEW.plan_price_yearly := p.price_yearly;
+    IF NEW.extra_unit_price IS NOT DISTINCT FROM OLD.extra_unit_price THEN
+      NEW.extra_unit_price := unit_price;
+    END IF;
   END IF;
   IF NEW.billing_cycle = 'yearly'
     AND (COALESCE(NEW.plan_price_yearly, p.price_yearly) <= 0 OR p.included_units IS NOT NULL) THEN
@@ -77,6 +88,18 @@ SET "plan_price_monthly" = p."price_monthly",
     "plan_price_yearly" = p."price_yearly"
 FROM "subscription_plans" p
 WHERE p."id" = s."plan_id";
+
+-- Precio del trastero de más congelado en la suscripción (decisión 14): el que
+-- ya pagaba en su fila del extra interno o, si no tiene, el del catálogo. Si
+-- baja a 0 trasteros de más y vuelve a subir, conserva este precio.
+UPDATE "tenant_subscriptions" s
+SET "extra_unit_price" = COALESCE(
+  (SELECT a."price_monthly" FROM "tenant_subscription_addons" a
+     JOIN "subscription_addons" c ON c."id" = a."addon_id"
+   WHERE a."tenant_id" = s."tenant_id" AND c."slug" = 'addon-extra-units'
+   LIMIT 1),
+  (SELECT c."price_monthly" FROM "subscription_addons" c WHERE c."slug" = 'addon-extra-units')
+);
 
 -- Anuales de planes sin precio anual (o por trastero): pasan a mensual con el
 -- mismo periodo pagado.

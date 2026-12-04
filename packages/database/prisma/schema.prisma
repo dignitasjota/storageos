@@ -1379,6 +1379,10 @@ model TenantSubscription {
   /// no lo toca. null solo en filas anteriores a la migración (precio del plan).
   planPriceMonthly     Decimal?           @map("plan_price_monthly") @db.Decimal(10, 2)
   planPriceYearly      Decimal?           @map("plan_price_yearly") @db.Decimal(10, 2)
+  /// Precio de un trastero de más (plan por trastero) congelado en la
+  /// suscripción (decisión 14); lo usa el cálculo de la cuota en vez del de la
+  /// fila del extra interno. Lo pone el mismo disparador.
+  extraUnitPrice       Decimal?           @map("extra_unit_price") @db.Decimal(10, 2)
   /// Cupón asignado (decisiones 2-5): descuenta la cuota del plan desde
   /// `couponStartsAt` (null = desde la primera cuota que lo lleve) durante
   /// `couponMonths` meses (null = siempre). Desactivar o caducar el cupón no lo quita.
