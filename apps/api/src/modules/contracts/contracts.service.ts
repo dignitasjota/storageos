@@ -27,6 +27,7 @@ import { formatDateLong, todayInTimezone } from '../../common/format';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { addAmounts, isAtLeast, isGreaterThan, subtractAmounts, toCents } from '../../common/money';
 import { endDateAfterCancellingMoveOut } from '../../common/move-out';
+import { lastBilledPeriodWhere, nextContractCharge } from '../../common/next-charge';
 import { CUSTOMER_CONTRACT_WHERE } from '../../common/online-booking';
 import { pageArgs, type PageRequest } from '../../common/pagination';
 import { isPendingPreOpening, preOpeningDto } from '../../common/pre-opening';
@@ -427,14 +428,9 @@ export class ContractsService {
             },
             _sum: { amount: true, refundedAmount: true },
           }),
+          // Lo ya facturado (también un borrador): la recurrente no lo repite.
           tx.invoice.findFirst({
-            where: {
-              contractId: id,
-              kind: 'invoice',
-              deletedAt: null,
-              periodEnd: { not: null },
-              status: { notIn: ['draft', 'cancelled'] },
-            },
+            where: { contractId: id, ...lastBilledPeriodWhere },
             orderBy: { periodEnd: 'desc' },
             select: { periodEnd: true },
           }),
@@ -444,25 +440,24 @@ export class ContractsService {
     const pendingOf = (i: { total: unknown; amountPaid: unknown }) =>
       subtractAmounts(Number(i.total), Number(i.amountPaid));
     const sum = (rows: typeof open) => rows.reduce((acc, i) => addAmounts(acc, pendingOf(i)), 0);
-    // La siguiente factura empieza donde acaba lo facturado, salvo que el contrato acabe antes.
+    // La siguiente factura, con la regla de la facturación recurrente: el mes
+    // en curso si aún no tiene factura y ya le toca (un contrato activado hoy
+    // que factura desde el día 1), si no el siguiente periodo sin facturar.
     let nextInvoice: ContractAccountDto['nextInvoice'] = null;
     if ((c.status === 'active' || c.status === 'ending') && !isPendingPreOpening(c)) {
       const today = await this.todayAtUnit(tenantId, c.unitId);
-      const after = last?.periodEnd ? new Date(last.periodEnd.getTime() + 86_400_000) : null;
-      const firstOfNext = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 1));
-      const date =
-        c.billingIntervalMonths > 1
-          ? (after ?? c.billingStartsOn ?? c.startDate)
-          : after && after > firstOfNext
-            ? after
-            : firstOfNext;
-      if (!c.endDate || date <= c.endDate) {
-        const monthly = subtractAmounts(Number(c.priceMonthly), Number(c.discountAmount));
-        const rent = monthly * c.billingIntervalMonths * (1 - Number(c.prepayDiscountPct) / 100);
-        const insurance = Number(c.insurancePrice ?? 0) * c.billingIntervalMonths;
+      const next = nextContractCharge(
+        { ...c, coveredUntil: last?.periodEnd ?? null },
+        {
+          rent: subtractAmounts(Number(c.priceMonthly), Number(c.discountAmount)),
+          insurance: Number(c.insurancePrice ?? 0),
+        },
+        today,
+      );
+      if (next) {
         nextInvoice = {
-          date: date.toISOString().slice(0, 10),
-          amount: Math.round((rent + insurance) * 100) / 100,
+          date: next.date.toISOString().slice(0, 10),
+          amount: Math.round(next.amount * 100) / 100,
         };
       }
     }

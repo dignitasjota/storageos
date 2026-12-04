@@ -1,3 +1,4 @@
+import { resolvePayVia } from './pay-via';
 import { CHARGEABLE_MANDATE_WHERE } from './sepa-remittance-guard';
 
 import type { Prisma } from '@storageos/database';
@@ -20,31 +21,32 @@ export async function loadInvoicePaymentHint(
   tenantId: string,
   customerId: string,
 ): Promise<InvoicePaymentHint> {
-  const [tenant, pm, mandate] = await Promise.all([
+  const [tenant, methods, mandate] = await Promise.all([
     db.tenant.findUnique({
       where: { id: tenantId },
       select: { autoChargeOnIssue: true, transferIban: true },
     }),
-    db.paymentMethod.findFirst({
-      where: {
-        tenantId,
-        customerId,
-        isDefault: true,
-        deletedAt: null,
-        type: { in: ['card', 'sepa_debit'] },
-      },
-      select: { type: true, brand: true, last4: true },
+    db.paymentMethod.findMany({
+      where: { tenantId, customerId, deletedAt: null, type: { in: ['card', 'sepa_debit'] } },
+      select: { type: true, isDefault: true, brand: true, last4: true },
     }),
     db.sepaMandate.findFirst({
       where: { tenantId, customerId, ...CHARGEABLE_MANDATE_WHERE },
       select: { ibanLast4: true },
+      orderBy: { createdAt: 'desc' },
     }),
   ]);
-  if (tenant?.autoChargeOnIssue && pm) {
-    return pm.type === 'card'
-      ? { via: 'auto_card', brand: pm.brand, last4: pm.last4 }
-      : { via: 'auto_debit', last4: pm.last4 };
+  // La misma regla que el panel y el área de clientes.
+  const pay = resolvePayVia({
+    autoChargeOnIssue: !!tenant?.autoChargeOnIssue,
+    methods,
+    mandate,
+  });
+  if (pay.automatic && pay.method) {
+    return pay.method.type === 'card'
+      ? { via: 'auto_card', brand: pay.method.brand ?? null, last4: pay.method.last4 }
+      : { via: 'auto_debit', last4: pay.method.last4 };
   }
-  if (mandate) return { via: 'sepa_remittance', last4: mandate.ibanLast4 };
+  if (pay.via === 'sepa_mandate') return { via: 'sepa_remittance', last4: pay.last4 ?? '' };
   return { via: 'manual', transferIban: tenant?.transferIban ?? null };
 }

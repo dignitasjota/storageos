@@ -1,6 +1,6 @@
 'use client';
 
-import { MODEL_347_CASH_THRESHOLD } from '@storageos/shared';
+import { MODEL_347_CASH_THRESHOLD, MODEL_347_THRESHOLD } from '@storageos/shared';
 import { AlertTriangle, Download } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -416,7 +416,9 @@ function Model347Tab() {
             <CardTitle className="text-base">Modelo 347 — operaciones &gt; 3.005,06 €</CardTitle>
             <CardDescription>
               Clientes y proveedores con más de 3.005,06 € en el año (IVA incluido), por trimestre y
-              sumados por NIF. Los gastos con retención no van aquí (van en el 190 o el 180).
+              sumados por NIF, y clientes que te han pagado más de 6.000 € en efectivo en el año
+              (también lo cobrado de saldos anteriores). Los gastos con retención no van aquí (van
+              en el 190 o el 180).
             </CardDescription>
           </div>
           <div className="flex items-end gap-2">
@@ -468,6 +470,11 @@ function Model347Tab() {
                   <TableRow key={r.nif}>
                     <TableCell className="text-sm">
                       {r.customerName}
+                      {r.total <= MODEL_347_THRESHOLD && (
+                        <Badge variant="outline" className="ml-1 px-1 py-0 text-[10px]">
+                          Por el efectivo
+                        </Badge>
+                      )}
                       <div className="font-mono text-xs text-muted-foreground">{r.nif}</div>
                     </TableCell>
                     <TableCell className="text-right text-xs">{eur(r.q1)}</TableCell>
@@ -491,7 +498,7 @@ function Model347Tab() {
                       colSpan={7}
                       className="py-6 text-center text-sm text-muted-foreground"
                     >
-                      Ningún cliente supera el umbral en {year}.
+                      Ningún cliente supera los umbrales en {year}.
                     </TableCell>
                   </TableRow>
                 )}
@@ -499,7 +506,9 @@ function Model347Tab() {
             </Table>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            Lo cobrado en efectivo se informa aparte si pasa de 6.000 € en el año.
+            Lo cobrado en efectivo se informa aparte si pasa de 6.000 € en el año, aunque el cliente
+            no llegue a 3.005,06 € en facturas (entonces sale con operaciones 0). Cuentan todos los
+            cobros en metálico del año, también los de saldos del sistema anterior.
           </p>
         </div>
         <div>

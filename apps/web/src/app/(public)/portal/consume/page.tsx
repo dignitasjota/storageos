@@ -996,7 +996,10 @@ function PortalConsumeContent() {
       }
     } catch (err) {
       if (err instanceof ApiError && err.body.code === 'no_payment_method') {
-        if (cardPaymentsEnabled) {
+        if (account?.sepaMandate) {
+          // Con mandato SEPA la factura va en la remesa: no hay que pagarla aquí.
+          toast.message(tInvoices('chargedBySepa', { last4: account.sepaMandate.ibanLast4 }));
+        } else if (cardPaymentsEnabled) {
           toast.message(tInvoices('addPaymentMethodFirst'));
           void openAddDialog();
         } else {
@@ -1030,9 +1033,11 @@ function PortalConsumeContent() {
       } catch (err) {
         if (err instanceof ApiError && err.body.code === 'no_payment_method') {
           toast.message(
-            cardPaymentsEnabled
-              ? tInvoices('addPaymentMethodFirst')
-              : tInvoices('noAutomaticPayment'),
+            account?.sepaMandate
+              ? tInvoices('chargedBySepa', { last4: account.sepaMandate.ibanLast4 })
+              : cardPaymentsEnabled
+                ? tInvoices('addPaymentMethodFirst')
+                : tInvoices('noAutomaticPayment'),
           );
           break;
         }
@@ -1543,8 +1548,29 @@ function PortalConsumeContent() {
                 </div>
               </CardHeader>
               <CardContent>
+                {account?.sepaMandate && (
+                  // Mandato SEPA firmado: sus recibos van en la remesa del negocio.
+                  <div className="flex items-start gap-3 border-b py-3 first:pt-0 last:border-b-0">
+                    <Landmark className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
+                    <div className="space-y-0.5">
+                      <p className="text-sm font-medium">
+                        {tInvoices('sepaMandateRow', { last4: account.sepaMandate.ibanLast4 })}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {tInvoices('mandateReference', {
+                          reference: account.sepaMandate.reference,
+                        })}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {tInvoices('sepaMandateNote')}
+                      </p>
+                    </div>
+                  </div>
+                )}
                 {!paymentMethods?.length ? (
-                  <p className="text-sm text-muted-foreground">{tInvoices('noPaymentMethod')}</p>
+                  !account?.sepaMandate && (
+                    <p className="text-sm text-muted-foreground">{tInvoices('noPaymentMethod')}</p>
+                  )
                 ) : (
                   <ul className="divide-y">
                     {paymentMethods.map((pm) => (

@@ -8,7 +8,8 @@ import {
 
 import { accessCutApplied, accessCutUndecided } from '../../common/access-cut';
 import { todayInTimezone } from '../../common/format';
-import { nextContractCharge } from '../../common/next-charge';
+import { lastBilledPeriodWhere, nextContractCharge } from '../../common/next-charge';
+import { resolvePayVia } from '../../common/pay-via';
 import { isPendingPreOpening } from '../../common/pre-opening';
 import {
   CHARGEABLE_MANDATE_WHERE,
@@ -66,6 +67,8 @@ export class PortalAccountService {
           discountAmount: true,
           insurancePrice: true,
           billingIntervalMonths: true,
+          startDate: true,
+          endDate: true,
           billingStartsOn: true,
           freeMonthsRemaining: true,
           prepayDiscountPct: true,
@@ -80,12 +83,8 @@ export class PortalAccountService {
             },
           },
           invoices: {
-            where: {
-              deletedAt: null,
-              kind: 'invoice',
-              periodEnd: { not: null },
-              status: { notIn: ['draft', 'cancelled', 'rectified'] },
-            },
+            // Lo ya facturado (también un borrador): la recurrente no lo repite.
+            where: lastBilledPeriodWhere,
             select: { periodEnd: true },
             orderBy: { periodEnd: 'desc' },
             take: 1,
@@ -99,7 +98,8 @@ export class PortalAccountService {
       }),
       this.admin.sepaMandate.findFirst({
         where: { tenantId, customerId, ...CHARGEABLE_MANDATE_WHERE },
-        select: { ibanLast4: true },
+        select: { ibanLast4: true, reference: true },
+        orderBy: { createdAt: 'desc' },
       }),
       // Facturas abiertas sin un cobro en marcha: lo que de verdad tiene que pagar.
       this.admin.invoice.findMany({
@@ -134,11 +134,9 @@ export class PortalAccountService {
       };
     });
 
-    // Próximo cargo: el primer día que no está ya pagado. Mensual → el día 1
-    // del mes siguiente, salvo que ya pagara meses por adelantado (cupón,
-    // primer pago con el mes siguiente) o que la facturación empiece más
-    // tarde; prepagado → el día siguiente al fin del último periodo. Una
-    // reserva antes de la apertura aún no tiene cargos.
+    // Próximo cargo: el primer periodo sin facturar, con la regla de la
+    // facturación recurrente (el mes en curso si aún no tiene factura y ya le
+    // toca). Una reserva antes de la apertura aún no tiene cargos.
     const today = todayInTimezone('Europe/Madrid', now);
     const charges = contracts
       .map((c, i) => ({ c, line: lines[i]! }))
@@ -150,6 +148,7 @@ export class PortalAccountService {
           today,
         ),
       )
+      .filter((x): x is NonNullable<typeof x> => !!x)
       .sort((a, b) => a.date.getTime() - b.date.getTime());
     let nextCharge: PortalAccountDto['nextCharge'] = null;
     if (charges.length) {
@@ -207,19 +206,21 @@ export class PortalAccountService {
       };
     }
 
-    const pm = methods.find((m) => m.isDefault) ?? methods[0];
-    const payVia: PortalAccountDto['payVia'] = pm
-      ? (pm.type as 'card' | 'sepa_debit')
-      : mandate
-        ? 'sepa_mandate'
-        : null;
+    // Misma regla que el panel y los correos: tarjeta o adeudo con el cobro
+    // automático del negocio; si no, el mandato SEPA (remesa); si no, lo guardado.
+    const pay = resolvePayVia({
+      autoChargeOnIssue: !!tenant?.autoChargeOnIssue,
+      methods,
+      mandate,
+    });
     return {
       monthly: round2(lines.reduce((s, l) => s + l.total, 0)),
       lines,
-      payVia,
-      payBrand: pm?.type === 'card' ? (pm.brand ?? null) : null,
-      payLast4: pm?.last4 ?? mandate?.ibanLast4 ?? null,
-      automatic: (!!pm && !!tenant?.autoChargeOnIssue) || (!pm && !!mandate),
+      payVia: pay.via,
+      payBrand: pay.method?.type === 'card' ? (pay.method.brand ?? null) : null,
+      payLast4: pay.last4,
+      sepaMandate: mandate ? { reference: mandate.reference, ibanLast4: mandate.ibanLast4 } : null,
+      automatic: pay.automatic,
       canSetupAutomatic,
       nextCharge,
       inProgress: round2(inFlight.reduce((s, i) => s + pend(i), 0)),

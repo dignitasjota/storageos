@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import {
+  MODEL_347_CASH_THRESHOLD,
   MODEL_347_THRESHOLD,
   expenseCategoryLabel,
   type ReceivedInvoicesBookDto,
@@ -7,6 +8,7 @@ import {
   type WithholdingsDto,
 } from '@storageos/shared';
 
+import { zonedDayStart } from '../../common/format';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { rectifiedStatusLabel } from '../billing/rectified-status';
 import { PrismaService } from '../database/prisma.service';
@@ -486,16 +488,18 @@ export class FiscalService {
       byNif.set(key, entry);
     }
 
-    // Cobros en efectivo del año por NIF (se informan a partir de 6.000 €).
+    // Cobros en efectivo del año por NIF (se informan a partir de 6.000 €). Cuentan
+    // todos los cobros en metálico del año, también los de saldos anteriores
+    // (`legacy_balance`), en el año en que se cobran (pendiente de confirmar con
+    // la asesoría). El año, en hora de España: un cobro del 31 de diciembre a las
+    // 23:30 es de ese año.
     const cashPayments = await this.prisma.withTenant(
       (tx) =>
         tx.payment.findMany({
           where: {
             methodType: 'cash',
             status: { in: ['succeeded', 'partially_refunded', 'refunded'] },
-            paidAt: { gte: from, lt: new Date(Date.UTC(year + 1, 0, 1)) },
-            // También lo cobrado en efectivo de los saldos anteriores: cuenta en el
-            // año en que se cobra (pendiente de confirmar con la asesoría).
+            paidAt: { gte: zonedDayStart(`${year}-01-01`), lt: zonedDayStart(`${year + 1}-01-01`) },
             invoice: { kind: RECEIVABLE_KIND, ownerId, deletedAt: null },
           },
           select: {
@@ -505,23 +509,47 @@ export class FiscalService {
               select: {
                 customerNameSnapshot: true,
                 customerTaxIdSnapshot: true,
-                customer: { select: { documentNumber: true } },
+                customer: {
+                  select: {
+                    id: true,
+                    customerType: true,
+                    firstName: true,
+                    lastName: true,
+                    companyName: true,
+                    documentNumber: true,
+                  },
+                },
               },
             },
           },
+          orderBy: { paidAt: 'asc' },
         }),
       tenantId,
     );
-    const cashByNif = new Map<string, number>();
+    const cashByNif = new Map<string, { name: string; total: number }>();
+    const cashNoNif = new Map<string, { name: string; total: number }>();
     for (const p of cashPayments) {
-      const nif = p.invoice ? snapshotNif(p.invoice) : null;
-      if (!nif) continue;
-      const key = normalizeNif(nif);
-      cashByNif.set(key, (cashByNif.get(key) ?? 0) + Number(p.amount) - Number(p.refundedAmount));
+      if (!p.invoice) continue;
+      const amount = Number(p.amount) - Number(p.refundedAmount);
+      const name = p.invoice.customerNameSnapshot ?? customerName(p.invoice.customer);
+      const nif = snapshotNif(p.invoice);
+      const target = nif ? cashByNif : cashNoNif;
+      const key = nif
+        ? normalizeNif(nif)
+        : (p.invoice.customer?.id ?? p.invoice.customerNameSnapshot ?? '?');
+      const prev = target.get(key) ?? { name, total: 0 };
+      prev.name = name;
+      prev.total += amount;
+      target.set(key, prev);
     }
 
+    // Va en el 347 quien supera el umbral de operaciones del año (3.005,06 €) o
+    // quien ha pagado más de 6.000 € en efectivo en el año: este aparece aunque
+    // sus facturas del año no lleguen al umbral (con operaciones 0 si no
+    // tiene ninguna, p. ej. un saldo anterior cobrado en metálico).
+    const cashOf = (nif: string) => cashByNif.get(nif)?.total ?? 0;
     const rows: Model347Row[] = [...byNif.values()]
-      .filter((e) => e.total > MODEL_347_THRESHOLD)
+      .filter((e) => e.total > MODEL_347_THRESHOLD || cashOf(e.nif) > MODEL_347_CASH_THRESHOLD)
       .map((e) => ({
         customerName: e.name,
         nif: e.nif,
@@ -530,9 +558,22 @@ export class FiscalService {
         q2: round2(e.q[1]),
         q3: round2(e.q[2]),
         q4: round2(e.q[3]),
-        cash: round2(cashByNif.get(e.nif) ?? 0),
-      }))
-      .sort((a, b) => b.total - a.total);
+        cash: round2(cashOf(e.nif)),
+      }));
+    for (const [nif, c] of cashByNif) {
+      if (byNif.has(nif) || c.total <= MODEL_347_CASH_THRESHOLD) continue;
+      rows.push({
+        customerName: c.name,
+        nif,
+        total: 0,
+        q1: 0,
+        q2: 0,
+        q3: 0,
+        q4: 0,
+        cash: round2(c.total),
+      });
+    }
+    rows.sort((a, b) => b.total - a.total || b.cash - a.cash);
 
     // Proveedores: gastos del año (IVA incluido). Los que llevan retención se
     // declaran en el 190 o el 180, no en el 347.
@@ -598,8 +639,17 @@ export class FiscalService {
         q4: round2(e.q[3]),
       }))
       .sort((a, b) => b.total - a.total);
+    // Clientes sin NIF que pasan del umbral de operaciones o del de efectivo.
+    const noNifCustomers = new Map(noNif);
+    for (const [key, c] of cashNoNif) {
+      if (c.total <= MODEL_347_CASH_THRESHOLD) continue;
+      const prev = noNifCustomers.get(key);
+      if (!prev || prev.total <= MODEL_347_THRESHOLD) {
+        noNifCustomers.set(key, { name: c.name, total: Math.max(prev?.total ?? 0, c.total) });
+      }
+    }
     const withoutNif = [
-      ...[...noNif.values()].map((e) => ({ ...e, kind: 'customer' as const })),
+      ...[...noNifCustomers.values()].map((e) => ({ ...e, kind: 'customer' as const })),
       ...[...noNifSuppliers.values()].map((e) => ({ ...e, kind: 'supplier' as const })),
     ]
       .filter((e) => e.total > MODEL_347_THRESHOLD)
