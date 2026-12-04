@@ -9,7 +9,8 @@ import {
 } from '../../common/facility-scope';
 import { todayInTimezone } from '../../common/format';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
-import { nextContractCharge } from '../../common/next-charge';
+import { lastBilledPeriodWhere, nextContractCharge } from '../../common/next-charge';
+import { resolvePayVia } from '../../common/pay-via';
 import { isPendingPreOpening } from '../../common/pre-opening';
 import { CHARGEABLE_MANDATE_WHERE } from '../../common/sepa-remittance-guard';
 import { PrismaService } from '../database/prisma.service';
@@ -81,7 +82,7 @@ export class CustomerOverviewService {
     return this.prisma.withTenant(async (tx) => {
       const tenant = await tx.tenant.findFirst({
         where: { id: tenantId },
-        select: { timezone: true },
+        select: { timezone: true, autoChargeOnIssue: true },
       });
       const today = todayInTimezone(tenant?.timezone ?? 'Europe/Madrid');
       // Como en Deudores: también lo emitido ya vencido que el cron aún no ha marcado.
@@ -149,7 +150,7 @@ export class CustomerOverviewService {
         }),
         tx.sepaMandate.findMany({
           where: CHARGEABLE_MANDATE_WHERE,
-          select: { customerId: true },
+          select: { customerId: true, ibanLast4: true },
         }),
         tx.invoice.groupBy({
           by: ['customerId'],
@@ -199,7 +200,7 @@ export class CustomerOverviewService {
       };
       const contractsBy = byCustomer(contracts);
       const methodsBy = byCustomer(methods);
-      const mandateSet = new Set(mandates.map((m) => m.customerId));
+      const mandateBy = new Map(mandates.map((m) => [m.customerId, m]));
       const overdueBy = new Map(overdue.map((o) => [o.customerId!, o]));
       const notDueBy = new Map(notDue.map((o) => [o.customerId!, o]));
       const paidBy = new Map(paid12m.map((o) => [o.customerId!, o]));
@@ -220,13 +221,11 @@ export class CustomerOverviewService {
         const live = (contractsBy.get(c.id) ?? []).filter(
           (l) => !scope || isFacilityAllowed(scope, l.unit.facilityId),
         );
-        const ms = methodsBy.get(c.id) ?? [];
-        const preferred = ms.find((m) => m.isDefault) ?? ms[0];
-        const payVia: CustomerPayVia = preferred
-          ? (preferred.type as 'card' | 'sepa_debit')
-          : mandateSet.has(c.id)
-            ? 'sepa_mandate'
-            : null;
+        const payVia: CustomerPayVia = resolvePayVia({
+          autoChargeOnIssue: !!tenant?.autoChargeOnIssue,
+          methods: (methodsBy.get(c.id) ?? []).map((m) => ({ ...m, last4: null })),
+          mandate: mandateBy.get(c.id) ?? null,
+        }).via;
         const od = overdueBy.get(c.id);
         const nd = notDueBy.get(c.id);
         const ends = live.map((l) => l.endDate).filter((d): d is Date => !!d);
@@ -336,6 +335,7 @@ export class CustomerOverviewService {
             discountAmount: true,
             insurancePrice: true,
             billingIntervalMonths: true,
+            startDate: true,
             billingStartsOn: true,
             freeMonthsRemaining: true,
             prepayDiscountPct: true,
@@ -346,12 +346,8 @@ export class CustomerOverviewService {
             insurancePlan: { select: { name: true } },
             unit: { select: { code: true, facility: { select: { name: true } } } },
             invoices: {
-              where: {
-                deletedAt: null,
-                kind: 'invoice',
-                periodEnd: { not: null },
-                status: { notIn: ['draft', 'cancelled', 'rectified'] },
-              },
+              // Lo ya facturado (también un borrador): la recurrente no lo repite.
+              where: lastBilledPeriodWhere,
               select: { periodEnd: true },
               orderBy: { periodEnd: 'desc' },
               take: 1,
@@ -418,18 +414,20 @@ export class CustomerOverviewService {
       });
       const monthly = round2(lines.reduce((s, l) => s + l.total, 0));
 
-      const pm = methods.find((m) => m.isDefault) ?? methods[0];
-      const payVia: CustomerPayVia = pm
-        ? (pm.type as 'card' | 'sepa_debit')
-        : mandate
-          ? 'sepa_mandate'
-          : null;
+      // Misma regla que el área de clientes y los correos de factura.
+      const pay = resolvePayVia({
+        autoChargeOnIssue: !!tenantRow?.autoChargeOnIssue,
+        methods,
+        mandate,
+      });
+      const pm = pay.method;
+      const payVia: CustomerPayVia = pay.via;
       const payViaLabel = pm
         ? pm.type === 'card'
           ? `${pm.brand ? pm.brand.charAt(0).toUpperCase() + pm.brand.slice(1) : 'Tarjeta'}${pm.last4 ? ` ··${pm.last4}` : ''}`
           : `Adeudo${pm.last4 ? ` ··${pm.last4}` : ''}`
-        : mandate
-          ? `Remesa SEPA ··${mandate.ibanLast4}`
+        : pay.via === 'sepa_mandate'
+          ? `Domiciliación SEPA ··${pay.last4}`
           : null;
 
       // Próxima factura: el mismo cálculo que ve el inquilino en su área de clientes.
@@ -446,6 +444,7 @@ export class CustomerOverviewService {
             today,
           ),
         )
+        .filter((x): x is NonNullable<typeof x> => !!x)
         .sort((a, b) => a.date.getTime() - b.date.getTime());
       if (charges.length) {
         const first = charges[0]!.date;

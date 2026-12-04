@@ -288,9 +288,11 @@ function AccountCard({
             : t('cardFallback'),
           last4: account.payLast4 ?? '····',
         })
-      : account.payVia === 'sepa_debit' || account.payVia === 'sepa_mandate'
-        ? t('payDebit', { last4: account.payLast4 ?? '····' })
-        : null;
+      : account.payVia === 'sepa_mandate'
+        ? t('payMandate', { last4: account.payLast4 ?? '····' })
+        : account.payVia === 'sepa_debit'
+          ? t('payDebit', { last4: account.payLast4 ?? '····' })
+          : null;
   const upcoming =
     account.overdue?.steps.filter((s) => !s.done && s.type !== 'email_reminder') ?? [];
 
