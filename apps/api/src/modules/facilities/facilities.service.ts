@@ -13,6 +13,7 @@ import {
   RESERVED_FACILITY_SLUGS,
 } from '@storageos/shared';
 
+import { insensitiveEquals } from '../../common/insensitive-match';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -303,7 +304,7 @@ export class FacilitiesService {
     const clash = await tx.facility.findFirst({
       where: {
         deletedAt: null,
-        name: { equals: name, mode: 'insensitive' },
+        name: insensitiveEquals(name),
         ...(excludeId ? { id: { not: excludeId } } : {}),
       },
       select: { id: true },

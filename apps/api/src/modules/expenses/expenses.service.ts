@@ -31,6 +31,7 @@ import {
 import { optionalFacilityWhere, type FacilityScope } from '../../common/facility-scope';
 import { assertFiscalPeriodOpen } from '../../common/fiscal-closure';
 import { todayInTimezone } from '../../common/format';
+import { insensitiveContains } from '../../common/insensitive-match';
 import { pageArgs, type PageRequest } from '../../common/pagination';
 import { AiService } from '../ai/ai.service';
 import { EXPENSE_RECEIPT_MARKER } from '../ai/stub-ai-provider';
@@ -163,14 +164,14 @@ export class ExpensesService {
     const and: Prisma.ExpenseWhereInput[] = [];
     const search = filters.search?.trim();
     if (search) {
-      const q = { contains: search, mode: 'insensitive' as const };
+      const q = insensitiveContains(search);
       and.push({
         OR: [
           { description: q },
           { vendor: q },
           { notes: q },
           { invoiceNumber: q },
-          { vendorTaxId: { contains: search.replace(/[\s.-]/g, ''), mode: 'insensitive' } },
+          { vendorTaxId: insensitiveContains(search.replace(/[\s.-]/g, '')) },
         ],
       });
     }

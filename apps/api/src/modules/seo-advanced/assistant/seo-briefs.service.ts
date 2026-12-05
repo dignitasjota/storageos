@@ -37,6 +37,7 @@ import {
   type UpdateSeoBriefInput,
 } from '@storageos/shared';
 
+import { insensitiveContains } from '../../../common/insensitive-match';
 import { tenantHasFeature } from '../../../common/tenant-features';
 import { AiService } from '../../ai/ai.service';
 import { SEO_BRIEF_PROMPT_MARKER } from '../../ai/seo-assistant-stubs';
@@ -447,7 +448,7 @@ export class SeoBriefsService {
             tenantId: pool,
             domain: primaryDomain,
             kind: 'idea',
-            keyword: { contains: main.split(' ')[0] ?? main, mode: 'insensitive' },
+            keyword: insensitiveContains(main.split(' ')[0] ?? main),
           },
           orderBy: { sampleDate: 'desc' },
           take: 10,

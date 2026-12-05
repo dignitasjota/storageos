@@ -3,6 +3,7 @@ import { verify as argonVerify } from '@node-rs/argon2';
 import { accessWindowsFrom, isValidTimeZone, isWithinAccessWindows } from '@storageos/shared';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { insensitiveEquals, sameText } from '../../common/insensitive-match';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
 import { isSafeOutboundUrl } from '../../common/security/safe-outbound-url';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -799,13 +800,16 @@ export class AccessVerifyService {
         where: {
           tenantId,
           method: 'rfid' as AccessMethod,
-          rfidUid: { equals: credential, mode: 'insensitive' },
+          // Esa tarjeta exacta (sin distinguir mayúsculas), nunca un patrón: con
+          // `ILIKE`, un lector que mandara `%` daba con cualquier tarjeta.
+          rfidUid: insensitiveEquals(credential),
         },
         include,
         orderBy: { createdAt: 'desc' },
         take: 25,
       });
-      return (rows.sort(byStatus)[0] ?? null) as CredentialWithCustomer | null;
+      const same = rows.filter((r) => sameText(r.rfidUid, credential));
+      return (same.sort(byStatus)[0] ?? null) as CredentialWithCustomer | null;
     }
 
     // pin/qr: prefiltrar por secretPreview. `AccessCredentialsService` limita

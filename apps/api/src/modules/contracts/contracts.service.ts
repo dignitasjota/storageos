@@ -24,6 +24,7 @@ import { assertCashDayOpen } from '../../common/cash-day';
 import { depositWasCollected } from '../../common/deposit-collected';
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
 import { formatDateLong, todayInTimezone } from '../../common/format';
+import { insensitiveContains } from '../../common/insensitive-match';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { addAmounts, isAtLeast, isGreaterThan, subtractAmounts, toCents } from '../../common/money';
 import { endDateAfterCancellingMoveOut } from '../../common/move-out';
@@ -233,7 +234,7 @@ export class ContractsService {
       // Por palabras: «Juan García» encuentra nombre y apellido por separado.
       const words = filters.search.trim().split(/\s+/).filter(Boolean).slice(0, 5);
       where.AND = words.map((word) => {
-        const q = { contains: word, mode: 'insensitive' as const };
+        const q = insensitiveContains(word);
         return {
           OR: [
             { contractNumber: q },

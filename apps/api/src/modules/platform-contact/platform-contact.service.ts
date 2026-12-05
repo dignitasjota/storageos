@@ -11,6 +11,7 @@ import {
 } from '@storageos/shared';
 
 import { csvLineCell } from '../../common/csv';
+import { insensitiveContains } from '../../common/insensitive-match';
 import {
   PLATFORM_LEAD_INBOUND,
   type PlatformLeadInboundEvent,
@@ -267,7 +268,7 @@ export class PlatformContactService {
     const where: Prisma.PlatformContactMessageWhereInput = {};
     if (f.handled !== undefined) where.handledAt = f.handled ? { not: null } : null;
     if (f.search) {
-      const contains = { contains: f.search, mode: 'insensitive' as const };
+      const contains = insensitiveContains(f.search);
       where.OR = [
         { name: contains },
         { email: contains },
@@ -385,7 +386,7 @@ export class PlatformContactService {
     const where: Prisma.PlatformContactMessageWhereInput = {};
     if (f.handled !== undefined) where.handledAt = f.handled ? { not: null } : null;
     if (f.search) {
-      const contains = { contains: f.search, mode: 'insensitive' as const };
+      const contains = insensitiveContains(f.search);
       where.OR = [{ name: contains }, { email: contains }, { company: contains }];
     }
     const rows = await this.admin.platformContactMessage.findMany({

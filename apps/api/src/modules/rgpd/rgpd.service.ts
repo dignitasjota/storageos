@@ -16,6 +16,7 @@ import {
 } from '@storageos/shared';
 
 import { todayInTimezone, zonedDayStart, zonedNextDayStart } from '../../common/format';
+import { insensitiveEquals } from '../../common/insensitive-match';
 import { attachmentKeysOf } from '../../common/message-attachments';
 import { subtractAmounts } from '../../common/money';
 import { readOpsFiles } from '../../common/ops-files';
@@ -655,9 +656,7 @@ export class RgpdService {
           where: {
             OR: [
               { convertedCustomerId: customerId },
-              ...(customer.email
-                ? [{ email: { equals: customer.email, mode: 'insensitive' as const } }]
-                : []),
+              ...(customer.email ? [{ email: insensitiveEquals(customer.email) }] : []),
               ...(byPhone.length > 0 ? [{ id: { in: byPhone.map((r) => r.id) } }] : []),
             ],
           },
@@ -1205,9 +1204,7 @@ function webChatConversationsOf(
     OR: [
       { contract: { is: { customerId } } },
       { lead: { is: { convertedCustomerId: customerId } } },
-      ...(email
-        ? [{ lead: { is: { email: { equals: email, mode: 'insensitive' as const } } } }]
-        : []),
+      ...(email ? [{ lead: { is: { email: insensitiveEquals(email) } } }] : []),
     ],
   };
 }

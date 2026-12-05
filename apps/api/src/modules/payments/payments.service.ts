@@ -10,6 +10,7 @@ import { ModuleRef } from '@nestjs/core';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 
 import { assertFacilityAllowed, invoiceFacilityWhere } from '../../common/facility-scope';
+import { insensitiveContains } from '../../common/insensitive-match';
 import { addAmounts, isAtLeast, isGreaterThan, subtractAmounts, toCents } from '../../common/money';
 import { pageArgs, type PageRequest } from '../../common/pagination';
 import {
@@ -133,7 +134,7 @@ export class PaymentsService {
     if (!facility) return [];
     if (Object.keys(facility).length > 0) where.invoice = facility as Prisma.InvoiceWhereInput;
     if (filters.search) {
-      const q = { contains: filters.search, mode: 'insensitive' as const };
+      const q = insensitiveContains(filters.search);
       where.OR = [
         { invoice: { invoiceNumber: q } },
         { customer: { firstName: q } },

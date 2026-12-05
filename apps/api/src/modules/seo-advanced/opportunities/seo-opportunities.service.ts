@@ -37,6 +37,7 @@ import {
 } from '@storageos/shared';
 
 import { CSV_BOM, csvCell, csvLineCell } from '../../../common/csv';
+import { insensitiveContains } from '../../../common/insensitive-match';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { SeoProjectsService, type SeoOwner } from '../seo-projects.service';
 import { poolOfProject } from '../sistrix/sistrix-sync.service';
@@ -126,7 +127,7 @@ export class SeoOpportunitiesService {
       ...(q.minScore !== undefined && Number.isFinite(q.minScore)
         ? { score: { gte: Math.max(0, Math.min(100, Math.round(q.minScore))) } }
         : {}),
-      ...(search ? { query: { contains: search, mode: 'insensitive' } } : {}),
+      ...(search ? { query: insensitiveContains(search) } : {}),
       ...(q.domainId ? { domainId: q.domainId } : {}),
     };
   }

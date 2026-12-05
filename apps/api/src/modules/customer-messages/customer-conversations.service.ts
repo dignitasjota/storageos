@@ -27,6 +27,7 @@ import {
   customerScopeWhere,
   customerVisibilityFacilities,
 } from '../../common/customer-scope';
+import { insensitiveContains, literalContains } from '../../common/insensitive-match';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -202,9 +203,9 @@ export class CustomerConversationsService {
                   AND: [
                     {
                       OR: [
-                        { contactName: { contains: search, mode: 'insensitive' } },
-                        { waId: { contains: search } },
-                        { lastMessagePreview: { contains: search, mode: 'insensitive' } },
+                        { contactName: insensitiveContains(search) },
+                        { waId: literalContains(search) },
+                        { lastMessagePreview: insensitiveContains(search) },
                       ],
                     },
                   ],
@@ -245,9 +246,7 @@ export class CustomerConversationsService {
           where: {
             mode: 'human',
             ...(q.cursor ? { lastMessageAt: { lt: q.cursor } } : {}),
-            ...(search
-              ? { messages: { some: { content: { contains: search, mode: 'insensitive' } } } }
-              : {}),
+            ...(search ? { messages: { some: { content: insensitiveContains(search) } } } : {}),
           },
           include: {
             lead: { select: { firstName: true, lastName: true } },

@@ -7,6 +7,7 @@ import {
 
 import { assertFacilityAllowed, optionalFacilityWhere } from '../../common/facility-scope';
 import { todayInTimezone } from '../../common/format';
+import { insensitiveContains } from '../../common/insensitive-match';
 import {
   addOpsFile,
   asJson,
@@ -340,7 +341,7 @@ export class TasksService {
     Object.assign(where, facility);
     if (filters.unitId) where.unitId = filters.unitId;
     if (filters.assignedToUserId) where.assignedToUserId = filters.assignedToUserId;
-    if (filters.search) where.title = { contains: filters.search, mode: 'insensitive' };
+    if (filters.search) where.title = insensitiveContains(filters.search);
     if (filters.due) Object.assign(where, await this.dueWhere(tenantId, filters.due));
     const rows = await this.prisma.withTenant(
       (tx) =>

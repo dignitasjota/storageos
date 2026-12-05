@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 
+import { insensitiveEquals } from '../../common/insensitive-match';
 import { subtractAmounts, toCents } from '../../common/money';
 import { pageArgs, type PageRequest, toPage } from '../../common/pagination';
 import { PrismaService } from '../database/prisma.service';
@@ -149,9 +150,7 @@ export class IntegrationsReadService {
       deletedAt: null,
       isTest: false,
       ...this.updatedSince(filters.updatedSince),
-      ...(filters.email
-        ? { email: { equals: filters.email.trim(), mode: 'insensitive' as const } }
-        : {}),
+      ...(filters.email ? { email: insensitiveEquals(filters.email.trim()) } : {}),
     };
     const rows = await this.prisma.withTenant(
       (tx) =>

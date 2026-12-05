@@ -12,6 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
 import { twoFactorRequiredFor } from '@storageos/shared';
 
+import { insensitiveEquals } from '../../common/insensitive-match';
 import { escapeHtml } from '../../common/tenant-email-layout';
 import { tenantTwoFactorPolicy, TWO_FACTOR_POLICY_SELECT } from '../../common/two-factor-policy';
 import { AuditService } from '../auth/audit.service';
@@ -205,7 +206,7 @@ export class UsersService {
       where: {
         tenantId,
         id: { not: userId },
-        OR: [{ email: { equals: email, mode: 'insensitive' } }, { pendingEmail: email }],
+        OR: [{ email: insensitiveEquals(email) }, { pendingEmail: email }],
       },
       select: { id: true },
     });

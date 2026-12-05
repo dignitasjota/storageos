@@ -8,6 +8,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { isValidSpanishTaxId, normalizeTaxId, suggestEmailFix } from '@storageos/shared';
 
 import { customerScopeWhere } from '../../common/customer-scope';
+import { insensitiveContains, insensitiveEquals } from '../../common/insensitive-match';
 import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
 import { subtractAmounts } from '../../common/money';
 import { pageArgs, type PageRequest } from '../../common/pagination';
@@ -98,12 +99,12 @@ export class CustomersService {
       const words = filters.search.trim().split(/\s+/).filter(Boolean).slice(0, 5);
       where.AND = words.map((q) => ({
         OR: [
-          { firstName: { contains: q, mode: 'insensitive' as const } },
-          { lastName: { contains: q, mode: 'insensitive' as const } },
-          { companyName: { contains: q, mode: 'insensitive' as const } },
-          { email: { contains: q, mode: 'insensitive' as const } },
-          { phone: { contains: q, mode: 'insensitive' as const } },
-          { documentNumber: { contains: q, mode: 'insensitive' as const } },
+          { firstName: insensitiveContains(q) },
+          { lastName: insensitiveContains(q) },
+          { companyName: insensitiveContains(q) },
+          { email: insensitiveContains(q) },
+          { phone: insensitiveContains(q) },
+          { documentNumber: insensitiveContains(q) },
         ],
       }));
     }
@@ -457,10 +458,8 @@ export class CustomersService {
             customerScopeWhere(facilityScope),
             {
               OR: [
-                ...(email ? [{ email: { equals: email, mode: 'insensitive' as const } }] : []),
-                ...(document
-                  ? [{ documentNumber: { equals: document, mode: 'insensitive' as const } }]
-                  : []),
+                ...(email ? [{ email: insensitiveEquals(email) }] : []),
+                ...(document ? [{ documentNumber: insensitiveEquals(document) }] : []),
                 ...(byPhone.length ? [{ id: { in: byPhone.map((r) => r.id) } }] : []),
               ],
             },
@@ -509,7 +508,7 @@ export class CustomersService {
             where: {
               customerId,
               channel: 'email',
-              recipient: { equals: email, mode: 'insensitive' },
+              recipient: insensitiveEquals(email),
               status: { in: ['sent', 'delivered', 'bounced', 'failed'] },
             },
             orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],

@@ -15,6 +15,7 @@ import {
 
 import { assertFacilityAllowed, type FacilityScope } from '../../common/facility-scope';
 import { formatEur, todayInTimezone } from '../../common/format';
+import { insensitiveEquals } from '../../common/insensitive-match';
 import { leadReplyAddress } from '../../common/lead-reply-address';
 import { leadScopeWhere } from '../../common/lead-scope';
 import { CUSTOMER_CONTRACT_WHERE } from '../../common/online-booking';
@@ -128,7 +129,7 @@ export class LeadQuotesService {
           where: {
             tenantId,
             deletedAt: null,
-            email: { equals: lead.email, mode: 'insensitive' },
+            email: insensitiveEquals(lead.email),
             contracts: { some: CUSTOMER_CONTRACT_WHERE },
           },
           select: { id: true },

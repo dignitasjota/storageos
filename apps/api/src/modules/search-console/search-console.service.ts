@@ -26,6 +26,7 @@ import {
   googleUnavailable,
   isGoogleTransient,
 } from '../../common/google/google-service-account';
+import { insensitiveEquals } from '../../common/insensitive-match';
 import { noteConnectionResult } from '../../common/marketing/connection-alert';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -169,7 +170,7 @@ export class SearchConsoleService {
     }
     // Un sitio solo puede estar conectado en un negocio.
     const taken = await this.admin.tenantSearchConsole.findFirst({
-      where: { siteUrl: { equals: siteUrl, mode: 'insensitive' }, tenantId: { not: tenantId } },
+      where: { siteUrl: insensitiveEquals(siteUrl), tenantId: { not: tenantId } },
       select: { id: true },
     });
     if (taken) {

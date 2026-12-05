@@ -19,6 +19,7 @@ import {
 } from '@storageos/shared';
 
 import { assertFacilityAllowed, optionalFacilityWhere } from '../../common/facility-scope';
+import { insensitiveContains } from '../../common/insensitive-match';
 import {
   addOpsFile,
   asJson,
@@ -496,7 +497,7 @@ export class IncidentsService {
     if (filters.customerId) where.customerId = filters.customerId;
     if (filters.contractId) where.contractId = filters.contractId;
     if (filters.assignedToUserId) where.assignedToUserId = filters.assignedToUserId;
-    if (filters.search) where.title = { contains: filters.search, mode: 'insensitive' };
+    if (filters.search) where.title = insensitiveContains(filters.search);
     if (filters.category) where.category = filters.category;
     if (filters.responseOverdue) {
       where.firstResponseAt = null;

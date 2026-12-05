@@ -10,6 +10,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { isValidSpanishTaxId, normalizeTaxId, rentTax } from '@storageos/shared';
 
 import { todayInTimezone } from '../../common/format';
+import { emailEquals, sameEmail } from '../../common/insensitive-match';
 import { adConversionsEnabled } from '../../common/marketing/ad-conversions-enabled';
 import {
   channelIdForTouch,
@@ -94,7 +95,7 @@ export class BookingService {
         // completa ese: antes se creaba otro y el original quedaba abierto.
         const existing = await tx.lead.findFirst({
           where: {
-            email: { equals: input.email.trim(), mode: 'insensitive' },
+            email: emailEquals(input.email),
             status: { in: ['new', 'contacted', 'qualified'] },
             deletedAt: null,
           },
@@ -316,16 +317,19 @@ export class BookingService {
         message: 'No quedan trasteros disponibles de ese tipo',
       });
     }
-    const customer = input.email
+    // Esa dirección exacta (sin distinguir mayúsculas), nunca un patrón: lo que
+    // se enseña (fianza, «cliente nuevo») es de ESE inquilino.
+    const found = input.email
       ? await this.admin.customer.findFirst({
           where: {
             tenantId,
-            email: { equals: input.email.trim(), mode: 'insensitive' },
+            email: emailEquals(input.email),
             deletedAt: null,
           },
-          select: { id: true, depositExempt: true },
+          select: { id: true, depositExempt: true, email: true },
         })
       : null;
+    const customer = found && sameEmail(found.email, input.email) ? found : null;
     // El código puede ser un cupón (descuento en el primer pago) o la
     // promoción que el negocio anuncia en su web (descuento en todas las cuotas
     // o cuotas gratis). Primero el cupón.
@@ -554,12 +558,16 @@ export class BookingService {
         }
         // Reutiliza el cliente por email si ya existe; si no, lo crea.
         // Sin distinguir mayúsculas: «Ana@…» es el mismo inquilino que «ana@…».
-        const existing = await tx.customer.findFirst({
+        // Igualdad real, nunca un patrón: `ana_garcia@…` NO es `ana.garcia@…`
+        // (la reserva se colgaba de la ficha de otra persona).
+        const sameAddress = await tx.customer.findFirst({
           where: {
-            email: { equals: input.customer.email.trim(), mode: 'insensitive' },
+            email: emailEquals(input.customer.email),
             deletedAt: null,
           },
         });
+        const existing =
+          sameAddress && sameEmail(sameAddress.email, input.customer.email) ? sameAddress : null;
         const customer =
           existing ??
           (await tx.customer.create({
@@ -661,7 +669,7 @@ export class BookingService {
         const now = new Date();
         const existingLead = await tx.lead.findFirst({
           where: {
-            email: { equals: input.customer.email.trim(), mode: 'insensitive' },
+            email: emailEquals(input.customer.email),
             status: { in: ['new', 'contacted', 'qualified'] },
             deletedAt: null,
           },

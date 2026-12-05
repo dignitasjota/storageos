@@ -17,6 +17,7 @@ import {
   type BillingVerifactuTenantDto,
 } from '@storageos/shared';
 
+import { insensitiveContains, literalContains } from '../../common/insensitive-match';
 import { HoldedSyncService } from '../accounting/holded-sync.service';
 import { InvoicesService } from '../billing/invoices.service';
 import { VerifactuDispatcher } from '../billing/verifactu-dispatcher.service';
@@ -196,8 +197,8 @@ export class AdminBillingOpsHealthService {
         ...(search
           ? {
               OR: [
-                { name: { contains: search, mode: 'insensitive' as const } },
-                { slug: { contains: search.toLowerCase() } },
+                { name: insensitiveContains(search) },
+                { slug: literalContains(search.toLowerCase()) },
               ],
             }
           : {}),

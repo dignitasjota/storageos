@@ -43,6 +43,7 @@ import {
 } from '@storageos/shared';
 
 import { todayInTimezone } from '../../../common/format';
+import { insensitiveEquals } from '../../../common/insensitive-match';
 import { loadPuppeteer } from '../../../common/puppeteer';
 import { escapeHtml, safeBrandColor, tenantEmailShell } from '../../../common/tenant-email-layout';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
@@ -590,7 +591,7 @@ export class SeoReportsService {
       where: {
         tenantId: poolOfProject(project),
         domain: { in: domains },
-        country: { equals: project.country, mode: 'insensitive' },
+        country: insensitiveEquals(project.country),
         metric: 'visibility',
         metricDate: { lte: new Date(`${period.to}T00:00:00Z`) },
       },

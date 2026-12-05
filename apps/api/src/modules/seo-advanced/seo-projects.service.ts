@@ -42,6 +42,7 @@ import {
 } from '@storageos/shared';
 
 import { googleUnavailable, isGoogleTransient } from '../../common/google/google-service-account';
+import { insensitiveEquals, insensitiveStartsWith } from '../../common/insensitive-match';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -897,7 +898,7 @@ export class SeoProjectsService {
         projectId: { not: projectId },
         OR: [
           { domain: seoDomainOfProperty(property) },
-          { gscProperty: { equals: property, mode: 'insensitive' } },
+          { gscProperty: insensitiveEquals(property) },
         ],
       },
       select: { tenantId: true },
@@ -986,7 +987,7 @@ export class SeoProjectsService {
     const where = {
       verification: 'gsc_access' as const,
       tenantId: { not: null, notIn: [owner] },
-      OR: [{ domain }, { gscProperty: { equals: property, mode: 'insensitive' as const } }],
+      OR: [{ domain }, { gscProperty: insensitiveEquals(property) }],
     };
     const holders = await this.admin.seoProjectDomain.findMany({
       where,
@@ -1012,12 +1013,12 @@ export class SeoProjectsService {
       where: {
         tenantId: { not: null, notIn: [owner] },
         OR: [
-          { gscProperty: { equals: property, mode: 'insensitive' } },
+          { gscProperty: insensitiveEquals(property) },
           ...(isDomainProperty
             ? [
                 {
                   domain: seoDomainOfProperty(property),
-                  gscProperty: { startsWith: 'sc-domain:', mode: 'insensitive' as const },
+                  gscProperty: insensitiveStartsWith('sc-domain:'),
                 },
               ]
             : []),

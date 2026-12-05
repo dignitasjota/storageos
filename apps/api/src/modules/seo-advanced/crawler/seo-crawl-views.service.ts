@@ -25,6 +25,7 @@ import {
 } from '@storageos/shared';
 
 import { CSV_BOM, csvCell, csvLineCell } from '../../../common/csv';
+import { insensitiveContains } from '../../../common/insensitive-match';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { SeoProjectsService, type SeoOwner } from '../seo-projects.service';
 import { SeoTechnicalReadService } from '../technical/seo-technical-read.service';
@@ -181,7 +182,7 @@ export class SeoCrawlViewsService {
               : {}),
       ...(q.severity ? { severity: q.severity } : {}),
       ...(q.type ? { type: q.type } : types ? { type: { in: types } } : {}),
-      ...(q.search ? { url: { contains: q.search, mode: 'insensitive' as const } } : {}),
+      ...(q.search ? { url: insensitiveContains(q.search) } : {}),
     };
   }
 
@@ -292,7 +293,7 @@ export class SeoCrawlViewsService {
     const filter = q.filter ?? 'all';
     const where: Prisma.SeoCrawlPageWhereInput = {
       crawlId: last.id,
-      ...(q.search ? { url: { contains: q.search, mode: 'insensitive' as const } } : {}),
+      ...(q.search ? { url: insensitiveContains(q.search) } : {}),
       ...(filter === 'errors'
         ? { inScope: true, OR: [{ error: { not: null } }, { status: { gte: 400 } }] }
         : filter === 'redirects'

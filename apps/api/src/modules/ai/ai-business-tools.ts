@@ -3,6 +3,7 @@ import { NON_CASH_PAYMENT_METHODS } from '@storageos/shared';
 import { customerScopeWhere } from '../../common/customer-scope';
 import { invoiceFacilityWhere } from '../../common/facility-scope';
 import { zonedDayStart, zonedNextDayStart } from '../../common/format';
+import { insensitiveContains, insensitiveEquals } from '../../common/insensitive-match';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { leadScopeWhere } from '../../common/lead-scope';
 import { CASH_METHOD_WHERE } from '../analytics/business-metrics';
@@ -341,7 +342,7 @@ export class AiBusinessTools {
   private async search(tx: Tx, ctx: Ctx, q: string) {
     if (q.length < 2) return { error: 'Escribe al menos 2 caracteres' };
     const words = q.split(/\s+/).filter(Boolean).slice(0, 4);
-    const like = (v: string) => ({ contains: v, mode: 'insensitive' as const });
+    const like = (v: string) => insensitiveContains(v);
     const out: { type: string; id: string; label: string; detail?: string | null }[] = [];
     if (has(ctx, 'customers:read')) {
       const rows = await tx.customer.findMany({
@@ -462,19 +463,11 @@ export class AiBusinessTools {
       case 'contract':
         return this.contract(tx, ctx, byId ? { id: ref } : { contractNumber: ref });
       case 'unit':
-        return this.unit(
-          tx,
-          ctx,
-          byId ? { id: ref } : { code: { equals: ref, mode: 'insensitive' } },
-        );
+        return this.unit(tx, ctx, byId ? { id: ref } : { code: insensitiveEquals(ref) });
       case 'invoice':
         return this.invoice(tx, ctx, byId ? { id: ref } : { invoiceNumber: ref });
       case 'facility':
-        return this.facility(
-          tx,
-          ctx,
-          byId ? { id: ref } : { name: { contains: ref, mode: 'insensitive' } },
-        );
+        return this.facility(tx, ctx, byId ? { id: ref } : { name: insensitiveContains(ref) });
       case 'reservation':
         return byId ? this.reservation(tx, ctx, ref) : { error: 'Hace falta el id' };
       case 'incident':
