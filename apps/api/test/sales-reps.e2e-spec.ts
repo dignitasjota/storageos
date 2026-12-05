@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process';
+import * as path from 'node:path';
+
 import { hash as argonHash } from '@node-rs/argon2';
 import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
@@ -7,7 +10,7 @@ import { SalesAssignmentService } from '../src/modules/admin/sales/sales-assignm
 import { BillingSaasService } from '../src/modules/billing-saas/billing-saas.service';
 import { CommunicationsService } from '../src/modules/communications/communications.service';
 
-import { madridToday, madridYearMonthParts } from './helpers/madrid-date';
+import { madridMonthStart, madridToday, madridYearMonthParts } from './helpers/madrid-date';
 import { extractToken, waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants, uniqueTestIds } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -810,6 +813,165 @@ describe('Comerciales (e2e)', () => {
     expect(a.newClientsMonth).toBeGreaterThanOrEqual(1);
   });
 
+  /**
+   * Cobros por banco de la demo: acreedor, mandatos, dos remesas (una confirmada
+   * con devoluciones y otra por confirmar con su fichero), el extracto conciliado,
+   * los recibos devueltos y la exportación del mes pasado con datos.
+   */
+  async function checkDemoBanking(demoId: string, token: string) {
+    const auth = { Authorization: `Bearer ${token}` };
+    const settings = await db.sepaSettings.findUniqueOrThrow({ where: { tenantId: demoId } });
+    expect(settings.enabled).toBe(true);
+    expect(settings.creditorId).toBe('ES97ZZZB12345678');
+    const mandates = await db.sepaMandate.findMany({
+      where: { tenantId: demoId, status: 'active' },
+      select: { reference: true, signatureStatus: true, sequenceType: true },
+    });
+    expect(mandates.length).toBeGreaterThanOrEqual(15);
+    expect(mandates.some((m) => m.reference.startsWith('SM-'))).toBe(true);
+    expect(mandates.some((m) => m.signatureStatus === 'signed')).toBe(true);
+    expect(mandates.some((m) => m.sequenceType === 'RCUR')).toBe(true);
+    // El IBAN se lee con la clave del tenant (como en la remesa real).
+    const sepaSettings = await http().get('/sepa/settings').set(auth).expect(200);
+    expect(sepaSettings.body.creditorIbanLast4).toMatch(/^\d{4}$/);
+
+    const remittances = await db.sepaRemittance.findMany({
+      where: { tenantId: demoId },
+      include: { items: true },
+      orderBy: { collectionDate: 'asc' },
+    });
+    const confirmed = remittances.filter((r) => r.status === 'confirmed');
+    const generated = remittances.filter((r) => r.status === 'generated');
+    expect(confirmed.length).toBeGreaterThanOrEqual(1);
+    expect(generated).toHaveLength(1);
+    const lastMonth = confirmed[confirmed.length - 1]!;
+    expect(lastMonth.collectionDate.getTime()).toBeGreaterThanOrEqual(
+      madridMonthStart(-1).getTime(),
+    );
+    const returned = lastMonth.items.filter((i) => i.status === 'returned');
+    expect(returned.map((i) => i.returnCode).sort()).toEqual(['AM04', 'MD06']);
+    expect(lastMonth.items.some((i) => i.status === 'collected')).toBe(true);
+    expect(lastMonth.items.every((i) => i.prenoticeStatus === 'sent')).toBe(true);
+    const current = generated[0]!;
+    expect(current.messageId).toBe('REM-DEMO-ACTUAL');
+    expect(current.items.length).toBeGreaterThanOrEqual(2);
+    expect(current.items.every((i) => i.status === 'pending')).toBe(true);
+    expect(current.collectionDate.toISOString().slice(0, 10) > madridToday()).toBe(true);
+    // La AM04 vuelve a presentarse; la MD06 se anuló con su rectificativa.
+    const am04 = returned.find((i) => i.returnCode === 'AM04')!;
+    const md06 = returned.find((i) => i.returnCode === 'MD06')!;
+    expect(current.items.some((i) => i.invoiceId === am04.invoiceId)).toBe(true);
+    expect((await db.invoice.findUniqueOrThrow({ where: { id: md06.invoiceId } })).status).toBe(
+      'rectified',
+    );
+    const rect = await db.invoice.findFirstOrThrow({
+      where: { tenantId: demoId, rectifiesInvoiceId: md06.invoiceId },
+    });
+    expect(rect.invoiceType).toBe('R4');
+    expect(Number(rect.total)).toBeLessThan(0);
+    expect(
+      await db.invoice.count({
+        where: { tenantId: demoId, returnFeeSourceId: am04.paymentId! },
+      }),
+    ).toBe(1);
+    // El fichero para el banco cumple el esquema oficial (si hay xmllint).
+    const xml = await http().get(`/sepa/remittances/${current.id}/xml`).set(auth).expect(200);
+    expect(xml.body.xml).toContain('pain.008.001.02');
+    let hasXmllint = true;
+    try {
+      execFileSync('xmllint', ['--version'], { stdio: 'ignore' });
+    } catch {
+      hasXmllint = false;
+    }
+    if (hasXmllint) {
+      const xsd = path.join(
+        __dirname,
+        '..',
+        'src',
+        'modules',
+        'sepa',
+        '__tests__',
+        'fixtures',
+        'pain.008.001.02.xsd',
+      );
+      for (const r of [lastMonth, current]) {
+        execFileSync('xmllint', ['--noout', '--nonet', '--schema', xsd, '-'], {
+          input: r.xml!,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
+      }
+    }
+
+    // El extracto del mes pasado, conciliado.
+    const statements = await http().get('/bank-statements').set(auth).expect(200);
+    expect(statements.body).toHaveLength(1);
+    const detail = await http()
+      .get(`/bank-statements/${statements.body[0].id}`)
+      .set(auth)
+      .expect(200);
+    expect(detail.body.warnings).toEqual([]);
+    const txs = detail.body.transactions as {
+      status: string;
+      type: string;
+      autoMatched: boolean;
+      matchedRemittance: { id: string } | null;
+      suggestions: unknown[];
+    }[];
+    expect(txs.find((t) => t.matchedRemittance?.id === lastMonth.id)?.status).toBe('matched');
+    expect(txs.filter((t) => t.status === 'returned')).toHaveLength(2);
+    expect(txs.some((t) => t.autoMatched)).toBe(true);
+    expect(txs.some((t) => t.status === 'pending' && t.type === 'debit')).toBe(true);
+
+    // Recibos devueltos.
+    const returns = await http().get('/payments/returns').set(auth).expect(200);
+    const codes = (returns.body.items as { returnCode: string | null }[]).map((i) => i.returnCode);
+    expect(codes).toEqual(expect.arrayContaining(['AM04', 'MD06']));
+
+    // La exportación para la asesoría del mes pasado, con datos en todas sus hojas.
+    const from = madridMonthStart(-1).toISOString().slice(0, 10);
+    const to = new Date(madridMonthStart(0).getTime() - 86_400_000).toISOString().slice(0, 10);
+    const exp = await http()
+      .get(`/fiscal/accountant-export?from=${from}&to=${to}&format=json`)
+      .set(auth)
+      .expect(200);
+    expect(exp.body.invoices.length).toBeGreaterThan(10);
+    expect(
+      (exp.body.invoices as { invoiceType: string }[]).some((r) => r.invoiceType === 'R4'),
+    ).toBe(true);
+    const amounts = (exp.body.payments as { amount: number; method: string }[]).map(
+      (p) => p.amount,
+    );
+    expect(amounts.some((a) => a < 0)).toBe(true);
+    expect(exp.body.deposits.length).toBeGreaterThan(0);
+    expect(exp.body.expenses.length).toBeGreaterThan(0);
+    const xlsx = await http()
+      .get(`/fiscal/accountant-export?from=${from}&to=${to}&format=xlsx`)
+      .set(auth)
+      .buffer(true)
+      .parse((res, cb) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      })
+      .expect(200);
+    expect((xlsx.body as Buffer).length).toBeGreaterThan(1000);
+    const tenant = await db.tenant.findUniqueOrThrow({ where: { id: demoId } });
+    expect(tenant.accountantEmail).toBe('asesoria@example.com');
+    expect(tenant.accountantReportFrequency).toBe('off');
+
+    // La demo no envía nada: lo único «enviado» es el historial de ejemplo.
+    const sent = await db.communication.findMany({
+      where: { tenantId: demoId, status: 'sent', source: { not: 'demo' } },
+      select: { source: true, recipient: true },
+    });
+    expect(sent).toEqual([]);
+    return {
+      mandates: mandates.length,
+      remittances: remittances.length,
+      statements: statements.body.length as number,
+    };
+  }
+
   it('la cuenta de demostración se crea, se reinicia y la abre un comercial', async () => {
     const created = await http()
       .post('/admin/sales-team/demo')
@@ -856,6 +1018,7 @@ describe('Comerciales (e2e)', () => {
         where: {
           tenantId: demoId,
           kind: 'invoice',
+          seriesId: series.id,
           issueDate: { gte: new Date(Date.UTC(year, 0, 1)) },
         },
       });
@@ -1117,6 +1280,17 @@ describe('Comerciales (e2e)', () => {
         .get('/invoices?status=overdue')
         .set('Authorization', `Bearer ${open.body.accessToken}`);
       expect(invoices.status).toBe(200);
+      // Remesas SEPA, conciliación y exportación para la asesoría, listas tras
+      // cada reinicio y sin duplicar.
+      const first = await checkDemoBanking(demoId, open.body.accessToken as string);
+      await http()
+        .post('/admin/sales-team/demo/reset')
+        .set('Authorization', `Bearer ${superToken}`)
+        .expect(200);
+      const second = await checkDemoBanking(demoId, open.body.accessToken as string);
+      expect(second.remittances).toBe(first.remittances);
+      expect(second.statements).toBe(1);
+      expect(await db.sepaSettings.count({ where: { tenantId: demoId } })).toBe(1);
     } finally {
       await db.platformSalesSettings.updateMany({ data: { demoTenantId: null } });
       await db.tenant.update({ where: { id: demoId }, data: { slug: `test-sales-demo-${STAMP}` } });

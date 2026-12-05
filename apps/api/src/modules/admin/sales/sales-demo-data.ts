@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 
 import { DEMO_PORTAL_CUSTOMER_TAG, STAFF_EMAIL_KINDS } from '@storageos/shared';
 
+import { seedDemoBanking } from './sales-demo-banking';
 import {
   clearDemoCatalog,
   restoreDemoConfig,
@@ -169,7 +170,7 @@ type PayMethod = 'card' | 'sepa_debit' | 'bank_transfer' | 'cash';
 /** Cómo paga cada inquilino y si se retrasa. */
 type Profile = 'good' | 'late' | 'debtor';
 
-interface SeededContract {
+export interface SeededContract {
   id: string;
   number: string;
   customerId: string;
@@ -315,6 +316,17 @@ export async function seedDemoData(ctx: DemoSeedContext): Promise<void> {
   );
   await step('pases nocturnos', () => seedNightPasses(db, tenantId, contracts, facilities));
   await step('cierre de caja', () => seedCashClosure(db, tenantId, ownerId));
+  // Remesas SEPA, mandatos, devoluciones y el extracto del banco conciliado.
+  if (ctx.encryptSecret) {
+    await seedDemoBanking({
+      db,
+      tenantId,
+      ownerId,
+      contracts,
+      encryptSecret: ctx.encryptSecret,
+      step,
+    });
+  }
 }
 
 // --------------------------------------------------------------- estructura
@@ -634,6 +646,17 @@ async function seedContracts(
       monthStart(today.getUTCFullYear(), today.getUTCMonth()),
       randomInt(0, today.getUTCDate()),
     );
+  // Un día del mes pasado (sin los últimos días: lo que pasa después, como
+  // liquidar la fianza, también cae en ese mes). La exportación para la asesoría
+  // del mes pasado tiene así fianzas cobradas y devueltas.
+  // `early`: de los tres primeros días (su primera factura entra en la remesa
+  // del mes, que se carga hacia el día 12).
+  const lastMonthDay = (early = false) => {
+    const first = monthStart(today.getUTCFullYear(), today.getUTCMonth() - 1);
+    const days = monthEnd(first.getUTCFullYear(), first.getUTCMonth()).getUTCDate();
+    return addDays(first, randomInt(0, early ? 3 : days - 5));
+  };
+  let lastMonthStarts = 0;
   // La inquilina del área de clientes, siempre la misma: un mediano del
   // primer local, con seguro, al día y que paga por transferencia.
   const portalUnit = units.find((u) => u.unitType.name.startsWith('Mediano')) ?? units[0] ?? null;
@@ -658,7 +681,14 @@ async function seedContracts(
     }
     const recent = newThisMonth < 4 && chance(0.12);
     if (recent) newThisMonth += 1;
-    const start = recent ? thisMonthDay() : dateOnly(addDays(today, -randomInt(35, 700)));
+    // Siempre dos altas el mes pasado (su fianza y su primer adeudo).
+    const lastMonth = !recent && lastMonthStarts < 2;
+    if (lastMonth) lastMonthStarts += 1;
+    const start = recent
+      ? thisMonthDay()
+      : lastMonth
+        ? lastMonthDay(true)
+        : dateOnly(addDays(today, -randomInt(35, 700)));
     if (chance(0.08)) {
       await createContract(unit, 'ending', start, addDays(today, randomInt(10, 30)));
     } else {
@@ -668,7 +698,13 @@ async function seedContracts(
   // Algunos que ya se fueron (el trastero sigue libre) y dos sin firmar.
   for (const [i, unit] of free.splice(0, 6).entries()) {
     const start = dateOnly(addDays(today, -randomInt(300, 700)));
-    const end = i < 2 ? thisMonthDay() : dateOnly(addDays(today, -randomInt(35, 200)));
+    // Dos bajas este mes, una el mes pasado (su fianza devuelta) y el resto antes.
+    const end =
+      i < 2
+        ? thisMonthDay()
+        : i === 2
+          ? lastMonthDay()
+          : dateOnly(addDays(today, -randomInt(35, 200)));
     await createContract(unit, 'ended', start, end);
   }
   for (const unit of free.splice(0, 2)) {
