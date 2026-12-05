@@ -100,9 +100,7 @@ export function SepaBandsEditor({
                   set(list.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))
                 }
               />
-              <span className="text-muted-foreground">
-                €/mes{total ? ` (total ${(sepaPrice + amount).toLocaleString('es-ES')} €)` : ''}
-              </span>
+              <span className="text-muted-foreground">€/mes</span>
               <Button
                 variant="ghost"
                 size="icon"
@@ -112,6 +110,11 @@ export function SepaBandsEditor({
               >
                 <Trash2 className="size-4" />
               </Button>
+              {total && (
+                <span className="basis-full pl-[4.5rem] text-muted-foreground">
+                  Total con el extra: {(sepaPrice + amount).toLocaleString('es-ES')} €/mes
+                </span>
+              )}
             </div>
           );
         })}
