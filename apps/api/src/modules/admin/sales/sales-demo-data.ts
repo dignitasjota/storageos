@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 
 import { DEMO_PORTAL_CUSTOMER_TAG, STAFF_EMAIL_KINDS } from '@storageos/shared';
 
+import { seedDemoBanking } from './sales-demo-banking';
 import {
   clearDemoCatalog,
   restoreDemoConfig,
@@ -169,12 +170,14 @@ type PayMethod = 'card' | 'sepa_debit' | 'bank_transfer' | 'cash';
 /** Cómo paga cada inquilino y si se retrasa. */
 type Profile = 'good' | 'late' | 'debtor';
 
-interface SeededContract {
+export interface SeededContract {
   id: string;
   number: string;
   customerId: string;
   customerName: string;
   customerTaxId: string;
+  /** Domicilio del inquilino tal como sale en sus facturas. */
+  customerAddress: string;
   unitId: string;
   unitCode: string;
   facilityId: string;
@@ -315,6 +318,17 @@ export async function seedDemoData(ctx: DemoSeedContext): Promise<void> {
   );
   await step('pases nocturnos', () => seedNightPasses(db, tenantId, contracts, facilities));
   await step('cierre de caja', () => seedCashClosure(db, tenantId, ownerId));
+  // Remesas SEPA, mandatos, devoluciones y el extracto del banco conciliado.
+  if (ctx.encryptSecret) {
+    await seedDemoBanking({
+      db,
+      tenantId,
+      ownerId,
+      contracts,
+      encryptSecret: ctx.encryptSecret,
+      step,
+    });
+  }
 }
 
 // --------------------------------------------------------------- estructura
@@ -474,7 +488,8 @@ async function newCustomer(
       createdAt,
     },
   });
-  return { customer, name: company ?? `${first} ${last}`, taxId };
+  const address = `${customer.address}, ${customer.postalCode} ${customer.city}`;
+  return { customer, name: company ?? `${first} ${last}`, taxId, address };
 }
 
 async function seedContracts(
@@ -520,9 +535,15 @@ async function seedContracts(
     end: Date | null,
     fixed?: { profile: Profile; method: PayMethod; insurance: boolean; portal: boolean },
   ) => {
-    const { customer, name, taxId } = await newCustomer(db, tenantId, customerNo++, start, {
-      ...(fixed ? { business: false } : {}),
-    });
+    const { customer, name, taxId, address } = await newCustomer(
+      db,
+      tenantId,
+      customerNo++,
+      start,
+      {
+        ...(fixed ? { business: false } : {}),
+      },
+    );
     const price = num(unit.basePriceMonthly);
     const deposit = depositOf.get(unit.unitTypeId) ?? 0;
     const withInsurance =
@@ -605,6 +626,7 @@ async function seedContracts(
       customerId: customer.id,
       customerName: name,
       customerTaxId: taxId,
+      customerAddress: address,
       unitId: unit.id,
       unitCode: unit.code,
       facilityId: unit.facilityId,
@@ -634,6 +656,17 @@ async function seedContracts(
       monthStart(today.getUTCFullYear(), today.getUTCMonth()),
       randomInt(0, today.getUTCDate()),
     );
+  // Un día del mes pasado (sin los últimos días: lo que pasa después, como
+  // liquidar la fianza, también cae en ese mes). La exportación para la asesoría
+  // del mes pasado tiene así fianzas cobradas y devueltas.
+  // `early`: de los tres primeros días (su primera factura entra en la remesa
+  // del mes, que se carga hacia el día 12).
+  const lastMonthDay = (early = false) => {
+    const first = monthStart(today.getUTCFullYear(), today.getUTCMonth() - 1);
+    const days = monthEnd(first.getUTCFullYear(), first.getUTCMonth()).getUTCDate();
+    return addDays(first, randomInt(0, early ? 3 : days - 5));
+  };
+  let lastMonthStarts = 0;
   // La inquilina del área de clientes, siempre la misma: un mediano del
   // primer local, con seguro, al día y que paga por transferencia.
   const portalUnit = units.find((u) => u.unitType.name.startsWith('Mediano')) ?? units[0] ?? null;
@@ -658,7 +691,14 @@ async function seedContracts(
     }
     const recent = newThisMonth < 4 && chance(0.12);
     if (recent) newThisMonth += 1;
-    const start = recent ? thisMonthDay() : dateOnly(addDays(today, -randomInt(35, 700)));
+    // Siempre dos altas el mes pasado (su fianza y su primer adeudo).
+    const lastMonth = !recent && lastMonthStarts < 2;
+    if (lastMonth) lastMonthStarts += 1;
+    const start = recent
+      ? thisMonthDay()
+      : lastMonth
+        ? lastMonthDay(true)
+        : dateOnly(addDays(today, -randomInt(35, 700)));
     if (chance(0.08)) {
       await createContract(unit, 'ending', start, addDays(today, randomInt(10, 30)));
     } else {
@@ -668,7 +708,13 @@ async function seedContracts(
   // Algunos que ya se fueron (el trastero sigue libre) y dos sin firmar.
   for (const [i, unit] of free.splice(0, 6).entries()) {
     const start = dateOnly(addDays(today, -randomInt(300, 700)));
-    const end = i < 2 ? thisMonthDay() : dateOnly(addDays(today, -randomInt(35, 200)));
+    // Dos bajas este mes, una el mes pasado (su fianza devuelta) y el resto antes.
+    const end =
+      i < 2
+        ? thisMonthDay()
+        : i === 2
+          ? lastMonthDay()
+          : dateOnly(addDays(today, -randomInt(35, 200)));
     await createContract(unit, 'ended', start, end);
   }
   for (const unit of free.splice(0, 2)) {
@@ -830,6 +876,7 @@ async function seedInvoices(
         paidAt,
         customerNameSnapshot: c.customerName,
         customerTaxIdSnapshot: c.customerTaxId,
+        customerAddressSnapshot: c.customerAddress,
         createdAt: d.issueDate,
         items: {
           create: lines.map((l, i) => ({
@@ -948,7 +995,8 @@ async function seedInvoices(
         customerId: c.customerId,
         amount: c.deposit,
         status: 'succeeded',
-        methodType: c.method,
+        // La fianza se paga al firmar: quien domicilia la cuota, por transferencia.
+        methodType: c.method === 'sepa_debit' ? 'bank_transfer' : c.method,
         gateway: 'manual',
         paidAt,
         createdAt: paidAt,
@@ -1940,13 +1988,18 @@ async function seedPortalCustomer(
       email: 'laura.martin@example.com',
       phone: '612345678',
       address: 'Calle de Cuba, 24, 3.º B',
+      postalCode: '46006',
+      city: 'Valencia',
       kycVerified: true,
       tags: [DEMO_PORTAL_CUSTOMER_TAG],
     },
   });
   await db.invoice.updateMany({
     where: { tenantId, customerId: c.customerId },
-    data: { customerNameSnapshot: name },
+    data: {
+      customerNameSnapshot: name,
+      customerAddressSnapshot: 'Calle de Cuba, 24, 3.º B, 46006 Valencia',
+    },
   });
   // Este mes está por pagar (paga por transferencia).
   const today = dateOnly(new Date());

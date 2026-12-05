@@ -4075,7 +4075,7 @@ Detalle y despliegue en `docs/DEPLOYMENT.md §239` (comodín) y `§240`.
 > - **Simulador y propuestas**: `GET /admin/quote/start?tenantId=`; `POST /admin/quote` admite `tenantId`; `GET /settings/saas-billing/offers` y `POST /settings/saas-billing/offers/:id/accept` (`billing:configure`). Estados nuevos `expired` y `superseded` (`QUOTE_OFFER_STATUS_LABELS`). Errores: 409 `offer_already_sent`, `offer_closed`, `offer_expired`, `offer_not_available`, `offer_in_progress`, `offer_plan_unavailable`, `offer_cycle_not_available` (con `details.billingMode` y `details.payOptions`), `offer_coupon_unavailable`; 400 `no_recipients`, `addon_max_quantity`, `plan_limits_exceeded`; 403 `plan_not_allowed` (comercial y plan oculto o desactivado).
 > - **Comisión por cobros con tarjeta**: porcentaje con `ApplicationFeePctSchema` (0-10, dos decimales; vacío → 400). `TenantApplicationFeeDto.chargesWithStripe`; `PlatformPaymentSettingsDto.generalFeeTenants`. Aviso `platform_fee.refund_failed` al super admin si Stripe no devuelve la comisión de un reembolso.
 
-> **2026-12-05 (domiciliación SEPA por tramos de clientes domiciliados, DEPLOYMENT §252)**
+> **2026-12-05 (domiciliación SEPA por tramos de clientes domiciliados, DEPLOYMENT §253)**
 >
 > - `GET /settings/billing-status/sepa-tier` (`payments:read`) → `{status: SepaMandateTierStatusDto | null}`: clientes domiciliados, tramo, suplemento que paga, si se le aplican los tramos (y desde cuándo), la nota y si le sale mejor el Pro.
 > - `TenantBillingSummaryDto.sepaMandates` (en `GET /settings/saas-billing/addons` y `GET /admin/tenants/:id/billing-summary`); `TenantSelfAddonsDto.sepaContract` (antes de contratar el extra SEPA: cuántos tiene y en qué tramo caería) y `sepaTiers` (tramos con sus notas).
