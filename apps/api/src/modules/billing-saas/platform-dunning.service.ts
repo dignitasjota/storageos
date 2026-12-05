@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { OnEvent } from '@nestjs/event-emitter';
 import { Prisma } from '@storageos/database';
 import {
   DUNNING_TEMPLATE_KINDS,
@@ -22,6 +23,7 @@ import { formatIban } from '../customer-emails/customer-emails.templates';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
 
+import { addonBillingMessage, type AddonBillingMessageKind } from './addon-billing-message';
 import {
   dunningMessage,
   sepaBounceMessage,
@@ -46,7 +48,11 @@ import {
   PlatformPaymentPromisesService,
   promisePausesOn,
 } from './platform-payment-promises.service';
-import { SaasAddonsService } from './saas-addons.service';
+import {
+  ADDON_CONTRACTED_EVENT,
+  SaasAddonsService,
+  type AddonContractedEvent,
+} from './saas-addons.service';
 import {
   DUE_SUBSCRIPTION_INCLUDE,
   computeDues,
@@ -63,6 +69,7 @@ import type {
   DunningTemplatesDto,
   DunningPreviewDto,
   DunningPreviewTenantDto,
+  AddonPaymentOptionsDto,
   DunningRunResultDto,
   PlatformDunningSettingsDto,
   UpdatePlatformDunningSettingsInput,
@@ -357,6 +364,12 @@ export class PlatformDunningService {
       reminders: 0,
       suspended: 0,
     });
+    // Los extras que se cobran aparte: sus recordatorios antes de suspenderlos.
+    const addonReminders = await part(
+      'recordatorios de extras',
+      async () => this.runAddonReminders(now, await this.promises.pausedNow(now)),
+      0,
+    );
     const addonsSuspended = await part(
       'extras',
       async () =>
@@ -372,10 +385,152 @@ export class PlatformDunningService {
       enabled,
       markedPastDue,
       addonsSuspended,
+      addonReminders,
       promisesExpired: promises.expired,
       promisesPaid: promises.paid,
       failed: (run.failed ?? 0) + failedParts,
     };
+  }
+
+  // ------------------------------------------------- extras cobrados aparte
+
+  /**
+   * Cómo puede pagar un tenant lo que debe de un extra que se cobra aparte:
+   * con tarjeta o Bizum en el TPV de la plataforma (vale para cualquier forma
+   * de pago de la cuota: el extra va aparte) o por transferencia.
+   */
+  async addonPaymentOptions(tenantId: string): Promise<AddonPaymentOptionsDto> {
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { slug: true, name: true, billingExempt: true },
+    });
+    const opts = await this.paymentOptions('manual', `TrasterOS ${tenant?.slug ?? tenantId}`);
+    if (tenant?.billingExempt) return { ...opts, cardEnabled: false, bizumEnabled: false };
+    return opts;
+  }
+
+  /** Correo de un extra que se cobra aparte (al contratarlo o recordatorio). */
+  private async sendAddonMessage(
+    tenantId: string,
+    tenantName: string,
+    kind: AddonBillingMessageKind,
+    addons: { name: string; months: number; amount: number }[],
+    since: Date | null,
+    suspendOn: Date | null,
+  ): Promise<SendOutcome> {
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { billingEmail: true },
+    });
+    const to = await this.recipients(tenantId, tenant?.billingEmail ?? null);
+    const message = addonBillingMessage({
+      kind,
+      tenantName,
+      addons,
+      since,
+      suspendOn,
+      payment: await this.addonPaymentOptions(tenantId),
+      link: `${this.webBaseUrl}/settings/saas-billing`,
+    });
+    return this.send(to, message, 'addon_payment');
+  }
+
+  /**
+   * Mejora 6: al contratar un extra que se cobra aparte (paga a mano, o por
+   * Stripe sin poder llevarlo en su suscripción), correo al tenant con el
+   * importe y cómo pagarlo. Sin deuda (va en la cuota o en Stripe, en prueba,
+   * exento) no hay correo. Nunca rompe la contratación.
+   */
+  @OnEvent(ADDON_CONTRACTED_EVENT, { async: true })
+  async onAddonContracted(evt: AddonContractedEvent): Promise<void> {
+    try {
+      const row = await this.admin.tenantSubscriptionAddon.findUnique({
+        where: { id: evt.tenantAddonId },
+        select: {
+          billingMode: true,
+          suspendedAt: true,
+          tenant: { select: { name: true, billingExempt: true } },
+        },
+      });
+      if (!row || row.billingMode === 'stripe' || row.suspendedAt || row.tenant.billingExempt) {
+        return;
+      }
+      const sub = await this.admin.tenantSubscription.findUnique({
+        where: { tenantId: evt.tenantId },
+        include: DUE_SUBSCRIPTION_INCLUDE,
+      });
+      if (!sub) return;
+      const { dues } = await computeDues(this.admin, [sub], new Date());
+      const due = dues.get(evt.tenantId)?.addons.find((a) => a.id === evt.tenantAddonId);
+      if (!due?.overdue) return;
+      await this.sendAddonMessage(
+        evt.tenantId,
+        row.tenant.name,
+        'contracted',
+        [{ name: due.name, months: due.overdue.periods, amount: due.overdue.amount }],
+        null,
+        null,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `[extras] correo de contratación (${evt.tenantAddonId}): ${(err as Error).message}`,
+      );
+    }
+  }
+
+  /**
+   * Recordatorios de impago de los extras que se cobran aparte (mismo
+   * calendario que la cuota): un correo al día como mucho por tenant, con
+   * todo lo que debe de sus extras y cómo pagarlo. La suspensión del extra
+   * (`suspendLapsedManualAddons`) llega después de los dos recordatorios.
+   * Devuelve cuántos correos ha enviado.
+   */
+  async runAddonReminders(now = new Date(), skipTenantIds?: Set<string>): Promise<number> {
+    const tenants = await this.addons.addonDunningCandidates(now, {
+      ...(skipTenantIds ? { skipTenantIds } : {}),
+    });
+    if (!tenants) return 0;
+    let sent = 0;
+    for (const t of tenants) {
+      if (t.remindedToday) continue;
+      const due = t.addons.filter(
+        (a): a is typeof a & { step: 'reminder_1' | 'reminder_2' } =>
+          a.step === 'reminder_1' || a.step === 'reminder_2',
+      );
+      if (due.length === 0) continue;
+      try {
+        const kind: AddonBillingMessageKind = due.some((a) => a.step === 'reminder_2')
+          ? 'reminder_2'
+          : 'reminder_1';
+        const since = t.addons.reduce<Date>(
+          (min, a) => (a.since.getTime() < min.getTime() ? a.since : min),
+          t.addons[0]!.since,
+        );
+        const suspendOn = due
+          .map((a) => a.suspendOn)
+          .filter((d): d is Date => !!d)
+          .sort((a, b) => a.getTime() - b.getTime())[0];
+        const outcome = await this.sendAddonMessage(
+          t.tenantId,
+          t.tenantName,
+          kind,
+          t.addons.map((a) => ({ name: a.name, months: a.months, amount: a.amount })),
+          since,
+          suspendOn ?? null,
+        );
+        // Se anota aunque no llegue (sin dirección): si no, nunca se suspendería.
+        await this.addons.markAddonReminders(
+          due.map((a) => ({ id: a.id, step: a.step, since: a.since })),
+          now,
+        );
+        if (outcome.delivered > 0) sent += 1;
+      } catch (err) {
+        this.logger.error(
+          `[extras] recordatorio de impago (${t.tenantId}): ${(err as Error).message}`,
+        );
+      }
+    }
+    return sent;
   }
 
   private async ownTenantId(): Promise<string | null> {
@@ -968,6 +1123,7 @@ export class PlatformDunningService {
   private async send(
     to: string[],
     message: { subject: string; html: string; text: string },
+    kind: 'payment_pending' | 'addon_payment' = 'payment_pending',
   ): Promise<SendOutcome> {
     if (to.length === 0) return { delivered: 0, recipients: 0, problem: 'sin dirección' };
     let delivered = 0;
@@ -976,7 +1132,7 @@ export class PlatformDunningService {
       try {
         const res = await this.email.sendRendered({
           to: address,
-          kind: 'payment_pending',
+          kind,
           ...message,
         });
         if (res.suppressed) problems.push(`${address}: ${res.suppressed}`);

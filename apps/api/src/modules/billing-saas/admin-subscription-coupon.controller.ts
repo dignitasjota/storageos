@@ -1,16 +1,23 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
+  Get,
   HttpCode,
   HttpStatus,
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { AssignSubscriptionCouponSchema, type TenantSubscriptionDto } from '@storageos/shared';
+import {
+  AssignSubscriptionCouponSchema,
+  type SubscriptionCouponPreviewDto,
+  type TenantSubscriptionDto,
+} from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
@@ -43,6 +50,25 @@ export class AdminSubscriptionCouponController {
     private readonly audit: SuperAdminAuditService,
   ) {}
 
+  /**
+   * Lo que pagaría con ese cupón en su próxima cuota (sin asignarlo): para el
+   * diálogo «Asignar cupón». 400 con el motivo si no lo puede canjear.
+   */
+  @Get(':id/subscription-coupon/preview')
+  preview(
+    @Param('id', new ParseUUIDPipe()) tenantId: string,
+    @Query('code') code: string | undefined,
+  ): Promise<SubscriptionCouponPreviewDto> {
+    const trimmed = (code ?? '').trim();
+    if (trimmed.length < 2 || trimmed.length > 60) {
+      throw new BadRequestException({
+        code: 'coupon_invalid',
+        message: 'Escribe el código del cupón.',
+      });
+    }
+    return this.coupons.previewForTenant(tenantId, trimmed);
+  }
+
   @RequireSuperadmin()
   @Post(':id/subscription-coupon')
   @HttpCode(HttpStatus.OK)
@@ -52,10 +78,11 @@ export class AdminSubscriptionCouponController {
     @Body() input: AssignSubscriptionCouponDto,
     @Req() req: Request,
   ): Promise<TenantSubscriptionDto> {
+    const before = (await this.billing.getCurrentSubscription(tenantId)).coupon?.code ?? null;
     const result = await this.billing.applyCouponToSubscription({
       tenantId,
       code: input.code,
-      source: 'manual',
+      source: 'admin',
     });
     await this.audit.record({
       superAdminId: admin.sub,
@@ -65,7 +92,10 @@ export class AdminSubscriptionCouponController {
       targetTenantId: tenantId,
       ipAddress: req.ip ?? null,
       userAgent: req.header('user-agent') ?? null,
-      changes: { code: result.coupon?.code ?? input.code },
+      changes: {
+        code: result.coupon?.code ?? input.code,
+        ...(before && before !== result.coupon?.code ? { replaced: before } : {}),
+      },
     });
     return result;
   }

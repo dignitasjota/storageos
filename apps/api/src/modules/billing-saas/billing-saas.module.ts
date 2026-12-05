@@ -16,6 +16,9 @@ import { AdminSubscriptionCouponController } from './admin-subscription-coupon.c
 import { BillingSaasController } from './billing-saas.controller';
 import { BillingSaasService } from './billing-saas.service';
 import { BillingStatusController } from './billing-status.controller';
+import { CatalogPriceChangesController } from './catalog-price-changes.controller';
+import { CatalogPriceChangesCron } from './catalog-price-changes.cron';
+import { CatalogPriceChangesService } from './catalog-price-changes.service';
 import { CatalogPriceHistoryService } from './catalog-price-history.service';
 import { ExtraUnitsCron } from './extra-units.cron';
 import { FiscalDataRequestService } from './fiscal-data-request.service';
@@ -61,6 +64,7 @@ import { SaasAddonsController } from './saas-addons.controller';
 import { SaasAddonsService } from './saas-addons.service';
 import { SaasCancelRequestCron } from './saas-cancel-request.cron';
 import { SaasCancelRequestService } from './saas-cancel-request.service';
+import { SelfPlanChangeService } from './self-plan-change.service';
 import { SubscriptionPlansController } from './subscription-plans.controller';
 import { SubscriptionPlansService } from './subscription-plans.service';
 
@@ -101,6 +105,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
   controllers: [
     TenantQuoteOffersController,
     AdminCatalogController,
+    CatalogPriceChangesController,
     AdminSubscriptionCouponController,
     BillingSaasController,
     BillingStatusController,
@@ -139,6 +144,9 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     PlatformInvoicesRepairCron,
     ExtraUnitsCron,
     SaasCancelRequestService,
+    SelfPlanChangeService,
+    CatalogPriceChangesService,
+    CatalogPriceChangesCron,
     SaasCancelRequestCron,
     PlatformSepaAutoCron,
     PlatformSepaDebitsService,

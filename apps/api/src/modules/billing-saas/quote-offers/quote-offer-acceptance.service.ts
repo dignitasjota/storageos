@@ -6,7 +6,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  acceptedOfferPrice,
+  addonUnitPrice,
   chargeCycleFor,
+  parseAddonPriceTiers,
+  quoteOfferInvalidLabel,
   resolvePlanFeatures,
   type QuoteOfferSnapshot,
   type TenantFeature,
@@ -20,6 +24,8 @@ import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { BillingSaasService } from '../billing-saas.service';
 import { PlatformCouponsService } from '../platform-coupons.service';
 import { SaasAddonsService } from '../saas-addons.service';
+
+import { refreshOfferValidity } from './quote-offer-validity';
 
 import type { RequestMeta } from '../../auth/auth.service';
 import type { Prisma } from '@storageos/database';
@@ -66,6 +72,8 @@ export class QuoteOfferAcceptanceService {
   /** Propuestas abiertas del tenant (también las que le llegaron siendo lead). */
   async listOpen(tenantId: string): Promise<TenantQuoteOfferDto[]> {
     await this.expireStale(tenantId);
+    // Si ya no se pueden aceptar (plan desactivado, cupón caducado…), se ve al momento.
+    await refreshOfferValidity(this.admin, { tenantId });
     const rows = await this.admin.platformQuoteOffer.findMany({
       where: { tenantId, status: 'sent' },
       orderBy: { createdAt: 'desc' },
@@ -87,6 +95,7 @@ export class QuoteOfferAcceptanceService {
         totalAfterCoupon: snap?.totalAfterCoupon ?? null,
         expiresAt: r.expiresAt?.toISOString() ?? null,
         createdAt: r.createdAt.toISOString(),
+        unavailable: quoteOfferInvalidLabel(r.invalidReason),
       };
     });
   }
@@ -228,7 +237,7 @@ export class QuoteOfferAcceptanceService {
     const addonRows = toContract.length
       ? await this.admin.subscriptionAddon.findMany({
           where: { id: { in: toContract.map((a) => a.addonId) } },
-          select: { id: true, feature: true },
+          select: { id: true, feature: true, priceMonthly: true, priceTiers: true },
         })
       : [];
     const contract = toContract.filter((a) => {
@@ -282,7 +291,7 @@ export class QuoteOfferAcceptanceService {
         await this.billing.applyCouponToSubscription({
           tenantId,
           code: couponCode,
-          source: 'self',
+          source: 'offer',
         });
       }
     } else {
@@ -293,13 +302,21 @@ export class QuoteOfferAcceptanceService {
           where: { tenantId },
           data: { planId: plan.id, billingCycle: cycle },
         });
-        // Los precios con los que se le propuso (congelados para su suscripción).
+        // Los precios con los que se le propuso, congelados para su suscripción;
+        // si el catálogo ha bajado desde entonces, el de hoy (decisión M1: el
+        // menor de los dos).
         if (snap && snap.planId === plan.id) {
+          const catalogYearly = Number(plan.priceYearly ?? 0);
           await tx.tenantSubscription.update({
             where: { tenantId },
             data: {
-              planPriceMonthly: snap.planPriceMonthly,
-              planPriceYearly: snap.planPriceYearly ?? 0,
+              planPriceMonthly:
+                acceptedOfferPrice(snap.planPriceMonthly, Number(plan.priceMonthly)) ?? 0,
+              planPriceYearly:
+                acceptedOfferPrice(
+                  snap.planPriceYearly && snap.planPriceYearly > 0 ? snap.planPriceYearly : null,
+                  catalogYearly > 0 ? catalogYearly : null,
+                ) ?? 0,
             },
           });
         }
@@ -326,10 +343,16 @@ export class QuoteOfferAcceptanceService {
     for (const a of contract) {
       const mine = owned.find((o) => o.addonId === a.addonId);
       if (mine && !mine.suspendedAt && mine.quantity === a.quantity) continue;
+      // El precio de la foto, salvo que hoy el catálogo sea más barato (M1).
+      const row = addonRows.find((r) => r.id === a.addonId);
+      const catalogUnit = row
+        ? addonUnitPrice(Number(row.priceMonthly), parseAddonPriceTiers(row.priceTiers), a.quantity)
+        : null;
+      const unitPrice = a.unitPrice != null ? acceptedOfferPrice(a.unitPrice, catalogUnit) : null;
       await this.addons.assign(tenantId, {
         addonId: a.addonId,
         quantity: a.quantity,
-        ...(a.unitPrice != null ? { priceMonthly: a.unitPrice } : {}),
+        ...(unitPrice != null ? { priceMonthly: unitPrice } : {}),
       });
       contracted.push(a.addonId);
     }

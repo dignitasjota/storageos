@@ -3,6 +3,7 @@ import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
 import { BillingSaasService } from '../src/modules/billing-saas/billing-saas.service';
+import { SaasAddonsService } from '../src/modules/billing-saas/saas-addons.service';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { cleanupTestTenants, setTenantPlan } from './helpers/tenant-fixtures';
@@ -256,11 +257,22 @@ describe('Extras: arreglos de la revisión del catálogo (e2e)', () => {
         createdAt: new Date(Date.now() - 45 * DAY),
       },
     });
-    // El tenant lo cancela: no se borra, queda con su deuda.
+    // El tenant lo cancela: la baja es al acabar el mes empezado (mejora 6) y
+    // lo que debe sigue anotado.
     await request(app.getHttpServer())
       .delete(`/settings/saas-billing/addons/${row.id}`)
       .set(auth)
       .expect(200);
+    const scheduled = (await summary(t)).addons.find((a) => a.id === row.id)!;
+    expect(scheduled.cancelled).toBe(false);
+    expect(scheduled.cancelAt).toBeTruthy();
+    expect(scheduled.pendingAmount).toBe(20);
+    // Llega el día sin pagar: no se borra, queda cancelado con su deuda.
+    await db.tenantSubscriptionAddon.update({
+      where: { id: row.id },
+      data: { cancelAt: new Date(Date.now() - 1000) },
+    });
+    await app.get(SaasAddonsService, { strict: false }).applyScheduledCancellations();
     const kept = (await summary(t)).addons.find((a) => a.id === row.id)!;
     expect(kept.cancelled).toBe(true);
     expect(kept.pendingAmount).toBe(20);

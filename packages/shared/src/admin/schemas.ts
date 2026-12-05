@@ -1238,6 +1238,14 @@ export const RemoveTenantAddonQuerySchema = z.object({
     .union([z.literal('true'), z.literal('false'), z.boolean()])
     .optional()
     .transform((v) => v === true || v === 'true'),
+  /**
+   * Darlo de baja al final del mes pagado (como cuando lo cancela el tenant)
+   * en vez de quitarlo ya.
+   */
+  atPeriodEnd: z
+    .union([z.literal('true'), z.literal('false'), z.boolean()])
+    .optional()
+    .transform((v) => v === true || v === 'true'),
 });
 
 /** El tenant contrata un add-on por self-service (quantity opcional). */
@@ -1354,6 +1362,8 @@ export const PLATFORM_EMAIL_KINDS = [
   'saas_invoice',
   'payment_pending',
   'renewal_notice',
+  'addon_payment',
+  'price_change',
   'sepa_prenotice',
   'admin_message',
   'web_contact',
@@ -1391,6 +1401,16 @@ export const PLATFORM_EMAIL_KIND_INFO: Record<
     category: 'billing',
     label: 'Aviso de renovación (pago a mano)',
     defaultTipo: 'Renovación',
+  },
+  addon_payment: {
+    category: 'billing',
+    label: 'Pago de un extra que se cobra aparte',
+    defaultTipo: 'Pago de un extra',
+  },
+  price_change: {
+    category: 'subscription',
+    label: 'Cambio de precio del plan o de un extra',
+    defaultTipo: 'Cambio de precio',
   },
   sepa_prenotice: {
     category: 'billing',
@@ -1670,6 +1690,7 @@ export const ApprovalActionEnum = z.enum([
   'update_tenant',
   'assign_addon',
   'remove_addon',
+  'send_quote_offer',
 ]);
 export type ApprovalAction = z.infer<typeof ApprovalActionEnum>;
 
@@ -1685,6 +1706,11 @@ export const ApprovalRequestBodySchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('remove_addon'),
     payload: z.object({ assignmentId: z.string().uuid() }),
+  }),
+  // El rol soporte pide enviar la propuesta del simulador (se define más abajo).
+  z.object({
+    action: z.literal('send_quote_offer'),
+    payload: z.lazy(() => SendAdminQuoteSchema),
   }),
 ]);
 export type ApprovalRequestBody = z.infer<typeof ApprovalRequestBodySchema>;
@@ -1712,6 +1738,7 @@ export const APPROVAL_ACTION_LABELS: Record<ApprovalAction, string> = {
   update_tenant: 'Editar datos del tenant',
   assign_addon: 'Añadir un extra',
   remove_addon: 'Quitar un extra',
+  send_quote_offer: 'Enviar una propuesta de cuota',
 };
 
 /** Un usuario del tenant entra en una función que su plan no incluye. */

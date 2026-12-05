@@ -7,12 +7,18 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { AddonPayActions, useAddonPayReturn } from './addon-pay-actions';
 import { BillingDetailsSection } from './billing-details-section';
 import { CancelRequestSection } from './cancel-request-section';
+import { CouponPreviewNote } from './coupon-preview-note';
 import { useFiscalDataGate } from './fiscal-data-gate';
+import { PlanChangeDialog } from './plan-change-dialog';
 import { QuoteOffersSection } from './quote-offers-section';
 import { RedsysPaySection } from './redsys-pay-section';
+import { ScheduledPlanChangeNotice } from './scheduled-plan-change';
 import { SepaMandateSection } from './sepa-mandate-section';
+
+import type { TenantSelfAddonsDto } from '@storageos/shared';
 
 import { SalesRepCard } from '@/components/billing/sales-rep-card';
 import { useConfirm } from '@/components/confirm-provider';
@@ -25,6 +31,7 @@ import { ApiError } from '@/lib/auth/api';
 import { formatDate, formatEur } from '@/lib/format';
 import {
   useCancelAddon,
+  useKeepAddon,
   useApplySaasCoupon,
   useChangePlan,
   useContractAddon,
@@ -76,6 +83,11 @@ export default function SaasBillingPage() {
   const selfAddons = useSelfAddons();
   const confirm = useConfirm();
   const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
+  // Cambio de plan o de periodicidad sin Stripe (con su vista previa).
+  const [selfChange, setSelfChange] = useState<{
+    planId: string;
+    billingCycle: 'monthly' | 'yearly';
+  } | null>(null);
   const [cycle, setCycleState] = useState<'monthly' | 'yearly'>('monthly');
   // La periodicidad empieza en la que paga hoy, salvo que la elija él o una propuesta.
   const cycleChosen = useRef(false);
@@ -178,7 +190,7 @@ export default function SaasBillingPage() {
         ? 'Tu cuota se cobra sola con tu tarjeta guardada (más abajo, en «Cobro automático con tarjeta»).'
         : canSubscribe
           ? 'Aún no tienes método de pago. Elige un plan abajo para suscribirte, o paga con tarjeta o domiciliación más abajo.'
-          : 'Pagas tu cuota a mano (tarjeta o transferencia). Para cambiar de forma de pago, escríbenos desde Soporte.';
+          : 'Pagas tu cuota a mano (tarjeta o transferencia). Puedes cambiar de plan tú mismo abajo; para cambiar de forma de pago, escríbenos desde Soporte.';
 
   function originUrl() {
     if (typeof window === 'undefined') return '';
@@ -368,6 +380,7 @@ export default function SaasBillingPage() {
               />
             </>
           )}
+          {!exempt && <ScheduledPlanChangeNotice sub={sub} canManage />}
           {sub.cancelAtPeriodEnd && (
             <p className="rounded-md border border-yellow-300 bg-yellow-50 px-3 py-2 text-xs text-yellow-900 dark:border-yellow-900/50 dark:bg-yellow-900/10 dark:text-yellow-200">
               Tu suscripción se cancelará al final del periodo actual.
@@ -407,7 +420,7 @@ export default function SaasBillingPage() {
           <p className="text-sm text-muted-foreground">
             {hasStripeSub
               ? 'Compara los planes y cambia cuando quieras. Al cambiar, Stripe ajusta la diferencia en tu próxima factura.'
-              : 'Elige el plan que mejor se ajuste a tu operativa.'}
+              : 'Compara los planes y cambia cuando quieras: el cambio es inmediato y el precio nuevo se cobra desde tu siguiente cuota.'}
           </p>
         </div>
 
@@ -432,8 +445,10 @@ export default function SaasBillingPage() {
           {hasStripeSub
             ? 'Tu cuota se cobra con Stripe: al cambiar de plan, Stripe ajusta la diferencia.'
             : canSubscribe
-              ? 'Puedes suscribirte con tarjeta (Stripe), pagar con tarjeta o Bizum más arriba, o domiciliar tu cuota más abajo en «Domiciliación SEPA».'
-              : 'Para cambiar de plan, acepta una propuesta o escríbenos desde Soporte.'}
+              ? 'Puedes suscribirte con tarjeta (Stripe), pagar con tarjeta o Bizum más arriba, o domiciliar tu cuota más abajo en «Domiciliación SEPA». También puedes elegir otro plan ahora y pagarlo después.'
+              : exempt
+                ? 'Tu cuenta está exenta: para cambiar de plan, escríbenos desde Soporte.'
+                : 'Antes de cambiar verás lo que pagas hoy y lo que pagarás. Lo ya pagado no cambia.'}
         </p>
 
         {!exempt && (
@@ -480,6 +495,7 @@ export default function SaasBillingPage() {
                 Aplicar
               </Button>
             </div>
+            <CouponPreviewNote code={couponCode} />
             <p className="text-xs text-muted-foreground">
               Queda en tu suscripción y descuenta la cuota de tu plan (no los extras), pagues con
               tarjeta, por domiciliación o por transferencia.
@@ -609,6 +625,11 @@ export default function SaasBillingPage() {
                         <p className="text-xs text-muted-foreground">Funciones básicas.</p>
                       )}
 
+                      {sub.scheduledPlanChange?.planId === p.id && (
+                        <p className="text-xs font-medium text-sky-700 dark:text-sky-300">
+                          Pasas a este plan el {formatDate(sub.scheduledPlanChange.appliesAt)}.
+                        </p>
+                      )}
                       <PlanCta
                         // Sin pagar todavía (prueba, solo lectura), su propio plan también
                         // se puede pagar.
@@ -626,20 +647,26 @@ export default function SaasBillingPage() {
                           isCurrent && !exempt && cycle !== (currentCycle ?? 'monthly')
                             ? hasStripeSub
                               ? { to: cycle, onClick: () => void onChangeCycle(cycle) }
-                              : canSubscribe
-                                ? null
-                                : { to: cycle, support: true }
+                              : {
+                                  to: cycle,
+                                  onClick: () =>
+                                    setSelfChange({ planId: p.id, billingCycle: cycle }),
+                                }
                             : null
                         }
                         mode={
-                          exempt || !(canSubscribe || hasStripeSub)
+                          exempt
                             ? 'manual'
-                            : canSubscribe
-                              ? 'subscribe'
-                              : 'change'
+                            : hasStripeSub
+                              ? 'change'
+                              : canSubscribe
+                                ? 'subscribe'
+                                : 'self'
                         }
+                        inTrial={sub.status === 'trial'}
                         onSubscribe={() => onCheckout(p.id)}
                         onChange={() => onChangePlan(p.id)}
+                        onSelfChange={() => setSelfChange({ planId: p.id, billingCycle: cycle })}
                       />
                     </CardContent>
                   </Card>
@@ -649,6 +676,7 @@ export default function SaasBillingPage() {
         )}
       </section>
 
+      <PlanChangeDialog target={selfChange} onClose={() => setSelfChange(null)} />
       <BillingDetailsSection />
       {gate.dialog}
       {!exempt && (
@@ -707,8 +735,10 @@ function PlanCta({
   pending,
   cycleSwitch,
   mode,
+  inTrial,
   onSubscribe,
   onChange,
+  onSelfChange,
 }: {
   isCurrent: boolean;
   /** Es su plan (para el plan gratuito, que no se paga). */
@@ -725,9 +755,12 @@ function PlanCta({
     /** Sin Stripe: lo gestiona soporte. */
     support?: boolean;
   } | null;
-  mode: 'subscribe' | 'change' | 'manual';
+  /** `self`: sin Stripe, el tenant cambia él solo (con vista previa). */
+  mode: 'subscribe' | 'change' | 'manual' | 'self';
+  inTrial: boolean;
   onSubscribe: () => void;
   onChange: () => void;
+  onSelfChange: () => void;
 }) {
   if (cycleSwitch && !isFree && !monthlyOnly) {
     const label = cycleSwitch.to === 'yearly' ? 'Pasar a pago anual' : 'Pasar a pago mensual';
@@ -743,7 +776,7 @@ function PlanCta({
         </div>
       );
     }
-    if (!hasStripePrice) {
+    if (!hasStripePrice && mode === 'change') {
       return (
         <Button className="w-full" variant="outline" disabled>
           {cycleSwitch.to === 'yearly' ? 'Sin pago anual por ahora' : 'Sin pago mensual por ahora'}
@@ -779,12 +812,53 @@ function PlanCta({
     );
   }
   if (mode === 'manual') {
-    // Sin Stripe (a mano, domiciliación, tarjeta guardada): el cambio lo gestiona
-    // soporte, o se acepta una propuesta (arriba, «Tu propuesta»).
+    // Cuenta exenta: el plan lo cambia soporte.
     return (
       <Button asChild className="w-full" variant="outline">
         <Link href="/support">Pedir este plan</Link>
       </Button>
+    );
+  }
+  if (mode === 'self') {
+    // Sin Stripe (a mano, domiciliación, tarjeta guardada): lo cambia él solo.
+    return (
+      <Button className="w-full" disabled={pending} onClick={onSelfChange}>
+        Cambiar a este plan
+      </Button>
+    );
+  }
+  if (mode === 'subscribe') {
+    // En prueba o sin pagar: suscribirse con Stripe (si el plan tiene Price) o
+    // elegir el plan ahora y pagarlo después con otra forma de pago.
+    const choose = inTrial ? 'Cambiar el plan de la prueba' : 'Elegir este plan';
+    // Su propio plan: solo pagarlo (no hay nada que cambiar).
+    if (isCurrentFree) {
+      return hasStripePrice ? (
+        <Button className="w-full" disabled={pending} onClick={onSubscribe}>
+          {pending ? 'Procesando...' : 'Suscribirse ahora'}
+        </Button>
+      ) : (
+        <Button className="w-full" variant="outline" disabled>
+          Plan actual
+        </Button>
+      );
+    }
+    if (!hasStripePrice) {
+      return (
+        <Button className="w-full" disabled={pending} onClick={onSelfChange}>
+          {choose}
+        </Button>
+      );
+    }
+    return (
+      <div className="space-y-1.5">
+        <Button className="w-full" disabled={pending} onClick={onSubscribe}>
+          {pending ? 'Procesando...' : 'Suscribirse ahora'}
+        </Button>
+        <Button className="w-full" variant="outline" disabled={pending} onClick={onSelfChange}>
+          {choose}
+        </Button>
+      </div>
     );
   }
   if (!hasStripePrice) {
@@ -795,16 +869,8 @@ function PlanCta({
     );
   }
   return (
-    <Button
-      className="w-full"
-      disabled={pending}
-      onClick={mode === 'subscribe' ? onSubscribe : onChange}
-    >
-      {pending
-        ? 'Procesando...'
-        : mode === 'subscribe'
-          ? 'Suscribirse ahora'
-          : 'Cambiar a este plan'}
+    <Button className="w-full" disabled={pending} onClick={onChange}>
+      {pending ? 'Procesando...' : 'Cambiar a este plan'}
     </Button>
   );
 }
@@ -953,9 +1019,13 @@ function SelfAddonsSection() {
   const data = useSelfAddons();
   const contract = useContractAddon();
   const cancel = useCancelAddon();
+  const keep = useKeepAddon();
   const trial = useSelfAddonTrial();
   const ask = useConfirm();
-  const withPlan = data.data?.addonCharging === 'with_plan';
+  useAddonPayReturn();
+  const charging = data.data?.addonCharging ?? 'separately';
+  const withPlan = charging === 'with_plan';
+  const onStripe = charging === 'stripe';
   const vat = data.data?.summary.pricesIncludeVat === false ? ' + IVA' : ' (IVA incluido)';
 
   async function doContract(addon: { id: string; name: string; priceMonthly: number }) {
@@ -965,7 +1035,9 @@ function SelfAddonsSection() {
         title: `¿Contratar ${addon.name}?`,
         description: withPlan
           ? `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya y se cobra en el mismo cargo que tu cuota.`
-          : `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya; el primer mes se cobra ahora, aparte de la cuota (te lo pediremos con tu forma de pago habitual).`,
+          : onStripe
+            ? `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya y se añade a tu suscripción: la parte de este mes va en tu próxima factura.`
+            : `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya; el primer mes se paga ahora, aparte de la cuota: te enviamos por correo el importe y cómo pagarlo (también lo puedes pagar aquí).`,
         confirmLabel: 'Contratar',
       });
       if (!ok) return;
@@ -977,7 +1049,9 @@ function SelfAddonsSection() {
           ? 'Extra activado.'
           : withPlan
             ? 'Extra contratado. Va en el próximo cargo de tu cuota.'
-            : 'Extra contratado. Te pediremos el pago de este mes aparte de la cuota.',
+            : onStripe
+              ? 'Extra contratado. Se añade a tu suscripción.'
+              : 'Extra contratado. Puedes pagar este mes aquí mismo.',
       );
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo contratar.');
@@ -988,17 +1062,32 @@ function SelfAddonsSection() {
     const ok = await ask({
       title: `¿Cancelar ${a.name}?`,
       description: owes
-        ? `Pierdes su función ya. Tienes ${eur(a.pendingAmount ?? 0)} pendientes de este extra: no se borran al cancelarlo y tendrás que pagarlos.`
-        : 'Pierdes su función ya. Lo que ya está pagado o preparado para cobrarse no se devuelve.',
+        ? `Sigue activo hasta el final del mes empezado, que se paga. Tienes ${eur(a.pendingAmount ?? 0)} pendientes de este extra: no se borran al cancelarlo.`
+        : 'Sigue activo hasta el final del mes pagado y después se da de baja; no se te cobra más. Si te arrepientes antes, pulsa «Mantener».',
       confirmLabel: 'Cancelar el extra',
       destructive: true,
     });
     if (!ok) return;
     try {
-      await cancel.mutateAsync(a.id);
-      toast.success(owes ? 'Extra cancelado. Queda pendiente lo que debías.' : 'Extra cancelado.');
+      const view = await cancel.mutateAsync(a.id);
+      const until = view.summary.addons.find((x) => x.id === a.id)?.cancelAt;
+      toast.success(
+        until
+          ? `Se da de baja el ${formatDate(until)}. Hasta entonces sigue activo.`
+          : owes
+            ? 'Extra cancelado. Queda pendiente lo que debías.'
+            : 'Extra cancelado.',
+      );
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo cancelar.');
+    }
+  }
+  async function doKeep(a: { id: string; name: string }) {
+    try {
+      await keep.mutateAsync(a.id);
+      toast.success(`Sigues con ${a.name}.`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo mantener el extra.');
     }
   }
   async function doTrial(addon: { id: string; name: string }) {
@@ -1064,6 +1153,16 @@ function SelfAddonsSection() {
                           Pendiente de pago: {eur(a.pendingAmount ?? 0)}
                         </span>
                       )}
+                      {a.cancelAt && !a.cancelled && (
+                        <span className="block text-xs font-normal text-amber-700 dark:text-amber-300">
+                          Se da de baja el {formatDate(a.cancelAt)}
+                        </span>
+                      )}
+                      {!a.suspended && !a.isSystem && a.billingMode === 'stripe' && (
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          En tu suscripción de Stripe
+                        </span>
+                      )}
                       {a.isSystem && (
                         <span className="block text-xs font-normal text-muted-foreground">
                           {a.quantity} {a.quantity === 1 ? 'trastero' : 'trasteros'} por encima de
@@ -1079,7 +1178,7 @@ function SelfAddonsSection() {
                       >
                         {price(a.lineTotal)}
                       </span>
-                      {!a.isSystem && !a.suspended && (
+                      {!a.isSystem && !a.suspended && !a.cancelAt && (
                         <Button
                           variant="ghost"
                           size="sm"
@@ -1089,19 +1188,33 @@ function SelfAddonsSection() {
                           Cancelar
                         </Button>
                       )}
+                      {!a.isSystem && !a.suspended && a.cancelAt && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void doKeep(a)}
+                          disabled={keep.isPending}
+                        >
+                          Mantener
+                        </Button>
+                      )}
                     </div>
+                    {!exempt && !a.isSystem && (a.pendingAmount ?? 0) > 0 && (
+                      <AddonPayActions
+                        assignmentId={a.id}
+                        amount={a.pendingAmount ?? 0}
+                        payment={data.data?.addonPayment}
+                      />
+                    )}
                   </div>
                 ))}
-                {!exempt && (
-                  <div className="flex justify-between border-t pt-2 text-sm font-semibold">
-                    <span>
-                      Total mensual (plan + extras)
-                      {data.data?.summary.pricesIncludeVat === false ? ' + IVA' : ', IVA incl.'}
-                    </span>
-                    <span>{eur(data.data?.summary.effectiveMonthly ?? 0)}</span>
-                  </div>
-                )}
+                {!exempt && data.data && <MonthlyTotal summary={data.data.summary} />}
               </div>
+            )}
+
+            {/* Sin extras pero con cupón: el total de la cuota con el descuento. */}
+            {owned.length === 0 && !exempt && data.data?.summary.coupon && (
+              <MonthlyTotal summary={data.data.summary} />
             )}
 
             {available.length > 0 && (
@@ -1152,7 +1265,9 @@ function SelfAddonsSection() {
                       ? 'Tu cuenta está exenta: los extras no se te cobran. Se activan al instante.'
                       : withPlan
                         ? `Precios al mes${vat}. Se activan al instante y se cobran en el mismo cargo que tu cuota.`
-                        : `Precios al mes${vat}. Se activan al instante y se cobran aparte de la cuota, mes a mes.`}
+                        : onStripe
+                          ? `Precios al mes${vat}. Se activan al instante y se añaden a tu suscripción de Stripe.`
+                          : `Precios al mes${vat}. Se activan al instante y se pagan aparte de la cuota, mes a mes (con tarjeta, Bizum o transferencia). Al cancelarlos siguen hasta el final del mes pagado.`}
                 </p>
               </div>
             )}
@@ -1184,6 +1299,57 @@ function SelfAddonsSection() {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * «Total mensual»: el plan (al precio de su suscripción), los extras y el
+ * cupón asignado restado (solo descuenta la cuota del plan, no los extras).
+ */
+function MonthlyTotal({ summary }: { summary: TenantSelfAddonsDto['summary'] }) {
+  const plusVat = summary.pricesIncludeVat === false;
+  const coupon = summary.coupon ?? null;
+  const total = summary.totalMonthly ?? summary.effectiveMonthly;
+  return (
+    <div className="space-y-1 border-t pt-2 text-sm">
+      <div className="flex justify-between gap-2 text-muted-foreground">
+        <span>Plan {summary.planName ?? ''}</span>
+        <span className="shrink-0 whitespace-nowrap tabular-nums">
+          {formatEur(summary.planMonthly)}
+        </span>
+      </div>
+      {summary.addonsMonthly > 0 && (
+        <div className="flex justify-between gap-2 text-muted-foreground">
+          <span>Extras</span>
+          <span className="shrink-0 whitespace-nowrap tabular-nums">
+            {formatEur(summary.addonsMonthly)}
+          </span>
+        </div>
+      )}
+      {coupon && (
+        <div className="flex justify-between gap-2 text-green-700 dark:text-green-400">
+          <span>
+            Cupón {coupon.code}
+            {coupon.endsAt ? ` (hasta el ${formatDate(coupon.endsAt)})` : ''}
+          </span>
+          <span className="shrink-0 whitespace-nowrap tabular-nums">
+            −{formatEur(coupon.discountMonthly)}
+          </span>
+        </div>
+      )}
+      <div className="flex justify-between gap-2 font-semibold">
+        <span>
+          Total mensual{coupon ? ' (con el cupón)' : ' (plan + extras)'}
+          {plusVat ? ' + IVA' : ', IVA incl.'}
+        </span>
+        <span className="shrink-0 whitespace-nowrap tabular-nums">{formatEur(total)}</span>
+      </div>
+      {plusVat && summary.totalMonthlyToCharge != null && (
+        <p className="text-right text-xs text-muted-foreground">
+          Con IVA: {formatEur(summary.totalMonthlyToCharge)} al mes
+        </p>
+      )}
+    </div>
   );
 }
 

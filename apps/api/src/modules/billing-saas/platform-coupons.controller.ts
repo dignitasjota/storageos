@@ -16,6 +16,7 @@ import {
   CreatePlatformCouponSchema,
   type PlatformCouponDto,
   type PlatformCouponRedemptionsDto,
+  type PlatformCouponTenantsDto,
   UpdatePlatformCouponSchema,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
@@ -133,6 +134,12 @@ export class PlatformCouponsController {
       changes: { code: coupon.code, stripeReady: coupon.stripeReady },
     });
     return coupon;
+  }
+
+  /** Tenants que lo tienen asignado ahora y lo que les descuenta al mes. */
+  @Get(':id/tenants')
+  tenants(@Param('id', new ParseUUIDPipe()) id: string): Promise<PlatformCouponTenantsDto> {
+    return this.coupons.tenantsOf(id);
   }
 
   @Get(':id/redemptions')

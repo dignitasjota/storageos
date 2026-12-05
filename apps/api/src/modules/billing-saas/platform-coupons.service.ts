@@ -9,13 +9,21 @@ import { Prisma } from '@storageos/database';
 import {
   computeSubscriptionCharge,
   couponDurationMonths,
+  couponOutcome,
   EXTRA_UNITS_ADDON_SLUG,
+  extraUnitsFor,
   type ChargeCycle,
+  type CouponOutcomeItem,
+  type CouponRedemptionSource,
+  type PlatformCouponResultsDto,
 } from '@storageos/shared';
 
+import { isPayingSubscription, loadMrrContext } from '../../common/saas-metrics';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { StripeGateway } from '../payments/stripe.gateway';
 
+import { billableUnits } from './billable-units';
+import { couponEndsAt, effectiveCycle } from './platform-due';
 import { platformPricing } from './platform-pricing';
 
 import type { PlatformCoupon } from '@storageos/database';
@@ -23,6 +31,8 @@ import type {
   CreatePlatformCouponInput,
   PlatformCouponDto,
   PlatformCouponRedemptionsDto,
+  PlatformCouponTenantsDto,
+  SubscriptionCouponPreviewDto,
   UpdatePlatformCouponInput,
 } from '@storageos/shared';
 
@@ -33,8 +43,33 @@ function round2(n: number): number {
 
 type Tx = Prisma.TransactionClient;
 
+const NO_RESULTS: PlatformCouponResultsDto = {
+  tenants: 0,
+  captured: 0,
+  ended: 0,
+  stillPaying: 0,
+  retentionPct: null,
+  discountTotal: 0,
+};
+
+/** Un pago anterior al canje en más de esto: ya era cliente (no lo captó el cupón). */
+const CAPTURE_MARGIN_MS = 10 * 60_000;
+
+/** Orígenes de canje que se guardan tal cual (los demás, `manual`). */
+const REDEMPTION_SOURCES = new Set<CouponRedemptionSource>([
+  'admin',
+  'self',
+  'offer',
+  'manual',
+  'stripe',
+]);
+
 /** Fila de `platform_coupons` -> DTO. */
-function toDto(r: PlatformCoupon, assigned = 0): PlatformCouponDto {
+function toDto(
+  r: PlatformCoupon,
+  assigned = 0,
+  results: PlatformCouponResultsDto = NO_RESULTS,
+): PlatformCouponDto {
   return {
     id: r.id,
     code: r.code,
@@ -51,6 +86,7 @@ function toDto(r: PlatformCoupon, assigned = 0): PlatformCouponDto {
     stripeReady: !!r.stripeCouponId,
     salesAllowed: r.salesAllowed,
     assignedTenants: assigned,
+    results,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };
@@ -94,16 +130,204 @@ export class PlatformCouponsService {
   ) {}
 
   async list(): Promise<PlatformCouponDto[]> {
-    const [rows, assigned] = await Promise.all([
+    const [rows, assigned, results] = await Promise.all([
       this.admin.platformCoupon.findMany({ orderBy: { createdAt: 'desc' } }),
       this.admin.tenantSubscription.groupBy({
         by: ['couponId'],
         where: { couponId: { not: null } },
         _count: { _all: true },
       }),
+      this.results(),
     ]);
     const byCoupon = new Map(assigned.map((a) => [a.couponId, a._count._all]));
-    return rows.map((r) => toDto(r, byCoupon.get(r.id) ?? 0));
+    return rows.map((r) => toDto(r, byCoupon.get(r.id) ?? 0, results.get(r.id) ?? NO_RESULTS));
+  }
+
+  /**
+   * Resultado de cada cupón (mejora 7): tenants que lo canjearon, cuántos
+   * captó (no habían pagado nada antes de canjearlo), descuento concedido en
+   * sus cobros, a cuántos se les ha acabado el descuento (por sus meses, o se
+   * les quitó o se cambió por otro) y cuántos de esos siguen pagando hoy.
+   */
+  async results(
+    couponId?: string,
+    now = new Date(),
+  ): Promise<Map<string, PlatformCouponResultsDto>> {
+    const redemptions = await this.admin.platformCouponRedemption.findMany({
+      where: couponId ? { couponId } : {},
+      select: { couponId: true, tenantId: true, discount: true, createdAt: true },
+    });
+    const out = new Map<string, PlatformCouponResultsDto>();
+    if (redemptions.length === 0) return out;
+    const tenantIds = [...new Set(redemptions.map((r) => r.tenantId))];
+    const [subs, payments] = await Promise.all([
+      this.admin.tenantSubscription.findMany({
+        where: { tenantId: { in: tenantIds } },
+        select: {
+          tenantId: true,
+          planId: true,
+          status: true,
+          couponId: true,
+          couponMonths: true,
+          couponStartsAt: true,
+          coupon: { select: { planIds: true } },
+          tenant: { select: { status: true, billingExempt: true, deletedAt: true } },
+        },
+      }),
+      // Primer cobro de verdad de cada tenant (no anulado, con importe).
+      this.admin.tenantSubscriptionPayment.groupBy({
+        by: ['tenantId'],
+        where: {
+          tenantId: { in: tenantIds },
+          status: { in: ['paid', 'partially_refunded', 'refunded'] },
+          voidedAt: null,
+          amount: { gt: 0 },
+        },
+        _min: { createdAt: true },
+      }),
+    ]);
+    const subOf = new Map(subs.map((s) => [s.tenantId, s]));
+    const firstPaid = new Map(payments.map((p) => [p.tenantId, p._min.createdAt]));
+    const groups = new Map<string, { items: CouponOutcomeItem[]; discount: number }>();
+    for (const r of redemptions) {
+      const sub = subOf.get(r.tenantId);
+      const first = firstPaid.get(r.tenantId) ?? null;
+      const g = groups.get(r.couponId) ?? { items: [], discount: 0 };
+      g.discount += Number(r.discount ?? 0);
+      g.items.push({
+        captured: !first || first.getTime() >= r.createdAt.getTime() - CAPTURE_MARGIN_MS,
+        ended: couponEndedFor(r.couponId, sub, now),
+        paying: !!sub && isPayingSubscription(sub, sub.tenant),
+      });
+      groups.set(r.couponId, g);
+    }
+    for (const [id, g] of groups) {
+      out.set(id, { ...couponOutcome(g.items), discountTotal: round2(g.discount) });
+    }
+    return out;
+  }
+
+  /**
+   * Tenants que tienen el cupón asignado ahora (mejora 2): plan, cómo paga,
+   * desde cuándo y hasta cuándo descuenta y lo que le descuenta al mes.
+   */
+  async tenantsOf(id: string, now = new Date()): Promise<PlatformCouponTenantsDto> {
+    await this.findOrThrow(id);
+    const subs = await this.admin.tenantSubscription.findMany({
+      where: { couponId: id },
+      orderBy: { couponAssignedAt: 'desc' },
+      take: 500,
+      select: {
+        tenantId: true,
+        planId: true,
+        billingMode: true,
+        couponId: true,
+        couponAssignedAt: true,
+        couponStartsAt: true,
+        couponMonths: true,
+        coupon: { select: { planIds: true } },
+        plan: { select: { name: true } },
+        tenant: { select: { name: true, status: true } },
+      },
+    });
+    const tenantIds = subs.map((s) => s.tenantId);
+    const [ctx, redemptions] = await Promise.all([
+      tenantIds.length > 0 ? loadMrrContext(this.admin, tenantIds) : null,
+      this.admin.platformCouponRedemption.findMany({
+        where: { couponId: id, tenantId: { in: tenantIds } },
+        select: { tenantId: true, source: true },
+      }),
+    ]);
+    const sourceOf = new Map(redemptions.map((r) => [r.tenantId, r.source]));
+    const items = subs.map((s) => {
+      const endsAt =
+        s.couponMonths != null && s.couponStartsAt
+          ? couponEndsAt({ months: s.couponMonths, startsAt: s.couponStartsAt }, s.couponStartsAt)
+          : null;
+      const finished = couponEndedFor(id, s, now);
+      const source = sourceOf.get(s.tenantId) ?? null;
+      return {
+        tenantId: s.tenantId,
+        tenantName: s.tenant.name,
+        planName: s.plan.name,
+        billingMode: s.billingMode,
+        tenantStatus: s.tenant.status,
+        assignedAt: s.couponAssignedAt?.toISOString() ?? null,
+        startsAt: s.couponStartsAt?.toISOString() ?? null,
+        months: s.couponMonths,
+        endsAt: endsAt?.toISOString() ?? null,
+        finished,
+        monthlyDiscount: finished ? 0 : round2(ctx?.discountByTenant.get(s.tenantId) ?? 0),
+        source:
+          source && REDEMPTION_SOURCES.has(source as CouponRedemptionSource)
+            ? (source as CouponRedemptionSource)
+            : null,
+      };
+    });
+    return {
+      items,
+      monthlyDiscount: round2(items.reduce((sum, i) => sum + i.monthlyDiscount, 0)),
+    };
+  }
+
+  /**
+   * Lo que pagaría un tenant en su próxima cuota con un cupón (sin asignarlo):
+   * para el diálogo «Asignar cupón» del estado de cuenta y para el tenant antes
+   * de pulsar «Aplicar». Lanza 400 con el motivo si no lo puede canjear.
+   */
+  async previewForTenant(tenantId: string, code: string): Promise<SubscriptionCouponPreviewDto> {
+    const sub = await this.admin.tenantSubscription.findUnique({
+      where: { tenantId },
+      include: { plan: true, coupon: { select: { id: true, code: true } } },
+    });
+    if (!sub) {
+      throw new NotFoundException({
+        code: 'subscription_not_found',
+        message: 'El tenant no tiene una suscripción.',
+      });
+    }
+    const coupon = await this.resolveRedeemable(code, { tenantId, planId: sub.planId });
+    const plan = {
+      name: sub.plan.name,
+      priceMonthly: Number(sub.planPriceMonthly ?? sub.plan.priceMonthly) || 0,
+      priceYearly: Number(sub.planPriceYearly ?? sub.plan.priceYearly) || 0,
+      includedUnits: sub.plan.includedUnits,
+    };
+    const extra =
+      plan.includedUnits != null
+        ? extraUnitsFor(await billableUnits(this.admin, tenantId), plan.includedUnits)
+        : 0;
+    const unitPrice =
+      sub.extraUnitPrice != null ? Number(sub.extraUnitPrice) : await this.extraUnitPrice();
+    const input = {
+      plan,
+      cycle: effectiveCycle(sub, plan),
+      extraUnits: extra > 0 ? { quantity: extra, unitPrice } : null,
+      pricing: await platformPricing(this.admin),
+    };
+    const months = couponDurationMonths(coupon);
+    const before = computeSubscriptionCharge(input);
+    const after = computeSubscriptionCharge({
+      ...input,
+      coupon: {
+        code: coupon.code,
+        discountType: coupon.discountType === 'fixed' ? 'fixed' : 'percentage',
+        discountValue: Number(coupon.discountValue),
+        monthsLeft: months,
+      },
+    });
+    return {
+      code: coupon.code,
+      discountType: coupon.discountType === 'fixed' ? 'fixed' : 'percentage',
+      discountValue: Number(coupon.discountValue),
+      months,
+      cycle: after.cycle,
+      before: before.total,
+      after: after.total,
+      discount: after.discount,
+      replaces: sub.coupon && sub.coupon.id !== coupon.id ? sub.coupon.code : null,
+      alreadyAssigned: sub.coupon?.id === coupon.id,
+    };
   }
 
   async create(input: CreatePlatformCouponInput): Promise<PlatformCouponDto> {
@@ -255,10 +479,13 @@ export class PlatformCouponsService {
     return { code: row.code };
   }
 
-  /** Quién lo ha canjeado, cuándo y cuánto ha descontado. */
+  /**
+   * Quién lo ha canjeado (y cómo), cuánto ha descontado, los cobros que lo
+   * llevaron con su vía (mejora 7) y el resultado del cupón.
+   */
   async redemptions(id: string): Promise<PlatformCouponRedemptionsDto> {
     await this.findOrThrow(id);
-    const [rows, totals] = await Promise.all([
+    const [rows, totals, payments, results] = await Promise.all([
       this.admin.platformCouponRedemption.findMany({
         where: { couponId: id },
         orderBy: { createdAt: 'desc' },
@@ -270,18 +497,54 @@ export class PlatformCouponsService {
         _sum: { discount: true },
         _count: { _all: true },
       }),
+      this.admin.tenantSubscriptionPayment.findMany({
+        where: { couponId: id },
+        orderBy: { createdAt: 'desc' },
+        take: 500,
+        select: {
+          id: true,
+          tenantId: true,
+          provider: true,
+          amount: true,
+          discount: true,
+          paidAt: true,
+          status: true,
+          voidedAt: true,
+          refundedAmount: true,
+          tenant: { select: { name: true } },
+        },
+      }),
+      this.results(id),
     ]);
     return {
       items: rows.map((r) => ({
         id: r.id,
         tenantId: r.tenantId,
         tenantName: r.tenant.name,
-        source: r.source as 'manual' | 'stripe',
+        source: REDEMPTION_SOURCES.has(r.source as CouponRedemptionSource)
+          ? (r.source as CouponRedemptionSource)
+          : 'manual',
         discount: r.discount == null ? null : Number(r.discount),
         createdAt: r.createdAt.toISOString(),
       })),
       totalDiscount: round2(Number(totals._sum.discount ?? 0)),
       tenants: totals._count._all,
+      payments: payments.map((p) => ({
+        id: p.id,
+        tenantId: p.tenantId,
+        tenantName: p.tenant.name,
+        provider: p.provider,
+        amount: Number(p.amount),
+        discount: Number(p.discount ?? 0),
+        paidAt: p.paidAt?.toISOString() ?? null,
+        status: p.status,
+        reversed:
+          !!p.voidedAt ||
+          p.status === 'failed' ||
+          p.status === 'refunded' ||
+          Number(p.refundedAmount) > 0,
+      })),
+      results: results.get(id) ?? NO_RESULTS,
     };
   }
 
@@ -358,7 +621,12 @@ export class PlatformCouponsService {
     code: string,
     opts: {
       tx?: Tx;
-      source: 'manual' | 'stripe' | 'self' | 'offer';
+      /**
+       * Cómo se canjea: `admin` (estado de cuenta), `self` (el tenant en
+       * Suscripción), `offer` (al aceptar una propuesta), `manual` (al registrar
+       * un pago a mano) o `stripe` (Checkout o cambio de plan).
+       */
+      source: CouponRedemptionSource;
       /** Desde cuándo descuenta (null = desde la primera cuota que lo lleve). */
       startsAt?: Date | null;
       /** Plan con el que se comprueba (por defecto, el de la suscripción). */
@@ -405,7 +673,7 @@ export class PlatformCouponsService {
           data: {
             couponId: coupon.id,
             tenantId,
-            source: opts.source === 'stripe' ? 'stripe' : 'manual',
+            source: opts.source,
             discount: 0,
           },
           select: { id: true },
@@ -707,6 +975,32 @@ export class PlatformCouponsService {
       });
     }
   }
+}
+
+/**
+ * ¿Ya no le descuenta este cupón? Se le acabaron sus meses, se le quitó o
+ * cambió por otro, o ya no vale para su plan.
+ */
+function couponEndedFor(
+  couponId: string,
+  sub:
+    | {
+        planId: string;
+        couponId: string | null;
+        couponMonths: number | null;
+        couponStartsAt: Date | null;
+        coupon: { planIds: string[] } | null;
+      }
+    | undefined,
+  now: Date,
+): boolean {
+  if (!sub || sub.couponId !== couponId) return true;
+  if (sub.coupon && sub.coupon.planIds.length > 0 && !sub.coupon.planIds.includes(sub.planId)) {
+    return true;
+  }
+  if (sub.couponMonths == null || !sub.couponStartsAt) return false;
+  const ends = couponEndsAt({ months: sub.couponMonths, startsAt: sub.couponStartsAt }, now);
+  return !!ends && ends.getTime() <= now.getTime();
 }
 
 /** Código tal y como se guarda: sin espacios y en mayúsculas. */

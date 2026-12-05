@@ -1,6 +1,8 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
+import { applicationFeeEffectivePct } from '@storageos/shared';
 
+import { csvCell } from '../../../common/csv';
 import { currentMonth, formatEur, zonedMonthStart } from '../../../common/format';
 import {
   DOMAIN_EVENTS,
@@ -96,10 +98,59 @@ export class PlatformPaymentSettingsService {
    * propio de la plataforma (no es un ingreso).
    */
   async feeReport(months = 12): Promise<ApplicationFeeReportDto> {
+    return (await this.feeData(months)).report;
+  }
+
+  /**
+   * El informe en CSV (mejora 7): una fila por tenant y mes con lo cobrado con
+   * tarjeta, la comisión neta y el porcentaje efectivo, y una fila «TOTAL» por
+   * mes. Separador `;`, coma decimal y BOM (Excel en español).
+   */
+  async feeReportCsv(months = 12): Promise<{ filename: string; body: string }> {
+    const { report, detail } = await this.feeData(months);
+    const rows: (string | number | null)[][] = [
+      ['Mes', 'Tenant', 'Cobrado con tarjeta (€)', 'Comisión neta (€)', 'Comisión efectiva (%)'],
+    ];
+    for (const m of report.months) {
+      const ofMonth = detail
+        .filter((d) => d.month === m.month)
+        .sort((a, b) => b.fee - a.fee || a.tenantName.localeCompare(b.tenantName));
+      if (ofMonth.length === 0) continue;
+      for (const d of ofMonth) {
+        rows.push([
+          m.month,
+          d.tenantName,
+          d.collected,
+          d.fee,
+          applicationFeeEffectivePct(d.fee, d.collected),
+        ]);
+      }
+      rows.push([m.month, 'TOTAL', m.collected, m.fee, m.effectivePct]);
+    }
+    const first = report.months[0]?.month ?? '';
+    const last = report.months[report.months.length - 1]?.month ?? '';
+    return {
+      filename: `comisiones-${first}-${last}.csv`,
+      body: `${String.fromCharCode(0xfeff)}${rows.map((r) => r.map(csvCell).join(';')).join('\n')}\n`,
+    };
+  }
+
+  /**
+   * Comisión que se ha quedado la plataforma en los cobros con tarjeta de los
+   * tenants (Stripe Connect), por mes en hora de España y por tenant. Neta de
+   * lo devuelto: un reembolso devuelve su parte de la comisión
+   * (`application_fee_refunded`, que cuadra el aviso `application_fee.refunded`
+   * de Stripe); un contracargo no la devuelve, así que el cobro sigue contando.
+   * «Cobrado» es lo cobrado en esos cobros neto de reembolsos (un contracargo
+   * cuenta como cobrado: la comisión se mantiene). No cuenta el negocio propio.
+   */
+  private async feeData(months: number): Promise<{
+    report: ApplicationFeeReportDto;
+    detail: { month: string; tenantName: string; fee: number; collected: number }[];
+  }> {
     const n = Math.min(Math.max(Math.trunc(months) || 12, 1), 36);
     const current = currentMonth().key;
     const [cy, cm] = current.split('-').map(Number) as [number, number];
-    // Meses del informe, del más antiguo al actual, en hora de España.
     const keys: string[] = [];
     for (let i = n - 1; i >= 0; i--) {
       const d = new Date(Date.UTC(cy, cm - 1 - i, 1));
@@ -111,42 +162,98 @@ export class PlatformPaymentSettingsService {
       select: { ownTenantId: true },
     });
     const own = billing?.ownTenantId ?? null;
-    const [byMonth, byTenant] = await Promise.all([
-      this.admin.$queryRaw<{ month: string; fee: number; charges: number }[]>`
-        SELECT to_char(timezone('Europe/Madrid', paid_at), 'YYYY-MM') AS month,
-               COALESCE(SUM(application_fee_amount - application_fee_refunded), 0)::float AS fee,
-               (COUNT(*) FILTER (WHERE application_fee_amount > application_fee_refunded))::int AS charges
-        FROM payments
-        WHERE application_fee_amount IS NOT NULL
-          AND paid_at IS NOT NULL
-          AND paid_at >= ${since}
-          AND (${own}::uuid IS NULL OR tenant_id <> ${own}::uuid)
-        GROUP BY 1 ORDER BY 1`,
-      this.admin.$queryRaw<{ tenant_id: string; name: string; fee: number }[]>`
-        SELECT p.tenant_id, t.name,
-               COALESCE(SUM(p.application_fee_amount - p.application_fee_refunded), 0)::float AS fee
-        FROM payments p JOIN tenants t ON t.id = p.tenant_id
-        WHERE p.application_fee_amount IS NOT NULL
-          AND p.paid_at IS NOT NULL
-          AND p.paid_at >= ${since}
-          AND (${own}::uuid IS NULL OR p.tenant_id <> ${own}::uuid)
-        GROUP BY 1, 2
-        HAVING SUM(p.application_fee_amount - p.application_fee_refunded) > 0
-        ORDER BY 3 DESC LIMIT 10`,
-    ]);
-    const found = new Map(byMonth.map((m) => [m.month, m]));
+    const rows = await this.admin.$queryRaw<
+      {
+        month: string;
+        tenant_id: string;
+        name: string;
+        fee: number;
+        collected: number;
+        charges: number;
+      }[]
+    >`
+      SELECT to_char(timezone('Europe/Madrid', p.paid_at), 'YYYY-MM') AS month,
+             p.tenant_id, t.name,
+             COALESCE(SUM(p.application_fee_amount - p.application_fee_refunded), 0)::float AS fee,
+             COALESCE(SUM(p.amount - p.refunded_amount), 0)::float AS collected,
+             (COUNT(*) FILTER (WHERE p.application_fee_amount > p.application_fee_refunded))::int AS charges
+      FROM payments p JOIN tenants t ON t.id = p.tenant_id
+      WHERE p.application_fee_amount IS NOT NULL
+        AND p.application_fee_amount > 0
+        AND p.paid_at IS NOT NULL
+        AND p.paid_at >= ${since}
+        AND (${own}::uuid IS NULL OR p.tenant_id <> ${own}::uuid)
+      GROUP BY 1, 2, 3`;
+    const byMonth = new Map<string, { fee: number; collected: number; charges: number }>();
+    const byTenant = new Map<
+      string,
+      { tenantName: string; fee: number; collected: number; byMonth: Record<string, number> }
+    >();
+    const detail: { month: string; tenantName: string; fee: number; collected: number }[] = [];
+    for (const r of rows) {
+      const m = byMonth.get(r.month) ?? { fee: 0, collected: 0, charges: 0 };
+      m.fee += r.fee;
+      m.collected += r.collected;
+      m.charges += r.charges;
+      byMonth.set(r.month, m);
+      const t = byTenant.get(r.tenant_id) ?? {
+        tenantName: r.name,
+        fee: 0,
+        collected: 0,
+        byMonth: {},
+      };
+      t.fee += r.fee;
+      t.collected += r.collected;
+      t.byMonth[r.month] = round2((t.byMonth[r.month] ?? 0) + r.fee);
+      byTenant.set(r.tenant_id, t);
+      detail.push({
+        month: r.month,
+        tenantName: r.name,
+        fee: round2(r.fee),
+        collected: round2(r.collected),
+      });
+    }
     const list: ApplicationFeeReportDto['months'] = keys.map((key) => {
-      const m = found.get(key);
-      return { month: key, fee: round2(m?.fee ?? 0), charges: m?.charges ?? 0 };
+      const m = byMonth.get(key);
+      const fee = round2(m?.fee ?? 0);
+      const collected = round2(m?.collected ?? 0);
+      return {
+        month: key,
+        fee,
+        charges: m?.charges ?? 0,
+        collected,
+        effectivePct: applicationFeeEffectivePct(fee, collected),
+      };
     });
+    const tenants = [...byTenant.entries()]
+      .map(([tenantId, t]) => {
+        const fee = round2(t.fee);
+        const collected = round2(t.collected);
+        return {
+          tenantId,
+          tenantName: t.tenantName,
+          fee,
+          collected,
+          effectivePct: applicationFeeEffectivePct(fee, collected),
+          byMonth: t.byMonth,
+        };
+      })
+      .sort((a, b) => b.fee - a.fee || a.tenantName.localeCompare(b.tenantName));
+    const total = round2(list.reduce((sum, m) => sum + m.fee, 0));
+    const collected = round2(list.reduce((sum, m) => sum + m.collected, 0));
     return {
-      months: list,
-      topTenants: byTenant.map((t) => ({
-        tenantId: t.tenant_id,
-        tenantName: t.name,
-        fee: round2(t.fee),
-      })),
-      total: round2(list.reduce((s, m) => s + m.fee, 0)),
+      report: {
+        months: list,
+        topTenants: tenants
+          .filter((t) => t.fee > 0)
+          .slice(0, 10)
+          .map((t) => ({ tenantId: t.tenantId, tenantName: t.tenantName, fee: t.fee })),
+        tenants,
+        total,
+        collected,
+        effectivePct: applicationFeeEffectivePct(total, collected),
+      },
+      detail,
     };
   }
 

@@ -9,6 +9,7 @@ import {
   Put,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -28,7 +29,7 @@ import { CurrentSuperAdmin } from './current-super-admin.decorator';
 import { RequireSuperadmin } from './require-superadmin.decorator';
 import { SuperAdminAuditService } from './super-admin-audit.service';
 
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 
 class UpdatePlatformPaymentSettingsDto extends createZodDto(UpdatePlatformPaymentSettingsSchema) {}
 class SetTenantApplicationFeeDto extends createZodDto(SetTenantApplicationFeeSchema) {}
@@ -99,9 +100,21 @@ export class AdminPaymentSettingsController {
     return result;
   }
 
-  /** Comisión cobrada por mes y los tenants que más dejan. */
+  /** Comisión cobrada por mes y por tenant, con lo cobrado y el porcentaje efectivo. */
   @Get('fee-report')
   feeReport(@Query('months') months?: string): Promise<ApplicationFeeReportDto> {
     return this.settings.feeReport(Number(months ?? 12));
+  }
+
+  /** El informe en CSV: una fila por tenant y mes y el total de cada mes. */
+  @Get('fee-report.csv')
+  async feeReportCsv(
+    @Query('months') months: string | undefined,
+    @Res() res: Response,
+  ): Promise<void> {
+    const csv = await this.settings.feeReportCsv(Number(months ?? 12));
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${csv.filename}"`);
+    res.send(csv.body);
   }
 }

@@ -55,6 +55,8 @@ import type {
   AdminProposeAddonResultDto,
   ProposeAddonInput,
   AdminApprovalRequestDto,
+  PlatformCouponTenantsDto,
+  SubscriptionCouponPreviewDto,
   ApprovalStatus,
   CreateApprovalRequestInput,
   ChatAlertSendResultDto,
@@ -1602,11 +1604,17 @@ export function useRemoveAddon(tenantId: string) {
   const qc = useQueryClient();
   return useMutation({
     /** `forgiveDebt`: quitarlo condonando lo que debe (si no, queda «cancelado con deuda»). */
-    mutationFn: (args: string | { assignmentId: string; forgiveDebt?: boolean }) => {
-      const { assignmentId, forgiveDebt } =
-        typeof args === 'string' ? { assignmentId: args, forgiveDebt: false } : args;
+    mutationFn: (
+      args: string | { assignmentId: string; forgiveDebt?: boolean; atPeriodEnd?: boolean },
+    ) => {
+      const { assignmentId, forgiveDebt, atPeriodEnd } =
+        typeof args === 'string'
+          ? { assignmentId: args, forgiveDebt: false, atPeriodEnd: false }
+          : args;
+      // `atPeriodEnd`: al final del mes pagado (como cuando lo cancela el tenant).
+      const query = forgiveDebt ? '?forgiveDebt=true' : atPeriodEnd ? '?atPeriodEnd=true' : '';
       return adminApiFetch<TenantBillingSummaryDto>(
-        `/admin/tenants/${tenantId}/addons/${assignmentId}${forgiveDebt ? '?forgiveDebt=true' : ''}`,
+        `/admin/tenants/${tenantId}/addons/${assignmentId}${query}`,
         { method: 'DELETE' },
       );
     },
@@ -1616,6 +1624,23 @@ export function useRemoveAddon(tenantId: string) {
       void qc.invalidateQueries({ queryKey: ['admin', 'tenants', tenantId] });
       void qc.invalidateQueries({ queryKey: ['admin', 'tenant-limits', tenantId] });
       void qc.invalidateQueries({ queryKey: ['admin', 'tenant', tenantId, 'features'] });
+    },
+  });
+}
+
+/** Deja sin efecto la baja programada de un extra del tenant. */
+export function useKeepTenantAddon(tenantId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (assignmentId: string) =>
+      adminApiFetch<TenantBillingSummaryDto>(
+        `/admin/tenants/${tenantId}/addons/${assignmentId}/keep`,
+        { method: 'POST' },
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'billing'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenant-billing-summary', tenantId] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenants', tenantId] });
     },
   });
 }
@@ -3765,6 +3790,40 @@ export function useAssignSubscriptionCoupon(tenantId: string) {
       void qc.invalidateQueries({ queryKey: ['admin', 'coupons'] });
     },
   });
+}
+
+/** Tenants que tienen el cupón asignado ahora (mejora 2). */
+export function useCouponTenants(couponId: string | null) {
+  return useQuery({
+    queryKey: ['admin', 'coupons', couponId, 'tenants'] as const,
+    enabled: !!couponId,
+    queryFn: () => adminApiFetch<PlatformCouponTenantsDto>(`/admin/coupons/${couponId}/tenants`),
+  });
+}
+
+/** Lo que pagaría el tenant con ese cupón (diálogo «Asignar cupón»). */
+export function useSubscriptionCouponPreview(tenantId: string, code: string) {
+  const clean = code.trim().toUpperCase();
+  return useQuery({
+    queryKey: ['admin', 'tenants', tenantId, 'coupon-preview', clean] as const,
+    enabled: clean.length >= 2,
+    retry: false,
+    queryFn: () =>
+      adminApiFetch<SubscriptionCouponPreviewDto>(
+        `/admin/tenants/${tenantId}/subscription-coupon/preview?code=${encodeURIComponent(clean)}`,
+      ),
+  });
+}
+
+/** Descarga el informe de comisiones en CSV (aquí y en Finanzas). */
+export async function downloadApplicationFeeCsv(months = 12): Promise<void> {
+  const blob = await adminApiFetchBlob(`/admin/payment-settings/fee-report.csv?months=${months}`);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `comisiones-${months}m.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export function useDeleteCoupon() {

@@ -74,6 +74,7 @@ function buildService(deps: {
 }) {
   const tx = {
     $queryRaw: jest.fn().mockResolvedValue([]),
+    $executeRaw: jest.fn().mockResolvedValue(1),
     invoice: {
       findFirst: jest.fn().mockResolvedValue(invoiceRow()),
       // Lectura fresca con la fila bloqueada: misma fila que `findFirst`.
@@ -199,12 +200,12 @@ describe('InvoicesService.refund — reembolso real vía pasarela', () => {
         applicationFeeRefundCents: 121,
       }),
     );
-    expect(tx.payment.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: 'pay-c' },
-        data: expect.objectContaining({ applicationFeeRefunded: { increment: 1.21 } }),
-      }),
-    );
+    // El total acumulado de comisión devuelta (0 + 1,21), nunca a la baja: el
+    // aviso `application_fee.refunded` de Stripe pone también su total.
+    const raw = tx.$executeRaw.mock.calls[0] as unknown[];
+    expect((raw[0] as string[]).join('?')).toMatch(/GREATEST\(application_fee_refunded/);
+    expect(raw[1]).toBe(1.21);
+    expect(raw[2]).toBe('pay-c');
   });
 
   it('Stripe Connect: si la comisión no se pudo devolver, avisa y no la da por devuelta', async () => {
@@ -241,6 +242,7 @@ describe('InvoicesService.refund — reembolso real vía pasarela', () => {
     );
     const data = (tx.payment.update.mock.calls[0]?.[0] as { data: Record<string, unknown> }).data;
     expect(data.applicationFeeRefunded).toBeUndefined();
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
   });
 
   it('sin pago de pasarela (cobro manual): NO llama al gateway; anota la devolución y cómo salió el dinero', async () => {

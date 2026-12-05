@@ -21,6 +21,7 @@ import { BillingSaasService } from '../billing-saas/billing-saas.service';
 import { SaasAddonsService } from '../billing-saas/saas-addons.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
+import { AdminQuoteService } from './admin-quote.service';
 import { AdminSupportService } from './admin-support.service';
 import { AdminTenantsService } from './admin-tenants.service';
 import { SuperAdminAuditService } from './super-admin-audit.service';
@@ -57,6 +58,7 @@ export class AdminApprovalsService {
     private readonly saasBilling: BillingSaasService,
     private readonly addons: SaasAddonsService,
     private readonly audit: SuperAdminAuditService,
+    private readonly quotes: AdminQuoteService,
   ) {}
 
   async create(input: CreateApprovalRequestInput, meta: Meta): Promise<AdminApprovalRequestDto> {
@@ -66,6 +68,14 @@ export class AdminApprovalsService {
     });
     if (!tenant)
       throw new NotFoundException({ code: 'tenant_not_found', message: 'Tenant no encontrado' });
+    // Una propuesta que no se podría enviar (cupón que no vale, plan que no
+    // admite, trasteros de más) se rechaza ya, no al aprobarla.
+    if (input.request.action === 'send_quote_offer') {
+      const quote = await this.quotes.quote(input.request.payload, input.tenantId);
+      if (quote.couponError) {
+        throw new BadRequestException({ code: 'coupon_invalid', message: quote.couponError });
+      }
+    }
     const row = await this.admin.adminApprovalRequest.create({
       data: {
         tenantId: input.tenantId,
@@ -351,6 +361,17 @@ export class AdminApprovalsService {
           assignmentId: body.payload.assignmentId,
         });
         return;
+      case 'send_quote_offer': {
+        // La propuesta que pidió soporte desde el simulador sale ahora, en nombre
+        // de quien la aprueba (`send` deja su propio registro de acciones).
+        const sent = await this.quotes.send(tenantId, body.payload, base);
+        await this.auditExecuted(tenantId, 'admin.tenant.quote_sent_by_approval', meta, {
+          approvalId,
+          offerId: sent.offerId,
+          recipients: sent.recipients,
+        });
+        return;
+      }
     }
   }
 
@@ -407,11 +428,18 @@ export class AdminApprovalsService {
   private async toDtos(rows: Row[]): Promise<AdminApprovalRequestDto[]> {
     const addonIds = new Set<string>();
     const assignmentIds = new Set<string>();
+    const planIds = new Set<string>();
     for (const r of rows) {
       const p = (r.payload ?? {}) as Record<string, unknown>;
       if (r.action === 'assign_addon' && typeof p.addonId === 'string') addonIds.add(p.addonId);
       if (r.action === 'remove_addon' && typeof p.assignmentId === 'string')
         assignmentIds.add(p.assignmentId);
+      if (r.action === 'send_quote_offer') {
+        if (typeof p.planId === 'string') planIds.add(p.planId);
+        for (const a of Array.isArray(p.addons) ? (p.addons as { addonId?: unknown }[]) : []) {
+          if (typeof a.addonId === 'string') addonIds.add(a.addonId);
+        }
+      }
     }
     const names = new Map<string, string>();
     const prices = new Map<string, number>();
@@ -431,6 +459,13 @@ export class AdminApprovalsService {
         select: { id: true, addon: { select: { name: true } } },
       });
       for (const a of assigned) names.set(a.id, a.addon.name);
+    }
+    if (planIds.size) {
+      const plans = await this.admin.subscriptionPlan.findMany({
+        where: { id: { in: [...planIds] } },
+        select: { id: true, name: true },
+      });
+      for (const pl of plans) names.set(pl.id, pl.name);
     }
     // Estado actual de los tenants con solicitudes pendientes (una vez por tenant).
     const pendingTenants = [
@@ -668,6 +703,20 @@ function summarize(
     }
     case 'remove_addon':
       return names.get(String(p.assignmentId)) ?? 'Extra ya quitado';
+    case 'send_quote_offer': {
+      const addons = Array.isArray(p.addons)
+        ? (p.addons as { addonId: string; quantity?: number }[])
+        : [];
+      return [
+        `Plan ${names.get(String(p.planId)) ?? '—'} ${p.cycle === 'yearly' ? 'anual' : 'mensual'}`,
+        ...addons.map((a) => `${names.get(a.addonId) ?? 'Extra'} × ${a.quantity ?? 1}`),
+        p.couponCode ? `cupón ${String(p.couponCode)}` : null,
+        p.units != null ? `${String(p.units)} trasteros` : null,
+        p.message ? `«${String(p.message)}»` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    }
   }
 }
 

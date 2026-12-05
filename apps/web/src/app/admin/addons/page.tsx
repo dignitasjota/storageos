@@ -1,11 +1,12 @@
 'use client';
 
 import { FEATURE_LABELS, TenantFeatures, type SaasAddonDto } from '@storageos/shared';
-import { History, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { CalendarClock, History, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { AdminError } from '@/components/admin/admin-error';
+import { PriceChangesDialog } from '@/components/admin/price-changes/price-changes-dialog';
 import { PriceHistoryList } from '@/components/admin/price-history-list';
 import { useConfirm } from '@/components/confirm-provider';
 import { Badge } from '@/components/ui/badge';
@@ -60,6 +61,8 @@ export default function AdminAddonsPage() {
   const [editing, setEditing] = useState<SaasAddonDto | null>(null);
   const [creating, setCreating] = useState(false);
   const [historyOf, setHistoryOf] = useState<SaasAddonDto | null>(null);
+  // Llevar el precio del catálogo a quien ya lo tiene, con fecha y aviso.
+  const [priceChangesOf, setPriceChangesOf] = useState<SaasAddonDto | null>(null);
   const history = useCatalogPriceHistory('addon', historyOf?.id ?? null);
 
   return (
@@ -164,6 +167,15 @@ export default function AdminAddonsPage() {
                   >
                     <History className="size-4" />
                   </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Precio a los actuales de ${a.name}`}
+                    title="Precio a los actuales (con fecha y aviso)"
+                    onClick={() => setPriceChangesOf(a)}
+                  >
+                    <CalendarClock className="size-4" />
+                  </Button>
                   {canEdit && (
                     <Button
                       variant="ghost"
@@ -185,6 +197,13 @@ export default function AdminAddonsPage() {
           )}
         </div>
       )}
+
+      <PriceChangesDialog
+        kind="addon"
+        item={priceChangesOf}
+        canWrite={canEdit}
+        onClose={() => setPriceChangesOf(null)}
+      />
 
       <Dialog open={!!historyOf} onOpenChange={(o) => !o && setHistoryOf(null)}>
         <DialogContent>

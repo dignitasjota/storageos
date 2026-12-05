@@ -7,16 +7,19 @@ import {
   TenantFeatures,
   UpsertSubscriptionPlanSchema,
   expandIncludedFeatures,
+  type PlanImpactDto,
+  type PlanImpactRequestInput,
   type SubscriptionPlanDto,
   type TenantFeature,
   type UpsertSubscriptionPlanFormInput,
 } from '@storageos/shared';
-import { Ban, Check, History, Loader2, Pencil, RotateCcw } from 'lucide-react';
+import { Ban, CalendarClock, Check, History, Loader2, Pencil, RotateCcw } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { AdminError } from '@/components/admin/admin-error';
+import { PriceChangesDialog } from '@/components/admin/price-changes/price-changes-dialog';
 import { PriceHistoryList } from '@/components/admin/price-history-list';
 import { useConfirm } from '@/components/confirm-provider';
 import { Badge } from '@/components/ui/badge';
@@ -49,6 +52,7 @@ import {
   useRestorePlanDefaults,
   useUpdatePlan,
 } from '@/lib/admin/hooks';
+import { usePlanImpact } from '@/lib/admin/price-changes';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
 import { formatEur } from '@/lib/format';
@@ -141,6 +145,8 @@ export default function PlansPage() {
   const [form, setForm] = useState<FormState>(emptyForm);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [historyOf, setHistoryOf] = useState<SubscriptionPlanDto | null>(null);
+  // Llevar el precio del catálogo a los actuales, con fecha y aviso (mejora 5).
+  const [priceChangesOf, setPriceChangesOf] = useState<SubscriptionPlanDto | null>(null);
   const monthly = parsePrice(form.priceMonthly);
   const yearly = parsePrice(form.priceYearly);
   const monthlyChanged = !!editing && monthly != null && monthly !== editing.priceMonthly;
@@ -150,6 +156,15 @@ export default function PlansPage() {
     { monthly: monthlyChanged ? monthly : null, yearly: yearlyChanged ? yearly : null },
   );
   const saving = create.isPending || update.isPending;
+  // Impacto de lo que se cambia (funciones y límites que bajan), antes de guardar.
+  const impactInput = useDebounced(editing ? impactRequest(editing, form) : null, 400);
+  const impact = usePlanImpact(editing?.id ?? null, impactInput);
+  const impactData = impactInput ? impact.data : undefined;
+  const hasImpact =
+    !!impactData &&
+    (impactData.removedFeatures.length > 0 ||
+      impactData.addonsIncluded.length > 0 ||
+      impactData.overLimits.length > 0);
 
   function openCreate() {
     setForm(emptyForm);
@@ -226,10 +241,28 @@ export default function PlansPage() {
     if (saving) return;
     const input = buildInput();
     if (!input) return;
+    if (editing && hasImpact) {
+      const ok = await confirm({
+        title: 'Este cambio afecta a cuentas del plan',
+        description: <ImpactSummary impact={impactData!} />,
+        confirmLabel: 'Guardar igualmente',
+      });
+      if (!ok) return;
+    }
     try {
       if (editing) {
-        await update.mutateAsync({ id: editing.id, input });
+        const saved = await update.mutateAsync({ id: editing.id, input });
         toast.success('Plan actualizado.');
+        // Precio nuevo con cuentas en el plan: ofrecer llevarlo a los actuales.
+        if ((monthlyChanged || yearlyChanged) && (editing.tenantCount ?? 0) > 0 && canWrite) {
+          const apply = await confirm({
+            title: '¿Llevar el precio nuevo también a los actuales?',
+            description:
+              'Ahora vale para las altas y los cambios de plan. Puedes aplicarlo también a quienes ya están en el plan desde una fecha (al menos 30 días después), con aviso por correo.',
+            confirmLabel: 'Elegir fecha y cuentas',
+          });
+          if (apply) setPriceChangesOf(saved);
+        }
       } else {
         await create.mutateAsync(input);
         toast.success('Plan creado.');
@@ -371,6 +404,15 @@ export default function PlansPage() {
                       >
                         <History className="size-4" />
                       </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label="Precio a los actuales"
+                        title="Precio a los actuales (con fecha y aviso)"
+                        onClick={() => setPriceChangesOf(p)}
+                      >
+                        <CalendarClock className="size-4" />
+                      </Button>
                       {canWrite && p.seeded && (
                         <Button
                           variant="ghost"
@@ -411,6 +453,12 @@ export default function PlansPage() {
       <FeatureMatrix plans={rows.filter((p) => p.isActive)} />
 
       <PriceHistoryDialog plan={historyOf} onClose={() => setHistoryOf(null)} />
+      <PriceChangesDialog
+        kind="plan"
+        item={priceChangesOf}
+        canWrite={canWrite}
+        onClose={() => setPriceChangesOf(null)}
+      />
 
       <Dialog open={creating} onOpenChange={setCreating}>
         <DialogContent className="max-h-[90vh] overflow-y-auto">
@@ -462,7 +510,8 @@ export default function PlansPage() {
                   : `${preview.data.payingTenants} ${preview.data.payingTenants === 1 ? 'cuenta paga' : 'cuentas pagan'} este plan (${preview.data.monthlyPayers} por meses y ${preview.data.yearlyPayers} por años; MRR ${formatEur(preview.data.currentMrr)} sin IVA). `}
                 El precio de cada suscripción va congelado: quien ya está en el plan conserva el
                 suyo y el nuevo vale para las altas y los cambios de plan desde que guardes. El MRR
-                de hoy no cambia.
+                de hoy no cambia. Al guardar podrás llevarlo también a los actuales con fecha y
+                aviso.
               </div>
             )}
             <Field label="Stripe Price ID (mensual)" wide>
@@ -562,6 +611,22 @@ export default function PlansPage() {
                 WhatsApp): incluidas en el plan, ese coste lo asume la plataforma.
               </p>
             </div>
+            {impactData && (
+              <div
+                className={`col-span-2 rounded-md border p-2 text-xs ${hasImpact ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900/50 dark:bg-amber-900/10 dark:text-amber-200' : 'bg-muted/40'}`}
+              >
+                <p className="font-medium">
+                  Impacto en{' '}
+                  {impactData.tenants === 1 ? 'la cuenta' : `las ${impactData.tenants} cuentas`} del
+                  plan
+                </p>
+                {hasImpact ? (
+                  <ImpactSummary impact={impactData} />
+                ) : (
+                  <p>No afecta a ninguna cuenta: nadie usa lo que quitas ni pasa de los límites.</p>
+                )}
+              </div>
+            )}
             <label className="col-span-2 flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
@@ -595,6 +660,76 @@ export default function PlansPage() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/**
+ * Lo que se cambia del plan con impacto: funciones (si cambian) y límites que
+ * bajan. null si no cambia nada de eso.
+ */
+function impactRequest(plan: SubscriptionPlanDto, form: FormState): PlanImpactRequestInput | null {
+  const req: PlanImpactRequestInput = {};
+  const before = [...plan.tenantFeatures].sort().join(',');
+  const after = [...form.tenantFeatures].sort().join(',');
+  if (before !== after) req.tenantFeatures = form.tenantFeatures;
+  for (const key of ['maxUnits', 'maxFacilities', 'maxUsers'] as const) {
+    const next = parseCount(form[key]);
+    if (next === undefined || next === null) continue;
+    const current = plan[key];
+    if (current == null || next < current) req[key] = next;
+  }
+  return Object.keys(req).length > 0 ? req : null;
+}
+
+function useDebounced<T>(value: T, ms: number): T {
+  const [v, setV] = useState(value);
+  const key = JSON.stringify(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- se compara por contenido
+  }, [key, ms]);
+  return v;
+}
+
+function names(list: { name: string }[]): string {
+  const shown = list.slice(0, 4).map((t) => t.name);
+  return `${shown.join(', ')}${list.length > 4 ? ` y ${list.length - 4} más` : ''}`;
+}
+
+/** Qué pasa con las cuentas del plan si se guarda. */
+function ImpactSummary({ impact }: { impact: PlanImpactDto }) {
+  return (
+    <ul className="mt-1 list-disc space-y-1 pl-4 text-left">
+      {impact.removedFeatures.map((f) => (
+        <li key={f.feature}>
+          Quitas «{f.label}» y la{' '}
+          {f.tenants.length === 1 ? 'usa una cuenta' : `usan ${f.tenants.length} cuentas`} (
+          {names(f.tenants)}): {f.tenants.length === 1 ? 'la perderá' : 'la perderán'}.
+        </li>
+      ))}
+      {impact.removedUnused.length > 0 && (
+        <li>Quitas {impact.removedUnused.map((f) => `«${f.label}»`).join(', ')}: nadie la usa.</li>
+      )}
+      {impact.addonsIncluded.map((a) => (
+        <li key={a.addonId}>
+          «{a.name}» pasa a ir incluido: se dará de baja (con aviso) a {a.tenants.length}{' '}
+          {a.tenants.length === 1 ? 'cuenta que lo paga' : 'cuentas que lo pagan'} (
+          {names(a.tenants)}).
+        </li>
+      ))}
+      {impact.overLimits.map((o) => (
+        <li key={o.resource}>
+          Con {o.limit} {o.label}, {o.tenants.length}{' '}
+          {o.tenants.length === 1 ? 'cuenta queda' : 'cuentas quedan'} por encima (
+          {o.tenants
+            .slice(0, 4)
+            .map((t) => `${t.name}: ${t.used}`)
+            .join(', ')}
+          {o.tenants.length > 4 ? '…' : ''}): no podrán crear más hasta bajar, nada se borra.
+        </li>
+      ))}
+    </ul>
   );
 }
 

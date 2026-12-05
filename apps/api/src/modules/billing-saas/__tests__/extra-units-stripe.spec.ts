@@ -112,6 +112,7 @@ describe('SaasAddonsService.syncExtraUnits con Stripe', () => {
       {} as PlanLimitsService,
       gateway,
       {} as CatalogPriceHistoryService,
+      { emit: jest.fn() } as never,
     );
     return { service, stripe, admin };
   }

@@ -132,23 +132,28 @@ export class AdminBillingOpsService {
   /** Extras que se cobran aparte (pago manual), con su propia fecha. */
   private addonChargesOf(due: SubscriptionDue): AdminScheduledChargeDto[] {
     // También los suspendidos o cancelados con deuda: se ve y se cobra lo que deben.
-    return due.addons
-      .filter((a) => a.nextChargeAt)
-      .map((a) => ({
-        date: a.nextChargeAt!.toISOString(),
-        method: 'manual' as const,
-        lines: [{ label: a.name, amount: a.monthly }],
-        total: a.monthly,
-        tenantAddonId: a.id,
-        monthly: a.monthly,
-        ...(a.overdue
-          ? {
-              overduePeriods: a.overdue.periods,
-              overdueAmount: a.overdue.amount,
-              overdueSince: a.overdue.since.toISOString(),
-            }
-          : {}),
-      }));
+    return (
+      due.addons
+        // Con la baja programada y nada que deber, ya no tiene más cobros.
+        .filter(
+          (a) => a.nextChargeAt && !(a.cancelAt && !a.overdue && a.nextChargeAt >= a.cancelAt),
+        )
+        .map((a) => ({
+          date: a.nextChargeAt!.toISOString(),
+          method: 'manual' as const,
+          lines: [{ label: a.name, amount: a.monthly }],
+          total: a.monthly,
+          tenantAddonId: a.id,
+          monthly: a.monthly,
+          ...(a.overdue
+            ? {
+                overduePeriods: a.overdue.periods,
+                overdueAmount: a.overdue.amount,
+                overdueSince: a.overdue.since.toISOString(),
+              }
+            : {}),
+        }))
+    );
   }
 
   // ------------------------------------------------------------- cobrado
@@ -1121,6 +1126,8 @@ export class AdminBillingOpsService {
             const d = addMonthsUtc(start, i);
             if (d > to) break;
             if (stopAt && d >= stopAt) break;
+            // Baja programada del extra: ningún mes desde la baja.
+            if (a.cancelAt && d >= a.cancelAt) break;
             if (d < now) continue;
             out.push({
               ...base,
