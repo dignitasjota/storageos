@@ -188,12 +188,19 @@ export class SaasAddonsController {
   ): Promise<TenantBillingSummaryDto> {
     const addonName = await this.service.assignmentName(id, assignmentId);
     const forgiveDebt = query.forgiveDebt === true;
-    const summary = await this.service.remove(id, assignmentId, { forgiveDebt });
-    // Con meses sin pagar no se borra: queda cancelado con su deuda.
+    const atPeriodEnd = query.atPeriodEnd === true;
+    const summary = await this.service.remove(id, assignmentId, { forgiveDebt, atPeriodEnd });
+    // Con meses sin pagar no se borra: queda cancelado con su deuda. Con la baja
+    // al final del mes pagado, sigue hasta esa fecha.
     const kept = summary.addons.find((a) => a.id === assignmentId);
+    const scheduled = !!kept?.cancelAt && !kept.cancelled;
     await this.audit.record({
       superAdminId: admin.sub,
-      action: kept ? 'admin.saas_addon.cancelled_with_debt' : 'admin.saas_addon.removed',
+      action: scheduled
+        ? 'admin.saas_addon.cancel_scheduled'
+        : kept
+          ? 'admin.saas_addon.cancelled_with_debt'
+          : 'admin.saas_addon.removed',
       targetType: 'tenant',
       targetId: id,
       targetTenantId: id,
@@ -201,7 +208,8 @@ export class SaasAddonsController {
         assignmentId,
         addonName,
         ...(forgiveDebt ? { forgiveDebt: true } : {}),
-        ...(kept ? { pendingAmount: kept.pendingAmount ?? 0 } : {}),
+        ...(scheduled ? { cancelAt: kept!.cancelAt } : {}),
+        ...(kept && !scheduled ? { pendingAmount: kept.pendingAmount ?? 0 } : {}),
       },
       ...extractMeta(req),
     });
@@ -269,6 +277,28 @@ export class SaasAddonsController {
       targetId: id,
       targetTenantId: id,
       changes: { assignmentId, mode: body.mode },
+      ...extractMeta(req),
+    });
+    return summary;
+  }
+
+  /** Deja sin efecto la baja programada de un extra. */
+  @RequireSuperadmin()
+  @Post('tenants/:id/addons/:assignmentId/keep')
+  async keep(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('assignmentId', new ParseUUIDPipe()) assignmentId: string,
+    @Req() req: Request,
+  ): Promise<TenantBillingSummaryDto> {
+    const summary = await this.service.keep(id, assignmentId);
+    await this.audit.record({
+      superAdminId: admin.sub,
+      action: 'admin.saas_addon.cancel_undone',
+      targetType: 'tenant',
+      targetId: id,
+      targetTenantId: id,
+      changes: { assignmentId },
       ...extractMeta(req),
     });
     return summary;

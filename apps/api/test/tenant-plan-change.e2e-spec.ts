@@ -57,13 +57,14 @@ describe('Cambio de plan self-service (e2e)', () => {
     expect(same.status).toBe(400);
     expect(same.body.code).toBe('already_on_plan');
 
-    // Cambiar a pro sin suscripción Stripe (pago manual) → 400 manual_plan_change.
+    // Sin Stripe (en prueba, pago a mano) el tenant cambia él solo de plan
+    // (mejora 4): en prueba, el plan de la prueba.
     const manual = await request(app.getHttpServer())
       .post('/settings/saas-billing/change-plan')
       .set(auth)
       .send({ planId: pro!.id });
-    expect(manual.status).toBe(400);
-    expect(manual.body.code).toBe('manual_plan_change');
+    expect(manual.status).toBe(200);
+    expect(manual.body.plan.id).toBe(pro!.id);
 
     // Simulamos que ya tiene una suscripción Stripe activa → el checkout de un
     // plan nuevo se bloquea (evita doble suscripción).

@@ -1,4 +1,5 @@
 import type { AdminBusinessGoalsDto, AdminPeriodComparisonDto } from './business';
+import type { PlatformCouponResultsDto } from './coupon-tools';
 import type {
   TenantChurnRiskLevel,
   HealthMainDragDto,
@@ -13,6 +14,7 @@ import type {
   AdminReconciliationInvoiceDto,
   AdminReconciliationPaymentDto,
 } from './metrics-insights';
+import type { ScheduledPlanChangeDto } from './price-changes';
 import type { SaasCancelRequestDto } from './saas-cancel-request';
 import type { SupportTicketWatcherDto } from './support';
 import type { EmailDnsRecordDto } from '../email-domains';
@@ -959,6 +961,8 @@ export interface TenantSubscriptionDto {
   couponApplied?: boolean;
   /** Baja pedida (solo pago manual). Null si no hay petición pendiente. */
   cancelRequest?: SaasCancelRequestDto | null;
+  /** Bajada de plan programada al final del periodo pagado (decisión M6). */
+  scheduledPlanChange?: ScheduledPlanChangeDto | null;
 }
 
 /** Respuesta de POST /settings/saas-billing/checkout y .../portal. */
@@ -1378,6 +1382,8 @@ export interface DunningRunResultDto {
   markedPastDue?: number;
   /** Extras de pago a mano suspendidos por impago. */
   addonsSuspended?: number;
+  /** Recordatorios de impago de extras que se cobran aparte (correos enviados). */
+  addonReminders?: number;
   /** Recordatorios que no han llegado (sin dirección o bloqueada). */
   undelivered?: number;
   /** Tenants en los que algo ha fallado (los demás siguen). */
@@ -1624,6 +1630,25 @@ export interface TenantAddonDto {
   pendingAmount?: number;
   /** Meses que debe (0 si nada). */
   pendingPeriods?: number;
+  /**
+   * Baja programada (ISO): sigue activo hasta ese día, el último mes pagado (o
+   * empezado y por pagar), y no se cobra nada que empiece desde entonces.
+   */
+  cancelAt?: string | null;
+}
+
+/** Cómo puede pagar el tenant lo que debe de un extra que se cobra aparte. */
+export interface AddonPaymentOptionsDto {
+  /** Con tarjeta en el TPV de la plataforma (Redsys). */
+  cardEnabled: boolean;
+  /** Con Bizum en el TPV de la plataforma. */
+  bizumEnabled: boolean;
+  /** Cuenta de la plataforma para la transferencia (null = no hay). */
+  transferIban: string | null;
+  /** Concepto que debe poner en la transferencia. */
+  transferConcept: string;
+  /** Correo de contacto de facturación de la plataforma. */
+  contactEmail: string | null;
 }
 
 /** Resumen de la facturación efectiva del tenant (plan + add-ons). */
@@ -1644,6 +1669,21 @@ export interface TenantBillingSummaryDto {
   pricesIncludeVat: boolean;
   /** Lo que se cobra al mes: igual que `effectiveMonthly` con IVA incluido, o más el IVA. */
   effectiveMonthlyToCharge: number;
+  /**
+   * Cupón asignado que descuenta la cuota del plan este mes (solo el plan y
+   * sus trasteros de más, nunca los extras; decisión 1). null sin cupón o si
+   * ya no descuenta. Importe de lista (como `effectiveMonthly`).
+   */
+  coupon?: {
+    code: string;
+    discountMonthly: number;
+    /** Cuándo deja de descontar (null = siempre). */
+    endsAt: string | null;
+  } | null;
+  /** `effectiveMonthly` menos el cupón (precio de lista). */
+  totalMonthly?: number;
+  /** Lo que se cobra al mes con el cupón (con IVA si los precios son «+IVA»). */
+  totalMonthlyToCharge?: number;
 }
 
 /** Límites efectivos del tenant (plan + add-ons de capacidad; null = ilimitado) con el uso actual. */
@@ -1667,12 +1707,15 @@ export interface TenantSelfAddonsDto {
   /** Extras de los que ya tuvo la prueba gratis (no se ofrece otra). */
   triedAddonIds?: string[];
   /**
-   * Cómo se cobran sus extras: `with_plan` (en el cargo de la cuota: SEPA,
-   * tarjeta guardada o Stripe) o `separately` (aparte, a mano).
+   * Cómo se cobran sus extras: `with_plan` (en el cargo de la cuota: SEPA o
+   * tarjeta guardada), `stripe` (una línea más de su suscripción de Stripe) o
+   * `separately` (aparte, a mano).
    */
-  addonCharging?: 'with_plan' | 'separately';
+  addonCharging?: 'with_plan' | 'stripe' | 'separately';
   /** Puede contratar (no está en solo lectura ni suspendido). */
   canContract?: boolean;
+  /** Cómo pagar lo que deba de un extra que se cobra aparte. */
+  addonPayment?: AddonPaymentOptionsDto;
 }
 
 /** Un add-on cuyo cobro manual toca (bandeja «Hoy» del super admin). */
@@ -2490,6 +2533,8 @@ export interface PlatformCouponDto {
   salesAllowed: boolean;
   /** Suscripciones que lo tienen asignado ahora. */
   assignedTenants: number;
+  /** Resultado: captados, descuento concedido y cuántos siguen pagando al acabar. */
+  results: PlatformCouponResultsDto;
   createdAt: string;
   updatedAt: string;
 }

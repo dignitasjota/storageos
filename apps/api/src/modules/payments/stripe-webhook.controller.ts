@@ -17,6 +17,10 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { PAYMENT_GATEWAY, PaymentGateway, WebhookEvent } from './payment-gateway.interface';
 import { PaymentsService, paymentIdsFromMetadata } from './payments.service';
+import {
+  ApplicationFeeRefundsService,
+  type StripeApplicationFeeLike,
+} from './stripe-connect/application-fee-refunds.service';
 import { StripeEventsService } from './stripe-events.service';
 
 import type { Request } from 'express';
@@ -33,6 +37,7 @@ import type { Request } from 'express';
  *   - charge.refunded (refunds hechos en el dashboard de Stripe)
  *   - charge.dispute.created (devoluciones SEPA / chargebacks)
  *   - charge.dispute.closed (contracargo de una suscripción perdido → abono)
+ *   - application_fee.refunded (comisión de un cobro de un tenant devuelta: total al día)
  *   - charge.refunded / dispute de un cobro de SUSCRIPCIÓN → abono de su factura
  *   - setup_intent.succeeded (solo log)
  *   - customer.deleted (limpia payment_methods relacionados)
@@ -50,6 +55,7 @@ export class StripeWebhookController {
     private readonly saasBilling: BillingSaasService,
     private readonly stripeEvents: StripeEventsService,
     private readonly adminPrisma: PrismaAdminService,
+    private readonly feeRefunds: ApplicationFeeRefundsService,
   ) {}
 
   @Public()
@@ -259,6 +265,13 @@ export class StripeWebhookController {
         await this.saasBilling.recordInvoicePaymentFailed(
           inv as unknown as Parameters<typeof this.saasBilling.recordInvoicePaymentFailed>[0],
         );
+        break;
+      }
+      case 'application_fee.refunded': {
+        // Comisión de la plataforma devuelta en un cobro de un tenant con su
+        // Stripe (desde la app o desde el panel de Stripe): su total al día.
+        const fee = (event.data as { object: StripeApplicationFeeLike }).object;
+        await this.feeRefunds.syncFromStripe(fee);
         break;
       }
       case 'customer.deleted':

@@ -4623,3 +4623,48 @@ Ninguna crea tablas con `tenant_id` (nada nuevo para anonimizar ni para el vacia
 3. Planes: tras el arranque, las funciones de los planes editados siguen como estaban.
 4. Una propuesta enviada, abierta desde el correo tras iniciar sesión y aceptada desde Suscripción.
 5. Comisión por cobros con tarjeta: el informe del mes carga y el porcentaje no admite vacío.
+
+## 251. Catálogo y precios del panel admin: mejoras (cambios de plan y de precio, cobro de los extras, cupones, propuestas y comisiones)
+
+Va después de la §250 (arreglos). Decisiones M1-M16 del dueño. **Cuatro migraciones** (se aplican solas, en este orden), **sin variables nuevas**. Redesplegar **api, worker y web juntos** (cliente Prisma y tipos compartidos nuevos).
+
+### Qué cambia
+
+- **Cambio de plan del tenant sin Stripe** (pago a mano, transferencia, domiciliación SEPA o tarjeta guardada de Redsys): Suscripción → «Cambiar a este plan» con la vista previa del cálculo único (cuota de hoy y la nueva, qué gana y qué pierde, extras que se dan de baja, cupón que deja de valer). **Subir es inmediato** (el precio nuevo desde la siguiente cuota); **bajar queda programado al final del periodo pagado** (decisión M6): conserva su plan y sus funciones hasta entonces, sale en Suscripción con su fecha y se puede anular; las cuotas que se calculan antes (remesa SEPA, aviso de renovación) ya llevan el plan nuevo. Con cuotas pendientes no se puede cambiar (409 `plan_change_with_debt`, M7); en prueba cambia el plan de la prueba. Con Stripe sigue el cambio de siempre (prorrateo de Stripe, inmediato). El super admin recibe el aviso en la campana **y en el móvil** (M10).
+- **Cambios de precio con fecha y aviso** (planes y extras): botón «Precio a los actuales» en Planes y en Add-ons. Vista previa del impacto (cuentas, MRR antes y después, quién paga por Stripe), fecha a 30 días o más, correo al tenant con el precio de hoy y el nuevo y, si sube, su derecho a darse de baja antes sin penalización, y aplicación por la tarea diaria (también la línea de Stripe, sin prorrateo). Las exentas cambian sin aviso (M8). Un cambio programado se puede anular (avisa a los ya avisados). En el editor del plan, **impacto antes de guardar**: funciones quitadas que se usan, extras que pasan a incluidos y cuentas por encima de un límite que baja.
+- **Suscripción**: el total mensual resta el cupón y enseña el desglose.
+- **Extras cobrados por la misma vía que la cuota** (mejora 6): con la cuota en Stripe (mensual), el extra se añade solo a la suscripción de Stripe al contratarlo (también los de una propuesta aceptada y los de precio pactado, con su importe, M14); con pago a mano, correo al tenant con el importe y cómo pagarlo (tarjeta o Bizum con el TPV de la plataforma, transferencia) y pago del extra desde Suscripción. Los impagados reciben **dos recordatorios** antes de suspenderse (M12). La baja de un extra es **al final del mes pagado** (M13; ya en prueba, exentas o en las primeras 24 h sin cobros), con «Mantener». Con SEPA o tarjeta guardada, el mes de un extra cancelado que nunca entró en una cuota se debe aparte y **sale en «Hoy» y en los recordatorios** (M15). Quien pasa de pago a mano a Stripe con extras pagados por adelantado los sigue pagando a mano hasta que el super admin los pase (M16).
+- **Cupones** (mejora 2 y 7): asignar, cambiar y quitar desde el estado de cuenta del tenant con vista previa; el tenant ve lo que pagará antes de «Aplicar»; columna y lista «Tenants que lo tienen»; pantalla de Cupones con estado real, buscador y filtros, «Duplicar», usos con su vía y enlace al pago, resultado (captados —no habían pagado nada antes, M3—, descuento concedido, cuántos siguen pagando) y CSV.
+- **Propuestas** (mejora 3): al aceptarla se cobra el **menor** entre el precio de la foto y el de hoy (M1); las que dejan de valer (plan desactivado, cupón caducado, agotado o borrado) se marcan y avisan al tenant y a quien la envió; un cambio de precio o un plan oculto solo avisa a quien la envió (M2); recordatorio 3 días antes de caducar también de las del super admin; el rol soporte pide aprobación para enviar una propuesta desde el simulador (solo a tenants, M5).
+- **Comisión por cobros con tarjeta** (mejora 7): informe neto de devoluciones con lo cobrado y el % efectivo, por tenant y mes, y CSV (también en Finanzas). En un contracargo la comisión cuenta como cobrada (M4).
+
+### Migraciones
+
+- **`20270507100000_catalog_price_changes`**: tablas globales `platform_price_changes` y `platform_price_change_targets` (con `REVOKE`; la segunda guarda `tenant_id` sin datos personales y se conserva al anonimizar).
+- **`20270507110000_addon_billing_channel`**: en `tenant_subscription_addons`, `cancel_at`, `reminder_1_at`, `reminder_2_at`, `reminders_for`; en `platform_redsys_orders`, `tenant_addon_id` (FK SET NULL), `addon_due_at`, `addon_name`.
+- **`20270507120000_coupon_offer_improvements`**: en `platform_quote_offers`, `invalid_reason`, `invalid_at`, `invalid_notified_at`, `changed_notified_at`; índices de propuestas y de cobros por cupón.
+- **`20270507130000_scheduled_plan_change`**: en `tenant_subscriptions`, `scheduled_plan_id` (FK SET NULL), `scheduled_billing_cycle`, `scheduled_plan_at`, `scheduled_plan_coupon`, `scheduled_plan_requested_at`, `scheduled_plan_by_user_id`, y el disparador `tenant_subscriptions_clear_scheduled_plan` (cualquier otro cambio de plan o el paso a Stripe borra la bajada programada).
+
+Ninguna crea tablas nuevas con datos personales de tenants (nada nuevo para el vaciado).
+
+### Tareas programadas
+
+- **`catalog-price-changes.daily`** (00:40 Madrid, en el API, una vez al día entre réplicas): avisos pendientes de los cambios de precio, aplica los que llegan a su fecha y **las bajadas de plan programadas** del día (si ya no se puede —plan desactivado, pasa de los límites, ahora paga por Stripe, exenta— la anula y avisa al tenant y al super admin).
+- **`quote-offers.watch`** (minuto 35 de cada hora, en el API): propuestas que dejan de valer, cambios de catálogo y recordatorios de caducidad.
+- **`extra-units.daily`** (06:15) aplica además las bajas de extras programadas; el escalado diario envía los recordatorios de los extras.
+
+### Pasos tras desplegar
+
+1. **Stripe → Webhooks → endpoint de la plataforma (`/webhooks/stripe`)**: añadir el evento **`application_fee.refunded`** (es de la cuenta de la plataforma, no del endpoint «Connect»). Sin probar contra Stripe: en **modo test**, con una cuenta conectada, hacer una devolución parcial de la comisión y comprobar que `payments.application_fee_refunded` coincide con Stripe → Connect → Comisiones.
+2. **Primera pasada de las propuestas**: la primera ejecución de `quote-offers.watch` avisa (una vez cada una) de todas las propuestas abiertas que ya no valían; conviene avisar antes al equipo comercial. Las propuestas enviadas antes del despliegue no tienen el catálogo en su foto y no avisan de cambios de precio.
+3. **Texto del aviso de cambio de precio** (correo `price_change`): revisarlo con la **asesoría** (30 días de preaviso y derecho a darse de baja o cancelar el extra antes sin penalización) antes de programar el primer cambio (M11).
+4. **Correo saliente**: hay dos tipos nuevos en «Remitente de la plataforma»: «Cambio de precio del plan o de un extra» (suscripción) y «Pago de un extra que se cobra aparte» (facturación). Los avisos de propuestas salen como «Email directo y anuncios».
+5. **Extras de los tenants que pagan por Stripe**: a partir de ahora los que se contraten van solos a su suscripción de Stripe. Los que ya tenían siguen en cobro manual hasta pasarlos («Cobrar por Stripe»).
+
+### Comprobar tras desplegar
+
+1. Un tenant de pago a mano que baja de plan: Suscripción enseña «El … pasas al plan …» con «Anular el cambio»; su estado de cuenta y la próxima cuota ya son del plan nuevo; el día de la fecha la tarea lo aplica (o comprobarlo al día siguiente en el registro de actividad).
+2. Programar un cambio de precio de un extra de prueba con una cuenta de prueba: el correo llega (Correos enviados) y el aviso sale en su panel; anularlo y ver el correo de anulación.
+3. Contratar un extra con pago a mano: llega el correo «Pago de …» y «Pagar con tarjeta» abre el TPV de la plataforma.
+4. Cupones: «Tenants que lo tienen» y el resultado cuadran con el estado de cuenta de un tenant con cupón.
+5. Comisión por cobros con tarjeta: el CSV se descarga y la fila «TOTAL» del mes coincide con la tabla.

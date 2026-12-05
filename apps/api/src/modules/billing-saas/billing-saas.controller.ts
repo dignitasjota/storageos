@@ -9,6 +9,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   Req,
   Res,
 } from '@nestjs/common';
@@ -17,11 +18,14 @@ import {
   CreateCheckoutSessionSchema,
   CreatePlatformSepaMandateSchema,
   SaasCancelRequestSchema,
+  AddonRedsysRedirectSchema,
   CreatePortalSessionSchema,
   RedsysRedirectRequestSchema,
   SelfAssignAddonSchema,
   SelfChangePlanSchema,
+  SelfPlanChangePreviewSchema,
   TenantBillingDetailsSchema,
+  type SelfPlanChangePreviewDto,
   type BillingSessionResponseDto,
   type TenantBillingDetailsDto,
   type PlatformInvoiceDto,
@@ -30,6 +34,7 @@ import {
   type PlatformSepaMandateTermsDto,
   type RedsysRedirectDto,
   type SelfAddonTrialResultDto,
+  type SubscriptionCouponPreviewDto,
   type SubscriptionPlanDto,
   type TenantRedsysPaymentOptionsDto,
   type TenantSelfAddonsDto,
@@ -46,12 +51,14 @@ import { RequirePermission } from '../../common/decorators/require-permission.de
 import { AuditService } from '../auth/audit.service';
 
 import { BillingSaasService } from './billing-saas.service';
+import { PlatformDunningService } from './platform-dunning.service';
 import { PlatformInvoicesService } from './platform-invoices.service';
 import { PlatformRedsysService } from './platform-redsys/platform-redsys.service';
 import { PlatformSepaMandateService } from './platform-sepa/platform-sepa-mandate.service';
 import { PlatformSepaRemittanceService } from './platform-sepa/platform-sepa-remittance.service';
 import { SaasAddonsService } from './saas-addons.service';
 import { SaasCancelRequestService } from './saas-cancel-request.service';
+import { SelfPlanChangeService } from './self-plan-change.service';
 import { SubscriptionPlansService } from './subscription-plans.service';
 
 import type { RequestMeta } from '../auth/auth.service';
@@ -65,6 +72,19 @@ class SelfChangePlanDto extends createZodDto(SelfChangePlanSchema) {}
 class CreatePlatformSepaMandateDto extends createZodDto(CreatePlatformSepaMandateSchema) {}
 class TenantBillingDetailsBody extends createZodDto(TenantBillingDetailsSchema) {}
 class RedsysRedirectBody extends createZodDto(RedsysRedirectRequestSchema) {}
+class AddonRedsysRedirectBody extends createZodDto(AddonRedsysRedirectSchema) {}
+
+/** Código de cupón de la consulta (`?code=`): 400 si falta o es absurdo. */
+function requireCouponCode(code: string | undefined): string {
+  const trimmed = (code ?? '').trim();
+  if (trimmed.length < 2 || trimmed.length > 60) {
+    throw new BadRequestException({
+      code: 'coupon_invalid',
+      message: 'Escribe el código del cupón.',
+    });
+  }
+  return trimmed;
+}
 
 function extractMeta(req: Request): RequestMeta {
   const ua = req.header('user-agent');
@@ -99,6 +119,8 @@ export class BillingSaasController {
     private readonly audit: AuditService,
     private readonly plans: SubscriptionPlansService,
     private readonly cancelRequests: SaasCancelRequestService,
+    private readonly selfPlanChange: SelfPlanChangeService,
+    private readonly dunning: PlatformDunningService,
   ) {}
 
   /** Planes que puede ver: los públicos, el suyo y los de sus propuestas. */
@@ -263,7 +285,65 @@ export class BillingSaasController {
     return result;
   }
 
-  /** Cambio de plan (upgrade/downgrade) sobre la suscripción Stripe existente. */
+  /**
+   * Lo que pagaría con un cupón antes de aplicarlo: su próxima cuota sin el
+   * cupón y con él, cuántos meses y si sustituye al que tiene.
+   */
+  @Get('coupon/preview')
+  couponPreview(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('code') code: string | undefined,
+  ): Promise<SubscriptionCouponPreviewDto> {
+    return this.service.couponPreview(user.tenantId, requireCouponCode(code));
+  }
+
+  /**
+   * Vista previa del cambio de plan o de periodicidad: la cuota de hoy y la del
+   * plan nuevo (el cálculo único), desde cuándo, qué se gana y qué se pierde, y
+   * si algo lo impide (deuda, límites, anual con domiciliación o tarjeta).
+   */
+  @Get('change-plan/preview')
+  previewChangePlan(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('planId') planId: string,
+    @Query('billingCycle') billingCycle?: string,
+  ): Promise<SelfPlanChangePreviewDto> {
+    const parsed = SelfPlanChangePreviewSchema.safeParse({
+      planId,
+      ...(billingCycle ? { billingCycle } : {}),
+    });
+    if (!parsed.success) {
+      throw new BadRequestException({
+        code: 'invalid_input',
+        message: 'Plan o periodicidad no válidos',
+      });
+    }
+    return this.selfPlanChange.preview(user.tenantId, parsed.data.planId, parsed.data.billingCycle);
+  }
+
+  /**
+   * Anula la bajada de plan programada al final del periodo pagado (decisión
+   * M6): se queda en el plan que tiene.
+   */
+  @Delete('change-plan/scheduled')
+  @HttpCode(HttpStatus.OK)
+  cancelScheduledPlanChange(
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+  ): Promise<TenantSubscriptionDto> {
+    return this.selfPlanChange.cancelScheduled({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      meta: extractMeta(req),
+    });
+  }
+
+  /**
+   * Cambio de plan (upgrade/downgrade) o de periodicidad. Con Stripe, sobre su
+   * suscripción (prorrateo de Stripe); sin Stripe (a mano, domiciliación o
+   * tarjeta guardada), subir es inmediato (precio nuevo desde la siguiente
+   * cuota) y bajar queda programado al final del periodo pagado (decisión M6).
+   */
   @Post('change-plan')
   @HttpCode(HttpStatus.OK)
   async changePlan(
@@ -271,7 +351,7 @@ export class BillingSaasController {
     @Body() input: SelfChangePlanDto,
     @Req() req: Request,
   ): Promise<TenantSubscriptionDto> {
-    return this.service.changePlanSelfService({
+    return this.selfPlanChange.change({
       tenantId: user.tenantId,
       userId: user.sub,
       planId: input.planId,
@@ -284,8 +364,51 @@ export class BillingSaasController {
   // --- Add-ons self-service (el tenant contrata extras) ---
 
   @Get('addons')
-  addons(@CurrentUser() user: AuthenticatedUser): Promise<TenantSelfAddonsDto> {
-    return this.addons_.selfServiceView(user.tenantId);
+  async addons(@CurrentUser() user: AuthenticatedUser): Promise<TenantSelfAddonsDto> {
+    const [view, addonPayment] = await Promise.all([
+      this.addons_.selfServiceView(user.tenantId),
+      this.dunning.addonPaymentOptions(user.tenantId),
+    ]);
+    return { ...view, addonPayment };
+  }
+
+  /** Pagar lo que debe de un extra con tarjeta o Bizum (TPV de la plataforma). */
+  @Post('addons/:assignmentId/redsys')
+  @HttpCode(HttpStatus.OK)
+  addonRedsysRedirect(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('assignmentId', new ParseUUIDPipe()) assignmentId: string,
+    @Body() body: AddonRedsysRedirectBody,
+  ): Promise<RedsysRedirectDto> {
+    return this.redsys.createAddonRedirect(user.tenantId, assignmentId, {
+      payMethod: body.payMethod,
+    });
+  }
+
+  /** Deja sin efecto la baja programada de un extra (sigue con él). */
+  @Post('addons/:assignmentId/keep')
+  @HttpCode(HttpStatus.OK)
+  async keepAddon(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('assignmentId', new ParseUUIDPipe()) assignmentId: string,
+    @Req() req: Request,
+  ): Promise<TenantSelfAddonsDto> {
+    const addonName = await this.addons_.assignmentName(user.tenantId, assignmentId);
+    await this.addons_.keep(user.tenantId, assignmentId);
+    const meta = extractMeta(req);
+    await this.audit
+      .write({
+        tenantId: user.tenantId,
+        userId: user.sub,
+        action: 'saas_billing.addon_kept',
+        entityType: 'TenantSubscriptionAddon',
+        entityId: assignmentId,
+        changes: { addonName },
+        ipAddress: meta.ipAddress ?? null,
+        userAgent: meta.userAgent ?? null,
+      })
+      .catch(() => undefined);
+    return this.addons(user);
   }
 
   @Post('addons')
@@ -348,7 +471,13 @@ export class BillingSaasController {
     @Param('assignmentId', new ParseUUIDPipe()) assignmentId: string,
   ): Promise<TenantSelfAddonsDto> {
     const addonName = await this.addons_.assignmentName(user.tenantId, assignmentId);
-    const view = await this.addons_.selfRemove(user.tenantId, assignmentId);
+    const removed = await this.addons_.selfRemove(user.tenantId, assignmentId);
+    // Baja al final del mes pagado: sigue en la lista con su fecha.
+    const cancelAt = removed.summary.addons.find((a) => a.id === assignmentId)?.cancelAt ?? null;
+    const view = {
+      ...removed,
+      addonPayment: await this.dunning.addonPaymentOptions(user.tenantId),
+    };
     // Para la actividad del panel admin (quién cancela qué extra).
     await this.audit
       .write({
@@ -357,7 +486,7 @@ export class BillingSaasController {
         action: 'saas_billing.addon_removed',
         entityType: 'TenantSubscriptionAddon',
         entityId: assignmentId,
-        changes: { addonName },
+        changes: { addonName, ...(cancelAt ? { cancelAt } : {}) },
         ipAddress: null,
         userAgent: null,
       })

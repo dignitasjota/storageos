@@ -383,14 +383,14 @@ describe('Planes: arreglos de la revisión (e2e)', () => {
     expect(tenant.subscription?.planId).toBe(plan.id);
 
     // Plan oculto: su titular puede pasar de mensual a anual (sin Stripe lo
-    // gestiona soporte, pero ya no es «plan no disponible»).
+    // hace él solo desde las mejoras de «Catálogo y precios»).
     const hidden = await newPlan('hid', { isPublic: false });
     const owner = await payingTenant('plrevh', hidden.id);
     const change = await http()
       .post('/settings/saas-billing/change-plan')
       .set({ Authorization: `Bearer ${owner.accessToken}` })
       .send({ planId: hidden.id, billingCycle: 'yearly' });
-    expect(change.status).toBe(400);
-    expect(change.body.code).not.toBe('plan_not_available');
+    expect(change.status).toBe(200);
+    expect(change.body.billingCycle).toBe('yearly');
   });
 });

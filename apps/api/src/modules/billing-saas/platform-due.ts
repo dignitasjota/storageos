@@ -161,6 +161,14 @@ export interface DueAddonInput {
   suspendedAt: Date | null;
   /** Cancelado con meses sin pagar (la fila sigue hasta que se cobre o se condone). */
   cancelledAt?: Date | null;
+  /**
+   * Baja programada al final del mes pagado: ningún mes que empiece desde ese
+   * día se cobra. En la cuota (SEPA o Redsys), si además tiene `nextChargeAt`
+   * es lo que debe aparte (contratado después de la última cuota o pagado por
+   * adelantado hasta antes de la baja): se cobra aparte hasta la baja y ya no
+   * entra en la cuota.
+   */
+  cancelAt?: Date | null;
   /** Extra de la plataforma (trasteros de más): va siempre con la cuota. */
   isSystem: boolean;
 }
@@ -349,6 +357,8 @@ export interface AddonDue {
   frozen?: boolean;
   /** Cancelado con meses sin pagar (decisión 9). */
   cancelled?: boolean;
+  /** Baja programada: no tiene cobros desde ese día. */
+  cancelAt?: Date | null;
 }
 
 export interface SubscriptionDue {
@@ -481,6 +491,10 @@ export function computeSubscriptionDue(
   const withPlan: { a: DueAddonInput; prepaidUntil: Date | null }[] = [];
   for (const a of input.addons) {
     if (a.suspendedAt) continue;
+    // Con la baja programada y algo que pagar aparte, va aparte (abajo).
+    if (!a.isSystem && a.cancelAt && a.nextChargeAt && (method === 'sepa' || method === 'redsys')) {
+      continue;
+    }
     const goes =
       method === 'stripe'
         ? a.billingMode === 'stripe'
@@ -500,7 +514,10 @@ export function computeSubscriptionDue(
   /** La cuota de esa fecha (sin los extras ya pagados hasta después; con o sin cupón). */
   const chargeAt = (date: Date | null, withCoupon = true) => {
     const items = withPlan.filter(
-      (x) => !(date && x.prepaidUntil && x.prepaidUntil.getTime() > date.getTime() + DAY_MS),
+      (x) =>
+        !(date && x.prepaidUntil && x.prepaidUntil.getTime() > date.getTime() + DAY_MS) &&
+        // Dado de baja desde esa fecha: esa cuota ya no lo lleva.
+        !(date && x.a.cancelAt && date.getTime() >= x.a.cancelAt.getTime() - DAY_MS / 2),
     );
     const system = items.filter((x) => x.a.isSystem);
     const units: ChargeExtraUnitsInput | null = system[0]
@@ -674,7 +691,9 @@ export function computeSubscriptionDue(
   for (const a of input.addons) {
     if (a.isSystem || a.billingMode === 'stripe') continue;
     const frozenAt = a.suspendedAt;
-    if (!separately && !frozenAt) continue;
+    // En la cuota, con la baja programada, lo que debe aparte (ver `cancelAt`).
+    const separateUntilCancel = !!(a.cancelAt && a.nextChargeAt);
+    if (!separately && !frozenAt && !separateUntilCancel) continue;
     const monthly = amountToCharge(Number(a.priceMonthly) * a.quantity, pricing);
     let addonOverdue: AddonDue['overdue'] = null;
     if ((charging || frozenAt) && a.nextChargeAt && monthly > 0) {
@@ -682,7 +701,12 @@ export function computeSubscriptionDue(
       const trialEnd = input.tenant.trialEndedAt;
       const since =
         trialEnd && a.nextChargeAt.getTime() < trialEnd.getTime() ? trialEnd : a.nextChargeAt;
-      const until = frozenAt ?? now;
+      // Con la baja programada no se cobra ningún mes que empiece desde la baja.
+      const until =
+        frozenAt ??
+        (a.cancelAt && a.cancelAt.getTime() <= now.getTime()
+          ? new Date(a.cancelAt.getTime() - 1)
+          : now);
       if (since.getTime() <= until.getTime()) {
         const periods = periodsOwed(since, until, 1, false);
         addonOverdue = {
@@ -701,6 +725,7 @@ export function computeSubscriptionDue(
       nextChargeAt: a.nextChargeAt,
       overdue: addonOverdue,
       ...(frozenAt ? { frozen: true, cancelled: !!a.cancelledAt } : {}),
+      ...(a.cancelAt ? { cancelAt: a.cancelAt } : {}),
     });
   }
 

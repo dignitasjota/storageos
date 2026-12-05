@@ -289,6 +289,50 @@ describe('Simulador de cuota y propuestas: arreglos (e2e)', () => {
       .expect((r) => expect(r.body.code).toBe('offer_not_available'));
   });
 
+  it('M1: si el catálogo ha bajado desde la propuesta, al aceptar se cobra el precio de hoy', async () => {
+    const owner = await registerVerifiedUser(app, 'simbaja');
+    const tenantAuth = { Authorization: `Bearer ${owner.accessToken}` };
+    const pro = await db.subscriptionPlan.findUniqueOrThrow({ where: { slug: 'pro' } });
+    const proPrice = Number(pro.priceMonthly);
+    const addonRow = await db.subscriptionAddon.findUniqueOrThrow({ where: { id: addonId } });
+    const sent = await http()
+      .post(`/admin/tenants/${owner.tenantId}/quote-offers`)
+      .set(auth)
+      .send({
+        planId: pro.id,
+        cycle: 'monthly',
+        addons: [{ addonId, quantity: 1 }],
+        followupDays: 0,
+      })
+      .expect(201);
+    try {
+      // El plan y el extra bajan mientras la propuesta vale.
+      await db.subscriptionPlan.update({
+        where: { id: pro.id },
+        data: { priceMonthly: proPrice - 10 },
+      });
+      await db.subscriptionAddon.update({ where: { id: addonId }, data: { priceMonthly: 6 } });
+      await http()
+        .post(`/settings/saas-billing/offers/${sent.body.offerId}/accept`)
+        .set(tenantAuth)
+        .expect(200);
+      const sub = await db.tenantSubscription.findUniqueOrThrow({
+        where: { tenantId: owner.tenantId },
+      });
+      expect(Number(sub.planPriceMonthly)).toBe(proPrice - 10);
+      const extra = await db.tenantSubscriptionAddon.findUniqueOrThrow({
+        where: { tenantId_addonId: { tenantId: owner.tenantId, addonId } },
+      });
+      expect(Number(extra.priceMonthly)).toBe(6);
+    } finally {
+      await db.subscriptionPlan.update({ where: { id: pro.id }, data: { priceMonthly: proPrice } });
+      await db.subscriptionAddon.update({
+        where: { id: addonId },
+        data: { priceMonthly: addonRow.priceMonthly },
+      });
+    }
+  });
+
   it('solo se acepta sola si contrata exactamente lo propuesto, no con un cobro de lo de siempre (A-M2)', async () => {
     const owner = await registerVerifiedUser(app, 'simexact');
     const starter = await db.subscriptionPlan.findUniqueOrThrow({ where: { slug: 'starter' } });

@@ -309,6 +309,8 @@ const KEPT_ON_ANONYMIZE = [
   // Propuestas de extras y candidatos descartados (Oportunidades).
   'platform_addon_offers',
   'platform_opportunity_dismissals',
+  // Cambios de precio programados: a quién se aplicó, con su precio y el aviso.
+  'platform_price_change_targets',
   'platform_quote_offers',
   'sales_addon_claims',
   'sales_assignments',

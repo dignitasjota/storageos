@@ -47,6 +47,7 @@ import type { Prisma, SubscriptionStatus } from '@storageos/database';
 import type {
   BillingCycle,
   BillingSessionResponseDto,
+  SubscriptionCouponPreviewDto,
   SubscriptionPlanDto,
   TenantSubscriptionDto,
   TenantSubscriptionPaymentDto,
@@ -297,7 +298,24 @@ export class BillingSaasService {
     const coupon = sub.couponId
       ? await this.admin.platformCoupon.findUnique({ where: { id: sub.couponId } })
       : null;
-    return this.toDto(sub, coupon);
+    const dto = this.toDto(sub, coupon);
+    // Bajada de plan programada al final del periodo pagado (decisión M6).
+    if (sub.scheduledPlanId && sub.scheduledPlanAt) {
+      const plan = await this.admin.subscriptionPlan.findUnique({
+        where: { id: sub.scheduledPlanId },
+        select: { name: true },
+      });
+      dto.scheduledPlanChange = {
+        planId: sub.scheduledPlanId,
+        planName: plan?.name ?? '—',
+        cycle: sub.scheduledBillingCycle === 'yearly' ? 'yearly' : 'monthly',
+        appliesAt: sub.scheduledPlanAt.toISOString(),
+        requestedAt: sub.scheduledPlanRequestedAt?.toISOString() ?? null,
+      };
+    } else {
+      dto.scheduledPlanChange = null;
+    }
+    return dto;
   }
 
   /**
@@ -396,7 +414,8 @@ export class BillingSaasService {
   async applyCouponToSubscription(args: {
     tenantId: string;
     code: string;
-    source: 'self' | 'manual';
+    /** `self` (el tenant en Suscripción), `admin` (estado de cuenta) u `offer` (propuesta). */
+    source: 'self' | 'admin' | 'offer';
   }): Promise<TenantSubscriptionDto> {
     await this.assertNotExempt(args.tenantId);
     const sub = await this.admin.tenantSubscription.findUnique({
@@ -437,13 +456,22 @@ export class BillingSaasService {
         });
       }
       await this.coupons.assignToTenant(args.tenantId, coupon.code, {
-        source: 'stripe',
+        source: args.source,
         startsAt: new Date(),
       });
     } else {
       await this.coupons.assignToTenant(args.tenantId, args.code, { source: args.source });
     }
     return this.getCurrentSubscription(args.tenantId);
+  }
+
+  /**
+   * Lo que pagaría el tenant en su próxima cuota con un cupón, antes de
+   * aplicarlo (Suscripción). 400 con el motivo si no lo puede canjear.
+   */
+  async couponPreview(tenantId: string, code: string): Promise<SubscriptionCouponPreviewDto> {
+    await this.assertNotExempt(tenantId);
+    return this.coupons.previewForTenant(tenantId, code);
   }
 
   /**
@@ -1304,6 +1332,13 @@ export class BillingSaasService {
       // Los extras a mano contratados en la prueba (o en el solo lectura)
       // empiezan a cobrarse con el plan, también si venía del solo lectura.
       if (leftTrial.count > 0 || current?.status === 'trial' || current?.status === 'expired') {
+        // Mejora 6: con la cuota en Stripe, sus extras pasan a ser líneas de la
+        // suscripción; lo que Stripe no acepte se cobra a mano desde aquí.
+        await this.addons
+          .attachPendingToStripe(tenantId, periodStart)
+          .catch((err: unknown) =>
+            this.logger.warn(`[extras] a Stripe tras la prueba (${tenantId}): ${String(err)}`),
+          );
         await startAddonCharges(this.admin, tenantId, periodStart);
       }
       // Solo levanta la suspensión por impago; una suspensión a mano por otro

@@ -13,6 +13,7 @@ import type {
   PlatformSepaMandateTermsDto,
   PlatformSepaNextDebitDto,
   SelfAssignAddonInput,
+  SubscriptionCouponPreviewDto,
   SubscriptionPlanDto,
   TenantBillingDetailsDto,
   TenantBillingDetailsInput,
@@ -85,6 +86,7 @@ export function useChangePlan() {
       void qc.invalidateQueries({ queryKey: ['auth', 'me'] }); // features del plan
       // El servidor quita los extras que el plan nuevo ya incluye o no admite.
       void qc.invalidateQueries({ queryKey: ['saas-billing', 'addons'] });
+      void qc.invalidateQueries({ queryKey: ['saas-billing', 'redsys'] });
       void qc.invalidateQueries({ queryKey: ['billing-status'] });
     },
   });
@@ -136,6 +138,24 @@ export function useApplySaasCoupon() {
       void qc.invalidateQueries({ queryKey: ['saas-billing'] });
       void qc.invalidateQueries({ queryKey: ['billing-status'] });
     },
+  });
+}
+
+/**
+ * Lo que pagaría con un cupón antes de aplicarlo (su próxima cuota sin el
+ * cupón y con él). Error 400 con el motivo si no lo puede canjear.
+ */
+export function useSaasCouponPreview(code: string | undefined) {
+  const clean = (code ?? '').trim().toUpperCase();
+  return useQuery({
+    queryKey: ['saas-billing', 'coupon-preview', clean] as const,
+    enabled: clean.length >= 2,
+    retry: false,
+    staleTime: 30_000,
+    queryFn: () =>
+      apiFetch<SubscriptionCouponPreviewDto>(
+        `/settings/saas-billing/coupon/preview?code=${encodeURIComponent(clean)}`,
+      ),
   });
 }
 
@@ -227,6 +247,32 @@ export function useCancelAddon() {
       void qc.invalidateQueries({ queryKey: ['saas-billing', 'redsys'] });
       void qc.invalidateQueries({ queryKey: ['auth', 'me'] });
     },
+  });
+}
+
+/** Deja sin efecto la baja programada de un extra (sigue con él). */
+export function useKeepAddon() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (assignmentId: string) =>
+      apiFetch<TenantSelfAddonsDto>(`/settings/saas-billing/addons/${assignmentId}/keep`, {
+        method: 'POST',
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['saas-billing', 'addons'] });
+      void qc.invalidateQueries({ queryKey: ['saas-billing', 'redsys'] });
+    },
+  });
+}
+
+/** Formulario del TPV para pagar lo que debe de un extra con tarjeta o Bizum. */
+export function fetchAddonRedsysRedirect(
+  assignmentId: string,
+  payMethod?: RedsysPayMethod,
+): Promise<RedsysRedirectDto> {
+  return apiFetch<RedsysRedirectDto>(`/settings/saas-billing/addons/${assignmentId}/redsys`, {
+    method: 'POST',
+    json: payMethod ? { payMethod } : {},
   });
 }
 

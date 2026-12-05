@@ -1397,6 +1397,15 @@ model TenantSubscription {
   couponMonths         Int?               @map("coupon_months")
   couponStartsAt       DateTime?          @map("coupon_starts_at") @db.Timestamptz(6)
   couponAssignedAt     DateTime?          @map("coupon_assigned_at") @db.Timestamptz(6)
+  /// Bajada de plan programada al final del periodo pagado (decisión M6). Hasta
+  /// `scheduledPlanAt` conserva su plan; las cuotas desde esa fecha ya se
+  /// calculan con el plan nuevo. Cambiar `planId` por otra vía lo borra (disparador).
+  scheduledPlanId          String?   @map("scheduled_plan_id") @db.Uuid
+  scheduledBillingCycle    String?   @map("scheduled_billing_cycle")
+  scheduledPlanAt          DateTime? @map("scheduled_plan_at") @db.Timestamptz(6)
+  scheduledPlanCoupon      String?   @map("scheduled_plan_coupon")
+  scheduledPlanRequestedAt DateTime? @map("scheduled_plan_requested_at") @db.Timestamptz(6)
+  scheduledPlanByUserId    String?   @map("scheduled_plan_by_user_id") @db.Uuid
   createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -6969,6 +6978,7 @@ model TenantSubscriptionPayment {
 
   @@index([tenantId, paidAt])
   @@index([firstFailedAt])
+  @@index([couponId, createdAt], map: "tenant_subscription_payments_coupon_idx")
   @@map("tenant_subscription_payments")
 }
 
@@ -7009,7 +7019,9 @@ model PlatformCouponRedemption {
   id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   couponId  String   @map("coupon_id") @db.Uuid
   tenantId  String   @map("tenant_id") @db.Uuid
-  /// `manual` (pago registrado a mano) o `stripe` (Checkout o cambio de plan).
+  /// Cómo se canjeó: `admin` (estado de cuenta), `self` (el tenant en
+  /// Suscripción), `offer` (al aceptar una propuesta), `manual` (al registrar un
+  /// pago a mano) o `stripe` (Checkout o cambio de plan).
   source    String
   paymentId String?  @map("payment_id") @db.Uuid
   discount  Decimal? @db.Decimal(12, 2)
@@ -7042,6 +7054,70 @@ model CatalogPriceHistory {
   @@map("catalog_price_history")
 }
 
+/// Cambio de precio de un plan o un extra para quien YA lo tiene, con fecha de
+/// entrada en vigor (≥ 30 días). El precio va congelado en cada suscripción: al
+/// programarlo se fija a quién se aplica (`targets`), se le avisa, y una tarea
+/// diaria lo aplica ese día (también en Stripe). Global (REVOKE). Un solo
+/// cambio programado por plan o extra (índice parcial en SQL).
+model PlatformPriceChange {
+  id                  String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  /// `plan` o `addon`.
+  kind                String
+  itemId              String    @map("item_id") @db.Uuid
+  itemName            String    @map("item_name")
+  newPriceMonthly     Decimal   @map("new_price_monthly") @db.Decimal(10, 2)
+  newPriceYearly      Decimal?  @map("new_price_yearly") @db.Decimal(10, 2)
+  stripePriceId       String?   @map("stripe_price_id")
+  stripePriceIdYearly String?   @map("stripe_price_id_yearly")
+  effectiveDate       DateTime  @map("effective_date") @db.Date
+  /// `scheduled` · `applied` · `cancelled`.
+  status              String    @default("scheduled")
+  targetsCount        Int       @default(0) @map("targets_count")
+  note                String?
+  notifiedAt          DateTime? @map("notified_at") @db.Timestamptz(6)
+  appliedAt           DateTime? @map("applied_at") @db.Timestamptz(6)
+  cancelledAt         DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  createdById         String?   @map("created_by_id") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  targets PlatformPriceChangeTarget[]
+
+  @@index([status, effectiveDate], map: "platform_price_changes_status_date_idx")
+  @@map("platform_price_changes")
+}
+
+/// A quién se aplica un cambio de precio (fijado al programarlo), con su precio
+/// de antes, el aviso y el resultado. Global (REVOKE).
+model PlatformPriceChangeTarget {
+  id              String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  priceChangeId   String    @map("price_change_id") @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  /// Fila del extra contratado (cambio de un extra); null en el de un plan.
+  tenantAddonId   String?   @map("tenant_addon_id") @db.Uuid
+  oldPriceMonthly Decimal?  @map("old_price_monthly") @db.Decimal(10, 2)
+  oldPriceYearly  Decimal?  @map("old_price_yearly") @db.Decimal(10, 2)
+  billingCycle    String?   @map("billing_cycle")
+  billingMode     String?   @map("billing_mode")
+  viaStripe       Boolean   @default(false) @map("via_stripe")
+  /// `pending` · `sent` · `no_recipients` · `failed` · `not_needed`.
+  noticeStatus    String    @default("pending") @map("notice_status")
+  notifiedAt      DateTime? @map("notified_at") @db.Timestamptz(6)
+  /// `pending` · `applied` · `skipped`.
+  status          String    @default("pending")
+  skipReason      String?   @map("skip_reason")
+  appliedAt       DateTime? @map("applied_at") @db.Timestamptz(6)
+  /// null (no paga por Stripe) · `updated` · `failed`.
+  stripeStatus    String?   @map("stripe_status")
+  stripeError     String?   @map("stripe_error")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  change PlatformPriceChange @relation(fields: [priceChangeId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId], map: "platform_price_change_targets_tenant_idx")
+  @@map("platform_price_change_targets")
+}
+
 /// Propuesta de cuota enviada a un tenant desde el simulador (tabla global).
 model PlatformQuoteOffer {
   id           String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
@@ -7070,6 +7146,14 @@ model PlatformQuoteOffer {
   /// Hasta cuándo vale (null = sin fecha).
   expiresAt    DateTime? @map("expires_at") @db.Timestamptz(6)
   reminderSentAt DateTime? @map("reminder_sent_at") @db.Timestamptz(6)
+  /// Por qué ya no se puede aceptar mientras sigue abierta (`plan_inactive`,
+  /// `coupon_expired`, `coupon_inactive`, `coupon_exhausted`, `coupon_not_for_plan`).
+  invalidReason     String?   @map("invalid_reason")
+  invalidAt         DateTime? @map("invalid_at") @db.Timestamptz(6)
+  /// Aviso al tenant y a quien la envió de que ya no vale (una vez).
+  invalidNotifiedAt DateTime? @map("invalid_notified_at") @db.Timestamptz(6)
+  /// Aviso a quien la envió de un cambio del catálogo que no la invalida (una vez).
+  changedNotifiedAt DateTime? @map("changed_notified_at") @db.Timestamptz(6)
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   salesAddonClaims SalesAddonClaim[]
@@ -7081,6 +7165,7 @@ model PlatformQuoteOffer {
   @@index([createdAt], map: "platform_quote_offers_created_idx")
   @@index([leadId], map: "platform_quote_offers_lead_idx")
   @@index([leadId, status], map: "platform_quote_offers_lead_status_idx")
+  @@index([status, expiresAt], map: "platform_quote_offers_status_expires_idx")
   @@map("platform_quote_offers")
 }
 
@@ -7807,8 +7892,15 @@ model PlatformRedsysOrder {
   reviewNotifiedAt     DateTime? @map("review_notified_at") @db.Timestamptz(6)
   /// Cuándo llegó el aviso del banco de este pedido.
   notifiedAt           DateTime? @map("notified_at") @db.Timestamptz(6)
+  /// Pago de un extra que se cobra aparte (null = cuota de la suscripción).
+  tenantAddonId        String?   @map("tenant_addon_id") @db.Uuid
+  /// Fecha de cobro del extra que cubre la orden (el primer mes que paga).
+  addonDueAt           DateTime? @map("addon_due_at") @db.Timestamptz(6)
+  /// Nombre del extra (para el concepto del pago aunque luego se borre).
+  addonName            String?   @map("addon_name")
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant      Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantAddon TenantSubscriptionAddon? @relation(fields: [tenantAddonId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, status], map: "platform_redsys_orders_tenant_status_idx")
   @@index([status, createdAt], map: "platform_redsys_orders_status_created_idx")
@@ -8812,10 +8904,18 @@ model TenantSubscriptionAddon {
   /// Cancelado con meses sin pagar: la fila sigue (suspendida, con la deuda
   /// congelada hasta `suspendedAt`) hasta que se cobre o se condone.
   cancelledAt              DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  /// Baja programada al final del mes pagado: sigue activo hasta ese día y
+  /// ningún mes que empiece desde entonces se cobra.
+  cancelAt                 DateTime? @map("cancel_at") @db.Timestamptz(6)
+  /// Recordatorios de impago (escalado) de la deuda que empieza en `remindersFor`.
+  reminder1At              DateTime? @map("reminder_1_at") @db.Timestamptz(6)
+  reminder2At              DateTime? @map("reminder_2_at") @db.Timestamptz(6)
+  remindersFor             DateTime? @map("reminders_for") @db.Timestamptz(6)
   createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  tenant Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  addon  SubscriptionAddon @relation(fields: [addonId], references: [id], onDelete: Cascade)
+  tenant       Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  addon        SubscriptionAddon     @relation(fields: [addonId], references: [id], onDelete: Cascade)
+  redsysOrders PlatformRedsysOrder[]
 
   @@unique([tenantId, addonId])
   @@index([tenantId])
