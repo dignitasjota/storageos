@@ -9,6 +9,7 @@ import {
   FEATURE_LABELS,
   effectiveFeaturesFromList,
   resolvePlanFeatures,
+  SEPA_ADDON_SLUG,
   type TenantFeature,
 } from '@storageos/shared';
 
@@ -432,6 +433,10 @@ export class AdminOpportunitiesService {
         addonName: addon.name,
         feature: addon.feature,
         priceMonthly: Number(addon.priceMonthly),
+        priceNote:
+          addon.slug === SEPA_ADDON_SLUG
+            ? ((await this.addons.sepaTiersCatalog().catch(() => null))?.noteAddon ?? null)
+            : null,
         candidates,
       });
     }
@@ -620,6 +625,17 @@ export class AdminOpportunitiesService {
       pricesIncludeVat: pricing.includeVat,
       message: input.message ?? null,
       trialUntil: trialExpiresAt ? new Date(trialExpiresAt) : null,
+      // La domiciliación SEPA va por tramos: cuántos clientes tiene y en cuál cae.
+      priceNote:
+        addon.slug === SEPA_ADDON_SLUG
+          ? await this.addons
+              .sepaContractPreview(tenantId)
+              .then(
+                (p) =>
+                  `Tienes ahora ${p.summary.split(' · ')[0]}: pagarías ${p.priceText}. ${p.note.replace(/^\* /, '')}`,
+              )
+              .catch(() => null)
+          : null,
     });
 
     await this.interactions.create({

@@ -1,9 +1,18 @@
 'use client';
 
-import { FEATURE_LABELS, TenantFeatures, type SaasAddonDto } from '@storageos/shared';
+import {
+  DEFAULT_SEPA_MANDATE_BANDS,
+  FEATURE_LABELS,
+  SEPA_MANDATES_ADDON_SLUG,
+  sepaTiersNote,
+  TenantFeatures,
+  type SaasAddonDto,
+} from '@storageos/shared';
 import { CalendarClock, History, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+
+import { bandsToDraft, draftToBands, SepaBandsEditor, type BandsDraft } from './sepa-bands-editor';
 
 import { AdminError } from '@/components/admin/admin-error';
 import { PriceChangesDialog } from '@/components/admin/price-changes/price-changes-dialog';
@@ -146,6 +155,24 @@ export default function AdminAddonsPage() {
                   {a.description && (
                     <p className="text-xs text-muted-foreground">{a.description}</p>
                   )}
+                  {a.slug === SEPA_MANDATES_ADDON_SLUG && a.amountBands && (
+                    <div className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+                      <p>
+                        {sepaTiersNote({
+                          group: 'addon',
+                          bands: a.amountBands,
+                          sepaPrice: sepaPriceOf(addons.data),
+                        })}
+                      </p>
+                      <p>
+                        {sepaTiersNote({
+                          group: 'included',
+                          bands: a.amountBands,
+                          sepaPrice: sepaPriceOf(addons.data),
+                        })}
+                      </p>
+                    </div>
+                  )}
                   {a.priceTiers.length > 0 && (
                     <p className="text-xs text-muted-foreground">
                       Por tramos:{' '}
@@ -157,7 +184,11 @@ export default function AdminAddonsPage() {
                 </div>
                 <div className="flex items-center gap-3">
                   <span className="text-xs text-muted-foreground">{clients(a.tenantCount)}</span>
-                  <span className="font-semibold">{eur(a.priceMonthly)}/mes</span>
+                  <span className="font-semibold">
+                    {a.slug === SEPA_MANDATES_ADDON_SLUG
+                      ? 'Por tramos'
+                      : `${eur(a.priceMonthly)}/mes`}
+                  </span>
                   <Button
                     variant="ghost"
                     size="icon"
@@ -199,7 +230,7 @@ export default function AdminAddonsPage() {
       )}
 
       <PriceChangesDialog
-        kind="addon"
+        kind={priceChangesOf?.slug === SEPA_MANDATES_ADDON_SLUG ? 'sepa_tiers' : 'addon'}
         item={priceChangesOf}
         canWrite={canEdit}
         onClose={() => setPriceChangesOf(null)}
@@ -219,6 +250,7 @@ export default function AdminAddonsPage() {
 
       {(creating || editing) && (
         <AddonDialog
+          sepaPrice={sepaPriceOf(addons.data)}
           addon={editing}
           onClose={() => {
             setCreating(false);
@@ -230,7 +262,24 @@ export default function AdminAddonsPage() {
   );
 }
 
-function AddonDialog({ addon, onClose }: { addon: SaasAddonDto | null; onClose: () => void }) {
+/** Precio del extra «Domiciliación SEPA» del catálogo (para los totales de los tramos). */
+function sepaPriceOf(list: SaasAddonDto[] | undefined): number {
+  return list?.find((a) => a.slug === 'addon-sepa')?.priceMonthly ?? 9;
+}
+
+function AddonDialog({
+  addon,
+  onClose,
+  sepaPrice,
+}: {
+  addon: SaasAddonDto | null;
+  onClose: () => void;
+  sepaPrice: number;
+}) {
+  const mandates = addon?.slug === SEPA_MANDATES_ADDON_SLUG;
+  const [bands, setBands] = useState<BandsDraft>(
+    bandsToDraft(addon?.amountBands ?? DEFAULT_SEPA_MANDATE_BANDS),
+  );
   const upsert = useUpsertAddon(addon?.id);
   const ask = useConfirm();
   const [tiers, setTiers] = useState<{ minQuantity: string; unitPrice: string }[]>(
@@ -259,8 +308,13 @@ function AddonDialog({ addon, onClose }: { addon: SaasAddonDto | null; onClose: 
   const priceInvalid = !Number.isFinite(priceValue) || priceValue < 0;
 
   async function save() {
+    const parsedBands = mandates ? draftToBands(bands) : null;
+    if (parsedBands?.error) {
+      toast.error(parsedBands.error);
+      return;
+    }
     // Un precio vacío no es 0 €: se avisa y no se guarda.
-    if (priceInvalid) {
+    if (priceInvalid && !mandates) {
       toast.error('Escribe el precio mensual (0 si es gratis).');
       return;
     }
@@ -294,6 +348,7 @@ function AddonDialog({ addon, onClose }: { addon: SaasAddonDto | null; onClose: 
       .map((t) => ({ minQuantity: Number(t.minQuantity), unitPrice: Number(t.unitPrice) }));
     try {
       await upsert.mutateAsync({
+        ...(parsedBands?.bands ? { amountBands: parsedBands.bands } : {}),
         priceTiers,
         slug: slug.trim(),
         name: name.trim(),
@@ -325,9 +380,11 @@ function AddonDialog({ addon, onClose }: { addon: SaasAddonDto | null; onClose: 
         <DialogHeader>
           <DialogTitle>{addon ? 'Editar extra' : 'Nuevo extra'}</DialogTitle>
           <DialogDescription>
-            {isSystem
-              ? 'Lo calcula la plataforma con los trasteros del cliente: solo se cambian el nombre, la descripción y el precio.'
-              : 'Lo que se cobra al mes y lo que da al cliente.'}
+            {mandates
+              ? 'Lo calcula la plataforma con los clientes domiciliados (mandatos SEPA activos) del tenant: se cambian el nombre, la descripción y los tramos.'
+              : isSystem
+                ? 'Lo calcula la plataforma con los trasteros del cliente: solo se cambian el nombre, la descripción y el precio.'
+                : 'Lo que se cobra al mes y lo que da al cliente.'}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
@@ -350,7 +407,8 @@ function AddonDialog({ addon, onClose }: { addon: SaasAddonDto | null; onClose: 
             <Label className="text-xs">Descripción</Label>
             <Input value={description} onChange={(e) => setDescription(e.target.value)} />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          {mandates && <SepaBandsEditor value={bands} onChange={setBands} sepaPrice={sepaPrice} />}
+          <div className={mandates ? 'hidden' : 'grid grid-cols-2 gap-3'}>
             <div className="space-y-1">
               <Label className="text-xs">Precio mensual (€)</Label>
               <Input
@@ -380,7 +438,7 @@ function AddonDialog({ addon, onClose }: { addon: SaasAddonDto | null; onClose: 
               </Select>
             </div>
           </div>
-          <div className="space-y-2 rounded-md border p-3">
+          <div className={mandates ? 'hidden' : 'space-y-2 rounded-md border p-3'}>
             <p className="text-xs font-medium">Precio por cantidad (opcional)</p>
             <p className="text-xs text-muted-foreground">
               A partir de cierta cantidad, otro precio por unidad. Se aplica al asignarlo, al

@@ -90,12 +90,18 @@ export function PriceChangesDialog({
   const mrrBefore = chosen.filter((t) => !t.exempt).reduce((s, t) => s + t.monthlyNetBefore, 0);
   const mrrAfter = chosen.filter((t) => !t.exempt).reduce((s, t) => s + t.monthlyNetAfter, 0);
   const tooSoon = !!(p && date && date < p.earliestDate);
+  /** Empezar a aplicar los tramos de la domiciliación SEPA a las cuentas actuales. */
+  const sepa = kind === 'sepa_tiers';
 
   async function onSchedule() {
     if (!item || !p || !date) return;
     const ok = await confirm({
-      title: `¿Programar el precio nuevo de «${item.name}»?`,
-      description: `Se avisará ya a ${chosen.length} ${chosen.length === 1 ? 'cuenta' : 'cuentas'} por correo y en su panel, con su derecho a darse de baja antes del ${formatDate(date)}. Ese día se les aplicará ${formatEur(p.newPriceMonthly)} al mes${p.newPriceYearly ? ` (${formatEur(p.newPriceYearly)} al año)` : ''}${p.stripeCount ? ', también en Stripe' : ''}.`,
+      title: sepa
+        ? '¿Aplicar los tramos de domiciliación a las cuentas actuales?'
+        : `¿Programar el precio nuevo de «${item.name}»?`,
+      description: sepa
+        ? `Se avisará ya a ${chosen.length} ${chosen.length === 1 ? 'cuenta' : 'cuentas'} por correo y en su panel, con su derecho a darse de baja antes del ${formatDate(date)}. Desde ese día pagan el tramo que les toque según sus clientes domiciliados (se cuenta antes de cada cobro${p.stripeCount ? ', también en Stripe' : ''}).`
+        : `Se avisará ya a ${chosen.length} ${chosen.length === 1 ? 'cuenta' : 'cuentas'} por correo y en su panel, con su derecho a darse de baja antes del ${formatDate(date)}. Ese día se les aplicará ${formatEur(p.newPriceMonthly)} al mes${p.newPriceYearly ? ` (${formatEur(p.newPriceYearly)} al año)` : ''}${p.stripeCount ? ', también en Stripe' : ''}.`,
       confirmLabel: 'Programar y avisar',
     });
     if (!ok) return;
@@ -149,11 +155,15 @@ export function PriceChangesDialog({
     <Dialog open={!!item} onOpenChange={(o) => (!o ? onClose() : undefined)}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Precio a los actuales · {item?.name}</DialogTitle>
+          <DialogTitle>
+            {sepa
+              ? 'Tramos de domiciliación a las cuentas actuales'
+              : `Precio a los actuales · ${item?.name ?? ''}`}
+          </DialogTitle>
           <DialogDescription>
-            El precio va congelado en cada {kind === 'plan' ? 'suscripción' : 'extra contratado'}:
-            el del catálogo solo vale para las altas. Aquí lo llevas también a quien ya lo tiene,
-            con fecha (al menos {PRICE_CHANGE_MIN_DAYS} días después) y aviso.
+            {sepa
+              ? `Las cuentas que ya tenían la domiciliación SEPA (el extra o un plan que la incluye) conservan su precio sin tramos. Aquí les empiezas a aplicar los tramos de hoy, con fecha (al menos ${PRICE_CHANGE_MIN_DAYS} días después) y aviso. Exentas y negocio propio, nunca.`
+              : `El precio va congelado en cada ${kind === 'plan' ? 'suscripción' : 'extra contratado'}: el del catálogo solo vale para las altas. Aquí lo llevas también a quien ya lo tiene, con fecha (al menos ${PRICE_CHANGE_MIN_DAYS} días después) y aviso.`}
           </DialogDescription>
         </DialogHeader>
 
@@ -164,17 +174,26 @@ export function PriceChangesDialog({
         ) : p && !scheduled ? (
           p.targets.length === 0 ? (
             <p className="rounded-md border bg-muted/40 p-3 text-sm">
-              Todas las cuentas ({p.alreadyAtPrice}) pagan ya el precio del catálogo (
-              {formatEur(p.newPriceMonthly)} al mes). Cambia antes el precio del catálogo.
+              {sepa
+                ? 'Todas las cuentas con domiciliación SEPA tienen ya los tramos del catálogo.'
+                : `Todas las cuentas (${p.alreadyAtPrice}) pagan ya el precio del catálogo (${formatEur(p.newPriceMonthly)} al mes). Cambia antes el precio del catálogo.`}
             </p>
           ) : (
             <div className="space-y-3 text-sm">
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <Figure
-                  label="Precio nuevo"
-                  value={`${formatEur(p.newPriceMonthly)}/mes`}
-                  hint={p.newPriceYearly ? `${formatEur(p.newPriceYearly)}/año` : undefined}
-                />
+                {sepa ? (
+                  <Figure
+                    label="Pagarían un suplemento"
+                    value={String(chosen.filter((t) => t.newMonthly > 0).length)}
+                    hint="con sus clientes de hoy"
+                  />
+                ) : (
+                  <Figure
+                    label="Precio nuevo"
+                    value={`${formatEur(p.newPriceMonthly)}/mes`}
+                    hint={p.newPriceYearly ? `${formatEur(p.newPriceYearly)}/año` : undefined}
+                  />
+                )}
                 <Figure
                   label="Cuentas"
                   value={String(chosen.length)}
@@ -197,7 +216,7 @@ export function PriceChangesDialog({
                     <tr>
                       <th className="p-2">Aplicar</th>
                       <th className="p-2">Cuenta</th>
-                      <th className="p-2">Paga hoy</th>
+                      <th className="p-2">{sepa ? 'Domiciliados · suplemento' : 'Paga hoy'}</th>
                       <th className="hidden p-2 sm:table-cell">Cobro</th>
                     </tr>
                   </thead>
@@ -228,10 +247,15 @@ export function PriceChangesDialog({
                           )}
                         </td>
                         <td className="p-2 tabular-nums">
-                          {t.cycle === 'yearly' && t.currentYearly
-                            ? `${formatEur(t.currentYearly)}/año`
-                            : `${formatEur(t.currentMonthly)}/mes`}
-                          {t.quantity > 1 ? ` × ${t.quantity}` : ''}
+                          {sepa
+                            ? `${t.quantity} · ${formatEur(t.currentMonthly)} → ${formatEur(t.newMonthly)}/mes`
+                            : null}
+                          {sepa
+                            ? null
+                            : t.cycle === 'yearly' && t.currentYearly
+                              ? `${formatEur(t.currentYearly)}/año`
+                              : `${formatEur(t.currentMonthly)}/mes`}
+                          {!sepa && t.quantity > 1 ? ` × ${t.quantity}` : ''}
                         </td>
                         <td className="hidden p-2 sm:table-cell">
                           {MODE[t.billingMode] ?? t.billingMode}

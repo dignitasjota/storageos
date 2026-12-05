@@ -145,6 +145,7 @@ import type {
   AssignAddonInput,
   SaasAddonDto,
   TenantBillingSummaryDto,
+  SepaContractPreviewDto,
   AdminTodayBatchResultDto,
   AdminTodayCountDto,
   AdminTodayDto,
@@ -1561,6 +1562,16 @@ export function useUpsertAddon(id?: string) {
       void qc.invalidateQueries({ queryKey: ['admin', 'addon-analytics'] });
       void qc.invalidateQueries({ queryKey: ['admin', 'price-history'] });
     },
+  });
+}
+
+/** Antes de asignar la domiciliación SEPA: clientes domiciliados y tramo en que caería. */
+export function useTenantSepaContractPreview(tenantId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['admin', 'tenant-sepa-preview', tenantId],
+    queryFn: () =>
+      adminApiFetch<SepaContractPreviewDto>(`/admin/tenants/${tenantId}/sepa-contract-preview`),
+    enabled: Boolean(tenantId) && enabled,
   });
 }
 

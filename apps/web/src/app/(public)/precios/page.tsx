@@ -97,7 +97,7 @@ const BASE_PRICING_FAQ = [
   },
   {
     q: '¿Cobráis comisión por los cobros a mis inquilinos?',
-    a: 'Con la domiciliación SEPA por remesas y con tu propio TPV de Redsys, no: el dinero va directo a tu cuenta. Si cobras con tarjeta a través de Stripe, se aplica una pequeña comisión por cobro que verás antes de activarlo.',
+    a: 'Con la domiciliación SEPA por remesas y con tu propio TPV de Redsys, no: el dinero va directo a tu cuenta. Si cobras con tarjeta a través de Stripe, se aplica una pequeña comisión por cobro que verás antes de activarlo. La domiciliación SEPA va por tramos según cuántos clientes tengas domiciliados (lo dice la nota de cada plan): nunca cobramos nada por remesa ni por recibo.',
   },
 ];
 

@@ -45,7 +45,10 @@ export default function SalesOpportunitiesPage() {
             <Card key={o.addonId}>
               <CardHeader className="pb-2">
                 <CardTitle className="text-base">{o.addonName}</CardTitle>
-                <CardDescription>{formatEur(o.priceMonthly)} al mes</CardDescription>
+                <CardDescription>
+                  {formatEur(o.priceMonthly)} al mes{o.priceNote ? '*' : ''}
+                </CardDescription>
+                {o.priceNote && <p className="text-xs text-muted-foreground">{o.priceNote}</p>}
               </CardHeader>
               <CardContent>
                 <ul className="divide-y">

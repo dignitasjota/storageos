@@ -20,6 +20,7 @@ import { PrenoticesDialog } from './prenotices-dialog';
 import { statusOf } from './remittance-status';
 
 import { Can } from '@/components/auth/can';
+import { SepaTierStatus } from '@/components/billing/sepa-tier-status';
 import { useConfirm } from '@/components/confirm-provider';
 import { SectionError } from '@/components/dashboard/section-state';
 import { DataTable } from '@/components/data-table';
@@ -37,7 +38,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ApiError } from '@/lib/auth/api';
-import { useCompanyWide, useHasPermission } from '@/lib/auth/hooks';
+import { useCompanyWide, useHasPermission, useSepaTierStatus } from '@/lib/auth/hooks';
 import { localDateString } from '@/lib/dates';
 import { formatDate, formatEur } from '@/lib/format';
 import {
@@ -79,6 +80,7 @@ export default function SepaRemittancesPage() {
   const settings = useSepaSettings(companyWide);
   const cancelMut = useCancelRemittance();
   const canManage = useHasPermission('invoices:manage');
+  const sepaTier = useSepaTierStatus(useHasPermission('payments:read'));
   const [prenoticeFor, setPrenoticeFor] = useState<SepaRemittanceDto | null>(null);
   const [confirmFor, setConfirmFor] = useState<SepaRemittanceDto | null>(null);
   const today = localDateString();
@@ -263,6 +265,7 @@ export default function SepaRemittancesPage() {
           Genera el fichero de adeudos directos (pain.008) para subirlo a tu banco y cobrar las
           facturas domiciliadas. Cuando el banco haga el cargo, registra su resultado aquí.
         </p>
+        {sepaTier.data?.status && <SepaTierStatus status={sepaTier.data.status} compact />}
       </div>
 
       {settings.data && !configured && (

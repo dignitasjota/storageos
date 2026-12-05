@@ -80,6 +80,8 @@ function QuoteSimulator() {
   const [qty, setQty] = useState<Record<string, number>>({});
   const [coupon, setCoupon] = useState('');
   const [units, setUnits] = useState('');
+  /** Clientes domiciliados (mandatos SEPA activos): el tramo de la domiciliación. */
+  const [mandates, setMandates] = useState('');
   const [quote, setQuote] = useState<AdminQuoteDto | null>(null);
   const [calcError, setCalcError] = useState<string | null>(null);
   const [tenant, setTenant] = useState<{ id: string; name: string } | null>(
@@ -105,6 +107,7 @@ function QuoteSimulator() {
     setCycle(s.cycle);
     setQty(Object.fromEntries(s.addons.map((a) => [a.addonId, a.quantity])));
     setUnits(String(s.units));
+    setMandates(s.sepaMandates != null ? String(s.sepaMandates) : '');
     setCoupon('');
     setTenant({ id: s.tenantId, name: s.tenantName });
     setPrefilledFor(s.tenantId);
@@ -151,9 +154,12 @@ function QuoteSimulator() {
         .map(([addonId, quantity]) => ({ addonId, quantity })),
       ...(coupon.trim() ? { couponCode: coupon.trim() } : {}),
       ...(units.trim() !== '' && Number(units) >= 0 ? { units: Math.floor(Number(units)) } : {}),
+      ...(mandates.trim() !== '' && Number(mandates) >= 0
+        ? { sepaMandates: Math.floor(Number(mandates)) }
+        : {}),
       ...(tenant ? { tenantId: tenant.id } : {}),
     }),
-    [planId, cycle, qty, coupon, units, allowedKey, tenant],
+    [planId, cycle, qty, coupon, units, mandates, allowedKey, tenant],
   );
 
   // Recalcula al cambiar algo (con una pequeña espera por el cupón).
@@ -287,6 +293,23 @@ function QuoteSimulator() {
                   ))}
                 </div>
               </div>
+            </div>
+
+            <div className="space-y-1">
+              <Label htmlFor="quote-mandates">Clientes domiciliados (SEPA)</Label>
+              <Input
+                id="quote-mandates"
+                type="number"
+                min={0}
+                className="w-32"
+                value={mandates}
+                onChange={(e) => setMandates(e.target.value)}
+                placeholder="0"
+              />
+              <p className="text-xs text-muted-foreground">
+                Mandatos SEPA activos de sus inquilinos. Cuenta si el plan incluye la domiciliación
+                o eliges el extra: calcula su tramo (no se cobra por remesa ni por recibo).
+              </p>
             </div>
 
             {selectedPlan?.includedUnits != null && (
@@ -674,6 +697,18 @@ function QuoteResult({ quote }: { quote: AdminQuoteDto }) {
         <p className="text-xs text-muted-foreground">
           Calculado con {quote.units.toLocaleString('es-ES')} trasteros.
         </p>
+      )}
+      {quote.sepaMandates && (
+        <div className="space-y-0.5 text-xs text-muted-foreground">
+          <p>
+            Domiciliación SEPA: {quote.sepaMandates.summary}
+            {quote.sepaMandates.amount > 0
+              ? ` · suplemento ${eur(quote.sepaMandates.amount)} al mes`
+              : ''}
+            .
+          </p>
+          <p>{quote.sepaMandates.note}</p>
+        </div>
       )}
       {quote.warnings.map((w) => (
         <p key={w} className="text-xs text-amber-700 dark:text-amber-400">

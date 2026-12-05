@@ -16,7 +16,11 @@ import type {
 } from './metrics-insights';
 import type { ScheduledPlanChangeDto } from './price-changes';
 import type { SaasCancelRequestDto } from './saas-cancel-request';
-import type { SepaMandateBands, SepaMandateTierStatusDto } from './sepa-mandate-tiers';
+import type {
+  SepaMandateBands,
+  SepaMandateTierStatusDto,
+  SepaTiersCatalogDto,
+} from './sepa-mandate-tiers';
 import type { SupportTicketWatcherDto } from './support';
 import type { EmailDnsRecordDto } from '../email-domains';
 import type { TenantFeature } from '../features';
@@ -1732,6 +1736,8 @@ export interface TenantSelfAddonsDto {
    * clientes domiciliados tiene ahora y en qué tramo caería.
    */
   sepaContract?: SepaContractPreviewDto | null;
+  /** Tramos de la domiciliación SEPA (notas del asterisco de los planes). */
+  sepaTiers?: SepaTiersCatalogDto;
 }
 
 /** Lo que vería al contratar la domiciliación SEPA (o al asignársela). */
@@ -3071,6 +3077,8 @@ export interface AdminAddonOpportunityDto {
   addonName: string;
   feature: string | null;
   priceMonthly: number;
+  /** Aclaración del precio (la domiciliación SEPA va por tramos de clientes domiciliados). */
+  priceNote?: string | null;
   candidates: AdminOpportunityCandidateDto[];
 }
 

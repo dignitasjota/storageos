@@ -18,6 +18,7 @@ import type {
   ResendVerificationInput,
   ResetPasswordInput,
   TenantBillingStatusDto,
+  SepaMandateTierStatusDto,
   TenantFeature,
   VerifyEmailInput,
 } from '@storageos/shared';
@@ -236,6 +237,20 @@ export function useLogoutAll() {
       clearAppActivity();
       queryClient.removeQueries({ queryKey: meQueryKey });
     },
+  });
+}
+
+/**
+ * Clientes domiciliados y tramo de la domiciliación SEPA de la plataforma
+ * (línea de Remesas SEPA). `status` null si no tiene SEPA.
+ */
+export function useSepaTierStatus(enabled = true) {
+  return useQuery({
+    queryKey: ['billing-status', 'sepa-tier'],
+    queryFn: () =>
+      apiFetch<{ status: SepaMandateTierStatusDto | null }>('/settings/billing-status/sepa-tier'),
+    enabled,
+    staleTime: 60_000,
   });
 }
 

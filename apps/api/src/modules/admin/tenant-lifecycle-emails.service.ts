@@ -709,6 +709,8 @@ export class TenantLifecycleEmailsService {
       pricesIncludeVat: boolean;
       message: string | null;
       trialUntil: Date | null;
+      /** Aclaración del precio (la domiciliación SEPA va por tramos de clientes domiciliados). */
+      priceNote?: string | null;
     },
   ): Promise<number> {
     const recipients = await this.commercialRecipients(tenantId);
@@ -729,6 +731,7 @@ export class TenantLifecycleEmailsService {
       ...(args.description ? ['', args.description] : []),
       '',
       `Precio: ${price}. Se activa al momento y lo puedes cancelar cuando quieras.`,
+      ...(args.priceNote ? ['', args.priceNote] : []),
       ...(until
         ? ['', `Te lo hemos activado gratis hasta el ${until} para que lo pruebes sin compromiso.`]
         : []),

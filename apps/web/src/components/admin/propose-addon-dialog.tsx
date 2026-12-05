@@ -21,7 +21,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { useProposeAddon } from '@/lib/admin/hooks';
+import { useAdminAddons, useProposeAddon, useTenantSepaContractPreview } from '@/lib/admin/hooks';
 import { ApiError } from '@/lib/auth/api';
 
 /**
@@ -45,6 +45,10 @@ export function ProposeAddonDialog({
   onOpenChange: (v: boolean) => void;
 }) {
   const propose = useProposeAddon(tenantId);
+  // La domiciliación SEPA va por tramos: cuántos clientes domiciliados tiene y en cuál caería.
+  const catalog = useAdminAddons();
+  const isSepa = catalog.data?.find((a) => a.id === addon?.id)?.slug === 'addon-sepa';
+  const sepa = useTenantSepaContractPreview(tenantId, open && isSepa);
   const [message, setMessage] = useState('');
   const [trial, setTrial] = useState('0');
   const [followup, setFollowup] = useState('7');
@@ -81,6 +85,12 @@ export function ProposeAddonDialog({
             {addon?.priceMonthly.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' })}
             /mes), qué le aporta y el enlace para contratarlo. Queda en sus conversaciones.
           </DialogDescription>
+          {isSepa && sepa.data && (
+            <p className="rounded-md border bg-muted/40 p-2 text-xs text-muted-foreground">
+              Ahora: {sepa.data.summary} → pagaría {sepa.data.priceText}. {sepa.data.note} (va en el
+              correo)
+            </p>
+          )}
         </DialogHeader>
         <div className="space-y-3">
           <div className="space-y-1">

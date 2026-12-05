@@ -1,6 +1,6 @@
 'use client';
 
-import { FEATURE_LABELS } from '@storageos/shared';
+import { FEATURE_LABELS, expandIncludedFeatures, sepaPlanFeatureLine } from '@storageos/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { Check, Loader2 } from 'lucide-react';
 import Link from 'next/link';
@@ -21,6 +21,7 @@ import { SepaMandateSection } from './sepa-mandate-section';
 import type { TenantSelfAddonsDto } from '@storageos/shared';
 
 import { SalesRepCard } from '@/components/billing/sales-rep-card';
+import { SepaTierStatus } from '@/components/billing/sepa-tier-status';
 import { useConfirm } from '@/components/confirm-provider';
 import { SectionError } from '@/components/dashboard/section-state';
 import { Badge } from '@/components/ui/badge';
@@ -81,6 +82,7 @@ export default function SaasBillingPage() {
   const portal = useCreatePortalSession();
   const changePlan = useChangePlan();
   const selfAddons = useSelfAddons();
+  const sepaTiers = selfAddons.data?.sepaTiers ?? null;
   const confirm = useConfirm();
   const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
   // Cambio de plan o de periodicidad sin Stripe (con su vista previa).
@@ -614,15 +616,23 @@ export default function SaasBillingPage() {
                       )}
                       {p.tenantFeatures.length > 0 ? (
                         <ul className="space-y-1 text-xs text-muted-foreground">
-                          {p.tenantFeatures.map((f) => (
-                            <li key={f} className="flex items-center gap-1.5">
-                              <Check className="size-3.5 shrink-0 text-green-600 dark:text-green-400" />
-                              {FEATURE_LABELS[f] ?? f}
-                            </li>
-                          ))}
+                          {p.tenantFeatures
+                            .filter((f) => f !== 'sepa')
+                            .map((f) => (
+                              <li key={f} className="flex items-center gap-1.5">
+                                <Check className="size-3.5 shrink-0 text-green-600 dark:text-green-400" />
+                                {FEATURE_LABELS[f] ?? f}
+                              </li>
+                            ))}
                         </ul>
                       ) : (
                         <p className="text-xs text-muted-foreground">Funciones básicas.</p>
+                      )}
+                      {sepaTiers && (
+                        <SepaPlanNote
+                          included={expandIncludedFeatures(p.tenantFeatures).includes('sepa')}
+                          tiers={sepaTiers}
+                        />
                       )}
 
                       {sub.scheduledPlanChange?.planId === p.id && (
@@ -1028,16 +1038,30 @@ function SelfAddonsSection() {
   const onStripe = charging === 'stripe';
   const vat = data.data?.summary.pricesIncludeVat === false ? ' + IVA' : ' (IVA incluido)';
 
-  async function doContract(addon: { id: string; name: string; priceMonthly: number }) {
+  async function doContract(addon: {
+    id: string;
+    name: string;
+    priceMonthly: number;
+    slug?: string;
+  }) {
     const exemptNow = data.data?.billingExempt ?? false;
+    const sepa = addon.slug === 'addon-sepa' ? data.data?.sepaContract : null;
     if (!exemptNow) {
       const ok = await ask({
         title: `¿Contratar ${addon.name}?`,
-        description: withPlan
-          ? `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya y se cobra en el mismo cargo que tu cuota.`
-          : onStripe
-            ? `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya y se añade a tu suscripción: la parte de este mes va en tu próxima factura.`
-            : `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya; el primer mes se paga ahora, aparte de la cuota: te enviamos por correo el importe y cómo pagarlo (también lo puedes pagar aquí).`,
+        description: sepa
+          ? `Tienes ${sepa.summary.replace(/ · /, ' (').replace(/ · .*/, ')')}: pagarías ${sepa.priceText}${vat}, ${
+              withPlan
+                ? 'en el mismo cargo que tu cuota'
+                : onStripe
+                  ? 'en tu suscripción de Stripe'
+                  : 'aparte de la cuota, mes a mes'
+            }. ${sepa.note.replace(/^\* /, '')} Se cuenta antes de cada cobro.`
+          : withPlan
+            ? `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya y se cobra en el mismo cargo que tu cuota.`
+            : onStripe
+              ? `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya y se añade a tu suscripción: la parte de este mes va en tu próxima factura.`
+              : `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya; el primer mes se paga ahora, aparte de la cuota: te enviamos por correo el importe y cómo pagarlo (también lo puedes pagar aquí).`,
         confirmLabel: 'Contratar',
       });
       if (!ok) return;
@@ -1090,10 +1114,13 @@ function SelfAddonsSection() {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo mantener el extra.');
     }
   }
-  async function doTrial(addon: { id: string; name: string }) {
+  async function doTrial(addon: { id: string; name: string; slug?: string }) {
+    const sepa = addon.slug === 'addon-sepa' ? data.data?.sepaContract : null;
     const ok = await ask({
       title: `¿Probar ${addon.name} gratis?`,
-      description: 'Unos días sin coste. Al terminar se desactiva sola si no lo contratas.',
+      description: `Unos días sin coste. Al terminar se desactiva sola si no lo contratas.${
+        sepa ? ` Si la contratas: ${sepa.note.replace(/^\* /, '')}` : ''
+      }`,
       confirmLabel: 'Probar gratis',
     });
     if (!ok) return;
@@ -1131,6 +1158,9 @@ function SelfAddonsSection() {
           <SectionError onRetry={() => void data.refetch()} />
         ) : (
           <>
+            {data.data?.summary.sepaMandates && !exempt && (
+              <SepaTierStatus status={data.data.summary.sepaMandates} />
+            )}
             {owned.length > 0 && (
               <div className="space-y-2">
                 <p className="text-sm font-medium">Contratados</p>
@@ -1163,7 +1193,12 @@ function SelfAddonsSection() {
                           En tu suscripción de Stripe
                         </span>
                       )}
-                      {a.isSystem && (
+                      {a.isSystem && a.slug === 'addon-sepa-mandates' && (
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          Por el tramo de clientes domiciliados, contados antes de cada cobro
+                        </span>
+                      )}
+                      {a.isSystem && a.slug !== 'addon-sepa-mandates' && (
                         <span className="block text-xs font-normal text-muted-foreground">
                           {a.quantity} {a.quantity === 1 ? 'trastero' : 'trasteros'} por encima de
                           los incluidos, contados antes de cada cobro
@@ -1235,9 +1270,19 @@ function SelfAddonsSection() {
                       {a.description && (
                         <p className="text-xs text-muted-foreground">{a.description}</p>
                       )}
+                      {a.slug === 'addon-sepa' && data.data?.sepaContract && (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {data.data.sepaContract.summary} → {data.data.sepaContract.priceText}
+                          <br />
+                          {data.data.sepaContract.note}
+                        </p>
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="font-semibold">{price(a.priceMonthly)}</span>
+                      <span className="font-semibold">
+                        {price(a.priceMonthly)}
+                        {a.slug === 'addon-sepa' && !exempt ? '*' : ''}
+                      </span>
                       {a.feature && !exempt && !tried.has(a.id) && !trialUntil(a.id) && (
                         <Button
                           size="sm"
@@ -1358,6 +1403,25 @@ function Row({ label, value }: { label: string; value: string }) {
     <div className="flex justify-between gap-3">
       <span className="text-muted-foreground">{label}</span>
       <span>{value}</span>
+    </div>
+  );
+}
+
+/** La domiciliación SEPA de un plan, con su asterisco y la nota de los tramos. */
+function SepaPlanNote({
+  included,
+  tiers,
+}: {
+  included: boolean;
+  tiers: NonNullable<TenantSelfAddonsDto['sepaTiers']>;
+}) {
+  return (
+    <div className="space-y-1 text-xs text-muted-foreground">
+      <p className="flex items-center gap-1.5">
+        <Check className="size-3.5 shrink-0 text-green-600 dark:text-green-400" />
+        {sepaPlanFeatureLine(included ? 'included' : 'addon', tiers.bands)}
+      </p>
+      <p className="leading-relaxed">{included ? tiers.noteIncluded : tiers.noteAddon}</p>
     </div>
   );
 }

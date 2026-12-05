@@ -1165,7 +1165,13 @@ export class SaasAddonsService {
       sepaContract: available.some((a) => a.slug === SEPA_ADDON_SLUG)
         ? await this.sepaTiers.contractPreview(tenantId).catch(() => null)
         : null,
+      sepaTiers: await this.sepaTiers.catalogDto(),
     };
+  }
+
+  /** Los tramos de la domiciliación SEPA del catálogo (con sus notas). */
+  sepaTiersCatalog() {
+    return this.sepaTiers.catalogDto();
   }
 
   /** Lo que vería el tenant al contratar la domiciliación SEPA (para el admin al asignarla). */

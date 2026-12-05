@@ -57,6 +57,10 @@ export interface RegisterPlanOption {
   name: string;
   price: string;
   limits: string;
+  /** «Domiciliación SEPA como extra*» o «… incluida hasta 500 clientes domiciliados*». */
+  sepa?: string;
+  /** La nota del asterisco (tramos de clientes domiciliados). */
+  sepaNote?: string;
 }
 
 /** Comprueba un código de comercial (nombre de quien atiende y días de más). */
@@ -292,9 +296,15 @@ export function RegisterForm({
                     <span className="ml-auto text-muted-foreground">{p.price}</span>
                   </span>
                   <span className="mt-1 text-xs text-muted-foreground">{p.limits}</span>
+                  {p.sepa && <span className="text-xs text-muted-foreground">{p.sepa}</span>}
                 </label>
               ))}
             </div>
+            {plans.find((p) => p.slug === planSlug)?.sepaNote && (
+              <p className="text-xs text-muted-foreground">
+                {plans.find((p) => p.slug === planSlug)?.sepaNote}
+              </p>
+            )}
             <p className="text-xs text-muted-foreground">
               Sin tarjeta. Durante la prueba tienes los límites de ese plan; al pagar puedes elegir
               otro.
