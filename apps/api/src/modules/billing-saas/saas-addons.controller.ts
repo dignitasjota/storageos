@@ -21,6 +21,7 @@ import {
   type SaasAddonDto,
   type TenantBillingSummaryDto,
   type TenantLimitsDto,
+  type SepaContractPreviewDto,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
@@ -154,6 +155,17 @@ export class SaasAddonsController {
   @Get('tenants/:id/billing-summary')
   billingSummary(@Param('id', new ParseUUIDPipe()) id: string): Promise<TenantBillingSummaryDto> {
     return this.service.billingSummary(id);
+  }
+
+  /**
+   * Antes de asignarle la domiciliación SEPA (o de proponérsela o darle la
+   * prueba): cuántos clientes domiciliados tiene y en qué tramo caería.
+   */
+  @Get('tenants/:id/sepa-contract-preview')
+  sepaContractPreview(
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<SepaContractPreviewDto> {
+    return this.service.sepaContractPreview(id);
   }
 
   @RequireSuperadmin()

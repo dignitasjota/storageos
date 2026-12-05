@@ -13,7 +13,13 @@ import {
   computeSubscriptionCharge,
   couponDurationMonths,
   EXTRA_UNITS_ADDON_SLUG,
+  expandIncludedFeatures,
   extraUnitsFor,
+  SEPA_ADDON_SLUG,
+  sepaMandateTier,
+  sepaTierGroupFor,
+  sepaTiersNote,
+  sepaTierSummary,
   isBotUserAgent,
   parseAddonPriceTiers,
   planSupportsYearly,
@@ -32,6 +38,7 @@ import { PlatformCouponsService } from '../billing-saas/platform-coupons.service
 import { couponEndsAt, couponMonthsLeftAt } from '../billing-saas/platform-due';
 import { platformPricing } from '../billing-saas/platform-pricing';
 import { refreshOfferValidity } from '../billing-saas/quote-offers/quote-offer-validity';
+import { SepaMandateTiersService } from '../billing-saas/sepa-mandate-tiers.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { AdminTenantFollowupsService } from './admin-tenant-followups.service';
@@ -91,6 +98,7 @@ export class AdminQuoteService {
     private readonly followups: AdminTenantFollowupsService,
     private readonly audit: SuperAdminAuditService,
     private readonly config: ConfigService<Env, true>,
+    private readonly sepaTiers: SepaMandateTiersService,
   ) {}
 
   async quote(input: AdminQuoteInput, tenantId: string | null = null): Promise<AdminQuoteDto> {
@@ -130,6 +138,9 @@ export class AdminQuoteService {
             couponStartsAt: true,
             coupon: { select: { code: true } },
             plan: { select: { priceYearly: true, includedUnits: true } },
+            sepaTiersSince: true,
+            sepaTierBands: true,
+            tenant: { select: { billingExempt: true } },
           },
         })
       : null;
@@ -328,17 +339,55 @@ export class AdminQuoteService {
       }
     }
 
+    // Domiciliación SEPA por tramos de clientes domiciliados: con el plan que la
+    // incluye o con el extra elegido. Los de un tenant que aún no lleva los
+    // tramos y sigue en su plan no los pagan (precio congelado, decisión 6).
+    let sepaMandates: AdminQuoteDto['sepaMandates'] = null;
+    const sepaGroup = expandIncludedFeatures(planFeatures).includes('sepa')
+      ? sepaTierGroupFor(['sepa'])
+      : chargedAddons.some((a) => addons.find((x) => x.id === a.addonId)?.slug === SEPA_ADDON_SLUG)
+        ? sepaTierGroupFor([])
+        : null;
+    if (sepaGroup) {
+      const cat = await this.sepaTiers.catalog();
+      const count =
+        input.sepaMandates ?? (tenantId ? await this.sepaTiers.countMandates(tenantId) : 0);
+      const tier = sepaMandateTier(count, cat.bands, sepaGroup);
+      const applies =
+        !sub?.tenant.billingExempt && (!sub || !isCurrentPlan || sub.sepaTiersSince != null);
+      const sepaPrice =
+        chargedAddons.find((a) => addons.find((x) => x.id === a.addonId)?.slug === SEPA_ADDON_SLUG)
+          ?.unitPrice ?? cat.sepaPrice;
+      sepaMandates = {
+        count,
+        amount: applies ? tier.amount : 0,
+        summary: sepaTierSummary(tier),
+        note: sepaTiersNote({ group: sepaGroup, bands: cat.bands, sepaPrice }),
+      };
+    }
     const pricing = await platformPricing(this.admin);
     const chargeInput = {
       plan: planInput,
       cycle: input.cycle,
       extraUnits,
-      addons: chargedAddons.map((a) => ({
-        id: a.addonId,
-        name: a.name,
-        quantity: a.quantity,
-        unitPrice: a.unitPrice,
-      })),
+      addons: [
+        ...chargedAddons.map((a) => ({
+          id: a.addonId,
+          name: a.name,
+          quantity: a.quantity,
+          unitPrice: a.unitPrice,
+        })),
+        ...(sepaMandates && sepaMandates.amount > 0
+          ? [
+              {
+                id: 'sepa-mandates',
+                name: `Domiciliaciones adicionales (${sepaMandates.count} clientes)`,
+                quantity: 1,
+                unitPrice: sepaMandates.amount,
+              },
+            ]
+          : []),
+      ],
       pricing,
     };
     const charge = computeSubscriptionCharge({
@@ -390,6 +439,7 @@ export class AdminQuoteService {
       totalAfterCoupon,
       couponAssigned: discounted && couponAssigned,
       units,
+      sepaMandates,
       warnings,
     };
     const ownedAddons = owned
@@ -405,6 +455,9 @@ export class AdminQuoteService {
       extraUnits,
       addons: chargedAddons,
       includedAddonIds,
+      sepaMandates: sepaMandates
+        ? { count: sepaMandates.count, amount: sepaMandates.amount }
+        : null,
       coupon: discounted ? coupon : null,
       lines: quote.lines.map((l) => ({ label: l.label, amount: l.amount })),
       discount: quote.discount,
@@ -496,6 +549,7 @@ export class AdminQuoteService {
         inCatalog: a.addon.isActive,
       })),
       couponCode: sub?.coupon?.code ?? null,
+      sepaMandates: await this.sepaTiers.countMandates(tenantId),
     };
   }
 

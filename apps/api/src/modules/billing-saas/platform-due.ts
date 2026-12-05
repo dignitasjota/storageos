@@ -169,8 +169,14 @@ export interface DueAddonInput {
    * entra en la cuota.
    */
   cancelAt?: Date | null;
-  /** Extra de la plataforma (trasteros de más): va siempre con la cuota. */
+  /** Extra de la plataforma (trasteros de más, tramo de domiciliaciones SEPA): va siempre con la cuota. */
   isSystem: boolean;
+  /**
+   * Es el de los trasteros de más (lleva el cupón con el plan). false en el
+   * tramo de domiciliaciones SEPA (un extra más: sin cupón). Sin indicar, el
+   * extra de la plataforma es el de los trasteros de más.
+   */
+  extraUnits?: boolean;
 }
 
 /**
@@ -519,16 +525,18 @@ export function computeSubscriptionDue(
         // Dado de baja desde esa fecha: esa cuota ya no lo lleva.
         !(date && x.a.cancelAt && date.getTime() >= x.a.cancelAt.getTime() - DAY_MS / 2),
     );
-    const system = items.filter((x) => x.a.isSystem);
-    const units: ChargeExtraUnitsInput | null = system[0]
+    // Los trasteros de más van con el plan (y su cupón); el resto de extras de
+    // la plataforma (el tramo de domiciliaciones SEPA), como un extra más.
+    const unitsItem = items.find((x) => x.a.isSystem && x.a.extraUnits !== false);
+    const units: ChargeExtraUnitsInput | null = unitsItem
       ? {
-          quantity: system[0].a.quantity,
-          unitPrice: Number(system[0].a.priceMonthly) || 0,
-          name: system[0].a.name,
+          quantity: unitsItem.a.quantity,
+          unitPrice: Number(unitsItem.a.priceMonthly) || 0,
+          name: unitsItem.a.name,
         }
       : null;
     const addons: ChargeLineAddonInput[] = [
-      ...system.slice(1),
+      ...items.filter((x) => x.a.isSystem && x !== unitsItem),
       ...items.filter((x) => !x.a.isSystem),
     ].map((x) => ({
       id: x.a.id,

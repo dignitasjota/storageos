@@ -235,7 +235,7 @@ export class PlatformSepaRemittanceService {
     periodCovered: Date,
     write: boolean,
   ): Promise<DebitInfo> {
-    if (write) await this.saasAddons.syncExtraUnits(tenantId);
+    if (write) await this.saasAddons.syncChargeLines(tenantId);
     const due = await subscriptionDueOf(this.admin, tenantId, new Date(), { forceMonthly: true });
     if (!due) {
       return {

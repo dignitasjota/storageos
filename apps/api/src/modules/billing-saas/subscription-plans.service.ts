@@ -22,6 +22,7 @@ import { StripeGateway } from '../payments/stripe.gateway';
 import { CatalogPriceHistoryService } from './catalog-price-history.service';
 import { platformPricing } from './platform-pricing';
 import { SaasAddonsService } from './saas-addons.service';
+import { SepaMandateTiersService } from './sepa-mandate-tiers.service';
 
 import type {
   PlanPricePreviewDto,
@@ -67,6 +68,7 @@ export class SubscriptionPlansService {
     private readonly admin: PrismaAdminService,
     private readonly priceHistory: CatalogPriceHistoryService,
     private readonly addons: SaasAddonsService,
+    private readonly sepaTiers: SepaMandateTiersService,
     private readonly stripeGateway: StripeGateway,
   ) {}
 
@@ -127,15 +129,18 @@ export class SubscriptionPlansService {
    * plataforma («Trasteros de más»). Público, como los planes.
    */
   async listPublicAddons(): Promise<PublicAddonCatalogDto> {
-    const [rows, { includeVat }] = await Promise.all([
+    const [rows, { includeVat }, sepaTiers] = await Promise.all([
       this.admin.subscriptionAddon.findMany({
         where: { isActive: true, isSystem: false },
         orderBy: [{ priceMonthly: 'asc' }, { name: 'asc' }],
       }),
       platformPricing(this.admin),
+      // Domiciliación SEPA por tramos de clientes domiciliados (nota del asterisco).
+      this.sepaTiers.catalogDto(),
     ]);
     return {
       pricesIncludeVat: includeVat,
+      sepaTiers,
       addons: rows.map((r) => ({
         slug: r.slug,
         name: r.name,

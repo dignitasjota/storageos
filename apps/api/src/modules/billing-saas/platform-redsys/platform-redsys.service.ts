@@ -1876,7 +1876,7 @@ export class PlatformRedsysService {
     tenantId: string,
     opts: { asBillingMode?: string; syncUnits?: boolean } = {},
   ): Promise<SubscriptionDue | null> {
-    if (opts.syncUnits !== false) await this.addons.syncExtraUnits(tenantId);
+    if (opts.syncUnits !== false) await this.addons.syncChargeLines(tenantId);
     return subscriptionDueOf(this.admin, tenantId, new Date(), {
       forceMonthly: true,
       ...(opts.asBillingMode ? { asBillingMode: opts.asBillingMode } : {}),

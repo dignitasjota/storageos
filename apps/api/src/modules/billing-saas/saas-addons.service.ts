@@ -22,6 +22,9 @@ import {
   extraUnitsFor,
   SELF_ADDON_TRIAL_DAYS,
   TenantFeatures,
+  SEPA_ADDON_SLUG,
+  SEPA_MANDATES_ADDON_SLUG,
+  parseSepaMandateBands,
 } from '@storageos/shared';
 import StripeSDK from 'stripe';
 
@@ -40,6 +43,7 @@ import { CatalogPriceHistoryService } from './catalog-price-history.service';
 import { addMonthsUtc, periodsOwed } from './platform-due';
 import { promisePausesOn } from './platform-dunning-schedule';
 import { amountToCharge, platformPricing } from './platform-pricing';
+import { SepaMandateTiersService } from './sepa-mandate-tiers.service';
 import { subscriptionCouponMonthly } from './subscription-coupon-summary';
 import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from './subscription-due.loader';
 
@@ -246,6 +250,7 @@ export class SaasAddonsService {
     private readonly stripeGateway: StripeGateway,
     private readonly priceHistory: CatalogPriceHistoryService,
     private readonly events: EventEmitter2,
+    private readonly sepaTiers: SepaMandateTiersService,
   ) {
     this.stripe = stripeGateway.getClient();
   }
@@ -495,11 +500,14 @@ export class SaasAddonsService {
   ): Promise<SaasAddonDto> {
     this.validateFeature(input.feature);
     const current = await this.findAddon(id);
+    const mandateBands = current.slug === SEPA_MANDATES_ADDON_SLUG ? input.amountBands : undefined;
     if (current.isSystem) {
-      // Los trasteros de más se buscan por su slug y se cobran con la cuota: de
-      // este extra solo se cambian el nombre, la descripción y el precio.
+      // Los extras de la plataforma se buscan por su slug y se cobran con la
+      // cuota: de ellos solo se cambian el nombre, la descripción y el precio
+      // (en las domiciliaciones SEPA, los tramos: su precio es el del tramo).
       input = {
         ...input,
+        ...(current.slug === SEPA_MANDATES_ADDON_SLUG ? { priceMonthly: 0 } : {}),
         slug: current.slug,
         feature: '',
         grantsUnits: null,
@@ -569,6 +577,9 @@ export class SaasAddonsService {
         ...(input.priceTiers !== undefined ? { priceTiers: tiersValue(input.priceTiers) } : {}),
         ...(input.planSlugs !== undefined ? { planSlugs: input.planSlugs } : {}),
         ...(input.maxQuantity !== undefined ? { maxQuantity: input.maxQuantity } : {}),
+        // Tramos de las domiciliaciones SEPA (las cuentas que ya los tienen
+        // conservan los suyos: para llevárselos, un cambio programado con aviso).
+        ...(mandateBands ? { amountBands: mandateBands as Prisma.InputJsonValue } : {}),
         isActive: input.isActive,
       },
     });
@@ -624,7 +635,7 @@ export class SaasAddonsService {
     const effectiveMonthly = round2(planMonthly + addonsMonthly);
     const pricing = await platformPricing(this.admin);
     // El cupón asignado resta la cuota del plan (y sus trasteros de más), nunca los extras.
-    const system = addonDtos.find((a) => a.isSystem && !a.suspended);
+    const system = addonDtos.find((a) => a.slug === EXTRA_UNITS_ADDON_SLUG && !a.suspended);
     const coupon = subscription
       ? await subscriptionCouponMonthly(this.admin, tenantId, pricing, {
           planName: subscription.plan.name,
@@ -637,7 +648,9 @@ export class SaasAddonsService {
         }).catch(() => null)
       : null;
     const totalMonthly = round2(effectiveMonthly - (coupon?.discountMonthly ?? 0));
+    const sepaMandates = await this.sepaTiers.status(tenantId).catch(() => null);
     return {
+      sepaMandates,
       coupon,
       totalMonthly,
       totalMonthlyToCharge: amountToCharge(totalMonthly, pricing),
@@ -675,6 +688,21 @@ export class SaasAddonsService {
     if (!sub) return new Map();
     const { dues } = await computeDues(this.admin, [sub], now);
     return new Map((dues.get(tenantId)?.addons ?? []).map((a) => [a.id, a]));
+  }
+
+  // ---- líneas de la plataforma que van con la cuota ----
+
+  /**
+   * Antes de cada cobro de la cuota: los trasteros de más (plan por trastero)
+   * y el suplemento del tramo de domiciliaciones SEPA, contados ahora.
+   */
+  async syncChargeLines(tenantId: string): Promise<boolean> {
+    const units = await this.syncExtraUnits(tenantId);
+    const sepa = await this.sepaTiers.sync(tenantId).catch((err: unknown) => {
+      this.logger.warn(`[sepa] tramo de domiciliaciones de ${tenantId}: ${String(err)}`);
+      return false;
+    });
+    return units || sepa;
   }
 
   // ---- trasteros de más (plan Basic) ----
@@ -922,7 +950,7 @@ export class SaasAddonsService {
         select: { tenantId: true },
       }),
       this.admin.tenantSubscriptionAddon.findMany({
-        where: { addon: { isSystem: true } },
+        where: { addon: { slug: EXTRA_UNITS_ADDON_SLUG } },
         select: { tenantId: true },
       }),
     ]);
@@ -945,7 +973,7 @@ export class SaasAddonsService {
    */
   async reconcileAfterPlanChange(tenantId: string): Promise<string[]> {
     const removed = await this.reconcileRedundantAddons(tenantId);
-    await this.syncExtraUnits(tenantId);
+    await this.syncChargeLines(tenantId);
     return removed;
   }
 
@@ -1133,7 +1161,22 @@ export class SaasAddonsService {
             ? 'stripe'
             : 'separately',
       canContract: contractBlock(ctx) === null,
+      // Antes de contratar la domiciliación SEPA: los tramos y en cuál caería.
+      sepaContract: available.some((a) => a.slug === SEPA_ADDON_SLUG)
+        ? await this.sepaTiers.contractPreview(tenantId).catch(() => null)
+        : null,
+      sepaTiers: await this.sepaTiers.catalogDto(),
     };
+  }
+
+  /** Los tramos de la domiciliación SEPA del catálogo (con sus notas). */
+  sepaTiersCatalog() {
+    return this.sepaTiers.catalogDto();
+  }
+
+  /** Lo que vería el tenant al contratar la domiciliación SEPA (para el admin al asignarla). */
+  sepaContractPreview(tenantId: string) {
+    return this.sepaTiers.contractPreview(tenantId);
   }
 
   /** Nombre del extra de una asignación del tenant (para el registro de bajas). */
@@ -1586,7 +1629,10 @@ export class SaasAddonsService {
     if (addon.isSystem) {
       throw new BadRequestException({
         code: 'addon_managed_by_platform',
-        message: 'Este extra lo calcula la plataforma con los trasteros del cliente.',
+        message:
+          addon.slug === SEPA_MANDATES_ADDON_SLUG
+            ? 'Este extra lo calcula la plataforma con los clientes domiciliados del tenant.'
+            : 'Este extra lo calcula la plataforma con los trasteros del cliente.',
       });
     }
     if (!addon.isActive) {
@@ -1676,6 +1722,16 @@ export class SaasAddonsService {
     }
     // Reconcilia la feature del add-on (activa el override si procede).
     await this.reconcileFeatureOverride(tenantId, addon.feature);
+    // La domiciliación SEPA contratada desde el despliegue va por tramos de
+    // clientes domiciliados desde el primer día.
+    if (addon.slug === SEPA_ADDON_SLUG) {
+      await this.sepaTiers.startApplying(tenantId);
+      await this.sepaTiers
+        .sync(tenantId, { notify: false })
+        .catch((err: unknown) =>
+          this.logger.warn(`[sepa] tramo al contratar el extra (${tenantId}): ${String(err)}`),
+        );
+    }
     this.events.emit(ADDON_CONTRACTED_EVENT, {
       tenantId,
       tenantAddonId: createdId,
@@ -2904,6 +2960,7 @@ export class SaasAddonsService {
     planSlugs?: string[];
     maxQuantity?: number | null;
     isSystem?: boolean;
+    amountBands?: Prisma.JsonValue;
     isActive: boolean;
   }): SaasAddonDto {
     return {
@@ -2923,6 +2980,8 @@ export class SaasAddonsService {
       isActive: r.isActive,
       stripePriceId: r.stripePriceId,
       priceTiers: parseAddonPriceTiers(r.priceTiers ?? null),
+      amountBands:
+        r.slug === SEPA_MANDATES_ADDON_SLUG ? parseSepaMandateBands(r.amountBands ?? null) : null,
       tenantCount: 0,
     };
   }

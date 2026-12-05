@@ -56,7 +56,12 @@ export function listPriceMonthlyNet(args: {
   return Math.round(net * 100) / 100;
 }
 
-export const PriceChangeKindEnum = z.enum(['plan', 'addon']);
+/**
+ * `plan` y `addon`: llevar el precio del catálogo a quien ya lo tiene.
+ * `sepa_tiers`: empezar a aplicar los tramos de domiciliaciones SEPA a las
+ * cuentas que ya tenían SEPA (su precio estaba congelado sin ellos).
+ */
+export const PriceChangeKindEnum = z.enum(['plan', 'addon', 'sepa_tiers']);
 export type PriceChangeKind = z.infer<typeof PriceChangeKindEnum>;
 
 /** Vista previa: a quién afectaría llevar el precio del catálogo a los actuales. */

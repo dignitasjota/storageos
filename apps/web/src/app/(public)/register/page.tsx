@@ -8,7 +8,13 @@ import { RegisterForm, type RegisterPlanOption } from '@/components/auth/registe
 import { PlatformAttribution } from '@/components/public/platform-attribution';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatPriceEur } from '@/lib/format';
-import { fetchPublicPlans } from '@/lib/platform-plans';
+import {
+  fetchPublicAddons,
+  fetchPublicPlans,
+  sepaCopyFor,
+  sepaGroupOfPlan,
+  sepaTiersOrDefault,
+} from '@/lib/platform-plans';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('auth.register');
@@ -28,7 +34,9 @@ const eur = formatPriceEur;
  * los activos y públicos del catálogo (también los creados en el panel).
  */
 async function registerPlans(): Promise<RegisterPlanOption[]> {
-  const catalog = (await fetchPublicPlans()) ?? [];
+  const [plansRes, addons] = await Promise.all([fetchPublicPlans(), fetchPublicAddons()]);
+  const catalog = plansRes ?? [];
+  const tiers = sepaTiersOrDefault(addons);
   const vat = catalog[0]?.pricesIncludeVat === false ? ' + IVA' : ' IVA incl.';
   // Con punto de miles también en 4 cifras («1.000»).
   const num = (v: number) => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -52,6 +60,9 @@ async function registerPlans(): Promise<RegisterPlanOption[]> {
         ]
           .join(' · ')
           .replace(/^./, (c) => c.toUpperCase()),
+        // Domiciliación SEPA con su asterisco y la nota de los tramos.
+        sepa: sepaCopyFor(sepaGroupOfPlan(p), tiers).line,
+        sepaNote: sepaCopyFor(sepaGroupOfPlan(p), tiers).note,
       }))
   );
 }

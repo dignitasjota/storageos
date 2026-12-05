@@ -1,3 +1,9 @@
+import {
+  DEFAULT_SEPA_MANDATE_BANDS,
+  SEPA_MANDATES_ADDON_SLUG,
+  type SepaMandateBands,
+} from './sepa-mandate-tiers';
+
 import type { TenantFeature } from '../features';
 
 /**
@@ -24,6 +30,8 @@ export interface DefaultAddon {
   maxQuantity?: number;
   /** De la plataforma: no se contrata ni se quita a mano. */
   isSystem?: boolean;
+  /** Tramos de importe fijo (domiciliaciones SEPA): ver `sepa-mandate-tiers.ts`. */
+  amountBands?: SepaMandateBands;
 }
 
 /** Plan de entrada: 1 € por trastero con un mínimo de 19 €. */
@@ -81,6 +89,16 @@ export const DEFAULT_SAAS_ADDONS: DefaultAddon[] = [
     description: 'Cobro por adeudo directo SEPA sin comisión de pasarela.',
     priceMonthly: 9,
     feature: 'sepa',
+  },
+  {
+    slug: SEPA_MANDATES_ADDON_SLUG,
+    name: 'Domiciliaciones adicionales',
+    description:
+      'Suplemento de la domiciliación SEPA según los clientes domiciliados (mandatos activos). Se cuenta antes de cada cobro de la cuota; nunca por remesa ni por recibo.',
+    priceMonthly: 0,
+    feature: null,
+    isSystem: true,
+    amountBands: DEFAULT_SEPA_MANDATE_BANDS,
   },
   {
     slug: 'addon-bank-reconciliation',

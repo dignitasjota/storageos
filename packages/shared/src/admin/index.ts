@@ -2,6 +2,7 @@ export * from './catalog';
 export * from './schemas';
 export * from './types';
 export * from './default-addons';
+export * from './sepa-mandate-tiers';
 export * from './suspension';
 export * from './billing-ops';
 export * from './platform-redsys';

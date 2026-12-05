@@ -65,6 +65,7 @@ import { SaasAddonsService } from './saas-addons.service';
 import { SaasCancelRequestCron } from './saas-cancel-request.cron';
 import { SaasCancelRequestService } from './saas-cancel-request.service';
 import { SelfPlanChangeService } from './self-plan-change.service';
+import { SepaMandateTiersService } from './sepa-mandate-tiers.service';
 import { SubscriptionPlansController } from './subscription-plans.controller';
 import { SubscriptionPlansService } from './subscription-plans.service';
 
@@ -128,6 +129,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     BillingSaasService,
     SubscriptionPlansService,
     SaasAddonsService,
+    SepaMandateTiersService,
     PlatformInvoicesService,
     PlatformOwnTenantInvoicingService,
     AccountantExportService,
@@ -171,6 +173,7 @@ import { SubscriptionPlansService } from './subscription-plans.service';
     InstallmentPaymentService,
     SubscriptionPlansService,
     SaasAddonsService,
+    SepaMandateTiersService,
     PlatformInvoicesService,
     AccountantExportService,
     PlatformDunningService,

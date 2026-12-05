@@ -46,13 +46,13 @@ export class CatalogPriceChangesController {
 
   @Get()
   list(@Query('kind') kind?: string, @Query('itemId') itemId?: string): Promise<PriceChangeDto[]> {
-    if (kind && kind !== 'plan' && kind !== 'addon') {
+    if (kind && kind !== 'plan' && kind !== 'addon' && kind !== 'sepa_tiers') {
       throw new BadRequestException({ code: 'invalid_kind', message: 'Tipo no válido' });
     }
     if (itemId && !/^[0-9a-f-]{36}$/i.test(itemId)) {
       throw new BadRequestException({ code: 'invalid_id', message: 'Identificador no válido' });
     }
-    return this.changes.list(kind as 'plan' | 'addon' | undefined, itemId);
+    return this.changes.list(kind as 'plan' | 'addon' | 'sepa_tiers' | undefined, itemId);
   }
 
   /** A quién afectaría llevar el precio de hoy del catálogo a los actuales. */

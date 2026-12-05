@@ -8,6 +8,7 @@ import { Ga4ApiSecretSchema } from '../web/ga4-measurement';
 
 import { AddonPriceTiersSchema } from './catalog';
 import { ProfitabilityInputSchema } from './profitability';
+import { SepaMandateBandsSchema } from './sepa-mandate-tiers';
 import { SUPPORT_TICKET_MAX_WATCHERS, SupportTicketCategoryEnum } from './support';
 import { RetentionPlaybookReasonEnum } from './tenant-ops';
 
@@ -1215,6 +1216,8 @@ export const UpsertSaasAddonSchema = z.object({
   planSlugs: z.array(z.string().trim().min(1).max(64)).max(20).optional(),
   /** Cantidad máxima por cliente (null = sin tope). */
   maxQuantity: z.number().int().min(1).max(999).nullable().optional(),
+  /** Tramos de importe fijo (solo el extra interno de las domiciliaciones SEPA). */
+  amountBands: SepaMandateBandsSchema.nullable().optional(),
   isActive: z.boolean().default(true),
 });
 export type UpsertSaasAddonInput = z.infer<typeof UpsertSaasAddonSchema>;
@@ -1364,6 +1367,7 @@ export const PLATFORM_EMAIL_KINDS = [
   'renewal_notice',
   'addon_payment',
   'price_change',
+  'sepa_tier',
   'sepa_prenotice',
   'admin_message',
   'web_contact',
@@ -1411,6 +1415,11 @@ export const PLATFORM_EMAIL_KIND_INFO: Record<
     category: 'subscription',
     label: 'Cambio de precio del plan o de un extra',
     defaultTipo: 'Cambio de precio',
+  },
+  sepa_tier: {
+    category: 'subscription',
+    label: 'Aviso de tramo de la domiciliación SEPA',
+    defaultTipo: 'Domiciliación SEPA',
   },
   sepa_prenotice: {
     category: 'billing',
@@ -1776,6 +1785,11 @@ export const AdminQuoteSchema = z.object({
   couponCode: z.string().trim().max(60).optional(),
   /** Plan por trastero (Basic): trasteros que tendrá; sin ellos, los del cliente. */
   units: z.number().int().min(0).max(100000).optional(),
+  /**
+   * Clientes domiciliados (mandatos SEPA activos) con los que se calcula el
+   * tramo de la domiciliación; sin ellos, los del cliente (o 0).
+   */
+  sepaMandates: z.number().int().min(0).max(1_000_000).optional(),
   /**
    * Tenant para el que se calcula (vista previa): sus trasteros, sus precios
    * congelados, sus extras y su cupón, lo mismo que se le enviará.

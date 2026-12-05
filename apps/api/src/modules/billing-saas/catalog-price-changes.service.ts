@@ -14,6 +14,11 @@ import {
   listPriceMonthlyNet,
   parseAddonPriceTiers,
   priceChangeDateProblem,
+  parseSepaMandateBands,
+  SEPA_MANDATES_ADDON_SLUG,
+  sepaMandateTier,
+  sepaTiersNote,
+  type SepaMandateBands,
   type PriceChangeDetailDto,
   type PriceChangeDto,
   type PriceChangeKind,
@@ -35,6 +40,8 @@ import {
 } from './catalog-price-change-message';
 import { PlatformDunningService } from './platform-dunning.service';
 import { platformPricing, type PlatformPricing } from './platform-pricing';
+import { sepaTiersStartMessage } from './sepa-mandate-tier-message';
+import { SepaMandateTiersService } from './sepa-mandate-tiers.service';
 
 import type { Env } from '../../config/env.schema';
 
@@ -57,7 +64,16 @@ interface ItemInfo {
   tiers: ReturnType<typeof parseAddonPriceTiers>;
   /** «Trasteros de más» del plan por trastero: su precio va en la suscripción. */
   extraUnits: boolean;
+  /** Empezar a aplicar los tramos de domiciliaciones SEPA (con estos tramos). */
+  sepaBands: SepaMandateBands | null;
 }
+
+const targetTypeOf = (kind: string) =>
+  kind === 'plan'
+    ? 'subscription_plan'
+    : kind === 'sepa_tiers'
+      ? 'sepa_tiers'
+      : 'subscription_addon';
 
 /**
  * Cambios de precio del catálogo con fecha de entrada en vigor y aviso
@@ -88,6 +104,7 @@ export class CatalogPriceChangesService {
     private readonly dunning: PlatformDunningService,
     private readonly stripeGateway: StripeGateway,
     private readonly superAdminAudit: SuperAdminAuditService,
+    private readonly sepaTiers: SepaMandateTiersService,
     config: ConfigService<Env, true>,
   ) {
     this.webBaseUrl = config.get('WEB_BASE_URL', { infer: true }).replace(/\/+$/, '');
@@ -138,11 +155,39 @@ export class CatalogPriceChangesService {
         stripePriceIdYearly: yearly ? p.stripePriceIdYearly : null,
         tiers: [],
         extraUnits: false,
+        sepaBands: null,
       };
     }
     const a = await this.admin.subscriptionAddon.findUnique({ where: { id: itemId } });
+    if (kind === 'sepa_tiers') {
+      if (!a || a.slug !== SEPA_MANDATES_ADDON_SLUG) {
+        throw new NotFoundException({
+          code: 'addon_not_found',
+          message: 'No es el extra de las domiciliaciones SEPA',
+        });
+      }
+      return {
+        kind,
+        id: a.id,
+        name: 'Tramos de la domiciliación SEPA',
+        newMonthly: 0,
+        newYearly: null,
+        stripePriceId: null,
+        stripePriceIdYearly: null,
+        tiers: [],
+        extraUnits: false,
+        sepaBands: parseSepaMandateBands(a.amountBands),
+      };
+    }
     if (!a)
       throw new NotFoundException({ code: 'addon_not_found', message: 'Extra no encontrado' });
+    if (a.slug === SEPA_MANDATES_ADDON_SLUG) {
+      throw new BadRequestException({
+        code: 'use_sepa_tiers',
+        message:
+          'Este extra va por tramos de clientes domiciliados: programa «Aplicar los tramos a las cuentas actuales».',
+      });
+    }
     return {
       kind,
       id: a.id,
@@ -153,6 +198,7 @@ export class CatalogPriceChangesService {
       stripePriceIdYearly: null,
       tiers: parseAddonPriceTiers(a.priceTiers),
       extraUnits: a.slug === EXTRA_UNITS_ADDON_SLUG,
+      sepaBands: null,
     };
   }
 
@@ -165,6 +211,32 @@ export class CatalogPriceChangesService {
     let alreadyAtPrice = 0;
     const net = (monthly: number, yearly: number | null, cycle: 'monthly' | 'yearly', q = 1) =>
       listPriceMonthlyNet({ monthly, yearly, cycle, quantity: q, ...pricing });
+
+    if (item.sepaBands) {
+      // Cuentas con SEPA sin los tramos (o con otros): el suplemento de hoy y el
+      // que pagarían con sus clientes domiciliados de hoy.
+      const rows = await this.sepaTiers.scheduleTargets(item.sepaBands);
+      for (const r of rows) {
+        targets.push({
+          tenantId: r.tenantId,
+          tenantName: r.tenantName,
+          tenantSlug: r.tenantSlug,
+          tenantAddonId: null,
+          quantity: r.count,
+          currentMonthly: r.currentAmount,
+          currentYearly: null,
+          newMonthly: r.newAmount,
+          newYearly: null,
+          cycle: r.cycle,
+          billingMode: r.billingMode,
+          viaStripe: r.viaStripe,
+          exempt: false,
+          monthlyNetBefore: net(r.currentAmount, null, 'monthly'),
+          monthlyNetAfter: net(r.newAmount, null, 'monthly'),
+        });
+      }
+      return { targets, alreadyAtPrice };
+    }
 
     if (item.kind === 'plan' || item.extraUnits) {
       const subs = await this.admin.tenantSubscription.findMany({
@@ -326,6 +398,9 @@ export class CatalogPriceChangesService {
           newPriceYearly: item.newYearly,
           stripePriceId: item.stripePriceId,
           stripePriceIdYearly: item.stripePriceIdYearly,
+          ...(item.sepaBands
+            ? { sepaBands: item.sepaBands as unknown as Prisma.InputJsonValue }
+            : {}),
           effectiveDate: new Date(`${input.effectiveDate}T00:00:00.000Z`),
           targetsCount: chosen.length,
           note: input.note ?? null,
@@ -356,7 +431,7 @@ export class CatalogPriceChangesService {
     await this.superAdminAudit.record({
       superAdminId,
       action: 'admin.catalog.price_change_scheduled',
-      targetType: item.kind === 'plan' ? 'subscription_plan' : 'subscription_addon',
+      targetType: targetTypeOf(item.kind),
       targetId: item.id,
       changes: {
         effectiveDate: input.effectiveDate,
@@ -439,6 +514,9 @@ export class CatalogPriceChangesService {
       select: { name: true, billingEmail: true },
     });
     if (!tenant) return 'failed';
+    if (change.kind === 'sepa_tiers') {
+      return this.notifySepaTiersTarget(change, t, tenant, pricing);
+    }
     const kind = change.kind === 'plan' ? 'plan' : 'addon';
     const yearly = kind === 'plan' && t.billingCycle === 'yearly' && change.newPriceYearly != null;
     let quantity = 1;
@@ -509,6 +587,65 @@ export class CatalogPriceChangesService {
     return delivered > 0 ? 'sent' : 'failed';
   }
 
+  /** Aviso a una cuenta de que empezarán a aplicarse los tramos de domiciliación. */
+  private async notifySepaTiersTarget(
+    change: { effectiveDate: Date; itemId: string },
+    t: { tenantId: string; oldPriceMonthly: Prisma.Decimal | null },
+    tenant: { name: string; billingEmail: string | null },
+    pricing: PlatformPricing,
+  ): Promise<'sent' | 'no_recipients' | 'failed'> {
+    const full = await this.admin.platformPriceChange.findFirst({
+      where: { itemId: change.itemId, kind: 'sepa_tiers', effectiveDate: change.effectiveDate },
+      orderBy: { createdAt: 'desc' },
+      select: { sepaBands: true },
+    });
+    const bands = parseSepaMandateBands(full?.sepaBands);
+    const [status, cat] = await Promise.all([
+      this.sepaTiers.status(t.tenantId),
+      this.sepaTiers.catalog(),
+    ]);
+    const group = status?.group ?? 'addon';
+    const count = status?.count ?? 0;
+    const note = sepaTiersNote({ group, bands, sepaPrice: status?.sepaPrice ?? cat.sepaPrice });
+    const supplement = status ? sepaMandateTier(count, bands, group).amount : 0;
+    const message = sepaTiersStartMessage({
+      tenantName: tenant.name,
+      effectiveDate: change.effectiveDate,
+      count,
+      supplement,
+      note,
+      includeVat: pricing.includeVat,
+      link: `${this.webBaseUrl}/settings/saas-billing`,
+    });
+    await this.admin.notification
+      .create({
+        data: {
+          tenantId: t.tenantId,
+          type: 'billing.price_change',
+          title: message.subject,
+          body: note.replace(/^\* /, ''),
+          link: '/settings/saas-billing',
+        },
+      })
+      .catch(() => undefined);
+    const to = await this.dunning.recipients(t.tenantId, tenant.billingEmail ?? null);
+    if (to.length === 0) return 'no_recipients';
+    let delivered = 0;
+    for (const address of to) {
+      try {
+        const res = await this.email.sendRendered({
+          to: address,
+          kind: 'price_change',
+          ...message,
+        });
+        if (!res.suppressed) delivered += 1;
+      } catch (err) {
+        this.logger.warn(`[tramos SEPA] correo a ${address}: ${String(err)}`);
+      }
+    }
+    return delivered > 0 ? 'sent' : 'failed';
+  }
+
   // ------------------------------------------------------------------ anular
 
   async cancel(id: string, superAdminId: string): Promise<PriceChangeDto> {
@@ -547,6 +684,9 @@ export class CatalogPriceChangesService {
         const message = priceChangeCancelledMessage({
           tenantName: tenant.name,
           kind: change.kind === 'plan' ? 'plan' : 'addon',
+          ...(change.kind === 'sepa_tiers'
+            ? { custom: 'los tramos de la domiciliación SEPA' }
+            : {}),
           itemName: change.itemName,
           effectiveDate: change.effectiveDate,
           link: `${this.webBaseUrl}/settings/saas-billing`,
@@ -577,7 +717,7 @@ export class CatalogPriceChangesService {
     await this.superAdminAudit.record({
       superAdminId,
       action: 'admin.catalog.price_change_cancelled',
-      targetType: change.kind === 'plan' ? 'subscription_plan' : 'subscription_addon',
+      targetType: targetTypeOf(change.kind),
       targetId: change.itemId,
       changes: { priceChangeId: id, effectiveDate: ymd(change.effectiveDate) },
     });
@@ -617,6 +757,7 @@ export class CatalogPriceChangesService {
     kind: string;
     itemId: string;
     itemName: string;
+    sepaBands?: Prisma.JsonValue;
     newPriceMonthly: Prisma.Decimal;
     newPriceYearly: Prisma.Decimal | null;
     stripePriceId: string | null;
@@ -692,6 +833,7 @@ export class CatalogPriceChangesService {
     change: {
       kind: string;
       itemId: string;
+      sepaBands?: Prisma.JsonValue;
       newPriceMonthly: Prisma.Decimal;
       newPriceYearly: Prisma.Decimal | null;
       stripePriceId: string | null;
@@ -701,6 +843,13 @@ export class CatalogPriceChangesService {
     extraUnits: boolean,
   ): Promise<{ skip?: string; stripe?: 'updated' | 'failed'; stripeError?: string }> {
     const newMonthly = Number(change.newPriceMonthly);
+    if (change.kind === 'sepa_tiers') {
+      const ok = await this.sepaTiers.applyScheduled(
+        t.tenantId,
+        parseSepaMandateBands(change.sepaBands ?? null),
+      );
+      return ok ? {} : { skip: 'tenant_gone' };
+    }
     if (change.kind === 'plan' || extraUnits) {
       const sub = await this.admin.tenantSubscription.findUnique({
         where: { tenantId: t.tenantId },
@@ -908,7 +1057,7 @@ export class CatalogPriceChangesService {
     await this.superAdminAudit.record({
       superAdminId,
       action: 'admin.catalog.price_change_stripe_retry',
-      targetType: change.kind === 'plan' ? 'subscription_plan' : 'subscription_addon',
+      targetType: targetTypeOf(change.kind),
       targetId: change.itemId,
       changes: { priceChangeId: id, retried: failed.length },
     });
@@ -991,7 +1140,7 @@ export class CatalogPriceChangesService {
       counts.filter(f).reduce((s, c) => s + c._count._all, 0);
     return {
       id: row.id,
-      kind: row.kind === 'addon' ? 'addon' : 'plan',
+      kind: row.kind === 'addon' ? 'addon' : row.kind === 'sepa_tiers' ? 'sepa_tiers' : 'plan',
       itemId: row.itemId,
       itemName: row.itemName,
       newPriceMonthly: Number(row.newPriceMonthly),

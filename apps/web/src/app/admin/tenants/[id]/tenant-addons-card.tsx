@@ -13,6 +13,7 @@ import { toast } from 'sonner';
 
 import { AdminError } from '@/components/admin/admin-error';
 import { ProposeAddonDialog } from '@/components/admin/propose-addon-dialog';
+import { SepaTierStatus } from '@/components/billing/sepa-tier-status';
 import { useConfirm } from '@/components/confirm-provider';
 import { DateSelect } from '@/components/month-year-select';
 import { Badge } from '@/components/ui/badge';
@@ -50,6 +51,7 @@ import {
   useSetAddonBillingMode,
   useStartAddonTrial,
   useTenantBillingSummary,
+  useTenantSepaContractPreview,
   useTenantLimits,
 } from '@/lib/admin/hooks';
 import { useChargeTenantAddonNow, useUpdateTenantAddon } from '@/lib/admin/tenant-lifecycle-hooks';
@@ -182,6 +184,7 @@ export function TenantAddonsCard({
   );
 
   const selectedAddon = available.find((a) => a.id === selected);
+  const sepaPreview = useTenantSepaContractPreview(tenantId, selectedAddon?.slug === 'addon-sepa');
   const [proposeOpen, setProposeOpen] = useState(false);
 
   async function doTrial(days: number) {
@@ -472,6 +475,11 @@ export function TenantAddonsCard({
               )}
             </div>
 
+            {/* Domiciliación SEPA por tramos de clientes domiciliados. */}
+            {summary.data?.sepaMandates && (
+              <SepaTierStatus status={summary.data.sepaMandates} admin />
+            )}
+
             {/* Uso vs límite (plan + add-ons de capacidad) */}
             {limits.data && (
               <div className="flex flex-wrap gap-2 text-xs">
@@ -540,6 +548,14 @@ export function TenantAddonsCard({
                   </DropdownMenu>
                 )}
               </div>
+            )}
+            {selectedAddon?.slug === 'addon-sepa' && sepaPreview.data && (
+              <p className="rounded-md border bg-muted/40 p-2 text-xs text-muted-foreground">
+                Ahora: {sepaPreview.data.summary} → pagaría {sepaPreview.data.priceText}
+                {sepaPreview.data.applies ? '' : ' (cuenta exenta o negocio propio: sin tramos)'}.
+                <br />
+                {sepaPreview.data.note}
+              </p>
             )}
             {selectedAddon?.feature && (
               <p className="text-xs text-muted-foreground">

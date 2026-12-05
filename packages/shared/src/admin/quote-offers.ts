@@ -39,6 +39,11 @@ export interface QuoteOfferSnapshot {
   addons: { addonId: string; name: string; quantity: number; unitPrice: number }[];
   /** Extras elegidos que el plan ya incluye (no se cobran ni se contratan). */
   includedAddonIds: string[];
+  /**
+   * Tramo de domiciliaciones SEPA con el que se calculó (clientes domiciliados y
+   * suplemento al mes). Falta en las anteriores al 2026-12-05.
+   */
+  sepaMandates?: { count: number; amount: number } | null;
   coupon: {
     code: string;
     discountType: 'percentage' | 'fixed';
@@ -202,6 +207,8 @@ export interface AdminQuoteStartDto {
   }[];
   /** Cupón que tiene asignado (lo conserva si la propuesta no trae otro). */
   couponCode: string | null;
+  /** Clientes domiciliados (mandatos SEPA activos) que tiene hoy. */
+  sepaMandates?: number;
 }
 
 /**

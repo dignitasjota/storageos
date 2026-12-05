@@ -22,6 +22,8 @@ export interface PricingPlanView {
   yearly: number | null;
   /** Plan por trastero (Basic): trasteros incluidos y precio de cada uno más. */
   perUnit?: { included: number; unitPrice: number } | null;
+  /** Nota al pie de la tarjeta (el asterisco de la domiciliación SEPA). */
+  footnote?: string | null;
 }
 
 const eur = formatPriceEur;
@@ -152,6 +154,9 @@ export function PricingCards({
                       </li>
                     ))}
                   </ul>
+                )}
+                {!compact && plan.footnote && (
+                  <p className="text-xs leading-relaxed text-muted-foreground">{plan.footnote}</p>
                 )}
                 <Button asChild className="w-full" variant={plan.highlight ? 'default' : 'outline'}>
                   <Link
