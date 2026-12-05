@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { SELF_ADDON_TRIAL_DAYS } from '@storageos/shared';
 
+import { insensitiveContains } from '../../common/insensitive-match';
 import { pageArgs, toPage, type PageRequest } from '../../common/pagination';
 import { tenantFeatures } from '../../common/tenant-features';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -272,8 +273,8 @@ export class ProductUpdatesService {
             ? [
                 {
                   OR: [
-                    { title: { contains: search, mode: 'insensitive' as const } },
-                    { body: { contains: search, mode: 'insensitive' as const } },
+                    { title: insensitiveContains(search) },
+                    { body: insensitiveContains(search) },
                   ],
                 },
               ]

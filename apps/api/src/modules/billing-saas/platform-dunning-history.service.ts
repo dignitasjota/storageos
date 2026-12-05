@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 
 import { zonedDayStart, zonedNextDayStart } from '../../common/format';
+import { insensitiveContains } from '../../common/insensitive-match';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { DUNNING_MARK_MANUAL, DUNNING_STEPS } from './platform-dunning-schedule';
@@ -54,7 +55,7 @@ export class PlatformDunningHistoryService {
     const where: Prisma.PlatformDunningEventWhereInput = {
       step: q.step ? q.step : { in: HISTORY_STEPS },
       ...(q.tenantId ? { tenantId: q.tenantId } : {}),
-      ...(q.search ? { tenant: { name: { contains: q.search, mode: 'insensitive' } } } : {}),
+      ...(q.search ? { tenant: { name: insensitiveContains(q.search) } } : {}),
     };
     const sentAt: Prisma.DateTimeFilter = {};
     if (q.from) sentAt.gte = zonedDayStart(q.from);

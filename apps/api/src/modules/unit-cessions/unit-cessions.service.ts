@@ -25,6 +25,7 @@ import {
 
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
 import { formatDateLong, todayInTimezone } from '../../common/format';
+import { insensitiveContains, literalContains } from '../../common/insensitive-match';
 import { type PageRequest, pageArgs, toPage } from '../../common/pagination';
 import { tenantFeatures } from '../../common/tenant-features';
 import { unitHeldByOther } from '../../common/unit-holds';
@@ -244,12 +245,12 @@ export class UnitCessionsService {
         ? {
             AND: words.map((w) => ({
               OR: [
-                { holderName: { contains: w, mode: 'insensitive' as const } },
-                { holderPhone: { contains: w } },
-                { unit: { code: { contains: w, mode: 'insensitive' as const } } },
-                { customer: { firstName: { contains: w, mode: 'insensitive' as const } } },
-                { customer: { lastName: { contains: w, mode: 'insensitive' as const } } },
-                { customer: { companyName: { contains: w, mode: 'insensitive' as const } } },
+                { holderName: insensitiveContains(w) },
+                { holderPhone: literalContains(w) },
+                { unit: { code: insensitiveContains(w) } },
+                { customer: { firstName: insensitiveContains(w) } },
+                { customer: { lastName: insensitiveContains(w) } },
+                { customer: { companyName: insensitiveContains(w) } },
               ],
             })),
           }

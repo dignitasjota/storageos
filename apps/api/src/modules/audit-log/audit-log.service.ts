@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@storageos/database';
 
 import { zonedDayStart, zonedNextDayStart } from '../../common/format';
+import { literalStartsWith } from '../../common/insensitive-match';
 import { PrismaService } from '../database/prisma.service';
 
 import type { AuditLogFilters, AuditLogListDto } from '@storageos/shared';
@@ -77,7 +78,7 @@ export class AuditLogService {
         AND: [
           { NOT: { action: { startsWith: HIDDEN_PREFIX } } },
           { action: { notIn: hidden } },
-          ...(filters.action ? [{ action: { startsWith: filters.action } }] : []),
+          ...(filters.action ? [{ action: literalStartsWith(filters.action) }] : []),
         ],
         ...(filters.from || filters.to
           ? {

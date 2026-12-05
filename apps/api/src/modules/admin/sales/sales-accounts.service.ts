@@ -52,6 +52,7 @@ import {
   type UpdateSalesProfileInput,
 } from '@storageos/shared';
 
+import { insensitiveEquals } from '../../../common/insensitive-match';
 import { lastTeamActivity, lastTeamActivityByTenant } from '../../../common/team-activity';
 import { AI_PROVIDER, type AiProvider } from '../../ai/ai-provider';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
@@ -327,14 +328,14 @@ export class SalesAccountsService {
         this.admin.platformLead.findFirst({
           where: {
             discardedAt: null,
-            email: { equals: email, mode: 'insensitive' },
+            email: insensitiveEquals(email),
             ...(exceptLeadId ? { id: { not: exceptLeadId } } : {}),
           },
           select: { id: true },
         }),
         this.admin.user.findFirst({
           where: {
-            email: { equals: email, mode: 'insensitive' },
+            email: insensitiveEquals(email),
             role: 'owner',
             tenant: { deletedAt: null },
           },
@@ -375,7 +376,7 @@ export class SalesAccountsService {
           ? await this.admin.user.findFirst({
               where: {
                 tenantId: current.tenantId,
-                email: { equals: email, mode: 'insensitive' },
+                email: insensitiveEquals(email),
               },
               select: { id: true },
             })
@@ -908,7 +909,7 @@ export class SalesAccountsService {
     }
     const owner = await this.admin.user.findFirst({
       where: {
-        email: { equals: input.ownerEmail, mode: 'insensitive' },
+        email: insensitiveEquals(input.ownerEmail),
         role: 'owner',
         tenant: { deletedAt: null },
       },

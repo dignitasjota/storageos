@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma, type SecurityEvent, type SecurityEventType } from '@storageos/database';
 
+import { insensitiveContains } from '../../common/insensitive-match';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 /** Argumentos para persistir un evento de seguridad. */
@@ -115,7 +116,7 @@ export class SecurityEventsService {
     const where: Prisma.SecurityEventWhereInput = {};
     if (args.eventType) where.eventType = args.eventType;
     if (args.emailAttempted) {
-      where.emailAttempted = { contains: args.emailAttempted.trim(), mode: 'insensitive' };
+      where.emailAttempted = insensitiveContains(args.emailAttempted.trim());
     }
     if (args.ipAddress) where.ipAddress = args.ipAddress;
     if (args.fromDate || args.toDate) {

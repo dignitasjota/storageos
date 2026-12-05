@@ -24,6 +24,7 @@ import {
   type PlatformLeadSource,
 } from '@storageos/shared';
 
+import { insensitiveContains, insensitiveEquals } from '../../../common/insensitive-match';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { FilesService } from '../../files/files.service';
 import {
@@ -167,9 +168,9 @@ export class PlatformLeadToolsService {
       ),
     };
     if (q.status?.length) where.status = { in: q.status };
-    if (q.city) where.city = { contains: q.city, mode: 'insensitive' };
-    if (q.campaign) where.utmCampaign = { contains: q.campaign, mode: 'insensitive' };
-    if (q.batch) where.salesBatch = { equals: q.batch, mode: 'insensitive' };
+    if (q.city) where.city = insensitiveContains(q.city);
+    if (q.campaign) where.utmCampaign = insensitiveContains(q.campaign);
+    if (q.batch) where.salesBatch = insensitiveEquals(q.batch);
     if (q.noSalesRep) {
       where.salesRepId = null;
       where.tenantId = null;

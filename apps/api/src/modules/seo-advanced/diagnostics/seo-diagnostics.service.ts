@@ -80,6 +80,7 @@ import {
 } from '@storageos/shared';
 
 import { CSV_BOM, csvCell, csvLineCell } from '../../../common/csv';
+import { insensitiveContains, insensitiveEquals } from '../../../common/insensitive-match';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { parseRaw, resolveImportCsv } from '../../imports/import-engine';
 import { SeoOpportunityEngineService } from '../opportunities/seo-opportunity-engine.service';
@@ -272,7 +273,7 @@ export class SeoDiagnosticsService {
       OR: [{ active: true }, { status: { in: ['fixed', 'ok'] } }],
       ...(q.severities?.length ? { severity: { in: q.severities } } : {}),
       ...(q.kinds?.length ? { kind: { in: q.kinds } } : {}),
-      ...(q.search ? { query: { contains: q.search, mode: 'insensitive' as const } } : {}),
+      ...(q.search ? { query: insensitiveContains(q.search) } : {}),
       ...(q.domainId ? { domainId: q.domainId } : {}),
     } satisfies Prisma.SeoCannibalizationWhereInput;
   }
@@ -421,7 +422,7 @@ export class SeoDiagnosticsService {
       status: { in: statuses },
       OR: [{ active: true }, { status: { in: ['fixed', 'ok'] } }],
       ...(q.categories?.length ? { category: { in: q.categories } } : {}),
-      ...(q.search ? { url: { contains: q.search, mode: 'insensitive' as const } } : {}),
+      ...(q.search ? { url: insensitiveContains(q.search) } : {}),
       ...(q.domainId ? { domainId: q.domainId } : {}),
     } satisfies Prisma.SeoIndexFindingWhereInput;
   }
@@ -943,7 +944,7 @@ export class SeoDiagnosticsService {
           tenantId: pool,
           country,
           domain: { in: ownWww },
-          keyword: { equals: word, mode: 'insensitive' },
+          keyword: insensitiveEquals(word),
         },
         orderBy: [{ sampleDate: 'asc' }, { position: 'asc' }],
         take: 500,

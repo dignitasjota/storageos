@@ -14,6 +14,7 @@ import {
 } from '@storageos/shared';
 
 import { csvLineCell } from '../../common/csv';
+import { insensitiveContains, insensitiveEquals } from '../../common/insensitive-match';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import type { Prisma } from '@storageos/database';
@@ -156,7 +157,7 @@ export class PlatformEmailLogService {
    */
   private async tenantFor(email: string): Promise<string | null> {
     const users = await this.admin.user.findMany({
-      where: { email: { equals: email, mode: 'insensitive' } },
+      where: { email: insensitiveEquals(email) },
       select: { tenantId: true },
       take: 5,
     });
@@ -164,7 +165,7 @@ export class PlatformEmailLogService {
     if (ids.length === 1) return ids[0] ?? null;
     if (ids.length > 1) return null;
     const tenants = await this.admin.tenant.findMany({
-      where: { billingEmail: { equals: email, mode: 'insensitive' } },
+      where: { billingEmail: insensitiveEquals(email) },
       select: { id: true },
       take: 2,
     });
@@ -179,7 +180,7 @@ export class PlatformEmailLogService {
     if (f.announcementId) where.announcementId = f.announcementId;
     const q = f.search?.trim();
     if (q) {
-      const contains = { contains: q, mode: 'insensitive' as const };
+      const contains = insensitiveContains(q);
       where.OR = [{ recipient: contains }, { subject: contains }, { tenant: { name: contains } }];
     }
     return where;

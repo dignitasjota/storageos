@@ -14,6 +14,7 @@ import {
   type UpdateAdminFollowupInput,
 } from '@storageos/shared';
 
+import { insensitiveContains } from '../../common/insensitive-match';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { AdminTenantFollowupsService } from './admin-tenant-followups.service';
@@ -93,10 +94,10 @@ export class AdminFollowupsInboxService {
       ...(search
         ? {
             OR: [
-              { title: { contains: search, mode: 'insensitive' } },
-              { note: { contains: search, mode: 'insensitive' } },
-              { tenant: { name: { contains: search, mode: 'insensitive' } } },
-              { tenant: { slug: { contains: search, mode: 'insensitive' } } },
+              { title: insensitiveContains(search) },
+              { note: insensitiveContains(search) },
+              { tenant: { name: insensitiveContains(search) } },
+              { tenant: { slug: insensitiveContains(search) } },
             ],
           }
         : {}),
@@ -116,11 +117,11 @@ export class AdminFollowupsInboxService {
           ? [
               {
                 OR: [
-                  { title: { contains: search, mode: 'insensitive' as const } },
-                  { note: { contains: search, mode: 'insensitive' as const } },
-                  { lead: { companyName: { contains: search, mode: 'insensitive' as const } } },
-                  { lead: { contactName: { contains: search, mode: 'insensitive' as const } } },
-                  { lead: { email: { contains: search, mode: 'insensitive' as const } } },
+                  { title: insensitiveContains(search) },
+                  { note: insensitiveContains(search) },
+                  { lead: { companyName: insensitiveContains(search) } },
+                  { lead: { contactName: insensitiveContains(search) } },
+                  { lead: { email: insensitiveContains(search) } },
                 ],
               },
             ]

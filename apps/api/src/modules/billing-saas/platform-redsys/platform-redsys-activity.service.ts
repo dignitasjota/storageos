@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { madridDayKey, redsysCardExpiry } from '@storageos/shared';
 
+import { insensitiveContains } from '../../../common/insensitive-match';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { chargeForPeriods, REDSYS_UNANSWERED_AFTER_MS } from '../platform-due';
 import { PlatformPaymentPromisesService } from '../platform-payment-promises.service';
@@ -326,8 +327,8 @@ export class PlatformRedsysActivityService {
     if (q.search) {
       and.push({
         OR: [
-          { order: { contains: q.search, mode: 'insensitive' } },
-          { tenant: { name: { contains: q.search, mode: 'insensitive' } } },
+          { order: insensitiveContains(q.search) },
+          { tenant: { name: insensitiveContains(q.search) } },
         ],
       });
     }

@@ -13,6 +13,7 @@ import {
   type UpdateExpenseSupplierInput,
 } from '@storageos/shared';
 
+import { insensitiveContains, insensitiveEquals } from '../../common/insensitive-match';
 import { PrismaService } from '../database/prisma.service';
 
 import {
@@ -120,7 +121,7 @@ export class ExpenseCatalogService {
     const taken =
       builtin ||
       !!(await tx.expenseCategory.findFirst({
-        where: { name: { equals: name, mode: 'insensitive' } },
+        where: { name: insensitiveEquals(name) },
         select: { id: true },
       }));
     if (taken) {
@@ -151,8 +152,8 @@ export class ExpenseCatalogService {
         ...(search
           ? {
               OR: [
-                { name: { contains: search, mode: 'insensitive' } },
-                { taxId: { contains: search.replace(/[\s.-]/g, ''), mode: 'insensitive' } },
+                { name: insensitiveContains(search) },
+                { taxId: insensitiveContains(search.replace(/[\s.-]/g, '')) },
               ],
             }
           : {}),
@@ -263,7 +264,7 @@ export class ExpenseCatalogService {
     const normalized = normalizeTaxId(taxId);
     if (!normalized) return null;
     return tx.expenseSupplier.findFirst({
-      where: { taxId: { equals: normalized, mode: 'insensitive' } },
+      where: { taxId: insensitiveEquals(normalized) },
       select: { id: true },
     });
   }
@@ -286,7 +287,7 @@ export class ExpenseCatalogService {
     if (!taxId) return;
     const other = await tx.expenseSupplier.findFirst({
       where: {
-        taxId: { equals: taxId, mode: 'insensitive' },
+        taxId: insensitiveEquals(taxId),
         ...(exceptId ? { id: { not: exceptId } } : {}),
       },
       select: { name: true },

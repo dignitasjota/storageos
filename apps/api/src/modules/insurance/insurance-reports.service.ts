@@ -11,6 +11,7 @@ import {
 } from '@storageos/shared';
 
 import { todayInTimezone } from '../../common/format';
+import { insensitiveContains } from '../../common/insensitive-match';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
 import {
   type AnalyticsScope,
@@ -27,8 +28,8 @@ const DAY = 86_400_000;
 /** Las líneas de seguro de una factura (como `conceptOf` de Analítica). */
 const INSURANCE_LINE_WHERE: Prisma.InvoiceItemWhereInput = {
   OR: [
-    { description: { contains: 'protecci', mode: 'insensitive' } },
-    { description: { contains: 'seguro', mode: 'insensitive' } },
+    { description: insensitiveContains('protecci') },
+    { description: insensitiveContains('seguro') },
   ],
 };
 

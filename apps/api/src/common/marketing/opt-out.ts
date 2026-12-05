@@ -1,3 +1,5 @@
+import { insensitiveEquals } from '../insensitive-match';
+
 import type { Prisma } from '@storageos/database';
 
 type Db = {
@@ -19,7 +21,7 @@ export async function applyMarketingOptOutByEmail(
 ): Promise<void> {
   const address = email?.trim();
   if (!address) return;
-  const same = { tenantId, email: { equals: address, mode: 'insensitive' as const } };
+  const same = { tenantId, email: insensitiveEquals(address) };
   if (optedOutAt) {
     await db.customer.updateMany({
       where: { ...same, marketingOptOutAt: null },

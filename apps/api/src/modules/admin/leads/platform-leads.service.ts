@@ -47,6 +47,12 @@ import {
 import { CSV_BOM, csvLineCell } from '../../../common/csv';
 import { todayInTimezone } from '../../../common/format';
 import {
+  emailEquals,
+  insensitiveContains,
+  insensitiveEquals,
+  sameEmail,
+} from '../../../common/insensitive-match';
+import {
   assertAttachment,
   attachmentsDto,
   requestAttachmentUpload,
@@ -303,7 +309,7 @@ export class PlatformLeadsService {
       where.assignedToId = q.assignedTo;
     }
     if (q.search) {
-      const contains = { contains: q.search, mode: 'insensitive' as const };
+      const contains = insensitiveContains(q.search);
       where.OR = [
         { companyName: contains },
         { contactName: contains },
@@ -781,16 +787,24 @@ export class PlatformLeadsService {
     exceptId?: string,
   ): Promise<{ id: string; companyName: string | null; contactName: string | null } | null> {
     if (email) {
+      // Esa dirección exacta, nunca un patrón: quien escribe por el formulario
+      // con `ana_garcia@…` no se suma al lead de `ana.garcia@…`.
       const byEmail = await this.admin.platformLead.findFirst({
         where: {
           discardedAt: null,
-          email: { equals: email, mode: 'insensitive' },
+          email: emailEquals(email),
           ...(exceptId ? { id: { not: exceptId } } : {}),
         },
         orderBy: { createdAt: 'desc' },
-        select: { id: true, companyName: true, contactName: true },
+        select: { id: true, companyName: true, contactName: true, email: true },
       });
-      if (byEmail) return byEmail;
+      if (byEmail && sameEmail(byEmail.email, email)) {
+        return {
+          id: byEmail.id,
+          companyName: byEmail.companyName,
+          contactName: byEmail.contactName,
+        };
+      }
     }
     const tail = digits(phone).slice(-9);
     if (tail.length === 9) {
@@ -2010,14 +2024,17 @@ export class PlatformLeadsService {
         })
       : null;
     if (!lead) {
-      lead = await this.admin.platformLead.findFirst({
+      // La cuenta nueva solo hereda el lead (su comercial, su propuesta) de
+      // esa misma dirección, nunca de una parecida.
+      const sameAddress = await this.admin.platformLead.findFirst({
         where: {
           tenantId: null,
           discardedAt: null,
-          email: { equals: email, mode: 'insensitive' },
+          email: emailEquals(email),
         },
         orderBy: { createdAt: 'desc' },
       });
+      lead = sameAddress && sameEmail(sameAddress.email, email) ? sameAddress : null;
     }
     if (lead) {
       await this.applyLink(
@@ -2401,7 +2418,7 @@ export class PlatformLeadsService {
     const email = clean(l.email)?.toLowerCase() ?? null;
     if (email) {
       const rows = await this.admin.platformLead.findMany({
-        where: { discardedAt: null, email: { equals: email, mode: 'insensitive' }, ...exceptId },
+        where: { discardedAt: null, email: emailEquals(email), ...exceptId },
         select: { id: true, companyName: true, contactName: true, email: true, status: true },
         take: 5,
       });
@@ -2417,7 +2434,7 @@ export class PlatformLeadsService {
         });
       }
       const users = await this.admin.user.findMany({
-        where: { email: { equals: email, mode: 'insensitive' }, tenant: { deletedAt: null } },
+        where: { email: emailEquals(email), tenant: { deletedAt: null } },
         select: { tenant: { select: { id: true, name: true, slug: true } } },
         take: 5,
       });
@@ -2463,7 +2480,7 @@ export class PlatformLeadsService {
       .filter((w) => w.length >= 4 && !/^(trasteros?|storage|almacen(es)?|sociedad)$/i.test(w))
       .sort((a, b) => b.length - a.length)[0];
     if (company && word) {
-      const contains = { contains: word, mode: 'insensitive' as const };
+      const contains = insensitiveContains(word);
       const [leads, tenants] = await Promise.all([
         this.admin.platformLead.findMany({
           where: { discardedAt: null, companyName: contains, ...exceptId },
@@ -2508,7 +2525,7 @@ export class PlatformLeadsService {
     const taxId = findTaxId(`${company ?? ''} ${l.message ?? ''}`);
     if (taxId) {
       const tenants = await this.admin.tenant.findMany({
-        where: { deletedAt: null, taxId: { equals: taxId, mode: 'insensitive' } },
+        where: { deletedAt: null, taxId: insensitiveEquals(taxId) },
         select: { id: true, name: true, slug: true },
         take: 3,
       });

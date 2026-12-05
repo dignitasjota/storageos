@@ -13,6 +13,7 @@ import {
   type MessageAttachmentInput,
 } from '@storageos/shared';
 
+import { emailEquals, sameEmail, withSameEmail } from '../../common/insensitive-match';
 import { claimAlert } from '../admin/alert-state';
 import { PlatformLeadsService } from '../admin/leads/platform-leads.service';
 import { SupportTicketsService } from '../admin/support-tickets.service';
@@ -100,13 +101,15 @@ export class InboundMessagesService {
   private async resolveByEmail(
     from: string,
   ): Promise<{ tenantId: string; customerId: string } | null> {
-    const email = from.trim().toLowerCase();
+    // El remitente lo escribe quien envía el correo: se busca esa dirección
+    // exacta (sin distinguir mayúsculas), nunca como patrón. Con `ILIKE`,
+    // `maria_lopez@…` escribía en el hilo de `maria.lopez@…`.
     const candidates = await this.admin.customer.findMany({
-      where: { email: { equals: email, mode: 'insensitive' }, deletedAt: null },
-      select: { id: true, tenantId: true },
+      where: { email: emailEquals(from), deletedAt: null },
+      select: { id: true, tenantId: true, email: true },
       take: 25,
     });
-    return this.disambiguate('email', candidates);
+    return this.disambiguate('email', withSameEmail(candidates, from));
   }
 
   /** Guarda los adjuntos válidos de un correo en la carpeta de su conversación. */
@@ -173,7 +176,7 @@ export class InboundMessagesService {
     if (!body && attachments.length === 0) return false;
     // La dirección de respuesta no se adivina, pero se puede reenviar: si escribe
     // otra persona, el equipo lo ve marcado.
-    const sameSender = conversation.customer.email?.toLowerCase() === input.from.toLowerCase();
+    const sameSender = sameEmail(conversation.customer.email, input.from);
     await this.messages.sendFromCustomer(
       tenantId,
       customerId,
@@ -213,7 +216,7 @@ export class InboundMessagesService {
     if (!lead || lead.deletedAt) return false;
     const text = body.trim();
     if (!text) return false;
-    const sameSender = lead.email?.toLowerCase() === input.from.toLowerCase();
+    const sameSender = sameEmail(lead.email, input.from);
     await this.admin.leadActivity.create({
       data: {
         tenantId: lead.tenantId,

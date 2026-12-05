@@ -16,6 +16,7 @@ import {
 import { TtlCache } from '../../common/cache/ttl-cache';
 import { reconcileCustomDomainPause } from '../../common/custom-domain-pause';
 import { todayInTimezone, zonedNextDayStart } from '../../common/format';
+import { insensitiveContains } from '../../common/insensitive-match';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { attachmentKeysOf } from '../../common/message-attachments';
 import {
@@ -203,9 +204,9 @@ export class AdminTenantsService {
         ...(filters.search
           ? {
               OR: [
-                { name: { contains: filters.search, mode: 'insensitive' } },
-                { slug: { contains: filters.search, mode: 'insensitive' } },
-                { billingEmail: { contains: filters.search, mode: 'insensitive' } },
+                { name: insensitiveContains(filters.search) },
+                { slug: insensitiveContains(filters.search) },
+                { billingEmail: insensitiveContains(filters.search) },
               ],
             }
           : {}),
@@ -1431,7 +1432,7 @@ export class AdminTenantsService {
     }
     const take = Math.min(Math.max(opts.limit ?? 30, 1), 100);
     const q = opts.search?.trim();
-    const like = q ? { contains: q, mode: 'insensitive' as const } : undefined;
+    const like = q ? insensitiveContains(q) : undefined;
     const where: Prisma.CustomerWhereInput = {
       tenantId,
       ...(like
@@ -1536,7 +1537,7 @@ export class AdminTenantsService {
     }
     const take = Math.min(Math.max(opts.limit ?? 30, 1), 100);
     const q = opts.search?.trim();
-    const like = q ? { contains: q, mode: 'insensitive' as const } : undefined;
+    const like = q ? insensitiveContains(q) : undefined;
     const where: Prisma.FacilityWhereInput = {
       tenantId,
       deletedAt: null,

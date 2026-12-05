@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { customerScopeWhere } from '../../common/customer-scope';
 import { invoiceFacilityWhere } from '../../common/facility-scope';
 import { todayInTimezone } from '../../common/format';
+import { insensitiveContains } from '../../common/insensitive-match';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { leadScopeWhere } from '../../common/lead-scope';
 import { liveMrr } from '../analytics/analytics-scope';
@@ -540,11 +541,11 @@ export class AiToolsService {
           // Solo los inquilinos que esta persona puede abrir en el panel.
           AND: [customerScopeWhere(scope)],
           OR: [
-            { firstName: { contains: q, mode: 'insensitive' } },
-            { lastName: { contains: q, mode: 'insensitive' } },
-            { companyName: { contains: q, mode: 'insensitive' } },
-            { email: { contains: q, mode: 'insensitive' } },
-            { documentNumber: { contains: q, mode: 'insensitive' } },
+            { firstName: insensitiveContains(q) },
+            { lastName: insensitiveContains(q) },
+            { companyName: insensitiveContains(q) },
+            { email: insensitiveContains(q) },
+            { documentNumber: insensitiveContains(q) },
           ],
         },
         select: {

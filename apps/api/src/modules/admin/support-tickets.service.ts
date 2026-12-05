@@ -29,6 +29,7 @@ import {
   type UpdateSupportTicketInput,
 } from '@storageos/shared';
 
+import { emailEquals, insensitiveContains, sameEmail } from '../../common/insensitive-match';
 import {
   assertAttachments,
   attachmentsDto,
@@ -301,12 +302,12 @@ export class SupportTicketsService {
                 AND: [
                   {
                     OR: [
-                      { subject: { contains: search, mode: 'insensitive' as const } },
+                      { subject: insensitiveContains(search) },
                       {
                         messages: {
                           some: {
                             isInternal: false,
-                            body: { contains: search, mode: 'insensitive' as const },
+                            body: insensitiveContains(search),
                           },
                         },
                       },
@@ -926,9 +927,9 @@ export class SupportTicketsService {
         ...(filters.search
           ? {
               OR: [
-                { subject: { contains: filters.search, mode: 'insensitive' } },
-                { tenant: { name: { contains: filters.search, mode: 'insensitive' } } },
-                { tenant: { slug: { contains: filters.search, mode: 'insensitive' } } },
+                { subject: insensitiveContains(filters.search) },
+                { tenant: { name: insensitiveContains(filters.search) } },
+                { tenant: { slug: insensitiveContains(filters.search) } },
               ],
             }
           : {}),
@@ -1298,15 +1299,17 @@ export class SupportTicketsService {
       select: { id: true, tenantId: true },
     });
     if (!ticket) return false;
+    // Solo entra lo que escribe un usuario del negocio: su dirección exacta
+    // (sin distinguir mayúsculas), nunca un patrón con lo que diga el remitente.
     const user = await this.admin.user.findFirst({
       where: {
         tenantId: ticket.tenantId,
         isActive: true,
-        email: { equals: args.from, mode: 'insensitive' },
+        email: emailEquals(args.from),
       },
-      select: { id: true },
+      select: { id: true, email: true },
     });
-    if (!user) return false;
+    if (!user || !sameEmail(user.email, args.from)) return false;
     await this.addMessageAsTenant({
       tenantId: ticket.tenantId,
       userId: user.id,

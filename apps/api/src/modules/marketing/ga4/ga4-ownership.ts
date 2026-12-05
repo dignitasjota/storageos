@@ -1,3 +1,5 @@
+import { insensitiveEquals } from '../../../common/insensitive-match';
+
 import { Ga4Client } from './ga4.client';
 
 import type { PrismaAdminService } from '../../database/prisma-admin.service';
@@ -44,7 +46,7 @@ export async function ga4OwnershipProblem(
     where: {
       id: { not: tenantId },
       deletedAt: null,
-      googleAnalyticsId: { equals: measurementId, mode: 'insensitive' },
+      googleAnalyticsId: insensitiveEquals(measurementId),
     },
   });
   if (shared > 0) {

@@ -28,6 +28,7 @@ import {
   type UpdateSalesProfileInput,
 } from '@storageos/shared';
 
+import { insensitiveContains, insensitiveEquals } from '../../../common/insensitive-match';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { PlatformLeadsService } from '../leads/platform-leads.service';
 import { SuperAdminAuditService } from '../super-admin-audit.service';
@@ -134,11 +135,11 @@ export class SalesPortfoliosService {
     if (q.rep === SALES_PORTFOLIO_NO_REP) and.push({ salesRepId: null });
     else if (q.rep) and.push({ salesRepId: q.rep });
     else and.push({ salesRepId: { not: null } });
-    if (q.batch) and.push({ salesBatch: { equals: q.batch, mode: 'insensitive' } });
+    if (q.batch) and.push({ salesBatch: insensitiveEquals(q.batch) });
     if (q.kind === 'prospects') and.push({ tenantId: null });
     else if (q.kind === 'clients') and.push({ tenantId: { not: null } });
     if (q.search) {
-      const contains = { contains: q.search, mode: 'insensitive' as const };
+      const contains = insensitiveContains(q.search);
       and.push({
         OR: [
           { companyName: contains },

@@ -4720,3 +4720,93 @@ El suplemento es un extra interno de la plataforma («**Domiciliaciones adiciona
 1. Suscripción de un tenant con SEPA: «X clientes domiciliados · tramo hasta N · próximo cambio a partir de N+1» y, en Remesas SEPA, la misma línea.
 2. Ficha de un tenant con SEPA (panel admin → Add-ons): el tramo y, al elegir «Domiciliación SEPA» para asignar o proponer, cuántos domiciliados tiene y en qué tramo caería.
 3. Simulador: con «Clientes domiciliados» por encima de 150 (Starter con el extra) o de 500 (Pro), la línea «Domiciliaciones adicionales» y la nota.
+
+## 254. Emails con comodines: un guion bajo permitía entrar en el área de clientes de otro inquilino (arreglo de seguridad)
+
+Prisma convierte las comparaciones «sin distinguir mayúsculas» en un `ILIKE` sin escapar, así que en un email tecleado el guion bajo valía por cualquier carácter: pedir el enlace del área de clientes con `maria_lopez@…` encontraba la ficha de `maria.lopez@…` y el enlace se enviaba a la dirección tecleada. Detalle y alcance en `docs/AUDITORIA.md` → «Comodines en las comparaciones de texto».
+
+**Sin migración y sin variables nuevas.** Redesplegar **api y worker** (comparten el código); la web no cambia.
+
+### Pasos tras desplegar
+
+1. **Cerrar las sesiones abiertas del área de clientes** (recomendado). Una sesión conseguida antes del arreglo sigue valiendo 48 horas (30 días si se pidió como app instalada, y se renueva sola al abrirla). Para cerrarlas todas de una vez (cada inquilino vuelve a entrar con su enlace o su contraseña; no cambia PIN ni contraseñas):
+
+   ```sql
+   UPDATE customers SET portal_session_version = portal_session_version + 1 WHERE deleted_at IS NULL;
+   ```
+
+   Para un solo inquilino: su ficha → «Acceso al portal» → «Cerrar sesiones del portal».
+
+2. **Si hay indicios de que alguien entró en una ficha** (ver «Cómo saber si alguien lo aprovechó»): cerrar sus sesiones, quitarle la contraseña del área de clientes (ficha → «Acceso al portal» → desactivar), regenerar su PIN o QR en Accesos y avisarle.
+
+### Comprobar tras desplegar
+
+1. Área de clientes → pedir el enlace de acceso con la dirección de un inquilino escrita en mayúsculas: el correo llega a la dirección de la ficha y abre su área.
+2. Lo mismo con una dirección inventada que cambie un punto o una letra por un guion bajo (`ana_garcia@…` en vez de `ana.garcia@…`): la pantalla responde igual y **no llega ningún correo a ninguna de las dos**.
+3. Reserva online con esa dirección inventada: sigue en pantalla con su enlace de firma (es una persona nueva); con la dirección de verdad del inquilino, «Revisa tu email».
+4. Inquilinos → buscar `_`: solo salen las fichas que llevan un guion bajo (antes salían todas).
+5. Dos direcciones que solo se diferencian en un guion bajo pueden convivir: dos inquilinos, dos entradas de la lista de espera, dos trasteros `A_1` y `A-1`.
+
+### Cómo saber si alguien lo aprovechó
+
+**El área de clientes no deja rastro propio**: los correos con enlaces de acceso no se guardan a propósito (llevan un enlace que abre la cuenta) y la entrada no se anota en el registro. Lo que hay:
+
+1. **Registro del proveedor de correo** (lo único que prueba un envío). En Brevo → Transaccional → Registros (o Resend → Emails), buscar los correos con asunto «Accede a tu cuenta de …» y «Restablece tu contraseña de …» (en inglés, «Sign in to your … account» y «Reset your … password») durante el tiempo que el proveedor los conserve. Antes del arreglo el correo se enviaba a la dirección tecleada **solo si casaba con una ficha**, así que cualquier destinatario que no sea, letra por letra, el email de un inquilino es un enlace entregado a otra persona. Para cruzar la lista de destinatarios con las fichas:
+
+   ```sql
+   -- Destinatarios (del registro del proveedor) que no son el email de ninguna ficha
+   SELECT d.email
+     FROM (VALUES ('destinatario1@ejemplo.com'), ('destinatario2@ejemplo.com')) AS d(email)
+    WHERE NOT EXISTS (SELECT 1 FROM customers c WHERE lower(btrim(c.email)) = lower(d.email));
+   ```
+
+   Lo que salga, si lleva un guion bajo, es un caso: la ficha afectada es la que casa con ese patrón (`SELECT id, tenant_id, email FROM customers WHERE email ILIKE 'la_direccion@…' AND deleted_at IS NULL`).
+
+2. **Cambios hechos desde el área de clientes** (quedan en el registro de actividad del negocio). Quien entrara pudo cambiar el email de acceso por el suyo:
+
+   ```sql
+   SELECT a.occurred_at, t.slug, a.entity_id AS customer_id, a.action, a.changes
+     FROM audit_logs a JOIN tenants t ON t.id = a.tenant_id
+    WHERE a.action IN ('customer.email_changed_by_customer', 'payment_method.removed_by_customer',
+                       'customer.preferences_changed_by_customer')
+    ORDER BY a.occurred_at DESC;
+   ```
+
+3. **Fichas que pudieron cruzarse sin mala intención** (dos direcciones del mismo negocio «iguales por patrón»): entre ellas, el enlace, la reserva online, el correo entrante, la baja comercial o el anonimizado pudieron ir a la otra.
+
+   ```sql
+   SELECT t.slug, a.id AS ficha, a.email, b.id AS otra_ficha, b.email AS otro_email
+     FROM customers a
+     JOIN customers b ON b.tenant_id = a.tenant_id AND b.id <> a.id
+     JOIN tenants t ON t.id = a.tenant_id
+    WHERE a.deleted_at IS NULL AND b.deleted_at IS NULL
+      AND a.email LIKE '%\_%' AND b.email ILIKE a.email AND lower(b.email) <> lower(a.email);
+   ```
+
+4. **Reservas online y contactos colgados de la ficha de otra dirección** (el contacto guarda la dirección tecleada):
+
+   ```sql
+   SELECT t.slug, l.id AS contacto, l.email AS tecleado, c.id AS ficha, c.email AS email_ficha,
+          l.booked_at, l.converted_contract_id
+     FROM leads l
+     JOIN customers c ON c.id = l.converted_customer_id
+     JOIN tenants t ON t.id = l.tenant_id
+    WHERE l.email IS NOT NULL AND c.email IS NOT NULL
+      AND lower(l.email) <> lower(c.email) AND c.email ILIKE l.email;
+   ```
+
+   Cada fila es una reserva o una conversión hecha con una dirección que no era la de esa ficha: revisar el contrato (`converted_contract_id`) con el negocio.
+
+5. **Puertas abiertas con un comodín como tarjeta** (el registro de accesos guarda lo que mandó el lector):
+
+   ```sql
+   SELECT l.occurred_at, t.slug, l.device_id, l.customer_id, l.attempted_value
+     FROM access_logs l JOIN tenants t ON t.id = l.tenant_id
+    WHERE l.method = 'rfid' AND l.result = 'allowed'
+      AND (l.attempted_value LIKE '%\%%' OR l.attempted_value LIKE '%\_%')
+    ORDER BY l.occurred_at DESC;
+   ```
+
+6. **Correo entrante en el hilo de otro inquilino**: el mensaje no guarda el remitente; solo se ve en el registro de correo entrante del proveedor (remitentes con guion bajo que no son el email de ninguna ficha).
+
+Las consultas se lanzan con el usuario propietario de la base de datos (el de `DATABASE_ADMIN_URL`): con el de la aplicación la RLS no deja ver varios negocios a la vez.

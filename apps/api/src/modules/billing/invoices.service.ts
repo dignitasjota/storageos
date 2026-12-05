@@ -37,6 +37,7 @@ import {
   todayInTimezone,
   zonedDayStart,
 } from '../../common/format';
+import { insensitiveContains } from '../../common/insensitive-match';
 import {
   addAmounts,
   isAtLeast,
@@ -406,7 +407,7 @@ export class InvoicesService {
     // Por palabras: «Ana García» encuentra a quien se llama Ana y se apellida García.
     const words = (filters.search ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 5);
     for (const word of words) {
-      const q = { contains: word, mode: 'insensitive' as const };
+      const q = insensitiveContains(word);
       and.push({
         OR: [
           { invoiceNumber: q },

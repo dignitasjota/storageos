@@ -20,6 +20,7 @@ import {
 
 import { customerScopeWhere } from '../../common/customer-scope';
 import { assertFacilityAllowed, type FacilityScope } from '../../common/facility-scope';
+import { emailEquals, insensitiveContains, sameEmail } from '../../common/insensitive-match';
 import { anonymizeLeadsTx } from '../../common/lead-anonymize';
 import { leadReplyAddress } from '../../common/lead-reply-address';
 import { leadScopeWhere } from '../../common/lead-scope';
@@ -94,14 +95,12 @@ export function leadListWhere(filters: LeadListFilters): Prisma.LeadWhereInput {
     const digits = w.replace(/\D/g, '');
     and.push({
       OR: [
-        { firstName: { contains: w, mode: 'insensitive' } },
-        { lastName: { contains: w, mode: 'insensitive' } },
-        { companyName: { contains: w, mode: 'insensitive' } },
-        { email: { contains: w, mode: 'insensitive' } },
-        { phone: { contains: w, mode: 'insensitive' } },
-        ...(digits.length >= 3 && digits !== w
-          ? [{ phone: { contains: digits, mode: 'insensitive' as const } }]
-          : []),
+        { firstName: insensitiveContains(w) },
+        { lastName: insensitiveContains(w) },
+        { companyName: insensitiveContains(w) },
+        { email: insensitiveContains(w) },
+        { phone: insensitiveContains(w) },
+        ...(digits.length >= 3 && digits !== w ? [{ phone: insensitiveContains(digits) }] : []),
       ],
     });
   }
@@ -960,12 +959,14 @@ export class LeadsService {
       // Si ya hay un inquilino con ese email, se enlaza a él (como la reserva
       // online, que trata el email como identidad) en vez de duplicarlo.
       if (!customerId && existing.email) {
+        // Esa dirección exacta, nunca un patrón: con `ILIKE`, el contacto
+        // `ana_garcia@…` se colgaba de la ficha de `ana.garcia@…`.
         const same = await tx.customer.findFirst({
-          where: { email: { equals: existing.email, mode: 'insensitive' }, deletedAt: null },
-          select: { id: true },
+          where: { email: emailEquals(existing.email), deletedAt: null },
+          select: { id: true, email: true },
           orderBy: { createdAt: 'asc' },
         });
-        customerId = same?.id ?? null;
+        customerId = same && sameEmail(same.email, existing.email) ? same.id : null;
       }
       if (!customerId) {
         const customer = await tx.customer.create({

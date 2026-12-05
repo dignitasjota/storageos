@@ -12,6 +12,7 @@ import {
   type AdminUpdateTenantInput,
 } from '@storageos/shared';
 
+import { insensitiveEquals } from '../../common/insensitive-match';
 import { assertTaxIdFree } from '../../common/tax-id-unique';
 import { AuditService } from '../auth/audit.service';
 import { AuthService, type EmailDelivery, TENANT_OWNER_VERIFIED } from '../auth/auth.service';
@@ -354,7 +355,7 @@ export class AdminSupportService {
       });
     }
     const taken = await this.admin.user.findFirst({
-      where: { tenantId, email: { equals: email, mode: 'insensitive' }, id: { not: userId } },
+      where: { tenantId, email: insensitiveEquals(email), id: { not: userId } },
       select: { id: true },
     });
     if (taken) {

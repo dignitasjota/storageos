@@ -23,6 +23,7 @@ import {
   type SalesQueueReason,
 } from '@storageos/shared';
 
+import { insensitiveContains, insensitiveEquals } from '../../../common/insensitive-match';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { PlatformLeadsService } from '../leads/platform-leads.service';
 import { SuperAdminAuditService } from '../super-admin-audit.service';
@@ -107,8 +108,8 @@ export class SalesPortfolioService {
       and.push(ACTIVE_WHERE);
       if (q.status) where.status = q.status;
     }
-    if (q.batch) where.salesBatch = { equals: q.batch, mode: 'insensitive' };
-    if (q.city) where.city = { equals: q.city, mode: 'insensitive' };
+    if (q.batch) where.salesBatch = insensitiveEquals(q.batch);
+    if (q.city) where.city = insensitiveEquals(q.city);
     if (q.temperature === 'none') {
       and.push({
         OR: [{ salesProfile: { is: null } }, { salesProfile: { is: { temperature: null } } }],
@@ -117,7 +118,7 @@ export class SalesPortfolioService {
       and.push({ salesProfile: { is: { temperature: q.temperature } } });
     }
     if (q.search) {
-      const contains = { contains: q.search, mode: 'insensitive' as const };
+      const contains = insensitiveContains(q.search);
       and.push({
         OR: [
           { companyName: contains },
