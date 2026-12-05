@@ -352,20 +352,23 @@ describe('Emails con comodines: nunca resuelven a otra persona (e2e)', () => {
     const id = ticket.body.id as string;
     // La dirección de respuesta del ticket la crea el primer correo que sale de
     // él (en segundo plano); si no hay ninguno, se pone una aquí.
-    let replyToken: string | null = null;
-    for (let i = 0; i < 20 && !replyToken; i += 1) {
-      await pause(150);
-      replyToken = (await prisma.supportTicket.findUniqueOrThrow({ where: { id } })).replyToken;
+    const currentToken = async () =>
+      (await prisma.supportTicket.findUniqueOrThrow({ where: { id } })).replyToken;
+    for (let i = 0; i < 20 && !(await currentToken()); i += 1) await pause(150);
+    if (!(await currentToken())) {
+      const own = `${stamp}${'0'.repeat(32)}`.replace(/[^0-9a-f]/g, 'a').slice(0, 32);
+      await prisma.supportTicket.update({ where: { id }, data: { replyToken: own } });
     }
-    if (!replyToken) {
-      replyToken = `${stamp}${'0'.repeat(32)}`.replace(/[^0-9a-f]/g, 'a').slice(0, 32);
-      await prisma.supportTicket.update({ where: { id }, data: { replyToken } });
-    }
-    const reply = (from: string) =>
+    const reply = async (from: string) =>
       api()
         .post('/webhooks/email-inbound')
         .set('X-Inbound-Secret', INBOUND_SECRET)
-        .send({ from, to: `t-${replyToken}@${INBOUND_DOMAIN}`, text: 'Soy yo', dmarc: 'pass' })
+        .send({
+          from,
+          to: `t-${(await currentToken())!}@${INBOUND_DOMAIN}`,
+          text: 'Soy yo',
+          dmarc: 'pass',
+        })
         .expect(200);
 
     // El email del propietario lleva guiones: se cambia uno por un guion bajo.

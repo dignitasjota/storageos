@@ -4741,7 +4741,7 @@ Prisma convierte las comparaciones «sin distinguir mayúsculas» en un `ILIKE` 
 
 ### Comprobar tras desplegar
 
-1. Área de clientes → «Enviarme el enlace» con la dirección de un inquilino escrita en mayúsculas: el correo llega a la dirección de la ficha y abre su área.
+1. Área de clientes → pedir el enlace de acceso con la dirección de un inquilino escrita en mayúsculas: el correo llega a la dirección de la ficha y abre su área.
 2. Lo mismo con una dirección inventada que cambie un punto o una letra por un guion bajo (`ana_garcia@…` en vez de `ana.garcia@…`): la pantalla responde igual y **no llega ningún correo a ninguna de las dos**.
 3. Reserva online con esa dirección inventada: sigue en pantalla con su enlace de firma (es una persona nueva); con la dirección de verdad del inquilino, «Revisa tu email».
 4. Inquilinos → buscar `_`: solo salen las fichas que llevan un guion bajo (antes salían todas).
