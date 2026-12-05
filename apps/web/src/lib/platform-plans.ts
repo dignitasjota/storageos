@@ -1,8 +1,14 @@
 import {
+  DEFAULT_SEPA_MANDATE_BANDS,
   FEATURE_LABELS,
   expandIncludedFeatures,
   planLimitsLine,
+  sepaPlanFeatureLine,
+  sepaTierGroupFor,
+  sepaTiersCatalog,
   type PublicAddonCatalogDto,
+  type SepaTierGroup,
+  type SepaTiersCatalogDto,
   type SubscriptionPlanDto,
 } from '@storageos/shared';
 
@@ -29,6 +35,48 @@ export interface LandingPlanCopy {
 
 /** Marca de la línea de límites en `features`. */
 export const LIMITS_TOKEN = '{limites}';
+/** Marca de la línea de la domiciliación SEPA (con su asterisco) en `features`. */
+export const SEPA_TOKEN = '{sepa}';
+
+/** Planes que llevan la domiciliación SEPA incluida si no hay catálogo (API caída). */
+const SEPA_INCLUDED_FALLBACK = new Set(['pro', 'administrador']);
+
+/** Los tramos de la domiciliación SEPA (los de serie si el API no responde). */
+export function sepaTiersOrDefault(addons: PublicAddonCatalogDto | null): SepaTiersCatalogDto {
+  return (
+    addons?.sepaTiers ??
+    sepaTiersCatalog(
+      DEFAULT_SEPA_MANDATE_BANDS,
+      addons?.addons.find((a) => a.slug === 'addon-sepa')?.priceMonthly ?? 9,
+    )
+  );
+}
+
+/** ¿El plan incluye SEPA o la tiene como extra? */
+export function sepaGroupOfPlan(
+  plan: Pick<SubscriptionPlanDto, 'slug' | 'tenantFeatures'> | { slug?: string },
+): SepaTierGroup {
+  if ('tenantFeatures' in plan && plan.tenantFeatures) {
+    return sepaTierGroupFor(expandIncludedFeatures(plan.tenantFeatures));
+  }
+  return SEPA_INCLUDED_FALLBACK.has(plan.slug ?? '') ? 'included' : 'addon';
+}
+
+/** La línea de la tarjeta (con asterisco) y su nota al pie. */
+export function sepaCopyFor(
+  group: SepaTierGroup,
+  tiers: SepaTiersCatalogDto,
+): { line: string; note: string } {
+  return {
+    line: sepaPlanFeatureLine(group, tiers.bands),
+    note: group === 'addon' ? tiers.noteAddon : tiers.noteIncluded,
+  };
+}
+
+/** Pone la línea de la domiciliación SEPA donde está la marca. */
+function withSepa(features: string[], line: string): string[] {
+  return features.map((f) => (f === SEPA_TOKEN ? line : f));
+}
 
 /** Pone la línea de límites donde está la marca (y la quita si no hay ninguna). */
 function withLimits(features: string[], limits: string | undefined): string[] {
@@ -40,6 +88,8 @@ export interface LandingPlan extends LandingPlanCopy {
   priceValue: number;
   /** Plan por trastero: trasteros incluidos en la cuota y precio de cada uno más. */
   perUnit?: { included: number; unitPrice: number };
+  /** Nota al pie (el asterisco de la domiciliación SEPA por tramos). */
+  footnote?: string;
 }
 
 /**
@@ -92,7 +142,12 @@ export interface GenericPlanCopy {
 }
 
 /** Tarjeta de un plan creado en el panel (sin textos propios): todo sale del catálogo. */
-function genericCard(live: SubscriptionPlanDto, generic: GenericPlanCopy): LandingPlan {
+function genericCard(
+  live: SubscriptionPlanDto,
+  generic: GenericPlanCopy,
+  tiers: SepaTiersCatalogDto,
+): LandingPlan {
+  const sepa = sepaCopyFor(sepaGroupOfPlan(live), tiers);
   const card: LandingPlan = {
     slug: live.slug,
     name: live.name,
@@ -102,8 +157,13 @@ function genericCard(live: SubscriptionPlanDto, generic: GenericPlanCopy): Landi
     cta: generic.cta,
     features: [
       planLimitsLine(live),
-      ...expandIncludedFeatures(live.tenantFeatures).map((f) => FEATURE_LABELS[f]),
+      // La domiciliación con su asterisco (incluida o como extra).
+      ...expandIncludedFeatures(live.tenantFeatures)
+        .filter((f) => f !== 'sepa')
+        .map((f) => FEATURE_LABELS[f]),
+      sepa.line,
     ].filter((f): f is string => !!f),
+    footnote: sepa.note,
   };
   if (live.priceYearly > 0) card.yearly = live.priceYearly;
   if (live.includedUnits != null && live.extraUnitPrice != null) {
@@ -123,26 +183,33 @@ export function mergeLandingPlans(
   copy: LandingPlanCopy[],
   catalog: SubscriptionPlanDto[] | null,
   generic?: GenericPlanCopy,
+  /** Tramos de la domiciliación SEPA (los de serie si no se pasan). */
+  sepaTiers: SepaTiersCatalogDto = sepaTiersOrDefault(null),
 ): LandingPlan[] {
   const bySlug = new Map((catalog ?? []).map((p) => [p.slug, p]));
   const out: LandingPlan[] = [];
   for (const plan of copy) {
     const textPrice = Number.parseFloat(plan.price.replace(/[^\d.,]/g, '').replace(',', '.'));
     if (!catalog || !plan.slug) {
+      const sepa = sepaCopyFor(sepaGroupOfPlan({ slug: plan.slug }), sepaTiers);
+      const hasSepa = plan.features.includes(SEPA_TOKEN);
       out.push({
         ...plan,
-        features: withLimits(plan.features, plan.limits),
+        features: withSepa(withLimits(plan.features, plan.limits), sepa.line),
         priceValue: textPrice,
+        ...(hasSepa ? { footnote: sepa.note } : {}),
       });
       continue;
     }
     const live = bySlug.get(plan.slug);
     if (!live) continue; // desactivado en el catálogo
+    const sepa = sepaCopyFor(sepaGroupOfPlan(live), sepaTiers);
     const merged: LandingPlan = {
       ...plan,
       name: live.name,
       // Los límites, del catálogo: lo que la web promete es lo que el plan permite.
-      features: withLimits(plan.features, planLimitsLine(live)),
+      features: withSepa(withLimits(plan.features, planLimitsLine(live)), sepa.line),
+      ...(plan.features.includes(SEPA_TOKEN) ? { footnote: sepa.note } : {}),
       price: formatPrice(live.priceMonthly),
       priceValue: live.priceMonthly,
     };
@@ -158,7 +225,7 @@ export function mergeLandingPlans(
     for (const live of catalog) {
       // Un plan gratis no se anuncia (ya no se ofrece ninguno).
       if (withCopy.has(live.slug) || live.priceMonthly <= 0) continue;
-      out.push(genericCard(live, generic));
+      out.push(genericCard(live, generic, sepaTiers));
     }
     // Del más barato al más caro, también con los planes nuevos.
     out.sort((a, b) => a.priceValue - b.priceValue);

@@ -27,7 +27,7 @@ import {
   type MarketingPage,
 } from '@/lib/marketing/pages';
 import { ORGANIZATION_ID, SITE_URL, SOFTWARE_ID, WEBSITE_ID } from '@/lib/marketing/site';
-import { fetchPublicAddons, fetchPublicPlans } from '@/lib/platform-plans';
+import { fetchPublicAddons, fetchPublicPlans, sepaTiersOrDefault } from '@/lib/platform-plans';
 import { shareMetadata } from '@/lib/seo/share';
 
 export function marketingMetadata(page: MarketingPage): Metadata {
@@ -164,7 +164,12 @@ export async function MarketingPageView({ page }: { page: MarketingPage }) {
         ))}
       </div>
 
-      <PlanAvailability page={page} plans={plans} addons={addons?.addons ?? null} />
+      <PlanAvailability
+        page={page}
+        plans={plans}
+        addons={addons?.addons ?? null}
+        sepaTiers={sepaTiersOrDefault(addons)}
+      />
 
       <section className="container py-12" aria-labelledby="faq-title">
         <div className="mx-auto max-w-3xl">

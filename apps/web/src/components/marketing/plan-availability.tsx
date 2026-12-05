@@ -3,6 +3,7 @@ import {
   featureAvailabilitySentence,
   localsLimitSentence,
   type DefaultAddon,
+  type SepaTiersCatalogDto,
   type SubscriptionPlanDto,
 } from '@storageos/shared';
 import { ArrowRight } from 'lucide-react';
@@ -20,11 +21,14 @@ export function PlanAvailability({
   page,
   plans,
   addons,
+  sepaTiers,
 }: {
   page: MarketingPage;
   plans: SubscriptionPlanDto[] | null;
   /** Complementos del catálogo público (precio de hoy); null = los de serie. */
   addons: DefaultAddon[] | null;
+  /** Tramos de la domiciliación SEPA (la nota del asterisco). */
+  sepaTiers?: SepaTiersCatalogDto;
 }) {
   if (!plans || plans.length === 0) return null;
   const rows = (page.plans?.features ?? []).flatMap((f) => {
@@ -68,6 +72,18 @@ export function PlanAvailability({
             </li>
           )}
         </ul>
+        {sepaTiers && page.plans?.features?.includes('sepa') && (
+          <div className="mt-4 space-y-1 text-xs text-muted-foreground">
+            <p>
+              <span className="font-medium">Con el extra (planes sin SEPA):</span>{' '}
+              {sepaTiers.noteAddon.replace(/^\* Domiciliación SEPA: /, '')}
+            </p>
+            <p>
+              <span className="font-medium">En los planes que la incluyen:</span>{' '}
+              {sepaTiers.noteIncluded.replace(/^\* Domiciliación SEPA /, '')}
+            </p>
+          </div>
+        )}
         <Link
           href="/precios"
           className="mt-6 inline-flex items-center text-sm font-medium text-primary underline-offset-4 hover:underline"

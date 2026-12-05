@@ -3,8 +3,10 @@ import { getTranslations } from 'next-intl/server';
 import { PricingCards, type PricingPlanView } from '@/components/marketing/pricing-cards';
 import {
   catalogIncludesVat,
+  fetchPublicAddons,
   fetchPublicPlans,
   mergeLandingPlans,
+  sepaTiersOrDefault,
   type LandingPlan,
   type LandingPlanCopy,
 } from '@/lib/platform-plans';
@@ -16,10 +18,10 @@ export async function loadLandingPlans(): Promise<{
 }> {
   const t = await getTranslations('landing');
   const copy = t.raw('pricing.plans') as LandingPlanCopy[];
-  const catalog = await fetchPublicPlans();
+  const [catalog, addons] = await Promise.all([fetchPublicPlans(), fetchPublicAddons()]);
   const generic = { tagline: t('pricing.genericTagline'), cta: t('pricing.genericCta') };
   return {
-    plans: mergeLandingPlans(copy, catalog, generic),
+    plans: mergeLandingPlans(copy, catalog, generic, sepaTiersOrDefault(addons)),
     includesVat: catalogIncludesVat(catalog),
   };
 }
@@ -42,6 +44,7 @@ export async function loadPricingViews(): Promise<{
     monthly: p.priceValue,
     yearly: p.yearly ?? null,
     perUnit: p.perUnit ?? null,
+    footnote: p.footnote ?? null,
   }));
   return {
     plans: views,

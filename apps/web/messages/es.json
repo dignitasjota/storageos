@@ -257,7 +257,8 @@
             "Pagas solo por los trasteros que tienes",
             "{limites}",
             "Contratos, inquilinos y facturación (Veri*Factu activable por negocio)",
-            "Cobro con tarjeta y Bizum; domiciliación SEPA como extra"
+            "Cobro con tarjeta y Bizum",
+            "{sepa}"
           ]
         },
         {
@@ -274,7 +275,8 @@
             "Todo lo de Basic, y además:",
             "Control de accesos (PIN/QR/RFID)",
             "Subidas de precio (ECRI), seguros y automatizaciones",
-            "Gestión de impagos (candado, requerimiento y custodia)"
+            "Gestión de impagos (candado, requerimiento y custodia)",
+            "{sepa}"
           ]
         },
         {
@@ -289,7 +291,8 @@
             "{limites}",
             "Todo lo de Starter, y además:",
             "Asistente IA + chatbot del portal",
-            "Domiciliación SEPA + conciliación bancaria (N43)",
+            "{sepa}",
+            "Conciliación bancaria (N43)",
             "Cámaras y alarma · dominio propio (white-label)"
           ]
         },
@@ -303,6 +306,7 @@
           "limits": "Hasta 1.500 trasteros · locales y usuarios sin límite",
           "features": [
             "{limites}",
+            "{sepa}",
             "Todo lo de Pro, y además:",
             "Varios propietarios: cada local, de su dueño",
             "Facturas emitidas a nombre de cada propietario (Veri*Factu)",
