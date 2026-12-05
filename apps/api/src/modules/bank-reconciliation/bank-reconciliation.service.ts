@@ -142,7 +142,7 @@ function customerName(
 }
 
 /** Fichero sin espacios finales ni líneas vacías: dos descargas iguales dan la misma huella. */
-function normalizedContent(content: string): string {
+export function normalizedContent(content: string): string {
   return content
     .split(/\r\n|\r|\n/)
     .map((l) => l.trimEnd())
@@ -159,7 +159,7 @@ function sha256(text: string): string {
  * movimientos idénticos en un mismo extracto (dos transferencias iguales el
  * mismo día) se distinguen por su orden.
  */
-function fingerprints(account: N43Account): string[] {
+export function fingerprints(account: N43Account): string[] {
   const seen = new Map<string, number>();
   return account.transactions.map((t) => {
     const key = [

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Respuesta del banco (pain.002) de EJEMPLO para la cuenta de demostración.
+  Responde a la remesa de este mes que siembra la demo (REM-DEMO-ACTUAL) y
+  rechaza su segundo adeudo (E2E-DEMO-0002) por saldo insuficiente (AM04).
+  Datos ficticios: se sube en Remesas SEPA → «Respuesta del banco».
+-->
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.002.001.03">
+  <CstmrPmtStsRpt>
+    <GrpHdr>
+      <MsgId>BBVA-RESP-DEMO-0001</MsgId>
+      <CreDtTm>2026-12-04T09:00:00</CreDtTm>
+      <InitgPty>
+        <Nm>BANCO BILBAO VIZCAYA ARGENTARIA</Nm>
+      </InitgPty>
+    </GrpHdr>
+    <OrgnlGrpInfAndSts>
+      <OrgnlMsgId>REM-DEMO-ACTUAL</OrgnlMsgId>
+      <OrgnlMsgNmId>pain.008.001.02</OrgnlMsgNmId>
+      <GrpSts>PART</GrpSts>
+    </OrgnlGrpInfAndSts>
+    <OrgnlPmtInfAndSts>
+      <OrgnlPmtInfId>REM-DEMO-ACTUAL-RCUR</OrgnlPmtInfId>
+      <PmtInfSts>PART</PmtInfSts>
+      <TxInfAndSts>
+        <StsId>RJCT-DEMO-0002</StsId>
+        <OrgnlEndToEndId>E2E-DEMO-0002</OrgnlEndToEndId>
+        <TxSts>RJCT</TxSts>
+        <StsRsnInf>
+          <Rsn>
+            <Cd>AM04</Cd>
+          </Rsn>
+        </StsRsnInf>
+      </TxInfAndSts>
+    </OrgnlPmtInfAndSts>
+  </CstmrPmtStsRpt>
+</Document>

@@ -4668,3 +4668,26 @@ Ninguna crea tablas nuevas con datos personales de tenants (nada nuevo para el v
 3. Contratar un extra con pago a mano: llega el correo «Pago de …» y «Pagar con tarjeta» abre el TPV de la plataforma.
 4. Cupones: «Tenants que lo tienen» y el resultado cuadran con el estado de cuenta de un tenant con cupón.
 5. Comisión por cobros con tarjeta: el CSV se descarga y la fila «TOTAL» del mes coincide con la tabla.
+
+## 252. Cuenta de demostración: remesas SEPA, conciliación Norma 43 y exportación para la asesoría
+
+Sin migración ni variables nuevas. Solo cambia lo que siembra la cuenta de demostración de los comerciales (y una advertencia de React en la ficha del inquilino).
+
+El reinicio de la demo (el de cada noche o «Reiniciar» en Equipo comercial) siembra además:
+
+- **Acreedor SEPA** (identificador `ES97ZZZB12345678`, IBAN de ejemplo de BBVA, preaviso de 7 días), conciliación automática de extractos activada, **gastos por recibo devuelto** de 3,50 € y el email de la asesoría `asesoria@example.com` **sin envío automático**.
+- **Mandatos SEPA** de los inquilinos que domicilian (al menos 18): los antiguos, migrados del programa anterior (referencia `SM-000…`, «firmado en papel», con su fecha de firma original); los nuevos, firmados online con su documento. IBAN de ejemplo válidos de varios bancos.
+- **Remesas confirmadas de los tres últimos meses**, con el cobro de cada factura enlazado a su adeudo y la constancia del preaviso. La del mes pasado lleva **dos devoluciones**: AM04 (la factura vuelve a deberse, tiene su factura de gastos y se vuelve a presentar) y MD06 (la factura se anuló con su rectificativa R4).
+- **La remesa de este mes generada y sin confirmar** (`REM-DEMO-ACTUAL`, adeudos `E2E-DEMO-0001…`), con su fichero pain.008 válido y la fecha de cobro respetando el preaviso.
+- **El extracto Norma 43 del mes pasado** (`BBVA_N43_<mes>.txt`), leído con el lector real: el abono de la remesa conciliado con ella, las dos devoluciones, transferencias conciliadas (una «Automática»), una transferencia pendiente con sugerencias y una comisión del banco para «Es un gasto…».
+- Dos altas a primeros del mes pasado y una baja ese mes (fianzas cobradas y devueltas en la exportación del mes pasado) y el domicilio del cliente en todas las facturas de la demo (la exportación para la asesoría ya no avisa de «falta Domicilio»).
+
+Todo se escribe directamente (sin eventos): la demo **no envía** preavisos ni ningún otro correo.
+
+Ficheros de ejemplo para subir en directo y guion de la demo: `docs/demo/` (`ejemplo-extracto-n43.txt`, `ejemplo-respuesta-banco-pain002.xml`, `guion-sepa-banco.md`). La respuesta del banco de ejemplo rechaza el adeudo `E2E-DEMO-0002` de la remesa de este mes.
+
+### Tras desplegar
+
+1. Redesplegar **api y worker** (el reinicio de la noche corre en el API; con el worker basta con que tenga la misma versión).
+2. Pulsar **«Reiniciar»** en la cuenta de demostración (Panel admin → Equipo comercial) para no esperar a la noche.
+3. Abrir la demo y comprobar: Remesas SEPA (cuatro remesas, la de este mes «Pendiente del banco»), Recibos devueltos (AM04 y MD06), Conciliación bancaria (el extracto del mes pasado, «2 sin revisar») y Fiscalidad → Asesoría con el mes pasado (Excel con facturas, cobros con las devoluciones en negativo, fianzas y gastos).
