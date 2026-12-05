@@ -4668,3 +4668,32 @@ Ninguna crea tablas nuevas con datos personales de tenants (nada nuevo para el v
 3. Contratar un extra con pago a mano: llega el correo «Pago de …» y «Pagar con tarjeta» abre el TPV de la plataforma.
 4. Cupones: «Tenants que lo tienen» y el resultado cuadran con el estado de cuenta de un tenant con cupón.
 5. Comisión por cobros con tarjeta: el CSV se descarga y la fila «TOTAL» del mes coincide con la tabla.
+
+## 252. Domiciliación SEPA de la plataforma por tramos de clientes domiciliados
+
+La domiciliación SEPA ya no tiene un precio fijo: se cobra por **tramos de clientes domiciliados** (mandatos SEPA activos y cobrables del tenant con sus inquilinos; los inquilinos borrados o de prueba no cuentan). Nunca por remesa ni por recibo. Se cuenta antes de cada cobro de la cuota (remesa SEPA, Redsys) y cada mañana (`extra-units.daily`, 06:15), igual que los trasteros de más del Basic.
+
+| Planes                                                   | Tramos (de serie)                                                                                                                    |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Basic y Starter (con el extra «Domiciliación SEPA», 9 €) | hasta 150: 9 €; de 151 a 200: 15 € (suplemento de 6 €); más de 200: sigue el último y se le recomienda el Pro                        |
+| Pro y Administrador (incluida)                           | hasta 500: incluida; 501–1.000: +15 €; 1.001–1.500: +25 €; más: sigue el último y llega al super admin un aviso de «precio a medida» |
+
+El suplemento es un extra interno de la plataforma («**Domiciliaciones adicionales**», `addon-sepa-mandates`): una línea más de la cuota por cualquier vía (con Stripe, una línea con su importe sobre el producto del extra, sin prorrateo), nunca con el cupón. Al llegar al 90 % de un tramo el propietario recibe un correo (tipo nuevo «Aviso de tramo de la domiciliación SEPA») y un aviso en su panel, una vez por tramo.
+
+### Migración
+
+- **`20270508100000_sepa_mandate_tiers`**: `subscription_addons.amount_bands`; en `tenant_subscriptions`, `sepa_tiers_since` (las que **ya existen quedan sin tramos**; las nuevas los llevan desde el alta y quien cambia de plan desde el cambio, por un disparador), `sepa_tier_bands`, `sepa_mandates_count`, `sepa_mandates_counted_at` y `sepa_tier_notices`; `platform_price_changes.sepa_bands` y el tipo `sepa_tiers`. Sin datos personales nuevos.
+- El **bootstrap** crea el extra interno con los tramos de serie (si ya tiene tramos, no los toca).
+
+### Pasos tras desplegar
+
+1. **Panel admin → Catálogo y precios → Add-ons → «Domiciliaciones adicionales»**: revisar los tramos (hasta cuántos y el suplemento de cada uno). Cambiar los tramos vale para las cuentas nuevas: cada suscripción congela los suyos.
+2. **Cuentas que ya tenían SEPA** (el extra o un plan Pro/Administrador): conservan su precio sin tramos (decisión 6). Si se quiere llevárselos, el botón del calendario en esa fila («Aplicar a los actuales») enseña cuántas cuentas pagarían suplemento y el MRR antes y después, y programa el cambio con **30 días de aviso** (correo y aviso en su panel con su derecho a darse de baja). Exentas y negocio propio, nunca. El texto del aviso conviene revisarlo con la asesoría, como el de los cambios de precio (§251).
+3. **Textos de precios**: la web (portada, `/precios`, registro con `?plan=`, página de cobros), Suscripción y el simulador dicen ahora «Domiciliación SEPA como extra*» o «incluida hasta 500 clientes domiciliados*» con la nota al pie. Las cifras salen del catálogo.
+4. **Correo saliente**: tipo nuevo «Aviso de tramo de la domiciliación SEPA» (suscripción) en «Remitente de la plataforma».
+
+### Comprobar tras desplegar
+
+1. Suscripción de un tenant con SEPA: «X clientes domiciliados · tramo hasta N · próximo cambio a partir de N+1» y, en Remesas SEPA, la misma línea.
+2. Ficha de un tenant con SEPA (panel admin → Add-ons): el tramo y, al elegir «Domiciliación SEPA» para asignar o proponer, cuántos domiciliados tiene y en qué tramo caería.
+3. Simulador: con «Clientes domiciliados» por encima de 150 (Starter con el extra) o de 500 (Pro), la línea «Domiciliaciones adicionales» y la nota.
