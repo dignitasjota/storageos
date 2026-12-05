@@ -935,6 +935,8 @@ describe('Comerciales (e2e)', () => {
       .set(auth)
       .expect(200);
     expect(exp.body.invoices.length).toBeGreaterThan(10);
+    // Con los datos del cliente completos (sin avisos para la asesoría).
+    expect(exp.body.warnings).toEqual([]);
     expect(
       (exp.body.invoices as { invoiceType: string }[]).some((r) => r.invoiceType === 'R4'),
     ).toBe(true);

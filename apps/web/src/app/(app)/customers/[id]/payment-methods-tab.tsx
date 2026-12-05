@@ -359,7 +359,7 @@ function SepaMandateCard({ customerId }: { customerId: string }) {
           <div className="space-y-3 rounded-md border p-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="text-sm">
-                <p className="font-medium">
+                <div className="font-medium">
                   IBAN ····{active.ibanLast4}{' '}
                   <Badge variant="secondary" className="ml-1">
                     {active.sequenceType === 'FRST' ? 'Primer adeudo' : 'Recurrente'}
@@ -375,7 +375,7 @@ function SepaMandateCard({ customerId }: { customerId: string }) {
                   ) : (
                     <Badge variant="outline">Firmado en papel</Badge>
                   )}
-                </p>
+                </div>
                 <p className="text-xs text-muted-foreground">
                   Ref {active.reference}
                   {active.signatureStatus === 'signed' && active.signedAtTimestamp

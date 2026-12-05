@@ -533,7 +533,15 @@ export async function seedNightPasses(
     const bought = used ? addDays(today, -3) : today;
     const customer = await db.customer.findUnique({
       where: { id: c.customerId },
-      select: { firstName: true, lastName: true, companyName: true, documentNumber: true },
+      select: {
+        firstName: true,
+        lastName: true,
+        companyName: true,
+        documentNumber: true,
+        address: true,
+        postalCode: true,
+        city: true,
+      },
     });
     await db.accessCredential.create({
       data: {
@@ -576,6 +584,9 @@ export async function seedNightPasses(
           customer?.companyName ??
           `${customer?.firstName ?? ''} ${customer?.lastName ?? ''}`.trim(),
         customerTaxIdSnapshot: customer?.documentNumber ?? null,
+        customerAddressSnapshot: customer?.address
+          ? `${customer.address}, ${customer.postalCode ?? ''} ${customer.city ?? ''}`.trim()
+          : null,
         items: {
           create: [
             {

@@ -740,6 +740,7 @@ export async function seedDemoBanking(ctx: DemoBankingContext): Promise<void> {
         paidAt: instant,
         customerNameSnapshot: original.customerNameSnapshot,
         customerTaxIdSnapshot: original.customerTaxIdSnapshot,
+        customerAddressSnapshot: original.customerAddressSnapshot,
         createdAt: instant,
         items: {
           create: original.items.map((it, i) => ({
@@ -797,6 +798,7 @@ export async function seedDemoBanking(ctx: DemoBankingContext): Promise<void> {
         returnFeeSourceId: am04.paymentId,
         customerNameSnapshot: original.customerNameSnapshot,
         customerTaxIdSnapshot: original.customerTaxIdSnapshot,
+        customerAddressSnapshot: original.customerAddressSnapshot,
         items: {
           create: [
             {

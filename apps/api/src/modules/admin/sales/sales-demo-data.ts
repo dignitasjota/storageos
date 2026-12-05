@@ -176,6 +176,8 @@ export interface SeededContract {
   customerId: string;
   customerName: string;
   customerTaxId: string;
+  /** Domicilio del inquilino tal como sale en sus facturas. */
+  customerAddress: string;
   unitId: string;
   unitCode: string;
   facilityId: string;
@@ -486,7 +488,8 @@ async function newCustomer(
       createdAt,
     },
   });
-  return { customer, name: company ?? `${first} ${last}`, taxId };
+  const address = `${customer.address}, ${customer.postalCode} ${customer.city}`;
+  return { customer, name: company ?? `${first} ${last}`, taxId, address };
 }
 
 async function seedContracts(
@@ -532,9 +535,15 @@ async function seedContracts(
     end: Date | null,
     fixed?: { profile: Profile; method: PayMethod; insurance: boolean; portal: boolean },
   ) => {
-    const { customer, name, taxId } = await newCustomer(db, tenantId, customerNo++, start, {
-      ...(fixed ? { business: false } : {}),
-    });
+    const { customer, name, taxId, address } = await newCustomer(
+      db,
+      tenantId,
+      customerNo++,
+      start,
+      {
+        ...(fixed ? { business: false } : {}),
+      },
+    );
     const price = num(unit.basePriceMonthly);
     const deposit = depositOf.get(unit.unitTypeId) ?? 0;
     const withInsurance =
@@ -617,6 +626,7 @@ async function seedContracts(
       customerId: customer.id,
       customerName: name,
       customerTaxId: taxId,
+      customerAddress: address,
       unitId: unit.id,
       unitCode: unit.code,
       facilityId: unit.facilityId,
@@ -866,6 +876,7 @@ async function seedInvoices(
         paidAt,
         customerNameSnapshot: c.customerName,
         customerTaxIdSnapshot: c.customerTaxId,
+        customerAddressSnapshot: c.customerAddress,
         createdAt: d.issueDate,
         items: {
           create: lines.map((l, i) => ({
@@ -984,7 +995,8 @@ async function seedInvoices(
         customerId: c.customerId,
         amount: c.deposit,
         status: 'succeeded',
-        methodType: c.method,
+        // La fianza se paga al firmar: quien domicilia la cuota, por transferencia.
+        methodType: c.method === 'sepa_debit' ? 'bank_transfer' : c.method,
         gateway: 'manual',
         paidAt,
         createdAt: paidAt,
@@ -1976,13 +1988,18 @@ async function seedPortalCustomer(
       email: 'laura.martin@example.com',
       phone: '612345678',
       address: 'Calle de Cuba, 24, 3.º B',
+      postalCode: '46006',
+      city: 'Valencia',
       kycVerified: true,
       tags: [DEMO_PORTAL_CUSTOMER_TAG],
     },
   });
   await db.invoice.updateMany({
     where: { tenantId, customerId: c.customerId },
-    data: { customerNameSnapshot: name },
+    data: {
+      customerNameSnapshot: name,
+      customerAddressSnapshot: 'Calle de Cuba, 24, 3.º B, 46006 Valencia',
+    },
   });
   // Este mes está por pagar (paga por transferencia).
   const today = dateOnly(new Date());
