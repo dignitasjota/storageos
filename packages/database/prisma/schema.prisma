@@ -8293,6 +8293,8 @@ model PlatformAnnouncement {
   sendingStartedAt DateTime? @map("sending_started_at") @db.Timestamptz(6)
   /// Por qué no salió (p. ej. un programado sin nadie a quien enviarlo).
   lastError      String?   @map("last_error")
+  /// campaign (pantalla Anuncios) | direct (mensaje uno a uno desde Tenants o Pruebas)
+  origin         String    @default("campaign")
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -8302,6 +8304,7 @@ model PlatformAnnouncement {
   recipients  PlatformAnnouncementRecipient[]
 
   @@index([status, scheduledFor])
+  @@index([origin, sentAt])
   @@map("platform_announcements")
 }
 

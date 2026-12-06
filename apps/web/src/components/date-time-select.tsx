@@ -1,5 +1,7 @@
 'use client';
 
+import { isoToZonedParts, zonedWallTimeToIso } from '@storageos/shared';
+
 import { DateSelect } from '@/components/month-year-select';
 import {
   Select,
@@ -15,25 +17,21 @@ const HOURS = Array.from({ length: 24 * 2 }, (_, i) => {
   return `${String(h).padStart(2, '0')}:${m}`;
 });
 
-function pad(n: number): string {
-  return String(n).padStart(2, '0');
-}
-
-/** ISO → partes en la hora del navegador. */
+/** ISO → partes en la hora de España (redondeado a la media hora de antes). */
 function split(value: string | null): { date: string | undefined; time: string } {
   if (!value) return { date: undefined, time: '09:00' };
-  const d = new Date(value);
-  const mins = d.getMinutes() < 30 ? '00' : '30';
-  return {
-    date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
-    time: `${pad(d.getHours())}:${mins}`,
-  };
+  const { date, time } = isoToZonedParts(value);
+  const [h, m] = time.split(':');
+  return { date, time: `${h}:${Number(m) < 30 ? '00' : '30'}` };
 }
 
 /**
- * Día y hora (cada media hora) con desplegables, en la hora de quien lo usa.
- * Devuelve un ISO con zona; sin día, null. (Los `<input type="datetime-local">`
- * no funcionan igual en todos los navegadores.)
+ * Día y hora (cada media hora) con desplegables, siempre en **hora de España**
+ * (lo usa el panel admin para programar envíos y publicaciones): quien lo usa
+ * desde otra zona elige y ve la hora de España, y el API recibe el instante
+ * correcto también el día del cambio de hora. Devuelve un ISO (UTC); sin día,
+ * null. (Los `<input type="datetime-local">` no funcionan igual en todos los
+ * navegadores.)
  */
 export function DateTimeSelect({
   value,
@@ -56,9 +54,7 @@ export function DateTimeSelect({
   const { date, time } = split(value);
   const emit = (d: string | undefined, t: string) => {
     if (!d) return onChange(null);
-    const [y, m, day] = d.split('-').map(Number);
-    const [h, min] = t.split(':').map(Number);
-    onChange(new Date(y ?? 0, (m ?? 1) - 1, day ?? 1, h ?? 0, min ?? 0).toISOString());
+    onChange(zonedWallTimeToIso(d, t));
   };
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -81,6 +77,7 @@ export function DateTimeSelect({
           ))}
         </SelectContent>
       </Select>
+      <span className="text-xs text-muted-foreground">hora de España</span>
       {clearable && value && (
         <button
           type="button"

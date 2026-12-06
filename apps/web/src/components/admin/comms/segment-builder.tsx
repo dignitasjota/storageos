@@ -2,13 +2,20 @@
 
 import {
   AnnouncementSegmentSchema,
+  FEATURE_LABELS,
+  SEGMENT_BILLING_MODE_LABELS,
+  SEGMENT_BILLING_MODES,
+  SEGMENT_BILLING_STATE_LABELS,
+  SEGMENT_BILLING_STATES,
+  TenantFeatures,
   type AnnouncementPreviewDto,
   type AnnouncementSegment,
 } from '@storageos/shared';
-import { AlertTriangle, Loader2, Save, Trash2, Users } from 'lucide-react';
+import { AlertTriangle, ListChecks, Loader2, Save, Trash2, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { AudienceDialog } from '@/components/admin/comms/audience-dialog';
 import { useConfirm } from '@/components/confirm-provider';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -62,6 +69,22 @@ export function cleanSegment(s: AnnouncementSegment): AnnouncementSegment {
   if (s.minFacilities != null) out.minFacilities = s.minFacilities;
   if (s.maxFacilities != null) out.maxFacilities = s.maxFacilities;
   if (s.includeExempt) out.includeExempt = true;
+  if (s.billingStates?.length) out.billingStates = s.billingStates;
+  if (s.billingModes?.length) out.billingModes = s.billingModes;
+  if (s.features?.length) out.features = s.features;
+  if (s.missingFeatures?.length) out.missingFeatures = s.missingFeatures;
+  return out;
+}
+
+/** Quien se queda fuera del recuento y por qué (texto corto). */
+function excludedSummary(p: AnnouncementPreviewDto): string[] {
+  const out: string[] = [];
+  if (p.optedOut) out.push(`${p.optedOut} de baja`);
+  if (p.blocked) out.push(`${p.blocked} con la dirección bloqueada`);
+  if (p.notActivated) out.push(plural(p.notActivated, 'sin activar', 'sin activar'));
+  if (p.noRecipient) out.push(`${p.noRecipient} sin nadie a quien escribir`);
+  if (p.exempt) out.push(plural(p.exempt, 'exenta fuera', 'exentas fuera'));
+  if (p.demo) out.push('la demo fuera');
   return out;
 }
 
@@ -112,6 +135,7 @@ export function SegmentBuilder({
   const saveSegment = useSaveSegment();
   const deleteSegment = useDeleteSegment();
   const [segmentName, setSegmentName] = useState('');
+  const [showAudience, setShowAudience] = useState(false);
 
   // El recuento se pide tras dejar de tocar los filtros.
   const [debounced, setDebounced] = useState(value);
@@ -229,6 +253,82 @@ export function SegmentBuilder({
             </div>
           </div>
 
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label>Con la función</Label>
+              <p className="text-xs text-muted-foreground">
+                Por su plan, un extra, una prueba o una cortesía.
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {TenantFeatures.map((f) => (
+                  <Chip
+                    key={f}
+                    active={!!value.features?.includes(f)}
+                    onClick={() => set({ features: toggle(value.features, f) })}
+                  >
+                    {FEATURE_LABELS[f]}
+                  </Chip>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Sin la función</Label>
+              <p className="text-xs text-muted-foreground">
+                No la tienen de ninguna forma (ni por el plan).
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {TenantFeatures.map((f) => (
+                  <Chip
+                    key={f}
+                    active={!!value.missingFeatures?.includes(f)}
+                    onClick={() => set({ missingFeatures: toggle(value.missingFeatures, f) })}
+                  >
+                    {FEATURE_LABELS[f]}
+                  </Chip>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label>Situación de cobro</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {SEGMENT_BILLING_STATES.map((st) => (
+                  <Chip
+                    key={st}
+                    active={!!value.billingStates?.includes(st)}
+                    onClick={() => set({ billingStates: toggle(value.billingStates, st) })}
+                  >
+                    {SEGMENT_BILLING_STATE_LABELS[st]}
+                  </Chip>
+                ))}
+              </div>
+              {!!value.billingStates?.length && (
+                <p className="text-xs text-muted-foreground">
+                  Las cuentas en prueba no tienen situación de cobro: quedan fuera.
+                  {value.billingStates.includes('suspended')
+                    ? ' Incluye a los suspendidos (normalmente nunca reciben nada).'
+                    : ''}
+                </p>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <Label>Forma de cobro</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {SEGMENT_BILLING_MODES.map((m) => (
+                  <Chip
+                    key={m}
+                    active={!!value.billingModes?.includes(m)}
+                    onClick={() => set({ billingModes: toggle(value.billingModes, m) })}
+                  >
+                    {SEGMENT_BILLING_MODE_LABELS[m]}
+                  </Chip>
+                ))}
+              </div>
+            </div>
+          </div>
+
           {commercial && (
             <label className="flex items-start gap-2 text-sm">
               <input
@@ -324,11 +424,21 @@ export function SegmentBuilder({
           <span>
             <strong>{plural(preview.data?.tenants ?? 0, 'tenant', 'tenants')}</strong> ·{' '}
             <strong>{plural(preview.data?.recipients ?? 0, 'correo', 'correos')}</strong>
-            {preview.data?.optedOut ? ` · ${preview.data.optedOut} de baja` : ''}
-            {preview.data?.blocked
-              ? ` · ${preview.data.blocked} con la dirección bloqueada (no salen)`
+            {preview.data && excludedSummary(preview.data).length > 0
+              ? ` · no lo reciben: ${excludedSummary(preview.data).join(', ')}`
               : ''}
           </span>
+        )}
+        {!preview.isError && preview.data && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-7 px-2 text-xs"
+            onClick={() => setShowAudience(true)}
+          >
+            <ListChecks className="mr-1 size-3.5" /> Ver a quién
+          </Button>
         )}
         {!preview.isError && preview.data?.sample.length ? (
           <span className="w-full min-w-0 break-words text-xs text-muted-foreground sm:w-auto sm:flex-1">
@@ -337,6 +447,13 @@ export function SegmentBuilder({
           </span>
         ) : null}
       </div>
+
+      <AudienceDialog
+        open={showAudience}
+        onOpenChange={setShowAudience}
+        segment={debounced}
+        commercial={commercial}
+      />
 
       {!selection && (
         <div className="flex flex-wrap items-end gap-2">

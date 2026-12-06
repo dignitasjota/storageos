@@ -2,6 +2,7 @@
 
 import {
   ADMIN_MESSAGE_VARIABLES,
+  formatSpainDateTime,
   PLATFORM_ANNOUNCEMENT_STATUS_LABELS,
   type AnnouncementPreviewDto,
   type AnnouncementSegment,
@@ -11,10 +12,13 @@ import {
 import {
   CalendarClock,
   Copy,
+  FlaskConical,
   Loader2,
   Mail,
   Pencil,
+  Play,
   RotateCw,
+  Users,
   Search,
   Undo2,
   Send,
@@ -26,6 +30,7 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { AdminError } from '@/components/admin/admin-error';
+import { AnnouncementRecipientsSheet } from '@/components/admin/comms/announcement-recipients-sheet';
 import { EmailPreviewFrame } from '@/components/admin/comms/email-preview-frame';
 import { cleanSegment, SegmentBuilder } from '@/components/admin/comms/segment-builder';
 import { useConfirm } from '@/components/confirm-provider';
@@ -47,11 +52,17 @@ import { Textarea } from '@/components/ui/textarea';
 import {
   useAnnouncementAction,
   useAnnouncementsHistory,
+  useAnnouncementTestSend,
   useSaveAnnouncement,
 } from '@/lib/admin/comms-hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
-import { formatDateTime, plural } from '@/lib/format';
+import { plural } from '@/lib/format';
+
+/** Fechas de envío en hora de España (el panel programa en esa hora). */
+function spainTime(iso: string): string {
+  return `${formatSpainDateTime(iso)} (hora de España)`;
+}
 
 interface Draft {
   id?: string;
@@ -98,9 +109,10 @@ export default function AdminAnnouncementsPage() {
         </p>
       </div>
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
+        <TabsList className="h-auto flex-wrap">
           <TabsTrigger value="new">{draft.id ? 'Editar anuncio' : 'Nuevo anuncio'}</TabsTrigger>
           <TabsTrigger value="history">Historial</TabsTrigger>
+          <TabsTrigger value="direct">Mensajes uno a uno</TabsTrigger>
         </TabsList>
         <TabsContent value="new" className="mt-4">
           <Editor
@@ -112,8 +124,17 @@ export default function AdminAnnouncementsPage() {
             }}
           />
         </TabsContent>
+        <TabsContent value="direct" className="mt-4 space-y-3">
+          <p className="text-sm text-muted-foreground">
+            Los correos enviados a tenants elegidos uno a uno desde Tenants (acción masiva) o desde
+            Pruebas. Los correos directos a un solo tenant quedan en su ficha y en «Correos
+            enviados».
+          </p>
+          <History origin="direct" onEdit={() => undefined} />
+        </TabsContent>
         <TabsContent value="history" className="mt-4">
           <History
+            origin="campaign"
             onEdit={(a) => {
               setDraft({
                 id: a.id,
@@ -147,6 +168,7 @@ function Editor({
   const confirm = useConfirm();
   const save = useSaveAnnouncement();
   const action = useAnnouncementAction();
+  const testSend = useAnnouncementTestSend();
   const [scheduleAt, setScheduleAt] = useState<string | null>(null);
   const [showSchedule, setShowSchedule] = useState(false);
   const [count, setCount] = useState<AnnouncementPreviewDto | null>(null);
@@ -182,13 +204,29 @@ function Editor({
     return saved.id;
   }
 
+  async function onTestSend() {
+    try {
+      const res = await testSend.mutateAsync({
+        subject: draft.subject.trim(),
+        body: draft.body.trim(),
+        commercial: draft.commercial,
+        segment: cleanSegment(draft.segment),
+      });
+      toast.success(
+        `Prueba enviada a ${res.to}${res.tenantName ? ` con los datos de ${res.tenantName}` : ' con datos de ejemplo'}.`,
+      );
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }
+
   async function onSaveDraft() {
     try {
       await persist();
       // Un programado sigue programado: se dice cuándo sale.
       toast.success(
         scheduled && draft.scheduledFor
-          ? `Cambios guardados; saldrá el ${formatDateTime(draft.scheduledFor)}.`
+          ? `Cambios guardados; saldrá el ${spainTime(draft.scheduledFor)}.`
           : 'Borrador guardado.',
       );
     } catch (err) {
@@ -218,14 +256,24 @@ function Editor({
   }
 
   async function onSend(scheduledFor: string | null) {
+    const left = count
+      ? count.optedOut +
+        count.blocked +
+        count.notActivated +
+        count.noRecipient +
+        count.exempt +
+        count.demo
+      : 0;
     const ok = await confirm({
       title: scheduledFor
-        ? `¿Programar el anuncio para el ${formatDateTime(scheduledFor)}?`
+        ? `¿Programar el anuncio para el ${spainTime(scheduledFor)}?`
         : '¿Enviar el anuncio ahora?',
       description: count
         ? `Lo recibirán ${plural(count.recipients, 'persona', 'personas')} de ${plural(count.tenants, 'tenant', 'tenants')}${
-            scheduledFor ? ' (el público se calcula de nuevo al salir)' : ''
-          }.`
+            left
+              ? `; ${left} se quedan fuera (de baja, bloqueados, sin activar, exentas o la demo: «Ver a quién»)`
+              : ''
+          }${scheduledFor ? '. El público se calcula de nuevo al salir' : ''}.`
         : 'Lo recibirán los propietarios del público que has elegido.',
     });
     if (!ok) return;
@@ -250,8 +298,8 @@ function Editor({
           <div className="flex flex-wrap items-center gap-2 rounded-md border border-sky-300 bg-sky-50 px-3 py-2 text-sm text-sky-900 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-200">
             <CalendarClock className="size-4 shrink-0" aria-hidden />
             <span className="min-w-0 flex-1">
-              Programado para el {formatDateTime(draft.scheduledFor)}. Los cambios que guardes salen
-              a esa hora.
+              Programado para el {spainTime(draft.scheduledFor)}. Los cambios que guardes salen a
+              esa hora.
             </span>
             <Button
               size="sm"
@@ -376,6 +424,19 @@ function Editor({
             {scheduled ? 'Cambiar la hora' : 'Programar'}
           </Button>
           <Button
+            variant="outline"
+            disabled={!valid || !canEdit || testSend.isPending}
+            onClick={() => void onTestSend()}
+            title="Te llega a ti, con los datos del primer destinatario real"
+          >
+            {testSend.isPending ? (
+              <Loader2 className="mr-1.5 size-4 animate-spin" />
+            ) : (
+              <FlaskConical className="mr-1.5 size-4" />
+            )}
+            Enviarme una prueba
+          </Button>
+          <Button
             disabled={!valid || !canEdit || action.isPending || nobody}
             onClick={() => void onSend(null)}
           >
@@ -439,7 +500,14 @@ function sentSummary(a: PlatformAnnouncementDto): string {
   return parts.join(' · ');
 }
 
-function History({ onEdit }: { onEdit: (a: PlatformAnnouncementDto) => void }) {
+function History({
+  origin,
+  onEdit,
+}: {
+  origin: 'campaign' | 'direct';
+  onEdit: (a: PlatformAnnouncementDto) => void;
+}) {
+  const [recipientsOf, setRecipientsOf] = useState<PlatformAnnouncementDto | null>(null);
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
   const [status, setStatus] = useState<string>('all');
@@ -449,6 +517,7 @@ function History({ onEdit }: { onEdit: (a: PlatformAnnouncementDto) => void }) {
   }, [search]);
   const history = useAnnouncementsHistory({
     search: debounced,
+    origin,
     ...(status !== 'all' ? { status } : {}),
   });
   const action = useAnnouncementAction();
@@ -457,8 +526,16 @@ function History({ onEdit }: { onEdit: (a: PlatformAnnouncementDto) => void }) {
 
   async function run(
     a: PlatformAnnouncementDto,
-    act: 'cancel' | 'duplicate' | 'resend-missing' | 'delete',
+    act: 'cancel' | 'duplicate' | 'resend-missing' | 'resume' | 'delete',
   ) {
+    if (
+      act === 'resume' &&
+      !(await confirm({
+        title: '¿Reanudar el envío?',
+        description: `Vuelve a poner en la cola a quien sigue pendiente (${a.pending}) y cuyo correo no ha salido. A quien ya lo recibió no se le envía otra vez.`,
+      }))
+    )
+      return;
     if (
       act === 'resend-missing' &&
       !(await confirm({
@@ -478,6 +555,11 @@ function History({ onEdit }: { onEdit: (a: PlatformAnnouncementDto) => void }) {
           r.recipients
             ? `Reenviado a ${plural(r.recipients, 'persona', 'personas')}.`
             : 'No queda nadie a quien reenviarlo.',
+        );
+      } else if (act === 'resume') {
+        const r = (res ?? { recipients: 0 }) as { recipients: number };
+        toast.success(
+          `Reanudado: ${plural(r.recipients, 'correo', 'correos')} de nuevo en la cola.`,
         );
       } else if (act === 'duplicate') {
         toast.success('Copia creada como borrador.');
@@ -531,7 +613,11 @@ function History({ onEdit }: { onEdit: (a: PlatformAnnouncementDto) => void }) {
         />
       ) : rows.length === 0 ? (
         <p className="rounded-md border bg-card px-4 py-12 text-center text-sm text-muted-foreground">
-          {filtered ? 'Ningún anuncio con estos filtros.' : 'Aún no hay anuncios.'}
+          {filtered
+            ? 'Ningún anuncio con estos filtros.'
+            : origin === 'direct'
+              ? 'Aún no hay mensajes uno a uno.'
+              : 'Aún no hay anuncios.'}
         </p>
       ) : (
         <ul className="divide-y rounded-md border bg-card">
@@ -547,10 +633,10 @@ function History({ onEdit }: { onEdit: (a: PlatformAnnouncementDto) => void }) {
                 </div>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   {a.status === 'scheduled' && a.scheduledFor
-                    ? `Se enviará el ${formatDateTime(a.scheduledFor)}`
+                    ? `Se enviará el ${spainTime(a.scheduledFor)}`
                     : a.sentAt
-                      ? `Enviado el ${formatDateTime(a.sentAt)}`
-                      : `Creado el ${formatDateTime(a.createdAt)}`}
+                      ? `Enviado el ${formatSpainDateTime(a.sentAt)}`
+                      : `Creado el ${formatSpainDateTime(a.createdAt)}`}
                   {a.status === 'scheduled' && a.scheduledByName
                     ? ` · programado por ${a.scheduledByName}`
                     : a.createdByName
@@ -581,6 +667,19 @@ function History({ onEdit }: { onEdit: (a: PlatformAnnouncementDto) => void }) {
                     <X className="mr-1 size-3.5" /> Cancelar
                   </Button>
                 )}
+                {(a.status === 'sent' || a.status === 'sending') && a.tracked && (
+                  <Button size="sm" variant="outline" onClick={() => setRecipientsOf(a)}>
+                    <Users className="mr-1 size-3.5" /> Destinatarios
+                  </Button>
+                )}
+                {(a.status === 'sent' || a.status === 'sending') &&
+                  a.tracked &&
+                  a.pending > 0 &&
+                  canEdit && (
+                    <Button size="sm" variant="outline" onClick={() => void run(a, 'resume')}>
+                      <Play className="mr-1 size-3.5" /> Reanudar
+                    </Button>
+                  )}
                 {a.status === 'sent' && (
                   <Button size="sm" variant="outline" asChild>
                     <Link href={`/admin/email-log?announcementId=${a.id}`}>
@@ -593,7 +692,7 @@ function History({ onEdit }: { onEdit: (a: PlatformAnnouncementDto) => void }) {
                     <RotateCw className="mr-1 size-3.5" /> Reenviar a los fallidos
                   </Button>
                 )}
-                {canEdit && (
+                {canEdit && origin === 'campaign' && (
                   <Button size="sm" variant="outline" onClick={() => void run(a, 'duplicate')}>
                     <Copy className="mr-1 size-3.5" /> Duplicar
                   </Button>
@@ -614,6 +713,10 @@ function History({ onEdit }: { onEdit: (a: PlatformAnnouncementDto) => void }) {
           ))}
         </ul>
       )}
+      <AnnouncementRecipientsSheet
+        announcement={recipientsOf}
+        onOpenChange={(open) => !open && setRecipientsOf(null)}
+      />
       {history.hasNextPage && (
         <div className="flex justify-center">
           <Button

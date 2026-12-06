@@ -6,7 +6,14 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import {
+  ANNOUNCEMENT_RECIPIENT_FILTERS,
+  announcementRecipientStateLabel,
+  formatSpainDateTime,
+  type AnnouncementRecipientFilter,
+} from '@storageos/shared';
 
+import { CSV_BOM, csvCell } from '../../common/csv';
 import { insensitiveContains } from '../../common/insensitive-match';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -17,9 +24,15 @@ import { SuperAdminAuditService } from './super-admin-audit.service';
 import type { Prisma } from '@storageos/database';
 import type {
   AdminBroadcastResultDto,
+  AnnouncementAudienceDto,
   AnnouncementPreviewDto,
   AnnouncementPreviewInput,
+  AnnouncementRecipientDto,
+  AnnouncementRecipientsPageDto,
   AnnouncementSegment,
+  AnnouncementTestSendInput,
+  AnnouncementTestSendResultDto,
+  PlatformAnnouncementOrigin,
   PlatformAnnouncementDto,
   PlatformAnnouncementPageDto,
   PlatformAnnouncementStatus,
@@ -60,6 +73,35 @@ const EMPTY_STATS: AnnouncementStats = {
 };
 
 const STATUSES = ['draft', 'scheduled', 'sending', 'sent', 'cancelled'];
+const ORIGINS = ['campaign', 'direct'];
+const RECIPIENTS_PAGE_SIZE = 50;
+const RECIPIENTS_CSV_MAX = 20_000;
+
+/** Condición de cada filtro de la lista de destinatarios (las mismas reglas que las cifras). */
+function recipientFilterWhere(
+  filter: AnnouncementRecipientFilter,
+): Prisma.PlatformAnnouncementRecipientWhereInput {
+  switch (filter) {
+    case 'pending':
+      return { status: 'pending' };
+    case 'sent':
+      return { status: 'sent' };
+    case 'delivered':
+      return { status: 'sent', delivery: { in: ['delivered', 'complained'] } };
+    case 'bounced':
+      return { status: 'sent', delivery: 'bounced' };
+    case 'complained':
+      return { status: 'sent', delivery: 'complained' };
+    case 'failed':
+      return { OR: [{ status: 'failed' }, { status: 'sent', delivery: 'failed' }] };
+    case 'opted_out':
+      return { status: 'skipped', reason: 'opted_out' };
+    case 'blocked':
+      return { status: 'skipped', reason: 'blocked' };
+    default:
+      return {};
+  }
+}
 /** Un «Enviando» sin terminar pasado este tiempo se reanuda solo. */
 const STUCK_SENDING_MS = 15 * 60_000;
 const PAGE_SIZE = 30;
@@ -85,9 +127,17 @@ export class PlatformAnnouncementsService {
       cursor?: string | undefined;
       search?: string | undefined;
       status?: string | undefined;
+      /** campaign (Anuncios) o direct (mensajes uno a uno); sin él, todos. */
+      origin?: string | undefined;
     } = {},
   ): Promise<PlatformAnnouncementPageDto> {
     const where: Prisma.PlatformAnnouncementWhereInput = {};
+    if (q.origin) {
+      if (!ORIGINS.includes(q.origin)) {
+        throw new BadRequestException({ code: 'invalid_origin', message: 'Origen no válido' });
+      }
+      where.origin = q.origin;
+    }
     const search = q.search?.trim();
     if (search) where.subject = insensitiveContains(search.slice(0, 100));
     if (q.status) {
@@ -175,26 +225,293 @@ export class PlatformAnnouncementsService {
     return this.toDto(copy);
   }
 
-  /** Cuántos tenants y correos alcanzaría (sin enviar). */
+  /** Cuántos tenants y correos alcanzaría (sin enviar) y cuántos se quedan fuera y por qué. */
   async preview(input: AnnouncementPreviewInput): Promise<AnnouncementPreviewDto> {
-    const tenants = await this.segments.tenantsFor(input.segment, {
-      commercial: input.commercial,
-    });
-    const recipients = await this.segments.markBlocked(
-      await this.segments.recipientsFor(tenants, input.commercial),
-    );
-    const sendable = recipients.filter((r) => !r.optedOut && !r.blocked);
-    const reached = new Set(sendable.map((r) => r.tenantId));
+    const audience = await this.describeAudience(input);
+    const reached = new Set(audience.recipients.map((r) => r.tenantId));
+    const count = (reason: string) => audience.excluded.filter((e) => e.reason === reason).length;
     return {
       tenants: reached.size,
-      recipients: sendable.length,
-      optedOut: recipients.filter((r) => r.optedOut).length,
-      blocked: recipients.filter((r) => !r.optedOut && r.blocked).length,
-      sample: tenants
-        .filter((t) => reached.has(t.id))
-        .slice(0, 10)
-        .map((t) => t.name),
+      recipients: audience.recipients.length,
+      optedOut: count('opted_out'),
+      blocked: count('blocked'),
+      demo: count('demo'),
+      exempt: count('exempt'),
+      notActivated: count('not_activated'),
+      noRecipient: count('no_recipient'),
+      sample: [
+        ...new Map(audience.recipients.map((r) => [r.tenantId, r.tenantName])).values(),
+      ].slice(0, 10),
     };
+  }
+
+  /**
+   * «Ver a quién»: la lista completa del público antes de enviar, con quien no
+   * lo recibiría y por qué (de baja, bloqueado, sin activar, demo, exenta).
+   * Las mismas reglas que el envío.
+   */
+  async describeAudience(input: AnnouncementPreviewInput): Promise<AnnouncementAudienceDto> {
+    const { tenants, excluded } = await this.segments.resolveTenants(input.segment, {
+      commercial: input.commercial,
+    });
+    const { recipients: found, unreachable } = await this.segments.recipientsWithExclusions(
+      tenants,
+      input.commercial,
+    );
+    const recipients = await this.segments.markBlocked(found);
+    const out: AnnouncementAudienceDto = { recipients: [], excluded: [] };
+    for (const e of excluded) {
+      out.excluded.push({
+        tenantId: e.id,
+        tenantName: e.name,
+        email: null,
+        fullName: null,
+        reason: e.reason,
+        detail: null,
+      });
+    }
+    for (const u of unreachable) {
+      out.excluded.push({
+        tenantId: u.tenantId,
+        tenantName: u.tenantName,
+        email: null,
+        fullName: null,
+        reason: u.reason,
+        detail: null,
+      });
+    }
+    for (const r of recipients) {
+      if (r.optedOut || r.blocked) {
+        out.excluded.push({
+          tenantId: r.tenantId,
+          tenantName: r.tenantName,
+          email: r.email,
+          fullName: r.fullName,
+          reason: r.optedOut ? 'opted_out' : 'blocked',
+          detail: r.optedOut ? null : (r.blocked ?? null),
+        });
+      } else {
+        out.recipients.push({
+          tenantId: r.tenantId,
+          tenantName: r.tenantName,
+          email: r.email,
+          fullName: r.fullName,
+        });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * «Enviarme una prueba»: el correo con los datos del primer destinatario real
+   * del público (o unos de ejemplo), al email del super admin que lo pide.
+   */
+  async testSend(
+    input: AnnouncementTestSendInput,
+    meta: ActionMeta,
+  ): Promise<AnnouncementTestSendResultDto> {
+    const me = await this.admin.superAdmin.findUnique({
+      where: { id: meta.superAdminId },
+      select: { email: true, fullName: true },
+    });
+    if (!me) {
+      throw new NotFoundException({
+        code: 'super_admin_not_found',
+        message: 'No se encuentra tu cuenta',
+      });
+    }
+    let sample: { tenantName: string; fullName: string | null } | null = null;
+    if (input.segment) {
+      const audience = await this.describeAudience({
+        segment: input.segment,
+        commercial: input.commercial,
+      });
+      const first = audience.recipients[0];
+      if (first) sample = { tenantName: first.tenantName, fullName: first.fullName };
+    }
+    const res = await this.comms.sendAnnouncementTest({
+      to: me.email,
+      subject: input.subject,
+      body: input.body,
+      commercial: input.commercial,
+      sample: sample ?? { tenantName: 'Trasteros Ejemplo', fullName: me.fullName },
+    });
+    if (res.suppressed) {
+      throw new ConflictException({
+        code: 'test_address_blocked',
+        message: `Tu dirección está bloqueada para los envíos (${res.suppressed}). Revísala en «Correos enviados».`,
+      });
+    }
+    await this.audit.record({
+      superAdminId: meta.superAdminId || null,
+      action: 'admin.announcement.test_sent',
+      targetType: 'platform',
+      targetId: null,
+      targetTenantId: null,
+      changes: { subject: input.subject, to: me.email },
+      ipAddress: meta.ipAddress ?? null,
+      userAgent: meta.userAgent ?? null,
+    });
+    return { to: me.email, tenantName: sample?.tenantName ?? null };
+  }
+
+  /** Destinatarios de un anuncio, por páginas, con filtro, búsqueda y el recuento de cada filtro. */
+  async recipients(
+    id: string,
+    q: { filter?: string; search?: string; cursor?: string } = {},
+  ): Promise<AnnouncementRecipientsPageDto> {
+    await this.findOrThrow(id);
+    const where = this.recipientsWhere(id, q);
+    const rows = await this.admin.platformAnnouncementRecipient.findMany({
+      where,
+      orderBy: [{ tenantName: 'asc' }, { email: 'asc' }, { id: 'asc' }],
+      take: RECIPIENTS_PAGE_SIZE + 1,
+      ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
+    });
+    const page = rows.slice(0, RECIPIENTS_PAGE_SIZE);
+    return {
+      items: page.map((r) => this.recipientDto(r)),
+      nextCursor: rows.length > RECIPIENTS_PAGE_SIZE ? (page[page.length - 1]?.id ?? null) : null,
+      counts: await this.recipientCounts(id, q.search),
+    };
+  }
+
+  /** CSV de los destinatarios (con el filtro y la búsqueda de la pantalla). */
+  async recipientsCsv(id: string, q: { filter?: string; search?: string } = {}): Promise<string> {
+    await this.findOrThrow(id);
+    const rows = await this.admin.platformAnnouncementRecipient.findMany({
+      where: this.recipientsWhere(id, q),
+      orderBy: [{ tenantName: 'asc' }, { email: 'asc' }, { id: 'asc' }],
+      take: RECIPIENTS_CSV_MAX,
+    });
+    const header = ['Tenant', 'Nombre', 'Email', 'Estado', 'Motivo', 'Enviado', 'Envíos'];
+    const lines = rows.map((r) =>
+      [
+        csvCell(r.tenantName),
+        csvCell(r.fullName),
+        csvCell(r.email),
+        csvCell(announcementRecipientStateLabel(r)),
+        csvCell(r.reason && r.reason !== 'opted_out' && r.reason !== 'blocked' ? r.reason : null),
+        csvCell(r.sentAt ? formatSpainDateTime(r.sentAt) : null),
+        csvCell(r.round + 1),
+      ].join(';'),
+    );
+    return `${CSV_BOM}${[header.join(';'), ...lines].join('\r\n')}\r\n`;
+  }
+
+  private recipientsWhere(
+    id: string,
+    q: { filter?: string; search?: string },
+  ): Prisma.PlatformAnnouncementRecipientWhereInput {
+    const filter = (q.filter ?? 'all') as AnnouncementRecipientFilter;
+    if (!ANNOUNCEMENT_RECIPIENT_FILTERS.includes(filter)) {
+      throw new BadRequestException({ code: 'invalid_filter', message: 'Filtro no válido' });
+    }
+    return {
+      announcementId: id,
+      ...recipientFilterWhere(filter),
+      ...this.recipientSearch(q.search),
+    };
+  }
+
+  private recipientSearch(search?: string): Prisma.PlatformAnnouncementRecipientWhereInput {
+    const text = search?.trim().slice(0, 100);
+    if (!text) return {};
+    return {
+      AND: [
+        {
+          OR: [
+            { email: insensitiveContains(text) },
+            { tenantName: insensitiveContains(text) },
+            { fullName: insensitiveContains(text) },
+          ],
+        },
+      ],
+    };
+  }
+
+  private async recipientCounts(
+    id: string,
+    search?: string,
+  ): Promise<Record<AnnouncementRecipientFilter, number>> {
+    const groups = await this.admin.platformAnnouncementRecipient.groupBy({
+      by: ['status', 'reason', 'delivery'],
+      where: { announcementId: id, ...this.recipientSearch(search) },
+      _count: { _all: true },
+    });
+    const c = Object.fromEntries(ANNOUNCEMENT_RECIPIENT_FILTERS.map((f) => [f, 0])) as Record<
+      AnnouncementRecipientFilter,
+      number
+    >;
+    for (const g of groups) {
+      const n = g._count._all;
+      c.all += n;
+      if (g.status === 'pending') c.pending += n;
+      else if (g.status === 'failed') c.failed += n;
+      else if (g.status === 'skipped' && g.reason === 'opted_out') c.opted_out += n;
+      else if (g.status === 'skipped' && g.reason === 'blocked') c.blocked += n;
+      else if (g.status === 'sent') {
+        c.sent += n;
+        if (g.delivery === 'delivered' || g.delivery === 'complained') c.delivered += n;
+        if (g.delivery === 'complained') c.complained += n;
+        else if (g.delivery === 'bounced') c.bounced += n;
+        else if (g.delivery === 'failed') c.failed += n;
+      }
+    }
+    return c;
+  }
+
+  private recipientDto(
+    r: Prisma.PlatformAnnouncementRecipientGetPayload<object>,
+  ): AnnouncementRecipientDto {
+    return {
+      id: r.id,
+      tenantId: r.tenantId,
+      tenantName: r.tenantName,
+      userId: r.userId,
+      fullName: r.fullName,
+      email: r.email,
+      status: r.status as AnnouncementRecipientDto['status'],
+      reason: r.reason,
+      delivery: r.delivery,
+      round: r.round,
+      sentAt: r.sentAt?.toISOString() ?? null,
+      emailLogId: r.emailLogId,
+      updatedAt: r.updatedAt.toISOString(),
+    };
+  }
+
+  /**
+   * «Reanudar»: vuelve a encolar solo a los pendientes cuyo correo no ha salido
+   * (la cola se vació, el worker se cayó). Además de la reanudación automática
+   * de los que se quedan en «Enviando».
+   */
+  async resume(id: string, meta: ActionMeta): Promise<AdminBroadcastResultDto> {
+    const row = await this.findOrThrow(id);
+    if (!row.recipientsResolvedAt || (row.status !== 'sent' && row.status !== 'sending')) {
+      throw new BadRequestException({
+        code: 'announcement_not_resumable',
+        message: 'Solo se reanuda un anuncio que ya ha empezado a enviarse.',
+      });
+    }
+    const pending = await this.admin.platformAnnouncementRecipient.count({
+      where: { announcementId: id, status: 'pending' },
+    });
+    if (pending === 0) {
+      throw new ConflictException({
+        code: 'announcement_nothing_pending',
+        message: 'No queda nadie pendiente: ya ha salido a todos.',
+      });
+    }
+    const res = await this.comms.resumePending(id, meta);
+    if (res.recipients === 0) {
+      throw new ConflictException({
+        code: 'announcement_recently_queued',
+        message:
+          'Los pendientes se acaban de encolar o se están enviando ahora. Espera unos minutos antes de reanudar.',
+      });
+    }
+    return res;
   }
 
   /** Enviar ya (sin fecha) o programarlo. */
@@ -546,6 +863,7 @@ export class PlatformAnnouncementsService {
       ...s,
       tracked: !!r.recipientsResolvedAt,
       lastError: r.lastError,
+      origin: (r.origin as PlatformAnnouncementOrigin) ?? 'campaign',
       createdByName: r.createdBy?.fullName ?? null,
       scheduledByName: r.scheduledBy?.fullName ?? null,
       createdAt: r.createdAt.toISOString(),

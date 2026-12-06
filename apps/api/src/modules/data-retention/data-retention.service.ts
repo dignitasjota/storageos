@@ -126,6 +126,45 @@ export class DataRetentionService {
     return removed;
   }
 
+  /**
+   * Adjuntos del correo directo del super admin a un tenant
+   * (`<tenant>/platform-messages/…`) que se subieron y nunca se enviaron (se
+   * cerró el diálogo o el envío falló): pasado un día, fuera.
+   */
+  async cleanupOrphanPlatformMessageFiles(now = new Date()): Promise<number> {
+    const before = new Date(now.getTime() - ORPHAN_ATTACHMENT_HOURS * 3_600_000);
+    const tenants = await this.admin.tenant.findMany({ select: { id: true } });
+    let removed = 0;
+    for (const { id: tenantId } of tenants) {
+      const keys = await this.files.listOlderThan(
+        'uploads',
+        `${tenantId}/platform-messages/`,
+        before,
+      );
+      if (keys.length === 0) continue;
+      const messages = await this.admin.tenantPlatformMessage.findMany({
+        where: { tenantId, NOT: { attachments: { equals: [] } } },
+        select: { attachments: true },
+      });
+      const used = new Set(
+        messages.flatMap((m) =>
+          Array.isArray(m.attachments)
+            ? (m.attachments as { key?: unknown }[])
+                .map((f) => (typeof f?.key === 'string' ? f.key : null))
+                .filter((k): k is string => !!k)
+            : [],
+        ),
+      );
+      const orphans = keys.filter((k) => !used.has(k));
+      await this.files.deleteObjects('uploads', orphans);
+      removed += orphans.length;
+    }
+    if (removed > 0) {
+      this.logger.log(`[retention] adjuntos del correo directo sin enviar borrados: ${removed}`);
+    }
+    return removed;
+  }
+
   async cleanupExpiredFiles(): Promise<{ reports: number; exports: number; accountant: number }> {
     const now = new Date();
     const expired = await this.admin.reportRun.findMany({
