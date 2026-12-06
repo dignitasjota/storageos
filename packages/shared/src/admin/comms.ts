@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
-import { PLATFORM_BANNER_AUDIENCE_STATES } from './banners';
+import {
+  PLATFORM_BANNER_AUDIENCE_STATES,
+  type PlatformBannerAudienceState,
+  type PlatformBannerSource,
+} from './banners';
 
 /**
  * Comunicación del panel admin con los tenants: anuncios con historial,
@@ -161,6 +165,31 @@ export function fillAdminMessageVariables(
 
 export const PlatformBannerLevelEnum = z.enum(['info', 'warning', 'critical']);
 
+/** Público de un banner: planes (vacío = todos) y situación del tenant. */
+const bannerAudienceFields = {
+  plans: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
+  /** Situación del tenant (vacío = todos salvo los dados de baja). */
+  statuses: z
+    .array(z.enum(PLATFORM_BANNER_AUDIENCE_STATES))
+    .max(PLATFORM_BANNER_AUDIENCE_STATES.length)
+    .default([]),
+};
+
+/** «Lo verán N tenants»: a cuántos llega un público antes de guardarlo. */
+export const PlatformBannerReachSchema = z.object(bannerAudienceFields);
+export type PlatformBannerReachInput = z.infer<typeof PlatformBannerReachSchema>;
+
+export interface PlatformBannerReachDto {
+  /** Tenants a los que les toca ahora (sin la cuenta de demostración). */
+  tenants: number;
+  /** Usuarios activos de esos tenants: cada uno lo ve en su panel. */
+  users: number;
+  /** Cuántos de esos tenants hay en cada situación. */
+  byState: Record<PlatformBannerAudienceState, number>;
+  /** Cuentas de demostración que cumplen el público pero no ven banners. */
+  demoExcluded: number;
+}
+
 export const UpsertPlatformBannerSchema = z
   .object({
     message: z.string().trim().min(3).max(500),
@@ -178,12 +207,7 @@ export const UpsertPlatformBannerSchema = z
       .nullable()
       .default(null),
     linkLabel: z.string().trim().max(40).nullable().default(null),
-    plans: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
-    /** Situación del tenant (vacío = todos salvo los dados de baja). */
-    statuses: z
-      .array(z.enum(PLATFORM_BANNER_AUDIENCE_STATES))
-      .max(PLATFORM_BANNER_AUDIENCE_STATES.length)
-      .default([]),
+    ...bannerAudienceFields,
     priority: z.number().int().min(0).max(100).default(0),
     /** Volver a enseñarlo a quien ya lo cerró aunque no cambie el texto. */
     showAgain: z.boolean().default(false),
@@ -219,8 +243,25 @@ export interface AdminPlatformBannerDto {
   unknownPlans: string[];
   /** Usuarios que lo han cerrado después del último cambio de texto. */
   dismissedCount: number;
+  /** Lo crea el super admin o sale solo de «Estado del servicio». */
+  source: PlatformBannerSource;
+  /** Incidencia de «Estado del servicio» que lo creó. */
+  serviceIncidentId: string | null;
+  /** Cifras desde el último cambio del texto (únicos por usuario). */
+  stats: PlatformBannerStatsDto;
   updatedAt: string;
   contentUpdatedAt: string;
+}
+
+export interface PlatformBannerStatsDto {
+  /** Usuarios que lo han visto. */
+  seenUsers: number;
+  /** Tenants de esos usuarios. */
+  seenTenants: number;
+  /** Usuarios que han pulsado su enlace. */
+  clickedUsers: number;
+  /** Veces que se ha pulsado el enlace. */
+  clicks: number;
 }
 
 // ── Correos enviados ────────────────────────────────────────────────────────

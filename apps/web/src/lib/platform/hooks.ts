@@ -4,7 +4,9 @@ import { apiFetch } from '../auth/api';
 
 import type { PendingLegalVersionDto, PlatformBannerListDto } from '@storageos/shared';
 
-const bannersKey = ['platform-banners'] as const;
+/** Lo invalida también el canal en vivo cuando cambia un banner. */
+export const PLATFORM_BANNERS_KEY = ['platform-banners'] as const;
+const bannersKey = PLATFORM_BANNERS_KEY;
 
 /**
  * Banners de la plataforma que le tocan al usuario, en orden y sin los que ya
@@ -32,6 +34,28 @@ export function useDismissPlatformBanner() {
       apiFetch<null>(`/platform-banner/${id}/dismiss`, { method: 'POST' }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: bannersKey }),
   });
+}
+
+// Versiones de banner ya anotadas como vistas en esta visita (una llamada por versión).
+const reportedSeen = new Set<string>();
+
+/**
+ * Anota que el usuario ha visto el banner (cifras del panel admin): una vez por
+ * versión del texto y por visita. En una sesión de soporte el servidor no lo
+ * cuenta.
+ */
+export function reportBannerSeen(id: string, version: string): void {
+  const key = `${id}:${version}`;
+  if (reportedSeen.has(key)) return;
+  reportedSeen.add(key);
+  apiFetch<null>(`/platform-banner/${id}/seen`, { method: 'POST' }).catch(() =>
+    reportedSeen.delete(key),
+  );
+}
+
+/** Anota que el usuario ha pulsado el enlace del banner (sin esperar respuesta). */
+export function reportBannerClick(id: string): void {
+  apiFetch<null>(`/platform-banner/${id}/click`, { method: 'POST' }).catch(() => undefined);
 }
 
 /** Textos legales de TrasterOS que el negocio tiene que aceptar. */

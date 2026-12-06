@@ -8,7 +8,9 @@ import {
   bannerAudienceCovers,
   bannerContentChanged,
   bannerMatchesTenant,
+  bannerReachByState,
   comparePlatformBanners,
+  serviceStatusBanner,
   DEMO_TENANT_TAG,
   type PlatformBannerAudienceState,
   DEFAULT_LEGAL_DOCUMENTS,
@@ -38,6 +40,7 @@ import {
 } from '../../common/super-admin-notifications';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
+import { realtimeChannels, RealtimeService } from '../realtime/realtime.service';
 
 import type {
   LegalDocumentDto,
@@ -48,6 +51,9 @@ import type {
   PlatformHomeTextsInput,
   SaveLegalDocumentInput,
   PlatformBannerDto,
+  PlatformBannerReachDto,
+  PlatformBannerReachInput,
+  PlatformBannerStatsDto,
   PlatformFounderOfferDto,
   PlatformLogoUploadDto,
   PlatformWebsiteDto,
@@ -68,6 +74,7 @@ export class PlatformService {
     private readonly files: FilesService,
     private readonly events: EventEmitter2,
     private readonly crypto: CryptoService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   // ---- web de TrasterOS: logo ----
@@ -340,6 +347,7 @@ export class PlatformService {
        WHERE d."dismissed_at" >= b."content_updated_at"
        GROUP BY d."banner_id"`;
     const dismissedBy = new Map(dismissed.map((d) => [d.banner_id, Number(d.n)]));
+    const statsBy = await this.bannerStats();
     const live = sorted.filter((r) => bannerState(r, now) === 'live');
     return sorted.map((r) => {
       const state = bannerState(r, now);
@@ -356,8 +364,71 @@ export class PlatformService {
           : null,
         unknownPlans: r.plans.filter((p) => !known.has(p)),
         dismissedCount: dismissedBy.get(r.id) ?? 0,
+        stats: statsBy.get(r.id) ?? EMPTY_BANNER_STATS,
       });
     });
+  }
+
+  /**
+   * Cifras de cada banner desde el último cambio de su texto, únicas por
+   * usuario: quién lo ha visto (y de cuántos tenants) y quién ha pulsado su
+   * enlace.
+   */
+  private async bannerStats(): Promise<Map<string, PlatformBannerStatsDto>> {
+    const rows = await this.admin.$queryRaw<
+      { banner_id: string; seen: bigint; tenants: bigint; clicked: bigint; clicks: bigint }[]
+    >`
+      SELECT v."banner_id",
+             COUNT(*) FILTER (WHERE v."last_seen_at" >= b."content_updated_at")::bigint AS seen,
+             COUNT(DISTINCT v."tenant_id")
+               FILTER (WHERE v."last_seen_at" >= b."content_updated_at")::bigint AS tenants,
+             COUNT(*) FILTER (WHERE v."last_clicked_at" >= b."content_updated_at")::bigint AS clicked,
+             COALESCE(SUM(v."clicks") FILTER (WHERE v."last_clicked_at" >= b."content_updated_at"), 0)::bigint AS clicks
+        FROM "platform_banner_views" v
+        JOIN "platform_banners" b ON b."id" = v."banner_id"
+       GROUP BY v."banner_id"`;
+    return new Map(
+      rows.map((r) => [
+        r.banner_id,
+        {
+          seenUsers: Number(r.seen),
+          seenTenants: Number(r.tenants),
+          clickedUsers: Number(r.clicked),
+          clicks: Number(r.clicks),
+        },
+      ]),
+    );
+  }
+
+  /**
+   * «Lo verán N tenants»: a cuántos tenants (y usuarios activos) llega un
+   * público antes de guardarlo, por situación y sin la cuenta de demostración.
+   */
+  async bannerReach(input: PlatformBannerReachInput): Promise<PlatformBannerReachDto> {
+    const rows = await this.admin.tenant.findMany({
+      where: { deletedAt: null },
+      select: {
+        id: true,
+        status: true,
+        tags: true,
+        subscription: { select: { status: true, plan: { select: { slug: true } } } },
+      },
+    });
+    const audience = { plans: input.plans, statuses: input.statuses };
+    const matched = rows.filter((t) => bannerMatchesTenant(audience, toAudienceTenant(t)));
+    const reach = bannerReachByState(audience, rows.map(toAudienceTenant));
+    const users =
+      matched.length === 0
+        ? 0
+        : await this.admin.user.count({
+            where: { tenantId: { in: matched.map((t) => t.id) }, isActive: true },
+          });
+    return { ...reach, users };
+  }
+
+  /** Avisa en vivo a los paneles abiertos de que algo cambió en los banners. */
+  signalBanners(): void {
+    void this.realtime.publish(realtimeChannels.platform, { type: 'platform_banner' });
   }
 
   /** Plan y situación de cada tenant vivo (sin los anonimizados). */
@@ -378,6 +449,7 @@ export class PlatformService {
   async createBanner(input: UpsertPlatformBannerInput): Promise<AdminPlatformBannerDto> {
     await this.assertPlans(input.plans, []);
     const row = await this.admin.platformBanner.create({ data: bannerData(input) });
+    this.signalBanners();
     return this.adminBanner(row.id);
   }
 
@@ -389,6 +461,13 @@ export class PlatformService {
     if (!before) {
       throw new NotFoundException({ code: 'banner_not_found', message: 'Banner no encontrado' });
     }
+    if (before.source === 'service_status') {
+      throw new BadRequestException({
+        code: 'banner_managed_by_service_status',
+        message:
+          'Este banner sale solo de «Estado del servicio»: cambia allí el mensaje o vuelve a «todo funciona» para quitarlo.',
+      });
+    }
     // Un plan que ya no existe se puede conservar (o quitar), pero no añadir.
     await this.assertPlans(input.plans, before.plans);
     const data = bannerData(input);
@@ -399,6 +478,7 @@ export class PlatformService {
       where: { id },
       data: { ...data, ...(reshow ? { contentUpdatedAt: new Date() } : {}) },
     });
+    this.signalBanners();
     return this.adminBanner(id);
   }
 
@@ -406,6 +486,7 @@ export class PlatformService {
   async deleteBanner(id: string): Promise<AdminPlatformBannerDto> {
     const dto = await this.adminBanner(id);
     await this.admin.platformBanner.delete({ where: { id } });
+    this.signalBanners();
     return dto;
   }
 
@@ -516,6 +597,132 @@ export class PlatformService {
       create: { bannerId: args.bannerId, userId: args.userId, tenantId: args.tenantId },
       update: { dismissedAt: new Date() },
     });
+  }
+
+  /**
+   * ¿Le toca ahora este banner al tenant? Solo así cuentan su vista y sus
+   * clics (una llamada a mano con otro id no altera las cifras).
+   */
+  private async bannerShownTo(tenantId: string, bannerId: string, now = new Date()) {
+    const [banner, tenant] = await Promise.all([
+      this.admin.platformBanner.findUnique({ where: { id: bannerId } }),
+      this.admin.tenant.findUnique({
+        where: { id: tenantId },
+        select: {
+          status: true,
+          tags: true,
+          deletedAt: true,
+          subscription: { select: { status: true, plan: { select: { slug: true } } } },
+        },
+      }),
+    ]);
+    if (!banner) {
+      throw new NotFoundException({ code: 'banner_not_found', message: 'Banner no encontrado' });
+    }
+    if (!tenant || tenant.deletedAt) return false;
+    return (
+      bannerState(banner, now) === 'live' && bannerMatchesTenant(banner, toAudienceTenant(tenant))
+    );
+  }
+
+  /** El usuario ha visto el banner (una fila por banner y usuario). */
+  async recordBannerSeen(args: {
+    tenantId: string;
+    userId: string;
+    bannerId: string;
+  }): Promise<void> {
+    if (!(await this.bannerShownTo(args.tenantId, args.bannerId))) return;
+    await this.admin.$executeRaw`
+      INSERT INTO "platform_banner_views" ("banner_id", "user_id", "tenant_id")
+      VALUES (${args.bannerId}::uuid, ${args.userId}::uuid, ${args.tenantId}::uuid)
+      ON CONFLICT ("banner_id", "user_id") DO UPDATE SET "last_seen_at" = now()`;
+  }
+
+  /**
+   * El usuario ha pulsado el enlace del banner. El número de clics vuelve a
+   * empezar con el primer clic tras un cambio del texto, como los cierres.
+   */
+  async recordBannerClick(args: {
+    tenantId: string;
+    userId: string;
+    bannerId: string;
+  }): Promise<void> {
+    if (!(await this.bannerShownTo(args.tenantId, args.bannerId))) return;
+    await this.admin.$executeRaw`
+      INSERT INTO "platform_banner_views"
+        ("banner_id", "user_id", "tenant_id", "first_clicked_at", "last_clicked_at", "clicks")
+      VALUES (${args.bannerId}::uuid, ${args.userId}::uuid, ${args.tenantId}::uuid, now(), now(), 1)
+      ON CONFLICT ("banner_id", "user_id") DO UPDATE SET
+        "last_seen_at" = now(),
+        "first_clicked_at" = COALESCE("platform_banner_views"."first_clicked_at", now()),
+        "clicks" = CASE
+          WHEN "platform_banner_views"."last_clicked_at" IS NULL
+            OR "platform_banner_views"."last_clicked_at" < (
+              SELECT b."content_updated_at" FROM "platform_banners" b
+               WHERE b."id" = ${args.bannerId}::uuid)
+          THEN 1
+          ELSE "platform_banner_views"."clicks" + 1
+        END,
+        "last_clicked_at" = now()`;
+  }
+
+  // ---- banner automático de «Estado del servicio» ----
+
+  /**
+   * Pone, cambia o retira el banner de una incidencia dentro de la
+   * transacción que publica el estado. Con «degradado» o «incidencia» (y el
+   * banner pedido) sale a todos los tenants con el nivel según la gravedad;
+   * al volver a «todo funciona», o si se pide sin banner, termina ahora. Uno
+   * por incidencia (índice único): dos publicaciones a la vez no crean dos.
+   * Devuelve si ha cambiado algo, para avisar en vivo tras la transacción.
+   */
+  async syncServiceStatusBanner(
+    tx: Prisma.TransactionClient,
+    args: {
+      incidentId: string | null;
+      status: 'ok' | 'degraded' | 'incident';
+      message: string | null;
+      showBanner: boolean;
+      now?: Date;
+    },
+  ): Promise<boolean> {
+    const now = args.now ?? new Date();
+    if (!args.incidentId) return false;
+    const existing = await tx.platformBanner.findUnique({
+      where: { serviceIncidentId: args.incidentId },
+    });
+    if (args.status === 'ok' || !args.showBanner) {
+      if (!existing || (existing.endsAt && existing.endsAt <= now)) return false;
+      await tx.platformBanner.update({ where: { id: existing.id }, data: { endsAt: now } });
+      return true;
+    }
+    const fields = serviceStatusBanner(args.status, args.message);
+    const data = {
+      ...fields,
+      enabled: true,
+      startsAt: null,
+      endsAt: null,
+    };
+    if (!existing) {
+      await tx.platformBanner.upsert({
+        where: { serviceIncidentId: args.incidentId },
+        create: {
+          ...data,
+          source: 'service_status',
+          serviceIncidentId: args.incidentId,
+          contentUpdatedAt: now,
+        },
+        update: {},
+      });
+      return true;
+    }
+    const reshow =
+      bannerContentChanged(existing, data) || (existing.endsAt != null && existing.endsAt <= now);
+    await tx.platformBanner.update({
+      where: { id: existing.id },
+      data: { ...data, ...(reshow ? { contentUpdatedAt: now } : {}) },
+    });
+    return true;
   }
 
   // ---- oferta fundador de la web de TrasterOS ----
@@ -811,6 +1018,15 @@ type BannerRow = {
   priority: number;
   updatedAt: Date;
   contentUpdatedAt: Date;
+  source: string;
+  serviceIncidentId: string | null;
+};
+
+const EMPTY_BANNER_STATS: PlatformBannerStatsDto = {
+  seenUsers: 0,
+  seenTenants: 0,
+  clickedUsers: 0,
+  clicks: 0,
 };
 
 /** Un aviso crítico no se puede cerrar. */
@@ -871,7 +1087,10 @@ function toBannerDto(row: BannerRow): PlatformBannerDto {
 function toAdminBannerDto(
   row: BannerRow,
   now: Date,
-  extra: Pick<AdminPlatformBannerDto, 'reach' | 'shadowedBy' | 'unknownPlans' | 'dismissedCount'>,
+  extra: Pick<
+    AdminPlatformBannerDto,
+    'reach' | 'shadowedBy' | 'unknownPlans' | 'dismissedCount' | 'stats'
+  >,
 ): AdminPlatformBannerDto {
   const level = row.level as AdminPlatformBannerDto['level'];
   const state = bannerState(row, now);
@@ -891,6 +1110,8 @@ function toAdminBannerDto(
     live: state === 'live',
     state,
     ...extra,
+    source: row.source === 'service_status' ? 'service_status' : 'manual',
+    serviceIncidentId: row.serviceIncidentId,
     updatedAt: row.updatedAt.toISOString(),
     contentUpdatedAt: row.contentUpdatedAt.toISOString(),
   };

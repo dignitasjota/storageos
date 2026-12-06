@@ -4,7 +4,10 @@ import {
   bannerAudienceCovers,
   bannerContentChanged,
   bannerMatchesTenant,
+  bannerReachByState,
   comparePlatformBanners,
+  PLATFORM_BANNER_AUDIENCE_STATES,
+  serviceStatusBanner,
 } from './banners';
 import { UpsertPlatformBannerSchema } from './comms';
 
@@ -104,5 +107,58 @@ describe('UpsertPlatformBannerSchema', () => {
     expect(
       UpsertPlatformBannerSchema.safeParse({ message: 'Hola hola', statuses: ['otro'] }).success,
     ).toBe(false);
+  });
+});
+
+describe('serviceStatusBanner', () => {
+  it('una incidencia es crítica, no se cierra y llega a todas las situaciones', () => {
+    const b = serviceStatusBanner('incident', '  Los cobros con tarjeta fallan.  ');
+    expect(b.message).toBe('Incidencia: Los cobros con tarjeta fallan.');
+    expect(b.level).toBe('critical');
+    expect(b.dismissible).toBe(false);
+    expect(b.linkUrl).toBe('/support');
+    expect(b.plans).toEqual([]);
+    expect([...b.statuses].sort()).toEqual([...PLATFORM_BANNER_AUDIENCE_STATES].sort());
+    expect(b.priority).toBe(100);
+  });
+
+  it('el funcionamiento degradado es un aviso que se puede cerrar', () => {
+    const b = serviceStatusBanner('degraded', null);
+    expect(b.level).toBe('warning');
+    expect(b.dismissible).toBe(true);
+    expect(b.message).toBe('Funcionamiento degradado. Estamos en ello.');
+  });
+
+  it('recorta un texto largo a 500 caracteres', () => {
+    const b = serviceStatusBanner('incident', 'x'.repeat(500));
+    expect(b.message.length).toBe(500);
+    expect(b.message.endsWith('…')).toBe(true);
+  });
+});
+
+describe('bannerReachByState', () => {
+  const tenants = [
+    { plan: 'pro', state: 'active' as const },
+    { plan: 'pro', state: 'past_due' as const },
+    { plan: 'starter', state: 'trial' as const },
+    { plan: 'pro', state: 'cancelled' as const },
+    { plan: 'pro', state: 'active' as const, demo: true },
+  ];
+
+  it('cuenta por situación, sin la baja por defecto y con la demo aparte', () => {
+    const r = bannerReachByState({ plans: [], statuses: [] }, tenants);
+    expect(r.tenants).toBe(3);
+    expect(r.byState.active).toBe(1);
+    expect(r.byState.past_due).toBe(1);
+    expect(r.byState.trial).toBe(1);
+    expect(r.byState.cancelled).toBe(0);
+    expect(r.demoExcluded).toBe(1);
+  });
+
+  it('filtra por plan y situación', () => {
+    const r = bannerReachByState({ plans: ['pro'], statuses: ['active', 'cancelled'] }, tenants);
+    expect(r.tenants).toBe(2);
+    expect(r.byState.cancelled).toBe(1);
+    expect(r.demoExcluded).toBe(1);
   });
 });
