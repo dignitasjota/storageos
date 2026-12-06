@@ -35,6 +35,7 @@ const empty: AdminTodayUrgencySource = {
   overdueCrons: [],
   failedWebhooks: [],
   failedJobs: 0,
+  emailHealth: [],
 };
 
 const lead = (assignedToId: string | null) =>
@@ -49,6 +50,25 @@ const lead = (assignedToId: string | null) =>
   }) as AdminTodayUrgencySource['newLeads'][number];
 
 describe('urgentes de «Hoy»', () => {
+  it('cada aviso de la salud de los correos cuenta como urgente de operación', () => {
+    const counts = adminTodayUrgentCounts({
+      ...empty,
+      emailHealth: [
+        {
+          key: 'platform:bounce',
+          scope: 'platform',
+          label: 'Plataforma',
+          metric: 'bounce',
+          ratePct: 4,
+          thresholdPct: 3,
+          count: 4,
+          sent: 100,
+        },
+      ],
+    });
+    expect(counts).toEqual({ business: 0, ops: 1, total: 1 });
+  });
+
   it('un lead parado solo es urgente si es de alto valor', () => {
     const stale = (highValue: boolean) => ({
       id: highValue ? 'a' : 'b',

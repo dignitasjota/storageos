@@ -7739,6 +7739,12 @@ model PlatformEmailSettings {
   /// Último aviso de entrega recibido de cada proveedor (¿está conectado el webhook?).
   brevoEventsLastAt  DateTime? @map("brevo_events_last_at") @db.Timestamptz(6)
   resendEventsLastAt DateTime? @map("resend_events_last_at") @db.Timestamptz(6)
+  /// Salud de la entrega: umbrales (en %) de 30 días para el aviso de «Hoy».
+  healthBouncePct    Float    @default(3) @map("health_bounce_pct")
+  healthComplaintPct Float    @default(0.1) @map("health_complaint_pct")
+  healthFailurePct   Float    @default(5) @map("health_failure_pct")
+  /// Correos mínimos en 30 días para avisar (con menos no hay racha).
+  healthMinVolume    Int      @default(50) @map("health_min_volume")
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 

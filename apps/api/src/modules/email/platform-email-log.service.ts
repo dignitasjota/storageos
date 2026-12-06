@@ -71,6 +71,8 @@ export interface PlatformEmailLogFilters {
   kind?: string;
   status?: string;
   announcementId?: string;
+  /** Una dirección exacta (la ficha de la dirección). */
+  recipient?: string;
   /** Días (YYYY-MM-DD) en hora de España, los dos incluidos. */
   from?: string;
   to?: string;
@@ -362,6 +364,8 @@ export class PlatformEmailLogService {
     if (f.status === 'complained') where.complainedAt = { not: null };
     else if (f.status) where.status = f.status;
     if (f.announcementId) where.announcementId = f.announcementId;
+    // Se guarda en minúsculas: igualdad exacta (sin comodines).
+    if (f.recipient) where.recipient = f.recipient.trim().toLowerCase();
     // Días en hora de España, los dos incluidos.
     if (f.from || f.to) {
       where.createdAt = {

@@ -203,14 +203,18 @@ export function useEmailBody(id: string | null) {
 export function useResendEmail() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) =>
-      adminApiFetch<{ suppressed: string | null; recipient: string; resentId: string | null }>(
-        `/admin/email-log/${id}/resend`,
-        {
-          method: 'POST',
-          json: {},
-        },
-      ),
+    // A la misma dirección o a otra (`to`: la corregida de una errata).
+    mutationFn: (args: string | { id: string; to?: string }) => {
+      const { id, to } = typeof args === 'string' ? { id: args, to: undefined } : args;
+      return adminApiFetch<{
+        suppressed: string | null;
+        recipient: string;
+        resentId: string | null;
+      }>(`/admin/email-log/${id}/resend`, {
+        method: 'POST',
+        json: to ? { to } : {},
+      });
+    },
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['admin', 'email-log'] }),
   });
 }

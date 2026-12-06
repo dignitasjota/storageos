@@ -169,6 +169,7 @@ import type {
   PlatformSendersDto,
   UnusedBrevoDomainDto,
   EmailSuppressionDto,
+  UnblockEmailAddressResultDto,
   AdminHealthSegment,
   AdminTenantHealthDto,
   AdminTenantsHealthDto,
@@ -437,6 +438,8 @@ export interface PlatformEmailLogFilters {
   kind?: string;
   status?: string;
   announcementId?: string;
+  /** Una dirección exacta (ficha de la dirección). */
+  recipient?: string;
   /** Días (YYYY-MM-DD) en hora de España, los dos incluidos. */
   from?: string;
   to?: string;
@@ -453,6 +456,7 @@ export function useAdminEmailLog(filters: PlatformEmailLogFilters) {
       if (filters.kind) qs.set('kind', filters.kind);
       if (filters.status) qs.set('status', filters.status);
       if (filters.announcementId) qs.set('announcementId', filters.announcementId);
+      if (filters.recipient) qs.set('recipient', filters.recipient);
       if (filters.from) qs.set('from', filters.from);
       if (filters.to) qs.set('to', filters.to);
       if (pageParam) qs.set('cursor', pageParam);
@@ -2305,9 +2309,13 @@ export function useRemoveEmailSuppression() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) =>
-      adminApiFetch<void>(`/admin/email-settings/suppressions/${id}`, { method: 'DELETE' }),
-    onSuccess: () =>
-      qc.invalidateQueries({ queryKey: ['admin', 'email-settings', 'suppressions'] }),
+      adminApiFetch<UnblockEmailAddressResultDto>(`/admin/email-settings/suppressions/${id}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'email-settings', 'suppressions'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'email-log'] });
+    },
   });
 }
 

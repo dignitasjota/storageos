@@ -3,6 +3,7 @@
 import {
   PLATFORM_EMAIL_KIND_INFO,
   PLATFORM_EMAIL_KINDS,
+  BREVO_UNBLOCK_LABELS,
   PLATFORM_SENDER_CATEGORIES,
   PLATFORM_SENDER_LABELS,
   PLATFORM_SENDER_PARENT,
@@ -318,8 +319,14 @@ function EmailSuppressionsCard() {
     )
       return;
     try {
-      await remove.mutateAsync(id);
-      toast.success(`${email} desbloqueada.`);
+      const res = await remove.mutateAsync(id);
+      // Un bloqueo total se quita también en Brevo: se dice qué pasó allí.
+      const global = items.find((s) => s.id === id)?.tenantId === null;
+      toast.success(
+        global
+          ? `${email} desbloqueada. ${BREVO_UNBLOCK_LABELS[res.brevo]}`
+          : `${email} desbloqueada.`,
+      );
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'Error');
     }

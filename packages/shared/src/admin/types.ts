@@ -1,5 +1,6 @@
 import type { AdminBusinessGoalsDto, AdminPeriodComparisonDto } from './business';
 import type { PlatformCouponResultsDto } from './coupon-tools';
+import type { PlatformEmailHealthAlertDto } from './email-health';
 import type {
   TenantChurnRiskLevel,
   HealthMainDragDto,
@@ -2113,6 +2114,11 @@ export interface AdminTodayDto {
   kpis: AdminTodayKpisDto;
   /** Lo que ha pasado en las últimas 48 horas. */
   activity: AdminActivityItemDto[];
+  /**
+   * Salud de la entrega de los correos: tasas de rebotes, quejas o fallos de
+   * 30 días por encima de su umbral (Correos enviados → Salud).
+   */
+  emailHealth: PlatformEmailHealthAlertDto[];
   /** Secciones que no se pudieron cargar (claves de `ADMIN_TODAY_SECTION_LABELS`). */
   failedSections: string[];
   urgentCount: number;
