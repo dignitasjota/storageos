@@ -8480,8 +8480,9 @@ model ProductUpdate {
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  createdBy SuperAdmin?             @relation("ProductUpdateAuthor", fields: [createdById], references: [id], onDelete: SetNull)
-  reactions ProductUpdateReaction[]
+  createdBy      SuperAdmin?                  @relation("ProductUpdateAuthor", fields: [createdById], references: [id], onDelete: SetNull)
+  reactions      ProductUpdateReaction[]
+  highlightViews ProductUpdateHighlightView[]
 
   @@index([publishedAt])
   @@map("product_updates")
@@ -8504,6 +8505,24 @@ model ProductUpdateReaction {
   @@unique([productUpdateId, userId])
   @@index([tenantId])
   @@map("product_update_reactions")
+}
+
+/// La novedad destacada que cada usuario ya ha visto (RLS): el aviso al entrar
+/// sale una vez por usuario, en cualquier dispositivo. `tenant_id` y `user_id`
+/// tienen su clave ajena en SQL (en cascada).
+model ProductUpdateHighlightView {
+  id              String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  productUpdateId String   @map("product_update_id") @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  seenAt          DateTime @default(now()) @map("seen_at") @db.Timestamptz(6)
+
+  productUpdate ProductUpdate @relation(fields: [productUpdateId], references: [id], onDelete: Cascade)
+
+  @@unique([productUpdateId, userId])
+  @@index([tenantId])
+  @@index([userId])
+  @@map("product_update_highlight_views")
 }
 
 /// Pruebas gratis de extras que ha tenido cada negocio (RLS). Se conservan al

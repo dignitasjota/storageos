@@ -2,7 +2,7 @@
 
 import { Sparkles } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { MarkdownView } from '@/components/public/markdown-view';
 import { Button } from '@/components/ui/button';
@@ -13,43 +13,37 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { getImpersonation } from '@/lib/auth/impersonation';
 import { PLANS_HREF, useRouteAccess } from '@/lib/navigation/route-access';
-import { useHighlightedProductUpdate, useProductUpdatesUnread } from '@/lib/product-updates/hooks';
-
-const SEEN_KEY = 'storageos.highlighted-update.seen';
-
-function readSeen(): string[] {
-  try {
-    return JSON.parse(window.localStorage.getItem(SEEN_KEY) ?? '[]') as string[];
-  } catch {
-    return [];
-  }
-}
+import {
+  useDismissHighlightedUpdate,
+  useHighlightedProductUpdate,
+  useProductUpdatesUnread,
+} from '@/lib/product-updates/hooks';
 
 /**
  * Aviso al entrar al panel con la novedad destacada reciente aún sin ver (una
- * vez por usuario y navegador). El servidor solo la da si se publicó hace pocos
- * días y después del alta del usuario o de la última vez que abrió «Novedades».
+ * vez por usuario, en cualquier dispositivo: el servidor recuerda que la
+ * cerró). El servidor solo la da si se publicó hace pocos días, después del
+ * alta del usuario o de la última vez que abrió «Novedades», y no la ha
+ * cerrado; al cerrarla sale la siguiente destacada, si queda otra.
  */
 export function HighlightedUpdateDialog() {
   const unread = useProductUpdatesUnread();
   const highlighted = useHighlightedProductUpdate((unread.data?.count ?? 0) > 0);
   const access = useRouteAccess();
-  const [seen, setSeen] = useState<string[] | null>(null);
-  useEffect(() => setSeen(readSeen()), []);
+  const dismissMutation = useDismissHighlightedUpdate();
+  // Las cerradas en esta pestaña (en una sesión de soporte el servidor no las
+  // recuerda, pero tampoco deben volver a salir mientras dura).
+  const [closed, setClosed] = useState<string[]>([]);
 
   const update =
-    seen && highlighted.data && !seen.includes(highlighted.data.id) ? highlighted.data : null;
+    highlighted.data && !closed.includes(highlighted.data.id) ? highlighted.data : null;
   if (!update) return null;
 
   const dismiss = () => {
-    const next = [...(seen ?? []), update.id].slice(-50);
-    try {
-      window.localStorage.setItem(SEEN_KEY, JSON.stringify(next));
-    } catch {
-      /* sin almacenamiento: vuelve a salir en otra visita */
-    }
-    setSeen(next);
+    setClosed((c) => [...c, update.id]);
+    if (!getImpersonation()) dismissMutation.mutate(update.id);
   };
 
   // «Probarlo» solo si puede abrir la página y su plan la incluye; si le falta

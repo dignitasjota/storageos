@@ -4,9 +4,10 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  DEMO_TENANT_TAG,
   PRODUCT_UPDATE_CATEGORY_LABELS,
-  adminMessageText,
   platformEmailShell,
+  productUpdateExcerpt,
   productUpdateTargets,
   resolveStaffEmailSettings,
   resolveUserEmailNotices,
@@ -38,10 +39,7 @@ const esc = (s: string): string =>
   s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 /** Primeras frases del texto en Markdown, sin marcas. */
-function excerpt(markdown: string, max = 220): string {
-  const plain = adminMessageText(markdown).replace(/\s+/g, ' ').trim();
-  return plain.length > max ? `${plain.slice(0, max - 1).trimEnd()}…` : plain;
-}
+const excerpt = (markdown: string): string => productUpdateExcerpt(markdown);
 
 /** Mes anterior al de `now` en hora de Madrid: clave AAAA-MM y su intervalo. */
 export function previousMonthWindow(now: Date): {
@@ -94,8 +92,15 @@ export class ProductUpdatesDigestService {
     return buildUnsubscribeToken(this.tokenKey, 'u', userId);
   }
 
-  /** Envía el resumen del mes anterior a `now` (por defecto, ahora). */
-  async sendMonthly(now = new Date()): Promise<ProductUpdatesDigestResultDto> {
+  /**
+   * Envía el resumen del mes anterior a `now` (por defecto, ahora) a quien aún
+   * no lo tenga. `batchSize` solo lo cambian las pruebas.
+   */
+  async sendMonthly(
+    now = new Date(),
+    opts: { batchSize?: number } = {},
+  ): Promise<ProductUpdatesDigestResultDto> {
+    const batchSize = opts.batchSize ?? BATCH;
     const window = previousMonthWindow(now);
     const updates = await this.admin.productUpdate.findMany({
       where: { publishedAt: { gte: window.start, lt: window.end, lte: now } },
@@ -111,22 +116,36 @@ export class ProductUpdatesDigestService {
     });
     const result: ProductUpdatesDigestResultDto = {
       month: window.key,
+      monthLabel: window.label,
       updates: updates.length,
       sent: 0,
+      skipped: 0,
     };
     if (updates.length === 0) return result;
 
-    let cursor: string | undefined;
+    // Un mismo email en varios negocios recibe un solo resumen.
+    const sentTo = new Set<string>();
+    // Se pagina por id («después del último visto») y no con cursor + skip: al
+    // reservar al último de la tanda deja de cumplir el filtro y el `skip: 1`
+    // se saltaba al siguiente (uno de cada tanda se quedaba sin resumen).
+    let lastId: string | undefined;
     for (;;) {
       const users = await this.admin.user.findMany({
         where: {
+          ...(lastId ? { id: { gt: lastId } } : {}),
           isActive: true,
           emailVerifiedAt: { not: null },
           OR: [
             { productUpdatesDigestMonth: null },
             { productUpdatesDigestMonth: { not: window.key } },
           ],
-          tenant: { deletedAt: null, status: { in: ['active', 'trial'] } },
+          // Negocios en marcha; la cuenta de demostración nunca (su propietario
+          // es el correo de quien la creó).
+          tenant: {
+            deletedAt: null,
+            status: { in: ['active', 'trial'] },
+            NOT: { tags: { has: DEMO_TENANT_TAG } },
+          },
         },
         select: {
           id: true,
@@ -142,11 +161,11 @@ export class ProductUpdatesDigestService {
           },
         },
         orderBy: { id: 'asc' },
-        take: BATCH,
-        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        take: batchSize,
       });
       if (users.length === 0) break;
-      cursor = users[users.length - 1]!.id;
+      lastId = users[users.length - 1]!.id;
+      const blocked = await this.blockedEmails(users.map((u) => u.email));
 
       for (const u of users) {
         if (!resolveUserEmailNotices(u.emailNoticePrefs, u.role)[NOTICE_KIND]) continue;
@@ -154,6 +173,11 @@ export class ProductUpdatesDigestService {
         const planSlug = u.tenant.subscription?.plan.slug ?? null;
         const mine = updates.filter((up) => productUpdateTargets(up, planSlug, u.role));
         if (mine.length === 0) continue;
+        const email = u.email.trim().toLowerCase();
+        // Dirección bloqueada (rebote permanente, queja…) u otra cuenta con el
+        // mismo email que ya lo recibe: no sale, pero se reserva el mes para que
+        // «Enviar el resumen ahora» no lo vuelva a intentar.
+        const skip = blocked.has(email) || sentTo.has(email);
         // Reserva del usuario para este mes: solo una réplica lo envía.
         const claimed = await this.admin.user.updateMany({
           where: {
@@ -166,11 +190,17 @@ export class ProductUpdatesDigestService {
           data: { productUpdatesDigestMonth: window.key },
         });
         if (claimed.count === 0) continue;
+        if (skip) {
+          result.skipped += 1;
+          continue;
+        }
+        sentTo.add(email);
         try {
           await this.emailQueue.add(JOB_EMAIL_SEND, this.render(u, mine, window.label));
           result.sent += 1;
         } catch (err) {
           // Sin encolar: se libera la reserva para el siguiente intento.
+          sentTo.delete(email);
           await this.admin.user
             .updateMany({
               where: { id: u.id, productUpdatesDigestMonth: window.key },
@@ -182,9 +212,20 @@ export class ProductUpdatesDigestService {
           );
         }
       }
-      if (users.length < BATCH) break;
+      if (users.length < batchSize) break;
     }
     return result;
+  }
+
+  /** Direcciones con bloqueo total (rebote permanente, email no válido…). */
+  private async blockedEmails(emails: string[]): Promise<Set<string>> {
+    const normalized = [...new Set(emails.map((e) => e.trim().toLowerCase()))];
+    if (normalized.length === 0) return new Set();
+    const rows = await this.admin.emailSuppression.findMany({
+      where: { tenantId: null, scope: 'all', email: { in: normalized } },
+      select: { email: true },
+    });
+    return new Set(rows.map((r) => r.email.trim().toLowerCase()));
   }
 
   private render(

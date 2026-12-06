@@ -25,6 +25,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { ApiError } from '@/lib/auth/api';
 import { useHasPermission } from '@/lib/auth/hooks';
+import { getImpersonation } from '@/lib/auth/impersonation';
 import { PLANS_HREF, useRouteAccess } from '@/lib/navigation/route-access';
 import {
   useMarkProductUpdatesSeen,
@@ -248,6 +249,9 @@ function UpdateCard({
   const react = useSetProductUpdateReaction();
   const trial = useStartAddonTrialFromUpdate();
   const canManageBilling = useHasPermission('billing:configure');
+  // En una sesión de soporte no se responde por la persona suplantada.
+  const [impersonating, setImpersonating] = useState(false);
+  useEffect(() => setImpersonating(!!getImpersonation()), []);
   const link = u.link ? access(u.link) : null;
   // La función que falta: la de la novedad o la que pide la página enlazada.
   const missing =
@@ -359,34 +363,36 @@ function UpdateCard({
             </span>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-1 border-t pt-3 text-xs text-muted-foreground">
-          <span className="mr-1">¿Te ha sido útil?</span>
-          <Button
-            size="icon"
-            variant={u.myReaction === 'up' ? 'secondary' : 'ghost'}
-            className="size-8"
-            aria-label="Sí, me ha sido útil"
-            aria-pressed={u.myReaction === 'up'}
-            title="Sí"
-            disabled={react.isPending}
-            onClick={() => setReaction('up')}
-          >
-            <ThumbsUp className="size-4" />
-          </Button>
-          <Button
-            size="icon"
-            variant={u.myReaction === 'down' ? 'secondary' : 'ghost'}
-            className="size-8"
-            aria-label="No me ha sido útil"
-            aria-pressed={u.myReaction === 'down'}
-            title="No"
-            disabled={react.isPending}
-            onClick={() => setReaction('down')}
-          >
-            <ThumbsDown className="size-4" />
-          </Button>
-          {u.myReaction && <span className="ml-1">Gracias por decírnoslo.</span>}
-        </div>
+        {!impersonating && (
+          <div className="flex flex-wrap items-center gap-1 border-t pt-3 text-xs text-muted-foreground">
+            <span className="mr-1">¿Te ha sido útil?</span>
+            <Button
+              size="icon"
+              variant={u.myReaction === 'up' ? 'secondary' : 'ghost'}
+              className="size-8"
+              aria-label="Sí, me ha sido útil"
+              aria-pressed={u.myReaction === 'up'}
+              title="Sí"
+              disabled={react.isPending}
+              onClick={() => setReaction('up')}
+            >
+              <ThumbsUp className="size-4" />
+            </Button>
+            <Button
+              size="icon"
+              variant={u.myReaction === 'down' ? 'secondary' : 'ghost'}
+              className="size-8"
+              aria-label="No me ha sido útil"
+              aria-pressed={u.myReaction === 'down'}
+              title="No"
+              disabled={react.isPending}
+              onClick={() => setReaction('down')}
+            >
+              <ThumbsDown className="size-4" />
+            </Button>
+            {u.myReaction && <span className="ml-1">Gracias por decírnoslo.</span>}
+          </div>
+        )}
       </CardContent>
     </Card>
   );
