@@ -20,6 +20,10 @@ import { insensitiveContains } from '../../common/insensitive-match';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { attachmentKeysOf } from '../../common/message-attachments';
 import {
+  anonymizePlatformEmails,
+  untaggedPlatformEmailsOf,
+} from '../../common/platform-email-anonymize';
+import {
   isPayingSubscription,
   listPriceWithoutVat,
   loadMrrContext,
@@ -2616,6 +2620,9 @@ export class AdminTenantsService {
     const liveCustomers = await this.admin.customer.count({
       where: { tenantId, deletedAt: null, isTest: false, ownerId: null, platformTenantId: null },
     });
+    // Correos del historial sin tenant que eran de este (invitaciones a sus
+    // usuarios…): se calculan antes de anonimizar sus direcciones.
+    const untaggedEmails = await untaggedPlatformEmailsOf(this.admin, tenantId);
 
     const counts = await this.admin.$transaction(async (tx) => {
       await tx.customer.updateMany({
@@ -2877,10 +2884,10 @@ export class AdminTenantsService {
       await tx.platformDomainChecklist.deleteMany({ where: { tenantId } });
       // Lo que se guardó de la relación con la plataforma: sin contacto ni lo hablado.
       await tx.tenantInteraction.updateMany({ where: { tenantId }, data: { content: ANON } });
-      await tx.platformEmailLog.updateMany({
-        where: { tenantId },
-        data: { recipient: ANON, bodyText: null, bodyHtml: null },
-      });
+      // Historial de correos: también el asunto (lleva nombres) y los suyos
+      // que quedaron sin tenant.
+      await anonymizePlatformEmails(tx, { tenantId });
+      if (untaggedEmails) await anonymizePlatformEmails(tx, untaggedEmails);
       await tx.platformNpsResponse.updateMany({
         where: { tenantId },
         data: { email: ANON, comment: null },

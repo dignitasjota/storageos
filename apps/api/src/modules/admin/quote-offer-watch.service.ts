@@ -333,7 +333,9 @@ export class QuoteOfferWatchService {
         subject: mail.subject,
         html: rendered.html,
         text: rendered.text,
-        kind: 'admin_message',
+        kind: 'proposal',
+        // Propuesta a un lead sin cuenta: no es de ningún tenant.
+        aboutTenantId: null,
         ...(override ? { fromName: override.fromName, replyTo: override.replyTo } : {}),
       });
       return true;

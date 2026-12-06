@@ -185,6 +185,27 @@ export interface PlatformEmailStatsKindDto {
   suppressed: number;
 }
 
+/**
+ * Lunes (YYYY-MM-DD) de la semana de una fecha, en hora de España: lo enviado
+ * un lunes entre las 00:00 y las 02:00 de España es de esa semana, no de la
+ * anterior (como pasaba cortando en UTC).
+ */
+export function madridWeekStart(d: Date): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Madrid',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'short',
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+  const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const offset = Math.max(0, weekdays.indexOf(get('weekday')));
+  const day = new Date(Date.UTC(Number(get('year')), Number(get('month')) - 1, Number(get('day'))));
+  day.setUTCDate(day.getUTCDate() - offset);
+  return day.toISOString().slice(0, 10);
+}
+
 export interface PlatformEmailStatsDto {
   weeks: PlatformEmailStatsWeekDto[];
   byKind: PlatformEmailStatsKindDto[];
@@ -199,6 +220,10 @@ export interface PlatformEmailProblemDto {
   isOwner: boolean;
   bounced: number;
   failed: number;
+  /** Correos que no salieron porque la dirección está bloqueada. */
+  suppressed: number;
+  /** La dirección está en la lista de bloqueo (no recibe nada). */
+  blocked: boolean;
   lastError: string | null;
   lastAt: string;
 }

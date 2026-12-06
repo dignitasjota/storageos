@@ -127,6 +127,7 @@ export class FiscalDataRequestService {
         const res = await this.email.sendRendered({
           to: address,
           kind: 'saas_invoice',
+          aboutTenantId: tenantId,
           subject: 'Faltan tus datos de facturación para la factura de TrasterOS',
           html,
           text,

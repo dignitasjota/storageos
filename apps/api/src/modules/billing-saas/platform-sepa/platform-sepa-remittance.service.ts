@@ -838,7 +838,7 @@ export class PlatformSepaRemittanceService {
         'Si algo no es correcto, escríbenos desde Soporte en tu panel antes de esa fecha.',
       ];
       const subject = `Preaviso de cargo: ${amount} el ${date}`;
-      const delivered = await this.debits.send(to, subject, lines);
+      const delivered = await this.debits.send(to, subject, lines, args.tenantId);
       const status = delivered.length > 0 ? 'sent' : 'failed';
       // Constancia solo de las direcciones a las que salió de verdad.
       await record(status, delivered);

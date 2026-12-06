@@ -570,7 +570,9 @@ export class SalesDistributionService {
         subject: title,
         html: mail.html,
         text: mail.text,
-        kind: 'staff_notice',
+        kind: 'sales_notice',
+        // Aviso a un comercial: no es de ningún tenant.
+        aboutTenantId: null,
         tags: { type: 'sales' },
       })
       .catch((err: unknown) => this.logger.warn(`[sales] correo del reparto: ${String(err)}`));

@@ -106,9 +106,12 @@ export function parseResendEvent(body: unknown): DeliveryEvent[] {
     };
   };
   const baseOutcome = typeof e.type === 'string' ? RESEND_OUTCOME[e.type] : undefined;
-  // Resend avisa de los rebotes permanentes; un `Transient` es temporal.
+  // Resend marca el rebote como `Permanent`, `Transient` o `Undetermined`.
+  // Solo el permanente bloquea la dirección; los otros dos son temporales. Sin
+  // tipo (avisos antiguos) se sigue tratando como permanente.
+  const bounceType = e.data?.bounce?.type;
   const outcome =
-    baseOutcome === 'bounced' && e.data?.bounce?.type === 'Transient'
+    baseOutcome === 'bounced' && (bounceType === 'Transient' || bounceType === 'Undetermined')
       ? 'soft_bounced'
       : baseOutcome;
   const messageId = typeof e.data?.email_id === 'string' ? e.data.email_id : '';

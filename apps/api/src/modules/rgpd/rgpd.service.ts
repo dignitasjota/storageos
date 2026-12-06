@@ -20,6 +20,7 @@ import { insensitiveEquals } from '../../common/insensitive-match';
 import { attachmentKeysOf } from '../../common/message-attachments';
 import { subtractAmounts } from '../../common/money';
 import { readOpsFiles } from '../../common/ops-files';
+import { anonymizePlatformEmailsAbout } from '../../common/platform-email-anonymize';
 import { releaseReservedUnit } from '../../common/unit-holds';
 import {
   anonymizeWhatsappConversations,
@@ -30,6 +31,7 @@ import { DOMAIN_EVENTS, type UnitAvailablePayload } from '../automations/domain-
 import { addMonthsUtc } from '../billing-saas/platform-due';
 import { CommunicationsService } from '../communications/communications.service';
 import { ContractsService } from '../contracts/contracts.service';
+import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
 
@@ -89,6 +91,7 @@ export class RgpdService {
     private readonly events: EventEmitter2,
     private readonly contracts: ContractsService,
     private readonly communications: CommunicationsService,
+    private readonly admin: PrismaAdminService,
   ) {}
 
   async list(tenantId: string): Promise<DataSubjectRequestDto[]> {
@@ -754,6 +757,12 @@ export class RgpdService {
       }
       return [...whatsapp.mediaKeys, ...fileKeys];
     }, args.tenantId);
+    // Avisos al equipo que lo nombran en el historial de correos de la
+    // plataforma (tabla global: con la conexión de administración).
+    await anonymizePlatformEmailsAbout(this.admin, {
+      tenantId: args.tenantId,
+      customerIds: [args.customerId],
+    });
     await this.files.deleteObjects('uploads', [...filesToDelete, ...chatAttachmentKeys]);
     // Fotos que subió para una incidencia y no llegó a enviar.
     await this.files

@@ -656,6 +656,7 @@ export class AuthService {
     await this.email.send({
       to: user.email,
       kind: 'password_reset',
+      aboutTenantId: tenant.id,
       subject: 'Restablece tu contraseña de TrasterOS',
       template: PasswordResetEmail({
         fullName: user.fullName,
@@ -855,6 +856,8 @@ export class AuthService {
     await this.email.sendRendered({
       to: input.email,
       kind: 'password_reset',
+      // Lista los negocios de esa dirección: no es de uno solo.
+      aboutTenantId: null,
       subject: 'Tu identificador de empresa en TrasterOS',
       text: [
         'Hola,',
@@ -913,6 +916,7 @@ export class AuthService {
     const result = await this.email.send({
       to: user.email,
       kind: 'verify_email',
+      aboutTenantId: tenant.id,
       subject: extra?.subject ?? 'Verifica tu cuenta de TrasterOS',
       template: VerificationEmail({
         fullName: user.fullName,
@@ -1049,6 +1053,7 @@ export class AuthService {
     const result = await this.email.send({
       to: user.email,
       kind: 'password_reset',
+      aboutTenantId: tenantId,
       subject: 'Tu cuenta de TrasterOS está lista: elige tu contraseña',
       template: AccountReadyEmail({
         fullName: user.fullName,
@@ -1072,6 +1077,7 @@ export class AuthService {
     const result = await this.email.send({
       to: user.email,
       kind: 'password_reset',
+      aboutTenantId: tenantId,
       subject: 'Restablece tu contraseña de TrasterOS',
       template: PasswordResetEmail({
         fullName: user.fullName,

@@ -2689,6 +2689,26 @@ export interface UnusedBrevoDomainDto {
 /** Estado de un correo de la plataforma en su historial. */
 export type PlatformEmailLogStatus = 'sent' | 'delivered' | 'bounced' | 'failed' | 'suppressed';
 
+export const PLATFORM_EMAIL_LOG_STATUSES: readonly PlatformEmailLogStatus[] = [
+  'sent',
+  'delivered',
+  'bounced',
+  'failed',
+  'suppressed',
+];
+
+/** Etiqueta de cada estado (pantalla y CSV). */
+export const PLATFORM_EMAIL_LOG_STATUS_LABELS: Record<PlatformEmailLogStatus, string> = {
+  sent: 'Enviado',
+  delivered: 'Entregado',
+  bounced: 'Rebotado',
+  failed: 'Fallido',
+  suppressed: 'No enviado (bloqueado)',
+};
+
+/** Filtro «Sin tipo» del historial (correos sin tipo concreto). */
+export const PLATFORM_EMAIL_KIND_NONE = 'none';
+
 /** Un correo de la plataforma (historial del super admin). */
 export interface PlatformEmailLogDto {
   id: string;
@@ -2696,8 +2716,11 @@ export interface PlatformEmailLogDto {
   tenantName: string | null;
   recipient: string;
   subject: string;
-  /** Null en los correos de cuenta (llevan enlaces que dan acceso). */
-  bodyText: string | null;
+  /**
+   * Se guardó el texto (null en los correos de cuenta, que llevan enlaces que
+   * dan acceso). El texto se pide aparte (`GET :id/body`).
+   */
+  hasText: boolean;
   kind: string | null;
   category: string | null;
   status: PlatformEmailLogStatus;
@@ -2707,12 +2730,18 @@ export interface PlatformEmailLogDto {
   /** Se guardó el HTML (se puede ver y reenviar). */
   hasHtml: boolean;
   announcementId: string | null;
+  /** Intentos de la cola hasta salir (o hasta rendirse). */
+  attempts: number;
+  /** Es un reenvío de este otro correo. */
+  resendOfId: string | null;
   createdAt: string;
 }
 
 export interface PlatformEmailLogPageDto {
   items: PlatformEmailLogDto[];
   nextCursor: string | null;
+  /** Días que se guardan los correos (`RETENTION_COMMUNICATIONS_DAYS`). */
+  retentionDays: number;
 }
 
 /** Un ajuste del tenant visto desde el panel del super admin. */

@@ -1264,6 +1264,7 @@ export class SupportTicketsService {
     await this.email.sendRendered({
       to: to.email,
       kind: 'admin_message',
+      aboutTenantId: ticket.tenantId,
       subject: msg.subject,
       html,
       text,

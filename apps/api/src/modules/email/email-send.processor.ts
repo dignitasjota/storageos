@@ -23,6 +23,13 @@ export interface EmailSendJobData {
   /** Remitente con el nombre del comercial y respuestas a su email. */
   fromName?: string;
   replyTo?: { email: string; name?: string };
+  /**
+   * Tenant al que se refiere (historial de correos). `null` = de ninguno; sin
+   * él, se deduce del destinatario.
+   */
+  aboutTenantId?: string | null;
+  aboutCustomerId?: string | null;
+  aboutLeadId?: string | null;
 }
 
 /**
@@ -43,8 +50,23 @@ export class EmailSendProcessor extends WorkerHost {
       this.logger.warn(`Job desconocido en ${QUEUE_EMAIL}: ${job.name}`);
       return;
     }
-    const { to, category, kind, subject, html, text, headers, announcementId, fromName, replyTo } =
-      job.data;
+    const {
+      to,
+      category,
+      kind,
+      subject,
+      html,
+      text,
+      headers,
+      announcementId,
+      fromName,
+      replyTo,
+      aboutTenantId,
+      aboutCustomerId,
+      aboutLeadId,
+    } = job.data;
+    const attempt = job.attemptsMade + 1;
+    const maxAttempts = job.opts.attempts ?? 1;
     await this.email.sendRendered({
       to,
       ...(category ? { category } : {}),
@@ -56,6 +78,14 @@ export class EmailSendProcessor extends WorkerHost {
       ...(announcementId ? { announcementId } : {}),
       ...(fromName ? { fromName } : {}),
       ...(replyTo ? { replyTo } : {}),
+      ...(aboutTenantId !== undefined ? { aboutTenantId } : {}),
+      ...(aboutCustomerId ? { aboutCustomerId } : {}),
+      ...(aboutLeadId ? { aboutLeadId } : {}),
+      // Un correo, una fila: los reintentos de este trabajo actualizan la suya.
+      // El id del trabajo se repite si Redis se vacía: va con su fecha.
+      ...(job.id ? { logKey: `email:${job.id}:${job.timestamp}` } : {}),
+      attempt,
+      finalAttempt: attempt >= maxAttempts,
     });
   }
 }

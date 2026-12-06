@@ -10,9 +10,9 @@ import {
 
 import { buildReportFileToken, reportFileKey } from '../../common/report-file-token';
 import { tenantTimezone } from '../analytics/business-metrics';
+import { CommunicationsService } from '../communications/communications.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
-import { EmailService } from '../email/email.service';
 
 import { nextScheduleRun, previousPeriod } from './report-schedule-time';
 import { ReportsService, type Viewer } from './reports.service';
@@ -42,7 +42,7 @@ export class ReportSchedulesService {
     private readonly prisma: PrismaService,
     private readonly admin: PrismaAdminService,
     private readonly reports: ReportsService,
-    private readonly email: EmailService,
+    private readonly communications: CommunicationsService,
     private readonly config: ConfigService<Env, true>,
   ) {}
 
@@ -351,9 +351,18 @@ export class ReportSchedulesService {
       `Descargar: ${url}`,
       `El enlace funciona hasta el ${until}.`,
     ].join('\n');
+    // Por Comunicaciones del tenant: ahí ve si llegó o rebotó.
     for (const to of s.recipients) {
-      await this.email
-        .sendRendered({ to, tenantId: s.tenantId, subject, html, text })
+      await this.communications
+        .enqueue({
+          tenantId: s.tenantId,
+          channel: 'email',
+          recipient: to,
+          subject,
+          bodyHtml: html,
+          bodyText: text,
+          source: 'reports.schedule',
+        })
         .catch((err: unknown) =>
           this.logger.warn(
             `No se pudo enviar el informe ${runId}: ${err instanceof Error ? err.message : err}`,

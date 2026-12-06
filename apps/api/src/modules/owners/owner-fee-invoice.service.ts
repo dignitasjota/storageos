@@ -8,8 +8,8 @@ import { isUniqueViolation } from '../../common/prisma-errors';
 import { escapeHtml, tenantEmailShell } from '../../common/tenant-email-layout';
 import { AuditService } from '../auth/audit.service';
 import { InvoicesService } from '../billing/invoices.service';
+import { CommunicationsService } from '../communications/communications.service';
 import { PrismaService } from '../database/prisma.service';
-import { EmailService } from '../email/email.service';
 
 import { dayLabel, ownerFeeLabel } from './owner-statement-template';
 import { OwnerStatementsService, VOID_INVOICE_STATUSES } from './owner-statements.service';
@@ -51,7 +51,7 @@ export class OwnerFeeInvoiceService {
     private readonly owners: OwnersService,
     private readonly statements: OwnerStatementsService,
     private readonly invoices: InvoicesService,
-    private readonly email: EmailService,
+    private readonly communications: CommunicationsService,
     private readonly audit: AuditService,
     private readonly config: ConfigService<Env, true>,
   ) {}
@@ -303,16 +303,18 @@ export class OwnerFeeInvoiceService {
         '',
         tenant.name,
       ].join('\n');
-      await this.email.sendRendered({
-        to: owner.email,
+      await this.communications.sendImmediate({
         tenantId: args.tenantId,
+        channel: 'email',
+        recipient: owner.email,
         subject: `Factura de honorarios ${invoice.invoiceNumber} — ${tenant.name}`,
-        html: tenantEmailShell(
+        bodyHtml: tenantEmailShell(
           { name: tenant.name, logoUrl: tenant.portalLogoUrl, brandColor: tenant.portalBrandColor },
           html,
         ),
-        text,
-        tags: { type: 'owner_fee_invoice' },
+        bodyText: text,
+        invoiceId: invoice.id,
+        source: 'owner.fee_invoice',
       });
     } catch (err) {
       this.logger.warn(

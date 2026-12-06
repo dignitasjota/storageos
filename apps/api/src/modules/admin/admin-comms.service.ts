@@ -14,6 +14,7 @@ import {
   type AnnouncementSegment,
   fillAdminMessageVariables,
   MESSAGE_ATTACHMENT_MAX_BYTES,
+  type PlatformEmailKind,
   renderAdminEmail,
   retentionPlaybookEmail,
   type RetentionPlaybookReason,
@@ -68,6 +69,10 @@ interface QueuedEmail {
   text: string;
   headers?: Record<string, string>;
   announcementId?: string;
+  /** Tipo en «Correos enviados» (por defecto, correo directo). */
+  kind?: PlatformEmailKind;
+  /** Tenant al que se refiere (historial de correos). */
+  aboutTenantId?: string | null;
 }
 
 /** Fichero adjunto a un mensaje de TrasterOS (bucket privado `uploads`). */
@@ -136,6 +141,7 @@ export class AdminCommsService {
     recipients: string[] | SegmentRecipient[],
     subject: string,
     body: string,
+    aboutTenantId?: string,
   ): Promise<{ sent: number; failed: number }> {
     let sent = 0;
     let failed = 0;
@@ -159,6 +165,7 @@ export class AdminCommsService {
           subject: filled.subject,
           html,
           text,
+          aboutTenantId: typeof r === 'string' ? (aboutTenantId ?? null) : r.tenantId,
         });
         // Dirección bloqueada (rebote permanente): no ha salido.
         if (result.suppressed) failed += 1;
@@ -404,10 +411,15 @@ export class AdminCommsService {
   }
 
   /** Encola un email por destinatario en la cola BullMQ `email`. */
-  private async enqueue(recipients: string[], subject: string, body: string): Promise<void> {
+  private async enqueue(
+    recipients: string[],
+    subject: string,
+    body: string,
+    about: { kind?: PlatformEmailKind; aboutTenantId?: string | null } = {},
+  ): Promise<void> {
     if (recipients.length === 0) return;
     const { html, text } = renderAdminEmail(body);
-    await this.enqueueRendered(recipients.map((to) => ({ to, subject, html, text })));
+    await this.enqueueRendered(recipients.map((to) => ({ to, subject, html, text, ...about })));
   }
 
   private async enqueueRendered(emails: QueuedEmail[]): Promise<void> {
@@ -417,7 +429,8 @@ export class AdminCommsService {
         name: JOB_EMAIL_SEND,
         data: {
           to: e.to,
-          kind: 'admin_message',
+          kind: e.kind ?? 'admin_message',
+          ...(e.aboutTenantId !== undefined ? { aboutTenantId: e.aboutTenantId } : {}),
           subject: e.subject,
           html: e.html,
           text: e.text,
@@ -505,6 +518,7 @@ export class AdminCommsService {
       recipients,
       input.subject,
       `${input.body}${filesNote}\n\n—\n${footer}`,
+      tenantId,
     );
     if (sent === 0) {
       if (ticketId) {
@@ -667,9 +681,18 @@ export class AdminCommsService {
           ...renderAdminEmail(body, unsub),
           headers: unsub.headers,
           announcementId,
+          kind: 'announcement',
+          aboutTenantId: r.tenantId,
         });
       } else {
-        emails.push({ to: r.email, subject, ...renderAdminEmail(body), announcementId });
+        emails.push({
+          to: r.email,
+          subject,
+          ...renderAdminEmail(body),
+          announcementId,
+          kind: 'announcement',
+          aboutTenantId: r.tenantId,
+        });
       }
       reached.add(r.tenantId);
     }
@@ -817,7 +840,7 @@ export class AdminCommsService {
         message: meta.message ?? null,
       },
     );
-    await this.enqueue(recipients, subject, body);
+    await this.enqueue(recipients, subject, body, { kind: 'retention', aboutTenantId: tenantId });
     const emailRecipients = recipients.length;
     // Sin nadie a quien escribir, el mensaje tampoco queda en su panel.
     if (emailRecipients > 0) {

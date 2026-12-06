@@ -274,7 +274,14 @@ export class SaasCancelRequestService {
       ].join('\n');
       const html = `<p>Hola,</p><p>Según tu petición, la suscripción de <strong>${escapeHtml(name)}</strong> en TrasterOS terminó el ${when}, al acabar el periodo que ya tenías pagado.</p><p>Tus datos se conservan. Si quieres volver, puedes contratar de nuevo desde <a href="${this.webBaseUrl}/settings/saas-billing">tu suscripción</a>.</p><p>El equipo de TrasterOS</p>`;
       for (const addr of to) {
-        await this.email.sendRendered({ to: addr, subject, html, text, category: 'billing' });
+        await this.email.sendRendered({
+          to: addr,
+          subject,
+          html,
+          text,
+          kind: 'plan_cancelled',
+          aboutTenantId: tenantId,
+        });
       }
     } catch (err) {
       this.logger.warn(

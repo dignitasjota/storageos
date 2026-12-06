@@ -260,6 +260,7 @@ export class AiScheduledService {
       .sendRendered({
         to: user.email,
         kind: 'staff_notice',
+        aboutTenantId: q.tenantId,
         subject: `Tu pregunta al asistente: ${q.question.slice(0, 80)}`,
         html: `<p>Hola${user.fullName ? ` ${escapeHtml(user.fullName.split(' ')[0]!)}` : ''},</p>
 <p>Esta es la respuesta a la pregunta que programaste:</p>

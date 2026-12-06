@@ -121,9 +121,15 @@ export class EmailSuppressionsService {
     };
   }
 
-  async remove(id: string): Promise<boolean> {
+  /** Quita una supresión. Devuelve lo que se quitó (o null si no existía). */
+  async remove(id: string): Promise<{ email: string; scope: string; reason: string } | null> {
+    const row = await this.admin.emailSuppression.findUnique({
+      where: { id },
+      select: { email: true, scope: true, reason: true },
+    });
+    if (!row) return null;
     const res = await this.admin.emailSuppression.deleteMany({ where: { id } });
-    return res.count > 0;
+    return res.count > 0 ? row : null;
   }
 
   private toDto(

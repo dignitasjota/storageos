@@ -849,7 +849,14 @@ export class SeoAlertsService {
       `Ver las alertas: ${web}${link}`,
     ].join('\n');
     for (const u of users) {
-      await this.email.sendRendered({ to: u.email, kind: 'staff_notice', subject, html, text });
+      await this.email.sendRendered({
+        to: u.email,
+        kind: 'staff_notice',
+        aboutTenantId: tenantId,
+        subject,
+        html,
+        text,
+      });
     }
   }
 }

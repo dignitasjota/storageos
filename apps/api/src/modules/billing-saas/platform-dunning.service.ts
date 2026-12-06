@@ -432,7 +432,7 @@ export class PlatformDunningService {
       payment: await this.addonPaymentOptions(tenantId),
       link: `${this.webBaseUrl}/settings/saas-billing`,
     });
-    return this.send(to, message, 'addon_payment');
+    return this.send(to, message, 'addon_payment', tenantId);
   }
 
   /**
@@ -1124,6 +1124,7 @@ export class PlatformDunningService {
     to: string[],
     message: { subject: string; html: string; text: string },
     kind: 'payment_pending' | 'addon_payment' = 'payment_pending',
+    tenantId?: string,
   ): Promise<SendOutcome> {
     if (to.length === 0) return { delivered: 0, recipients: 0, problem: 'sin dirección' };
     let delivered = 0;
@@ -1133,6 +1134,7 @@ export class PlatformDunningService {
         const res = await this.email.sendRendered({
           to: address,
           kind,
+          ...(tenantId ? { aboutTenantId: tenantId } : {}),
           ...message,
         });
         if (res.suppressed) problems.push(`${address}: ${res.suppressed}`);
@@ -1196,7 +1198,7 @@ export class PlatformDunningService {
       },
       custom ?? null,
     );
-    return this.send(to, message);
+    return this.send(to, message, 'payment_pending', row.tenantId);
   }
 
   // ------------------------------------------------------------- a mano
@@ -1385,6 +1387,8 @@ export class PlatformDunningService {
         payment: await this.paymentOptions('sepa', `TrasterOS ${tenant?.slug ?? row.tenant.name}`),
         link: `${this.webBaseUrl}/settings/saas-billing`,
       }),
+      'payment_pending',
+      tenantId,
     );
     if (sent.delivered === 0) await this.alertUndelivered(tenantId, row.tenant.name, sent, now);
   }

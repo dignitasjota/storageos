@@ -238,7 +238,8 @@ export class PlatformRedsysCardNoticesService {
       try {
         const res = await this.email.sendRendered({
           to: address,
-          kind: 'payment_pending',
+          kind: 'card_notice',
+          aboutTenantId: input.tenantId,
           ...input.message,
         });
         if (res.suppressed) problems.push(`${address}: ${res.suppressed}`);

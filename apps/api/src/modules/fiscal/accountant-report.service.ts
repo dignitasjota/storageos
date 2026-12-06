@@ -12,9 +12,9 @@ import { todayInTimezone } from '../../common/format';
 import { escapeHtml, tenantEmailShell } from '../../common/tenant-email-layout';
 import { AuditService } from '../auth/audit.service';
 import { AccountantExportService } from '../billing-saas/accountant-export.service';
+import { CommunicationsService } from '../communications/communications.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
-import { EmailService } from '../email/email.service';
 import { FilesService } from '../files/files.service';
 
 import type { Env } from '../../config/env.schema';
@@ -106,7 +106,7 @@ export class AccountantReportService {
     private readonly admin: PrismaAdminService,
     private readonly exporter: AccountantExportService,
     private readonly files: FilesService,
-    private readonly email: EmailService,
+    private readonly communications: CommunicationsService,
     private readonly audit: AuditService,
     private readonly config: ConfigService<Env, true>,
   ) {}
@@ -236,14 +236,17 @@ ${warning ? `<p style="margin:0 0 16px;color:#b45309">${escapeHtml(warning)}</p>
       `Descargar el Excel: ${url}`,
       `El enlace funciona durante ${ACCOUNTANT_REPORT_LINK_DAYS} días.`,
     ].join('\n');
-    const result = await this.email.sendRendered({
-      to: tenant.accountantEmail,
+    // Por Comunicaciones del tenant: ahí ve si llegó o rebotó.
+    const result = await this.communications.sendImmediate({
       tenantId,
+      channel: 'email',
+      recipient: tenant.accountantEmail,
       subject,
-      html,
-      text,
+      bodyHtml: html,
+      bodyText: text,
+      source: 'fiscal.accountant_report',
     });
-    if (result.suppressed) {
+    if (result.status === 'skipped') {
       throw new BadRequestException({
         code: 'email_suppressed',
         message: 'El email de la asesoría está bloqueado (rebotó o lo marcaron como spam)',

@@ -296,7 +296,7 @@ export class MarketingSummaryService {
     await this.emailQueue.addBulk(
       to.map((email) => ({
         name: JOB_EMAIL_SEND,
-        data: { to: email, kind: 'monthly_report', subject, html, text },
+        data: { to: email, kind: 'monthly_report', aboutTenantId: tenantId, subject, html, text },
       })),
     );
     await this.markSent(tenantId, summary.month);

@@ -172,6 +172,10 @@ export class AdminEmailSettingsController {
     @Query('search') search?: string,
     @Query('cursor') cursor?: string,
   ): Promise<{ items: EmailSuppressionDto[]; nextCursor: string | null }> {
+    // Un cursor que no es un UUID daba 500.
+    if (cursor && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cursor)) {
+      throw new BadRequestException({ code: 'invalid_id', message: 'cursor no es un UUID' });
+    }
     return this.suppressions.list({
       ...(search ? { search } : {}),
       ...(cursor ? { cursor } : {}),
@@ -191,11 +195,12 @@ export class AdminEmailSettingsController {
     if (!removed) {
       throw new NotFoundException({ code: 'suppression_not_found', message: 'No encontrada' });
     }
+    // Con la dirección y el motivo: después hay que saber qué se desbloqueó.
     await this.audit.record({
       superAdminId: admin.sub,
       action: 'admin.email_suppression.removed',
       targetType: 'email_suppression',
-      changes: { id },
+      changes: { id, email: removed.email, scope: removed.scope, reason: removed.reason },
       ipAddress: req.ip ?? null,
       userAgent: req.header('user-agent') ?? null,
     });
@@ -271,6 +276,7 @@ export class AdminEmailSettingsController {
       res = await this.mail.sendRendered({
         to: body.to,
         kind: 'admin_alert',
+        aboutTenantId: null,
         subject: 'Prueba de correo de TrasterOS',
         html,
         text,

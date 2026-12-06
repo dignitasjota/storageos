@@ -2,6 +2,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 
 import { AuthModule } from '../auth/auth.module';
+import { CommunicationsModule } from '../communications/communications.module';
 import { ExpensesModule } from '../expenses/expenses.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { QUEUE_EMAIL } from '../queues/queue-names';
@@ -18,6 +19,7 @@ import { BusinessRemindersService } from './business-reminders.service';
 @Module({
   imports: [
     AuthModule,
+    CommunicationsModule,
     ExpensesModule,
     NotificationsModule,
     BullModule.registerQueue({ name: QUEUE_EMAIL }),

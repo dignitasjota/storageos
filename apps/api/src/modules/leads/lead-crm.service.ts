@@ -14,6 +14,7 @@ import { type FacilityScope } from '../../common/facility-scope';
 import { assertTeamMember, followupUpdateData } from '../../common/followup-update';
 import { anonymizeLeadsTx } from '../../common/lead-anonymize';
 import { leadScopeWhere } from '../../common/lead-scope';
+import { anonymizePlatformEmailsAbout } from '../../common/platform-email-anonymize';
 import { AuditService } from '../auth/audit.service';
 import { DOMAIN_EVENTS } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -957,6 +958,10 @@ export class LeadCrmService {
           ),
         t.id,
       );
+      await anonymizePlatformEmailsAbout(this.admin, {
+        tenantId: t.id,
+        leadIds: stale.map((l) => l.id),
+      });
       if (mediaKeys.length > 0) {
         await this.files.deleteObjects('uploads', mediaKeys).catch(() => undefined);
       }
