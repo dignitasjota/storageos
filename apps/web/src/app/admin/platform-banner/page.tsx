@@ -142,31 +142,9 @@ export default function AdminPlatformBannerPage() {
             const badge = stateBadge(b);
             return (
               <li key={b.id} className="space-y-2 px-4 py-3">
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-2">
                   <Badge variant={badge.live ? 'default' : 'outline'}>{badge.label}</Badge>
                   <Badge variant="outline">{LEVEL_LABEL[b.level] ?? b.level}</Badge>
-                  <span className="min-w-0 text-xs text-muted-foreground">
-                    Prioridad {b.priority}
-                    {b.startsAt ? ` · desde ${formatDateTime(b.startsAt)}` : ''}
-                    {b.endsAt ? ` · hasta ${formatDateTime(b.endsAt)}` : ''}
-                    {b.plans.length
-                      ? ` · planes: ${b.plans
-                          .map((s) =>
-                            b.unknownPlans.includes(s) ? `${s} (ya no existe)` : planName(s),
-                          )
-                          .join(', ')}`
-                      : ''}
-                    {' · '}
-                    {b.statuses.length
-                      ? b.statuses
-                          .map(
-                            (s) =>
-                              PLATFORM_BANNER_AUDIENCE_LABELS[s as PlatformBannerAudienceState] ??
-                              s,
-                          )
-                          .join(', ')
-                      : 'todos salvo los dados de baja'}
-                  </span>
                   <div className="ml-auto flex gap-1">
                     <Button
                       size="icon"
@@ -203,14 +181,34 @@ export default function AdminPlatformBannerPage() {
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground">
+                  Prioridad {b.priority}
+                  {b.startsAt ? ` · desde ${formatDateTime(b.startsAt)}` : ''}
+                  {b.endsAt ? ` · hasta ${formatDateTime(b.endsAt)}` : ''}
+                  {b.plans.length
+                    ? ` · planes: ${b.plans
+                        .map((s) =>
+                          b.unknownPlans.includes(s) ? `${s} (ya no existe)` : planName(s),
+                        )
+                        .join(', ')}`
+                    : ''}
+                  {' · '}
+                  {b.statuses.length
+                    ? b.statuses
+                        .map(
+                          (s) =>
+                            PLATFORM_BANNER_AUDIENCE_LABELS[s as PlatformBannerAudienceState] ?? s,
+                        )
+                        .join(', ')
+                    : 'todos salvo los dados de baja'}
+                  {' · '}
                   {b.reach === 0
-                    ? 'Ahora mismo no le toca a ningún tenant.'
-                    : `Le toca a ${plural(b.reach, 'tenant', 'tenants')}.`}
+                    ? 'Su público ahora mismo no incluye a ningún tenant.'
+                    : `Su público: ${plural(b.reach, 'tenant', 'tenants')}.`}
                   {b.dismissedCount > 0
                     ? ` Lo han cerrado ${plural(b.dismissedCount, 'usuario', 'usuarios')}.`
                     : ''}
                 </p>
-                {b.shadowedBy && (
+                {b.shadowedBy && b.reach > 0 && (
                   <p className="text-xs text-amber-700 dark:text-amber-300">
                     Tapado por «{b.shadowedBy.message}»
                     {b.shadowedBy.dismissible
