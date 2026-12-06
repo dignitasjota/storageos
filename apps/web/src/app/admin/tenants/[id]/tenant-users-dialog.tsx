@@ -212,6 +212,9 @@ function UserRow({
           <span>
             De baja de las novedades y ofertas desde el {fmtDate(u.platformNewsOptOut.optedOutAt)} ·{' '}
             {u.platformNewsOptOut.sourceLabel}
+            {u.platformNewsOptOut.source === 'spam_complaint'
+              ? '. Solo puede volver a activarlo desde su perfil (Avisos).'
+              : ''}
           </span>
         </div>
       )}
@@ -332,9 +335,7 @@ function UserActions({
         ? `Volver a enviar novedades y ofertas a ${u.email}`
         : `Dar de baja a ${u.email} de las novedades y ofertas`,
       description: subscribed
-        ? u.platformNewsOptOut?.source === 'spam_complaint'
-          ? 'Marcó un correo de TrasterOS como spam. Hazlo solo si te lo ha pedido: volverá a recibir el resumen mensual, los anuncios comerciales y los correos de retención. Vale para su dirección en todas sus cuentas.'
-          : 'Volverá a recibir el resumen mensual, los anuncios comerciales y los correos de retención. Hazlo solo si te lo ha pedido. Vale para su dirección en todas sus cuentas.'
+        ? 'Volverá a recibir el resumen mensual, los anuncios comerciales y los correos de retención. Hazlo solo si te lo ha pedido. Vale para su dirección en todas sus cuentas.'
         : 'Deja de recibir el resumen mensual, los anuncios comerciales y los correos de retención. Los avisos de su cuenta siguen llegando. Vale para su dirección en todas sus cuentas.',
       confirmLabel: subscribed ? 'Volver a darle de alta' : 'Dar de baja',
     });
@@ -468,7 +469,8 @@ function UserActions({
         {canEdit && (
           <DropdownMenuItem onClick={() => void onChangeEmail()}>Cambiar el email</DropdownMenuItem>
         )}
-        {canEdit && (
+        {/* Una baja por queja de spam solo la deshace el usuario desde su perfil. */}
+        {canEdit && u.platformNewsOptOut?.source !== 'spam_complaint' && (
           <DropdownMenuItem onClick={() => void onPlatformNews(!!u.platformNewsOptOut)}>
             {u.platformNewsOptOut
               ? 'Volver a enviarle novedades y ofertas'

@@ -279,6 +279,19 @@ export class AdminSupportService {
   ): Promise<void> {
     await this.getTenant(tenantId);
     const user = await this.getUser(tenantId, userId);
+    // Una baja que vino de una queja de spam solo la deshace el propio usuario
+    // desde su perfil: volver a escribirle comercial por decisión nuestra
+    // arriesga otra queja y la reputación de la cuenta de envío.
+    if (
+      subscribed &&
+      (await platformNewsOptOutOf(this.admin, user.email))?.source === 'spam_complaint'
+    ) {
+      throw new BadRequestException({
+        code: 'platform_news_spam_complaint',
+        message:
+          'Marcó un correo de TrasterOS como spam: solo puede volver a activarlo el propio usuario desde su perfil (Avisos).',
+      });
+    }
     const changed = subscribed
       ? await optInPlatformNews(this.admin, user.email)
       : await optOutPlatformNews(this.admin, {

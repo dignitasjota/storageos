@@ -1,6 +1,7 @@
 import { getQueueToken } from '@nestjs/bullmq';
 import { hash as argonHash } from '@node-rs/argon2';
 import { PrismaClient } from '@storageos/database';
+import { isSuperAdminPushType } from '@storageos/shared';
 import request from 'supertest';
 
 import { EmailSuppressionsService } from '../src/modules/email/email-suppressions.service';
@@ -142,6 +143,18 @@ describe('Comunicación: baja única de novedades y ofertas (e2e)', () => {
       where: { type: 'email.spam_complaint', title: { startsWith: `${lower(owner)} ` } },
     });
     expect(notices).toHaveLength(1);
+    // También llega por push al super admin (decisión 12).
+    expect(isSuperAdminPushType('email.spam_complaint')).toBe(true);
+
+    // El super admin no puede quitar una baja por queja de spam (decisión 13);
+    // solo el propio usuario desde su perfil.
+    const blocked = await http()
+      .post(`/admin/tenants/${owner.tenantId}/users/${owner.userId}/platform-news`)
+      .set(auth())
+      .send({ subscribed: true });
+    expect(blocked.status).toBe(400);
+    expect(blocked.body.code).toBe('platform_news_spam_complaint');
+    expect(await db.platformNewsOptOut.count({ where: { email: lower(owner) } })).toBe(1);
     expect(notices[0]!.link).toBe(`/admin/tenants/${owner.tenantId}`);
 
     // «Marcó spam» en Correos enviados.
@@ -157,6 +170,14 @@ describe('Comunicación: baja única de novedades y ofertas (e2e)', () => {
     expect(next.status).toBe(200);
     expect(next.body.recipients).toBe(0);
     expect(next.body.optedOut).toBe(1);
+
+    // El usuario sí puede volver a activarlo desde su perfil.
+    await http()
+      .put('/me/email-notices/platform-news')
+      .set({ Authorization: `Bearer ${owner.accessToken}` })
+      .send({ subscribed: true })
+      .expect(200);
+    expect(await db.platformNewsOptOut.count({ where: { email: lower(owner) } })).toBe(0);
   });
 
   it('la baja va por dirección: vale para todas las cuentas con ese email y para el resumen mensual', async () => {
