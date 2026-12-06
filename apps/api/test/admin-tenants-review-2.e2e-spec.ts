@@ -22,6 +22,7 @@ const DAY = 86_400_000;
  * `KEPT_ON_ANONYMIZE`, o este test falla.
  */
 const TREATED_ON_ANONYMIZE = [
+  'platform_announcement_recipients',
   'access_credentials',
   'access_devices',
   'access_logs',

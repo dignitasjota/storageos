@@ -166,10 +166,13 @@ describe('Comunicación: baja única de novedades y ofertas (e2e)', () => {
     expect(list.body.items[0].complainedAt).toBeTruthy();
 
     // El siguiente comercial ya no le llega.
+    // Sin nadie a quien enviarlo, el anuncio no se da por enviado (400).
     const next = await commercial([owner.tenantId], 'Segunda oferta');
-    expect(next.status).toBe(200);
-    expect(next.body.recipients).toBe(0);
-    expect(next.body.optedOut).toBe(1);
+    expect(next.status).toBe(400);
+    expect(next.body.code).toBe('announcement_no_recipients');
+    expect((await jobsTo(owner.email)).some((j) => j.data.subject === 'Segunda oferta')).toBe(
+      false,
+    );
 
     // El usuario sí puede volver a activarlo desde su perfil.
     await http()
@@ -197,8 +200,9 @@ describe('Comunicación: baja única de novedades y ofertas (e2e)', () => {
 
     // El otro tenant tampoco le escribe ofertas.
     const second = await commercial([a.tenantId, b.tenantId], 'Otra oferta');
-    expect(second.body.recipients).toBe(0);
-    expect(second.body.optedOut).toBe(2);
+    expect(second.status).toBe(400);
+    expect(second.body.code).toBe('announcement_no_recipients');
+    expect((await jobsTo(a.email)).some((j) => j.data.subject === 'Otra oferta')).toBe(false);
 
     // Ni el resumen mensual de novedades.
     const digest = app.get(ProductUpdatesDigestService);

@@ -177,6 +177,16 @@ describe('Comunicación: arreglos de Anuncios (e2e)', () => {
         await http().get('/admin/announcements/history?search=e2e-reenvio').set(auth())
       ).body.items[0];
       expect(delivered.delivered).toBe(1);
+
+      // La queja de spam posterior se anota en el destinatario y cuenta aparte
+      // (sigue contando como entregado).
+      await app.get(PlatformEmailLogService).markComplaint([ana.providerMessageId], new Date());
+      const complained = (
+        await http().get('/admin/announcements/history?search=e2e-reenvio').set(auth())
+      ).body.items[0];
+      expect(complained.complained).toBe(1);
+      expect(complained.delivered).toBe(1);
+      expect((await recipients(id)).find((r) => r.id === ana.id)?.delivery).toBe('complained');
     }
   });
 

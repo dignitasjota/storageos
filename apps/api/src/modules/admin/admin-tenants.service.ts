@@ -2899,6 +2899,16 @@ export class AdminTenantsService {
       // que quedaron sin tenant.
       await anonymizePlatformEmails(tx, { tenantId });
       if (untaggedEmails) await anonymizePlatformEmails(tx, untaggedEmails);
+      // Destinatarios guardados de los anuncios: sin dirección ni nombres (las
+      // cifras del anuncio se conservan). La dirección forma parte de la clave
+      // única, así que cada fila recibe la suya.
+      await tx.$executeRaw`
+        UPDATE platform_announcement_recipients
+           SET email = 'anon-' || id::text || '@anonymized.invalid',
+               full_name = NULL,
+               tenant_name = ${ANON},
+               reason = CASE WHEN status = 'failed' THEN NULL ELSE reason END
+         WHERE tenant_id = ${tenantId}::uuid`;
       await tx.platformNpsResponse.updateMany({
         where: { tenantId },
         data: { email: ANON, comment: null },
