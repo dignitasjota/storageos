@@ -27,6 +27,11 @@ export const AnnouncementSegmentSchema = z.object({
   inactiveDays: z.number().int().min(1).max(365).optional(),
   minFacilities: z.number().int().min(0).max(1000).optional(),
   maxFacilities: z.number().int().min(0).max(1000).optional(),
+  /**
+   * Incluir las cuentas exentas en un anuncio comercial (por defecto no: solo
+   * reciben avisos de servicio). La cuenta de demostración nunca recibe nada.
+   */
+  includeExempt: z.boolean().optional(),
 });
 export type AnnouncementSegment = z.infer<typeof AnnouncementSegmentSchema>;
 
@@ -50,7 +55,12 @@ export const PLATFORM_ANNOUNCEMENT_STATUS_LABELS: Record<PlatformAnnouncementSta
 };
 
 export const SavePlatformAnnouncementSchema = z.object({
-  subject: z.string().trim().min(3).max(200),
+  subject: z
+    .string()
+    .trim()
+    .min(3)
+    .max(200)
+    .refine((v) => !/[\r\n]/.test(v), 'El asunto va en una sola línea'),
   body: z.string().trim().min(1).max(10_000),
   segment: AnnouncementSegmentSchema,
   commercial: z.boolean().default(false),
@@ -59,7 +69,8 @@ export type SavePlatformAnnouncementInput = z.infer<typeof SavePlatformAnnouncem
 
 /** Enviar ya (sin fecha) o programar. */
 export const SendPlatformAnnouncementSchema = z.object({
-  scheduledFor: z.string().datetime({ offset: true }).nullable().default(null),
+  /** Obligatorio: `null` = enviar ya (un cuerpo vacío no envía nada por error). */
+  scheduledFor: z.string().datetime({ offset: true }).nullable(),
 });
 export type SendPlatformAnnouncementInput = z.infer<typeof SendPlatformAnnouncementSchema>;
 
@@ -71,8 +82,11 @@ export type AnnouncementPreviewInput = z.infer<typeof AnnouncementPreviewSchema>
 
 export interface AnnouncementPreviewDto {
   tenants: number;
+  /** Correos que saldrán (sin los de baja ni las direcciones bloqueadas). */
   recipients: number;
   optedOut: number;
+  /** Direcciones bloqueadas por un rebote o una queja: no salen. */
+  blocked: number;
   /** Hasta 10 nombres de ejemplo. */
   sample: string[];
 }
@@ -89,13 +103,31 @@ export interface PlatformAnnouncementDto {
   tenantsCount: number;
   recipientsCount: number;
   optedOutCount: number;
-  /** Cuántos correos del anuncio han llegado, rebotado o fallado (del historial). */
+  /**
+   * Por destinatario (de los destinatarios guardados del anuncio; los anteriores
+   * al 2026-12-05 sin ellos salen del historial de correos): entregados según el
+   * aviso del proveedor, rebotados, fallidos (tras los reintentos), aún en la
+   * cola, enviados y no enviados por dirección bloqueada.
+   */
   delivered: number;
   bounced: number;
   failed: number;
+  pending: number;
+  sent: number;
+  blocked: number;
+  /** Tiene destinatarios guardados: el reenvío va solo a sus fallidos. */
+  tracked: boolean;
+  /** Por qué no salió (un programado sin nadie a quien enviarlo, un envío a medias). */
+  lastError: string | null;
   createdByName: string | null;
+  scheduledByName: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PlatformAnnouncementPageDto {
+  items: PlatformAnnouncementDto[];
+  nextCursor: string | null;
 }
 
 /** Variables de los anuncios y los correos directos. */
@@ -104,13 +136,21 @@ export const ADMIN_MESSAGE_VARIABLES = [
   { key: '{nombre}', label: 'Nombre del destinatario' },
 ] as const;
 
-/** Sustituye `{empresa}` y `{nombre}` (sin nombre, «hola»). */
+/**
+ * Sustituye `{empresa}` y `{nombre}`. Sin nombre, la variable desaparece con el
+ * espacio de delante («Hola {nombre}:» → «Hola:», nunca «Hola ,»). Los valores
+ * se insertan tal cual (un `$` del nombre no es un patrón de reemplazo).
+ */
 export function fillAdminMessageVariables(
   text: string,
   vars: { empresa: string; nombre?: string | null },
 ): string {
   const nombre = vars.nombre?.trim().split(/\s+/)[0] ?? '';
-  return text.replace(/\{empresa\}/g, vars.empresa).replace(/\{nombre\}/g, nombre);
+  const out = text.replace(/\{empresa\}/g, () => vars.empresa);
+  if (nombre) return out.replace(/\{nombre\}/g, () => nombre);
+  return out
+    .replace(/(^|\n)[ \t]*\{nombre\}[ \t]*[,:;]?[ \t]*/g, '$1')
+    .replace(/[ \t]*\{nombre\}/g, '');
 }
 
 // ── Banners ─────────────────────────────────────────────────────────────────

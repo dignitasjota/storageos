@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -20,6 +21,7 @@ import {
   type AdminBroadcastResultDto,
   type AnnouncementPreviewDto,
   type PlatformAnnouncementDto,
+  type PlatformAnnouncementPageDto,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
@@ -56,9 +58,14 @@ export class PlatformAnnouncementsController {
     private readonly comms: AdminCommsService,
   ) {}
 
+  /** Historial por páginas (`?cursor=&search=&status=`). */
   @Get('announcements/history')
-  list(): Promise<PlatformAnnouncementDto[]> {
-    return this.announcements.list();
+  list(
+    @Query('cursor') cursor?: string,
+    @Query('search') search?: string,
+    @Query('status') status?: string,
+  ): Promise<PlatformAnnouncementPageDto> {
+    return this.announcements.list({ cursor, search, status });
   }
 
   @Post('announcements/preview')
@@ -72,8 +79,9 @@ export class PlatformAnnouncementsController {
   create(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
     @Body() body: SaveAnnouncementDto,
+    @Req() req: Request,
   ): Promise<PlatformAnnouncementDto> {
-    return this.announcements.create(body, admin.sub);
+    return this.announcements.create(body, meta(admin, req));
   }
 
   @Get('announcements/:id')
@@ -84,17 +92,23 @@ export class PlatformAnnouncementsController {
   @Put('announcements/:id')
   @RequireSuperadmin()
   update(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() body: SaveAnnouncementDto,
+    @Req() req: Request,
   ): Promise<PlatformAnnouncementDto> {
-    return this.announcements.update(id, body);
+    return this.announcements.update(id, body, meta(admin, req));
   }
 
   @Delete('announcements/:id')
   @RequireSuperadmin()
   @HttpCode(HttpStatus.NO_CONTENT)
-  async remove(@Param('id', new ParseUUIDPipe()) id: string): Promise<void> {
-    await this.announcements.remove(id);
+  async remove(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() req: Request,
+  ): Promise<void> {
+    await this.announcements.remove(id, meta(admin, req));
   }
 
   @Post('announcements/:id/duplicate')
@@ -102,8 +116,9 @@ export class PlatformAnnouncementsController {
   duplicate(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
     @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() req: Request,
   ): Promise<PlatformAnnouncementDto> {
-    return this.announcements.duplicate(id, admin.sub);
+    return this.announcements.duplicate(id, meta(admin, req));
   }
 
   @Post('announcements/:id/send')
@@ -121,8 +136,24 @@ export class PlatformAnnouncementsController {
   @Post('announcements/:id/cancel')
   @RequireSuperadmin()
   @HttpCode(HttpStatus.OK)
-  cancel(@Param('id', new ParseUUIDPipe()) id: string): Promise<PlatformAnnouncementDto> {
-    return this.announcements.cancel(id);
+  cancel(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() req: Request,
+  ): Promise<PlatformAnnouncementDto> {
+    return this.announcements.cancel(id, meta(admin, req));
+  }
+
+  /** Un programado vuelve a borrador. */
+  @Post('announcements/:id/unschedule')
+  @RequireSuperadmin()
+  @HttpCode(HttpStatus.OK)
+  unschedule(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() req: Request,
+  ): Promise<PlatformAnnouncementDto> {
+    return this.announcements.unschedule(id, meta(admin, req));
   }
 
   @Post('announcements/:id/resend-missing')

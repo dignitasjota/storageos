@@ -769,6 +769,7 @@ model Tenant {
   emailDomain             TenantEmailDomain?
   emailSuppressions       EmailSuppression[]
   platformEmailLogs       PlatformEmailLog[]
+  announcementRecipients  PlatformAnnouncementRecipient[]
   platformNpsResponses    PlatformNpsResponse[]
   notificationReads       NotificationRead[]
   pushSubscriptions       PushSubscription[]
@@ -1034,6 +1035,8 @@ model User {
   delinquencyPickupsResolved DelinquencyPickupRequest[] @relation("DelinquencyPickupResolver")
   webChatAssignments   WebChatConversation[] @relation("WebChatAssignee")
   marketingAnnotations MarketingAnnotation[] @relation("MarketingAnnotationAuthor")
+  announcementRecipients PlatformAnnouncementRecipient[]
+
   @@unique([tenantId, email])
   @@index([tenantId])
   webChatMessages WebChatMessage[]
@@ -5556,6 +5559,7 @@ model SuperAdmin {
   supportCannedResponses SupportCannedResponse[] @relation("SupportCannedAuthor")
   pushSubscriptions SuperAdminPushSubscription[]
   platformAnnouncements PlatformAnnouncement[] @relation("PlatformAnnouncementAuthor")
+  platformAnnouncementsScheduled PlatformAnnouncement[] @relation("PlatformAnnouncementScheduler")
   platformNpsSurveys    PlatformNpsSurvey[]    @relation("PlatformNpsSurveyAuthor")
   contactMessagesAssigned PlatformContactMessage[] @relation("ContactMessageAssignee")
   platformLeadsAssigned   PlatformLead[]           @relation("PlatformLeadAssignee")
@@ -7679,6 +7683,7 @@ model PlatformEmailLog {
 
   tenant       Tenant?               @relation(fields: [tenantId], references: [id], onDelete: SetNull)
   announcement PlatformAnnouncement? @relation(fields: [announcementId], references: [id], onDelete: SetNull)
+  announcementRecipients PlatformAnnouncementRecipient[]
 
   @@index([providerMessageId])
   @@index([announcementId])
@@ -8210,14 +8215,58 @@ model PlatformAnnouncement {
   recipientsCount Int      @default(0) @map("recipients_count")
   optedOutCount  Int       @default(0) @map("opted_out_count")
   createdById    String?   @map("created_by_id") @db.Uuid
+  /// Quien lo programó (el envío programado sale a su nombre).
+  scheduledById  String?   @map("scheduled_by_id") @db.Uuid
+  /// Cuándo se fijó su público (filas en `platform_announcement_recipients`).
+  recipientsResolvedAt DateTime? @map("recipients_resolved_at") @db.Timestamptz(6)
+  /// Desde cuándo se está enviando (un «Enviando» de más de 15 min se reanuda).
+  sendingStartedAt DateTime? @map("sending_started_at") @db.Timestamptz(6)
+  /// Por qué no salió (p. ej. un programado sin nadie a quien enviarlo).
+  lastError      String?   @map("last_error")
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  createdBy SuperAdmin?        @relation("PlatformAnnouncementAuthor", fields: [createdById], references: [id], onDelete: SetNull)
-  emails    PlatformEmailLog[]
+  createdBy   SuperAdmin?                     @relation("PlatformAnnouncementAuthor", fields: [createdById], references: [id], onDelete: SetNull)
+  scheduledBy SuperAdmin?                     @relation("PlatformAnnouncementScheduler", fields: [scheduledById], references: [id], onDelete: SetNull)
+  emails      PlatformEmailLog[]
+  recipients  PlatformAnnouncementRecipient[]
 
   @@index([status, scheduledFor])
   @@map("platform_announcements")
+}
+
+/// Destinatario de un anuncio, reservado antes de encolar su correo. Global, REVOKE.
+model PlatformAnnouncementRecipient {
+  id                String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  announcementId    String    @map("announcement_id") @db.Uuid
+  tenantId          String?   @map("tenant_id") @db.Uuid
+  userId            String?   @map("user_id") @db.Uuid
+  email             String
+  tenantName        String    @default("") @map("tenant_name")
+  fullName          String?   @map("full_name")
+  /// pending | sent | failed | skipped
+  status            String    @default("pending")
+  /// opted_out | blocked | error del proveedor
+  reason            String?
+  round             Int       @default(0)
+  claimedAt         DateTime? @map("claimed_at") @db.Timestamptz(6)
+  /// delivered | bounced | failed | complained (aviso del proveedor)
+  delivery          String?
+  providerMessageId String?   @map("provider_message_id")
+  emailLogId        String?   @map("email_log_id") @db.Uuid
+  sentAt            DateTime? @map("sent_at") @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  announcement PlatformAnnouncement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  tenant       Tenant?              @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  user         User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  emailLog     PlatformEmailLog?    @relation(fields: [emailLogId], references: [id], onDelete: SetNull)
+
+  @@unique([announcementId, tenantId, email], map: "platform_announcement_recipients_unique")
+  @@index([announcementId, status], map: "platform_announcement_recipients_status_idx")
+  @@index([providerMessageId])
+  @@map("platform_announcement_recipients")
 }
 
 /// Texto propio de un correo automático a los tenants (sin fila = el de serie). Global.

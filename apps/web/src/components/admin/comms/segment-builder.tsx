@@ -1,11 +1,15 @@
 'use client';
 
-import { Loader2, Save, Trash2, Users } from 'lucide-react';
+import {
+  AnnouncementSegmentSchema,
+  type AnnouncementPreviewDto,
+  type AnnouncementSegment,
+} from '@storageos/shared';
+import { AlertTriangle, Loader2, Save, Trash2, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
-import type { AnnouncementSegment } from '@storageos/shared';
-
+import { useConfirm } from '@/components/confirm-provider';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -23,6 +27,7 @@ import {
   useSavedSegments,
 } from '@/lib/admin/comms-hooks';
 import { useAdminAddons, useAdminSubscriptionPlans, useAdminTenantTags } from '@/lib/admin/hooks';
+import { plural } from '@/lib/format';
 
 const AUDIENCES = [
   { value: 'active', label: 'Activos' },
@@ -56,6 +61,7 @@ export function cleanSegment(s: AnnouncementSegment): AnnouncementSegment {
   if (s.inactiveDays) out.inactiveDays = s.inactiveDays;
   if (s.minFacilities != null) out.minFacilities = s.minFacilities;
   if (s.maxFacilities != null) out.maxFacilities = s.maxFacilities;
+  if (s.includeExempt) out.includeExempt = true;
   return out;
 }
 
@@ -71,8 +77,9 @@ function Chip({
   return (
     <button
       type="button"
+      aria-pressed={active}
       onClick={onClick}
-      className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${
+      className={`min-h-8 rounded-full border px-2.5 py-1 text-xs transition-colors ${
         active
           ? 'border-primary bg-primary text-primary-foreground'
           : 'bg-background hover:bg-muted'
@@ -88,11 +95,15 @@ export function SegmentBuilder({
   value,
   onChange,
   commercial,
+  onCount,
 }: {
   value: AnnouncementSegment;
   onChange: (s: AnnouncementSegment) => void;
   commercial: boolean;
+  /** El recuento al día (null mientras no se sabe o si falla). */
+  onCount?: (p: AnnouncementPreviewDto | null) => void;
 }) {
+  const confirm = useConfirm();
   const plans = useAdminSubscriptionPlans();
   const addonsQuery = useAdminAddons();
   const addons = { data: (addonsQuery.data ?? []).filter((a) => a.isActive) };
@@ -109,6 +120,10 @@ export function SegmentBuilder({
     return () => clearTimeout(t);
   }, [value]);
   const preview = useAnnouncementPreview(debounced, commercial);
+  const stale = JSON.stringify(debounced) !== JSON.stringify(cleanSegment(value));
+  useEffect(() => {
+    onCount?.(preview.isError || stale || !preview.data ? null : preview.data);
+  }, [preview.data, preview.isError, stale, onCount]);
 
   const set = (patch: Partial<AnnouncementSegment>) => onChange({ ...value, ...patch });
   const selection = !!value.tenantIds?.length;
@@ -135,7 +150,7 @@ export function SegmentBuilder({
                 value={value.audience}
                 onValueChange={(v) => set({ audience: v as AnnouncementSegment['audience'] })}
               >
-                <SelectTrigger>
+                <SelectTrigger aria-label="Estado de los tenants">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -153,7 +168,7 @@ export function SegmentBuilder({
                 value={value.tag ?? NONE}
                 onValueChange={(v) => set({ tag: v === NONE ? undefined : v })}
               >
-                <SelectTrigger>
+                <SelectTrigger aria-label="Etiqueta">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -214,6 +229,21 @@ export function SegmentBuilder({
             </div>
           </div>
 
+          {commercial && (
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={!!value.includeExempt}
+                onChange={(e) => set({ includeExempt: e.target.checked || undefined })}
+              />
+              <span>
+                Incluir las cuentas exentas (por defecto solo reciben avisos de servicio, no lo
+                comercial). La cuenta de demostración nunca lo recibe.
+              </span>
+            </label>
+          )}
+
           <div className="space-y-1.5">
             <Label>Salud</Label>
             <div className="flex flex-wrap gap-1.5">
@@ -239,7 +269,11 @@ export function SegmentBuilder({
                 max={365}
                 value={value.inactiveDays ?? ''}
                 onChange={(e) =>
-                  set({ inactiveDays: e.target.value ? Number(e.target.value) : undefined })
+                  set({
+                    inactiveDays: e.target.value
+                      ? Math.min(365, Math.max(1, Number(e.target.value)))
+                      : undefined,
+                  })
                 }
               />
             </div>
@@ -271,19 +305,33 @@ export function SegmentBuilder({
         </>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-sm">
-        <Users className="size-4 text-muted-foreground" />
-        {preview.isFetching && !preview.data ? (
+      <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-sm">
+        <Users className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        {preview.isError ? (
+          <span className="flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
+            <AlertTriangle className="size-4" aria-hidden /> No se pudo calcular a quién llega.{' '}
+            <button
+              type="button"
+              className="text-primary hover:underline"
+              onClick={() => void preview.refetch()}
+            >
+              Reintentar
+            </button>
+          </span>
+        ) : preview.isFetching && !preview.data ? (
           <Loader2 className="size-4 animate-spin" />
         ) : (
           <span>
-            <strong>{preview.data?.tenants ?? 0}</strong> tenant(s) ·{' '}
-            <strong>{preview.data?.recipients ?? 0}</strong> correo(s)
+            <strong>{plural(preview.data?.tenants ?? 0, 'tenant', 'tenants')}</strong> ·{' '}
+            <strong>{plural(preview.data?.recipients ?? 0, 'correo', 'correos')}</strong>
             {preview.data?.optedOut ? ` · ${preview.data.optedOut} de baja` : ''}
+            {preview.data?.blocked
+              ? ` · ${preview.data.blocked} con la dirección bloqueada (no salen)`
+              : ''}
           </span>
         )}
-        {preview.data?.sample.length ? (
-          <span className="truncate text-xs text-muted-foreground">
+        {!preview.isError && preview.data?.sample.length ? (
+          <span className="w-full min-w-0 break-words text-xs text-muted-foreground sm:w-auto sm:flex-1">
             {preview.data.sample.join(', ')}
             {preview.data.tenants > preview.data.sample.length ? '…' : ''}
           </span>
@@ -304,7 +352,17 @@ export function SegmentBuilder({
                     <button
                       type="button"
                       className="hover:underline"
-                      onClick={() => onChange(v.filters as AnnouncementSegment)}
+                      onClick={() => {
+                        // Un segmento guardado con filtros que ya no valen no se carga a medias.
+                        const parsed = AnnouncementSegmentSchema.safeParse(v.filters);
+                        if (!parsed.success) {
+                          toast.error(
+                            'Este segmento guardado ya no es válido; bórralo y créalo de nuevo.',
+                          );
+                          return;
+                        }
+                        onChange(parsed.data);
+                      }}
                     >
                       {v.name}
                     </button>
@@ -312,7 +370,11 @@ export function SegmentBuilder({
                       type="button"
                       aria-label={`Borrar el segmento ${v.name}`}
                       className="text-muted-foreground hover:text-destructive"
-                      onClick={() => deleteSegment.mutate(v.id)}
+                      onClick={async () => {
+                        if (await confirm({ title: `¿Borrar el segmento «${v.name}»?` })) {
+                          deleteSegment.mutate(v.id);
+                        }
+                      }}
                     >
                       <Trash2 className="size-3" />
                     </button>
@@ -321,9 +383,10 @@ export function SegmentBuilder({
               </div>
             </div>
           )}
-          <div className="ml-auto flex items-end gap-2">
+          <div className="flex min-w-0 flex-wrap items-end gap-2 sm:ml-auto">
             <Input
-              className="h-8 w-44"
+              className="h-8 w-44 min-w-0"
+              aria-label="Nombre del segmento"
               placeholder="Nombre del segmento"
               value={segmentName}
               onChange={(e) => setSegmentName(e.target.value)}

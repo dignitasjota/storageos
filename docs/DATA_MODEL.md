@@ -1121,6 +1121,7 @@ Extra `local_seo` (solo de venta aparte). Tablas de tenant con RLS.
 - `platform_banner.ends_at` (deja de verse) y `dismissible` (cada usuario lo puede cerrar; nunca el crítico).
 - `users.platform_news_opt_out_at`: baja de los anuncios comerciales de TrasterOS.
 - `platform_announcements` (global): anuncios con su segmento, estado (draft/scheduled/sending/sent/cancelled), fecha programada y recuentos. `platform_email_logs.announcement_id` y `body_html`.
+- `platform_announcement_recipients` (global, REVOKE; 2026-12-05): un destinatario por anuncio, tenant y email (`tenant_name` y `full_name` para rellenar las variables al reanudar), `status` `pending|sent|failed|skipped`, `reason` (`opted_out`, `blocked` o el error), `round` (cada reenvío suma uno; el trabajo de la cola lleva el id fijo `ann-<id>-<round>`), `claimed_at` (reserva del trabajo que lo envía), `delivery` (aviso del proveedor), `provider_message_id`, `email_log_id`. `platform_announcements` gana `recipients_resolved_at`, `sending_started_at`, `scheduled_by_id` y `last_error`.
 - `platform_banners` (global, sustituye a `platform_banner`): mensaje, nivel, fechas de inicio y fin, enlace, planes, estados, prioridad.
 - `platform_email_templates` (global): texto propio de los correos automáticos (sin fila = el de serie).
 - `platform_nps_surveys` y `platform_nps_responses` (globales): encuestas a los propietarios y sus respuestas (una por usuario).

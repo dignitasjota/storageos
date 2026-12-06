@@ -133,7 +133,7 @@ describe('Comunicación del panel admin: mejoras (e2e)', () => {
       .get('/admin/announcements/history')
       .set(auth())
       .expect(200);
-    const row = history.body.find((a: { id: string }) => a.id === draft.body.id);
+    const row = history.body.items.find((a: { id: string }) => a.id === draft.body.id);
     expect(row.status).toBe('sent');
     expect(row.recipientsCount).toBe(1);
 
@@ -160,12 +160,12 @@ describe('Comunicación del panel admin: mejoras (e2e)', () => {
       .send({ subject: 'e2e-otro', body: 'x', segment })
       .expect(400);
 
-    // Todos lo recibieron: nada que reenviar.
+    // Con su correo aún en la cola (pausada) no se reenvía: no se sabe si llegó.
     const resend = await request(app.getHttpServer())
       .post(`/admin/announcements/${draft.body.id}/resend-missing`)
       .set(auth())
-      .expect(200);
-    expect(resend.body.recipients).toBe(0);
+      .expect(409);
+    expect(resend.body.code).toBe('announcement_still_sending');
   });
 
   it('banners por plan, prioridad e inicio', async () => {
