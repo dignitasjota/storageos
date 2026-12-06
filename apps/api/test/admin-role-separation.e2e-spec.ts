@@ -189,7 +189,7 @@ describe('Admin: separación de roles superadmin/support + revocación (e2e)', (
       });
     }
 
-    // El superadmin sí; y el cambio queda en el registro (sin valores, solo campos).
+    // El superadmin sí; y el cambio queda en el registro con lo que decía.
     const since = new Date(Date.now() - 5000);
     const banner = await request(app.getHttpServer())
       .post('/admin/platform/banners')
@@ -206,7 +206,13 @@ describe('Admin: separación de roles superadmin/support + revocación (e2e)', (
       if (!row) await new Promise((r) => setTimeout(r, 100));
     }
     expect(row?.superAdmin?.email).toBe(SUPER_EMAIL);
-    expect(row?.changes).toEqual({ fields: ['message', 'level', 'enabled'] });
+    // El banner es un mensaje a todos los clientes: queda qué decía (no lleva nada sensible).
+    expect(row?.changes).toMatchObject({
+      fields: ['message', 'level', 'enabled'],
+      values: { message: 'Prueba', level: 'info', enabled: false },
+      result: { message: 'Prueba' },
+    });
+    expect(row?.targetId).toEqual(expect.any(String));
   });
 
   it('desactivar un super admin invalida su access token vivo de inmediato', async () => {
