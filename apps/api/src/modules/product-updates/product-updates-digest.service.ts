@@ -18,6 +18,11 @@ import { Queue } from 'bullmq';
 
 import { currentMonth, zonedDayStart } from '../../common/format';
 import {
+  optOutPlatformNews,
+  platformNewsOptOutOf,
+  platformNewsOptOutsFor,
+} from '../../common/marketing/platform-news-opt-out';
+import {
   buildUnsubscribeToken,
   maskEmail,
   parseUnsubscribeToken,
@@ -147,8 +152,15 @@ export class ProductUpdatesDigestService {
       });
       if (users.length === 0) break;
       cursor = users[users.length - 1]!.id;
+      // Baja única de las novedades y ofertas, por dirección (enlace de baja,
+      // perfil o queja de spam): tampoco recibe el resumen.
+      const optedOut = await platformNewsOptOutsFor(
+        this.admin,
+        users.map((u) => u.email),
+      );
 
       for (const u of users) {
+        if (optedOut.has(u.email.trim().toLowerCase())) continue;
         if (!resolveUserEmailNotices(u.emailNoticePrefs, u.role)[NOTICE_KIND]) continue;
         if (!resolveStaffEmailSettings(u.tenant.staffEmailSettings)[NOTICE_KIND]) continue;
         const planSlug = u.tenant.subscription?.plan.slug ?? null;
@@ -217,7 +229,7 @@ export class ProductUpdatesDigestService {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${items}</table>
 ${more > 0 ? `<p style="margin:12px 0 0;color:#475569">Y ${more} más.</p>` : ''}
 <p style="margin:24px 0 0"><a href="${esc(updatesUrl)}" style="display:inline-block;background:#2563EB;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:600">Ver todas las novedades</a></p>`,
-      `Recibes este resumen una vez al mes. Puedes quitarlo en tu perfil (Avisos) o <a href="${esc(unsubscribeUrl)}" style="color:#64748b">darte de baja aquí</a>.<br>`,
+      `Recibes este resumen una vez al mes porque usas TrasterOS. <a href="${esc(unsubscribeUrl)}" style="color:#64748b">Darme de baja de las novedades y ofertas</a> (también en tu perfil, en Avisos).<br>`,
     );
     const text = [
       greeting,
@@ -233,7 +245,7 @@ ${more > 0 ? `<p style="margin:12px 0 0;color:#475569">Y ${more} más.</p>` : ''
       `Ver todas las novedades: ${updatesUrl}`,
       '',
       '—',
-      `Darte de baja de este resumen: ${unsubscribeUrl}`,
+      `Darme de baja de las novedades y ofertas: ${unsubscribeUrl}`,
     ].join('\n');
     return {
       to: user.email,
@@ -250,19 +262,16 @@ ${more > 0 ? `<p style="margin:12px 0 0;color:#475569">Y ${more} más.</p>` : ''
 
   // --- Baja desde el enlace del correo ---
 
-  private async userFromToken(token: string): Promise<{
-    id: string;
-    email: string;
-    role: string;
-    emailNoticePrefs: unknown;
-  }> {
+  private async userFromToken(
+    token: string,
+  ): Promise<{ id: string; email: string; tenantId: string }> {
     const parsed = parseUnsubscribeToken(this.tokenKey, token);
     if (!parsed || parsed.kind !== 'u') {
       throw new NotFoundException({ code: 'invalid_token', message: 'Enlace no válido' });
     }
     const user = await this.admin.user.findUnique({
       where: { id: parsed.id },
-      select: { id: true, email: true, role: true, emailNoticePrefs: true },
+      select: { id: true, email: true, tenantId: true },
     });
     if (!user) throw new NotFoundException({ code: 'invalid_token', message: 'Enlace no válido' });
     return user;
@@ -272,20 +281,35 @@ ${more > 0 ? `<p style="margin:12px 0 0;color:#475569">Y ${more} más.</p>` : ''
     const user = await this.userFromToken(token);
     return {
       email: maskEmail(user.email),
-      unsubscribed: !resolveUserEmailNotices(user.emailNoticePrefs, user.role)[NOTICE_KIND],
+      unsubscribed: !!(await platformNewsOptOutOf(this.admin, user.email)),
     };
   }
 
+  /**
+   * El enlace del resumen da de baja de las novedades y ofertas de TrasterOS
+   * (la misma baja, por dirección, que la de los anuncios comerciales).
+   */
   async unsubscribe(token: string): Promise<ProductUpdatesDigestUnsubscribeDto> {
     const user = await this.userFromToken(token);
-    const current =
-      user.emailNoticePrefs && typeof user.emailNoticePrefs === 'object'
-        ? (user.emailNoticePrefs as Record<string, unknown>)
-        : {};
-    await this.admin.user.update({
-      where: { id: user.id },
-      data: { emailNoticePrefs: { ...current, [NOTICE_KIND]: false } },
+    const created = await optOutPlatformNews(this.admin, {
+      email: user.email,
+      source: 'digest_link',
+      userId: user.id,
     });
+    if (created) {
+      await this.admin.auditLog
+        .create({
+          data: {
+            tenantId: user.tenantId,
+            userId: null,
+            action: 'user.platform_news_opted_out',
+            entityType: 'User',
+            entityId: user.id,
+            changes: { channel: 'digest_link' },
+          },
+        })
+        .catch(() => undefined);
+    }
     return { email: maskEmail(user.email), unsubscribed: true };
   }
 }

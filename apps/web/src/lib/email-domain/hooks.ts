@@ -108,6 +108,19 @@ export function useUpdateMyEmailNotices() {
   });
 }
 
+/** Baja (o alta) de las novedades y ofertas de TrasterOS, por dirección. */
+export function useSetMyPlatformNews() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (subscribed: boolean) =>
+      apiFetch<MyEmailNoticesDto>('/me/email-notices/platform-news', {
+        method: 'PUT',
+        json: { subscribed },
+      }),
+    onSuccess: (data) => qc.setQueryData(myNoticesKey, data),
+  });
+}
+
 /** Avisos por email al equipo (activados por defecto). */
 export function useStaffEmailSettings() {
   return useQuery({

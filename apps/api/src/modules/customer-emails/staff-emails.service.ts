@@ -14,6 +14,11 @@ import {
 import { Queue } from 'bullmq';
 
 import { customerVisibilityFacilities } from '../../common/customer-scope';
+import {
+  optInPlatformNews,
+  optOutPlatformNews,
+  platformNewsOptOutOf,
+} from '../../common/marketing/platform-news-opt-out';
 import { AuditService } from '../auth/audit.service';
 import {
   DOMAIN_EVENTS,
@@ -311,13 +316,23 @@ export class StaffEmailsService {
     const [user, settings] = await Promise.all([
       this.admin.user.findFirst({
         where: { id: userId, tenantId },
-        select: { role: true, emailNoticePrefs: true },
+        select: { role: true, email: true, emailNoticePrefs: true },
       }),
       this.getSettings(tenantId),
     ]);
+    // El resumen mensual va con la baja única de las novedades y ofertas de
+    // TrasterOS, por dirección (no con una preferencia del usuario).
+    const optOut = user ? await platformNewsOptOutOf(this.admin, user.email) : null;
+    const notices = resolveUserEmailNotices(user?.emailNoticePrefs, user?.role ?? 'readonly');
+    notices.product_updates_digest = !optOut;
     return {
-      notices: resolveUserEmailNotices(user?.emailNoticePrefs, user?.role ?? 'readonly'),
+      notices,
       disabledByTenant: STAFF_EMAIL_KINDS.filter((k) => !settings[k]),
+      platformNews: {
+        subscribed: !optOut,
+        optOut,
+        digestDisabledByTenant: !settings.product_updates_digest,
+      },
     };
   }
 
@@ -336,6 +351,7 @@ export class StaffEmailsService {
         : {};
     const next: Record<string, boolean> = { ...current };
     for (const k of STAFF_EMAIL_KINDS) {
+      if (k === 'product_updates_digest') continue;
       const v = input[k];
       if (typeof v === 'boolean') next[k] = v;
     }
@@ -343,6 +359,44 @@ export class StaffEmailsService {
       where: { id: userId },
       data: { emailNoticePrefs: next as Prisma.InputJsonValue },
     });
+    if (typeof input.product_updates_digest === 'boolean') {
+      return this.setMyPlatformNews(tenantId, userId, input.product_updates_digest);
+    }
+    return this.getMyNotices(tenantId, userId);
+  }
+
+  /**
+   * Baja (o alta) del usuario en las novedades y ofertas de TrasterOS: va por
+   * su dirección, así que vale para todas sus cuentas con ese email.
+   */
+  async setMyPlatformNews(
+    tenantId: string,
+    userId: string,
+    subscribed: boolean,
+  ): Promise<MyEmailNoticesDto> {
+    const user = await this.admin.user.findFirst({
+      where: { id: userId, tenantId },
+      select: { email: true },
+    });
+    if (user) {
+      const changed = subscribed
+        ? await optInPlatformNews(this.admin, user.email)
+        : await optOutPlatformNews(this.admin, {
+            email: user.email,
+            source: 'profile',
+            userId,
+          });
+      if (changed) {
+        await this.audit.write({
+          tenantId,
+          userId,
+          action: subscribed ? 'user.platform_news_opted_in' : 'user.platform_news_opted_out',
+          entityType: 'User',
+          entityId: userId,
+          changes: { channel: 'profile' },
+        });
+      }
+    }
     return this.getMyNotices(tenantId, userId);
   }
 

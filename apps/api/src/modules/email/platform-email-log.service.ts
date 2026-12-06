@@ -116,6 +116,26 @@ export class PlatformEmailLogService {
     return true;
   }
 
+  /**
+   * Queja de spam sobre un correo de la plataforma: la fila queda marcada
+   * («Marcó spam» en Correos enviados). Devuelve la fila o null si no es suya.
+   */
+  async markComplaint(
+    messageIds: string[],
+    occurredAt: Date,
+  ): Promise<{ id: string; recipient: string; tenantId: string | null } | null> {
+    const row = await this.admin.platformEmailLog.findFirst({
+      where: { providerMessageId: { in: messageIds } },
+      select: { id: true, recipient: true, tenantId: true },
+    });
+    if (!row) return null;
+    await this.admin.platformEmailLog.updateMany({
+      where: { id: row.id, complainedAt: null },
+      data: { complainedAt: occurredAt },
+    });
+    return row;
+  }
+
   async list(f: PlatformEmailLogFilters): Promise<PlatformEmailLogPageDto> {
     const take = Math.min(Math.max(f.limit ?? 50, 1), 100);
     const where = this.whereFor(f);
@@ -142,6 +162,7 @@ export class PlatformEmailLogService {
           provider: r.provider,
           errorMessage: r.errorMessage,
           deliveredAt: r.deliveredAt?.toISOString() ?? null,
+          complainedAt: r.complainedAt?.toISOString() ?? null,
           hasHtml: r.bodyHtml != null,
           announcementId: r.announcementId,
           createdAt: r.createdAt.toISOString(),
@@ -176,7 +197,9 @@ export class PlatformEmailLogService {
     const where: Prisma.PlatformEmailLogWhereInput = {};
     if (f.tenantId) where.tenantId = f.tenantId;
     if (f.kind) where.kind = f.kind;
-    if (f.status) where.status = f.status;
+    // «Marcó spam» no es un estado de entrega: es la marca de la queja.
+    if (f.status === 'complained') where.complainedAt = { not: null };
+    else if (f.status) where.status = f.status;
     if (f.announcementId) where.announcementId = f.announcementId;
     const q = f.search?.trim();
     if (q) {
@@ -349,7 +372,7 @@ export class PlatformEmailLogService {
         r.tenant?.name ?? '',
         r.subject,
         r.kind ? (PLATFORM_EMAIL_KIND_INFO[r.kind as PlatformEmailKind]?.label ?? r.kind) : '',
-        r.status,
+        r.complainedAt ? `${r.status} · marcó spam` : r.status,
         r.errorMessage ?? '',
       ]
         .map(cell)

@@ -270,9 +270,9 @@ describe('Seguimientos, Trials, En riesgo y Oportunidades: arreglos (e2e)', () =
 
     // Se ha dado de baja de las ofertas: nada, ni prueba ni conversación.
     const optedOut = await registerVerifiedUser(app, 'opsofferout');
-    await db.user.updateMany({
-      where: { tenantId: optedOut.tenantId },
-      data: { platformNewsOptOutAt: new Date() },
+    // La baja de las novedades y ofertas va por dirección.
+    await db.platformNewsOptOut.create({
+      data: { email: optedOut.email.toLowerCase(), source: 'profile' },
     });
     const none = await offer(optedOut.tenantId, { trialDays: 7, followupDays: 7 });
     expect(none.status).toBe(400);

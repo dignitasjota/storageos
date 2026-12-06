@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import type { MyPlatformNewsDto } from '../admin/platform-news';
+
 /**
  * Correos automáticos que el tenant envía a sus inquilinos. Todos activados
  * por defecto; el tenant puede apagar cada uno en Ajustes → Correo.
@@ -227,6 +229,12 @@ export interface MyEmailNoticesDto {
   notices: StaffEmailSettingsDto;
   /** Tipos que la empresa ha apagado: no llegan aunque el usuario los quiera. */
   disabledByTenant: StaffEmailKind[];
+  /**
+   * Novedades y ofertas de TrasterOS (resumen mensual, anuncios comerciales,
+   * retención): baja única por dirección. `notices.product_updates_digest`
+   * refleja lo mismo.
+   */
+  platformNews: MyPlatformNewsDto;
 }
 
 export function resolveStaffEmailSettings(raw: unknown): StaffEmailSettingsDto {

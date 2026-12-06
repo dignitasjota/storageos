@@ -72,7 +72,7 @@ export function PlatformEmailLog({ tenantId }: { tenantId?: string }) {
     const k = qs.get('kind');
     const st = qs.get('status');
     if (k && (PLATFORM_EMAIL_KINDS as readonly string[]).includes(k)) setKind(k);
-    if (st && st in STATUS) setStatus(st);
+    if (st && (st in STATUS || st === 'complained')) setStatus(st);
     const a = qs.get('announcementId');
     if (a && /^[0-9a-f-]{36}$/i.test(a)) setAnnouncementId(a);
   }, [tenantId]);
@@ -125,6 +125,7 @@ export function PlatformEmailLog({ tenantId }: { tenantId?: string }) {
                 {STATUS[s].label}
               </SelectItem>
             ))}
+            <SelectItem value="complained">Marcó spam</SelectItem>
           </SelectContent>
         </Select>
         <Button
@@ -217,6 +218,14 @@ function EmailRow({ row, showTenant }: { row: PlatformEmailLogDto; showTenant: b
             <Badge className={st.className} variant="outline">
               {st.label}
             </Badge>
+            {row.complainedAt && (
+              <Badge
+                variant="outline"
+                className="bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300"
+              >
+                Marcó spam
+              </Badge>
+            )}
           </div>
           <p className="text-xs text-muted-foreground">
             {new Date(row.createdAt).toLocaleString('es-ES')} · {kindLabel(row.kind)} ·{' '}
@@ -240,6 +249,12 @@ function EmailRow({ row, showTenant }: { row: PlatformEmailLogDto; showTenant: b
               : ''}
           </p>
           {row.errorMessage && <p className="text-destructive">{row.errorMessage}</p>}
+          {row.complainedAt && (
+            <p className="text-destructive">
+              Lo marcó como spam el {new Date(row.complainedAt).toLocaleString('es-ES')}: esta
+              dirección queda dada de baja de las novedades y ofertas.
+            </p>
+          )}
           {row.hasHtml && (
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" onClick={() => setViewing(true)}>

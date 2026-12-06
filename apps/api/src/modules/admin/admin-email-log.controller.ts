@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Controller,
   Get,
   Header,
@@ -11,15 +12,23 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { PLATFORM_EMAIL_KINDS } from '@storageos/shared';
+import { ConfigService } from '@nestjs/config';
+import {
+  PLATFORM_EMAIL_KINDS,
+  platformUnsubscribeHeaders,
+  platformUnsubscribeLinkIn,
+} from '@storageos/shared';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { platformNewsOptOutOf } from '../../common/marketing/platform-news-opt-out';
+import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
 import { PlatformEmailLogService } from '../email/platform-email-log.service';
 
 import { AdminGuard } from './admin.guard';
 import { RequireSuperadmin } from './require-superadmin.decorator';
 
+import type { Env } from '../../config/env.schema';
 import type {
   PlatformEmailBodyDto,
   PlatformEmailLogPageDto,
@@ -28,7 +37,7 @@ import type {
 } from '@storageos/shared';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const STATUSES = ['sent', 'delivered', 'bounced', 'failed', 'suppressed'];
+const STATUSES = ['sent', 'delivered', 'bounced', 'failed', 'suppressed', 'complained'];
 
 /** Historial de los correos que manda la plataforma (lectura: también soporte). */
 @Public()
@@ -38,6 +47,8 @@ export class AdminEmailLogController {
   constructor(
     private readonly log: PlatformEmailLogService,
     private readonly email: EmailService,
+    private readonly admin: PrismaAdminService,
+    private readonly config: ConfigService<Env, true>,
   ) {}
 
   @Get('stats')
@@ -92,11 +103,34 @@ export class AdminEmailLogController {
     @Param('id', new ParseUUIDPipe()) id: string,
   ): Promise<{ suppressed: string | null }> {
     const mail = await this.log.forResend(id);
+    // Un comercial (lleva su enlace de baja: anuncio comercial, oferta,
+    // retención, resumen de novedades) no se reenvía a quien se dio de baja de
+    // las novedades y ofertas después, y sale con la baja de un clic.
+    const unsubscribe = platformUnsubscribeLinkIn(mail.html);
+    const announcement = mail.announcementId
+      ? await this.admin.platformAnnouncement.findUnique({
+          where: { id: mail.announcementId },
+          select: { commercial: true },
+        })
+      : null;
+    const commercial =
+      !!unsubscribe || mail.kind === 'product_updates_digest' || !!announcement?.commercial;
+    if (commercial && (await platformNewsOptOutOf(this.admin, mail.recipient))) {
+      throw new ConflictException({
+        code: 'recipient_opted_out',
+        message:
+          'No se reenvía: esta dirección se dio de baja de las novedades y ofertas de TrasterOS.',
+      });
+    }
+    const headers = unsubscribe
+      ? platformUnsubscribeHeaders(unsubscribe, this.config.get('API_BASE_URL', { infer: true }))
+      : null;
     const result = await this.email.sendRendered({
       to: mail.recipient,
       subject: mail.subject,
       html: mail.html,
       text: mail.text,
+      ...(headers ? { headers } : {}),
       ...(mail.kind ? { kind: mail.kind } : {}),
       ...(mail.announcementId ? { announcementId: mail.announcementId } : {}),
     });

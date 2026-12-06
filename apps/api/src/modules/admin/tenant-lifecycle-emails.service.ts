@@ -18,6 +18,7 @@ import { Queue } from 'bullmq';
 
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
+import { platformNewsOptOutsFor } from '../../common/marketing/platform-news-opt-out';
 import { platformUnsubscribeFooter } from '../../common/marketing/platform-unsubscribe';
 import { unsubscribeKey } from '../../common/marketing/unsubscribe-token';
 import { withWildcardSubdomains } from '../../common/platform-subdomains';
@@ -798,15 +799,19 @@ export class TenantLifecycleEmailsService {
         role: 'owner',
         isActive: true,
         emailVerifiedAt: { not: null },
-        platformNewsOptOutAt: null,
       },
       select: { id: true, email: true },
       orderBy: { createdAt: 'asc' },
     });
+    // La baja de las novedades y ofertas va por dirección.
+    const optOuts = await platformNewsOptOutsFor(
+      this.admin,
+      owners.map((o) => o.email),
+    );
     const seen = new Set<string>();
     return owners.flatMap((o) => {
-      const email = o.email.toLowerCase();
-      if (seen.has(email)) return [];
+      const email = o.email.trim().toLowerCase();
+      if (seen.has(email) || optOuts.has(email)) return [];
       seen.add(email);
       return [{ userId: o.id, email }];
     });
