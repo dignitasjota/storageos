@@ -46,6 +46,19 @@ describe('Novedades: mejoras (e2e)', () => {
     return res.body.id as string;
   }
 
+  /**
+   * Una novedad «publicada» en una fecha pasada: el API ya no deja programar
+   * en el pasado, así que se publica ahora y se le cambia la fecha en la base.
+   */
+  async function publishOn(input: Record<string, unknown>, iso: string): Promise<string> {
+    const id = await publish(input);
+    await admin.productUpdate.update({
+      where: { id },
+      data: { publishedAt: new Date(iso), firstPublishedAt: new Date(iso) },
+    });
+    return id;
+  }
+
   beforeAll(async () => {
     await cleanupTestTenants();
     admin = new PrismaClient({ datasources: { db: { url: ADMIN_URL } } });
@@ -327,17 +340,21 @@ describe('Novedades: mejoras (e2e)', () => {
 
   it('resumen mensual: encola uno por usuario y mes, sin duplicar y respetando la baja', async () => {
     // Un mes antiguo en el que solo existen las novedades de esta prueba.
-    await publish({
-      title: `Resumen enero ${stamp}`,
-      body: 'Lo que salió en **enero**.',
-      publishAt: '2020-01-15T10:00:00.000Z',
-    });
-    await publish({
-      title: `Solo gestores ${stamp}`,
-      body: 'No le toca a nadie de esta prueba',
-      targetRoles: ['manager'],
-      publishAt: '2020-01-20T10:00:00.000Z',
-    });
+    await publishOn(
+      {
+        title: `Resumen enero ${stamp}`,
+        body: 'Lo que salió en **enero**.',
+      },
+      '2020-01-15T10:00:00.000Z',
+    );
+    await publishOn(
+      {
+        title: `Solo gestores ${stamp}`,
+        body: 'No le toca a nadie de esta prueba',
+        targetRoles: ['manager'],
+      },
+      '2020-01-20T10:00:00.000Z',
+    );
     // El personal se da de baja desde su perfil.
     await http()
       .patch('/me/email-notices')
@@ -384,16 +401,18 @@ describe('Novedades: mejoras (e2e)', () => {
     await http().get('/public/product-updates-digest/unsubscribe/u.nope.firma').expect(404);
 
     // Dado de baja, tampoco lo recibe el mes siguiente.
-    await publish({
-      title: `Resumen febrero ${stamp}`,
-      body: 'Febrero',
-      publishAt: '2020-02-10T10:00:00.000Z',
-    });
+    await publishOn(
+      {
+        title: `Resumen febrero ${stamp}`,
+        body: 'Febrero',
+      },
+      '2020-02-10T10:00:00.000Z',
+    );
     const march = await digest.sendMonthly(new Date('2020-03-02T09:00:00.000Z'));
     expect(march).toMatchObject({ month: '2020-02', updates: 1, sent: 0 });
 
     // Un mes sin novedades no envía nada.
     const empty = await digest.sendMonthly(new Date('2019-07-02T09:00:00.000Z'));
-    expect(empty).toEqual({ month: '2019-06', updates: 0, sent: 0 });
+    expect(empty).toMatchObject({ month: '2019-06', updates: 0, sent: 0, skipped: 0 });
   }, 60_000);
 });

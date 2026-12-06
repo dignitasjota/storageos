@@ -3,6 +3,8 @@
 import {
   FEATURE_LABELS,
   PRODUCT_UPDATE_CATEGORY_LABELS,
+  PRODUCT_UPDATE_IMAGE_MAX_BYTES,
+  PRODUCT_UPDATE_IMAGE_MIME_TYPES,
   PRODUCT_UPDATE_ROLE_LABELS,
   ProductUpdateCategoryEnum,
   TenantFeatures,
@@ -15,7 +17,7 @@ import {
 } from '@storageos/shared';
 import { useMutation } from '@tanstack/react-query';
 import { Loader2, Mail, Pencil, Plus, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 import { AdminError } from '@/components/admin/admin-error';
@@ -49,8 +51,10 @@ import {
   useDeleteProductUpdate,
   useSaveProductUpdate,
 } from '@/lib/admin/hooks';
+import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
-import { formatDateTime } from '@/lib/format';
+import { formatDate, formatDateTime } from '@/lib/format';
+import { compressImage } from '@/lib/images/compress';
 
 const NO_FEATURE = '__none__';
 
@@ -82,6 +86,11 @@ const EMPTY: FormState = {
   targetRoles: [],
 };
 
+/** «1 usuario», «3 usuarios». */
+function users(n: number): string {
+  return `${n} ${n === 1 ? 'usuario' : 'usuarios'}`;
+}
+
 /** Añade o quita un valor de una lista (casillas de selección múltiple). */
 function toggle<T>(list: T[], value: T, on: boolean): T[] {
   return on ? [...new Set([...list, value])] : list.filter((v) => v !== value);
@@ -90,6 +99,7 @@ function toggle<T>(list: T[], value: T, on: boolean): T[] {
 /** «Novedades» que ven todos los tenants en su panel. */
 export default function AdminProductUpdatesPage() {
   const confirm = useConfirm();
+  const canEdit = useIsSuperadmin();
   const updates = useAdminProductUpdates();
   const remove = useDeleteProductUpdate();
   const plans = useAdminSubscriptionPlans();
@@ -114,10 +124,17 @@ export default function AdminProductUpdatesPage() {
       return;
     try {
       const res = await sendDigest.mutateAsync();
+      const label = res.monthLabel ?? res.month;
       toast.success(
         res.updates === 0
-          ? `No hubo novedades en ${res.month}: no se ha enviado nada.`
-          : `Resumen de ${res.month} enviado a ${res.sent} usuario(s).`,
+          ? `No hubo novedades en ${label}: no se ha enviado nada.`
+          : res.sent === 0 && !res.skipped
+            ? `Todos los que debían recibir el resumen de ${label} ya lo tenían.`
+            : `Resumen de ${label} enviado a ${users(res.sent)}.${
+                res.skipped
+                  ? ` ${res.skipped === 1 ? 'Uno no' : `${res.skipped} no`} lo recibe por tener la dirección bloqueada o repetida en otro negocio.`
+                  : ''
+              }`,
       );
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo enviar.');
@@ -152,12 +169,18 @@ export default function AdminProductUpdatesPage() {
             el menú hasta que lo abren. El día 2 de cada mes les llega por correo el resumen del mes
             anterior.
           </p>
+          {!canEdit && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              Con el rol de soporte solo puedes consultarlas: escribirlas y enviar el resumen es del
+              rol superadmin.
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
             variant="outline"
-            disabled={sendDigest.isPending}
+            disabled={!canEdit || sendDigest.isPending}
             onClick={() => void onSendDigest()}
           >
             {sendDigest.isPending ? (
@@ -167,7 +190,7 @@ export default function AdminProductUpdatesPage() {
             )}
             Enviar el resumen ahora
           </Button>
-          <Button size="sm" onClick={() => setEditing('new')}>
+          <Button size="sm" disabled={!canEdit} onClick={() => setEditing('new')}>
             <Plus className="mr-1 size-4" />
             Nueva
           </Button>
@@ -195,9 +218,9 @@ export default function AdminProductUpdatesPage() {
                     {u.scheduled && u.publishedAt ? (
                       <Badge variant="outline">Se publica el {formatDateTime(u.publishedAt)}</Badge>
                     ) : u.publishedAt ? (
-                      <Badge variant="secondary">
-                        Publicada el {new Date(u.publishedAt).toLocaleDateString('es-ES')}
-                      </Badge>
+                      <Badge variant="secondary">Publicada el {formatDate(u.publishedAt)}</Badge>
+                    ) : u.wentLive ? (
+                      <Badge variant="outline">Despublicada</Badge>
                     ) : (
                       <Badge variant="outline">Borrador</Badge>
                     )}
@@ -207,7 +230,7 @@ export default function AdminProductUpdatesPage() {
                     {PRODUCT_UPDATE_CATEGORY_LABELS[u.category]}
                     {u.feature ? ` · ${FEATURE_LABELS[u.feature]}` : ''}
                     {u.authorName ? ` · ${u.authorName}` : ''}
-                    {u.publishedAt && !u.scheduled ? ` · la han visto ${u.seenBy} usuario(s)` : ''}
+                    {u.publishedAt && !u.scheduled ? ` · la han visto ${users(u.seenBy)}` : ''}
                   </p>
                   {(u.targetPlans.length > 0 || u.targetRoles.length > 0) && (
                     <p className="text-xs text-muted-foreground">
@@ -248,6 +271,7 @@ export default function AdminProductUpdatesPage() {
                     variant="ghost"
                     aria-label="Editar"
                     title="Editar"
+                    disabled={!canEdit}
                     onClick={() => setEditing(u)}
                   >
                     <Pencil className="size-4" />
@@ -257,6 +281,7 @@ export default function AdminProductUpdatesPage() {
                     variant="ghost"
                     aria-label="Borrar"
                     title="Borrar"
+                    disabled={!canEdit}
                     onClick={() => void onDelete(u)}
                   >
                     <Trash2 className="size-4" />
@@ -286,37 +311,69 @@ function ProductUpdateDialog({
   onClose: () => void;
 }) {
   const save = useSaveProductUpdate();
-  const [form, setForm] = useState<FormState>(
-    initial
-      ? {
-          title: initial.title,
-          body: initial.body,
-          category: initial.category,
-          feature: initial.feature,
-          link: initial.link ?? '',
-          highlighted: initial.highlighted,
-          publishAt: initial.scheduled ? initial.publishedAt : null,
-          imageKey: null,
-          imageUrl: initial.imageUrl,
-          targetPlans: initial.targetPlans,
-          targetRoles: initial.targetRoles,
-        }
-      : EMPTY,
+  const confirm = useConfirm();
+  const startForm = useMemo<FormState>(
+    () =>
+      initial
+        ? {
+            title: initial.title,
+            body: initial.body,
+            category: initial.category,
+            feature: initial.feature,
+            link: initial.link ?? '',
+            highlighted: initial.highlighted,
+            publishAt: initial.scheduled ? initial.publishedAt : null,
+            imageKey: null,
+            imageUrl: initial.imageUrl,
+            targetPlans: initial.targetPlans,
+            targetRoles: initial.targetRoles,
+          }
+        : EMPTY,
+    [initial],
   );
+  const [form, setForm] = useState<FormState>(startForm);
   const plans = useAdminSubscriptionPlans();
   const [preview, setPreview] = useState(false);
   const [uploading, setUploading] = useState(false);
   // undefined = no tocar la captura; null = quitarla.
   const [imageKey, setImageKey] = useState<string | null | undefined>(undefined);
 
-  async function onImage(file: File | undefined) {
-    if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+  // Una novedad que ya vieron los tenants no se programa: al volver a
+  // publicarla conserva su fecha.
+  const canSchedule = !initial?.wentLive;
+  // Fecha elegida que ya ha pasado (p. ej. hoy a las 09:00 cuando son las 14:00):
+  // se publica ahora con la fecha de ahora.
+  const scheduleInPast = !!form.publishAt && new Date(form.publishAt) <= new Date();
+  const dirty = imageKey !== undefined || JSON.stringify(form) !== JSON.stringify(startForm);
+
+  async function requestClose() {
+    if (
+      dirty &&
+      !(await confirm({
+        title: '¿Salir sin guardar?',
+        description: 'Se perderán los cambios de esta novedad.',
+        confirmLabel: 'Salir sin guardar',
+        destructive: true,
+      }))
+    )
+      return;
+    onClose();
+  }
+
+  async function onImage(picked: File | undefined) {
+    if (!picked) return;
+    if (!(PRODUCT_UPDATE_IMAGE_MIME_TYPES as readonly string[]).includes(picked.type)) {
       toast.error('La captura debe ser PNG, JPG o WebP.');
       return;
     }
     setUploading(true);
     try {
+      // Una captura Retina en PNG pasa a menudo de los 5 MB: se reduce antes.
+      const file = await compressImage(picked);
+      if (file.size > PRODUCT_UPDATE_IMAGE_MAX_BYTES) {
+        toast.error('La captura no puede pasar de 5 MB.');
+        return;
+      }
       const up = await adminApiFetch<{
         uploadUrl: string;
         key: string;
@@ -342,7 +399,7 @@ function ProductUpdateDialog({
 
   async function submit(published: boolean) {
     try {
-      await save.mutateAsync({
+      const saved = await save.mutateAsync({
         ...(initial ? { id: initial.id } : {}),
         input: {
           title: form.title,
@@ -352,7 +409,7 @@ function ProductUpdateDialog({
           link: form.link.trim() || null,
           published,
           highlighted: form.highlighted,
-          publishAt: form.publishAt,
+          publishAt: canSchedule && !scheduleInPast ? form.publishAt : null,
           targetPlans: form.targetPlans,
           targetRoles: form.targetRoles,
           ...(imageKey !== undefined ? { imageKey } : {}),
@@ -360,9 +417,11 @@ function ProductUpdateDialog({
       });
       toast.success(
         !published
-          ? 'Guardada como borrador.'
-          : form.publishAt && new Date(form.publishAt) > new Date()
-            ? `Se publicará el ${formatDateTime(form.publishAt)}.`
+          ? initial?.publishedAt
+            ? 'Despublicada: los tenants ya no la ven.'
+            : 'Guardada como borrador.'
+          : saved.scheduled && saved.publishedAt
+            ? `Se publicará el ${formatDateTime(saved.publishedAt)}.`
             : 'Novedad publicada.',
       );
       onClose();
@@ -374,7 +433,7 @@ function ProductUpdateDialog({
   const valid = form.title.trim().length >= 3 && form.body.trim().length >= 3;
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && void requestClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{initial ? 'Editar novedad' : 'Nueva novedad'}</DialogTitle>
@@ -569,9 +628,9 @@ function ProductUpdateDialog({
             />
             <span>Destacada: se enseña en un aviso al entrar al panel (una vez por usuario).</span>
           </label>
-          {!initial?.publishedAt || initial.scheduled ? (
+          {canSchedule ? (
             <div className="space-y-1.5">
-              <Label>Publicar más adelante (opcional)</Label>
+              <Label>Publicar más adelante (opcional, hora de tu navegador)</Label>
               <div className="flex flex-wrap items-center gap-2">
                 <DateTimeSelect
                   value={form.publishAt}
@@ -588,7 +647,17 @@ function ProductUpdateDialog({
                   </Button>
                 )}
               </div>
+              {scheduleInPast && (
+                <p className="text-xs text-amber-700 dark:text-amber-400">
+                  Esa hora ya ha pasado: se publicará ahora, con la fecha de ahora.
+                </p>
+              )}
             </div>
+          ) : initial && !initial.publishedAt ? (
+            <p className="text-xs text-muted-foreground">
+              Ya la vieron los tenants: al volver a publicarla conserva su fecha y no se puede
+              programar.
+            </p>
           ) : null}
         </div>
         <DialogFooter className="gap-2">
@@ -605,9 +674,11 @@ function ProductUpdateDialog({
           >
             {initial?.publishedAt && !initial.scheduled
               ? 'Guardar'
-              : form.publishAt
+              : form.publishAt && canSchedule && !scheduleInPast
                 ? 'Programar'
-                : 'Publicar'}
+                : form.publishAt && canSchedule
+                  ? 'Publicar ahora'
+                  : 'Publicar'}
           </Button>
         </DialogFooter>
       </DialogContent>

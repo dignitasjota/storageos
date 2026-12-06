@@ -1311,6 +1311,10 @@ export class SaasAddonsService {
     addonId: string,
     userId: string,
   ): Promise<{ feature: string; expiresAt: string }> {
+    // Cuenta suspendida, de baja o en solo lectura: tampoco se abren pruebas
+    // (gastarían la única prueba del negocio sin poder usarla).
+    const block = contractBlock(await this.planContext(tenantId));
+    if (block) throw new ForbiddenException(block);
     // Con un pago pendiente (cuota atrasada o un extra suspendido o cancelado
     // por impago) no se abren pruebas: primero se regulariza.
     const [sub, unpaidAddons] = await Promise.all([

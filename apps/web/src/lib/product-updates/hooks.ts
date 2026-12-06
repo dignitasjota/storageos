@@ -39,6 +39,9 @@ export function useProductUpdatesPages(filters: ProductUpdatesFilters = {}) {
       return apiFetch<ProductUpdatesPage>(`/product-updates/page${q ? `?${q}` : ''}`);
     },
     getNextPageParam: (last) => last.nextCursor ?? undefined,
+    // Siempre se pide al abrir la página: con la caché de otra visita (menos de
+    // 30 s) seguían saliendo «Sin leer» y no se marcaban como vistas.
+    refetchOnMount: 'always',
   });
   return {
     ...query,
@@ -82,6 +85,22 @@ export function useMarkProductUpdatesSeen() {
       qc.setQueryData(['product-updates', 'unread'], { count: 0 });
       qc.setQueryData(['product-updates', 'highlighted'], null);
     },
+  });
+}
+
+/**
+ * El usuario cierra el aviso de la destacada: el servidor lo recuerda (en
+ * cualquier dispositivo) y, si hay otra destacada sin ver, sale la siguiente.
+ * En una sesión de soporte no se marca: es de la persona suplantada.
+ */
+export function useDismissHighlightedUpdate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      if (getImpersonation()) return;
+      await apiFetch<void>(`/product-updates/${id}/highlight-seen`, { method: 'POST' });
+    },
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['product-updates', 'highlighted'] }),
   });
 }
 

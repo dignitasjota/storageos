@@ -1411,6 +1411,10 @@ Todas las tablas nuevas son de la plataforma (sin tenant ni RLS, con `REVOKE` a 
 - **`product_update_reactions`** (RLS): «me sirve» / «no me sirve» por usuario y novedad.
 - **`tenant_addon_trials`** (RLS): pruebas de extras, del super admin o pedidas por el propio tenant (`source`), una por negocio y extra.
 
+### Destacadas vistas (`20270509120000_product_update_highlight_views`)
+
+- **`product_update_highlight_views`** (RLS): la novedad destacada que cada usuario ya ha cerrado (una por usuario y novedad); el aviso al entrar sale una vez por usuario en cualquier dispositivo (antes se recordaba en el navegador).
+
 ### Guías de «Cómo funciona» (`20270217110000_help_topics`)
 
 - **`platform_help_topics`** (global, `REVOKE`): cambios del super admin sobre las guías que vienen en el código (`topic_id`) y guías nuevas: grupo, título, resumen, pasos, enlaces, palabras clave, función de pago, imagen, vídeo, orden, publicada y oculta.

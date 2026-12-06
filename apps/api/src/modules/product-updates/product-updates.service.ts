@@ -1,7 +1,14 @@
 import { randomUUID } from 'node:crypto';
 
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { SELF_ADDON_TRIAL_DAYS } from '@storageos/shared';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  DEMO_TENANT_TAG,
+  PRODUCT_UPDATE_IMAGE_MAX_BYTES,
+  PRODUCT_UPDATE_IMAGE_MIME_TYPES,
+  SELF_ADDON_TRIAL_DAYS,
+  planProductUpdatePublication,
+  productUpdateWentLive,
+} from '@storageos/shared';
 
 import { insensitiveContains } from '../../common/insensitive-match';
 import { pageArgs, toPage, type PageRequest } from '../../common/pagination';
@@ -31,6 +38,7 @@ type Row = {
   feature: string | null;
   link: string | null;
   publishedAt: Date | null;
+  firstPublishedAt: Date | null;
   imageKey: string | null;
   highlighted: boolean;
   targetPlans: string[];
@@ -91,6 +99,8 @@ export type ProductUpdatesPageDto = PageDto<ProductUpdateDto> & {
  */
 @Injectable()
 export class ProductUpdatesService {
+  private readonly logger = new Logger(ProductUpdatesService.name);
+
   constructor(
     private readonly admin: PrismaAdminService,
     private readonly prisma: PrismaService,
@@ -155,9 +165,15 @@ export class ProductUpdatesService {
       where: {
         isActive: true,
         productUpdatesSeenAt: { gte: row.publishedAt },
+        // Solo negocios en marcha: ni suspendidos, ni de baja, ni la demo.
+        tenant: {
+          deletedAt: null,
+          status: { in: ['active', 'trial'] },
+          NOT: { tags: { has: DEMO_TENANT_TAG } },
+        },
         ...(row.targetRoles.length > 0 ? { role: { in: row.targetRoles as UserRole[] } } : {}),
         ...(row.targetPlans.length > 0
-          ? { tenant: { subscription: { plan: { slug: { in: row.targetPlans } } } } }
+          ? { AND: [{ tenant: { subscription: { plan: { slug: { in: row.targetPlans } } } } }] }
           : {}),
       },
     });
@@ -183,22 +199,50 @@ export class ProductUpdatesService {
     await this.files.assertObjectMimeType(
       'public',
       key,
-      ['image/png', 'image/jpeg', 'image/webp'],
-      5 * 1024 * 1024,
+      PRODUCT_UPDATE_IMAGE_MIME_TYPES,
+      PRODUCT_UPDATE_IMAGE_MAX_BYTES,
+      { mustExist: true },
     );
+  }
+
+  /** Borra del almacenamiento una captura que ya no usa ninguna novedad (best-effort). */
+  private async dropImage(key: string | null | undefined): Promise<void> {
+    if (!key || !key.startsWith(ProductUpdatesService.IMAGE_PREFIX)) return;
+    const stillUsed = await this.admin.productUpdate.count({ where: { imageKey: key } });
+    if (stillUsed > 0) return;
+    try {
+      await this.files.deleteObjects('public', [key]);
+    } catch (err) {
+      this.logger.warn(`No se pudo borrar la captura ${key}: ${String(err)}`);
+    }
+  }
+
+  /** Aplica la regla de publicación o responde 400 con el motivo. */
+  private publication(
+    input: UpsertProductUpdateInput,
+    current: { publishedAt: Date | null; firstPublishedAt: Date | null } | null,
+  ): { publishedAt: Date | null; firstPublishedAt: Date | null } {
+    const plan = planProductUpdatePublication({
+      published: input.published,
+      publishAt: input.publishAt ? new Date(input.publishAt) : null,
+      now: new Date(),
+      current,
+    });
+    if (!plan.ok) throw new BadRequestException({ code: plan.code, message: plan.message });
+    return { publishedAt: plan.publishedAt, firstPublishedAt: plan.firstPublishedAt };
   }
 
   async create(
     input: UpsertProductUpdateInput,
     superAdminId: string,
   ): Promise<AdminProductUpdateDto> {
+    const dates = this.publication(input, null);
     await this.checkImage(input.imageKey);
-    const at = input.publishAt ? new Date(input.publishAt) : new Date();
     const row = await this.admin.productUpdate.create({
       data: {
         ...this.fields(input),
         ...(input.imageKey !== undefined ? { imageKey: input.imageKey } : {}),
-        ...(input.published ? { publishedAt: at, firstPublishedAt: at } : {}),
+        ...dates,
         createdById: superAdminId,
       },
       include: { createdBy: { select: { fullName: true } } },
@@ -209,37 +253,37 @@ export class ProductUpdatesService {
   async update(id: string, input: UpsertProductUpdateInput): Promise<AdminProductUpdateDto> {
     const current = await this.admin.productUpdate.findUnique({ where: { id } });
     if (!current) throw new NotFoundException({ code: 'product_update_not_found' });
-    await this.checkImage(input.imageKey);
     // Publicar conserva la fecha de la primera publicación: corregir una errata
     // o despublicar y volver a publicar no la saca como nueva. Mientras una
-    // programada no ha salido, su fecha se puede cambiar.
-    const now = new Date();
-    const first = current.firstPublishedAt ?? current.publishedAt;
-    const wentLive = first != null && first <= now;
-    const publishedAt = !input.published
-      ? null
-      : wentLive
-        ? first
-        : input.publishAt
-          ? new Date(input.publishAt)
-          : now;
+    // programada no ha salido, su fecha se puede cambiar; despublicarla antes
+    // de que salga la deja sin fecha (si se publica más tarde, sale como nueva).
+    const dates = this.publication(input, current);
+    await this.checkImage(input.imageKey);
     const row = await this.admin.productUpdate.update({
       where: { id },
       data: {
         ...this.fields(input),
         ...(input.imageKey !== undefined ? { imageKey: input.imageKey } : {}),
-        publishedAt,
-        ...(input.published && !wentLive ? { firstPublishedAt: publishedAt } : {}),
+        ...dates,
       },
       include: { createdBy: { select: { fullName: true } } },
     });
+    // La captura anterior, si se ha cambiado o quitado.
+    if (input.imageKey !== undefined && current.imageKey && current.imageKey !== input.imageKey) {
+      await this.dropImage(current.imageKey);
+    }
     const [seen, helpful] = await Promise.all([this.seenBy(row), this.helpfulFor(row.id)]);
     return this.toAdminDto(row, seen, helpful);
   }
 
   async remove(id: string): Promise<void> {
+    const current = await this.admin.productUpdate.findUnique({
+      where: { id },
+      select: { imageKey: true },
+    });
     const deleted = await this.admin.productUpdate.deleteMany({ where: { id } });
     if (deleted.count === 0) throw new NotFoundException({ code: 'product_update_not_found' });
+    await this.dropImage(current?.imageKey);
   }
 
   // --- Tenant ---
@@ -295,7 +339,8 @@ export class ProductUpdatesService {
 
   /**
    * La novedad destacada que se enseña al entrar al panel: la más reciente,
-   * sin leer y publicada en los últimos días (null si no hay ninguna).
+   * sin leer, publicada en los últimos días y que el usuario aún no ha cerrado
+   * (null si no hay ninguna). Al cerrarla sale la siguiente, si queda otra.
    */
   async highlightedForUser(tenantId: string, userId: string): Promise<ProductUpdateDto | null> {
     const viewer = await this.viewer(tenantId, userId);
@@ -305,6 +350,7 @@ export class ProductUpdatesService {
       where: {
         AND: [
           { highlighted: true, publishedAt: { gt: since, lte: new Date() } },
+          { highlightViews: { none: { userId } } },
           this.targetWhere(viewer),
         ],
       },
@@ -313,6 +359,27 @@ export class ProductUpdatesService {
     if (!row) return null;
     const [dto] = await this.toTenantDtos(tenantId, userId, [row], viewer);
     return dto ?? null;
+  }
+
+  /**
+   * El usuario ha cerrado el aviso de una destacada: no se le vuelve a enseñar
+   * (en ningún dispositivo). Solo sobre novedades que puede ver.
+   */
+  async markHighlightSeen(tenantId: string, userId: string, updateId: string): Promise<void> {
+    const viewer = await this.viewer(tenantId, userId);
+    const visible = await this.admin.productUpdate.count({
+      where: { AND: [{ id: updateId }, this.publishedWhere(), this.targetWhere(viewer)] },
+    });
+    if (visible === 0) throw new NotFoundException({ code: 'product_update_not_found' });
+    await this.prisma.withTenant(
+      (tx) =>
+        tx.productUpdateHighlightView.upsert({
+          where: { productUpdateId_userId: { productUpdateId: updateId, userId } },
+          create: { tenantId, productUpdateId: updateId, userId },
+          update: {},
+        }),
+      tenantId,
+    );
   }
 
   async unreadCount(tenantId: string, userId: string): Promise<{ count: number }> {
@@ -537,6 +604,7 @@ export class ProductUpdatesService {
       link: r.link,
       publishedAt: r.publishedAt?.toISOString() ?? null,
       scheduled: r.publishedAt != null && r.publishedAt > new Date(),
+      wentLive: productUpdateWentLive(r, new Date()),
       highlighted: r.highlighted,
       imageUrl: this.imageUrl(r.imageKey),
       seenBy,
