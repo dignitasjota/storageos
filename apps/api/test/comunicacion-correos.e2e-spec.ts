@@ -228,6 +228,59 @@ describe('Comunicación: Correos enviados (e2e)', () => {
     expect(JSON.stringify(body.body)).not.toContain('OTROTOKEN456');
   });
 
+  it('el rol soporte no ve las alertas al administrador (lista, cuerpo, CSV ni reenvío)', async () => {
+    const support = await seedSuperAdmin('comcorsup');
+    await db.superAdmin.update({ where: { id: support.id }, data: { role: 'support' } });
+    const login = await http()
+      .post('/admin/auth/login')
+      .send({ email: support.email, password: support.password });
+    const supportAuth = { Authorization: `Bearer ${login.body.accessToken as string}` };
+
+    const to = `alerta-sup-${Date.now()}@e2e.local`;
+    const subject = `Alerta MRR ${Date.now()}`;
+    await app.get(EmailService).sendRendered({
+      to,
+      kind: 'admin_alert',
+      subject,
+      html: '<p>MRR en caída</p>',
+      text: 'MRR en caída',
+      aboutTenantId: null,
+    });
+    // Un correo sin tipo del mismo destinatario sí lo ve (NULL no se cuela en el filtro).
+    await app.get(EmailService).sendRendered({
+      to,
+      subject: `Sin tipo ${subject}`,
+      html: '<p>Hola</p>',
+      text: 'Hola',
+      aboutTenantId: null,
+    });
+    const alert = await waitRow(to, subject);
+    await waitRow(to, `Sin tipo ${subject}`);
+    const q = `/admin/email-log?search=${encodeURIComponent(to)}`;
+
+    // El superadmin la ve.
+    const boss = await http().get(q).set(superAuth).expect(200);
+    expect(boss.body.items.map((i: { id: string }) => i.id)).toContain(alert.id);
+    await http().get(`/admin/email-log/${alert.id}/body`).set(superAuth).expect(200);
+
+    // Soporte: fuera de la lista (también filtrando por su tipo), del cuerpo y del CSV.
+    const list = await http().get(q).set(supportAuth).expect(200);
+    const subjects = list.body.items.map((i: { subject: string }) => i.subject);
+    expect(subjects).toEqual([`Sin tipo ${subject}`]);
+    const byKind = await http().get(`${q}&kind=admin_alert`).set(supportAuth).expect(200);
+    expect(byKind.body.items).toEqual([]);
+    await http().get(`/admin/email-log/${alert.id}/body`).set(supportAuth).expect(404);
+    const csv = await http()
+      .get(`/admin/email-log/export?search=${encodeURIComponent(to)}`)
+      .set(supportAuth)
+      .expect(200);
+    expect(csv.text).toContain(`Sin tipo ${subject}`);
+    expect(
+      csv.text.split('\n').filter((l) => l.includes(subject) && !l.includes('Sin tipo')),
+    ).toEqual([]);
+    await http().post(`/admin/email-log/${alert.id}/resend`).set(supportAuth).expect(403);
+  });
+
   it('filtros: «Sin tipo», fechas en hora de España y CSV en español', async () => {
     const to = `sintipo-${Date.now()}@e2e.local`;
     await app.get(EmailService).sendRendered({

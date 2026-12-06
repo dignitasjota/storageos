@@ -29,6 +29,7 @@ import { PlatformEmailLogService } from '../email/platform-email-log.service';
 
 import { AdminAudit } from './admin-audit.decorator';
 import { AdminGuard } from './admin.guard';
+import { type AuthenticatedSuperAdmin, CurrentSuperAdmin } from './current-super-admin.decorator';
 import { RequireSuperadmin } from './require-superadmin.decorator';
 
 import type { Env } from '../../config/env.schema';
@@ -43,6 +44,15 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // «complained» (Marcó spam) no es un estado de entrega: filtra por la marca de la queja.
 const STATUSES: readonly string[] = [...PLATFORM_EMAIL_LOG_STATUSES, 'complained'];
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Las alertas al administrador (MRR, impagos, resumen semanal) solo las ve el
+ * superadmin: el rol soporte no las tiene en la lista, el cuerpo ni el CSV (y
+ * el reenvío ya es solo del superadmin).
+ */
+function hidesAdminAlerts(viewer: AuthenticatedSuperAdmin): boolean {
+  return viewer.role !== 'superadmin';
+}
 
 /** Historial de los correos que manda la plataforma (lectura: también soporte). */
 @Public()
@@ -70,6 +80,7 @@ export class AdminEmailLogController {
   @Header('Content-Type', 'text/csv; charset=utf-8')
   @Header('Content-Disposition', 'attachment; filename="correos-enviados.csv"')
   exportCsv(
+    @CurrentSuperAdmin() viewer: AuthenticatedSuperAdmin,
     @Query('search') search?: string,
     @Query('tenantId') tenantId?: string,
     @Query('kind') kind?: string,
@@ -78,13 +89,15 @@ export class AdminEmailLogController {
     @Query('from') from?: string,
     @Query('to') to?: string,
   ): Promise<string> {
-    return this.log.exportCsv(
-      this.filters({ search, tenantId, kind, status, announcementId, from, to }),
-    );
+    return this.log.exportCsv({
+      ...this.filters({ search, tenantId, kind, status, announcementId, from, to }),
+      hideAdminAlerts: hidesAdminAlerts(viewer),
+    });
   }
 
   @Get()
   list(
+    @CurrentSuperAdmin() viewer: AuthenticatedSuperAdmin,
     @Query('cursor') cursor?: string,
     @Query('limit') limit?: string,
     @Query('search') search?: string,
@@ -98,12 +111,16 @@ export class AdminEmailLogController {
     return this.log.list({
       ...this.filters({ cursor, search, tenantId, kind, status, announcementId, from, to }),
       ...(limit ? { limit: Number(limit) || 50 } : {}),
+      hideAdminAlerts: hidesAdminAlerts(viewer),
     });
   }
 
   @Get(':id/body')
-  body(@Param('id', new ParseUUIDPipe()) id: string): Promise<PlatformEmailBodyDto> {
-    return this.log.body(id);
+  body(
+    @CurrentSuperAdmin() viewer: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<PlatformEmailBodyDto> {
+    return this.log.body(id, { hideAdminAlerts: hidesAdminAlerts(viewer) });
   }
 
   /**

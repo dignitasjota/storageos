@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import request from 'supertest';
 
 import { DataRetentionService } from '../src/modules/data-retention/data-retention.service';
@@ -218,6 +221,65 @@ describe('Comunicación: banners y notificaciones del super admin (e2e)', () => 
     const row = admin.body.find((b: { id: string }) => b.id === toDue.body.id);
     expect(row.reach).toBeGreaterThanOrEqual(1);
     expect(row.state).toBe('live');
+  });
+
+  it('migración: los banners guardados con «Activos» o «En prueba» siguen llegando a la prueba vencida en solo lectura', async () => {
+    const expired = await registerVerifiedUser(app, 'cbanexp');
+    const live = await registerVerifiedUser(app, 'cbanlive');
+    await withAdminDb(async (db) => {
+      // Prueba vencida sin pagar (como la deja la tarea diaria): tenant
+      // «active» con la suscripción «expired» = situación «Solo lectura».
+      await db.tenant.update({
+        where: { id: expired.tenantId },
+        data: { status: 'active', trialEndsAt: null },
+      });
+      await db.tenantSubscription.update({
+        where: { tenantId: expired.tenantId },
+        data: { status: 'expired' },
+      });
+      await db.tenant.update({ where: { id: live.tenantId }, data: { status: 'trial' } });
+    });
+    // Banners guardados antes, con los estados antiguos del tenant.
+    const legacy = await withAdminDb(async (db) => {
+      const trial = await db.platformBanner.create({
+        data: { message: 'Para las pruebas', statuses: ['trial'], enabled: true },
+      });
+      const active = await db.platformBanner.create({
+        data: { message: 'Para los activos', statuses: ['active'], enabled: true },
+      });
+      // Los pasos 4 y 5 de la migración, tal cual están en el fichero.
+      const sql = readFileSync(
+        join(
+          __dirname,
+          '../../../packages/database/prisma/migrations/20270509130000_banner_dismissals_admin_notification_reads/migration.sql',
+        ),
+        'utf8',
+      );
+      const steps = sql
+        .slice(sql.indexOf('-- 4)'))
+        .split(';')
+        .map((st) => st.replace(/^\s*--.*$/gm, '').trim())
+        .filter((st) => st.startsWith('UPDATE'));
+      expect(steps).toHaveLength(2);
+      for (const st of steps) await db.$executeRawUnsafe(st);
+      return {
+        trial: await db.platformBanner.findUniqueOrThrow({ where: { id: trial.id } }),
+        active: await db.platformBanner.findUniqueOrThrow({ where: { id: active.id } }),
+      };
+    });
+    expect([...legacy.trial.statuses].sort()).toEqual(['read_only', 'trial']);
+    expect([...legacy.active.statuses].sort()).toEqual(['active', 'past_due', 'read_only']);
+
+    const ids = async (token: string) =>
+      (await http().get('/platform-banner/list').set(bearer(token))).body.items.map(
+        (b: { id: string }) => b.id,
+      );
+    // La prueba vencida (solo lectura) los sigue viendo los dos.
+    expect((await ids(expired.accessToken)).sort()).toEqual(
+      [legacy.trial.id, legacy.active.id].sort(),
+    );
+    // Una prueba en marcha sigue viendo el de «En prueba».
+    expect(await ids(live.accessToken)).toEqual([legacy.trial.id]);
   });
 
   it('planes que no existen, fechas y estado programado o terminado', async () => {

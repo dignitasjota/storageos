@@ -93,6 +93,9 @@ function periodRange(
 
 /** Historial de correos de la plataforma (todos o los de un tenant). */
 export function PlatformEmailLog({ tenantId }: { tenantId?: string }) {
+  // Las alertas al administrador solo las ve el superadmin (el API ya no se las da a soporte).
+  const isSuperadmin = useIsSuperadmin();
+  const kindOptions = isSuperadmin ? KIND_OPTIONS : KIND_OPTIONS.filter((k) => k !== 'admin_alert');
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState('all');
@@ -178,7 +181,7 @@ export function PlatformEmailLog({ tenantId }: { tenantId?: string }) {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Todos los tipos</SelectItem>
-            {KIND_OPTIONS.map((k) => (
+            {kindOptions.map((k) => (
               <SelectItem key={k} value={k}>
                 {PLATFORM_EMAIL_KIND_INFO[k].label}
               </SelectItem>

@@ -74,3 +74,11 @@ SET "statuses" = ARRAY(
   ORDER BY s
 )
 WHERE 'active' = ANY("statuses");
+
+-- 5) Un banner guardado con «En prueba» llega también a la prueba vencida sin
+--    pagar (situación «Solo lectura»): sus avisos («elige tu plan»…) le siguen
+--    sirviendo (decisión del dueño, 2026-12-06). Antes no le llegaba: al vencer,
+--    el tenant pasa a «active» con la suscripción «expired».
+UPDATE "platform_banners"
+SET "statuses" = array_append("statuses", 'read_only')
+WHERE 'trial' = ANY("statuses") AND NOT ('read_only' = ANY("statuses"));

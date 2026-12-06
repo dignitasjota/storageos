@@ -74,7 +74,15 @@ export interface PlatformEmailLogFilters {
   /** Días (YYYY-MM-DD) en hora de España, los dos incluidos. */
   from?: string;
   to?: string;
+  /**
+   * Sin las alertas al administrador (MRR, impagos, resumen semanal): el rol
+   * soporte no las ve; solo el superadmin.
+   */
+  hideAdminAlerts?: boolean;
 }
+
+/** Tipo de las alertas al administrador (solo las ve el superadmin). */
+export const ADMIN_ALERT_KIND = 'admin_alert';
 
 /**
  * Historial de los correos que manda la plataforma (los que salen sin
@@ -366,6 +374,10 @@ export class PlatformEmailLogService {
       const contains = insensitiveContains(q);
       where.OR = [{ recipient: contains }, { subject: contains }, { tenant: { name: contains } }];
     }
+    // `kind <> 'admin_alert'` dejaría fuera los correos sin tipo (NULL).
+    if (f.hideAdminAlerts) {
+      where.AND = [{ OR: [{ kind: null }, { kind: { not: ADMIN_ALERT_KIND } }] }];
+    }
     return where;
   }
 
@@ -374,12 +386,13 @@ export class PlatformEmailLogService {
    * (baja, encuesta, informe firmado…) se tapan: quien mira el historial no
    * debe poder darse de baja o responder en nombre del destinatario.
    */
-  async body(id: string): Promise<PlatformEmailBodyDto> {
+  async body(id: string, opts: { hideAdminAlerts?: boolean } = {}): Promise<PlatformEmailBodyDto> {
     const row = await this.admin.platformEmailLog.findUnique({
       where: { id },
-      select: { bodyHtml: true, bodyText: true },
+      select: { bodyHtml: true, bodyText: true, kind: true },
     });
-    if (!row) {
+    // Una alerta al administrador no existe para quien no puede verla.
+    if (!row || (opts.hideAdminAlerts && row.kind === ADMIN_ALERT_KIND)) {
       throw new NotFoundException({ code: 'email_not_found', message: 'Correo no encontrado' });
     }
     return {
