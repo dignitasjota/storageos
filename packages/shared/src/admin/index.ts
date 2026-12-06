@@ -10,6 +10,7 @@ export * from './business';
 export * from './tenant-reset';
 export * from './email-format';
 export * from './comms';
+export * from './banners';
 export * from './audit-labels';
 export * from './leads';
 export * from './leads-insights';

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { PLATFORM_BANNER_AUDIENCE_STATES } from './banners';
+
 /**
  * Comunicación del panel admin con los tenants: anuncios con historial,
  * segmentos, banners, plantillas de los correos automáticos y encuestas NPS.
@@ -175,13 +177,16 @@ export const UpsertPlatformBannerSchema = z
       .default(null),
     linkLabel: z.string().trim().max(40).nullable().default(null),
     plans: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
+    /** Situación del tenant (vacío = todos salvo los dados de baja). */
     statuses: z
-      .array(z.enum(['active', 'trial', 'suspended']))
-      .max(3)
+      .array(z.enum(PLATFORM_BANNER_AUDIENCE_STATES))
+      .max(PLATFORM_BANNER_AUDIENCE_STATES.length)
       .default([]),
     priority: z.number().int().min(0).max(100).default(0),
+    /** Volver a enseñarlo a quien ya lo cerró aunque no cambie el texto. */
+    showAgain: z.boolean().default(false),
   })
-  .refine((b) => !b.startsAt || !b.endsAt || b.startsAt < b.endsAt, {
+  .refine((b) => !b.startsAt || !b.endsAt || Date.parse(b.startsAt) < Date.parse(b.endsAt), {
     message: 'La fecha de fin debe ser posterior a la de inicio',
     path: ['endsAt'],
   });
@@ -202,7 +207,18 @@ export interface AdminPlatformBannerDto {
   priority: number;
   /** Se ve ahora (activo y dentro de sus fechas). */
   live: boolean;
+  /** Apagado, programado (aún no empieza), visible o terminado. */
+  state: 'off' | 'scheduled' | 'live' | 'ended';
+  /** Tenants a los que les toca ahora por su público (sin la demo). */
+  reach: number;
+  /** Otro banner visible que va antes y llega a todo su público: lo tapa. */
+  shadowedBy: { id: string; message: string; dismissible: boolean } | null;
+  /** Planes del público que ya no existen (nadie los tiene). */
+  unknownPlans: string[];
+  /** Usuarios que lo han cerrado después del último cambio de texto. */
+  dismissedCount: number;
   updatedAt: string;
+  contentUpdatedAt: string;
 }
 
 // ── Correos enviados ────────────────────────────────────────────────────────

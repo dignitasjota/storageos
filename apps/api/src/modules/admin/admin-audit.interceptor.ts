@@ -56,7 +56,16 @@ export class AdminAuditInterceptor implements NestInterceptor {
         // como `:tenantId` (p. ej. «Enviar recordatorio» en Cobros pendientes).
         const tenantParam =
           params.tenantId && UUID_REGEX.test(params.tenantId) ? params.tenantId : null;
-        const target = params.id ?? params.tenantId ?? params.slug ?? params.name;
+        // Al crear no hay `:id` en la ruta: si se guarda el resultado, su id.
+        const createdId =
+          meta.result &&
+          response &&
+          typeof response === 'object' &&
+          typeof (response as { id?: unknown }).id === 'string' &&
+          UUID_REGEX.test((response as { id: string }).id)
+            ? (response as { id: string }).id
+            : undefined;
+        const target = params.id ?? params.tenantId ?? params.slug ?? params.name ?? createdId;
         const base = changes(fields, params, target);
         const extra = {
           ...(meta.values && plainBody ? { values: plainBody } : {}),

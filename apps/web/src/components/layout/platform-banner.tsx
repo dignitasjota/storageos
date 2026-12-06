@@ -1,11 +1,13 @@
 'use client';
 
 import { AlertTriangle, Info, OctagonAlert, X } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 
 import type { PlatformBannerDto } from '@storageos/shared';
 
-import { usePlatformBanner } from '@/lib/platform/hooks';
+import { useDismissPlatformBanner, usePlatformBanners } from '@/lib/platform/hooks';
 
 const STYLES: Record<string, string> = {
   info: 'bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-950 dark:text-blue-200 dark:border-blue-900',
@@ -18,89 +20,144 @@ const STYLES: Record<string, string> = {
 const ICONS = { info: Info, warning: AlertTriangle, critical: OctagonAlert } as const;
 const LABELS = { info: 'Información', warning: 'Aviso', critical: 'Importante' } as const;
 
-/** Banners cerrados en este navegador (por su fecha de guardado: uno nuevo vuelve a salir). */
-const DISMISS_KEY = 'storageos.platform-banner.dismissed';
-
-function readDismissed(): string | null {
-  try {
-    return window.localStorage.getItem(DISMISS_KEY);
-  } catch {
-    return null;
-  }
+/** Reloj que avanza cuando caduca un banner (se quita sin esperar al refresco). */
+function useNowAtEnds(banners: PlatformBannerDto[]): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const ends = banners
+      .map((b) => (b.endsAt ? new Date(b.endsAt).getTime() : null))
+      .filter((t): t is number => t != null && t > Date.now());
+    if (ends.length === 0) return;
+    const wait = Math.min(...ends) - Date.now() + 500;
+    // setTimeout no admite esperas de más de ~24 días.
+    if (wait > 2_000_000_000) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), wait);
+    return () => window.clearTimeout(timer);
+  }, [banners, now]);
+  return now;
 }
 
-/** Banner global (mantenimiento/novedades) que el super admin muestra a todos. */
+/**
+ * Banner de la plataforma en el panel del tenant: el primero que le toca
+ * (crítico antes que aviso antes que información) y que no ha cerrado. Al
+ * cerrar uno aparece el siguiente.
+ */
 export function PlatformBanner() {
-  const { data } = usePlatformBanner();
-  const [dismissed, setDismissed] = useState<string | null>(null);
-  useEffect(() => setDismissed(readDismissed()), []);
+  const { data } = usePlatformBanners();
+  const dismiss = useDismissPlatformBanner();
+  // Cerrados en esta visita (en una sesión de soporte el servidor no los guarda).
+  const [hidden, setHidden] = useState<Record<string, string>>({});
+  const banners = data ?? [];
+  const now = useNowAtEnds(banners);
 
-  if (!data?.enabled || !data.message) return null;
-  if (data.endsAt && new Date(data.endsAt).getTime() <= Date.now()) return null;
-  if (data.dismissible && dismissed === data.updatedAt) return null;
+  const current = banners.find(
+    (b) =>
+      b.enabled &&
+      !!b.message &&
+      !(b.endsAt && new Date(b.endsAt).getTime() <= now) &&
+      !(b.dismissible && hidden[b.id] === b.updatedAt),
+  );
+  if (!current) return null;
 
   return (
     <BannerBar
-      banner={data}
+      banner={current}
       onDismiss={() => {
-        try {
-          window.localStorage.setItem(DISMISS_KEY, data.updatedAt);
-        } catch {
-          /* sin almacenamiento: se cierra solo en esta visita */
-        }
-        setDismissed(data.updatedAt);
+        setHidden((h) => ({ ...h, [current.id]: current.updatedAt }));
+        dismiss.mutate(current.id, {
+          onError: () => {
+            setHidden((h) => {
+              const next = { ...h };
+              delete next[current.id];
+              return next;
+            });
+            toast.error('No se pudo cerrar el aviso. Inténtalo de nuevo.');
+          },
+        });
       }}
     />
   );
 }
 
-/** Cómo lo verá el tenant (panel admin). */
+/** Cómo lo verá el tenant (panel admin): el enlace no navega y la X no cierra. */
 export function PlatformBannerPreview({ banner }: { banner: PlatformBannerDto }) {
   return (
     <BannerBar
       banner={{ ...banner, dismissible: banner.dismissible && banner.level !== 'critical' }}
       onDismiss={() => undefined}
+      preview
     />
   );
 }
 
-function BannerBar({ banner, onDismiss }: { banner: PlatformBannerDto; onDismiss: () => void }) {
+function BannerLink({ banner, preview }: { banner: PlatformBannerDto; preview: boolean }) {
+  if (!banner.linkUrl) return null;
+  const label = banner.linkLabel || 'Ver más';
+  const className = 'font-medium underline underline-offset-2';
+  if (preview) {
+    return (
+      <span className={className} title={banner.linkUrl}>
+        {label}
+      </span>
+    );
+  }
+  // Una ruta del panel navega sin recargar; una dirección externa, en otra pestaña.
+  if (banner.linkUrl.startsWith('/')) {
+    return (
+      <Link href={banner.linkUrl} className={className}>
+        {label}
+      </Link>
+    );
+  }
+  return (
+    <a href={banner.linkUrl} target="_blank" rel="noopener noreferrer" className={className}>
+      {label}
+    </a>
+  );
+}
+
+function BannerBar({
+  banner,
+  onDismiss,
+  preview = false,
+}: {
+  banner: PlatformBannerDto;
+  onDismiss: () => void;
+  preview?: boolean;
+}) {
   const Icon = ICONS[banner.level] ?? Info;
   return (
     <div
-      role={banner.level === 'critical' ? 'alert' : 'status'}
+      role={preview ? undefined : banner.level === 'critical' ? 'alert' : 'status'}
       className={`flex items-center gap-2 border-b px-4 py-2 text-sm ${STYLES[banner.level] ?? STYLES.info}`}
     >
       <Icon className="size-4 shrink-0" aria-hidden />
       <span className="sr-only">{LABELS[banner.level] ?? LABELS.info}:</span>
-      <p className="flex-1 text-center">
+      <p className="min-w-0 flex-1 text-center [overflow-wrap:anywhere]">
         {banner.message}
         {banner.linkUrl && (
           <>
             {' '}
-            <a
-              href={banner.linkUrl}
-              {...(banner.linkUrl.startsWith('http')
-                ? { target: '_blank', rel: 'noopener noreferrer' }
-                : {})}
-              className="font-medium underline underline-offset-2"
-            >
-              {banner.linkLabel || 'Ver más'}
-            </a>
+            <BannerLink banner={banner} preview={preview} />
           </>
         )}
       </p>
-      {banner.dismissible && (
-        <button
-          type="button"
-          aria-label="Cerrar el aviso"
-          title="Cerrar el aviso"
-          className="shrink-0 rounded p-1 hover:bg-black/5 dark:hover:bg-white/10"
-          onClick={onDismiss}
-        >
-          <X className="size-4" />
-        </button>
-      )}
+      {banner.dismissible &&
+        (preview ? (
+          <span className="shrink-0 rounded p-1" aria-hidden>
+            <X className="size-4" />
+          </span>
+        ) : (
+          <button
+            type="button"
+            aria-label="Cerrar el aviso"
+            title="Cerrar el aviso"
+            className="shrink-0 rounded p-1 hover:bg-black/5 dark:hover:bg-white/10"
+            onClick={onDismiss}
+          >
+            <X className="size-4" />
+          </button>
+        ))}
     </div>
   );
 }

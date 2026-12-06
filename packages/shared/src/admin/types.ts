@@ -1512,7 +1512,7 @@ export interface PlatformFounderOfferDto {
   setupText: string;
 }
 
-/** Banner que ve el tenant (el de más prioridad que le toca). */
+/** Banner que ve el tenant (el primero de su lista que no ha cerrado). */
 export interface PlatformBannerDto {
   id: string;
   message: string;
@@ -1524,8 +1524,13 @@ export interface PlatformBannerDto {
   endsAt: string | null;
   /** El usuario puede cerrarlo (los críticos no se cierran). */
   dismissible: boolean;
-  /** Cambia al guardar: un banner nuevo vuelve a verse aunque se cerrara el anterior. */
+  /** Último cambio del texto: un banner cerrado vuelve a verse si cambia. */
   updatedAt: string;
+}
+
+/** Banners que le tocan al usuario, en orden y sin los que ya ha cerrado. */
+export interface PlatformBannerListDto {
+  items: PlatformBannerDto[];
 }
 
 export interface SuperAdminNotificationDto {

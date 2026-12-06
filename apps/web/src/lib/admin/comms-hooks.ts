@@ -18,6 +18,7 @@ import type {
   PlatformEmailStatsDto,
   SavePlatformAnnouncementInput,
   UpdateLifecycleEmailInput,
+  SubscriptionPlanDto,
   UpsertPlatformBannerInput,
   CreateNpsSurveyInput,
 } from '@storageos/shared';
@@ -153,6 +154,15 @@ export function useSaveBanner() {
         { method: id ? 'PUT' : 'POST', json: input },
       ),
     onSuccess: () => void qc.invalidateQueries({ queryKey: bannersKey }),
+  });
+}
+
+/** Todos los planes (también los desactivados): un banner puede conservar uno antiguo. */
+export function useBannerPlans() {
+  return useQuery({
+    queryKey: ['admin', 'subscription-plans', 'all'] as const,
+    queryFn: () => adminApiFetch<SubscriptionPlanDto[]>('/subscription-plans/admin'),
+    staleTime: 5 * 60_000,
   });
 }
 

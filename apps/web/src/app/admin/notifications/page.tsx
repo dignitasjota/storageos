@@ -30,6 +30,16 @@ function dayLabel(iso: string): string {
 }
 
 /** Avisos de la plataforma para el super admin (tickets, correos rechazados…). */
+/**
+ * Avisos que pueden llegar al equipo de administración (los personales de cada
+ * comercial solo le llegan a él).
+ */
+const TEAM_TOPICS = Object.entries(SUPER_ADMIN_PUSH_TYPES)
+  .filter(
+    ([k]) => !k.startsWith('sales.') || k === 'sales.addon_claim' || k === 'sales.concept_request',
+  )
+  .map(([, v]) => v);
+
 export default function AdminNotificationsPage() {
   const [unread, setUnread] = useState(false);
   const page = useAdminNotificationsPage(unread);
@@ -90,7 +100,7 @@ export default function AdminNotificationsPage() {
       <DevicePushCard
         fetcher={adminApiFetch}
         basePath="/admin/me/push"
-        topics={Object.values(SUPER_ADMIN_PUSH_TYPES)}
+        topics={TEAM_TOPICS}
         scopeNote="Si llegan varios a la vez, recibes uno solo con el recuento."
       />
 
@@ -176,8 +186,9 @@ export default function AdminNotificationsPage() {
         </div>
       )}
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <BellRing className="size-3.5" /> Avisos de tickets nuevos, correos rechazados, facturas de
-        suscripción con datos incompletos y extras cancelados.
+        <BellRing className="size-3.5" /> Avisos de soporte, cobros y suscripciones, correo, leads,
+        seguridad y sistema. Cada persona del equipo los marca como leídos por su cuenta; se borran
+        a los 180 días.
       </p>
     </div>
   );

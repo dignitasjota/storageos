@@ -60,7 +60,8 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
  * toca los datos de la persona suplantada): se admiten también en solo lectura
  * para que el panel no reciba un error al abrirlas.
  */
-const NOOP_WHILE_IMPERSONATING = /^\/(?:v\d+\/)?(?:product-updates\/seen|feature-interest)\/?$/;
+const NOOP_WHILE_IMPERSONATING =
+  /^\/(?:v\d+\/)?(?:product-updates\/seen|feature-interest|platform-banner\/[0-9a-f-]{36}\/dismiss)\/?$/;
 
 @Injectable()
 export class ImpersonationGuard implements CanActivate {

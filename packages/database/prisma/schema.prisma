@@ -5522,6 +5522,7 @@ model SuperAdmin {
   updatedAt                       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   notificationsReceived   SuperAdminNotification[] @relation("NotificationRecipient")
+  notificationReads       SuperAdminNotificationRead[]
   salesTenants            Tenant[]                 @relation("TenantSalesRep")
   salesLeads              PlatformLead[]           @relation("PlatformLeadSalesRep")
   salesAssignments        SalesAssignment[]
@@ -8190,13 +8191,27 @@ model SuperAdminNotification {
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   recipient SuperAdmin? @relation("NotificationRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  reads     SuperAdminNotificationRead[]
 
   @@index([createdAt(sort: Desc)])
   @@index([recipientId, createdAt(sort: Desc)], map: "super_admin_notifications_recipient_idx")
   @@map("super_admin_notifications")
 }
 
-/// Banner global mostrado a todos los tenants en su panel. Singleton.
+/// Lectura de una notificación del super admin por persona. Global (REVOKE).
+model SuperAdminNotificationRead {
+  notificationId String   @map("notification_id") @db.Uuid
+  superAdminId   String   @map("super_admin_id") @db.Uuid
+  readAt         DateTime @default(now()) @map("read_at") @db.Timestamptz(6)
+
+  notification SuperAdminNotification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  superAdmin   SuperAdmin             @relation(fields: [superAdminId], references: [id], onDelete: Cascade)
+
+  @@id([notificationId, superAdminId])
+  @@index([superAdminId], map: "super_admin_notification_reads_admin_idx")
+  @@map("super_admin_notification_reads")
+}
+
 /// Banners del panel del tenant: varios, con público, fechas y prioridad. Global.
 model PlatformBanner {
   id          String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
@@ -8213,10 +8228,30 @@ model PlatformBanner {
   /// Estados del tenant (active, trial, suspended); vacío = todos.
   statuses    String[]  @default([])
   priority    Int       @default(0)
+  /// Último cambio de lo que se lee (texto, nivel, enlace) o «volver a enseñarlo».
+  contentUpdatedAt DateTime @default(now()) @map("content_updated_at") @db.Timestamptz(6)
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  dismissals PlatformBannerDismissal[]
+
   @@map("platform_banners")
+}
+
+/// Cierre de un banner por un usuario del tenant (RLS). Las claves ajenas a
+/// `users` y `tenants` están en SQL (sin relación en Prisma).
+model PlatformBannerDismissal {
+  bannerId    String   @map("banner_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  dismissedAt DateTime @default(now()) @map("dismissed_at") @db.Timestamptz(6)
+
+  banner PlatformBanner @relation(fields: [bannerId], references: [id], onDelete: Cascade)
+
+  @@id([bannerId, userId])
+  @@index([userId], map: "platform_banner_dismissals_user_idx")
+  @@index([tenantId], map: "platform_banner_dismissals_tenant_idx")
+  @@map("platform_banner_dismissals")
 }
 
 /// Anuncios del super admin a los tenants (borrador, programado, enviado). Global.
