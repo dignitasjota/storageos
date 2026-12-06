@@ -14,6 +14,7 @@ import {
   type AnnouncementSegment,
   fillAdminMessageVariables,
   MESSAGE_ATTACHMENT_MAX_BYTES,
+  type PlatformEmailKind,
   renderAdminEmail,
   replyAddressOf,
   retentionPlaybookEmail,
@@ -71,6 +72,10 @@ interface QueuedEmail {
   /** Destinatario guardado del anuncio (y su ronda: el id del trabajo es fijo). */
   recipientId?: string;
   round?: number;
+  /** Tipo en «Correos enviados» (por defecto, correo directo). */
+  kind?: PlatformEmailKind;
+  /** Tenant al que se refiere (historial de correos). */
+  aboutTenantId?: string | null;
 }
 
 /** Un anuncio sin nadie a quien enviarlo no se da por enviado. */
@@ -139,6 +144,7 @@ export class AdminCommsService {
     subject: string,
     body: string,
     replyTo?: string | null,
+    aboutTenantId?: string,
   ): Promise<{ sent: number; failed: number }> {
     let sent = 0;
     let failed = 0;
@@ -163,6 +169,7 @@ export class AdminCommsService {
           html,
           text,
           ...(replyTo ? { replyTo: { email: replyTo } } : {}),
+          aboutTenantId: typeof r === 'string' ? (aboutTenantId ?? null) : r.tenantId,
         });
         // Dirección bloqueada (rebote permanente): no ha salido.
         if (result.suppressed) failed += 1;
@@ -458,7 +465,8 @@ export class AdminCommsService {
         name: JOB_EMAIL_SEND,
         data: {
           to: e.to,
-          kind: 'admin_message',
+          kind: e.kind ?? 'admin_message',
+          ...(e.aboutTenantId !== undefined ? { aboutTenantId: e.aboutTenantId } : {}),
           subject: e.subject,
           html: e.html,
           text: e.text,
@@ -551,6 +559,7 @@ export class AdminCommsService {
       input.subject,
       `${input.body}${filesNote}\n\n—\n${footer}`,
       ticket?.replyTo ?? null,
+      tenantId,
     );
     if (sent === 0) {
       if (ticketId) {
@@ -861,7 +870,15 @@ export class AdminCommsService {
       const vars = { empresa: r.tenantName, nombre: r.fullName };
       const subject = fillAdminMessageVariables(ann.subject, vars);
       const body = `${fillAdminMessageVariables(ann.body, vars)}\n\n—\n${footer}`;
-      const base = { to: r.email, subject, announcementId, recipientId: r.id, round: r.round };
+      const base = {
+        to: r.email,
+        subject,
+        announcementId,
+        recipientId: r.id,
+        round: r.round,
+        kind: 'announcement' as const,
+        aboutTenantId: r.tenantId,
+      };
       if (ann.commercial && r.userId) {
         const unsub = this.unsubscribeFooter(r.userId);
         return { ...base, ...renderAdminEmail(body, unsub), headers: unsub.headers };
@@ -970,7 +987,14 @@ export class AdminCommsService {
     await this.enqueueRendered(
       recipients.map((r) => {
         const unsub = this.unsubscribeFooter(r.userId!);
-        return { to: r.email, subject, ...renderAdminEmail(body, unsub), headers: unsub.headers };
+        return {
+          to: r.email,
+          subject,
+          ...renderAdminEmail(body, unsub),
+          headers: unsub.headers,
+          kind: 'retention' as const,
+          aboutTenantId: tenantId,
+        };
       }),
     );
     const emailRecipients = recipients.length;

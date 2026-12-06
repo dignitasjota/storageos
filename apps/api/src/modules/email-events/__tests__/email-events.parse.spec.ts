@@ -77,6 +77,21 @@ describe('parseResendEvent', () => {
     const [c] = parseResendEvent({ type: 'email.complained', data: { email_id: 're_5' } });
     expect(c).toMatchObject({ outcome: 'complained', suppressReason: 'complaint' });
   });
+
+  it('un rebote «Undetermined» es temporal; «Permanent» y sin tipo bloquean', () => {
+    const [u] = parseResendEvent({
+      type: 'email.bounced',
+      data: { email_id: 're_6', bounce: { type: 'Undetermined', message: 'unknown' } },
+    });
+    expect(u).toMatchObject({ outcome: 'soft_bounced', suppressReason: null });
+    const [p] = parseResendEvent({
+      type: 'email.bounced',
+      data: { email_id: 're_7', bounce: { type: 'Permanent', message: 'no such user' } },
+    });
+    expect(p).toMatchObject({ outcome: 'bounced', suppressReason: 'hard_bounce' });
+    const [n] = parseResendEvent({ type: 'email.bounced', data: { email_id: 're_8' } });
+    expect(n).toMatchObject({ outcome: 'bounced', suppressReason: 'hard_bounce' });
+  });
 });
 
 describe('messageIdVariants', () => {

@@ -7683,11 +7683,27 @@ model PlatformEmailLog {
   /// HTML enviado (null en los correos de cuenta, como `body_text`).
   bodyHtml          String?   @map("body_html")
   announcementId    String?   @map("announcement_id") @db.Uuid
+  /// Intentos de la cola: los reintentos actualizan esta misma fila.
+  attempts          Int       @default(1)
+  /// Trabajo de la cola que lo envía (único en SQL; null en los envíos directos).
+  jobKey            String?   @map("job_key")
+  fromName          String?   @map("from_name")
+  replyTo           String?   @map("reply_to")
+  /// Cabeceras extra del envío (p. ej. `List-Unsubscribe`), para reenviarlo igual.
+  headers           Json?
+  /// Inquilino o contacto del tenant que nombra el correo (se vacía al anonimizarlo).
+  customerId        String?   @map("customer_id") @db.Uuid
+  leadId            String?   @map("lead_id") @db.Uuid
+  resendOfId        String?   @map("resend_of_id") @db.Uuid
+  lastResentAt      DateTime? @map("last_resent_at") @db.Timestamptz(6)
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   tenant       Tenant?               @relation(fields: [tenantId], references: [id], onDelete: SetNull)
   announcement PlatformAnnouncement? @relation(fields: [announcementId], references: [id], onDelete: SetNull)
   announcementRecipients PlatformAnnouncementRecipient[]
+  resendOf     PlatformEmailLog?     @relation("PlatformEmailResend", fields: [resendOfId], references: [id], onDelete: SetNull)
+  resends      PlatformEmailLog[]    @relation("PlatformEmailResend")
 
   @@index([providerMessageId])
   @@index([announcementId])

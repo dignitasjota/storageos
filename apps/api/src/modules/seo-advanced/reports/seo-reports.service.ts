@@ -792,7 +792,12 @@ export class SeoReportsService {
         const mail = this.email_(project, content, brand, link);
         for (const to of recipients) {
           if (sentTo.has(to)) continue;
-          await this.email.sendRendered({ to, kind: 'monthly_report', ...mail });
+          await this.email.sendRendered({
+            to,
+            kind: 'monthly_report',
+            aboutTenantId: project.tenantId,
+            ...mail,
+          });
           sentTo.add(to);
         }
       }

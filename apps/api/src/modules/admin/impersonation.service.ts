@@ -241,6 +241,7 @@ export class ImpersonationService {
         await this.email.sendRendered({
           to: owner.email,
           kind: 'admin_message',
+          aboutTenantId: tenantId,
           subject: 'El soporte de TrasterOS ha entrado en tu cuenta',
           html,
           text,

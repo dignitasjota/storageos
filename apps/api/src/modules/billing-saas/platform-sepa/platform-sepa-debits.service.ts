@@ -249,12 +249,13 @@ export class PlatformSepaDebitsService {
   }
 
   /** Envía un aviso de la domiciliación; devuelve las direcciones a las que salió. */
-  async send(to: string[], subject: string, lines: string[]): Promise<string[]> {
+  async send(to: string[], subject: string, lines: string[], tenantId?: string): Promise<string[]> {
     const delivered: string[] = [];
     for (const email of to) {
       const res = await this.email.sendRendered({
         to: email,
         kind: 'sepa_prenotice',
+        ...(tenantId ? { aboutTenantId: tenantId } : {}),
         subject,
         html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join(''),
         text: lines.join('\n\n'),
@@ -284,6 +285,7 @@ export class PlatformSepaDebitsService {
         const res = await this.email.sendRendered({
           to: email,
           kind: 'admin_alert',
+          aboutTenantId: null,
           subject,
           html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join(''),
           text: lines.join('\n\n'),

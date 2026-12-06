@@ -9,8 +9,8 @@ import { formatDateLong, formatEur, todayInTimezone } from '../../common/format'
 import { isUniqueViolation } from '../../common/prisma-errors';
 import { escapeHtml, tenantEmailShell } from '../../common/tenant-email-layout';
 import { tenantFeatures } from '../../common/tenant-features';
+import { CommunicationsService } from '../communications/communications.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
-import { EmailService } from '../email/email.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
 
@@ -83,7 +83,7 @@ export class BusinessReminderNoticesService {
   constructor(
     private readonly admin: PrismaAdminService,
     private readonly notifications: NotificationsService,
-    private readonly email: EmailService,
+    private readonly communications: CommunicationsService,
     private readonly config: ConfigService<Env, true>,
     @InjectQueue(QUEUE_EMAIL) private readonly emailQueue: Queue,
   ) {}
@@ -266,6 +266,7 @@ ${list}
       await this.emailQueue.add(JOB_EMAIL_SEND, {
         to: p.email.toLowerCase(),
         kind: 'staff_notice',
+        aboutTenantId: tenant.id,
         subject,
         html,
         text,
@@ -274,16 +275,19 @@ ${list}
     // Fuera del equipo (asesoría…): desde el remitente del negocio y sin enlace al panel.
     for (const to of r.extraEmails) {
       const text = [`${r.title}: ${when.toLowerCase()}.`, ...facts, tenant.name].join('\n\n');
-      await this.email
-        .sendRendered({
+      // Por Comunicaciones del tenant: ahí ve si llegó o rebotó.
+      await this.communications
+        .enqueue({
           tenantId: tenant.id,
-          to,
+          channel: 'email',
+          recipient: to,
           subject: `${subject} · ${tenant.name}`,
-          text,
-          html: tenantEmailShell(
+          bodyText: text,
+          bodyHtml: tenantEmailShell(
             { name: tenant.name, logoUrl: null, brandColor: null },
             `<p><strong>${escapeHtml(r.title)}</strong>: ${escapeHtml(when.toLowerCase())}.</p>${list}`,
           ),
+          source: 'reminders.external',
         })
         .catch((err) =>
           this.logger.warn(`[business-reminders] externo: ${(err as Error).message}`),
@@ -339,6 +343,7 @@ ${list}
       await this.emailQueue.add(JOB_EMAIL_SEND, {
         to: p.email.toLowerCase(),
         kind: 'staff_notice',
+        aboutTenantId: tenant.id,
         subject: `Vencimientos de esta semana en ${tenant.name}: ${mine.length}`,
         text: [`Hola, ${p.fullName}.`, ...lines, `Ver vencimientos: ${url}`].join('\n\n'),
         html: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#0f172a;max-width:560px">

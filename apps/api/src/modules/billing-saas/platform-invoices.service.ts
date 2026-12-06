@@ -1929,6 +1929,8 @@ export class PlatformInvoicesService implements OnModuleDestroy {
     inv: {
       fullNumber: string;
       tenantEmail: string | null;
+      /** Tenant de la factura (historial de correos). */
+      tenantId?: string | null;
       total: unknown;
       currency: string;
       invoiceType?: string;
@@ -1958,6 +1960,7 @@ export class PlatformInvoicesService implements OnModuleDestroy {
     const result = await this.email.sendRendered({
       to: inv.tenantEmail,
       kind: 'saas_invoice',
+      ...(inv.tenantId !== undefined ? { aboutTenantId: inv.tenantId } : {}),
       subject: `${title} ${inv.fullNumber}`,
       html,
       text,

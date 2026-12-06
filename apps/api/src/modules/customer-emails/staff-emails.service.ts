@@ -53,6 +53,12 @@ interface StaffMessage {
   facilityIds?: string[];
   /** Solo para estos roles (p. ej. lo que gestiona solo el propietario). */
   roles?: string[];
+  /**
+   * Inquilino o contacto que nombra el aviso: queda en el historial de
+   * correos para vaciarlo si se le anonimiza.
+   */
+  customerId?: string | null;
+  leadId?: string | null;
 }
 
 /**
@@ -141,6 +147,7 @@ export class StaffEmailsService {
         path: '/leads',
         cta: 'Ver contactos',
         facilityId: lead.preferredFacilityId,
+        leadId: p.entityId,
       });
     });
   }
@@ -164,6 +171,7 @@ export class StaffEmailsService {
         path: `/contracts/${c.id}`,
         cta: 'Ver el contrato',
         facilityId: c.unit.facilityId,
+        customerId: c.customerId,
       });
     });
   }
@@ -219,6 +227,7 @@ export class StaffEmailsService {
         path: `/contracts/${c.id}`,
         cta: 'Ver el contrato',
         facilityId: c.unit.facilityId,
+        customerId: c.customerId,
       });
     });
   }
@@ -232,6 +241,7 @@ export class StaffEmailsService {
           title: true,
           description: true,
           reportedByUserId: true,
+          customerId: true,
           customer: {
             select: {
               firstName: true,
@@ -258,6 +268,7 @@ export class StaffEmailsService {
         path: '/incidents',
         cta: 'Ver incidencias',
         facilityId: inc.facilityId,
+        customerId: inc.customerId,
       });
     });
   }
@@ -286,6 +297,7 @@ export class StaffEmailsService {
         cta: 'Leer y responder',
         facilityId: null,
         facilityIds: await customerVisibilityFacilities(this.admin, p.tenantId, p.customerId),
+        customerId: p.customerId,
       });
     });
   }
@@ -452,7 +464,16 @@ ${lines.map((l) => `<p style="font-size:15px;line-height:22px;margin:6px 0">${es
     await this.emailQueue.addBulk(
       to.map((address) => ({
         name: JOB_EMAIL_SEND,
-        data: { to: address, kind: 'staff_notice', subject: msg.subject, html, text },
+        data: {
+          to: address,
+          kind: 'staff_notice',
+          subject: msg.subject,
+          html,
+          text,
+          aboutTenantId: tenantId,
+          ...(msg.customerId ? { aboutCustomerId: msg.customerId } : {}),
+          ...(msg.leadId ? { aboutLeadId: msg.leadId } : {}),
+        },
       })),
     );
   }
@@ -469,6 +490,7 @@ ${lines.map((l) => `<p style="font-size:15px;line-height:22px;margin:6px 0">${es
         preOpening: true,
         preOpeningDateConfirmed: true,
         preOpeningStartedAt: true,
+        customerId: true,
         unit: { select: { code: true, facilityId: true, facility: { select: { name: true } } } },
         customer: {
           select: {

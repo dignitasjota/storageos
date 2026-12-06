@@ -121,7 +121,9 @@ export class PlatformLeadMailService {
       text: mail.text,
       ...(replyTo ? { replyTo } : {}),
       ...(args.sender ? { fromName: args.sender.fromName } : {}),
-      kind: 'web_contact',
+      kind: 'sales_outreach',
+      // Un contacto (lead) aún no es un tenant.
+      aboutTenantId: null,
       tags: { type: args.sender ? 'sales' : 'platform_lead' },
     });
     if (result.suppressed) {

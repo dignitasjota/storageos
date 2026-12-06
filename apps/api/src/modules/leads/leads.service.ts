@@ -27,6 +27,7 @@ import { leadScopeWhere } from '../../common/lead-scope';
 import { clickIdsData, withLeadChannel } from '../../common/marketing/lead-channel';
 import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
 import { pageArgs, type PageRequest } from '../../common/pagination';
+import { anonymizePlatformEmailsAbout } from '../../common/platform-email-anonymize';
 import { isReservationOverlap } from '../../common/reservation-overlap';
 import { unitHeldByOther } from '../../common/unit-holds';
 import { AuditService } from '../auth/audit.service';
@@ -1088,6 +1089,7 @@ export class LeadsService {
       (tx) => anonymizeLeadsTx(tx, [args.id]),
       args.tenantId,
     );
+    await anonymizePlatformEmailsAbout(this.admin, { tenantId: args.tenantId, leadIds: [args.id] });
     if (mediaKeys.length > 0) {
       await this.files.deleteObjects('uploads', mediaKeys).catch(() => undefined);
     }

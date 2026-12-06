@@ -17,10 +17,10 @@ export default function AdminEmailLogPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Correos enviados</h1>
         <p className="text-sm text-muted-foreground">
-          Lo que manda la plataforma a los tenants: verificación, contraseña, invitaciones,
-          suscripción y facturas, tus emails y anuncios, avisos al equipo e informe mensual. Los
-          correos de cada tenant a sus inquilinos están en su panel (Comunicaciones). Se guardan 180
-          días.
+          Lo que manda la plataforma: a los tenants (cuenta, suscripción y facturas, tus correos,
+          anuncios y propuestas, avisos al equipo e informes), a los contactos y comerciales del
+          equipo de ventas, y las alertas que te llegan a ti. Los correos de cada tenant a sus
+          inquilinos, propietarios y asesoría están en su panel (Comunicaciones).
         </p>
       </div>
       <Tabs value={tab} onValueChange={setTab}>

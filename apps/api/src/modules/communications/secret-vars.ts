@@ -71,12 +71,13 @@ export function maskSecrets(text: string): string {
 
 /**
  * Enlaces que llevan un código que da acceso (firmar un contrato o un anexo,
- * una domiciliación, una valoración, descargar una factura, `?token=`…). El
+ * una domiciliación, una valoración, descargar una factura, la liquidación de
+ * un propietario, el Excel de la asesoría o un informe, `?token=`…). El
  * correo los lleva; el historial los guarda con una marca, como los demás
  * valores sensibles. Mismo patrón que la migración `campaigns_review`.
  */
 const LINK_TOKEN_RE =
-  /(\/(?:sign\/annex|sign|sepa-mandate|review|waitlist-confirm|public\/invoices)\/|[?&;]token=)([A-Za-z0-9._~-]{16,})/g;
+  /(\/(?:sign\/annex|sign|sepa-mandate|review|waitlist-confirm|public\/invoices|public\/owner-statements|public\/accountant-reports|public\/report-files)\/|[?&;]token=)([A-Za-z0-9._~-]{16,})/g;
 
 /** Sustituye el código de cada enlace por una marca y lo añade a `secrets`. */
 export function sealLinkTokens(text: string, secrets: Record<string, string>): string {

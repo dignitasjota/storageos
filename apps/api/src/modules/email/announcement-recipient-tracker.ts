@@ -37,13 +37,17 @@ export class AnnouncementRecipientTracker {
     result: SendEmailResult,
   ) {
     try {
-      const log = announcementId
-        ? await this.admin.platformEmailLog.findFirst({
-            where: { announcementId, recipient: email.toLowerCase() },
-            orderBy: { createdAt: 'desc' },
-            select: { id: true },
-          })
-        : null;
+      // La fila del historial la devuelve el envío (un correo, una fila); la
+      // búsqueda queda para un envío que no la devuelva.
+      const log = result.logId
+        ? { id: result.logId }
+        : announcementId
+          ? await this.admin.platformEmailLog.findFirst({
+              where: { announcementId, recipient: email.toLowerCase() },
+              orderBy: { createdAt: 'desc' },
+              select: { id: true },
+            })
+          : null;
       await this.admin.platformAnnouncementRecipient.update({
         where: { id },
         data: result.suppressed

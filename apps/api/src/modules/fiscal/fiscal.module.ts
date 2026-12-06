@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { AuthModule } from '../auth/auth.module';
 import { AccountantExportService } from '../billing-saas/accountant-export.service';
+import { CommunicationsModule } from '../communications/communications.module';
 import { EmailModule } from '../email/email.module';
 
 import { AccountantReportDownloadController } from './accountant-report-download.controller';
@@ -17,7 +18,7 @@ import { FiscalService } from './fiscal.service';
  * y envío a la asesoría.
  */
 @Module({
-  imports: [AuthModule, EmailModule],
+  imports: [AuthModule, CommunicationsModule, EmailModule],
   controllers: [FiscalController, AccountantReportDownloadController],
   providers: [
     FiscalService,

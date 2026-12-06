@@ -356,6 +356,7 @@ export class SuperAdminService {
     await this.email.sendRendered({
       to: record.email,
       kind: 'password_reset',
+      aboutTenantId: null,
       subject: 'Cambia tu contraseña del panel de TrasterOS',
       html,
       text,
@@ -443,6 +444,7 @@ export class SuperAdminService {
     await this.email.sendRendered({
       to: record.email,
       kind: 'invitation',
+      aboutTenantId: null,
       subject: 'Tu acceso al panel de TrasterOS',
       html,
       text,

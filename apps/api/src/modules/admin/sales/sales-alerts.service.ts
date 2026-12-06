@@ -252,7 +252,8 @@ export class SalesAlertsService {
             text: mail.text,
             fromName: `${rep.fullName} · TrasterOS`,
             replyTo: { email: rep.email, name: rep.fullName },
-            kind: 'web_contact',
+            kind: 'proposal',
+            aboutTenantId: o.tenantId ?? null,
             tags: { type: 'sales' },
           })
           .catch((err: unknown) =>

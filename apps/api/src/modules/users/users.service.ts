@@ -116,6 +116,7 @@ export class UsersService {
     await this.email.sendRendered({
       to: newEmail,
       kind: 'verify_email',
+      aboutTenantId: args.tenantId,
       subject: `Confirma tu nuevo email en ${user.tenant.name}`,
       text: [
         `Hola, ${user.fullName}:`,
@@ -129,6 +130,7 @@ export class UsersService {
       .sendRendered({
         to: user.email,
         kind: 'verify_email',
+        aboutTenantId: args.tenantId,
         subject: 'Se ha pedido cambiar el email de tu cuenta',
         text: `Alguien con tu contraseña ha pedido cambiar el email de acceso de tu cuenta en ${user.tenant.name} a ${newEmail}. Si no has sido tú, cambia tu contraseña y cierra las demás sesiones en Configuración → Perfil.`,
         html: `<p>Alguien con tu contraseña ha pedido cambiar el email de acceso de tu cuenta en ${escapeHtml(user.tenant.name)} a <strong>${escapeHtml(newEmail)}</strong>.</p><p>Si no has sido tú, cambia tu contraseña y cierra las demás sesiones en Configuración → Perfil.</p>`,
@@ -653,6 +655,7 @@ export class UsersService {
       .sendRendered({
         to: target.email,
         kind: 'staff_notice',
+        aboutTenantId: args.tenantId,
         subject: `Se ha quitado la verificación en dos pasos de tu cuenta en ${tenantName}`,
         text: [
           `Hola, ${target.fullName}:`,

@@ -403,6 +403,7 @@ export class AdminTenantLifecycleService {
         await this.email.sendRendered({
           to: o.email,
           kind: 'admin_message',
+          aboutTenantId: tenantId,
           subject: `Los datos de ${tenantName} se borrarán el ${formatDateLong(at)}`,
           html,
           text,

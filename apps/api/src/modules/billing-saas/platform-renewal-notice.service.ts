@@ -227,6 +227,7 @@ export class PlatformRenewalNoticeService {
           const res = await this.email.sendRendered({
             to: address,
             kind: 'renewal_notice',
+            aboutTenantId: row.tenantId,
             ...message,
           });
           if (res.suppressed) problems.push(`${address}: ${res.suppressed}`);

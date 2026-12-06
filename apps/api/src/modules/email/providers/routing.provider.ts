@@ -39,7 +39,9 @@ export class RoutingEmailProvider extends EmailProvider {
   async send(args: SendEmailArgs): Promise<SendEmailResult> {
     const order = await this.settings.sendOrder(args.forceProvider);
     let lastError: unknown = null;
+    let lastKey: EmailProviderKey | null = null;
     for (const [i, key] of order.entries()) {
+      lastKey = key;
       try {
         const res = await this.byKey(key).send(args);
         if (i > 0) {
@@ -55,7 +57,10 @@ export class RoutingEmailProvider extends EmailProvider {
         }
       }
     }
-    throw lastError instanceof Error ? lastError : new Error(String(lastError));
+    const error = lastError instanceof Error ? lastError : new Error(String(lastError));
+    // El historial apunta el proveedor que falló (no «auto», el enrutador).
+    if (lastKey) (error as Error & { emailProvider?: string }).emailProvider = lastKey;
+    throw error;
   }
 
   private byKey(key: EmailProviderKey): EmailProvider {

@@ -566,7 +566,14 @@ export class AiQuotaService {
     await this.emailQueue.addBulk(
       owners.map((o) => ({
         name: JOB_EMAIL_SEND,
-        data: { to: o.email, kind: 'staff_notice', subject: title, html, text },
+        data: {
+          to: o.email,
+          kind: 'staff_notice',
+          aboutTenantId: tenantId,
+          subject: title,
+          html,
+          text,
+        },
       })),
     );
   }

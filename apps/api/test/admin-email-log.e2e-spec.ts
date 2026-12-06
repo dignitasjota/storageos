@@ -64,7 +64,7 @@ describe('Historial de correos de la plataforma (e2e)', () => {
       kind: 'password_reset',
       category: 'account',
       status: 'sent',
-      bodyText: null,
+      hasText: false,
     });
     expect(log.tenantId).toBeTruthy();
 

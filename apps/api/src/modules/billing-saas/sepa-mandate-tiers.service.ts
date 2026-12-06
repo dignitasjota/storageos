@@ -630,7 +630,7 @@ export class SepaMandateTiersService {
       .catch(() => undefined);
     for (const to of await this.recipients(ctx.tenantId, ctx.billingEmail)) {
       await this.email
-        .sendRendered({ to, kind: 'sepa_tier', ...message })
+        .sendRendered({ to, kind: 'sepa_tier', aboutTenantId: ctx.tenantId, ...message })
         .catch((err: unknown) =>
           this.logger.warn(`[sepa] correo de tramo a ${to}: ${String(err)}`),
         );

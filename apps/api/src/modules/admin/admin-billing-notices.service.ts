@@ -194,6 +194,7 @@ export class AdminBillingNoticesService {
         const res = await this.email.sendRendered({
           to: r.email,
           kind: 'admin_message',
+          aboutTenantId: tenantId,
           subject: fillAdminMessageVariables(notice.subject, vars),
           html,
           text,

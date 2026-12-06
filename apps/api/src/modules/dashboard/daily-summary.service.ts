@@ -306,6 +306,7 @@ export class DailySummaryService {
         await this.emailQueue.add(JOB_EMAIL_SEND, {
           to: u.email.toLowerCase(),
           kind: 'staff_notice',
+          aboutTenantId: tenantId,
           subject,
           html,
           text,
