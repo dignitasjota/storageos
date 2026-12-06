@@ -4,6 +4,7 @@ import { Job } from 'bullmq';
 
 import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
 
+import { AnnouncementRecipientTracker } from './announcement-recipient-tracker';
 import { EmailService } from './email.service';
 
 import type { PlatformEmailKind, PlatformSenderCategory } from '@storageos/shared';
@@ -20,6 +21,8 @@ export interface EmailSendJobData {
   /** Cabeceras extra (p. ej. `List-Unsubscribe` de un anuncio comercial). */
   headers?: Record<string, string>;
   announcementId?: string;
+  /** Destinatario guardado del anuncio (reserva antes de enviar y deja su estado). */
+  announcementRecipientId?: string;
   /** Remitente con el nombre del comercial y respuestas a su email. */
   fromName?: string;
   replyTo?: { email: string; name?: string };
@@ -34,7 +37,10 @@ export interface EmailSendJobData {
 export class EmailSendProcessor extends WorkerHost {
   private readonly logger = new Logger(EmailSendProcessor.name);
 
-  constructor(private readonly email: EmailService) {
+  constructor(
+    private readonly email: EmailService,
+    private readonly recipients: AnnouncementRecipientTracker,
+  ) {
     super();
   }
 
@@ -43,9 +49,27 @@ export class EmailSendProcessor extends WorkerHost {
       this.logger.warn(`Job desconocido en ${QUEUE_EMAIL}: ${job.name}`);
       return;
     }
+    const { to, announcementId } = job.data;
+    const recipientId = job.data.announcementRecipientId;
+    // Ya enviado (o enviándose en otro trabajo): no se repite.
+    if (recipientId && !(await this.recipients.claim(recipientId))) return;
+    let result;
+    try {
+      result = await this.send(job.data);
+    } catch (err) {
+      if (recipientId) {
+        const final = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+        await this.recipients.failed(recipientId, err, final);
+      }
+      throw err;
+    }
+    if (recipientId) await this.recipients.sent(recipientId, to, announcementId, result);
+  }
+
+  private send(data: EmailSendJobData) {
     const { to, category, kind, subject, html, text, headers, announcementId, fromName, replyTo } =
-      job.data;
-    await this.email.sendRendered({
+      data;
+    return this.email.sendRendered({
       to,
       ...(category ? { category } : {}),
       ...(kind ? { kind } : {}),

@@ -39,5 +39,11 @@ describe('formato de los correos del admin', () => {
     expect(html).toContain('>Ver planes</a>');
     expect(html).not.toContain('href="javascript');
     expect(adminMessageText('[[boton: Ver | https://x.es]]')).toBe('Ver: https://x.es');
+    // Conserva las líneas en blanco y no pega dos botones seguidos.
+    expect(
+      adminMessageText(
+        'Hola\n\n[[boton: Uno | https://a.es]]\n[[boton: Dos | https://b.es]]\n\nFin',
+      ),
+    ).toBe('Hola\n\nUno: https://a.es\nDos: https://b.es\n\nFin');
   });
 });

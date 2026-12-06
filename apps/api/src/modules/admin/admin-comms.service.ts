@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 
 import { InjectQueue } from '@nestjs/bullmq';
 import {
@@ -15,6 +15,7 @@ import {
   fillAdminMessageVariables,
   MESSAGE_ATTACHMENT_MAX_BYTES,
   renderAdminEmail,
+  replyAddressOf,
   retentionPlaybookEmail,
   type RetentionPlaybookReason,
 } from '@storageos/shared';
@@ -30,7 +31,6 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailSuppressionsService } from '../email/email-suppressions.service';
 import { EmailService } from '../email/email.service';
 import { FilesService } from '../files/files.service';
-import { NotificationsService } from '../notifications/notifications.service';
 import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
 
 import { AdminSegmentService, type SegmentRecipient } from './admin-segment.service';
@@ -68,7 +68,13 @@ interface QueuedEmail {
   text: string;
   headers?: Record<string, string>;
   announcementId?: string;
+  /** Destinatario guardado del anuncio (y su ronda: el id del trabajo es fijo). */
+  recipientId?: string;
+  round?: number;
 }
+
+/** Un anuncio sin nadie a quien enviarlo no se da por enviado. */
+export const ANNOUNCEMENT_NO_RECIPIENTS = 'announcement_no_recipients';
 
 /** Fichero adjunto a un mensaje de TrasterOS (bucket privado `uploads`). */
 interface StoredFile {
@@ -89,6 +95,7 @@ export class AdminCommsService {
   private readonly webBaseUrl: string;
   private readonly apiBaseUrl: string;
   private readonly unsubscribeKey: Buffer;
+  private readonly inboundDomain: string | undefined;
 
   constructor(
     private readonly admin: PrismaAdminService,
@@ -97,7 +104,6 @@ export class AdminCommsService {
     private readonly interactions: AdminTenantInteractionsService,
     private readonly followups: AdminTenantFollowupsService,
     @InjectQueue(QUEUE_EMAIL) private readonly emailQueue: Queue,
-    private readonly notifications: NotificationsService,
     private readonly segments: AdminSegmentService,
     private readonly files: FilesService,
     config: ConfigService<Env, true>,
@@ -106,6 +112,7 @@ export class AdminCommsService {
     this.webBaseUrl = config.get('WEB_BASE_URL', { infer: true }).replace(/\/+$/, '');
     this.apiBaseUrl = config.get('API_BASE_URL', { infer: true }).replace(/\/+$/, '');
     this.unsubscribeKey = unsubscribeKey(config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
+    this.inboundDomain = config.get('INBOUND_EMAIL_DOMAIN', { infer: true }) || undefined;
   }
 
   /** Pie de un anuncio comercial con el enlace de baja del usuario. */
@@ -136,6 +143,7 @@ export class AdminCommsService {
     recipients: string[] | SegmentRecipient[],
     subject: string,
     body: string,
+    replyTo?: string | null,
   ): Promise<{ sent: number; failed: number }> {
     let sent = 0;
     let failed = 0;
@@ -159,6 +167,7 @@ export class AdminCommsService {
           subject: filled.subject,
           html,
           text,
+          ...(replyTo ? { replyTo: { email: replyTo } } : {}),
         });
         // Dirección bloqueada (rebote permanente): no ha salido.
         if (result.suppressed) failed += 1;
@@ -179,10 +188,13 @@ export class AdminCommsService {
     tenantId: string,
     input: { subject: string; body: string },
     superAdminId: string,
-  ): Promise<string> {
+  ): Promise<{ id: string; replyTo: string | null }> {
+    // Con dirección propia desde el primer correo: lo que conteste vuelve al ticket.
+    const replyToken = this.inboundDomain ? randomBytes(16).toString('hex') : null;
     const ticket = await this.admin.supportTicket.create({
       data: {
         tenantId,
+        ...(replyToken ? { replyToken } : {}),
         subject: input.subject,
         priority: 'normal',
         category: 'trasteros',
@@ -194,7 +206,13 @@ export class AdminCommsService {
       },
       select: { id: true },
     });
-    return ticket.id;
+    return {
+      id: ticket.id,
+      replyTo:
+        replyToken && this.inboundDomain
+          ? replyAddressOf('t', replyToken, this.inboundDomain)
+          : null,
+    };
   }
 
   /** Tras enviarlo: queda en «Mensajes de TrasterOS» y avisa en el panel. */
@@ -221,20 +239,16 @@ export class AdminCommsService {
       title: `Mensaje de TrasterOS: ${input.subject}`,
       body: input.body.slice(0, 140),
     };
-    // Con ticket lo ve todo el equipo; sin él, solo quien lee estos mensajes.
-    if (ticketId) {
-      await this.notifications
-        .create(tenantId, { ...notice, link: `/support/${ticketId}` })
-        .catch(() => undefined);
-      return;
-    }
+    // Solo a quien lee los mensajes de TrasterOS (propietario, gestor o con el
+    // permiso), también cuando abre un ticket: el resto del equipo no recibe
+    // el principio del mensaje en su campana.
     await this.admin.notification
       .createMany({
         data: (await this.platformReaders([tenantId])).map((u) => ({
           ...notice,
           tenantId: u.tenantId,
           userId: u.id,
-          link: '/support?tab=trasteros',
+          link: ticketId ? `/support/${ticketId}` : '/support?tab=trasteros',
         })),
       })
       .catch(() => undefined);
@@ -261,6 +275,13 @@ export class AdminCommsService {
     tenantId: string,
     input: { fileName: string; mimeType: string; size: number },
   ): Promise<{ uploadUrl: string; key: string; requiredHeaders: Record<string, string> }> {
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { deletedAt: true },
+    });
+    if (!tenant || tenant.deletedAt) {
+      throw new NotFoundException({ code: 'tenant_not_found', message: 'Tenant no encontrado' });
+    }
     const safe = input.fileName.replace(/[^\w.\- ]/g, '_').slice(0, 120) || 'adjunto';
     const key = `${tenantId}/platform-messages/${randomUUID()}/${safe}`;
     const { uploadUrl } = await this.files.getPresignedPutUrl({
@@ -282,6 +303,8 @@ export class AdminCommsService {
         f.key,
         [f.mimeType],
         MESSAGE_ATTACHMENT_MAX_BYTES,
+        // Un adjunto que nunca se subió no se guarda (saldría roto en su panel).
+        { mustExist: true },
       );
     }
     return files.map((f) => ({ ...f, name: f.name.replace(/[\r\n"]/g, ' ').slice(0, 200) }));
@@ -314,25 +337,55 @@ export class AdminCommsService {
     superAdminId: string | null,
     kind: 'announcement' | 'retention' = 'announcement',
   ): Promise<void> {
-    if (tenantIds.length === 0) return;
-    await this.admin.tenantPlatformMessage.createMany({
-      data: tenantIds.map((tenantId) => ({
-        tenantId,
+    await this.recordBroadcastTx(
+      this.admin,
+      tenantIds.map((tenantId) => ({ tenantId, ...input })),
+      superAdminId,
+      kind,
+    );
+  }
+
+  private async recordBroadcastTx(
+    db: Prisma.TransactionClient,
+    messages: { tenantId: string; subject: string; body: string }[],
+    superAdminId: string | null,
+    kind: 'announcement' | 'retention' = 'announcement',
+  ): Promise<void> {
+    if (messages.length === 0) return;
+    await db.tenantPlatformMessage.createMany({
+      data: messages.map((m) => ({
+        tenantId: m.tenantId,
         kind,
-        subject: input.subject,
-        body: input.body,
+        subject: m.subject,
+        body: m.body,
         superAdminId,
       })),
     });
-    await this.admin.notification.createMany({
-      data: (await this.platformReaders(tenantIds)).map((u) => ({
-        tenantId: u.tenantId,
-        userId: u.id,
-        type: 'platform.message',
-        title: `Mensaje de TrasterOS: ${input.subject}`,
-        body: input.body.slice(0, 140),
-        link: '/support?tab=trasteros',
-      })),
+    const byTenant = new Map(messages.map((m) => [m.tenantId, m]));
+    const readers = await db.user.findMany({
+      where: {
+        tenantId: { in: [...byTenant.keys()] },
+        isActive: true,
+        OR: [
+          { role: 'owner' },
+          { role: 'manager', tenantRoleId: null },
+          { tenantRole: { permissions: { has: 'platform_messages:manage' } } },
+        ],
+      },
+      select: { id: true, tenantId: true },
+    });
+    await db.notification.createMany({
+      data: readers.map((u) => {
+        const m = byTenant.get(u.tenantId)!;
+        return {
+          tenantId: u.tenantId,
+          userId: u.id,
+          type: 'platform.message',
+          title: `Mensaje de TrasterOS: ${m.subject}`,
+          body: m.body.slice(0, 140),
+          link: '/support?tab=trasteros',
+        };
+      }),
     });
   }
 
@@ -423,7 +476,10 @@ export class AdminCommsService {
           text: e.text,
           ...(e.headers ? { headers: e.headers } : {}),
           ...(e.announcementId ? { announcementId: e.announcementId } : {}),
+          ...(e.recipientId ? { announcementRecipientId: e.recipientId } : {}),
         },
+        // Un id fijo por destinatario y ronda: encolar dos veces no duplica.
+        ...(e.recipientId ? { opts: { jobId: `ann-${e.recipientId}-${e.round ?? 0}` } } : {}),
       })),
     );
   }
@@ -481,19 +537,20 @@ export class AdminCommsService {
       subject: fillAdminMessageVariables(input.subject, {
         empresa: tenantName,
         nombre: ownerName,
-      }).replace(/\s+,/g, ','),
+      }),
       body: fillAdminMessageVariables(input.body, {
         empresa: tenantName,
         nombre: ownerName,
-      }).replace(/ +,/g, ','),
+      }),
     };
     // El ticket hace falta antes de enviar (el correo lleva su enlace). Si el
     // correo no sale a nadie, se borra: el tenant no debe ver un mensaje que no
     // le ha llegado. Un aviso sin respuesta necesaria no abre ticket.
     const replyExpected = input.replyExpected !== false;
-    const ticketId = replyExpected
+    const ticket = replyExpected
       ? await this.openDirectTicket(tenantId, stored, meta.superAdminId)
       : null;
+    const ticketId = ticket?.id ?? null;
     const footer = ticketId
       ? `Puedes responder desde tu panel: ${this.webBaseUrl}/support/${ticketId}`
       : `Lo tienes también en tu panel, en Soporte → Mensajes de TrasterOS: ${this.webBaseUrl}/support?tab=trasteros`;
@@ -505,6 +562,7 @@ export class AdminCommsService {
       recipients,
       input.subject,
       `${input.body}${filesNote}\n\n—\n${footer}`,
+      ticket?.replyTo ?? null,
     );
     if (sent === 0) {
       if (ticketId) {
@@ -619,22 +677,37 @@ export class AdminCommsService {
         segment: segment as unknown as Prisma.InputJsonValue,
         commercial: input.commercial,
         status: 'sending',
+        sendingStartedAt: new Date(),
         createdById: meta.superAdminId,
       },
       select: { id: true },
     });
-    return this.deliverAnnouncement(row.id, meta);
+    try {
+      return await this.deliverAnnouncement(row.id, meta);
+    } catch (err) {
+      // Sin nadie a quien enviarlo no queda un «Enviado» vacío en el historial.
+      const resolved = await this.admin.platformAnnouncement.findUnique({
+        where: { id: row.id },
+        select: { recipientsResolvedAt: true },
+      });
+      if (!resolved?.recipientsResolvedAt) {
+        await this.admin.platformAnnouncement.delete({ where: { id: row.id } }).catch(() => null);
+      }
+      throw err;
+    }
   }
 
   /**
-   * Envía un anuncio del historial: resuelve su público, encola un correo por
-   * destinatario (con sus variables y, si es comercial, su enlace de baja), lo
-   * deja en el panel de cada tenant y guarda los recuentos.
+   * Envía un anuncio del historial. La primera vez fija su público: guarda un
+   * destinatario por correo (pendiente, o no enviado por baja o dirección
+   * bloqueada), la copia en el panel de cada tenant y los recuentos, todo en una
+   * transacción y ANTES de encolar. Después encola los pendientes con un id de
+   * trabajo fijo (repetir no duplica: el trabajo además reserva su fila). Si ya
+   * estaba fijado (un envío que se cortó), solo encola los que faltan.
    */
   async deliverAnnouncement(
     announcementId: string,
     meta: ActionMeta,
-    onlyRecipients?: Set<string>,
   ): Promise<AdminBroadcastResultDto> {
     // Un programado sin autor (borrado) sale sin autor.
     const actor = meta.superAdminId || null;
@@ -643,69 +716,82 @@ export class AdminCommsService {
     });
     const segment = ann.segment as unknown as AnnouncementSegment;
     const selected = segment.tenantIds ?? [];
-    const tenants = await this.segments.tenantsFor(segment);
-    const recipients = await this.segments.recipientsFor(tenants, ann.commercial);
-
-    const footer = `¿Dudas? Escríbenos desde Soporte en tu panel: ${this.webBaseUrl}/support`;
-    const emails: QueuedEmail[] = [];
-    const reached = new Set<string>();
-    let optedOut = 0;
-    for (const r of recipients) {
-      if (onlyRecipients && !onlyRecipients.has(r.email)) continue;
-      if (r.optedOut) {
-        optedOut += 1;
-        continue;
-      }
-      const vars = { empresa: r.tenantName, nombre: r.fullName };
-      const subject = fillAdminMessageVariables(ann.subject, vars);
-      const body = `${fillAdminMessageVariables(ann.body, vars)}\n\n—\n${footer}`;
-      if (ann.commercial && r.userId) {
-        const unsub = this.unsubscribeFooter(r.userId);
-        emails.push({
-          to: r.email,
-          subject,
-          ...renderAdminEmail(body, unsub),
-          headers: unsub.headers,
-          announcementId,
+    let skippedTenants = 0;
+    if (!ann.recipientsResolvedAt) {
+      const tenants = await this.segments.tenantsFor(segment, { commercial: ann.commercial });
+      const recipients = await this.segments.markBlocked(
+        await this.segments.recipientsFor(tenants, ann.commercial),
+      );
+      const sendable = recipients.filter((r) => !r.optedOut && !r.blocked);
+      if (sendable.length === 0) {
+        throw new BadRequestException({
+          code: ANNOUNCEMENT_NO_RECIPIENTS,
+          message:
+            recipients.length > 0
+              ? 'Nadie de este público puede recibirlo (de baja o con la dirección bloqueada). No se ha enviado.'
+              : 'Este público no tiene a nadie a quien enviarlo. No se ha enviado.',
         });
-      } else {
-        emails.push({ to: r.email, subject, ...renderAdminEmail(body), announcementId });
       }
-      reached.add(r.tenantId);
-    }
-    await this.enqueueRendered(emails);
-    // Un reenvío no vuelve a dejarlo en el panel del tenant.
-    if (!onlyRecipients) {
-      const names = new Map(tenants.map((t) => [t.id, t.name]));
-      for (const tenantId of reached) {
-        const empresa = names.get(tenantId) ?? '';
-        await this.recordBroadcast(
-          [tenantId],
-          {
-            subject: fillAdminMessageVariables(ann.subject, { empresa }),
-            body: fillAdminMessageVariables(ann.body, { empresa }),
-          },
-          actor,
-        );
-      }
-    }
-    const skipped = (selected.length > 0 ? selected.length : tenants.length) - reached.size;
-    await this.admin.platformAnnouncement.update({
-      where: { id: announcementId },
-      data: onlyRecipients
-        ? { recipientsCount: { increment: emails.length } }
-        : {
-            status: 'sent',
-            sentAt: new Date(),
+      const reached = new Set(sendable.map((r) => r.tenantId));
+      skippedTenants = (selected.length > 0 ? selected.length : tenants.length) - reached.size;
+      const optedOut = recipients.filter((r) => r.optedOut).length;
+      await this.admin.$transaction(async (tx) => {
+        // Otra réplica pudo fijarlo a la vez: solo una lo hace.
+        const won = await tx.platformAnnouncement.updateMany({
+          where: { id: announcementId, recipientsResolvedAt: null },
+          data: {
+            recipientsResolvedAt: new Date(),
             tenantsCount: reached.size,
-            recipientsCount: emails.length,
+            recipientsCount: sendable.length,
             optedOutCount: optedOut,
           },
+        });
+        if (won.count === 0) return;
+        await tx.platformAnnouncementRecipient.createMany({
+          data: recipients.map((r) => ({
+            announcementId,
+            tenantId: r.tenantId,
+            userId: r.userId,
+            email: r.email,
+            tenantName: r.tenantName,
+            fullName: r.fullName,
+            status: r.optedOut || r.blocked ? 'skipped' : 'pending',
+            reason: r.optedOut ? 'opted_out' : r.blocked ? 'blocked' : null,
+          })),
+          skipDuplicates: true,
+        });
+        // La copia del panel se rellena solo con la empresa (no hay un único destinatario).
+        const names = new Map(tenants.map((t) => [t.id, t.name]));
+        await this.recordBroadcastTx(
+          tx,
+          [...reached].map((tenantId) => {
+            const empresa = names.get(tenantId) ?? '';
+            return {
+              tenantId,
+              subject: fillAdminMessageVariables(ann.subject, { empresa }),
+              body: fillAdminMessageVariables(ann.body, { empresa }),
+            };
+          }),
+          actor,
+        );
+      });
+    }
+
+    const queued = await this.enqueuePending(announcementId, { round: 0 });
+    const done = await this.admin.platformAnnouncement.update({
+      where: { id: announcementId },
+      data: {
+        status: 'sent',
+        sentAt: ann.sentAt ?? new Date(),
+        sendingStartedAt: null,
+        lastError: null,
+      },
+      select: { tenantsCount: true, recipientsCount: true, optedOutCount: true },
     });
 
     await this.superAdminAudit.record({
       superAdminId: actor,
-      action: onlyRecipients ? 'admin.broadcast_resent' : 'admin.broadcast_sent',
+      action: ann.recipientsResolvedAt ? 'admin.broadcast_resumed' : 'admin.broadcast_sent',
       targetType: 'platform',
       targetId: announcementId,
       targetTenantId: null,
@@ -715,15 +801,87 @@ export class AdminCommsService {
         segment: segment as unknown as Prisma.InputJsonValue,
         commercial: ann.commercial,
         subject: ann.subject,
-        tenants: reached.size,
-        recipients: emails.length,
-        optedOut,
+        tenants: done.tenantsCount,
+        recipients: done.recipientsCount,
+        queued,
+        optedOut: done.optedOutCount,
       },
       ipAddress: meta.ipAddress ?? null,
       userAgent: meta.userAgent ?? null,
     });
 
-    return { tenants: reached.size, recipients: emails.length, failed: 0, skipped, optedOut };
+    return {
+      tenants: done.tenantsCount,
+      recipients: done.recipientsCount,
+      failed: 0,
+      skipped: skippedTenants,
+      optedOut: done.optedOutCount,
+    };
+  }
+
+  /**
+   * Reenvío a quien falló (después de los reintentos de la cola): vuelven a
+   * pendientes en una sola sentencia (dos clics a la vez: el segundo no
+   * encuentra a nadie) y se encolan en una ronda nueva.
+   */
+  async resendFailed(announcementId: string, meta: ActionMeta): Promise<AdminBroadcastResultDto> {
+    const rows = await this.admin.$queryRaw<{ id: string; tenant_id: string | null }[]>`
+      UPDATE "platform_announcement_recipients"
+      SET "status" = 'pending', "round" = "round" + 1, "reason" = NULL,
+          "claimed_at" = NULL, "updated_at" = now()
+      WHERE "announcement_id" = ${announcementId}::uuid AND "status" = 'failed'
+      RETURNING "id", "tenant_id"`;
+    if (rows.length === 0) return { tenants: 0, recipients: 0, failed: 0, skipped: 0, optedOut: 0 };
+    await this.enqueuePending(announcementId, { ids: rows.map((r) => r.id) });
+    await this.superAdminAudit.record({
+      superAdminId: meta.superAdminId || null,
+      action: 'admin.broadcast_resent',
+      targetType: 'platform',
+      targetId: announcementId,
+      targetTenantId: null,
+      changes: { recipients: rows.length },
+      ipAddress: meta.ipAddress ?? null,
+      userAgent: meta.userAgent ?? null,
+    });
+    return {
+      tenants: new Set(rows.map((r) => r.tenant_id)).size,
+      recipients: rows.length,
+      failed: 0,
+      skipped: 0,
+      optedOut: 0,
+    };
+  }
+
+  /** Encola los destinatarios pendientes (o los indicados) con su correo ya rellenado. */
+  private async enqueuePending(
+    announcementId: string,
+    only: { round?: number; ids?: string[] },
+  ): Promise<number> {
+    const ann = await this.admin.platformAnnouncement.findUniqueOrThrow({
+      where: { id: announcementId },
+      select: { subject: true, body: true, commercial: true },
+    });
+    const rows = await this.admin.platformAnnouncementRecipient.findMany({
+      where: {
+        announcementId,
+        status: 'pending',
+        ...(only.ids ? { id: { in: only.ids } } : {}),
+      },
+    });
+    const footer = `¿Dudas? Escríbenos desde Soporte en tu panel: ${this.webBaseUrl}/support`;
+    const emails: QueuedEmail[] = rows.map((r) => {
+      const vars = { empresa: r.tenantName, nombre: r.fullName };
+      const subject = fillAdminMessageVariables(ann.subject, vars);
+      const body = `${fillAdminMessageVariables(ann.body, vars)}\n\n—\n${footer}`;
+      const base = { to: r.email, subject, announcementId, recipientId: r.id, round: r.round };
+      if (ann.commercial && r.userId) {
+        const unsub = this.unsubscribeFooter(r.userId);
+        return { ...base, ...renderAdminEmail(body, unsub), headers: unsub.headers };
+      }
+      return { ...base, ...renderAdminEmail(body) };
+    });
+    await this.enqueueRendered(emails);
+    return emails.length;
   }
 
   /**

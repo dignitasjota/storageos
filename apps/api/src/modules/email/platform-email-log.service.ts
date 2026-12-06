@@ -89,6 +89,8 @@ export class PlatformEmailLogService {
     messageIds: string[],
     e: { outcome: string; reason: string | null; occurredAt: Date },
   ): Promise<boolean> {
+    // El destinatario del anuncio guarda el resultado aunque el historial se borre.
+    await this.applyAnnouncementDelivery(messageIds, e.outcome);
     const row = await this.admin.platformEmailLog.findFirst({
       where: { providerMessageId: { in: messageIds } },
       select: { id: true },
@@ -114,6 +116,28 @@ export class PlatformEmailLogService {
       });
     }
     return true;
+  }
+
+  /** Entregado, rebotado o fallido en el destinatario guardado del anuncio. */
+  private async applyAnnouncementDelivery(messageIds: string[], outcome: string): Promise<void> {
+    const delivery =
+      outcome === 'delivered'
+        ? 'delivered'
+        : outcome === 'bounced' || outcome === 'soft_bounced'
+          ? 'bounced'
+          : outcome === 'failed'
+            ? 'failed'
+            : outcome === 'complained'
+              ? 'complained'
+              : null;
+    if (!delivery || messageIds.length === 0) return;
+    await this.admin.platformAnnouncementRecipient
+      .updateMany({
+        // Una queja no se pisa con un «entregado» posterior.
+        where: { providerMessageId: { in: messageIds }, NOT: { delivery: 'complained' } },
+        data: { delivery },
+      })
+      .catch(() => undefined);
   }
 
   async list(f: PlatformEmailLogFilters): Promise<PlatformEmailLogPageDto> {
