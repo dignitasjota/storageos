@@ -92,6 +92,7 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'support_ticket.assigned': 'Te han asignado un ticket de soporte',
   'approval.requested': 'Soporte pide aprobar una acción',
   'platform_contact.received': 'Mensaje desde el formulario de la web',
+  'email.spam_complaint': 'Alguien marcó un correo de TrasterOS como spam',
   'saas_payment.disputed': 'Contracargo de una suscripción',
   'saas_billing.subscription_ended': 'Una suscripción de Stripe ha terminado',
   'saas_billing.unresolved_webhook': 'Pago de Stripe sin tenant',

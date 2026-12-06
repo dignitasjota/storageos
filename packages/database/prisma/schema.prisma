@@ -1051,7 +1051,8 @@ model User {
   invoiceViewsCreated      InvoiceSavedView[]        @relation("InvoiceViewCreatedBy")
   createdBusinessReminders   BusinessReminder[]           @relation("BusinessReminderCreatedBy")
   completedBusinessReminders BusinessReminderCompletion[] @relation("BusinessReminderCompletedBy")
-  /// Baja de los anuncios comerciales de TrasterOS.
+  /// OBSOLETO (2026-12-05): la baja de las novedades y ofertas va por dirección
+  /// en `platform_news_opt_outs`. Se conserva la columna; nadie la lee ni escribe.
   platformNewsOptOutAt DateTime? @map("platform_news_opt_out_at") @db.Timestamptz(6)
   platformNpsResponses PlatformNpsResponse[]
   createdBankMatchRules BankMatchRule[] @relation("BankMatchRuleCreatedBy")
@@ -7676,6 +7677,8 @@ model PlatformEmailLog {
   providerMessageId String?   @map("provider_message_id")
   errorMessage      String?   @map("error_message")
   deliveredAt       DateTime? @map("delivered_at") @db.Timestamptz(6)
+  /// El destinatario lo marcó como spam (queja del proveedor).
+  complainedAt      DateTime? @map("complained_at") @db.Timestamptz(6)
   /// HTML enviado (null en los correos de cuenta, como `body_text`).
   bodyHtml          String?   @map("body_html")
   announcementId    String?   @map("announcement_id") @db.Uuid
@@ -7689,6 +7692,22 @@ model PlatformEmailLog {
   @@index([announcementId])
   @@index([recipient, status])
   @@map("platform_email_logs")
+}
+
+/// Baja de las «novedades y ofertas» de TrasterOS por dirección de correo
+/// (anuncios comerciales, resumen mensual de novedades, retención y ofertas).
+/// Global, REVOKE: solo con la conexión de administración.
+model PlatformNewsOptOut {
+  /// En minúsculas y sin espacios (CHECK en SQL).
+  email        String   @id
+  optedOutAt   DateTime @default(now()) @map("opted_out_at") @db.Timestamptz(6)
+  /// unsubscribe_link | digest_link | spam_complaint | profile | admin | migrated
+  source       String
+  userId       String?  @map("user_id") @db.Uuid
+  superAdminId String?  @map("super_admin_id") @db.Uuid
+  emailLogId   String?  @map("email_log_id") @db.Uuid
+
+  @@map("platform_news_opt_outs")
 }
 
 model PlatformEmailSettings {

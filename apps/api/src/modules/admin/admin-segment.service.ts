@@ -6,6 +6,7 @@ import {
   type TenantFeature,
 } from '@storageos/shared';
 
+import { platformNewsOptOutsFor } from '../../common/marketing/platform-news-opt-out';
 import { lastTeamActivityByTenant } from '../../common/team-activity';
 import { liveOverrideWhere } from '../../common/tenant-features';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -200,13 +201,20 @@ export class AdminSegmentService {
         email: true,
         fullName: true,
         emailVerifiedAt: true,
-        platformNewsOptOutAt: true,
       },
     });
     const owners = allOwners.filter((o) => o.emailVerifiedAt);
     const notActivated = new Set(
       allOwners.filter((o) => !o.emailVerifiedAt).map((o) => o.tenantId),
     );
+    // Baja de las novedades y ofertas: va por dirección (vale para todas las
+    // cuentas con ese email, y la activa también una queja de spam).
+    const optOuts = commercial
+      ? await platformNewsOptOutsFor(
+          this.admin,
+          owners.map((o) => o.email),
+        )
+      : new Map<string, unknown>();
     const byTenant = new Map<string, typeof owners>();
     for (const o of owners) {
       const list = byTenant.get(o.tenantId) ?? [];
@@ -226,7 +234,7 @@ export class AdminSegmentService {
           email,
           userId: o.id,
           fullName: o.fullName,
-          optedOut: commercial && !!o.platformNewsOptOutAt,
+          optedOut: commercial && optOuts.has(email),
         });
       }
       if (seen.size === 0 && !commercial && t.billingEmail && !notActivated.has(t.id)) {

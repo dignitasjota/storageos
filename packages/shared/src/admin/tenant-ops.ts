@@ -391,8 +391,10 @@ export type RetentionPlaybookPreviewInput = z.infer<typeof RetentionPlaybookPrev
 export interface RetentionPlaybookPreviewDto {
   subject: string;
   body: string;
-  /** A quién iría (propietarios con la cuenta activada o el email de facturación). */
+  /** A quién iría: propietarios con la cuenta activada que no se dieron de baja. */
   recipients: string[];
+  /** Propietarios dados de baja de las novedades y ofertas (no lo reciben). */
+  optedOut: string[];
 }
 
 /** Una fila de En riesgo con el dinero, quién lo lleva y el último contacto. */

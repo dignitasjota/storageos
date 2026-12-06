@@ -315,8 +315,10 @@ function EmailSuppressionsCard() {
         <CardTitle>Direcciones bloqueadas</CardTitle>
         <CardDescription>
           Se añaden solas con los avisos de Brevo y Resend. Un rebote permanente bloquea la
-          dirección para todos los tenants (no existe); una queja de spam solo corta las campañas de
-          ese tenant. Insistir en estas direcciones daña la reputación de la cuenta de envío.
+          dirección para todos los tenants (no existe); una queja de spam sobre una campaña solo
+          corta las campañas de ese tenant, y sobre un correo de TrasterOS da de baja a esa
+          dirección de las novedades y ofertas (se ve y se deshace en la ficha del tenant, pestaña
+          Usuarios). Insistir en estas direcciones daña la reputación de la cuenta de envío.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">

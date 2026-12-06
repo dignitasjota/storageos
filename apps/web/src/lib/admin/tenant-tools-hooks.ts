@@ -142,3 +142,18 @@ export function useDeleteView() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: viewsKey }),
   });
 }
+
+/** Baja (o alta) de la dirección de un usuario en las novedades y ofertas de TrasterOS. */
+export function useSetTenantUserPlatformNews(tenantId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ userId, subscribed }: { userId: string; subscribed: boolean }) =>
+      adminApiFetch<{ ok: true }>(`/admin/tenants/${tenantId}/users/${userId}/platform-news`, {
+        method: 'POST',
+        json: { subscribed },
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'tenants', tenantId, 'users'] });
+    },
+  });
+}

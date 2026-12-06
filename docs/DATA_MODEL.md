@@ -373,7 +373,11 @@ Log unificado de mensajes.
 
 ### `email_suppressions` (global, sin RLS, REVOKE al rol de la app)
 
-Lista de supresión de correo. `email` (minúsculas), `tenant_id` (null = todos los tenants), `scope` (`all` = no se envía nada; `marketing` = solo se omiten las comunicaciones comerciales), `reason` (`hard_bounce`/`invalid_email`/`blocked`/`complaint`), `provider`, `detail`, `created_at`. Único `(email, tenant_id) NULLS NOT DISTINCT`. La alimentan los avisos de entrega de Brevo/Resend; un envío a una dirección con bloqueo total queda `skipped`.
+Lista de supresión de correo. `email` (minúsculas), `tenant_id` (null = todos los tenants), `scope` (`all` = no se envía nada; `marketing` = solo se omiten las comunicaciones comerciales), `reason` (`hard_bounce`/`invalid_email`/`blocked`/`complaint`), `provider`, `detail`, `created_at`. Único `(email, tenant_id) NULLS NOT DISTINCT`. La alimentan los avisos de entrega de Brevo/Resend; un envío a una dirección con bloqueo total queda `skipped`. Desde el 2026-12-05 una queja sobre un correo de la plataforma ya no crea filas `marketing` sin tenant (la migración las pasa a `platform_news_opt_outs` y las borra).
+
+### `platform_news_opt_outs` (global, sin RLS, REVOKE al rol de la app; 2026-12-05)
+
+Baja única de las «novedades y ofertas» de TrasterOS **por dirección**: anuncios comerciales, resumen mensual de novedades, playbook de retención y ofertas de extras. `email` (PK, minúsculas y sin espacios, CHECK), `opted_out_at`, `source` (`unsubscribe_link`/`digest_link`/`spam_complaint`/`profile`/`admin`/`migrated`), `user_id`, `super_admin_id` y `email_log_id` (informativos, sin FK). Borrar la fila = volver a darse de alta. La migración `20270509110000_platform_news_opt_out` copia las bajas por usuario (`users.platform_news_opt_out_at`, ya obsoleta, y `email_notice_prefs.product_updates_digest = false`, que se quita) y las quejas globales de `email_suppressions`. `platform_email_logs.complained_at`: el destinatario lo marcó como spam.
 
 ### `message_templates`
 

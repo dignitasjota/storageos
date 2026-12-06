@@ -12,8 +12,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { apiFetch } from '@/lib/auth/api';
 
 /**
- * Baja del resumen mensual de novedades de TrasterOS desde el enlace del
- * correo. Pide confirmación con un botón: algunos filtros de correo abren los
+ * Baja de las novedades y ofertas de TrasterOS desde el enlace del resumen
+ * mensual (la misma baja, por dirección, que la de los anuncios comerciales). Pide confirmación con un botón: algunos filtros de correo abren los
  * enlaces solos y no deben dar de baja a nadie.
  */
 export default function UnsubscribeDigestPage() {
@@ -49,7 +49,7 @@ export default function UnsubscribeDigestPage() {
     <div className="flex flex-1 items-center justify-center bg-muted/30 px-4 py-12">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle className="text-lg">Resumen mensual de novedades</CardTitle>
+          <CardTitle className="text-lg">Novedades y ofertas de TrasterOS</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4 text-sm">
           {error ? (
@@ -60,11 +60,13 @@ export default function UnsubscribeDigestPage() {
             <>
               <p className="flex items-start gap-2">
                 <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" />
-                Listo: {info.email} ya no recibirá el resumen mensual de novedades de TrasterOS.
+                Listo: {info.email} ya no recibirá novedades ni ofertas de TrasterOS (el resumen
+                mensual, los anuncios con ofertas ni los correos de seguimiento comercial).
               </p>
               <p className="text-muted-foreground">
-                Puedes volver a activarlo cuando quieras en tu perfil, en la pestaña «Avisos». Las
-                novedades siguen en el panel, en «Novedades».
+                Los avisos de tu cuenta y de tu suscripción siguen llegando. Puedes volver a
+                activarlo cuando quieras en tu perfil, en la pestaña «Avisos». Las novedades siguen
+                en el panel, en «Novedades».
               </p>
               <Button asChild variant="outline" className="w-full">
                 <Link href="/settings/profile?tab=notices">Ir a mis avisos</Link>
@@ -73,8 +75,9 @@ export default function UnsubscribeDigestPage() {
           ) : (
             <>
               <p>
-                ¿Quieres dejar de recibir en {info.email} el resumen mensual de lo que añadimos y
-                mejoramos en TrasterOS?
+                ¿Quieres dejar de recibir en {info.email} las novedades y ofertas de TrasterOS? Es
+                una sola baja: el resumen mensual de lo que añadimos y mejoramos, los anuncios con
+                ofertas y los correos de seguimiento comercial.
               </p>
               <Button onClick={() => void confirm()} disabled={busy} className="w-full">
                 {busy && <Loader2 className="mr-1 size-4 animate-spin" />}

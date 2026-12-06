@@ -18,6 +18,10 @@ import { reconcileCustomDomainPause } from '../../common/custom-domain-pause';
 import { todayInTimezone, zonedNextDayStart } from '../../common/format';
 import { insensitiveContains } from '../../common/insensitive-match';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
+import {
+  platformNewsOptOutsFor,
+  toPlatformNewsOptOutDto,
+} from '../../common/marketing/platform-news-opt-out';
 import { attachmentKeysOf } from '../../common/message-attachments';
 import {
   isPayingSubscription,
@@ -1209,6 +1213,10 @@ export class AdminTenantsService {
       _max: { lastUsedAt: true },
     });
     const sessionBy = new Map(sessions.map((r) => [r.userId, r._max.lastUsedAt ?? null]));
+    const optOuts = await platformNewsOptOutsFor(
+      this.admin,
+      users.map((u) => u.email),
+    );
     const lastAccess = (u: { id: string; lastLoginAt: Date | null }): Date | null => {
       const a = u.lastLoginAt;
       const b = sessionBy.get(u.id) ?? null;
@@ -1229,6 +1237,9 @@ export class AdminTenantsService {
       facilitiesCount: u._count.facilities,
       lastLoginAt: lastAccess(u)?.toISOString() ?? null,
       createdAt: u.createdAt.toISOString(),
+      platformNewsOptOut: ((o) => (o ? toPlatformNewsOptOutDto(o) : null))(
+        optOuts.get(u.email.trim().toLowerCase()),
+      ),
     }));
   }
 

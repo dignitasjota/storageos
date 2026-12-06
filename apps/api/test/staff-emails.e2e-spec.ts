@@ -130,6 +130,8 @@ describe('Avisos por email al equipo (e2e)', () => {
         unit_cession: true,
       },
       disabledByTenant: [],
+      // Novedades y ofertas de TrasterOS: baja única por dirección.
+      platformNews: { subscribed: true, optOut: null, digestDisabledByTenant: false },
     });
 
     const off = await request(app.getHttpServer())

@@ -13,6 +13,11 @@ import {
 } from '@storageos/shared';
 
 import { insensitiveEquals } from '../../common/insensitive-match';
+import {
+  optInPlatformNews,
+  optOutPlatformNews,
+  platformNewsOptOutOf,
+} from '../../common/marketing/platform-news-opt-out';
 import { assertTaxIdFree } from '../../common/tax-id-unique';
 import { AuditService } from '../auth/audit.service';
 import { AuthService, type EmailDelivery, TENANT_OWNER_VERIFIED } from '../auth/auth.service';
@@ -260,6 +265,50 @@ export class AdminSupportService {
     });
     await this.admin.recoveryCode.deleteMany({ where: { userId } });
     await this.trace(tenantId, userId, 'admin.user.2fa_disabled', meta, {});
+  }
+
+  /**
+   * Baja (o alta) de la dirección del usuario en las novedades y ofertas de
+   * TrasterOS (anuncios comerciales, resumen mensual y retención). Va por
+   * dirección: afecta a todas sus cuentas con ese email.
+   */
+  async setPlatformNews(
+    tenantId: string,
+    userId: string,
+    subscribed: boolean,
+    meta: ActionMeta,
+  ): Promise<void> {
+    await this.getTenant(tenantId);
+    const user = await this.getUser(tenantId, userId);
+    // Una baja que vino de una queja de spam solo la deshace el propio usuario
+    // desde su perfil: volver a escribirle comercial por decisión nuestra
+    // arriesga otra queja y la reputación de la cuenta de envío.
+    if (
+      subscribed &&
+      (await platformNewsOptOutOf(this.admin, user.email))?.source === 'spam_complaint'
+    ) {
+      throw new BadRequestException({
+        code: 'platform_news_spam_complaint',
+        message:
+          'Marcó un correo de TrasterOS como spam: solo puede volver a activarlo el propio usuario desde su perfil (Avisos).',
+      });
+    }
+    const changed = subscribed
+      ? await optInPlatformNews(this.admin, user.email)
+      : await optOutPlatformNews(this.admin, {
+          email: user.email,
+          source: 'admin',
+          userId,
+          superAdminId: meta.superAdminId,
+        });
+    if (!changed) return; // idempotente
+    await this.trace(
+      tenantId,
+      userId,
+      subscribed ? 'admin.user.platform_news_opted_in' : 'admin.user.platform_news_opted_out',
+      meta,
+      {},
+    );
   }
 
   /** Activa o desactiva un usuario; al desactivar cierra sus sesiones. */

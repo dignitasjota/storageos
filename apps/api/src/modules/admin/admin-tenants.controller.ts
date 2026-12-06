@@ -44,6 +44,7 @@ import {
   type AdminTenantUserDto,
   AdminTenantActionSchema,
   ReactivateTenantSchema,
+  SetPlatformNewsSchema,
   TenantResetSchema,
   type TenantResetPreviewDto,
   type TenantResetResultDto,
@@ -95,6 +96,7 @@ import type { Request, Response } from 'express';
 
 class AdminTenantActionDto extends createZodDto(AdminTenantActionSchema) {}
 class ReactivateTenantDto extends createZodDto(ReactivateTenantSchema) {}
+class SetPlatformNewsDto extends createZodDto(SetPlatformNewsSchema) {}
 class TenantResetDto extends createZodDto(TenantResetSchema) {}
 class SuspendTenantDto extends createZodDto(SuspendTenantSchema) {}
 class ExtendTrialDto extends createZodDto(ExtendTrialSchema) {}
@@ -160,6 +162,28 @@ export class AdminTenantsController {
     const meta = extractMeta(req);
     await this.support.updateTenant(id, input, { superAdminId: admin.sub, ...meta });
     return this.tenants.detail(id);
+  }
+
+  /**
+   * Baja (o alta) de la dirección del usuario en las novedades y ofertas de
+   * TrasterOS. Volver a dar de alta a quien se dio de baja (o marcó spam) es
+   * delicado: solo superadmin, y queda en el registro.
+   */
+  @RequireSuperadmin()
+  @Post(':id/users/:userId/platform-news')
+  @HttpCode(HttpStatus.OK)
+  async setPlatformNews(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('userId', new ParseUUIDPipe()) userId: string,
+    @Body() body: SetPlatformNewsDto,
+    @Req() req: Request,
+  ): Promise<{ ok: true }> {
+    await this.support.setPlatformNews(id, userId, body.subscribed, {
+      superAdminId: admin.sub,
+      ...extractMeta(req),
+    });
+    return { ok: true };
   }
 
   /** Reenvía la verificación de email de un usuario del tenant. */

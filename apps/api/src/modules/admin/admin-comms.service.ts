@@ -125,11 +125,6 @@ export class AdminCommsService {
     });
   }
 
-  /** Emails de destino de un tenant: owners verificados activos o billingEmail. */
-  private async recipientsFor(tenantId: string): Promise<string[]> {
-    return (await this.namedRecipientsFor(tenantId)).map((r) => r.email);
-  }
-
   private async namedRecipientsFor(tenantId: string): Promise<SegmentRecipient[]> {
     const tenant = await this.admin.tenant.findUnique({
       where: { id: tenantId },
@@ -454,13 +449,6 @@ export class AdminCommsService {
       create: { userId, tenantId, lastReadAt: now },
       update: { lastReadAt: now },
     });
-  }
-
-  /** Encola un email por destinatario en la cola BullMQ `email`. */
-  private async enqueue(recipients: string[], subject: string, body: string): Promise<void> {
-    if (recipients.length === 0) return;
-    const { html, text } = renderAdminEmail(body);
-    await this.enqueueRendered(recipients.map((to) => ({ to, subject, html, text })));
   }
 
   private async enqueueRendered(emails: QueuedEmail[]): Promise<void> {
@@ -888,18 +876,20 @@ export class AdminCommsService {
    * Playbook de retención en 1 clic (desde /admin/at-risk o /admin/health):
    * hace las 3 gestiones típicas a la vez sobre un tenant en riesgo:
    *   1) crea un **seguimiento** (dueDate = hoy + 3 días) para contactar,
-   *   2) encola un **email de retención** a los owners verificados, y
+   *   2) encola un **email de retención** a los owners verificados que no se
+   *      dieron de baja de las novedades y ofertas (es comercial: lleva su
+   *      enlace de baja y la baja de un clic), y
    *   3) registra la gestión como una **interacción** (una sola).
    *
    * Orden y best-effort: el seguimiento y la interacción SIEMPRE se crean; el
-   * email es best-effort — si el tenant no tiene owner verificado ni email de
-   * facturación, se encolan 0 correos y el playbook NO falla (emailRecipients=0).
+   * email es best-effort — si el tenant no tiene owner verificado (o todos se
+   * dieron de baja), se encolan 0 correos y el playbook NO falla (emailRecipients=0).
    *
    * DECISIÓN: NO reutilizamos `emailTenant` (que lanza `no_recipients` y crea su
    * propia interacción de tipo `email`), precisamente para (a) no romper el
    * best-effort sin destinatario y (b) no duplicar el registro — aquí dejamos
-   * una única interacción `note` que resume el playbook. Sí reutilizamos las
-   * primitivas internas `recipientsFor` + `enqueue` (misma cola BullMQ `email`).
+   * una única interacción `note` que resume el playbook. Usamos los
+   * destinatarios comerciales del segmento y la cola BullMQ `email`.
    */
   async launchRetentionPlaybook(
     tenantId: string,
@@ -967,7 +957,9 @@ export class AdminCommsService {
     });
 
     // 2) Email de retención (best-effort: 0 destinatarios no rompe el playbook).
-    const recipients = await this.recipientsFor(tenantId);
+    // Es comercial (ofrece ayuda y descuentos): solo a propietarios sin la baja
+    // de novedades y ofertas, cada uno con su enlace de baja.
+    const { reachable: recipients } = await this.playbookRecipients(tenantId);
     const { subject, body } = retentionPlaybookEmail(
       await this.playbookReason(tenantId, meta.reason),
       {
@@ -975,7 +967,12 @@ export class AdminCommsService {
         message: meta.message ?? null,
       },
     );
-    await this.enqueue(recipients, subject, body);
+    await this.enqueueRendered(
+      recipients.map((r) => {
+        const unsub = this.unsubscribeFooter(r.userId!);
+        return { to: r.email, subject, ...renderAdminEmail(body, unsub), headers: unsub.headers };
+      }),
+    );
     const emailRecipients = recipients.length;
     // Sin nadie a quien escribir, el mensaje tampoco queda en su panel.
     if (emailRecipients > 0) {
@@ -1035,7 +1032,7 @@ export class AdminCommsService {
     tenantId: string,
     reason: RetentionPlaybookReason | null | undefined,
     message: string | null | undefined,
-  ): Promise<{ subject: string; body: string; recipients: string[] }> {
+  ): Promise<{ subject: string; body: string; recipients: string[]; optedOut: string[] }> {
     const tenant = await this.admin.tenant.findUnique({
       where: { id: tenantId },
       select: { deletedAt: true },
@@ -1047,6 +1044,31 @@ export class AdminCommsService {
       webBaseUrl: this.webBaseUrl,
       message: message ?? null,
     });
-    return { ...email, recipients: await this.recipientsFor(tenantId) };
+    const { reachable, optedOut } = await this.playbookRecipients(tenantId);
+    return {
+      ...email,
+      recipients: reachable.map((r) => r.email),
+      optedOut: optedOut.map((r) => r.email),
+    };
+  }
+
+  /**
+   * Destinatarios del correo de retención: propietarios verificados (nunca el
+   * email de facturación, que no tiene enlace de baja) y, aparte, los que se
+   * dieron de baja de las novedades y ofertas.
+   */
+  private async playbookRecipients(
+    tenantId: string,
+  ): Promise<{ reachable: SegmentRecipient[]; optedOut: SegmentRecipient[] }> {
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { id: true, name: true, billingEmail: true },
+    });
+    if (!tenant) return { reachable: [], optedOut: [] };
+    const all = (await this.segments.recipientsFor([tenant], true)).filter((r) => r.userId);
+    return {
+      reachable: all.filter((r) => !r.optedOut),
+      optedOut: all.filter((r) => r.optedOut),
+    };
   }
 }

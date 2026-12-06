@@ -14,6 +14,7 @@ import type {
   AdminReconciliationInvoiceDto,
   AdminReconciliationPaymentDto,
 } from './metrics-insights';
+import type { PlatformNewsOptOutDto } from './platform-news';
 import type { ScheduledPlanChangeDto } from './price-changes';
 import type { SaasCancelRequestDto } from './saas-cancel-request';
 import type {
@@ -541,6 +542,8 @@ export interface AdminTenantUserDto {
   facilitiesCount: number;
   lastLoginAt: string | null;
   createdAt: string;
+  /** Baja de las novedades y ofertas de TrasterOS de su dirección (null = las recibe). */
+  platformNewsOptOut: PlatformNewsOptOutDto | null;
 }
 
 /** Un mes de la serie de facturación del negocio del tenant. */
@@ -2704,6 +2707,8 @@ export interface PlatformEmailLogDto {
   provider: string | null;
   errorMessage: string | null;
   deliveredAt: string | null;
+  /** El destinatario lo marcó como spam (queda dado de baja de las novedades y ofertas). */
+  complainedAt: string | null;
   /** Se guardó el HTML (se puede ver y reenviar). */
   hasHtml: boolean;
   announcementId: string | null;
