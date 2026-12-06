@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 
+import { literalContains } from '../../common/insensitive-match';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import type { EmailSuppressionDto } from '@storageos/shared';
@@ -107,7 +108,7 @@ export class EmailSuppressionsService {
   }> {
     const take = Math.min(Math.max(args.limit ?? 50, 1), 100);
     const rows = await this.admin.emailSuppression.findMany({
-      where: args.search ? { email: { contains: args.search.trim().toLowerCase() } } : {},
+      where: args.search ? { email: literalContains(args.search.trim().toLowerCase()) } : {},
       include: { tenant: { select: { name: true } } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: take + 1,

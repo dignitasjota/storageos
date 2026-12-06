@@ -9,6 +9,7 @@ import {
   parsePlatformBlogSettings,
 } from '@storageos/shared';
 
+import { insensitiveEquals } from '../../common/insensitive-match';
 import {
   PROMO_PREVIEW_TTL_MS,
   buildPromoPreviewToken,
@@ -462,7 +463,7 @@ export class PlatformBlogService {
     const rows = await this.admin.platformCoupon.findMany({
       where: {
         isActive: true,
-        OR: codes.map((code) => ({ code: { equals: code, mode: 'insensitive' as const } })),
+        OR: codes.map((code) => ({ code: insensitiveEquals(code) })),
         AND: [
           { OR: [{ validFrom: null }, { validFrom: { lte: now } }] },
           { OR: [{ validUntil: null }, { validUntil: { gt: now } }] },

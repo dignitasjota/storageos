@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { invoiceFacilityWhere } from '../../common/facility-scope';
+import { insensitiveContains } from '../../common/insensitive-match';
 import { PrismaService } from '../database/prisma.service';
 
 import type { SearchResultDto } from '@storageos/shared';
@@ -33,7 +34,7 @@ export class SearchService {
   ): Promise<SearchResultDto[]> {
     const q = query.trim();
     if (q.length < 2) return [];
-    const contains = { contains: q, mode: 'insensitive' as const };
+    const contains = insensitiveContains(q);
     // Un usuario limitado a unos locales solo encuentra contratos, trasteros y
     // facturas de esos locales (los inquilinos son de toda la empresa).
     const unitScope = facilityScope ? { facilityId: { in: facilityScope } } : {};

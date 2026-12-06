@@ -30,6 +30,7 @@ import {
 
 import { CSV_BOM, csvCell, csvLineCell } from '../../../common/csv';
 import { todayInTimezone } from '../../../common/format';
+import { insensitiveContains } from '../../../common/insensitive-match';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { SeoProjectsService, type ProjectRow, type SeoOwner } from '../seo-projects.service';
 
@@ -124,9 +125,9 @@ export class SeoTasksService {
     if (q.search) {
       and.push({
         OR: [
-          { title: { contains: q.search, mode: 'insensitive' } },
-          { description: { contains: q.search, mode: 'insensitive' } },
-          { url: { contains: q.search, mode: 'insensitive' } },
+          { title: insensitiveContains(q.search) },
+          { description: insensitiveContains(q.search) },
+          { url: insensitiveContains(q.search) },
           { keywords: { has: normalizeSeoKeyword(q.search) } },
         ],
       });

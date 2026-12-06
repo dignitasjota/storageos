@@ -1,5 +1,6 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 
+import { insensitiveEquals } from '../../common/insensitive-match';
 import { AuditService } from '../auth/audit.service';
 import { PrismaService } from '../database/prisma.service';
 
@@ -372,7 +373,7 @@ export class InvoiceSeriesService {
   ): Promise<void> {
     const clash = await tx.invoiceSeries.findFirst({
       where: {
-        prefix: { equals: prefix, mode: 'insensitive' },
+        prefix: insensitiveEquals(prefix),
         ...(exceptId ? { id: { not: exceptId } } : {}),
       },
       select: { code: true, name: true },

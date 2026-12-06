@@ -17,6 +17,7 @@ import {
 } from '@storageos/shared';
 
 import { type FacilityScope, assertFacilityAllowed } from '../../common/facility-scope';
+import { insensitiveEquals } from '../../common/insensitive-match';
 import { formerCustomerWhere, noDebtWhere } from '../../common/marketing/audience';
 import { buildClickToken, clickKey, extractLinks } from '../../common/marketing/click-token';
 import { blockedMarketingEmails } from '../../common/marketing/opt-out';
@@ -235,7 +236,7 @@ export class CampaignsService {
   private async assertCoupon(tenantId: string, code: string | null): Promise<string | null> {
     if (!code) return null;
     const coupon = await this.admin.coupon.findFirst({
-      where: { tenantId, code: { equals: code, mode: 'insensitive' } },
+      where: { tenantId, code: insensitiveEquals(code) },
       select: { code: true, isActive: true, validUntil: true },
     });
     if (!coupon || !coupon.isActive || (coupon.validUntil && coupon.validUntil < new Date())) {

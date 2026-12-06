@@ -11,6 +11,7 @@ import { rentTax, UNIT_STATUS_TRANSITIONS } from '@storageos/shared';
 
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
 import { formatDateLong, todayInTimezone } from '../../common/format';
+import { insensitiveContains, insensitiveEquals } from '../../common/insensitive-match';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
 import { unitHeldByOther } from '../../common/unit-holds';
 import { AuditService } from '../auth/audit.service';
@@ -121,7 +122,7 @@ export class UnitsService {
     if (filters.unitTypeId) where.unitTypeId = filters.unitTypeId;
     if (filters.status) where.status = filters.status as UnitStatus;
     if (filters.search) {
-      const text = { contains: filters.search, mode: 'insensitive' } as const;
+      const text = insensitiveContains(filters.search);
       const words = filters.search.trim().split(/\s+/).filter(Boolean).slice(0, 5);
       where.OR = [
         { code: text },
@@ -137,7 +138,7 @@ export class UnitsService {
                       {
                         customer: {
                           AND: words.map((w) => {
-                            const word = { contains: w, mode: 'insensitive' } as const;
+                            const word = insensitiveContains(w);
                             return {
                               OR: [
                                 { firstName: word },
@@ -951,7 +952,7 @@ export class UnitsService {
     const clash = await tx.unit.findFirst({
       where: {
         facilityId,
-        code: { equals: code.trim(), mode: 'insensitive' },
+        code: insensitiveEquals(code.trim()),
         ...(excludeUnitId ? { id: { not: excludeUnitId } } : {}),
       },
       select: { id: true },

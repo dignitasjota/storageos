@@ -1,6 +1,8 @@
 import { ConflictException } from '@nestjs/common';
 import { normalizeTaxId } from '@storageos/shared';
 
+import { insensitiveEquals } from './insensitive-match';
+
 import type { PrismaAdminService } from '../modules/database/prisma-admin.service';
 
 /**
@@ -21,7 +23,7 @@ export async function assertTaxIdFree(
     where: {
       id: { not: tenantId },
       deletedAt: null,
-      taxId: { equals: normalized, mode: 'insensitive' },
+      taxId: insensitiveEquals(normalized),
     },
     select: { name: true },
   });

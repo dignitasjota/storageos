@@ -12,6 +12,7 @@ import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { rentTax } from '@storageos/shared';
 
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
+import { insensitiveEquals } from '../../common/insensitive-match';
 import { withWildcardSubdomains } from '../../common/platform-subdomains';
 import { tenantPublicUrl } from '../../common/tenant-web-origin';
 import {
@@ -193,7 +194,7 @@ export class WaitlistService {
         where: {
           facilityId: input.facilityId,
           unitTypeId: input.unitTypeId,
-          contactEmail: { equals: input.contactEmail, mode: 'insensitive' },
+          contactEmail: insensitiveEquals(input.contactEmail),
           status: { in: ['waiting', 'notified'] },
         },
       });
@@ -499,7 +500,7 @@ export class WaitlistService {
         where: {
           facilityId: input.facilityId,
           unitTypeId: input.unitTypeId,
-          contactEmail: { equals: input.contactEmail, mode: 'insensitive' },
+          contactEmail: insensitiveEquals(input.contactEmail),
           status: { in: ['waiting', 'notified'] },
         },
       });
@@ -1036,7 +1037,7 @@ export class WaitlistService {
         where: {
           facilityId: entry.facilityId,
           unitTypeId: entry.unitTypeId,
-          contactEmail: { equals: entry.contactEmail, mode: 'insensitive' },
+          contactEmail: insensitiveEquals(entry.contactEmail),
           status: { in: ['waiting', 'notified'] },
         },
       });

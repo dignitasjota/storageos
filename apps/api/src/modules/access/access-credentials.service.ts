@@ -14,6 +14,7 @@ import { ACCESS_CUT_APPLIED_WHERE } from '../../common/access-cut';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
 import { todayInTimezone, zonedDayStart, zonedNextDayStart } from '../../common/format';
+import { insensitiveContains, insensitiveEquals } from '../../common/insensitive-match';
 import { pageArgs, type PageRequest } from '../../common/pagination';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
 import { AuditService } from '../auth/audit.service';
@@ -196,7 +197,7 @@ export class AccessCredentialsService {
         tx.accessCredential.count({
           where: {
             method: 'rfid' as AccessMethod,
-            rfidUid: { equals: rfidUid, mode: 'insensitive' },
+            rfidUid: insensitiveEquals(rfidUid),
             status: { in: ['active', 'suspended', 'pending'] as AccessCredentialStatus[] },
             ...(exceptId ? { id: { not: exceptId } } : {}),
           },
@@ -382,9 +383,9 @@ export class AccessCredentialsService {
     if (words.length > 0) {
       customer.AND = words.map((w) => ({
         OR: [
-          { firstName: { contains: w, mode: 'insensitive' as const } },
-          { lastName: { contains: w, mode: 'insensitive' as const } },
-          { companyName: { contains: w, mode: 'insensitive' as const } },
+          { firstName: insensitiveContains(w) },
+          { lastName: insensitiveContains(w) },
+          { companyName: insensitiveContains(w) },
         ],
       }));
     }
@@ -452,7 +453,7 @@ export class AccessCredentialsService {
             status: { notIn: ['draft', 'cancelled'] },
             ...(facilities ? { facilityId: { in: facilities } } : {}),
           },
-          description: { contains: 'Pase nocturno', mode: 'insensitive' },
+          description: insensitiveContains('Pase nocturno'),
         },
         select: { total: true },
       });

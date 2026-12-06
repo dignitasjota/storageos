@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+import { insensitiveEquals } from '../../common/insensitive-match';
 import { AuditService } from '../auth/audit.service';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
@@ -54,7 +55,7 @@ export class FacilityFloorsService {
     const clash = await tx.facilityFloor.findFirst({
       where: {
         facilityId,
-        name: { equals: name, mode: 'insensitive' },
+        name: insensitiveEquals(name),
         ...(excludeId ? { id: { not: excludeId } } : {}),
       },
       select: { id: true },

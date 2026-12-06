@@ -33,6 +33,7 @@ import { Queue } from 'bullmq';
 import { customerScopeWhere } from '../../common/customer-scope';
 import { paymentHeadId } from '../../common/first-payment';
 import { emailLocale, todayInTimezone } from '../../common/format';
+import { emailEquals, sameEmail, withSameEmail } from '../../common/insensitive-match';
 import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
 import { planInstallmentDue, type PlanInstallmentDue } from '../../common/payment-plan-guard';
 import { escapeHtml, tenantEmailShell } from '../../common/tenant-email-layout';
@@ -429,7 +430,9 @@ export class PortalService {
     const link = `${this.portalBaseUrl(tenant)}/portal/consume?token=${tokenId}.${secret}`;
     await this.email.send({
       tenantId: tenant.id,
-      to: input.email,
+      // Siempre a la dirección de la ficha, nunca a la que se tecleó: el enlace
+      // abre el área de clientes de ESE inquilino.
+      to: customer.email,
       subject: portalMagicLinkSubject(tenant.name, emailLocale(customer.locale)),
       template: PortalMagicLinkEmail({
         tenantName: tenant.name,
@@ -447,10 +450,14 @@ export class PortalService {
    * abrir una ficha antigua sin trasteros.
    */
   private async findCustomerByEmail(tenantId: string, email: string) {
+    // Igualdad real, sin distinguir mayúsculas (altas antiguas, importaciones o
+    // conversiones de contactos pueden haberlo guardado con mayúsculas). Nunca
+    // un patrón: con `ILIKE`, `maria_lopez@…` encontraba a `maria.lopez@…`. Lo
+    // que devuelve la consulta se comprueba además en memoria.
     const candidates = await this.admin.customer.findMany({
       where: { tenantId, email: emailEquals(email), deletedAt: null },
     });
-    return this.pickCustomer(candidates);
+    return this.pickCustomer(withSameEmail(candidates, email));
   }
 
   private async pickCustomer<T extends { id: string; tenantId: string; createdAt: Date }>(
@@ -565,7 +572,9 @@ export class PortalService {
         portalPasswordHash: { not: null },
       },
     });
-    const customer = tenantUsable ? await this.pickCustomer(candidates) : null;
+    const customer = tenantUsable
+      ? await this.pickCustomer(withSameEmail(candidates, input.email))
+      : null;
 
     // `argonVerify` SIEMPRE se ejecuta —contra el hash real o uno dummy— para
     // que el tiempo de respuesta no delate si el email resuelve a una cuenta
@@ -678,7 +687,8 @@ export class PortalService {
     const link = `${this.portalBaseUrl(tenant)}/portal/reset?token=${tokenId}.${secret}`;
     await this.email.send({
       tenantId: tenant.id,
-      to: input.email,
+      // A la dirección de la ficha (ver `requestMagicLink`).
+      to: customer.email,
       subject: portalMagicLinkSubject(tenant.name, emailLocale(customer.locale), 'reset'),
       template: PortalMagicLinkEmail({
         tenantName: tenant.name,
@@ -888,7 +898,7 @@ export class PortalService {
         },
       }),
     ]);
-    if (customer.email && customer.email.toLowerCase() === email.toLowerCase()) {
+    if (sameEmail(customer.email, email)) {
       throw new BadRequestException({ code: 'same_email', message: 'Ya es tu email' });
     }
     if (taken > 0) {
@@ -975,6 +985,22 @@ export class PortalService {
       throw new UnauthorizedException({
         code: 'portal_token_invalid',
         message: 'Enlace no válido',
+      });
+    }
+    // Entre pedirlo y confirmarlo (24 h) ese email puede haber pasado a ser el
+    // de otra ficha: el área de clientes se abre por email y no se comparte.
+    const taken = await this.admin.customer.count({
+      where: {
+        tenantId: entry.tenantId,
+        id: { not: entry.customerId },
+        deletedAt: null,
+        email: emailEquals(entry.email),
+      },
+    });
+    if (taken > 0) {
+      throw new BadRequestException({
+        code: 'email_in_use',
+        message: 'Ese email ya es de otra persona en este negocio. Escríbenos si es tuyo.',
       });
     }
     const updated = await this.admin.customer.updateMany({
@@ -2125,14 +2151,6 @@ export class PortalService {
       });
     }
   }
-}
-
-/**
- * El email del inquilino se compara sin distinguir mayúsculas: altas antiguas,
- * importaciones o conversiones de leads pueden haberlo guardado con mayúsculas.
- */
-function emailEquals(email: string): { equals: string; mode: 'insensitive' } {
-  return { equals: email.trim(), mode: 'insensitive' };
 }
 
 /** Negocio activo: ni borrado, ni suspendido, ni dado de baja. */

@@ -19,6 +19,7 @@ import { Queue } from 'bullmq';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { customerScopeWhere } from '../../common/customer-scope';
 import { assertFacilityAllowed, type FacilityScope } from '../../common/facility-scope';
+import { insensitiveContains } from '../../common/insensitive-match';
 import { leadScopeWhere } from '../../common/lead-scope';
 import {
   appendUnsubscribeFooter,
@@ -751,7 +752,7 @@ export class CommunicationsService {
     }
     const q = f.search?.trim();
     if (q) {
-      const contains = { contains: q, mode: 'insensitive' as const };
+      const contains = insensitiveContains(q);
       and.push({
         OR: [
           { recipient: contains },

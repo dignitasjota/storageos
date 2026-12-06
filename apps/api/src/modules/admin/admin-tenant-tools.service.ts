@@ -13,6 +13,7 @@ import { Prisma } from '@storageos/database';
 import { isSimilarCompanyName, normalizeTaxId } from '@storageos/shared';
 
 import { formatDateLong, formatEur } from '../../common/format';
+import { insensitiveEquals } from '../../common/insensitive-match';
 import {
   PLATFORM_TENANT_REGISTERED,
   type PlatformTenantRegisteredEvent,
@@ -399,13 +400,13 @@ export class AdminTenantToolsService {
     const email = q.email?.trim().toLowerCase();
     if (email) {
       const users = await this.admin.user.findMany({
-        where: { email: { equals: email, mode: 'insensitive' }, tenant: { deletedAt: null } },
+        where: { email: insensitiveEquals(email), tenant: { deletedAt: null } },
         select: { tenant: { select } },
         take: 10,
       });
       for (const u of users) add(u.tenant, 'El email ya es de un usuario suyo');
       const billing = await this.admin.tenant.findMany({
-        where: { deletedAt: null, billingEmail: { equals: email, mode: 'insensitive' } },
+        where: { deletedAt: null, billingEmail: insensitiveEquals(email) },
         select,
         take: 10,
       });
@@ -414,7 +415,7 @@ export class AdminTenantToolsService {
     const billingEmail = q.billingEmail?.trim().toLowerCase();
     if (billingEmail && billingEmail !== email) {
       const billing = await this.admin.tenant.findMany({
-        where: { deletedAt: null, billingEmail: { equals: billingEmail, mode: 'insensitive' } },
+        where: { deletedAt: null, billingEmail: insensitiveEquals(billingEmail) },
         select,
         take: 10,
       });
@@ -423,7 +424,7 @@ export class AdminTenantToolsService {
     const taxId = q.taxId ? normalizeTaxId(q.taxId) : '';
     if (taxId.length >= 5) {
       const same = await this.admin.tenant.findMany({
-        where: { deletedAt: null, taxId: { equals: taxId, mode: 'insensitive' } },
+        where: { deletedAt: null, taxId: insensitiveEquals(taxId) },
         select,
         take: 10,
       });

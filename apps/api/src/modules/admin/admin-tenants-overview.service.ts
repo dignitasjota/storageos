@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
+import { insensitiveContains } from '../../common/insensitive-match';
 import { isPayingSubscription, loadMrrContext, mrrFor } from '../../common/saas-metrics';
 import { lastTeamActivityByTenant } from '../../common/team-activity';
 import {
@@ -235,7 +236,7 @@ export class AdminTenantsOverviewService {
   async search(q: string): Promise<AdminSearchResultDto> {
     const term = q.trim();
     if (term.length < 2) return { tenants: [], tickets: [] };
-    const like = { contains: term, mode: 'insensitive' as const };
+    const like = insensitiveContains(term);
     const [direct, byUser, tickets] = await Promise.all([
       this.admin.tenant.findMany({
         where: {

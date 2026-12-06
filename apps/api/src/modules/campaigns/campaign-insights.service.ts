@@ -15,6 +15,7 @@ import {
 } from '@storageos/shared';
 
 import { type FacilityScope } from '../../common/facility-scope';
+import { insensitiveEquals } from '../../common/insensitive-match';
 import { clickKey, parseClickToken } from '../../common/marketing/click-token';
 import { assertTemplateTexts } from '../../common/marketing/template-check';
 import { tenantEmailShell } from '../../common/tenant-email-layout';
@@ -379,7 +380,7 @@ export class CampaignInsightsService {
   ): Promise<void> {
     const taken = await tx.campaignTemplate.findFirst({
       where: {
-        name: { equals: name.trim(), mode: 'insensitive' },
+        name: insensitiveEquals(name.trim()),
         ...(exceptId ? { id: { not: exceptId } } : {}),
       },
       select: { id: true },
@@ -512,7 +513,7 @@ export class CampaignInsightsService {
   ): Promise<CampaignSavedSegmentDto> {
     const row = await this.prisma.withTenant(async (tx) => {
       const taken = await tx.campaignSegment.findFirst({
-        where: { name: { equals: input.name.trim(), mode: 'insensitive' } },
+        where: { name: insensitiveEquals(input.name.trim()) },
         select: { id: true },
       });
       if (taken) {

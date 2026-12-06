@@ -40,6 +40,7 @@ import {
 } from '@storageos/shared';
 
 import { tenantServerConversionActive } from '../../common/ga4-server-conversion';
+import { insensitiveEquals } from '../../common/insensitive-match';
 import { adConversionsEnabled } from '../../common/marketing/ad-conversions-enabled';
 import {
   promoPreviewKey,
@@ -1530,7 +1531,7 @@ export class LandingService {
         tenantId,
         isActive: true,
         kind: 'standard',
-        OR: codes.map((code) => ({ code: { equals: code, mode: 'insensitive' as const } })),
+        OR: codes.map((code) => ({ code: insensitiveEquals(code) })),
         AND: [
           { OR: [{ validFrom: null }, { validFrom: { lte: now } }] },
           { OR: [{ validUntil: null }, { validUntil: { gt: now } }] },
