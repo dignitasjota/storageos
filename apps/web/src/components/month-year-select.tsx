@@ -40,9 +40,12 @@ export function MonthYearSelect({
   future = false,
   around = false,
   max,
+  labelSuffix,
 }: {
   value?: string;
   onChange: (v: string) => void;
+  /** Se añade a las etiquetas accesibles («Mes de …»), si hay varios en la misma vista. */
+  labelSuffix?: string;
   /** Último mes elegible (YYYY-MM): los posteriores no se ofrecen. */
   max?: string;
   /** Cuántos años ofrecer (incluido el actual). */
@@ -61,6 +64,12 @@ export function MonthYearSelect({
           future ? now.getFullYear() + i : now.getFullYear() - i,
         )
   ).filter((y) => maxYear === undefined || y <= maxYear);
+  // El año del valor elegido siempre se ofrece (p. ej. al editar algo de otro año).
+  const valueYear = value ? Number(value.split('-')[0]) : NaN;
+  if (Number.isFinite(valueYear) && !yearList.includes(valueYear)) {
+    yearList.push(valueYear);
+    yearList.sort((a, b) => (future || around ? a - b : b - a));
+  }
   /** Mes y año, sin pasar del máximo. */
   const pick = (y: number, m: number) =>
     onChange(
@@ -79,7 +88,10 @@ export function MonthYearSelect({
         value={curMonth ? String(curMonth) : undefined}
         onValueChange={(v) => pick(baseYear, Number(v))}
       >
-        <SelectTrigger className="h-9 w-[130px]" aria-label="Mes">
+        <SelectTrigger
+          className="h-9 w-[130px]"
+          aria-label={labelSuffix ? `Mes ${labelSuffix}` : 'Mes'}
+        >
           <SelectValue placeholder="Mes" />
         </SelectTrigger>
         <SelectContent>
@@ -103,7 +115,10 @@ export function MonthYearSelect({
         value={curYear ? String(curYear) : undefined}
         onValueChange={(v) => pick(Number(v), baseMonth)}
       >
-        <SelectTrigger className="h-9 w-[90px]" aria-label="Año">
+        <SelectTrigger
+          className="h-9 w-[90px]"
+          aria-label={labelSuffix ? `Año ${labelSuffix}` : 'Año'}
+        >
           <SelectValue placeholder="Año" />
         </SelectTrigger>
         <SelectContent>
@@ -129,9 +144,12 @@ export function DateSelect({
   future = false,
   around = false,
   max,
+  labelSuffix,
 }: {
   value?: string;
   onChange: (v: string | undefined) => void;
+  /** Se añade a las etiquetas accesibles («Día de …»). */
+  labelSuffix?: string;
   years?: number;
   future?: boolean;
   /** El año pasado, este y el que viene. */
@@ -159,7 +177,10 @@ export function DateSelect({
         value={day ? String(day) : undefined}
         onValueChange={(v) => emit(baseY, baseM, Number(v))}
       >
-        <SelectTrigger className="h-9 w-[76px]" aria-label="Día">
+        <SelectTrigger
+          className="h-9 w-[76px]"
+          aria-label={labelSuffix ? `Día ${labelSuffix}` : 'Día'}
+        >
           <SelectValue placeholder="Día" />
         </SelectTrigger>
         <SelectContent>
@@ -178,6 +199,7 @@ export function DateSelect({
         years={years}
         future={future}
         around={around}
+        {...(labelSuffix ? { labelSuffix } : {})}
         {...(max ? { max: max.slice(0, 7) } : {})}
         value={year && month ? ym(year, month) : undefined}
         onChange={(v) => {

@@ -5,6 +5,12 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma, type PlatformWebsite } from '@storageos/database';
 import {
+  bannerAudienceCovers,
+  bannerContentChanged,
+  bannerMatchesTenant,
+  comparePlatformBanners,
+  DEMO_TENANT_TAG,
+  type PlatformBannerAudienceState,
   DEFAULT_LEGAL_DOCUMENTS,
   DEFAULT_PLATFORM_HOME_TEXTS,
   LEGAL_PLACEHOLDERS,
@@ -22,6 +28,14 @@ import {
   PLATFORM_GA4_MP_AAD,
   platformServerEventsActive,
 } from '../../common/ga4-server-conversion';
+import { tenantMetricsState } from '../../common/saas-metrics';
+import {
+  listAdminNotifications,
+  markAdminNotificationRead,
+  markAllAdminNotificationsRead,
+  pageAdminNotifications,
+  unreadAdminNotifications,
+} from '../../common/super-admin-notifications';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
 
@@ -306,48 +320,131 @@ export class PlatformService {
 
   // ---- banners ----
 
+  /**
+   * Lista del panel admin, en el orden en que se ven (nivel, prioridad, texto
+   * más reciente), con a cuántos tenants llega, si otro lo tapa y cuántos lo
+   * han cerrado.
+   */
   async listBanners(now = new Date()): Promise<AdminPlatformBannerDto[]> {
-    const rows = await this.admin.platformBanner.findMany({
-      orderBy: [{ priority: 'desc' }, { updatedAt: 'desc' }],
+    const [rows, tenants, plans] = await Promise.all([
+      this.admin.platformBanner.findMany(),
+      this.bannerAudienceTenants(),
+      this.admin.subscriptionPlan.findMany({ select: { slug: true } }),
+    ]);
+    const known = new Set(plans.map((p) => p.slug));
+    const sorted = [...rows].sort(comparePlatformBanners);
+    const dismissed = await this.admin.$queryRaw<{ banner_id: string; n: bigint }[]>`
+      SELECT d."banner_id", COUNT(*)::bigint AS n
+        FROM "platform_banner_dismissals" d
+        JOIN "platform_banners" b ON b."id" = d."banner_id"
+       WHERE d."dismissed_at" >= b."content_updated_at"
+       GROUP BY d."banner_id"`;
+    const dismissedBy = new Map(dismissed.map((d) => [d.banner_id, Number(d.n)]));
+    const live = sorted.filter((r) => bannerState(r, now) === 'live');
+    return sorted.map((r) => {
+      const state = bannerState(r, now);
+      // Lo tapa un banner visible que va antes y llega a todo su público:
+      // primero uno que no se puede cerrar (lo tapa siempre), si no, cualquiera
+      // (lo tapa hasta que cada usuario lo cierre).
+      const before = state === 'live' ? live.slice(0, live.indexOf(r)) : [];
+      const covering = before.filter((other) => bannerAudienceCovers(other, r));
+      const shadow = covering.find((o) => !isDismissible(o)) ?? covering[0];
+      return toAdminBannerDto(r, now, {
+        reach: tenants.filter((t) => bannerMatchesTenant(r, t)).length,
+        shadowedBy: shadow
+          ? { id: shadow.id, message: shadow.message, dismissible: isDismissible(shadow) }
+          : null,
+        unknownPlans: r.plans.filter((p) => !known.has(p)),
+        dismissedCount: dismissedBy.get(r.id) ?? 0,
+      });
     });
-    return rows.map((r) => toAdminBannerDto(r, now));
+  }
+
+  /** Plan y situación de cada tenant vivo (sin los anonimizados). */
+  private async bannerAudienceTenants(): Promise<
+    { plan: string | null; state: PlatformBannerAudienceState; demo: boolean }[]
+  > {
+    const rows = await this.admin.tenant.findMany({
+      where: { deletedAt: null },
+      select: {
+        status: true,
+        tags: true,
+        subscription: { select: { status: true, plan: { select: { slug: true } } } },
+      },
+    });
+    return rows.map(toAudienceTenant);
   }
 
   async createBanner(input: UpsertPlatformBannerInput): Promise<AdminPlatformBannerDto> {
+    await this.assertPlans(input.plans, []);
     const row = await this.admin.platformBanner.create({ data: bannerData(input) });
-    return toAdminBannerDto(row, new Date());
+    return this.adminBanner(row.id);
   }
 
   async updateBanner(
     id: string,
     input: UpsertPlatformBannerInput,
   ): Promise<AdminPlatformBannerDto> {
-    await this.bannerOrThrow(id);
-    const row = await this.admin.platformBanner.update({ where: { id }, data: bannerData(input) });
-    return toAdminBannerDto(row, new Date());
-  }
-
-  async deleteBanner(id: string): Promise<void> {
-    await this.bannerOrThrow(id);
-    await this.admin.platformBanner.delete({ where: { id } });
-  }
-
-  private async bannerOrThrow(id: string): Promise<void> {
-    const exists = await this.admin.platformBanner.findUnique({
-      where: { id },
-      select: { id: true },
-    });
-    if (!exists) {
+    const before = await this.admin.platformBanner.findUnique({ where: { id } });
+    if (!before) {
       throw new NotFoundException({ code: 'banner_not_found', message: 'Banner no encontrado' });
+    }
+    // Un plan que ya no existe se puede conservar (o quitar), pero no añadir.
+    await this.assertPlans(input.plans, before.plans);
+    const data = bannerData(input);
+    // Solo un cambio de lo que se lee (o «volver a enseñarlo») lo vuelve a
+    // mostrar a quien lo cerró; la prioridad, el público o las fechas no.
+    const reshow = input.showAgain || bannerContentChanged(before, data);
+    await this.admin.platformBanner.update({
+      where: { id },
+      data: { ...data, ...(reshow ? { contentUpdatedAt: new Date() } : {}) },
+    });
+    return this.adminBanner(id);
+  }
+
+  /** Borra el banner y devuelve lo que decía (queda en el registro de acciones). */
+  async deleteBanner(id: string): Promise<AdminPlatformBannerDto> {
+    const dto = await this.adminBanner(id);
+    await this.admin.platformBanner.delete({ where: { id } });
+    return dto;
+  }
+
+  private async adminBanner(id: string): Promise<AdminPlatformBannerDto> {
+    const found = (await this.listBanners()).find((b) => b.id === id);
+    if (!found) {
+      throw new NotFoundException({ code: 'banner_not_found', message: 'Banner no encontrado' });
+    }
+    return found;
+  }
+
+  private async assertPlans(plans: string[], kept: string[]): Promise<void> {
+    const added = plans.filter((p) => !kept.includes(p));
+    if (added.length === 0) return;
+    const found = await this.admin.subscriptionPlan.findMany({
+      where: { slug: { in: added } },
+      select: { slug: true },
+    });
+    const missing = added.filter((p) => !found.some((f) => f.slug === p));
+    if (missing.length > 0) {
+      throw new BadRequestException({
+        code: 'invalid_plan',
+        message: `Estos planes no existen: ${missing.join(', ')}`,
+        details: { plans: missing },
+      });
     }
   }
 
   /**
-   * Banner que ve un tenant: el de más prioridad activo, dentro de sus fechas y
-   * cuyo público (plan, estado) incluye al tenant.
+   * Banners que le tocan a un usuario del tenant, en el orden en que se ven
+   * (nivel, prioridad, texto más reciente) y sin los que ya ha cerrado después
+   * del último cambio de texto. La cuenta de demostración no recibe ninguno.
    */
-  async getPublicBanner(tenantId: string, now = new Date()): Promise<PlatformBannerDto | null> {
-    const [rows, tenant] = await Promise.all([
+  async publicBanners(
+    tenantId: string,
+    userId: string | null,
+    now = new Date(),
+  ): Promise<PlatformBannerDto[]> {
+    const [rows, tenant, dismissals] = await Promise.all([
       this.admin.platformBanner.findMany({
         where: {
           enabled: true,
@@ -356,21 +453,69 @@ export class PlatformService {
             { OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
           ],
         },
-        orderBy: [{ priority: 'desc' }, { updatedAt: 'desc' }],
       }),
       this.admin.tenant.findUnique({
         where: { id: tenantId },
-        select: { status: true, subscription: { select: { plan: { select: { slug: true } } } } },
+        select: {
+          status: true,
+          tags: true,
+          deletedAt: true,
+          subscription: { select: { status: true, plan: { select: { slug: true } } } },
+        },
       }),
+      userId
+        ? this.admin.platformBannerDismissal.findMany({
+            where: { userId },
+            select: { bannerId: true, dismissedAt: true },
+          })
+        : Promise.resolve([]),
     ]);
-    const plan = tenant?.subscription?.plan.slug ?? null;
-    const status = tenant?.status ?? null;
-    const row = rows.find(
-      (r) =>
-        (r.plans.length === 0 || (plan != null && r.plans.includes(plan))) &&
-        (r.statuses.length === 0 || (status != null && r.statuses.includes(status))),
-    );
-    return row ? toBannerDto(row) : null;
+    if (!tenant || tenant.deletedAt) return [];
+    const audience = toAudienceTenant(tenant);
+    const closed = new Map(dismissals.map((d) => [d.bannerId, d.dismissedAt]));
+    return rows
+      .filter((r) => bannerMatchesTenant(r, audience))
+      .filter((r) => {
+        if (!isDismissible(r)) return true;
+        const at = closed.get(r.id);
+        return !at || at < r.contentUpdatedAt;
+      })
+      .sort(comparePlatformBanners)
+      .map(toBannerDto);
+  }
+
+  /** El primero que le toca (lo que enseña el panel). */
+  async getPublicBanner(
+    tenantId: string,
+    userId: string | null = null,
+    now = new Date(),
+  ): Promise<PlatformBannerDto | null> {
+    return (await this.publicBanners(tenantId, userId, now))[0] ?? null;
+  }
+
+  /**
+   * Un usuario cierra un banner: vale en todos sus dispositivos hasta que
+   * cambie el texto. Los críticos no se cierran.
+   */
+  async dismissBanner(args: { tenantId: string; userId: string; bannerId: string }): Promise<void> {
+    const banner = await this.admin.platformBanner.findUnique({
+      where: { id: args.bannerId },
+      select: { level: true, dismissible: true },
+    });
+    if (!banner) {
+      throw new NotFoundException({ code: 'banner_not_found', message: 'Banner no encontrado' });
+    }
+    if (!isDismissible(banner)) {
+      throw new BadRequestException({
+        code: 'banner_not_dismissible',
+        message: 'Este aviso no se puede cerrar',
+      });
+    }
+    await this.admin.platformBannerDismissal.upsert({
+      where: { bannerId_userId: { bannerId: args.bannerId, userId: args.userId } },
+      create: { bannerId: args.bannerId, userId: args.userId, tenantId: args.tenantId },
+      update: { dismissedAt: new Date() },
+    });
   }
 
   // ---- oferta fundador de la web de TrasterOS ----
@@ -428,31 +573,14 @@ export class PlatformService {
       .catch(() => undefined);
   }
 
-  /** Lo que ve un administrador: los avisos del equipo y los suyos. */
-  private notificationScope(viewerId: string) {
-    return { OR: [{ recipientId: null }, { recipientId: viewerId }] };
-  }
-
+  /** Lo que ve un administrador: los avisos del equipo y los suyos (leídas por persona). */
   async listNotifications(viewerId: string): Promise<SuperAdminNotificationDto[]> {
-    const rows = await this.admin.superAdminNotification.findMany({
-      where: this.notificationScope(viewerId),
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-    });
-    return rows.map((r) => ({
-      id: r.id,
-      type: r.type,
-      title: r.title,
-      body: r.body,
-      link: r.link,
-      readAt: r.readAt?.toISOString() ?? null,
-      createdAt: r.createdAt.toISOString(),
-    }));
+    return listAdminNotifications(this.admin, 'team', viewerId);
   }
 
   /**
    * Notificaciones paginadas por cursor (de la más nueva a la más antigua),
-   * todas o solo las sin leer.
+   * todas o solo las que no ha leído quien mira.
    */
   async pageNotifications(args: {
     viewerId: string;
@@ -460,50 +588,19 @@ export class PlatformService {
     limit?: number;
     unread?: boolean;
   }): Promise<{ items: SuperAdminNotificationDto[]; nextCursor: string | null }> {
-    const limit = Math.min(Math.max(args.limit ?? 30, 1), 100);
-    const rows = await this.admin.superAdminNotification.findMany({
-      where: {
-        ...this.notificationScope(args.viewerId),
-        ...(args.unread ? { readAt: null } : {}),
-      },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: limit + 1,
-      ...(args.cursor ? { cursor: { id: args.cursor }, skip: 1 } : {}),
-    });
-    const items = rows.slice(0, limit).map((r) => ({
-      id: r.id,
-      type: r.type,
-      title: r.title,
-      body: r.body,
-      link: r.link,
-      readAt: r.readAt?.toISOString() ?? null,
-      createdAt: r.createdAt.toISOString(),
-    }));
-    return {
-      items,
-      nextCursor: rows.length > limit ? (items[items.length - 1]?.id ?? null) : null,
-    };
+    return pageAdminNotifications(this.admin, { scope: 'team', ...args });
   }
 
   async markRead(id: string, viewerId: string): Promise<void> {
-    await this.admin.superAdminNotification.updateMany({
-      where: { id, readAt: null, ...this.notificationScope(viewerId) },
-      data: { readAt: new Date() },
-    });
+    await markAdminNotificationRead(this.admin, 'team', viewerId, id);
   }
 
   async unreadCount(viewerId: string): Promise<{ count: number }> {
-    const count = await this.admin.superAdminNotification.count({
-      where: { readAt: null, ...this.notificationScope(viewerId) },
-    });
-    return { count };
+    return { count: await unreadAdminNotifications(this.admin, 'team', viewerId) };
   }
 
   async markAllRead(viewerId: string): Promise<void> {
-    await this.admin.superAdminNotification.updateMany({
-      where: { readAt: null, ...this.notificationScope(viewerId) },
-      data: { readAt: new Date() },
-    });
+    await markAllAdminNotificationsRead(this.admin, 'team', viewerId);
   }
 
   // ---- documentos legales (términos, privacidad) ----
@@ -713,7 +810,32 @@ type BannerRow = {
   statuses: string[];
   priority: number;
   updatedAt: Date;
+  contentUpdatedAt: Date;
 };
+
+/** Un aviso crítico no se puede cerrar. */
+function isDismissible(row: { dismissible: boolean; level: string }): boolean {
+  return row.dismissible && row.level !== 'critical';
+}
+
+function bannerState(row: BannerRow, now: Date): AdminPlatformBannerDto['state'] {
+  if (!row.enabled) return 'off';
+  if (row.startsAt && row.startsAt > now) return 'scheduled';
+  if (row.endsAt && row.endsAt <= now) return 'ended';
+  return 'live';
+}
+
+function toAudienceTenant(t: {
+  status: string;
+  tags: string[];
+  subscription: { status: string; plan: { slug: string } } | null;
+}): { plan: string | null; state: PlatformBannerAudienceState; demo: boolean } {
+  return {
+    plan: t.subscription?.plan.slug ?? null,
+    state: tenantMetricsState(t.status, t.subscription?.status),
+    demo: t.tags.includes(DEMO_TENANT_TAG),
+  };
+}
 
 function bannerData(input: UpsertPlatformBannerInput) {
   return {
@@ -725,8 +847,8 @@ function bannerData(input: UpsertPlatformBannerInput) {
     dismissible: input.dismissible,
     linkUrl: input.linkUrl,
     linkLabel: input.linkUrl ? (input.linkLabel ?? null) : null,
-    plans: input.plans,
-    statuses: input.statuses,
+    plans: [...new Set(input.plans)],
+    statuses: [...new Set(input.statuses)],
     priority: input.priority,
   };
 }
@@ -741,14 +863,18 @@ function toBannerDto(row: BannerRow): PlatformBannerDto {
     linkUrl: row.linkUrl,
     linkLabel: row.linkLabel,
     endsAt: row.endsAt?.toISOString() ?? null,
-    // Un aviso crítico no se puede cerrar.
-    dismissible: row.dismissible && level !== 'critical',
-    updatedAt: row.updatedAt.toISOString(),
+    dismissible: isDismissible(row),
+    updatedAt: row.contentUpdatedAt.toISOString(),
   };
 }
 
-function toAdminBannerDto(row: BannerRow, now: Date): AdminPlatformBannerDto {
+function toAdminBannerDto(
+  row: BannerRow,
+  now: Date,
+  extra: Pick<AdminPlatformBannerDto, 'reach' | 'shadowedBy' | 'unknownPlans' | 'dismissedCount'>,
+): AdminPlatformBannerDto {
   const level = row.level as AdminPlatformBannerDto['level'];
+  const state = bannerState(row, now);
   return {
     id: row.id,
     message: row.message,
@@ -756,15 +882,17 @@ function toAdminBannerDto(row: BannerRow, now: Date): AdminPlatformBannerDto {
     enabled: row.enabled,
     startsAt: row.startsAt?.toISOString() ?? null,
     endsAt: row.endsAt?.toISOString() ?? null,
-    dismissible: row.dismissible && level !== 'critical',
+    dismissible: isDismissible(row),
     linkUrl: row.linkUrl,
     linkLabel: row.linkLabel,
     plans: row.plans,
     statuses: row.statuses,
     priority: row.priority,
-    live:
-      row.enabled && (!row.startsAt || row.startsAt <= now) && (!row.endsAt || row.endsAt > now),
+    live: state === 'live',
+    state,
+    ...extra,
     updatedAt: row.updatedAt.toISOString(),
+    contentUpdatedAt: row.contentUpdatedAt.toISOString(),
   };
 }
 
