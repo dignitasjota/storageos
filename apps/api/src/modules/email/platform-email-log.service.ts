@@ -134,7 +134,10 @@ export class PlatformEmailLogService {
     await this.admin.platformAnnouncementRecipient
       .updateMany({
         // Una queja no se pisa con un «entregado» posterior.
-        where: { providerMessageId: { in: messageIds }, NOT: { delivery: 'complained' } },
+        where: {
+          providerMessageId: { in: messageIds },
+          OR: [{ delivery: null }, { delivery: { not: 'complained' } }],
+        },
         data: { delivery },
       })
       .catch(() => undefined);
