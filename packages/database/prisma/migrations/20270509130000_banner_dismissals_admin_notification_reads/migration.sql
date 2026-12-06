@@ -61,3 +61,16 @@ ON CONFLICT DO NOTHING;
 -- La columna `read_at` queda sin uso (se conserva el dato).
 COMMENT ON COLUMN "super_admin_notifications"."read_at" IS
   'Obsoleta desde 2026-12-05: lo leído va por persona en super_admin_notification_reads.';
+
+-- 4) Público por situación del tenant: «Activos» (estado del tenant) pasa a
+--    tres situaciones. Un banner guardado con «Activos» sigue llegando a los
+--    mismos tenants que antes: los que están al día, los que tienen un pago
+--    pendiente y los que están en solo lectura (decisión del dueño, 2026-12-06).
+UPDATE "platform_banners"
+SET "statuses" = ARRAY(
+  SELECT DISTINCT s FROM unnest(
+    array_remove("statuses", 'active') || ARRAY['active', 'past_due', 'read_only']::text[]
+  ) AS s
+  ORDER BY s
+)
+WHERE 'active' = ANY("statuses");

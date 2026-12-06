@@ -117,6 +117,8 @@ export interface PlatformAnnouncementDto {
   pending: number;
   sent: number;
   blocked: number;
+  /** Lo marcaron como spam (aviso del proveedor; quedan de baja de las novedades y ofertas). */
+  complained: number;
   /** Tiene destinatarios guardados: el reenvío va solo a sus fallidos. */
   tracked: boolean;
   /** Por qué no salió (un programado sin nadie a quien enviarlo, un envío a medias). */

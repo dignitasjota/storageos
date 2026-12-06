@@ -236,6 +236,8 @@ export class PlatformEmailLogService {
     messageIds: string[],
     occurredAt: Date,
   ): Promise<{ id: string; recipient: string; tenantId: string | null } | null> {
+    // El destinatario guardado del anuncio también la anota (cifras del anuncio).
+    await this.applyAnnouncementDelivery(messageIds, 'complained');
     const row = await this.admin.platformEmailLog.findFirst({
       where: { providerMessageId: { in: messageIds } },
       select: { id: true, recipient: true, tenantId: true },

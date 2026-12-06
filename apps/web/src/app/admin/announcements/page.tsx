@@ -433,6 +433,8 @@ function sentSummary(a: PlatformAnnouncementDto): string {
   if (a.bounced) parts.push(plural(a.bounced, 'rebotado', 'rebotados'));
   if (a.failed) parts.push(plural(a.failed, 'fallido', 'fallidos'));
   if (a.blocked) parts.push(`${a.blocked} con la dirección bloqueada`);
+  if (a.complained)
+    parts.push(`${a.complained} lo ${a.complained === 1 ? 'marcó' : 'marcaron'} como spam`);
   if (a.optedOutCount) parts.push(`${a.optedOutCount} de baja`);
   return parts.join(' · ');
 }

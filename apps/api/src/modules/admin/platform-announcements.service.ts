@@ -46,6 +46,7 @@ interface AnnouncementStats {
   pending: number;
   sent: number;
   blocked: number;
+  complained: number;
 }
 
 const EMPTY_STATS: AnnouncementStats = {
@@ -55,6 +56,7 @@ const EMPTY_STATS: AnnouncementStats = {
   pending: 0,
   sent: 0,
   blocked: 0,
+  complained: 0,
 };
 
 const STATUSES = ['draft', 'scheduled', 'sending', 'sent', 'cancelled'];
@@ -493,6 +495,8 @@ export class PlatformAnnouncementsService {
         else if (g.status === 'sent') {
           s.sent += n;
           if (g.delivery === 'delivered' || g.delivery === 'complained') s.delivered += n;
+          // La queja de spam llegó tras entregarse: cuenta como entregado y aparte.
+          if (g.delivery === 'complained') s.complained += n;
           else if (g.delivery === 'bounced') s.bounced += n;
           else if (g.delivery === 'failed') s.failed += n;
         }
@@ -513,6 +517,14 @@ export class PlatformAnnouncementsService {
         else if (g.status === 'suppressed') s.blocked += n;
         else if (g.status === 'failed') s.failed += n;
         if (g.status !== 'failed' && g.status !== 'suppressed') s.sent += n;
+      }
+      const complaints = await this.admin.platformEmailLog.groupBy({
+        by: ['announcementId'],
+        where: { announcementId: { in: legacy }, complainedAt: { not: null } },
+        _count: { _all: true },
+      });
+      for (const g of complaints) {
+        if (g.announcementId) cur(g.announcementId).complained += g._count._all;
       }
     }
     return out;

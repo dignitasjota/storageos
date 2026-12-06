@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { suggestEmailFix } from '@storageos/shared';
 
-import { emailEquals } from '../../common/insensitive-match';
+import { emailEquals, literalStartsWith } from '../../common/insensitive-match';
 import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
 import { optOutPlatformNews } from '../../common/marketing/platform-news-opt-out';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -228,7 +228,7 @@ export class EmailEventsService {
     const recent = await this.admin.superAdminNotification.findFirst({
       where: {
         type: 'email.spam_complaint',
-        title: { startsWith: `${recipient} ` },
+        title: literalStartsWith(`${recipient} `),
         createdAt: { gte: new Date(Date.now() - SUPER_ADMIN_DEDUP_MS) },
       },
       select: { id: true },

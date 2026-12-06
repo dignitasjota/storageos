@@ -14,7 +14,7 @@ import type { PrismaAdminService } from '../../modules/database/prisma-admin.ser
  * de un comercial desde «Correos enviados».
  *
  * La dirección se guarda en minúsculas y sin espacios, así que se compara por
- * igualdad exacta (nunca con `mode: 'insensitive'`, ver `insensitive-match`).
+ * igualdad exacta (sin comparar sin mayúsculas: ver `insensitive-match`).
  */
 
 type Db = Pick<PrismaAdminService, 'platformNewsOptOut'>;

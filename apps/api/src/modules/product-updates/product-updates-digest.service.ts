@@ -154,6 +154,7 @@ export class ProductUpdatesDigestService {
         },
         select: {
           id: true,
+          tenantId: true,
           email: true,
           fullName: true,
           role: true,
@@ -241,7 +242,7 @@ export class ProductUpdatesDigestService {
   }
 
   private render(
-    user: { id: string; email: string; fullName: string },
+    user: { id: string; tenantId: string; email: string; fullName: string },
     updates: Array<{ id: string; title: string; body: string; category: string }>,
     monthLabel: string,
   ) {
@@ -291,6 +292,8 @@ ${more > 0 ? `<p style="margin:12px 0 0;color:#475569">Y ${more} más.</p>` : ''
     return {
       to: user.email,
       kind: 'product_updates_digest',
+      // El tenant del usuario (no se adivina por la dirección: puede estar en varios).
+      aboutTenantId: user.tenantId,
       subject: `Novedades de TrasterOS en ${monthLabel}`,
       html,
       text,

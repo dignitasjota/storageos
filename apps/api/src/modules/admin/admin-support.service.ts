@@ -374,10 +374,23 @@ export class AdminSupportService {
   // ------------------------------------------------ correo y propiedad
 
   /** Aviso por correo a un usuario (sin bloquear la acción si no sale). */
-  private async notice(to: string, subject: string, lines: string[]): Promise<void> {
+  private async notice(
+    tenantId: string,
+    to: string,
+    subject: string,
+    lines: string[],
+  ): Promise<void> {
     try {
       const { html, text } = renderAdminEmail(lines.join('\n\n'));
-      await this.email.sendRendered({ to, kind: 'admin_message', subject, html, text });
+      // Con su tenant: la dirección puede ser de varios negocios.
+      await this.email.sendRendered({
+        to,
+        kind: 'admin_message',
+        subject,
+        html,
+        text,
+        aboutTenantId: tenantId,
+      });
     } catch {
       /* el registro queda igual; el aviso es de cortesía */
     }
@@ -427,7 +440,7 @@ export class AdminSupportService {
     const delivery = await this.auth
       .resendVerificationBySupport(tenantId, userId)
       .catch(() => ({ sent: false }) as EmailDelivery);
-    await this.notice(user.email, 'Tu email de acceso a TrasterOS ha cambiado', [
+    await this.notice(tenantId, user.email, 'Tu email de acceso a TrasterOS ha cambiado', [
       `El equipo de soporte de TrasterOS ha cambiado el email con el que entras a tu cuenta a ${email}.`,
       `Motivo: ${meta.reason ?? '—'}`,
       'Si no lo has pedido, escríbenos desde Soporte en tu panel o responde a este correo cuanto antes.',
@@ -479,12 +492,17 @@ export class AdminSupportService {
     for (const id of [userId, ...owners.map((o) => o.id)]) {
       await this.sessions.revokeAllForUser({ tenantId, userId: id, reason: 'logout_all' });
     }
-    await this.notice(target.email, 'Ahora eres el propietario de la cuenta en TrasterOS', [
-      `El equipo de soporte de TrasterOS te ha hecho propietario de la cuenta. Vuelve a entrar para ver todas las opciones.`,
-      `Motivo: ${meta.reason ?? '—'}`,
-    ]);
+    await this.notice(
+      tenantId,
+      target.email,
+      'Ahora eres el propietario de la cuenta en TrasterOS',
+      [
+        `El equipo de soporte de TrasterOS te ha hecho propietario de la cuenta. Vuelve a entrar para ver todas las opciones.`,
+        `Motivo: ${meta.reason ?? '—'}`,
+      ],
+    );
     for (const o of owners) {
-      await this.notice(o.email, 'La propiedad de tu cuenta en TrasterOS ha cambiado', [
+      await this.notice(tenantId, o.email, 'La propiedad de tu cuenta en TrasterOS ha cambiado', [
         `El equipo de soporte de TrasterOS ha traspasado la propiedad de la cuenta a ${target.fullName} (${target.email}). Tú sigues con acceso como gestor.`,
         `Motivo: ${meta.reason ?? '—'}`,
         'Si no lo esperabas, escríbenos desde Soporte en tu panel.',
