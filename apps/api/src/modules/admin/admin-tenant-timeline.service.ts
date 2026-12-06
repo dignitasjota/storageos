@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { PLATFORM_ADMIN_MESSAGE_KINDS } from '@storageos/shared';
 
 import { CASH_METHOD_WHERE } from '../analytics/business-metrics';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -497,7 +498,13 @@ export class AdminTenantTimelineService {
         ? Promise.all([
             this.admin.platformEmailLog.findMany({
               // Los emails del admin ya salen como conversación.
-              where: { tenantId, createdAt: lt, NOT: { kind: 'admin_message' } },
+              // (anuncios, retención, encuestas y propuestas incluidos, que antes
+              // compartían tipo con ellos). Los correos sin tipo sí salen.
+              where: {
+                tenantId,
+                createdAt: lt,
+                OR: [{ kind: null }, { kind: { notIn: [...PLATFORM_ADMIN_MESSAGE_KINDS] } }],
+              },
               orderBy: { createdAt: 'desc' },
               take,
             }),

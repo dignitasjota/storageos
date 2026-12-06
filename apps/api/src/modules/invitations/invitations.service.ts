@@ -610,6 +610,7 @@ export class InvitationsService {
       await this.email.send({
         to: record.email,
         kind: 'invitation',
+        aboutTenantId: record.tenantId,
         subject: `${inviterName} te ha invitado a ${tenantName} en TrasterOS`,
         template: InvitationEmail({
           recipientName: recipientName ?? record.email,

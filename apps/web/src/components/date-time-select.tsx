@@ -39,10 +39,19 @@ export function DateTimeSelect({
   value,
   onChange,
   future = true,
+  around = false,
+  clearable = false,
+  labelSuffix,
 }: {
   value: string | null;
   onChange: (iso: string | null) => void;
   future?: boolean;
+  /** El año pasado, este y el que viene (p. ej. algo que ya empezó). */
+  around?: boolean;
+  /** Botón «Quitar» para volver a «sin fecha». */
+  clearable?: boolean;
+  /** Se añade a las etiquetas accesibles («Día de inicio»…). */
+  labelSuffix?: string;
 }) {
   const { date, time } = split(value);
   const emit = (d: string | undefined, t: string) => {
@@ -53,9 +62,15 @@ export function DateTimeSelect({
   };
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <DateSelect value={date} onChange={(d) => emit(d, time)} future={future} />
+      <DateSelect
+        value={date}
+        onChange={(d) => emit(d, time)}
+        future={future}
+        around={around}
+        {...(labelSuffix ? { labelSuffix } : {})}
+      />
       <Select value={time} onValueChange={(t) => emit(date, t)} disabled={!date}>
-        <SelectTrigger className="w-24" aria-label="Hora">
+        <SelectTrigger className="w-24" aria-label={labelSuffix ? `Hora ${labelSuffix}` : 'Hora'}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -66,6 +81,15 @@ export function DateTimeSelect({
           ))}
         </SelectContent>
       </Select>
+      {clearable && value && (
+        <button
+          type="button"
+          className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+          onClick={() => onChange(null)}
+        >
+          Quitar
+        </button>
+      )}
     </div>
   );
 }

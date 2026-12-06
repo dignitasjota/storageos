@@ -782,6 +782,9 @@ function WriteForm({
   const [template, setTemplate] = useState<string>(initial.key);
   const [subject, setSubject] = useState<string>(initial.subject);
   const [body, setBody] = useState<string>(initial.body);
+  // Una oferta (descuento, plan) es comercial: no llega a quien se dio de baja de
+  // las novedades y ofertas y lleva su enlace de baja.
+  const [commercial, setCommercial] = useState(false);
 
   function pick(key: string) {
     const t = TRIAL_MESSAGE_TEMPLATES.find((x) => x.key === key);
@@ -799,7 +802,7 @@ function WriteForm({
         tenantIds: target.ids,
         subject: subject.trim(),
         body: body.trim(),
-        commercial: false,
+        commercial,
       });
       toast.success(
         `Enviado a ${res.tenants} (${res.recipients} correos)${res.skipped ? ` · ${res.skipped} sin destinatario` : ''}.`,
@@ -846,6 +849,18 @@ function WriteForm({
         <div className="space-y-1">
           <Label htmlFor="tw-body">Mensaje</Label>
           <Textarea id="tw-body" rows={8} value={body} onChange={(e) => setBody(e.target.value)} />
+        </div>
+        <div className="flex items-start gap-2">
+          <Checkbox
+            id="tw-commercial"
+            checked={commercial}
+            onCheckedChange={(v) => setCommercial(v === true)}
+            className="mt-0.5"
+          />
+          <Label htmlFor="tw-commercial" className="font-normal leading-snug">
+            Es una oferta (descuento, cambio de plan…): no llega a quien se dio de baja de las
+            novedades y ofertas y lleva el enlace para darse de baja.
+          </Label>
         </div>
       </div>
       <DialogFooter>

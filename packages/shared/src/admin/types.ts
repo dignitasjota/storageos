@@ -14,6 +14,7 @@ import type {
   AdminReconciliationInvoiceDto,
   AdminReconciliationPaymentDto,
 } from './metrics-insights';
+import type { PlatformNewsOptOutDto } from './platform-news';
 import type { ScheduledPlanChangeDto } from './price-changes';
 import type { SaasCancelRequestDto } from './saas-cancel-request';
 import type {
@@ -541,6 +542,8 @@ export interface AdminTenantUserDto {
   facilitiesCount: number;
   lastLoginAt: string | null;
   createdAt: string;
+  /** Baja de las novedades y ofertas de TrasterOS de su dirección (null = las recibe). */
+  platformNewsOptOut: PlatformNewsOptOutDto | null;
 }
 
 /** Un mes de la serie de facturación del negocio del tenant. */
@@ -1509,7 +1512,7 @@ export interface PlatformFounderOfferDto {
   setupText: string;
 }
 
-/** Banner que ve el tenant (el de más prioridad que le toca). */
+/** Banner que ve el tenant (el primero de su lista que no ha cerrado). */
 export interface PlatformBannerDto {
   id: string;
   message: string;
@@ -1521,8 +1524,13 @@ export interface PlatformBannerDto {
   endsAt: string | null;
   /** El usuario puede cerrarlo (los críticos no se cierran). */
   dismissible: boolean;
-  /** Cambia al guardar: un banner nuevo vuelve a verse aunque se cerrara el anterior. */
+  /** Último cambio del texto: un banner cerrado vuelve a verse si cambia. */
   updatedAt: string;
+}
+
+/** Banners que le tocan al usuario, en orden y sin los que ya ha cerrado. */
+export interface PlatformBannerListDto {
+  items: PlatformBannerDto[];
 }
 
 export interface SuperAdminNotificationDto {
@@ -2689,6 +2697,26 @@ export interface UnusedBrevoDomainDto {
 /** Estado de un correo de la plataforma en su historial. */
 export type PlatformEmailLogStatus = 'sent' | 'delivered' | 'bounced' | 'failed' | 'suppressed';
 
+export const PLATFORM_EMAIL_LOG_STATUSES: readonly PlatformEmailLogStatus[] = [
+  'sent',
+  'delivered',
+  'bounced',
+  'failed',
+  'suppressed',
+];
+
+/** Etiqueta de cada estado (pantalla y CSV). */
+export const PLATFORM_EMAIL_LOG_STATUS_LABELS: Record<PlatformEmailLogStatus, string> = {
+  sent: 'Enviado',
+  delivered: 'Entregado',
+  bounced: 'Rebotado',
+  failed: 'Fallido',
+  suppressed: 'No enviado (bloqueado)',
+};
+
+/** Filtro «Sin tipo» del historial (correos sin tipo concreto). */
+export const PLATFORM_EMAIL_KIND_NONE = 'none';
+
 /** Un correo de la plataforma (historial del super admin). */
 export interface PlatformEmailLogDto {
   id: string;
@@ -2696,23 +2724,34 @@ export interface PlatformEmailLogDto {
   tenantName: string | null;
   recipient: string;
   subject: string;
-  /** Null en los correos de cuenta (llevan enlaces que dan acceso). */
-  bodyText: string | null;
+  /**
+   * Se guardó el texto (null en los correos de cuenta, que llevan enlaces que
+   * dan acceso). El texto se pide aparte (`GET :id/body`).
+   */
+  hasText: boolean;
   kind: string | null;
   category: string | null;
   status: PlatformEmailLogStatus;
   provider: string | null;
   errorMessage: string | null;
   deliveredAt: string | null;
+  /** El destinatario lo marcó como spam (queda dado de baja de las novedades y ofertas). */
+  complainedAt: string | null;
   /** Se guardó el HTML (se puede ver y reenviar). */
   hasHtml: boolean;
   announcementId: string | null;
+  /** Intentos de la cola hasta salir (o hasta rendirse). */
+  attempts: number;
+  /** Es un reenvío de este otro correo. */
+  resendOfId: string | null;
   createdAt: string;
 }
 
 export interface PlatformEmailLogPageDto {
   items: PlatformEmailLogDto[];
   nextCursor: string | null;
+  /** Días que se guardan los correos (`RETENTION_COMMUNICATIONS_DAYS`). */
+  retentionDays: number;
 }
 
 /** Un ajuste del tenant visto desde el panel del super admin. */

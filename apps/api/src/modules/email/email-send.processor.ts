@@ -4,6 +4,7 @@ import { Job } from 'bullmq';
 
 import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
 
+import { AnnouncementRecipientTracker } from './announcement-recipient-tracker';
 import { EmailService } from './email.service';
 
 import type { PlatformEmailKind, PlatformSenderCategory } from '@storageos/shared';
@@ -20,9 +21,18 @@ export interface EmailSendJobData {
   /** Cabeceras extra (p. ej. `List-Unsubscribe` de un anuncio comercial). */
   headers?: Record<string, string>;
   announcementId?: string;
+  /** Destinatario guardado del anuncio (reserva antes de enviar y deja su estado). */
+  announcementRecipientId?: string;
   /** Remitente con el nombre del comercial y respuestas a su email. */
   fromName?: string;
   replyTo?: { email: string; name?: string };
+  /**
+   * Tenant al que se refiere (historial de correos). `null` = de ninguno; sin
+   * él, se deduce del destinatario.
+   */
+  aboutTenantId?: string | null;
+  aboutCustomerId?: string | null;
+  aboutLeadId?: string | null;
 }
 
 /**
@@ -34,7 +44,10 @@ export interface EmailSendJobData {
 export class EmailSendProcessor extends WorkerHost {
   private readonly logger = new Logger(EmailSendProcessor.name);
 
-  constructor(private readonly email: EmailService) {
+  constructor(
+    private readonly email: EmailService,
+    private readonly recipients: AnnouncementRecipientTracker,
+  ) {
     super();
   }
 
@@ -43,9 +56,39 @@ export class EmailSendProcessor extends WorkerHost {
       this.logger.warn(`Job desconocido en ${QUEUE_EMAIL}: ${job.name}`);
       return;
     }
-    const { to, category, kind, subject, html, text, headers, announcementId, fromName, replyTo } =
-      job.data;
-    await this.email.sendRendered({
+    const { to, announcementId } = job.data;
+    const recipientId = job.data.announcementRecipientId;
+    // Ya enviado (o enviándose en otro trabajo): no se repite.
+    if (recipientId && !(await this.recipients.claim(recipientId))) return;
+    const attempt = job.attemptsMade + 1;
+    const finalAttempt = attempt >= (job.opts.attempts ?? 1);
+    let result;
+    try {
+      result = await this.send(job, attempt, finalAttempt);
+    } catch (err) {
+      if (recipientId) await this.recipients.failed(recipientId, err, finalAttempt);
+      throw err;
+    }
+    if (recipientId) await this.recipients.sent(recipientId, to, announcementId, result);
+  }
+
+  private send(job: Job<EmailSendJobData>, attempt: number, finalAttempt: boolean) {
+    const {
+      to,
+      category,
+      kind,
+      subject,
+      html,
+      text,
+      headers,
+      announcementId,
+      fromName,
+      replyTo,
+      aboutTenantId,
+      aboutCustomerId,
+      aboutLeadId,
+    } = job.data;
+    return this.email.sendRendered({
       to,
       ...(category ? { category } : {}),
       ...(kind ? { kind } : {}),
@@ -56,6 +99,14 @@ export class EmailSendProcessor extends WorkerHost {
       ...(announcementId ? { announcementId } : {}),
       ...(fromName ? { fromName } : {}),
       ...(replyTo ? { replyTo } : {}),
+      ...(aboutTenantId !== undefined ? { aboutTenantId } : {}),
+      ...(aboutCustomerId ? { aboutCustomerId } : {}),
+      ...(aboutLeadId ? { aboutLeadId } : {}),
+      // Un correo, una fila: los reintentos de este trabajo actualizan la suya.
+      // El id del trabajo se repite si Redis se vacía: va con su fecha.
+      ...(job.id ? { logKey: `email:${job.id}:${job.timestamp}` } : {}),
+      attempt,
+      finalAttempt,
     });
   }
 }

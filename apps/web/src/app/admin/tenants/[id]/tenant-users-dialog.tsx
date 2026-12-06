@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   KeyRound,
   Loader2,
+  MailX,
   MapPin,
   MoreHorizontal,
   ShieldCheck,
@@ -38,7 +39,11 @@ import {
   type TenantUserActionName,
 } from '@/lib/admin/hooks';
 import { useChangeUserEmail, useMakeOwner } from '@/lib/admin/tenant-lifecycle-hooks';
-import { useAdminUserSessions, useRevokeAdminUserSession } from '@/lib/admin/tenant-tools-hooks';
+import {
+  useAdminUserSessions,
+  useRevokeAdminUserSession,
+  useSetTenantUserPlatformNews,
+} from '@/lib/admin/tenant-tools-hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
 
@@ -201,6 +206,18 @@ function UserRow({
       <div className="mt-1 text-xs text-muted-foreground">
         Último acceso: {fmtDateTime(u.lastLoginAt)} · Alta: {fmtDate(u.createdAt)}
       </div>
+      {u.platformNewsOptOut && (
+        <div className="mt-1 inline-flex items-start gap-1 text-xs text-amber-700 dark:text-amber-300">
+          <MailX className="mt-0.5 size-3.5 shrink-0" />
+          <span>
+            De baja de las novedades y ofertas desde el {fmtDate(u.platformNewsOptOut.optedOutAt)} ·{' '}
+            {u.platformNewsOptOut.sourceLabel}
+            {u.platformNewsOptOut.source === 'spam_complaint'
+              ? '. Solo puede volver a activarlo desde su perfil (Avisos).'
+              : ''}
+          </span>
+        </div>
+      )}
       {showSessions && <UserSessions tenantId={tenantId} userId={u.id} />}
     </li>
   );
@@ -310,6 +327,26 @@ function UserActions({
   const ask = useConfirm();
   const changeEmail = useChangeUserEmail(tenantId);
   const makeOwner = useMakeOwner(tenantId);
+  const setNews = useSetTenantUserPlatformNews(tenantId);
+
+  async function onPlatformNews(subscribed: boolean) {
+    const ok = await ask({
+      title: subscribed
+        ? `Volver a enviar novedades y ofertas a ${u.email}`
+        : `Dar de baja a ${u.email} de las novedades y ofertas`,
+      description: subscribed
+        ? 'Volverá a recibir el resumen mensual, los anuncios comerciales y los correos de retención. Hazlo solo si te lo ha pedido. Vale para su dirección en todas sus cuentas.'
+        : 'Deja de recibir el resumen mensual, los anuncios comerciales y los correos de retención. Los avisos de su cuenta siguen llegando. Vale para su dirección en todas sus cuentas.',
+      confirmLabel: subscribed ? 'Volver a darle de alta' : 'Dar de baja',
+    });
+    if (!ok) return;
+    try {
+      await setNews.mutateAsync({ userId: u.id, subscribed });
+      toast.success(subscribed ? 'Vuelve a recibir novedades y ofertas.' : 'Dado de baja.');
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo guardar.');
+    }
+  }
 
   async function onChangeEmail() {
     const email = await ask({
@@ -431,6 +468,14 @@ function UserActions({
         )}
         {canEdit && (
           <DropdownMenuItem onClick={() => void onChangeEmail()}>Cambiar el email</DropdownMenuItem>
+        )}
+        {/* Una baja por queja de spam solo la deshace el usuario desde su perfil. */}
+        {canEdit && u.platformNewsOptOut?.source !== 'spam_complaint' && (
+          <DropdownMenuItem onClick={() => void onPlatformNews(!!u.platformNewsOptOut)}>
+            {u.platformNewsOptOut
+              ? 'Volver a enviarle novedades y ofertas'
+              : 'Dar de baja de novedades y ofertas'}
+          </DropdownMenuItem>
         )}
         {canEdit && u.isActive && u.role !== 'owner' && (
           <DropdownMenuItem onClick={() => void onMakeOwner()}>Hacer propietario</DropdownMenuItem>

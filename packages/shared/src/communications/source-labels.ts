@@ -44,6 +44,12 @@ const SOURCE_LABELS: Array<[string, string]> = [
   ['access', 'Código de acceso'],
   ['auth', 'Cuenta y acceso'],
   ['manual', 'Envío manual'],
+  // Correos a terceros que antes salían sin quedar en ningún historial.
+  ['owner.statement', 'Liquidación al propietario'],
+  ['owner.fee_invoice', 'Factura de honorarios al propietario'],
+  ['fiscal.accountant_report', 'Documentación para la asesoría'],
+  ['reports.schedule', 'Informe programado'],
+  ['reminders.external', 'Aviso de un vencimiento'],
 ];
 
 /** Origen técnico de un envío (`dunning.email_reminder`, `campaign:<id>`…) en palabras. */
@@ -104,6 +110,10 @@ export const COMMUNICATION_SOURCE_GROUPS = {
   messages: {
     label: 'Mensajes del equipo',
     prefixes: ['manual', 'customer_message', 'customer_email.staff_message', 'customer.'],
+  },
+  reports: {
+    label: 'Propietarios, asesoría e informes',
+    prefixes: ['owner.', 'fiscal.', 'reports.', 'reminders.'],
   },
 } as const;
 export type CommunicationSourceGroup = keyof typeof COMMUNICATION_SOURCE_GROUPS;

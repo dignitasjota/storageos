@@ -42,6 +42,7 @@ import {
   useUnusedBrevoDomains,
   useUpdateEmailSettings,
 } from '@/lib/admin/hooks';
+import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
 import { formatDateTime } from '@/lib/format';
 
@@ -62,6 +63,8 @@ const PROVIDER_LABELS: Record<string, string> = {
 type Choice = 'env' | 'brevo' | 'resend';
 
 export default function AdminEmailPage() {
+  // Guardar y la prueba son del superadmin (el API da 403 al soporte).
+  const canEdit = useIsSuperadmin();
   const { data, isLoading } = useAdminEmailSettings();
   const platformDomain = usePlatformDomainStatus();
   const refreshDomains = useRefreshEmailDomains();
@@ -214,7 +217,7 @@ export default function AdminEmailPage() {
               Si falla el principal (p. ej. cupo diario agotado), reintentar con el otro
             </Label>
           </div>
-          <Button onClick={onSave} disabled={update.isPending}>
+          <Button onClick={onSave} disabled={update.isPending || !canEdit}>
             {update.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Guardar
           </Button>
@@ -242,7 +245,11 @@ export default function AdminEmailPage() {
               onChange={(e) => setTestTo(e.target.value)}
               className="sm:max-w-xs"
             />
-            <Button type="submit" variant="outline" disabled={sendTest.isPending || !testTo}>
+            <Button
+              type="submit"
+              variant="outline"
+              disabled={sendTest.isPending || !testTo || !canEdit}
+            >
               {sendTest.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Enviar prueba
             </Button>
@@ -283,9 +290,18 @@ export default function AdminEmailPage() {
 
 function EmailSuppressionsCard() {
   const confirm = useConfirm();
-  const [search, setSearch] = useState('');
-  const [query, setQuery] = useState('');
-  const { data, isLoading } = useEmailSuppressions(query);
+  // Solo el superadmin quita bloqueos (el API da 403 al soporte).
+  const canEdit = useIsSuperadmin();
+  // `?suppression=` (desde «Direcciones con problemas») busca esa dirección.
+  const [search, setSearch] = useState(() =>
+    typeof window === 'undefined'
+      ? ''
+      : (new URLSearchParams(window.location.search).get('suppression') ?? ''),
+  );
+  const [query, setQuery] = useState(search.trim());
+  const suppressions = useEmailSuppressions(query);
+  const { data, isLoading } = suppressions;
+  const items = data?.pages.flatMap((p) => p.items) ?? [];
   const remove = useRemoveEmailSuppression();
 
   useEffect(() => {
@@ -310,13 +326,15 @@ function EmailSuppressionsCard() {
   }
 
   return (
-    <Card>
+    <Card id="bloqueadas">
       <CardHeader>
         <CardTitle>Direcciones bloqueadas</CardTitle>
         <CardDescription>
           Se añaden solas con los avisos de Brevo y Resend. Un rebote permanente bloquea la
-          dirección para todos los tenants (no existe); una queja de spam solo corta las campañas de
-          ese tenant. Insistir en estas direcciones daña la reputación de la cuenta de envío.
+          dirección para todos los tenants (no existe); una queja de spam sobre una campaña solo
+          corta las campañas de ese tenant, y sobre un correo de TrasterOS da de baja a esa
+          dirección de las novedades y ofertas (se ve y se deshace en la ficha del tenant, pestaña
+          Usuarios). Insistir en estas direcciones daña la reputación de la cuenta de envío.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -328,11 +346,18 @@ function EmailSuppressionsCard() {
         />
         {isLoading ? (
           <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-        ) : !data || data.items.length === 0 ? (
+        ) : suppressions.isError ? (
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <p className="text-destructive">No se ha podido cargar la lista.</p>
+            <Button size="sm" variant="outline" onClick={() => void suppressions.refetch()}>
+              Reintentar
+            </Button>
+          </div>
+        ) : items.length === 0 ? (
           <p className="text-sm text-muted-foreground">No hay direcciones bloqueadas.</p>
         ) : (
           <ul className="divide-y rounded-lg border">
-            {data.items.map((s) => (
+            {items.map((s) => (
               <li key={s.id} className="flex items-center justify-between gap-2 px-3 py-2">
                 <div className="min-w-0">
                   <p className="truncate font-medium">{s.email}</p>
@@ -345,17 +370,31 @@ function EmailSuppressionsCard() {
                   </p>
                   {s.detail && <p className="truncate text-xs text-muted-foreground">{s.detail}</p>}
                 </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={remove.isPending}
-                  onClick={() => void onRemove(s.id, s.email)}
-                >
-                  <Trash2 className="mr-1.5 h-4 w-4" /> Quitar
-                </Button>
+                {canEdit && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={remove.isPending}
+                    onClick={() => void onRemove(s.id, s.email)}
+                  >
+                    <Trash2 className="mr-1.5 h-4 w-4" /> Quitar
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
+        )}
+        {suppressions.hasNextPage && (
+          <div className="flex justify-center">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void suppressions.fetchNextPage()}
+              disabled={suppressions.isFetchingNextPage}
+            >
+              {suppressions.isFetchingNextPage ? 'Cargando…' : 'Cargar más'}
+            </Button>
+          </div>
         )}
       </CardContent>
     </Card>
@@ -614,6 +653,7 @@ const LONG_SENDER_NAME = 40;
  * `{tipo}`, que se sustituye por el texto de cada correo concreto.
  */
 function PlatformSendersCard() {
+  const canEdit = useIsSuperadmin();
   const { data } = usePlatformSenders();
   const update = useUpdatePlatformSenders();
   const [form, setForm] = useState<Record<SenderKey, SenderForm> | null>(null);
@@ -846,7 +886,7 @@ function PlatformSendersCard() {
             })}
           </ul>
         </div>
-        <Button onClick={() => void onSave()} disabled={update.isPending}>
+        <Button onClick={() => void onSave()} disabled={update.isPending || !canEdit}>
           {update.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
           Guardar remitentes
         </Button>

@@ -437,6 +437,9 @@ export interface PlatformEmailLogFilters {
   kind?: string;
   status?: string;
   announcementId?: string;
+  /** Días (YYYY-MM-DD) en hora de España, los dos incluidos. */
+  from?: string;
+  to?: string;
 }
 
 /** Historial de los correos de la plataforma, paginado por cursor. */
@@ -450,6 +453,8 @@ export function useAdminEmailLog(filters: PlatformEmailLogFilters) {
       if (filters.kind) qs.set('kind', filters.kind);
       if (filters.status) qs.set('status', filters.status);
       if (filters.announcementId) qs.set('announcementId', filters.announcementId);
+      if (filters.from) qs.set('from', filters.from);
+      if (filters.to) qs.set('to', filters.to);
       if (pageParam) qs.set('cursor', pageParam);
       return adminApiFetch<PlatformEmailLogPageDto>(`/admin/email-log?${qs}`);
     },
@@ -2279,13 +2284,20 @@ export function useDeleteBrevoDomain() {
 }
 
 /** Lista de supresión de correo (rebotes permanentes y quejas de spam). */
+/** Lista de supresión, de 50 en 50 («Cargar más»). */
 export function useEmailSuppressions(search: string) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ['admin', 'email-settings', 'suppressions', search] as const,
-    queryFn: () =>
-      adminApiFetch<{ items: EmailSuppressionDto[]; nextCursor: string | null }>(
-        `/admin/email-settings/suppressions${search ? `?search=${encodeURIComponent(search)}` : ''}`,
-      ),
+    queryFn: ({ pageParam }: { pageParam: string | undefined }) => {
+      const qs = new URLSearchParams();
+      if (search) qs.set('search', search);
+      if (pageParam) qs.set('cursor', pageParam);
+      return adminApiFetch<{ items: EmailSuppressionDto[]; nextCursor: string | null }>(
+        `/admin/email-settings/suppressions${qs.size ? `?${qs}` : ''}`,
+      );
+    },
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
 }
 

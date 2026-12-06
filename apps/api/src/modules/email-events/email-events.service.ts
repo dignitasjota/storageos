@@ -1,7 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { suggestEmailFix } from '@storageos/shared';
 
+import { emailEquals, literalStartsWith } from '../../common/insensitive-match';
 import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
+import { optOutPlatformNews } from '../../common/marketing/platform-news-opt-out';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailSuppressionsService } from '../email/email-suppressions.service';
 import { PlatformEmailLogService } from '../email/platform-email-log.service';
@@ -29,7 +31,8 @@ const SUPER_ADMIN_DEDUP_MS = 24 * 60 * 60 * 1000;
  *   los de acceso al portal…) → aviso al super admin (deduplicado por motivo).
  * - Lista de supresión: un rebote permanente (o dirección inválida/bloqueada)
  *   bloquea la dirección para todo; una queja de spam da de baja comercial al
- *   destinatario en ese tenant.
+ *   destinatario en ese tenant, o, si el correo era de la plataforma, de las
+ *   novedades y ofertas de TrasterOS (`platform_news_opt_outs`).
  */
 @Injectable()
 export class EmailEventsService {
@@ -97,8 +100,9 @@ export class EmailEventsService {
     const recipient = e.recipient ?? comm?.recipient ?? null;
 
     if (e.outcome === 'complained') {
+      if (!comm) return this.applyPlatformComplaint(e);
       await this.applyComplaint(e, comm, recipient);
-      return !!comm;
+      return true;
     }
     if (e.suppressReason && recipient) {
       await this.suppressions.suppress({
@@ -183,24 +187,87 @@ export class EmailEventsService {
   }
 
   /**
+   * Queja de spam sobre un correo de la plataforma (no está en las
+   * Comunicaciones de ningún tenant): la dirección queda de baja de las
+   * novedades y ofertas de TrasterOS, el correo se marca «Marcó spam» en
+   * Correos enviados y se avisa al super admin. Los correos necesarios
+   * (cuenta, facturas de la suscripción, avisos de pago) siguen saliendo, y las
+   * campañas de los tenants no se tocan: antes se creaba una supresión
+   * «solo comerciales» sin tenant que cortaba las campañas de todos ellos y
+   * que los envíos de la plataforma no consultaban.
+   */
+  private async applyPlatformComplaint(e: DeliveryEvent): Promise<boolean> {
+    const row = await this.platformLog.markComplaint(messageIdVariants(e.messageId), e.occurredAt);
+    const recipient = e.recipient ?? row?.recipient ?? null;
+    if (!recipient) return !!row;
+    const created = await optOutPlatformNews(this.admin, {
+      email: recipient,
+      source: 'spam_complaint',
+      emailLogId: row?.id ?? null,
+    });
+    const users = await this.admin.user.findMany({
+      where: { email: emailEquals(recipient) },
+      select: { id: true, tenantId: true },
+      take: 20,
+    });
+    for (const u of users) {
+      await this.admin.auditLog
+        .create({
+          data: {
+            tenantId: u.tenantId,
+            userId: null,
+            action: 'user.platform_news_opted_out',
+            entityType: 'User',
+            entityId: u.id,
+            changes: { channel: 'spam_complaint', provider: e.provider },
+          },
+        })
+        .catch(() => undefined);
+    }
+    // Un aviso por dirección y día (Brevo puede repetir la queja).
+    const recent = await this.admin.superAdminNotification.findFirst({
+      where: {
+        type: 'email.spam_complaint',
+        title: literalStartsWith(`${recipient} `),
+        createdAt: { gte: new Date(Date.now() - SUPER_ADMIN_DEDUP_MS) },
+      },
+      select: { id: true },
+    });
+    if (!recent) {
+      const tenantId = row?.tenantId ?? (users.length === 1 ? users[0]!.tenantId : null);
+      await this.admin.superAdminNotification.create({
+        data: {
+          type: 'email.spam_complaint',
+          title: `${recipient} marcó como spam un correo de TrasterOS`,
+          body: created
+            ? 'Queda dado de baja de las novedades y ofertas (anuncios comerciales, resumen mensual y retención). Los correos de su cuenta siguen saliendo.'
+            : 'Ya estaba dado de baja de las novedades y ofertas. Los correos de su cuenta siguen saliendo.',
+          link: tenantId ? `/admin/tenants/${tenantId}` : '/admin/email-log?status=complained',
+        },
+      });
+    }
+    this.logger.log(`[email-events] queja de spam de la plataforma: ${recipient}`);
+    return !!row;
+  }
+
+  /**
    * Queja de spam: el destinatario no recibe más comunicaciones comerciales de
    * ese tenant (los correos necesarios —facturas, accesos— siguen saliendo).
    */
   private async applyComplaint(
     e: DeliveryEvent,
-    comm: { tenantId: string; customerId: string | null; leadId: string | null } | null,
+    comm: { tenantId: string; customerId: string | null; leadId: string | null },
     recipient: string | null,
   ): Promise<void> {
     if (!recipient) return;
     await this.suppressions.suppress({
       email: recipient,
-      tenantId: comm?.tenantId ?? null,
+      tenantId: comm.tenantId,
       scope: 'marketing',
       reason: 'complaint',
       provider: e.provider,
       detail: e.reason,
     });
-    if (!comm) return;
     const now = new Date();
     if (comm.customerId) {
       await this.admin.customer.updateMany({

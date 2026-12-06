@@ -21,7 +21,8 @@ const normalize = (email: string): string => email.trim().toLowerCase();
  * entrega de Brevo/Resend la alimentan:
  * - rebote permanente / email inválido / bloqueado → la dirección no recibe
  *   nada, desde ningún tenant (no existe o el proveedor ya la rechaza);
- * - queja de spam → ese tenant no le envía más comunicaciones comerciales.
+ * - queja de spam → ese tenant no le envía más comunicaciones comerciales (la
+ *   de un correo de la plataforma va a `platform_news_opt_outs`).
  */
 @Injectable()
 export class EmailSuppressionsService {
@@ -40,10 +41,16 @@ export class EmailSuppressionsService {
       : null;
   }
 
-  /** ¿No se le pueden enviar comunicaciones comerciales desde este tenant? */
+  /**
+   * ¿No se le pueden enviar comunicaciones comerciales desde este tenant? Un
+   * bloqueo total (global) o una supresión de ese tenant. Una queja sobre un
+   * correo de la plataforma ya no deja una supresión global «solo
+   * comerciales» (cortaba las campañas de todos los tenants): da de baja de
+   * las novedades y ofertas de TrasterOS (`platform_news_opt_outs`).
+   */
   async blockedForMarketing(tenantId: string, email: string): Promise<boolean> {
     const row = await this.admin.emailSuppression.findFirst({
-      where: { email: normalize(email), OR: [{ tenantId: null }, { tenantId }] },
+      where: { email: normalize(email), OR: [{ tenantId: null, scope: 'all' }, { tenantId }] },
       select: { id: true },
     });
     return !!row;
@@ -88,7 +95,7 @@ export class EmailSuppressionsService {
   /** Supresiones que afectan a una dirección desde un tenant (globales + suyas). */
   async forTenantEmail(tenantId: string, email: string): Promise<EmailSuppressionDto[]> {
     const rows = await this.admin.emailSuppression.findMany({
-      where: { email: normalize(email), OR: [{ tenantId: null }, { tenantId }] },
+      where: { email: normalize(email), OR: [{ tenantId: null, scope: 'all' }, { tenantId }] },
       orderBy: { createdAt: 'desc' },
     });
     return rows.map((r) => this.toDto(r));
@@ -121,9 +128,15 @@ export class EmailSuppressionsService {
     };
   }
 
-  async remove(id: string): Promise<boolean> {
+  /** Quita una supresión. Devuelve lo que se quitó (o null si no existía). */
+  async remove(id: string): Promise<{ email: string; scope: string; reason: string } | null> {
+    const row = await this.admin.emailSuppression.findUnique({
+      where: { id },
+      select: { email: true, scope: true, reason: true },
+    });
+    if (!row) return null;
     const res = await this.admin.emailSuppression.deleteMany({ where: { id } });
-    return res.count > 0;
+    return res.count > 0 ? row : null;
   }
 
   private toDto(

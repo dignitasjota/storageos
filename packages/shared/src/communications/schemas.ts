@@ -326,6 +326,11 @@ export interface UnsubscribeInfoDto {
   /** Email del destinatario con parte oculta (p. ej. «j***@gmail.com»). */
   email: string;
   unsubscribed: boolean;
+  /**
+   * `platform`: novedades y ofertas de TrasterOS a un usuario de un tenant;
+   * `tenant`: campañas de un negocio a su inquilino o contacto.
+   */
+  audience: 'platform' | 'tenant';
 }
 
 /** Motivo por el que se pierde un contacto (dato para precios e informes). */

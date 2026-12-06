@@ -638,7 +638,9 @@ export class AdminTenantResetService {
       .replace(/\n/g, '<br>')}</div>`;
     await this.emailQueue.add(JOB_EMAIL_SEND, {
       to,
-      kind: 'staff_notice',
+      // Aviso al administrador (email de Alertas), no al equipo del tenant.
+      kind: 'admin_alert',
+      aboutTenantId: null,
       subject: title,
       html,
       text,

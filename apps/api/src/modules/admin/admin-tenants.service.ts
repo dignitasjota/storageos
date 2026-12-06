@@ -18,7 +18,15 @@ import { reconcileCustomDomainPause } from '../../common/custom-domain-pause';
 import { todayInTimezone, zonedNextDayStart } from '../../common/format';
 import { insensitiveContains } from '../../common/insensitive-match';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
+import {
+  platformNewsOptOutsFor,
+  toPlatformNewsOptOutDto,
+} from '../../common/marketing/platform-news-opt-out';
 import { attachmentKeysOf } from '../../common/message-attachments';
+import {
+  anonymizePlatformEmails,
+  untaggedPlatformEmailsOf,
+} from '../../common/platform-email-anonymize';
 import {
   isPayingSubscription,
   listPriceWithoutVat,
@@ -1209,6 +1217,10 @@ export class AdminTenantsService {
       _max: { lastUsedAt: true },
     });
     const sessionBy = new Map(sessions.map((r) => [r.userId, r._max.lastUsedAt ?? null]));
+    const optOuts = await platformNewsOptOutsFor(
+      this.admin,
+      users.map((u) => u.email),
+    );
     const lastAccess = (u: { id: string; lastLoginAt: Date | null }): Date | null => {
       const a = u.lastLoginAt;
       const b = sessionBy.get(u.id) ?? null;
@@ -1229,6 +1241,9 @@ export class AdminTenantsService {
       facilitiesCount: u._count.facilities,
       lastLoginAt: lastAccess(u)?.toISOString() ?? null,
       createdAt: u.createdAt.toISOString(),
+      platformNewsOptOut: ((o) => (o ? toPlatformNewsOptOutDto(o) : null))(
+        optOuts.get(u.email.trim().toLowerCase()),
+      ),
     }));
   }
 
@@ -2616,6 +2631,9 @@ export class AdminTenantsService {
     const liveCustomers = await this.admin.customer.count({
       where: { tenantId, deletedAt: null, isTest: false, ownerId: null, platformTenantId: null },
     });
+    // Correos del historial sin tenant que eran de este (invitaciones a sus
+    // usuarios…): se calculan antes de anonimizar sus direcciones.
+    const untaggedEmails = await untaggedPlatformEmailsOf(this.admin, tenantId);
 
     const counts = await this.admin.$transaction(async (tx) => {
       await tx.customer.updateMany({
@@ -2877,10 +2895,20 @@ export class AdminTenantsService {
       await tx.platformDomainChecklist.deleteMany({ where: { tenantId } });
       // Lo que se guardó de la relación con la plataforma: sin contacto ni lo hablado.
       await tx.tenantInteraction.updateMany({ where: { tenantId }, data: { content: ANON } });
-      await tx.platformEmailLog.updateMany({
-        where: { tenantId },
-        data: { recipient: ANON, bodyText: null, bodyHtml: null },
-      });
+      // Historial de correos: también el asunto (lleva nombres) y los suyos
+      // que quedaron sin tenant.
+      await anonymizePlatformEmails(tx, { tenantId });
+      if (untaggedEmails) await anonymizePlatformEmails(tx, untaggedEmails);
+      // Destinatarios guardados de los anuncios: sin dirección ni nombres (las
+      // cifras del anuncio se conservan). La dirección forma parte de la clave
+      // única, así que cada fila recibe la suya.
+      await tx.$executeRaw`
+        UPDATE platform_announcement_recipients
+           SET email = 'anon-' || id::text || '@anonymized.invalid',
+               full_name = NULL,
+               tenant_name = ${ANON},
+               reason = CASE WHEN status = 'failed' THEN NULL ELSE reason END
+         WHERE tenant_id = ${tenantId}::uuid`;
       await tx.platformNpsResponse.updateMany({
         where: { tenantId },
         data: { email: ANON, comment: null },

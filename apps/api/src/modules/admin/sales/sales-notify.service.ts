@@ -1,5 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 
+import {
+  markAdminNotificationRead,
+  markAllAdminNotificationsRead,
+  pageAdminNotifications,
+  unreadAdminNotifications,
+} from '../../../common/super-admin-notifications';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { claimAlert } from '../alert-state';
 
@@ -65,43 +71,18 @@ export class SalesNotifyService {
     repId: string,
     args: { cursor?: string; limit?: number; unread?: boolean },
   ): Promise<{ items: SuperAdminNotificationDto[]; nextCursor: string | null }> {
-    const limit = Math.min(Math.max(args.limit ?? 30, 1), 100);
-    const rows = await this.admin.superAdminNotification.findMany({
-      where: { recipientId: repId, ...(args.unread ? { readAt: null } : {}) },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: limit + 1,
-      ...(args.cursor ? { cursor: { id: args.cursor }, skip: 1 } : {}),
-    });
-    const items = rows.slice(0, limit).map((r) => ({
-      id: r.id,
-      type: r.type,
-      title: r.title,
-      body: r.body,
-      link: r.link,
-      readAt: r.readAt?.toISOString() ?? null,
-      createdAt: r.createdAt.toISOString(),
-    }));
-    return { items, nextCursor: rows.length > limit ? (items.at(-1)?.id ?? null) : null };
+    return pageAdminNotifications(this.admin, { scope: 'personal', viewerId: repId, ...args });
   }
 
   async unreadCount(repId: string): Promise<{ count: number }> {
-    const count = await this.admin.superAdminNotification.count({
-      where: { recipientId: repId, readAt: null },
-    });
-    return { count };
+    return { count: await unreadAdminNotifications(this.admin, 'personal', repId) };
   }
 
   async markRead(repId: string, id: string): Promise<void> {
-    await this.admin.superAdminNotification.updateMany({
-      where: { id, recipientId: repId, readAt: null },
-      data: { readAt: new Date() },
-    });
+    await markAdminNotificationRead(this.admin, 'personal', repId, id);
   }
 
   async markAllRead(repId: string): Promise<void> {
-    await this.admin.superAdminNotification.updateMany({
-      where: { recipientId: repId, readAt: null },
-      data: { readAt: new Date() },
-    });
+    await markAllAdminNotificationsRead(this.admin, 'personal', repId);
   }
 }

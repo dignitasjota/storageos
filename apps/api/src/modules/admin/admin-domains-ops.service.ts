@@ -346,6 +346,7 @@ export class AdminDomainsOpsService {
           .sendRendered({
             to: r.email,
             kind: 'admin_message',
+            aboutTenantId: tenantId,
             subject,
             html,
             text,

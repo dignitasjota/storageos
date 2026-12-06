@@ -4810,3 +4810,30 @@ Prisma convierte las comparaciones «sin distinguir mayúsculas» en un `ILIKE` 
 6. **Correo entrante en el hilo de otro inquilino**: el mensaje no guarda el remitente; solo se ve en el registro de correo entrante del proveedor (remitentes con guion bajo que no son el email de ninguna ficha).
 
 Las consultas se lanzan con el usuario propietario de la base de datos (el de `DATABASE_ADMIN_URL`): con el de la aplicación la RLS no deja ver varios negocios a la vez.
+
+## 255. Comunicación del panel admin: arreglos (anuncios, bajas, novedades, banners y Correos enviados)
+
+**Migraciones** (se aplican solas, en este orden): `20270509100000_announcement_recipients`, `20270509110000_platform_news_opt_out`, `20270509120000_product_update_highlight_views`, `20270509130000_banner_dismissals_admin_notification_reads` y `20270509140000_platform_email_log_rows`. Las tablas nuevas globales (`platform_announcement_recipients`, `platform_news_opt_outs`, `super_admin_notification_reads`) llevan `REVOKE` al rol de la aplicación; las de tenant (`product_update_highlight_views`, `platform_banner_dismissals`) llevan RLS.
+
+**Api y worker juntos**: el procesador de la cola `email` (worker) reserva cada destinatario del anuncio y deja una sola fila por correo en «Correos enviados»; el resumen mensual de novedades corre en el worker y ahora va los días 2 a 5. Con la cola llena al desplegar, los trabajos antiguos (sin destinatario guardado ni clave de fila) se envían como antes.
+
+**Lo que cambia para los usuarios**
+
+- **Baja de novedades y ofertas por dirección**: quien se había dado de baja de los anuncios comerciales, quien apagó el resumen mensual en su perfil y quien marcó como spam un correo de TrasterOS quedan dados de baja de **todo** lo comercial de la plataforma (anuncios comerciales, resumen mensual, correos de retención y ofertas de extras). Las supresiones globales «solo comerciales» se borran: esas direcciones vuelven a recibir las campañas de los negocios de los que son inquilinos. Una queja de spam ya no la puede deshacer el super admin (400 `platform_news_spam_complaint`): solo el usuario desde Configuración → Perfil → Avisos.
+- **Banners**: cada usuario verá **una vez más** los banners que ya había cerrado (el cierre pasa del navegador al servidor). Conviene revisar la lista antes del despliegue y apagar los que ya no hagan falta. Un banner guardado con «Activos» sigue llegando a los mismos negocios (la migración lo pasa a «Al día» + «Con un pago pendiente» + «Solo lectura»), y uno guardado con «En prueba» llega además a las pruebas vencidas sin pagar («Solo lectura»); sin situaciones marcadas ya no llega a los dados de baja. La cuenta de demostración nunca recibe banners. El crítico va siempre antes que un aviso o una información.
+- **Novedades**: quien cerró la destacada actual en su navegador la verá una vez más. El servidor no deja programar en el pasado (el botón dice «Publicar ahora»).
+- **Anuncios**: un anuncio que esté en «Enviando» al desplegar pasa a borrador con el aviso de revisar «Correos enviados» antes de reenviarlo. «Reenviar» va solo a los destinatarios con el envío fallido. Un público sin nadie a quien enviarlo da 400 en vez de quedar «Enviado · 0». La cuenta demo y las cuentas sin activar no reciben anuncios; las exentas solo lo comercial si se marca la casilla del segmento.
+- **Correos enviados y el rol soporte**: las alertas al administrador (MRR, impagos, resumen semanal) solo las ve el superadmin; soporte no las tiene en la lista, el cuerpo, el CSV ni el filtro de tipos.
+- **Notificaciones del super admin**: leídas por persona (cada contador empieza con lo que ya tenía leído) y borradas a los 180 días en la limpieza diaria.
+- **Correos enviados**: un correo es una fila (los reintentos la actualizan); los reintentos ya guardados antes no se agrupan. Los correos a propietarios, a la asesoría, los informes programados y los vencimientos a direcciones externas pasan a Comunicaciones del tenant (ahí se ve si rebotan).
+- **Nombre del remitente (`{tipo}`)**: hay tipos nuevos de correo (Anuncio, Correo de retención, Encuesta NPS, Propuesta, Comercial, Aviso al comercial, Tarjeta, Baja del plan, Tu plan) con su texto por defecto. Si se había personalizado el `{tipo}` de «Email directo y anuncios», hay que repetirlo en «Anuncio», «Correo de retención» y «Encuesta NPS» (panel admin → Correo saliente → Remitente de la plataforma).
+
+**Qué comprobar tras desplegar**
+
+1. Panel admin → Comunicación → Anuncios: el historial carga por páginas; un anuncio de prueba a un solo tenant propio sale y sus cifras dicen «1 correo · 1 entregado» al llegar el aviso del proveedor.
+2. Configuración → Perfil → Avisos (en un negocio): aparece «Novedades y ofertas de TrasterOS» con su estado.
+3. Banners: la lista sale en orden de nivel y avisa de los que están «Tapados por…»; cerrar uno en el panel del tenant enseña el siguiente.
+4. Correos enviados: un correo reenviado sale con su remitente y su insignia «Reenvío»; el filtro «Marcó spam» funciona.
+5. Que el worker arrancó con la versión nueva (Sistema y colas → latido del worker) antes del día 2 del mes (resumen de novedades).
+
+**Decisiones del dueño** (2026-12-06): un anuncio por tenant aunque el email se repita; el correo directo a una cuenta sin activar no sale por defecto; los banners generales no llegan a los dados de baja y «Al día» va aparte de «pago pendiente». Quitar los bloqueos también en Brevo va en la PR de mejoras.

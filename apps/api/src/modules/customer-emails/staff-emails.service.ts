@@ -14,6 +14,11 @@ import {
 import { Queue } from 'bullmq';
 
 import { customerVisibilityFacilities } from '../../common/customer-scope';
+import {
+  optInPlatformNews,
+  optOutPlatformNews,
+  platformNewsOptOutOf,
+} from '../../common/marketing/platform-news-opt-out';
 import { AuditService } from '../auth/audit.service';
 import {
   DOMAIN_EVENTS,
@@ -48,6 +53,12 @@ interface StaffMessage {
   facilityIds?: string[];
   /** Solo para estos roles (p. ej. lo que gestiona solo el propietario). */
   roles?: string[];
+  /**
+   * Inquilino o contacto que nombra el aviso: queda en el historial de
+   * correos para vaciarlo si se le anonimiza.
+   */
+  customerId?: string | null;
+  leadId?: string | null;
 }
 
 /**
@@ -136,6 +147,7 @@ export class StaffEmailsService {
         path: '/leads',
         cta: 'Ver contactos',
         facilityId: lead.preferredFacilityId,
+        leadId: p.entityId,
       });
     });
   }
@@ -159,6 +171,7 @@ export class StaffEmailsService {
         path: `/contracts/${c.id}`,
         cta: 'Ver el contrato',
         facilityId: c.unit.facilityId,
+        customerId: c.customerId,
       });
     });
   }
@@ -214,6 +227,7 @@ export class StaffEmailsService {
         path: `/contracts/${c.id}`,
         cta: 'Ver el contrato',
         facilityId: c.unit.facilityId,
+        customerId: c.customerId,
       });
     });
   }
@@ -227,6 +241,7 @@ export class StaffEmailsService {
           title: true,
           description: true,
           reportedByUserId: true,
+          customerId: true,
           customer: {
             select: {
               firstName: true,
@@ -253,6 +268,7 @@ export class StaffEmailsService {
         path: '/incidents',
         cta: 'Ver incidencias',
         facilityId: inc.facilityId,
+        customerId: inc.customerId,
       });
     });
   }
@@ -281,6 +297,7 @@ export class StaffEmailsService {
         cta: 'Leer y responder',
         facilityId: null,
         facilityIds: await customerVisibilityFacilities(this.admin, p.tenantId, p.customerId),
+        customerId: p.customerId,
       });
     });
   }
@@ -311,13 +328,23 @@ export class StaffEmailsService {
     const [user, settings] = await Promise.all([
       this.admin.user.findFirst({
         where: { id: userId, tenantId },
-        select: { role: true, emailNoticePrefs: true },
+        select: { role: true, email: true, emailNoticePrefs: true },
       }),
       this.getSettings(tenantId),
     ]);
+    // El resumen mensual va con la baja única de las novedades y ofertas de
+    // TrasterOS, por dirección (no con una preferencia del usuario).
+    const optOut = user ? await platformNewsOptOutOf(this.admin, user.email) : null;
+    const notices = resolveUserEmailNotices(user?.emailNoticePrefs, user?.role ?? 'readonly');
+    notices.product_updates_digest = !optOut;
     return {
-      notices: resolveUserEmailNotices(user?.emailNoticePrefs, user?.role ?? 'readonly'),
+      notices,
       disabledByTenant: STAFF_EMAIL_KINDS.filter((k) => !settings[k]),
+      platformNews: {
+        subscribed: !optOut,
+        optOut,
+        digestDisabledByTenant: !settings.product_updates_digest,
+      },
     };
   }
 
@@ -336,6 +363,7 @@ export class StaffEmailsService {
         : {};
     const next: Record<string, boolean> = { ...current };
     for (const k of STAFF_EMAIL_KINDS) {
+      if (k === 'product_updates_digest') continue;
       const v = input[k];
       if (typeof v === 'boolean') next[k] = v;
     }
@@ -343,6 +371,44 @@ export class StaffEmailsService {
       where: { id: userId },
       data: { emailNoticePrefs: next as Prisma.InputJsonValue },
     });
+    if (typeof input.product_updates_digest === 'boolean') {
+      return this.setMyPlatformNews(tenantId, userId, input.product_updates_digest);
+    }
+    return this.getMyNotices(tenantId, userId);
+  }
+
+  /**
+   * Baja (o alta) del usuario en las novedades y ofertas de TrasterOS: va por
+   * su dirección, así que vale para todas sus cuentas con ese email.
+   */
+  async setMyPlatformNews(
+    tenantId: string,
+    userId: string,
+    subscribed: boolean,
+  ): Promise<MyEmailNoticesDto> {
+    const user = await this.admin.user.findFirst({
+      where: { id: userId, tenantId },
+      select: { email: true },
+    });
+    if (user) {
+      const changed = subscribed
+        ? await optInPlatformNews(this.admin, user.email)
+        : await optOutPlatformNews(this.admin, {
+            email: user.email,
+            source: 'profile',
+            userId,
+          });
+      if (changed) {
+        await this.audit.write({
+          tenantId,
+          userId,
+          action: subscribed ? 'user.platform_news_opted_in' : 'user.platform_news_opted_out',
+          entityType: 'User',
+          entityId: userId,
+          changes: { channel: 'profile' },
+        });
+      }
+    }
     return this.getMyNotices(tenantId, userId);
   }
 
@@ -398,7 +464,16 @@ ${lines.map((l) => `<p style="font-size:15px;line-height:22px;margin:6px 0">${es
     await this.emailQueue.addBulk(
       to.map((address) => ({
         name: JOB_EMAIL_SEND,
-        data: { to: address, kind: 'staff_notice', subject: msg.subject, html, text },
+        data: {
+          to: address,
+          kind: 'staff_notice',
+          subject: msg.subject,
+          html,
+          text,
+          aboutTenantId: tenantId,
+          ...(msg.customerId ? { aboutCustomerId: msg.customerId } : {}),
+          ...(msg.leadId ? { aboutLeadId: msg.leadId } : {}),
+        },
       })),
     );
   }
@@ -415,6 +490,7 @@ ${lines.map((l) => `<p style="font-size:15px;line-height:22px;margin:6px 0">${es
         preOpening: true,
         preOpeningDateConfirmed: true,
         preOpeningStartedAt: true,
+        customerId: true,
         unit: { select: { code: true, facilityId: true, facility: { select: { name: true } } } },
         customer: {
           select: {

@@ -3,6 +3,10 @@ import { ConfigService } from '@nestjs/config';
 
 import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
 import {
+  optOutPlatformNews,
+  platformNewsOptOutOf,
+} from '../../common/marketing/platform-news-opt-out';
+import {
   maskEmail,
   parseUnsubscribeToken,
   unsubscribeKey,
@@ -31,6 +35,7 @@ export class UnsubscribeService {
       tenantName: target.tenantName,
       email: maskEmail(target.email),
       unsubscribed: target.unsubscribed,
+      audience: target.kind === 'u' ? 'platform' : 'tenant',
     };
   }
 
@@ -40,9 +45,12 @@ export class UnsubscribeService {
     if (!target.unsubscribed) {
       const now = new Date();
       if (target.kind === 'u') {
-        await this.admin.user.update({
-          where: { id: target.id },
-          data: { platformNewsOptOutAt: now },
+        // Baja única de las novedades y ofertas de TrasterOS, por dirección:
+        // vale para todas las cuentas con ese email y para el resumen mensual.
+        await optOutPlatformNews(this.admin, {
+          email: target.email,
+          source: 'unsubscribe_link',
+          userId: target.id,
         });
       } else {
         // La baja va por email: la ficha del enlace y las demás con esa dirección.
@@ -78,7 +86,12 @@ export class UnsubscribeService {
         .catch(() => undefined);
       this.logger.log(`[unsubscribe] ${target.kind}:${target.id} tenant=${target.tenantId}`);
     }
-    return { tenantName: target.tenantName, email: maskEmail(target.email), unsubscribed: true };
+    return {
+      tenantName: target.tenantName,
+      email: maskEmail(target.email),
+      unsubscribed: true,
+      audience: target.kind === 'u' ? 'platform' : 'tenant',
+    };
   }
 
   private async resolve(token: string): Promise<{
@@ -102,7 +115,7 @@ export class UnsubscribeService {
       // Usuario del equipo de un tenant: baja de los anuncios comerciales de TrasterOS.
       const u = await this.admin.user.findFirst({
         where: { id: parsed.id },
-        select: { tenantId: true, email: true, platformNewsOptOutAt: true },
+        select: { tenantId: true, email: true },
       });
       if (!u?.email) throw notFound;
       return {
@@ -111,7 +124,7 @@ export class UnsubscribeService {
         tenantId: u.tenantId,
         tenantName: 'TrasterOS',
         email: u.email,
-        unsubscribed: !!u.platformNewsOptOutAt,
+        unsubscribed: !!(await platformNewsOptOutOf(this.admin, u.email)),
       };
     }
     if (parsed.kind === 'c') {

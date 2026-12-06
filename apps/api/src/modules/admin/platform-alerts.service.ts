@@ -134,6 +134,8 @@ export class PlatformAlertsService {
         const res = await this.email.sendRendered({
           to,
           kind: 'admin_alert',
+          // Avisos al administrador: no se atribuyen al tenant del destinatario.
+          aboutTenantId: null,
           subject: args.subject,
           html: args.html,
           text: args.text,

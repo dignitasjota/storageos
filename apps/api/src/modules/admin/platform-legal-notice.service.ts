@@ -63,6 +63,7 @@ export class PlatformLegalNoticeService {
           data: {
             to: r.email,
             kind: 'admin_message',
+            aboutTenantId: r.tenantId,
             subject,
             html: mail.html,
             text: mail.text,

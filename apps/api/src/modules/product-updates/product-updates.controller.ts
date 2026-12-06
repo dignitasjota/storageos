@@ -8,6 +8,7 @@ import {
   Param,
   ParseUUIDPipe,
   BadRequestException,
+  ForbiddenException,
   Post,
   Put,
   Query,
@@ -15,7 +16,7 @@ import {
 } from '@nestjs/common';
 import {
   ProductUpdateCategoryEnum,
-  RequestPlatformLogoUploadSchema,
+  RequestProductUpdateImageUploadSchema,
   SetProductUpdateReactionSchema,
   UpsertProductUpdateSchema,
   type AdminProductUpdateDto,
@@ -28,6 +29,7 @@ import { createZodDto } from 'nestjs-zod';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Public } from '../../common/decorators/public.decorator';
 import { parsePageRequest } from '../../common/pagination';
+import { AdminAudit } from '../admin/admin-audit.decorator';
 import { AdminGuard } from '../admin/admin.guard';
 import {
   type AuthenticatedSuperAdmin,
@@ -41,7 +43,7 @@ import { ProductUpdatesService, type ProductUpdatesPageDto } from './product-upd
 import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 
 class UpsertProductUpdateDto extends createZodDto(UpsertProductUpdateSchema) {}
-class ImageUploadDto extends createZodDto(RequestPlatformLogoUploadSchema) {}
+class ImageUploadDto extends createZodDto(RequestProductUpdateImageUploadSchema) {}
 class SetReactionDto extends createZodDto(SetProductUpdateReactionSchema) {}
 
 /** Novedades vistas por cualquier usuario del tenant (sin permiso especial). */
@@ -100,7 +102,27 @@ export class ProductUpdatesController {
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() body: SetReactionDto,
   ): Promise<{ value: ProductUpdateReaction | null }> {
+    // La respuesta es de la persona: el soporte que entra en su nombre no la
+    // da por ella (ni cuenta en el recuento del panel admin).
+    if (user.impersonation) {
+      throw new ForbiddenException({
+        code: 'not_allowed_while_impersonating',
+        message: 'En una sesión de soporte no se guarda la respuesta del usuario.',
+      });
+    }
     return this.service.setReaction(user.tenantId, user.sub, id, body.value);
+  }
+
+  /** El usuario ha cerrado el aviso de la destacada: no se le vuelve a enseñar. */
+  @Post(':id/highlight-seen')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async highlightSeen(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<void> {
+    // Igual que «visto»: el soporte no lo gasta por la persona suplantada.
+    if (user.impersonation) return;
+    await this.service.markHighlightSeen(user.tenantId, user.sub, id);
   }
 
   @Post('seen')
@@ -141,6 +163,7 @@ export class AdminProductUpdatesController {
    */
   @Post('digest/send')
   @RequireSuperadmin()
+  @AdminAudit('admin.product_update.digest_sent', undefined, { result: true })
   @HttpCode(HttpStatus.OK)
   sendDigest(): Promise<ProductUpdatesDigestResultDto> {
     return this.digest.sendMonthly();
@@ -148,6 +171,7 @@ export class AdminProductUpdatesController {
 
   @Post()
   @RequireSuperadmin()
+  @AdminAudit('admin.product_update.created', 'ProductUpdate')
   create(
     @Body() body: UpsertProductUpdateDto,
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
@@ -157,6 +181,7 @@ export class AdminProductUpdatesController {
 
   @Put(':id')
   @RequireSuperadmin()
+  @AdminAudit('admin.product_update.updated', 'ProductUpdate')
   update(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() body: UpsertProductUpdateDto,
@@ -166,6 +191,7 @@ export class AdminProductUpdatesController {
 
   @Delete(':id')
   @RequireSuperadmin()
+  @AdminAudit('admin.product_update.deleted', 'ProductUpdate')
   @HttpCode(HttpStatus.NO_CONTENT)
   async remove(@Param('id', new ParseUUIDPipe()) id: string): Promise<void> {
     await this.service.remove(id);

@@ -150,7 +150,10 @@ describe('Comunicación del panel admin: arreglos (e2e)', () => {
     const b = await registerVerifiedUser(app, 'acrcomb');
     const c = await registerVerifiedUser(app, 'acrcomc');
     await db.tenant.update({ where: { id: c.tenantId }, data: { status: 'cancelled' } });
-    await db.user.update({ where: { id: b.userId }, data: { platformNewsOptOutAt: new Date() } });
+    // La baja de las novedades y ofertas va por dirección.
+    await db.platformNewsOptOut.create({
+      data: { email: b.email.toLowerCase(), source: 'profile' },
+    });
 
     const res = await request(app.getHttpServer())
       .post('/admin/announcements')
@@ -185,8 +188,10 @@ describe('Comunicación del panel admin: arreglos (e2e)', () => {
       .expect(200);
     expect(info.body.tenantName).toBe('TrasterOS');
     await request(app.getHttpServer()).post(`/public/unsubscribe/${unsubToken}`).expect(200);
-    const user = await db.user.findUniqueOrThrow({ where: { id: a.userId } });
-    expect(user.platformNewsOptOutAt).not.toBeNull();
+    const optOut = await db.platformNewsOptOut.findUniqueOrThrow({
+      where: { email: a.email.toLowerCase() },
+    });
+    expect(optOut.source).toBe('unsubscribe_link');
 
     // La auditoría dice que fue una selección.
     const log = await db.superAdminAuditLog.findFirstOrThrow({

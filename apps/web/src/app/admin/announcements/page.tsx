@@ -3,8 +3,10 @@
 import {
   ADMIN_MESSAGE_VARIABLES,
   PLATFORM_ANNOUNCEMENT_STATUS_LABELS,
+  type AnnouncementPreviewDto,
   type AnnouncementSegment,
   type PlatformAnnouncementDto,
+  type PlatformAnnouncementStatus,
 } from '@storageos/shared';
 import {
   CalendarClock,
@@ -13,14 +15,17 @@ import {
   Mail,
   Pencil,
   RotateCw,
+  Search,
+  Undo2,
   Send,
   Trash2,
   X,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { AdminError } from '@/components/admin/admin-error';
 import { EmailPreviewFrame } from '@/components/admin/comms/email-preview-frame';
 import { cleanSegment, SegmentBuilder } from '@/components/admin/comms/segment-builder';
 import { useConfirm } from '@/components/confirm-provider';
@@ -30,6 +35,13 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import {
@@ -39,7 +51,7 @@ import {
 } from '@/lib/admin/comms-hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
-import { formatDateTime } from '@/lib/format';
+import { formatDateTime, plural } from '@/lib/format';
 
 interface Draft {
   id?: string;
@@ -47,6 +59,9 @@ interface Draft {
   body: string;
   segment: AnnouncementSegment;
   commercial: boolean;
+  status?: PlatformAnnouncementStatus;
+  scheduledFor?: string | null;
+  lastError?: string | null;
 }
 
 const EMPTY: Draft = { subject: '', body: '', segment: { audience: 'active' }, commercial: false };
@@ -59,7 +74,11 @@ const STATUS_VARIANT: Record<string, 'default' | 'secondary' | 'outline' | 'dest
   cancelled: 'outline',
 };
 
-const FOOTER = '¿Dudas? Escríbenos desde Soporte en tu panel: https://trasteros.pro/support';
+/** El pie real lleva la dirección del panel; en la vista previa, la de este navegador. */
+function previewFooter(): string {
+  const origin = typeof window === 'undefined' ? '' : window.location.origin;
+  return `¿Dudas? Escríbenos desde Soporte en tu panel: ${origin}/support`;
+}
 
 function errorMessage(err: unknown): string {
   return err instanceof ApiError ? err.body.message : 'No se pudo completar.';
@@ -102,6 +121,9 @@ export default function AdminAnnouncementsPage() {
                 body: a.body,
                 segment: a.segment,
                 commercial: a.commercial,
+                status: a.status,
+                scheduledFor: a.scheduledFor,
+                lastError: a.lastError,
               });
               setTab('new');
             }}
@@ -127,7 +149,16 @@ function Editor({
   const action = useAnnouncementAction();
   const [scheduleAt, setScheduleAt] = useState<string | null>(null);
   const [showSchedule, setShowSchedule] = useState(false);
-  const valid = draft.subject.trim().length >= 3 && draft.body.trim().length > 0;
+  const [count, setCount] = useState<AnnouncementPreviewDto | null>(null);
+  const [footer, setFooter] = useState('');
+  useEffect(() => setFooter(previewFooter()), []);
+  const valid =
+    draft.subject.trim().length >= 3 &&
+    !/[\r\n]/.test(draft.subject) &&
+    draft.body.trim().length > 0;
+  const scheduled = draft.status === 'scheduled' && !!draft.scheduledFor;
+  // Sabido el recuento, sin nadie a quien enviarlo no se deja enviar.
+  const nobody = count !== null && count.recipients === 0;
 
   const insert = (snippet: string) => onChange({ ...draft, body: `${draft.body}${snippet}` });
 
@@ -141,14 +172,46 @@ function Editor({
         commercial: draft.commercial,
       },
     });
-    onChange({ ...draft, id: saved.id });
+    onChange({
+      ...draft,
+      id: saved.id,
+      status: saved.status,
+      scheduledFor: saved.scheduledFor,
+      lastError: saved.lastError,
+    });
     return saved.id;
   }
 
   async function onSaveDraft() {
     try {
       await persist();
-      toast.success('Borrador guardado.');
+      // Un programado sigue programado: se dice cuándo sale.
+      toast.success(
+        scheduled && draft.scheduledFor
+          ? `Cambios guardados; saldrá el ${formatDateTime(draft.scheduledFor)}.`
+          : 'Borrador guardado.',
+      );
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }
+
+  async function onUnschedule() {
+    if (!draft.id) return;
+    const ok = await confirm({
+      title: '¿Pasar a borrador?',
+      description:
+        'Deja de estar programado y no sale hasta que lo envíes o lo programes otra vez.',
+    });
+    if (!ok) return;
+    try {
+      await persist();
+      const res = (await action.mutateAsync({
+        id: draft.id,
+        action: 'unschedule',
+      })) as PlatformAnnouncementDto | null;
+      onChange({ ...draft, status: res?.status ?? 'draft', scheduledFor: null });
+      toast.success('Ahora es un borrador: no se enviará.');
     } catch (err) {
       toast.error(errorMessage(err));
     }
@@ -159,7 +222,11 @@ function Editor({
       title: scheduledFor
         ? `¿Programar el anuncio para el ${formatDateTime(scheduledFor)}?`
         : '¿Enviar el anuncio ahora?',
-      description: 'Lo recibirán los propietarios del público que has elegido.',
+      description: count
+        ? `Lo recibirán ${plural(count.recipients, 'persona', 'personas')} de ${plural(count.tenants, 'tenant', 'tenants')}${
+            scheduledFor ? ' (el público se calcula de nuevo al salir)' : ''
+          }.`
+        : 'Lo recibirán los propietarios del público que has elegido.',
     });
     if (!ok) return;
     try {
@@ -178,7 +245,29 @@ function Editor({
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
-      <div className="space-y-4">
+      <div className="min-w-0 space-y-4">
+        {scheduled && draft.scheduledFor && (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-sky-300 bg-sky-50 px-3 py-2 text-sm text-sky-900 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-200">
+            <CalendarClock className="size-4 shrink-0" aria-hidden />
+            <span className="min-w-0 flex-1">
+              Programado para el {formatDateTime(draft.scheduledFor)}. Los cambios que guardes salen
+              a esa hora.
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!canEdit || action.isPending}
+              onClick={() => void onUnschedule()}
+            >
+              <Undo2 className="mr-1 size-3.5" /> Pasar a borrador
+            </Button>
+          </div>
+        )}
+        {draft.lastError && (
+          <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+            No salió: {draft.lastError}
+          </p>
+        )}
         <Card>
           <CardHeader>
             <CardTitle className="text-base">A quién</CardTitle>
@@ -188,6 +277,7 @@ function Editor({
               value={draft.segment}
               onChange={(segment) => onChange({ ...draft, segment })}
               commercial={draft.commercial}
+              onCount={setCount}
             />
           </CardContent>
         </Card>
@@ -202,7 +292,9 @@ function Editor({
                 id="ann-subject"
                 value={draft.subject}
                 maxLength={200}
-                onChange={(e) => onChange({ ...draft, subject: e.target.value })}
+                onChange={(e) =>
+                  onChange({ ...draft, subject: e.target.value.replace(/[\r\n]+/g, ' ') })
+                }
               />
             </div>
             <div className="space-y-1.5">
@@ -273,22 +365,28 @@ function Editor({
             disabled={!valid || !canEdit || save.isPending}
             onClick={() => void onSaveDraft()}
           >
-            Guardar borrador
+            {scheduled ? 'Guardar cambios' : 'Guardar borrador'}
           </Button>
           <Button
             variant="outline"
             disabled={!valid || !canEdit}
             onClick={() => setShowSchedule((v) => !v)}
           >
-            <CalendarClock className="mr-1.5 size-4" /> Programar
+            <CalendarClock className="mr-1.5 size-4" />{' '}
+            {scheduled ? 'Cambiar la hora' : 'Programar'}
           </Button>
           <Button
-            disabled={!valid || !canEdit || action.isPending}
+            disabled={!valid || !canEdit || action.isPending || nobody}
             onClick={() => void onSend(null)}
           >
             <Send className="mr-1.5 size-4" /> Enviar ahora
           </Button>
         </div>
+        {nobody && (
+          <p className="text-xs text-amber-700 dark:text-amber-300">
+            Nadie de este público lo recibiría: cambia los filtros.
+          </p>
+        )}
         {showSchedule && (
           <div className="flex flex-wrap items-center gap-2 rounded-md border p-3">
             <DateTimeSelect value={scheduleAt} onChange={setScheduleAt} />
@@ -302,21 +400,57 @@ function Editor({
           </div>
         )}
       </div>
-      <div className="space-y-2">
+      <div className="min-w-0 space-y-2">
         <Label>Vista previa (con un tenant de ejemplo)</Label>
         <EmailPreviewFrame
           subject={draft.subject}
           body={draft.body}
           commercial={draft.commercial}
-          footer={FOOTER}
+          footer={footer}
         />
       </div>
     </div>
   );
 }
 
+const STATUS_FILTERS = [
+  { value: 'all', label: 'Todos' },
+  { value: 'draft', label: 'Borradores' },
+  { value: 'scheduled', label: 'Programados' },
+  { value: 'sending', label: 'Enviando' },
+  { value: 'sent', label: 'Enviados' },
+  { value: 'cancelled', label: 'Cancelados' },
+] as const;
+
+/** Cifras de un anuncio enviado, por persona. */
+function sentSummary(a: PlatformAnnouncementDto): string {
+  const parts = [
+    plural(a.tenantsCount, 'tenant', 'tenants'),
+    plural(a.recipientsCount, 'correo', 'correos'),
+  ];
+  if (a.pending) parts.push(`${a.pending} en cola`);
+  parts.push(plural(a.delivered, 'entregado', 'entregados'));
+  if (a.bounced) parts.push(plural(a.bounced, 'rebotado', 'rebotados'));
+  if (a.failed) parts.push(plural(a.failed, 'fallido', 'fallidos'));
+  if (a.blocked) parts.push(`${a.blocked} con la dirección bloqueada`);
+  if (a.complained)
+    parts.push(`${a.complained} lo ${a.complained === 1 ? 'marcó' : 'marcaron'} como spam`);
+  if (a.optedOutCount) parts.push(`${a.optedOutCount} de baja`);
+  return parts.join(' · ');
+}
+
 function History({ onEdit }: { onEdit: (a: PlatformAnnouncementDto) => void }) {
-  const history = useAnnouncementsHistory();
+  const [search, setSearch] = useState('');
+  const [debounced, setDebounced] = useState('');
+  const [status, setStatus] = useState<string>('all');
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(search), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+  const history = useAnnouncementsHistory({
+    search: debounced,
+    ...(status !== 'all' ? { status } : {}),
+  });
   const action = useAnnouncementAction();
   const confirm = useConfirm();
   const canEdit = useIsSuperadmin();
@@ -328,12 +462,13 @@ function History({ onEdit }: { onEdit: (a: PlatformAnnouncementDto) => void }) {
     if (
       act === 'resend-missing' &&
       !(await confirm({
-        title: '¿Reenviar a quien no lo recibió?',
+        title: `¿Reenviar a ${plural(a.failed, 'persona', 'personas')}?`,
         description:
-          'Se envía de nuevo a los correos que fallaron y a los nuevos propietarios del público.',
+          'Solo a quienes no les llegó porque el envío falló. A quien ya lo recibió, se dio de baja o tiene la dirección bloqueada no se le vuelve a enviar.',
       }))
     )
       return;
+    if (act === 'cancel' && !(await confirm({ title: '¿Cancelar el envío programado?' }))) return;
     if (act === 'delete' && !(await confirm({ title: '¿Borrar este anuncio?' }))) return;
     try {
       const res = await action.mutateAsync({ id: a.id, action: act });
@@ -341,8 +476,8 @@ function History({ onEdit }: { onEdit: (a: PlatformAnnouncementDto) => void }) {
         const r = (res ?? { recipients: 0 }) as { recipients: number };
         toast.success(
           r.recipients
-            ? `Reenviado a ${r.recipients} destinatario(s).`
-            : 'Todos lo recibieron: nada que reenviar.',
+            ? `Reenviado a ${plural(r.recipients, 'persona', 'personas')}.`
+            : 'No queda nadie a quien reenviarlo.',
         );
       } else if (act === 'duplicate') {
         toast.success('Copia creada como borrador.');
@@ -352,93 +487,146 @@ function History({ onEdit }: { onEdit: (a: PlatformAnnouncementDto) => void }) {
     }
   }
 
-  if (history.isLoading) {
-    return (
-      <div className="flex h-40 items-center justify-center">
-        <Loader2 className="size-6 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
-  const rows = history.data ?? [];
-  if (rows.length === 0) {
-    return (
-      <p className="rounded-md border bg-card px-4 py-12 text-center text-sm text-muted-foreground">
-        Aún no hay anuncios.
-      </p>
-    );
-  }
+  const rows = history.data?.pages.flatMap((p) => p.items) ?? [];
+  const filtered = !!debounced.trim() || status !== 'all';
+
   return (
-    <ul className="divide-y rounded-md border bg-card">
-      {rows.map((a) => (
-        <li key={a.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="truncate font-medium">{a.subject}</span>
-              <Badge variant={STATUS_VARIANT[a.status] ?? 'outline'}>
-                {PLATFORM_ANNOUNCEMENT_STATUS_LABELS[a.status]}
-              </Badge>
-              {a.commercial && <Badge variant="outline">Comercial</Badge>}
-            </div>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {a.status === 'scheduled' && a.scheduledFor
-                ? `Se enviará el ${formatDateTime(a.scheduledFor)}`
-                : a.sentAt
-                  ? `Enviado el ${formatDateTime(a.sentAt)}`
-                  : `Creado el ${formatDateTime(a.createdAt)}`}
-              {a.createdByName ? ` · ${a.createdByName}` : ''}
-            </p>
-            {a.status === 'sent' && (
-              <p className="mt-1 text-xs">
-                {a.tenantsCount} tenant(s) · {a.recipientsCount} correo(s) · {a.delivered}{' '}
-                entregado(s)
-                {a.bounced ? ` · ${a.bounced} rebotado(s)` : ''}
-                {a.failed ? ` · ${a.failed} fallido(s)` : ''}
-                {a.optedOutCount ? ` · ${a.optedOutCount} de baja` : ''}
-              </p>
-            )}
-          </div>
-          <div className="flex flex-wrap gap-1">
-            {(a.status === 'draft' || a.status === 'scheduled') && canEdit && (
-              <Button size="sm" variant="outline" onClick={() => onEdit(a)}>
-                <Pencil className="mr-1 size-3.5" /> Editar
-              </Button>
-            )}
-            {a.status === 'scheduled' && canEdit && (
-              <Button size="sm" variant="outline" onClick={() => void run(a, 'cancel')}>
-                <X className="mr-1 size-3.5" /> Cancelar
-              </Button>
-            )}
-            {a.status === 'sent' && (
-              <Button size="sm" variant="outline" asChild>
-                <Link href={`/admin/email-log?announcementId=${a.id}`}>
-                  <Mail className="mr-1 size-3.5" /> Correos
-                </Link>
-              </Button>
-            )}
-            {a.status === 'sent' && canEdit && (
-              <Button size="sm" variant="outline" onClick={() => void run(a, 'resend-missing')}>
-                <RotateCw className="mr-1 size-3.5" /> Reenviar
-              </Button>
-            )}
-            {canEdit && (
-              <Button size="sm" variant="outline" onClick={() => void run(a, 'duplicate')}>
-                <Copy className="mr-1 size-3.5" /> Duplicar
-              </Button>
-            )}
-            {(a.status === 'draft' || a.status === 'cancelled') && canEdit && (
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label="Borrar"
-                title="Borrar"
-                onClick={() => void run(a, 'delete')}
-              >
-                <Trash2 className="size-4" />
-              </Button>
-            )}
-          </div>
-        </li>
-      ))}
-    </ul>
+    <div className="space-y-3">
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <div className="relative min-w-0 flex-1">
+          <Search
+            className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden
+          />
+          <Input
+            className="pl-8"
+            placeholder="Buscar por asunto"
+            aria-label="Buscar por asunto"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+        <Select value={status} onValueChange={setStatus}>
+          <SelectTrigger className="sm:w-44" aria-label="Estado">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {STATUS_FILTERS.map((f) => (
+              <SelectItem key={f.value} value={f.value}>
+                {f.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      {history.isLoading ? (
+        <div className="flex h-40 items-center justify-center">
+          <Loader2 className="size-6 animate-spin text-muted-foreground" />
+        </div>
+      ) : history.isError && rows.length === 0 ? (
+        <AdminError
+          message="No se pudo cargar el historial de anuncios."
+          onRetry={() => void history.refetch()}
+        />
+      ) : rows.length === 0 ? (
+        <p className="rounded-md border bg-card px-4 py-12 text-center text-sm text-muted-foreground">
+          {filtered ? 'Ningún anuncio con estos filtros.' : 'Aún no hay anuncios.'}
+        </p>
+      ) : (
+        <ul className="divide-y rounded-md border bg-card">
+          {rows.map((a) => (
+            <li key={a.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="min-w-0 truncate font-medium">{a.subject}</span>
+                  <Badge variant={STATUS_VARIANT[a.status] ?? 'outline'}>
+                    {PLATFORM_ANNOUNCEMENT_STATUS_LABELS[a.status]}
+                  </Badge>
+                  {a.commercial && <Badge variant="outline">Comercial</Badge>}
+                </div>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {a.status === 'scheduled' && a.scheduledFor
+                    ? `Se enviará el ${formatDateTime(a.scheduledFor)}`
+                    : a.sentAt
+                      ? `Enviado el ${formatDateTime(a.sentAt)}`
+                      : `Creado el ${formatDateTime(a.createdAt)}`}
+                  {a.status === 'scheduled' && a.scheduledByName
+                    ? ` · programado por ${a.scheduledByName}`
+                    : a.createdByName
+                      ? ` · ${a.createdByName}`
+                      : ''}
+                </p>
+                {a.status === 'sent' && <p className="mt-1 text-xs">{sentSummary(a)}</p>}
+                {a.status === 'sending' && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Enviándose. Si el proceso se corta, se reanuda solo en unos minutos sin repetir
+                    a nadie.
+                  </p>
+                )}
+                {a.lastError && (
+                  <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                    No salió: {a.lastError}
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {(a.status === 'draft' || a.status === 'scheduled') && canEdit && (
+                  <Button size="sm" variant="outline" onClick={() => onEdit(a)}>
+                    <Pencil className="mr-1 size-3.5" /> Editar
+                  </Button>
+                )}
+                {a.status === 'scheduled' && canEdit && (
+                  <Button size="sm" variant="outline" onClick={() => void run(a, 'cancel')}>
+                    <X className="mr-1 size-3.5" /> Cancelar
+                  </Button>
+                )}
+                {a.status === 'sent' && (
+                  <Button size="sm" variant="outline" asChild>
+                    <Link href={`/admin/email-log?announcementId=${a.id}`}>
+                      <Mail className="mr-1 size-3.5" /> Correos
+                    </Link>
+                  </Button>
+                )}
+                {a.status === 'sent' && a.tracked && a.failed > 0 && a.pending === 0 && canEdit && (
+                  <Button size="sm" variant="outline" onClick={() => void run(a, 'resend-missing')}>
+                    <RotateCw className="mr-1 size-3.5" /> Reenviar a los fallidos
+                  </Button>
+                )}
+                {canEdit && (
+                  <Button size="sm" variant="outline" onClick={() => void run(a, 'duplicate')}>
+                    <Copy className="mr-1 size-3.5" /> Duplicar
+                  </Button>
+                )}
+                {(a.status === 'draft' || a.status === 'cancelled') && canEdit && (
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label="Borrar"
+                    title="Borrar"
+                    onClick={() => void run(a, 'delete')}
+                  >
+                    <Trash2 className="size-4" />
+                  </Button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {history.hasNextPage && (
+        <div className="flex justify-center">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={history.isFetchingNextPage}
+            onClick={() => void history.fetchNextPage()}
+          >
+            {history.isFetchingNextPage && <Loader2 className="mr-1.5 size-4 animate-spin" />}
+            Cargar más
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }

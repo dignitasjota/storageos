@@ -62,7 +62,7 @@ export function adminMessageHtml(markdown: string): string {
   const flushList = () => {
     if (list.length > 0) {
       blocks.push(
-        `<ul style="margin:0 0 14px;padding-left:20px">${list.map((i) => `<li style="margin:0 0 4px">${inline(i)}</li>`).join('')}</ul>`,
+        `<ul style="margin:0 0 14px;padding-left:20px;list-style:disc">${list.map((i) => `<li style="margin:0 0 4px">${inline(i)}</li>`).join('')}</ul>`,
       );
       list = [];
     }
@@ -105,13 +105,20 @@ export function adminMessageHtml(markdown: string): string {
 
 /** El cuerpo en Markdown sencillo → texto plano (sin marcas). */
 export function adminMessageText(markdown: string): string {
-  return markdown
-    .replace(/\r\n/g, '\n')
-    .replace(/^\s*\[\[\s*boton\s*:\s*([^|\]]+?)\s*\|\s*(\S+?)\s*\]\]\s*$/gim, '$1: $2')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '$1 ($2)')
-    .replace(/^#{1,3}\s+/gm, '')
-    .replace(/^\s*\*\s+/gm, '- ');
+  return (
+    markdown
+      .replace(/\r\n/g, '\n')
+      // Solo espacios de la propia línea: no se come las líneas en blanco de
+      // alrededor ni pega un botón con el siguiente.
+      .replace(
+        /^[ \t]*\[\[[ \t]*boton[ \t]*:[ \t]*([^|\]\n]+?)[ \t]*\|[ \t]*(\S+?)[ \t]*\]\][ \t]*$/gim,
+        '$1: $2',
+      )
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '$1 ($2)')
+      .replace(/^#{1,3}\s+/gm, '')
+      .replace(/^\s*\*\s+/gm, '- ')
+  );
 }
 
 /** Cabecera y pie de TrasterOS alrededor de un contenido ya en HTML. */

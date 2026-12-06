@@ -18,6 +18,7 @@ import { Queue } from 'bullmq';
 
 import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
+import { platformNewsOptOutsFor } from '../../common/marketing/platform-news-opt-out';
 import { platformUnsubscribeFooter } from '../../common/marketing/platform-unsubscribe';
 import { unsubscribeKey } from '../../common/marketing/unsubscribe-token';
 import { withWildcardSubdomains } from '../../common/platform-subdomains';
@@ -767,6 +768,7 @@ export class TenantLifecycleEmailsService {
           data: {
             to: r.email,
             kind: lifecycleKind(type),
+            aboutTenantId: tenantId,
             subject,
             html: `${html}<p style="font-family:system-ui,-apple-system,sans-serif;font-size:12px;color:#64748b;margin-top:24px">${unsub.footerHtml}</p>`,
             text: `${body}\n\n—\n${unsub.footerText}`,
@@ -798,15 +800,19 @@ export class TenantLifecycleEmailsService {
         role: 'owner',
         isActive: true,
         emailVerifiedAt: { not: null },
-        platformNewsOptOutAt: null,
       },
       select: { id: true, email: true },
       orderBy: { createdAt: 'asc' },
     });
+    // La baja de las novedades y ofertas va por dirección.
+    const optOuts = await platformNewsOptOutsFor(
+      this.admin,
+      owners.map((o) => o.email),
+    );
     const seen = new Set<string>();
     return owners.flatMap((o) => {
-      const email = o.email.toLowerCase();
-      if (seen.has(email)) return [];
+      const email = o.email.trim().toLowerCase();
+      if (seen.has(email) || optOuts.has(email)) return [];
       seen.add(email);
       return [{ userId: o.id, email }];
     });
@@ -1259,6 +1265,7 @@ export class TenantLifecycleEmailsService {
         data: {
           to,
           kind: lifecycleKind(type),
+          aboutTenantId: tenantId,
           subject: tmpl.subject,
           html: tmpl.html,
           text: tmpl.text,
@@ -1370,14 +1377,14 @@ export class TenantLifecycleEmailsService {
 }
 
 /** Correo de la plataforma de cada aviso del ciclo de vida (remitente y `{tipo}`). */
-function lifecycleKind(
+export function lifecycleKind(
   type: string,
-): 'welcome' | 'trial_ending' | 'payment_pending' | 'admin_message' {
-  if (type.startsWith('addon_offer') || type.startsWith('quote_offer')) return 'admin_message';
+): 'welcome' | 'trial_ending' | 'payment_pending' | 'proposal' | 'plan_notice' {
+  if (type.startsWith('addon_offer') || type.startsWith('quote_offer')) return 'proposal';
   if (type.startsWith('activation_')) return 'welcome';
   if (type === 'welcome') return 'welcome';
   if (type === 'past_due' || type.startsWith('past_due:')) return 'payment_pending';
   if (type.startsWith('suspension_')) return 'payment_pending';
-  if (type.startsWith('feature_trial')) return 'trial_ending';
+  if (type.startsWith('feature_trial') || type.startsWith('free_plan')) return 'plan_notice';
   return 'trial_ending';
 }

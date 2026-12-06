@@ -35,6 +35,8 @@ const STALE_INVITATION_DAYS = 90;
 
 /** Días que se guardan las conversaciones del chat de la web. */
 const WEB_CHAT_RETENTION_DAYS = 90;
+/** Notificaciones del panel del super admin (decisión del dueño, 2026-12-05). */
+const SUPER_ADMIN_NOTIFICATIONS_RETENTION_DAYS = 180;
 
 /** Días que se guarda la IP de quien escribe por el formulario de contacto. */
 const CONTACT_IP_DAYS = 90;
@@ -286,6 +288,20 @@ export class DataRetentionService {
   }
 
   /**
+   * Notificaciones del super admin de más de 180 días: llevan nombres de
+   * contactos y negocios, y los avisos que se repiten se deduplican con ventanas
+   * de 30 días como mucho (sus lecturas se borran en cascada).
+   */
+  private async cleanupSuperAdminNotifications(cutoff: (days: number) => Date): Promise<void> {
+    const { count } = await this.admin.superAdminNotification.deleteMany({
+      where: { createdAt: { lt: cutoff(SUPER_ADMIN_NOTIFICATIONS_RETENTION_DAYS) } },
+    });
+    if (count > 0) {
+      this.logger.log(`data-retention: borradas ${count} notificaciones del super admin`);
+    }
+  }
+
+  /**
    * GA4 por el servidor (Measurement Protocol): los envíos se guardan 180 días
    * (para ver qué se mandó) y el identificador de GA4 de una reserva o un alta
    * solo hace falta hasta su primer pago o su verificación (90 días de sobra:
@@ -501,6 +517,7 @@ export class DataRetentionService {
 
     await this.files.deleteObjects('uploads', expiredMedia.map((m) => m.mediaKey!).filter(Boolean));
     await this.cleanupGa4Measurement(cutoff);
+    await this.cleanupSuperAdminNotifications(cutoff);
 
     const result = {
       auditLogs: auditLogs.count,

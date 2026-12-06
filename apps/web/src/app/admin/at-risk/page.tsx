@@ -372,8 +372,8 @@ function PlaybookForm({
       <DialogHeader>
         <DialogTitle>Playbook de retención · {target.row.name}</DialogTitle>
         <DialogDescription>
-          Crea un seguimiento para dentro de 3 días y envía este correo a sus propietarios. No se
-          repite en 14 días.
+          Crea un seguimiento para dentro de 3 días y envía este correo a sus propietarios, con su
+          enlace de baja (es comercial). No se repite en 14 días.
         </DialogDescription>
       </DialogHeader>
       <div className="space-y-3">
@@ -399,6 +399,12 @@ function PlaybookForm({
                   ? p.recipients.join(', ')
                   : 'nadie (no tiene a quién escribir)'}
               </p>
+              {p.optedOut?.length ? (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  No lo recibe{p.optedOut.length > 1 ? 'n' : ''} (de baja de las novedades y
+                  ofertas): {p.optedOut.join(', ')}
+                </p>
+              ) : null}
               <p className="mt-1 font-medium">{p.subject}</p>
               <p className="mt-2 whitespace-pre-line text-muted-foreground">{p.body}</p>
             </>

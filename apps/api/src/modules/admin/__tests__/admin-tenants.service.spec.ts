@@ -93,6 +93,9 @@ function buildService(opts: { tx: TxMock; tenantFindUnique: jest.Mock }): {
   const admin = {
     tenant: { findUnique: opts.tenantFindUnique },
     customer: { count: jest.fn().mockResolvedValue(3) },
+    // Correos del historial sin tenant que eran suyos: sin usuarios ni invitaciones.
+    user: { findMany: jest.fn().mockResolvedValue([]) },
+    invitation: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn().mockImplementation(async (cb: (tx: TxMock) => unknown) => cb(opts.tx)),
   } as unknown as PrismaAdminService;
   const audit = jest.fn().mockResolvedValue(undefined);

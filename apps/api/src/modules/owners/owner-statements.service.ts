@@ -19,8 +19,8 @@ import { addAmounts, subtractAmounts, toCents } from '../../common/money';
 import { ownerStatementKey, ownerStatementPdfUrl } from '../../common/owner-statement-token';
 import { escapeHtml, tenantEmailShell } from '../../common/tenant-email-layout';
 import { AuditService } from '../auth/audit.service';
+import { CommunicationsService } from '../communications/communications.service';
 import { PrismaService } from '../database/prisma.service';
-import { EmailService } from '../email/email.service';
 
 import { OwnersService } from './owners.service';
 
@@ -84,7 +84,7 @@ export class OwnerStatementsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly owners: OwnersService,
-    private readonly email: EmailService,
+    private readonly communications: CommunicationsService,
     private readonly audit: AuditService,
     private readonly config: ConfigService<Env, true>,
   ) {}
@@ -354,16 +354,19 @@ export class OwnerStatementsService {
         tenant.name,
         pdfUrl,
       );
-      await this.email.sendRendered({
-        to: owner.email,
+      // Por Comunicaciones del tenant: ahí ve si llegó o rebotó (el enlace
+      // firmado del PDF se guarda tapado).
+      await this.communications.sendImmediate({
         tenantId: args.tenantId,
+        channel: 'email',
+        recipient: owner.email,
         subject,
-        html: tenantEmailShell(
+        bodyHtml: tenantEmailShell(
           { name: tenant.name, logoUrl: tenant.portalLogoUrl, brandColor: tenant.portalBrandColor },
           html,
         ),
-        text,
-        tags: { type: 'owner_statement' },
+        bodyText: text,
+        source: 'owner.statement',
       });
       row = await this.prisma.withTenant(
         (tx) =>

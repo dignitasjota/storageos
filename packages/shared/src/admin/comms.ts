@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { PLATFORM_BANNER_AUDIENCE_STATES } from './banners';
+
 /**
  * Comunicación del panel admin con los tenants: anuncios con historial,
  * segmentos, banners, plantillas de los correos automáticos y encuestas NPS.
@@ -27,6 +29,11 @@ export const AnnouncementSegmentSchema = z.object({
   inactiveDays: z.number().int().min(1).max(365).optional(),
   minFacilities: z.number().int().min(0).max(1000).optional(),
   maxFacilities: z.number().int().min(0).max(1000).optional(),
+  /**
+   * Incluir las cuentas exentas en un anuncio comercial (por defecto no: solo
+   * reciben avisos de servicio). La cuenta de demostración nunca recibe nada.
+   */
+  includeExempt: z.boolean().optional(),
 });
 export type AnnouncementSegment = z.infer<typeof AnnouncementSegmentSchema>;
 
@@ -50,7 +57,12 @@ export const PLATFORM_ANNOUNCEMENT_STATUS_LABELS: Record<PlatformAnnouncementSta
 };
 
 export const SavePlatformAnnouncementSchema = z.object({
-  subject: z.string().trim().min(3).max(200),
+  subject: z
+    .string()
+    .trim()
+    .min(3)
+    .max(200)
+    .refine((v) => !/[\r\n]/.test(v), 'El asunto va en una sola línea'),
   body: z.string().trim().min(1).max(10_000),
   segment: AnnouncementSegmentSchema,
   commercial: z.boolean().default(false),
@@ -59,7 +71,8 @@ export type SavePlatformAnnouncementInput = z.infer<typeof SavePlatformAnnouncem
 
 /** Enviar ya (sin fecha) o programar. */
 export const SendPlatformAnnouncementSchema = z.object({
-  scheduledFor: z.string().datetime({ offset: true }).nullable().default(null),
+  /** Obligatorio: `null` = enviar ya (un cuerpo vacío no envía nada por error). */
+  scheduledFor: z.string().datetime({ offset: true }).nullable(),
 });
 export type SendPlatformAnnouncementInput = z.infer<typeof SendPlatformAnnouncementSchema>;
 
@@ -71,8 +84,11 @@ export type AnnouncementPreviewInput = z.infer<typeof AnnouncementPreviewSchema>
 
 export interface AnnouncementPreviewDto {
   tenants: number;
+  /** Correos que saldrán (sin los de baja ni las direcciones bloqueadas). */
   recipients: number;
   optedOut: number;
+  /** Direcciones bloqueadas por un rebote o una queja: no salen. */
+  blocked: number;
   /** Hasta 10 nombres de ejemplo. */
   sample: string[];
 }
@@ -89,13 +105,33 @@ export interface PlatformAnnouncementDto {
   tenantsCount: number;
   recipientsCount: number;
   optedOutCount: number;
-  /** Cuántos correos del anuncio han llegado, rebotado o fallado (del historial). */
+  /**
+   * Por destinatario (de los destinatarios guardados del anuncio; los anteriores
+   * al 2026-12-05 sin ellos salen del historial de correos): entregados según el
+   * aviso del proveedor, rebotados, fallidos (tras los reintentos), aún en la
+   * cola, enviados y no enviados por dirección bloqueada.
+   */
   delivered: number;
   bounced: number;
   failed: number;
+  pending: number;
+  sent: number;
+  blocked: number;
+  /** Lo marcaron como spam (aviso del proveedor; quedan de baja de las novedades y ofertas). */
+  complained: number;
+  /** Tiene destinatarios guardados: el reenvío va solo a sus fallidos. */
+  tracked: boolean;
+  /** Por qué no salió (un programado sin nadie a quien enviarlo, un envío a medias). */
+  lastError: string | null;
   createdByName: string | null;
+  scheduledByName: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PlatformAnnouncementPageDto {
+  items: PlatformAnnouncementDto[];
+  nextCursor: string | null;
 }
 
 /** Variables de los anuncios y los correos directos. */
@@ -104,13 +140,21 @@ export const ADMIN_MESSAGE_VARIABLES = [
   { key: '{nombre}', label: 'Nombre del destinatario' },
 ] as const;
 
-/** Sustituye `{empresa}` y `{nombre}` (sin nombre, «hola»). */
+/**
+ * Sustituye `{empresa}` y `{nombre}`. Sin nombre, la variable desaparece con el
+ * espacio de delante («Hola {nombre}:» → «Hola:», nunca «Hola ,»). Los valores
+ * se insertan tal cual (un `$` del nombre no es un patrón de reemplazo).
+ */
 export function fillAdminMessageVariables(
   text: string,
   vars: { empresa: string; nombre?: string | null },
 ): string {
   const nombre = vars.nombre?.trim().split(/\s+/)[0] ?? '';
-  return text.replace(/\{empresa\}/g, vars.empresa).replace(/\{nombre\}/g, nombre);
+  const out = text.replace(/\{empresa\}/g, () => vars.empresa);
+  if (nombre) return out.replace(/\{nombre\}/g, () => nombre);
+  return out
+    .replace(/(^|\n)[ \t]*\{nombre\}[ \t]*[,:;]?[ \t]*/g, '$1')
+    .replace(/[ \t]*\{nombre\}/g, '');
 }
 
 // ── Banners ─────────────────────────────────────────────────────────────────
@@ -135,13 +179,16 @@ export const UpsertPlatformBannerSchema = z
       .default(null),
     linkLabel: z.string().trim().max(40).nullable().default(null),
     plans: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
+    /** Situación del tenant (vacío = todos salvo los dados de baja). */
     statuses: z
-      .array(z.enum(['active', 'trial', 'suspended']))
-      .max(3)
+      .array(z.enum(PLATFORM_BANNER_AUDIENCE_STATES))
+      .max(PLATFORM_BANNER_AUDIENCE_STATES.length)
       .default([]),
     priority: z.number().int().min(0).max(100).default(0),
+    /** Volver a enseñarlo a quien ya lo cerró aunque no cambie el texto. */
+    showAgain: z.boolean().default(false),
   })
-  .refine((b) => !b.startsAt || !b.endsAt || b.startsAt < b.endsAt, {
+  .refine((b) => !b.startsAt || !b.endsAt || Date.parse(b.startsAt) < Date.parse(b.endsAt), {
     message: 'La fecha de fin debe ser posterior a la de inicio',
     path: ['endsAt'],
   });
@@ -162,7 +209,18 @@ export interface AdminPlatformBannerDto {
   priority: number;
   /** Se ve ahora (activo y dentro de sus fechas). */
   live: boolean;
+  /** Apagado, programado (aún no empieza), visible o terminado. */
+  state: 'off' | 'scheduled' | 'live' | 'ended';
+  /** Tenants a los que les toca ahora por su público (sin la demo). */
+  reach: number;
+  /** Otro banner visible que va antes y llega a todo su público: lo tapa. */
+  shadowedBy: { id: string; message: string; dismissible: boolean } | null;
+  /** Planes del público que ya no existen (nadie los tiene). */
+  unknownPlans: string[];
+  /** Usuarios que lo han cerrado después del último cambio de texto. */
+  dismissedCount: number;
   updatedAt: string;
+  contentUpdatedAt: string;
 }
 
 // ── Correos enviados ────────────────────────────────────────────────────────
@@ -185,6 +243,27 @@ export interface PlatformEmailStatsKindDto {
   suppressed: number;
 }
 
+/**
+ * Lunes (YYYY-MM-DD) de la semana de una fecha, en hora de España: lo enviado
+ * un lunes entre las 00:00 y las 02:00 de España es de esa semana, no de la
+ * anterior (como pasaba cortando en UTC).
+ */
+export function madridWeekStart(d: Date): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Madrid',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'short',
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+  const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const offset = Math.max(0, weekdays.indexOf(get('weekday')));
+  const day = new Date(Date.UTC(Number(get('year')), Number(get('month')) - 1, Number(get('day'))));
+  day.setUTCDate(day.getUTCDate() - offset);
+  return day.toISOString().slice(0, 10);
+}
+
 export interface PlatformEmailStatsDto {
   weeks: PlatformEmailStatsWeekDto[];
   byKind: PlatformEmailStatsKindDto[];
@@ -199,6 +278,10 @@ export interface PlatformEmailProblemDto {
   isOwner: boolean;
   bounced: number;
   failed: number;
+  /** Correos que no salieron porque la dirección está bloqueada. */
+  suppressed: number;
+  /** La dirección está en la lista de bloqueo (no recibe nada). */
+  blocked: boolean;
   lastError: string | null;
   lastAt: string;
 }

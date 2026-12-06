@@ -2,21 +2,35 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiFetch } from '../auth/api';
 
-import type { PendingLegalVersionDto, PlatformBannerDto } from '@storageos/shared';
+import type { PendingLegalVersionDto, PlatformBannerListDto } from '@storageos/shared';
 
-/** Banner global de plataforma (lo lee el panel del tenant). */
-export function usePlatformBanner() {
+const bannersKey = ['platform-banners'] as const;
+
+/**
+ * Banners de la plataforma que le tocan al usuario, en orden y sin los que ya
+ * ha cerrado (el cierre se guarda en el servidor: vale en todos sus
+ * dispositivos).
+ */
+export function usePlatformBanners() {
   return useQuery({
-    queryKey: ['platform-banner'] as const,
-    // Sin banner activo el API responde sin cuerpo (Nest no serializa un `null`
-    // a pelo) y React Query no admite `undefined` como dato.
+    queryKey: bannersKey,
     queryFn: async () =>
-      (await apiFetch<PlatformBannerDto | null | undefined>('/platform-banner')) ?? null,
+      (await apiFetch<PlatformBannerListDto>('/platform-banner/list'))?.items ?? [],
     // Un aviso urgente debe verse pronto: se mira cada minuto y al volver a la pestaña.
     staleTime: 60_000,
-    refetchInterval: 5 * 60_000,
+    refetchInterval: 60_000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
+  });
+}
+
+/** Cerrar un banner (para este usuario; en una sesión de soporte no se guarda). */
+export function useDismissPlatformBanner() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<null>(`/platform-banner/${id}/dismiss`, { method: 'POST' }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: bannersKey }),
   });
 }
 

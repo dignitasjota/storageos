@@ -47,6 +47,8 @@ export interface SendEmailResult {
   suppressed?: string;
   /** Proveedor que entregó el correo (lo rellena el enrutador). */
   provider?: string;
+  /** Fila del historial de correos de la plataforma (solo los de la plataforma). */
+  logId?: string;
 }
 
 export const EMAIL_PROVIDER = Symbol('EmailProvider');

@@ -577,6 +577,7 @@ export class CatalogPriceChangesService {
         const res = await this.email.sendRendered({
           to: address,
           kind: 'price_change',
+          aboutTenantId: t.tenantId,
           ...message,
         });
         if (!res.suppressed) delivered += 1;
@@ -636,6 +637,7 @@ export class CatalogPriceChangesService {
         const res = await this.email.sendRendered({
           to: address,
           kind: 'price_change',
+          aboutTenantId: t.tenantId,
           ...message,
         });
         if (!res.suppressed) delivered += 1;
@@ -707,7 +709,12 @@ export class CatalogPriceChangesService {
           tenant.billingEmail ?? null,
         )) {
           await this.email
-            .sendRendered({ to: address, kind: 'price_change', ...message })
+            .sendRendered({
+              to: address,
+              kind: 'price_change',
+              aboutTenantId: t.tenantId,
+              ...message,
+            })
             .catch(() => undefined);
         }
       } catch (err) {

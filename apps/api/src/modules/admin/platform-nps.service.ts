@@ -140,7 +140,8 @@ export class PlatformNpsService {
         name: JOB_EMAIL_SEND,
         data: {
           to: r.email,
-          kind: 'admin_message',
+          kind: 'nps_survey',
+          aboutTenantId: r.tenantId,
           subject: '¿Qué tal te va con TrasterOS?',
           ...renderAdminEmail(body),
         },

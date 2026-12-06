@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { adminApiFetch } from './api';
 
@@ -12,11 +12,13 @@ import type {
   NpsSurveyDetailDto,
   NpsSurveyDto,
   PlatformAnnouncementDto,
+  PlatformAnnouncementPageDto,
   PlatformEmailBodyDto,
   PlatformEmailProblemDto,
   PlatformEmailStatsDto,
   SavePlatformAnnouncementInput,
   UpdateLifecycleEmailInput,
+  SubscriptionPlanDto,
   UpsertPlatformBannerInput,
   CreateNpsSurveyInput,
 } from '@storageos/shared';
@@ -25,13 +27,26 @@ import type {
 
 const announcementsKey = ['admin', 'announcements'] as const;
 
-export function useAnnouncementsHistory() {
-  return useQuery({
-    queryKey: [...announcementsKey, 'history'],
-    queryFn: () => adminApiFetch<PlatformAnnouncementDto[]>('/admin/announcements/history'),
-    // Mientras alguno se envía o está programado, se refresca.
+export function useAnnouncementsHistory(filters: { search?: string; status?: string } = {}) {
+  return useInfiniteQuery({
+    queryKey: [...announcementsKey, 'history', filters],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => {
+      const qs = new URLSearchParams();
+      if (pageParam) qs.set('cursor', pageParam);
+      if (filters.search?.trim()) qs.set('search', filters.search.trim());
+      if (filters.status) qs.set('status', filters.status);
+      const q = qs.toString();
+      return adminApiFetch<PlatformAnnouncementPageDto>(
+        `/admin/announcements/history${q ? `?${q}` : ''}`,
+      );
+    },
+    getNextPageParam: (last) => last.nextCursor,
+    // Mientras alguno se envía (o le quedan correos en la cola), se refresca.
     refetchInterval: (q) =>
-      q.state.data?.some((a) => a.status === 'sending' || a.status === 'scheduled')
+      q.state.data?.pages.some((p) =>
+        p.items.some((a) => a.status === 'sending' || (a.status === 'sent' && a.pending > 0)),
+      )
         ? 15_000
         : false,
   });
@@ -75,7 +90,7 @@ export function useAnnouncementAction() {
       scheduledFor = null,
     }: {
       id: string;
-      action: 'send' | 'cancel' | 'duplicate' | 'resend-missing' | 'delete';
+      action: 'send' | 'cancel' | 'unschedule' | 'duplicate' | 'resend-missing' | 'delete';
       scheduledFor?: string | null;
     }) =>
       action === 'delete'
@@ -142,6 +157,15 @@ export function useSaveBanner() {
   });
 }
 
+/** Todos los planes (también los desactivados): un banner puede conservar uno antiguo. */
+export function useBannerPlans() {
+  return useQuery({
+    queryKey: ['admin', 'subscription-plans', 'all'] as const,
+    queryFn: () => adminApiFetch<SubscriptionPlanDto[]>('/subscription-plans/admin'),
+    staleTime: 5 * 60_000,
+  });
+}
+
 export function useDeleteBanner() {
   const qc = useQueryClient();
   return useMutation({
@@ -180,10 +204,13 @@ export function useResendEmail() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) =>
-      adminApiFetch<{ suppressed: string | null }>(`/admin/email-log/${id}/resend`, {
-        method: 'POST',
-        json: {},
-      }),
+      adminApiFetch<{ suppressed: string | null; recipient: string; resentId: string | null }>(
+        `/admin/email-log/${id}/resend`,
+        {
+          method: 'POST',
+          json: {},
+        },
+      ),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['admin', 'email-log'] }),
   });
 }

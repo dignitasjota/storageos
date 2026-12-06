@@ -32,6 +32,7 @@ import {
   type LegalSlug,
   type AdminPlatformBannerDto,
   type PlatformBannerDto,
+  type PlatformBannerListDto,
   type PlatformFounderOfferDto,
   type PlatformLogoUploadDto,
   type PlatformWebsiteDto,
@@ -73,14 +74,35 @@ function parseSlug(slug: string): LegalSlug {
   return parsed.data;
 }
 
-/** Banner global visible por los tenants (endpoint público autenticado por tenant). */
+/** Banners que ve el usuario del tenant en su panel. */
 @Controller('platform-banner')
 export class PlatformBannerPublicController {
   constructor(private readonly service: PlatformService) {}
 
+  /** El primero que le toca y no ha cerrado (se mantiene para la web anterior). */
   @Get()
   get(@CurrentUser() user: AuthenticatedUser): Promise<PlatformBannerDto | null> {
-    return this.service.getPublicBanner(user.tenantId);
+    return this.service.getPublicBanner(user.tenantId, user.sub);
+  }
+
+  /** Todos los que le tocan, en orden y sin los que ha cerrado. */
+  @Get('list')
+  async list(@CurrentUser() user: AuthenticatedUser): Promise<PlatformBannerListDto> {
+    return { items: await this.service.publicBanners(user.tenantId, user.sub) };
+  }
+
+  /**
+   * Cerrar un banner: se guarda para el usuario (todos sus dispositivos). En
+   * una sesión de soporte no se guarda: cerrar no cambia nada del tenant.
+   */
+  @Post(':id/dismiss')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async dismiss(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<void> {
+    if (user.impersonation) return;
+    await this.service.dismissBanner({ tenantId: user.tenantId, userId: user.sub, bannerId: id });
   }
 }
 
@@ -160,14 +182,14 @@ export class PlatformAdminController {
   }
 
   @RequireSuperadmin()
-  @AdminAudit('admin.platform.banner_created')
+  @AdminAudit('admin.platform.banner_created', 'banner', { values: true, result: true })
   @Post('banners')
   createBanner(@Body() body: UpsertBannerDto): Promise<AdminPlatformBannerDto> {
     return this.service.createBanner(body);
   }
 
   @RequireSuperadmin()
-  @AdminAudit('admin.platform.banner_updated')
+  @AdminAudit('admin.platform.banner_updated', 'banner', { values: true, result: true })
   @Put('banners/:id')
   updateBanner(
     @Param('id', new ParseUUIDPipe()) id: string,
@@ -177,11 +199,12 @@ export class PlatformAdminController {
   }
 
   @RequireSuperadmin()
-  @AdminAudit('admin.platform.banner_deleted')
+  // Responde 204 sin cuerpo, pero lo que decía el banner queda en el registro.
+  @AdminAudit('admin.platform.banner_deleted', 'banner', { result: true })
   @Delete('banners/:id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async deleteBanner(@Param('id', new ParseUUIDPipe()) id: string): Promise<void> {
-    await this.service.deleteBanner(id);
+  deleteBanner(@Param('id', new ParseUUIDPipe()) id: string): Promise<AdminPlatformBannerDto> {
+    return this.service.deleteBanner(id);
   }
 
   @Get('founder-offer')

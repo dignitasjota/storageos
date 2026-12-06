@@ -1375,6 +1375,15 @@ export const PLATFORM_EMAIL_KINDS = [
   'monthly_report',
   'admin_alert',
   'product_updates_digest',
+  'announcement',
+  'retention',
+  'nps_survey',
+  'proposal',
+  'sales_outreach',
+  'sales_notice',
+  'card_notice',
+  'plan_cancelled',
+  'plan_notice',
 ] as const;
 export type PlatformEmailKind = (typeof PLATFORM_EMAIL_KINDS)[number];
 
@@ -1428,7 +1437,7 @@ export const PLATFORM_EMAIL_KIND_INFO: Record<
   },
   admin_message: {
     category: 'admin_messages',
-    label: 'Email directo y anuncios',
+    label: 'Email directo del administrador',
     defaultTipo: 'Comunicado',
   },
   web_contact: {
@@ -1456,7 +1465,55 @@ export const PLATFORM_EMAIL_KIND_INFO: Record<
     label: 'Resumen mensual de novedades',
     defaultTipo: 'Novedades',
   },
+  // Los siguientes salían antes con otro tipo: heredan su categoría para no
+  // cambiar el remitente (diciembre de 2026).
+  announcement: { category: 'admin_messages', label: 'Anuncio', defaultTipo: 'Comunicado' },
+  retention: {
+    category: 'admin_messages',
+    label: 'Correo de retención',
+    defaultTipo: 'Comunicado',
+  },
+  nps_survey: { category: 'admin_messages', label: 'Encuesta NPS', defaultTipo: 'Encuesta' },
+  proposal: {
+    category: 'admin_messages',
+    label: 'Propuesta y sus recordatorios',
+    defaultTipo: 'Propuesta',
+  },
+  sales_outreach: {
+    category: 'web_contact',
+    label: 'Correo de un comercial a un contacto',
+    defaultTipo: 'Comercial',
+  },
+  sales_notice: {
+    category: 'staff_notices',
+    label: 'Aviso al comercial',
+    defaultTipo: 'Aviso',
+  },
+  card_notice: {
+    category: 'billing',
+    label: 'Tarjeta que caduca o cobro con tarjeta rechazado',
+    defaultTipo: 'Aviso de pago',
+  },
+  plan_cancelled: {
+    category: 'billing',
+    label: 'Baja del plan',
+    defaultTipo: 'Baja del plan',
+  },
+  plan_notice: {
+    category: 'subscription',
+    label: 'Plan gratuito y prueba de una función',
+    defaultTipo: 'Tu plan',
+  },
 };
+
+/** Tipos que eran «Email directo y anuncios» (la cronología del tenant los trata como conversación). */
+export const PLATFORM_ADMIN_MESSAGE_KINDS: readonly PlatformEmailKind[] = [
+  'admin_message',
+  'announcement',
+  'retention',
+  'nps_survey',
+  'proposal',
+];
 
 /** Variable del nombre del remitente que se sustituye por el texto del correo. */
 export const SENDER_TIPO_TOKEN = '{tipo}';

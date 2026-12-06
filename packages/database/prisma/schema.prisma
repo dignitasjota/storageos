@@ -769,6 +769,7 @@ model Tenant {
   emailDomain             TenantEmailDomain?
   emailSuppressions       EmailSuppression[]
   platformEmailLogs       PlatformEmailLog[]
+  announcementRecipients  PlatformAnnouncementRecipient[]
   platformNpsResponses    PlatformNpsResponse[]
   notificationReads       NotificationRead[]
   pushSubscriptions       PushSubscription[]
@@ -1034,6 +1035,8 @@ model User {
   delinquencyPickupsResolved DelinquencyPickupRequest[] @relation("DelinquencyPickupResolver")
   webChatAssignments   WebChatConversation[] @relation("WebChatAssignee")
   marketingAnnotations MarketingAnnotation[] @relation("MarketingAnnotationAuthor")
+  announcementRecipients PlatformAnnouncementRecipient[]
+
   @@unique([tenantId, email])
   @@index([tenantId])
   webChatMessages WebChatMessage[]
@@ -1048,7 +1051,8 @@ model User {
   invoiceViewsCreated      InvoiceSavedView[]        @relation("InvoiceViewCreatedBy")
   createdBusinessReminders   BusinessReminder[]           @relation("BusinessReminderCreatedBy")
   completedBusinessReminders BusinessReminderCompletion[] @relation("BusinessReminderCompletedBy")
-  /// Baja de los anuncios comerciales de TrasterOS.
+  /// OBSOLETO (2026-12-05): la baja de las novedades y ofertas va por dirección
+  /// en `platform_news_opt_outs`. Se conserva la columna; nadie la lee ni escribe.
   platformNewsOptOutAt DateTime? @map("platform_news_opt_out_at") @db.Timestamptz(6)
   platformNpsResponses PlatformNpsResponse[]
   createdBankMatchRules BankMatchRule[] @relation("BankMatchRuleCreatedBy")
@@ -5518,6 +5522,7 @@ model SuperAdmin {
   updatedAt                       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   notificationsReceived   SuperAdminNotification[] @relation("NotificationRecipient")
+  notificationReads       SuperAdminNotificationRead[]
   salesTenants            Tenant[]                 @relation("TenantSalesRep")
   salesLeads              PlatformLead[]           @relation("PlatformLeadSalesRep")
   salesAssignments        SalesAssignment[]
@@ -5556,6 +5561,7 @@ model SuperAdmin {
   supportCannedResponses SupportCannedResponse[] @relation("SupportCannedAuthor")
   pushSubscriptions SuperAdminPushSubscription[]
   platformAnnouncements PlatformAnnouncement[] @relation("PlatformAnnouncementAuthor")
+  platformAnnouncementsScheduled PlatformAnnouncement[] @relation("PlatformAnnouncementScheduler")
   platformNpsSurveys    PlatformNpsSurvey[]    @relation("PlatformNpsSurveyAuthor")
   contactMessagesAssigned PlatformContactMessage[] @relation("ContactMessageAssignee")
   platformLeadsAssigned   PlatformLead[]           @relation("PlatformLeadAssignee")
@@ -7672,18 +7678,53 @@ model PlatformEmailLog {
   providerMessageId String?   @map("provider_message_id")
   errorMessage      String?   @map("error_message")
   deliveredAt       DateTime? @map("delivered_at") @db.Timestamptz(6)
+  /// El destinatario lo marcó como spam (queja del proveedor).
+  complainedAt      DateTime? @map("complained_at") @db.Timestamptz(6)
   /// HTML enviado (null en los correos de cuenta, como `body_text`).
   bodyHtml          String?   @map("body_html")
   announcementId    String?   @map("announcement_id") @db.Uuid
+  /// Intentos de la cola: los reintentos actualizan esta misma fila.
+  attempts          Int       @default(1)
+  /// Trabajo de la cola que lo envía (único en SQL; null en los envíos directos).
+  jobKey            String?   @map("job_key")
+  fromName          String?   @map("from_name")
+  replyTo           String?   @map("reply_to")
+  /// Cabeceras extra del envío (p. ej. `List-Unsubscribe`), para reenviarlo igual.
+  headers           Json?
+  /// Inquilino o contacto del tenant que nombra el correo (se vacía al anonimizarlo).
+  customerId        String?   @map("customer_id") @db.Uuid
+  leadId            String?   @map("lead_id") @db.Uuid
+  resendOfId        String?   @map("resend_of_id") @db.Uuid
+  lastResentAt      DateTime? @map("last_resent_at") @db.Timestamptz(6)
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   tenant       Tenant?               @relation(fields: [tenantId], references: [id], onDelete: SetNull)
   announcement PlatformAnnouncement? @relation(fields: [announcementId], references: [id], onDelete: SetNull)
+  announcementRecipients PlatformAnnouncementRecipient[]
+  resendOf     PlatformEmailLog?     @relation("PlatformEmailResend", fields: [resendOfId], references: [id], onDelete: SetNull)
+  resends      PlatformEmailLog[]    @relation("PlatformEmailResend")
 
   @@index([providerMessageId])
   @@index([announcementId])
   @@index([recipient, status])
   @@map("platform_email_logs")
+}
+
+/// Baja de las «novedades y ofertas» de TrasterOS por dirección de correo
+/// (anuncios comerciales, resumen mensual de novedades, retención y ofertas).
+/// Global, REVOKE: solo con la conexión de administración.
+model PlatformNewsOptOut {
+  /// En minúsculas y sin espacios (CHECK en SQL).
+  email        String   @id
+  optedOutAt   DateTime @default(now()) @map("opted_out_at") @db.Timestamptz(6)
+  /// unsubscribe_link | digest_link | spam_complaint | profile | admin | migrated
+  source       String
+  userId       String?  @map("user_id") @db.Uuid
+  superAdminId String?  @map("super_admin_id") @db.Uuid
+  emailLogId   String?  @map("email_log_id") @db.Uuid
+
+  @@map("platform_news_opt_outs")
 }
 
 model PlatformEmailSettings {
@@ -8166,13 +8207,27 @@ model SuperAdminNotification {
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   recipient SuperAdmin? @relation("NotificationRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  reads     SuperAdminNotificationRead[]
 
   @@index([createdAt(sort: Desc)])
   @@index([recipientId, createdAt(sort: Desc)], map: "super_admin_notifications_recipient_idx")
   @@map("super_admin_notifications")
 }
 
-/// Banner global mostrado a todos los tenants en su panel. Singleton.
+/// Lectura de una notificación del super admin por persona. Global (REVOKE).
+model SuperAdminNotificationRead {
+  notificationId String   @map("notification_id") @db.Uuid
+  superAdminId   String   @map("super_admin_id") @db.Uuid
+  readAt         DateTime @default(now()) @map("read_at") @db.Timestamptz(6)
+
+  notification SuperAdminNotification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  superAdmin   SuperAdmin             @relation(fields: [superAdminId], references: [id], onDelete: Cascade)
+
+  @@id([notificationId, superAdminId])
+  @@index([superAdminId], map: "super_admin_notification_reads_admin_idx")
+  @@map("super_admin_notification_reads")
+}
+
 /// Banners del panel del tenant: varios, con público, fechas y prioridad. Global.
 model PlatformBanner {
   id          String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
@@ -8189,10 +8244,30 @@ model PlatformBanner {
   /// Estados del tenant (active, trial, suspended); vacío = todos.
   statuses    String[]  @default([])
   priority    Int       @default(0)
+  /// Último cambio de lo que se lee (texto, nivel, enlace) o «volver a enseñarlo».
+  contentUpdatedAt DateTime @default(now()) @map("content_updated_at") @db.Timestamptz(6)
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  dismissals PlatformBannerDismissal[]
+
   @@map("platform_banners")
+}
+
+/// Cierre de un banner por un usuario del tenant (RLS). Las claves ajenas a
+/// `users` y `tenants` están en SQL (sin relación en Prisma).
+model PlatformBannerDismissal {
+  bannerId    String   @map("banner_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  dismissedAt DateTime @default(now()) @map("dismissed_at") @db.Timestamptz(6)
+
+  banner PlatformBanner @relation(fields: [bannerId], references: [id], onDelete: Cascade)
+
+  @@id([bannerId, userId])
+  @@index([userId], map: "platform_banner_dismissals_user_idx")
+  @@index([tenantId], map: "platform_banner_dismissals_tenant_idx")
+  @@map("platform_banner_dismissals")
 }
 
 /// Anuncios del super admin a los tenants (borrador, programado, enviado). Global.
@@ -8210,14 +8285,58 @@ model PlatformAnnouncement {
   recipientsCount Int      @default(0) @map("recipients_count")
   optedOutCount  Int       @default(0) @map("opted_out_count")
   createdById    String?   @map("created_by_id") @db.Uuid
+  /// Quien lo programó (el envío programado sale a su nombre).
+  scheduledById  String?   @map("scheduled_by_id") @db.Uuid
+  /// Cuándo se fijó su público (filas en `platform_announcement_recipients`).
+  recipientsResolvedAt DateTime? @map("recipients_resolved_at") @db.Timestamptz(6)
+  /// Desde cuándo se está enviando (un «Enviando» de más de 15 min se reanuda).
+  sendingStartedAt DateTime? @map("sending_started_at") @db.Timestamptz(6)
+  /// Por qué no salió (p. ej. un programado sin nadie a quien enviarlo).
+  lastError      String?   @map("last_error")
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  createdBy SuperAdmin?        @relation("PlatformAnnouncementAuthor", fields: [createdById], references: [id], onDelete: SetNull)
-  emails    PlatformEmailLog[]
+  createdBy   SuperAdmin?                     @relation("PlatformAnnouncementAuthor", fields: [createdById], references: [id], onDelete: SetNull)
+  scheduledBy SuperAdmin?                     @relation("PlatformAnnouncementScheduler", fields: [scheduledById], references: [id], onDelete: SetNull)
+  emails      PlatformEmailLog[]
+  recipients  PlatformAnnouncementRecipient[]
 
   @@index([status, scheduledFor])
   @@map("platform_announcements")
+}
+
+/// Destinatario de un anuncio, reservado antes de encolar su correo. Global, REVOKE.
+model PlatformAnnouncementRecipient {
+  id                String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  announcementId    String    @map("announcement_id") @db.Uuid
+  tenantId          String?   @map("tenant_id") @db.Uuid
+  userId            String?   @map("user_id") @db.Uuid
+  email             String
+  tenantName        String    @default("") @map("tenant_name")
+  fullName          String?   @map("full_name")
+  /// pending | sent | failed | skipped
+  status            String    @default("pending")
+  /// opted_out | blocked | error del proveedor
+  reason            String?
+  round             Int       @default(0)
+  claimedAt         DateTime? @map("claimed_at") @db.Timestamptz(6)
+  /// delivered | bounced | failed | complained (aviso del proveedor)
+  delivery          String?
+  providerMessageId String?   @map("provider_message_id")
+  emailLogId        String?   @map("email_log_id") @db.Uuid
+  sentAt            DateTime? @map("sent_at") @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  announcement PlatformAnnouncement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  tenant       Tenant?              @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  user         User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  emailLog     PlatformEmailLog?    @relation(fields: [emailLogId], references: [id], onDelete: SetNull)
+
+  @@unique([announcementId, tenantId, email], map: "platform_announcement_recipients_unique")
+  @@index([announcementId, status], map: "platform_announcement_recipients_status_idx")
+  @@index([providerMessageId])
+  @@map("platform_announcement_recipients")
 }
 
 /// Texto propio de un correo automático a los tenants (sin fila = el de serie). Global.
@@ -8480,8 +8599,9 @@ model ProductUpdate {
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  createdBy SuperAdmin?             @relation("ProductUpdateAuthor", fields: [createdById], references: [id], onDelete: SetNull)
-  reactions ProductUpdateReaction[]
+  createdBy      SuperAdmin?                  @relation("ProductUpdateAuthor", fields: [createdById], references: [id], onDelete: SetNull)
+  reactions      ProductUpdateReaction[]
+  highlightViews ProductUpdateHighlightView[]
 
   @@index([publishedAt])
   @@map("product_updates")
@@ -8504,6 +8624,24 @@ model ProductUpdateReaction {
   @@unique([productUpdateId, userId])
   @@index([tenantId])
   @@map("product_update_reactions")
+}
+
+/// La novedad destacada que cada usuario ya ha visto (RLS): el aviso al entrar
+/// sale una vez por usuario, en cualquier dispositivo. `tenant_id` y `user_id`
+/// tienen su clave ajena en SQL (en cascada).
+model ProductUpdateHighlightView {
+  id              String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  productUpdateId String   @map("product_update_id") @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  seenAt          DateTime @default(now()) @map("seen_at") @db.Timestamptz(6)
+
+  productUpdate ProductUpdate @relation(fields: [productUpdateId], references: [id], onDelete: Cascade)
+
+  @@unique([productUpdateId, userId])
+  @@index([tenantId])
+  @@index([userId])
+  @@map("product_update_highlight_views")
 }
 
 /// Pruebas gratis de extras que ha tenido cada negocio (RLS). Se conservan al

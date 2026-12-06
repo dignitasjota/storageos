@@ -35,6 +35,7 @@ function build() {
     superAdminSession: { deleteMany: jest.fn().mockResolvedValue({ count: 9 }) },
     impersonationLog: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
     superAdminAuditLog: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    superAdminNotification: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
     webChatConversation: {
       deleteMany: jest.fn().mockResolvedValue({ count: 2 }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -79,6 +80,11 @@ describe('DataRetentionService', () => {
       Date,
     );
     expect(admin.notification.deleteMany.mock.calls[0]![0].where.createdAt.lt).toBeInstanceOf(Date);
+
+    // Las notificaciones del super admin se borran a los 180 días.
+    const adminNotifCutoff = admin.superAdminNotification.deleteMany.mock.calls[0]![0].where
+      .createdAt.lt as Date;
+    expect(Math.abs(adminNotifCutoff.getTime() - (before - 180 * 86_400_000))).toBeLessThan(5000);
 
     // Los preavisos SEPA solo se borran pasado su propio plazo (430 días).
     const commsWhere = admin.communication.deleteMany.mock.calls[0]![0].where;

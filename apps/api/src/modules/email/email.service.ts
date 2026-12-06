@@ -37,6 +37,8 @@ export interface SendMailTemplateArgs {
   subject: string;
   template: ReactElement;
   tags?: Record<string, string>;
+  /** Tenant al que se refiere (historial de correos). Ver `SendMailRenderedArgs`. */
+  aboutTenantId?: string | null;
 }
 
 export interface SendMailRenderedArgs {
@@ -72,6 +74,25 @@ export interface SendMailRenderedArgs {
   fromName?: string;
   /** Anuncio del panel admin al que pertenece (historial de correos). */
   announcementId?: string;
+  /**
+   * Tenant al que se refiere un correo de la plataforma (historial de correos
+   * y su pestaña «Correos» en la ficha). `null` = de ninguno (alertas al
+   * administrador, contactos de la web…). Sin él, se deduce del destinatario
+   * como último recurso.
+   */
+  aboutTenantId?: string | null;
+  /** Inquilino o contacto del tenant que nombra el correo (se vacía al anonimizarlo). */
+  aboutCustomerId?: string | null;
+  aboutLeadId?: string | null;
+  /**
+   * Trabajo de la cola que lo envía: sus reintentos actualizan la misma fila
+   * del historial. Con `attempt` y `finalAttempt` (¿quedan más intentos?).
+   */
+  logKey?: string;
+  attempt?: number;
+  finalAttempt?: boolean;
+  /** Reenvío desde el panel de este otro correo del historial. */
+  resendOfId?: string;
 }
 
 /**
@@ -110,6 +131,7 @@ export class EmailService {
       ...(args.category ? { category: args.category } : {}),
       ...(args.kind ? { kind: args.kind } : {}),
       ...(args.tags ? { tags: args.tags } : {}),
+      ...(args.aboutTenantId !== undefined ? { aboutTenantId: args.aboutTenantId } : {}),
     });
   }
 
@@ -125,23 +147,34 @@ export class EmailService {
       kind: args.kind,
       category: args.category,
       announcementId: args.announcementId,
+      ...(args.aboutTenantId !== undefined ? { tenantId: args.aboutTenantId } : {}),
+      customerId: args.aboutCustomerId ?? null,
+      leadId: args.aboutLeadId ?? null,
+      jobKey: args.logKey,
+      attempt: args.attempt,
+      fromName: args.fromName ?? null,
+      replyTo: args.replyTo ?? null,
+      headers: args.headers ?? null,
+      resendOfId: args.resendOfId,
     };
     try {
       const result = await this.deliver(args);
-      await this.platformLog.record({
+      const logId = await this.platformLog.record({
         ...base,
         status: result.suppressed ? 'suppressed' : 'sent',
         provider: result.provider ?? this.provider.name,
         providerMessageId: result.providerMessageId,
         error: result.suppressed ?? null,
       });
-      return result;
+      return { ...result, ...(logId ? { logId } : {}) };
     } catch (err) {
       await this.platformLog.record({
         ...base,
         status: 'failed',
-        provider: this.provider.name,
+        // El proveedor que falló (el enrutador lo apunta en el error).
+        provider: (err as { emailProvider?: string }).emailProvider ?? this.provider.name,
         error: err instanceof Error ? err.message : String(err),
+        retrying: args.finalAttempt === false,
       });
       throw err;
     }

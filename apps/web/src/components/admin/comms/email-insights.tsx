@@ -15,6 +15,7 @@ import {
 } from 'recharts';
 
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useEmailProblems, useEmailStats } from '@/lib/admin/comms-hooks';
 import { formatDateTime } from '@/lib/format';
@@ -28,7 +29,7 @@ const SERIES = [
 ] as const;
 
 function kindLabel(kind: string | null): string {
-  if (!kind) return 'Otros';
+  if (!kind) return 'Sin tipo';
   return PLATFORM_EMAIL_KIND_INFO[kind as PlatformEmailKind]?.label ?? kind;
 }
 
@@ -36,6 +37,10 @@ function kindLabel(kind: string | null): string {
 export function EmailStatsPanel() {
   const stats = useEmailStats(8);
   if (stats.isLoading) return <Loader2 className="size-5 animate-spin text-muted-foreground" />;
+  // Un fallo no se pinta como un gráfico vacío.
+  if (stats.isError) {
+    return <LoadError what="el resumen" onRetry={() => void stats.refetch()} />;
+  }
   const weeks = (stats.data?.weeks ?? []).map((w) => ({
     label: new Date(`${w.week}T00:00:00`).toLocaleDateString('es-ES', {
       day: 'numeric',
@@ -51,6 +56,10 @@ export function EmailStatsPanel() {
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Correos por semana</CardTitle>
+          <p className="text-xs text-muted-foreground">
+            Semanas de lunes a domingo, en hora de España. Cada correo cuenta una vez aunque la cola
+            lo reintentara.
+          </p>
         </CardHeader>
         <CardContent>
           <div className="h-64">
@@ -124,11 +133,18 @@ export function EmailStatsPanel() {
 export function EmailProblemsPanel() {
   const problems = useEmailProblems();
   if (problems.isLoading) return <Loader2 className="size-5 animate-spin text-muted-foreground" />;
+  // Un fallo no se pinta como «todo bien».
+  if (problems.isError) {
+    return (
+      <LoadError what="las direcciones con problemas" onRetry={() => void problems.refetch()} />
+    );
+  }
   const rows = problems.data ?? [];
   if (rows.length === 0) {
     return (
       <p className="rounded-md border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
-        Ninguna dirección con rebotes o fallos repetidos en 90 días.
+        Ninguna dirección con rebotes o fallos repetidos en 90 días, ni bloqueada a la que se siga
+        escribiendo.
       </p>
     );
   }
@@ -139,8 +155,16 @@ export function EmailProblemsPanel() {
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium">{p.recipient}</span>
             {p.isOwner && <Badge variant="destructive">Propietario</Badge>}
+            {p.blocked && (
+              <Badge
+                variant="outline"
+                className="bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300"
+              >
+                Bloqueada
+              </Badge>
+            )}
             <span className="text-xs text-muted-foreground">
-              {p.bounced} rebote(s) · {p.failed} fallo(s) · último el {formatDateTime(p.lastAt)}
+              {problemCounts(p)} · el último, {formatDateTime(p.lastAt)}
             </span>
           </div>
           {p.tenantId && (
@@ -152,8 +176,45 @@ export function EmailProblemsPanel() {
             </Link>
           )}
           {p.lastError && <p className="text-xs text-destructive">{p.lastError}</p>}
+          {p.blocked && (
+            <p className="text-xs text-muted-foreground">
+              No recibe nada de la plataforma.{' '}
+              <Link
+                href={`/admin/email?suppression=${encodeURIComponent(p.recipient)}#bloqueadas`}
+                className="text-primary hover:underline"
+              >
+                Ver en «Direcciones bloqueadas»
+              </Link>{' '}
+              si el buzón ya funciona, o corrige el email del usuario en su ficha.
+            </p>
+          )}
         </li>
       ))}
     </ul>
+  );
+}
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** «2 rebotes · 1 fallo · 3 no enviados (bloqueada)», sin los ceros. */
+function problemCounts(p: { bounced: number; failed: number; suppressed: number }): string {
+  const parts = [
+    p.bounced ? plural(p.bounced, 'rebote', 'rebotes') : '',
+    p.failed ? plural(p.failed, 'fallo', 'fallos') : '',
+    p.suppressed ? plural(p.suppressed, 'no enviado', 'no enviados') + ' por estar bloqueada' : '',
+  ].filter(Boolean);
+  return parts.join(' · ');
+}
+
+function LoadError({ what, onRetry }: { what: string; onRetry: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-md border bg-card px-4 py-6 text-sm">
+      <p className="text-destructive">No se ha podido cargar {what}.</p>
+      <Button size="sm" variant="outline" onClick={onRetry}>
+        Reintentar
+      </Button>
+    </div>
   );
 }

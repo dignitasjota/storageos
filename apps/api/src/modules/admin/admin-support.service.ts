@@ -13,6 +13,11 @@ import {
 } from '@storageos/shared';
 
 import { insensitiveEquals } from '../../common/insensitive-match';
+import {
+  optInPlatformNews,
+  optOutPlatformNews,
+  platformNewsOptOutOf,
+} from '../../common/marketing/platform-news-opt-out';
 import { assertTaxIdFree } from '../../common/tax-id-unique';
 import { AuditService } from '../auth/audit.service';
 import { AuthService, type EmailDelivery, TENANT_OWNER_VERIFIED } from '../auth/auth.service';
@@ -262,6 +267,50 @@ export class AdminSupportService {
     await this.trace(tenantId, userId, 'admin.user.2fa_disabled', meta, {});
   }
 
+  /**
+   * Baja (o alta) de la dirección del usuario en las novedades y ofertas de
+   * TrasterOS (anuncios comerciales, resumen mensual y retención). Va por
+   * dirección: afecta a todas sus cuentas con ese email.
+   */
+  async setPlatformNews(
+    tenantId: string,
+    userId: string,
+    subscribed: boolean,
+    meta: ActionMeta,
+  ): Promise<void> {
+    await this.getTenant(tenantId);
+    const user = await this.getUser(tenantId, userId);
+    // Una baja que vino de una queja de spam solo la deshace el propio usuario
+    // desde su perfil: volver a escribirle comercial por decisión nuestra
+    // arriesga otra queja y la reputación de la cuenta de envío.
+    if (
+      subscribed &&
+      (await platformNewsOptOutOf(this.admin, user.email))?.source === 'spam_complaint'
+    ) {
+      throw new BadRequestException({
+        code: 'platform_news_spam_complaint',
+        message:
+          'Marcó un correo de TrasterOS como spam: solo puede volver a activarlo el propio usuario desde su perfil (Avisos).',
+      });
+    }
+    const changed = subscribed
+      ? await optInPlatformNews(this.admin, user.email)
+      : await optOutPlatformNews(this.admin, {
+          email: user.email,
+          source: 'admin',
+          userId,
+          superAdminId: meta.superAdminId,
+        });
+    if (!changed) return; // idempotente
+    await this.trace(
+      tenantId,
+      userId,
+      subscribed ? 'admin.user.platform_news_opted_in' : 'admin.user.platform_news_opted_out',
+      meta,
+      {},
+    );
+  }
+
   /** Activa o desactiva un usuario; al desactivar cierra sus sesiones. */
   async setUserActive(
     tenantId: string,
@@ -325,10 +374,23 @@ export class AdminSupportService {
   // ------------------------------------------------ correo y propiedad
 
   /** Aviso por correo a un usuario (sin bloquear la acción si no sale). */
-  private async notice(to: string, subject: string, lines: string[]): Promise<void> {
+  private async notice(
+    tenantId: string,
+    to: string,
+    subject: string,
+    lines: string[],
+  ): Promise<void> {
     try {
       const { html, text } = renderAdminEmail(lines.join('\n\n'));
-      await this.email.sendRendered({ to, kind: 'admin_message', subject, html, text });
+      // Con su tenant: la dirección puede ser de varios negocios.
+      await this.email.sendRendered({
+        to,
+        kind: 'admin_message',
+        subject,
+        html,
+        text,
+        aboutTenantId: tenantId,
+      });
     } catch {
       /* el registro queda igual; el aviso es de cortesía */
     }
@@ -378,7 +440,7 @@ export class AdminSupportService {
     const delivery = await this.auth
       .resendVerificationBySupport(tenantId, userId)
       .catch(() => ({ sent: false }) as EmailDelivery);
-    await this.notice(user.email, 'Tu email de acceso a TrasterOS ha cambiado', [
+    await this.notice(tenantId, user.email, 'Tu email de acceso a TrasterOS ha cambiado', [
       `El equipo de soporte de TrasterOS ha cambiado el email con el que entras a tu cuenta a ${email}.`,
       `Motivo: ${meta.reason ?? '—'}`,
       'Si no lo has pedido, escríbenos desde Soporte en tu panel o responde a este correo cuanto antes.',
@@ -430,12 +492,17 @@ export class AdminSupportService {
     for (const id of [userId, ...owners.map((o) => o.id)]) {
       await this.sessions.revokeAllForUser({ tenantId, userId: id, reason: 'logout_all' });
     }
-    await this.notice(target.email, 'Ahora eres el propietario de la cuenta en TrasterOS', [
-      `El equipo de soporte de TrasterOS te ha hecho propietario de la cuenta. Vuelve a entrar para ver todas las opciones.`,
-      `Motivo: ${meta.reason ?? '—'}`,
-    ]);
+    await this.notice(
+      tenantId,
+      target.email,
+      'Ahora eres el propietario de la cuenta en TrasterOS',
+      [
+        `El equipo de soporte de TrasterOS te ha hecho propietario de la cuenta. Vuelve a entrar para ver todas las opciones.`,
+        `Motivo: ${meta.reason ?? '—'}`,
+      ],
+    );
     for (const o of owners) {
-      await this.notice(o.email, 'La propiedad de tu cuenta en TrasterOS ha cambiado', [
+      await this.notice(tenantId, o.email, 'La propiedad de tu cuenta en TrasterOS ha cambiado', [
         `El equipo de soporte de TrasterOS ha traspasado la propiedad de la cuenta a ${target.fullName} (${target.email}). Tú sigues con acceso como gestor.`,
         `Motivo: ${meta.reason ?? '—'}`,
         'Si no lo esperabas, escríbenos desde Soporte en tu panel.',

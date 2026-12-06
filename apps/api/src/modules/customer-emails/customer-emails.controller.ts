@@ -15,6 +15,7 @@ import {
   CUSTOMER_EMAIL_KINDS,
   CustomerEmailPreviewQuerySchema,
   SendCustomerEmailTestSchema,
+  SetPlatformNewsSchema,
   UpdateCustomerEmailSettingsSchema,
   UpdateEmailReplyToSchema,
   UpdateStaffEmailSettingsSchema,
@@ -128,6 +129,7 @@ export class EmailReplyToController {
 }
 
 class UpdateStaffEmailSettingsDto extends createZodDto(UpdateStaffEmailSettingsSchema) {}
+class SetPlatformNewsDto extends createZodDto(SetPlatformNewsSchema) {}
 
 /** Qué avisos por email recibe el equipo (propietarios y gestores). */
 @Controller('settings/tenant/staff-emails')
@@ -166,5 +168,14 @@ export class MyEmailNoticesController {
     @Body() body: UpdateStaffEmailSettingsDto,
   ): Promise<MyEmailNoticesDto> {
     return this.staff.updateMyNotices(user.tenantId, user.sub, body);
+  }
+
+  /** Baja (o alta) de las novedades y ofertas de TrasterOS, por dirección. */
+  @Put('platform-news')
+  setPlatformNews(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: SetPlatformNewsDto,
+  ): Promise<MyEmailNoticesDto> {
+    return this.staff.setMyPlatformNews(user.tenantId, user.sub, body.subscribed);
   }
 }
