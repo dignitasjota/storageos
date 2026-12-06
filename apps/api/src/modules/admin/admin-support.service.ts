@@ -16,6 +16,7 @@ import { insensitiveEquals } from '../../common/insensitive-match';
 import {
   optInPlatformNews,
   optOutPlatformNews,
+  platformNewsOptOutOf,
 } from '../../common/marketing/platform-news-opt-out';
 import { assertTaxIdFree } from '../../common/tax-id-unique';
 import { AuditService } from '../auth/audit.service';
