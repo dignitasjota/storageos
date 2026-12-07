@@ -253,7 +253,9 @@ export function SegmentBuilder({
               </div>
               {!!value.billingStates?.length && (
                 <p className="text-xs text-muted-foreground">
-                  Las cuentas en prueba no tienen situación de cobro: quedan fuera.
+                  {value.billingStates.includes('trial')
+                    ? 'Incluye las cuentas en prueba.'
+                    : 'Las cuentas en prueba quedan fuera salvo que elijas «En prueba».'}
                   {value.billingStates.includes('suspended')
                     ? ' Incluye a los suspendidos (normalmente nunca reciben nada).'
                     : ''}

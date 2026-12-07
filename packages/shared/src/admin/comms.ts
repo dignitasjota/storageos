@@ -18,14 +18,20 @@ import {
 export const TenantHealthLevelEnum = z.enum(['healthy', 'warm', 'at_risk', 'dormant']);
 
 /**
- * Situación de cobro de un tenant: al día, con un pago pendiente, en solo
- * lectura (prueba o plan gratuito terminados sin pagar) o suspendido. Las
- * cuentas en prueba no tienen situación de cobro.
+ * Situación de cobro de un tenant: al día, en prueba, con un pago pendiente, en
+ * solo lectura (prueba o plan gratuito terminados sin pagar) o suspendido.
  */
-export const SEGMENT_BILLING_STATES = ['active', 'past_due', 'read_only', 'suspended'] as const;
+export const SEGMENT_BILLING_STATES = [
+  'active',
+  'trial',
+  'past_due',
+  'read_only',
+  'suspended',
+] as const;
 export type SegmentBillingState = (typeof SEGMENT_BILLING_STATES)[number];
 export const SEGMENT_BILLING_STATE_LABELS: Record<SegmentBillingState, string> = {
   active: 'Al día',
+  trial: 'En prueba',
   past_due: 'Pago pendiente',
   read_only: 'Solo lectura',
   suspended: 'Suspendidos',
@@ -66,10 +72,14 @@ export const AnnouncementSegmentSchema = z.object({
   includeExempt: z.boolean().optional(),
   /**
    * Situación de cobro (cualquiera de estas). «Suspendidos» añade los
-   * suspendidos al público (si no, nunca entran salvo elegidos a mano); las
-   * cuentas en prueba quedan fuera al elegir una situación.
+   * suspendidos al público (si no, nunca entran salvo elegidos a mano) y «En
+   * prueba» añade las cuentas en prueba aunque el estado sea «Activos»; sin
+   * elegir «En prueba», las cuentas en prueba quedan fuera al elegir otra.
    */
-  billingStates: z.array(z.enum(SEGMENT_BILLING_STATES)).max(4).optional(),
+  billingStates: z
+    .array(z.enum(SEGMENT_BILLING_STATES))
+    .max(SEGMENT_BILLING_STATES.length)
+    .optional(),
   /** Forma de cobro de la suscripción (cualquiera de estas). */
   billingModes: z.array(z.enum(SEGMENT_BILLING_MODES)).max(4).optional(),
   /** Tienen alguna de estas funciones (por su plan, un extra, una prueba o un override). */

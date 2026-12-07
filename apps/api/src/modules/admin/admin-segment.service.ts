@@ -97,8 +97,12 @@ export class AdminSegmentService {
           : segment.audience === 'trial'
             ? ['trial']
             : ['active', 'trial'];
-      // Los suspendidos solo entran si se pide esa situación de cobro.
+      // Los suspendidos solo entran si se pide esa situación de cobro; las
+      // cuentas en prueba, también si se elige «En prueba» con «Activos».
       if (segment.billingStates?.includes('suspended')) statuses.push('suspended');
+      if (segment.billingStates?.includes('trial') && !statuses.includes('trial')) {
+        statuses.push('trial');
+      }
       where.status = { in: statuses };
       if (segment.tag) where.tags = { has: segment.tag };
       const sub: Prisma.TenantSubscriptionWhereInput = {};

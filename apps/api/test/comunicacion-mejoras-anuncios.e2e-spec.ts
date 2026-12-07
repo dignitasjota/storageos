@@ -283,6 +283,7 @@ describe('Comunicación: mejoras de Anuncios (e2e)', () => {
     const pastDue = await registerVerifiedUser(app, 'cmcb');
     const readOnly = await registerVerifiedUser(app, 'cmcc');
     const suspended = await registerVerifiedUser(app, 'cmcd');
+    const inTrial = await registerVerifiedUser(app, 'cmce');
     const all = [current, pastDue, readOnly, suspended];
     for (const t of all) {
       await db.tenant.update({
@@ -303,6 +304,12 @@ describe('Comunicación: mejoras de Anuncios (e2e)', () => {
       data: { status: 'expired' },
     });
     await db.tenant.update({ where: { id: suspended.tenantId }, data: { status: 'suspended' } });
+    // Una cuenta en prueba (como recién registrada) con la misma etiqueta.
+    await db.tenant.update({
+      where: { id: inTrial.tenantId },
+      data: { status: 'trial', tags: { set: [tag] } },
+    });
+    await setTenantPlan(inTrial.slug, 'starter');
     await setTenantPlan(current.slug, 'pro');
     for (const t of [pastDue, readOnly, suspended]) await setTenantPlan(t.slug, 'starter');
 
@@ -315,11 +322,21 @@ describe('Comunicación: mejoras de Anuncios (e2e)', () => {
       return res.body.recipients.map((r: { tenantId: string }) => r.tenantId).sort();
     };
     // Por defecto, nunca los suspendidos.
-    expect(await ids({})).toEqual([current, pastDue, readOnly].map((t) => t.tenantId).sort());
+    expect(await ids({})).toEqual(
+      [current, pastDue, readOnly, inTrial].map((t) => t.tenantId).sort(),
+    );
     expect(await ids({ billingStates: ['past_due'] })).toEqual([pastDue.tenantId]);
     expect(await ids({ billingStates: ['read_only'] })).toEqual([readOnly.tenantId]);
     expect(await ids({ billingStates: ['active'] })).toEqual([current.tenantId]);
     expect(await ids({ billingStates: ['suspended'] })).toEqual([suspended.tenantId]);
+    // «En prueba» se elige junto a las demás; con «Activos» también añade las pruebas.
+    expect(await ids({ billingStates: ['trial'] })).toEqual([inTrial.tenantId]);
+    expect(await ids({ audience: 'active', billingStates: ['trial', 'past_due'] })).toEqual(
+      [inTrial, pastDue].map((t) => t.tenantId).sort(),
+    );
+    expect(await ids({ audience: 'active' })).toEqual(
+      [current, pastDue, readOnly].map((t) => t.tenantId).sort(),
+    );
     expect(await ids({ billingModes: ['sepa'] })).toEqual([pastDue.tenantId]);
     // «Sin la función»: Pro trae el asistente IA, Starter no.
     expect(
