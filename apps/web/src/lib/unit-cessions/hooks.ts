@@ -10,11 +10,14 @@ import type {
   PageDto,
   SnoozeUnitCessionInput,
   UnitCessionCodeDto,
+  UnitCessionDepositFilter,
+  UnitCessionDepositSummaryDto,
   UnitCessionDto,
   UnitCessionListStatus,
   UnitCessionNewCodeDto,
   UnitCessionToContractDto,
   UpdateUnitCessionCodeInput,
+  UpdateUnitCessionDepositInput,
   UpdateUnitCessionInput,
 } from '@storageos/shared';
 
@@ -58,7 +61,12 @@ export function useCessions(
 
 /** Página «Cesiones»: por estado, local y búsqueda, con «Cargar más». */
 export function useCessionsPage(
-  filters: { status: UnitCessionListStatus; search?: string; facilityId?: string },
+  filters: {
+    status: UnitCessionListStatus;
+    search?: string;
+    facilityId?: string;
+    deposit?: UnitCessionDepositFilter;
+  },
   enabled = true,
 ) {
   return useInfiniteQuery({
@@ -68,17 +76,30 @@ export function useCessionsPage(
       filters.status,
       filters.search ?? '',
       filters.facilityId ?? null,
+      filters.deposit ?? null,
     ] as const,
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => {
       const qs = new URLSearchParams({ status: filters.status, limit: '50' });
       if (filters.search) qs.set('search', filters.search);
       if (filters.facilityId) qs.set('facilityId', filters.facilityId);
+      if (filters.deposit) qs.set('deposit', filters.deposit);
       if (pageParam) qs.set('cursor', pageParam);
       return apiFetch<PageDto<UnitCessionDto>>(`/cessions/page?${qs.toString()}`);
     },
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     enabled,
+  });
+}
+
+/** Fianzas en tu poder, pendientes de recibir y por devolver (solo informativo). */
+export function useCessionDepositSummary(facilityId?: string) {
+  return useQuery({
+    queryKey: ['cessions', 'deposits', 'summary', facilityId ?? null] as const,
+    queryFn: () =>
+      apiFetch<UnitCessionDepositSummaryDto>(
+        `/cessions/deposits/summary${facilityId ? `?facilityId=${facilityId}` : ''}`,
+      ),
   });
 }
 
@@ -127,6 +148,25 @@ export function useEndUnitCession(unitId: string) {
   return useMutation({
     mutationFn: (input: EndUnitCessionInput) =>
       apiFetch<UnitCessionDto>(`/units/${unitId}/cession/end`, { method: 'POST', json: input }),
+    onSuccess: invalidate,
+  });
+}
+
+/** Fianza de una cesión (viva o terminada). */
+export function useUpdateCessionDeposit(unitId: string) {
+  const invalidate = useInvalidateCession();
+  return useMutation({
+    mutationFn: ({
+      cessionId,
+      input,
+    }: {
+      cessionId: string;
+      input: UpdateUnitCessionDepositInput;
+    }) =>
+      apiFetch<UnitCessionDto>(`/units/${unitId}/cessions/${cessionId}/deposit`, {
+        method: 'PATCH',
+        json: input,
+      }),
     onSuccess: invalidate,
   });
 }

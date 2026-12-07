@@ -1,17 +1,21 @@
 'use client';
 
 import {
+  UNIT_CESSION_DEPOSIT_FILTER_LABELS,
+  UNIT_CESSION_DEPOSIT_STATUS_LABELS,
   UNIT_CESSION_STATE_LABELS,
+  type UnitCessionDepositFilter,
   type UnitCessionDto,
   type UnitCessionListStatus,
   type UnitCessionState,
 } from '@storageos/shared';
-import { Download, Handshake, Loader2 } from 'lucide-react';
+import { Coins, Download, Handshake, Loader2 } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { toast } from 'sonner';
 
+import { DepositBadge, depositText } from '../units/[id]/cession-deposit';
 import { lastEntryText, remainingLabel } from '../units/[id]/unit-cession-card';
 
 import { Badge } from '@/components/ui/badge';
@@ -31,9 +35,17 @@ import { useHasFeature, useMe } from '@/lib/auth/hooks';
 import { downloadCsv } from '@/lib/csv';
 import { useFacilities } from '@/lib/facilities/hooks';
 import { useFacilityFilterState } from '@/lib/facilities/store';
-import { formatDate, formatDateTime } from '@/lib/format';
+import { formatDate, formatDateTime, formatEur } from '@/lib/format';
 import { useDebouncedSearch } from '@/lib/pagination';
-import { useCessionsPage, useExtendCession } from '@/lib/unit-cessions/hooks';
+import {
+  useCessionDepositSummary,
+  useCessionsPage,
+  useExtendCession,
+} from '@/lib/unit-cessions/hooks';
+
+const DEPOSIT_FILTERS = Object.keys(
+  UNIT_CESSION_DEPOSIT_FILTER_LABELS,
+) as UnitCessionDepositFilter[];
 
 const LIVE_FILTERS: { value: UnitCessionListStatus; label: string }[] = [
   { value: 'active', label: 'Todas las cesiones en curso' },
@@ -78,12 +90,18 @@ function CessionsContent() {
   );
   const [searchValue, search, setSearch] = useDebouncedSearch();
   const [facilityId, setFacilityId] = useFacilityFilterState();
+  const initialDeposit = params.get('deposit') as UnitCessionDepositFilter | null;
+  const [deposit, setDeposit] = useState<UnitCessionDepositFilter | undefined>(
+    initialDeposit && DEPOSIT_FILTERS.includes(initialDeposit) ? initialDeposit : undefined,
+  );
   const facilities = useFacilities();
+  const summary = useCessionDepositSummary(facilityId);
   const status: UnitCessionListStatus = tab === 'ended' ? 'ended' : liveStatus;
   const list = useCessionsPage({
     status,
     ...(search ? { search } : {}),
     ...(facilityId ? { facilityId } : {}),
+    ...(deposit ? { deposit } : {}),
   });
   const items = (list.data?.pages ?? []).flatMap((p) => p.items);
   const me = useMe();
@@ -104,6 +122,9 @@ function CessionsContent() {
             'Por',
             'Quedó',
             'Motivo',
+            'Fianza',
+            'Estado de la fianza',
+            'Devuelto',
           ]
         : [
             'Trastero',
@@ -114,6 +135,9 @@ function CessionsContent() {
             'Hasta',
             'Estado',
             'Última entrada',
+            'Fianza',
+            'Estado de la fianza',
+            'Recibida el',
           ];
     const rows = items.map((c) =>
       tab === 'ended'
@@ -128,6 +152,9 @@ function CessionsContent() {
             c.endedByName ?? '',
             c.endedUnitStatus ? (STATUS_NAMES[c.endedUnitStatus] ?? c.endedUnitStatus) : '',
             c.endedReason ?? '',
+            c.depositAmount !== null ? formatEur(c.depositAmount) : '',
+            UNIT_CESSION_DEPOSIT_STATUS_LABELS[c.depositStatus],
+            c.depositReturnedAmount !== null ? formatEur(c.depositReturnedAmount) : '',
           ]
         : [
             c.unitCode,
@@ -138,13 +165,16 @@ function CessionsContent() {
             c.endsOn ? formatDate(c.endsOn) : 'Sin fecha de fin',
             UNIT_CESSION_STATE_LABELS[c.state],
             c.access?.lastUsedAt ? formatDateTime(c.access.lastUsedAt) : '',
+            c.depositAmount !== null ? formatEur(c.depositAmount) : '',
+            UNIT_CESSION_DEPOSIT_STATUS_LABELS[c.depositStatus],
+            c.depositReceivedOn ? formatDate(c.depositReceivedOn) : '',
           ],
     );
     downloadCsv(tab === 'ended' ? 'cesiones-terminadas.csv' : 'cesiones.csv', [header, ...rows]);
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 px-4 py-4 sm:px-6 sm:py-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
@@ -159,6 +189,58 @@ function CessionsContent() {
           <Download className="mr-1 size-4" /> CSV
         </Button>
       </div>
+
+      {summary.data &&
+        (summary.data.held.count > 0 ||
+          summary.data.pending.count > 0 ||
+          summary.data.toReturn.count > 0) && (
+          <div className="grid gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setDeposit('received')}
+              className="flex items-start gap-3 rounded-lg border bg-card p-3 text-left text-sm hover:bg-muted/50"
+            >
+              <Coins className="mt-0.5 size-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span>
+                <span className="block font-medium">
+                  Fianzas en tu poder: {plural(summary.data.held.count, 'cesión', 'cesiones')} ·{' '}
+                  {formatEur(summary.data.held.amount)}
+                </span>
+                {summary.data.toReturn.count > 0 ? (
+                  <span className="block text-xs text-amber-700 dark:text-amber-400">
+                    Por devolver de cesiones ya terminadas:{' '}
+                    {plural(summary.data.toReturn.count, 'fianza', 'fianzas')} ·{' '}
+                    {formatEur(summary.data.toReturn.amount)}
+                  </span>
+                ) : (
+                  <span className="block text-xs text-muted-foreground">
+                    Recibidas y sin devolver
+                  </span>
+                )}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTab('live');
+                setLiveStatus('active');
+                setDeposit('pending');
+              }}
+              className="flex items-start gap-3 rounded-lg border bg-card p-3 text-left text-sm hover:bg-muted/50"
+            >
+              <Coins className="mt-0.5 size-5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>
+                <span className="block font-medium">
+                  Pendientes de recibir: {summary.data.pending.count}
+                  {summary.data.pending.count > 0 && ` · ${formatEur(summary.data.pending.amount)}`}
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  Fianzas acordadas de cesiones en curso. Solo para llevar la cuenta.
+                </span>
+              </span>
+            </button>
+          </div>
+        )}
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as 'live' | 'ended')}>
         <TabsList>
@@ -192,6 +274,24 @@ function CessionsContent() {
             </SelectContent>
           </Select>
         )}
+        <Select
+          value={deposit ?? 'all'}
+          onValueChange={(v) =>
+            setDeposit(v === 'all' ? undefined : (v as UnitCessionDepositFilter))
+          }
+        >
+          <SelectTrigger className="w-full sm:w-56" aria-label="Fianza">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Cualquier fianza</SelectItem>
+            {DEPOSIT_FILTERS.map((f) => (
+              <SelectItem key={f} value={f}>
+                {UNIT_CESSION_DEPOSIT_FILTER_LABELS[f]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         {(facilities.data ?? []).length > 1 && (
           <Select
             value={facilityId ?? 'all'}
@@ -226,8 +326,8 @@ function CessionsContent() {
       ) : items.length === 0 ? (
         <Card>
           <CardContent className="py-8 text-center text-sm text-muted-foreground">
-            {search
-              ? 'Ninguna cesión coincide con la búsqueda.'
+            {search || deposit
+              ? 'Ninguna cesión coincide con la búsqueda o los filtros.'
               : tab === 'ended'
                 ? 'Todavía no has terminado ninguna cesión.'
                 : 'No hay cesiones en curso con este filtro.'}
@@ -289,7 +389,7 @@ function LiveRow({ cession: c, canExtend }: { cession: UnitCessionDto; canExtend
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-3 text-sm">
       <div className="min-w-0 space-y-0.5">
-        <p className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link href={`/units/${c.unitId}`} className="font-semibold hover:underline">
             {c.unitCode}
           </Link>
@@ -302,7 +402,7 @@ function LiveRow({ cession: c, canExtend }: { cession: UnitCessionDto; canExtend
               Aviso pospuesto hasta el {formatDate(c.snoozedUntil)}
             </span>
           )}
-        </p>
+        </div>
         <p>
           <Holder c={c} />
           <span className="text-muted-foreground">
@@ -323,6 +423,7 @@ function LiveRow({ cession: c, canExtend }: { cession: UnitCessionDto; canExtend
             {last.text}
           </p>
         )}
+        <DepositLine c={c} />
       </div>
       <div className="flex flex-wrap gap-2">
         {/* Sin fecha de fin, «+1 mes» la acortaría: se le pone fecha desde la ficha. */}
@@ -370,6 +471,23 @@ function EndedRow({ cession: c }: { cession: UnitCessionDto }) {
           ` · el trastero quedó ${(STATUS_NAMES[c.endedUnitStatus] ?? c.endedUnitStatus).toLowerCase()}`}
         {c.endedReason && ` · ${c.endedReason}`}
       </p>
+      <DepositLine c={c} />
     </li>
+  );
+}
+
+/** Fianza de la cesión: su estado y la frase («100,00 € · recibida el …»). */
+function DepositLine({ c }: { c: UnitCessionDto }) {
+  if (c.depositStatus === 'none') {
+    return <p className="text-xs text-muted-foreground">Sin fianza</p>;
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <DepositBadge status={c.depositStatus} />
+      <span>{depositText(c)}</span>
+      {c.endedAt && c.depositStatus === 'received' && (
+        <span className="font-medium text-amber-700 dark:text-amber-400">por devolver</span>
+      )}
+    </div>
   );
 }

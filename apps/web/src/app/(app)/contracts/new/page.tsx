@@ -98,6 +98,9 @@ export default function NewContractWizardPage() {
     unitTypeId?: string;
     waitlistEntryId?: string;
     unitRequestId?: string;
+    /** Fianza que el propietario ya tiene de la cesión que pasa a contrato. */
+    cessionDeposit?: number;
+    cessionDepositOn?: string;
   }>({});
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
@@ -109,6 +112,12 @@ export default function NewContractWizardPage() {
       ...(q.get('unitTypeId') ? { unitTypeId: q.get('unitTypeId')! } : {}),
       ...(q.get('waitlistEntryId') ? { waitlistEntryId: q.get('waitlistEntryId')! } : {}),
       ...(q.get('unitRequestId') ? { unitRequestId: q.get('unitRequestId')! } : {}),
+      ...(Number(q.get('cessionDeposit')) > 0
+        ? { cessionDeposit: Number(q.get('cessionDeposit')) }
+        : {}),
+      ...(/^\d{4}-\d{2}-\d{2}$/.test(q.get('cessionDepositOn') ?? '')
+        ? { cessionDepositOn: q.get('cessionDepositOn')! }
+        : {}),
     });
   }, []);
   const reservation = useReservation(prefill.reservationId);
@@ -138,6 +147,16 @@ export default function NewContractWizardPage() {
       setStartDate(localDateString(new Date(r.validFrom)));
       // Una señal sin facturar se trata como la fianza; facturada, se descuenta del alquiler.
       if (r.depositAmount > 0 && !r.depositInvoiceId) setDepositAmount(r.depositAmount);
+    }
+    // Viene de una cesión con la fianza recibida: se propone como fianza y se
+    // deja constancia en las notas (no se marca como cobrada).
+    if (prefill.cessionDeposit) {
+      setDepositAmount(prefill.cessionDeposit);
+      setNotes(
+        `Fianza de la cesión: ${formatEur(prefill.cessionDeposit)}${
+          prefill.cessionDepositOn ? ` recibida el ${formatDate(prefill.cessionDepositOn)}` : ''
+        }.`,
+      );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefillUnit.data, unit, unitTypes.data, reservation.data]);
@@ -248,6 +267,14 @@ export default function NewContractWizardPage() {
             : reservation.data.depositInvoiceId
               ? 'La señal aún no está cobrada: cuando se cobre, se descontará de la siguiente factura.'
               : `La señal de ${formatEur(reservation.data.depositAmount)} no se llegó a facturar: se propone como fianza.`}
+        </p>
+      )}
+      {step === 3 && prefill.cessionDeposit !== undefined && (
+        <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
+          Viene de una cesión con una fianza de {formatEur(prefill.cessionDeposit)} que ya tienes
+          {prefill.cessionDepositOn ? ` (recibida el ${formatDate(prefill.cessionDepositOn)})` : ''}
+          : se propone como fianza del contrato. No se marca como cobrada; si no quieres cobrarla
+          otra vez con el primer pago, elige que se paga en el local.
         </p>
       )}
       {step === 3 && preOpeningFacility && (
