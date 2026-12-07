@@ -25,6 +25,8 @@ export const realtimeChannels = {
   tenant: (id: string) => `tenant:${id}`,
   customer: (id: string) => `customer:${id}`,
   admin: 'admin',
+  /** Para todos los paneles de los tenants (banners y estado del servicio). */
+  platform: 'platform',
 };
 
 /**

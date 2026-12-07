@@ -19,6 +19,7 @@ import {
   PlatformHomeTextsSchema,
   SaveLegalDocumentSchema,
   UpsertPlatformBannerSchema,
+  PlatformBannerReachSchema,
   UpdatePlatformFounderOfferSchema,
   RequestPlatformLogoUploadSchema,
   SetPlatformLogoSchema,
@@ -33,6 +34,7 @@ import {
   type AdminPlatformBannerDto,
   type PlatformBannerDto,
   type PlatformBannerListDto,
+  type PlatformBannerReachDto,
   type PlatformFounderOfferDto,
   type PlatformLogoUploadDto,
   type PlatformWebsiteDto,
@@ -57,6 +59,7 @@ import type { Request } from 'express';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 class UpsertBannerDto extends createZodDto(UpsertPlatformBannerSchema) {}
+class BannerReachDto extends createZodDto(PlatformBannerReachSchema) {}
 class UpdateLegalDto extends createZodDto(SaveLegalDocumentSchema) {}
 class UpdateHomeDto extends createZodDto(PlatformHomeTextsSchema) {}
 class UpdateFounderOfferDto extends createZodDto(UpdatePlatformFounderOfferSchema) {}
@@ -103,6 +106,39 @@ export class PlatformBannerPublicController {
   ): Promise<void> {
     if (user.impersonation) return;
     await this.service.dismissBanner({ tenantId: user.tenantId, userId: user.sub, bannerId: id });
+  }
+
+  /**
+   * El panel ha enseñado el banner a este usuario (cifras del panel admin).
+   * Una sesión de soporte no cuenta.
+   */
+  @Post(':id/seen')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async seen(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<void> {
+    if (user.impersonation) return;
+    await this.service.recordBannerSeen({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      bannerId: id,
+    });
+  }
+
+  /** El usuario ha pulsado el enlace del banner (una sesión de soporte no cuenta). */
+  @Post(':id/click')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async click(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<void> {
+    if (user.impersonation) return;
+    await this.service.recordBannerClick({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      bannerId: id,
+    });
   }
 }
 
@@ -179,6 +215,13 @@ export class PlatformAdminController {
   @Get('banners')
   listBanners(): Promise<AdminPlatformBannerDto[]> {
     return this.service.listBanners();
+  }
+
+  /** «Lo verán N tenants»: a cuántos llega un público antes de guardar el banner. */
+  @Post('banners/reach')
+  @HttpCode(HttpStatus.OK)
+  bannerReach(@Body() body: BannerReachDto): Promise<PlatformBannerReachDto> {
+    return this.service.bannerReach(body);
   }
 
   @RequireSuperadmin()

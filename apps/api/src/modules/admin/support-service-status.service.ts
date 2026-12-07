@@ -1,10 +1,12 @@
 import { Injectable } from '@nestjs/common';
 
 import { PrismaAdminService } from '../database/prisma-admin.service';
+import { PlatformService } from '../platform/platform.service';
 
 import type {
   AdminServiceStatusDto,
   ServiceIncidentDto,
+  ServiceStatusBannerSummaryDto,
   ServiceStatusDto,
   ServiceStatusValue,
   UpdateServiceStatusInput,
@@ -19,11 +21,15 @@ const SEVERITY: Record<ServiceStatusValue, number> = { ok: 0, degraded: 1, incid
  * Estado del servicio que publica el super admin («todo bien», «funcionamiento
  * degradado» o «incidencia»). Un solo registro global y el historial de
  * incidencias: cada vez que se sale de «todo bien» empieza una y al volver se
- * cierra.
+ * cierra. Con «degradado» o «incidencia» sale además un banner a todos los
+ * tenants (salvo que se pida sin él) que se retira al volver a «todo bien».
  */
 @Injectable()
 export class SupportServiceStatusService {
-  constructor(private readonly admin: PrismaAdminService) {}
+  constructor(
+    private readonly admin: PrismaAdminService,
+    private readonly platform: PlatformService,
+  ) {}
 
   private async current() {
     const row = await this.admin.platformServiceStatus.findFirst({
@@ -51,12 +57,15 @@ export class SupportServiceStatusService {
         take: INCIDENT_HISTORY,
       }),
     ]);
+    const open = incidents.find((i) => !i.resolvedAt) ?? null;
     return {
       status: row.status as ServiceStatusValue,
       message: row.message,
       since: row.since.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
       updatedByName: row.updatedByName,
+      showBanner: row.showBanner,
+      banner: open ? await this.bannerSummary(open.id) : null,
       incidents: incidents.map(
         (i): ServiceIncidentDto => ({
           id: i.id,
@@ -67,6 +76,24 @@ export class SupportServiceStatusService {
           createdByName: i.createdByName,
         }),
       ),
+    };
+  }
+
+  /** El banner de la incidencia en curso, con sus cifras (null si se quitó). */
+  private async bannerSummary(incidentId: string): Promise<ServiceStatusBannerSummaryDto | null> {
+    const banner = (await this.platform.listBanners()).find(
+      (b) => b.serviceIncidentId === incidentId,
+    );
+    if (!banner) return null;
+    return {
+      id: banner.id,
+      level: banner.level,
+      message: banner.message,
+      live: banner.live,
+      reach: banner.reach,
+      seenUsers: banner.stats.seenUsers,
+      seenTenants: banner.stats.seenTenants,
+      dismissedCount: banner.dismissedCount,
     };
   }
 
@@ -83,11 +110,13 @@ export class SupportServiceStatusService {
     const message = next === 'ok' ? null : input.message?.trim() || null;
     const prev = row.status as ServiceStatusValue;
     const actorName = actor?.fullName ?? null;
-    await this.admin.$transaction(async (tx) => {
+    const showBanner = input.showBanner;
+    const bannerChanged = await this.admin.$transaction(async (tx) => {
       const open = await tx.platformServiceIncident.findFirst({
         where: { resolvedAt: null },
         orderBy: { startedAt: 'desc' },
       });
+      let incidentId: string | null = open?.id ?? null;
       if (next === 'ok') {
         if (open) {
           await tx.platformServiceIncident.update({
@@ -104,9 +133,10 @@ export class SupportServiceStatusService {
           data: { status: worst, message },
         });
       } else {
-        await tx.platformServiceIncident.create({
+        const created = await tx.platformServiceIncident.create({
           data: { status: next, message, startedAt: now, createdByName: actorName },
         });
+        incidentId = created.id;
       }
       await tx.platformServiceStatus.update({
         where: { id: row.id },
@@ -116,9 +146,19 @@ export class SupportServiceStatusService {
           // «Desde cuándo» solo cambia si cambia el estado.
           since: next === prev ? row.since : now,
           updatedByName: actorName,
+          showBanner,
         },
       });
+      return this.platform.syncServiceStatusBanner(tx, {
+        incidentId,
+        status: next,
+        message,
+        showBanner,
+        now,
+      });
     });
+    // Los paneles abiertos lo ven al momento (Soporte y el banner).
+    if (bannerChanged || next !== prev || message !== row.message) this.platform.signalBanners();
     return this.getForAdmin();
   }
 }

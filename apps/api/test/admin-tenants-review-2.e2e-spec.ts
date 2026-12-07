@@ -293,6 +293,7 @@ const KEPT_ON_ANONYMIZE = [
   'notification_reads',
   'opportunity_dismissals',
   'platform_banner_dismissals',
+  'platform_banner_views',
   'product_update_events',
   'product_update_highlight_views',
   'product_update_reactions',
