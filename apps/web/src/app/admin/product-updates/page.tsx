@@ -9,6 +9,7 @@ import {
   ProductUpdateCategoryEnum,
   TenantFeatures,
   UserRoles,
+  formatSpainDateTime,
   productUpdateHref,
   type AdminProductUpdateDto,
   type ProductUpdateCategory,
@@ -63,7 +64,7 @@ import {
 } from '@/lib/admin/hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
-import { formatCount, formatDate, formatDateTime, formatPct } from '@/lib/format';
+import { formatCount, formatDate, formatPct } from '@/lib/format';
 import { compressImage } from '@/lib/images/compress';
 
 const NO_FEATURE = '__none__';
@@ -191,7 +192,9 @@ export default function AdminProductUpdatesPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{u.title}</span>
                     {u.scheduled && u.publishedAt ? (
-                      <Badge variant="outline">Se publica el {formatDateTime(u.publishedAt)}</Badge>
+                      <Badge variant="outline">
+                        Se publica el {formatSpainDateTime(u.publishedAt)} (hora de España)
+                      </Badge>
                     ) : u.publishedAt ? (
                       <Badge variant="secondary">Publicada el {formatDate(u.publishedAt)}</Badge>
                     ) : u.wentLive ? (
@@ -427,7 +430,7 @@ function ProductUpdateDialog({
             ? 'Despublicada: los tenants ya no la ven.'
             : 'Guardada como borrador.'
           : saved.scheduled && saved.publishedAt
-            ? `Se publicará el ${formatDateTime(saved.publishedAt)}.`
+            ? `Se publicará el ${formatSpainDateTime(saved.publishedAt)} (hora de España).`
             : 'Novedad publicada.',
       );
       onClose();

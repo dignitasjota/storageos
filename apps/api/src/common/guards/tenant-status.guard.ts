@@ -15,11 +15,12 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
  * suscripción (Checkout, portal de Stripe, datos de facturación, mandato
  * SEPA, extras), pedir ayuda a soporte, su propia cuenta, marcar avisos
  * como leídos, responder «¿Te ha sido útil?» a una novedad y lo que se mide
- * de ella (abrir su enlace, pulsar «Ver»…). Todo lo demás
+ * de ella (abrir su enlace, pulsar «Ver»…), y cerrar, ver y pulsar los banners
+ * de la plataforma (el de una incidencia les llega). Todo lo demás
  * queda en solo lectura.
  */
 const SUSPENDED_WRITABLE_PATHS =
-  /^\/(?:v\d+\/)?(?:settings\/saas-billing(?:\/|$)|support\/(?:tickets|platform-messages)(?:\/|$)|me(?:\/|$)|auth\/|notifications(?:\/|$)|product-updates\/(?:seen|[0-9a-f-]{36}\/(?:reaction|highlight-seen|events))$|platform-legal-pending(?:\/|$)|settings\/data-export$)/;
+  /^\/(?:v\d+\/)?(?:settings\/saas-billing(?:\/|$)|support\/(?:tickets|platform-messages)(?:\/|$)|me(?:\/|$)|auth\/|notifications(?:\/|$)|product-updates\/(?:seen|[0-9a-f-]{36}\/(?:reaction|highlight-seen|events))$|platform-banner\/[0-9a-f-]{36}\/(?:dismiss|seen|click)$|platform-legal-pending(?:\/|$)|settings\/data-export$)/;
 
 /**
  * Para poder caber en un plan más pequeño: desactivar a un usuario y retirar
@@ -38,7 +39,7 @@ const SUSPENDED_WRITABLE_ACTIONS: { method: string; path: RegExp }[] = [
  * el panel admin (reactivar o registrar el pago de una deuda).
  */
 const CANCELLED_WRITABLE_PATHS =
-  /^\/(?:v\d+\/)?(?:support\/(?:tickets|platform-messages)(?:\/|$)|me(?:\/|$)|auth\/|notifications(?:\/|$)|product-updates\/(?:seen|[0-9a-f-]{36}\/(?:highlight-seen|events))$|platform-legal-pending(?:\/|$)|settings\/data-export$|settings\/saas-billing\/billing-details$)/;
+  /^\/(?:v\d+\/)?(?:support\/(?:tickets|platform-messages)(?:\/|$)|me(?:\/|$)|auth\/|notifications(?:\/|$)|product-updates\/(?:seen|[0-9a-f-]{36}\/(?:highlight-seen|events))$|platform-banner\/[0-9a-f-]{36}\/(?:dismiss|seen|click)$|platform-legal-pending(?:\/|$)|settings\/data-export$|settings\/saas-billing\/billing-details$)/;
 
 function writableWhenReadOnly(method: string, path: string): boolean {
   return (

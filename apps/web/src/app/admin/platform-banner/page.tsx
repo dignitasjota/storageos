@@ -3,6 +3,7 @@
 import {
   PLATFORM_BANNER_AUDIENCE_LABELS,
   PLATFORM_BANNER_AUDIENCE_STATES,
+  formatSpainDateTime,
   type AdminPlatformBannerDto,
   type PlatformBannerAudienceState,
   type UpsertPlatformBannerInput,
@@ -43,7 +44,6 @@ import {
 } from '@/lib/admin/comms-hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
-import { formatDateTime } from '@/lib/format';
 
 const LEVELS = [
   { value: 'critical', label: 'Crítico' },
@@ -71,15 +71,6 @@ const EMPTY: UpsertPlatformBannerInput = {
   priority: 0,
   showAgain: false,
 };
-
-/** Zona horaria del navegador (las fechas se eligen y se ven en ella). */
-function browserZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone;
-  } catch {
-    return 'tu zona horaria';
-  }
-}
 
 function stateBadge(b: AdminPlatformBannerDto): { label: string; live: boolean } {
   switch (b.state) {
@@ -213,8 +204,8 @@ export default function AdminPlatformBannerPage() {
                 </div>
                 <p className="text-xs text-muted-foreground">
                   Prioridad {b.priority}
-                  {b.startsAt ? ` · desde ${formatDateTime(b.startsAt)}` : ''}
-                  {b.endsAt ? ` · hasta ${formatDateTime(b.endsAt)}` : ''}
+                  {b.startsAt ? ` · desde ${formatSpainDateTime(b.startsAt)}` : ''}
+                  {b.endsAt ? ` · hasta ${formatSpainDateTime(b.endsAt)}` : ''}
                   {b.plans.length
                     ? ` · planes: ${b.plans
                         .map((s) =>
@@ -306,7 +297,6 @@ function BannerDialog({
   const initial = useMemo(() => initialForm(banner), [banner]);
   const [form, setForm] = useState<UpsertPlatformBannerInput>(initial);
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
-  const zone = useMemo(browserZone, []);
   const toggle = <T extends string>(list: T[], v: T): T[] =>
     list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
 
@@ -461,7 +451,6 @@ function BannerDialog({
                 />
               </fieldset>
             </div>
-            <p className="text-xs text-muted-foreground">Horas en tu zona horaria ({zone}).</p>
             {endsInPast && (
               <p className="text-xs text-amber-700 dark:text-amber-300">
                 La fecha de fin ya ha pasado: no lo verá nadie.
