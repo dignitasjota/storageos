@@ -44,8 +44,9 @@ export function ProductUpdateStatsDialog({
               />
             </div>
             <p className="text-xs text-muted-foreground">
-              Destinatarios: usuarios activos de negocios en marcha a los que va dirigida (por plan
-              y rol). Lectores: los que han abierto «Novedades» desde que se publicó.
+              Destinatarios: usuarios activos y con la cuenta activada de negocios en marcha a los
+              que va dirigida (por plan y rol). Lectores: los que han abierto «Novedades» desde que
+              se publicó.
             </p>
             <div>
               <p className="mb-1 font-medium">Qué han hecho (usuarios únicos)</p>

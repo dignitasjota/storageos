@@ -286,6 +286,20 @@ describe('Comunicación: mejoras de Novedades (e2e)', () => {
     expect(res.status).toBe(201);
     const id = res.body.id as string;
     expect(res.body.audience).toBeGreaterThanOrEqual(1);
+    // Un usuario sin la cuenta activada no cuenta como destinatario posible.
+    await admin.user.create({
+      data: {
+        tenantId,
+        email: `cmn-sin-activar-${stamp}@test.local`,
+        passwordHash: 'x',
+        fullName: 'Sin activar',
+        role: 'staff',
+        isActive: true,
+        emailVerifiedAt: null,
+      },
+    });
+    const again = await http().get(`/admin/product-updates/${id}/stats`).set(adminAuth).expect(200);
+    expect(again.body.audience).toBe(res.body.audience);
     expect(res.body.clicks).toEqual({ open: 0, email: 0, view: 0, trial: 0, plans: 0 });
 
     // Enlace directo: la ve quien va dirigida; otro negocio, no.

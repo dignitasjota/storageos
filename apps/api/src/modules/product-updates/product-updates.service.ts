@@ -174,7 +174,8 @@ export class ProductUpdatesService {
   }
 
   /**
-   * Usuarios a los que va dirigida (destinatarios posibles): activos, de
+   * Usuarios a los que va dirigida (destinatarios posibles): activos, con la
+   * cuenta activada (quien no la ha activado no puede entrar al panel), de
    * negocios en marcha (sin la demo) y de sus planes y roles.
    */
   private targetUsersWhere(row: {
@@ -183,6 +184,7 @@ export class ProductUpdatesService {
   }): Prisma.UserWhereInput {
     return {
       isActive: true,
+      emailVerifiedAt: { not: null },
       tenant: {
         deletedAt: null,
         status: { in: ['active', 'trial'] },
