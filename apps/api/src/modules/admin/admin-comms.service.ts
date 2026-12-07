@@ -78,6 +78,11 @@ interface QueuedEmail {
   aboutTenantId?: string | null;
 }
 
+/** «Reanudar» solo toca pendientes que llevan este rato esperando (no los recién encolados). */
+const RESUME_MIN_WAIT_MS = 2 * 60_000;
+/** Una reserva de un trabajo más antigua que esto es de un trabajo que se cayó. */
+const RESUME_CLAIM_STALE_MS = 10 * 60_000;
+
 /** Un anuncio sin nadie a quien enviarlo no se da por enviado. */
 export const ANNOUNCEMENT_NO_RECIPIENTS = 'announcement_no_recipients';
 
@@ -673,6 +678,8 @@ export class AdminCommsService {
         body: input.body,
         segment: segment as unknown as Prisma.InputJsonValue,
         commercial: input.commercial,
+        // Mensaje uno a uno (Tenants, Pruebas): fuera del historial de Anuncios.
+        origin: 'direct',
         status: 'sending',
         sendingStartedAt: new Date(),
         createdById: meta.superAdminId,
@@ -849,6 +856,52 @@ export class AdminCommsService {
     };
   }
 
+  /**
+   * «Reanudar»: vuelve a encolar los destinatarios pendientes cuyo trabajo no
+   * ha salido (la cola se vació, el worker se cayó). Solo los que llevan un rato
+   * esperando y nadie está enviando; van en una ronda nueva (otro id de
+   * trabajo) y cada trabajo reserva su fila antes de enviar, así que si el
+   * trabajo viejo aún existe nadie lo recibe dos veces.
+   */
+  async resumePending(
+    announcementId: string,
+    meta: ActionMeta,
+    minWaitMs = RESUME_MIN_WAIT_MS,
+  ): Promise<AdminBroadcastResultDto> {
+    const waitedBefore = new Date(Date.now() - minWaitMs);
+    const claimStale = new Date(Date.now() - RESUME_CLAIM_STALE_MS);
+    const rows = await this.admin.$queryRaw<{ id: string; tenant_id: string | null }[]>`
+      UPDATE "platform_announcement_recipients"
+      SET "round" = "round" + 1, "claimed_at" = NULL, "updated_at" = now()
+      WHERE "announcement_id" = ${announcementId}::uuid AND "status" = 'pending'
+        AND "updated_at" < ${waitedBefore}
+        AND ("claimed_at" IS NULL OR "claimed_at" < ${claimStale})
+      RETURNING "id", "tenant_id"`;
+    if (rows.length > 0) await this.enqueuePending(announcementId, { ids: rows.map((r) => r.id) });
+    // Un «Enviando» con su público fijado queda enviado al encolar lo que falta.
+    await this.admin.platformAnnouncement.updateMany({
+      where: { id: announcementId, status: 'sending', recipientsResolvedAt: { not: null } },
+      data: { status: 'sent', sentAt: new Date(), sendingStartedAt: null, lastError: null },
+    });
+    await this.superAdminAudit.record({
+      superAdminId: meta.superAdminId || null,
+      action: 'admin.broadcast_resumed',
+      targetType: 'platform',
+      targetId: announcementId,
+      targetTenantId: null,
+      changes: { recipients: rows.length, manual: true },
+      ipAddress: meta.ipAddress ?? null,
+      userAgent: meta.userAgent ?? null,
+    });
+    return {
+      tenants: new Set(rows.map((r) => r.tenant_id)).size,
+      recipients: rows.length,
+      failed: 0,
+      skipped: 0,
+      optedOut: 0,
+    };
+  }
+
   /** Encola los destinatarios pendientes (o los indicados) con su correo ya rellenado. */
   private async enqueuePending(
     announcementId: string,
@@ -887,6 +940,40 @@ export class AdminCommsService {
     });
     await this.enqueueRendered(emails);
     return emails.length;
+  }
+
+  /**
+   * «Enviarme una prueba»: el anuncio tal como lo recibiría `sample` (sus
+   * `{empresa}` y `{nombre}`), al email del super admin que lo pide, con
+   * «[Prueba]» en el asunto. No cuenta como envío del anuncio ni queda en el
+   * panel del tenant; en lo comercial, el pie de baja va sin enlace (no da de
+   * baja a nadie).
+   */
+  async sendAnnouncementTest(args: {
+    to: string;
+    subject: string;
+    body: string;
+    commercial: boolean;
+    sample: { tenantName: string; fullName: string | null };
+  }): Promise<{ suppressed: string | null }> {
+    const vars = { empresa: args.sample.tenantName, nombre: args.sample.fullName };
+    const footer = `¿Dudas? Escríbenos desde Soporte en tu panel: ${this.webBaseUrl}/support`;
+    const body = `${fillAdminMessageVariables(args.body, vars)}\n\n—\n${footer}`;
+    const why = 'Recibes este correo porque usas TrasterOS.';
+    const rendered = args.commercial
+      ? renderAdminEmail(body, {
+          footerHtml: `${why} <span style="color:#64748b;text-decoration:underline">Darme de baja de las novedades y ofertas</span> (en la prueba el enlace no funciona)<br>`,
+          footerText: `${why}\nDarme de baja de las novedades y ofertas: (en la prueba el enlace no funciona)`,
+        })
+      : renderAdminEmail(body);
+    const res = await this.email.sendRendered({
+      to: args.to,
+      kind: 'admin_message',
+      subject: `[Prueba] ${fillAdminMessageVariables(args.subject, vars)}`,
+      ...rendered,
+      aboutTenantId: null,
+    });
+    return { suppressed: res.suppressed ?? null };
   }
 
   /**

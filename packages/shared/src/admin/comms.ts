@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { TenantFeatures } from '../features';
+
 import { PLATFORM_BANNER_AUDIENCE_STATES } from './banners';
 
 /**
@@ -10,6 +12,30 @@ import { PLATFORM_BANNER_AUDIENCE_STATES } from './banners';
 // ── Segmento de tenants ─────────────────────────────────────────────────────
 
 export const TenantHealthLevelEnum = z.enum(['healthy', 'warm', 'at_risk', 'dormant']);
+
+/**
+ * Situación de cobro de un tenant: al día, con un pago pendiente, en solo
+ * lectura (prueba o plan gratuito terminados sin pagar) o suspendido. Las
+ * cuentas en prueba no tienen situación de cobro.
+ */
+export const SEGMENT_BILLING_STATES = ['active', 'past_due', 'read_only', 'suspended'] as const;
+export type SegmentBillingState = (typeof SEGMENT_BILLING_STATES)[number];
+export const SEGMENT_BILLING_STATE_LABELS: Record<SegmentBillingState, string> = {
+  active: 'Al día',
+  past_due: 'Pago pendiente',
+  read_only: 'Solo lectura',
+  suspended: 'Suspendidos',
+};
+
+/** Forma de cobro de la suscripción (`tenant_subscriptions.billing_mode`). */
+export const SEGMENT_BILLING_MODES = ['stripe', 'sepa', 'redsys', 'manual'] as const;
+export type SegmentBillingMode = (typeof SEGMENT_BILLING_MODES)[number];
+export const SEGMENT_BILLING_MODE_LABELS: Record<SegmentBillingMode, string> = {
+  stripe: 'Tarjeta (Stripe)',
+  sepa: 'Domiciliación SEPA',
+  redsys: 'Tarjeta (Redsys)',
+  manual: 'A mano',
+};
 
 /** A quién va un anuncio o una encuesta. Todos los filtros se combinan (AND). */
 export const AnnouncementSegmentSchema = z.object({
@@ -34,8 +60,86 @@ export const AnnouncementSegmentSchema = z.object({
    * reciben avisos de servicio). La cuenta de demostración nunca recibe nada.
    */
   includeExempt: z.boolean().optional(),
+  /**
+   * Situación de cobro (cualquiera de estas). «Suspendidos» añade los
+   * suspendidos al público (si no, nunca entran salvo elegidos a mano); las
+   * cuentas en prueba quedan fuera al elegir una situación.
+   */
+  billingStates: z.array(z.enum(SEGMENT_BILLING_STATES)).max(4).optional(),
+  /** Forma de cobro de la suscripción (cualquiera de estas). */
+  billingModes: z.array(z.enum(SEGMENT_BILLING_MODES)).max(4).optional(),
+  /** Tienen alguna de estas funciones (por su plan, un extra, una prueba o un override). */
+  features: z.array(z.enum(TenantFeatures)).max(TenantFeatures.length).optional(),
+  /** No tienen ninguna de estas funciones, de ninguna forma (plan, extra, prueba u override). */
+  missingFeatures: z.array(z.enum(TenantFeatures)).max(TenantFeatures.length).optional(),
 });
 export type AnnouncementSegment = z.infer<typeof AnnouncementSegmentSchema>;
+
+/**
+ * Por qué alguien del público no recibiría un anuncio: cuenta de
+ * demostración, exenta sin marcar (en lo comercial), sin activar (el
+ * propietario no ha confirmado su email), sin nadie a quien escribir, de baja
+ * de las novedades y ofertas o con la dirección bloqueada.
+ */
+export const ANNOUNCEMENT_EXCLUSION_REASONS = [
+  'demo',
+  'exempt',
+  'not_activated',
+  'no_recipient',
+  'opted_out',
+  'blocked',
+] as const;
+export type AnnouncementExclusionReason = (typeof ANNOUNCEMENT_EXCLUSION_REASONS)[number];
+export const ANNOUNCEMENT_EXCLUSION_LABELS: Record<AnnouncementExclusionReason, string> = {
+  demo: 'Cuenta de demostración',
+  exempt: 'Exenta (no marcada para lo comercial)',
+  not_activated: 'Cuenta sin activar',
+  no_recipient: 'Sin nadie a quien escribir',
+  opted_out: 'De baja de las novedades y ofertas',
+  blocked: 'Dirección bloqueada',
+};
+
+/** Lista completa del público antes de enviar («Ver a quién»). */
+export interface AnnouncementAudienceDto {
+  recipients: {
+    tenantId: string;
+    tenantName: string;
+    email: string;
+    fullName: string | null;
+  }[];
+  excluded: {
+    tenantId: string;
+    tenantName: string;
+    /** Null cuando se queda fuera el tenant entero (demo, exenta, sin activar…). */
+    email: string | null;
+    fullName: string | null;
+    reason: AnnouncementExclusionReason;
+    /** Detalle (p. ej. por qué está bloqueada). */
+    detail: string | null;
+  }[];
+}
+
+/** «Enviarme una prueba»: el correo, con los datos de un tenant real, al super admin. */
+export const AnnouncementTestSendSchema = z.object({
+  subject: z
+    .string()
+    .trim()
+    .min(3)
+    .max(200)
+    .refine((v) => !/[\r\n]/.test(v), 'El asunto va en una sola línea'),
+  body: z.string().trim().min(1).max(10_000),
+  commercial: z.boolean().default(false),
+  /** Para tomar los datos de un destinatario real; sin él, unos de ejemplo. */
+  segment: AnnouncementSegmentSchema.optional(),
+});
+export type AnnouncementTestSendInput = z.infer<typeof AnnouncementTestSendSchema>;
+
+export interface AnnouncementTestSendResultDto {
+  /** A quién se ha enviado (el super admin que lo pide). */
+  to: string;
+  /** De qué tenant se han tomado `{empresa}` y `{nombre}` (null = de ejemplo). */
+  tenantName: string | null;
+}
 
 // ── Anuncios ────────────────────────────────────────────────────────────────
 
@@ -89,6 +193,14 @@ export interface AnnouncementPreviewDto {
   optedOut: number;
   /** Direcciones bloqueadas por un rebote o una queja: no salen. */
   blocked: number;
+  /** Tenants del público que se quedan fuera por ser la cuenta de demostración. */
+  demo: number;
+  /** Exentas que se quedan fuera de lo comercial (no marcadas). */
+  exempt: number;
+  /** Tenants sin activar (el propietario no ha confirmado su email). */
+  notActivated: number;
+  /** Tenants sin nadie a quien escribir. */
+  noRecipient: number;
   /** Hasta 10 nombres de ejemplo. */
   sample: string[];
 }
@@ -123,15 +235,96 @@ export interface PlatformAnnouncementDto {
   tracked: boolean;
   /** Por qué no salió (un programado sin nadie a quien enviarlo, un envío a medias). */
   lastError: string | null;
+  /** campaign (pantalla Anuncios) o direct (mensaje uno a uno desde Tenants o Pruebas). */
+  origin: PlatformAnnouncementOrigin;
   createdByName: string | null;
   scheduledByName: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
+export const PLATFORM_ANNOUNCEMENT_ORIGINS = ['campaign', 'direct'] as const;
+export type PlatformAnnouncementOrigin = (typeof PLATFORM_ANNOUNCEMENT_ORIGINS)[number];
+
 export interface PlatformAnnouncementPageDto {
   items: PlatformAnnouncementDto[];
   nextCursor: string | null;
+}
+
+// ── Destinatarios de un anuncio enviado ─────────────────────────────────────
+
+/** Filtros de la lista de destinatarios (cada uno con su recuento). */
+export const ANNOUNCEMENT_RECIPIENT_FILTERS = [
+  'all',
+  'pending',
+  'sent',
+  'delivered',
+  'bounced',
+  'complained',
+  'failed',
+  'opted_out',
+  'blocked',
+] as const;
+export type AnnouncementRecipientFilter = (typeof ANNOUNCEMENT_RECIPIENT_FILTERS)[number];
+export const ANNOUNCEMENT_RECIPIENT_FILTER_LABELS: Record<AnnouncementRecipientFilter, string> = {
+  all: 'Todos',
+  pending: 'En cola',
+  sent: 'Enviados',
+  delivered: 'Entregados',
+  bounced: 'Rebotados',
+  complained: 'Marcaron spam',
+  failed: 'Fallidos',
+  opted_out: 'De baja',
+  blocked: 'Bloqueados',
+};
+
+export type AnnouncementRecipientStatus = 'pending' | 'sent' | 'failed' | 'skipped';
+
+export interface AnnouncementRecipientDto {
+  id: string;
+  tenantId: string | null;
+  tenantName: string;
+  userId: string | null;
+  fullName: string | null;
+  email: string;
+  status: AnnouncementRecipientStatus;
+  /** Motivo de no enviado (`opted_out`, `blocked`) o el error del último intento. */
+  reason: string | null;
+  /** Aviso del proveedor: delivered | bounced | failed | complained. */
+  delivery: string | null;
+  /** Rondas de envío (0 = el envío; cada reenvío o reanudación suma una). */
+  round: number;
+  sentAt: string | null;
+  /** Su fila en «Correos enviados» (null si se borró a los 180 días o no salió). */
+  emailLogId: string | null;
+  updatedAt: string;
+}
+
+export interface AnnouncementRecipientsPageDto {
+  items: AnnouncementRecipientDto[];
+  nextCursor: string | null;
+  /** Recuento de cada filtro (para las pestañas). */
+  counts: Record<AnnouncementRecipientFilter, number>;
+}
+
+/** Texto del estado de un destinatario (lista y CSV). */
+export function announcementRecipientStateLabel(r: {
+  status: string;
+  reason: string | null;
+  delivery: string | null;
+}): string {
+  if (r.status === 'pending') return 'En cola';
+  if (r.status === 'failed') return 'Fallido';
+  if (r.status === 'skipped') {
+    if (r.reason === 'opted_out') return 'De baja';
+    if (r.reason === 'blocked') return 'Dirección bloqueada';
+    return 'No enviado';
+  }
+  if (r.delivery === 'delivered') return 'Entregado';
+  if (r.delivery === 'complained') return 'Marcó spam';
+  if (r.delivery === 'bounced') return 'Rebotado';
+  if (r.delivery === 'failed') return 'Falló al entregarse';
+  return 'Enviado';
 }
 
 /** Variables de los anuncios y los correos directos. */
