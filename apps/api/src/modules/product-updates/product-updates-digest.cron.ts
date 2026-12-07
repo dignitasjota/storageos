@@ -2,20 +2,21 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 
 import { claimDailyCronRun } from '../../common/cron-claim';
-import { currentMonth } from '../../common/format';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
-import { previousMonthWindow, ProductUpdatesDigestService } from './product-updates-digest.service';
-
-/** Marca de «el resumen de este mes ya salió entero» en `cron_runs`. */
-const DONE_PREFIX = 'product-updates-digest.done:';
+import {
+  DIGEST_DONE_PREFIX,
+  previousMonthWindow,
+  ProductUpdatesDigestService,
+} from './product-updates-digest.service';
 
 /**
  * Resumen mensual de «Novedades» por correo: el día 2 de cada mes a las 9:00
  * (hora de Madrid) y, si ese día no terminó (worker parado, error a mitad), se
  * repite los días 3, 4 y 5 solo para quien aún no lo tenga. Corre en el
  * worker; `claimDailyCronRun` y la reserva por usuario y mes evitan envíos
- * dobles entre réplicas. Si falla, avisa al super admin.
+ * dobles entre réplicas. Cada pasada queda en el historial del panel
+ * (`product_update_digest_runs`). Si falla, avisa al super admin.
  */
 @Injectable()
 export class ProductUpdatesDigestCron {
@@ -34,7 +35,7 @@ export class ProductUpdatesDigestCron {
   /** Lo que hace la tarea (público para las pruebas). */
   async run(now: Date): Promise<'skipped' | 'sent' | 'failed'> {
     const month = previousMonthWindow(now).key;
-    const doneName = `${DONE_PREFIX}${month}`;
+    const doneName = `${DIGEST_DONE_PREFIX}${month}`;
     try {
       // Del 3 al 5 solo si el del día 2 no terminó.
       const done = await this.admin.cronRun.findFirst({ where: { name: doneName } });
@@ -42,12 +43,9 @@ export class ProductUpdatesDigestCron {
       if (!(await claimDailyCronRun(this.admin, 'product-updates-digest.monthly'))) {
         return 'skipped';
       }
-      const res = await this.digest.sendMonthly(now);
-      await this.admin.cronRun
-        .create({
-          data: { name: doneName, runOn: new Date(`${currentMonth(now).key}-01T00:00:00Z`) },
-        })
-        .catch(() => undefined);
+      // Si sale entero, el propio envío deja la marca de hecho (también a
+      // mano); con correos sin encolar, se repite al día siguiente.
+      const res = await this.digest.sendMonthly(now, { trigger: 'auto' });
       if (res.sent > 0 || res.skipped > 0) {
         this.logger.log(
           `Resumen de novedades de ${res.month} (${res.updates}): ${res.sent} enviados, ${res.skipped} omitidos`,

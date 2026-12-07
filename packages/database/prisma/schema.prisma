@@ -8602,6 +8602,7 @@ model ProductUpdate {
   createdBy      SuperAdmin?                  @relation("ProductUpdateAuthor", fields: [createdById], references: [id], onDelete: SetNull)
   reactions      ProductUpdateReaction[]
   highlightViews ProductUpdateHighlightView[]
+  events         ProductUpdateEvent[]
 
   @@index([publishedAt])
   @@map("product_updates")
@@ -8642,6 +8643,53 @@ model ProductUpdateHighlightView {
   @@index([tenantId])
   @@index([userId])
   @@map("product_update_highlight_views")
+}
+
+/// Lo que hace cada usuario con una novedad (RLS): abrirla desde su enlace
+/// (`open`) o desde el resumen por correo (`email`), pulsar «Ver» (`view`),
+/// «Probar gratis» (`trial`) o «Ver planes» (`plans`). Una fila por novedad,
+/// usuario y tipo. `tenant_id` y `user_id` tienen su clave ajena en SQL.
+model ProductUpdateEvent {
+  id              String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  productUpdateId String   @map("product_update_id") @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  kind            String
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  productUpdate ProductUpdate @relation(fields: [productUpdateId], references: [id], onDelete: Cascade)
+
+  @@unique([productUpdateId, userId, kind])
+  @@index([tenantId])
+  @@index([productUpdateId, kind])
+  @@map("product_update_events")
+}
+
+/// Cada envío del resumen mensual de novedades (global, REVOKE). `superAdminId`
+/// tiene su clave ajena en SQL (SET NULL).
+model ProductUpdateDigestRun {
+  id           String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  /// Mes resumido (AAAA-MM).
+  month        String
+  /// auto | manual
+  trigger      String
+  superAdminId String?   @map("super_admin_id") @db.Uuid
+  /// running | done | failed
+  status       String    @default("running")
+  updates      Int       @default(0)
+  recipients   Int       @default(0)
+  sent         Int       @default(0)
+  failed       Int       @default(0)
+  skipped      Int       @default(0)
+  /// Usuarios que no lo reciben y por qué ({motivo: n}).
+  excluded     Json      @default("{}")
+  error        String?
+  startedAt    DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt   DateTime? @map("finished_at") @db.Timestamptz(6)
+
+  @@index([month, startedAt])
+  @@index([startedAt])
+  @@map("product_update_digest_runs")
 }
 
 /// Pruebas gratis de extras que ha tenido cada negocio (RLS). Se conservan al

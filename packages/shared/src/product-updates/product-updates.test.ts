@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  isProductUpdatesDigestMonth,
   planProductUpdatePublication,
   productUpdateCategoryFromSlug,
   productUpdateExcerpt,
+  productUpdateHref,
+  productUpdatesDigestSkipReason,
   productUpdateTargets,
   productUpdateWentLive,
   RequestProductUpdateImageUploadSchema,
@@ -168,5 +171,56 @@ describe('RequestProductUpdateImageUploadSchema', () => {
       RequestProductUpdateImageUploadSchema.safeParse({ mimeType: 'image/svg+xml', sizeBytes: 10 })
         .success,
     ).toBe(false);
+  });
+});
+
+describe('productUpdatesDigestSkipReason', () => {
+  const base = {
+    alreadySent: false,
+    optedOut: false,
+    noticeOn: true,
+    tenantOn: true,
+    updatesForThem: 2,
+    blocked: false,
+    duplicate: false,
+  };
+
+  it('lo recibe si nada lo impide', () => {
+    expect(productUpdatesDigestSkipReason(base)).toBeNull();
+  });
+
+  it('el primer motivo que falla es el que cuenta', () => {
+    expect(productUpdatesDigestSkipReason({ ...base, alreadySent: true, optedOut: true })).toBe(
+      'already_sent',
+    );
+    expect(productUpdatesDigestSkipReason({ ...base, optedOut: true, blocked: true })).toBe(
+      'opted_out',
+    );
+    expect(productUpdatesDigestSkipReason({ ...base, noticeOn: false })).toBe('notice_off');
+    expect(productUpdatesDigestSkipReason({ ...base, tenantOn: false })).toBe('tenant_off');
+    expect(productUpdatesDigestSkipReason({ ...base, updatesForThem: 0, blocked: true })).toBe(
+      'nothing_for_them',
+    );
+    expect(productUpdatesDigestSkipReason({ ...base, blocked: true, duplicate: true })).toBe(
+      'blocked',
+    );
+    expect(productUpdatesDigestSkipReason({ ...base, duplicate: true })).toBe('duplicate');
+  });
+});
+
+describe('isProductUpdatesDigestMonth', () => {
+  it('acepta AAAA-MM reales', () => {
+    expect(isProductUpdatesDigestMonth('2026-11')).toBe(true);
+    expect(isProductUpdatesDigestMonth('2026-13')).toBe(false);
+    expect(isProductUpdatesDigestMonth('2026-00')).toBe(false);
+    expect(isProductUpdatesDigestMonth('1999-01')).toBe(false);
+    expect(isProductUpdatesDigestMonth('2026-1')).toBe(false);
+  });
+});
+
+describe('productUpdateHref', () => {
+  it('enlaza a la novedad, con el origen del correo si se pide', () => {
+    expect(productUpdateHref('abc')).toBe('/updates?n=abc');
+    expect(productUpdateHref('abc', 'correo')).toBe('/updates?n=abc&from=correo');
   });
 });

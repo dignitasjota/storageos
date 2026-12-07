@@ -1415,6 +1415,11 @@ Todas las tablas nuevas son de la plataforma (sin tenant ni RLS, con `REVOKE` a 
 
 - **`product_update_highlight_views`** (RLS): la novedad destacada que cada usuario ya ha cerrado (una por usuario y novedad); el aviso al entrar sale una vez por usuario en cualquier dispositivo (antes se recordaba en el navegador).
 
+### Cifras de las novedades y envíos del resumen (`20270510120000_product_update_metrics_digest_runs`)
+
+- **`product_update_events`** (RLS; claves ajenas en cascada a tenant, novedad y usuario): lo que hace cada usuario con una novedad (`open`: abrir su enlace `/updates?n=`; `email`: llegar desde el resumen por correo; `view`, `trial`, `plans`: pulsar «Ver», «Probar gratis» o «Ver planes»). Única por novedad, usuario y tipo (cifras de usuarios únicos). Se conserva al anonimizar (solo ids).
+- **`product_update_digest_runs`** (global, `REVOKE`): cada envío del resumen mensual (`trigger` `auto` | `manual`, `super_admin_id` SET NULL, `status` `running` | `done` | `failed`, novedades, a cuántos les tocaba, enviados, sin encolar, omitidos, `excluded` jsonb con los motivos de quien no lo recibe, error y fechas). Lo de después (entregados, rebotes, quejas) sale de `platform_email_logs` por su `job_key`.
+
 ### Guías de «Cómo funciona» (`20270217110000_help_topics`)
 
 - **`platform_help_topics`** (global, `REVOKE`): cambios del super admin sobre las guías que vienen en el código (`topic_id`) y guías nuevas: grupo, título, resumen, pasos, enlaces, palabras clave, función de pago, imagen, vídeo, orden, publicada y oculta.
