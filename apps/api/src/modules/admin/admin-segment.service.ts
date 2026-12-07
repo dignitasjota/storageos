@@ -11,6 +11,7 @@ import { tenantMetricsState } from '../../common/saas-metrics';
 import { lastTeamActivityByTenant } from '../../common/team-activity';
 import { liveOverrideWhere } from '../../common/tenant-features';
 import { PrismaAdminService } from '../database/prisma-admin.service';
+import { SUPPRESSION_REASON_LABELS } from '../email/email-suppressions.service';
 
 import { AdminTenantsService } from './admin-tenants.service';
 
@@ -350,7 +351,10 @@ export class AdminSegmentService {
     return { recipients: out, unreachable };
   }
 
-  /** Marca las direcciones bloqueadas para todo (rebote permanente, queja grave…). */
+  /**
+   * Marca las direcciones bloqueadas para todo (rebote permanente, queja
+   * grave…) con el motivo en palabras.
+   */
   async markBlocked(recipients: SegmentRecipient[]): Promise<SegmentRecipient[]> {
     if (recipients.length === 0) return recipients;
     const rows = await this.admin.emailSuppression.findMany({
@@ -361,7 +365,10 @@ export class AdminSegmentService {
       },
       select: { email: true, reason: true },
     });
-    const byEmail = new Map(rows.map((r) => [r.email, r.reason]));
+    // El motivo legible («Rebote permanente»), no el código del proveedor.
+    const byEmail = new Map(
+      rows.map((r) => [r.email, SUPPRESSION_REASON_LABELS[r.reason] ?? r.reason]),
+    );
     return recipients.map((r) => ({ ...r, blocked: byEmail.get(r.email) ?? null }));
   }
 }
