@@ -90,8 +90,10 @@ describe('Comunicación: mejoras de banners (e2e)', () => {
     const ownerAuth = bearer(owner.accessToken);
     const gone = await registerVerifiedUser(app, 'cbmgone');
     const demo = await registerVerifiedUser(app, 'cbmdemo');
+    const paused = await registerVerifiedUser(app, 'cbmsusp');
     await withAdminDb(async (db) => {
       await db.tenant.update({ where: { id: gone.tenantId }, data: { status: 'cancelled' } });
+      await db.tenant.update({ where: { id: paused.tenantId }, data: { status: 'suspended' } });
       await db.tenant.update({ where: { id: demo.tenantId }, data: { tags: [DEMO_TENANT_TAG] } });
     });
 
@@ -115,6 +117,15 @@ describe('Comunicación: mejoras de banners (e2e)', () => {
     expect(goneList.body.items.map((b: { id: string }) => b.id)).toContain(banner!.id);
     const demoList = await http().get('/platform-banner/list').set(bearer(demo.accessToken));
     expect(demoList.body.items).toEqual([]);
+    // Un negocio de baja o suspendido (solo lectura) puede verlo, pulsarlo y cerrarlo.
+    for (const who of [gone, paused]) {
+      const auth = bearer(who.accessToken);
+      await http().post(`/platform-banner/${banner!.id}/seen`).set(auth).expect(204);
+      await http().post(`/platform-banner/${banner!.id}/click`).set(auth).expect(204);
+      await http().post(`/platform-banner/${banner!.id}/dismiss`).set(auth).expect(204);
+      const after = await http().get('/platform-banner/list').set(auth).expect(200);
+      expect(after.body.items.map((b: { id: string }) => b.id)).not.toContain(banner!.id);
+    }
 
     // El panel admin no lo deja editar desde Banners: se cambia en Estado del servicio.
     await http()

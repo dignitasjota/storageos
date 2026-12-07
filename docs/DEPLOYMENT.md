@@ -4837,3 +4837,31 @@ Las consultas se lanzan con el usuario propietario de la base de datos (el de `D
 5. Que el worker arrancó con la versión nueva (Sistema y colas → latido del worker) antes del día 2 del mes (resumen de novedades).
 
 **Decisiones del dueño** (2026-12-06): un anuncio por tenant aunque el email se repita; el correo directo a una cuenta sin activar no sale por defecto; los banners generales no llegan a los dados de baja y «Al día» va aparte de «pago pendiente». Quitar los bloqueos también en Brevo va en la PR de mejoras.
+
+## 256. Comunicación del panel admin: mejoras (anuncios, novedades, banners y Correos enviados)
+
+**Migraciones** (se aplican solas, en este orden): `20270510100000_announcement_origin` (`platform_announcements.origin`), `20270510120000_product_update_metrics_digest_runs` (`product_update_events` con RLS y `product_update_digest_runs` global con `REVOKE`), `20270510130000_banner_stats_service_status` (`platform_banners.source`/`service_incident_id`, `platform_service_status.show_banner` y `platform_banner_views` con RLS) y `20270510140000_email_delivery_health` (umbrales en `platform_email_settings`). Todas solo añaden.
+
+**Api y worker juntos**: el worker lleva la tarea nueva `product-updates.orphan-images` (04:30 UTC: borra las capturas de novedades subidas y nunca guardadas) y el resumen mensual de novedades, que ahora deja él mismo el mes como hecho cuando sale entero y guarda cada envío en `product_update_digest_runs`. La limpieza diaria (`data-retention`) borra además los adjuntos del correo directo subidos y nunca enviados (`<tenant>/platform-messages/`, más de 24 h). Sin tareas nuevas en el API.
+
+**Lo que cambia para los usuarios**
+
+- **Banner automático de incidencia**: desde el despliegue, publicar «Funcionamiento degradado» o «Incidencia» en Estado del servicio enseña un banner a **todos los tenants, también a los dados de baja** (la demo nunca); la casilla «Avisar también con un banner» viene marcada. El degradado se puede cerrar, la incidencia no; «Todo funciona» lo retira. **Si hay una incidencia abierta al desplegar, su banner no sale hasta la siguiente publicación del estado** (volver a guardarla). Los paneles abiertos se enteran al momento por el canal en vivo; los que tengan la web anterior, al minuto.
+- **Banners en solo lectura**: un negocio suspendido, en solo lectura o de baja ya puede cerrar, ver y pulsar los banners (antes daba error).
+- **Cifras**: las de cada banner (vistos, cerrados, clics) y las de cada novedad (lectores, clics, «desde la novedad») empiezan en cero; las pruebas y contrataciones de extras de los 30 días siguientes a una novedad se calculan con lo que ya hay. «Desde la novedad» solo cuenta si el clic es anterior a la prueba o la contratación, y los usuarios sin la cuenta activada no cuentan como destinatarios posibles.
+- **Resumen mensual de novedades**: el historial de envíos empieza vacío (los anteriores siguen en Correos enviados); los meses que la tarea antigua ya dio por hechos salen como «Enviado». Cada título del correo enlaza a su novedad (`/updates?n=…`).
+- **Anuncios**: tres pestañas (Nuevo anuncio, Historial, Mensajes uno a uno). Los mensajes a tenants elegidos desde Tenants o Pruebas que ya estaban enviados pasan a «Mensajes uno a uno». Público por situación de cobro (también «En prueba»), forma de cobro y función.
+- **Hora de España**: todo lo que se programa en el panel admin (anuncios, novedades, banners) se elige y se enseña en hora de España, también desde otra zona y el día del cambio de hora.
+- **Salud de los correos**: si al desplegar la tasa de quejas ya pasa del 0,1 % (o la de rebotes del 3 %, o la de fallos del 5 %) con más de 50 correos en 30 días, sale un aviso en «Hoy» al momento; se puede apartar o subir el umbral en Correos enviados → Salud.
+- **Desbloquear una dirección** quita también el bloqueo en Brevo con la `BREVO_API_KEY` que ya existe (sin ella, solo de nuestra lista, y se dice). `DELETE /admin/email-settings/suppressions/:id` responde ahora 200 con el resultado de Brevo.
+
+**Qué comprobar tras desplegar**
+
+1. **Brevo** (no se ha probado contra Brevo real): bloquea una dirección **propia** (por ejemplo, marca como spam un correo de prueba), ábrela en Correos enviados (`?address=`), pulsa «Desbloquear» y comprueba en Brevo → Contactos → Bloqueados que ya no está. El aviso debe decir «También se ha quitado en Brevo.» (o «Brevo no la tenía bloqueada.»); si dice «No se ha podido quitar en Brevo», revisar la clave y quitarla a mano.
+2. **Estado del servicio**: publica un «Funcionamiento degradado» de prueba con un panel de tenant abierto: el banner aparece sin recargar; vuelve a «Todo funciona» y desaparece. En Banners sale como «Automático» y terminado, con sus cifras.
+3. **Anuncios**: «Ver a quién» y «Enviarme una prueba» con un público pequeño; la prueba llega con «[Prueba]» y el pie de baja sin enlace. Tras un envío, «Destinatarios» lista a cada persona y «Ver el correo» abre Correos enviados filtrado.
+4. **Novedades**: en «Resumen mensual por correo», «Vista previa», «A quién llega» (y su CSV completo) y el estado de la repetición automática. «Copiar el enlace» de una novedad publicada abre `/updates?n=…` resaltada.
+5. **Correos enviados → Salud**: las tasas de 30 días por proveedor y por tipo; revisar si los umbrales por defecto valen.
+6. Que el worker arrancó con la versión nueva (Sistema y colas → latido y la tarea `product-updates.orphan-images` en la lista).
+
+**Decisiones del dueño** (2026-12-07): el banner de una incidencia llega también a los dados de baja; casilla «Avisar también con un banner» marcada por defecto; el degradado se cierra y la incidencia no. Umbrales 3 % rebotes, 0,1 % quejas, 5 % fallos desde 50 correos; un comercial no se reenvía a otra dirección; los tipos solo se marcan en rojo; la ficha solo enseña nuestro bloqueo. «Reanudar» solo sobre pendientes con más de 2 minutos en cola; pastilla «En prueba» en la situación de cobro; el pie de baja de la prueba sin enlace. **Pendientes de confirmar por el dueño** (cada una en su commit, se pueden quitar solas): «desde la novedad» solo con el clic anterior, sin activar fuera de los destinatarios posibles, CSV de «A quién llega» completo desde el servidor; la prueba del resumen va solo a quien la pide.
