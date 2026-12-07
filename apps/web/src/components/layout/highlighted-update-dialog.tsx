@@ -1,5 +1,6 @@
 'use client';
 
+import { productUpdateHref } from '@storageos/shared';
 import { Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -16,6 +17,7 @@ import {
 import { getImpersonation } from '@/lib/auth/impersonation';
 import { PLANS_HREF, useRouteAccess } from '@/lib/navigation/route-access';
 import {
+  trackProductUpdateEvent,
   useDismissHighlightedUpdate,
   useHighlightedProductUpdate,
   useProductUpdatesUnread,
@@ -53,10 +55,10 @@ export function HighlightedUpdateDialog() {
     (update.feature && update.featureIncluded === false) || !!link?.missingFeature;
   const action =
     update.link && link?.allowed && !featureMissing
-      ? { href: update.link, label: 'Probarlo' }
+      ? { href: update.link, label: 'Probarlo', kind: 'view' as const }
       : featureMissing && access(PLANS_HREF).allowed
-        ? { href: PLANS_HREF, label: 'Ver planes y extras' }
-        : { href: '/updates', label: 'Ver novedades' };
+        ? { href: PLANS_HREF, label: 'Ver planes y extras', kind: 'plans' as const }
+        : { href: productUpdateHref(update.id), label: 'Ver novedades', kind: null };
 
   return (
     <Dialog open onOpenChange={(v) => !v && dismiss()}>
@@ -76,7 +78,13 @@ export function HighlightedUpdateDialog() {
           <Button variant="ghost" onClick={dismiss}>
             Cerrar
           </Button>
-          <Button asChild onClick={dismiss}>
+          <Button
+            asChild
+            onClick={() => {
+              if (action.kind) trackProductUpdateEvent(update.id, action.kind);
+              dismiss();
+            }}
+          >
             <Link href={action.href}>{action.label}</Link>
           </Button>
         </DialogFooter>

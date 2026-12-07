@@ -72,6 +72,13 @@ export interface AdminProductUpdateDto {
   imageUrl: string | null;
   /** Usuarios de los tenants que han abierto «Novedades» desde que se publicó. */
   seenBy: number;
+  /**
+   * Destinatarios posibles: usuarios activos de negocios en marcha (sin la
+   * demo) a los que va dirigida por su plan y su rol.
+   */
+  audience: number;
+  /** Usuarios únicos que han hecho cada cosa con la novedad. */
+  clicks: Record<ProductUpdateEventKind, number>;
   /** «¿Te ha sido útil?»: cuántos 👍 y 👎. */
   helpfulUp: number;
   helpfulDown: number;
@@ -176,6 +183,69 @@ export function productUpdateCategoryFromSlug(
 
 // --- Resumen mensual por correo ---
 
+/**
+ * Motivos por los que un usuario no recibe el resumen mensual. Los tres
+ * últimos son de quien ni siquiera se recorre: sin activar, la cuenta de
+ * demostración y negocios que no están en marcha.
+ */
+export const PRODUCT_UPDATES_DIGEST_REASONS = [
+  'already_sent',
+  'opted_out',
+  'notice_off',
+  'tenant_off',
+  'nothing_for_them',
+  'blocked',
+  'duplicate',
+  'unverified',
+  'demo',
+  'tenant_not_live',
+] as const;
+export type ProductUpdatesDigestReason = (typeof PRODUCT_UPDATES_DIGEST_REASONS)[number];
+
+export const PRODUCT_UPDATES_DIGEST_REASON_LABELS: Record<ProductUpdatesDigestReason, string> = {
+  already_sent: 'Ya lo recibió este mes',
+  opted_out: 'Se dio de baja de las novedades y ofertas',
+  notice_off: 'Lo apagó en su perfil',
+  tenant_off: 'Su negocio lo apagó para el equipo',
+  nothing_for_them: 'Ninguna novedad del mes va dirigida a él',
+  blocked: 'Dirección bloqueada (rebote o similar)',
+  duplicate: 'Mismo email en otro negocio (recibe uno solo)',
+  unverified: 'Cuenta sin activar',
+  demo: 'Cuenta de demostración',
+  tenant_not_live: 'Negocio suspendido o de baja',
+};
+
+/**
+ * Por qué un usuario no recibe el resumen (o null si lo recibe). El orden es
+ * el de las comprobaciones del envío: la primera que falla es el motivo.
+ */
+export function productUpdatesDigestSkipReason(args: {
+  alreadySent: boolean;
+  optedOut: boolean;
+  noticeOn: boolean;
+  tenantOn: boolean;
+  updatesForThem: number;
+  blocked: boolean;
+  duplicate: boolean;
+}): ProductUpdatesDigestReason | null {
+  if (args.alreadySent) return 'already_sent';
+  if (args.optedOut) return 'opted_out';
+  if (!args.noticeOn) return 'notice_off';
+  if (!args.tenantOn) return 'tenant_off';
+  if (args.updatesForThem === 0) return 'nothing_for_them';
+  if (args.blocked) return 'blocked';
+  if (args.duplicate) return 'duplicate';
+  return null;
+}
+
+/** Mes del resumen (AAAA-MM) válido. */
+export function isProductUpdatesDigestMonth(value: string): boolean {
+  const m = /^(\d{4})-(\d{2})$/.exec(value);
+  if (!m) return false;
+  const month = Number(m[2]);
+  return Number(m[1]) >= 2000 && month >= 1 && month <= 12;
+}
+
 /** Resultado de enviar el resumen mensual de novedades. */
 export interface ProductUpdatesDigestResultDto {
   /** Mes resumido (AAAA-MM). */
@@ -191,6 +261,116 @@ export interface ProductUpdatesDigestResultDto {
    * o queja) u otra cuenta con el mismo email que ya lo recibe.
    */
   skipped: number;
+  /** No se pudieron encolar (se vuelven a intentar en la siguiente pasada). */
+  failed: number;
+  /** Quien no lo recibe en esta pasada y por qué (sin `blocked`/`duplicate`, que van en `skipped`). */
+  excluded: Partial<Record<ProductUpdatesDigestReason, number>>;
+  /** Registro de este envío (null si no se pudo guardar). */
+  runId: string | null;
+}
+
+/** Quién recibiría el resumen de un mes, antes de enviarlo. */
+export interface ProductUpdatesDigestAudienceDto {
+  month: string;
+  monthLabel: string;
+  updates: number;
+  /** Lo recibirían ahora (aún no lo tienen). */
+  willReceive: number;
+  /** Ya lo recibieron este mes. */
+  alreadySent: number;
+  /** Cuántos quedan fuera por cada motivo (sin `already_sent`). */
+  excluded: Partial<Record<ProductUpdatesDigestReason, number>>;
+  /** Los que quedan fuera, con su motivo (los primeros `listLimit`). */
+  excludedRows: ProductUpdatesDigestExcludedRowDto[];
+  /** Total de filas fuera (puede ser mayor que `excludedRows`). */
+  excludedTotal: number;
+  listLimit: number;
+}
+
+export interface ProductUpdatesDigestExcludedRowDto {
+  userId: string;
+  email: string;
+  fullName: string;
+  tenantId: string;
+  tenantName: string;
+  reason: ProductUpdatesDigestReason;
+}
+
+/** Vista previa del resumen de un mes (todas sus novedades). */
+export interface ProductUpdatesDigestPreviewDto {
+  month: string;
+  monthLabel: string;
+  updates: Array<{
+    id: string;
+    title: string;
+    category: ProductUpdateCategory;
+    targetPlans: string[];
+    targetRoles: UserRole[];
+  }>;
+  subject: string;
+  html: string;
+  text: string;
+}
+
+/** «Enviarme una prueba» del resumen. */
+export interface ProductUpdatesDigestTestResultDto {
+  to: string;
+  month: string;
+  monthLabel: string;
+  updates: number;
+}
+
+export const ProductUpdatesDigestMonthSchema = z.object({
+  month: z
+    .string()
+    .regex(/^\d{4}-\d{2}$/)
+    .optional(),
+});
+export type ProductUpdatesDigestMonthInput = z.infer<typeof ProductUpdatesDigestMonthSchema>;
+
+/** Un envío del resumen (automático o «Enviar el resumen ahora»). */
+export interface ProductUpdatesDigestRunDto {
+  id: string;
+  month: string;
+  monthLabel: string;
+  trigger: 'auto' | 'manual';
+  superAdminName: string | null;
+  status: 'running' | 'done' | 'failed';
+  updates: number;
+  /** Les tocaba en esta pasada: enviados + fallidos + omitidos. */
+  recipients: number;
+  /** Encolados. */
+  sent: number;
+  /** No se pudieron encolar. */
+  failed: number;
+  /** Dirección bloqueada o repetida en otro negocio. */
+  skipped: number;
+  excluded: Partial<Record<ProductUpdatesDigestReason, number>>;
+  error: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  /** Lo que dicen después los avisos de entrega (Correos enviados). */
+  delivery: { delivered: number; bounced: number; failed: number; complained: number };
+}
+
+/**
+ * Estado del resumen del mes anterior (el que toca enviar): si ya salió, la
+ * próxima vez que lo intentará la tarea automática y el historial.
+ */
+export interface ProductUpdatesDigestOverviewDto {
+  month: string;
+  monthLabel: string;
+  /** Novedades publicadas ese mes. */
+  updates: number;
+  /**
+   * `done`: ya salió entero; `pending`: saldrá en la próxima pasada
+   * automática; `retrying`: falló y se repite hasta el día 5; `missed`: pasó
+   * el día 5 sin salir entero (solo a mano).
+   */
+  state: 'done' | 'pending' | 'retrying' | 'missed';
+  /** Próxima pasada automática (ISO; null si este mes ya no la hay). */
+  nextAutoRunAt: string | null;
+  runs: ProductUpdatesDigestRunDto[];
 }
 
 /** Enlace de baja del resumen (página pública). */
@@ -328,4 +508,63 @@ export function productUpdateExcerpt(markdown: string, max = 220): string {
     .replace(/\s+/g, ' ')
     .trim();
   return plain.length > max ? `${plain.slice(0, max - 1).trimEnd()}…` : plain;
+}
+
+// --- Medir cada novedad ---
+
+/**
+ * Lo que hace cada usuario con una novedad: abrirla desde su enlace (`open`)
+ * o desde el resumen por correo (`email`), pulsar «Ver» (`view`), «Probar
+ * gratis» (`trial`) o «Ver planes y extras» (`plans`).
+ */
+export const ProductUpdateEventKindEnum = z.enum(['open', 'email', 'view', 'trial', 'plans']);
+export type ProductUpdateEventKind = z.infer<typeof ProductUpdateEventKindEnum>;
+
+export const PRODUCT_UPDATE_EVENT_LABELS: Record<ProductUpdateEventKind, string> = {
+  open: 'Abrieron su enlace',
+  email: 'Llegaron desde el correo',
+  view: '«Ver»',
+  trial: '«Probar gratis»',
+  plans: '«Ver planes»',
+};
+
+export const RecordProductUpdateEventSchema = z.object({ kind: ProductUpdateEventKindEnum });
+export type RecordProductUpdateEventInput = z.infer<typeof RecordProductUpdateEventSchema>;
+
+/** Días tras la publicación en los que se cuentan las pruebas y los extras contratados. */
+export const PRODUCT_UPDATE_RESULTS_DAYS = 30;
+
+/** Cifras de una novedad (panel admin). */
+export interface ProductUpdateStatsDto {
+  id: string;
+  publishedAt: string | null;
+  /** Destinatarios posibles (usuarios activos a los que va dirigida). */
+  audience: number;
+  /** Usuarios que abrieron «Novedades» desde que se publicó. */
+  readers: number;
+  /** Lectores sobre destinatarios (0-100; null sin destinatarios). */
+  readersPct: number | null;
+  clicks: Record<ProductUpdateEventKind, number>;
+  helpfulUp: number;
+  helpfulDown: number;
+  /**
+   * Solo si la novedad es de una función de pago: negocios que la probaron o
+   * contrataron con un extra en los 30 días siguientes, y de ellos cuántos
+   * habían pulsado algo en esta novedad.
+   */
+  results: {
+    feature: TenantFeature;
+    windowEndsAt: string;
+    /** La ventana de 30 días sigue abierta: las cifras pueden subir. */
+    open: boolean;
+    trials: number;
+    trialsFromUpdate: number;
+    contracted: number;
+    contractedFromUpdate: number;
+  } | null;
+}
+
+/** Dirección de una novedad en el panel del tenant (`/updates?n=<id>`). */
+export function productUpdateHref(id: string, from?: 'correo'): string {
+  return `/updates?n=${encodeURIComponent(id)}${from ? `&from=${from}` : ''}`;
 }

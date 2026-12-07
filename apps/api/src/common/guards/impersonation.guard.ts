@@ -61,7 +61,7 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
  * para que el panel no reciba un error al abrirlas.
  */
 const NOOP_WHILE_IMPERSONATING =
-  /^\/(?:v\d+\/)?(?:product-updates\/seen|feature-interest|platform-banner\/[0-9a-f-]{36}\/dismiss)\/?$/;
+  /^\/(?:v\d+\/)?(?:product-updates\/(?:seen|[0-9a-f-]{36}\/events)|feature-interest|platform-banner\/[0-9a-f-]{36}\/dismiss)\/?$/;
 
 @Injectable()
 export class ImpersonationGuard implements CanActivate {

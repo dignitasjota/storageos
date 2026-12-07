@@ -28,7 +28,9 @@ import { useHasPermission } from '@/lib/auth/hooks';
 import { getImpersonation } from '@/lib/auth/impersonation';
 import { PLANS_HREF, useRouteAccess } from '@/lib/navigation/route-access';
 import {
+  trackProductUpdateEvent,
   useMarkProductUpdatesSeen,
+  useProductUpdate,
   useProductUpdatesPages,
   useSetProductUpdateReaction,
   useStartAddonTrialFromUpdate,
@@ -65,6 +67,11 @@ function ProductUpdates() {
   const onlyMyPlan = params.get('plan') === '1';
   const urlSearch = params.get('q') ?? '';
   const [searchInput, setSearchInput] = useState(urlSearch);
+  // Enlace directo a una novedad (`?n=<id>`; desde el resumen por correo,
+  // `&from=correo`): se resalta y, si no está entre las cargadas, va arriba.
+  const linkedId = params.get('n');
+  const fromEmail = params.get('from') === 'correo';
+  const linked = useProductUpdate(linkedId);
 
   const setParam = useCallback(
     (key: string, value: string | null) => {
@@ -103,6 +110,25 @@ function ProductUpdates() {
     setReadUntil(firstReadUntil);
     markSeen.mutate();
   }, [fresh, firstReadUntil, markSeen]);
+
+  // Se anota una vez que ha llegado por el enlace (o desde el correo).
+  const tracked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!linked.data || tracked.current === linked.data.id) return;
+    tracked.current = linked.data.id;
+    trackProductUpdateEvent(linked.data.id, fromEmail ? 'email' : 'open');
+  }, [linked.data, fromEmail]);
+
+  // La enlazada, si ya está en la lista: se baja hasta ella una vez.
+  const linkedInList = !!linkedId && updates.rows.some((u) => u.id === linkedId);
+  const scrolled = useRef(false);
+  useEffect(() => {
+    if (!linkedInList || scrolled.current) return;
+    scrolled.current = true;
+    document
+      .getElementById(`novedad-${linkedId}`)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [linkedInList, linkedId]);
 
   const isUnread = (u: ProductUpdateDto) =>
     readUntil ? new Date(u.publishedAt) > new Date(readUntil) : u.unread;
@@ -167,6 +193,21 @@ function ProductUpdates() {
         </div>
       </div>
 
+      {linkedId && linked.isError && (
+        <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+          La novedad del enlace ya no está disponible.
+        </p>
+      )}
+      {linked.data && !linkedInList && !updates.isLoading && (
+        <UpdateCard
+          update={linked.data}
+          unread={isUnread(linked.data)}
+          access={access}
+          canSeePlans={canSeePlans}
+          linked
+        />
+      )}
+
       {updates.isLoading ? (
         <div className="flex justify-center py-10">
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
@@ -208,6 +249,7 @@ function ProductUpdates() {
               unread={isUnread(u)}
               access={access}
               canSeePlans={canSeePlans}
+              linked={u.id === linkedId}
             />
           ))}
           {updates.hasNextPage && (
@@ -239,11 +281,14 @@ function UpdateCard({
   unread,
   access,
   canSeePlans,
+  linked = false,
 }: {
   update: ProductUpdateDto;
   unread: boolean;
   access: ReturnType<typeof useRouteAccess>;
   canSeePlans: boolean;
+  /** La del enlace directo (`?n=`): se resalta. */
+  linked?: boolean;
 }) {
   const confirm = useConfirm();
   const react = useSetProductUpdateReaction();
@@ -272,6 +317,7 @@ function UpdateCard({
 
   async function startTrial() {
     if (!offer) return;
+    trackProductUpdateEvent(u.id, 'trial');
     const ok = await confirm({
       title: `¿Probar «${offer.addonName}» gratis ${offer.days} días?`,
       description:
@@ -292,7 +338,16 @@ function UpdateCard({
   }
 
   return (
-    <Card className={unread ? 'border-primary/40' : undefined}>
+    <Card
+      id={`novedad-${u.id}`}
+      className={
+        linked
+          ? 'scroll-mt-20 ring-2 ring-primary'
+          : unread
+            ? 'scroll-mt-20 border-primary/40'
+            : 'scroll-mt-20'
+      }
+    >
       <CardHeader className="space-y-2 pb-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className={`rounded px-2 py-0.5 ${CATEGORY_CLASS[u.category]}`}>
@@ -324,7 +379,11 @@ function UpdateCard({
                 {canSeePlans && !offer && (
                   <>
                     {' '}
-                    <Link href={PLANS_HREF} className="text-primary hover:underline">
+                    <Link
+                      href={PLANS_HREF}
+                      className="text-primary hover:underline"
+                      onClick={() => trackProductUpdateEvent(u.id, 'plans')}
+                    >
                       Ver planes y extras
                     </Link>
                   </>
@@ -350,7 +409,7 @@ function UpdateCard({
             u.link &&
             link?.allowed && (
               <Button asChild size="sm" variant="outline">
-                <Link href={u.link}>
+                <Link href={u.link} onClick={() => trackProductUpdateEvent(u.id, 'view')}>
                   Ver
                   <ArrowRight className="ml-1 size-4" />
                 </Link>

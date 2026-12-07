@@ -9,18 +9,28 @@ import {
   ProductUpdateCategoryEnum,
   TenantFeatures,
   UserRoles,
+  productUpdateHref,
   type AdminProductUpdateDto,
   type ProductUpdateCategory,
-  type ProductUpdatesDigestResultDto,
   type TenantFeature,
   type UserRole,
 } from '@storageos/shared';
-import { useMutation } from '@tanstack/react-query';
-import { Loader2, Mail, Pencil, Plus, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react';
+import {
+  BarChart3,
+  Link2,
+  Loader2,
+  Pencil,
+  Plus,
+  ThumbsDown,
+  ThumbsUp,
+  Trash2,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 import { AdminError } from '@/components/admin/admin-error';
+import { ProductUpdatesDigestCard } from '@/components/admin/product-updates/digest-card';
+import { ProductUpdateStatsDialog } from '@/components/admin/product-updates/update-stats-dialog';
 import { useConfirm } from '@/components/confirm-provider';
 import { DateTimeSelect } from '@/components/date-time-select';
 import { MarkdownView } from '@/components/public/markdown-view';
@@ -53,7 +63,7 @@ import {
 } from '@/lib/admin/hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
-import { formatDate, formatDateTime } from '@/lib/format';
+import { formatCount, formatDate, formatDateTime, formatPct } from '@/lib/format';
 import { compressImage } from '@/lib/images/compress';
 
 const NO_FEATURE = '__none__';
@@ -105,39 +115,15 @@ export default function AdminProductUpdatesPage() {
   const plans = useAdminSubscriptionPlans();
   const planName = (slug: string) => plans.data?.find((p) => p.slug === slug)?.name ?? slug;
   const [editing, setEditing] = useState<AdminProductUpdateDto | 'new' | null>(null);
-  const sendDigest = useMutation({
-    mutationFn: () =>
-      adminApiFetch<ProductUpdatesDigestResultDto>('/admin/product-updates/digest/send', {
-        method: 'POST',
-      }),
-  });
+  const [statsOf, setStatsOf] = useState<AdminProductUpdateDto | null>(null);
 
-  async function onSendDigest() {
-    if (
-      !(await confirm({
-        title: '¿Enviar ya el resumen del mes pasado?',
-        description:
-          'Le llega a cada usuario con las novedades del mes anterior que le tocan, salvo a quien ya lo recibió o se dio de baja. Normalmente sale solo el día 2.',
-        confirmLabel: 'Enviar',
-      }))
-    )
-      return;
+  async function copyLink(u: AdminProductUpdateDto) {
+    const url = `${window.location.origin}${productUpdateHref(u.id)}`;
     try {
-      const res = await sendDigest.mutateAsync();
-      const label = res.monthLabel ?? res.month;
-      toast.success(
-        res.updates === 0
-          ? `No hubo novedades en ${label}: no se ha enviado nada.`
-          : res.sent === 0 && !res.skipped
-            ? `Todos los que debían recibir el resumen de ${label} ya lo tenían.`
-            : `Resumen de ${label} enviado a ${users(res.sent)}.${
-                res.skipped
-                  ? ` ${res.skipped === 1 ? 'Uno no' : `${res.skipped} no`} lo recibe por tener la dirección bloqueada o repetida en otro negocio.`
-                  : ''
-              }`,
-      );
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo enviar.');
+      await navigator.clipboard.writeText(url);
+      toast.success('Enlace copiado: lleva a la novedad en el panel del tenant.');
+    } catch {
+      toast.error(`No se pudo copiar. El enlace es ${url}`);
     }
   }
 
@@ -167,35 +153,24 @@ export default function AdminProductUpdatesPage() {
           <p className="text-sm text-muted-foreground">
             Lo que publiques aquí aparece en «Novedades» del panel de los tenants, con un aviso en
             el menú hasta que lo abren. El día 2 de cada mes les llega por correo el resumen del mes
-            anterior.
+            anterior, con cada título enlazado a su novedad.
           </p>
           {!canEdit && (
             <p className="mt-1 text-xs text-muted-foreground">
-              Con el rol de soporte solo puedes consultarlas: escribirlas y enviar el resumen es del
-              rol superadmin.
+              Con el rol de soporte solo puedes consultarlas: escribirlas, probar y enviar el
+              resumen es del rol superadmin.
             </p>
           )}
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!canEdit || sendDigest.isPending}
-            onClick={() => void onSendDigest()}
-          >
-            {sendDigest.isPending ? (
-              <Loader2 className="mr-1 size-4 animate-spin" />
-            ) : (
-              <Mail className="mr-1 size-4" />
-            )}
-            Enviar el resumen ahora
-          </Button>
           <Button size="sm" disabled={!canEdit} onClick={() => setEditing('new')}>
             <Plus className="mr-1 size-4" />
             Nueva
           </Button>
         </div>
       </div>
+
+      <ProductUpdatesDigestCard canEdit={canEdit} />
 
       {updates.isLoading ? (
         <div className="flex justify-center py-10">
@@ -230,8 +205,17 @@ export default function AdminProductUpdatesPage() {
                     {PRODUCT_UPDATE_CATEGORY_LABELS[u.category]}
                     {u.feature ? ` · ${FEATURE_LABELS[u.feature]}` : ''}
                     {u.authorName ? ` · ${u.authorName}` : ''}
-                    {u.publishedAt && !u.scheduled ? ` · la han visto ${users(u.seenBy)}` : ''}
                   </p>
+                  {u.publishedAt && !u.scheduled && (
+                    <p className="text-xs text-muted-foreground">
+                      La han visto {formatCount(u.seenBy)} de {users(u.audience)}
+                      {u.audience > 0 ? ` (${formatPct((u.seenBy / u.audience) * 100, 0)})` : ''}
+                      {u.clicks.view ? ` · «Ver» ${formatCount(u.clicks.view)}` : ''}
+                      {u.clicks.trial ? ` · «Probar gratis» ${formatCount(u.clicks.trial)}` : ''}
+                      {u.clicks.plans ? ` · «Ver planes» ${formatCount(u.clicks.plans)}` : ''}
+                      {u.clicks.email ? ` · desde el correo ${formatCount(u.clicks.email)}` : ''}
+                    </p>
+                  )}
                   {(u.targetPlans.length > 0 || u.targetRoles.length > 0) && (
                     <p className="text-xs text-muted-foreground">
                       Solo para{' '}
@@ -266,6 +250,26 @@ export default function AdminProductUpdatesPage() {
                   )}
                 </div>
                 <div className="flex shrink-0 gap-1">
+                  {u.publishedAt && (
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label="Copiar el enlace a esta novedad"
+                      title="Copiar el enlace a esta novedad"
+                      onClick={() => void copyLink(u)}
+                    >
+                      <Link2 className="size-4" />
+                    </Button>
+                  )}
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label="Cifras"
+                    title="Cifras"
+                    onClick={() => setStatsOf(u)}
+                  >
+                    <BarChart3 className="size-4" />
+                  </Button>
                   <Button
                     size="icon"
                     variant="ghost"
@@ -292,6 +296,8 @@ export default function AdminProductUpdatesPage() {
           ))}
         </div>
       )}
+
+      {statsOf && <ProductUpdateStatsDialog update={statsOf} onClose={() => setStatsOf(null)} />}
 
       {editing && (
         <ProductUpdateDialog
@@ -630,7 +636,7 @@ function ProductUpdateDialog({
           </label>
           {canSchedule ? (
             <div className="space-y-1.5">
-              <Label>Publicar más adelante (opcional, hora de tu navegador)</Label>
+              <Label>Publicar más adelante (opcional)</Label>
               <div className="flex flex-wrap items-center gap-2">
                 <DateTimeSelect
                   value={form.publishAt}
