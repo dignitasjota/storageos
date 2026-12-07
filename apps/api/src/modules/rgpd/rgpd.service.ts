@@ -497,7 +497,12 @@ export class RgpdService {
       // Trasteros que se le cedieron: sin su nombre ni su teléfono.
       await tx.unitCession.updateMany({
         where: { customerId },
-        data: { holderName: '*** ANONIMIZADO ***', holderPhone: null, notes: null },
+        data: {
+          holderName: '*** ANONIMIZADO ***',
+          holderPhone: null,
+          notes: null,
+          depositNotes: null,
+        },
       });
       // Sus códigos: el principal y los demás de esas cesiones (por su id).
       const cededIds = (

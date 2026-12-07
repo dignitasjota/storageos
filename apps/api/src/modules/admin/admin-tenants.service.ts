@@ -2933,7 +2933,12 @@ export class AdminTenantsService {
       // Trasteros cedidos: sin el nombre ni el teléfono de a quién se cedieron.
       await tx.unitCession.updateMany({
         where: { tenantId },
-        data: { holderName: '*** ANONIMIZADO ***', holderPhone: null, notes: null },
+        data: {
+          holderName: '*** ANONIMIZADO ***',
+          holderPhone: null,
+          notes: null,
+          depositNotes: null,
+        },
       });
       // Firmas y condiciones aceptadas: se conservan como prueba, sin IP,
       // navegador ni email de quien firmó.

@@ -20,6 +20,9 @@ import {
   cessionIsExpiring,
   cessionMonthsBetween,
   cessionNextReview,
+  cessionDepositHeld,
+  cessionDepositIssue,
+  cessionDepositStatus,
   cessionState,
 } from '@storageos/shared';
 
@@ -47,6 +50,9 @@ import type {
   PageDto,
   SnoozeUnitCessionInput,
   UnitCessionAccessDto,
+  UnitCessionDepositFilter,
+  UnitCessionDepositState,
+  UnitCessionDepositSummaryDto,
   UnitCessionDto,
   UnitCessionListStatus,
   UnitCessionNewCodeDto,
@@ -54,6 +60,7 @@ import type {
   UnitCessionToContractDto,
   UnitStatusValue,
   UpdateUnitCessionCodeInput,
+  UpdateUnitCessionDepositInput,
   UpdateUnitCessionInput,
 } from '@storageos/shared';
 
@@ -93,6 +100,55 @@ function customerName(c: CustomerName | null | undefined): string | null {
 const day = (d: Date): string => d.toISOString().slice(0, 10);
 const asDate = (d: string): Date => new Date(`${d}T00:00:00Z`);
 const dayOrNull = (d: Date | null): string | null => (d ? day(d) : null);
+
+const num = (d: Prisma.Decimal | null): number | null => (d === null ? null : Number(d));
+
+/** Fianza de una fila (solo informativa). */
+function depositOf(row: {
+  depositAmount: Prisma.Decimal | null;
+  depositReceivedOn: Date | null;
+  depositReturnedOn: Date | null;
+  depositReturnedAmount: Prisma.Decimal | null;
+}): UnitCessionDepositState {
+  return {
+    amount: num(row.depositAmount),
+    receivedOn: dayOrNull(row.depositReceivedOn),
+    returnedOn: dayOrNull(row.depositReturnedOn),
+    returnedAmount: num(row.depositReturnedAmount),
+  };
+}
+
+/** Columnas de la fianza a partir de su estado. */
+function depositData(d: UnitCessionDepositState) {
+  return {
+    depositAmount: d.amount,
+    depositReceivedOn: d.receivedOn === null ? null : asDate(d.receivedOn),
+    depositReturnedOn: d.returnedOn === null ? null : asDate(d.returnedOn),
+    // Devuelta entera: se guarda el importe (así el estado no depende del null).
+    depositReturnedAmount: d.returnedOn === null ? null : (d.returnedAmount ?? d.amount),
+  };
+}
+
+/** Filtro de la fianza en la base de datos («Devuelta» incluye la devuelta en parte). */
+function depositWhere(filter: UnitCessionDepositFilter): Prisma.UnitCessionWhereInput {
+  switch (filter) {
+    case 'none':
+      return { OR: [{ depositAmount: null }, { depositAmount: { lte: 0 } }] };
+    case 'pending':
+      return { depositAmount: { gt: 0 }, depositReceivedOn: null };
+    case 'received':
+      return {
+        depositAmount: { gt: 0 },
+        depositReceivedOn: { not: null },
+        depositReturnedOn: null,
+      };
+    case 'returned':
+      return { depositAmount: { gt: 0 }, depositReturnedOn: { not: null } };
+  }
+}
+
+/** Nota que se añade a la fianza de una cesión que pasa a contrato. */
+export const CESSION_DEPOSIT_TO_CONTRACT_NOTE = 'Pasa a la fianza del contrato';
 
 /** Estados de una credencial que todavía abre (o que está denegada pero viva). */
 const LIVE_CODE_STATUSES = ['active', 'suspended', 'pending'] as AccessCredentialStatus[];
@@ -229,6 +285,8 @@ export class UnitCessionsService {
       status: UnitCessionListStatus;
       search?: string;
       facilityId?: string;
+      /** Por el estado de la fianza. */
+      deposit?: UnitCessionDepositFilter;
       facilityScope: string[] | null;
       page: PageRequest;
     },
@@ -236,25 +294,23 @@ export class UnitCessionsService {
     const facilities = resolveFacilityFilter(args.facilityScope, args.facilityId);
     if (facilities === null) return { items: [], nextCursor: null };
     const words = (args.search ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 5);
+    const and: Prisma.UnitCessionWhereInput[] = words.map((w) => ({
+      OR: [
+        { holderName: insensitiveContains(w) },
+        { holderPhone: literalContains(w) },
+        { unit: { code: insensitiveContains(w) } },
+        { customer: { firstName: insensitiveContains(w) } },
+        { customer: { lastName: insensitiveContains(w) } },
+        { customer: { companyName: insensitiveContains(w) } },
+      ],
+    }));
+    if (args.deposit) and.push(depositWhere(args.deposit));
     const where: Prisma.UnitCessionWhereInput = {
       unit: {
         facility: { deletedAt: null },
         ...(facilities ? { facilityId: { in: facilities } } : {}),
       },
-      ...(words.length > 0
-        ? {
-            AND: words.map((w) => ({
-              OR: [
-                { holderName: insensitiveContains(w) },
-                { holderPhone: literalContains(w) },
-                { unit: { code: insensitiveContains(w) } },
-                { customer: { firstName: insensitiveContains(w) } },
-                { customer: { lastName: insensitiveContains(w) } },
-                { customer: { companyName: insensitiveContains(w) } },
-              ],
-            })),
-          }
-        : {}),
+      ...(and.length > 0 ? { AND: and } : {}),
     };
 
     // Terminadas o todas: paginación en la base de datos (crecen sin límite).
@@ -297,6 +353,62 @@ export class UnitCessionsService {
     const slice = matching.slice(from, from + args.page.limit + 1);
     const page = toPage(slice, args.page);
     return { items: await this.toDtos(tenantId, page.items), nextCursor: page.nextCursor };
+  }
+
+  /**
+   * Resumen de las fianzas (solo informativo): lo que el propietario tiene en
+   * su poder (recibidas sin devolver, también de cesiones terminadas), lo
+   * pendiente de recibir de las cesiones en curso y, de lo que tiene, lo de
+   * cesiones ya terminadas (por devolver).
+   */
+  async depositSummary(
+    tenantId: string,
+    args: { facilityId?: string; facilityScope: string[] | null },
+  ): Promise<UnitCessionDepositSummaryDto> {
+    const empty = { count: 0, amount: 0 };
+    const summary: UnitCessionDepositSummaryDto = {
+      held: { ...empty },
+      pending: { ...empty },
+      toReturn: { ...empty },
+    };
+    const facilities = resolveFacilityFilter(args.facilityScope, args.facilityId);
+    if (facilities === null) return summary;
+    const rows = await this.prisma.withTenant(
+      (tx) =>
+        tx.unitCession.findMany({
+          where: {
+            depositAmount: { gt: 0 },
+            depositReturnedOn: null,
+            unit: {
+              facility: { deletedAt: null },
+              ...(facilities ? { facilityId: { in: facilities } } : {}),
+            },
+          },
+          select: {
+            endedAt: true,
+            depositAmount: true,
+            depositReceivedOn: true,
+            depositReturnedOn: true,
+            depositReturnedAmount: true,
+          },
+        }),
+      tenantId,
+    );
+    const add = (bucket: { count: number; amount: number }, amount: number) => {
+      bucket.count += 1;
+      bucket.amount = Math.round((bucket.amount + amount) * 100) / 100;
+    };
+    for (const row of rows) {
+      const deposit = depositOf(row);
+      const status = cessionDepositStatus(deposit);
+      if (status === 'received') {
+        add(summary.held, cessionDepositHeld(deposit));
+        if (row.endedAt !== null) add(summary.toReturn, deposit.amount ?? 0);
+      } else if (status === 'pending' && row.endedAt === null) {
+        add(summary.pending, deposit.amount ?? 0);
+      }
+    }
+    return summary;
   }
 
   /** ¿La cesión está en ese estado de la lista? */
@@ -374,6 +486,13 @@ export class UnitCessionsService {
         message: 'Con esas fechas la cesión ya habría vencido: elige un plazo que llegue a hoy',
       });
     }
+    const deposit: UnitCessionDepositState = {
+      amount: input.depositAmount ?? null,
+      receivedOn: input.depositReceivedOn ?? null,
+      returnedOn: null,
+      returnedAmount: null,
+    };
+    this.assertDeposit(deposit, today);
     // Si ya está dentro del plazo de aviso, el «vence pronto» no aporta nada:
     // quien la crea acaba de elegir la fecha. El de «ha vencido» sí llega.
     const alreadyExpiring =
@@ -452,6 +571,8 @@ export class UnitCessionsService {
             : null,
           lastReviewNotifiedAt: openEnded ? new Date() : null,
           notes: input.notes?.trim() || null,
+          ...depositData(deposit),
+          depositNotes: input.depositNotes?.trim() || null,
           previousUnitStatus: fresh.status,
           createdByUserId: user.sub,
           expiringNotifiedAt: alreadyExpiring ? new Date() : null,
@@ -511,6 +632,9 @@ export class UnitCessionsService {
       startsOn,
       endsOn,
       noticeDays,
+      ...(deposit.amount !== null
+        ? { depositAmount: deposit.amount, depositReceivedOn: deposit.receivedOn }
+        : {}),
     });
     return (await this.current(tenantId, args.unitId, user.facilityScope ?? null))!;
   }
@@ -628,6 +752,19 @@ export class UnitCessionsService {
     }
     if (input.holderPhone !== undefined) data.holderPhone = input.holderPhone.trim() || null;
     if (input.notes !== undefined) data.notes = input.notes.trim() || null;
+    const depositChanged =
+      input.depositAmount !== undefined ||
+      input.depositReceivedOn !== undefined ||
+      input.depositNotes !== undefined;
+    if (depositChanged) {
+      const merged = this.mergeDeposit(live, {
+        ...(input.depositAmount !== undefined ? { amount: input.depositAmount } : {}),
+        ...(input.depositReceivedOn !== undefined ? { receivedOn: input.depositReceivedOn } : {}),
+        ...(input.depositNotes !== undefined ? { notes: input.depositNotes } : {}),
+      });
+      this.assertDeposit(merged.deposit, today);
+      Object.assign(data, depositData(merged.deposit), { depositNotes: merged.notes });
+    }
 
     await this.prisma.withTenant(async (tx) => {
       await tx.unitCession.update({ where: { id: live.id }, data });
@@ -687,9 +824,120 @@ export class UnitCessionsService {
         ...(input.reviewEveryMonths !== undefined
           ? { reviewEveryMonths: input.reviewEveryMonths }
           : {}),
+        ...(input.depositAmount !== undefined ? { depositAmount: input.depositAmount } : {}),
+        ...(input.depositReceivedOn !== undefined
+          ? { depositReceivedOn: input.depositReceivedOn }
+          : {}),
       },
     );
     return (await this.current(tenantId, args.unitId, user.facilityScope ?? null))!;
+  }
+
+  /**
+   * Fianza de una cesión, viva o terminada (solo informativa): importe, día en
+   * que se recibió y, en una terminada, cuándo y cuánto se devolvió. Solo el
+   * propietario. No hace falta tener la función activada (como terminar).
+   */
+  async updateDeposit(args: {
+    user: AuthenticatedUser;
+    unitId: string;
+    cessionId: string;
+    input: UpdateUnitCessionDepositInput;
+    meta: RequestMeta;
+  }): Promise<UnitCessionDto> {
+    const { user, input } = args;
+    const tenantId = user.tenantId;
+    this.assertOwner(user, 'cambiar la fianza de una cesión');
+    const unit = await this.loadUnit(tenantId, args.unitId, user.facilityScope ?? null);
+    const row = await this.prisma.withTenant(
+      (tx) => tx.unitCession.findFirst({ where: { id: args.cessionId, unitId: args.unitId } }),
+      tenantId,
+    );
+    if (!row) {
+      throw new NotFoundException({
+        code: 'cession_not_found',
+        message: 'Cesión no encontrada',
+      });
+    }
+    if (row.endedAt === null && (input.returnedOn || input.returnedAmount != null)) {
+      throw new BadRequestException({
+        code: 'deposit_return_needs_end',
+        message: 'La fianza se marca devuelta al terminar la cesión',
+      });
+    }
+    const merged = this.mergeDeposit(row, input);
+    this.assertDeposit(merged.deposit, day(todayInTimezone(unit.facility.timezone)));
+    const before = depositOf(row);
+    await this.prisma.withTenant(
+      (tx) =>
+        tx.unitCession.update({
+          where: { id: row.id },
+          data: { ...depositData(merged.deposit), depositNotes: merged.notes },
+        }),
+      tenantId,
+    );
+    await this.writeAudit('unit.cession_deposit_updated', user, args.meta, args.unitId, {
+      cessionId: row.id,
+      from: { ...before, status: cessionDepositStatus(before) },
+      to: { ...merged.deposit, status: cessionDepositStatus(merged.deposit) },
+    });
+    const fresh = await this.prisma.withTenant(
+      (tx) => tx.unitCession.findUniqueOrThrow({ where: { id: row.id }, include: CESSION_INCLUDE }),
+      tenantId,
+    );
+    return (await this.toDtos(tenantId, [fresh]))[0]!;
+  }
+
+  /**
+   * Aplica un cambio a la fianza: cada campo que llega se cambia, null lo vacía
+   * y quitar el importe quita también sus fechas.
+   */
+  private mergeDeposit(
+    row: Parameters<typeof depositOf>[0] & { depositNotes: string | null },
+    patch: {
+      amount?: number | null | undefined;
+      receivedOn?: string | null | undefined;
+      returnedOn?: string | null | undefined;
+      returnedAmount?: number | null | undefined;
+      notes?: string | undefined;
+    },
+  ): { deposit: UnitCessionDepositState; notes: string | null } {
+    const current = depositOf(row);
+    const deposit: UnitCessionDepositState = {
+      amount: patch.amount !== undefined ? patch.amount : current.amount,
+      receivedOn: patch.receivedOn !== undefined ? patch.receivedOn : current.receivedOn,
+      returnedOn: patch.returnedOn !== undefined ? patch.returnedOn : current.returnedOn,
+      returnedAmount:
+        patch.returnedAmount !== undefined
+          ? patch.returnedAmount
+          : patch.returnedOn === null
+            ? null
+            : current.returnedAmount,
+    };
+    // Se cambia el importe de una devuelta entera: sigue devuelta entera.
+    if (
+      patch.amount !== undefined &&
+      patch.returnedAmount === undefined &&
+      current.returnedAmount !== null &&
+      current.amount !== null &&
+      Math.round(current.returnedAmount * 100) === Math.round(current.amount * 100)
+    ) {
+      deposit.returnedAmount = null;
+    }
+    if (patch.amount === null) {
+      deposit.receivedOn = null;
+      deposit.returnedOn = null;
+      deposit.returnedAmount = null;
+    }
+    // Sin devolución no queda importe devuelto.
+    if (deposit.returnedOn === null) deposit.returnedAmount = null;
+    const notes = patch.notes !== undefined ? patch.notes.trim() || null : row.depositNotes;
+    return { deposit, notes };
+  }
+
+  private assertDeposit(deposit: UnitCessionDepositState, today: string): void {
+    const issue = cessionDepositIssue(deposit, today);
+    if (issue) throw new BadRequestException(issue);
   }
 
   /** Termina la cesión: el trastero vuelve al estado elegido y sus códigos se revocan. */
@@ -700,7 +948,21 @@ export class UnitCessionsService {
     meta: RequestMeta;
   }): Promise<UnitCessionDto> {
     this.assertOwner(args.user, 'terminar una cesión');
-    await this.loadUnit(args.user.tenantId, args.unitId, args.user.facilityScope ?? null);
+    const unit = await this.loadUnit(
+      args.user.tenantId,
+      args.unitId,
+      args.user.facilityScope ?? null,
+    );
+    // Devolver la fianza al terminar: se comprueba antes de cerrar nada.
+    let deposit: UnitCessionDepositState | null = null;
+    if (args.input.depositReturnedOn !== undefined) {
+      const live = await this.liveOrThrow(args.user.tenantId, args.unitId);
+      deposit = this.mergeDeposit(live, {
+        returnedOn: args.input.depositReturnedOn,
+        returnedAmount: args.input.depositReturnedAmount ?? null,
+      }).deposit;
+      this.assertDeposit(deposit, day(todayInTimezone(unit.facility.timezone)));
+    }
     const ended = await this.endInternal({
       user: args.user,
       unitId: args.unitId,
@@ -708,6 +970,7 @@ export class UnitCessionsService {
       reason: args.input.reason?.trim() || null,
       meta: args.meta,
       notifyWaitlist: true,
+      ...(deposit ? { depositReturn: deposit } : {}),
     });
     return (await this.toDtos(args.user.tenantId, [ended]))[0]!;
   }
@@ -726,7 +989,18 @@ export class UnitCessionsService {
     meta: RequestMeta;
   }): Promise<UnitCessionToContractDto> {
     this.assertOwner(args.user, 'pasar una cesión a contrato');
-    await this.loadUnit(args.user.tenantId, args.unitId, args.user.facilityScope ?? null);
+    const unit = await this.loadUnit(
+      args.user.tenantId,
+      args.unitId,
+      args.user.facilityScope ?? null,
+    );
+    // La fianza que el propietario tiene en su poder pasa a ser la del
+    // contrato: se propone en el asistente y aquí queda como «devuelta» con
+    // una nota, para que no siga contando como fianza de una cesión.
+    const live = await this.liveOrThrow(args.user.tenantId, args.unitId);
+    const held = depositOf(live);
+    const passes = cessionDepositStatus(held) === 'received';
+    const today = day(todayInTimezone(unit.facility.timezone));
     const ended = await this.endInternal({
       user: args.user,
       unitId: args.unitId,
@@ -734,12 +1008,30 @@ export class UnitCessionsService {
       reason: CESSION_TO_CONTRACT_REASON,
       meta: args.meta,
       notifyWaitlist: false,
+      ...(passes
+        ? {
+            depositReturn: {
+              ...held,
+              returnedOn: today,
+              returnedAmount: null,
+            },
+            depositNotes: [live.depositNotes, CESSION_DEPOSIT_TO_CONTRACT_NOTE]
+              .filter(Boolean)
+              .join(' · ')
+              .slice(0, 500),
+          }
+        : {}),
     });
     const params = new URLSearchParams({ unitId: args.unitId });
     if (ended.customerId) params.set('customerId', ended.customerId);
+    if (passes && held.amount !== null) {
+      params.set('cessionDeposit', held.amount.toFixed(2));
+      if (held.receivedOn) params.set('cessionDepositOn', held.receivedOn);
+    }
     await this.writeAudit('unit.cession_to_contract', args.user, args.meta, args.unitId, {
       cessionId: ended.id,
       customerId: ended.customerId,
+      ...(passes ? { depositToContract: held.amount } : {}),
     });
     return {
       url: `/contracts/new?${params.toString()}`,
@@ -793,6 +1085,10 @@ export class UnitCessionsService {
     meta: RequestMeta;
     /** Libre otra vez: avisar a la lista de espera de su tipo. */
     notifyWaitlist: boolean;
+    /** Fianza devuelta al terminar (ya comprobada). */
+    depositReturn?: UnitCessionDepositState;
+    /** Nota de la fianza que se guarda al terminar. */
+    depositNotes?: string | null;
   }): Promise<CessionRow> {
     const { user, status, reason } = args;
     const tenantId = user.tenantId;
@@ -810,6 +1106,8 @@ export class UnitCessionsService {
               endedUnitStatus: status,
               endedReason: reason,
               snoozedUntil: null,
+              ...(args.depositReturn ? depositData(args.depositReturn) : {}),
+              ...(args.depositNotes !== undefined ? { depositNotes: args.depositNotes } : {}),
             },
           })
         : { count: 0 };
@@ -866,6 +1164,12 @@ export class UnitCessionsService {
       status,
       endsOn: dayOrNull(ended.endsOn),
       ...(reason ? { reason } : {}),
+      ...(args.depositReturn
+        ? {
+            depositReturnedOn: args.depositReturn.returnedOn,
+            depositReturnedAmount: args.depositReturn.returnedAmount ?? args.depositReturn.amount,
+          }
+        : {}),
     });
     if (status === 'available' && args.notifyWaitlist) {
       this.eventBus.emit(DOMAIN_EVENTS.unit_available, {
@@ -1561,6 +1865,20 @@ export class UnitCessionsService {
         ? { ...toAccess(primary), lastUsedAt: lastUsed?.toISOString() ?? null }
         : null,
       codes: liveCodes.map(toAccess),
+      ...this.depositDto(row),
+    };
+  }
+
+  private depositDto(row: CessionRow) {
+    const deposit = depositOf(row);
+    return {
+      depositAmount: deposit.amount,
+      depositReceivedOn: deposit.receivedOn,
+      depositReturnedOn: deposit.returnedOn,
+      depositReturnedAmount:
+        deposit.returnedOn === null ? null : (deposit.returnedAmount ?? deposit.amount),
+      depositNotes: row.depositNotes,
+      depositStatus: cessionDepositStatus(deposit),
     };
   }
 }
