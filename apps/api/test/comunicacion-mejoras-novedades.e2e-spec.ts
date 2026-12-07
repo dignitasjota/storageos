@@ -190,6 +190,17 @@ describe('Comunicación: mejoras de Novedades (e2e)', () => {
         [byTag('cmnunv').email, 'unverified'],
       ]),
     );
+    // El CSV sale completo del servidor (también para soporte), con su motivo.
+    const csv = await http()
+      .get('/admin/product-updates/digest/audience/csv?month=2017-03')
+      .set(supportAuth)
+      .expect(200);
+    expect(csv.headers['content-type']).toContain('text/csv');
+    const csvText = csv.text.replace(/^\uFEFF/, '');
+    expect(csvText.split('\r\n')[0]).toBe('Email;Nombre;Negocio;Motivo');
+    expect(csvText).toContain(`${outEmail};`);
+    expect(csvText).toContain('Cuenta sin activar');
+    expect(csvText.trim().split('\r\n').length - 1).toBe(aud.body.excludedTotal);
 
     // «Enviarme una prueba»: solo superadmin; llega a quien la pide.
     await http()

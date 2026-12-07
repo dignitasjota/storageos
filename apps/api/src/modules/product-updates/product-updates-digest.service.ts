@@ -6,6 +6,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   DEMO_TENANT_TAG,
   PRODUCT_UPDATE_CATEGORY_LABELS,
+  PRODUCT_UPDATES_DIGEST_REASON_LABELS,
   isProductUpdatesDigestMonth,
   platformEmailShell,
   productUpdateExcerpt,
@@ -28,6 +29,7 @@ import {
 } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
+import { CSV_BOM, csvCell } from '../../common/csv';
 import { currentMonth } from '../../common/format';
 import { literalStartsWith } from '../../common/insensitive-match';
 import {
@@ -68,6 +70,8 @@ const excerpt = (markdown: string): string => productUpdateExcerpt(markdown);
 
 /** Filas de la lista «quién queda fuera» que se devuelven como mucho. */
 const AUDIENCE_LIST_LIMIT = 1000;
+/** Filas como mucho del CSV de «quién queda fuera» (completo, desde el servidor). */
+const AUDIENCE_CSV_MAX = 100_000;
 /** Envíos del historial que se enseñan en el panel. */
 const RUNS_LIMIT = 24;
 /** Marca de «el resumen de este mes ya salió entero» en `cron_runs`. */
@@ -441,7 +445,11 @@ export class ProductUpdatesDigestService {
    * A quién llegaría ahora el resumen de un mes y quién queda fuera (y por
    * qué), sin enviar nada. Las mismas reglas que el envío.
    */
-  async audience(month?: string, now = new Date()): Promise<ProductUpdatesDigestAudienceDto> {
+  async audience(
+    month?: string,
+    now = new Date(),
+    listLimit = AUDIENCE_LIST_LIMIT,
+  ): Promise<ProductUpdatesDigestAudienceDto> {
     const window = this.resolveMonth(month, now);
     const updates = await this.monthUpdates(window, now);
     const dto: ProductUpdatesDigestAudienceDto = {
@@ -453,7 +461,7 @@ export class ProductUpdatesDigestService {
       excluded: {},
       excludedRows: [],
       excludedTotal: 0,
-      listLimit: AUDIENCE_LIST_LIMIT,
+      listLimit,
     };
     const exclude = (
       reason: ProductUpdatesDigestReason,
@@ -461,7 +469,7 @@ export class ProductUpdatesDigestService {
     ) => {
       dto.excluded[reason] = (dto.excluded[reason] ?? 0) + 1;
       dto.excludedTotal += 1;
-      if (dto.excludedRows.length < AUDIENCE_LIST_LIMIT) dto.excludedRows.push({ ...row, reason });
+      if (dto.excludedRows.length < listLimit) dto.excludedRows.push({ ...row, reason });
     };
     const rowOf = (u: {
       id: string;
@@ -546,7 +554,7 @@ export class ProductUpdatesDigestService {
       if (total === 0) continue;
       dto.excluded[reason] = total;
       dto.excludedTotal += total;
-      const room = AUDIENCE_LIST_LIMIT - dto.excludedRows.length;
+      const room = listLimit - dto.excludedRows.length;
       if (room <= 0) continue;
       const rows = await this.admin.user.findMany({
         where,
@@ -557,6 +565,24 @@ export class ProductUpdatesDigestService {
       dto.excludedRows.push(...rows.map((u) => ({ ...rowOf(u), reason })));
     }
     return dto;
+  }
+
+  /**
+   * CSV de quién queda fuera del resumen de un mes, **completo** (la pantalla
+   * enseña como mucho 1.000): email, nombre, negocio y motivo.
+   */
+  async audienceCsv(month?: string, now = new Date()): Promise<string> {
+    const dto = await this.audience(month, now, AUDIENCE_CSV_MAX);
+    const header = ['Email', 'Nombre', 'Negocio', 'Motivo'];
+    const lines = dto.excludedRows.map((r) =>
+      [
+        csvCell(r.email),
+        csvCell(r.fullName),
+        csvCell(r.tenantName),
+        csvCell(PRODUCT_UPDATES_DIGEST_REASON_LABELS[r.reason]),
+      ].join(';'),
+    );
+    return `${CSV_BOM}${[header.join(';'), ...lines].join('\r\n')}\r\n`;
   }
 
   /** El correo del resumen de un mes con todas sus novedades (sin enviar). */

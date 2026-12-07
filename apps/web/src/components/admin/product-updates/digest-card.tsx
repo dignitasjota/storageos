@@ -26,6 +26,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { adminApiFetchBlob } from '@/lib/admin/api';
 import {
   useProductUpdatesDigest,
   useProductUpdatesDigestAudience,
@@ -34,7 +35,6 @@ import {
   useSendProductUpdatesDigestTest,
 } from '@/lib/admin/product-updates-hooks';
 import { ApiError } from '@/lib/auth/api';
-import { downloadCsv } from '@/lib/csv';
 import { formatCount } from '@/lib/format';
 
 /** «1 usuario», «3 usuarios». */
@@ -381,17 +381,26 @@ function AudienceDialog({ month, onClose }: { month: string; onClose: () => void
     ? PRODUCT_UPDATES_DIGEST_REASONS.filter((r) => r !== 'already_sent' && (d.excluded[r] ?? 0) > 0)
     : [];
 
-  function exportCsv() {
+  const [downloading, setDownloading] = useState(false);
+  // El CSV sale completo del servidor (la lista enseña como mucho 1.000).
+  async function exportCsv() {
     if (!d) return;
-    downloadCsv(`resumen-novedades-${d.month}-fuera.csv`, [
-      ['Email', 'Nombre', 'Negocio', 'Motivo'],
-      ...d.excludedRows.map((r) => [
-        r.email,
-        r.fullName,
-        r.tenantName,
-        PRODUCT_UPDATES_DIGEST_REASON_LABELS[r.reason],
-      ]),
-    ]);
+    setDownloading(true);
+    try {
+      const blob = await adminApiFetchBlob(
+        `/admin/product-updates/digest/audience/csv?month=${encodeURIComponent(d.month)}`,
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `resumen-novedades-${d.month}-fuera.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.error('No se pudo descargar el CSV.');
+    } finally {
+      setDownloading(false);
+    }
   }
 
   return (
@@ -447,15 +456,19 @@ function AudienceDialog({ month, onClose }: { month: string; onClose: () => void
                       ))}
                     </SelectContent>
                   </Select>
-                  <Button size="sm" variant="outline" onClick={exportCsv}>
-                    <Download className="mr-1 size-4" />
+                  <Button size="sm" variant="outline" onClick={exportCsv} disabled={downloading}>
+                    {downloading ? (
+                      <Loader2 className="mr-1 size-4 animate-spin" />
+                    ) : (
+                      <Download className="mr-1 size-4" />
+                    )}
                     CSV
                   </Button>
                 </div>
                 {d.excludedTotal > d.excludedRows.length && (
                   <p className="text-xs text-muted-foreground">
                     Se enseñan los primeros {formatCount(d.excludedRows.length)} de{' '}
-                    {formatCount(d.excludedTotal)}.
+                    {formatCount(d.excludedTotal)}; el CSV los lleva todos.
                   </p>
                 )}
                 <ul className="max-h-80 divide-y overflow-y-auto rounded-md border text-sm">

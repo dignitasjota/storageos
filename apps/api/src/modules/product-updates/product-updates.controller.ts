@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Param,
@@ -213,6 +214,14 @@ export class AdminProductUpdatesController {
   @Get('digest/audience')
   digestAudience(@Query('month') month?: string): Promise<ProductUpdatesDigestAudienceDto> {
     return this.digest.audience(month || undefined);
+  }
+
+  /** CSV completo de quién queda fuera del resumen de un mes (la pantalla enseña 1.000). */
+  @Get('digest/audience/csv')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="resumen-novedades-fuera.csv"')
+  digestAudienceCsv(@Query('month') month?: string): Promise<string> {
+    return this.digest.audienceCsv(month || undefined);
   }
 
   /** «Enviarme una prueba»: el resumen de un mes, con todas sus novedades, a quien lo pide. */
