@@ -1431,11 +1431,12 @@ Todas las tablas nuevas son de la plataforma (sin tenant ni RLS, con `REVOKE` a 
 - **`support_ticket_watchers`** (RLS): compañeros que siguen un ticket.
 - **`platform_service_status`** y **`platform_service_incidents`** (globales, `REVOKE`): estado del servicio que se enseña a los tenants (`ok`, `degraded`, `incident`) y su historial.
 
-### Trasteros cedidos (`20270218100000_unit_status_ceded`, `20270218110000_unit_cessions`, `20270220100000_unit_cessions_improvements`)
+### Trasteros cedidos (`20270218100000_unit_status_ceded`, `20270218110000_unit_cessions`, `20270220100000_unit_cessions_improvements`, `20270511100000_unit_cession_deposit`)
 
 - Valor `ceded` en `unit_status`: el trastero no se alquila ni se reserva y cuenta como fuera de servicio en las cifras.
 - **`unit_cessions`** (RLS): trastero prestado sin contrato, cobro ni factura. Persona (`holder_name`, `holder_phone`) o inquilino enlazado (`customer_id`, no lo ve en su área de clientes), `starts_on`, `ends_on` (null = sin fecha de fin, con `review_every_months` 1/3/6/12 para recordar revisarla), notas, código de acceso (`access_credential_id`), estado anterior del trastero, aviso previo (`notice_days`: 0, 3, 7, 15 o 30), `snoozed_until`, avisos enviados, cierre (`ended_at`, `ended_by_user_id`, `ended_unit_status`, `ended_reason`). Una viva por trastero (`unit_cessions_live_unit_key`).
 - Índice `access_logs_credential_id_occurred_at_idx` (últimos accesos de cada código).
+- Fianza de la cesión (`20270511100000_unit_cession_deposit`, solo informativa: no hay cobro, factura ni caja): `deposit_amount` (null = sin fianza), `deposit_received_on` (null con importe = pendiente de recibir), `deposit_returned_on`, `deposit_returned_amount` (lo devuelto; se guarda también cuando es entera) y `deposit_notes`. CHECK `unit_cessions_deposit_check`: importes ≥ 0, no se devuelve sin recibir y no más de lo recibido. Anonimizar (inquilino o tenant) vacía `deposit_notes`.
 
 ### «Hoy» del super admin (`20270221100000_admin_today_snooze_fingerprint`, `20270222100000_admin_today_improvements`)
 
