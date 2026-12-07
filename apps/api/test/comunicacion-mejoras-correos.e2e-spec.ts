@@ -106,7 +106,9 @@ describe('Comunicación: mejoras de Correos enviados (e2e)', () => {
     expect(bad!.over).toEqual(expect.arrayContaining(['bounce', 'complaint']));
     const good = health.byProvider.find((p) => p.key === `provider:${goodProvider}`);
     expect(good).toMatchObject({ total: 61, sent: 60, failed: 0, over: [] });
-    expect(health.platform.over).toContain('bounce');
+    // El total de la plataforma depende de los correos que hayan dejado otras suites en la
+    // misma base (en la CI son cientos): la prueba se fija en su propio proveedor.
+    expect(health.platform.over.includes('bounce')).toBe(health.platform.bounceRate >= 3);
     expect(health.byKind.find((k) => k.key === 'kind:saas_invoice')!.sent).toBeGreaterThanOrEqual(
       160,
     );
@@ -114,7 +116,6 @@ describe('Comunicación: mejoras de Correos enviados (e2e)', () => {
     const keys = health.alerts.map((a) => a.key);
     expect(keys).toEqual(
       expect.arrayContaining([
-        'platform:bounce',
         `provider:${badProvider}:bounce`,
         `provider:${badProvider}:complaint`,
       ]),
@@ -128,21 +129,22 @@ describe('Comunicación: mejoras de Correos enviados (e2e)', () => {
     expect(today.urgentCount).toBeGreaterThanOrEqual(keys.length);
 
     // Apartarlo lo quita de «Hoy»; si empeora mucho, vuelve.
+    const badKey = `provider:${badProvider}:bounce`;
     await http()
       .post('/admin/today/snoozes')
       .set(superAuth)
-      .send({ kind: 'email_health', ref: 'platform:bounce', label: 'Plataforma', days: 7 })
+      .send({ kind: 'email_health', ref: badKey, label: 'Proveedor', days: 7 })
       .expect(204);
     const snoozed = (await http().get('/admin/today?fresh=1').set(superAuth).expect(200))
       .body as AdminTodayDto;
-    expect(snoozed.emailHealth.some((h) => h.key === 'platform:bounce')).toBe(false);
+    expect(snoozed.emailHealth.some((h) => h.key === badKey)).toBe(false);
     await db.platformEmailLog.updateMany({
       where: { provider: badProvider, status: 'delivered' },
       data: { status: 'bounced' },
     });
     const worse = (await http().get('/admin/today?fresh=1').set(superAuth).expect(200))
       .body as AdminTodayDto;
-    const back = worse.emailHealth.find((h) => h.key === 'platform:bounce');
+    const back = worse.emailHealth.find((h) => h.key === badKey);
     expect(back).toMatchObject({ reappeared: true, reappearedReason: 'La tasa ha empeorado' });
 
     // Umbrales: solo el superadmin; con uno alto, el aviso de rebotes se va.
