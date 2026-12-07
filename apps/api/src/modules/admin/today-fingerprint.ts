@@ -48,6 +48,8 @@ export function todayFingerprintOf(kind: TodaySnoozeKind, item: object): TodayFi
       return { failedAt: str(i.failedAt) };
     case 'inactive':
       return { lastLoginAt: str(i.lastLoginAt) };
+    case 'email_health':
+      return { ratePct: num(i.ratePct) };
     default:
       return null;
   }
@@ -109,6 +111,12 @@ export function todayReappearReason(
       return time(current.lastLoginAt) > time(old.lastLoginAt)
         ? 'Volvió a entrar y lo ha vuelto a dejar'
         : null;
+    case 'email_health': {
+      // Vuelve si la tasa ha subido la mitad o más desde que se apartó.
+      const before = num(old.ratePct);
+      const now = num(current.ratePct);
+      return now > before * 1.5 ? 'La tasa ha empeorado' : null;
+    }
     default:
       return null;
   }

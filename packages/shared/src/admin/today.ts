@@ -1,3 +1,5 @@
+import { EMAIL_HEALTH_METRIC_LABELS } from './email-health';
+
 import type { AdminTodayDto, AdminTodayVisitDto, AdminTodayVisitItemDto } from './types';
 
 /** Secciones de «Hoy» que pueden fallar por separado, con su nombre para el aviso. */
@@ -36,6 +38,7 @@ export const ADMIN_TODAY_SECTION_LABELS: Record<string, string> = {
   paymentFailures: 'cobros rechazados',
   redsysUnanswered: 'cobros con tarjeta sin respuesta',
   sepaRemittances: 'remesas SEPA sin confirmar',
+  emailHealth: 'salud de la entrega de los correos',
   inactivePaying: 'clientes que han dejado de entrar',
   monthly: 'cuotas de los tenants',
   responseTargets: 'plazos de respuesta',
@@ -79,6 +82,7 @@ export type AdminTodayUrgencySource = Pick<
   | 'overdueCrons'
   | 'failedWebhooks'
   | 'failedJobs'
+  | 'emailHealth'
 >;
 
 /** Un ticket es urgente si su plazo de respuesta vence en menos de estas horas (o ya venció). */
@@ -130,7 +134,8 @@ export function adminTodayUrgentCounts(
     d.overdueCrons.length +
     d.failedWebhooks.length +
     (d.failedJobs > 0 ? 1 : 0) +
-    d.subdomainsPending.length;
+    d.subdomainsPending.length +
+    d.emailHealth.length;
   return { business, ops, total: business + ops };
 }
 
@@ -269,6 +274,15 @@ export function adminTodayVisitItems(d: AdminTodayDto): AdminTodayVisitSnapshotI
   d.overdueCrons.forEach((c) => add('overdueCrons', `cron:${c.name}`, c.name, '/admin/queues'));
   d.failedWebhooks.forEach((w) =>
     add('failedWebhooks', `webhook:${w.tenantId}`, w.tenantName, tenant(w.tenantId), w.reappeared),
+  );
+  d.emailHealth.forEach((h) =>
+    add(
+      'emailHealth',
+      `email_health:${h.key}`,
+      `${h.label}: ${EMAIL_HEALTH_METRIC_LABELS[h.metric]}`,
+      '/admin/email-log?tab=health',
+      h.reappeared,
+    ),
   );
   d.failedJobsList.forEach((j) =>
     add('failedJobsList', `job:${j.queue}:${j.id}`, `${j.queue} · ${j.name}`, '/admin/queues'),

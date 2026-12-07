@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Body,
   ConflictException,
   Controller,
   Get,
@@ -14,11 +15,13 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  EmailAddressSchema,
   PLATFORM_EMAIL_KIND_NONE,
   PLATFORM_EMAIL_KINDS,
   PLATFORM_EMAIL_LOG_STATUSES,
   platformUnsubscribeHeaders,
   platformUnsubscribeLinkIn,
+  ResendPlatformEmailSchema,
 } from '@storageos/shared';
 
 import { Public } from '../../common/decorators/public.decorator';
@@ -88,9 +91,10 @@ export class AdminEmailLogController {
     @Query('announcementId') announcementId?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    @Query('recipient') recipient?: string,
   ): Promise<string> {
     return this.log.exportCsv({
-      ...this.filters({ search, tenantId, kind, status, announcementId, from, to }),
+      ...this.filters({ search, tenantId, kind, status, announcementId, from, to, recipient }),
       hideAdminAlerts: hidesAdminAlerts(viewer),
     });
   }
@@ -107,9 +111,20 @@ export class AdminEmailLogController {
     @Query('announcementId') announcementId?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    @Query('recipient') recipient?: string,
   ): Promise<PlatformEmailLogPageDto> {
     return this.log.list({
-      ...this.filters({ cursor, search, tenantId, kind, status, announcementId, from, to }),
+      ...this.filters({
+        cursor,
+        search,
+        tenantId,
+        kind,
+        status,
+        announcementId,
+        from,
+        to,
+        recipient,
+      }),
       ...(limit ? { limit: Number(limit) || 50 } : {}),
       hideAdminAlerts: hidesAdminAlerts(viewer),
     });
@@ -124,19 +139,27 @@ export class AdminEmailLogController {
   }
 
   /**
-   * Vuelve a enviar el mismo correo a la misma dirección, con su remitente,
-   * su dirección de respuesta y sus cabeceras (queda como uno nuevo, enlazado
-   * al original y sin contar en las cifras del anuncio). Un doble clic manda
-   * uno solo.
+   * Vuelve a enviar el mismo correo, a la misma dirección o a otra (p. ej. la
+   * corregida de una errata), con su remitente, su dirección de respuesta y
+   * sus cabeceras (queda como uno nuevo, enlazado al original y sin contar en
+   * las cifras del anuncio). Un doble clic manda uno solo.
    */
   @Post(':id/resend')
   @RequireSuperadmin()
-  @AdminAudit('admin.email_log.resent', 'platform_email', { result: true })
+  @AdminAudit('admin.email_log.resent', 'platform_email', { values: true, result: true })
   @HttpCode(HttpStatus.OK)
   async resend(
     @Param('id', new ParseUUIDPipe()) id: string,
+    // El cuerpo es opcional (sin él, a la misma dirección): se valida a mano.
+    @Body() rawBody: unknown,
   ): Promise<{ suppressed: string | null; recipient: string; resentId: string | null }> {
+    const parsed = ResendPlatformEmailSchema.safeParse(rawBody ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({ code: 'invalid_email', message: 'Dirección no válida' });
+    }
     const mail = await this.log.forResend(id);
+    const to = parsed.data.to ?? mail.recipient;
+    const redirected = to !== mail.recipient;
     // Un comercial (lleva su enlace de baja: anuncio comercial, oferta,
     // retención, resumen de novedades) no se reenvía a quien se dio de baja de
     // las novedades y ofertas después, y sale con la baja de un clic.
@@ -149,7 +172,16 @@ export class AdminEmailLogController {
       : null;
     const commercial =
       !!unsubscribe || mail.kind === 'product_updates_digest' || !!announcement?.commercial;
-    if (commercial && (await platformNewsOptOutOf(this.admin, mail.recipient))) {
+    // Su enlace de baja es el del destinatario original: a otra dirección daría
+    // de baja a quien no es (y lo comercial no se manda a quien no lo pidió).
+    if (commercial && redirected) {
+      throw new BadRequestException({
+        code: 'commercial_not_redirectable',
+        message:
+          'Un correo comercial lleva el enlace de baja de su destinatario: no se reenvía a otra dirección.',
+      });
+    }
+    if (commercial && (await platformNewsOptOutOf(this.admin, to))) {
       throw new ConflictException({
         code: 'recipient_opted_out',
         message:
@@ -170,7 +202,7 @@ export class AdminEmailLogController {
         ? platformUnsubscribeHeaders(unsubscribe, this.config.get('API_BASE_URL', { infer: true }))
         : null);
     const result = await this.email.sendRendered({
-      to: mail.recipient,
+      to,
       subject: mail.subject,
       html: mail.html,
       text: mail.text,
@@ -185,7 +217,7 @@ export class AdminEmailLogController {
     });
     return {
       suppressed: result.suppressed ?? null,
-      recipient: mail.recipient,
+      recipient: to,
       resentId: result.logId ?? null,
     };
   }
@@ -199,8 +231,12 @@ export class AdminEmailLogController {
     announcementId?: string | undefined;
     from?: string | undefined;
     to?: string | undefined;
+    recipient?: string | undefined;
   }) {
-    const { cursor, search, tenantId, kind, status, announcementId, from, to } = q;
+    const { cursor, search, tenantId, kind, status, announcementId, from, to, recipient } = q;
+    if (recipient !== undefined && !EmailAddressSchema.safeParse({ email: recipient }).success) {
+      throw new BadRequestException({ code: 'invalid_email', message: 'Dirección no válida' });
+    }
     for (const [key, value] of [
       ['cursor', cursor],
       ['tenantId', tenantId],
@@ -240,6 +276,7 @@ export class AdminEmailLogController {
       ...(announcementId ? { announcementId } : {}),
       ...(from ? { from } : {}),
       ...(to ? { to } : {}),
+      ...(recipient ? { recipient: recipient.trim().toLowerCase() } : {}),
     };
   }
 }

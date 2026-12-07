@@ -5,11 +5,12 @@ import {
   PLATFORM_EMAIL_KIND_NONE,
   PLATFORM_EMAIL_KINDS,
   PLATFORM_EMAIL_LOG_STATUS_LABELS,
+  suggestEmailFix,
   type PlatformEmailKind,
   type PlatformEmailLogDto,
   type PlatformEmailLogStatus,
 } from '@storageos/shared';
-import { ChevronDown, ChevronRight, Download, Eye, Loader2, RotateCw } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, Eye, Forward, Loader2, RotateCw } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
@@ -18,8 +19,16 @@ import { useConfirm } from '@/components/confirm-provider';
 import { DateSelect } from '@/components/month-year-select';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Select,
   SelectContent,
@@ -92,7 +101,14 @@ function periodRange(
 }
 
 /** Historial de correos de la plataforma (todos o los de un tenant). */
-export function PlatformEmailLog({ tenantId }: { tenantId?: string }) {
+export function PlatformEmailLog({
+  tenantId,
+  onOpenAddress,
+}: {
+  tenantId?: string;
+  /** Abre la ficha de una dirección (al pulsar el destinatario). */
+  onOpenAddress?: (email: string) => void;
+}) {
   // Las alertas al administrador solo las ve el superadmin (el API ya no se las da a soporte).
   const isSuperadmin = useIsSuperadmin();
   const kindOptions = isSuperadmin ? KIND_OPTIONS : KIND_OPTIONS.filter((k) => k !== 'admin_alert');
@@ -120,6 +136,12 @@ export function PlatformEmailLog({ tenantId }: { tenantId?: string }) {
     if (st && (st in STATUS || st === 'complained')) setStatus(st);
     const a = qs.get('announcementId');
     if (a && /^[0-9a-f-]{36}$/i.test(a)) setAnnouncementId(a);
+    // `?search=` (p. ej. desde un enlace con una dirección) se aplica al abrir.
+    const q = qs.get('search')?.trim();
+    if (q) {
+      setSearchInput(q);
+      setSearch(q);
+    }
   }, [tenantId]);
   useEffect(() => {
     const t = setTimeout(() => setSearch(searchInput.trim()), 300);
@@ -268,7 +290,12 @@ export function PlatformEmailLog({ tenantId }: { tenantId?: string }) {
       ) : (
         <ul className="divide-y rounded-md border">
           {rows.map((r) => (
-            <EmailRow key={r.id} row={r} showTenant={!tenantId} />
+            <EmailRow
+              key={r.id}
+              row={r}
+              showTenant={!tenantId}
+              {...(onOpenAddress ? { onOpenAddress } : {})}
+            />
           ))}
         </ul>
       )}
@@ -294,9 +321,18 @@ export function PlatformEmailLog({ tenantId }: { tenantId?: string }) {
   );
 }
 
-function EmailRow({ row, showTenant }: { row: PlatformEmailLogDto; showTenant: boolean }) {
+export function EmailRow({
+  row,
+  showTenant,
+  onOpenAddress,
+}: {
+  row: PlatformEmailLogDto;
+  showTenant: boolean;
+  onOpenAddress?: (email: string) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [viewing, setViewing] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
   const resend = useResendEmail();
   const canEdit = useIsSuperadmin();
   const confirm = useConfirm();
@@ -331,15 +367,28 @@ function EmailRow({ row, showTenant }: { row: PlatformEmailLogDto; showTenant: b
             {row.resendOfId && <Badge variant="outline">Reenvío</Badge>}
           </div>
           <p className="break-words text-xs text-muted-foreground">
-            {formatDateTime(row.createdAt)} · {kindLabel(row.kind)} · {row.recipient}
+            {formatDateTime(row.createdAt)} · {kindLabel(row.kind)}
+            {onOpenAddress ? '' : ` · ${row.recipient}`}
           </p>
         </div>
       </button>
-      {showTenant && row.tenantId && (
-        <p className="ml-6 mt-1 text-xs">
-          <Link href={`/admin/tenants/${row.tenantId}`} className="hover:underline">
-            {row.tenantName ?? 'Ver tenant'}
-          </Link>
+      {(onOpenAddress || (showTenant && row.tenantId)) && (
+        <p className="ml-6 mt-1 flex flex-wrap gap-x-2 text-xs">
+          {onOpenAddress && (
+            <button
+              type="button"
+              className="break-all text-left text-primary hover:underline"
+              onClick={() => onOpenAddress(row.recipient)}
+              aria-label={`Ficha de la dirección ${row.recipient}`}
+            >
+              {row.recipient}
+            </button>
+          )}
+          {showTenant && row.tenantId && (
+            <Link href={`/admin/tenants/${row.tenantId}`} className="hover:underline">
+              {row.tenantName ?? 'Ver tenant'}
+            </Link>
+          )}
         </p>
       )}
       {open && (
@@ -389,8 +438,14 @@ function EmailRow({ row, showTenant }: { row: PlatformEmailLogDto; showTenant: b
                   <RotateCw className="mr-1 size-3.5" /> Reenviar
                 </Button>
               )}
+              {canEdit && (
+                <Button size="sm" variant="outline" onClick={() => setRedirecting(true)}>
+                  <Forward className="mr-1 size-3.5" /> Reenviar a otra dirección
+                </Button>
+              )}
             </div>
           )}
+          {redirecting && <ResendToDialog row={row} onClose={() => setRedirecting(false)} />}
           {viewing && (
             <EmailBodyDialog id={row.id} subject={row.subject} onClose={() => setViewing(false)} />
           )}
@@ -463,6 +518,65 @@ function EmailBodyDialog({
         ) : (
           <p className="text-sm text-muted-foreground">No se guardó el HTML de este correo.</p>
         )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Reenviar un correo a otra dirección (p. ej. la corregida de una errata).
+ * Los comerciales no: llevan el enlace de baja de su destinatario.
+ */
+function ResendToDialog({ row, onClose }: { row: PlatformEmailLogDto; onClose: () => void }) {
+  const resend = useResendEmail();
+  const [to, setTo] = useState(() => suggestEmailFix(row.recipient) ?? '');
+  const value = to.trim().toLowerCase();
+  const valid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) && value !== row.recipient;
+  return (
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Reenviar a otra dirección</DialogTitle>
+          <DialogDescription>
+            Sale igual que el original (mismo remitente y dirección de respuesta) a la dirección que
+            pongas, y queda como un correo nuevo. Los correos comerciales no se reenvían a otra
+            dirección: llevan el enlace de baja de su destinatario.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-1">
+          <Label htmlFor={`resend-to-${row.id}`}>Enviar a</Label>
+          <Input
+            id={`resend-to-${row.id}`}
+            type="email"
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+            placeholder="nombre@ejemplo.com"
+            className="text-base sm:text-sm"
+          />
+          <p className="text-xs text-muted-foreground">Original: {row.recipient}</p>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button
+            disabled={!valid || resend.isPending}
+            onClick={async () => {
+              try {
+                const r = await resend.mutateAsync({ id: row.id, to: value });
+                if (r.suppressed) toast.error(r.suppressed);
+                else toast.success(`Correo reenviado a ${r.recipient}.`);
+                onClose();
+              } catch (err) {
+                toast.error(
+                  err instanceof ApiError ? err.body.message : 'No se ha podido reenviar.',
+                );
+              }
+            }}
+          >
+            Reenviar
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

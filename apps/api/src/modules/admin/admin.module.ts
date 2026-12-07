@@ -37,6 +37,8 @@ import { AdminCustomDomainsService } from './admin-custom-domains.service';
 import { AdminDomainsOpsController } from './admin-domains-ops.controller';
 import { AdminDomainsOpsCron } from './admin-domains-ops.cron';
 import { AdminDomainsOpsService } from './admin-domains-ops.service';
+import { AdminEmailHealthController } from './admin-email-health.controller';
+import { AdminEmailHealthService } from './admin-email-health.service';
 import { AdminEmailLogController } from './admin-email-log.controller';
 import { AdminEmailSettingsController } from './admin-email-settings.controller';
 import { AdminFinanceInsightsService } from './admin-finance-insights.service';
@@ -261,6 +263,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminApprovalsController,
     AdminEmailSettingsController,
     AdminEmailLogController,
+    AdminEmailHealthController,
     AdminImpersonationAuditController,
     SupportTicketsAdminController,
     SupportTicketsTenantController,
@@ -355,6 +358,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminTenantInteractionsService,
     AdminTenantFollowupsService,
     AdminTodayService,
+    AdminEmailHealthService,
     AdminFinanceService,
     AdminSupportService,
     AdminCommsService,
