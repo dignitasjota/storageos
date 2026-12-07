@@ -130,7 +130,12 @@ export function EmailStatsPanel() {
 }
 
 /** Direcciones con rebotes o fallos repetidos en 90 días. */
-export function EmailProblemsPanel() {
+export function EmailProblemsPanel({
+  onOpenAddress,
+}: {
+  /** Abre la ficha de la dirección. */
+  onOpenAddress?: (email: string) => void;
+}) {
   const problems = useEmailProblems();
   if (problems.isLoading) return <Loader2 className="size-5 animate-spin text-muted-foreground" />;
   // Un fallo no se pinta como «todo bien».
@@ -153,7 +158,17 @@ export function EmailProblemsPanel() {
       {rows.map((p) => (
         <li key={p.recipient} className="space-y-1 px-4 py-3 text-sm">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">{p.recipient}</span>
+            {onOpenAddress ? (
+              <button
+                type="button"
+                className="break-all text-left font-medium text-primary hover:underline"
+                onClick={() => onOpenAddress(p.recipient)}
+              >
+                {p.recipient}
+              </button>
+            ) : (
+              <span className="font-medium">{p.recipient}</span>
+            )}
             {p.isOwner && <Badge variant="destructive">Propietario</Badge>}
             {p.blocked && (
               <Badge

@@ -33,3 +33,4 @@ export * from './quote-offers';
 export * from './price-changes';
 export * from './coupon-tools';
 export * from './platform-news';
+export * from './email-health';

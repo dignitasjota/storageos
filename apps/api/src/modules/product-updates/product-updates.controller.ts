@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Param,
@@ -16,13 +17,20 @@ import {
 } from '@nestjs/common';
 import {
   ProductUpdateCategoryEnum,
+  ProductUpdatesDigestMonthSchema,
+  RecordProductUpdateEventSchema,
   RequestProductUpdateImageUploadSchema,
   SetProductUpdateReactionSchema,
   UpsertProductUpdateSchema,
   type AdminProductUpdateDto,
   type ProductUpdateDto,
   type ProductUpdateReaction,
+  type ProductUpdateStatsDto,
+  type ProductUpdatesDigestAudienceDto,
+  type ProductUpdatesDigestOverviewDto,
+  type ProductUpdatesDigestPreviewDto,
   type ProductUpdatesDigestResultDto,
+  type ProductUpdatesDigestTestResultDto,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
@@ -45,6 +53,8 @@ import type { AuthenticatedUser } from '../../common/decorators/current-user.dec
 class UpsertProductUpdateDto extends createZodDto(UpsertProductUpdateSchema) {}
 class ImageUploadDto extends createZodDto(RequestProductUpdateImageUploadSchema) {}
 class SetReactionDto extends createZodDto(SetProductUpdateReactionSchema) {}
+class RecordEventDto extends createZodDto(RecordProductUpdateEventSchema) {}
+class DigestMonthDto extends createZodDto(ProductUpdatesDigestMonthSchema) {}
 
 /** Novedades vistas por cualquier usuario del tenant (sin permiso especial). */
 @Controller('product-updates')
@@ -125,6 +135,22 @@ export class ProductUpdatesController {
     await this.service.markHighlightSeen(user.tenantId, user.sub, id);
   }
 
+  /**
+   * Qué ha hecho con la novedad (`open` su enlace, `email` desde el resumen,
+   * `view`, `trial`, `plans`): para las cifras del panel admin. En una sesión
+   * de soporte no se cuenta.
+   */
+  @Post(':id/events')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async event(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: RecordEventDto,
+  ): Promise<void> {
+    if (user.impersonation) return;
+    await this.service.recordEvent(user.tenantId, user.sub, id, body.kind);
+  }
+
   @Post('seen')
   @HttpCode(HttpStatus.NO_CONTENT)
   async seen(@CurrentUser() user: AuthenticatedUser): Promise<void> {
@@ -132,6 +158,15 @@ export class ProductUpdatesController {
     // de leído de la persona suplantada.
     if (user.impersonation) return;
     await this.service.markSeen(user.tenantId, user.sub);
+  }
+
+  /** Una novedad concreta (enlace directo `/updates?n=<id>`). */
+  @Get(':id')
+  detail(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<ProductUpdateDto> {
+    return this.service.detailForUser(user.tenantId, user.sub, id);
   }
 }
 
@@ -158,15 +193,67 @@ export class AdminProductUpdatesController {
   }
 
   /**
+   * Resumen mensual del mes anterior: si ya salió, cuándo lo intentará la
+   * tarea automática (días 2 a 5 a las 9:00) y el historial de envíos.
+   */
+  @Get('digest')
+  digestOverview(): Promise<ProductUpdatesDigestOverviewDto> {
+    return this.digest.overview();
+  }
+
+  /** El correo del resumen de un mes (`?month=AAAA-MM`; por defecto, el anterior). */
+  @Get('digest/preview')
+  digestPreview(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Query('month') month?: string,
+  ): Promise<ProductUpdatesDigestPreviewDto> {
+    return this.digest.preview(admin.sub, month || undefined);
+  }
+
+  /** A quién llegaría ahora y quién queda fuera (y por qué), sin enviar nada. */
+  @Get('digest/audience')
+  digestAudience(@Query('month') month?: string): Promise<ProductUpdatesDigestAudienceDto> {
+    return this.digest.audience(month || undefined);
+  }
+
+  /** CSV completo de quién queda fuera del resumen de un mes (la pantalla enseña 1.000). */
+  @Get('digest/audience/csv')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="resumen-novedades-fuera.csv"')
+  digestAudienceCsv(@Query('month') month?: string): Promise<string> {
+    return this.digest.audienceCsv(month || undefined);
+  }
+
+  /** «Enviarme una prueba»: el resumen de un mes, con todas sus novedades, a quien lo pide. */
+  @Post('digest/test')
+  @RequireSuperadmin()
+  @AdminAudit('admin.product_update.digest_test_sent', undefined, { result: true })
+  @HttpCode(HttpStatus.OK)
+  digestTest(
+    @Body() body: DigestMonthDto,
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+  ): Promise<ProductUpdatesDigestTestResultDto> {
+    return this.digest.sendTest(admin.sub, body.month);
+  }
+
+  /**
    * Envía ya el resumen mensual del mes anterior (a quien aún no lo tenga):
-   * por si el envío del día 2 no salió.
+   * por si el envío automático no salió.
    */
   @Post('digest/send')
   @RequireSuperadmin()
   @AdminAudit('admin.product_update.digest_sent', undefined, { result: true })
   @HttpCode(HttpStatus.OK)
-  sendDigest(): Promise<ProductUpdatesDigestResultDto> {
-    return this.digest.sendMonthly();
+  sendDigest(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+  ): Promise<ProductUpdatesDigestResultDto> {
+    return this.digest.sendMonthly(new Date(), { trigger: 'manual', superAdminId: admin.sub });
+  }
+
+  /** Cifras de una novedad: lectores, clics, pruebas y extras contratados. */
+  @Get(':id/stats')
+  stats(@Param('id', new ParseUUIDPipe()) id: string): Promise<ProductUpdateStatsDto> {
+    return this.service.stats(id);
   }
 
   @Post()

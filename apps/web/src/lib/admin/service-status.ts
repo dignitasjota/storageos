@@ -22,6 +22,10 @@ export function useUpdateServiceStatus() {
         method: 'PUT',
         json: input,
       }),
-    onSuccess: (data) => qc.setQueryData(key, data),
+    onSuccess: (data) => {
+      qc.setQueryData(key, data);
+      // El banner de la incidencia sale, cambia o se retira con el estado.
+      void qc.invalidateQueries({ queryKey: ['admin', 'platform', 'banners'] });
+    },
   });
 }

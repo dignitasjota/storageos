@@ -6,6 +6,7 @@ import {
   type ServiceStatusValue,
 } from '@storageos/shared';
 import { Loader2 } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -46,11 +47,13 @@ export default function ServiceStatusPage() {
   const isSuperadmin = useIsSuperadmin();
   const [value, setValue] = useState<ServiceStatusValue>('ok');
   const [message, setMessage] = useState('');
+  const [showBanner, setShowBanner] = useState(true);
 
   useEffect(() => {
     if (!status.data) return;
     setValue(status.data.status);
     setMessage(status.data.message ?? '');
+    setShowBanner(status.data.showBanner);
   }, [status.data]);
 
   if (status.isLoading) {
@@ -70,13 +73,26 @@ export default function ServiceStatusPage() {
     );
   }
   const s = status.data;
-  const changed = value !== s.status || (value !== 'ok' && message.trim() !== (s.message ?? ''));
+  const changed =
+    value !== s.status ||
+    (value !== 'ok' && message.trim() !== (s.message ?? '')) ||
+    (value !== 'ok' && showBanner !== s.showBanner);
 
   async function save() {
     try {
-      await update.mutateAsync({ status: value, message: value === 'ok' ? '' : message.trim() });
+      await update.mutateAsync({
+        status: value,
+        message: value === 'ok' ? '' : message.trim(),
+        showBanner,
+      });
       toast.success(
-        value === 'ok' ? 'Publicado: todo funciona con normalidad.' : 'Aviso publicado en Soporte.',
+        value === 'ok'
+          ? s.banner
+            ? 'Publicado: todo funciona con normalidad. El banner se ha retirado.'
+            : 'Publicado: todo funciona con normalidad.'
+          : showBanner
+            ? 'Aviso publicado en Soporte y en un banner del panel de los tenants.'
+            : 'Aviso publicado en Soporte.',
       );
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se ha podido guardar.');
@@ -89,7 +105,9 @@ export default function ServiceStatusPage() {
         <h1 className="text-2xl font-semibold tracking-tight">Estado del servicio</h1>
         <p className="text-sm text-muted-foreground">
           Lo que ven los negocios en Soporte. Con una incidencia publicada se les avisa arriba de
-          que ya lo sabemos, para que no abran tickets por lo mismo.
+          que ya lo sabemos, para que no abran tickets por lo mismo, y sale además un banner en la
+          parte superior de su panel (a todos, al momento) que se retira al volver a «todo
+          funciona».
         </p>
       </div>
 
@@ -104,6 +122,31 @@ export default function ServiceStatusPage() {
           </p>
         )}
       </div>
+
+      {s.banner && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Banner de la incidencia</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-1 text-sm">
+            <p>
+              {s.banner.live ? 'Se ve ahora' : 'Ya no se ve'} en el panel de{' '}
+              {s.banner.reach === 1 ? '1 tenant' : `${s.banner.reach} tenants`} como{' '}
+              {s.banner.level === 'critical' ? 'aviso crítico' : 'aviso'}.
+            </p>
+            <p className="text-muted-foreground">
+              Visto por {s.banner.seenUsers === 1 ? '1 usuario' : `${s.banner.seenUsers} usuarios`}{' '}
+              de {s.banner.seenTenants === 1 ? '1 tenant' : `${s.banner.seenTenants} tenants`}
+              {s.banner.level === 'critical'
+                ? '.'
+                : ` · cerrado por ${s.banner.dismissedCount === 1 ? '1 usuario' : `${s.banner.dismissedCount} usuarios`}.`}
+            </p>
+            <Link href="/admin/platform-banner" className="text-sm underline underline-offset-2">
+              Ver en Banners y avisos
+            </Link>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>
@@ -146,6 +189,24 @@ export default function ServiceStatusPage() {
               <p className="text-xs text-muted-foreground">
                 Escríbelo para el negocio: qué falla y qué pueden hacer mientras tanto.
               </p>
+              <label className="flex items-start gap-2 pt-1 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={showBanner}
+                  disabled={!isSuperadmin}
+                  onChange={(e) => setShowBanner(e.target.checked)}
+                />
+                <span>
+                  Avisar también con un banner en el panel de todos los tenants
+                  <span className="block text-xs text-muted-foreground">
+                    {value === 'incident'
+                      ? 'Crítico: no se puede cerrar mientras dure.'
+                      : 'Aviso: cada usuario lo puede cerrar; vuelve a verlo si cambias el mensaje.'}{' '}
+                    Si lo desmarcas, solo se ve en Soporte.
+                  </span>
+                </span>
+              </label>
             </div>
           )}
           <div className="flex justify-end">

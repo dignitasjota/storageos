@@ -3,6 +3,7 @@ import { Global, Module } from '@nestjs/common';
 import { WORKERS_ENABLED_IN_API } from '../../config/workers-enabled';
 
 import { AnnouncementRecipientTracker } from './announcement-recipient-tracker';
+import { BrevoBlockedContactsClient } from './brevo-blocked-contacts.client';
 import { EmailSendProcessor } from './email-send.processor';
 import { EmailSuppressionsService } from './email-suppressions.service';
 import { EmailService } from './email.service';
@@ -35,6 +36,7 @@ import { TenantSenderService } from './tenant-sender.service';
     PlatformEmailLogService,
     TenantSenderService,
     AnnouncementRecipientTracker,
+    BrevoBlockedContactsClient,
     // Solo procesa jobs cuando los workers corren en este proceso (worker en
     // prod; API en dev/test). El `EmailService` sigue disponible siempre.
     ...(WORKERS_ENABLED_IN_API ? [EmailSendProcessor] : []),
@@ -45,6 +47,7 @@ import { TenantSenderService } from './tenant-sender.service';
     PlatformEmailLogService,
     TenantSenderService,
     PlatformEmailSettingsService,
+    BrevoBlockedContactsClient,
     EMAIL_PROVIDER,
   ],
 })

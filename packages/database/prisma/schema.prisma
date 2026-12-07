@@ -5704,6 +5704,8 @@ model PlatformServiceStatus {
   message       String?
   since         DateTime @default(now()) @db.Timestamptz(6)
   updatedByName String?  @map("updated_by_name")
+  /// Con «degradado» o «incidencia», avisar también con un banner en el panel.
+  showBanner    Boolean  @default(true) @map("show_banner")
   updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("platform_service_status")
@@ -5718,6 +5720,8 @@ model PlatformServiceIncident {
   startedAt     DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
   resolvedAt    DateTime? @map("resolved_at") @db.Timestamptz(6)
   createdByName String?   @map("created_by_name")
+
+  banner PlatformBanner?
 
   @@index([startedAt(sort: Desc)], map: "platform_service_incidents_started_idx")
   @@map("platform_service_incidents")
@@ -7739,6 +7743,12 @@ model PlatformEmailSettings {
   /// Último aviso de entrega recibido de cada proveedor (¿está conectado el webhook?).
   brevoEventsLastAt  DateTime? @map("brevo_events_last_at") @db.Timestamptz(6)
   resendEventsLastAt DateTime? @map("resend_events_last_at") @db.Timestamptz(6)
+  /// Salud de la entrega: umbrales (en %) de 30 días para el aviso de «Hoy».
+  healthBouncePct    Float    @default(3) @map("health_bounce_pct")
+  healthComplaintPct Float    @default(0.1) @map("health_complaint_pct")
+  healthFailurePct   Float    @default(5) @map("health_failure_pct")
+  /// Correos mínimos en 30 días para avisar (con menos no hay racha).
+  healthMinVolume    Int      @default(50) @map("health_min_volume")
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -8246,12 +8256,38 @@ model PlatformBanner {
   priority    Int       @default(0)
   /// Último cambio de lo que se lee (texto, nivel, enlace) o «volver a enseñarlo».
   contentUpdatedAt DateTime @default(now()) @map("content_updated_at") @db.Timestamptz(6)
+  /// manual (lo crea el super admin) | service_status (aviso automático de una incidencia)
+  source      String    @default("manual")
+  /// Incidencia de «Estado del servicio» que lo creó (uno por incidencia).
+  serviceIncidentId String? @unique(map: "platform_banners_service_incident_key") @map("service_incident_id") @db.Uuid
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  dismissals PlatformBannerDismissal[]
+  dismissals      PlatformBannerDismissal[]
+  views           PlatformBannerView[]
+  serviceIncident PlatformServiceIncident?  @relation(fields: [serviceIncidentId], references: [id], onDelete: SetNull)
 
   @@map("platform_banners")
+}
+
+/// Quién ha visto un banner y quién ha pulsado su enlace (RLS; una fila por
+/// banner y usuario). Las claves ajenas a `users` y `tenants` están en SQL.
+model PlatformBannerView {
+  bannerId       String    @map("banner_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  firstSeenAt    DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  lastSeenAt     DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  firstClickedAt DateTime? @map("first_clicked_at") @db.Timestamptz(6)
+  lastClickedAt  DateTime? @map("last_clicked_at") @db.Timestamptz(6)
+  clicks         Int       @default(0)
+
+  banner PlatformBanner @relation(fields: [bannerId], references: [id], onDelete: Cascade)
+
+  @@id([bannerId, userId])
+  @@index([tenantId], map: "platform_banner_views_tenant_idx")
+  @@index([userId], map: "platform_banner_views_user_idx")
+  @@map("platform_banner_views")
 }
 
 /// Cierre de un banner por un usuario del tenant (RLS). Las claves ajenas a
@@ -8293,6 +8329,8 @@ model PlatformAnnouncement {
   sendingStartedAt DateTime? @map("sending_started_at") @db.Timestamptz(6)
   /// Por qué no salió (p. ej. un programado sin nadie a quien enviarlo).
   lastError      String?   @map("last_error")
+  /// campaign (pantalla Anuncios) | direct (mensaje uno a uno desde Tenants o Pruebas)
+  origin         String    @default("campaign")
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -8302,6 +8340,7 @@ model PlatformAnnouncement {
   recipients  PlatformAnnouncementRecipient[]
 
   @@index([status, scheduledFor])
+  @@index([origin, sentAt])
   @@map("platform_announcements")
 }
 
@@ -8602,6 +8641,7 @@ model ProductUpdate {
   createdBy      SuperAdmin?                  @relation("ProductUpdateAuthor", fields: [createdById], references: [id], onDelete: SetNull)
   reactions      ProductUpdateReaction[]
   highlightViews ProductUpdateHighlightView[]
+  events         ProductUpdateEvent[]
 
   @@index([publishedAt])
   @@map("product_updates")
@@ -8642,6 +8682,53 @@ model ProductUpdateHighlightView {
   @@index([tenantId])
   @@index([userId])
   @@map("product_update_highlight_views")
+}
+
+/// Lo que hace cada usuario con una novedad (RLS): abrirla desde su enlace
+/// (`open`) o desde el resumen por correo (`email`), pulsar «Ver» (`view`),
+/// «Probar gratis» (`trial`) o «Ver planes» (`plans`). Una fila por novedad,
+/// usuario y tipo. `tenant_id` y `user_id` tienen su clave ajena en SQL.
+model ProductUpdateEvent {
+  id              String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  productUpdateId String   @map("product_update_id") @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  kind            String
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  productUpdate ProductUpdate @relation(fields: [productUpdateId], references: [id], onDelete: Cascade)
+
+  @@unique([productUpdateId, userId, kind])
+  @@index([tenantId])
+  @@index([productUpdateId, kind])
+  @@map("product_update_events")
+}
+
+/// Cada envío del resumen mensual de novedades (global, REVOKE). `superAdminId`
+/// tiene su clave ajena en SQL (SET NULL).
+model ProductUpdateDigestRun {
+  id           String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  /// Mes resumido (AAAA-MM).
+  month        String
+  /// auto | manual
+  trigger      String
+  superAdminId String?   @map("super_admin_id") @db.Uuid
+  /// running | done | failed
+  status       String    @default("running")
+  updates      Int       @default(0)
+  recipients   Int       @default(0)
+  sent         Int       @default(0)
+  failed       Int       @default(0)
+  skipped      Int       @default(0)
+  /// Usuarios que no lo reciben y por qué ({motivo: n}).
+  excluded     Json      @default("{}")
+  error        String?
+  startedAt    DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt   DateTime? @map("finished_at") @db.Timestamptz(6)
+
+  @@index([month, startedAt])
+  @@index([startedAt])
+  @@map("product_update_digest_runs")
 }
 
 /// Pruebas gratis de extras que ha tenido cada negocio (RLS). Se conservan al

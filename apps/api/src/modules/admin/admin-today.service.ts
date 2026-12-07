@@ -46,6 +46,7 @@ import {
 import { AdminActivityService } from './admin-activity.service';
 import { AdminApprovalsService } from './admin-approvals.service';
 import { AdminBusinessService } from './admin-business.service';
+import { AdminEmailHealthService } from './admin-email-health.service';
 import { AdminOpsHealthService } from './admin-ops-health.service';
 import { AdminSubdomainsService } from './admin-subdomains.service';
 import { AdminTenantFollowupsService } from './admin-tenant-followups.service';
@@ -192,6 +193,7 @@ export class AdminTodayService {
     private readonly dunning: PlatformDunningService,
     private readonly subdomains: AdminSubdomainsService,
     private readonly saasAddons: SaasAddonsService,
+    private readonly emailHealth: AdminEmailHealthService,
     @InjectQueue(QUEUE_BILLING) billingQueue: Queue,
     @InjectQueue(QUEUE_DUNNING) dunningQueue: Queue,
     @InjectQueue(QUEUE_PAYMENTS) paymentsQueue: Queue,
@@ -312,6 +314,7 @@ export class AdminTodayService {
       inactiveAll,
       redsysUnanswered,
       sepaRemittances,
+      emailHealthAll,
     ] = await Promise.all([
       safe('addonCharges', () => this.addonChargesDue(now), []),
       safe('manualRenewalsDue', () => this.manualRenewalsDue(now), []),
@@ -356,6 +359,7 @@ export class AdminTodayService {
       safe('inactivePaying', () => this.extras.inactivePaying(now), []),
       safe('redsysUnanswered', () => this.extras.redsysUnanswered(now), []),
       safe('sepaRemittances', () => this.extras.sepaRemittances(now), []),
+      safe('emailHealth', () => this.emailHealth.alerts(now), []),
     ]);
     const responseTargets = await targetsP;
     // Lo apartado por el equipo no sale hasta que venza, salvo que empeore:
@@ -470,6 +474,8 @@ export class AdminTodayService {
       redsysUnanswered,
       // Sin «Apartar»: se resuelve descargando el fichero o confirmando la remesa.
       sepaRemittances,
+      // Las quejas primero; vuelve a salir si la tasa empeora.
+      emailHealth: keep(emailHealthAll, 'email_health', (h) => h.key),
     };
     // Lo que paga cada tenant: lo que hay en juego en cada fila.
     const monthly = await safe(
@@ -589,6 +595,8 @@ export class AdminTodayService {
         return pick(await this.extras.paymentFailures(now), (p) => p.tenantId === ref);
       case 'inactive':
         return pick(await this.extras.inactivePaying(now), (t) => t.tenantId === ref);
+      case 'email_health':
+        return pick(await this.emailHealth.alerts(now), (h) => h.key === ref);
       default:
         return null;
     }
@@ -625,6 +633,8 @@ export class AdminTodayService {
         return find(today.paymentFailures, (p) => p.tenantId);
       case 'inactive':
         return find(today.inactivePaying, (t) => t.tenantId);
+      case 'email_health':
+        return find(today.emailHealth, (h) => h.key);
       default:
         return null;
     }

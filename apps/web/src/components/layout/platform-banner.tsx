@@ -7,7 +7,12 @@ import { toast } from 'sonner';
 
 import type { PlatformBannerDto } from '@storageos/shared';
 
-import { useDismissPlatformBanner, usePlatformBanners } from '@/lib/platform/hooks';
+import {
+  reportBannerClick,
+  reportBannerSeen,
+  useDismissPlatformBanner,
+  usePlatformBanners,
+} from '@/lib/platform/hooks';
 
 const STYLES: Record<string, string> = {
   info: 'bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-950 dark:text-blue-200 dark:border-blue-900',
@@ -57,6 +62,14 @@ export function PlatformBanner() {
       !(b.endsAt && new Date(b.endsAt).getTime() <= now) &&
       !(b.dismissible && hidden[b.id] === b.updatedAt),
   );
+
+  // El panel admin cuenta quién lo ha visto (una vez por versión del texto).
+  const currentId = current?.id;
+  const currentVersion = current?.updatedAt;
+  useEffect(() => {
+    if (currentId && currentVersion) reportBannerSeen(currentId, currentVersion);
+  }, [currentId, currentVersion]);
+
   if (!current) return null;
 
   return (
@@ -92,6 +105,7 @@ export function PlatformBannerPreview({ banner }: { banner: PlatformBannerDto })
 
 function BannerLink({ banner, preview }: { banner: PlatformBannerDto; preview: boolean }) {
   if (!banner.linkUrl) return null;
+  const onClick = () => reportBannerClick(banner.id);
   const label = banner.linkLabel || 'Ver más';
   const className = 'font-medium underline underline-offset-2';
   if (preview) {
@@ -104,13 +118,19 @@ function BannerLink({ banner, preview }: { banner: PlatformBannerDto; preview: b
   // Una ruta del panel navega sin recargar; una dirección externa, en otra pestaña.
   if (banner.linkUrl.startsWith('/')) {
     return (
-      <Link href={banner.linkUrl} className={className}>
+      <Link href={banner.linkUrl} className={className} onClick={onClick}>
         {label}
       </Link>
     );
   }
   return (
-    <a href={banner.linkUrl} target="_blank" rel="noopener noreferrer" className={className}>
+    <a
+      href={banner.linkUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={className}
+      onClick={onClick}
+    >
       {label}
     </a>
   );

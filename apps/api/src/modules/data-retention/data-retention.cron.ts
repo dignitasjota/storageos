@@ -21,6 +21,7 @@ export class DataRetentionCron {
       await this.service.cleanupExpiredFiles();
       await this.service.cleanupStaleInvitations();
       await this.service.cleanupOrphanAttachments();
+      await this.service.cleanupOrphanPlatformMessageFiles();
       await this.service.cleanupDeletedFacilityImages();
       await this.service.cleanupCameraEvents();
       await this.service.anonymizeAbandonedBookings();

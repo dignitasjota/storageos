@@ -832,6 +832,7 @@ export const TodaySnoozeKindEnum = z.enum([
   'payment_failure',
   'inactive',
   'stale_lead',
+  'email_health',
 ]);
 export type TodaySnoozeKind = z.infer<typeof TodaySnoozeKindEnum>;
 

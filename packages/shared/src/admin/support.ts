@@ -91,6 +91,8 @@ export const SERVICE_STATUS_LABELS: Record<ServiceStatusValue, string> = {
 export const UpdateServiceStatusSchema = z
   .object({
     status: ServiceStatusEnum,
+    /** Con «degradado» o «incidencia», avisar también con un banner en el panel de los tenants. */
+    showBanner: z.boolean().default(true),
     message: z
       .string()
       .trim()
@@ -112,6 +114,20 @@ export interface ServiceStatusDto {
   updatedAt: string;
 }
 
+/** El banner que sale solo con la incidencia en curso, con sus cifras. */
+export interface ServiceStatusBannerSummaryDto {
+  id: string;
+  level: 'info' | 'warning' | 'critical';
+  message: string;
+  /** Se ve ahora en el panel de los tenants. */
+  live: boolean;
+  /** Tenants a los que les toca. */
+  reach: number;
+  seenUsers: number;
+  seenTenants: number;
+  dismissedCount: number;
+}
+
 export interface ServiceIncidentDto {
   id: string;
   status: Exclude<ServiceStatusValue, 'ok'>;
@@ -123,6 +139,10 @@ export interface ServiceIncidentDto {
 
 export interface AdminServiceStatusDto extends ServiceStatusDto {
   updatedByName: string | null;
+  /** Se avisa también con un banner en el panel de los tenants. */
+  showBanner: boolean;
+  /** Banner de la incidencia en curso (null si no hay o se quitó). */
+  banner: ServiceStatusBannerSummaryDto | null;
   /** Últimas incidencias, la más reciente primero. */
   incidents: ServiceIncidentDto[];
 }

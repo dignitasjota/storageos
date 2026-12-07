@@ -3,11 +3,13 @@
 import {
   PLATFORM_BANNER_AUDIENCE_LABELS,
   PLATFORM_BANNER_AUDIENCE_STATES,
+  formatSpainDateTime,
   type AdminPlatformBannerDto,
   type PlatformBannerAudienceState,
   type UpsertPlatformBannerInput,
 } from '@storageos/shared';
 import { Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -33,6 +35,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { useBannerReach } from '@/lib/admin/banner-reach';
 import {
   useAdminBanners,
   useBannerPlans,
@@ -41,7 +44,6 @@ import {
 } from '@/lib/admin/comms-hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
-import { formatDateTime } from '@/lib/format';
 
 const LEVELS = [
   { value: 'critical', label: 'Crítico' },
@@ -70,15 +72,6 @@ const EMPTY: UpsertPlatformBannerInput = {
   showAgain: false,
 };
 
-/** Zona horaria del navegador (las fechas se eligen y se ven en ella). */
-function browserZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone;
-  } catch {
-    return 'tu zona horaria';
-  }
-}
-
 function stateBadge(b: AdminPlatformBannerDto): { label: string; live: boolean } {
   switch (b.state) {
     case 'live':
@@ -94,6 +87,28 @@ function stateBadge(b: AdminPlatformBannerDto): { label: string; live: boolean }
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
+}
+
+/** Cifras desde el último cambio del texto: vistos, cerrados y clics en el enlace. */
+function statsLine(b: AdminPlatformBannerDto): string | null {
+  const { seenUsers, seenTenants, clickedUsers, clicks } = b.stats;
+  if (seenUsers === 0 && b.dismissedCount === 0 && clickedUsers === 0) {
+    return b.state === 'live' ? 'Aún no lo ha visto nadie.' : null;
+  }
+  const parts = [
+    `Visto por ${plural(seenUsers, 'usuario', 'usuarios')} de ${plural(seenTenants, 'tenant', 'tenants')}`,
+  ];
+  if (b.dismissible || b.dismissedCount > 0) {
+    parts.push(`cerrado por ${plural(b.dismissedCount, 'usuario', 'usuarios')}`);
+  }
+  if (b.linkUrl) {
+    parts.push(
+      clickedUsers === 0
+        ? 'nadie ha pulsado el enlace'
+        : `${plural(clickedUsers, 'usuario ha', 'usuarios han')} pulsado el enlace (${plural(clicks, 'vez', 'veces')})`,
+    );
+  }
+  return `${parts.join(' · ')}.`;
 }
 
 export default function AdminPlatformBannerPage() {
@@ -140,18 +155,25 @@ export default function AdminPlatformBannerPage() {
         <ul className="divide-y rounded-md border bg-card">
           {(banners.data ?? []).map((b) => {
             const badge = stateBadge(b);
+            const auto = b.source === 'service_status';
+            const stats = statsLine(b);
             return (
               <li key={b.id} className="space-y-2 px-4 py-3">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Badge variant={badge.live ? 'default' : 'outline'}>{badge.label}</Badge>
                   <Badge variant="outline">{LEVEL_LABEL[b.level] ?? b.level}</Badge>
+                  {auto && (
+                    <Badge variant="secondary" title="Sale solo desde Estado del servicio">
+                      Automático
+                    </Badge>
+                  )}
                   <div className="ml-auto flex gap-1">
                     <Button
                       size="icon"
                       variant="ghost"
                       aria-label="Editar"
-                      title="Editar"
-                      disabled={!canEdit}
+                      title={auto ? 'Se cambia desde Estado del servicio' : 'Editar'}
+                      disabled={!canEdit || auto}
                       onClick={() => setEditing(b)}
                     >
                       <Pencil className="size-4" />
@@ -182,8 +204,8 @@ export default function AdminPlatformBannerPage() {
                 </div>
                 <p className="text-xs text-muted-foreground">
                   Prioridad {b.priority}
-                  {b.startsAt ? ` · desde ${formatDateTime(b.startsAt)}` : ''}
-                  {b.endsAt ? ` · hasta ${formatDateTime(b.endsAt)}` : ''}
+                  {b.startsAt ? ` · desde ${formatSpainDateTime(b.startsAt)}` : ''}
+                  {b.endsAt ? ` · hasta ${formatSpainDateTime(b.endsAt)}` : ''}
                   {b.plans.length
                     ? ` · planes: ${b.plans
                         .map((s) =>
@@ -192,22 +214,31 @@ export default function AdminPlatformBannerPage() {
                         .join(', ')}`
                     : ''}
                   {' · '}
-                  {b.statuses.length
-                    ? b.statuses
-                        .map(
-                          (s) =>
-                            PLATFORM_BANNER_AUDIENCE_LABELS[s as PlatformBannerAudienceState] ?? s,
-                        )
-                        .join(', ')
-                    : 'todos salvo los dados de baja'}
+                  {b.statuses.length === PLATFORM_BANNER_AUDIENCE_STATES.length
+                    ? 'todas las situaciones (también los dados de baja)'
+                    : b.statuses.length
+                      ? b.statuses
+                          .map(
+                            (s) =>
+                              PLATFORM_BANNER_AUDIENCE_LABELS[s as PlatformBannerAudienceState] ??
+                              s,
+                          )
+                          .join(', ')
+                      : 'todos salvo los dados de baja'}
                   {' · '}
                   {b.reach === 0
                     ? 'Su público ahora mismo no incluye a ningún tenant.'
                     : `Su público: ${plural(b.reach, 'tenant', 'tenants')}.`}
-                  {b.dismissedCount > 0
-                    ? ` Lo han cerrado ${plural(b.dismissedCount, 'usuario', 'usuarios')}.`
-                    : ''}
                 </p>
+                {stats && <p className="text-xs text-muted-foreground">{stats}</p>}
+                {auto && (
+                  <p className="text-xs text-muted-foreground">
+                    Sale solo al publicar una incidencia y se retira al volver a «todo funciona».{' '}
+                    <Link href="/admin/service-status" className="underline underline-offset-2">
+                      Ir a Estado del servicio
+                    </Link>
+                  </p>
+                )}
                 {b.shadowedBy && b.reach > 0 && (
                   <p className="text-xs text-amber-700 dark:text-amber-300">
                     Tapado por «{b.shadowedBy.message}»
@@ -266,7 +297,6 @@ function BannerDialog({
   const initial = useMemo(() => initialForm(banner), [banner]);
   const [form, setForm] = useState<UpsertPlatformBannerInput>(initial);
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
-  const zone = useMemo(browserZone, []);
   const toggle = <T extends string>(list: T[], v: T): T[] =>
     list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
 
@@ -283,6 +313,7 @@ function BannerDialog({
       .map((s) => ({ slug: s, label: `${s} (ya no existe)` })),
   ];
   const endsInPast = !!form.endsAt && new Date(form.endsAt).getTime() <= Date.now();
+  const reach = useBannerReach({ plans: form.plans, statuses: form.statuses });
 
   async function requestClose() {
     if (
@@ -420,7 +451,6 @@ function BannerDialog({
                 />
               </fieldset>
             </div>
-            <p className="text-xs text-muted-foreground">Horas en tu zona horaria ({zone}).</p>
             {endsInPast && (
               <p className="text-xs text-amber-700 dark:text-amber-300">
                 La fecha de fin ya ha pasado: no lo verá nadie.
@@ -496,6 +526,13 @@ function BannerDialog({
               </span>
             </label>
           )}
+          <ReachSummary
+            reach={reach.data}
+            loading={reach.isLoading}
+            failed={reach.isError}
+            enabled={form.enabled}
+            startsAt={form.startsAt}
+          />
           {form.message.trim() && (
             <div className="overflow-hidden rounded-md border">
               <PlatformBannerPreview
@@ -527,5 +564,66 @@ function BannerDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** «Lo verán N tenants» antes de guardar, con el reparto por situación. */
+function ReachSummary({
+  reach,
+  loading,
+  failed,
+  enabled,
+  startsAt,
+}: {
+  reach: ReturnType<typeof useBannerReach>['data'];
+  loading: boolean;
+  failed: boolean;
+  enabled: boolean;
+  startsAt: string | null;
+}) {
+  if (failed) {
+    return (
+      <p className="rounded-md border px-3 py-2 text-xs text-muted-foreground">
+        No se ha podido calcular a cuántos tenants llega.
+      </p>
+    );
+  }
+  if (loading || !reach) {
+    return (
+      <p className="rounded-md border px-3 py-2 text-xs text-muted-foreground">
+        Calculando a cuántos tenants llega…
+      </p>
+    );
+  }
+  const later = !!startsAt && new Date(startsAt).getTime() > Date.now();
+  const breakdown = PLATFORM_BANNER_AUDIENCE_STATES.filter((st) => reach.byState[st] > 0)
+    .map((st) => `${PLATFORM_BANNER_AUDIENCE_LABELS[st].toLowerCase()}: ${reach.byState[st]}`)
+    .join(' · ');
+  const none = reach.tenants === 0;
+  return (
+    <div
+      className={`space-y-0.5 rounded-md border px-3 py-2 text-sm ${none ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950 dark:text-amber-200' : ''}`}
+      aria-live="polite"
+    >
+      <p className="font-medium">
+        {none
+          ? 'Con este público no lo verá ningún tenant.'
+          : `Lo verán ${plural(reach.tenants, 'tenant', 'tenants')} (${plural(reach.users, 'usuario', 'usuarios')})${later ? ' cuando empiece' : ''}.`}
+      </p>
+      {!none && breakdown && <p className="text-xs text-muted-foreground">{breakdown}</p>}
+      {!enabled && (
+        <p className="text-xs text-muted-foreground">
+          Está apagado: no lo verá nadie hasta que lo actives.
+        </p>
+      )}
+      {reach.demoExcluded > 0 && (
+        <p className="text-xs text-muted-foreground">
+          La cuenta de demostración de los comerciales no ve banners.
+        </p>
+      )}
+      <p className="text-xs text-muted-foreground">
+        Es el público de ahora mismo; si un tenant cambia de plan o de situación, entra o sale.
+      </p>
+    </div>
   );
 }

@@ -7,6 +7,7 @@ import type {
   PageDto,
   ProductUpdateCategory,
   ProductUpdateDto,
+  ProductUpdateEventKind,
   ProductUpdateReaction,
   SelfAddonTrialResultDto,
 } from '@storageos/shared';
@@ -145,4 +146,27 @@ export function useStartAddonTrialFromUpdate() {
       void qc.invalidateQueries({ queryKey: ['saas-billing'] });
     },
   });
+}
+
+/** Una novedad concreta (enlace directo `/updates?n=<id>`). */
+export function useProductUpdate(id: string | null) {
+  return useQuery({
+    queryKey: ['product-updates', 'one', id] as const,
+    queryFn: () => apiFetch<ProductUpdateDto>(`/product-updates/${id}`),
+    enabled: !!id,
+    retry: false,
+  });
+}
+
+/**
+ * Anota lo que el usuario hace con una novedad (abrir su enlace, llegar desde
+ * el correo, «Ver», «Probar gratis», «Ver planes») para las cifras del panel
+ * admin. Sin esperar respuesta y sin errores visibles; en una sesión de
+ * soporte no se envía (no es la persona quien lo hace).
+ */
+export function trackProductUpdateEvent(id: string, kind: ProductUpdateEventKind): void {
+  if (getImpersonation()) return;
+  void apiFetch<void>(`/product-updates/${id}/events`, { method: 'POST', json: { kind } }).catch(
+    () => undefined,
+  );
 }

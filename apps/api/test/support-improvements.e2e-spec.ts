@@ -28,7 +28,9 @@ describe('Soporte del tenant: mejoras (e2e)', () => {
   });
 
   afterAll(async () => {
-    // El estado del servicio es global: se deja como estaba.
+    // El estado del servicio es global: se deja como estaba (también el banner
+    // que sale solo con la incidencia).
+    await prisma.platformBanner.deleteMany({ where: { source: 'service_status' } });
     await prisma.platformServiceIncident.deleteMany({
       where: { createdByName: { startsWith: 'Test ' } },
     });

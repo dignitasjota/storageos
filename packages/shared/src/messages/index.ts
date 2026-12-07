@@ -264,7 +264,8 @@ export type RateTicketInput = z.infer<typeof RateTicketSchema>;
 
 /** Lo que llega por el canal en vivo: solo qué ha cambiado, nunca el contenido. */
 export interface RealtimeEventDto {
-  type: 'customer_message' | 'conversation' | 'ticket';
+  /** `platform_banner`: cambió un banner de la plataforma o el estado del servicio. */
+  type: 'customer_message' | 'conversation' | 'ticket' | 'platform_banner';
   customerId?: string;
   ticketId?: string;
 }

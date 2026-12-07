@@ -6,8 +6,13 @@ import type {
   AdminBroadcastResultDto,
   AdminPlatformBannerDto,
   AdminSavedViewDto,
+  AnnouncementAudienceDto,
   AnnouncementPreviewDto,
+  AnnouncementRecipientFilter,
+  AnnouncementRecipientsPageDto,
   AnnouncementSegment,
+  AnnouncementTestSendInput,
+  AnnouncementTestSendResultDto,
   LifecycleEmailTemplateDto,
   NpsSurveyDetailDto,
   NpsSurveyDto,
@@ -27,7 +32,9 @@ import type {
 
 const announcementsKey = ['admin', 'announcements'] as const;
 
-export function useAnnouncementsHistory(filters: { search?: string; status?: string } = {}) {
+export function useAnnouncementsHistory(
+  filters: { search?: string; status?: string; origin?: 'campaign' | 'direct' } = {},
+) {
   return useInfiniteQuery({
     queryKey: [...announcementsKey, 'history', filters],
     initialPageParam: null as string | null,
@@ -36,6 +43,7 @@ export function useAnnouncementsHistory(filters: { search?: string; status?: str
       if (pageParam) qs.set('cursor', pageParam);
       if (filters.search?.trim()) qs.set('search', filters.search.trim());
       if (filters.status) qs.set('status', filters.status);
+      if (filters.origin) qs.set('origin', filters.origin);
       const q = qs.toString();
       return adminApiFetch<PlatformAnnouncementPageDto>(
         `/admin/announcements/history${q ? `?${q}` : ''}`,
@@ -69,6 +77,59 @@ export function useAnnouncementPreview(
   });
 }
 
+/** «Ver a quién»: la lista completa del público (se pide al abrir el diálogo). */
+export function useAnnouncementAudience(
+  segment: AnnouncementSegment,
+  commercial: boolean,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: [...announcementsKey, 'audience', segment, commercial],
+    queryFn: () =>
+      adminApiFetch<AnnouncementAudienceDto>('/admin/announcements/audience', {
+        method: 'POST',
+        json: { segment, commercial },
+      }),
+    enabled,
+  });
+}
+
+/** «Enviarme una prueba». */
+export function useAnnouncementTestSend() {
+  return useMutation({
+    mutationFn: (input: AnnouncementTestSendInput) =>
+      adminApiFetch<AnnouncementTestSendResultDto>('/admin/announcements/test-send', {
+        method: 'POST',
+        json: input,
+      }),
+  });
+}
+
+/** Destinatarios de un anuncio enviado (por páginas, con filtro y búsqueda). */
+export function useAnnouncementRecipients(
+  id: string | null,
+  filters: { filter: AnnouncementRecipientFilter; search: string },
+) {
+  return useInfiniteQuery({
+    queryKey: [...announcementsKey, 'recipients', id, filters],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => {
+      const qs = new URLSearchParams();
+      if (pageParam) qs.set('cursor', pageParam);
+      if (filters.filter !== 'all') qs.set('filter', filters.filter);
+      if (filters.search.trim()) qs.set('search', filters.search.trim());
+      const q = qs.toString();
+      return adminApiFetch<AnnouncementRecipientsPageDto>(
+        `/admin/announcements/${id}/recipients${q ? `?${q}` : ''}`,
+      );
+    },
+    getNextPageParam: (last) => last.nextCursor,
+    enabled: !!id,
+    // Mientras quedan en cola, se refresca.
+    refetchInterval: (q) => ((q.state.data?.pages[0]?.counts.pending ?? 0) > 0 ? 15_000 : false),
+  });
+}
+
 export function useSaveAnnouncement() {
   const qc = useQueryClient();
   return useMutation({
@@ -90,7 +151,14 @@ export function useAnnouncementAction() {
       scheduledFor = null,
     }: {
       id: string;
-      action: 'send' | 'cancel' | 'unschedule' | 'duplicate' | 'resend-missing' | 'delete';
+      action:
+        | 'send'
+        | 'cancel'
+        | 'unschedule'
+        | 'duplicate'
+        | 'resend-missing'
+        | 'resume'
+        | 'delete';
       scheduledFor?: string | null;
     }) =>
       action === 'delete'
@@ -203,14 +271,18 @@ export function useEmailBody(id: string | null) {
 export function useResendEmail() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) =>
-      adminApiFetch<{ suppressed: string | null; recipient: string; resentId: string | null }>(
-        `/admin/email-log/${id}/resend`,
-        {
-          method: 'POST',
-          json: {},
-        },
-      ),
+    // A la misma dirección o a otra (`to`: la corregida de una errata).
+    mutationFn: (args: string | { id: string; to?: string }) => {
+      const { id, to } = typeof args === 'string' ? { id: args, to: undefined } : args;
+      return adminApiFetch<{
+        suppressed: string | null;
+        recipient: string;
+        resentId: string | null;
+      }>(`/admin/email-log/${id}/resend`, {
+        method: 'POST',
+        json: to ? { to } : {},
+      });
+    },
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['admin', 'email-log'] }),
   });
 }

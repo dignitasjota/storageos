@@ -112,3 +112,80 @@ export function bannerContentChanged(
       ((after.linkUrl ? after.linkLabel : null) ?? null)
   );
 }
+
+// ── Banner automático de «Estado del servicio» ───────────────────────────────
+
+/** Quién crea el banner: el super admin o «Estado del servicio» (una incidencia). */
+export const PLATFORM_BANNER_SOURCES = ['manual', 'service_status'] as const;
+export type PlatformBannerSource = (typeof PLATFORM_BANNER_SOURCES)[number];
+
+/** Dónde ve el negocio el estado del servicio (su página de Soporte). */
+export const SERVICE_STATUS_BANNER_LINK = '/support';
+
+/** Texto del banner antes del mensaje, según la gravedad. */
+export const SERVICE_STATUS_BANNER_PREFIX: Record<'degraded' | 'incident', string> = {
+  degraded: 'Funcionamiento degradado',
+  incident: 'Incidencia',
+};
+
+const BANNER_MESSAGE_MAX = 500;
+
+export interface ServiceStatusBannerFields {
+  message: string;
+  level: 'warning' | 'critical';
+  dismissible: boolean;
+  linkUrl: string;
+  linkLabel: string;
+  plans: string[];
+  statuses: PlatformBannerAudienceState[];
+  priority: number;
+}
+
+/**
+ * Banner que sale solo al publicar «funcionamiento degradado» (aviso, se puede
+ * cerrar) o «incidencia» (crítico, no se cierra) en Estado del servicio: para
+ * todos los tenants, también los dados de baja (pueden entrar a consultar y
+ * exportar), con la prioridad máxima y un enlace a su Soporte.
+ */
+export function serviceStatusBanner(
+  status: 'degraded' | 'incident',
+  message: string | null,
+): ServiceStatusBannerFields {
+  const prefix = SERVICE_STATUS_BANNER_PREFIX[status];
+  const text = (message ?? '').trim();
+  let full = text ? `${prefix}: ${text}` : `${prefix}. Estamos en ello.`;
+  if (full.length > BANNER_MESSAGE_MAX)
+    full = `${full.slice(0, BANNER_MESSAGE_MAX - 1).trimEnd()}…`;
+  return {
+    message: full,
+    level: status === 'incident' ? 'critical' : 'warning',
+    dismissible: status !== 'incident',
+    linkUrl: SERVICE_STATUS_BANNER_LINK,
+    linkLabel: 'Ver el estado',
+    plans: [],
+    statuses: [...PLATFORM_BANNER_AUDIENCE_STATES],
+    priority: 100,
+  };
+}
+
+/** A cuántos tenants llega un público, por situación (sin la demo, que se cuenta aparte). */
+export function bannerReachByState(
+  banner: PlatformBannerAudience,
+  tenants: { plan: string | null; state: PlatformBannerAudienceState; demo?: boolean }[],
+): { tenants: number; byState: Record<PlatformBannerAudienceState, number>; demoExcluded: number } {
+  const byState = Object.fromEntries(PLATFORM_BANNER_AUDIENCE_STATES.map((s) => [s, 0])) as Record<
+    PlatformBannerAudienceState,
+    number
+  >;
+  let count = 0;
+  let demoExcluded = 0;
+  for (const t of tenants) {
+    if (bannerMatchesTenant(banner, t)) {
+      count += 1;
+      byState[t.state] += 1;
+    } else if (t.demo && bannerMatchesTenant(banner, { ...t, demo: false })) {
+      demoExcluded += 1;
+    }
+  }
+  return { tenants: count, byState, demoExcluded };
+}

@@ -29,6 +29,7 @@ import {
   type UnusedBrevoDomainDto,
   UpdatePlatformEmailSettingsSchema,
   UpdatePlatformSendersSchema,
+  type UnblockEmailAddressResultDto,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
@@ -40,6 +41,7 @@ import { EmailService } from '../email/email.service';
 import { PlatformEmailSettingsService } from '../email/platform-email-settings.service';
 import { EmailDomainsService } from '../email-domains/email-domains.service';
 
+import { AdminEmailHealthService } from './admin-email-health.service';
 import { AdminGuard } from './admin.guard';
 import { type AuthenticatedSuperAdmin, CurrentSuperAdmin } from './current-super-admin.decorator';
 import { RequireSuperadmin } from './require-superadmin.decorator';
@@ -72,6 +74,7 @@ export class AdminEmailSettingsController {
     private readonly emailDomains: EmailDomainsService,
     private readonly suppressions: EmailSuppressionsService,
     private readonly admin: PrismaAdminService,
+    private readonly emailHealth: AdminEmailHealthService,
   ) {}
 
   /**
@@ -182,28 +185,38 @@ export class AdminEmailSettingsController {
     });
   }
 
-  /** Quita una dirección de la lista (p. ej. el buzón vuelve a funcionar). */
+  /**
+   * Quita una dirección de la lista (p. ej. el buzón vuelve a funcionar). Un
+   * bloqueo total se quita también en Brevo, que bloquea la dirección por su
+   * cuenta (si no, seguiría rechazando sus correos sin avisar).
+   */
   @RequireSuperadmin()
   @Delete('suppressions/:id')
-  @HttpCode(HttpStatus.NO_CONTENT)
+  @HttpCode(HttpStatus.OK)
   async removeSuppression(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
     @Param('id', new ParseUUIDPipe()) id: string,
     @Req() req: Request,
-  ): Promise<void> {
+  ): Promise<UnblockEmailAddressResultDto> {
     const removed = await this.suppressions.remove(id);
     if (!removed) {
       throw new NotFoundException({ code: 'suppression_not_found', message: 'No encontrada' });
     }
+    // Los bloqueos comerciales de un tenant (queja a una campaña) son solo nuestros.
+    const brevo =
+      removed.tenantId === null && removed.scope === 'all'
+        ? await this.emailHealth.unblockInBrevo(removed.email)
+        : 'not_blocked';
     // Con la dirección y el motivo: después hay que saber qué se desbloqueó.
     await this.audit.record({
       superAdminId: admin.sub,
       action: 'admin.email_suppression.removed',
       targetType: 'email_suppression',
-      changes: { id, email: removed.email, scope: removed.scope, reason: removed.reason },
+      changes: { id, email: removed.email, scope: removed.scope, reason: removed.reason, brevo },
       ipAddress: req.ip ?? null,
       userAgent: req.header('user-agent') ?? null,
     });
+    return { email: removed.email, removed: 1, brevo };
   }
 
   @Get('brevo-domains/unused')
