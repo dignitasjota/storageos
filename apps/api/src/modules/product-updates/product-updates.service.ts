@@ -224,7 +224,7 @@ export class ProductUpdatesService {
    * Cifras de una novedad: lectores sobre destinatarios, clics y, si es de una
    * función de pago, los negocios que la probaron o contrataron con un extra
    * en los 30 días siguientes a publicarla (y cuántos habían pulsado algo en
-   * ella).
+   * ella antes de hacerlo).
    */
   async stats(id: string, now = new Date()): Promise<ProductUpdateStatsDto> {
     const row = await this.admin.productUpdate.findUnique({ where: { id } });
@@ -249,19 +249,21 @@ export class ProductUpdatesService {
         addonIds.length
           ? this.admin.tenantAddonTrial.findMany({
               where: { addonId: { in: addonIds }, startedAt: window },
-              select: { tenantId: true },
+              select: { tenantId: true, startedAt: true },
             })
           : [],
         addonIds.length
           ? this.admin.tenantSubscriptionAddon.findMany({
               where: { addonId: { in: addonIds }, createdAt: window },
-              select: { tenantId: true },
+              select: { tenantId: true, createdAt: true },
             })
           : [],
-        this.admin.productUpdateEvent.findMany({
+        // El primer clic de cada negocio en la novedad (una fila por usuario y
+        // tipo, con la hora de la primera vez).
+        this.admin.productUpdateEvent.groupBy({
+          by: ['tenantId'],
           where: { productUpdateId: id },
-          select: { tenantId: true },
-          distinct: ['tenantId'],
+          _min: { createdAt: true },
         }),
         this.admin.tenant.findMany({
           where: { tags: { has: DEMO_TENANT_TAG } },
@@ -269,19 +271,35 @@ export class ProductUpdatesService {
         }),
       ]);
       const skip = new Set(demo.map((t) => t.id));
-      const fromUpdate = new Set(touched.map((t) => t.tenantId));
-      const tenantsOf = (list: Array<{ tenantId: string }>) =>
-        [...new Set(list.map((x) => x.tenantId))].filter((t) => !skip.has(t));
-      const tried = tenantsOf(trials);
-      const bought = tenantsOf(contracted);
+      const firstTouch = new Map<string, Date>();
+      for (const t of touched) if (t._min.createdAt) firstTouch.set(t.tenantId, t._min.createdAt);
+      /** Primera prueba o contratación de cada negocio (sin la demo). */
+      const firstOf = (list: Array<{ tenantId: string; at: Date }>) => {
+        const out = new Map<string, Date>();
+        for (const x of list) {
+          if (skip.has(x.tenantId)) continue;
+          const cur = out.get(x.tenantId);
+          if (!cur || x.at < cur) out.set(x.tenantId, x.at);
+        }
+        return out;
+      };
+      // «Desde la novedad» solo si alguien del negocio la abrió o pulsó algo
+      // ANTES de probar o contratar.
+      const fromUpdate = (first: Map<string, Date>) =>
+        [...first].filter(([tenant, at]) => {
+          const touch = firstTouch.get(tenant);
+          return !!touch && touch <= at;
+        }).length;
+      const tried = firstOf(trials.map((t) => ({ tenantId: t.tenantId, at: t.startedAt })));
+      const bought = firstOf(contracted.map((t) => ({ tenantId: t.tenantId, at: t.createdAt })));
       results = {
         feature: row.feature as TenantFeature,
         windowEndsAt: end.toISOString(),
         open: end > now,
-        trials: tried.length,
-        trialsFromUpdate: tried.filter((t) => fromUpdate.has(t)).length,
-        contracted: bought.length,
-        contractedFromUpdate: bought.filter((t) => fromUpdate.has(t)).length,
+        trials: tried.size,
+        trialsFromUpdate: fromUpdate(tried),
+        contracted: bought.size,
+        contractedFromUpdate: fromUpdate(bought),
       };
     }
     return {

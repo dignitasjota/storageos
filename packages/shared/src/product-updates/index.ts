@@ -550,7 +550,7 @@ export interface ProductUpdateStatsDto {
   /**
    * Solo si la novedad es de una función de pago: negocios que la probaron o
    * contrataron con un extra en los 30 días siguientes, y de ellos cuántos
-   * habían pulsado algo en esta novedad.
+   * habían abierto o pulsado algo en esta novedad antes de probar o contratar.
    */
   results: {
     feature: TenantFeature;

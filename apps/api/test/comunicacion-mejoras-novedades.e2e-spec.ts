@@ -348,6 +348,21 @@ describe('Comunicación: mejoras de Novedades (e2e)', () => {
     await admin.tenantSubscriptionAddon.create({
       data: { tenantId: otherTenant.id, addonId: addon.id, priceMonthly: 5 },
     });
+    // Un tercero que contrata y DESPUÉS pulsa algo en la novedad: no cuenta
+    // como «desde la novedad» (el clic tiene que ser anterior).
+    const late = await registerVerifiedUser(app, 'cmnlate');
+    await admin.tenantSubscriptionAddon.create({
+      data: { tenantId: late.tenantId, addonId: addon.id, priceMonthly: 5 },
+    });
+    await admin.productUpdateEvent.create({
+      data: {
+        tenantId: late.tenantId,
+        productUpdateId: id,
+        userId: late.userId,
+        kind: 'view',
+        createdAt: new Date(Date.now() + 60_000),
+      },
+    });
 
     const stats = await http()
       .get(`/admin/product-updates/${id}/stats`)
@@ -356,13 +371,13 @@ describe('Comunicación: mejoras de Novedades (e2e)', () => {
     expect(stats.body.readers).toBe(1);
     expect(stats.body.audience).toBeGreaterThanOrEqual(1);
     expect(stats.body.readersPct).toBeGreaterThan(0);
-    expect(stats.body.clicks).toEqual({ open: 1, email: 1, view: 1, trial: 0, plans: 1 });
+    expect(stats.body.clicks).toEqual({ open: 1, email: 1, view: 2, trial: 0, plans: 1 });
     expect(stats.body.results).toMatchObject({
       feature: 'insurance',
       open: true,
       trials: 1,
       trialsFromUpdate: 1,
-      contracted: 2,
+      contracted: 3,
       contractedFromUpdate: 1,
     });
 
@@ -370,7 +385,7 @@ describe('Comunicación: mejoras de Novedades (e2e)', () => {
     const row = (list.body as Array<{ id: string; clicks: Record<string, number> }>).find(
       (u) => u.id === id,
     );
-    expect(row?.clicks).toMatchObject({ open: 1, view: 1, plans: 1 });
+    expect(row?.clicks).toMatchObject({ open: 1, view: 2, plans: 1 });
   }, 120_000);
 
   it('capturas sin guardar: se borran pasado un día, las de una novedad no', async () => {

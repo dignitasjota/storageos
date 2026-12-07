@@ -91,7 +91,8 @@ export function ProductUpdateStatsDialog({
                   </li>
                 </ul>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  «Desde la novedad»: alguien del negocio la abrió o pulsó algo en ella.{' '}
+                  «Desde la novedad»: alguien del negocio la abrió o pulsó algo en ella antes de
+                  probarla o contratarla.{' '}
                   {s.results.open
                     ? `Se sigue contando hasta el ${formatDate(s.results.windowEndsAt)}.`
                     : `Contado hasta el ${formatDate(s.results.windowEndsAt)}.`}
