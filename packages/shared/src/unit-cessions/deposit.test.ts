@@ -48,7 +48,7 @@ describe('cessionDepositIssue', () => {
   });
 
   it('rechaza lo incoherente', () => {
-    const code = (d: Partial<typeof base> & Record<string, unknown>) =>
+    const code = (d: Record<string, unknown>) =>
       cessionDepositIssue({ ...base, ...d } as never, today)?.code;
     expect(code({ amount: null, receivedOn: '2026-12-01' })).toBe('deposit_amount_required');
     expect(code({ receivedOn: '2026-12-08' })).toBe('deposit_date_in_future');
