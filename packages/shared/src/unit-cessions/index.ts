@@ -1,6 +1,11 @@
 import { z } from 'zod';
 
+import { cessionDepositAmount, cessionDepositNotes } from './deposit';
+
+import type { UnitCessionDepositStatus } from './deposit';
 import type { UnitStatusValue } from '../facilities/schemas';
+
+export * from './deposit';
 
 /**
  * Trasteros cedidos: el operador presta un trastero sin contrato, cobro ni
@@ -93,6 +98,15 @@ export const CreateUnitCessionSchema = z
     /** Días antes del fin en que avisa (por defecto 7). */
     noticeDays: noticeDays.optional(),
     notes: notes.optional().or(z.literal('')),
+    /** Fianza acordada (solo informativa; no se cobra ni se factura). */
+    depositAmount: cessionDepositAmount.optional(),
+    /** Día en que se recibió; sin él, queda pendiente de recibir. */
+    depositReceivedOn: isoDay.optional(),
+    depositNotes: cessionDepositNotes.optional().or(z.literal('')),
+  })
+  .refine((v) => v.depositReceivedOn === undefined || v.depositAmount !== undefined, {
+    message: 'Indica el importe de la fianza',
+    path: ['depositAmount'],
   })
   .refine((v) => Boolean(v.customerId) || Boolean(v.holderName && v.holderName.trim()), {
     message: 'Indica a quién se cede: su nombre o un inquilino',
@@ -127,6 +141,11 @@ export const UpdateUnitCessionSchema = z
     /** Inquilino enlazado; null lo desenlaza. */
     customerId: z.string().uuid().nullable().optional(),
     notes: notes.optional().or(z.literal('')),
+    /** Fianza: null la quita (y con ella la fecha en que se recibió). */
+    depositAmount: cessionDepositAmount.nullable().optional(),
+    /** Día en que se recibió; null = pendiente de recibir. */
+    depositReceivedOn: isoDay.nullable().optional(),
+    depositNotes: cessionDepositNotes.optional().or(z.literal('')),
   })
   .refine((v) => termCount(v) <= 1, {
     message: 'Amplía por meses, cambia la fecha o quítala, solo una de las tres',
@@ -141,11 +160,39 @@ export type UpdateUnitCessionInput = z.infer<typeof UpdateUnitCessionSchema>;
 export const UnitCessionEndStatusEnum = z.enum(['available', 'maintenance', 'blocked']);
 export type UnitCessionEndStatus = z.infer<typeof UnitCessionEndStatusEnum>;
 
-export const EndUnitCessionSchema = z.object({
-  status: UnitCessionEndStatusEnum.default('available'),
-  reason: z.string().trim().max(500).optional().or(z.literal('')),
-});
+export const EndUnitCessionSchema = z
+  .object({
+    status: UnitCessionEndStatusEnum.default('available'),
+    reason: z.string().trim().max(500).optional().or(z.literal('')),
+    /** Día en que se devolvió la fianza (si se devuelve al terminar). */
+    depositReturnedOn: isoDay.optional(),
+    /** Lo devuelto, si es menos que la fianza (por defecto, entera). */
+    depositReturnedAmount: cessionDepositAmount.optional(),
+  })
+  .refine((v) => v.depositReturnedAmount === undefined || v.depositReturnedOn !== undefined, {
+    message: 'Indica el día en que devolviste la fianza',
+    path: ['depositReturnedOn'],
+  });
 export type EndUnitCessionInput = z.infer<typeof EndUnitCessionSchema>;
+
+/**
+ * Fianza de una cesión (viva o terminada): cada campo que llega se cambia;
+ * null lo vacía. Quitar el importe quita también las fechas.
+ */
+export const UpdateUnitCessionDepositSchema = z
+  .object({
+    amount: cessionDepositAmount.nullable().optional(),
+    receivedOn: isoDay.nullable().optional(),
+    /** Solo en una cesión terminada. */
+    returnedOn: isoDay.nullable().optional(),
+    /** Lo devuelto; null = la fianza entera. */
+    returnedAmount: cessionDepositAmount.nullable().optional(),
+    notes: cessionDepositNotes.optional().or(z.literal('')),
+  })
+  .refine((v) => Object.values(v).some((field) => field !== undefined), {
+    message: 'Debes enviar al menos un campo',
+  });
+export type UpdateUnitCessionDepositInput = z.infer<typeof UpdateUnitCessionDepositSchema>;
 
 /** Posponer el aviso de una cesión vencida. */
 export const SnoozeUnitCessionSchema = z.object({
@@ -273,6 +320,15 @@ export interface UnitCessionDto {
   access: UnitCessionAccessDto | null;
   /** Todos los códigos vivos de la cesión (el principal el primero). */
   codes: UnitCessionAccessDto[];
+  /** Fianza (solo informativa). Null = sin fianza. */
+  depositAmount: number | null;
+  /** Día en que se recibió (null = pendiente si hay importe). */
+  depositReceivedOn: string | null;
+  depositReturnedOn: string | null;
+  /** Lo devuelto (con `depositReturnedOn`; igual al importe si se devolvió entera). */
+  depositReturnedAmount: number | null;
+  depositNotes: string | null;
+  depositStatus: UnitCessionDepositStatus;
 }
 
 /** Resumen de la cesión viva que acompaña al trastero en las listas. */

@@ -1950,6 +1950,14 @@ model UnitCession {
   lastReviewNotifiedAt DateTime? @map("last_review_notified_at") @db.Timestamptz(6)
   /// Motivo con que se terminó (p. ej. «Pasa a contrato»).
   endedReason        String?    @map("ended_reason")
+  /// Fianza (solo informativa: no se cobra ni se factura). Null = sin fianza.
+  depositAmount      Decimal?   @map("deposit_amount") @db.Decimal(10, 2)
+  /// Día en que se recibió; con importe y null = pendiente de recibir.
+  depositReceivedOn  DateTime?  @map("deposit_received_on") @db.Date
+  depositReturnedOn  DateTime?  @map("deposit_returned_on") @db.Date
+  /// Lo devuelto (menos que el importe si se quedó una parte).
+  depositReturnedAmount Decimal? @map("deposit_returned_amount") @db.Decimal(10, 2)
+  depositNotes       String?    @map("deposit_notes")
   createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 

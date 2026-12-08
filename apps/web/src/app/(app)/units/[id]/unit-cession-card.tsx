@@ -18,6 +18,7 @@ import {
 } from '@storageos/shared';
 import {
   BellOff,
+  Coins,
   Eye,
   EyeOff,
   FileSignature,
@@ -32,6 +33,16 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { toast } from 'sonner';
+
+import {
+  DepositDialog,
+  DepositFields,
+  EMPTY_DEPOSIT,
+  ReturnFields,
+  depositAmountOf,
+  depositText,
+  type DepositDraft,
+} from './cession-deposit';
 
 import { useConfirm } from '@/components/confirm-provider';
 import { CustomerSearchSelect } from '@/components/customer-search-select';
@@ -286,6 +297,7 @@ export function CedeUnitButton({ unit, rented }: { unit: UnitDto; rented: boolea
   const [reviewEvery, setReviewEvery] = useState<number>(UNIT_CESSION_DEFAULT_REVIEW_MONTHS);
   const [noticeDays, setNoticeDays] = useState<number>(UNIT_CESSION_NOTICE_DAYS);
   const [notes, setNotes] = useState('');
+  const [deposit, setDeposit] = useState<DepositDraft>(EMPTY_DEPOSIT);
 
   // Un trastero reservado para otra persona no se cede (el API lo rechaza igual).
   const reservations = useReservations({ unitId: unit.id });
@@ -310,6 +322,15 @@ export function CedeUnitButton({ unit, rented }: { unit: UnitDto; rented: boolea
       toast.error('Elige hasta qué día.');
       return;
     }
+    const depositAmount = depositAmountOf(deposit.amount);
+    if (Number.isNaN(depositAmount)) {
+      toast.error('Escribe un importe válido para la fianza.');
+      return;
+    }
+    if (depositAmount !== null && deposit.received && !deposit.receivedOn) {
+      toast.error('Elige el día en que recibiste la fianza.');
+      return;
+    }
     try {
       await create.mutateAsync({
         ...(who === 'person'
@@ -322,6 +343,10 @@ export function CedeUnitButton({ unit, rented }: { unit: UnitDto; rented: boolea
             ? { endsOn, noticeDays }
             : { openEnded: true, reviewEveryMonths: reviewEvery }),
         ...(notes.trim() ? { notes: notes.trim() } : {}),
+        ...(depositAmount !== null ? { depositAmount } : {}),
+        ...(depositAmount !== null && deposit.received && deposit.receivedOn
+          ? { depositReceivedOn: deposit.receivedOn }
+          : {}),
       });
       toast.success('Trastero cedido. El código de acceso lo ves en su ficha.');
       setOpen(false);
@@ -329,6 +354,7 @@ export function CedeUnitButton({ unit, rented }: { unit: UnitDto; rented: boolea
       setHolderPhone('');
       setCustomerId(undefined);
       setNotes('');
+      setDeposit(EMPTY_DEPOSIT);
     } catch (err) {
       toast.error(errorMessage(err, 'No se pudo ceder el trastero.'));
     }
@@ -416,6 +442,7 @@ export function CedeUnitButton({ unit, rented }: { unit: UnitDto; rented: boolea
               />
             </div>
             {mode !== 'open' && <NoticeDaysSelect value={noticeDays} onChange={setNoticeDays} />}
+            <DepositFields value={deposit} onChange={setDeposit} idPrefix="cession-deposit" />
             <div className="space-y-1">
               <Label htmlFor="cession-notes">Notas (opcional)</Label>
               <Textarea
@@ -461,7 +488,7 @@ export function UnitCessionSection({ unit }: { unit: UnitDto }) {
       {isCeded && cession.data && !hasLiveAccess(cession.data) && (
         <CreateCessionAccess unit={unit} />
       )}
-      {past.length > 0 && <PastCessions items={past} />}
+      {past.length > 0 && <PastCessions unitId={unit.id} items={past} />}
     </>
   );
 }
@@ -529,16 +556,21 @@ function CessionCard({ unit, cession }: { unit: UnitDto; cession: UnitCessionDto
   const [editOpen, setEditOpen] = useState(false);
   const [endOpen, setEndOpen] = useState(false);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const [depositOpen, setDepositOpen] = useState(false);
   const expired = cession.expired;
 
   async function onToContract() {
+    const depositNote =
+      cession.depositStatus === 'received' && cession.depositAmount !== null
+        ? ` La fianza de ${formatEur(cession.depositAmount)} que tienes se propone como fianza del contrato (no se marca como cobrada).`
+        : '';
     const ok = await confirm({
       title: '¿Pasar la cesión a contrato?',
       description: `Se termina la cesión, ${
         cession.codes.length > 0 ? 'su código deja de abrir ' : ''
       }y el trastero queda disponible para hacerle el contrato${
         cession.customerName ? ` a ${cession.customerName}` : ''
-      }. No se avisa a la lista de espera. Después se abre el contrato nuevo con el trastero ya elegido.`,
+      }. No se avisa a la lista de espera. Después se abre el contrato nuevo con el trastero ya elegido.${depositNote}`,
       confirmLabel: 'Pasar a contrato',
     });
     if (!ok) return;
@@ -596,6 +628,34 @@ function CessionCard({ unit, cession }: { unit: UnitDto; cession: UnitCessionDto
             <p className="text-xs text-muted-foreground">Precio del trastero</p>
             <p className="font-medium">{formatEur(cession.unitPriceMonthly)} /mes sin IVA</p>
             <p className="text-xs text-muted-foreground">Como referencia: no se cobra.</p>
+          </div>
+          <div>
+            <p className="text-xs text-muted-foreground">Fianza</p>
+            <p
+              className={
+                cession.depositStatus === 'pending'
+                  ? 'font-medium text-amber-700 dark:text-amber-400'
+                  : 'font-medium'
+              }
+            >
+              {depositText(cession)}
+            </p>
+            {cession.depositNotes && (
+              <p className="text-xs text-muted-foreground">{cession.depositNotes}</p>
+            )}
+            {isOwner && (
+              <button
+                type="button"
+                className="text-xs text-primary underline-offset-2 hover:underline"
+                onClick={() => setDepositOpen(true)}
+              >
+                {cession.depositStatus === 'none'
+                  ? 'Añadir fianza'
+                  : cession.depositStatus === 'pending'
+                    ? 'Marcar recibida o editar'
+                    : 'Editar la fianza'}
+              </button>
+            )}
           </div>
         </div>
         {expired && (
@@ -660,6 +720,13 @@ function CessionCard({ unit, cession }: { unit: UnitDto; cession: UnitCessionDto
       />
       <EndDialog unit={unit} cession={cession} open={endOpen} onOpenChange={setEndOpen} />
       <SnoozeDialog unitId={unit.id} open={snoozeOpen} onOpenChange={setSnoozeOpen} />
+      <DepositDialog
+        key={`deposit-${String(depositOpen)}`}
+        unitId={unit.id}
+        cession={cession}
+        open={depositOpen}
+        onOpenChange={setDepositOpen}
+      />
     </Card>
   );
 }
@@ -935,6 +1002,10 @@ function EndDialog({
   const confirm = useConfirm();
   const [status, setStatus] = useState<UnitCessionEndStatus>('available');
   const [reason, setReason] = useState('');
+  const held = cession.depositStatus === 'received';
+  const [returnDeposit, setReturnDeposit] = useState(false);
+  const [returnedOn, setReturnedOn] = useState<string | undefined>(localDateString());
+  const [returnedAmount, setReturnedAmount] = useState('');
 
   async function onSubmit() {
     const remaining = cessionRemainingText(localDateString(), cession.endsOn);
@@ -947,8 +1018,28 @@ function EndDialog({
       });
       if (!ok) return;
     }
+    const back = depositAmountOf(returnedAmount);
+    if (held && returnDeposit) {
+      if (!returnedOn) {
+        toast.error('Elige el día en que devuelves la fianza.');
+        return;
+      }
+      if (Number.isNaN(back)) {
+        toast.error('Escribe un importe devuelto válido.');
+        return;
+      }
+    }
     try {
-      await end.mutateAsync({ status, ...(reason.trim() ? { reason: reason.trim() } : {}) });
+      await end.mutateAsync({
+        status,
+        ...(reason.trim() ? { reason: reason.trim() } : {}),
+        ...(held && returnDeposit && returnedOn
+          ? {
+              depositReturnedOn: returnedOn,
+              ...(back !== null ? { depositReturnedAmount: back } : {}),
+            }
+          : {}),
+      });
       toast.success(
         cession.codes.length > 0 ? 'Cesión terminada y su acceso revocado.' : 'Cesión terminada.',
       );
@@ -998,6 +1089,36 @@ function EndDialog({
                 maxLength={500}
               />
             </div>
+          )}
+          {held && cession.depositAmount !== null && (
+            <div className="space-y-2 rounded-md border p-3">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <Checkbox
+                  checked={returnDeposit}
+                  onCheckedChange={(v) => setReturnDeposit(v === true)}
+                />
+                ¿Devuelves la fianza de {formatEur(cession.depositAmount)}?
+              </label>
+              {returnDeposit ? (
+                <ReturnFields
+                  returnedOn={returnedOn}
+                  onReturnedOn={setReturnedOn}
+                  returnedAmount={returnedAmount}
+                  onReturnedAmount={setReturnedAmount}
+                  idPrefix="cession-end"
+                  total={cession.depositAmount}
+                />
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Si no, quedará como fianza por devolver y podrás marcarla después.
+                </p>
+              )}
+            </div>
+          )}
+          {cession.depositStatus === 'pending' && (
+            <p className="text-xs text-muted-foreground">
+              La fianza de {formatEur(cession.depositAmount ?? 0)} no consta como recibida.
+            </p>
           )}
         </div>
         <DialogFooter>
@@ -1283,13 +1404,22 @@ function CessionCodeRow({
   );
 }
 
-function PastCessions({ items }: { items: UnitCessionDto[] }) {
+function PastCessions({ unitId, items }: { unitId: string; items: UnitCessionDto[] }) {
+  const me = useMe();
+  const isOwner = me.data?.user.role === 'owner';
+  const [editing, setEditing] = useState<UnitCessionDto | null>(null);
+  const toReturn = items.filter((c) => c.depositStatus === 'received').length;
   return (
     <Card>
       <CardContent className="pt-6">
         <details>
           <summary className="cursor-pointer text-sm font-medium">
             Cesiones anteriores ({items.length})
+            {toReturn > 0 && (
+              <span className="ml-2 font-normal text-amber-700 dark:text-amber-400">
+                · {plural(toReturn, 'fianza por devolver', 'fianzas por devolver')}
+              </span>
+            )}
           </summary>
           <ul className="mt-3 space-y-2 text-sm">
             {items.map((c) => (
@@ -1309,11 +1439,46 @@ function PastCessions({ items }: { items: UnitCessionDto[] }) {
                   {c.endedByName && ` por ${c.endedByName}`}
                   {c.endedReason && ` · ${c.endedReason}`}
                 </p>
+                {c.depositStatus !== 'none' && (
+                  <p
+                    className={
+                      c.depositStatus === 'received'
+                        ? 'flex flex-wrap items-center gap-x-2 text-xs font-medium text-amber-700 dark:text-amber-400'
+                        : 'flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground'
+                    }
+                  >
+                    <Coins className="size-3.5" aria-hidden />
+                    Fianza: {depositText(c)}
+                    {c.depositStatus === 'received' && ' · por devolver'}
+                    {c.depositNotes && ` · ${c.depositNotes}`}
+                    {isOwner && (
+                      <button
+                        type="button"
+                        className="font-normal text-primary underline-offset-2 hover:underline"
+                        onClick={() => setEditing(c)}
+                      >
+                        {c.depositStatus === 'received' ? 'Marcar devuelta' : 'Editar'}
+                      </button>
+                    )}
+                  </p>
+                )}
               </li>
             ))}
           </ul>
         </details>
       </CardContent>
+      {editing && (
+        <DepositDialog
+          key={editing.id}
+          unitId={unitId}
+          cession={editing}
+          open
+          startReturned={editing.depositStatus === 'received'}
+          onOpenChange={(o) => {
+            if (!o) setEditing(null);
+          }}
+        />
+      )}
     </Card>
   );
 }

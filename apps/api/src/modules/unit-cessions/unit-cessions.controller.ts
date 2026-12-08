@@ -19,11 +19,14 @@ import {
   type PageDto,
   SnoozeUnitCessionSchema,
   type UnitCessionCodeDto,
+  UnitCessionDepositFilterEnum,
+  type UnitCessionDepositSummaryDto,
   type UnitCessionDto,
   UnitCessionListStatusEnum,
   type UnitCessionNewCodeDto,
   type UnitCessionToContractDto,
   UpdateUnitCessionCodeSchema,
+  UpdateUnitCessionDepositSchema,
   UpdateUnitCessionSchema,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
@@ -46,6 +49,7 @@ class EndUnitCessionDto extends createZodDto(EndUnitCessionSchema) {}
 class SnoozeUnitCessionDto extends createZodDto(SnoozeUnitCessionSchema) {}
 class CreateUnitCessionCodeDto extends createZodDto(CreateUnitCessionCodeSchema) {}
 class UpdateUnitCessionCodeDto extends createZodDto(UpdateUnitCessionCodeSchema) {}
+class UpdateUnitCessionDepositDto extends createZodDto(UpdateUnitCessionDepositSchema) {}
 
 function extractMeta(req: Request): RequestMeta {
   const ua = req.header('user-agent');
@@ -130,6 +134,28 @@ export class UnitCessionsController {
     @Req() req: Request,
   ): Promise<UnitCessionToContractDto> {
     return this.cessions.toContract({ user, unitId: id, meta: extractMeta(req) });
+  }
+
+  /**
+   * Fianza de una cesión, viva o terminada (solo informativa): importe, cuándo
+   * se recibió y, en una terminada, cuándo y cuánto se devolvió.
+   */
+  @RequirePermission('units:read')
+  @Patch('cessions/:cessionId/deposit')
+  async updateDeposit(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('cessionId', new ParseUUIDPipe()) cessionId: string,
+    @Body() input: UpdateUnitCessionDepositDto,
+    @Req() req: Request,
+  ): Promise<UnitCessionDto> {
+    return this.cessions.updateDeposit({
+      user,
+      unitId: id,
+      cessionId,
+      input,
+      meta: extractMeta(req),
+    });
   }
 
   /** Pospone 7 o 30 días el aviso de una cesión vencida. */
@@ -310,17 +336,34 @@ export class CessionsListController {
     @Query('status') status?: string,
     @Query('search') search?: string,
     @Query('facilityId') facilityId?: string,
+    @Query('deposit') deposit?: string,
     @Query('cursor') cursor?: string,
     @Query('limit') limit?: string,
   ): Promise<PageDto<UnitCessionDto>> {
     const parsed = status ? UnitCessionListStatusEnum.safeParse(status) : null;
+    const depositFilter = deposit ? UnitCessionDepositFilterEnum.safeParse(deposit) : null;
     assertUuid(facilityId);
     return this.cessions.page(user.tenantId, {
       status: parsed?.success ? parsed.data : 'active',
       ...(search?.trim() ? { search: search.trim().slice(0, 120) } : {}),
       ...(facilityId ? { facilityId } : {}),
+      ...(depositFilter?.success ? { deposit: depositFilter.data } : {}),
       facilityScope: user.facilityScope ?? null,
       page: parsePageRequest(cursor, limit),
+    });
+  }
+
+  /** Fianzas en tu poder, pendientes de recibir y por devolver (solo informativo). */
+  @RequirePermission('units:read')
+  @Get('deposits/summary')
+  async depositSummary(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('facilityId') facilityId?: string,
+  ): Promise<UnitCessionDepositSummaryDto> {
+    assertUuid(facilityId);
+    return this.cessions.depositSummary(user.tenantId, {
+      ...(facilityId ? { facilityId } : {}),
+      facilityScope: user.facilityScope ?? null,
     });
   }
 

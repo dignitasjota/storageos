@@ -739,6 +739,11 @@ export class TenantDataExportService {
       { header: 'Hasta', value: (c) => c.endsOn },
       { header: 'Terminada', value: (c) => c.endedAt },
       { header: 'Notas', width: 32, value: (c) => c.notes },
+      { header: 'Fianza', value: (c) => num(c.depositAmount) },
+      { header: 'Fianza recibida', value: (c) => c.depositReceivedOn },
+      { header: 'Fianza devuelta', value: (c) => c.depositReturnedOn },
+      { header: 'Importe devuelto', value: (c) => num(c.depositReturnedAmount) },
+      { header: 'Notas de la fianza', width: 32, value: (c) => c.depositNotes },
     ]);
     this.sheet(wb, 'Proveedores', suppliers, [
       { header: 'Nombre', width: 28, value: (s) => s.name },
