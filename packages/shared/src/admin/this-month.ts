@@ -3,6 +3,7 @@ import {
   type AdminCalendarChargeState,
   type AdminChargeMethod,
 } from './billing-ops';
+import { summarizePlatformCash, type PlatformCashMovement } from './platform-cash';
 
 /**
  * «Este mes» del panel admin (`GET /admin/finance/this-month`): lo que toca
@@ -10,11 +11,17 @@ import {
  * lo que está en curso y lo pendiente, con lo vencido de meses anteriores
  * aparte. No es una fórmula nueva: los cargos salen del calendario de cobros
  * (la proyección con la deuda única de `computeSubscriptionDue`) y lo cobrado,
- * del registro de pagos, como la caja del mes de Finanzas.
+ * de la definición única de cobrado de la plataforma (`platform-cash.ts`), la
+ * misma del calendario, «Hoy», Finanzas y Métricas.
  *
- *   esperado = cobrado + en curso (remesa SEPA y tarjeta) + pendiente
- *   pendiente = lo previsto que queda + lo que venció este mes sin cobrar
- *   vencido  = lo que se debe de meses anteriores (aparte)
+ *   esperado     = cobrado bruto + en curso (remesa SEPA y tarjeta) + pendiente
+ *   pendiente    = lo previsto que queda + lo que venció este mes sin cobrar
+ *   vencido      = lo que se debe de meses anteriores (aparte)
+ *   cobrado neto = cobrado bruto − devuelto este mes
+ *
+ * Lo devuelto va aparte y no entra en lo esperado: una devolución de este mes
+ * puede ser de un cobro de otro mes, y si el periodo vuelve a deberse, la cuota
+ * aparece otra vez como pendiente o vencida.
  */
 
 export const ADMIN_CHARGE_METHODS: readonly AdminChargeMethod[] = [
@@ -34,7 +41,13 @@ export const ADMIN_CHARGE_METHOD_LABELS: Record<AdminChargeMethod, string> = {
 /** Una forma de cobro en «Este mes». */
 export interface AdminThisMonthMethodDto {
   method: AdminChargeMethod;
+  /** collectedGross + inProgress + pending. */
   expected: number;
+  /** Cobrado este mes por la fecha de cobro. */
+  collectedGross: number;
+  /** Devuelto este mes de cobros de esta forma de cobro. */
+  refunded: number;
+  /** collectedGross − refunded. */
   collected: number;
   /** En una remesa SEPA sin confirmar o cobrándose con la tarjeta guardada. */
   inProgress: number;
@@ -50,9 +63,15 @@ export interface AdminThisMonthDto {
   vatIncluded: boolean;
   /** Los precios de la plataforma ya llevan el IVA. */
   pricesIncludeVat: boolean;
-  /** cobrado + en curso + pendiente. */
+  /** cobrado bruto + en curso + pendiente. */
   expected: number;
-  /** Cobrado neto este mes (suscripción y extras, menos lo devuelto de esos cobros). */
+  /** Cobrado este mes (suscripción y extras), por la fecha de cobro. */
+  collectedGross: number;
+  /** Devuelto este mes (por la fecha de la devolución), aparte de lo esperado. */
+  refunded: number;
+  /** Devoluciones de este mes. */
+  refundedCount: number;
+  /** Cobrado neto: collectedGross − refunded. */
   collected: number;
   /** Pagos cobrados este mes. */
   collectedCount: number;
@@ -69,7 +88,7 @@ export interface AdminThisMonthDto {
   /** Lo que se debe de meses anteriores (aparte de lo esperado). */
   overdue: number;
   overdueTenants: number;
-  /** collected / expected, en % (null sin nada esperado). */
+  /** collectedGross / expected, en % (null sin nada esperado). */
   collectedPct: number | null;
   byMethod: AdminThisMonthMethodDto[];
 }
@@ -88,12 +107,8 @@ export interface ThisMonthChargeInput {
   date: Date;
 }
 
-/** Un pago cobrado este mes. */
-export interface ThisMonthPaymentInput {
-  method: AdminChargeMethod;
-  /** Neto (cobrado − devuelto). */
-  amount: number;
-}
+/** Un cobro o una devolución de este mes (de `loadPlatformCash`). */
+export type ThisMonthPaymentInput = Pick<PlatformCashMovement, 'kind' | 'method' | 'amount'>;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -109,13 +124,9 @@ export function summarizeThisMonth(
   monthStart: Date,
   convert: (n: number) => number = (n) => n,
 ): Omit<AdminThisMonthDto, 'label' | 'month' | 'vatIncluded' | 'pricesIncludeVat'> {
-  const by = new Map<AdminChargeMethod, AdminThisMonthMethodDto>(
-    ADMIN_CHARGE_METHODS.map((m) => [
-      m,
-      { method: m, expected: 0, collected: 0, inProgress: 0, pending: 0 },
-    ]),
+  const by = new Map<AdminChargeMethod, { inProgress: number; pending: number }>(
+    ADMIN_CHARGE_METHODS.map((m) => [m, { inProgress: 0, pending: 0 }]),
   );
-  let collected = 0;
   let inRemittance = 0;
   let charging = 0;
   let pending = 0;
@@ -125,11 +136,7 @@ export function summarizeThisMonth(
   const remittanceTenants = new Set<string>();
   const overdueTenants = new Set<string>();
 
-  for (const p of payments) {
-    const amount = convert(p.amount);
-    collected += amount;
-    by.get(p.method)!.collected += amount;
-  }
+  const cash = summarizePlatformCash(payments, convert);
 
   for (const c of charges) {
     const group = ADMIN_CALENDAR_STATE_GROUP[c.state];
@@ -165,18 +172,27 @@ export function summarizeThisMonth(
     }
   }
 
-  const byMethod = [...by.values()].map((r) => ({
-    method: r.method,
-    collected: round2(r.collected),
-    inProgress: round2(r.inProgress),
-    pending: round2(r.pending),
-    expected: round2(r.collected + r.inProgress + r.pending),
-  }));
-  const expected = round2(collected + inRemittance + charging + pending);
+  const byMethod = ADMIN_CHARGE_METHODS.map((method) => {
+    const r = by.get(method)!;
+    const c = cash.byMethod[method];
+    return {
+      method,
+      collectedGross: c.gross,
+      refunded: c.refunded,
+      collected: c.net,
+      inProgress: round2(r.inProgress),
+      pending: round2(r.pending),
+      expected: round2(c.gross + r.inProgress + r.pending),
+    };
+  });
+  const expected = round2(cash.gross + inRemittance + charging + pending);
   return {
     expected,
-    collected: round2(collected),
-    collectedCount: payments.length,
+    collectedGross: cash.gross,
+    refunded: cash.refunded,
+    refundedCount: cash.refundedCount,
+    collected: cash.net,
+    collectedCount: cash.paidCount,
     inRemittance: round2(inRemittance),
     inRemittanceTenants: remittanceTenants.size,
     charging: round2(charging),
@@ -185,7 +201,7 @@ export function summarizeThisMonth(
     pendingOverdue: round2(pendingOverdue),
     overdue: round2(overdue),
     overdueTenants: overdueTenants.size,
-    collectedPct: expected > 0 ? round2((collected / expected) * 100) : null,
+    collectedPct: expected > 0 ? round2((cash.gross / expected) * 100) : null,
     byMethod,
   };
 }

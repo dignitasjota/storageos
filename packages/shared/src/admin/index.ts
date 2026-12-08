@@ -35,3 +35,4 @@ export * from './coupon-tools';
 export * from './platform-news';
 export * from './email-health';
 export * from './this-month';
+export * from './platform-cash';

@@ -1,4 +1,11 @@
-import { computeSubscriptionCharge, EXTRA_UNITS_ADDON_SLUG, monthlyNetOf } from '@storageos/shared';
+import {
+  computeSubscriptionCharge,
+  EXTRA_UNITS_ADDON_SLUG,
+  monthlyNetOf,
+  summarizePlatformCash,
+  type PlatformCashMovement,
+  type PlatformCashSummaryDto,
+} from '@storageos/shared';
 
 import {
   couponEndsAt,
@@ -215,6 +222,88 @@ export function netPaid(p: { amount: unknown; refundedAmount: unknown }): number
 export function financeSource(provider: string): 'stripe' | 'sepa' | 'redsys' | 'manual' {
   if (provider === 'stripe' || provider === 'sepa' || provider === 'redsys') return provider;
   return 'manual';
+}
+
+/** Un movimiento de `loadPlatformCash` con lo que necesitan Finanzas y Métricas. */
+export interface PlatformCashRow extends PlatformCashMovement {
+  provider: string;
+  /** El pago tiene un contracargo abierto o cerrado. */
+  disputed: boolean;
+  /** Lo que queda del pago hoy (cobrado − devuelto, en total). */
+  remaining: number;
+}
+
+/**
+ * Movimientos de caja de la suscripción entre `from` y `to` (sin `to`, hasta
+ * ahora): la definición única de «cobrado» del panel super admin
+ * (`packages/shared/src/admin/platform-cash.ts`). Cada pago da un cobro por su
+ * fecha de cobro y, si se devolvió (en todo o en parte), una devolución por la
+ * fecha de la devolución (las antiguas sin fecha, por la del cobro). Un adeudo
+ * SEPA devuelto deja su pago devuelto ese día (`syncSubscriptionRefund`); un
+ * adeudo rechazado al presentar la remesa no llegó a cobrarse y no aparece.
+ * Sin las cuentas exentas (tampoco el negocio propio) ni los pagos anulados.
+ *
+ * Regla: todo «cobrado» de la plataforma (calendario, «Hoy», Finanzas,
+ * Métricas, «Este mes», objetivos, informe mensual) sale de aquí.
+ */
+export async function loadPlatformCash(
+  admin: PrismaAdminService,
+  from: Date,
+  to?: Date,
+  opts: { tenantIds?: string[] } = {},
+): Promise<PlatformCashRow[]> {
+  const range = to ? { gte: from, lt: to } : { gte: from };
+  const inRange = (d: Date) => d >= from && (!to || d < to);
+  const rows = await admin.tenantSubscriptionPayment.findMany({
+    where: {
+      status: { in: [...COLLECTED_PAYMENT_STATUSES] },
+      tenant: { billingExempt: false },
+      ...(opts.tenantIds ? { tenantId: { in: opts.tenantIds } } : {}),
+      OR: [
+        { paidAt: range },
+        { refundedAmount: { gt: 0 }, refundedAt: range },
+        { refundedAmount: { gt: 0 }, refundedAt: null, paidAt: range },
+      ],
+    },
+    select: {
+      tenantId: true,
+      provider: true,
+      amount: true,
+      refundedAmount: true,
+      paidAt: true,
+      refundedAt: true,
+      disputedAt: true,
+    },
+  });
+  const out: PlatformCashRow[] = [];
+  for (const p of rows) {
+    const base = {
+      tenantId: p.tenantId,
+      method: financeSource(p.provider),
+      provider: p.provider,
+      disputed: !!p.disputedAt,
+      remaining: netPaid(p),
+    };
+    if (p.paidAt && inRange(p.paidAt)) {
+      out.push({ ...base, kind: 'paid', amount: Number(p.amount), at: p.paidAt });
+    }
+    const refunded = Number(p.refundedAmount ?? 0);
+    const refundedAt = p.refundedAt ?? p.paidAt;
+    if (refunded > 0 && refundedAt && inRange(refundedAt)) {
+      out.push({ ...base, kind: 'refunded', amount: refunded, at: refundedAt });
+    }
+  }
+  return out;
+}
+
+/** Cobrado, devuelto y neto entre `from` y `to` (la regla de `loadPlatformCash`). */
+export async function platformCashBetween(
+  admin: PrismaAdminService,
+  from: Date,
+  to?: Date,
+  convert?: (n: number) => number,
+): Promise<PlatformCashSummaryDto> {
+  return summarizePlatformCash(await loadPlatformCash(admin, from, to), convert);
 }
 
 /** Llamadas a la IA hechas con la clave propia del tenant (no nos cuestan). */

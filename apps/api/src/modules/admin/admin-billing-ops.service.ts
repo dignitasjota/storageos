@@ -9,13 +9,12 @@ import {
 
 import {
   chargedWithoutVat,
-  COLLECTED_PAYMENT_STATUSES,
-  financeSource,
+  loadPlatformCash,
   madridMonthIndex,
   monthIndexKey,
   monthIndexLongLabel,
   monthIndexStart,
-  netPaid,
+  platformCashBetween,
 } from '../../common/saas-metrics';
 import { addMonthsUtc } from '../billing-saas/platform-due';
 import { readableCardError } from '../billing-saas/platform-dunning-message';
@@ -43,6 +42,7 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import type { SubscriptionDue } from '../billing-saas/platform-due';
 import type { Prisma } from '@storageos/database';
 import type {
+  PlatformCashSummaryDto,
   AdminCollectionsForecastBucketDto,
   AdminCollectionsForecastDto,
   AdminAccountEventDto,
@@ -171,70 +171,13 @@ export class AdminBillingOpsService {
   // ------------------------------------------------------------- cobrado
 
   /**
-   * Cobrado neto entre dos momentos, con la regla del calendario: lo cobrado en
-   * el periodo (aunque luego se devolviera) menos lo devuelto en él (reembolsos
-   * y contracargos por su fecha; un adeudo SEPA devuelto, por la devolución de
-   * su remesa). Sin pagos anulados. Lo usan el calendario y «Hoy».
+   * Cobrado, devuelto y neto entre dos momentos con la definición única de la
+   * plataforma (`loadPlatformCash`): lo cobrado en el periodo (aunque luego se
+   * devolviera) menos lo devuelto en él, sin cuentas exentas. Lo usan el
+   * calendario y «Hoy».
    */
-  async collectedBetween(
-    from: Date,
-    to: Date,
-  ): Promise<{ paid: number; refunded: number; net: number }> {
-    const [paid, refundedPayments, bounces] = await Promise.all([
-      this.admin.tenantSubscriptionPayment.aggregate({
-        where: {
-          voidedAt: null,
-          status: { in: ['paid', 'refunded', 'partially_refunded'] },
-          paidAt: { gte: from, lt: to },
-        },
-        _sum: { amount: true },
-      }),
-      this.admin.tenantSubscriptionPayment.aggregate({
-        where: {
-          voidedAt: null,
-          refundedAmount: { gt: 0 },
-          refundedAt: { gte: from, lt: to },
-          // El adeudo SEPA devuelto se cuenta por la devolución de su remesa.
-          NOT: { sepaItems: { some: { itemStatus: 'bounced' } } },
-        },
-        _sum: { refundedAmount: true },
-      }),
-      this.admin.platformSepaRemittanceItem.aggregate({
-        where: { itemStatus: 'bounced', bouncedAt: { gte: from, lt: to } },
-        _sum: { amount: true },
-      }),
-    ]);
-    const paidTotal = Number(paid._sum.amount ?? 0);
-    const refundedTotal =
-      Number(refundedPayments._sum.refundedAmount ?? 0) + (bounces._sum.amount ?? 0) / 100;
-    return {
-      paid: round2(paidTotal),
-      refunded: round2(refundedTotal),
-      net: round2(paidTotal - refundedTotal),
-    };
-  }
-
-  /**
-   * Pagos cobrados en `[from, to)` con su neto (cobrado − devuelto de ese
-   * pago), sin las cuentas exentas: la regla de la caja del mes de Finanzas.
-   */
-  async collectedPayments(
-    from: Date,
-    to: Date,
-  ): Promise<{ tenantId: string; method: AdminChargeMethod; net: number }[]> {
-    const rows = await this.admin.tenantSubscriptionPayment.findMany({
-      where: {
-        status: { in: [...COLLECTED_PAYMENT_STATUSES] },
-        paidAt: { gte: from, lt: to },
-        tenant: { billingExempt: false },
-      },
-      select: { tenantId: true, provider: true, amount: true, refundedAmount: true },
-    });
-    return rows.map((p) => ({
-      tenantId: p.tenantId,
-      method: financeSource(p.provider),
-      net: netPaid(p),
-    }));
+  async collectedBetween(from: Date, to: Date): Promise<PlatformCashSummaryDto> {
+    return platformCashBetween(this.admin, from, to);
   }
 
   // ------------------------------------------------------------- deuda
@@ -1240,9 +1183,11 @@ export class AdminBillingOpsService {
       platformPricing(this.admin),
       this.projection(now, to),
       // Pagos: cobrados, devueltos (en todo o en parte) y fallidos del periodo.
+      // Sin las cuentas exentas, como los totales (`loadPlatformCash`).
       this.admin.tenantSubscriptionPayment.findMany({
         where: {
           voidedAt: null,
+          tenant: { billingExempt: false },
           OR: [
             {
               status: { in: ['paid', 'refunded', 'partially_refunded'] },
@@ -1256,12 +1201,21 @@ export class AdminBillingOpsService {
         include: { tenant: { select: { name: true } } },
       }),
       this.admin.platformSepaRemittanceItem.findMany({
-        where: { itemStatus: 'bounced', bouncedAt: { gte: from, lt: now } },
+        where: {
+          itemStatus: 'bounced',
+          bouncedAt: { gte: from, lt: now },
+          tenant: { billingExempt: false },
+        },
         include: { tenant: { select: { name: true } } },
       }),
       // Rechazos del cobro automático con la tarjeta guardada (no dejan pago).
       this.admin.platformRedsysOrder.findMany({
-        where: { kind: 'auto', status: 'failed', createdAt: { gte: from, lt: now } },
+        where: {
+          kind: 'auto',
+          status: 'failed',
+          createdAt: { gte: from, lt: now },
+          tenant: { billingExempt: false },
+        },
         include: { tenant: { select: { name: true } } },
       }),
       // Los totales, con la misma regla que «Cobrado 7 días» de «Hoy».
@@ -1343,14 +1297,17 @@ export class AdminBillingOpsService {
       });
     }
     for (const b of bounces) {
+      // Sin pago: el banco lo rechazó al presentar la remesa y no llegó a
+      // cobrarse, así que no es una devolución (antes restaba de lo cobrado).
+      const rejected = !b.paymentId;
       charges.push({
         date: b.bouncedAt!.toISOString(),
         tenantId: b.tenantId,
         tenantName: b.tenant.name,
         method: 'sepa',
-        concept: 'Adeudo SEPA devuelto',
+        concept: rejected ? 'Adeudo SEPA rechazado al presentar la remesa' : 'Adeudo SEPA devuelto',
         amount: round2(b.amount / 100),
-        state: 'bounced',
+        state: rejected ? 'failed' : 'bounced',
         ...(b.bounceReason ? { detail: b.bounceReason } : {}),
       });
     }
@@ -1366,6 +1323,7 @@ export class AdminBillingOpsService {
         expected: totals.expected,
         collecting: totals.collecting,
         overdue: totals.overdue,
+        collectedGross: collectedNet.gross,
         collected: collectedNet.net,
         refunded: collectedNet.refunded,
       },
@@ -1377,9 +1335,9 @@ export class AdminBillingOpsService {
   /**
    * «Este mes» de Métricas: lo que toca cobrar en el mes natural en curso (hora
    * de España). Los cargos salen de la misma proyección que el calendario y la
-   * caja del mes (`projection` hasta fin de mes) y lo cobrado, de la misma regla
-   * que la caja del mes (`collectedPayments`); lo vencido de meses anteriores
-   * va aparte. Con `vatIncluded = false`, todo sin IVA (los cobros llevan
+   * caja del mes (`projection` hasta fin de mes) y lo cobrado y devuelto, de la
+   * definición única de la plataforma (`loadPlatformCash`); lo vencido de meses
+   * anteriores va aparte. Con `vatIncluded = false`, todo sin IVA (los cobros llevan
    * siempre el IVA).
    */
   async thisMonth(now = new Date(), vatIncluded = true): Promise<AdminThisMonthDto> {
@@ -1389,11 +1347,11 @@ export class AdminBillingOpsService {
     const [pricing, rows, payments] = await Promise.all([
       platformPricing(this.admin),
       this.projection(now, new Date(end.getTime() - 1)),
-      this.collectedPayments(start, end),
+      loadPlatformCash(this.admin, start, end),
     ]);
     const summary = summarizeThisMonth(
       rows,
-      payments.map((p) => ({ method: p.method, amount: p.net })),
+      payments,
       start,
       vatIncluded ? undefined : (n) => chargedWithoutVat(n, pricing),
     );

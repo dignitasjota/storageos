@@ -22,6 +22,7 @@ import {
   mrrFor,
   MRR_SUBSCRIPTION_SELECT,
   netPaid,
+  platformCashBetween,
   trialOutcome,
 } from '../../common/saas-metrics';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -196,18 +197,12 @@ export class AdminBusinessService {
       this.admin.platformBusinessGoals.findFirst(),
       this.metrics.getOverview(),
       this.trialFunnel(3),
-      this.admin.tenantSubscriptionPayment.findMany({
-        where: {
-          status: { in: [...COLLECTED_PAYMENT_STATUSES] },
-          paidAt: { gte: monthStart },
-          tenant: { billingExempt: false },
-        },
-        select: { amount: true, refundedAmount: true },
-      }),
+      // Cobrado del mes con la definición única (la de la caja del mes).
+      platformCashBetween(this.admin, monthStart),
     ]);
     const collectedTarget =
       row?.collectedTargetMonthly != null ? Number(row.collectedTargetMonthly) : null;
-    const collectedThisMonth = round2(collectedRows.reduce((s, p) => s + netPaid(p), 0));
+    const collectedThisMonth = collectedRows.net;
     const mrrTarget = row?.mrrTarget != null ? Number(row.mrrTarget) : null;
     const current = overview.mrr.total;
     let mrrNeededPerMonth: number | null = null;
@@ -544,7 +539,7 @@ export class AdminBusinessService {
     const start = monthIndexStart(idx);
     const next = monthIndexStart(idx + 1);
 
-    const [snapPrev, snapCur, seenBefore, signups, payers, trials, payments, refunds, invoiced] =
+    const [snapPrev, snapCur, seenBefore, signups, payers, trials, cash, invoiced] =
       await Promise.all([
         this.admin.mrrSnapshot.findMany({
           where: { month: monthIndexDate(idx - 1) },
@@ -567,24 +562,8 @@ export class AdminBusinessService {
           where: { billingExempt: false, trialEndedAt: { gte: start, lt: next } },
           select: { id: true, status: true },
         }),
-        this.admin.tenantSubscriptionPayment.findMany({
-          where: {
-            status: { in: [...COLLECTED_PAYMENT_STATUSES] },
-            paidAt: { gte: start, lt: next },
-          },
-          select: { amount: true, refundedAmount: true },
-        }),
-        // Devuelto en el mes, por la fecha de la devolución.
-        this.admin.tenantSubscriptionPayment.aggregate({
-          where: {
-            refundedAmount: { gt: 0 },
-            OR: [
-              { refundedAt: { gte: start, lt: next } },
-              { refundedAt: null, paidAt: { gte: start, lt: next } },
-            ],
-          },
-          _sum: { refundedAmount: true },
-        }),
+        // Cobrado y devuelto del mes con la definición única de la plataforma.
+        platformCashBetween(this.admin, start, next),
         platformInvoiceNetAggregate(this.admin, { issuedAt: { gte: start, lt: next } }),
       ]);
 
@@ -626,8 +605,9 @@ export class AdminBusinessService {
         const outcome = trialOutcome(t, payerBy.get(t.id));
         return outcome === 'converted' || outcome === 'churned';
       }).length,
-      collected: round2(payments.reduce((s, p) => s + netPaid(p), 0)),
-      refunded: round2(Number(refunds._sum.refundedAmount ?? 0)),
+      collected: cash.net,
+      collectedGross: cash.gross,
+      refunded: cash.refunded,
       invoiced: round2(Number(invoiced._sum.total ?? 0)),
       payingTenants: snapCur.filter((s) => Number(s.mrr) > 0).length,
       topTenants: snapCur
@@ -653,8 +633,9 @@ export class AdminBusinessService {
       ['Bajas', String(r.cancellations)],
       ['Pruebas terminadas', String(r.trialsEnded)],
       ['Pruebas que pasaron a pagar', String(r.trialsConverted)],
+      ['Cobrado en el mes (con IVA)', eur(r.collectedGross)],
+      ['Devuelto en el mes (con IVA)', eur(-r.refunded)],
       ['Cobrado neto (con IVA)', eur(r.collected)],
-      ['Devuelto en el mes (con IVA)', eur(r.refunded)],
       ['Facturado neto (con IVA)', eur(r.invoiced)],
     ];
   }

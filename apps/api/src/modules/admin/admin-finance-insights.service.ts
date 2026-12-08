@@ -26,17 +26,16 @@ import { platformInvoiceAmounts } from '../../common/platform-invoice-net';
 import { loadPuppeteer } from '../../common/puppeteer';
 import {
   chargedWithoutVat,
-  COLLECTED_PAYMENT_STATUSES,
   currentMrrByTenant,
-  financeSource,
   loadPayerLifecycles,
+  loadPlatformCash,
   madridMonthIndex,
   monthIndexKey,
   monthIndexLabel,
   monthIndexLongLabel,
   monthIndexStart,
-  netPaid,
   OWN_KEY_AI_FEATURES,
+  platformCashBetween,
 } from '../../common/saas-metrics';
 import { platformPricing } from '../billing-saas/platform-pricing';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -231,20 +230,9 @@ export class AdminFinanceInsightsService {
       await Promise.all([
         this.getSettings(),
         platformPricing(this.admin),
-        this.admin.tenantSubscriptionPayment.findMany({
-          where: {
-            status: { in: [...COLLECTED_PAYMENT_STATUSES] },
-            paidAt: { gte: from },
-            tenant: { billingExempt: false },
-          },
-          select: {
-            tenantId: true,
-            paidAt: true,
-            amount: true,
-            refundedAmount: true,
-            provider: true,
-          },
-        }),
+        // Ingresos con la definición única de cobrado (cobros menos devoluciones
+        // por su fecha, sin cuentas exentas).
+        loadPlatformCash(this.admin, from),
         this.admin.$queryRaw<
           { tenant_id: string; m: string; model: string; i: bigint; o: bigint }[]
         >`
@@ -319,11 +307,14 @@ export class AdminFinanceInsightsService {
     };
 
     for (const p of payments) {
-      if (!p.paidAt) continue;
-      const month = monthIndexKey(madridMonthIndex(p.paidAt));
-      const [pct, fixed] = fees[financeSource(p.provider)];
-      addTo(month, p.tenantId, 'revenue', chargedWithoutVat(netPaid(p), pricing));
-      addTo(month, p.tenantId, 'gatewayFees', gatewayFee(Number(p.amount), pct, fixed));
+      const month = monthIndexKey(madridMonthIndex(p.at));
+      if (p.kind === 'refunded') {
+        addTo(month, p.tenantId, 'revenue', -chargedWithoutVat(p.amount, pricing));
+        continue;
+      }
+      const [pct, fixed] = fees[p.method];
+      addTo(month, p.tenantId, 'revenue', chargedWithoutVat(p.amount, pricing));
+      addTo(month, p.tenantId, 'gatewayFees', gatewayFee(p.amount, pct, fixed));
     }
     for (const r of aiRows) {
       const usd = aiCostUsd(r.model, Number(r.i), Number(r.o), aiFallback);
@@ -502,17 +493,20 @@ export class AdminFinanceInsightsService {
 
   // --- Caja del mes ---------------------------------------------------------------
 
-  /** Lo cobrado este mes y lo que queda por cobrar, frente al objetivo mensual. */
+  /**
+   * Lo cobrado este mes (la definición única: cobrado − devuelto este mes, sin
+   * cuentas exentas) y lo que queda por cobrar, frente al objetivo mensual.
+   */
   async cashMonth(now = new Date()): Promise<AdminCashMonthDto> {
     const idx = madridMonthIndex(now);
     const start = monthIndexStart(idx);
     const end = monthIndexStart(idx + 1);
-    const [payments, expected, goals] = await Promise.all([
-      this.billingOps.collectedPayments(start, end),
+    const [cash, expected, goals] = await Promise.all([
+      platformCashBetween(this.admin, start, end),
       this.billingOps.expectedBetween(now, new Date(end.getTime() - 1)),
       this.admin.platformBusinessGoals.findFirst({ select: { collectedTargetMonthly: true } }),
     ]);
-    const collected = round2(payments.reduce((s, p) => s + p.net, 0));
+    const collected = cash.net;
     const projected = round2(collected + expected.total);
     const target =
       goals?.collectedTargetMonthly != null ? Number(goals.collectedTargetMonthly) : null;
@@ -520,6 +514,8 @@ export class AdminFinanceInsightsService {
     return {
       label: monthIndexLongLabel(idx),
       collected,
+      collectedGross: cash.gross,
+      refunded: cash.refunded,
       expectedRest: expected.total,
       overdue: expected.overdue,
       projected,
@@ -606,8 +602,9 @@ export class AdminFinanceInsightsService {
           `Remesa SEPA (${vatLabel})`,
           `Redsys (${vatLabel})`,
           `A mano (${vatLabel})`,
-          `Total neto (${vatLabel})`,
+          `Cobrado (${vatLabel})`,
           `Devuelto (${vatLabel})`,
+          `Neto (${vatLabel})`,
         ],
         ...overview.monthly.map((m) => [
           m.month,
@@ -615,15 +612,16 @@ export class AdminFinanceInsightsService {
           m.sepa,
           m.redsys,
           m.manual,
+          m.gross,
+          -m.refunded,
           m.total,
-          m.refunded,
         ]),
       ];
       return { filename: `finanzas-mensual-${opts.months}m.csv`, body: toCsv(rows) };
     }
     if (k === 'providers') {
       const rows: (string | number | null)[][] = [
-        ['Método', 'Nº de cobros', `Total (${vatLabel})`],
+        ['Método', 'Nº de cobros', `Cobrado neto (${vatLabel})`],
         ...overview.byProvider.map((p) => [
           PROVIDER_LABELS[p.provider] ?? p.provider,
           p.count,
@@ -677,8 +675,9 @@ export class AdminFinanceInsightsService {
         )
         .join('')}</tbody></table>`;
     const kpis: [string, string][] = [
+      [`Cobrado (${vatLabel})`, eur(o.grossTotal)],
+      [`Devuelto (${vatLabel})`, eur(-o.refundedTotal)],
       [`Cobrado neto (${vatLabel})`, eur(o.collectedTotal)],
-      [`Devuelto (${vatLabel})`, eur(o.refundedTotal)],
       [`Facturado neto (${vatLabel})`, eur(o.invoicedTotal)],
       ['MRR de los extras (sin IVA)', eur(o.addonsMrr)],
       ['Margen del periodo (sin IVA)', eur(m.totals.margin)],
@@ -696,15 +695,16 @@ td{padding:4px 6px;border-bottom:1px solid #eee}.n{text-align:right;font-variant
 ${table(['Concepto', 'Valor'], kpis)}
 <h2>Por mes y forma de cobro (${escapeHtml(vatLabel)})</h2>
 ${table(
-  ['Mes', 'Stripe', 'SEPA', 'Redsys', 'A mano', 'Total', 'Devuelto'],
+  ['Mes', 'Stripe', 'SEPA', 'Redsys', 'A mano', 'Cobrado', 'Devuelto', 'Neto'],
   o.monthly.map((r) => [
     r.month,
     eur(r.stripe),
     eur(r.sepa),
     eur(r.redsys),
     eur(r.manual),
+    eur(r.gross),
+    eur(-r.refunded),
     eur(r.total),
-    eur(r.refunded),
   ]),
 )}
 <h2>Margen (sin IVA)</h2>
