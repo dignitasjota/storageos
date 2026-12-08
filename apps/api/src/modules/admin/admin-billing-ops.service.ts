@@ -3,9 +3,20 @@ import {
   ADMIN_CALENDAR_STATE_GROUP,
   RECEIVABLE_AGING_BUCKETS,
   receivableAgingBucket,
+  summarizeThisMonth,
   waMeNumber,
 } from '@storageos/shared';
 
+import {
+  chargedWithoutVat,
+  COLLECTED_PAYMENT_STATUSES,
+  financeSource,
+  madridMonthIndex,
+  monthIndexKey,
+  monthIndexLongLabel,
+  monthIndexStart,
+  netPaid,
+} from '../../common/saas-metrics';
 import { addMonthsUtc } from '../billing-saas/platform-due';
 import { readableCardError } from '../billing-saas/platform-dunning-message';
 import {
@@ -48,6 +59,7 @@ import type {
   AdminScheduledChargeDto,
   AdminTenantAccountDto,
   AdminSubscriptionStateDto,
+  AdminThisMonthDto,
   ReceivableAgingDto,
 } from '@storageos/shared';
 
@@ -200,6 +212,29 @@ export class AdminBillingOpsService {
       refunded: round2(refundedTotal),
       net: round2(paidTotal - refundedTotal),
     };
+  }
+
+  /**
+   * Pagos cobrados en `[from, to)` con su neto (cobrado − devuelto de ese
+   * pago), sin las cuentas exentas: la regla de la caja del mes de Finanzas.
+   */
+  async collectedPayments(
+    from: Date,
+    to: Date,
+  ): Promise<{ tenantId: string; method: AdminChargeMethod; net: number }[]> {
+    const rows = await this.admin.tenantSubscriptionPayment.findMany({
+      where: {
+        status: { in: [...COLLECTED_PAYMENT_STATUSES] },
+        paidAt: { gte: from, lt: to },
+        tenant: { billingExempt: false },
+      },
+      select: { tenantId: true, provider: true, amount: true, refundedAmount: true },
+    });
+    return rows.map((p) => ({
+      tenantId: p.tenantId,
+      method: financeSource(p.provider),
+      net: netPaid(p),
+    }));
   }
 
   // ------------------------------------------------------------- deuda
@@ -996,6 +1031,7 @@ export class AdminBillingOpsService {
             amount: impago[0]!.amount,
             state: 'retry',
             attempt: attempts.length + 1,
+            parts: [{ date: impago[0]!.date, amount: impago[0]!.amount }],
             detail:
               attempts.length === 0
                 ? `Vencía el ${spanishDay(impago[0]!.date)} · cobro automático con la tarjeta guardada`
@@ -1011,6 +1047,7 @@ export class AdminBillingOpsService {
             amount: round2(rest.reduce((sum, x) => sum + x.amount, 0)),
             state: 'overdue',
             periods: rest.length,
+            parts: rest.map((x) => ({ date: x.date, amount: x.amount })),
             detail: [
               `Sin cobrar desde el ${spanishDay(rest[0]!.date)}`,
               rest.length > 1 ? `${rest.length} cuotas` : null,
@@ -1031,6 +1068,7 @@ export class AdminBillingOpsService {
           amount: a.overdue.amount,
           state: 'overdue',
           periods: a.overdue.periods,
+          parts: addonOverdueParts(a.overdue, a.monthly),
           detail: `Sin cobrar desde el ${spanishDay(a.overdue.since)}${
             a.overdue.periods > 1 ? ` · ${a.overdue.periods} meses` : ''
           }`,
@@ -1334,6 +1372,40 @@ export class AdminBillingOpsService {
     };
   }
 
+  // ------------------------------------------------------------- este mes
+
+  /**
+   * «Este mes» de Métricas: lo que toca cobrar en el mes natural en curso (hora
+   * de España). Los cargos salen de la misma proyección que el calendario y la
+   * caja del mes (`projection` hasta fin de mes) y lo cobrado, de la misma regla
+   * que la caja del mes (`collectedPayments`); lo vencido de meses anteriores
+   * va aparte. Con `vatIncluded = false`, todo sin IVA (los cobros llevan
+   * siempre el IVA).
+   */
+  async thisMonth(now = new Date(), vatIncluded = true): Promise<AdminThisMonthDto> {
+    const idx = madridMonthIndex(now);
+    const start = monthIndexStart(idx);
+    const end = monthIndexStart(idx + 1);
+    const [pricing, rows, payments] = await Promise.all([
+      platformPricing(this.admin),
+      this.projection(now, new Date(end.getTime() - 1)),
+      this.collectedPayments(start, end),
+    ]);
+    const summary = summarizeThisMonth(
+      rows,
+      payments.map((p) => ({ method: p.method, amount: p.net })),
+      start,
+      vatIncluded ? undefined : (n) => chargedWithoutVat(n, pricing),
+    );
+    return {
+      label: monthIndexLongLabel(idx),
+      month: monthIndexKey(idx),
+      vatIncluded,
+      pricesIncludeVat: pricing.includeVat,
+      ...summary,
+    };
+  }
+
   // ------------------------------------------------------------- previsión
 
   /**
@@ -1415,6 +1487,27 @@ export class AdminBillingOpsService {
 /** Un cargo calculado (con la fecha como `Date`). */
 interface ProjectedCharge extends Omit<AdminCalendarChargeDto, 'date'> {
   date: Date;
+  /**
+   * Vencidos: cada cuota o mes con el día en que vencía (solo para repartir
+   * lo vencido por meses en «Este mes»; no sale en el calendario).
+   */
+  parts?: { date: Date; amount: number }[];
+}
+
+/** Los meses vencidos de un extra cobrado aparte, cada uno con su fecha. */
+function addonOverdueParts(
+  o: { since: Date; periods: number; amount: number },
+  monthly: number,
+): { date: Date; amount: number }[] {
+  const parts: { date: Date; amount: number }[] = [];
+  let left = o.amount;
+  for (let m = 0; m < o.periods; m++) {
+    // El último mes se lleva lo que quede (por si el total no es periodos × cuota).
+    const amount = m === o.periods - 1 ? round2(left) : Math.min(monthly, left);
+    parts.push({ date: addMonthsUtc(o.since, m), amount });
+    left = round2(left - amount);
+  }
+  return parts;
 }
 
 /** Tope de repeticiones de una cuota en el horizonte (un año y pico de meses). */
@@ -1429,7 +1522,8 @@ const PROJECTION_INCLUDE = {
 } satisfies Prisma.TenantSubscriptionInclude;
 
 function toChargeDto(c: ProjectedCharge): AdminCalendarChargeDto {
-  return { ...c, date: c.date.toISOString() };
+  const { parts: _parts, ...rest } = c;
+  return { ...rest, date: c.date.toISOString() };
 }
 
 function sameUtcDay(a: Date, b: Date): boolean {

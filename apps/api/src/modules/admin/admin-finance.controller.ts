@@ -20,6 +20,7 @@ import {
   type AdminFinanceOverviewDto,
   type AdminFinanceSettingsDto,
   type AdminMarginDto,
+  type AdminThisMonthDto,
   type AdminVatQuarterlyDto,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
@@ -77,6 +78,15 @@ export class AdminFinanceController {
   @Get('cash-month')
   cashMonth(): Promise<AdminCashMonthDto> {
     return this.insights.cashMonth();
+  }
+
+  /**
+   * «Este mes» (Métricas): esperado, cobrado, en curso, pendiente y vencido de
+   * meses anteriores, por forma de cobro. `vat=without` → sin IVA.
+   */
+  @Get('this-month')
+  thisMonth(@Query('vat') vat?: string): Promise<AdminThisMonthDto> {
+    return this.billingOps.thisMonth(new Date(), withVat(vat));
   }
 
   /** IVA repercutido de las facturas de suscripción por trimestre. */

@@ -33,6 +33,7 @@ import {
   madridMonthIndex,
   monthIndexKey,
   monthIndexLabel,
+  monthIndexLongLabel,
   monthIndexStart,
   netPaid,
   OWN_KEY_AI_FEATURES,
@@ -46,20 +47,6 @@ import { AdminFinanceService } from './admin-finance.service';
 import type { Env } from '../../config/env.schema';
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
-const MONTHS_LONG_ES = [
-  'enero',
-  'febrero',
-  'marzo',
-  'abril',
-  'mayo',
-  'junio',
-  'julio',
-  'agosto',
-  'septiembre',
-  'octubre',
-  'noviembre',
-  'diciembre',
-];
 
 /** «3.427,00 €». */
 const eur = (n: number) => {
@@ -521,24 +508,17 @@ export class AdminFinanceInsightsService {
     const start = monthIndexStart(idx);
     const end = monthIndexStart(idx + 1);
     const [payments, expected, goals] = await Promise.all([
-      this.admin.tenantSubscriptionPayment.findMany({
-        where: {
-          status: { in: [...COLLECTED_PAYMENT_STATUSES] },
-          paidAt: { gte: start, lt: end },
-          tenant: { billingExempt: false },
-        },
-        select: { amount: true, refundedAmount: true },
-      }),
+      this.billingOps.collectedPayments(start, end),
       this.billingOps.expectedBetween(now, new Date(end.getTime() - 1)),
       this.admin.platformBusinessGoals.findFirst({ select: { collectedTargetMonthly: true } }),
     ]);
-    const collected = round2(payments.reduce((s, p) => s + netPaid(p), 0));
+    const collected = round2(payments.reduce((s, p) => s + p.net, 0));
     const projected = round2(collected + expected.total);
     const target =
       goals?.collectedTargetMonthly != null ? Number(goals.collectedTargetMonthly) : null;
     const pctOf = (n: number) => (target && target > 0 ? round2((n / target) * 100) : null);
     return {
-      label: `${MONTHS_LONG_ES[idx % 12]} de ${Math.floor(idx / 12)}`,
+      label: monthIndexLongLabel(idx),
       collected,
       expectedRest: expected.total,
       overdue: expected.overdue,
