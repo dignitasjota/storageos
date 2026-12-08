@@ -10,6 +10,7 @@ import type { AdminCalendarChargeDto, AdminChargeMethod } from '@storageos/share
 
 import { AdminError } from '@/components/admin/admin-error';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { grossAndRefundedText } from '@/lib/admin/cash';
 import { useAdminBillingCalendar } from '@/lib/admin/hooks';
 import { formatEur } from '@/lib/format';
 
@@ -190,11 +191,11 @@ function BillingCalendar() {
           warn={ready && (data?.totals.overdue ?? 0) > 0}
         />
         <Kpi
-          label={`Cobrado ${pastDays} días`}
+          label={`Cobrado neto ${pastDays} días`}
           value={kpi(data?.totals.collected)}
           hint={
-            ready && data && data.totals.refunded > 0
-              ? `Ya restado lo devuelto: ${formatEur(data.totals.refunded)}`
+            ready && data
+              ? grossAndRefundedText(data.totals.collectedGross, data.totals.refunded)
               : 'Lo cobrado menos lo devuelto'
           }
         />

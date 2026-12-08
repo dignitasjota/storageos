@@ -458,8 +458,15 @@ export interface AdminReconciliationInvoiceDto {
 export interface AdminCashMonthDto {
   /** «noviembre de 2026». */
   label: string;
-  /** Cobrado neto este mes (con IVA). */
+  /**
+   * Cobrado neto este mes (con IVA): cobrado − devuelto este mes, sin cuentas
+   * exentas. La definición única (`platform-cash.ts`).
+   */
   collected: number;
+  /** Cobrado este mes por la fecha de cobro (con IVA). */
+  collectedGross: number;
+  /** Devuelto este mes por la fecha de la devolución (con IVA). */
+  refunded: number;
   /** Lo que queda por cobrar este mes según los cargos previstos (con IVA). */
   expectedRest: number;
   /** Cuotas vencidas sin cobrar (con IVA). */

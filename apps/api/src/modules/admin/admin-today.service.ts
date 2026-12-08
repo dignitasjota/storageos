@@ -267,6 +267,8 @@ export class AdminTodayService {
     const emptyKpis: AdminTodayKpisDto = {
       mrr: 0,
       collected7d: 0,
+      collectedGross7d: 0,
+      refunded7d: 0,
       collectedPrev7d: 0,
       mrrPrevMonth: null,
       newPrevMonthToDate: 0,

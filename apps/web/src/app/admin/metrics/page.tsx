@@ -43,6 +43,7 @@ import { BreakdownProvider, useOpenBreakdown } from '@/components/admin/metrics/
 import { Delta, PeriodSelect } from '@/components/admin/period-select';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { grossAndRefundedText } from '@/lib/admin/cash';
 import { useAdminMetrics } from '@/lib/admin/hooks';
 import { downloadCsv } from '@/lib/csv';
 import { formatEur, formatEurShort, formatPct, plural } from '@/lib/format';
@@ -126,20 +127,44 @@ function MetricsContent() {
     trials.ended > 0 ? ((trials.converted + trials.churned) / trials.ended) * 100 : null;
 
   function exportCsv() {
-    const byLabel = new Map<
-      string,
-      { signups: number; cancellations: number; collected: number }
-    >();
+    type Row = {
+      signups: number;
+      cancellations: number;
+      gross: number;
+      refunded: number;
+      collected: number;
+    };
+    const empty = (): Row => ({
+      signups: 0,
+      cancellations: 0,
+      gross: 0,
+      refunded: 0,
+      collected: 0,
+    });
+    const byLabel = new Map<string, Row>();
     for (const g of m.monthlyGrowth) {
-      byLabel.set(g.label, { signups: g.signups, cancellations: g.cancellations, collected: 0 });
+      byLabel.set(g.label, { ...empty(), signups: g.signups, cancellations: g.cancellations });
     }
     for (const r of m.monthlySaasRevenue) {
-      const e = byLabel.get(r.label) ?? { signups: 0, cancellations: 0, collected: 0 };
+      const e = byLabel.get(r.label) ?? empty();
+      e.gross = r.collectedGross;
+      e.refunded = r.refunded;
       e.collected = r.collected;
       byLabel.set(r.label, e);
     }
-    const rows: (string | number)[][] = [['Mes', 'Altas', 'Bajas', 'Cobrado neto con IVA (EUR)']];
-    for (const [label, v] of byLabel) rows.push([label, v.signups, v.cancellations, v.collected]);
+    const rows: (string | number)[][] = [
+      [
+        'Mes',
+        'Altas',
+        'Bajas',
+        'Cobrado con IVA (EUR)',
+        'Devuelto con IVA (EUR)',
+        'Cobrado neto con IVA (EUR)',
+      ],
+    ];
+    for (const [label, v] of byLabel) {
+      rows.push([label, v.signups, v.cancellations, v.gross, -v.refunded, v.collected]);
+    }
     downloadCsv('metricas-mensuales.csv', rows);
   }
 
@@ -214,6 +239,9 @@ function MetricsContent() {
             value={formatEur(m.period.current.collected)}
             hint={
               <>
+                <span className="block text-xs text-muted-foreground">
+                  {grossAndRefundedText(m.period.current.collectedGross, m.period.current.refunded)}
+                </span>
                 <Delta
                   current={m.period.current.collected}
                   previous={m.period.previous.collected}
@@ -480,8 +508,12 @@ function MetricsContent() {
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-base">
-                Ingresos de suscripción cobrados (netos, con IVA)
+                Ingresos de suscripción cobrados (con IVA)
               </CardTitle>
+              <p className="text-xs text-muted-foreground">
+                Cada cobro en el mes en que se cobró; lo devuelto, aparte, en el mes de la
+                devolución. Neto = cobrado − devuelto.
+              </p>
             </CardHeader>
             <CardContent>
               <div className="h-64">
@@ -521,11 +553,13 @@ function MetricsContent() {
                       m.monthlySaasRevenue.map((r) => r.label),
                     )}
                     <Bar
-                      dataKey="collected"
-                      name="Cobrado neto"
+                      dataKey="collectedGross"
+                      name="Cobrado"
                       fill="#2563eb"
                       radius={[3, 3, 0, 0]}
                     />
+                    <Bar dataKey="refunded" name="Devuelto" fill="#dc2626" radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="collected" name="Neto" fill="#64748b" radius={[3, 3, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

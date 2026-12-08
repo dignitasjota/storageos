@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { summarizePlatformCash } from '@storageos/shared';
 
 import { TtlCache } from '../../common/cache/ttl-cache';
 import {
@@ -8,12 +9,12 @@ import {
   dateMonthIndex,
   isPayingSubscription,
   loadPayerLifecycles,
+  loadPlatformCash,
   madridMonthIndex,
   monthIndexDate,
   monthIndexKey,
   monthIndexLabel,
   monthIndexStart,
-  netPaid,
   payingAt,
   sameInstantLastYear,
   tenantMetricsState,
@@ -30,6 +31,7 @@ import type {
   AdminMetricsDto,
   AdminPaymentRetryAnalysisDto,
   AdminRetentionDto,
+  PlatformCashMovement,
 } from '@storageos/shared';
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
@@ -149,15 +151,9 @@ export class AdminMetricsService {
         where: { billingExempt: false, createdAt: { gte: fromRows } },
         select: { createdAt: true },
       }),
-      // Ingresos netos: lo cobrado menos lo devuelto (reembolsos y contracargos
-      // perdidos); los reembolsados del todo quedan en `refunded`.
-      this.admin.tenantSubscriptionPayment.findMany({
-        where: {
-          status: { in: [...COLLECTED_PAYMENT_STATUSES] },
-          paidAt: { gte: fromRows },
-        },
-        select: { paidAt: true, amount: true, refundedAmount: true },
-      }),
+      // Ingresos cobrados con la definición única de la plataforma: cada cobro
+      // en su mes, cada devolución en el suyo, sin cuentas exentas.
+      loadPlatformCash(this.admin, fromRows),
       this.admin.tenant.findMany({
         where: { billingExempt: false, trialEndedAt: { gte: monthStart } },
         select: { id: true, status: true },
@@ -251,23 +247,25 @@ export class AdminMetricsService {
       const k = madridMonthIndex(p.churnedAt!);
       cancelsByIdx.set(k, (cancelsByIdx.get(k) ?? 0) + 1);
     }
-    const revenueByIdx = new Map<number, number>();
+    const revenueByIdx = new Map<number, PlatformCashMovement[]>();
     for (const r of revenueRows) {
-      if (!r.paidAt) continue;
-      const k = madridMonthIndex(r.paidAt);
-      revenueByIdx.set(k, (revenueByIdx.get(k) ?? 0) + netPaid(r));
+      const k = madridMonthIndex(r.at);
+      revenueByIdx.set(k, [...(revenueByIdx.get(k) ?? []), r]);
     }
 
     // Totales del periodo y del anterior (las filas empiezan en `fromPrev`).
-    const totals = (from: Date, to: Date | null) => ({
-      signups: signupRows.filter((r) => r.createdAt >= from && (!to || r.createdAt < to)).length,
-      cancellations: payers.filter((p) => churnedBetween(p, from, to ?? undefined)).length,
-      collected: round2(
-        revenueRows
-          .filter((r) => r.paidAt && r.paidAt >= from && (!to || r.paidAt < to))
-          .reduce((sum, r) => sum + netPaid(r), 0),
-      ),
-    });
+    const totals = (from: Date, to: Date | null) => {
+      const cash = summarizePlatformCash(
+        revenueRows.filter((r) => r.at >= from && (!to || r.at < to)),
+      );
+      return {
+        signups: signupRows.filter((r) => r.createdAt >= from && (!to || r.createdAt < to)).length,
+        cancellations: payers.filter((p) => churnedBetween(p, from, to ?? undefined)).length,
+        collected: cash.net,
+        collectedGross: cash.gross,
+        refunded: cash.refunded,
+      };
+    };
     const period = {
       months: span,
       current: totals(from12, null),
@@ -347,10 +345,15 @@ export class AdminMetricsService {
         signups: signupsByIdx.get(idx) ?? 0,
         cancellations: cancelsByIdx.get(idx) ?? 0,
       })),
-      monthlySaasRevenue: monthsIdx.map((idx) => ({
-        label: monthIndexLabel(idx),
-        collected: round2(revenueByIdx.get(idx) ?? 0),
-      })),
+      monthlySaasRevenue: monthsIdx.map((idx) => {
+        const cash = summarizePlatformCash(revenueByIdx.get(idx) ?? []);
+        return {
+          label: monthIndexLabel(idx),
+          collected: cash.net,
+          collectedGross: cash.gross,
+          refunded: cash.refunded,
+        };
+      }),
       period,
     };
   }

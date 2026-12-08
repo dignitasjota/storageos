@@ -91,6 +91,7 @@ import {
 } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAdminAuthStore } from '@/lib/admin/auth-store';
+import { grossAndRefundedText } from '@/lib/admin/cash';
 import {
   useAddonSuspension,
   useAdminToday,
@@ -1425,6 +1426,10 @@ function TodayKpis({
       label: 'Cobrado 7 días',
       value: eur(kpis.collected7d),
       href: '/admin/billing-calendar?pastDays=7',
+      // Neto: lo devuelto en la semana va en su línea (la misma regla en todo el panel).
+      ...(kpis.refunded7d > 0
+        ? { hint: grossAndRefundedText(kpis.collectedGross7d, kpis.refunded7d) }
+        : {}),
       change: { value: delta(kpis.collected7d, kpis.collectedPrev7d), against: '7 días antes' },
     },
     {
