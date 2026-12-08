@@ -15,6 +15,7 @@ import type {
   AdminMetricAnnotationDto,
   AdminRevenueSeriesBy,
   AdminRevenueSeriesDto,
+  AdminThisMonthDto,
   AdminVatQuarterlyDto,
   CreateMetricAnnotationInput,
   UpdateFinanceSettingsInput,
@@ -141,6 +142,18 @@ export function useCashMonth() {
   return useQuery({
     queryKey: ['admin', 'finance', 'cash-month'] as const,
     queryFn: () => adminApiFetch<AdminCashMonthDto>('/admin/finance/cash-month'),
+    ...LIVE_METRICS,
+  });
+}
+
+/** «Este mes»: esperado, cobrado, en curso, pendiente y vencido, por forma de cobro. */
+export function useThisMonth(vat: 'with' | 'without' = 'with') {
+  return useQuery({
+    queryKey: ['admin', 'finance', 'this-month', vat] as const,
+    queryFn: () =>
+      adminApiFetch<AdminThisMonthDto>(
+        `/admin/finance/this-month${vat === 'without' ? '?vat=without' : ''}`,
+      ),
     ...LIVE_METRICS,
   });
 }

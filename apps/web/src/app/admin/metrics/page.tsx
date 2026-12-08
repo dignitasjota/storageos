@@ -31,6 +31,7 @@ import { PaymentRetriesCard } from './payment-retries-card';
 import { QuoteOffersCard } from './quote-offers-card';
 import { RetentionCohortsCard } from './retention-cohorts-card';
 import { RevenueSeriesCard } from './revenue-series-card';
+import { ThisMonthCard } from './this-month-card';
 import { TrialFunnelCard } from './trial-funnel-card';
 
 import {
@@ -159,6 +160,9 @@ function MetricsContent() {
           </Button>
         </div>
       </div>
+
+      {/* Lo que se cobra este mes a los tenants */}
+      <ThisMonthCard />
 
       {/* Objetivos y avisos */}
       <section className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
