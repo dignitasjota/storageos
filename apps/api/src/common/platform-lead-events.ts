@@ -8,8 +8,8 @@
 export const PLATFORM_LEAD_INBOUND = 'platform.lead_inbound';
 export interface PlatformLeadInboundEvent {
   contactMessageId: string;
-  /** Formulario de contacto, petición de demo, calculadora o formulario de una entrada del blog. */
-  source: 'web_contact' | 'demo' | 'calculator' | 'blog';
+  /** Formulario de contacto, demo, calculadora, entrada del blog o caso de éxito. */
+  source: 'web_contact' | 'demo' | 'calculator' | 'blog' | 'success_story';
   name: string;
   email: string;
   phone: string | null;

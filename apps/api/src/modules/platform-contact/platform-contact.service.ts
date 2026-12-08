@@ -4,6 +4,8 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
   blogCampaign,
   computeProfitability,
+  successStoryCampaign,
+  successStoryPath,
   renderAdminEmail,
   type PlatformContactKind,
   type ProfitabilityInput,
@@ -121,6 +123,18 @@ export class PlatformContactService {
     if (kind === 'blog' && !post) {
       throw new NotFoundException({ code: 'post_not_found', message: 'No existe' });
     }
+    // Formulario «Quiero algo así para mi centro» de un caso de éxito: solo de
+    // uno publicado; el contacto lleva el caso como campaña y como página.
+    const story =
+      kind === 'success_story'
+        ? await this.admin.platformSuccessStory.findFirst({
+            where: { slug: input.storySlug ?? '', isPublished: true },
+            select: { slug: true, name: true },
+          })
+        : null;
+    if (kind === 'success_story' && !story) {
+      throw new NotFoundException({ code: 'story_not_found', message: 'No existe' });
+    }
     const calculator =
       kind === 'calculator' && input.calculator
         ? { input: input.calculator, result: computeProfitability(input.calculator) }
@@ -139,15 +153,28 @@ export class PlatformContactService {
             ]
               .filter(Boolean)
               .join('\n\n')
-          : calculator
-            ? [calculatorSummary(calculator.input, calculator.result), note]
+          : story
+            ? [
+                `Solicitud desde el caso de éxito «${story.name}»: quiere algo así para su centro.`,
+                note,
+              ]
                 .filter(Boolean)
                 .join('\n\n')
-            : note;
-    const utmSource = input.utmSource?.trim() || (post ? 'blog' : null);
-    const utmMedium = input.utmMedium?.trim() || (post ? 'cta' : null);
-    const utmCampaign = post ? blogCampaign(post.slug) : input.utmCampaign?.trim() || null;
-    const landingPath = input.landingPath?.trim() || (post ? `/blog/${post.slug}` : null);
+            : calculator
+              ? [calculatorSummary(calculator.input, calculator.result), note]
+                  .filter(Boolean)
+                  .join('\n\n')
+              : note;
+    const utmSource = input.utmSource?.trim() || (post ? 'blog' : story ? 'casos-de-exito' : null);
+    const utmMedium = input.utmMedium?.trim() || (post ? 'cta' : story ? 'form' : null);
+    const utmCampaign = post
+      ? blogCampaign(post.slug)
+      : story
+        ? successStoryCampaign(story.slug)
+        : input.utmCampaign?.trim() || null;
+    const landingPath =
+      input.landingPath?.trim() ||
+      (post ? `/blog/${post.slug}` : story ? successStoryPath(story.slug) : null);
     const message = await this.admin.platformContactMessage.create({
       data: {
         name: input.name,
@@ -498,6 +525,7 @@ const KIND_TITLES: Record<PlatformContactKind, string> = {
   demo: 'Petición de demo',
   calculator: 'Calculadora de rentabilidad',
   blog: 'Contacto desde el blog',
+  success_story: 'Contacto desde un caso de éxito',
 };
 
 const eur = (n: number) =>
@@ -584,6 +612,7 @@ export function renderContactEmail(
     demo: 'Alguien pide una demo de TrasterOS desde la web.',
     calculator: 'Alguien ha usado la calculadora de rentabilidad y ha pedido el informe.',
     blog: 'Alguien ha dejado sus datos en una entrada del blog de TrasterOS.',
+    success_story: 'Alguien quiere algo así para su centro después de leer un caso de éxito.',
   }[kind];
   const present = rows.filter((r): r is [string, string] => Boolean(r[1]));
   const html = [
