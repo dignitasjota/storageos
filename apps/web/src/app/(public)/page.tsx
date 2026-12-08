@@ -2,7 +2,11 @@ import { ArrowRight, Calculator, Check, Home, Users, Warehouse } from 'lucide-re
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 
-import type { PlatformHomeTextsInput, PublicPlatformBlogPostSummaryDto } from '@storageos/shared';
+import type {
+  PlatformHomeTextsInput,
+  PublicPlatformBlogPostSummaryDto,
+  PublicSuccessStorySummaryDto,
+} from '@storageos/shared';
 import type { Metadata } from 'next';
 
 import {
@@ -17,6 +21,7 @@ import {
 } from '@/components/marketing/blocks';
 import { PricingSection } from '@/components/marketing/pricing';
 import { StickyMobileCta } from '@/components/marketing/sticky-cta';
+import { SuccessStoryHomeStrip } from '@/components/marketing/success-story-promos';
 import { PlatformAttribution } from '@/components/public/platform-attribution';
 import { PlatformContactForm } from '@/components/public/platform-contact-form';
 import {
@@ -32,6 +37,7 @@ import { safeJsonLd } from '@/lib/json-ld';
 import { fetchPlatformBlogPostsOrNull, formatBlogDate } from '@/lib/marketing/blog';
 import { platformOrganizationNode, platformWebsiteNode } from '@/lib/marketing/organization-ld';
 import { ORGANIZATION_ID, SITE_URL, SOFTWARE_ID } from '@/lib/marketing/site';
+import { fetchFeaturedSuccessStory } from '@/lib/marketing/success-stories';
 import {
   catalogIncludesVat,
   fetchPublicPlans,
@@ -114,20 +120,24 @@ const EXTRAS = [
 ] as const;
 
 export default async function LandingPage() {
-  const [{ home }, posts] = await Promise.all([
+  const [{ home }, posts, story] = await Promise.all([
     fetchPlatformWebsite(),
     fetchPlatformBlogPostsOrNull(),
+    fetchFeaturedSuccessStory(),
   ]);
-  return <LandingContent home={home} posts={(posts ?? []).slice(0, 3)} />;
+  return <LandingContent home={home} posts={(posts ?? []).slice(0, 3)} story={story} />;
 }
 
 /** Los textos propios de la portada (panel admin) mandan sobre los de serie. */
 function LandingContent({
   home,
   posts,
+  story,
 }: {
   home: PlatformHomeTextsInput;
   posts: PublicPlatformBlogPostSummaryDto[];
+  /** Caso de éxito destacado (panel admin → Casos de éxito), o null. */
+  story: PublicSuccessStorySummaryDto | null;
 }) {
   const t = useTranslations('landing');
 
@@ -294,6 +304,9 @@ function LandingContent({
       </section>
 
       <Testimonials items={home.testimonials ?? []} />
+
+      {/* Caso de éxito destacado (sin él, nada) */}
+      <SuccessStoryHomeStrip story={story} />
 
       {/* Cómo funciona */}
       <section

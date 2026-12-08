@@ -10,6 +10,7 @@ import {
   formatSuccessStoryMinutes,
   successStoryPath,
   successStoryPublishIssues,
+  successStoryDataLabel,
   successStoryTimeSaved,
   type SuccessStoryBlockDto,
   type SuccessStoryDto,
@@ -39,6 +40,9 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 
 import { useSuccessStoryPreview } from '../preview';
+
+import { ComputedMetricsCard } from './computed-metrics-card';
+import { SuccessStoryResultsCard } from './results-card';
 
 import { AdminError } from '@/components/admin/admin-error';
 import { useConfirm } from '@/components/confirm-provider';
@@ -89,6 +93,7 @@ interface Draft {
   blocks: SuccessStoryBlockDto[];
   seoTitle: string;
   seoDescription: string;
+  featuredOnHome: boolean;
 }
 
 function toDraft(s: SuccessStoryDto): Draft {
@@ -111,6 +116,7 @@ function toDraft(s: SuccessStoryDto): Draft {
     blocks: s.blocks,
     seoTitle: s.seoTitle ?? '',
     seoDescription: s.seoDescription ?? '',
+    featuredOnHome: s.featuredOnHome,
   };
 }
 
@@ -148,6 +154,7 @@ function toPayload(d: Draft): UpdateSuccessStoryInput {
     })),
     seoTitle: d.seoTitle,
     seoDescription: d.seoDescription,
+    featuredOnHome: d.featuredOnHome,
   };
 }
 
@@ -189,8 +196,10 @@ export default function AdminSuccessStoryEditorPage() {
   return <Editor key={story.data.id} story={story.data} />;
 }
 
-function Editor({ story }: { story: SuccessStoryDto }) {
+function Editor({ story: initial }: { story: SuccessStoryDto }) {
   const canEdit = useIsSuperadmin();
+  // El caso tal como está guardado (las cifras calculadas cambian sin el borrador).
+  const [story, setStory] = useState(initial);
   const confirm = useConfirm();
   const save = useUpdateSuccessStory(story.id);
   const upload = useUploadSuccessStoryImage(story.id);
@@ -232,6 +241,7 @@ function Editor({ story }: { story: SuccessStoryDto }) {
         ...(publish !== undefined ? { isPublished: publish } : {}),
       });
       const d = toDraft(next);
+      setStory(next);
       setSaved(d);
       setDraft(d);
       toast.success(
@@ -381,6 +391,8 @@ function Editor({ story }: { story: SuccessStoryDto }) {
 
       <IssuesCard errors={errors} warnings={issues.warnings} published={story.isPublished} />
 
+      <SuccessStoryResultsCard storyId={story.id} published={story.isPublished} />
+
       <Card>
         <CardHeader>
           <CardTitle className="text-lg">Datos del caso</CardTitle>
@@ -465,6 +477,21 @@ function Editor({ story }: { story: SuccessStoryDto }) {
               onChange={(e) => set('websiteUrl', e.target.value)}
             />
           </Field>
+          <div className="flex items-start gap-2 sm:col-span-2">
+            <Checkbox
+              id="story-featured"
+              disabled={disabled}
+              checked={draft.featuredOnHome}
+              onCheckedChange={(v) => set('featuredOnHome', v === true)}
+            />
+            <div className="space-y-0.5">
+              <Label htmlFor="story-featured">Destacar en la portada</Label>
+              <p className="text-xs text-muted-foreground">
+                Franja con este caso en la portada de trasteros.pro, solo mientras esté publicado.
+                Uno a la vez: marcarlo quita el que hubiera.
+              </p>
+            </div>
+          </div>
           <ImageField
             label="Logo del cliente"
             url={draft.logoUrl}
@@ -513,7 +540,10 @@ function Editor({ story }: { story: SuccessStoryDto }) {
                 onChange={(e) =>
                   set(
                     'highlights',
-                    draft.highlights.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)),
+                    // Cambiada a mano: deja de ser una cifra calculada.
+                    draft.highlights.map((x, j) =>
+                      j === i ? { value: e.target.value, label: x.label } : x,
+                    ),
                   )
                 }
               />
@@ -530,22 +560,32 @@ function Editor({ story }: { story: SuccessStoryDto }) {
                   )
                 }
               />
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={`Quitar la cifra ${i + 1}`}
-                disabled={disabled}
-                onClick={() =>
-                  set(
-                    'highlights',
-                    draft.highlights.filter((_, j) => j !== i),
-                  )
-                }
-              >
-                <Trash2 className="size-4" />
-              </Button>
+              <div className="flex items-center gap-1">
+                {h.source && <ComputedBadge />}
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={`Quitar la cifra ${i + 1}`}
+                  disabled={disabled}
+                  onClick={() =>
+                    set(
+                      'highlights',
+                      draft.highlights.filter((_, j) => j !== i),
+                    )
+                  }
+                >
+                  <Trash2 className="size-4" />
+                </Button>
+              </div>
             </div>
           ))}
+          {draft.highlights.some((h) => h.source) && (
+            <p className="text-xs text-muted-foreground">
+              Las marcadas como «Calculada» salen de los datos del centro
+              {story.metricsAsOf ? ` (${successStoryDataLabel(story.metricsAsOf)})` : ''}: si
+              cambias su valor a mano, deja de serlo.
+            </p>
+          )}
           {draft.highlights.length < SUCCESS_STORY_MAX_HIGHLIGHTS && (
             <Button
               variant="outline"
@@ -559,6 +599,18 @@ function Editor({ story }: { story: SuccessStoryDto }) {
           )}
         </CardContent>
       </Card>
+
+      <ComputedMetricsCard
+        story={story}
+        canEdit={canEdit}
+        dirty={dirty}
+        onStory={(next) => {
+          const d = toDraft(next);
+          setStory(next);
+          setSaved(d);
+          setDraft(d);
+        }}
+      />
 
       <div className="space-y-3">
         <div>
@@ -940,7 +992,11 @@ function BlockEditor({
             </Field>
           </div>
           <div className="grid gap-4 sm:grid-cols-[140px_1fr_1fr]">
-            <Field label="Cifra (opcional)" id={id('metric-value')}>
+            <Field
+              label="Cifra (opcional)"
+              id={id('metric-value')}
+              {...(block.metric?.source ? { hint: 'Calculada con los datos del centro.' } : {})}
+            >
               <Input
                 id={id('metric-value')}
                 maxLength={24}
@@ -948,6 +1004,7 @@ function BlockEditor({
                 placeholder="87 %"
                 value={block.metric?.value ?? ''}
                 onChange={(e) =>
+                  // Cambiada a mano: deja de ser una cifra calculada.
                   onChange({ metric: { value: e.target.value, label: block.metric?.label ?? '' } })
                 }
               />
@@ -959,7 +1016,13 @@ function BlockEditor({
                 disabled={disabled}
                 value={block.metric?.label ?? ''}
                 onChange={(e) =>
-                  onChange({ metric: { value: block.metric?.value ?? '', label: e.target.value } })
+                  onChange({
+                    metric: {
+                      ...(block.metric?.source ? { source: block.metric.source } : {}),
+                      value: block.metric?.value ?? '',
+                      label: e.target.value,
+                    },
+                  })
                 }
               />
             </Field>
@@ -1176,5 +1239,14 @@ function BlockEditor({
         </CardContent>
       </details>
     </Card>
+  );
+}
+
+/** Cifra que sale de los datos del centro (fijada; «Recalcular» la actualiza). */
+function ComputedBadge() {
+  return (
+    <Badge variant="secondary" className="whitespace-nowrap">
+      Calculada
+    </Badge>
   );
 }

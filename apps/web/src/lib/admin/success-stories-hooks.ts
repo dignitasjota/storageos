@@ -7,7 +7,10 @@ import { compressImage } from '../images/compress';
 import { adminApiFetch } from './api';
 
 import type {
+  ApplySuccessStoryMetricsInput,
   CreateSuccessStoryInput,
+  SuccessStoryStatsDto,
+  SuccessStoryStatsPeriod,
   SuccessStoryDto,
   SuccessStoryImageUploadDto,
   SuccessStoryPreviewDto,
@@ -105,5 +108,77 @@ export function useUploadSuccessStoryImage(id: string) {
       if (!put.ok) throw new Error('No se pudo subir la imagen');
       return { key: up.key, url: up.url };
     },
+  });
+}
+
+/** Tras una acción sobre el caso: deja la ficha nueva y refresca el listado. */
+function useStoryUpdated(id: string) {
+  const qc = useQueryClient();
+  return (story: SuccessStoryDto) => {
+    qc.setQueryData([...KEY, id], story);
+    void qc.invalidateQueries({ queryKey: KEY, exact: true });
+  };
+}
+
+/** Centro (tenant) del que salen las cifras calculadas (null = ninguno). */
+export function useLinkSuccessStoryTenant(id: string) {
+  const onDone = useStoryUpdated(id);
+  return useMutation({
+    mutationFn: (tenantId: string | null) =>
+      adminApiFetch<SuccessStoryDto>(`/admin/platform/success-stories/${id}/tenant`, {
+        method: 'PUT',
+        json: { tenantId },
+      }),
+    onSuccess: onDone,
+  });
+}
+
+/** «Calcular con los datos del centro»: propuestas (no cambia lo publicado). */
+export function useCalculateSuccessStoryMetrics(id: string) {
+  const onDone = useStoryUpdated(id);
+  return useMutation({
+    mutationFn: () =>
+      adminApiFetch<SuccessStoryDto>(`/admin/platform/success-stories/${id}/metrics/calculate`, {
+        method: 'POST',
+      }),
+    onSuccess: onDone,
+  });
+}
+
+/** Publica las cifras elegidas del último cálculo. */
+export function useApplySuccessStoryMetrics(id: string) {
+  const onDone = useStoryUpdated(id);
+  return useMutation({
+    mutationFn: (placements: ApplySuccessStoryMetricsInput['placements']) =>
+      adminApiFetch<SuccessStoryDto>(`/admin/platform/success-stories/${id}/metrics/apply`, {
+        method: 'POST',
+        json: { placements },
+      }),
+    onSuccess: onDone,
+  });
+}
+
+/** «Recalcular»: actualiza las cifras calculadas publicadas con los datos de hoy. */
+export function useRecalculateSuccessStoryMetrics(id: string) {
+  const onDone = useStoryUpdated(id);
+  return useMutation({
+    mutationFn: () =>
+      adminApiFetch<SuccessStoryDto & { updated: number }>(
+        `/admin/platform/success-stories/${id}/metrics/recalculate`,
+        { method: 'POST' },
+      ),
+    onSuccess: onDone,
+  });
+}
+
+/** Resultados del caso (visitas, clics, formularios y leads). */
+export function useSuccessStoryStats(id: string, period: SuccessStoryStatsPeriod) {
+  return useQuery({
+    queryKey: [...KEY, id, 'stats', period],
+    queryFn: () =>
+      adminApiFetch<SuccessStoryStatsDto>(
+        `/admin/platform/success-stories/${id}/stats?period=${period}`,
+      ),
+    staleTime: 30_000,
   });
 }
