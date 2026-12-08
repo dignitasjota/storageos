@@ -44,12 +44,14 @@ describe('summarizeThisMonth', () => {
     const r = summarizeThisMonth(
       charges,
       [
-        { method: 'stripe', amount: 120 },
-        { method: 'manual', amount: 80 },
+        { kind: 'paid', method: 'stripe', amount: 120 },
+        { kind: 'paid', method: 'manual', amount: 80 },
       ],
       monthStart,
     );
     expect(r.collected).toBe(200);
+    expect(r.collectedGross).toBe(200);
+    expect(r.refunded).toBe(0);
     expect(r.collectedCount).toBe(2);
     expect(r.inRemittance).toBe(50);
     expect(r.inRemittanceTenants).toBe(1);
@@ -69,6 +71,8 @@ describe('summarizeThisMonth', () => {
     expect(sepa).toEqual({
       method: 'sepa',
       expected: 50,
+      collectedGross: 0,
+      refunded: 0,
       collected: 0,
       inProgress: 50,
       pending: 0,
@@ -78,13 +82,36 @@ describe('summarizeThisMonth', () => {
   it('quita el IVA con la conversión', () => {
     const r = summarizeThisMonth(
       [{ state: 'scheduled', method: 'manual', tenantId: 'a', amount: 121, date: d('2026-12-20') }],
-      [{ method: 'stripe', amount: 121 }],
+      [{ kind: 'paid', method: 'stripe', amount: 121 }],
       monthStart,
       (n) => n / 1.21,
     );
     expect(r.pending).toBe(100);
     expect(r.collected).toBe(100);
     expect(r.expected).toBe(200);
+  });
+
+  it('lo devuelto va aparte: resta del neto pero no de lo esperado', () => {
+    const r = summarizeThisMonth(
+      [{ state: 'scheduled', method: 'sepa', tenantId: 'a', amount: 50, date: d('2026-12-20') }],
+      [
+        { kind: 'paid', method: 'stripe', amount: 100 },
+        // Devolución este mes de un adeudo SEPA cobrado en noviembre.
+        { kind: 'refunded', method: 'sepa', amount: 79 },
+      ],
+      monthStart,
+    );
+    expect(r.collectedGross).toBe(100);
+    expect(r.refunded).toBe(79);
+    expect(r.refundedCount).toBe(1);
+    expect(r.collected).toBe(21);
+    expect(r.collectedCount).toBe(1);
+    expect(r.expected).toBe(150);
+    expect(r.collectedPct).toBeCloseTo((100 / 150) * 100, 1);
+    const sepa = r.byMethod.find((m) => m.method === 'sepa')!;
+    expect(sepa.refunded).toBe(79);
+    expect(sepa.collected).toBe(-79);
+    expect(sepa.expected).toBe(50);
   });
 
   it('sin nada esperado no da porcentaje', () => {

@@ -305,7 +305,10 @@ describe('Métricas y Finanzas del super admin: revisión (e2e)', () => {
     });
     const after = (await http().get('/admin/finance?months=1').set(auth).expect(200)).body;
     expect(after.refundedTotal).toBeCloseTo(before.refundedTotal + 20, 2);
-    expect(after.collectedTotal).toBeCloseTo(before.collectedTotal + 79, 2);
+    // Cobrado único (`platform-cash.ts`): el cobro de este mes suma 79 y la
+    // devolución de un cobro de hace tres meses resta 20 este mes.
+    expect(after.grossTotal).toBeCloseTo(before.grossTotal + 79, 2);
+    expect(after.collectedTotal).toBeCloseTo(before.collectedTotal + 79 - 20, 2);
     expect(after.monthly).toHaveLength(1);
     expect(after.monthly[0].refunded).toBeCloseTo(before.monthly[0].refunded + 20, 2);
     expect(after.monthly[0].month).toMatch(/^[a-z]{3} \d{2}$/);

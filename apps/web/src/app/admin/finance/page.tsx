@@ -37,6 +37,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { grossAndRefundedText } from '@/lib/admin/cash';
 import { useAdminFinance } from '@/lib/admin/hooks';
 import { downloadFinanceCsv, downloadFinancePdf } from '@/lib/admin/metrics-insights-hooks';
 import { formatCount, formatEur, formatEurShort } from '@/lib/format';
@@ -174,6 +175,9 @@ export default function AdminFinancePage() {
           value={formatEur(d.collectedTotal)}
           hint={
             <>
+              <span className="block text-xs text-muted-foreground">
+                {grossAndRefundedText(d.grossTotal, d.refundedTotal)}
+              </span>
               <Delta current={d.collectedTotal} previous={d.previous.collectedTotal} />
               <Delta
                 current={d.collectedTotal}
@@ -217,7 +221,19 @@ export default function AdminFinancePage() {
       </div>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {SOURCES.map((src) => (
-          <Kpi key={src.key} label={src.label} value={formatEur(d.bySource[src.key])} />
+          <Kpi
+            key={src.key}
+            label={`${src.label} (neto)`}
+            value={formatEur(d.bySource[src.key])}
+            hint={
+              <span className="text-xs text-muted-foreground">
+                {grossAndRefundedText(
+                  d.bySourceDetail[src.key].gross,
+                  d.bySourceDetail[src.key].refunded,
+                )}
+              </span>
+            }
+          />
         ))}
       </div>
 
@@ -261,12 +277,10 @@ export default function AdminFinancePage() {
 
       <Card className="min-w-0">
         <CardHeader>
-          <CardTitle className="text-base">
-            Ingresos netos por mes y forma de cobro ({vatText})
-          </CardTitle>
+          <CardTitle className="text-base">Cobrado por mes y forma de cobro ({vatText})</CardTitle>
           <p className="text-xs text-muted-foreground">
-            Cada cobro, en el mes en que se cobró y sin lo devuelto; lo devuelto, en el mes de la
-            devolución.
+            Cada cobro, en el mes en que se cobró; lo devuelto, aparte, en el mes de la devolución.
+            Neto = cobrado − devuelto.
           </p>
         </CardHeader>
         <CardContent>

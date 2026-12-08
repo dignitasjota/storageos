@@ -331,6 +331,8 @@ export class AdminActivityService {
     return {
       mrr: round2(mrr),
       collected7d: collected.net,
+      collectedGross7d: collected.gross,
+      refunded7d: collected.refunded,
       collectedPrev7d: collectedPrev.net,
       mrrPrevMonth: mrrPrev._count._all > 0 ? round2(Number(mrrPrev._sum.mrr ?? 0)) : null,
       newPrevMonthToDate: newPrev,

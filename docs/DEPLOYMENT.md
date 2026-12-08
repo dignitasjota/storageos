@@ -4882,6 +4882,24 @@ Las consultas se lanzan con el usuario propietario de la base de datos (el de `D
 
 **Qué comprobar tras desplegar**: que **Esperado − Cobrado − En curso** de «Este mes» es lo que queda por cobrar en Finanzas → «Caja prevista» más lo que ya venció este mes, y que **Vencido de meses anteriores + lo vencido de este mes** es el total de **Cobros pendientes**. Con un tenant domiciliado en una remesa sin confirmar, que su cuota sale en «En curso» y no en «Pendiente».
 
+## 259. Panel admin: una sola cifra de «cobrado»
+
+**Sin migración, sin variables nuevas ni tareas nuevas**; basta con el API y la web (el worker no cambia).
+
+**Lo que cambia**: «cobrado» (lo que los tenants pagan por la suscripción y los extras) se calculaba de dos formas según la pantalla. Ahora hay una sola definición, en todo el panel: **cobrado = lo cobrado en el periodo por la fecha de cobro**, **devuelto = lo devuelto en el periodo por la fecha de la devolución** y **cobrado neto = cobrado − devuelto**, siempre **sin cuentas exentas** (tampoco el negocio propio). Lo devuelto se enseña en su propia línea («Devuelto: −79,00 €») en el Calendario de cobros, «Hoy» (debajo de «Cobrado 7 días» cuando hay devoluciones), Finanzas (KPI, caja del mes, cada forma de cobro, gráfica, CSV y PDF), Métricas (periodo, gráfica de ingresos y CSV), «Este mes» y el informe mensual.
+
+**Qué cifras se mueven en producción y por qué** (para que no sorprenda):
+
+1. **Calendario de cobros y «Cobrado 7 días» de «Hoy»** bajan si alguna cuenta **exenta** (el negocio propio) tiene pagos: antes contaban; ahora no. Los adeudos SEPA **rechazados al presentar la remesa** ya no restan como «Devuelto» (no llegaron a cobrarse) y salen en el calendario como «Adeudo SEPA rechazado al presentar la remesa» (fallido), no como devueltos.
+2. **Finanzas → Cobrado neto, caja del mes y cada forma de cobro**, **Métricas → Cobrado neto e Ingresos por mes**, **objetivo de cobro** y **«Este mes»**: una devolución resta en el mes en que se hizo, no en el mes del cobro. Un pago de noviembre devuelto en diciembre: noviembre sube (vuelve a contar entero) y diciembre baja. En un mes con devoluciones de cobros antiguos el neto puede ser menor (incluso negativo en una forma de cobro).
+3. **Métricas → Ingresos por mes y periodo** dejan fuera las cuentas exentas (antes las contaban).
+4. **«Este mes»**: «Cobrado» es ahora el bruto del mes (la barra y el porcentaje van sobre él) y debajo sale «Devuelto» y «Cobrado neto»; «Esperado» = cobrado bruto + en curso + pendiente.
+5. La **serie por forma de cobro** de Métricas y los **ingresos del margen** de Finanzas usan la misma regla.
+
+No cambian: el estado de cuenta y la ficha de negocio de cada tenant (totales de toda su vida, iguales con las dos reglas), el análisis de reintentos, la actividad de «Hoy», las comisiones de los comerciales y la exportación para la asesoría (que tiene su propio libro).
+
+**Qué comprobar tras desplegar**: con el mismo periodo, que el «Cobrado neto» del Calendario (`pastDays` hasta el día 1) coincide con la caja del mes de Finanzas, «Este mes» y el mes en curso de Métricas, y que «Devuelto» es la suma de las devoluciones y adeudos devueltos de esos días. Si hay negocio propio con pagos, que no aparece en el Calendario.
+
 ## 260. Casos de éxito en trasteros.pro (PR 1)
 
 > Número reservado tras el §259 de la PR #1090 (abierta al escribir esto). Si se fusiona antes otra con el §260, renumerar.
