@@ -23,6 +23,24 @@ import type {
  * aviso en «Hoy», ficha de cada dirección, desbloquear también en Brevo
  * (simulado: nunca sale a Brevo) y reenviar a otra dirección.
  */
+
+/**
+ * El registro de acciones del panel admin se escribe después de responder (sin
+ * esperar): en una máquina lenta la fila llega un instante más tarde.
+ */
+async function auditOf(db: PrismaAdminService, action: string, contains?: string) {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const row = await db.superAdminAuditLog.findFirst({
+      where: { action },
+      orderBy: { occurredAt: 'desc' },
+    });
+    if (row && (!contains || JSON.stringify(row.changes).includes(contains))) return row;
+    if (Date.now() > deadline) return row;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
 describe('Comunicación: mejoras de Correos enviados (e2e)', () => {
   let app: INestApplication;
   let db: PrismaAdminService;
@@ -168,10 +186,7 @@ describe('Comunicación: mejoras de Correos enviados (e2e)', () => {
     const after = (await http().get('/admin/email-log/health').set(superAuth).expect(200))
       .body as PlatformEmailHealthDto;
     expect(after.alerts.filter((a) => a.metric === 'bounce')).toEqual([]);
-    const audit = await db.superAdminAuditLog.findFirst({
-      where: { action: 'admin.email_health.settings_updated' },
-      orderBy: { occurredAt: 'desc' },
-    });
+    const audit = await auditOf(db, 'admin.email_health.settings_updated');
     expect(audit).not.toBeNull();
   });
 
@@ -257,10 +272,7 @@ describe('Comunicación: mejoras de Correos enviados (e2e)', () => {
     expect(stubBrevoUnblocked).toContain(email);
     expect(await db.emailSuppression.count({ where: { email, tenantId: null } })).toBe(0);
     expect(await db.emailSuppression.count({ where: { email, tenantId: owner.tenantId } })).toBe(1);
-    const audit = await db.superAdminAuditLog.findFirst({
-      where: { action: 'admin.email_address.unblocked' },
-      orderBy: { occurredAt: 'desc' },
-    });
+    const audit = await auditOf(db, 'admin.email_address.unblocked', email);
     expect(JSON.stringify(audit?.changes)).toContain(email);
 
     // Si Brevo falla, el bloqueo nuestro se quita igual y se dice.
