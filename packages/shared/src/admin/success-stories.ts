@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import type { SuccessStoryComputedSnapshotDto } from './success-story-metrics';
 import type { SitemapUrl } from '../web/sitemap-xml';
 
 /**
@@ -50,6 +51,24 @@ export const SUCCESS_STORY_FEATURE_SLUGS = [
 export const SuccessStoryFeatureSlugEnum = z.enum(SUCCESS_STORY_FEATURE_SLUGS);
 export type SuccessStoryFeatureSlug = z.infer<typeof SuccessStoryFeatureSlugEnum>;
 
+/**
+ * Cifras que se calculan con los datos del centro (PR 2): ver
+ * `success-story-metrics.ts` para su definición y cómo se publican.
+ */
+export const SUCCESS_STORY_COMPUTED_KEYS = [
+  'occupancy_now',
+  'occupancy_year_ago',
+  'units',
+  'facilities',
+  'online_bookings_pct',
+  'auto_access_pct',
+  'auto_invoices_month',
+  'on_time_pct',
+  'auto_collection_pct',
+] as const;
+export const SuccessStoryComputedKeyEnum = z.enum(SUCCESS_STORY_COMPUTED_KEYS);
+export type SuccessStoryComputedKey = z.infer<typeof SuccessStoryComputedKeyEnum>;
+
 /** Imágenes por bloque, cifras destacadas y filas de la tabla de tiempos. */
 export const SUCCESS_STORY_MAX_IMAGES = 4;
 export const SUCCESS_STORY_MAX_HIGHLIGHTS = 4;
@@ -81,6 +100,11 @@ export type SuccessStoryImageInput = z.infer<typeof SuccessStoryImageSchema>;
 export const SuccessStoryMetricSchema = z.object({
   value: z.string().trim().min(1).max(24),
   label: z.string().trim().min(1).max(100),
+  /**
+   * Cifra calculada con los datos del centro (fijada con su fecha): «Recalcular»
+   * la actualiza. Sin ella, la escribió el dueño a mano.
+   */
+  source: SuccessStoryComputedKeyEnum.optional(),
 });
 export type SuccessStoryMetricInput = z.infer<typeof SuccessStoryMetricSchema>;
 
@@ -175,6 +199,8 @@ export const UpdateSuccessStorySchema = z.object({
   coverImageKey: ImageKey.nullable().optional(),
   ogImageKey: ImageKey.nullable().optional(),
   isPublished: z.boolean().optional(),
+  /** Franja de la portada de trasteros.pro (uno a la vez; solo si está publicado). */
+  featuredOnHome: z.boolean().optional(),
 });
 export type UpdateSuccessStoryInput = z.infer<typeof UpdateSuccessStorySchema>;
 
@@ -234,6 +260,15 @@ export interface SuccessStoryDto {
   seoDescription: string | null;
   isPublished: boolean;
   publishedAt: string | null;
+  /** Franja de la portada de trasteros.pro (uno a la vez). */
+  featuredOnHome: boolean;
+  /** Centro (tenant) del que salen las cifras calculadas. */
+  tenantId: string | null;
+  tenantName: string | null;
+  /** Último cálculo con los datos del centro (propuestas; no se publica solo). */
+  computedMetrics: SuccessStoryComputedSnapshotDto | null;
+  /** Día de los datos de las cifras calculadas publicadas («datos de diciembre de 2026»). */
+  metricsAsOf: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -263,6 +298,8 @@ export interface PublicSuccessStorySummaryDto {
   coverImageUrl: string | null;
   coverImageAlt: string;
   highlights: SuccessStoryMetricInput[];
+  /** Día de los datos de las cifras calculadas (null si ninguna lo es). */
+  metricsAsOf: string | null;
   publishedAt: string;
   updatedAt: string;
 }
