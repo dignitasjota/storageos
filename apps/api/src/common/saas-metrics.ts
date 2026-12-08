@@ -160,6 +160,26 @@ export function monthIndexLabel(idx: number): string {
   return `${MONTHS_ES[idx % 12]} ${String(Math.floor(idx / 12) % 100).padStart(2, '0')}`;
 }
 
+const MONTHS_LONG_ES = [
+  'enero',
+  'febrero',
+  'marzo',
+  'abril',
+  'mayo',
+  'junio',
+  'julio',
+  'agosto',
+  'septiembre',
+  'octubre',
+  'noviembre',
+  'diciembre',
+];
+
+/** «diciembre de 2026». */
+export function monthIndexLongLabel(idx: number): string {
+  return `${MONTHS_LONG_ES[idx % 12]} de ${Math.floor(idx / 12)}`;
+}
+
 /**
  * El mismo momento del mes, un año antes (p. ej. el 22 de noviembre a las 10:00
  * → el 22 de noviembre del año pasado a las 10:00, sin pasar del fin de mes).
