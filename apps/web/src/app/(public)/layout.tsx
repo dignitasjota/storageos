@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { PublicChrome } from '@/components/public/public-chrome';
 import { PublicIntlProvider } from '@/lib/i18n/public-intl-provider';
 import { fetchPlatformBlogPostsOrNull } from '@/lib/marketing/blog';
+import { fetchSuccessStoriesOrNull } from '@/lib/marketing/success-stories';
 import { fetchPlatformWebsite } from '@/lib/platform-website';
 
 /**
@@ -47,9 +48,10 @@ export default async function PublicLayout({ children }: { children: ReactNode }
   if (isTenantSite(h)) {
     return <main className="flex min-h-screen flex-col">{children}</main>;
   }
-  const [website, posts] = await Promise.all([
+  const [website, posts, stories] = await Promise.all([
     fetchPlatformWebsite(),
     fetchPlatformBlogPostsOrNull(),
+    fetchSuccessStoriesOrNull(),
   ]);
   const chrome = (
     <PublicChrome
@@ -58,6 +60,7 @@ export default async function PublicLayout({ children }: { children: ReactNode }
       // Si el API no responde, el enlace se queda (mejor que quitarlo de todas
       // las páginas durante una caída breve).
       hasBlog={posts === null || posts.length > 0}
+      hasStories={stories === null || stories.length > 0}
       footer={website.footer ?? null}
       analyticsId={website.seo.ga4MeasurementId || null}
       analyticsServerEvents={website.seo.ga4ServerEvents === true}

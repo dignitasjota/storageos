@@ -26,6 +26,7 @@ import {
   Warehouse,
   Wrench,
   type LucideIcon,
+  Trophy,
 } from 'lucide-react';
 
 /**
@@ -93,6 +94,8 @@ export interface SiteMenuLink {
   icon: LucideIcon;
   /** Solo si el formulario de contacto está activo. */
   needsContact?: boolean;
+  /** Solo si hay casos de éxito publicados. */
+  needsStories?: boolean;
 }
 
 /** Página de cada tipo de cliente (`/soluciones/<slug>`). */
@@ -112,6 +115,7 @@ export const SOLUTIONS_MENU: SiteMenuLink[] = [
 /** Desplegable «Recursos». */
 export const RESOURCES_MENU: SiteMenuLink[] = [
   { key: 'blog', href: '/blog', icon: BookOpen },
+  { key: 'successStories', href: '/casos-de-exito', icon: Trophy, needsStories: true },
   { key: 'calculator', href: '/calculadora-rentabilidad-trasteros', icon: Calculator },
   { key: 'demo', href: '/#demo', icon: Presentation },
   { key: 'compliance', href: '/funcionalidades/facturacion-veri-factu', icon: Scale },

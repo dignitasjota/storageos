@@ -73,11 +73,14 @@ function FooterLink({ href, children }: { href: string; children: React.ReactNod
 export function PublicFooter({
   logoUrl,
   hasContact = false,
+  hasStories = false,
   footer,
   analytics = false,
 }: {
   logoUrl: string | null;
   hasContact?: boolean;
+  /** Hay casos de éxito publicados (sin ellos, el enlace llevaría a un 404). */
+  hasStories?: boolean;
   footer?: UpdatePlatformFooterInput | null;
   /** Con analítica, enlace para cambiar el consentimiento de cookies. */
   analytics?: boolean;
@@ -89,7 +92,11 @@ export function PublicFooter({
   const columns = data.columns
     .map((col) => ({
       ...col,
-      links: col.links.filter((l) => hasContact || l.href !== '/#contacto'),
+      links: col.links.filter(
+        (l) =>
+          (hasContact || l.href !== '/#contacto') &&
+          (hasStories || !l.href.startsWith('/casos-de-exito')),
+      ),
     }))
     .filter((col) => col.links.length > 0);
   const socials = FOOTER_SOCIAL_NETWORKS.filter((n) => data.social[n]);
