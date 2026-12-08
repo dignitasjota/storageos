@@ -9,7 +9,11 @@ import { redactSecretPaths } from './secret-paths';
  */
 export type PlatformEvent =
   /** Formulario de contacto, de demo o informe de la calculadora enviado. */
-  | { name: 'generate_lead'; form: 'contact' | 'demo' | 'calculator' | 'blog'; place?: string }
+  | {
+      name: 'generate_lead';
+      form: 'contact' | 'demo' | 'calculator' | 'blog' | 'success_story';
+      place?: string;
+    }
   /** Clic en una llamada a la acción de una entrada del blog de trasteros.pro. */
   | { name: 'blog_cta_click'; postSlug: string; ctaType: string; destination: string }
   /** Cuenta creada (falta verificar el correo). */

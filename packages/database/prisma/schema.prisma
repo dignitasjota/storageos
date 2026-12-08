@@ -9875,6 +9875,51 @@ model PlatformBlogSlugRedirect {
   @@map("platform_blog_slug_redirects")
 }
 
+/// Caso de éxito de la web de TrasterOS (`trasteros.pro/casos-de-exito/<slug>`):
+/// cómo trabaja un centro con TrasterOS, contado por bloques. Global (sin tenant).
+model PlatformSuccessStory {
+  id             String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  slug           String    @unique(map: "platform_success_stories_slug_key")
+  name           String
+  location       String?
+  unitsCount     Int?      @map("units_count")
+  summary        String    @default("")
+  websiteUrl     String?   @map("website_url")
+  /// Imágenes en el bucket público (`platform/success-stories/<id>/…`).
+  logoKey        String?   @map("logo_key")
+  logoAlt        String    @default("") @map("logo_alt")
+  coverImageKey  String?   @map("cover_image_key")
+  coverImageAlt  String    @default("") @map("cover_image_alt")
+  ogImageKey     String?   @map("og_image_key")
+  /// Cifras destacadas: [{ value, label }].
+  highlights     Json      @default("[]")
+  /// Bloques en su orden (ver `SuccessStoryBlockSchema` en shared).
+  blocks         Json      @default("[]")
+  seoTitle       String?   @map("seo_title")
+  seoDescription String?   @map("seo_description")
+  isPublished    Boolean   @default(false) @map("is_published")
+  publishedAt    DateTime? @map("published_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  slugRedirects  PlatformSuccessStorySlugRedirect[]
+
+  @@index([isPublished, publishedAt(sort: Desc)], map: "platform_success_stories_published_idx")
+  @@map("platform_success_stories")
+}
+
+/// Direcciones antiguas de un caso de éxito: responden 308 a la actual. Global.
+model PlatformSuccessStorySlugRedirect {
+  id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  oldSlug   String   @unique(map: "platform_success_story_slug_redirects_old_slug_key") @map("old_slug")
+  targetId  String   @map("target_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  target PlatformSuccessStory @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@index([targetId], map: "platform_success_story_slug_redirects_target_idx")
+  @@map("platform_success_story_slug_redirects")
+}
+
 /// Lead del panel admin: alguien interesado en TrasterOS, desde el primer
 /// contacto hasta que paga o se pierde. Global (sin tenant): solo super admins.
 model PlatformLead {
