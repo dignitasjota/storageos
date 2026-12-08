@@ -300,7 +300,12 @@ export interface AdminBillingCalendarTotalsDto {
   collecting: number;
   /** Vencido sin cobrar: lo mismo que el total de «Cobros pendientes». */
   overdue: number;
-  /** Cobrado en los días pasados, menos lo devuelto en ellos. */
+  /**
+   * Cobrado en los días pasados por la fecha de cobro (aunque luego se
+   * devolviera), sin cuentas exentas: la definición única (`platform-cash.ts`).
+   */
+  collectedGross: number;
+  /** Cobrado neto: collectedGross − refunded. */
   collected: number;
   /** Devuelto (reembolsos, contracargos y adeudos devueltos) en los días pasados. */
   refunded: number;

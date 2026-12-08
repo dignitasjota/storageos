@@ -54,8 +54,12 @@ export interface AdminTrialFunnelDto {
 export interface AdminPeriodTotalsDto {
   signups: number;
   cancellations: number;
-  /** Cobrado neto de suscripciones. */
+  /** Cobrado neto de suscripciones (cobrado − devuelto en el periodo, `platform-cash.ts`). */
   collected: number;
+  /** Cobrado en el periodo por la fecha de cobro. */
+  collectedGross: number;
+  /** Devuelto en el periodo por la fecha de la devolución. */
+  refunded: number;
 }
 
 export interface AdminPeriodComparisonDto {
@@ -242,7 +246,11 @@ export interface AdminMonthlyReportDto {
   cancellations: number;
   trialsEnded: number;
   trialsConverted: number;
+  /** Cobrado neto del mes: collectedGross − refunded (la definición única, `platform-cash.ts`). */
   collected: number;
+  /** Cobrado en el mes por la fecha de cobro. */
+  collectedGross: number;
+  /** Devuelto en el mes por la fecha de la devolución. */
   refunded: number;
   invoiced: number;
   payingTenants: number;

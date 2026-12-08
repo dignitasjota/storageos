@@ -8,12 +8,16 @@ import { useState } from 'react';
 import { AdminError } from '@/components/admin/admin-error';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { refundedText } from '@/lib/admin/cash';
 import { useThisMonth } from '@/lib/admin/metrics-insights-hooks';
 import { formatEur, formatPct, plural } from '@/lib/format';
 
 type Vat = 'with' | 'without';
 
-/** Partes de la barra: cobrado, en curso y pendiente (lo vencido de antes va aparte). */
+/**
+ * Partes de la barra: cobrado (bruto), en curso y pendiente (lo vencido de antes
+ * va aparte). Suman lo esperado.
+ */
 const SEGMENTS = [
   { key: 'collected', label: 'Cobrado', className: 'bg-primary' },
   { key: 'inProgress', label: 'En curso', className: 'bg-primary/45' },
@@ -24,6 +28,14 @@ const SEGMENTS = [
  * «Este mes» en la portada de Métricas: lo que toca cobrar a los tenants en el
  * mes natural en curso, lo cobrado, lo que está en curso y lo pendiente, con lo
  * vencido de meses anteriores aparte y el desglose por forma de cobro.
+ *
+ * Regla de la cuenta (la misma «cobrado» de todo el panel, `platform-cash.ts`):
+ *   esperado     = cobrado bruto + en curso + pendiente
+ *   cobrado neto = cobrado bruto − devuelto este mes
+ * Lo devuelto va en su propia línea y no resta de lo esperado: puede ser de un
+ * cobro de otro mes, y si la cuota vuelve a deberse aparece como pendiente.
+ * Cuadra con «Cobros pendientes» (vencido) y con el Calendario de cobros y la
+ * caja del mes de Finanzas (cobrado, devuelto y neto).
  */
 export function ThisMonthCard() {
   const [vat, setVat] = useState<Vat>('with');
@@ -84,8 +96,8 @@ export function ThisMonthCard() {
 
 function ThisMonthBody({ d }: { d: AdminThisMonthDto }) {
   const inProgress = d.inRemittance + d.charging;
-  const values = { collected: d.collected, inProgress, pending: d.pending };
-  const methods = d.byMethod.filter((m) => m.expected > 0);
+  const values = { collected: d.collectedGross, inProgress, pending: d.pending };
+  const methods = d.byMethod.filter((m) => m.expected > 0 || m.refunded > 0);
 
   return (
     <div className="space-y-4">
@@ -93,7 +105,7 @@ function ThisMonthBody({ d }: { d: AdminThisMonthDto }) {
         <Figure label="Esperado" value={formatEur(d.expected)} strong />
         <Figure
           label="Cobrado"
-          value={formatEur(d.collected)}
+          value={formatEur(d.collectedGross)}
           hint={plural(d.collectedCount, 'pago', 'pagos')}
         />
         <Figure
@@ -133,7 +145,7 @@ function ThisMonthBody({ d }: { d: AdminThisMonthDto }) {
               : `${formatPct(d.collectedPct, 0)} cobrado`}
           </span>
           <span className="tabular-nums text-muted-foreground">
-            {formatEur(d.collected)} de {formatEur(d.expected)}
+            {formatEur(d.collectedGross)} de {formatEur(d.expected)}
           </span>
         </div>
         <Meter values={values} total={d.expected} label="Cobrado frente a lo esperado" />
@@ -145,6 +157,19 @@ function ThisMonthBody({ d }: { d: AdminThisMonthDto }) {
             </li>
           ))}
         </ul>
+        <p className="text-sm tabular-nums">
+          <span className={d.refunded > 0 ? 'text-red-700 dark:text-red-400' : ''}>
+            {refundedText(d.refunded)}
+          </span>
+          {d.refundedCount > 0 ? (
+            <span className="text-muted-foreground">
+              {' '}
+              ({plural(d.refundedCount, 'devolución', 'devoluciones')})
+            </span>
+          ) : null}
+          <span className="text-muted-foreground"> · </span>
+          <span className="font-medium">Cobrado neto: {formatEur(d.collected)}</span>
+        </p>
       </div>
 
       {methods.length > 0 ? (
@@ -158,12 +183,16 @@ function ThisMonthBody({ d }: { d: AdminThisMonthDto }) {
                     {ADMIN_CHARGE_METHOD_LABELS[m.method]}
                   </span>
                   <span className="text-sm tabular-nums">
-                    {formatEur(m.collected)}{' '}
+                    {formatEur(m.collectedGross)}{' '}
                     <span className="text-muted-foreground">de {formatEur(m.expected)}</span>
                   </span>
                 </div>
                 <Meter
-                  values={{ collected: m.collected, inProgress: m.inProgress, pending: m.pending }}
+                  values={{
+                    collected: m.collectedGross,
+                    inProgress: m.inProgress,
+                    pending: m.pending,
+                  }}
                   total={m.expected}
                   label={`${ADMIN_CHARGE_METHOD_LABELS[m.method]}: cobrado frente a lo esperado`}
                   thin
@@ -176,6 +205,7 @@ function ThisMonthBody({ d }: { d: AdminThisMonthDto }) {
                     m.pending > 0 || m.inProgress === 0
                       ? `Pendiente ${formatEur(m.pending)}`
                       : null,
+                    m.refunded > 0 ? refundedText(m.refunded) : null,
                   ]
                     .filter(Boolean)
                     .join(' · ')}

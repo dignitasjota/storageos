@@ -31,6 +31,8 @@ interface ThisMonth {
   month: string;
   vatIncluded: boolean;
   expected: number;
+  collectedGross: number;
+  refunded: number;
   collected: number;
   collectedCount: number;
   inRemittance: number;
@@ -275,10 +277,12 @@ describe('Admin: este mes (e2e)', () => {
     );
 
     // Identidades.
+    // Esperado = cobrado bruto + en curso + pendiente (lo devuelto va aparte).
     expect(after.expected).toBeCloseTo(
-      after.collected + after.inRemittance + after.charging + after.pending,
+      after.collectedGross + after.inRemittance + after.charging + after.pending,
       2,
     );
+    expect(after.collected).toBeCloseTo(after.collectedGross - after.refunded, 2);
     expect(round2(after.byMethod.reduce((s, m) => s + m.expected, 0))).toBeCloseTo(
       after.expected,
       2,

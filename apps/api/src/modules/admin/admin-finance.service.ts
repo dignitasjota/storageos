@@ -1,19 +1,18 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { summarizePlatformCash } from '@storageos/shared';
 
 import { aiCostOfRows } from '../../common/ai-pricing';
 import { currentMonth } from '../../common/format';
 import { platformInvoiceNetAggregate } from '../../common/platform-invoice-net';
 import {
   chargedWithoutVat,
-  COLLECTED_PAYMENT_STATUSES,
   currentMrrByTenant,
-  financeSource,
   listPriceWithoutVat,
+  loadPlatformCash,
   madridMonthIndex,
   monthIndexLabel,
   monthIndexStart,
-  netPaid,
   OWN_KEY_AI_FEATURES,
   sameInstantLastYear,
 } from '../../common/saas-metrics';
@@ -21,7 +20,6 @@ import { platformPricing } from '../billing-saas/platform-pricing';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import type { Env } from '../../config/env.schema';
-import type { Prisma } from '@storageos/database';
 import type {
   AdminFinanceAiDto,
   AdminFinanceMonthDto,
@@ -35,19 +33,11 @@ const round2 = (n: number): number => Math.round(n * 100) / 100;
 /** Cobros sin factura y facturas sin cobro que se listan uno a uno. */
 const RECONCILIATION_LIST_LIMIT = 200;
 
-/** Devoluciones hechas en `[from, to)`: por su fecha (las antiguas sin fecha, por la del cobro). */
-function refundedBetweenWhere(from: Date, to?: Date): Prisma.TenantSubscriptionPaymentWhereInput {
-  const range = to ? { gte: from, lt: to } : { gte: from };
-  return {
-    refundedAmount: { gt: 0 },
-    OR: [{ refundedAt: range }, { refundedAt: null, paidAt: range }],
-  };
-}
-
 /**
- * Dashboard financiero del SaaS (cross-tenant): ingresos reales cobrados por
- * forma de cobro (Stripe, remesas SEPA, Redsys y lo apuntado a mano), netos de
- * reembolsos y contracargos perdidos, serie mensual, lo devuelto en cada mes y
+ * Dashboard financiero del SaaS (cross-tenant): lo cobrado por forma de cobro
+ * (Stripe, remesas SEPA, Redsys y lo apuntado a mano) con la definición única de
+ * la plataforma (`loadPlatformCash`: cada cobro por su fecha, cada devolución
+ * por la suya, sin cuentas exentas), serie mensual, lo devuelto en cada mes y
  * los cobros sin factura y facturas sin cobro. Lo cobrado, devuelto y facturado
  * va CON IVA; el MRR de los extras y la IA, SIN IVA. Meses en hora de España.
  */
@@ -201,62 +191,29 @@ export class AdminFinanceService {
     const v = (n: number) => (vatIncluded ? n : chargedWithoutVat(n, pricing));
     const invoiceSum = (agg: { _sum: { total: unknown; baseAmount: unknown } }) =>
       Number((vatIncluded ? agg._sum.total : agg._sum.baseAmount) ?? 0);
-    const [lastYearPayments, lastYearRefunds, lastYearInvoices] = await Promise.all([
-      this.admin.tenantSubscriptionPayment.findMany({
-        where: {
-          status: { in: [...COLLECTED_PAYMENT_STATUSES] },
-          paidAt: { gte: fromLastYear, lt: toLastYear },
-        },
-        select: { amount: true, refundedAmount: true },
-      }),
-      this.admin.tenantSubscriptionPayment.aggregate({
-        where: refundedBetweenWhere(fromLastYear, toLastYear),
-        _sum: { refundedAmount: true },
-      }),
-      platformInvoiceNetAggregate(this.admin, {
-        issuedAt: { gte: fromLastYear, lt: toLastYear },
-      }),
-    ]);
+    // Lo cobrado y lo devuelto, con la definición única de la plataforma
+    // (`loadPlatformCash`): cada cobro en su fecha, cada devolución en la suya.
     const [
-      payments,
-      refunds,
+      cash,
+      prevCash,
+      lastYearCash,
       invoiceAgg,
-      prevPayments,
-      prevRefunds,
       prevInvoices,
+      lastYearInvoices,
       reconciliation,
       ai,
     ] = await Promise.all([
-      this.admin.tenantSubscriptionPayment.findMany({
-        where: { status: { in: [...COLLECTED_PAYMENT_STATUSES] }, paidAt: { gte: from } },
-        select: {
-          paidAt: true,
-          amount: true,
-          refundedAmount: true,
-          disputedAt: true,
-          provider: true,
-        },
-      }),
-      this.admin.tenantSubscriptionPayment.findMany({
-        where: refundedBetweenWhere(from),
-        select: { refundedAmount: true, refundedAt: true, paidAt: true },
-      }),
+      loadPlatformCash(this.admin, from),
+      loadPlatformCash(this.admin, fromPrev, from),
+      loadPlatformCash(this.admin, fromLastYear, toLastYear),
       // Facturado neto con la regla común (la de «Facturas emitidas»): la
       // sustituida cuenta en su fecha, su sustitutiva solo la diferencia y los
       // abonos restan.
       platformInvoiceNetAggregate(this.admin, { issuedAt: { gte: from } }),
-      this.admin.tenantSubscriptionPayment.findMany({
-        where: {
-          status: { in: [...COLLECTED_PAYMENT_STATUSES] },
-          paidAt: { gte: fromPrev, lt: from },
-        },
-        select: { amount: true, refundedAmount: true },
-      }),
-      this.admin.tenantSubscriptionPayment.aggregate({
-        where: refundedBetweenWhere(fromPrev, from),
-        _sum: { refundedAmount: true },
-      }),
       platformInvoiceNetAggregate(this.admin, { issuedAt: { gte: fromPrev, lt: from } }),
+      platformInvoiceNetAggregate(this.admin, {
+        issuedAt: { gte: fromLastYear, lt: toLastYear },
+      }),
       this.reconciliation(from),
       this.aiOverview([...paying.keys()]),
     ]);
@@ -276,55 +233,57 @@ export class AdminFinanceService {
     }
 
     const byProviderMap = new Map<string, { total: number; count: number }>();
-    const bySource = emptySources();
     let disputedTotal = 0;
-    for (const p of payments) {
-      if (!p.paidAt) continue;
-      const amount = v(netPaid(p));
-      if (p.disputedAt) disputedTotal += amount;
-      const source = financeSource(p.provider);
-      bySource[source] += amount;
-      const bucket = monthMap.get(madridMonthIndex(p.paidAt));
-      if (bucket) bucket[source] += amount;
-      const slice = byProviderMap.get(p.provider) ?? { total: 0, count: 0 };
-      slice.total += amount;
-      slice.count += 1;
-      byProviderMap.set(p.provider, slice);
+    for (const m of cash) {
+      const amount = v(m.amount);
+      const idx = madridMonthIndex(m.at);
+      const slice = byProviderMap.get(m.provider) ?? { total: 0, count: 0 };
+      if (m.kind === 'paid') {
+        if (m.disputed) disputedTotal += v(m.remaining);
+        const bucket = monthMap.get(idx);
+        if (bucket) bucket[m.method] += amount;
+        slice.total += amount;
+        slice.count += 1;
+      } else {
+        if (refundMap.has(idx)) refundMap.set(idx, refundMap.get(idx)! + amount);
+        slice.total -= amount;
+      }
+      byProviderMap.set(m.provider, slice);
     }
-    let refundedTotal = 0;
-    for (const r of refunds) {
-      const at = r.refundedAt ?? r.paidAt;
-      if (!at) continue;
-      const refunded = v(Number(r.refundedAmount));
-      refundedTotal += refunded;
-      const idx = madridMonthIndex(at);
-      if (refundMap.has(idx)) refundMap.set(idx, refundMap.get(idx)! + refunded);
-    }
+    const summary = summarizePlatformCash(cash, v);
+    const prev = summarizePlatformCash(prevCash, v);
+    const lastYear = summarizePlatformCash(lastYearCash, v);
 
-    const monthly: AdminFinanceMonthDto[] = [...monthMap.entries()].map(([idx, b]) => ({
-      month: monthIndexLabel(idx),
-      stripe: round2(b.stripe),
-      sepa: round2(b.sepa),
-      redsys: round2(b.redsys),
-      manual: round2(b.manual),
-      total: round2(b.stripe + b.sepa + b.redsys + b.manual),
-      refunded: round2(refundMap.get(idx) ?? 0),
-    }));
-    const collected = bySource.stripe + bySource.sepa + bySource.redsys + bySource.manual;
+    const monthly: AdminFinanceMonthDto[] = [...monthMap.entries()].map(([idx, b]) => {
+      const gross = b.stripe + b.sepa + b.redsys + b.manual;
+      const refunded = refundMap.get(idx) ?? 0;
+      return {
+        month: monthIndexLabel(idx),
+        stripe: round2(b.stripe),
+        sepa: round2(b.sepa),
+        redsys: round2(b.redsys),
+        manual: round2(b.manual),
+        gross: round2(gross),
+        refunded: round2(refunded),
+        total: round2(gross - refunded),
+      };
+    });
     let addonsMrr = 0;
     for (const p of paying.values()) addonsMrr += p.addons;
 
     return {
       currency: 'EUR',
-      collectedTotal: round2(collected),
-      refundedTotal: round2(refundedTotal),
+      collectedTotal: summary.net,
+      grossTotal: summary.gross,
+      refundedTotal: summary.refunded,
       disputedTotal: round2(disputedTotal),
       bySource: {
-        stripe: round2(bySource.stripe),
-        sepa: round2(bySource.sepa),
-        redsys: round2(bySource.redsys),
-        manual: round2(bySource.manual),
+        stripe: summary.byMethod.stripe.net,
+        sepa: summary.byMethod.sepa.net,
+        redsys: summary.byMethod.redsys.net,
+        manual: summary.byMethod.manual.net,
       },
+      bySourceDetail: summary.byMethod,
       addonsMrr: round2(addonsMrr),
       invoicedTotal: round2(invoiceSum(invoiceAgg)),
       reconciliation,
@@ -333,13 +292,13 @@ export class AdminFinanceService {
         .sort((a, b) => b.total - a.total),
       monthly,
       previous: {
-        collectedTotal: round2(prevPayments.reduce((sum, p) => sum + v(netPaid(p)), 0)),
-        refundedTotal: round2(v(Number(prevRefunds._sum.refundedAmount ?? 0))),
+        collectedTotal: prev.net,
+        refundedTotal: prev.refunded,
         invoicedTotal: round2(invoiceSum(prevInvoices)),
       },
       lastYear: {
-        collectedTotal: round2(lastYearPayments.reduce((sum, p) => sum + v(netPaid(p)), 0)),
-        refundedTotal: round2(v(Number(lastYearRefunds._sum.refundedAmount ?? 0))),
+        collectedTotal: lastYear.net,
+        refundedTotal: lastYear.refunded,
         invoicedTotal: round2(invoiceSum(lastYearInvoices)),
       },
       vatIncluded,

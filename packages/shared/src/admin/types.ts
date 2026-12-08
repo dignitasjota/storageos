@@ -15,18 +15,10 @@ import type {
   AdminReconciliationInvoiceDto,
   AdminReconciliationPaymentDto,
 } from './metrics-insights';
+import type { PlatformCashTotalsDto } from './platform-cash';
 import type { PlatformNewsOptOutDto } from './platform-news';
 import type { ScheduledPlanChangeDto } from './price-changes';
 import type { SaasCancelRequestDto } from './saas-cancel-request';
-import type {
-  SepaMandateBands,
-  SepaMandateTierStatusDto,
-  SepaTiersCatalogDto,
-} from './sepa-mandate-tiers';
-import type { SupportTicketWatcherDto } from './support';
-import type { EmailDnsRecordDto } from '../email-domains';
-import type { TenantFeature } from '../features';
-import type { MessageAttachmentDto } from '../messages';
 import type {
   ApprovalAction,
   PlatformCouponDiscountTypeValue,
@@ -42,6 +34,15 @@ import type {
   UpdatePlatformSeoInput,
   PlatformHomeTextsInput,
 } from './schemas';
+import type {
+  SepaMandateBands,
+  SepaMandateTierStatusDto,
+  SepaTiersCatalogDto,
+} from './sepa-mandate-tiers';
+import type { SupportTicketWatcherDto } from './support';
+import type { EmailDnsRecordDto } from '../email-domains';
+import type { TenantFeature } from '../features';
+import type { MessageAttachmentDto } from '../messages';
 
 export interface SuperAdminDto {
   id: string;
@@ -692,7 +693,12 @@ export interface AdminMetricsGrowthMonthDto {
 /** Un mes de la serie de ingresos SaaS cobrados (lo que cobramos a los tenants). */
 export interface AdminMetricsRevenueMonthDto {
   label: string;
+  /** Cobrado neto del mes: collectedGross − refunded (la definición única, `platform-cash.ts`). */
   collected: number;
+  /** Cobrado en el mes por la fecha de cobro. */
+  collectedGross: number;
+  /** Devuelto en el mes por la fecha de la devolución. */
+  refunded: number;
 }
 
 /** Desglose del cambio de MRR de un mes (todos en la divisa del SaaS, EUR). */
@@ -2326,24 +2332,31 @@ export interface AdminFinanceMonthDto {
   redsys: number;
   /** Efectivo, transferencia, PayPal y otros apuntados a mano. */
   manual: number;
-  /** Neto de los cobros del mes (cobrado − lo devuelto de esos cobros), con IVA. */
-  total: number;
+  /** Cobrado en el mes (por la fecha de cobro), con IVA: stripe + sepa + redsys + manual. */
+  gross: number;
   /** Devuelto en el mes (por la fecha de la devolución), con IVA. */
   refunded: number;
+  /** Neto del mes: gross − refunded. */
+  total: number;
 }
 export interface AdminFinanceOverviewDto {
   currency: string;
   /**
-   * Cobrado neto en el periodo, con IVA: lo cobrado en esos meses menos lo que
-   * se ha devuelto de esos cobros.
+   * Cobrado neto en el periodo, con IVA: lo cobrado en esos meses (por la fecha
+   * de cobro) menos lo devuelto en ellos (por la fecha de la devolución), sin
+   * cuentas exentas. La definición única (`platform-cash.ts`).
    */
   collectedTotal: number;
+  /** Cobrado en el periodo por la fecha de cobro, aunque luego se devolviera. */
+  grossTotal: number;
   /** Devuelto en el periodo (por la fecha de la devolución), con IVA. */
   refundedTotal: number;
   /** Importe de cobros con un contracargo abierto (aún no devuelto). */
   disputedTotal: number;
-  /** Neto por forma de cobro. */
+  /** Neto por forma de cobro (la devolución resta de la forma con la que se cobró). */
   bySource: Record<AdminFinanceSource, number>;
+  /** Cobrado, devuelto y neto por forma de cobro. */
+  bySourceDetail: Record<AdminFinanceSource, PlatformCashTotalsDto>;
   /** MRR actual de los extras de los tenants que pagan, sin IVA. */
   addonsMrr: number;
   /** Facturado neto con IVA (sin las sustituidas; los abonos restan). */
@@ -3137,8 +3150,15 @@ export interface AdminProposeAddonResultDto {
 export interface AdminTodayKpisDto {
   /** Lo que aportan al mes los tenants activos de pago (plan + extras, sin IVA si va +IVA). */
   mrr: number;
-  /** Cobrado en los últimos 7 días. */
+  /**
+   * Cobrado neto en los últimos 7 días (cobrado − devuelto en ellos, sin
+   * cuentas exentas): la definición única (`platform-cash.ts`).
+   */
   collected7d: number;
+  /** Cobrado en los últimos 7 días, por la fecha de cobro. */
+  collectedGross7d: number;
+  /** Devuelto en los últimos 7 días. */
+  refunded7d: number;
   /** Cobrado en los 7 días anteriores. */
   collectedPrev7d: number;
   /** MRR guardado del mes pasado (null sin histórico). */

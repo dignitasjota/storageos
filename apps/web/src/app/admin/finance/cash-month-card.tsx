@@ -3,6 +3,7 @@
 import { Loader2 } from 'lucide-react';
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { grossAndRefundedText } from '@/lib/admin/cash';
 import { useCashMonth } from '@/lib/admin/metrics-insights-hooks';
 import { formatEur, formatPct } from '@/lib/format';
 
@@ -15,8 +16,8 @@ export function CashMonthCard() {
       <CardHeader className="pb-2">
         <CardTitle className="text-base">Caja prevista {d ? `de ${d.label}` : 'del mes'}</CardTitle>
         <p className="text-xs text-muted-foreground">
-          Lo cobrado este mes (neto) más los cargos que vencen antes de que acabe, con IVA. El
-          objetivo se pone en Métricas → Objetivos.
+          Lo cobrado este mes menos lo devuelto este mes (neto), más los cargos que vencen antes de
+          que acabe, con IVA. El objetivo se pone en Métricas → Objetivos.
         </p>
       </CardHeader>
       <CardContent>
@@ -27,7 +28,11 @@ export function CashMonthCard() {
         ) : (
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <Figure label="Cobrado" value={formatEur(d.collected)} />
+              <Figure
+                label="Cobrado neto"
+                value={formatEur(d.collected)}
+                hint={grossAndRefundedText(d.collectedGross, d.refunded)}
+              />
               <Figure label="Queda por cobrar" value={formatEur(d.expectedRest)} />
               <Figure label="Previsto al cierre" value={formatEur(d.projected)} />
               <Figure
@@ -80,7 +85,17 @@ export function CashMonthCard() {
   );
 }
 
-function Figure({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
+function Figure({
+  label,
+  value,
+  warn,
+  hint,
+}: {
+  label: string;
+  value: string;
+  warn?: boolean;
+  hint?: string;
+}) {
   return (
     <div className="min-w-0 rounded-lg border p-3">
       <p className="text-xs text-muted-foreground">{label}</p>
@@ -89,6 +104,7 @@ function Figure({ label, value, warn }: { label: string; value: string; warn?: b
       >
         {value}
       </p>
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }

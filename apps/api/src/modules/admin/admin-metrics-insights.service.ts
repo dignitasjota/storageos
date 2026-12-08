@@ -24,14 +24,13 @@ import {
 import {
   churnDate,
   churnedBetween,
-  COLLECTED_PAYMENT_STATUSES,
   currentMrrByTenant,
   dateMonthIndex,
-  financeSource,
   isChurnedStatus,
   listPriceWithoutVat,
   loadMrrContext,
   loadPayerLifecycles,
+  loadPlatformCash,
   madridMonthIndex,
   monthIndexDate,
   monthIndexKey,
@@ -39,7 +38,6 @@ import {
   monthIndexStart,
   mrrFor,
   MRR_SUBSCRIPTION_SELECT,
-  netPaid,
   tenantMetricsState,
   type TenantMetricsState,
 } from '../../common/saas-metrics';
@@ -302,25 +300,19 @@ export class AdminMetricsInsightsService {
     };
 
     if (kind === 'source') {
-      const payments = await this.admin.tenantSubscriptionPayment.findMany({
-        where: {
-          status: { in: [...COLLECTED_PAYMENT_STATUSES] },
-          paidAt: { gte: monthIndexStart(firstIdx) },
-          tenant: { billingExempt: false },
-        },
-        select: { paidAt: true, amount: true, refundedAmount: true, provider: true },
-      });
+      // Cobrado neto con la definición única: cada cobro en su mes y cada
+      // devolución en el suyo, restando de la forma con la que se cobró.
+      const movements = await loadPlatformCash(this.admin, monthIndexStart(firstIdx));
       const map = new Map<string, Map<number, number>>();
       for (const s of Object.keys(SOURCE_LABELS)) map.set(s, new Map());
-      for (const p of payments) {
-        if (!p.paidAt) continue;
-        add(map, financeSource(p.provider), madridMonthIndex(p.paidAt), netPaid(p));
+      for (const m of movements) {
+        add(map, m.method, madridMonthIndex(m.at), m.kind === 'paid' ? m.amount : -m.amount);
       }
       return {
         ...base,
         basis: 'collected',
         series: toSeries(map, (k) => SOURCE_LABELS[k as keyof typeof SOURCE_LABELS] ?? k),
-        note: 'Cobrado neto (con IVA), por el mes en que se cobró.',
+        note: 'Cobrado neto (con IVA): cada cobro en el mes en que se cobró y cada devolución en el mes en que se devolvió.',
       };
     }
 
