@@ -8,6 +8,7 @@ import {
   HELP_TOPIC_ID_RE,
   HelpTopicContentSchema,
   TenantFeatures,
+  helpStepParts,
   searchHelpTopics,
   toEmbedVideoUrl,
   type AdminHelpTopicDto,
@@ -16,6 +17,7 @@ import {
   type HelpTopicGroup,
   type TenantFeature,
 } from '@storageos/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDown,
   ArrowUp,
@@ -40,6 +42,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -154,14 +157,36 @@ function move<T>(list: T[], index: number, dir: -1 | 1): T[] {
   return next;
 }
 
-const FIELD_LABELS: Record<string, string> = {
-  group: 'Grupo',
-  title: 'Título',
-  summary: 'Resumen',
-  steps: 'Pasos',
-  links: 'Enlaces',
-  keywords: 'Palabras clave',
-};
+/** Etiqueta del orden de una guía en la lista. */
+function orderLabel(position: number): string {
+  return `Orden ${position}`;
+}
+
+/** Texto de un paso con su formato (`**negrita**`, `[texto](/pantalla)`), para la vista previa. */
+function StepPreview({ step }: { step: string }) {
+  return (
+    <>
+      {helpStepParts(step).map((p, i) =>
+        p.kind === 'bold' ? (
+          <strong key={i}>{p.text}</strong>
+        ) : p.kind === 'link' ? (
+          <span key={i} className="text-primary underline">
+            {p.text}
+          </span>
+        ) : (
+          <span key={i}>{p.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+/** Posiciones estrictamente crecientes (si hay empates, las separa de una en una). */
+function distinctPositions(list: AdminHelpTopicDto[]): number[] {
+  const out: number[] = [];
+  for (const t of list) out.push(Math.max(t.position, (out[out.length - 1] ?? -1) + 1));
+  return out;
+}
 
 export default function AdminHelpTopicsPage() {
   const topics = useAdminHelpTopics();
@@ -182,6 +207,30 @@ export default function AdminHelpTopicsPage() {
       toast.success(topic.hidden ? 'La guía vuelve a verse.' : 'Guía oculta para los tenants.');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo guardar.');
+    }
+  }
+
+  /** Sube o baja una guía un puesto dentro de su grupo (cambia el orden de la vecina). */
+  async function moveTopic(topic: AdminHelpTopicDto, dir: -1 | 1) {
+    const group = all.filter((t) => t.group === topic.group);
+    const index = group.findIndex((t) => t.id === topic.id);
+    const target = index + dir;
+    if (index === -1 || target < 0 || target >= group.length) return;
+    const positions = distinctPositions(group);
+    const order = [...group];
+    [order[index], order[target]] = [
+      order[target] as AdminHelpTopicDto,
+      order[index] as AdminHelpTopicDto,
+    ];
+    try {
+      for (const [i, t] of order.entries()) {
+        const position = positions[i] as number;
+        if (position !== t.position) {
+          await update.mutateAsync({ id: t.id, input: { position } });
+        }
+      }
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo cambiar el orden.');
     }
   }
 
@@ -244,7 +293,7 @@ export default function AdminHelpTopicsPage() {
       ) : shown.length === 0 ? (
         <Card>
           <CardContent className="py-10 text-center text-sm text-muted-foreground">
-            Ninguna guía coincide con la búsqueda.
+            {all.length === 0 ? 'Todavía no hay guías.' : 'Ninguna guía coincide con la búsqueda.'}
           </CardContent>
         </Card>
       ) : (
@@ -261,9 +310,13 @@ export default function AdminHelpTopicsPage() {
                       topic={topic}
                       canEdit={canEdit}
                       busy={update.isPending || reset.isPending}
+                      canReorder={canEdit && search.trim() === ''}
+                      isFirst={all.find((t) => t.group === group)?.id === topic.id}
+                      isLast={[...all].reverse().find((t) => t.group === group)?.id === topic.id}
                       onEdit={() => setEditing(topic)}
                       onToggleHidden={() => void toggleHidden(topic)}
                       onReset={() => void onReset(topic)}
+                      onMove={(dir) => void moveTopic(topic, dir)}
                     />
                   ))}
               </CardContent>
@@ -287,31 +340,49 @@ function TopicRow({
   topic,
   canEdit,
   busy,
+  canReorder,
+  isFirst,
+  isLast,
   onEdit,
   onToggleHidden,
   onReset,
+  onMove,
 }: {
   topic: AdminHelpTopicDto;
   canEdit: boolean;
   busy: boolean;
+  canReorder: boolean;
+  isFirst: boolean;
+  isLast: boolean;
   onEdit: () => void;
   onToggleHidden: () => void;
   onReset: () => void;
+  onMove: (dir: -1 | 1) => void;
 }) {
   const custom = topic.source === 'custom';
-  const changed = topic.edited || !!topic.imageKey || !!topic.videoUrl || topic.hidden;
+  const changed =
+    topic.edited || !!topic.imageKey || !!topic.videoUrl || topic.hidden || topic.positionChanged;
   return (
     <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium">{topic.title}</span>
           <code className="text-xs text-muted-foreground">#{topic.id}</code>
+          <span className="text-xs text-muted-foreground">{orderLabel(topic.position)}</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
           <Badge variant="outline" className="text-[10px] font-normal">
             {custom ? 'Creada en el panel' : 'De la aplicación'}
           </Badge>
           {topic.edited && <Badge className="text-[10px] font-normal">Texto cambiado</Badge>}
+          {topic.originalChanged && (
+            <Badge
+              variant="outline"
+              className="border-amber-400 text-[10px] font-normal text-amber-700 dark:text-amber-300"
+            >
+              La aplicación ha corregido el original
+            </Badge>
+          )}
           {topic.hidden && (
             <Badge variant="secondary" className="text-[10px] font-normal">
               Oculta
@@ -338,13 +409,37 @@ function TopicRow({
             </Badge>
           )}
         </div>
-        {topic.updatedAt && (
+        {topic.updatedAt && (changed || custom) && (
           <p className="text-xs text-muted-foreground">
             Cambiada el {formatDateTime(topic.updatedAt)}
           </p>
         )}
       </div>
       <div className="flex shrink-0 items-center gap-1">
+        {canReorder && (
+          <>
+            <Button
+              variant="ghost"
+              size="icon"
+              disabled={busy || isFirst}
+              aria-label="Subir la guía"
+              title="Subir"
+              onClick={() => onMove(-1)}
+            >
+              <ArrowUp className="size-4" aria-hidden />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              disabled={busy || isLast}
+              aria-label="Bajar la guía"
+              title="Bajar"
+              onClick={() => onMove(1)}
+            >
+              <ArrowDown className="size-4" aria-hidden />
+            </Button>
+          </>
+        )}
         <Button
           variant="ghost"
           size="icon"
@@ -401,10 +496,15 @@ function TopicDialog({
   onClose: () => void;
 }) {
   const canEdit = useIsSuperadmin();
+  const qc = useQueryClient();
   const create = useCreateHelpTopic();
   const update = useUpdateHelpTopic();
   const upload = useUploadHelpImage();
+  const ask = useConfirm();
   const [form, setForm] = useState<FormState>(() => formFrom(initial, nextPosition));
+  const [baseline] = useState<FormState>(() => formFrom(initial, nextPosition));
+  const [showPreview, setShowPreview] = useState(false);
+  const dirty = JSON.stringify(form) !== JSON.stringify(baseline);
   const isNew = !initial;
   const custom = !initial || initial.source === 'custom';
   const saving = create.isPending || update.isPending;
@@ -432,13 +532,25 @@ function TopicDialog({
     }
   }
 
+  /** Cierra el diálogo; con cambios sin guardar pide confirmación (Escape o un clic fuera no los pierden en silencio). */
+  async function requestClose() {
+    if (dirty && canEdit) {
+      const ok = await ask({
+        title: '¿Descartar los cambios?',
+        description: 'Lo que has escrito en esta guía se perderá.',
+        confirmLabel: 'Descartar',
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    onClose();
+  }
+
   async function onSave() {
     const content = contentOf(form);
     const parsed = HelpTopicContentSchema.safeParse(content);
     if (!parsed.success) {
-      const issue = parsed.error.issues[0];
-      const field = FIELD_LABELS[String(issue?.path[0] ?? '')] ?? 'Revisa los datos';
-      toast.error(issue ? `${field}: ${issue.message}` : 'Revisa los datos.');
+      toast.error(parsed.error.issues[0]?.message ?? 'Revisa los datos.');
       return;
     }
     if (!videoValid) {
@@ -467,21 +579,40 @@ function TopicDialog({
         });
         toast.success('Guía creada.');
       } else {
+        if (!dirty) {
+          toast.info('No hay cambios que guardar.');
+          onClose();
+          return;
+        }
+        // Solo se manda lo que ha cambiado: guardar sin tocar nada no deja huella.
+        const base = formFrom(initial, nextPosition);
+        const contentChanged = JSON.stringify(contentOf(form)) !== JSON.stringify(contentOf(base));
         const keepOriginal = initial.original && sameAsOriginal(parsed.data, initial.original);
+        const videoUrl = form.videoUrl.trim() || null;
         await update.mutateAsync({
           id: initial.id,
           input: {
-            content: keepOriginal ? null : parsed.data,
-            imageKey: form.imageKey,
-            videoUrl: form.videoUrl.trim() || null,
-            position,
-            ...(custom ? { published: form.published } : {}),
+            expectedUpdatedAt: initial.updatedAt,
+            ...(contentChanged ? { content: keepOriginal ? null : parsed.data } : {}),
+            ...(form.imageKey !== base.imageKey ? { imageKey: form.imageKey } : {}),
+            ...(videoUrl !== (base.videoUrl.trim() || null) ? { videoUrl } : {}),
+            ...(position !== (base.position.trim() === '' ? null : Number(base.position))
+              ? { position }
+              : {}),
+            ...(custom && form.published !== base.published ? { published: form.published } : {}),
           },
         });
         toast.success('Guía guardada.');
       }
       onClose();
     } catch (err) {
+      if (err instanceof ApiError && err.body.code === 'help_topic_changed') {
+        // Otra persona la cambió mientras tanto: se recarga la lista y se cierra.
+        toast.error(err.body.message);
+        void qc.invalidateQueries({ queryKey: ['admin', 'help-topics'] });
+        onClose();
+        return;
+      }
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo guardar.');
     }
   }
@@ -489,12 +620,15 @@ function TopicDialog({
   const disabled = !canEdit;
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && void requestClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
             {isNew ? 'Nueva guía' : canEdit ? 'Editar guía' : 'Guía (solo lectura)'}
           </DialogTitle>
+          <DialogDescription>
+            Los tenants verán esta guía en «Cómo funciona» de su panel.
+          </DialogDescription>
         </DialogHeader>
         <fieldset disabled={disabled} className="space-y-4">
           {!custom && (
@@ -502,6 +636,47 @@ function TopicDialog({
               Esta guía viene con la aplicación. Si cambias el texto, los tenants verán el tuyo;
               «Restaurar la original» lo deshace.
             </p>
+          )}
+          {initial?.originalChanged && initial.original && (
+            <div className="space-y-2 rounded-md border border-amber-400 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+              <p>
+                La aplicación ha corregido el texto de esta guía desde que lo cambiaste. Los tenants
+                siguen viendo el tuyo.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  setForm((f) => ({
+                    ...formFrom({ ...initial, ...initial.original! }, nextPosition),
+                    position: f.position,
+                    imageKey: f.imageKey,
+                    imageUrl: f.imageUrl,
+                    videoUrl: f.videoUrl,
+                    published: f.published,
+                  }))
+                }
+              >
+                Cargar el texto actual de la aplicación
+              </Button>
+            </div>
+          )}
+          {!custom && initial?.original && initial.edited && (
+            <details className="rounded-md border px-3 py-2 text-xs">
+              <summary className="cursor-pointer font-medium">Ver el texto original</summary>
+              <div className="mt-2 space-y-1 text-muted-foreground">
+                <p className="font-medium text-foreground">{initial.original.title}</p>
+                <p>{initial.original.summary}</p>
+                <ol className="list-decimal space-y-0.5 pl-5">
+                  {initial.original.steps.map((st, i) => (
+                    <li key={i}>
+                      <StepPreview step={st} />
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </details>
           )}
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
@@ -557,6 +732,10 @@ function TopicDialog({
 
           <div className="space-y-2">
             <Label>Pasos</Label>
+            <p className="text-xs text-muted-foreground">
+              Admiten <code>**negrita**</code> y enlaces a pantallas del panel con{' '}
+              <code>[texto](/pantalla)</code>.
+            </p>
             {form.steps.map((step, i) => (
               <div key={i} className="flex items-start gap-2">
                 <span className="mt-2 w-5 text-right text-sm text-muted-foreground">{i + 1}.</span>
@@ -786,7 +965,9 @@ function TopicDialog({
                 onChange={(e) => set('position', e.target.value)}
                 className="text-base sm:text-sm"
               />
-              <p className="text-xs text-muted-foreground">Más bajo, más arriba.</p>
+              <p className="text-xs text-muted-foreground">
+                Más bajo, más arriba. También puedes moverla con las flechas de la lista.
+              </p>
             </div>
             {custom && (
               <label className="flex items-center gap-2 self-center text-sm">
@@ -799,8 +980,51 @@ function TopicDialog({
             )}
           </div>
         </fieldset>
+        <div className="space-y-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setShowPreview((v) => !v)}
+            aria-expanded={showPreview}
+          >
+            {showPreview ? 'Ocultar la vista previa' : 'Ver cómo la verá el tenant'}
+          </Button>
+          {showPreview && (
+            <div className="space-y-2 rounded-md border p-3 text-sm">
+              <p className="font-semibold">{form.title || 'Sin título'}</p>
+              <p className="text-muted-foreground">{form.summary}</p>
+              <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
+                {form.steps
+                  .filter((st) => st.trim())
+                  .map((st, i) => (
+                    <li key={i}>
+                      <StepPreview step={st} />
+                    </li>
+                  ))}
+              </ol>
+              {form.imageUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={form.imageUrl}
+                  alt=""
+                  className="max-h-48 rounded-md border object-contain"
+                />
+              )}
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-primary">
+                {form.links
+                  .filter((l) => l.label.trim())
+                  .map((l, i) => (
+                    <span key={i} className="underline">
+                      {l.label}
+                    </span>
+                  ))}
+              </div>
+            </div>
+          )}
+        </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={() => void requestClose()}>
             {canEdit ? 'Cancelar' : 'Cerrar'}
           </Button>
           {canEdit && (

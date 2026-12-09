@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { TenantFeatures, type TenantFeature } from '../features';
 import { toEmbedVideoUrl } from '../web/embeds';
 
+import { isPanelRoute } from './panel-routes';
+import { helpStepParts } from './steps';
 import { HELP_TOPIC_GROUPS, type HelpTopic } from './topics';
 
 /** Id de una guía (ancla `/help#id`): minúsculas, números y guiones. */
@@ -17,22 +19,51 @@ export const HELP_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
 export const HELP_IMAGE_PREFIX = 'platform/help/';
 
 export const HelpTopicLinkSchema = z.object({
-  label: z.string().trim().min(1).max(60),
+  label: z
+    .string()
+    .trim()
+    .min(1, 'Cada enlace necesita un texto')
+    .max(60, 'El texto de un enlace no puede pasar de 60 caracteres'),
   href: z
     .string()
     .trim()
-    .max(300)
-    .regex(HELP_TOPIC_LINK_RE, 'Solo enlaces a pantallas del panel (empiezan por «/»)'),
+    .max(300, 'La dirección de un enlace es demasiado larga')
+    .regex(HELP_TOPIC_LINK_RE, 'Solo enlaces a pantallas del panel (empiezan por «/»)')
+    .refine(isPanelRoute, 'Esa pantalla no existe en el panel'),
 });
 
+/** Un paso: el texto admite `**negrita**` y `[texto](/pantalla)`. */
+const HelpTopicStepSchema = z
+  .string()
+  .trim()
+  .min(1, 'Un paso no puede estar vacío')
+  .max(400, 'Un paso no puede pasar de 400 caracteres')
+  .refine(
+    (step) => helpStepParts(step).every((p) => p.kind !== 'link' || isPanelRoute(p.href)),
+    'Un enlace dentro de un paso lleva a una pantalla que no existe',
+  );
+
 export const HelpTopicContentSchema = z.object({
-  group: z.enum(HELP_TOPIC_GROUPS),
-  title: z.string().trim().min(3).max(120),
-  summary: z.string().trim().min(3).max(300),
-  steps: z.array(z.string().trim().min(1).max(400)).min(1).max(12),
-  links: z.array(HelpTopicLinkSchema).max(8),
-  keywords: z.string().trim().max(300).nullish(),
-  feature: z.enum(TenantFeatures).nullish(),
+  group: z.enum(HELP_TOPIC_GROUPS, { errorMap: () => ({ message: 'Elige un grupo' }) }),
+  title: z
+    .string()
+    .trim()
+    .min(3, 'El título necesita al menos 3 caracteres')
+    .max(120, 'El título no puede pasar de 120 caracteres'),
+  summary: z
+    .string()
+    .trim()
+    .min(3, 'El resumen necesita al menos 3 caracteres')
+    .max(300, 'El resumen no puede pasar de 300 caracteres'),
+  steps: z
+    .array(HelpTopicStepSchema)
+    .min(1, 'Añade al menos un paso')
+    .max(12, 'Una guía admite hasta 12 pasos'),
+  links: z.array(HelpTopicLinkSchema).max(8, 'Una guía admite hasta 8 enlaces'),
+  keywords: z.string().trim().max(300, 'Las palabras clave no pueden pasar de 300').nullish(),
+  feature: z
+    .enum(TenantFeatures, { errorMap: () => ({ message: 'Función del plan no válida' }) })
+    .nullish(),
 });
 export type HelpTopicContentInput = z.infer<typeof HelpTopicContentSchema>;
 
@@ -55,9 +86,9 @@ export const CreateHelpTopicSchema = z.object({
   id: z
     .string()
     .trim()
-    .min(2)
-    .max(60)
-    .regex(HELP_TOPIC_ID_RE, 'Solo minúsculas, números y guiones'),
+    .min(2, 'El identificador necesita al menos 2 caracteres')
+    .max(60, 'El identificador no puede pasar de 60 caracteres')
+    .regex(HELP_TOPIC_ID_RE, 'El identificador solo admite minúsculas, números y guiones'),
   content: HelpTopicContentSchema,
   imageKey: ImageKeySchema,
   videoUrl: VideoUrlSchema,
@@ -71,6 +102,12 @@ export type CreateHelpTopicInput = z.infer<typeof CreateHelpTopicSchema>;
  * `content: null` vuelve a su texto original.
  */
 export const UpdateHelpTopicSchema = z.object({
+  /**
+   * `updatedAt` de la guía cuando se abrió el formulario (`null` si aún no
+   * tenía cambios guardados). Si otra persona la ha cambiado desde entonces,
+   * el API responde 409 en vez de pisar su trabajo.
+   */
+  expectedUpdatedAt: z.string().max(40).nullable().optional(),
   content: HelpTopicContentSchema.nullable().optional(),
   imageKey: ImageKeySchema,
   videoUrl: VideoUrlSchema,
@@ -79,6 +116,9 @@ export const UpdateHelpTopicSchema = z.object({
   hidden: z.boolean().optional(),
 });
 export type UpdateHelpTopicInput = z.infer<typeof UpdateHelpTopicSchema>;
+
+/** Imagen ya subida cuya validez se comprueba antes de guardar la guía. */
+export const ConfirmHelpImageSchema = z.object({ key: z.string().max(300) });
 
 export const RequestHelpImageUploadSchema = z.object({
   mimeType: z.enum(HELP_IMAGE_MIME_TYPES),
@@ -108,6 +148,10 @@ export type AdminHelpTopicDto = HelpTopicDto & {
   updatedAt: string | null;
   /** La guía tal como viene en el código (null en las creadas). */
   original: HelpTopic | null;
+  /** El orden se ha fijado desde el panel (no es el del código). */
+  positionChanged: boolean;
+  /** El código ha corregido la guía después de que se editara su texto en el panel. */
+  originalChanged: boolean;
 };
 
 export interface HelpImageUploadDto {

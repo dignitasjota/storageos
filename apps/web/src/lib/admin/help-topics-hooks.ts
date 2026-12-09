@@ -50,7 +50,10 @@ export function useResetHelpTopic() {
   });
 }
 
-/** Sube una imagen al bucket público y devuelve su clave (aún sin guardar en la guía). */
+/**
+ * Sube una imagen al bucket público, comprueba que es de verdad una imagen y
+ * devuelve su clave (aún sin guardar en la guía).
+ */
 export function useUploadHelpImage() {
   return useMutation({
     mutationFn: async (file: File) => {
@@ -64,6 +67,11 @@ export function useUploadHelpImage() {
         body: file,
       });
       if (!put.ok) throw new Error('No se pudo subir la imagen');
+      // Si no es una imagen válida, el API la borra y lo dice aquí, no al guardar.
+      await adminApiFetch<void>('/admin/help-topics/image-confirm', {
+        method: 'POST',
+        json: { key: up.key },
+      });
       return up.key;
     },
   });

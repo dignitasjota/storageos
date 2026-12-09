@@ -9310,6 +9310,8 @@ model PlatformHelpTopic {
   published Boolean  @default(true)
   /// Oculta una guía del código.
   hidden    Boolean  @default(false)
+  /// Huella de la guía del código al guardar el texto propio (avisa si el código la corrige después).
+  originalHash String? @map("original_hash")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 

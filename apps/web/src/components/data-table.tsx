@@ -41,6 +41,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { useHelpTopics } from '@/lib/help/hooks';
 
 interface DataTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[];
@@ -464,11 +465,18 @@ function EmptyBlock({
     <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
       <p className="max-w-md text-sm text-muted-foreground">{text}</p>
       {action}
-      {guide && (
-        <Link href={`/help#${guide}`} className="text-sm text-primary hover:underline">
-          Cómo funciona
-        </Link>
-      )}
+      {guide && <GuideLink guide={guide} />}
     </div>
+  );
+}
+
+/** Enlace a la guía de la lista; no sale si el super admin la ha ocultado. */
+function GuideLink({ guide }: { guide: string }) {
+  const { loadedIds } = useHelpTopics();
+  if (loadedIds && !loadedIds.has(guide)) return null;
+  return (
+    <Link href={`/help#${guide}`} className="text-sm text-primary hover:underline">
+      Cómo funciona
+    </Link>
   );
 }

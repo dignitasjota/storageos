@@ -13,6 +13,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
+  ConfirmHelpImageSchema,
   CreateHelpTopicSchema,
   HELP_TOPIC_ID_RE,
   RequestHelpImageUploadSchema,
@@ -38,6 +39,7 @@ import type { Request } from 'express';
 
 class CreateHelpTopicDto extends createZodDto(CreateHelpTopicSchema) {}
 class UpdateHelpTopicDto extends createZodDto(UpdateHelpTopicSchema) {}
+class ConfirmHelpImageDto extends createZodDto(ConfirmHelpImageSchema) {}
 class RequestHelpImageUploadDto extends createZodDto(RequestHelpImageUploadSchema) {}
 
 function parseTopicId(topicId: string): string {
@@ -80,6 +82,14 @@ export class AdminHelpTopicsController {
     return this.service.requestImageUpload(body.mimeType);
   }
 
+  /** Comprueba la imagen recién subida antes de guardarla en una guía. */
+  @RequireSuperadmin()
+  @Post('image-confirm')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async confirmImage(@Body() body: ConfirmHelpImageDto): Promise<void> {
+    await this.service.confirmImage(body.key);
+  }
+
   @RequireSuperadmin()
   @Post()
   async create(
@@ -100,8 +110,14 @@ export class AdminHelpTopicsController {
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
     @Req() req: Request,
   ): Promise<AdminHelpTopicDto> {
-    const topic = await this.service.update(parseTopicId(topicId), body);
-    await this.record(admin, req, 'admin.help_topic.updated', topic.id, Object.keys(body));
+    const { topic, changed } = await this.service.update(parseTopicId(topicId), body);
+    // Sin cambios reales no queda rastro; con ellos, qué campos y si se ocultó o publicó.
+    if (changed.length > 0) {
+      await this.record(admin, req, 'admin.help_topic.updated', topic.id, changed, {
+        ...(changed.includes('hidden') ? { hidden: topic.hidden } : {}),
+        ...(changed.includes('published') ? { published: topic.published } : {}),
+      });
+    }
     return topic;
   }
 
@@ -114,8 +130,9 @@ export class AdminHelpTopicsController {
     @Req() req: Request,
   ): Promise<void> {
     const id = parseTopicId(topicId);
-    await this.service.remove(id);
-    await this.record(admin, req, 'admin.help_topic.reset', id, []);
+    const kind = await this.service.remove(id);
+    if (kind === 'deleted') await this.record(admin, req, 'admin.help_topic.deleted', id, []);
+    else if (kind === 'reset') await this.record(admin, req, 'admin.help_topic.reset', id, []);
   }
 
   private record(
@@ -124,12 +141,13 @@ export class AdminHelpTopicsController {
     action: string,
     topicId: string,
     fields: string[],
+    extra: Record<string, unknown> = {},
   ): Promise<void> {
     return this.audit.record({
       superAdminId: admin.sub,
       action,
       targetType: 'PlatformHelpTopic',
-      changes: { topicId, ...(fields.length > 0 ? { fields } : {}) },
+      changes: { topicId, ...(fields.length > 0 ? { fields } : {}), ...extra },
       ipAddress: req.ip ?? null,
       userAgent: req.header('user-agent') ?? null,
     });
