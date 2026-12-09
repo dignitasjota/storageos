@@ -119,10 +119,13 @@ export function SegmentBuilder({
   onChange,
   commercial,
   onCount,
+  payingOnly = false,
 }: {
   value: AnnouncementSegment;
   onChange: (s: AnnouncementSegment) => void;
   commercial: boolean;
+  /** Solo cuentas que pagan (las encuestas). */
+  payingOnly?: boolean;
   /** El recuento al día (null mientras no se sabe o si falla). */
   onCount?: (p: AnnouncementPreviewDto | null) => void;
 }) {
@@ -158,7 +161,7 @@ export function SegmentBuilder({
     const t = setTimeout(() => setDebounced(cleanSegment(value)), 400);
     return () => clearTimeout(t);
   }, [value]);
-  const preview = useAnnouncementPreview(debounced, commercial);
+  const preview = useAnnouncementPreview(debounced, commercial, true, payingOnly);
   const stale = JSON.stringify(debounced) !== JSON.stringify(cleanSegment(value));
   useEffect(() => {
     onCount?.(preview.isError || stale || !preview.data ? null : preview.data);
@@ -287,8 +290,10 @@ export function SegmentBuilder({
                 onChange={(e) => set({ includeExempt: e.target.checked || undefined })}
               />
               <span>
-                Incluir las cuentas exentas (por defecto solo reciben avisos de servicio, no lo
-                comercial). La cuenta de demostración nunca lo recibe.
+                {payingOnly
+                  ? 'Incluir las cuentas exentas (por defecto no entran: la encuesta mide a quien paga).'
+                  : 'Incluir las cuentas exentas (por defecto solo reciben avisos de servicio, no lo comercial).'}{' '}
+                La cuenta de demostración nunca lo recibe.
               </span>
             </label>
           )}
@@ -484,6 +489,7 @@ export function SegmentBuilder({
         onOpenChange={setShowAudience}
         segment={debounced}
         commercial={commercial}
+        payingOnly={payingOnly}
       />
 
       {!selection && (

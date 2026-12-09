@@ -50,6 +50,8 @@ export function todayFingerprintOf(kind: TodaySnoozeKind, item: object): TodayFi
       return { lastLoginAt: str(i.lastLoginAt) };
     case 'email_health':
       return { ratePct: num(i.ratePct) };
+    case 'nps':
+      return { score: num(i.score), respondedAt: str(i.respondedAt) };
     default:
       return null;
   }
@@ -110,6 +112,12 @@ export function todayReappearReason(
       // Entró después de apartarlo y lo ha vuelto a dejar.
       return time(current.lastLoginAt) > time(old.lastLoginAt)
         ? 'Volvió a entrar y lo ha vuelto a dejar'
+        : null;
+    case 'nps':
+      // Vuelve si la nota baja o si el propietario ha vuelto a contestar.
+      return num(current.score) < num(old.score) ||
+        time(current.respondedAt) > time(old.respondedAt)
+        ? 'Ha cambiado su respuesta'
         : null;
     case 'email_health': {
       // Vuelve si la tasa ha subido la mitad o más desde que se apartó.

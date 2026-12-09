@@ -197,6 +197,8 @@ export type SendPlatformAnnouncementInput = z.infer<typeof SendPlatformAnnouncem
 export const AnnouncementPreviewSchema = z.object({
   segment: AnnouncementSegmentSchema,
   commercial: z.boolean().default(false),
+  /** Solo cuentas que pagan (las encuestas): las pruebas terminadas sin pagar quedan fuera. */
+  payingOnly: z.boolean().optional(),
 });
 export type AnnouncementPreviewInput = z.infer<typeof AnnouncementPreviewSchema>;
 
@@ -747,6 +749,7 @@ export type CreateNpsSurveyInput = z.infer<typeof CreateNpsSurveySchema>;
 
 export const SubmitNpsResponseSchema = z.object({
   score: z.number().int().min(0).max(10),
+  /** Sin comentario = se conserva el que había; vacío = se borra. */
   comment: z.string().trim().max(2000).optional(),
 });
 export type SubmitNpsResponseInput = z.infer<typeof SubmitNpsResponseSchema>;
@@ -765,6 +768,8 @@ export interface NpsSurveyDto {
   promoters: number;
   passives: number;
   detractors: number;
+  /** Destinatarios cuyo correo aún no se ha encolado (un envío cortado: se puede reanudar). */
+  pendingToSend: number;
   createdAt: string;
 }
 
@@ -788,6 +793,8 @@ export interface PublicNpsSurveyDto {
   tenantName: string;
   answered: boolean;
   score: number | null;
+  /** Su comentario anterior (al cambiar la nota no se pierde). */
+  comment: string | null;
   closed: boolean;
 }
 

@@ -12,22 +12,27 @@ import {
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import {
+  AnnouncementSegmentSchema,
   CreateNpsSurveySchema,
   SubmitNpsResponseSchema,
+  type AnnouncementPreviewDto,
   type NpsSurveyDetailDto,
   type NpsSurveyDto,
   type PublicNpsSurveyDto,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
+import { z } from 'zod';
 
 import { Public } from '../../common/decorators/public.decorator';
 
+import { AdminAudit } from './admin-audit.decorator';
 import { AdminGuard } from './admin.guard';
 import { type AuthenticatedSuperAdmin, CurrentSuperAdmin } from './current-super-admin.decorator';
 import { PlatformNpsService } from './platform-nps.service';
 import { RequireSuperadmin } from './require-superadmin.decorator';
 
 class CreateNpsSurveyDto extends createZodDto(CreateNpsSurveySchema) {}
+class NpsPreviewDto extends createZodDto(z.object({ segment: AnnouncementSegmentSchema })) {}
 class SubmitNpsDto extends createZodDto(SubmitNpsResponseSchema) {}
 
 /** Encuestas de satisfacción a los tenants (escribir: rol superadmin). */
@@ -42,8 +47,16 @@ export class PlatformNpsAdminController {
     return this.nps.list();
   }
 
+  /** A cuántos correos llegaría (sin enviar), con lo que se queda fuera y por qué. */
+  @Post('preview')
+  @HttpCode(HttpStatus.OK)
+  preview(@Body() body: NpsPreviewDto): Promise<AnnouncementPreviewDto> {
+    return this.nps.preview(body.segment);
+  }
+
   @Post()
   @RequireSuperadmin()
+  @AdminAudit('admin.nps.created', 'nps_survey', { values: true })
   create(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
     @Body() body: CreateNpsSurveyDto,
@@ -58,6 +71,7 @@ export class PlatformNpsAdminController {
 
   @Post(':id/send')
   @RequireSuperadmin()
+  @AdminAudit('admin.nps.sent', 'nps_survey', { result: true })
   @HttpCode(HttpStatus.OK)
   send(@Param('id', new ParseUUIDPipe()) id: string): Promise<NpsSurveyDto> {
     return this.nps.send(id);
@@ -65,6 +79,7 @@ export class PlatformNpsAdminController {
 
   @Post(':id/close')
   @RequireSuperadmin()
+  @AdminAudit('admin.nps.closed', 'nps_survey')
   @HttpCode(HttpStatus.OK)
   close(@Param('id', new ParseUUIDPipe()) id: string): Promise<NpsSurveyDto> {
     return this.nps.close(id);
@@ -72,6 +87,7 @@ export class PlatformNpsAdminController {
 
   @Delete(':id')
   @RequireSuperadmin()
+  @AdminAudit('admin.nps.deleted', 'nps_survey')
   @HttpCode(HttpStatus.NO_CONTENT)
   async remove(@Param('id', new ParseUUIDPipe()) id: string): Promise<void> {
     await this.nps.remove(id);
