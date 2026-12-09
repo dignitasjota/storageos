@@ -170,3 +170,48 @@ export interface HelpTopicContent {
   keywords: string | null;
   feature: TenantFeature | null;
 }
+
+/** Qué no ha encontrado el tenant en las guías. */
+export const HELP_MISS_KINDS = ['search', 'route', 'assistant'] as const;
+export type HelpMissKind = (typeof HELP_MISS_KINDS)[number];
+
+export const HELP_MISS_LABELS: Record<HelpMissKind, string> = {
+  search: 'Búsqueda en «Cómo funciona»',
+  route: 'Pantalla sin guía',
+  assistant: 'Pregunta al asistente',
+};
+
+/**
+ * Texto de una búsqueda sin resultado, tal como se guarda: sin direcciones de
+ * correo ni números largos (datos personales) y recortado. `null` si no queda
+ * nada que valga la pena guardar.
+ */
+export function cleanHelpMissQuery(text: string): string | null {
+  const cleaned = text
+    .replace(/[^\s@]+@[^\s@]+/g, ' ')
+    .replace(/\d{5,}/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  return cleaned.length >= 2 ? cleaned : null;
+}
+
+export const ReportHelpMissSchema = z.object({
+  kind: z.enum(HELP_MISS_KINDS),
+  /** Lo buscado o la ruta de la pantalla (`/maintenance`). */
+  query: z.string().max(200),
+  /** `true` si quien lo envía pide expresamente que se escriba la guía. */
+  requested: z.boolean().optional(),
+});
+export type ReportHelpMissInput = z.infer<typeof ReportHelpMissSchema>;
+
+export interface AdminHelpMissDto {
+  id: string;
+  kind: HelpMissKind;
+  query: string;
+  count: number;
+  requestedCount: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  resolvedAt: string | null;
+}

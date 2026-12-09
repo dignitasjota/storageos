@@ -3833,6 +3833,12 @@ Las guías del código (`HELP_TOPICS`, ahora en `@storageos/shared`) son la base
 - `AdminHelpTopicDto` gana `positionChanged` (el orden se fijó en el panel) y `originalChanged` (el código ha corregido la guía después de editar su texto; se guarda `platform_help_topics.original_hash`).
 - Vídeo: Vimeo no listado (`vimeo.com/123/abc`), `youtube.com/live/…` y canales de Vimeo; el tenant recibe el reproductor sin cookies (`youtube-nocookie`, `dnt=1`).
 - Limpieza: el cron `help-topics.orphan-images` (worker, 04:40) borra las imágenes de `platform/help/` con más de 24 h que ninguna guía usa.
+
+**Mejoras de guías (2026-12-09)**
+
+- `POST /help-topics/misses` `{kind: 'search'|'route'|'assistant', query, requested?}` (cualquier usuario del panel) → 204 siempre: apunta una búsqueda sin resultado o una pantalla sin guía. Sin tenant ni usuario; las búsquedas pierden correos y números de 5 cifras o más (`cleanHelpMissQuery`) y las rutas, ids y parámetros (`/contracts/*`). 400 si `kind` no vale.
+- `GET /admin/help-topics/misses` (super admin, también soporte) → `AdminHelpMissDto[]` (máx. 200: las que más piden, después las más repetidas); `POST /admin/help-topics/misses/:id/resolve` y `DELETE /admin/help-topics/misses/:id` (superadmin) → 204; 404 `help_miss_not_found`. Una atendida vuelve a salir si se repite.
+- Asistente IA: herramienta de lectura `search_help` (abierta a todos los roles) que busca en las guías visibles (con las ediciones del super admin) y devuelve pasos y enlace `/help#<id>`; sin resultados apunta la pregunta como «asistente».
 - El buscador (`searchHelpTopics`) casa por principio de palabra (con plurales y sin asteriscos: «iva» ya no encuentra «activa», «meses» encuentra «mes», «veri\*factu» = «verifactu») y no exige palabras vacías.
 - Las pantallas del botón «?» salen de `ROUTE_GUIDES` (shared) y una prueba exige guía para cada pantalla del panel y que toda guía citada exista.
 - Web: `/help?q=` guarda la búsqueda en la dirección; `/assistant?q=` deja la pregunta escrita en el asistente (sin enviarla).

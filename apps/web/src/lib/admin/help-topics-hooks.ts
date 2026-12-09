@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { adminApiFetch } from './api';
 
 import type {
+  AdminHelpMissDto,
   AdminHelpTopicDto,
   CreateHelpTopicInput,
   HelpImageUploadDto,
@@ -74,5 +75,27 @@ export function useUploadHelpImage() {
       });
       return up.key;
     },
+  });
+}
+
+const missesKey = ['admin', 'help-misses'] as const;
+
+/** Lo que los tenants buscan en las guías y no encuentran. */
+export function useAdminHelpMisses() {
+  return useQuery({
+    queryKey: missesKey,
+    queryFn: () => adminApiFetch<AdminHelpMissDto[]>('/admin/help-topics/misses'),
+  });
+}
+
+/** Da por atendida una búsqueda (`resolve`) o la borra (`remove`). */
+export function useHelpMissAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'resolve' | 'remove' }) =>
+      action === 'resolve'
+        ? adminApiFetch<void>(`/admin/help-topics/misses/${id}/resolve`, { method: 'POST' })
+        : adminApiFetch<void>(`/admin/help-topics/misses/${id}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: missesKey }),
   });
 }

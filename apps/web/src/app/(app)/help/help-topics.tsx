@@ -2,6 +2,7 @@
 
 import {
   FEATURE_LABELS,
+  HELP_EXEMPT_ROUTES,
   HELP_TOPIC_GROUPS,
   helpSearchWords,
   helpStepParts,
@@ -20,7 +21,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { useFeatures, useHasFeature, useHasPermission, useMe } from '@/lib/auth/hooks';
-import { useHelpTopics } from '@/lib/help/hooks';
+import { useHelpTopics, useReportHelpMiss } from '@/lib/help/hooks';
 import { PLANS_HREF, useRouteAccess } from '@/lib/navigation/route-access';
 
 /**
@@ -107,6 +108,40 @@ export function HelpTopics() {
   ];
   useScrollToHash(!isLoading, allTopics.map((t) => t.id).join(','));
   const question = search.trim();
+  const report = useReportHelpMiss();
+  const searchParams = useSearchParams();
+  const from = searchParams.get('from');
+  const [requested, setRequested] = useState(false);
+  const noResults = !isLoading && allTopics.length > 0 && topics.length === 0 && !!question;
+
+  // Una búsqueda sin resultado se apunta una vez (cuando se deja de escribir).
+  const reported = useRef(new Set<string>());
+  useEffect(() => {
+    if (!noResults || reported.current.has(question)) return;
+    const timer = window.setTimeout(() => {
+      reported.current.add(question);
+      report.mutate({ kind: 'search', query: question });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noResults, question]);
+
+  // Llega desde el «?» de una pantalla sin guía.
+  const fromPath = from && /^\/[a-zA-Z0-9/_-]{0,100}$/.test(from) ? from : null;
+  const missingGuide =
+    fromPath !== null &&
+    !isLoading &&
+    !HELP_EXEMPT_ROUTES.some(
+      (r) =>
+        fromPath === r.replace(/\/\[id\]$/, '') ||
+        fromPath.startsWith(`${r.replace(/\/\[id\]$/, '')}/`),
+    );
+  useEffect(() => {
+    if (!missingGuide || !fromPath || reported.current.has(`route:${fromPath}`)) return;
+    reported.current.add(`route:${fromPath}`);
+    report.mutate({ kind: 'route', query: fromPath });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [missingGuide, fromPath]);
 
   return (
     <div className="space-y-6">
@@ -121,6 +156,28 @@ export function HelpTopics() {
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
+      {missingGuide && fromPath && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/40 px-3 py-2 text-sm"
+        >
+          <span>Esta pantalla todavía no tiene guía. Busca arriba lo que quieres hacer</span>
+          {requested ? (
+            <span className="text-muted-foreground">Gracias, lo hemos apuntado.</span>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setRequested(true);
+                report.mutate({ kind: 'route', query: fromPath, requested: true });
+              }}
+            >
+              Pedir una guía de esta pantalla
+            </Button>
+          )}
+        </div>
+      )}
       {isFallback && (
         <p
           role="status"

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { helpStepPlainText, searchHelpTopics } from '@storageos/shared';
 
 import { customerScopeWhere } from '../../common/customer-scope';
 import { invoiceFacilityWhere } from '../../common/facility-scope';
@@ -18,6 +19,8 @@ import {
   zonedMonthStart,
 } from '../analytics/business-metrics';
 import { PrismaService } from '../database/prisma.service';
+import { HelpMissesService } from '../help-topics/help-misses.service';
+import { HelpTopicsService } from '../help-topics/help-topics.service';
 
 import { ACTION_PERMISSIONS, AiActionsService } from './ai-actions.service';
 import { AiBusinessTools } from './ai-business-tools';
@@ -61,6 +64,20 @@ const TOOL_PERMISSIONS: Record<string, Permission> = {
   propose_customer_message: ACTION_PERMISSIONS.customer_message,
   propose_customer_note: ACTION_PERMISSIONS.customer_note,
   propose_customer_followup: ACTION_PERMISSIONS.customer_followup,
+};
+
+/** Las guías de «Cómo funciona» son para todo el equipo: no piden permiso. */
+const SEARCH_HELP_TOOL: AiToolDef = {
+  name: 'search_help',
+  description:
+    'Busca en las guías de «Cómo funciona» de TrasterOS (cómo se hace algo en la aplicación: alquilar, cobrar, impagos, domiciliación, facturas, accesos, web…). Devuelve las guías que casan, con sus pasos y su enlace. Úsala para dudas de USO de la aplicación, no para datos del negocio.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      query: { type: 'string', description: 'Qué quiere hacer o saber, en pocas palabras' },
+    },
+    required: ['query'],
+  },
 };
 
 /** Herramienta de propuesta → tipo de acción. */
@@ -134,8 +151,36 @@ export class AiToolsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly actions: AiActionsService,
+    private readonly help: HelpTopicsService,
+    private readonly helpMisses: HelpMissesService,
   ) {
     this.business = new AiBusinessTools(prisma);
+  }
+
+  /**
+   * Guías que casan con la duda (hasta 3). Si no hay ninguna, se apunta la
+   * búsqueda para que el super admin vea qué guía falta.
+   */
+  private async searchHelp(input: Record<string, unknown>): Promise<unknown> {
+    const query = typeof input.query === 'string' ? input.query.slice(0, 200) : '';
+    const found = searchHelpTopics(await this.help.listForTenant(), query).slice(0, 3);
+    if (found.length === 0) {
+      await this.helpMisses.record({ kind: 'assistant', query });
+      return {
+        guides: [],
+        note: 'No hay ninguna guía sobre eso. Responde con lo que sepas del producto y, si no estás seguro, sugiere abrir un ticket en Soporte (/support).',
+      };
+    }
+    return {
+      guides: found.map((t) => ({
+        title: t.title,
+        url: `/help#${t.id}`,
+        summary: t.summary,
+        steps: t.steps.map(helpStepPlainText),
+        links: t.links,
+        requiresPlanFeature: t.feature ?? null,
+      })),
+    };
   }
 
   /** Herramientas que se ofrecen al modelo: solo las que el usuario tiene permiso a usar. */
@@ -143,6 +188,7 @@ export class AiToolsService {
     return [
       ...this.allDefinitions().filter((d) => this.allowed(ctx, d.name)),
       ...this.business.definitions(ctx),
+      SEARCH_HELP_TOOL,
     ];
   }
 
@@ -351,6 +397,7 @@ export class AiToolsService {
         ),
       );
     }
+    if (toolName === 'search_help') return JSON.stringify(await this.searchHelp(input));
     // Defensa en profundidad: el modelo podría pedir una herramienta que no se
     // le ofreció (o una inventada).
     if (!this.allowed(ctx, toolName)) {

@@ -1426,6 +1426,7 @@ Todas las tablas nuevas son de la plataforma (sin tenant ni RLS, con `REVOKE` a 
 ### Guías de «Cómo funciona» (`20270217110000_help_topics`)
 
 - **`platform_help_topics`** (global, `REVOKE`): cambios del super admin sobre las guías que vienen en el código (`topic_id`) y guías nuevas: grupo, título, resumen, pasos, enlaces, palabras clave, función de pago, imagen, vídeo, orden, publicada y oculta. `original_hash` (migración `20270514120000`): huella (FNV-1a) del texto de la guía del código cuando se guardó el texto propio, para avisar si el código la corrige después.
+- **`platform_help_misses`** (global, `REVOKE`; migración `20270515120000`): búsquedas de guías sin resultado, pantallas sin guía y preguntas al asistente sin guía. Único `(kind, key)` con `key` = texto normalizado; `query`, `count`, `requested_count` (cuántas veces se pidió la guía), `first_seen_at`, `last_seen_at`, `resolved_at`. Sin datos personales.
 
 ### Soporte (`20270217120000_support_improvements`)
 
