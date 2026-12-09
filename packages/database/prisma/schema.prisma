@@ -8416,6 +8416,10 @@ model PlatformNpsSurvey {
   status      String    @default("draft")
   sentAt      DateTime? @map("sent_at") @db.Timestamptz(6)
   createdById String?   @map("created_by_id") @db.Uuid
+  /// Días tras los que se recuerda una sola vez a quien no ha respondido (null = sin recordatorio).
+  reminderDays Int?     @map("reminder_days")
+  /// Encuesta continua: 30 días tras el primer pago y cada 6 meses a cada propietario.
+  continuous  Boolean   @default(false)
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   createdBy SuperAdmin?           @relation("PlatformNpsSurveyAuthor", fields: [createdById], references: [id], onDelete: SetNull)
@@ -8435,13 +8439,19 @@ model PlatformNpsResponse {
   respondedAt DateTime? @map("responded_at") @db.Timestamptz(6)
   /// Cuándo se encoló su correo (null = aún por encolar: el envío se puede reanudar).
   queuedAt    DateTime? @map("queued_at") @db.Timestamptz(6)
+  /// Ronda de la encuesta continua (1 = la primera).
+  round       Int       @default(1)
+  /// Cuándo se le recordó (una sola vez).
+  remindedAt  DateTime? @map("reminded_at") @db.Timestamptz(6)
+  /// Seguimiento creado desde esta respuesta.
+  followupId  String?   @map("followup_id") @db.Uuid
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   survey PlatformNpsSurvey @relation(fields: [surveyId], references: [id], onDelete: Cascade)
   tenant Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   user   User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
 
-  @@unique([surveyId, userId], map: "platform_nps_responses_survey_user_key")
+  @@unique([surveyId, userId, round], map: "platform_nps_responses_survey_user_round_key")
   @@index([tenantId], map: "platform_nps_responses_tenant_idx")
   @@map("platform_nps_responses")
 }

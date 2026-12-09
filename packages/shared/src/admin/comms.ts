@@ -792,8 +792,30 @@ export const CreateNpsSurveySchema = z.object({
     .max(300)
     .default('¿Qué probabilidad hay de que recomiendes TrasterOS a otro operador de trasteros?'),
   segment: AnnouncementSegmentSchema,
+  /** Recordatorio único a quien no responde, a los N días (vacío = sin recordatorio). */
+  reminderDays: z.number().int().min(1).max(60).nullable().optional(),
 });
 export type CreateNpsSurveyInput = z.infer<typeof CreateNpsSurveySchema>;
+
+/** Ajustes de una encuesta ya creada (no cerrada). */
+export const UpdateNpsSurveySettingsSchema = z.object({
+  reminderDays: z.number().int().min(1).max(60).nullable().optional(),
+  /** Encuesta continua: 30 días tras el primer pago y cada 6 meses. */
+  continuous: z.boolean().optional(),
+});
+export type UpdateNpsSurveySettingsInput = z.infer<typeof UpdateNpsSurveySettingsSchema>;
+
+/** Días tras el primer pago en que la encuesta continua llega a un tenant. */
+export const NPS_CONTINUOUS_FIRST_DAYS = 30;
+/** Meses entre dos rondas de la encuesta continua. */
+export const NPS_CONTINUOUS_EVERY_MONTHS = 6;
+/** Notas hasta las que se considera detractor (0-6). */
+export const NPS_LOW_SCORE_MAX = 6;
+
+/** Los enlaces de respuesta con un clic (`?s=0..10`) del correo. */
+export function npsOneClickRow(url: string): string {
+  return Array.from({ length: 11 }, (_, n) => `[${n}](${url}?s=${n})`).join(' · ');
+}
 
 export const SubmitNpsResponseSchema = z.object({
   score: z.number().int().min(0).max(10),
@@ -818,6 +840,11 @@ export interface NpsSurveyDto {
   detractors: number;
   /** Destinatarios cuyo correo aún no se ha encolado (un envío cortado: se puede reanudar). */
   pendingToSend: number;
+  /** Recordatorio único a los N días a quien no ha respondido (null = sin recordatorio). */
+  reminderDays: number | null;
+  /** Cuántos han recibido ya el recordatorio. */
+  reminded: number;
+  continuous: boolean;
   createdAt: string;
 }
 
@@ -829,6 +856,9 @@ export interface NpsResponseDto {
   score: number;
   comment: string | null;
   respondedAt: string;
+  /** Seguimiento ya creado desde esta respuesta. */
+  followupId: string | null;
+  round: number;
 }
 
 export interface NpsSurveyDetailDto extends NpsSurveyDto {
