@@ -2,7 +2,7 @@
 
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import { useParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { PublicNpsSurveyDto } from '@storageos/shared';
 
@@ -22,6 +22,15 @@ function failureOf(err: unknown): Failure {
   return 'retry';
 }
 
+/** La nota (0-10) del enlace de un clic del correo, si la trae. */
+function quickScore(): number | null {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get('s');
+  if (raw == null || !/^\d{1,2}$/.test(raw)) return null;
+  const n = Number(raw);
+  return n >= 0 && n <= 10 ? n : null;
+}
+
 /** Encuesta de satisfacción de TrasterOS (enlace del correo, sin sesión). */
 export default function PlatformNpsPage() {
   const { token } = useParams<{ token: string }>();
@@ -32,12 +41,31 @@ export default function PlatformNpsPage() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  // La nota que llega del correo (?s=0..10) se registra al abrir la página.
+  const [quick, setQuick] = useState<number | null>(null);
+  const quickDone = useRef(false);
   const path = `/public/platform-nps/${encodeURIComponent(token)}`;
 
   function load() {
     setFailure(null);
     apiFetch<PublicNpsSurveyDto>(path, { requiresAuth: false })
-      .then((i) => {
+      .then(async (i) => {
+        const q = quickScore();
+        if (q != null && !quickDone.current && !i.closed) {
+          quickDone.current = true;
+          try {
+            // Se registra desde el navegador, no al abrir el enlace: un antivirus que lo precarga no contesta por nadie.
+            i = await apiFetch<PublicNpsSurveyDto>(path, {
+              method: 'POST',
+              requiresAuth: false,
+              json: { score: q },
+            });
+            setQuick(q);
+          } catch {
+            // Sin registrar: queda seleccionada y se envía con el botón.
+            i = { ...i, score: q };
+          }
+        }
         setInfo(i);
         if (i.score != null) setScore(i.score);
         // Al cambiar la nota no se pierde lo que ya escribió.
@@ -126,6 +154,15 @@ export default function PlatformNpsPage() {
               </p>
             ) : (
               <>
+                {quick != null && (
+                  <p
+                    role="status"
+                    className="flex items-center gap-2 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
+                  >
+                    <CheckCircle2 className="size-4 shrink-0" /> Hemos registrado tu nota: {quick}.
+                    Si quieres, cuéntanos por qué o cámbiala.
+                  </p>
+                )}
                 <p className="whitespace-pre-line text-sm">{info.question}</p>
                 <div>
                   <div className="grid grid-cols-6 gap-2 sm:grid-cols-11 sm:gap-1">

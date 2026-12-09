@@ -1,6 +1,15 @@
 'use client';
 
-import { Loader2, Lock, Plus, RotateCw, Send, Trash2 } from 'lucide-react';
+import {
+  CalendarClock,
+  Loader2,
+  Lock,
+  Plus,
+  RotateCw,
+  Send,
+  Settings2,
+  Trash2,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
@@ -27,6 +36,8 @@ import { Textarea } from '@/components/ui/textarea';
 import {
   useCreateNpsSurvey,
   useNpsAction,
+  useNpsFollowup,
+  useNpsSettings,
   useNpsPreview,
   useNpsSurvey,
   useNpsSurveys,
@@ -100,6 +111,7 @@ function SurveyCard({ survey: s, onOpen }: { survey: NpsSurveyDto; onOpen: () =>
   const preview = useNpsPreview();
   const confirm = useConfirm();
   const canEdit = useIsSuperadmin();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const resuming = s.status === 'sent' && s.pendingToSend > 0;
   const run = async (act: 'send' | 'close' | 'delete') => {
     let description: string | undefined;
@@ -186,7 +198,19 @@ function SurveyCard({ survey: s, onOpen }: { survey: NpsSurveyDto; onOpen: () =>
             </p>
           </div>
         )}
+        {(s.reminderDays != null || s.continuous) && (
+          <p className="text-xs text-muted-foreground">
+            {s.reminderDays != null &&
+              `Recordatorio a los ${plural(s.reminderDays, 'día', 'días')} (${s.reminded} enviados). `}
+            {s.continuous && 'Continua: 30 días tras el primer pago y cada 6 meses.'}
+          </p>
+        )}
         <div className="flex flex-wrap gap-1">
+          {s.status !== 'closed' && canEdit && (
+            <Button size="sm" variant="outline" onClick={() => setSettingsOpen(true)}>
+              <Settings2 className="mr-1 size-3.5" /> Ajustes
+            </Button>
+          )}
           {s.status !== 'draft' && (
             <Button size="sm" variant="outline" onClick={onOpen}>
               Ver respuestas
@@ -220,7 +244,94 @@ function SurveyCard({ survey: s, onOpen }: { survey: NpsSurveyDto; onOpen: () =>
           )}
         </div>
       </CardContent>
+      {settingsOpen && <SettingsDialog survey={s} onClose={() => setSettingsOpen(false)} />}
     </Card>
+  );
+}
+
+function SettingsDialog({ survey: s, onClose }: { survey: NpsSurveyDto; onClose: () => void }) {
+  const save = useNpsSettings();
+  const [remind, setRemind] = useState(s.reminderDays != null);
+  const [days, setDays] = useState(String(s.reminderDays ?? 7));
+  const [continuous, setContinuous] = useState(s.continuous);
+  const n = Number(days);
+  const valid = !remind || (Number.isInteger(n) && n >= 1 && n <= 60);
+  return (
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Ajustes de la encuesta</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4 text-sm">
+          <div className="space-y-2">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={remind}
+                onChange={(e) => setRemind(e.target.checked)}
+              />
+              Recordar una sola vez a quien no responda
+            </label>
+            {remind && (
+              <div className="flex items-center gap-2 pl-6">
+                <Label htmlFor="nps-days">A los</Label>
+                <Input
+                  id="nps-days"
+                  className="w-20"
+                  inputMode="numeric"
+                  value={days}
+                  onChange={(e) => setDays(e.target.value)}
+                />
+                <span>días (1 a 60)</span>
+              </div>
+            )}
+            <p className="pl-6 text-xs text-muted-foreground">
+              No se recuerda a quien se dio de baja de las novedades y ofertas ni a quien tiene la
+              dirección bloqueada.
+            </p>
+          </div>
+          <div className="space-y-1">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={continuous}
+                onChange={(e) => setContinuous(e.target.checked)}
+                disabled={s.status !== 'sent'}
+              />
+              Encuesta continua
+            </label>
+            <p className="pl-6 text-xs text-muted-foreground">
+              Cada día llega a los propietarios de las cuentas que pagan 30 días después de su
+              primer pago, y otra vez cada 6 meses. Nadie recibe dos seguidas ni la pide si ya
+              contestó otra en ese plazo. Solo funciona con la encuesta enviada.
+            </p>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button
+            disabled={!valid || save.isPending}
+            onClick={async () => {
+              try {
+                await save.mutateAsync({
+                  id: s.id,
+                  reminderDays: remind ? n : null,
+                  continuous,
+                });
+                toast.success('Ajustes guardados.');
+                onClose();
+              } catch (err) {
+                toast.error(err instanceof ApiError ? err.body.message : 'No se pudo guardar.');
+              }
+            }}
+          >
+            Guardar
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -306,6 +417,8 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
 
 function ResultsDialog({ id, onClose }: { id: string; onClose: () => void }) {
   const survey = useNpsSurvey(id);
+  const followup = useNpsFollowup();
+  const canEdit = useIsSuperadmin();
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
@@ -351,6 +464,38 @@ function ResultsDialog({ id, onClose }: { id: string; onClose: () => void }) {
                   {a.comment && (
                     <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{a.comment}</p>
                   )}
+                  {a.score <= 6 &&
+                    (a.followupId ? (
+                      <Link
+                        href="/admin/followups"
+                        className="mt-1 inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                      >
+                        <CalendarClock className="size-3" /> Seguimiento creado
+                      </Link>
+                    ) : (
+                      canEdit && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="mt-2 h-8"
+                          disabled={followup.isPending}
+                          onClick={async () => {
+                            try {
+                              await followup.mutateAsync(a.id);
+                              toast.success('Seguimiento creado para dentro de 2 días.');
+                            } catch (err) {
+                              toast.error(
+                                err instanceof ApiError
+                                  ? err.body.message
+                                  : 'No se pudo crear el seguimiento.',
+                              );
+                            }
+                          }}
+                        >
+                          <CalendarClock className="mr-1 size-3.5" /> Crear seguimiento
+                        </Button>
+                      )
+                    ))}
                 </div>
               </li>
             ))}

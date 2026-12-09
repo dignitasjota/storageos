@@ -1131,6 +1131,7 @@ Extra `local_seo` (solo de venta aparte). Tablas de tenant con RLS.
 - `platform_email_templates` (global): texto propio de los correos automáticos (sin fila = el de serie).
 - `platform_email_template_versions` (global, REVOKE): versiones anteriores de cada correo (`code`, `subject`, `body`, `reason`, `super_admin_id`, `replaced_at`).
 - `platform_nps_surveys` y `platform_nps_responses` (globales): encuestas a los propietarios y sus respuestas (una por usuario; `queued_at` = cuándo se encoló su correo, null = pendiente: el envío se puede reanudar).
+- `platform_nps_surveys` y `platform_nps_responses` (globales): encuestas a los propietarios y sus respuestas (una por usuario; `queued_at` = cuándo se encoló su correo, null = pendiente: el envío se puede reanudar). Mejoras (`20270515110000`): `platform_nps_surveys.reminder_days`/`continuous`; `platform_nps_responses.round` (única por encuesta, usuario y ronda), `reminded_at` y `followup_id` (FK a `tenant_followups`, SET NULL).
 - `product_updates.image_key` y `highlighted`; `tenant_platform_messages.attachments` (jsonb).
 
 ### Plataforma del panel admin: mejoras (2026-11-03)
