@@ -8406,6 +8406,21 @@ model PlatformEmailTemplate {
   @@map("platform_email_templates")
 }
 
+/// Texto anterior de un correo automático (para restaurarlo). Global.
+model PlatformEmailTemplateVersion {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code         String
+  subject      String
+  body         String
+  /// update | reset | restore
+  reason       String
+  superAdminId String?  @map("super_admin_id") @db.Uuid
+  replacedAt   DateTime @default(now()) @map("replaced_at") @db.Timestamptz(6)
+
+  @@index([code, replacedAt(sort: Desc)])
+  @@map("platform_email_template_versions")
+}
+
 /// Encuesta de satisfacción (NPS) del super admin a los tenants. Global.
 model PlatformNpsSurvey {
   id          String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
