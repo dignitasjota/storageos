@@ -7392,6 +7392,16 @@ model PlatformAlertSettings {
   sendPastDue         Boolean  @default(true) @map("send_past_due")
   /// Ayuda para arrancar en la prueba según el uso (días 3, 7 y 12).
   sendActivation      Boolean  @default(true) @map("send_activation")
+  /// «La prueba ha terminado» (la cuenta pasa a solo lectura).
+  sendTrialEnded      Boolean  @default(true) @map("send_trial_ended")
+  /// Fin del plan gratuito: aviso a los 30 días y paso a Basic.
+  sendFreePlan        Boolean  @default(true) @map("send_free_plan")
+  /// Avisos de cuenta suspendida (días 0, 7 y 14).
+  sendSuspension      Boolean  @default(true) @map("send_suspension")
+  /// Recordatorios de «activa tu cuenta» (24 y 72 horas).
+  sendUnverified      Boolean  @default(true) @map("send_unverified")
+  /// Prueba gratis de un extra: acaba / ha acabado.
+  sendExtraTrial      Boolean  @default(true) @map("send_extra_trial")
   /// Resumen semanal de KPIs (MRR/churn/altas) por email al super admin (lunes 08:00).
   weeklyDigestEnabled Boolean  @default(false) @map("weekly_digest_enabled")
   /// Aviso al momento de lo urgente que aparece en «Hoy».

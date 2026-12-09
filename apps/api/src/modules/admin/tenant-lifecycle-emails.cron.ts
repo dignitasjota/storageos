@@ -43,7 +43,9 @@ export class TenantLifecycleEmailsCron {
   @Cron('20 * * * *', { name: 'tenant-lifecycle.unverified' })
   async unverified(): Promise<void> {
     try {
-      await this.lifecycle.runVerificationReminders();
+      // Los recordatorios, con su interruptor; el borrado de lo que nunca se activó va siempre.
+      const s = await this.lifecycle.getSettings();
+      if (s.lifecycleEnabled && s.sendUnverified) await this.lifecycle.runVerificationReminders();
       await this.lifecycle.purgeUnverifiedAccounts();
     } catch (err) {
       this.logger.error(`tenant-lifecycle.unverified fallo: ${(err as Error).message}`);

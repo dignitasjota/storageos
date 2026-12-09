@@ -4,10 +4,13 @@ import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
 import {
   BASIC_PLAN_SLUG,
+  chargeCycleFor,
+  computeSubscriptionCharge,
+  DEMO_TENANT_TAG,
+  escapeMarkdownText,
   EXPIRED_READ_ONLY_DAYS,
   EXTRA_UNITS_ADDON_SLUG,
   extraUnitsFor,
-  platformEmailShell,
   quoteOfferEmailLines,
   renderAdminEmail,
   SUSPENSION_NOTICE_DAYS,
@@ -27,10 +30,9 @@ import { tenantPublicUrl } from '../../common/tenant-web-origin';
 import { AuditService } from '../auth/audit.service';
 import { AuthService, TENANT_OWNER_VERIFIED } from '../auth/auth.service';
 import { billableUnits } from '../billing-saas/billable-units';
-import { isClaimable } from '../billing-saas/platform-dunning-schedule';
 import { promisePausesOn } from '../billing-saas/platform-payment-promises.service';
-import { amountToCharge, platformPricing } from '../billing-saas/platform-pricing';
-import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from '../billing-saas/subscription-due.loader';
+import { platformPricing } from '../billing-saas/platform-pricing';
+import { assignedCouponOf } from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
@@ -38,9 +40,16 @@ import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
 import { PlatformEmailTemplatesService } from './platform-email-templates.service';
 
 import type { Env } from '../../config/env.schema';
-import type { AdminQuoteDto, TenantLifecycleRunResultDto } from '@storageos/shared';
+import type {
+  AdminQuoteDto,
+  TenantLifecycleRunResultDto,
+  TenantLifecycleSettingsDto,
+} from '@storageos/shared';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Si no se puede calcular la cuota, el correo habla de «el precio de tu plan». */
+const QUOTE_FALLBACK = 'el precio de tu plan';
 
 /** Días de aviso antes de pasar del plan gratuito a Basic. */
 const FREE_PLAN_NOTICE_DAYS = 30;
@@ -48,28 +57,33 @@ const FREE_PLAN_NOTICE_DAYS = 30;
 /** Días tras el registro a los que se borra una cuenta que nunca se activó. */
 const UNVERIFIED_PURGE_DAYS = 30;
 
-/** Hitos del trial: cada uno se manda una vez, en su ventana de 1 día. */
+/** Días tras el alta (o la activación) más allá de los cuales ya no se manda ayuda para arrancar. */
+const ACTIVATION_MAX_DAYS = 14;
+
+/** Hitos del trial: cada uno se manda una vez por prueba (la clave lleva la fecha de fin). */
 const TRIAL_MILESTONES = [
   { type: 'trial_t7', days: 7 },
   { type: 'trial_t3', days: 3 },
   { type: 'trial_t1', days: 1 },
 ] as const;
 
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+/** Día (YYYY-MM-DD) de una fecha en hora de España. */
+function madridDay(date: Date): string {
+  return todayInTimezone('Europe/Madrid', date).toISOString().slice(0, 10);
 }
 
-function renderEmail(body: string): { html: string; text: string } {
-  const safe = escapeHtml(body).replace(/\n/g, '<br>');
-  const html = `<div style="font-family:system-ui,-apple-system,sans-serif;font-size:14px;color:#111;line-height:1.6">${safe}</div>`;
-  return { html, text: body };
+/** Días naturales (hora de España) desde `from` hasta `to`. */
+function naturalDaysBetween(from: Date, to: Date): number {
+  return Math.round((Date.parse(madridDay(to)) - Date.parse(madridDay(from))) / DAY_MS);
 }
 
-/** Igual, dentro del marco con la marca de TrasterOS (avisos de cobro y suspensión). */
-function renderBrandedEmail(body: string): { html: string; text: string } {
-  const safe = escapeHtml(body).replace(/\n/g, '<br>');
-  return { html: platformEmailShell(safe), text: body };
+/** Lo que queda de prueba, en palabras («3 días», «1 día», «unas horas»). */
+function remainingText(daysLeft: number): string {
+  if (daysLeft <= 0) return 'unas horas';
+  return daysLeft === 1 ? '1 día' : `${daysLeft} días`;
 }
+
+type RunOpts = { dryRun?: boolean };
 
 interface Counts {
   facilities: number;
@@ -127,38 +141,73 @@ export class TenantLifecycleEmailsService {
    * fila (UNIQUE tenant+type) antes de encolar. Si el singleton no tiene
    * `lifecycleEnabled`, es no-op.
    */
-  async run(): Promise<TenantLifecycleRunResultDto> {
+  async run(opts: RunOpts = {}): Promise<TenantLifecycleRunResultDto> {
+    const dry = !!opts.dryRun;
     const settings = await this.admin.platformAlertSettings.findFirst();
-    const emailsOn = !!settings?.lifecycleEnabled;
+    const on = !!settings?.lifecycleEnabled;
+    const flag = (k: keyof TenantLifecycleSettingsDto) => on && !!settings?.[k];
     const result: TenantLifecycleRunResultDto = {
       welcome: 0,
       trialReminders: 0,
       pastDue: 0,
-      // La prueba vence aunque los correos estén apagados.
-      trialsEnded: await this.expireTrials(emailsOn && !!settings?.sendTrialReminders),
+      // La prueba vence aunque los correos estén apagados (el correo, no).
+      trialsEnded: await this.expireTrials(flag('sendTrialEnded'), new Date(), dry),
       // El paso del plan gratuito a Basic va siempre (el aviso es lo que da el plazo).
-      freePlanMoves: await this.runFreePlanTransition(),
+      freePlanMoves: await this.runFreePlanTransition(new Date(), dry, flag('sendFreePlan')),
       // Y la suspensión de quien lleva 30 días en solo lectura sin pagar.
-      readOnlySuspended: await this.suspendLongReadOnly(),
+      readOnlySuspended: await this.suspendLongReadOnly(new Date(), dry),
       suspensionNotices: 0,
       activationNudges: 0,
     };
-    // Avisos de suspensión: siempre (son los que hacen que pague), aunque el
-    // resto de correos de ciclo de vida estén apagados.
-    result.suspensionNotices = await this.runSuspensionNotices();
-    if (!settings || !emailsOn) return result;
+    // Cada correo con su interruptor; el general los apaga todos (las cuentas
+    // cambian de estado igualmente).
+    if (flag('sendSuspension'))
+      result.suspensionNotices = await this.runSuspensionNotices(new Date(), dry);
+    if (flag('sendWelcome')) result.welcome = await this.runWelcome(dry);
+    if (flag('sendTrialReminders'))
+      result.trialReminders = await this.runTrialReminders(new Date(), dry);
+    if (flag('sendActivation'))
+      result.activationNudges = await this.runActivationNudges(new Date(), dry);
 
-    if (settings.sendWelcome) result.welcome = await this.runWelcome();
-    if (settings.sendTrialReminders) result.trialReminders = await this.runTrialReminders();
-    if (settings.sendPastDue) result.pastDue = await this.runPastDue();
-    if (settings.sendActivation) result.activationNudges = await this.runActivationNudges();
-
-    if (result.welcome + result.trialReminders + result.pastDue > 0) {
+    if (!dry && result.welcome + result.trialReminders > 0) {
       this.logger.log(
-        `tenant-lifecycle: encolados welcome=${result.welcome} trial=${result.trialReminders} pastDue=${result.pastDue}`,
+        `tenant-lifecycle: encolados welcome=${result.welcome} trial=${result.trialReminders}`,
       );
     }
     return result;
+  }
+
+  /** Interruptores de los correos automáticos (con lo que valen si aún no hay fila). */
+  async getSettings(): Promise<TenantLifecycleSettingsDto> {
+    const s = await this.admin.platformAlertSettings.findFirst();
+    return {
+      lifecycleEnabled: s?.lifecycleEnabled ?? false,
+      sendWelcome: s?.sendWelcome ?? true,
+      sendActivation: s?.sendActivation ?? true,
+      sendTrialReminders: s?.sendTrialReminders ?? true,
+      sendTrialEnded: s?.sendTrialEnded ?? true,
+      sendFreePlan: s?.sendFreePlan ?? true,
+      sendSuspension: s?.sendSuspension ?? true,
+      sendUnverified: s?.sendUnverified ?? true,
+      sendExtraTrial: s?.sendExtraTrial ?? true,
+    };
+  }
+
+  /** Guarda solo los interruptores (no toca el resto de ajustes de las alertas). */
+  async updateSettings(input: TenantLifecycleSettingsDto): Promise<TenantLifecycleSettingsDto> {
+    const row = await this.admin.platformAlertSettings.findFirst({ select: { id: true } });
+    if (row) {
+      await this.admin.platformAlertSettings.update({ where: { id: row.id }, data: input });
+    } else {
+      await this.admin.platformAlertSettings.create({ data: input });
+    }
+    return this.getSettings();
+  }
+
+  /** ¿Sale este tipo de correo? (el general y el suyo). */
+  private async switchOn(key: keyof TenantLifecycleSettingsDto): Promise<boolean> {
+    const s = await this.getSettings();
+    return s.lifecycleEnabled && s[key];
   }
 
   /**
@@ -167,7 +216,7 @@ export class TenantLifecycleEmailsService {
    * siguen funcionando. Una prueba que ya pagó (su suscripción está activa) solo
    * sale de `trial`.
    */
-  async expireTrials(sendEmail: boolean, now = new Date()): Promise<number> {
+  async expireTrials(sendEmail: boolean, now = new Date(), dryRun = false): Promise<number> {
     const tenants = await this.admin.tenant.findMany({
       where: {
         deletedAt: null,
@@ -178,6 +227,7 @@ export class TenantLifecycleEmailsService {
       select: {
         id: true,
         name: true,
+        trialEndsAt: true,
         subscription: {
           select: {
             status: true,
@@ -190,64 +240,95 @@ export class TenantLifecycleEmailsService {
     });
     let ended = 0;
     for (const t of tenants) {
-      // Ya paga (o el cobro de Stripe está en curso con su propio impago), o ya
-      // eligió cómo pagar (domiciliación o tarjeta guardada): no pasa a solo
-      // lectura, el cobro sale solo.
-      const paid = t.subscription?.status === 'active' || t.subscription?.status === 'past_due';
-      const willCharge =
-        t.subscription?.billingMode === 'sepa' || t.subscription?.billingMode === 'redsys';
-      // Solo la primera ejecución cambia el estado (otra réplica ve count 0), y
-      // no si alguien le amplió la prueba entretanto.
-      const { count } = await this.admin.tenant.updateMany({
-        where: { id: t.id, status: 'trial', trialEndsAt: { lt: now } },
-        data: { status: 'active', trialEndsAt: null },
-      });
-      if (count === 0) continue;
-      if (!paid) {
-        await this.admin.tenantSubscription.updateMany({
-          where: { tenantId: t.id, status: { notIn: ['active', 'past_due'] } },
-          data: { status: willCharge ? 'active' : 'expired' },
-        });
+      if (dryRun) {
+        ended += 1;
+        continue;
       }
-      ended += 1;
-      await this.audit
-        .write({
-          tenantId: t.id,
-          userId: null,
-          action: 'tenant.trial_expired',
-          entityType: 'Tenant',
-          entityId: t.id,
-          changes: { plan: t.subscription?.plan.slug ?? null, readOnly: !paid && !willCharge },
-          ipAddress: null,
-          userAgent: null,
-        })
-        .catch(() => undefined);
-      if (!paid && !willCharge) {
-        await this.notifications
-          .create(t.id, {
-            type: 'billing.trial_ended',
-            title: 'Tu prueba ha terminado',
-            body: 'Tu cuenta está en solo lectura hasta que elijas cómo pagar.',
-            link: '/settings/saas-billing',
-          })
-          .catch(() => undefined);
-      }
-      if (sendEmail && !paid && !willCharge) {
-        const quote = await this.monthlyQuote(t.id).catch(() => null);
-        await this.dispatch(
-          t.id,
-          'trial_ended',
-          await this.templates.render('trial_ended', {
-            empresa: t.name,
-            plan: t.subscription?.plan.name ?? '',
-            importe: quote?.label ?? '',
-            enlace_pago: this.billingUrl,
-          }),
-        ).catch(() => false);
+      try {
+        ended += await this.expireOneTrial(t, sendEmail, now);
+      } catch (err) {
+        this.logger.error(
+          `tenant-lifecycle: fin de la prueba de ${t.id}: ${(err as Error).message}`,
+        );
       }
     }
-    if (ended > 0) this.logger.log(`tenant-lifecycle: ${ended} pruebas vencidas`);
+    if (ended > 0 && !dryRun) this.logger.log(`tenant-lifecycle: ${ended} pruebas vencidas`);
     return ended;
+  }
+
+  private async expireOneTrial(
+    t: {
+      id: string;
+      name: string;
+      trialEndsAt: Date | null;
+      subscription: {
+        status: string;
+        billingMode: string;
+        plan: { slug: string; name: string };
+      } | null;
+    },
+    sendEmail: boolean,
+    now: Date,
+  ): Promise<number> {
+    // Ya paga (o el cobro de Stripe está en curso con su propio impago), o ya
+    // eligió cómo pagar (domiciliación o tarjeta guardada): no pasa a solo
+    // lectura, el cobro sale solo.
+    const paid = t.subscription?.status === 'active' || t.subscription?.status === 'past_due';
+    const willCharge =
+      t.subscription?.billingMode === 'sepa' || t.subscription?.billingMode === 'redsys';
+    // Solo la primera ejecución cambia el estado (otra réplica ve count 0), y
+    // no si alguien le amplió la prueba entretanto.
+    const { count } = await this.admin.tenant.updateMany({
+      where: { id: t.id, status: 'trial', trialEndsAt: { lt: now } },
+      data: { status: 'active', trialEndsAt: null },
+    });
+    if (count === 0) return 0;
+    if (!paid) {
+      await this.admin.tenantSubscription.updateMany({
+        where: { tenantId: t.id, status: { notIn: ['active', 'past_due'] } },
+        data: { status: willCharge ? 'active' : 'expired' },
+      });
+    }
+    await this.audit
+      .write({
+        tenantId: t.id,
+        userId: null,
+        action: 'tenant.trial_expired',
+        entityType: 'Tenant',
+        entityId: t.id,
+        changes: { plan: t.subscription?.plan.slug ?? null, readOnly: !paid && !willCharge },
+        ipAddress: null,
+        userAgent: null,
+      })
+      .catch(() => undefined);
+    if (!paid && !willCharge) {
+      await this.notifications
+        .create(t.id, {
+          type: 'billing.trial_ended',
+          title: 'Tu prueba ha terminado',
+          body: 'Tu cuenta está en solo lectura hasta que elijas cómo pagar.',
+          link: '/settings/saas-billing',
+        })
+        .catch(() => undefined);
+    }
+    if (sendEmail && !paid && !willCharge) {
+      const quote = await this.monthlyQuote(t.id).catch(() => null);
+      // Una clave por prueba (lleva el día en que terminaba): si se le reabre
+      // la prueba y vuelve a vencer, se le avisa otra vez.
+      const type = `trial_ended:${madridDay(t.trialEndsAt ?? now)}`;
+      await this.dispatch(
+        t.id,
+        type,
+        await this.templates.render('trial_ended', {
+          empresa: t.name,
+          plan: t.subscription?.plan.name ?? '',
+          importe: quote?.label ?? QUOTE_FALLBACK,
+          enlace_pago: this.billingUrl,
+        }),
+      ).catch(() => false);
+    }
+
+    return 1;
   }
 
   /**
@@ -255,7 +336,7 @@ export class TenantLifecycleEmailsService {
    * día pasa a Basic. Si para entonces no ha elegido cómo pagar, queda en solo
    * lectura (como una prueba vencida) hasta que pague.
    */
-  async runFreePlanTransition(now = new Date()): Promise<number> {
+  async runFreePlanTransition(now = new Date(), dryRun = false, sendEmail = true): Promise<number> {
     const [free, basic] = await Promise.all([
       this.admin.subscriptionPlan.findUnique({ where: { slug: 'free' }, select: { id: true } }),
       this.admin.subscriptionPlan.findUnique({
@@ -265,10 +346,12 @@ export class TenantLifecycleEmailsService {
     ]);
     if (!free || !basic?.isActive) return 0;
     // Quien ya salió del plan gratuito no conserva la fecha del paso.
-    await this.admin.tenant.updateMany({
-      where: { freePlanEndsAt: { not: null }, subscription: { planId: { not: free.id } } },
-      data: { freePlanEndsAt: null },
-    });
+    if (!dryRun) {
+      await this.admin.tenant.updateMany({
+        where: { freePlanEndsAt: { not: null }, subscription: { planId: { not: free.id } } },
+        data: { freePlanEndsAt: null },
+      });
+    }
     const tenants = await this.admin.tenant.findMany({
       where: {
         deletedAt: null,
@@ -282,6 +365,10 @@ export class TenantLifecycleEmailsService {
     let moved = 0;
     for (const t of tenants) {
       try {
+        if (dryRun) {
+          if (!t.freePlanEndsAt || t.freePlanEndsAt <= now) moved += 1;
+          continue;
+        }
         if (!t.freePlanEndsAt) {
           const endsAt = new Date(now.getTime() + FREE_PLAN_NOTICE_DAYS * DAY_MS);
           const { count } = await this.admin.tenant.updateMany({
@@ -298,21 +385,23 @@ export class TenantLifecycleEmailsService {
             .create(t.id, {
               type: 'billing.free_plan_ending',
               title: `El ${fecha} tu cuenta pasa al plan Basic`,
-              body: `Serán ${quote.label} al mes, IVA incluido. Elige cómo pagar antes para seguir sin cortes.`,
+              body: `Serán ${quote.label}, IVA incluido. Elige cómo pagar antes para seguir sin cortes.`,
               link: '/settings/saas-billing',
             })
             .catch(() => undefined);
-          await this.dispatch(
-            t.id,
-            'free_plan_notice',
-            await this.templates.render('free_plan_notice', {
-              empresa: t.name,
-              fecha,
-              trasteros: String(units),
-              importe: quote.label,
-              enlace_pago: this.billingUrl,
-            }),
-          ).catch(() => false);
+          if (sendEmail) {
+            await this.dispatch(
+              t.id,
+              'free_plan_notice',
+              await this.templates.render('free_plan_notice', {
+                empresa: t.name,
+                fecha,
+                trasteros: String(units),
+                importe: quote.label,
+                enlace_pago: this.billingUrl,
+              }),
+            ).catch(() => false);
+          }
           moved += 1;
           continue;
         }
@@ -353,15 +442,17 @@ export class TenantLifecycleEmailsService {
             link: '/settings/saas-billing',
           })
           .catch(() => undefined);
-        await this.dispatch(
-          t.id,
-          'free_plan_ended',
-          await this.templates.render('free_plan_ended', {
-            empresa: t.name,
-            importe: quote.label,
-            enlace_pago: this.billingUrl,
-          }),
-        ).catch(() => false);
+        if (sendEmail) {
+          await this.dispatch(
+            t.id,
+            'free_plan_ended',
+            await this.templates.render('free_plan_ended', {
+              empresa: t.name,
+              importe: quote.label,
+              enlace_pago: this.billingUrl,
+            }),
+          ).catch(() => false);
+        }
         moved += 1;
       } catch (err) {
         this.logger.warn(`tenant-lifecycle: fin del plan gratuito de ${t.id}: ${String(err)}`);
@@ -375,7 +466,7 @@ export class TenantLifecycleEmailsService {
    * plan gratuito): la cuenta se suspende como un impago (su web acaba
    * cerrándose y se retienen los cobros a sus inquilinos) hasta que pague.
    */
-  async suspendLongReadOnly(now = new Date()): Promise<number> {
+  async suspendLongReadOnly(now = new Date(), dryRun = false): Promise<number> {
     const cutoff = new Date(now.getTime() - EXPIRED_READ_ONLY_DAYS * DAY_MS);
     const billing = await this.admin.platformBillingSettings.findFirst({
       select: { ownTenantId: true },
@@ -384,7 +475,13 @@ export class TenantLifecycleEmailsService {
       where: {
         status: 'expired',
         currentPeriodEnd: { lt: cutoff },
-        tenant: { status: 'active', deletedAt: null, billingExempt: false },
+        tenant: {
+          status: 'active',
+          deletedAt: null,
+          billingExempt: false,
+          // Una cuenta que nunca se activó no se suspende «por impago»: se borra.
+          users: { some: { role: 'owner', emailVerifiedAt: { not: null } } },
+        },
         // El negocio propio de la plataforma (emite las facturas) nunca.
         ...(billing?.ownTenantId ? { tenantId: { not: billing.ownTenantId } } : {}),
       },
@@ -425,6 +522,10 @@ export class TenantLifecycleEmailsService {
     for (const s of subs) {
       if (promised.has(s.tenantId)) continue;
       try {
+        if (dryRun) {
+          if (!paying.has(s.tenantId)) suspended += 1;
+          continue;
+        }
         if (paying.has(s.tenantId)) {
           await this.notifyReadOnlyPaying(s.tenantId, s.tenant.name, now);
           continue;
@@ -463,7 +564,7 @@ export class TenantLifecycleEmailsService {
         );
       }
     }
-    if (suspended > 0) {
+    if (suspended > 0 && !dryRun) {
       this.logger.log(`tenant-lifecycle: ${suspended} cuentas en solo lectura suspendidas`);
     }
     return suspended;
@@ -494,30 +595,54 @@ export class TenantLifecycleEmailsService {
   }
 
   /**
-   * Lo que pagaría al mes con lo que tiene hoy: el plan (el suyo u otro), los
-   * trasteros de más si el plan va por trastero y sus extras. Con el IVA como
-   * se cobra.
+   * Lo que pagaría con lo que tiene hoy, con el cálculo único de la cuota
+   * (`computeSubscriptionCharge`): el precio congelado de su suscripción, su
+   * ciclo, el cupón asignado, los trasteros de más y sus extras, con el IVA como
+   * se cobra. Con otro plan (`planSlug`), el del catálogo, mensual y sin cupón.
    */
   async monthlyQuote(
     tenantId: string,
     planSlug?: string,
-  ): Promise<{ amount: number; label: string }> {
-    const sub = await this.admin.tenantSubscription.findUnique({
+  ): Promise<{ amount: number; label: string; cycle: 'monthly' | 'yearly' }> {
+    const row = await this.admin.tenantSubscription.findUnique({
       where: { tenantId },
-      select: { plan: { select: { slug: true } } },
+      include: {
+        plan: {
+          select: {
+            slug: true,
+            name: true,
+            priceMonthly: true,
+            priceYearly: true,
+            includedUnits: true,
+          },
+        },
+        coupon: {
+          select: { id: true, code: true, discountType: true, discountValue: true, planIds: true },
+        },
+      },
     });
-    const slug = planSlug ?? sub?.plan.slug;
-    const [plan, units, addons, unitAddon, pricing] = await Promise.all([
-      slug
-        ? this.admin.subscriptionPlan.findUnique({
-            where: { slug },
-            select: { priceMonthly: true, includedUnits: true },
-          })
-        : null,
+    const own = !planSlug || planSlug === row?.plan.slug;
+    const [catalog, units, addons, unitAddon, pricing] = await Promise.all([
+      own || !planSlug
+        ? null
+        : this.admin.subscriptionPlan.findUnique({
+            where: { slug: planSlug },
+            select: {
+              slug: true,
+              name: true,
+              priceMonthly: true,
+              priceYearly: true,
+              includedUnits: true,
+            },
+          }),
       billableUnits(this.admin, tenantId),
       this.admin.tenantSubscriptionAddon.findMany({
-        where: { tenantId, suspendedAt: null, addon: { isSystem: false } },
-        select: { priceMonthly: true, quantity: true, addon: { select: { planSlugs: true } } },
+        where: { tenantId, suspendedAt: null, cancelledAt: null, addon: { isSystem: false } },
+        select: {
+          priceMonthly: true,
+          quantity: true,
+          addon: { select: { name: true, planSlugs: true } },
+        },
       }),
       this.admin.subscriptionAddon.findUnique({
         where: { slug: EXTRA_UNITS_ADDON_SLUG },
@@ -525,18 +650,60 @@ export class TenantLifecycleEmailsService {
       }),
       platformPricing(this.admin),
     ]);
-    let list = Number(plan?.priceMonthly ?? 0);
-    if (plan?.includedUnits != null && unitAddon) {
-      list += extraUnitsFor(units, plan.includedUnits) * Number(unitAddon.priceMonthly);
-    }
-    for (const a of addons) {
+    const base = own ? row?.plan : catalog;
+    if (!base) throw new Error('quote_without_plan');
+    // El precio congelado de su suscripción (no el del catálogo de hoy).
+    const plan = {
+      name: base.name,
+      priceMonthly: own
+        ? Number(row?.planPriceMonthly ?? base.priceMonthly)
+        : Number(base.priceMonthly),
+      priceYearly:
+        (own ? Number(row?.planPriceYearly ?? base.priceYearly) : Number(base.priceYearly)) || null,
+      includedUnits: base.includedUnits,
+    };
+    const cycle = own ? chargeCycleFor(plan, row?.billingCycle) : 'monthly';
+    const extraUnits =
+      plan.includedUnits != null
+        ? {
+            quantity: extraUnitsFor(units, plan.includedUnits),
+            unitPrice:
+              own && row?.extraUnitPrice != null
+                ? Number(row.extraUnitPrice)
+                : Number(unitAddon?.priceMonthly ?? 0),
+          }
+        : null;
+    // El cupón asignado (si vale para este plan); un cupón sin fecha de inicio
+    // descuenta desde la primera cuota.
+    const assigned = own && row ? assignedCouponOf(row) : null;
+    const charge = computeSubscriptionCharge({
+      plan,
+      cycle,
+      extraUnits,
       // Los que el plan nuevo no admite se dan de baja al cambiar.
-      if (a.addon.planSlugs.length > 0 && !(slug && a.addon.planSlugs.includes(slug))) continue;
-      list += Number(a.priceMonthly) * a.quantity;
-    }
-    // Lo que se cobra de verdad: con IVA incluido o sumándolo.
-    const amount = amountToCharge(list, pricing);
-    return { amount, label: formatEur(amount) };
+      addons: addons
+        .filter((a) => a.addon.planSlugs.length === 0 || a.addon.planSlugs.includes(base.slug))
+        .map((a) => ({
+          name: a.addon.name,
+          unitPrice: Number(a.priceMonthly),
+          quantity: a.quantity,
+        })),
+      coupon: assigned
+        ? {
+            code: assigned.code,
+            discountType: assigned.discountType === 'fixed' ? 'fixed' : 'percentage',
+            discountValue: assigned.discountValue,
+            monthsLeft: assigned.months ?? null,
+          }
+        : null,
+      pricing,
+    });
+    const amount = charge.total;
+    return {
+      amount,
+      cycle: charge.cycle,
+      label: `${formatEur(amount)} ${charge.cycle === 'yearly' ? 'al año' : 'al mes'}`,
+    };
   }
 
   /**
@@ -555,7 +722,7 @@ export class TenantLifecycleEmailsService {
     return new Set(rows.filter((r) => promisePausesOn(r.until, now)).map((r) => r.tenantId));
   }
 
-  async runSuspensionNotices(now = new Date()): Promise<number> {
+  async runSuspensionNotices(now = new Date(), dryRun = false): Promise<number> {
     const tenants = await this.admin.tenant.findMany({
       // Solo a quien se suspendió por impago: a una suspensión a mano por otro
       // motivo no se le dice que es por un pago ni que pagando vuelve.
@@ -588,8 +755,9 @@ export class TenantLifecycleEmailsService {
       if (sent) continue;
       try {
         const held = await this.heldAmount(t.id);
-        const tmpl = this.suspensionTemplate(t.name, milestone, held);
-        if (await this.dispatch(t.id, type, tmpl, { withBillingEmail: true })) count += 1;
+        // Con los días que lleva de verdad (si el aviso sale tarde, no dice «14» a quien lleva 25).
+        const tmpl = this.suspensionTemplate(t.name, milestone, held, days);
+        if (await this.dispatch(t.id, type, tmpl, { withBillingEmail: true, dryRun })) count += 1;
       } catch (err) {
         this.logger.error(
           `tenant-lifecycle: aviso de suspensión de ${t.id}: ${(err as Error).message}`,
@@ -620,44 +788,53 @@ export class TenantLifecycleEmailsService {
     );
   }
 
-  private suspensionTemplate(tenantName: string, day: number, held: number): EmailTemplate {
+  private suspensionTemplate(
+    tenantName: string,
+    milestone: number,
+    held: number,
+    daysSince: number,
+  ): EmailTemplate {
     const money = held.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+    const day = Math.max(milestone, daysSince);
     const offlineIn = SUSPENSION_WEB_OFFLINE_DAYS - day;
+    const name = escapeMarkdownText(tenantName);
     const subject =
-      day === 0
+      milestone === 0 && daysSince === 0
         ? `Tu cuenta de TrasterOS está suspendida (${tenantName})`
-        : day >= SUSPENSION_WEB_OFFLINE_DAYS - 1
-          ? `Mañana tu web dejará de verse (${tenantName})`
-          : `Tu cuenta sigue suspendida: ${money} sin cobrar a tus inquilinos`;
+        : offlineIn <= 0
+          ? `Tu web ya no se ve: cuenta suspendida (${tenantName})`
+          : offlineIn === 1
+            ? `Mañana tu web dejará de verse (${tenantName})`
+            : `Tu cuenta sigue suspendida: ${money} sin cobrar a tus inquilinos`;
     const lines = [
       `Hola,`,
       ``,
       day === 0
-        ? `La cuenta de ${tenantName} en TrasterOS se ha suspendido por un pago pendiente de la suscripción.`
-        : `La cuenta de ${tenantName} lleva ${day} días suspendida por un pago pendiente de la suscripción.`,
+        ? `La cuenta de ${name} en TrasterOS se ha suspendido por un pago pendiente de la suscripción.`
+        : `La cuenta de ${name} lleva ${day} días suspendida por un pago pendiente de la suscripción.`,
       ``,
       `Mientras no se regularice:`,
-      `• El panel está en solo lectura: puedes consultar, pero no trabajar.`,
+      `- El panel está en solo lectura: puedes consultar, pero no trabajar.`,
       held > 0
-        ? `• No se cobra a tus inquilinos: tienes ${money} retenidos.`
-        : `• No se cobra a tus inquilinos.`,
-      `• Los correos a tus inquilinos (facturas, avisos) están en espera.`,
-      `• Tus inquilinos no pueden entrar a su área de clientes ni reservar online.`,
+        ? `- No se cobra a tus inquilinos: tienes ${money} retenidos.`
+        : `- No se cobra a tus inquilinos.`,
+      `- Los correos a tus inquilinos (facturas, avisos) están en espera.`,
+      `- Tus inquilinos no pueden entrar a su área de clientes ni reservar online.`,
       offlineIn > 1
-        ? `• Dentro de ${offlineIn} días tu web pública dejará de verse.`
+        ? `- Dentro de ${offlineIn} días tu web pública dejará de verse.`
         : offlineIn === 1
-          ? `• Mañana tu web pública dejará de verse.`
-          : `• Tu web pública ya no se ve.`,
+          ? `- Mañana tu web pública dejará de verse.`
+          : `- Tu web pública ya no se ve.`,
       ``,
       `Tus inquilinos siguen pudiendo entrar a sus trasteros: el acceso no se corta.`,
       ``,
       `Al pagar, todo vuelve solo: se reactiva el panel, se cobran los recibos retenidos y salen los correos en espera.`,
       ``,
-      `Pagar y reactivar: ${this.billingUrl}`,
+      `[[boton: Pagar y reactivar | ${this.billingUrl}]]`,
       ``,
       `El equipo de TrasterOS`,
     ];
-    return { subject, ...renderBrandedEmail(lines.join('\n')) };
+    return { subject, ...renderAdminEmail(lines.join('\n')) };
   }
 
   /**
@@ -665,11 +842,27 @@ export class TenantLifecycleEmailsService {
    * terminado, con el enlace para contratarlo. Uno por prueba y momento
    * (`type` lo deduplica).
    */
-  sendFeatureTrialNotice(
+  async sendFeatureTrialNotice(
     tenantId: string,
     type: string,
     args: { tenantName: string; addonName: string; expiresAt: Date; ended: boolean },
   ): Promise<boolean> {
+    // Solo a cuentas que operan de verdad: no a las exentas, la demo, las
+    // suspendidas o dadas de baja; y con su interruptor.
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { status: true, billingExempt: true, deletedAt: true, tags: true },
+    });
+    if (
+      !tenant ||
+      tenant.deletedAt ||
+      tenant.billingExempt ||
+      tenant.tags.includes(DEMO_TENANT_TAG) ||
+      !['trial', 'active'].includes(tenant.status)
+    ) {
+      return false;
+    }
+    if (!(await this.switchOn('sendExtraTrial'))) return false;
     const date = args.expiresAt.toLocaleDateString('es-ES', {
       day: 'numeric',
       month: 'long',
@@ -678,22 +871,24 @@ export class TenantLifecycleEmailsService {
     const subject = args.ended
       ? `Tu prueba de ${args.addonName} ha terminado`
       : `Tu prueba de ${args.addonName} termina el ${date}`;
+    const addon = escapeMarkdownText(args.addonName);
+    const name = escapeMarkdownText(args.tenantName);
     const body = [
       'Hola,',
       '',
       args.ended
-        ? `La prueba gratis de ${args.addonName} en ${args.tenantName} ha terminado y la función se ha desactivado. Tus datos siguen ahí.`
-        : `La prueba gratis de ${args.addonName} en ${args.tenantName} termina el ${date}.`,
+        ? `La prueba gratis de ${addon} en ${name} ha terminado y la función se ha desactivado. Tus datos siguen ahí.`
+        : `La prueba gratis de ${addon} en ${name} termina el ${date}.`,
       '',
       args.ended
         ? 'Si quieres seguir usándola, contrátala desde Configuración → Suscripción y se activa al momento.'
         : 'Para no perderla, contrátala antes desde Configuración → Suscripción; se mantiene sin cortes.',
       '',
-      `Contratar: ${this.billingUrl}`,
+      `[[boton: Contratar | ${this.billingUrl}]]`,
       '',
       'El equipo de TrasterOS',
     ].join('\n');
-    return this.dispatch(tenantId, type, { subject, ...renderEmail(body) });
+    return this.dispatch(tenantId, type, { subject, ...renderAdminEmail(body) });
   }
 
   /**
@@ -728,7 +923,7 @@ export class TenantLifecycleEmailsService {
       'Hola,',
       '',
       ...(args.message ? [args.message, ''] : []),
-      `Te proponemos ${args.addonName} para ${args.tenantName}.`,
+      `Te proponemos ${args.addonName} para ${escapeMarkdownText(args.tenantName)}.`,
       ...(args.description ? ['', args.description] : []),
       '',
       `Precio: ${price}. Se activa al momento y lo puedes cancelar cuando quieras.`,
@@ -737,7 +932,7 @@ export class TenantLifecycleEmailsService {
         ? ['', `Te lo hemos activado gratis hasta el ${until} para que lo pruebes sin compromiso.`]
         : []),
       '',
-      `Contratar: ${this.billingUrl}`,
+      `[[boton: Contratar | ${this.billingUrl}]]`,
       '',
       'Si tienes dudas, responde a este correo.',
       '',
@@ -762,7 +957,10 @@ export class TenantLifecycleEmailsService {
           apiBaseUrl: this.apiBaseUrl,
           userId: r.userId,
         });
-        const { html } = renderEmail(body);
+        const mail = renderAdminEmail(body, {
+          footerHtml: `${unsub.footerHtml}<br>`,
+          footerText: unsub.footerText,
+        });
         return {
           name: JOB_EMAIL_SEND,
           data: {
@@ -770,8 +968,8 @@ export class TenantLifecycleEmailsService {
             kind: lifecycleKind(type),
             aboutTenantId: tenantId,
             subject,
-            html: `${html}<p style="font-family:system-ui,-apple-system,sans-serif;font-size:12px;color:#64748b;margin-top:24px">${unsub.footerHtml}</p>`,
-            text: `${body}\n\n—\n${unsub.footerText}`,
+            html: mail.html,
+            text: mail.text,
             headers: unsub.headers,
             ...(sender ? { fromName: sender.fromName, replyTo: sender.replyTo } : {}),
           },
@@ -850,7 +1048,7 @@ export class TenantLifecycleEmailsService {
       'Hola,',
       '',
       ...(args.message ? [args.message, ''] : []),
-      `Esta es la propuesta para ${args.tenantName}:`,
+      `Esta es la propuesta para ${escapeMarkdownText(args.tenantName)}:`,
       '',
       ...quoteOfferEmailLines(q, { expiresAt: args.expiresAt ?? null }),
       '',
@@ -899,7 +1097,7 @@ export class TenantLifecycleEmailsService {
    * de ayuda. El del día 12 deja además un seguimiento al super admin para
    * llamarle. Uno por tipo y tenant.
    */
-  async runActivationNudges(now = new Date()): Promise<number> {
+  async runActivationNudges(now = new Date(), dryRun = false): Promise<number> {
     const day = 86_400_000;
     const tenants = await this.admin.tenant.findMany({
       where: {
@@ -913,7 +1111,15 @@ export class TenantLifecycleEmailsService {
         id: true,
         name: true,
         createdAt: true,
+        trialEndsAt: true,
         tenantLifecycleEmails: { select: { type: true } },
+        // Los días cuentan desde que activó la cuenta, no desde el registro.
+        users: {
+          where: { role: 'owner', emailVerifiedAt: { not: null } },
+          orderBy: { emailVerifiedAt: 'asc' },
+          take: 1,
+          select: { emailVerifiedAt: true },
+        },
         _count: {
           select: {
             facilities: { where: { deletedAt: null } },
@@ -942,100 +1148,126 @@ export class TenantLifecycleEmailsService {
     ] as const;
     let count = 0;
     for (const t of tenants) {
-      const days = Math.floor((now.getTime() - t.createdAt.getTime()) / day);
-      const sent = new Set(t.tenantLifecycleEmails.map((e) => e.type));
-      // Solo el paso más avanzado que toca (si va con retraso no le llegan tres seguidos).
-      const step = [...steps].reverse().find((s) => days >= s.after && s.missing(t._count));
-      if (!step || sent.has(step.type)) continue;
-      const tmpl = this.activationTemplate(t.name, step.type);
-      if (await this.dispatch(t.id, step.type, tmpl, { verifiedOnly: true })) {
-        count += 1;
-        if (step.type === 'activation_invoice') {
-          await this.admin.tenantFollowup.create({
-            data: {
-              tenantId: t.id,
-              superAdminId: null,
-              title: 'Llamar: lleva 12 días de prueba sin facturar',
-              // Hoy en hora de España (no el día UTC).
-              dueDate: todayInTimezone('Europe/Madrid', now),
-            },
-          });
+      try {
+        const anchor = t.users[0]?.emailVerifiedAt ?? t.createdAt;
+        const days = Math.floor(
+          (now.getTime() - Math.max(anchor.getTime(), t.createdAt.getTime())) / day,
+        );
+        // Con la prueba a punto de acabar ya le llega el aviso de fin de prueba,
+        // y pasadas dos semanas la ayuda llega tarde.
+        if (days > ACTIVATION_MAX_DAYS) continue;
+        if (t.trialEndsAt && t.trialEndsAt.getTime() - now.getTime() < 3 * day) continue;
+        const sent = new Set(t.tenantLifecycleEmails.map((e) => e.type));
+        // Solo el paso más avanzado que toca (si va con retraso no le llegan tres seguidos).
+        const step = [...steps].reverse().find((s) => days >= s.after && s.missing(t._count));
+        if (!step || sent.has(step.type)) continue;
+        const tmpl = this.activationTemplate(t.name, step.type, days);
+        if (await this.dispatch(t.id, step.type, tmpl, { dryRun })) {
+          count += 1;
+          if (!dryRun && step.type === 'activation_invoice') {
+            await this.admin.tenantFollowup.create({
+              data: {
+                tenantId: t.id,
+                superAdminId: null,
+                title: `Llamar: lleva ${days} días de prueba sin facturar`,
+                // Hoy en hora de España (no el día UTC).
+                dueDate: todayInTimezone('Europe/Madrid', now),
+              },
+            });
+          }
         }
+      } catch (err) {
+        this.logger.error(
+          `tenant-lifecycle: ayuda para arrancar de ${t.id}: ${(err as Error).message}`,
+        );
       }
     }
     return count;
   }
 
-  private activationTemplate(tenantName: string, type: string): EmailTemplate {
+  private activationTemplate(tenantName: string, type: string, days: number): EmailTemplate {
     const base = this.billingUrl.replace('/settings/saas-billing', '');
-    const content: Record<string, { subject: string; lines: string[] }> = {
+    const name = escapeMarkdownText(tenantName);
+    const content: Record<string, { subject: string; lines: string[]; cta: [string, string] }> = {
       activation_facility: {
         subject: 'Da de alta tu primer local en TrasterOS',
         lines: [
-          `Aún no has creado ningún local en ${tenantName}. Es el primer paso y se hace en un par de minutos:`,
+          `Aún no has creado ningún local en ${name}. Es el primer paso y se hace en un par de minutos:`,
           '',
           '1. Crea el local (nombre, dirección y horario).',
           '2. Añade los tipos de trastero con sus precios.',
           '3. Da de alta los trasteros (o impórtalos desde un Excel).',
-          '',
-          `Empezar: ${base}/facilities`,
         ],
+        cta: ['Crear mi primer local', `${base}/facilities`],
       },
       activation_customer: {
         subject: 'Trae a tus inquilinos a TrasterOS',
         lines: [
-          `Ya tienes ${tenantName} montado; ahora faltan tus inquilinos.`,
+          `Ya tienes ${name} montado; ahora faltan tus inquilinos.`,
           '',
           'Puedes darlos de alta uno a uno o importarlos todos de golpe desde un Excel o CSV (inquilinos, trasteros y contratos), sin volver a escribirlos.',
-          '',
-          `Importar: ${base}/customers/import`,
         ],
+        cta: ['Importar mis inquilinos', `${base}/customers/import`],
       },
       activation_invoice: {
         subject: '¿Te ayudamos a emitir tu primera factura?',
         lines: [
-          `Llevas casi dos semanas de prueba en ${tenantName} y todavía no has emitido ninguna factura.`,
+          `Llevas ${days} días de prueba en ${name} y todavía no has emitido ninguna factura.`,
           '',
-          'Si quieres, te ayudamos a dejarlo listo en una llamada: series de facturación, cobro automático y la facturación mensual de tus contratos. Solo tienes que responder a este correo.',
-          '',
-          `Facturas: ${base}/invoices`,
+          'Si quieres, te ayudamos a dejarlo listo en una llamada: series de facturación, cobro automático y la facturación mensual de tus contratos. Pídelo desde Soporte en tu panel y te escribimos.',
         ],
+        cta: ['Ir a mis facturas', `${base}/invoices`],
       },
     };
     const c = content[type]!;
-    const body = ['Hola,', '', ...c.lines, '', 'Un saludo,', 'El equipo de TrasterOS'].join('\n');
-    return { subject: c.subject, ...renderEmail(body) };
+    const body = [
+      'Hola,',
+      '',
+      ...c.lines,
+      '',
+      `[[boton: ${c.cta[0]} | ${c.cta[1]}]]`,
+      '',
+      'Un saludo,',
+      'El equipo de TrasterOS',
+    ].join('\n');
+    return { subject: c.subject, ...renderAdminEmail(body) };
   }
 
-  /** Bienvenida a tenants dados de alta en las últimas 48h, sin email previo. */
   /** La bienvenida sale al activar la cuenta; el cron recoge lo que quedara pendiente. */
   @OnEvent(TENANT_OWNER_VERIFIED, { async: true, promisify: true })
   async onOwnerVerified({ tenantId }: { tenantId: string }): Promise<void> {
     try {
-      const settings = await this.admin.platformAlertSettings.findFirst();
-      if (!settings?.lifecycleEnabled || !settings.sendWelcome) return;
+      if (!(await this.switchOn('sendWelcome'))) return;
       const tenant = await this.admin.tenant.findUnique({
         where: { id: tenantId },
-        select: { name: true, slug: true, billingExempt: true },
+        select: { name: true, slug: true, billingExempt: true, status: true, deletedAt: true },
       });
-      if (!tenant || tenant.billingExempt) return;
+      // Ni a las exentas ni a una cuenta suspendida o dada de baja.
+      if (
+        !tenant ||
+        tenant.billingExempt ||
+        tenant.deletedAt ||
+        !['trial', 'active'].includes(tenant.status)
+      ) {
+        return;
+      }
       await this.dispatch(
         tenantId,
         'welcome',
         await this.welcomeTemplate(tenant.name, tenant.slug),
-        { verifiedOnly: true },
       );
     } catch (err) {
       this.logger.error(`bienvenida de ${tenantId}: ${(err as Error).message}`);
     }
   }
 
-  private async runWelcome(): Promise<number> {
+  private async runWelcome(dryRun = false): Promise<number> {
     const since = new Date(Date.now() - 7 * DAY_MS);
     const tenants = await this.admin.tenant.findMany({
       where: {
         deletedAt: null,
         billingExempt: false,
+        status: { in: ['trial', 'active'] },
         createdAt: { gte: since },
         users: { some: { role: 'owner', emailVerifiedAt: { not: null } } },
         tenantLifecycleEmails: { none: { type: 'welcome' } },
@@ -1044,8 +1276,12 @@ export class TenantLifecycleEmailsService {
     });
     let count = 0;
     for (const t of tenants) {
-      const tmpl = await this.welcomeTemplate(t.name, t.slug);
-      if (await this.dispatch(t.id, 'welcome', tmpl, { verifiedOnly: true })) count += 1;
+      try {
+        const tmpl = await this.welcomeTemplate(t.name, t.slug);
+        if (await this.dispatch(t.id, 'welcome', tmpl, { dryRun })) count += 1;
+      } catch (err) {
+        this.logger.error(`tenant-lifecycle: bienvenida de ${t.id}: ${(err as Error).message}`);
+      }
     }
     return count;
   }
@@ -1084,8 +1320,16 @@ export class TenantLifecycleEmailsService {
       } catch {
         continue; // Otra réplica lo reservó.
       }
-      await this.auth.sendVerificationReminder(t.id, owner.id, type === 'verify_reminder_2');
-      count += 1;
+      try {
+        await this.auth.sendVerificationReminder(t.id, owner.id, type === 'verify_reminder_2');
+        count += 1;
+      } catch (err) {
+        // No salió: se retira la reserva y se reintenta a la hora siguiente.
+        await this.admin.tenantLifecycleEmail
+          .deleteMany({ where: { tenantId: t.id, type } })
+          .catch(() => undefined);
+        this.logger.error(`recordatorio de activación de ${t.id}: ${(err as Error).message}`);
+      }
     }
     return count;
   }
@@ -1102,7 +1346,12 @@ export class TenantLifecycleEmailsService {
       where: {
         deletedAt: null,
         billingExempt: false,
-        status: 'trial',
+        // En prueba, o ya pasada a solo lectura sin pagar (si el cron de las 08:00
+        // venció la prueba antes que este repaso, igualmente se borra).
+        OR: [
+          { status: 'trial' },
+          { status: 'active', subscription: { is: { status: 'expired' } } },
+        ],
         createdAt: { lte: new Date(now.getTime() - UNVERIFIED_PURGE_DAYS * DAY_MS) },
         users: { none: { emailVerifiedAt: { not: null } } },
         facilities: { none: {} },
@@ -1141,91 +1390,70 @@ export class TenantLifecycleEmailsService {
     return count;
   }
 
-  /** Recordatorios de trial en cada hito (7/3/1 días) con ventana de 1 día. */
-  private async runTrialReminders(): Promise<number> {
-    const now = new Date();
+  /**
+   * Recordatorios de la prueba en cada hito (7, 3 y 1 días): uno por prueba (la
+   * clave lleva el día en que acaba, así una prueba ampliada o reabierta vuelve
+   * a avisar) y por el hito más reciente ya alcanzado, de modo que un día sin
+   * cron no pierde el aviso. Los días son naturales (hora de España). No se
+   * escribe a quien ya eligió cómo pagar (domiciliación o tarjeta guardada), ni
+   * a quien ya paga, ni a una cuenta con la baja programada.
+   */
+  private async runTrialReminders(now = new Date(), dryRun = false): Promise<number> {
+    const tenants = await this.admin.tenant.findMany({
+      where: {
+        deletedAt: null,
+        billingExempt: false,
+        status: 'trial',
+        cancelScheduledAt: null,
+        trialEndsAt: { gt: now, lte: new Date(now.getTime() + 8 * DAY_MS) },
+        subscription: {
+          is: {
+            billingMode: { notIn: ['sepa', 'redsys'] },
+            status: { notIn: ['active', 'past_due'] },
+          },
+        },
+      },
+      select: {
+        id: true,
+        name: true,
+        trialEndsAt: true,
+        subscription: { select: { plan: { select: { name: true } } } },
+        tenantLifecycleEmails: { select: { type: true, sentAt: true } },
+      },
+      take: 500,
+    });
     let count = 0;
-    for (const milestone of TRIAL_MILESTONES) {
-      // trialEndsAt en [now + (days-1)d, now + days·d]: el cron diario captura
-      // cada hito una sola vez conforme el fin de trial se acerca.
-      const lower = new Date(now.getTime() + (milestone.days - 1) * DAY_MS);
-      const upper = new Date(now.getTime() + milestone.days * DAY_MS);
-      const tenants = await this.admin.tenant.findMany({
-        where: {
-          deletedAt: null,
-          billingExempt: false,
-          status: 'trial',
-          trialEndsAt: { gte: lower, lte: upper },
-          tenantLifecycleEmails: { none: { type: milestone.type } },
-        },
-        select: {
-          id: true,
-          name: true,
-          trialEndsAt: true,
-          subscription: { select: { plan: { select: { name: true } } } },
-        },
-      });
-      for (const t of tenants) {
+    for (const t of tenants) {
+      try {
+        if (!t.trialEndsAt) continue;
+        const daysLeft = naturalDaysBetween(now, t.trialEndsAt);
+        // El hito más reciente alcanzado: con 2 días por delante, el de 3.
+        const milestone = [...TRIAL_MILESTONES].reverse().find((m) => daysLeft <= m.days);
+        if (!milestone) continue;
+        const endDay = madridDay(t.trialEndsAt);
+        const type = `${milestone.type}:${endDay}`;
+        // Los avisos antiguos eran «uno por tipo de por vida»: si ya salió el de
+        // esta prueba, no se repite al desplegar.
+        const floor = t.trialEndsAt.getTime() - (milestone.days + 1) * DAY_MS;
+        const already = t.tenantLifecycleEmails.some(
+          (e) => e.type === type || (e.type === milestone.type && e.sentAt.getTime() >= floor),
+        );
+        if (already) continue;
         const limits = await this.trialPendingNote(t.id).catch(() => []);
         const quote = await this.monthlyQuote(t.id).catch(() => null);
         const tmpl = await this.templates.render('trial_ending', {
           empresa: t.name,
-          dias: milestone.days === 1 ? '1 día' : `${milestone.days} días`,
-          fecha: t.trialEndsAt ? formatDateLong(t.trialEndsAt) : '',
+          dias: remainingText(daysLeft),
+          fecha: formatDateLong(t.trialEndsAt),
           plan: t.subscription?.plan.name ?? '',
-          importe: quote?.label ?? '',
+          importe: quote?.label ?? QUOTE_FALLBACK,
           enlace_pago: this.billingUrl,
           limites: limits.join('\n'),
         });
-        if (await this.dispatch(t.id, milestone.type, tmpl)) count += 1;
-      }
-    }
-    return count;
-  }
-
-  /**
-   * Aviso de pago fallido, una vez por impago (cada periodo impagado es uno).
-   * Solo si los recordatorios de impago están apagados: si están activados,
-   * los avisos de pago los mandan ellos (antes llegaban los dos). Solo a
-   * quien debe de verdad (la deuda única), operando y sin pedir la baja.
-   */
-  private async runPastDue(now = new Date()): Promise<number> {
-    const dunning = await this.admin.platformDunningSettings.findFirst({
-      select: { enabled: true },
-    });
-    if (dunning?.enabled) return 0;
-    const billing = await this.admin.platformBillingSettings.findFirst({
-      select: { ownTenantId: true },
-    });
-    const rows = await this.admin.tenantSubscription.findMany({
-      where: {
-        status: 'past_due',
-        plan: { priceMonthly: { gt: 0 } },
-        tenant: { deletedAt: null, billingExempt: false, status: 'active' },
-        ...(billing?.ownTenantId ? { tenantId: { not: billing.ownTenantId } } : {}),
-      },
-      include: DUE_SUBSCRIPTION_INCLUDE,
-    });
-    if (rows.length === 0) return 0;
-    const { dues } = await computeDues(this.admin, rows, now);
-    let count = 0;
-    for (const r of rows) {
-      try {
-        const due = dues.get(r.tenantId);
-        if (!due || !isClaimable(r, due)) continue;
-        const type = `past_due:${r.currentPeriodEnd.toISOString().slice(0, 10)}`;
-        // El aviso antiguo era «una vez en la vida»: si ya salió en este
-        // impago, no se repite al desplegar.
-        const legacy = await this.admin.tenantLifecycleEmail.findFirst({
-          where: { tenantId: r.tenantId, type: 'past_due', sentAt: { gte: due.overdue!.since } },
-          select: { id: true },
-        });
-        if (legacy) continue;
-        const tmpl = await this.pastDueTemplate(r.tenant.name);
-        if (await this.dispatch(r.tenantId, type, tmpl, { withBillingEmail: true })) count += 1;
+        if (await this.dispatch(t.id, type, tmpl, { dryRun })) count += 1;
       } catch (err) {
         this.logger.error(
-          `tenant-lifecycle: aviso de pago de ${r.tenantId}: ${(err as Error).message}`,
+          `tenant-lifecycle: aviso de prueba de ${t.id}: ${(err as Error).message}`,
         );
       }
     }
@@ -1243,36 +1471,54 @@ export class TenantLifecycleEmailsService {
     tenantId: string,
     type: string,
     tmpl: EmailTemplate,
-    opts: { verifiedOnly?: boolean; sender?: EmailSenderOverride; withBillingEmail?: boolean } = {},
+    opts: { sender?: EmailSenderOverride; withBillingEmail?: boolean; dryRun?: boolean } = {},
   ): Promise<boolean> {
-    const recipients = await this.recipientsFor(tenantId, opts.verifiedOnly, opts.withBillingEmail);
+    const recipients = await this.recipientsFor(tenantId, opts.withBillingEmail);
     if (recipients.length === 0) return false;
     // Los correos de la prueba de un cliente de un comercial salen a su nombre.
     const sender = opts.sender ?? (await this.repSender(tenantId, type));
 
+    // Vista previa («saldrían N correos»): solo mira si ya salió.
+    if (opts.dryRun) {
+      const sent = await this.admin.tenantLifecycleEmail.findUnique({
+        where: { tenantId_type: { tenantId, type } },
+        select: { id: true },
+      });
+      return !sent;
+    }
+
     // Registramos la fila ANTES de encolar: si otra réplica ya la creó, el
     // UNIQUE (tenant, type) lanza P2002 y no duplicamos el envío.
+    let reservedId: string;
     try {
-      await this.admin.tenantLifecycleEmail.create({ data: { tenantId, type } });
+      reservedId = (await this.admin.tenantLifecycleEmail.create({ data: { tenantId, type } })).id;
     } catch {
       // Ya enviado por otra réplica/ejecución concurrente → no reencolar.
       return false;
     }
 
-    await this.emailQueue.addBulk(
-      recipients.map((to) => ({
-        name: JOB_EMAIL_SEND,
-        data: {
-          to,
-          kind: lifecycleKind(type),
-          aboutTenantId: tenantId,
-          subject: tmpl.subject,
-          html: tmpl.html,
-          text: tmpl.text,
-          ...(sender ? { fromName: sender.fromName, replyTo: sender.replyTo } : {}),
-        },
-      })),
-    );
+    try {
+      await this.emailQueue.addBulk(
+        recipients.map((to) => ({
+          name: JOB_EMAIL_SEND,
+          data: {
+            to,
+            kind: lifecycleKind(type),
+            aboutTenantId: tenantId,
+            subject: tmpl.subject,
+            html: tmpl.html,
+            text: tmpl.text,
+            ...(sender ? { fromName: sender.fromName, replyTo: sender.replyTo } : {}),
+          },
+        })),
+      );
+    } catch (err) {
+      // No se encoló (cola caída): se retira la reserva para que el próximo repaso lo reintente.
+      await this.admin.tenantLifecycleEmail
+        .deleteMany({ where: { id: reservedId } })
+        .catch(() => undefined);
+      throw err;
+    }
     return true;
   }
 
@@ -1305,19 +1551,19 @@ export class TenantLifecycleEmailsService {
    * Emails de destino de un tenant: owners verificados activos o billingEmail.
    * Lo que invita a usar el panel (`verifiedOnly`) solo va a quien puede entrar.
    */
-  private async recipientsFor(
-    tenantId: string,
-    verifiedOnly = false,
-    withBillingEmail = false,
-  ): Promise<string[]> {
+  private async recipientsFor(tenantId: string, withBillingEmail = false): Promise<string[]> {
     const owners = await this.admin.user.findMany({
       where: { tenantId, role: 'owner', isActive: true, emailVerifiedAt: { not: null } },
       select: { email: true },
     });
+    // Una cuenta sin activar solo recibe los correos de «activa tu cuenta» (salen
+    // por otro camino): sin propietario verificado no se escribe a nadie, ni al
+    // email de facturación, que es la dirección que se tecleó al registrarse.
+    if (owners.length === 0) return [];
     const emails = new Set(owners.map((o) => o.email.toLowerCase()));
     // Los avisos de pago van también al email de facturación (los mismos
     // destinatarios que los recordatorios de impago).
-    if ((emails.size === 0 && !verifiedOnly) || withBillingEmail) {
+    if (withBillingEmail) {
       const tenant = await this.admin.tenant.findUnique({
         where: { id: tenantId },
         select: { billingEmail: true },
@@ -1370,18 +1616,14 @@ export class TenantLifecycleEmailsService {
       enlace_web: web,
     });
   }
-
-  private pastDueTemplate(tenantName: string): Promise<EmailTemplate> {
-    return this.templates.render('past_due', { empresa: tenantName, enlace_pago: this.billingUrl });
-  }
 }
 
 /** Correo de la plataforma de cada aviso del ciclo de vida (remitente y `{tipo}`). */
 export function lifecycleKind(
   type: string,
-): 'welcome' | 'trial_ending' | 'payment_pending' | 'proposal' | 'plan_notice' {
+): 'welcome' | 'activation' | 'trial_ending' | 'payment_pending' | 'proposal' | 'plan_notice' {
   if (type.startsWith('addon_offer') || type.startsWith('quote_offer')) return 'proposal';
-  if (type.startsWith('activation_')) return 'welcome';
+  if (type.startsWith('activation_')) return 'activation';
   if (type === 'welcome') return 'welcome';
   if (type === 'past_due' || type.startsWith('past_due:')) return 'payment_pending';
   if (type.startsWith('suspension_')) return 'payment_pending';

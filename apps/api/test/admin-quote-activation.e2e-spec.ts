@@ -128,6 +128,12 @@ describe('Admin: simulador de cuota y ayuda para arrancar (e2e)', () => {
       where: { id: tenant.id },
       data: { status: 'trial', createdAt: new Date(Date.now() - 4 * day) },
     });
+    // Los días cuentan desde que activó la cuenta.
+    const ago = (n: number) => new Date(Date.now() - n * day);
+    await adminClient.user.updateMany({
+      where: { tenantId: tenant.id },
+      data: { emailVerifiedAt: ago(4) },
+    });
     await svc.runActivationNudges();
     const types = async () =>
       (await adminClient.tenantLifecycleEmail.findMany({ where: { tenantId: tenant.id } })).map(
@@ -138,6 +144,10 @@ describe('Admin: simulador de cuota y ayuda para arrancar (e2e)', () => {
     await adminClient.tenant.update({
       where: { id: tenant.id },
       data: { createdAt: new Date(Date.now() - 13 * day) },
+    });
+    await adminClient.user.updateMany({
+      where: { tenantId: tenant.id },
+      data: { emailVerifiedAt: ago(13) },
     });
     await svc.runActivationNudges();
     await svc.runActivationNudges();

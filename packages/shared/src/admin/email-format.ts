@@ -23,6 +23,35 @@ function safeUrl(url: string): string | null {
   return /^(https?:\/\/|mailto:)[^\s<>"']+$/i.test(trimmed) ? trimmed : null;
 }
 
+/**
+ * Caracteres que se pueden escapar con «\\» para que salgan tal cual (sin
+ * negrita, enlace, título ni lista). Se protegen antes de interpretar el
+ * Markdown y se restauran al final.
+ */
+const ESCAPABLE = '\\*_[]()#:/-';
+const ESC_BASE = 0xe100;
+
+function protectEscapes(markdown: string): string {
+  return markdown.replace(/\\([\\*_[\]()#:/-])/g, (_m, ch: string) =>
+    String.fromCharCode(ESC_BASE + ESCAPABLE.indexOf(ch)),
+  );
+}
+
+function restoreEscapes(text: string): string {
+  return text.replace(/[\uE100-\uE10F]/g, (c) => ESCAPABLE[c.charCodeAt(0) - ESC_BASE] ?? c);
+}
+
+/**
+ * Un texto que viene de fuera (el nombre de la empresa de un registro) para
+ * meterlo en un correo: nunca se interpreta como Markdown ni como enlace.
+ */
+export function escapeMarkdownText(value: string): string {
+  return value
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[\\*_[\]()#:/-]/g, '\\$&');
+}
+
 const LINK_STYLE = `color:${BRAND};text-decoration:underline`;
 
 /** Línea ya escapada → negritas, cursivas y enlaces. */
@@ -49,7 +78,8 @@ function inline(escaped: string): string {
 }
 
 /** El cuerpo en Markdown sencillo → HTML (sin la cabecera ni el pie). */
-export function adminMessageHtml(markdown: string): string {
+export function adminMessageHtml(rawMarkdown: string): string {
+  const markdown = protectEscapes(rawMarkdown);
   const blocks: string[] = [];
   let paragraph: string[] = [];
   let list: string[] = [];
@@ -100,13 +130,13 @@ export function adminMessageHtml(markdown: string): string {
   }
   flushParagraph();
   flushList();
-  return blocks.join('');
+  return restoreEscapes(blocks.join(''));
 }
 
 /** El cuerpo en Markdown sencillo → texto plano (sin marcas). */
-export function adminMessageText(markdown: string): string {
-  return (
-    markdown
+export function adminMessageText(rawMarkdown: string): string {
+  return restoreEscapes(
+    protectEscapes(rawMarkdown)
       .replace(/\r\n/g, '\n')
       // Solo espacios de la propia línea: no se come las líneas en blanco de
       // alrededor ni pega un botón con el siguiente.
@@ -117,7 +147,7 @@ export function adminMessageText(markdown: string): string {
       .replace(/\*\*([^*]+)\*\*/g, '$1')
       .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '$1 ($2)')
       .replace(/^#{1,3}\s+/gm, '')
-      .replace(/^\s*\*\s+/gm, '- ')
+      .replace(/^\s*\*\s+/gm, '- '),
   );
 }
 

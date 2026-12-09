@@ -451,6 +451,54 @@ describe('Extras: cobro por la misma vía que la cuota (e2e)', () => {
     expect(suspended.suspendedAt).not.toBeNull();
   });
 
+  it('extras: no el mismo día que el recordatorio de la cuota, no a un suspendido y uno solo si van a la vez', async () => {
+    const owner = await payingTenant('abcdunning2');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    const contracted = await http()
+      .post('/settings/saas-billing/addons')
+      .set(auth)
+      .send({ addonId: ids.auto });
+    const row = contracted.body.summary.addons.find(
+      (a: { addonId: string }) => a.addonId === ids.auto,
+    );
+    await db.tenantSubscriptionAddon.update({
+      where: { id: row.id },
+      data: { nextChargeAt: new Date(Date.now() - 40 * DAY) },
+    });
+    const cur = await db.platformDunningSettings.findFirst();
+    const data = {
+      enabled: true,
+      enabledAt: new Date(Date.now() - 100 * DAY),
+      reminder1Days: 3,
+      reminder2Days: 10,
+      suspendDays: 21,
+    };
+    if (cur) await db.platformDunningSettings.update({ where: { id: cur.id }, data });
+    else await db.platformDunningSettings.create({ data });
+    const dunning = app.get(PlatformDunningService, { strict: false });
+    const marked = async () =>
+      (await db.tenantSubscriptionAddon.findUniqueOrThrow({ where: { id: row.id } })).reminder1At;
+
+    // La cuota ya recordó esta mañana: el de los extras espera.
+    await db.platformDunningEvent.create({
+      data: { tenantId: owner.tenantId, step: 'reminder_1', periodEnd: new Date() },
+    });
+    await dunning.runAddonReminders();
+    expect(await marked()).toBeNull();
+    await db.platformDunningEvent.deleteMany({ where: { tenantId: owner.tenantId } });
+
+    // Un tenant suspendido tiene ya los avisos de la suspensión.
+    await db.tenant.update({ where: { id: owner.tenantId }, data: { status: 'suspended' } });
+    await dunning.runAddonReminders();
+    expect(await marked()).toBeNull();
+    await db.tenant.update({ where: { id: owner.tenantId }, data: { status: 'active' } });
+
+    // El cron y «Ejecutar ahora» a la vez: sale un solo correo.
+    const [a, b] = await Promise.all([dunning.runAddonReminders(), dunning.runAddonReminders()]);
+    expect(a + b).toBe(1);
+    expect(await marked()).not.toBeNull();
+  });
+
   it('el super admin elige: quitarlo ya o al final del mes pagado', async () => {
     const owner = await payingTenant('abcadmin');
     const res = await http()

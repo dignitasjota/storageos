@@ -572,7 +572,6 @@ export const LIFECYCLE_EMAIL_CODES = [
   'welcome',
   'trial_ending',
   'trial_ended',
-  'past_due',
   'free_plan_notice',
   'free_plan_ended',
 ] as const;
@@ -592,14 +591,15 @@ const SIGN = '\n\nUn saludo,\nEl equipo de TrasterOS';
 export const LIFECYCLE_EMAIL_DEFAULTS: Record<LifecycleEmailCode, LifecycleEmailDefault> = {
   welcome: {
     label: 'Bienvenida',
-    description: 'Al darse de alta un tenant.',
+    description:
+      'Al activar su cuenta (verificar el email). Va con «Bienvenida (al activar la cuenta)».',
     subject: '¡Bienvenido a TrasterOS!',
     body:
       '¡Bienvenido a TrasterOS, {empresa}!\n\n' +
       'Gracias por darte de alta. Para entrar al panel te pediremos el identificador de tu empresa: **{identificador}**\n\n' +
       'En el Resumen del panel tienes los primeros pasos para empezar a operar: tu local, los tipos de trastero con sus precios, los trasteros (o impórtalos desde un Excel), los datos de tu empresa y cómo te pagan tus inquilinos.\n\n' +
       'Empezar: {enlace_panel}\n\n' +
-      'Tu web pública ya está activa: {enlace_web}\n\n' +
+      'Tu web pública se verá en cuanto crees tu primer local; esta es su dirección: {enlace_web}\n\n' +
       'Si necesitas ayuda, abre un ticket desde Soporte en tu panel.' +
       SIGN,
     variables: [
@@ -611,11 +611,12 @@ export const LIFECYCLE_EMAIL_DEFAULTS: Record<LifecycleEmailCode, LifecycleEmail
   },
   trial_ending: {
     label: 'La prueba termina pronto',
-    description: '7, 3 y 1 día antes del fin de la prueba.',
+    description:
+      '7, 3 y 1 día antes del fin de la prueba (si algún día no corrió, sale el último hito alcanzado). Solo a quien aún no ha elegido cómo pagar.',
     subject: 'Tu prueba de TrasterOS termina en {dias}',
     body:
       'Hola, {empresa}:\n\n' +
-      'Tu prueba del plan {plan} termina el {fecha}. Para seguir trabajando sin cortes, elige cómo pagar antes de esa fecha: con lo que tienes hoy serían {importe} al mes (IVA incluido).\n\n' +
+      'Tu prueba del plan {plan} termina el {fecha}. Para seguir trabajando sin cortes, elige cómo pagar antes de esa fecha: con lo que tienes hoy serían {importe} (IVA incluido).\n\n' +
       '{enlace_pago}\n\n' +
       'Si no lo haces, tu cuenta pasará a solo lectura: verás todos tus datos, pero no podrás cambiar nada hasta que pagues. Al pagar puedes elegir otro plan.\n\n' +
       '{limites}\n\n' +
@@ -623,10 +624,10 @@ export const LIFECYCLE_EMAIL_DEFAULTS: Record<LifecycleEmailCode, LifecycleEmail
       SIGN,
     variables: [
       { key: '{empresa}', label: 'Nombre del tenant' },
-      { key: '{dias}', label: 'Días que quedan («3 días»)' },
+      { key: '{dias}', label: 'Lo que queda («3 días», «1 día», «unas horas»)' },
       { key: '{fecha}', label: 'Día en que termina («18 de diciembre de 2026»)' },
       { key: '{plan}', label: 'Plan de la prueba' },
-      { key: '{importe}', label: 'Lo que pagaría al mes con lo que tiene hoy' },
+      { key: '{importe}', label: 'Lo que pagaría con lo que tiene hoy («79,00 € al mes»)' },
       { key: '{enlace_pago}', label: 'Enlace a la suscripción' },
       { key: '{limites}', label: 'Lo que le falta por hacer (si algo)' },
     ],
@@ -634,12 +635,12 @@ export const LIFECYCLE_EMAIL_DEFAULTS: Record<LifecycleEmailCode, LifecycleEmail
   trial_ended: {
     label: 'La prueba ha terminado',
     description:
-      'Al terminar la prueba sin haber elegido cómo pagar (la cuenta pasa a solo lectura).',
+      'Al terminar la prueba sin haber elegido cómo pagar (la cuenta pasa a solo lectura). Va con «La prueba ha terminado».',
     subject: 'Tu prueba de TrasterOS ha terminado',
     body:
       'Hola, {empresa}:\n\n' +
       'Tu prueba de TrasterOS ha terminado y tu cuenta está en solo lectura: tus datos siguen ahí y puedes consultarlos, pero no cambiar nada. Tus inquilinos siguen funcionando con normalidad.\n\n' +
-      'Para volver a trabajar, elige cómo pagar el plan {plan} ({importe} al mes, IVA incluido) u otro plan:\n\n' +
+      'Para volver a trabajar, elige cómo pagar el plan {plan} ({importe}, IVA incluido) u otro plan:\n\n' +
       '{enlace_pago}\n\n' +
       'Si en 30 días no has elegido cómo pagar, la cuenta se suspenderá: tu web y el área de clientes de tus inquilinos dejarán de funcionar hasta que pagues.\n\n' +
       '¿Necesitas más tiempo para probar? Escríbenos desde Soporte en tu panel.' +
@@ -647,23 +648,7 @@ export const LIFECYCLE_EMAIL_DEFAULTS: Record<LifecycleEmailCode, LifecycleEmail
     variables: [
       { key: '{empresa}', label: 'Nombre del tenant' },
       { key: '{plan}', label: 'Plan de la prueba' },
-      { key: '{importe}', label: 'Lo que pagaría al mes' },
-      { key: '{enlace_pago}', label: 'Enlace a la suscripción' },
-    ],
-  },
-  past_due: {
-    label: 'Pago de la cuota pendiente',
-    description: 'Cuando no se puede cobrar la suscripción.',
-    subject: 'No hemos podido cobrar tu suscripción a TrasterOS',
-    body:
-      'Hola, {empresa}:\n\n' +
-      'No hemos podido cobrar la cuota de tu suscripción a TrasterOS. Para mantener tu cuenta activa y evitar la suspensión del servicio, por favor regulariza el pago:\n\n' +
-      '{enlace_pago}\n\n' +
-      'Desde ahí puedes actualizar tu método de pago o completar el pago pendiente.\n\n' +
-      'Si crees que se trata de un error o necesitas ayuda, escríbenos desde Soporte en tu panel.' +
-      SIGN,
-    variables: [
-      { key: '{empresa}', label: 'Nombre del tenant' },
+      { key: '{importe}', label: 'Lo que pagaría («79,00 € al mes»)' },
       { key: '{enlace_pago}', label: 'Enlace a la suscripción' },
     ],
   },
@@ -673,7 +658,7 @@ export const LIFECYCLE_EMAIL_DEFAULTS: Record<LifecycleEmailCode, LifecycleEmail
     subject: 'Tu cuenta de TrasterOS pasa al plan Basic el {fecha}',
     body:
       'Hola, {empresa}:\n\n' +
-      'Dejamos de ofrecer el plan gratuito. El {fecha} tu cuenta pasará al plan Basic: 1 € por trastero, con un mínimo de 19 € al mes. Con tus {trasteros} trasteros serían {importe} al mes (IVA incluido).\n\n' +
+      'Dejamos de ofrecer el plan gratuito. El {fecha} tu cuenta pasará al plan Basic, que se paga por trastero. Con tus {trasteros} trasteros serían {importe} (IVA incluido).\n\n' +
       'Para seguir trabajando sin cortes, elige cómo pagar antes de esa fecha (o elige otro plan):\n\n' +
       '{enlace_pago}\n\n' +
       'Si no lo haces, ese día tu cuenta quedará en solo lectura hasta que pagues. Tus datos no se pierden.\n\n' +
@@ -683,7 +668,7 @@ export const LIFECYCLE_EMAIL_DEFAULTS: Record<LifecycleEmailCode, LifecycleEmail
       { key: '{empresa}', label: 'Nombre del tenant' },
       { key: '{fecha}', label: 'Día del cambio' },
       { key: '{trasteros}', label: 'Trasteros que tiene hoy' },
-      { key: '{importe}', label: 'Lo que pagaría al mes' },
+      { key: '{importe}', label: 'Lo que pagaría («79,00 € al mes»)' },
       { key: '{enlace_pago}', label: 'Enlace a la suscripción' },
     ],
   },
@@ -693,13 +678,13 @@ export const LIFECYCLE_EMAIL_DEFAULTS: Record<LifecycleEmailCode, LifecycleEmail
     subject: 'Tu cuenta de TrasterOS ha pasado al plan Basic',
     body:
       'Hola, {empresa}:\n\n' +
-      'Como te avisamos, tu cuenta ha pasado al plan Basic ({importe} al mes, IVA incluido). Mientras no elijas cómo pagar, está en solo lectura: puedes consultar tus datos, pero no cambiar nada. Tus inquilinos siguen funcionando con normalidad. Si en 30 días no has elegido cómo pagar, la cuenta se suspenderá.\n\n' +
+      'Como te avisamos, tu cuenta ha pasado al plan Basic ({importe}, IVA incluido). Mientras no elijas cómo pagar, está en solo lectura: puedes consultar tus datos, pero no cambiar nada. Tus inquilinos siguen funcionando con normalidad. Si en 30 días no has elegido cómo pagar, la cuenta se suspenderá.\n\n' +
       '{enlace_pago}\n\n' +
       '¿Dudas? Escríbenos desde Soporte en tu panel.' +
       SIGN,
     variables: [
       { key: '{empresa}', label: 'Nombre del tenant' },
-      { key: '{importe}', label: 'Lo que pagaría al mes' },
+      { key: '{importe}', label: 'Lo que pagaría («79,00 € al mes»)' },
       { key: '{enlace_pago}', label: 'Enlace a la suscripción' },
     ],
   },
@@ -707,9 +692,41 @@ export const LIFECYCLE_EMAIL_DEFAULTS: Record<LifecycleEmailCode, LifecycleEmail
 
 /** Rellena las variables de un correo automático; quita las líneas que quedan vacías. */
 export function fillLifecycleTemplate(text: string, vars: Record<string, string>): string {
-  const filled = text.replace(/\{([a-z_]+)\}/g, (m, k: string) => vars[k] ?? m);
+  // Solo las variables que se pasan (`{constructor}` o `{__proto__}` no existen).
+  const filled = text.replace(/\{([a-z_]+)\}/g, (m, k: string) =>
+    Object.prototype.hasOwnProperty.call(vars, k) ? (vars[k] ?? m) : m,
+  );
   return filled.replace(/\n{3,}/g, '\n\n').trim();
 }
+
+/**
+ * Variables de un texto que ese correo no admite (incluidas `{Empresa}` con
+ * mayúsculas o `{enlace_pagos}` mal escrito): se avisan al guardar, porque al
+ * enviar saldrían con las llaves.
+ */
+export function lifecycleUnknownVariables(code: LifecycleEmailCode, text: string): string[] {
+  const allowed = new Set(LIFECYCLE_EMAIL_DEFAULTS[code].variables.map((v) => v.key.slice(1, -1)));
+  const out = new Set<string>();
+  for (const m of text.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) {
+    if (!allowed.has(m[1]!)) out.add(m[1]!);
+  }
+  return [...out];
+}
+
+/** Valores de ejemplo de la vista previa (los mismos de cualquier correo automático). */
+export const LIFECYCLE_EMAIL_SAMPLE: Record<string, string> = {
+  empresa: 'Trasteros García',
+  identificador: 'trasteros-garcia',
+  enlace_panel: 'https://trasteros.pro/dashboard',
+  enlace_web: 'https://trasteros.pro/s/trasteros-garcia',
+  enlace_pago: 'https://trasteros.pro/settings/saas-billing',
+  dias: '3 días',
+  fecha: '18 de diciembre de 2026',
+  plan: 'Starter',
+  importe: '79,00 € al mes',
+  trasteros: '40',
+  limites: 'Antes de que termine te falta: crear tu primer local, firmar tu primer contrato.',
+};
 
 export const UpdateLifecycleEmailSchema = z.object({
   subject: z.string().trim().min(3).max(200),
@@ -730,6 +747,37 @@ export interface LifecycleEmailTemplateDto {
   defaultBody: string;
   updatedAt: string | null;
 }
+
+export const PreviewLifecycleEmailSchema = z.object({
+  subject: z.string().max(200),
+  body: z.string().max(10_000),
+});
+export type PreviewLifecycleEmailInput = z.infer<typeof PreviewLifecycleEmailSchema>;
+
+/** El correo tal como saldría (mismo render que el envío), con valores de ejemplo. */
+export interface LifecycleEmailPreviewDto {
+  subject: string;
+  html: string;
+  /** Variables escritas que ese correo no admite (saldrían con las llaves). */
+  unknownVariables: string[];
+}
+
+/** Qué correos automáticos salen: el interruptor general y uno por tipo. */
+export const UpdateTenantLifecycleSettingsSchema = z.object({
+  lifecycleEnabled: z.boolean(),
+  sendWelcome: z.boolean(),
+  sendActivation: z.boolean(),
+  sendTrialReminders: z.boolean(),
+  sendTrialEnded: z.boolean(),
+  sendFreePlan: z.boolean(),
+  sendSuspension: z.boolean(),
+  sendUnverified: z.boolean(),
+  sendExtraTrial: z.boolean(),
+});
+export type UpdateTenantLifecycleSettingsInput = z.infer<
+  typeof UpdateTenantLifecycleSettingsSchema
+>;
+export type TenantLifecycleSettingsDto = UpdateTenantLifecycleSettingsInput;
 
 // ── Encuestas NPS ───────────────────────────────────────────────────────────
 

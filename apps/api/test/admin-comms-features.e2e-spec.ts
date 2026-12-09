@@ -272,29 +272,28 @@ describe('Comunicación del panel admin: mejoras (e2e)', () => {
       'welcome',
       'trial_ending',
       'trial_ended',
-      'past_due',
       'free_plan_notice',
       'free_plan_ended',
     ]);
     const saved = await request(app.getHttpServer())
-      .put('/admin/email-templates/past_due')
+      .put('/admin/email-templates/trial_ended')
       .set(auth())
       .send({
         subject: 'Falta tu pago, {empresa}',
         body: 'Hola {empresa}, paga aquí: {enlace_pago}',
       })
       .expect(200);
-    expect(saved.body.find((t: { code: string }) => t.code === 'past_due').custom).toBe(true);
+    expect(saved.body.find((t: { code: string }) => t.code === 'trial_ended').custom).toBe(true);
     await request(app.getHttpServer())
       .put('/admin/email-templates/nope')
       .set(auth())
       .send({ subject: 'abc', body: 'abc' })
       .expect(400);
     const reset = await request(app.getHttpServer())
-      .delete('/admin/email-templates/past_due')
+      .delete('/admin/email-templates/trial_ended')
       .set(auth())
       .expect(200);
-    expect(reset.body.find((t: { code: string }) => t.code === 'past_due').custom).toBe(false);
+    expect(reset.body.find((t: { code: string }) => t.code === 'trial_ended').custom).toBe(false);
   });
 
   it('encuesta NPS: envío, respuesta por enlace y resultados', async () => {

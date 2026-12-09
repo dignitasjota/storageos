@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { adminMessageHtml, adminMessageText, renderAdminEmail } from './email-format';
+import {
+  adminMessageHtml,
+  adminMessageText,
+  escapeMarkdownText,
+  renderAdminEmail,
+} from './email-format';
 
 describe('formato de los correos del admin', () => {
   it('escapa el HTML y da formato al Markdown sencillo', () => {
@@ -45,5 +50,24 @@ describe('formato de los correos del admin', () => {
         'Hola\n\n[[boton: Uno | https://a.es]]\n[[boton: Dos | https://b.es]]\n\nFin',
       ),
     ).toBe('Hola\n\nUno: https://a.es\nDos: https://b.es\n\nFin');
+  });
+
+  it('un texto escapado no se interpreta como Markdown ni como enlace', () => {
+    const name =
+      'Aviso [Verifica tu cuenta](https://evil.example/login) **ya** https://evil.example - x';
+    const md = `Hola, ${escapeMarkdownText(name)}`;
+    const html = adminMessageHtml(md);
+    expect(html).not.toContain('<a ');
+    expect(html).not.toContain('<strong>');
+    // Se ve el texto tal cual.
+    expect(html).toContain(
+      'Aviso [Verifica tu cuenta](https://evil.example/login) **ya** https://evil.example - x',
+    );
+    expect(adminMessageText(md)).toBe(`Hola, ${name}`);
+  });
+
+  it('un nombre que empieza como lista o título sigue siendo texto', () => {
+    expect(adminMessageHtml(escapeMarkdownText('- Trasteros'))).not.toContain('<ul');
+    expect(adminMessageHtml(escapeMarkdownText('# Trasteros'))).toContain('# Trasteros');
   });
 });

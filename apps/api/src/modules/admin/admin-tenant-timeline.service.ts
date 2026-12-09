@@ -164,11 +164,33 @@ function normalizeText(text: string): string {
 
 const LIFECYCLE_LABELS: Record<string, string> = {
   welcome: 'Correo de bienvenida',
-  trial_7d: 'Aviso: la prueba termina en 7 días',
-  trial_3d: 'Aviso: la prueba termina en 3 días',
-  trial_1d: 'Aviso: la prueba termina mañana',
+  trial_t7: 'Aviso: la prueba termina en 7 días',
+  trial_t3: 'Aviso: la prueba termina en 3 días',
+  trial_t1: 'Aviso: la prueba termina mañana',
+  trial_ended: 'Aviso: la prueba ha terminado',
   past_due: 'Aviso de pago pendiente',
+  free_plan_notice: 'Aviso: el plan gratuito pasa a Basic',
+  free_plan_ended: 'Aviso: la cuenta ha pasado a Basic',
+  activation_facility: 'Ayuda para arrancar: crear el primer local',
+  activation_customer: 'Ayuda para arrancar: traer a los inquilinos',
+  activation_invoice: 'Ayuda para arrancar: la primera factura',
+  suspension_d0: 'Aviso: cuenta suspendida',
+  suspension_d7: 'Aviso: cuenta suspendida desde hace 7 días',
+  suspension_d14: 'Aviso: mañana la web deja de verse',
+  verify_reminder_1: 'Recordatorio: activa tu cuenta',
+  verify_reminder_2: 'Último recordatorio: activa tu cuenta',
 };
+
+/** Etiqueta de un tipo de correo automático (las claves llevan «:<fecha>» tras el tipo). */
+function lifecycleLabel(type: string): string {
+  const base = type.split(':')[0] ?? type;
+  if (LIFECYCLE_LABELS[base]) return LIFECYCLE_LABELS[base];
+  if (base.startsWith('addon_offer')) return 'Propuesta de un extra';
+  if (base.startsWith('quote_offer_notice')) return 'Aviso sobre una propuesta';
+  if (base.startsWith('quote_offer')) return 'Propuesta de cuota';
+  if (base.startsWith('feature_trial')) return 'Aviso de la prueba de un extra';
+  return `Correo automático (${base})`;
+}
 
 /**
  * Historial unificado de un tenant para el panel admin: conversaciones,
@@ -530,16 +552,27 @@ export class AdminTenantTimelineService {
                   ? ('negative' as const)
                   : ('neutral' as const),
             })),
-            ...lifecycle.map((r) => ({
-              id: `lifecycle:${r.id}`,
-              kind: 'email' as const,
-              at: r.sentAt.toISOString(),
-              title: LIFECYCLE_LABELS[r.type] ?? `Correo automático (${r.type})`,
-              detail: null,
-              actor: null,
-              link: null,
-              tone: 'neutral' as const,
-            })),
+            // El envío ya sale arriba como «Correo: …»: la fila de «ya enviado» solo
+            // se enseña si no hay envío registrado cerca (así no sale dos veces).
+            ...lifecycle
+              .filter(
+                (r) =>
+                  !logs.some(
+                    (l) =>
+                      l.kind != null &&
+                      Math.abs(l.createdAt.getTime() - r.sentAt.getTime()) < 30 * 60_000,
+                  ),
+              )
+              .map((r) => ({
+                id: `lifecycle:${r.id}`,
+                kind: 'email' as const,
+                at: r.sentAt.toISOString(),
+                title: lifecycleLabel(r.type),
+                detail: null,
+                actor: null,
+                link: null,
+                tone: 'neutral' as const,
+              })),
           ])
         : none,
       want('followup')

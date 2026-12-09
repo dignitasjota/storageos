@@ -108,11 +108,13 @@ describe('Tenant lifecycle emails (e2e)', () => {
     expect(run1.body.trialReminders).toBeGreaterThanOrEqual(1);
 
     // Se registró exactamente una fila `trial_t1` para el tenant.
+    // (La bienvenida puede haber salido ya al activar la cuenta, según lo que dejaran otras pruebas.)
     const rows = await adminClient.tenantLifecycleEmail.findMany({
-      where: { tenantId: owner.tenantId },
+      where: { tenantId: owner.tenantId, type: { startsWith: 'trial_' } },
     });
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.type).toBe('trial_t1');
+    // La clave lleva el día en que acaba la prueba (una prueba ampliada vuelve a avisar).
+    expect(rows[0]?.type).toMatch(/^trial_t1:\d{4}-\d{2}-\d{2}$/);
 
     // El correo dice lo que le falta de verdad.
     const queued = await emailQueue.getJobs(['waiting', 'paused']);
@@ -126,7 +128,7 @@ describe('Tenant lifecycle emails (e2e)', () => {
     const run2 = await request(app.getHttpServer()).post('/admin/tenant-lifecycle/run').set(auth);
     expect(run2.status).toBe(200);
     const rowsAfter = await adminClient.tenantLifecycleEmail.count({
-      where: { tenantId: owner.tenantId, type: 'trial_t1' },
+      where: { tenantId: owner.tenantId, type: { startsWith: 'trial_t1' } },
     });
     expect(rowsAfter).toBe(1);
 
@@ -177,7 +179,7 @@ describe('Tenant lifecycle emails (e2e)', () => {
     expect(status.body).toMatchObject({ expired: true, hasIssue: true });
     expect(
       await adminClient.tenantLifecycleEmail.count({
-        where: { tenantId: unpaid.tenantId, type: 'trial_ended' },
+        where: { tenantId: unpaid.tenantId, type: { startsWith: 'trial_ended' } },
       }),
     ).toBe(1);
     const jobs = await emailQueue.getJobs(['waiting', 'paused']);
@@ -198,7 +200,7 @@ describe('Tenant lifecycle emails (e2e)', () => {
     const run2 = await request(app.getHttpServer()).post('/admin/tenant-lifecycle/run').set(auth);
     expect(
       await adminClient.tenantLifecycleEmail.count({
-        where: { tenantId: unpaid.tenantId, type: 'trial_ended' },
+        where: { tenantId: unpaid.tenantId, type: { startsWith: 'trial_ended' } },
       }),
     ).toBe(1);
     expect(run2.status).toBe(200);
