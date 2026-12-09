@@ -718,8 +718,22 @@ export default function AdminTodayPage() {
                     key={n.id}
                     id={n.tenantId}
                     name={n.tenantName}
-                    detail={`Nota ${n.score}${n.comment ? ` · ${n.comment.slice(0, 80)}` : ''}`}
+                    detail={
+                      <>
+                        Nota {n.score}
+                        {n.comment
+                          ? ` · ${n.comment.slice(0, 200)}${n.comment.length > 200 ? '…' : ''}`
+                          : ''}{' '}
+                        <Link
+                          href={`/admin/nps?survey=${n.surveyId}`}
+                          className="text-primary hover:underline"
+                        >
+                          Ver la encuesta
+                        </Link>
+                      </>
+                    }
                     snooze={{ kind: 'nps', ref: n.id, label: n.tenantName }}
+                    notice={n.reappearedReason}
                   />
                 ))}
               </SimpleCard>

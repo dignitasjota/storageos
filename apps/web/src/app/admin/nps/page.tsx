@@ -1,12 +1,14 @@
 'use client';
 
-import { Loader2, Lock, Plus, Send, Trash2 } from 'lucide-react';
+import { Loader2, Lock, Plus, RotateCw, Send, Trash2 } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useState } from 'react';
 import { toast } from 'sonner';
 
 import type { AnnouncementSegment, NpsSurveyDto } from '@storageos/shared';
 
+import { AdminError } from '@/components/admin/admin-error';
 import { cleanSegment, SegmentBuilder } from '@/components/admin/comms/segment-builder';
 import { useConfirm } from '@/components/confirm-provider';
 import { Badge } from '@/components/ui/badge';
@@ -25,6 +27,7 @@ import { Textarea } from '@/components/ui/textarea';
 import {
   useCreateNpsSurvey,
   useNpsAction,
+  useNpsPreview,
   useNpsSurvey,
   useNpsSurveys,
 } from '@/lib/admin/comms-hooks';
@@ -36,17 +39,29 @@ const STATUS = { draft: 'Borrador', sent: 'Enviada', closed: 'Cerrada' } as cons
 const DEFAULT_QUESTION =
   '¿Qué probabilidad hay de que recomiendes TrasterOS a otro operador de trasteros?';
 
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
 export default function AdminNpsPage() {
+  return (
+    <Suspense fallback={null}>
+      <AdminNpsContent />
+    </Suspense>
+  );
+}
+
+function AdminNpsContent() {
   const surveys = useNpsSurveys();
   const canEdit = useIsSuperadmin();
+  const params = useSearchParams();
   const [creating, setCreating] = useState(false);
-  const [openId, setOpenId] = useState<string | null>(null);
+  // `?survey=` (desde «Hoy» o la ficha del tenant) abre las respuestas de esa encuesta.
+  const [openId, setOpenId] = useState<string | null>(params.get('survey'));
 
   return (
     <div className="space-y-4 px-4 py-4 sm:px-6 sm:py-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Encuestas de satisfacción</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Encuestas NPS</h1>
           <p className="text-sm text-muted-foreground">
             Pregunta a los propietarios de los tenants si recomendarían TrasterOS (de 0 a 10). El
             NPS es el % de los que puntúan 9-10 menos el % de los que puntúan 0-6.
@@ -58,6 +73,11 @@ export default function AdminNpsPage() {
       </div>
       {surveys.isLoading ? (
         <Loader2 className="size-5 animate-spin text-muted-foreground" />
+      ) : surveys.isError ? (
+        <AdminError
+          onRetry={() => void surveys.refetch()}
+          message="No se pudieron cargar las encuestas."
+        />
       ) : (surveys.data ?? []).length === 0 ? (
         <p className="rounded-md border bg-card px-4 py-12 text-center text-sm text-muted-foreground">
           Aún no hay encuestas.
@@ -77,18 +97,57 @@ export default function AdminNpsPage() {
 
 function SurveyCard({ survey: s, onOpen }: { survey: NpsSurveyDto; onOpen: () => void }) {
   const action = useNpsAction();
+  const preview = useNpsPreview();
   const confirm = useConfirm();
   const canEdit = useIsSuperadmin();
+  const resuming = s.status === 'sent' && s.pendingToSend > 0;
   const run = async (act: 'send' | 'close' | 'delete') => {
+    let description: string | undefined;
+    if (act === 'send') {
+      // El número de correos de verdad: lo que se calcula al enviar.
+      try {
+        const p = await preview.mutateAsync(s.segment);
+        description = resuming
+          ? `Faltan ${plural(s.pendingToSend, 'correo', 'correos')} por salir. No se repetirá ninguno de los ya enviados.`
+          : `Saldrán ${plural(p.recipients, 'correo', 'correos')} a ${plural(p.tenants, 'tenant', 'tenants')}.` +
+            (p.optedOut + p.blocked > 0
+              ? ` Se quedan fuera ${p.optedOut} de baja y ${p.blocked} con la dirección bloqueada.`
+              : '');
+        if (p.recipients === 0 && !resuming) {
+          toast.error('Este público no tiene a nadie a quien enviarla.');
+          return;
+        }
+      } catch (err) {
+        toast.error(
+          err instanceof ApiError ? err.body.message : 'No se pudo calcular a quién llegaría.',
+        );
+        return;
+      }
+    }
     const titles = {
-      send: '¿Enviar la encuesta a los propietarios del público?',
-      close: '¿Cerrar la encuesta? Ya no se podrá contestar.',
-      delete: '¿Borrar la encuesta y sus respuestas?',
+      send: resuming ? '¿Reanudar el envío de la encuesta?' : '¿Enviar la encuesta?',
+      close: '¿Cerrar la encuesta? Ya no se podrá contestar y no se puede reabrir.',
+      delete: '¿Borrar la encuesta y sus respuestas? No se puede deshacer.',
     };
-    if (!(await confirm({ title: titles[act] }))) return;
+    if (
+      !(await confirm({
+        title: titles[act],
+        ...(description ? { description } : {}),
+        ...(act === 'delete' ? { destructive: true } : {}),
+      }))
+    )
+      return;
     try {
       await action.mutateAsync({ id: s.id, action: act });
-      if (act === 'send') toast.success('Encuesta enviada.');
+      toast.success(
+        act === 'send'
+          ? resuming
+            ? 'Envío reanudado.'
+            : 'Encuesta enviada.'
+          : act === 'close'
+            ? 'Encuesta cerrada.'
+            : 'Encuesta borrada.',
+      );
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo completar.');
     }
@@ -107,6 +166,12 @@ function SurveyCard({ survey: s, onOpen }: { survey: NpsSurveyDto; onOpen: () =>
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
+        <p className="break-words text-sm text-muted-foreground">{s.question}</p>
+        {resuming && (
+          <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+            El envío se cortó: faltan {plural(s.pendingToSend, 'correo', 'correos')} por salir.
+          </p>
+        )}
         {s.status !== 'draft' && (
           <div className="flex items-end gap-4">
             <div>
@@ -114,8 +179,10 @@ function SurveyCard({ survey: s, onOpen }: { survey: NpsSurveyDto; onOpen: () =>
               <p className="text-xs text-muted-foreground">NPS</p>
             </div>
             <p className="text-sm text-muted-foreground">
-              {s.responses} de {s.sent} han respondido · {s.promoters} promotores · {s.passives}{' '}
-              pasivos · {s.detractors} detractores
+              {s.responses} de {s.sent} han respondido ·{' '}
+              {plural(s.promoters, 'promotor', 'promotores')} ·{' '}
+              {plural(s.passives, 'pasivo', 'pasivos')} ·{' '}
+              {plural(s.detractors, 'detractor', 'detractores')}
             </p>
           </div>
         )}
@@ -128,6 +195,11 @@ function SurveyCard({ survey: s, onOpen }: { survey: NpsSurveyDto; onOpen: () =>
           {s.status === 'draft' && canEdit && (
             <Button size="sm" onClick={() => void run('send')}>
               <Send className="mr-1 size-3.5" /> Enviar
+            </Button>
+          )}
+          {resuming && canEdit && (
+            <Button size="sm" onClick={() => void run('send')}>
+              <RotateCw className="mr-1 size-3.5" /> Reanudar envío
             </Button>
           )}
           {s.status === 'sent' && canEdit && (
@@ -157,8 +229,18 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState('');
   const [question, setQuestion] = useState(DEFAULT_QUESTION);
   const [segment, setSegment] = useState<AnnouncementSegment>({ audience: 'active' });
+  const confirm = useConfirm();
+  const dirty = name.trim() !== '' || question !== DEFAULT_QUESTION;
+  // Escape o pulsar fuera no tiran lo escrito sin preguntar.
+  const tryClose = async () => {
+    if (
+      !dirty ||
+      (await confirm({ title: '¿Descartar la encuesta sin guardar?', destructive: true }))
+    )
+      onClose();
+  };
   return (
-    <Dialog open onOpenChange={(v) => !v && onClose()}>
+    <Dialog open onOpenChange={(v) => !v && void tryClose()}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Nueva encuesta</DialogTitle>
@@ -186,11 +268,16 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
           </div>
           <div className="space-y-1.5">
             <Label>A quién (propietarios con el email verificado)</Label>
-            <SegmentBuilder value={segment} onChange={setSegment} commercial={false} />
+            <SegmentBuilder value={segment} onChange={setSegment} commercial payingOnly />
+            <p className="text-xs text-muted-foreground">
+              Solo cuentas que pagan: las pruebas sin pagar y la cuenta de demostración quedan
+              fuera, y las exentas solo si lo marcas. Quien se dio de baja de las novedades y
+              ofertas no la recibe.
+            </p>
           </div>
         </div>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={() => void tryClose()}>
             Cancelar
           </Button>
           <Button
@@ -223,10 +310,17 @@ function ResultsDialog({ id, onClose }: { id: string; onClose: () => void }) {
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{survey.data?.name ?? 'Respuestas'}</DialogTitle>
+          <DialogTitle className="break-words pr-6">
+            {survey.data?.name ?? 'Respuestas'}
+          </DialogTitle>
         </DialogHeader>
         {survey.isLoading ? (
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
+        ) : survey.isError ? (
+          <AdminError
+            onRetry={() => void survey.refetch()}
+            message="No se pudieron cargar las respuestas."
+          />
         ) : (survey.data?.answers ?? []).length === 0 ? (
           <p className="text-sm text-muted-foreground">Aún no ha respondido nadie.</p>
         ) : (
@@ -244,17 +338,19 @@ function ResultsDialog({ id, onClose }: { id: string; onClose: () => void }) {
                 >
                   {a.score}
                 </span>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <Link
                     href={`/admin/tenants/${a.tenantId}`}
                     className="font-medium hover:underline"
                   >
                     {a.tenantName}
                   </Link>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="break-words text-xs text-muted-foreground">
                     {a.email} · {formatDateTime(a.respondedAt)}
                   </p>
-                  {a.comment && <p className="mt-1 whitespace-pre-wrap">{a.comment}</p>}
+                  {a.comment && (
+                    <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{a.comment}</p>
+                  )}
                 </div>
               </li>
             ))}

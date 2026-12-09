@@ -8433,6 +8433,8 @@ model PlatformNpsResponse {
   score       Int?
   comment     String?
   respondedAt DateTime? @map("responded_at") @db.Timestamptz(6)
+  /// Cuándo se encoló su correo (null = aún por encolar: el envío se puede reanudar).
+  queuedAt    DateTime? @map("queued_at") @db.Timestamptz(6)
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   survey PlatformNpsSurvey @relation(fields: [surveyId], references: [id], onDelete: Cascade)

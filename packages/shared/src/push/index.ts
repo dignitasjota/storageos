@@ -119,6 +119,7 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'platform_redsys.payment_unapplied': 'Un pago con tarjeta cobrado no se ha podido registrar',
   'platform_redsys.notification_review': 'Un aviso del TPV necesita revisión',
   'email.provider_rejected': 'El proveedor de correo rechaza envíos',
+  'nps.low_score': 'Un propietario ha puesto una nota baja en la encuesta NPS',
   feature_interest: 'Un tenant insiste en una función de pago',
   'security.brute_force': 'Posible ataque de fuerza bruta',
   'system.attention': 'Una tarea programada o el worker no responden',

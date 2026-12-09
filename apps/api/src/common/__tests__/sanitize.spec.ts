@@ -19,6 +19,9 @@ describe('sanitizeUrl', () => {
     ],
     ['/v1/public/move-in/sign/abc.def123', `/v1/public/move-in/sign/${REDACTED}`],
     ['/public/reviews/Zx9_tok', `/public/reviews/${REDACTED}`],
+    ['/v1/public/platform-nps/id.sig', `/v1/public/platform-nps/${REDACTED}`],
+    ['/v1/public/unsubscribe/u.abc.sig', `/v1/public/unsubscribe/${REDACTED}`],
+    ['/nps/id.sig', `/nps/${REDACTED}`],
     ['/v1/invitations/token/inv.secret/accept', `/v1/invitations/token/${REDACTED}/accept`],
     // Peticiones salientes que acaban en las migas de Sentry.
     [

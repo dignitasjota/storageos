@@ -51,7 +51,12 @@ const TOKEN_PATH_PATTERNS: RegExp[] = [
   /(\/public\/move-in\/sign\/)[^/?#]+/g,
   /(\/public\/reviews\/)(?!stats(?:[/?#]|$))[^/?#]+/g,
   /(\/invitations\/token\/)[^/?#]+/g,
+  // Enlaces personales de las encuestas NPS y de baja (dan acceso por el usuario).
+  /(\/public\/platform-nps\/)[^/?#]+/g,
+  /(\/public\/unsubscribe\/)[^/?#]+/g,
+  /(\/public\/product-updates-digest\/unsubscribe\/)[^/?#]+/g,
   // Páginas del web con un token en la ruta.
+  /(\/nps\/)[^/?#]+/g,
   /(\/sign\/)[^/?#]+/g,
 ];
 
