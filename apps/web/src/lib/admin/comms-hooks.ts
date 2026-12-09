@@ -31,6 +31,7 @@ import type {
   SubscriptionPlanDto,
   UpsertPlatformBannerInput,
   CreateNpsSurveyInput,
+  UpdateNpsSurveySettingsInput,
 } from '@storageos/shared';
 
 // ── Anuncios ────────────────────────────────────────────────────────────────
@@ -419,5 +420,34 @@ export function useNpsAction() {
             json: {},
           }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: npsKey }),
+  });
+}
+
+/** Recordatorio y encuesta continua de una encuesta. */
+export function useNpsSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...input }: { id: string } & UpdateNpsSurveySettingsInput) =>
+      adminApiFetch<NpsSurveyDto>(`/admin/nps-surveys/${id}/settings`, {
+        method: 'POST',
+        json: input,
+      }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: npsKey }),
+  });
+}
+
+/** Crea el seguimiento del tenant desde una respuesta de nota baja. */
+export function useNpsFollowup() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (responseId: string) =>
+      adminApiFetch<{ id: string }>(`/admin/nps-surveys/answers/${responseId}/followup`, {
+        method: 'POST',
+        json: {},
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: npsKey });
+      void qc.invalidateQueries({ queryKey: ['admin', 'followups'] });
+    },
   });
 }
