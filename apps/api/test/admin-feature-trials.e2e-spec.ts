@@ -58,6 +58,16 @@ describe('Admin: pruebas gratis de extras y cortesías con fecha (e2e)', () => {
   const DAY = 86_400_000;
 
   async function setup(suffix: string) {
+    // Los avisos de prueba salen solo con el interruptor general de Correos automáticos.
+    const settings = await adminClient.platformAlertSettings.findFirst({ select: { id: true } });
+    if (settings) {
+      await adminClient.platformAlertSettings.update({
+        where: { id: settings.id },
+        data: { lifecycleEnabled: true },
+      });
+    } else {
+      await adminClient.platformAlertSettings.create({ data: { lifecycleEnabled: true } });
+    }
     const owner = await registerVerifiedUser(app, suffix);
     const tenant = await adminClient.tenant.findUniqueOrThrow({ where: { slug: owner.slug } });
     const addon = await adminClient.subscriptionAddon.upsert({
