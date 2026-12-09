@@ -2779,6 +2779,12 @@ export class AdminTenantsService {
         data: { payload: {}, responseBody: null, errorMessage: null },
       });
       await tx.emailSuppression.deleteMany({ where: { tenantId } });
+      // Un caso de éxito vinculado a este negocio es contenido público de la
+      // plataforma: se queda como está, pero ya no apunta a un negocio anonimizado.
+      await tx.platformSuccessStory.updateMany({
+        where: { tenantId },
+        data: { tenantId: null },
+      });
       await tx.expenseSupplier.updateMany({
         where: { tenantId },
         data: { name: ANON, taxId: null, email: null, phone: null, notes: null },
