@@ -250,10 +250,13 @@ export function Testimonials({ items }: { items: PlatformTestimonialInput[] }) {
 export function CtaBand({
   title = 'Empieza a gestionar tus trasteros hoy',
   subtitle = 'Prueba 30 días gratis, sin tarjeta ni permanencia. Importa tus datos desde CSV o Excel.',
+  demoHref = '#demo',
   children,
 }: {
   title?: string;
   subtitle?: string;
+  /** Destino de «Pedir una demo» (por defecto, el formulario de la misma página). */
+  demoHref?: string;
   children?: ReactNode;
 }) {
   return (
@@ -274,7 +277,7 @@ export function CtaBand({
             variant="outline"
             className="border-primary-foreground/40 bg-transparent text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground"
           >
-            <Link href="#demo">Pedir una demo</Link>
+            <Link href={demoHref}>Pedir una demo</Link>
           </Button>
         </div>
         {children}

@@ -1125,7 +1125,13 @@ export type UpdatePlatformContactSettingsInput = z.infer<
  * petición de una demo o el informe de la calculadora de rentabilidad. Todos
  * entran en Leads del panel admin (cada uno con su origen).
  */
-export const PLATFORM_CONTACT_KINDS = ['contact', 'demo', 'calculator', 'blog'] as const;
+export const PLATFORM_CONTACT_KINDS = [
+  'contact',
+  'demo',
+  'calculator',
+  'blog',
+  'success_story',
+] as const;
 export const PlatformContactKindEnum = z.enum(PLATFORM_CONTACT_KINDS);
 export type PlatformContactKind = z.infer<typeof PlatformContactKindEnum>;
 
@@ -1166,8 +1172,21 @@ export const SubmitPlatformContactSchema = z
       .trim()
       .regex(/^[a-z0-9][a-z0-9-]{0,119}$/)
       .optional(),
+    /** Caso de éxito desde el que se envía (solo con `kind: 'success_story'`). */
+    storySlug: z
+      .string()
+      .trim()
+      .regex(/^[a-z0-9][a-z0-9-]{0,99}$/)
+      .optional(),
   })
   .superRefine((v, ctx) => {
+    if (v.kind === 'success_story' && !v.storySlug) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['storySlug'],
+        message: 'Falta el caso de éxito',
+      });
+    }
     if (v.kind === 'blog' && !v.postSlug) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -1677,6 +1696,7 @@ export const DEFAULT_PLATFORM_FOOTER: UpdatePlatformFooterInput = {
       title: 'Recursos',
       links: [
         { label: 'Blog', href: '/blog' },
+        { label: 'Casos de éxito', href: '/casos-de-exito' },
         { label: 'Calculadora de rentabilidad', href: '/calculadora-rentabilidad-trasteros' },
         { label: 'Pedir una demo', href: '/#demo' },
         { label: 'Preguntas frecuentes', href: '/#faq' },

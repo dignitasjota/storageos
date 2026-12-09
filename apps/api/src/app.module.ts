@@ -89,6 +89,7 @@ import { PlanLimitsModule } from './modules/plan-limits/plan-limits.module';
 import { PlatformModule } from './modules/platform/platform.module';
 import { PlatformBlogModule } from './modules/platform-blog/platform-blog.module';
 import { PlatformContactModule } from './modules/platform-contact/platform-contact.module';
+import { PlatformSuccessStoriesModule } from './modules/platform-success-stories/platform-success-stories.module';
 import { PortalModule } from './modules/portal/portal.module';
 import { PortfolioModule } from './modules/portfolio/portfolio.module';
 import { ProductUpdatesModule } from './modules/product-updates/product-updates.module';
@@ -270,6 +271,7 @@ import type { Options as PinoHttpOptions } from 'pino-http';
     WebChatModule,
     PlatformContactModule,
     PlatformBlogModule,
+    PlatformSuccessStoriesModule,
     BillingSaasModule,
     IntegrationsModule,
     ImportsModule,

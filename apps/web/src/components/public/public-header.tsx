@@ -26,11 +26,14 @@ export function PublicHeader({
   logoUrl,
   hasContact = false,
   hasBlog = false,
+  hasStories = false,
 }: {
   logoUrl: string | null;
   hasContact?: boolean;
   /** Hay entradas publicadas en el blog: enlace «Blog» en el menú. */
   hasBlog?: boolean;
+  /** Hay casos de éxito publicados: enlace en «Recursos». */
+  hasStories?: boolean;
 }) {
   const t = useTranslations('publicHeader');
   const common = useTranslations('common');
@@ -53,7 +56,7 @@ export function PublicHeader({
 
   // El blog va en el primer nivel (si tiene entradas), no en «Recursos».
   const resources = RESOURCES_MENU.filter(
-    (l) => (!l.needsContact || hasContact) && l.key !== 'blog',
+    (l) => (!l.needsContact || hasContact) && (!l.needsStories || hasStories) && l.key !== 'blog',
   );
   const close = () => setOpen(null);
 

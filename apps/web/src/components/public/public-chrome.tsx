@@ -31,6 +31,7 @@ export function PublicChrome({
   logoUrl = null,
   hasContact = false,
   hasBlog = false,
+  hasStories = false,
   footer = null,
   analyticsId = null,
   analyticsServerEvents = false,
@@ -43,6 +44,8 @@ export function PublicChrome({
   hasContact?: boolean;
   /** El blog tiene entradas publicadas (enlace «Blog» en la cabecera). */
   hasBlog?: boolean;
+  /** Hay casos de éxito publicados (enlace en «Recursos» y en el pie). */
+  hasStories?: boolean;
   /** Pie gestionado desde el panel admin; null = el de por defecto. */
   footer?: UpdatePlatformFooterInput | null;
   /** Google Analytics 4 de la web (solo se carga con el consentimiento). */
@@ -70,11 +73,17 @@ export function PublicChrome({
   }
   return (
     <div className="flex min-h-screen flex-col">
-      <PublicHeader logoUrl={logoUrl} hasContact={hasContact} hasBlog={hasBlog} />
+      <PublicHeader
+        logoUrl={logoUrl}
+        hasContact={hasContact}
+        hasBlog={hasBlog}
+        hasStories={hasStories}
+      />
       <main className="flex-1">{children}</main>
       <PublicFooter
         logoUrl={logoUrl}
         hasContact={hasContact}
+        hasStories={hasStories}
         footer={footer}
         analytics={Boolean(analyticsId)}
       />

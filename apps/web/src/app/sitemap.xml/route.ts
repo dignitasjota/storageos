@@ -4,6 +4,7 @@ import {
   legalDocumentDate,
   platformBlogSitemapUrls,
   renderSitemap,
+  successStorySitemapUrls,
   type LegalSlug,
   type SitemapUrl,
 } from '@storageos/shared';
@@ -18,6 +19,7 @@ import {
   marketingPageHref,
 } from '@/lib/marketing/pages';
 import { platformSiteUrl } from '@/lib/marketing/site';
+import { fetchSuccessStories } from '@/lib/marketing/success-stories';
 import { fetchPublicPlans } from '@/lib/platform-plans';
 import { fetchPlatformWebsite } from '@/lib/platform-website';
 
@@ -42,15 +44,18 @@ export async function GET(): Promise<Response> {
   const base = platformSiteUrl();
   // Sin el blog (API caída), error: Next sigue sirviendo el último sitemap bueno
   // en vez de uno sin entradas.
-  const [blogPosts, website, plans, terms, privacy, cookies, deletion] = await Promise.all([
-    fetchPlatformBlogPosts(),
-    fetchPlatformWebsite(),
-    fetchPublicPlans(),
-    legalLastmod('terms'),
-    legalLastmod('privacy'),
-    legalLastmod('cookies'),
-    legalLastmod('data-deletion'),
-  ]);
+  const [blogPosts, stories, website, plans, terms, privacy, cookies, deletion] = await Promise.all(
+    [
+      fetchPlatformBlogPosts(),
+      fetchSuccessStories(),
+      fetchPlatformWebsite(),
+      fetchPublicPlans(),
+      legalLastmod('terms'),
+      legalLastmod('privacy'),
+      legalLastmod('cookies'),
+      legalLastmod('data-deletion'),
+    ],
+  );
   // `lastmod` real de cada página (SEO M11 y rev. 2 M2): el día en que cambió lo
   // que enseña. El texto que vive en el código lleva su fecha en
   // `lib/marketing/pages.ts` (se cambia al tocarlo, no en cada despliegue); lo
@@ -100,6 +105,8 @@ export async function GET(): Promise<Response> {
     { loc: `${base}/blog`, ...at(blog), changefreq: 'weekly', priority: 0.7 },
     // Solo las publicadas, con su última modificación (`lastmod`).
     ...platformBlogSitemapUrls(blogPosts, base),
+    // Casos de éxito: el listado y cada caso publicado (nada si no hay ninguno).
+    ...successStorySitemapUrls(stories, base),
     { loc: `${base}/terminos`, ...at(terms), changefreq: 'yearly', priority: 0.3 },
     { loc: `${base}/privacidad`, ...at(privacy), changefreq: 'yearly', priority: 0.3 },
     { loc: `${base}/cookies`, ...at(cookies), changefreq: 'yearly', priority: 0.3 },

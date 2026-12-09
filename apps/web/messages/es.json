@@ -71,6 +71,10 @@
           "title": "Blog",
           "description": "Guías para gestionar y hacer crecer tu negocio de trasteros."
         },
+        "successStories": {
+          "title": "Casos de éxito",
+          "description": "Cómo trabajan con TrasterOS otros centros de trasteros."
+        },
         "calculator": {
           "title": "Calculadora de rentabilidad",
           "description": "Calcula ingresos, beneficio y en cuánto recuperas la inversión."
