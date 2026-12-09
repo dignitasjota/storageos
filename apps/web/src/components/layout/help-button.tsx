@@ -5,17 +5,25 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
 import { Button } from '@/components/ui/button';
+import { useHelpTopics } from '@/lib/help/hooks';
 import { guideForPath, helpHrefForPath } from '@/lib/help/route-guides';
 
-/** «¿Cómo funciona esto?»: la guía de la pantalla actual (o «Cómo funciona»). */
+/**
+ * «¿Cómo funciona esto?»: la guía de la pantalla actual. Si el super admin
+ * la ha ocultado, abre «Cómo funciona» entero en vez de caer en un ancla que
+ * no existe.
+ */
 export function HelpButton() {
   const pathname = usePathname();
-  const label = guideForPath(pathname)
-    ? '¿Cómo funciona esto? Ver la guía de esta pantalla'
-    : '¿Cómo funciona esto? Ver las guías';
+  const { loadedIds } = useHelpTopics();
+  const href = helpHrefForPath(pathname, loadedIds ?? undefined);
+  const label =
+    guideForPath(pathname) && href.includes('#')
+      ? '¿Cómo funciona esto? Ver la guía de esta pantalla'
+      : '¿Cómo funciona esto? Ver las guías';
   return (
     <Button variant="ghost" size="icon" asChild>
-      <Link href={helpHrefForPath(pathname)} aria-label={label} title={label}>
+      <Link href={href} aria-label={label} title={label}>
         <CircleHelp className="size-5" aria-hidden />
       </Link>
     </Button>

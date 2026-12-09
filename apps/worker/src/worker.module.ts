@@ -25,6 +25,7 @@ import { EmailModule } from '../../api/src/modules/email/email.module';
 import { EmailDomainsModule } from '../../api/src/modules/email-domains/email-domains.module';
 import { FilesModule } from '../../api/src/modules/files/files.module';
 import { Ga4MeasurementModule } from '../../api/src/modules/ga4-measurement/ga4-measurement.module';
+import { HelpImagesCleanupModule } from '../../api/src/modules/help-topics/help-images-cleanup.module';
 import { IntegrationsModule } from '../../api/src/modules/integrations/integrations.module';
 import { InventoryModule } from '../../api/src/modules/inventory/inventory.module';
 import { MaintenanceModule } from '../../api/src/modules/maintenance/maintenance.module';
@@ -192,6 +193,8 @@ import type { Options as PinoHttpOptions } from 'pino-http';
     BlogScheduleModule,
     // ProductUpdatesDigestModule: resumen mensual de «Novedades» por correo (día 2).
     ProductUpdatesDigestModule,
+    // HelpImagesCleanupModule: borra las imágenes de guías subidas y nunca guardadas.
+    HelpImagesCleanupModule,
   ],
 })
 export class WorkerModule {}

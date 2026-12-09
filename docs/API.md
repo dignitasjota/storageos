@@ -3819,7 +3819,18 @@ Las guías del código (`HELP_TOPICS`, ahora en `@storageos/shared`) son la base
 
 - `content`: `group` (uno de los 4 grupos), `title`, `summary`, `steps` (1-12), `links` (hasta 8, **solo rutas internas** `/…`: un enlace externo, `//…` o `javascript:` → 400), `keywords`, `feature`.
 - `videoUrl`: solo YouTube o Vimeo (`toEmbedVideoUrl`; otro → 400); el DTO da `videoEmbedUrl` y la web solo carga el reproductor al pulsar «Ver vídeo».
-- Las escrituras quedan en `super_admin_audit_logs` (`admin.help_topic.created|updated|reset`, con el `topicId`).
+- Las escrituras quedan en `super_admin_audit_logs` (`admin.help_topic.created|updated|deleted|reset`, con el `topicId`; `updated` guarda los campos que cambian y si se ocultó o publicó; guardar sin cambios reales, o restaurar una guía ya limpia, no deja registro).
+
+**Arreglos de la revisión del 2026-12-09 (`comunicacion2-guias`)**
+
+- `POST /admin/help-topics/image-confirm` `{key}` (superadmin) → 204: comprueba que la imagen recién subida existe, es PNG/JPG/WebP de verdad y ≤ 2 MB; si no, la borra y devuelve 400 (`file_not_uploaded`, `invalid_file_content`, `file_too_large`). Guardar una `imageKey` también exige que exista (`mustExist`), así que una clave inventada ya no deja la imagen rota ni borra la buena.
+- `PUT /admin/help-topics/:id` acepta `expectedUpdatedAt` (el `updatedAt` del formulario abierto, `null` si la guía no tenía cambios guardados): si otra persona la ha cambiado → 409 `help_topic_changed`. Solo se escribe lo que cambia de verdad.
+- Los enlaces de una guía (y los de dentro de un paso, `[texto](/pantalla)`) tienen que llevar a una pantalla que exista (`PANEL_ROUTES` en shared); al leer se vuelven a comprobar y los malos no llegan al tenant. Los pasos admiten `**negrita**` y esos enlaces. Los mensajes de validación salen en español.
+- `AdminHelpTopicDto` gana `positionChanged` (el orden se fijó en el panel) y `originalChanged` (el código ha corregido la guía después de editar su texto; se guarda `platform_help_topics.original_hash`).
+- Vídeo: Vimeo no listado (`vimeo.com/123/abc`), `youtube.com/live/…` y canales de Vimeo; el tenant recibe el reproductor sin cookies (`youtube-nocookie`, `dnt=1`).
+- Limpieza: el cron `help-topics.orphan-images` (worker, 04:40) borra las imágenes de `platform/help/` con más de 24 h que ninguna guía usa.
+- El buscador (`searchHelpTopics`) casa por principio de palabra (con plurales y sin asteriscos: «iva» ya no encuentra «activa», «meses» encuentra «mes», «veri\*factu» = «verifactu») y no exige palabras vacías.
+- Las pantallas del botón «?» salen de `ROUTE_GUIDES` (shared) y una prueba exige guía para cada pantalla del panel y que toda guía citada exista.
 - Web: `/help?q=` guarda la búsqueda en la dirección; `/assistant?q=` deja la pregunta escrita en el asistente (sin enviarla).
 
 ### Mejoras del soporte del panel del tenant (2026-11-21)
