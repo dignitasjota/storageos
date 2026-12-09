@@ -172,11 +172,13 @@ describe('SEO Avanzado: actuaciones y tareas (e2e)', () => {
     );
   });
 
+  // El cierre borra miles de filas de métricas y espera a las colas: en la CI
+  // ha pasado dos veces de los 30 s por defecto con todas las pruebas en verde.
   afterAll(async () => {
     await app.close();
     await cleanupPlatform();
     await cleanupTenantsById(tenantIds);
-  });
+  }, 120_000);
 
   it('actuación con URL y palabras: 7 y 28 días comparados, 90 a la espera y solapamientos', async () => {
     const a = await http()
