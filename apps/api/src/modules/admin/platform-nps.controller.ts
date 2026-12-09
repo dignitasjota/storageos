@@ -15,10 +15,12 @@ import {
   AnnouncementSegmentSchema,
   CreateNpsSurveySchema,
   SubmitNpsResponseSchema,
+  UpdateNpsSurveySettingsSchema,
   type AnnouncementPreviewDto,
   type NpsSurveyDetailDto,
   type NpsSurveyDto,
   type PublicNpsSurveyDto,
+  type TenantFollowupDto,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
@@ -33,6 +35,7 @@ import { RequireSuperadmin } from './require-superadmin.decorator';
 
 class CreateNpsSurveyDto extends createZodDto(CreateNpsSurveySchema) {}
 class NpsPreviewDto extends createZodDto(z.object({ segment: AnnouncementSegmentSchema })) {}
+class NpsSettingsDto extends createZodDto(UpdateNpsSurveySettingsSchema) {}
 class SubmitNpsDto extends createZodDto(SubmitNpsResponseSchema) {}
 
 /** Encuestas de satisfacción a los tenants (escribir: rol superadmin). */
@@ -75,6 +78,29 @@ export class PlatformNpsAdminController {
   @HttpCode(HttpStatus.OK)
   send(@Param('id', new ParseUUIDPipe()) id: string): Promise<NpsSurveyDto> {
     return this.nps.send(id);
+  }
+
+  /** Recordatorio y encuesta continua. */
+  @Post(':id/settings')
+  @RequireSuperadmin()
+  @AdminAudit('admin.nps.settings_changed', 'nps_survey', { values: true })
+  @HttpCode(HttpStatus.OK)
+  settings(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: NpsSettingsDto,
+  ): Promise<NpsSurveyDto> {
+    return this.nps.updateSettings(id, body);
+  }
+
+  /** Crea un seguimiento del tenant desde una respuesta de nota baja. */
+  @Post('answers/:responseId/followup')
+  @RequireSuperadmin()
+  @AdminAudit('admin.nps.followup_created', 'nps_survey')
+  createFollowup(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('responseId', new ParseUUIDPipe()) responseId: string,
+  ): Promise<TenantFollowupDto> {
+    return this.nps.createFollowup(responseId, admin.sub);
   }
 
   @Post(':id/close')
