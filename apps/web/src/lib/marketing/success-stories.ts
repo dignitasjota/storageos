@@ -1,6 +1,10 @@
 import { cache } from 'react';
 
-import type { PublicSuccessStoryDto, PublicSuccessStorySummaryDto } from '@storageos/shared';
+import type {
+  PublicSuccessStoryDto,
+  PublicSuccessStoryFeatureUseDto,
+  PublicSuccessStorySummaryDto,
+} from '@storageos/shared';
 
 import {
   ApiUnavailableError,
@@ -73,4 +77,41 @@ export const fetchSuccessStoryPreview = cache(
 export async function fetchSuccessStoryRedirect(slug: string): Promise<string | null> {
   const res = await fetchJson<{ slug: string }>(`${encodeURIComponent(slug)}/redirect`);
   return res?.slug ?? null;
+}
+
+/**
+ * El caso destacado en la portada (o null: sin caso destacado o con el API
+ * caído, la portada sale sin la franja). Se guarda 60 s, como el listado.
+ */
+export async function fetchFeaturedSuccessStory(): Promise<PublicSuccessStorySummaryDto | null> {
+  try {
+    const res = await fetch(`${SERVER_API_URL}/v1/platform-success-stories/featured`, {
+      headers: internalApiHeaders(),
+      signal: serverApiTimeout(),
+      next: { revalidate: 60 },
+    });
+    if (!res.ok) return null;
+    return ((await res.json()) as { story: PublicSuccessStorySummaryDto | null }).story;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Bloques de casos publicados que enlazan una página de funcionalidad (el
+ * recuadro «Así lo usa…»). Vacío si no hay o si el API no responde.
+ */
+export async function fetchSuccessStoryFeatureUses(
+  featureSlug: string,
+): Promise<PublicSuccessStoryFeatureUseDto[]> {
+  try {
+    const res = await fetch(
+      `${SERVER_API_URL}/v1/platform-success-stories/features/${encodeURIComponent(featureSlug)}`,
+      { headers: internalApiHeaders(), signal: serverApiTimeout(), next: { revalidate: 60 } },
+    );
+    if (!res.ok) return [];
+    return (await res.json()) as PublicSuccessStoryFeatureUseDto[];
+  } catch {
+    return [];
+  }
 }

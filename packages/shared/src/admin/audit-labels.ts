@@ -157,6 +157,16 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.platform.success_story_created': { label: 'Caso de éxito creado' },
     'admin.platform.success_story_updated': { label: 'Caso de éxito actualizado' },
     'admin.platform.success_story_deleted': { label: 'Caso de éxito borrado', tone: 'destructive' },
+    'admin.platform.success_story_tenant_linked': { label: 'Caso de éxito vinculado a un centro' },
+    'admin.platform.success_story_metrics_calculated': {
+      label: 'Cifras de un caso de éxito calculadas',
+    },
+    'admin.platform.success_story_metrics_applied': {
+      label: 'Cifras calculadas publicadas en un caso de éxito',
+    },
+    'admin.platform.success_story_metrics_recalculated': {
+      label: 'Cifras de un caso de éxito recalculadas',
+    },
     'admin.platform.contact_message_handled': { label: 'Mensaje de la web atendido' },
     'admin.platform.contact_message_replied': { label: 'Mensaje de la web respondido' },
     'admin.platform.contact_message_updated': { label: 'Mensaje de la web actualizado' },

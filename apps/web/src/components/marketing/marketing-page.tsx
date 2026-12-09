@@ -18,6 +18,7 @@ import {
 import { LinkedText } from '@/components/marketing/linked-text';
 import { PlanAvailability } from '@/components/marketing/plan-availability';
 import { StickyMobileCta } from '@/components/marketing/sticky-cta';
+import { SuccessStoryFeatureBox } from '@/components/marketing/success-story-promos';
 import { PlatformAttribution } from '@/components/public/platform-attribution';
 import { platformCoreLd } from '@/lib/marketing/organization-ld';
 import {
@@ -27,6 +28,7 @@ import {
   type MarketingPage,
 } from '@/lib/marketing/pages';
 import { ORGANIZATION_ID, SITE_URL, SOFTWARE_ID, WEBSITE_ID } from '@/lib/marketing/site';
+import { fetchSuccessStoryFeatureUses } from '@/lib/marketing/success-stories';
 import { fetchPublicAddons, fetchPublicPlans, sepaTiersOrDefault } from '@/lib/platform-plans';
 import { shareMetadata } from '@/lib/seo/share';
 
@@ -61,10 +63,12 @@ export function resolveMarketingFaqs(
  * admin); sin catálogo (API caída), no se pinta ese bloque.
  */
 export async function MarketingPageView({ page }: { page: MarketingPage }) {
-  const [plans, addons, core] = await Promise.all([
+  const [plans, addons, core, storyUses] = await Promise.all([
     fetchPublicPlans(),
     fetchPublicAddons(),
     platformCoreLd(),
+    // «Así lo usa…»: casos publicados cuyo bloque enlaza esta funcionalidad.
+    page.kind === 'feature' ? fetchSuccessStoryFeatureUses(page.slug) : Promise.resolve([]),
   ]);
   const faqs = resolveMarketingFaqs(page, plans);
   const path = marketingPageHref(page);
@@ -163,6 +167,8 @@ export async function MarketingPageView({ page }: { page: MarketingPage }) {
           </section>
         ))}
       </div>
+
+      <SuccessStoryFeatureBox uses={storyUses} />
 
       <PlanAvailability
         page={page}

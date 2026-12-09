@@ -9899,12 +9899,39 @@ model PlatformSuccessStory {
   seoDescription String?   @map("seo_description")
   isPublished    Boolean   @default(false) @map("is_published")
   publishedAt    DateTime? @map("published_at") @db.Timestamptz(6)
+  /// Franja de la portada de trasteros.pro (uno a la vez: índice único parcial en SQL).
+  featuredOnHome Boolean   @default(false) @map("featured_on_home")
+  /// Centro (tenant) del que salen las cifras calculadas (FK en SQL, ON DELETE SET NULL).
+  tenantId       String?   @map("tenant_id") @db.Uuid
+  /// Último cálculo con los datos del centro (ver `SuccessStoryComputedSnapshotSchema`).
+  computedMetrics Json?    @map("computed_metrics")
+  /// Día de los datos de las cifras calculadas publicadas.
+  metricsAsOf    DateTime? @map("metrics_as_of") @db.Date
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   slugRedirects  PlatformSuccessStorySlugRedirect[]
+  stats          PlatformSuccessStoryStat[]
 
   @@index([isPublished, publishedAt(sort: Desc)], map: "platform_success_stories_published_idx")
+  @@index([tenantId], map: "platform_success_stories_tenant_idx")
   @@map("platform_success_stories")
+}
+
+/// Medición de un caso de éxito: el recuento de cada día (sin datos de quien
+/// visita). Global.
+model PlatformSuccessStoryStat {
+  id            String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  storyId       String   @map("story_id") @db.Uuid
+  day           DateTime @db.Date
+  visits        Int      @default(0)
+  demoClicks    Int      @default(0) @map("demo_clicks")
+  trialClicks   Int      @default(0) @map("trial_clicks")
+  websiteClicks Int      @default(0) @map("website_clicks")
+
+  story PlatformSuccessStory @relation(fields: [storyId], references: [id], onDelete: Cascade)
+
+  @@unique([storyId, day], map: "platform_success_story_stats_story_day_key")
+  @@map("platform_success_story_stats")
 }
 
 /// Direcciones antiguas de un caso de éxito: responden 308 a la actual. Global.
