@@ -16,6 +16,8 @@ export type PlatformEvent =
     }
   /** Clic en una llamada a la acción de una entrada del blog de trasteros.pro. */
   | { name: 'blog_cta_click'; postSlug: string; ctaType: string; destination: string }
+  /** Clic en «Pide una demo», «Prueba gratis» o «Visitar su web» de un caso de éxito. */
+  | { name: 'success_story_click'; storySlug: string; ctaType: 'demo' | 'trial' | 'website' }
   /** Cuenta creada (falta verificar el correo). */
   | { name: 'sign_up'; method: 'email'; plan?: string }
   /** Correo de la cuenta verificado. */
@@ -68,6 +70,10 @@ export function platformEventParams(
       put('plan', event.plan);
       break;
     case 'email_verified':
+      break;
+    case 'success_story_click':
+      put('story_slug', event.storySlug);
+      put('cta_type', event.ctaType);
       break;
     case 'blog_cta_click':
       put('post_slug', event.postSlug);

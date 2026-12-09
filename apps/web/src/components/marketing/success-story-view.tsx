@@ -1,6 +1,7 @@
 import {
   SUCCESS_STORY_BLOCK_LABELS,
   formatSuccessStoryMinutes,
+  successStoryDataLabel,
   successStoryPath,
   successStoryTimeSaved,
   type PublicSuccessStoryDto,
@@ -11,9 +12,11 @@ import Image from 'next/image';
 import Link from 'next/link';
 
 import { ArticleMarkdown } from '@/components/marketing/article-markdown';
-import { Breadcrumbs, CtaBand, JsonLd, breadcrumbLd } from '@/components/marketing/blocks';
+import { Breadcrumbs, JsonLd, breadcrumbLd } from '@/components/marketing/blocks';
 import { SuccessStoryLeadForm } from '@/components/marketing/success-story-lead-form';
+import { SuccessStoryCtaLink, SuccessStoryVisit } from '@/components/marketing/success-story-track';
 import { PlatformAttribution } from '@/components/public/platform-attribution';
+import { Button } from '@/components/ui/button';
 import { findMarketingPage, marketingPageHref } from '@/lib/marketing/pages';
 import { ORGANIZATION_ID, SITE_URL, WEBSITE_ID } from '@/lib/marketing/site';
 import { PLATFORM_SHARE_IMAGE_URL } from '@/lib/seo/share';
@@ -61,6 +64,7 @@ export function SuccessStoryView({
   ];
   const units = unitsLabel(story.unitsCount);
   const headline = `Cómo trabaja ${story.name} con TrasterOS`;
+  const dataLabel = successStoryDataLabel(story.metricsAsOf);
 
   return (
     <>
@@ -73,6 +77,7 @@ export function SuccessStoryView({
         </div>
       )}
       {!preview && <PlatformAttribution />}
+      {!preview && <SuccessStoryVisit storySlug={story.slug} />}
       {!preview && (
         <JsonLd
           graph={[
@@ -149,15 +154,15 @@ export function SuccessStoryView({
                 <p className="mt-5 text-pretty text-lg text-muted-foreground">{story.summary}</p>
               )}
               {story.websiteUrl && (
-                <a
+                <SuccessStoryCtaLink
+                  storySlug={preview ? null : story.slug}
+                  type="website"
                   href={story.websiteUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
                   className="mt-5 inline-flex items-center gap-1.5 font-medium text-primary underline-offset-4 hover:underline"
                 >
                   Visitar su web ({hostOf(story.websiteUrl)})
                   <ExternalLink className="size-4" aria-hidden />
-                </a>
+                </SuccessStoryCtaLink>
               )}
             </div>
             {story.coverImageUrl && (
@@ -187,6 +192,11 @@ export function SuccessStoryView({
               ))}
             </dl>
           )}
+          {dataLabel && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              Cifras calculadas con los datos del propio centro ({dataLabel}).
+            </p>
+          )}
         </header>
 
         <div className="container grid gap-10 pb-10 lg:grid-cols-[220px_1fr]">
@@ -211,7 +221,7 @@ export function SuccessStoryView({
           )}
           <div className={`min-w-0 space-y-14 ${story.blocks.length > 1 ? '' : 'lg:col-span-2'}`}>
             {story.blocks.map((b) => (
-              <StoryBlock key={b.key} block={b} />
+              <StoryBlock key={b.key} block={b} dataLabel={dataLabel} />
             ))}
           </div>
         </div>
@@ -238,12 +248,54 @@ export function SuccessStoryView({
           <SuccessStoryLeadForm storySlug={preview ? null : story.slug} storyName={story.name} />
         </div>
       </section>
-      <CtaBand demoHref="/#demo" />
+      <section className="container pb-20 pt-4">
+        <div className="rounded-3xl bg-primary px-6 py-12 text-center text-primary-foreground md:px-12">
+          <h2 className="text-2xl font-semibold tracking-tight md:text-3xl">
+            Empieza a gestionar tus trasteros hoy
+          </h2>
+          <p className="mx-auto mt-3 max-w-xl text-primary-foreground/85">
+            Prueba 30 días gratis, sin tarjeta ni permanencia. Importa tus datos desde CSV o Excel.
+          </p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Button asChild size="lg" variant="secondary">
+              <SuccessStoryCtaLink
+                storySlug={preview ? null : story.slug}
+                type="trial"
+                href="/register"
+              >
+                Prueba gratis
+                <ArrowRight className="ml-2 size-4" aria-hidden />
+              </SuccessStoryCtaLink>
+            </Button>
+            <Button
+              asChild
+              size="lg"
+              variant="outline"
+              className="border-primary-foreground/40 bg-transparent text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground"
+            >
+              <SuccessStoryCtaLink
+                storySlug={preview ? null : story.slug}
+                type="demo"
+                href="/#demo"
+              >
+                Pide una demo
+              </SuccessStoryCtaLink>
+            </Button>
+          </div>
+        </div>
+      </section>
     </>
   );
 }
 
-function StoryBlock({ block }: { block: SuccessStoryBlockDto }) {
+function StoryBlock({
+  block,
+  dataLabel,
+}: {
+  block: SuccessStoryBlockDto;
+  /** «datos de diciembre de 2026» si el caso tiene cifras calculadas. */
+  dataLabel: string | null;
+}) {
   const feature = block.featureSlug ? findMarketingPage('feature', block.featureSlug) : null;
   const time = block.key === 'tiempo' ? successStoryTimeSaved(block.timeRows) : null;
   return (
@@ -272,7 +324,12 @@ function StoryBlock({ block }: { block: SuccessStoryBlockDto }) {
           <span className="text-3xl font-semibold tracking-tight text-primary">
             {block.metric.value}
           </span>
-          <span className="text-sm text-muted-foreground">{block.metric.label}</span>
+          <span className="text-sm text-muted-foreground">
+            {block.metric.label}
+            {block.metric.source && dataLabel ? (
+              <span className="block text-xs">Con los datos del centro ({dataLabel})</span>
+            ) : null}
+          </span>
         </div>
       )}
 

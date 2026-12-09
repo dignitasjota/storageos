@@ -23,6 +23,7 @@ const DAY = 86_400_000;
  */
 const TREATED_ON_ANONYMIZE = [
   'platform_announcement_recipients',
+  'platform_success_stories',
   'access_credentials',
   'access_devices',
   'access_logs',

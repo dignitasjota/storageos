@@ -95,13 +95,14 @@ export function recordVisit(slug: string): void {
  * traía origen (entró directo o navegando por la web), la entrada pasa a ser
  * su origen (`blog` / `cta` / `blog-<entrada>`), así la reserva o el contacto
  * que salgan de aquí se le atribuyen. Un origen que ya hubiera (Google, un
- * anuncio, Instagram…) no se pisa.
+ * anuncio, Instagram…) no se pisa. Los casos de éxito lo usan igual, con su
+ * origen (`casos-de-exito` / `cta` / `caso-<slug>`).
  */
-export function recordBlogOrigin(slug: string, campaign: string): void {
+export function recordBlogOrigin(slug: string, campaign: string, source = 'blog'): void {
   if (typeof window === 'undefined' || !measurementAllowed(slug)) return;
   if (read(slug)) return;
   const stored: StoredSource = {
-    source: 'blog',
+    source,
     medium: 'cta',
     campaign,
     landing: window.location.pathname,

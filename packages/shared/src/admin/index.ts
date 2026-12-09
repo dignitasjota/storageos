@@ -17,6 +17,7 @@ export * from './leads-insights';
 export * from './profitability';
 export * from './platform-blog';
 export * from './success-stories';
+export * from './success-story-metrics';
 export * from './support';
 export * from './today';
 export * from './metrics-insights';
