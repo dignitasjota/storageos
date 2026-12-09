@@ -1593,6 +1593,56 @@ export class TenantLifecycleEmailsService {
     return [`Antes de que termine te falta: ${pending.join(', ')}.`];
   }
 
+  /**
+   * Los valores de las variables de los correos automáticos con los datos reales
+   * de un tenant (vista previa y prueba de «Correos automáticos»). Null si no existe.
+   */
+  async sampleVarsForTenant(
+    tenantId: string,
+  ): Promise<{ name: string; vars: Record<string, string> } | null> {
+    const t = await this.admin.tenant.findFirst({
+      where: { id: tenantId, deletedAt: null },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        trialEndsAt: true,
+        subscription: { select: { plan: { select: { name: true } } } },
+      },
+    });
+    if (!t) return null;
+    const now = new Date();
+    const base = this.billingUrl.replace('/settings/saas-billing', '');
+    const [quote, limits, units, web] = await Promise.all([
+      this.monthlyQuote(t.id).catch(() => null),
+      this.trialPendingNote(t.id).catch(() => []),
+      this.admin.unit.count({ where: { tenantId: t.id } }),
+      withWildcardSubdomains(this.admin, {
+        slug: t.slug,
+        customDomain: null,
+        customDomainVerifiedAt: null,
+        subdomainReadyAt: null,
+      }).then((x) => tenantPublicUrl(base, x, { kind: 'home' })),
+    ]);
+    const ends = t.trialEndsAt ?? new Date(now.getTime() + 7 * DAY_MS);
+    return {
+      name: t.name,
+      vars: {
+        empresa: t.name,
+        identificador: t.slug,
+        enlace_panel: `${base}/dashboard`,
+        enlace_web: web,
+        enlace_pago: this.billingUrl,
+        dias: remainingText(Math.max(0, naturalDaysBetween(now, ends))),
+        fecha: formatDateLong(ends),
+        plan: t.subscription?.plan.name ?? '',
+        importe: quote?.label ?? QUOTE_FALLBACK,
+        trasteros: String(units),
+        limites: limits.join('\n'),
+      },
+    };
+  }
+
   // Textos editables desde el panel admin (Comunicación → Correos automáticos).
 
   private async welcomeTemplate(tenantName: string, slug: string): Promise<EmailTemplate> {

@@ -715,6 +715,25 @@ export function lifecycleUnknownVariables(code: LifecycleEmailCode, text: string
   return [...out];
 }
 
+/**
+ * Enlaces de un texto que no funcionarían: vacíos, sin `https://`, con espacios
+ * o de otro tipo (`javascript:`…). Vale un enlace que sea solo una variable
+ * (`{enlace_pago}`) o un `mailto:`. Se avisan al guardar.
+ */
+export function lifecycleBrokenLinks(text: string): string[] {
+  const urls: string[] = [];
+  for (const m of text.matchAll(/\[[^\]\n]*\]\(([^)\n]*)\)/g)) urls.push(m[1]!.trim());
+  for (const m of text.matchAll(/\[\[\s*boton\s*:[^|\]\n]*\|([^\]\n]*)\]\]/gi)) {
+    urls.push(m[1]!.trim());
+  }
+  const bad = urls.filter((u) => {
+    if (/^\{[a-z_]+\}$/.test(u)) return false;
+    if (/^mailto:[^\s@]+@[^\s@]+$/.test(u)) return false;
+    return !/^https:\/\/[^\s/]+\.[^\s/]+\S*$|^https:\/\/\{[a-z_]+\}\S*$/.test(u);
+  });
+  return [...new Set(bad)];
+}
+
 /** Valores de ejemplo de la vista previa (los mismos de cualquier correo automático). */
 export const LIFECYCLE_EMAIL_SAMPLE: Record<string, string> = {
   empresa: 'Trasteros García',
@@ -753,6 +772,8 @@ export interface LifecycleEmailTemplateDto {
 export const PreviewLifecycleEmailSchema = z.object({
   subject: z.string().max(200),
   body: z.string().max(10_000),
+  /** Con los datos reales de este tenant (sin él, los de ejemplo). */
+  tenantId: z.string().uuid().optional(),
 });
 export type PreviewLifecycleEmailInput = z.infer<typeof PreviewLifecycleEmailSchema>;
 
@@ -762,6 +783,254 @@ export interface LifecycleEmailPreviewDto {
   html: string;
   /** Variables escritas que ese correo no admite (saldrían con las llaves). */
   unknownVariables: string[];
+  /** Enlaces que no funcionarían (sin https, vacíos…). */
+  brokenLinks: string[];
+  /** Nombre del tenant cuyos datos se han usado (null = ejemplo). */
+  tenantName: string | null;
+}
+
+/** Una versión anterior del texto de un correo (la que se sustituyó). */
+export interface LifecycleEmailVersionDto {
+  id: string;
+  subject: string;
+  body: string;
+  /** Cuándo se dejó de usar. */
+  replacedAt: string;
+  /** update | reset | restore */
+  reason: string;
+  adminName: string | null;
+}
+
+export const SendLifecycleTestSchema = PreviewLifecycleEmailSchema;
+export type SendLifecycleTestInput = z.infer<typeof SendLifecycleTestSchema>;
+
+/** Dónde se edita un correo automático. */
+export type LifecycleMapEditor = 'here' | 'dunning' | 'announcements' | 'none';
+
+export interface LifecycleMapEntryDef {
+  key: string;
+  label: string;
+  when: string;
+  recipients: string;
+  editor: LifecycleMapEditor;
+  /** Plantilla de esta pantalla (si `editor` = here). */
+  templateCode?: LifecycleEmailCode;
+  /** Pantalla donde se cambia si no es esta. */
+  editHref?: string;
+  /** Interruptor de esta pantalla que lo apaga. */
+  switchKey?: keyof TenantLifecycleSettingsDto;
+  /** Dónde se apaga si no es un interruptor de esta pantalla. */
+  switchNote?: string;
+  /** Prefijos del tipo en `tenant_lifecycle_emails` (precisa la última vez). */
+  lifecycleTypes?: string[];
+  /** Tipos de `platform_email_logs.kind` (si no pasa por el ciclo de vida). */
+  kinds?: string[];
+}
+
+const L = (e: LifecycleMapEntryDef): LifecycleMapEntryDef => e;
+
+/** Mapa de lo que la plataforma manda sola a los tenants. */
+export const LIFECYCLE_MAP: LifecycleMapEntryDef[] = [
+  L({
+    key: 'welcome',
+    label: 'Bienvenida',
+    when: 'Al activar la cuenta (repesca durante 7 días)',
+    recipients: 'Propietarios verificados',
+    editor: 'here',
+    templateCode: 'welcome',
+    switchKey: 'sendWelcome',
+    lifecycleTypes: ['welcome'],
+  }),
+  L({
+    key: 'trial_ending',
+    label: 'La prueba termina pronto',
+    when: '7, 3 y 1 día antes del fin',
+    recipients: 'Propietarios verificados (o facturación)',
+    editor: 'here',
+    templateCode: 'trial_ending',
+    switchKey: 'sendTrialReminders',
+    lifecycleTypes: ['trial_t'],
+  }),
+  L({
+    key: 'trial_ended',
+    label: 'La prueba ha terminado',
+    when: 'Al pasar a solo lectura',
+    recipients: 'Propietarios verificados (o facturación)',
+    editor: 'here',
+    templateCode: 'trial_ended',
+    switchKey: 'sendTrialEnded',
+    lifecycleTypes: ['trial_ended'],
+  }),
+  L({
+    key: 'past_due',
+    label: 'Pago de la cuota pendiente',
+    when: 'Una vez por periodo',
+    recipients: 'Propietarios verificados y facturación',
+    editor: 'dunning',
+    editHref: '/admin/platform-dunning',
+    switchNote: 'Recordatorios de impago',
+    lifecycleTypes: ['past_due'],
+  }),
+  L({
+    key: 'free_plan_notice',
+    label: 'El plan gratuito se acaba',
+    when: '30 días antes de pasar a Basic',
+    recipients: 'Propietarios verificados (o facturación)',
+    editor: 'here',
+    templateCode: 'free_plan_notice',
+    switchKey: 'sendFreePlan',
+    lifecycleTypes: ['free_plan_notice', 'free_plan_ending'],
+  }),
+  L({
+    key: 'free_plan_ended',
+    label: 'Ha pasado al plan Basic',
+    when: 'El día del paso',
+    recipients: 'Propietarios verificados (o facturación)',
+    editor: 'here',
+    templateCode: 'free_plan_ended',
+    switchKey: 'sendFreePlan',
+    lifecycleTypes: ['free_plan_ended'],
+  }),
+  L({
+    key: 'activation',
+    label: 'Ayuda para arrancar la prueba',
+    when: 'Días 3, 7 y 12 si falta lo básico',
+    recipients: 'Propietarios verificados',
+    editor: 'none',
+    switchKey: 'sendActivation',
+    lifecycleTypes: ['activation_'],
+  }),
+  L({
+    key: 'suspension',
+    label: 'Cuenta suspendida',
+    when: 'Días 0, 7 y 14 de la suspensión',
+    recipients: 'Propietarios verificados y facturación',
+    editor: 'none',
+    switchKey: 'sendSuspension',
+    lifecycleTypes: ['suspension_d'],
+  }),
+  L({
+    key: 'unverified',
+    label: 'Cuenta sin activar',
+    when: 'A las 24 h y 72 h del registro',
+    recipients: 'La dirección del registro',
+    editor: 'none',
+    switchKey: 'sendUnverified',
+    kinds: ['verify_email'],
+  }),
+  L({
+    key: 'extra_trial',
+    label: 'Prueba de un extra',
+    when: 'Cuando va a acabar y cuando acaba',
+    recipients: 'Propietarios verificados (o facturación)',
+    editor: 'none',
+    switchKey: 'sendExtraTrial',
+    lifecycleTypes: ['feature_trial'],
+  }),
+  L({
+    key: 'proposal',
+    label: 'Propuesta que caduca o deja de valer',
+    when: 'Cada hora, si toca',
+    recipients: 'Propietarios verificados (o facturación)',
+    editor: 'none',
+    switchNote: 'No se apaga',
+    lifecycleTypes: ['quote_offer'],
+  }),
+  L({
+    key: 'addon_payment',
+    label: 'Extra que se cobra aparte',
+    when: 'Al contratarlo',
+    recipients: 'Propietarios',
+    editor: 'none',
+    switchNote: 'No se apaga',
+    kinds: ['addon_payment'],
+  }),
+  L({
+    key: 'renewal_notice',
+    label: 'Aviso de renovación (pago a mano)',
+    when: 'Antes de vencer',
+    recipients: 'Propietarios',
+    editor: 'none',
+    switchNote: 'Sus ajustes de renovación',
+    kinds: ['renewal_notice'],
+  }),
+  L({
+    key: 'card_notice',
+    label: 'Tarjeta rechazada o a punto de caducar',
+    when: 'Al rechazo y 30 días antes',
+    recipients: 'Propietarios',
+    editor: 'none',
+    switchNote: 'TPV Redsys: avisos de tarjeta',
+    kinds: ['card_notice'],
+  }),
+  L({
+    key: 'sepa_prenotice',
+    label: 'Preaviso y avisos de la domiciliación',
+    when: 'Al crear la remesa y al caducar el mandato',
+    recipients: 'Propietarios',
+    editor: 'none',
+    switchNote: 'No se apaga',
+    kinds: ['sepa_prenotice'],
+  }),
+  L({
+    key: 'sepa_tier',
+    label: 'Tramo de domiciliaciones al 90 %',
+    when: 'Al acercarse al tramo',
+    recipients: 'Propietarios',
+    editor: 'none',
+    switchNote: 'No se apaga',
+    kinds: ['sepa_tier'],
+  }),
+  L({
+    key: 'price_change',
+    label: 'Cambio de precio',
+    when: 'Al programarlo (30 días antes)',
+    recipients: 'Propietarios',
+    editor: 'none',
+    switchNote: 'Por tenant, al programar el cambio',
+    kinds: ['price_change'],
+  }),
+  L({
+    key: 'plan_cancelled',
+    label: 'Baja del plan efectiva',
+    when: 'El día de la baja',
+    recipients: 'Propietarios',
+    editor: 'none',
+    switchNote: 'No se apaga',
+    kinds: ['plan_cancelled'],
+  }),
+  L({
+    key: 'saas_invoice',
+    label: 'Factura de la suscripción',
+    when: 'Al cobrar',
+    recipients: 'Facturación y propietarios',
+    editor: 'none',
+    switchNote: 'No se apaga',
+    kinds: ['saas_invoice'],
+  }),
+  L({
+    key: 'digest',
+    label: 'Resumen mensual de novedades',
+    when: 'Días 2 a 5, 09:00',
+    recipients: 'Usuarios que no se dieron de baja',
+    editor: 'announcements',
+    editHref: '/admin/product-updates',
+    switchNote: 'Baja de «novedades y ofertas», por usuario',
+    kinds: ['product_updates_digest'],
+  }),
+];
+
+export interface LifecycleMapEntryDto extends LifecycleMapEntryDef {
+  /** null = el interruptor no es de esta pantalla. */
+  enabled: boolean | null;
+  lastSentAt: string | null;
+  sent30d: number;
+}
+
+export interface LifecycleMapDto {
+  /** Interruptor general de los correos de ciclo de vida. */
+  lifecycleEnabled: boolean;
+  entries: LifecycleMapEntryDto[];
 }
 
 /** Qué correos automáticos salen: el interruptor general y uno por tipo. */
