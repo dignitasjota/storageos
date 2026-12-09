@@ -7,6 +7,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Post,
   Put,
   Req,
@@ -16,8 +17,10 @@ import {
   ConfirmHelpImageSchema,
   CreateHelpTopicSchema,
   HELP_TOPIC_ID_RE,
+  ReportHelpMissSchema,
   RequestHelpImageUploadSchema,
   UpdateHelpTopicSchema,
+  type AdminHelpMissDto,
   type AdminHelpTopicDto,
   type HelpImageUploadDto,
   type HelpTopicDto,
@@ -33,12 +36,14 @@ import {
 import { RequireSuperadmin } from '../admin/require-superadmin.decorator';
 import { SuperAdminAuditService } from '../admin/super-admin-audit.service';
 
+import { HelpMissesService } from './help-misses.service';
 import { HelpTopicsService } from './help-topics.service';
 
 import type { Request } from 'express';
 
 class CreateHelpTopicDto extends createZodDto(CreateHelpTopicSchema) {}
 class UpdateHelpTopicDto extends createZodDto(UpdateHelpTopicSchema) {}
+class ReportHelpMissDto extends createZodDto(ReportHelpMissSchema) {}
 class ConfirmHelpImageDto extends createZodDto(ConfirmHelpImageSchema) {}
 class RequestHelpImageUploadDto extends createZodDto(RequestHelpImageUploadSchema) {}
 
@@ -52,7 +57,17 @@ function parseTopicId(topicId: string): string {
 /** Guías de «Cómo funciona» para cualquier usuario del panel del tenant. */
 @Controller('help-topics')
 export class HelpTopicsController {
-  constructor(private readonly service: HelpTopicsService) {}
+  constructor(
+    private readonly service: HelpTopicsService,
+    private readonly misses: HelpMissesService,
+  ) {}
+
+  /** Una búsqueda sin resultado, o una pantalla sin guía (para saber qué guía escribir). */
+  @Post('misses')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async reportMiss(@Body() body: ReportHelpMissDto): Promise<void> {
+    await this.misses.record(body);
+  }
 
   @Get()
   list(): Promise<HelpTopicDto[]> {
@@ -67,12 +82,33 @@ export class HelpTopicsController {
 export class AdminHelpTopicsController {
   constructor(
     private readonly service: HelpTopicsService,
+    private readonly misses: HelpMissesService,
     private readonly audit: SuperAdminAuditService,
   ) {}
 
   @Get()
   list(): Promise<AdminHelpTopicDto[]> {
     return this.service.listForAdmin();
+  }
+
+  /** Lo que los tenants buscan y no encuentran. */
+  @Get('misses')
+  listMisses(): Promise<AdminHelpMissDto[]> {
+    return this.misses.list();
+  }
+
+  @RequireSuperadmin()
+  @Post('misses/:missId/resolve')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  resolveMiss(@Param('missId', ParseUUIDPipe) missId: string): Promise<void> {
+    return this.misses.resolve(missId);
+  }
+
+  @RequireSuperadmin()
+  @Delete('misses/:missId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  removeMiss(@Param('missId', ParseUUIDPipe) missId: string): Promise<void> {
+    return this.misses.remove(missId);
   }
 
   @RequireSuperadmin()

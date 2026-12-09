@@ -42,6 +42,20 @@ export class HelpImagesCleanupService {
     if (removed > 0) this.logger.log(`Imágenes de guías sin guardar borradas: ${removed}`);
     return removed;
   }
+
+  /** Búsquedas sin resultado ya atendidas (90 días) o que no se repiten (un año). */
+  async cleanupMisses(now = new Date()): Promise<number> {
+    const day = 86_400_000;
+    const { count } = await this.admin.platformHelpMiss.deleteMany({
+      where: {
+        OR: [
+          { resolvedAt: { lt: new Date(now.getTime() - 90 * day) } },
+          { lastSeenAt: { lt: new Date(now.getTime() - 365 * day) } },
+        ],
+      },
+    });
+    return count;
+  }
 }
 
 /** Una vez al día, en el worker (04:40 UTC). */
@@ -55,6 +69,7 @@ export class HelpImagesCleanupCron {
   async daily(): Promise<void> {
     try {
       await this.service.cleanupOrphans();
+      await this.service.cleanupMisses();
     } catch (err) {
       this.logger.error(`Limpieza de imágenes de guías falló: ${(err as Error).message}`);
     }

@@ -9318,6 +9318,25 @@ model PlatformHelpTopic {
   @@map("platform_help_topics")
 }
 
+/// Lo que los tenants buscan en las guías y no encuentran (global, sin tenant).
+model PlatformHelpMiss {
+  id             String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  /// search | route | assistant
+  kind           String
+  /// Texto normalizado: clave de agrupación.
+  key            String
+  query          String
+  count          Int       @default(1)
+  requestedCount Int       @default(0) @map("requested_count")
+  firstSeenAt    DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  lastSeenAt     DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  resolvedAt     DateTime? @map("resolved_at") @db.Timestamptz(6)
+
+  @@unique([kind, key])
+  @@index([lastSeenAt])
+  @@map("platform_help_misses")
+}
+
 /// Ajustes de la web de TrasterOS (un registro): el logo del header y el footer.
 model PlatformWebsite {
   id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid

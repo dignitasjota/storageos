@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { helpTopicHash, mergeHelpTopics, visibleHelpTopics, type HelpTopicOverride } from './merge';
-import { CreateHelpTopicSchema, UpdateHelpTopicSchema } from './schemas';
+import { CreateHelpTopicSchema, UpdateHelpTopicSchema, cleanHelpMissQuery } from './schemas';
 import { helpHighlightParts, helpSearchWords, relatedHelpTopics, searchHelpTopics } from './search';
 import { HELP_TOPICS, HELP_TOPIC_GROUPS } from './topics';
 
@@ -215,5 +215,18 @@ describe('esquemas', () => {
       false,
     );
     expect(UpdateHelpTopicSchema.safeParse({ videoUrl: '' }).success).toBe(true);
+  });
+});
+
+describe('cleanHelpMissQuery', () => {
+  it('quita correos y números largos y recorta espacios', () => {
+    expect(cleanHelpMissQuery('  hipoteca de ana@example.com 1234567 ')).toBe('hipoteca de');
+  });
+  it('descarta lo vacío o demasiado corto', () => {
+    expect(cleanHelpMissQuery('a')).toBeNull();
+    expect(cleanHelpMissQuery('ana@example.com')).toBeNull();
+  });
+  it('limita a 80 caracteres', () => {
+    expect(cleanHelpMissQuery('x'.repeat(200))).toHaveLength(80);
   });
 });
