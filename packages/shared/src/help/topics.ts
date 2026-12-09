@@ -44,6 +44,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     links: [
       { label: 'Nuevo contrato', href: '/contracts/new' },
       { label: 'Reservas', href: '/reservations' },
+      { label: 'El inquilino y su área de clientes', href: '/help#area-clientes' },
     ],
     keywords: 'contrato reserva firma inquilino alta',
   },
@@ -61,6 +62,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     links: [
       { label: 'Contratos', href: '/contracts' },
       { label: 'Plantilla de contrato', href: '/settings/contract-template' },
+      { label: 'Desistimiento de 14 días', href: '/help#desistimiento' },
     ],
     keywords: 'baja fianza devolver fin de contrato preaviso final de mes salida',
   },
@@ -482,6 +484,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       { label: 'Trasteros', href: '/units' },
       { label: 'Etiquetas de las puertas', href: '/units/labels' },
       { label: 'Locales borrados', href: '/facilities/deleted' },
+      { label: 'Alquilar viviendas', href: '/help#viviendas' },
     ],
     keywords: 'crear trastero local plano planta tipo tamaño estado etiqueta masivo alta',
   },
