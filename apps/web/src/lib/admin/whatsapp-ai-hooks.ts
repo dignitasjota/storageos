@@ -5,6 +5,7 @@ import { adminApiFetch } from './api';
 import type {
   AdminTenantWhatsappAiDto,
   PlatformWhatsappAiDto,
+  TestWhatsappAiInput,
   UpdateAdminTenantWhatsappAiInput,
   UpdatePlatformWhatsappAiInput,
   WhatsappAiTestResultDto,
@@ -31,10 +32,10 @@ export function useUpdateAdminWhatsappAi() {
 
 export function useTestAdminWhatsappAi() {
   return useMutation({
-    mutationFn: (message?: string) =>
+    mutationFn: (input: TestWhatsappAiInput) =>
       adminApiFetch<WhatsappAiTestResultDto>('/admin/whatsapp-ai/test', {
         method: 'POST',
-        json: message ? { message } : {},
+        json: input,
       }),
   });
 }

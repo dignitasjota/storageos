@@ -634,6 +634,11 @@ model Tenant {
   aiMode                String  @default("platform") @map("ai_mode")
   aiOwnApiKeyEncrypted  String? @map("ai_own_api_key_encrypted")
   aiOwnModel            String? @map("ai_own_model")
+  /// IA del asistente de WhatsApp: platform | own (lo decide el super admin).
+  whatsappAiMode         String @default("platform") @map("whatsapp_ai_mode")
+  /// Respuestas de WhatsApp al mes con la IA de la plataforma: 0 = bloqueado,
+  /// null = el límite general.
+  whatsappAiMonthlyLimit Int?   @map("whatsapp_ai_monthly_limit")
   /// «Ignorar» en la lista de tenants en riesgo hasta esta fecha.
   riskSnoozedUntil      DateTime? @map("risk_snoozed_until") @db.Timestamptz(6)
   riskSnoozeReason      String?   @map("risk_snooze_reason")
@@ -9513,9 +9518,9 @@ model TenantWhatsappSettings {
   assistantEnabled      Boolean   @default(false) @map("assistant_enabled")
   /// Información extra para el asistente (texto libre del tenant).
   assistantInstructions String?   @map("assistant_instructions")
-  /// platform | own (lo decide el super admin).
+  /// Sin uso: el modo y el límite están en `tenants` (whatsappAi*).
   aiMode                String    @default("platform") @map("ai_mode")
-  /// Límite mensual de respuestas con la IA de la plataforma (null = el general).
+  /// Sin uso (ver `aiMode`).
   aiMonthlyLimit        Int?      @map("ai_monthly_limit")
   ownAiProvider         String?   @map("own_ai_provider")
   ownAiModel            String?   @map("own_ai_model")
@@ -9523,6 +9528,11 @@ model TenantWhatsappSettings {
   ownAiApiKeyEncrypted  String?   @map("own_ai_api_key_encrypted")
   /// Mes (AAAA-MM) del último aviso de límite alcanzado.
   aiLimitNotifiedMonth  String?   @map("ai_limit_notified_month")
+  /// Mes del último aviso de «sin IA» y del aviso del 80 %.
+  aiNoAiNotifiedMonth      String?   @map("ai_no_ai_notified_month")
+  aiNearLimitNotifiedMonth String?   @map("ai_near_limit_notified_month")
+  /// Desde cuándo falla la clave propia (null = funciona).
+  ownAiFailingSince        DateTime? @map("own_ai_failing_since") @db.Timestamptz(6)
   /// El asistente puede preparar reservas desde el chat.
   assistantBookingsEnabled Boolean @default(true) @map("assistant_bookings_enabled")
   /// Plantilla aprobada para el recordatorio de reserva ({{1}} nombre, {{2}} enlace).
@@ -9569,6 +9579,11 @@ model WhatsappConversation {
   /// Reserva preparada por el asistente desde esta conversación.
   contractId         String?   @map("contract_id") @db.Uuid
   bookingReminderSentAt DateTime? @map("booking_reminder_sent_at") @db.Timestamptz(6)
+  /// Llamadas a la IA en la ventana de 24 h que empieza en `aiCallsSince`.
+  aiCallsCount       Int       @default(0) @map("ai_calls_count")
+  aiCallsSince       DateTime? @map("ai_calls_since") @db.Timestamptz(6)
+  /// Respuesta en curso con la IA de la plataforma (reserva del límite).
+  aiPendingSince     DateTime? @map("ai_pending_since") @db.Timestamptz(6)
   /// Idioma del contacto (código ISO de 2 letras, lo detecta el asistente).
   language           String?
   /// Intención del último mensaje (precio, disponibilidad, reserva, reclamacion…).
@@ -9655,7 +9670,16 @@ model PlatformWhatsappAiSettings {
   model             String   @default("")
   baseUrl           String?  @map("base_url")
   apiKeyEncrypted   String?  @map("api_key_encrypted")
-  monthlyReplyLimit Int      @default(300) @map("monthly_reply_limit")
+  /// Respuestas al mes por tenant: 0 = bloqueado, null = sin tope.
+  monthlyReplyLimit Int?     @default(300) @map("monthly_reply_limit")
+  /// Última respuesta correcta y último fallo del proveedor.
+  lastOkAt          DateTime? @map("last_ok_at") @db.Timestamptz(6)
+  lastErrorAt       DateTime? @map("last_error_at") @db.Timestamptz(6)
+  lastError         String?   @map("last_error")
+  /// Desde cuándo falla (null = funciona) y fallos seguidos.
+  failingSince      DateTime? @map("failing_since") @db.Timestamptz(6)
+  failureCount      Int       @default(0) @map("failure_count")
+  failureNotifiedAt DateTime? @map("failure_notified_at") @db.Timestamptz(6)
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("platform_whatsapp_ai_settings")
