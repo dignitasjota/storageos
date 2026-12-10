@@ -249,12 +249,18 @@ export class PlatformSepaDebitsService {
   }
 
   /** Envía un aviso de la domiciliación; devuelve las direcciones a las que salió. */
-  async send(to: string[], subject: string, lines: string[], tenantId?: string): Promise<string[]> {
+  async send(
+    to: string[],
+    subject: string,
+    lines: string[],
+    tenantId?: string,
+    kind: 'sepa_prenotice' | 'payment_pending' = 'sepa_prenotice',
+  ): Promise<string[]> {
     const delivered: string[] = [];
     for (const email of to) {
       const res = await this.email.sendRendered({
         to: email,
-        kind: 'sepa_prenotice',
+        kind,
         ...(tenantId ? { aboutTenantId: tenantId } : {}),
         subject,
         html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join(''),
@@ -304,7 +310,17 @@ export class PlatformSepaDebitsService {
   /** Correo al tenant sobre su domiciliación (best-effort). */
   async noticeTenant(tenantId: string, subject: string, lines: string[]): Promise<number> {
     try {
-      return (await this.send(await this.recipients(tenantId), subject, lines)).length;
+      // Todos son avisos sobre el cobro de la cuota (no preavisos de un adeudo) y
+      // dicen de qué tenant son (Correos enviados y su historial).
+      return (
+        await this.send(
+          await this.recipients(tenantId),
+          subject,
+          lines,
+          tenantId,
+          'payment_pending',
+        )
+      ).length;
     } catch (err) {
       this.logger.warn(
         `[platform-sepa] aviso al tenant ${tenantId} falló: ${err instanceof Error ? err.message : err}`,

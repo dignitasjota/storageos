@@ -4,11 +4,12 @@ import {
   FEATURE_LABELS,
   HELP_TOPIC_GROUPS,
   helpSearchWords,
+  helpStepParts,
   searchHelpTopics,
   toEmbedVideoUrl,
   type HelpTopicDto,
 } from '@storageos/shared';
-import { Bot, PlayCircle, Search } from 'lucide-react';
+import { Bot, Loader2, PlayCircle, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -23,24 +24,34 @@ import { useHelpTopics } from '@/lib/help/hooks';
 import { PLANS_HREF, useRouteAccess } from '@/lib/navigation/route-access';
 
 /**
- * Baja hasta la guía del ancla (`/help#domiciliacion`). Las guías se pintan
- * después de comprobar la sesión, así que el navegador no lo hace solo al
- * abrir el enlace o recargar. Si la guía no está (oculta por la búsqueda), no
- * hace nada.
+ * Baja hasta la guía del ancla (`/help#domiciliacion`). Las guías llegan
+ * después de comprobar la sesión y de pedirlas al API (las creadas desde el
+ * panel no están en el código), así que se espera a que estén pintadas: se
+ * baja en cuanto existe la guía del ancla, una sola vez por ancla. Si la guía
+ * no existe (oculta o borrada), no se hace nada.
  */
-function useScrollToHash() {
+function useScrollToHash(ready: boolean, topicIds: string) {
+  const done = useRef<string | null>(null);
   useEffect(() => {
+    if (!ready) return;
     const scroll = () => {
       const id = decodeURIComponent(window.location.hash.slice(1));
-      if (!id) return;
+      if (!id || done.current === id) return;
       requestAnimationFrame(() => {
-        document.getElementById(id)?.scrollIntoView({ block: 'start' });
+        const el = document.getElementById(id);
+        if (!el) return;
+        done.current = id;
+        el.scrollIntoView({ block: 'start' });
       });
     };
+    const onHashChange = () => {
+      done.current = null;
+      scroll();
+    };
     scroll();
-    window.addEventListener('hashchange', scroll);
-    return () => window.removeEventListener('hashchange', scroll);
-  }, []);
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [ready, topicIds]);
 }
 
 /**
@@ -80,7 +91,7 @@ function useSearchInUrl(): [string, (value: string) => void] {
 /** Guías por temas con buscador. */
 export function HelpTopics() {
   const [search, setSearch] = useSearchInUrl();
-  const { topics: allTopics } = useHelpTopics();
+  const { topics: allTopics, isLoading, isFallback, refetch } = useHelpTopics();
   const access = useRouteAccess();
   const me = useMe();
   const features = useFeatures();
@@ -94,7 +105,7 @@ export function HelpTopics() {
     ...HELP_TOPIC_GROUPS.filter((g) => topics.some((t) => t.group === g)),
     ...new Set(topics.map((t) => t.group).filter((g) => !knownGroups.includes(g))),
   ];
-  useScrollToHash();
+  useScrollToHash(!isLoading, allTopics.map((t) => t.id).join(','));
   const question = search.trim();
 
   return (
@@ -110,7 +121,33 @@ export function HelpTopics() {
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
-      {topics.length === 0 && (
+      {isFallback && (
+        <p
+          role="status"
+          className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200"
+        >
+          No se han podido cargar las últimas guías; se enseñan las que vienen con la aplicación.{' '}
+          <button type="button" className="underline" onClick={refetch}>
+            Reintentar
+          </button>
+        </p>
+      )}
+      {isLoading && (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+          <Loader2 className="size-4 animate-spin" aria-hidden />
+          Cargando las guías…
+        </p>
+      )}
+      {!isLoading && allTopics.length === 0 && (
+        <p className="text-sm text-muted-foreground">
+          Todavía no hay guías publicadas.{' '}
+          <Link href="/support" className="text-primary hover:underline">
+            Escríbenos
+          </Link>{' '}
+          si necesitas ayuda.
+        </p>
+      )}
+      {!isLoading && allTopics.length > 0 && topics.length === 0 && (
         <div className="space-y-3 text-sm text-muted-foreground">
           <p>No hay ninguna guía sobre eso.</p>
           {hasAssistant && canUseAssistant && question ? (
@@ -204,7 +241,7 @@ function HelpTopicCard({
         <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
           {topic.steps.map((s, i) => (
             <li key={i}>
-              <HelpHighlight text={s} words={words} />
+              <HelpStep step={s} words={words} access={access} />
             </li>
           ))}
         </ol>
@@ -215,7 +252,7 @@ function HelpTopicCard({
               <span key={l.href} className="text-muted-foreground">
                 {l.label}{' '}
                 <span className="text-xs">
-                  ({FEATURE_LABELS[l.access.missingFeature]}: no incluido en tu plan)
+                  — {FEATURE_LABELS[l.access.missingFeature]}: no incluido en tu plan
                 </span>
               </span>
             ) : (
@@ -232,6 +269,47 @@ function HelpTopicCard({
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * Un paso de la guía: texto con `**negrita**` y enlaces `[texto](/pantalla)`.
+ * Un enlace a una pantalla sin permiso o fuera del plan se queda en texto.
+ */
+function HelpStep({
+  step,
+  words,
+  access,
+}: {
+  step: string;
+  words: string[];
+  access: ReturnType<typeof useRouteAccess>;
+}) {
+  return (
+    <>
+      {helpStepParts(step).map((part, i) => {
+        if (part.kind === 'bold') {
+          return (
+            <strong key={i} className="font-semibold text-foreground">
+              <HelpHighlight text={part.text} words={words} />
+            </strong>
+          );
+        }
+        if (part.kind === 'link') {
+          const a = access(part.href);
+          return a.allowed && !a.missingFeature ? (
+            <Link key={i} href={part.href} className="text-primary hover:underline">
+              <HelpHighlight text={part.text} words={words} />
+            </Link>
+          ) : (
+            <span key={i}>
+              <HelpHighlight text={part.text} words={words} />
+            </span>
+          );
+        }
+        return <HelpHighlight key={i} text={part.text} words={words} />;
+      })}
+    </>
   );
 }
 

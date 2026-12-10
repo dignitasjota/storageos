@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { fillAdminMessageVariables, fillLifecycleTemplate, npsScore } from './comms';
+import {
+  fillAdminMessageVariables,
+  fillLifecycleTemplate,
+  lifecycleUnknownVariables,
+  npsScore,
+} from './comms';
 
 describe('comunicación del panel admin', () => {
   it('sustituye las variables del mensaje', () => {
@@ -44,5 +49,18 @@ describe('comunicación del panel admin', () => {
   it('calcula el NPS', () => {
     expect(npsScore([])).toBeNull();
     expect(npsScore([10, 9, 8, 3])).toBe(25);
+  });
+
+  it('las variables que no se pasan (ni `{constructor}`) se quedan como están', () => {
+    expect(fillLifecycleTemplate('{constructor} {__proto__} {empresa}', { empresa: 'X' })).toBe(
+      '{constructor} {__proto__} X',
+    );
+  });
+
+  it('avisa de las variables que ese correo no admite', () => {
+    expect(
+      lifecycleUnknownVariables('trial_ended', 'Hola {empresa} {Empresa} {enlace_pagos} {fecha}'),
+    ).toEqual(['Empresa', 'enlace_pagos', 'fecha']);
+    expect(lifecycleUnknownVariables('trial_ending', '{dias} {limites}')).toEqual([]);
   });
 });

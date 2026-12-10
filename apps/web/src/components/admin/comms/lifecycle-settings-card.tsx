@@ -1,66 +1,130 @@
 'use client';
 
 import { Loader2 } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import type { TenantLifecycleRunResultDto, TenantLifecycleSettingsDto } from '@storageos/shared';
+
+import { AdminError } from '@/components/admin/admin-error';
+import { useConfirm } from '@/components/confirm-provider';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
-  useAdminPlatformAlerts,
-  useRunTenantLifecycleEmails,
-  useUpdatePlatformAlerts,
-} from '@/lib/admin/hooks';
+  useLifecycleSettings,
+  usePreviewLifecycleRun,
+  useRunLifecycle,
+  useSaveLifecycleSettings,
+} from '@/lib/admin/comms-hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
 
-const TOGGLES = [
-  { key: 'sendWelcome', label: 'Bienvenida (al darse de alta)' },
-  { key: 'sendTrialReminders', label: 'La prueba termina pronto (7, 3 y 1 días antes)' },
-  { key: 'sendPastDue', label: 'Pago de la cuota pendiente' },
-] as const;
+type SwitchKey = Exclude<keyof TenantLifecycleSettingsDto, 'lifecycleEnabled'>;
 
-type Toggles = {
-  lifecycleEnabled: boolean;
-  sendWelcome: boolean;
-  sendTrialReminders: boolean;
-  sendPastDue: boolean;
-  sendActivation: boolean;
-};
+const SWITCHES: { key: SwitchKey; label: string; hint: string }[] = [
+  {
+    key: 'sendWelcome',
+    label: 'Bienvenida',
+    hint: 'Al activar su cuenta (verificar el email).',
+  },
+  {
+    key: 'sendActivation',
+    label: 'Ayuda para arrancar la prueba',
+    hint: 'Día 3 sin locales, día 7 sin inquilinos y día 12 sin facturas (hasta el día 14). El del día 12 también te deja un seguimiento para llamarle.',
+  },
+  {
+    key: 'sendTrialReminders',
+    label: 'La prueba termina pronto',
+    hint: '7, 3 y 1 día antes del fin. No sale a quien ya eligió cómo pagar.',
+  },
+  {
+    key: 'sendTrialEnded',
+    label: 'La prueba ha terminado',
+    hint: 'Al pasar la cuenta a solo lectura. Con la casilla apagada la cuenta pasa a solo lectura igualmente, sin aviso.',
+  },
+  {
+    key: 'sendFreePlan',
+    label: 'Fin del plan gratuito',
+    hint: 'Aviso 30 días antes y el día en que pasa a Basic.',
+  },
+  {
+    key: 'sendSuspension',
+    label: 'Cuenta suspendida',
+    hint: 'El día de la suspensión y a los 7 y 14 días. Quien lo recibe es quien tiene que pagar: pensarlo antes de apagarlo.',
+  },
+  {
+    key: 'sendUnverified',
+    label: 'Cuentas sin activar',
+    hint: 'A las 24 y 72 horas del registro (se revisa cada hora).',
+  },
+  {
+    key: 'sendExtraTrial',
+    label: 'Prueba gratis de un extra',
+    hint: 'Cuando va a acabar y cuando ha acabado.',
+  },
+];
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** Lo que haría «Enviar los pendientes ahora», en líneas para el diálogo. */
+function previewLines(r: TenantLifecycleRunResultDto): string[] {
+  const out: string[] = [];
+  if (r.welcome) out.push(`${plural(r.welcome, 'bienvenida', 'bienvenidas')}`);
+  if (r.activationNudges) {
+    out.push(
+      `${plural(r.activationNudges, 'correo de ayuda para arrancar', 'correos de ayuda para arrancar')}`,
+    );
+  }
+  if (r.trialReminders) {
+    out.push(
+      `${plural(r.trialReminders, 'aviso de que la prueba termina', 'avisos de que la prueba termina')}`,
+    );
+  }
+  if (r.suspensionNotices) {
+    out.push(`${plural(r.suspensionNotices, 'aviso de suspensión', 'avisos de suspensión')}`);
+  }
+  if (r.trialsEnded) {
+    out.push(
+      `${plural(r.trialsEnded, 'prueba vencida pasará', 'pruebas vencidas pasarán')} a solo lectura (con su aviso si está encendido)`,
+    );
+  }
+  if (r.freePlanMoves) {
+    out.push(
+      `${plural(r.freePlanMoves, 'cuenta del plan gratuito se avisará o pasará', 'cuentas del plan gratuito se avisarán o pasarán')} a Basic`,
+    );
+  }
+  if (r.readOnlySuspended) {
+    out.push(
+      `${plural(r.readOnlySuspended, 'cuenta se suspenderá', 'cuentas se suspenderán')} por llevar 30 días en solo lectura sin pagar`,
+    );
+  }
+  return out;
+}
 
 /** Qué correos automáticos salen a los tenants (los textos, en la misma página). */
 export function LifecycleSettingsCard() {
   const canEdit = useIsSuperadmin();
-  const { data, isLoading } = useAdminPlatformAlerts();
-  const update = useUpdatePlatformAlerts();
-  const run = useRunTenantLifecycleEmails();
-  const [form, setForm] = useState<Toggles | null>(null);
+  const confirm = useConfirm();
+  const settings = useLifecycleSettings();
+  const save = useSaveLifecycleSettings();
+  const preview = usePreviewLifecycleRun();
+  const run = useRunLifecycle();
+  const [form, setForm] = useState<TenantLifecycleSettingsDto | null>(null);
 
   useEffect(() => {
-    if (data && !form) {
-      setForm({
-        lifecycleEnabled: data.lifecycleEnabled,
-        sendWelcome: data.sendWelcome,
-        sendTrialReminders: data.sendTrialReminders,
-        sendPastDue: data.sendPastDue,
-        sendActivation: data.sendActivation,
-      });
-    }
-  }, [data, form]);
+    if (settings.data && !form) setForm(settings.data);
+  }, [settings.data, form]);
+
+  const dirty = !!form && !!settings.data && JSON.stringify(form) !== JSON.stringify(settings.data);
 
   async function onSave() {
-    if (!data || !form) return;
+    if (!form || save.isPending) return;
     try {
-      // El PUT exige también los ajustes de las alertas: se reenvían tal cual.
-      await update.mutateAsync({
-        enabled: data.enabled,
-        alertEmail: data.alertEmail ?? '',
-        notifyPastDue: data.notifyPastDue,
-        notifyTrialExpiring: data.notifyTrialExpiring,
-        trialExpiringDays: data.trialExpiringDays,
-        ...form,
-      });
+      await save.mutateAsync(form);
       toast.success('Guardado.');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo guardar.');
@@ -69,26 +133,47 @@ export function LifecycleSettingsCard() {
 
   async function onRun() {
     try {
-      const res = await run.mutateAsync();
-      const total =
-        res.welcome +
-        res.trialReminders +
-        res.pastDue +
-        res.activationNudges +
-        res.suspensionNotices;
-      if (res.freePlanMoves > 0) {
-        toast.info(`${res.freePlanMoves} cuentas del plan gratuito avisadas o pasadas a Basic.`);
-      }
-      if (res.trialsEnded > 0) {
-        toast.info(`${res.trialsEnded} pruebas vencidas sin pagar han pasado a solo lectura.`);
-      }
-      if (total > 0) {
-        toast.success(
-          `Correos encolados: ${res.welcome} bienvenida, ${res.trialReminders} prueba, ${res.activationNudges} ayuda para arrancar, ${res.pastDue} pago pendiente, ${res.suspensionNotices} suspensión.`,
-        );
-      } else if (res.trialsEnded === 0) {
+      const res = await preview.mutateAsync();
+      const lines = previewLines(res);
+      if (lines.length === 0) {
         toast.info('No hay correos automáticos pendientes ahora mismo.');
+        return;
       }
+      const ok = await confirm({
+        title: '¿Enviar los pendientes ahora?',
+        description: (
+          <div className="space-y-2 text-left">
+            <p>Esto es lo que saldría o cambiaría ahora mismo:</p>
+            <ul className="list-disc space-y-0.5 pl-5">
+              {lines.map((l) => (
+                <li key={l}>{l}</li>
+              ))}
+            </ul>
+            <p>
+              Respeta los interruptores de arriba y se queda anotado en el registro de acciones.
+              Cada correo sale una sola vez.
+            </p>
+          </div>
+        ),
+        confirmLabel: 'Enviar ahora',
+      });
+      if (!ok) return;
+      const done = await run.mutateAsync();
+      const sent =
+        done.welcome + done.trialReminders + done.activationNudges + done.suspensionNotices;
+      toast.success(
+        `Hecho: ${plural(sent, 'correo encolado', 'correos encolados')}` +
+          (done.trialsEnded
+            ? `; ${plural(done.trialsEnded, 'prueba pasada', 'pruebas pasadas')} a solo lectura`
+            : '') +
+          (done.freePlanMoves
+            ? `; ${plural(done.freePlanMoves, 'cuenta', 'cuentas')} del plan gratuito`
+            : '') +
+          (done.readOnlySuspended
+            ? `; ${plural(done.readOnlySuspended, 'cuenta suspendida', 'cuentas suspendidas')}`
+            : '') +
+          '.',
+      );
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo ejecutar.');
     }
@@ -99,59 +184,83 @@ export function LifecycleSettingsCard() {
       <CardHeader className="pb-2">
         <CardTitle className="text-base">Cuáles se envían</CardTitle>
         <CardDescription>
-          Cada día a las 08:00 (hora de España); cada correo se manda una sola vez por tenant. A los
-          propietarios con el email verificado.
+          Salen cada día a las 08:00 (hora de España); los de cuentas sin activar, cada hora. Cada
+          correo se manda una sola vez por prueba o por episodio, solo a los propietarios con el
+          email verificado (los de suspensión también al email de facturación). Una cuenta sin
+          activar solo recibe los recordatorios de «activa tu cuenta».
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
-        {isLoading || !form ? (
+        {settings.isError ? (
+          <AdminError onRetry={() => void settings.refetch()} />
+        ) : settings.isLoading || !form ? (
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         ) : (
           <>
-            <label className="flex items-center gap-2 text-sm font-medium">
+            {!canEdit && (
+              <p className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                Solo lectura: el rol de soporte puede ver qué correos salen, pero no cambiarlo.
+              </p>
+            )}
+            <label className="flex items-start gap-2 text-sm font-medium">
               <Checkbox
+                className="mt-0.5"
+                disabled={!canEdit}
                 checked={form.lifecycleEnabled}
                 onCheckedChange={(v) => setForm({ ...form, lifecycleEnabled: v === true })}
               />
-              Enviar los correos automáticos
+              <span>
+                Enviar los correos automáticos
+                <span className="block text-xs font-normal text-muted-foreground">
+                  Apagado, no sale ninguno de esta lista (las cuentas siguen cambiando de estado:
+                  las pruebas vencen, el plan gratuito pasa a Basic y se suspende a quien lleva 30
+                  días en solo lectura).
+                </span>
+              </span>
             </label>
             <div className={`space-y-2 pl-6 ${form.lifecycleEnabled ? '' : 'opacity-50'}`}>
-              {TOGGLES.map((t) => (
-                <label key={t.key} className="flex items-center gap-2 text-sm">
+              {SWITCHES.map((t) => (
+                <label key={t.key} className="flex items-start gap-2 text-sm">
                   <Checkbox
+                    className="mt-0.5"
+                    disabled={!canEdit}
                     checked={form[t.key]}
                     onCheckedChange={(v) => setForm({ ...form, [t.key]: v === true })}
                   />
-                  {t.label}
+                  <span>
+                    {t.label}
+                    <span className="block text-xs text-muted-foreground">{t.hint}</span>
+                  </span>
                 </label>
               ))}
-              <label className="flex items-start gap-2 text-sm">
-                <Checkbox
-                  className="mt-0.5"
-                  checked={form.sendActivation}
-                  onCheckedChange={(v) => setForm({ ...form, sendActivation: v === true })}
-                />
-                <span>
-                  Ayuda para arrancar según el uso de la prueba
-                  <span className="block text-xs text-muted-foreground">
-                    Día 3 sin locales, día 7 sin inquilinos y día 12 sin facturas (este último
-                    también te deja un seguimiento para llamarle).
-                  </span>
-                </span>
-              </label>
             </div>
+            <p className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              El aviso de pago pendiente de la cuota se escribe y se apaga en{' '}
+              <Link href="/admin/platform-dunning" className="font-medium underline">
+                Recordatorios de impago
+              </Link>
+              .
+            </p>
             <div className="flex flex-wrap gap-2">
-              <Button onClick={() => void onSave()} disabled={update.isPending || !canEdit}>
+              <Button onClick={() => void onSave()} disabled={!dirty || save.isPending || !canEdit}>
                 Guardar
               </Button>
               <Button
                 variant="outline"
                 onClick={() => void onRun()}
-                disabled={run.isPending || !canEdit}
+                disabled={preview.isPending || run.isPending || !canEdit}
               >
+                {preview.isPending || run.isPending ? (
+                  <Loader2 className="mr-1.5 size-4 animate-spin" />
+                ) : null}
                 Enviar los pendientes ahora
               </Button>
             </div>
+            {dirty && (
+              <p className="text-xs text-muted-foreground">
+                Hay cambios sin guardar: «Enviar los pendientes ahora» usa lo que está guardado.
+              </p>
+            )}
           </>
         )}
       </CardContent>

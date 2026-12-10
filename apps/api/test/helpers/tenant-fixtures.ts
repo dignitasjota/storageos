@@ -13,6 +13,11 @@ const ADMIN_URL =
 export async function cleanupTestTenants(): Promise<void> {
   const admin = new PrismaClient({ datasources: { db: { url: ADMIN_URL } } });
   try {
+    // El interruptor general de Correos automáticos es global: una suite que lo
+    // deja encendido hace que las siguientes reciban la bienvenida en segundo
+    // plano y cuenten un correo de más. Quien lo necesite lo enciende.
+    await admin.platformAlertSettings.updateMany({ data: { lifecycleEnabled: false } });
+
     // Fase 11A.1: eventos de seguridad globales. No llevan tenant_id, asi
     // que limpiamos por marcadores `@e2e.local` / `test-` con independencia
     // de los tenants restantes.

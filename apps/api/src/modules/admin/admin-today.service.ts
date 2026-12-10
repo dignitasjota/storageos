@@ -464,7 +464,9 @@ export class AdminTodayService {
       incompleteInvoices: keep(invoicesAll, 'invoice_data', (t) => t.tenantId).sort(byCount),
       rgpdOverdue: keep(rgpdAll, 'rgpd', (t) => t.tenantId).sort(byCount),
       // Las notas más bajas, primero.
-      npsNegative: keep(npsAll, 'nps', (n) => n.id).sort((a, b) => a.score - b.score),
+      npsNegative: keep(npsAll, 'nps', (n) => n.id)
+        .sort((a, b) => a.score - b.score)
+        .slice(0, 20),
       // Las más recientes primero: son las que aún se pueden recuperar.
       activationStalled: keep(activationAll, 'activation', (a) => a.tenantId).sort(
         (a, b) => a.daysSinceSignup - b.daysSinceSignup,
@@ -599,6 +601,8 @@ export class AdminTodayService {
         return pick(await this.extras.inactivePaying(now), (t) => t.tenantId === ref);
       case 'email_health':
         return pick(await this.emailHealth.alerts(now), (h) => h.key === ref);
+      case 'nps':
+        return pick(await this.extras.npsNegative(now), (n) => n.id === ref);
       default:
         return null;
     }
@@ -637,6 +641,8 @@ export class AdminTodayService {
         return find(today.inactivePaying, (t) => t.tenantId);
       case 'email_health':
         return find(today.emailHealth, (h) => h.key);
+      case 'nps':
+        return find(today.npsNegative, (n) => n.id);
       default:
         return null;
     }

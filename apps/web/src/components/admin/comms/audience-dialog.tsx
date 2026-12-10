@@ -53,13 +53,15 @@ export function AudienceDialog({
   onOpenChange,
   segment,
   commercial,
+  payingOnly = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   segment: AnnouncementSegment;
   commercial: boolean;
+  payingOnly?: boolean;
 }) {
-  const audience = useAnnouncementAudience(segment, commercial, open);
+  const audience = useAnnouncementAudience(segment, commercial, open, payingOnly);
   const [tab, setTab] = useState<'in' | 'out'>('in');
   const [search, setSearch] = useState('');
   const [shown, setShown] = useState(PAGE);

@@ -13,7 +13,12 @@ import type {
   AnnouncementSegment,
   AnnouncementTestSendInput,
   AnnouncementTestSendResultDto,
+  LifecycleEmailPreviewDto,
   LifecycleEmailTemplateDto,
+  PreviewLifecycleEmailInput,
+  TenantLifecycleRunResultDto,
+  TenantLifecycleSettingsDto,
+  UpdateTenantLifecycleSettingsInput,
   NpsSurveyDetailDto,
   NpsSurveyDto,
   PlatformAnnouncementDto,
@@ -64,13 +69,14 @@ export function useAnnouncementPreview(
   segment: AnnouncementSegment,
   commercial: boolean,
   enabled = true,
+  payingOnly = false,
 ) {
   return useQuery({
-    queryKey: [...announcementsKey, 'preview', segment, commercial],
+    queryKey: [...announcementsKey, 'preview', segment, commercial, payingOnly],
     queryFn: () =>
       adminApiFetch<AnnouncementPreviewDto>('/admin/announcements/preview', {
         method: 'POST',
-        json: { segment, commercial },
+        json: { segment, commercial, ...(payingOnly ? { payingOnly } : {}) },
       }),
     enabled,
     placeholderData: (prev) => prev,
@@ -82,13 +88,14 @@ export function useAnnouncementAudience(
   segment: AnnouncementSegment,
   commercial: boolean,
   enabled: boolean,
+  payingOnly = false,
 ) {
   return useQuery({
-    queryKey: [...announcementsKey, 'audience', segment, commercial],
+    queryKey: [...announcementsKey, 'audience', segment, commercial, payingOnly],
     queryFn: () =>
       adminApiFetch<AnnouncementAudienceDto>('/admin/announcements/audience', {
         method: 'POST',
-        json: { segment, commercial },
+        json: { segment, commercial, ...(payingOnly ? { payingOnly } : {}) },
       }),
     enabled,
   });
@@ -308,6 +315,60 @@ export function useSaveLifecycleTemplate() {
   });
 }
 
+/** Vista previa fiel al envío (la hace el servidor con el mismo render que el correo). */
+export function useLifecyclePreview() {
+  return useMutation({
+    mutationFn: ({ code, input }: { code: string; input: PreviewLifecycleEmailInput }) =>
+      adminApiFetch<LifecycleEmailPreviewDto>(`/admin/email-templates/${code}/preview`, {
+        method: 'POST',
+        json: input,
+      }),
+  });
+}
+
+const lifecycleSettingsKey = ['admin', 'tenant-lifecycle', 'settings'] as const;
+
+/** Qué correos automáticos salen (el interruptor general y uno por tipo). */
+export function useLifecycleSettings() {
+  return useQuery({
+    queryKey: lifecycleSettingsKey,
+    queryFn: () => adminApiFetch<TenantLifecycleSettingsDto>('/admin/tenant-lifecycle/settings'),
+  });
+}
+
+export function useSaveLifecycleSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateTenantLifecycleSettingsInput) =>
+      adminApiFetch<TenantLifecycleSettingsDto>('/admin/tenant-lifecycle/settings', {
+        method: 'PUT',
+        json: input,
+      }),
+    onSuccess: (data) => qc.setQueryData(lifecycleSettingsKey, data),
+  });
+}
+
+/** Qué saldría ahora, sin enviar nada ni cambiar ninguna cuenta. */
+export function usePreviewLifecycleRun() {
+  return useMutation({
+    mutationFn: () =>
+      adminApiFetch<TenantLifecycleRunResultDto>('/admin/tenant-lifecycle/run/preview', {
+        method: 'POST',
+      }),
+  });
+}
+
+export function useRunLifecycle() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      adminApiFetch<TenantLifecycleRunResultDto>('/admin/tenant-lifecycle/run', {
+        method: 'POST',
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'tenants'] }),
+  });
+}
+
 // ── Encuestas NPS ───────────────────────────────────────────────────────────
 
 const npsKey = ['admin', 'nps'] as const;
@@ -333,6 +394,17 @@ export function useCreateNpsSurvey() {
     mutationFn: (input: CreateNpsSurveyInput) =>
       adminApiFetch<NpsSurveyDto>('/admin/nps-surveys', { method: 'POST', json: input }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: npsKey }),
+  });
+}
+
+/** Cuántos correos saldrían de una encuesta (sin enviar). */
+export function useNpsPreview() {
+  return useMutation({
+    mutationFn: (segment: AnnouncementSegment) =>
+      adminApiFetch<AnnouncementPreviewDto>('/admin/nps-surveys/preview', {
+        method: 'POST',
+        json: { segment },
+      }),
   });
 }
 

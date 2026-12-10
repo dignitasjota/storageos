@@ -499,31 +499,59 @@ export class PlatformDunningService {
       );
       if (due.length === 0) continue;
       try {
-        const kind: AddonBillingMessageKind = due.some((a) => a.step === 'reminder_2')
-          ? 'reminder_2'
-          : 'reminder_1';
-        const since = t.addons.reduce<Date>(
-          (min, a) => (a.since.getTime() < min.getTime() ? a.since : min),
-          t.addons[0]!.since,
-        );
-        const suspendOn = due
-          .map((a) => a.suspendOn)
-          .filter((d): d is Date => !!d)
-          .sort((a, b) => a.getTime() - b.getTime())[0];
-        const outcome = await this.sendAddonMessage(
-          t.tenantId,
-          t.tenantName,
-          kind,
-          t.addons.map((a) => ({ name: a.name, months: a.months, amount: a.amount })),
-          since,
-          suspendOn ?? null,
-        );
-        // Se anota aunque no llegue (sin dirección): si no, nunca se suspendería.
-        await this.addons.markAddonReminders(
-          due.map((a) => ({ id: a.id, step: a.step, since: a.since })),
+        // El recordatorio de la cuota ya salió esta mañana: el de los extras espera al día
+        // siguiente (dos correos de pago el mismo día son uno de más).
+        const quotaToday = await this.admin.platformDunningEvent.findFirst({
+          where: {
+            tenantId: t.tenantId,
+            step: { in: ['reminder_1', 'reminder_2'] },
+            sentAt: { gte: new Date(now.getTime() - 20 * 3_600_000) },
+          },
+          select: { id: true },
+        });
+        if (quotaToday) continue;
+        // Se reserva antes de enviar: con «Ejecutar ahora» a la vez que el cron, solo sale uno.
+        const claimed = await this.addons.claimAddonReminders(
+          due.map((a) => ({ id: a.id, step: a.step, since: a.since, marks: a.marks })),
           now,
         );
-        if (outcome.delivered > 0) sent += 1;
+        if (claimed.length === 0) continue;
+        try {
+          const kind: AddonBillingMessageKind = claimed.some((a) => a.step === 'reminder_2')
+            ? 'reminder_2'
+            : 'reminder_1';
+          const since = t.addons.reduce<Date>(
+            (min, a) => (a.since.getTime() < min.getTime() ? a.since : min),
+            t.addons[0]!.since,
+          );
+          const suspendOn = due
+            .map((a) => a.suspendOn)
+            .filter((d): d is Date => !!d)
+            .sort((a, b) => a.getTime() - b.getTime())[0];
+          // Se queda anotado aunque no llegue (sin dirección): si no, nunca se suspendería.
+          const outcome = await this.sendAddonMessage(
+            t.tenantId,
+            t.tenantName,
+            kind,
+            t.addons.map((a) => ({ name: a.name, months: a.months, amount: a.amount })),
+            since,
+            suspendOn ?? null,
+          );
+          if (outcome.delivered > 0) sent += 1;
+        } catch (err) {
+          // No salió por un fallo: se libera la reserva para reintentar mañana.
+          await this.addons.releaseAddonReminders(
+            claimed.map((c) => ({
+              id: c.id,
+              marks: {
+                reminder1At: c.marks.reminder1At,
+                reminder2At: c.marks.reminder2At,
+                remindersFor: due.find((d) => d.id === c.id)?.marks.remindersFor ?? null,
+              },
+            })),
+          );
+          throw err;
+        }
       } catch (err) {
         this.logger.error(
           `[extras] recordatorio de impago (${t.tenantId}): ${(err as Error).message}`,

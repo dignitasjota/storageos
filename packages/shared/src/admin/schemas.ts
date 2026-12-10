@@ -1381,6 +1381,7 @@ export const PLATFORM_EMAIL_KINDS = [
   'password_reset',
   'invitation',
   'welcome',
+  'activation',
   'trial_ending',
   'saas_invoice',
   'payment_pending',
@@ -1419,6 +1420,11 @@ export const PLATFORM_EMAIL_KIND_INFO: Record<
   },
   invitation: { category: 'account', label: 'Invitación a un usuario', defaultTipo: 'Invitación' },
   welcome: { category: 'subscription', label: 'Bienvenida', defaultTipo: 'Bienvenida' },
+  activation: {
+    category: 'subscription',
+    label: 'Ayuda para arrancar la prueba',
+    defaultTipo: 'Ayuda para arrancar',
+  },
   trial_ending: {
     category: 'subscription',
     label: 'Fin de la prueba',

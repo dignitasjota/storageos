@@ -20,7 +20,7 @@ export class FeatureExpiryCron {
     private readonly admin: PrismaAdminService,
   ) {}
 
-  @Cron('45 7 * * *', { name: 'feature-overrides.expiry' })
+  @Cron('45 7 * * *', { name: 'feature-overrides.expiry', timeZone: 'Europe/Madrid' })
   async run(): Promise<void> {
     try {
       if (!(await claimDailyCronRun(this.admin, 'feature-overrides.expiry'))) return;

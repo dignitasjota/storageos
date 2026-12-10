@@ -65,7 +65,8 @@ export class AdminAuditInterceptor implements NestInterceptor {
           UUID_REGEX.test((response as { id: string }).id)
             ? (response as { id: string }).id
             : undefined;
-        const target = params.id ?? params.tenantId ?? params.slug ?? params.name ?? createdId;
+        const target =
+          params.id ?? params.tenantId ?? params.slug ?? params.name ?? params.code ?? createdId;
         const base = changes(fields, params, target);
         const extra = {
           ...(meta.values && plainBody ? { values: plainBody } : {}),

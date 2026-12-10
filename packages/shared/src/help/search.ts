@@ -1,39 +1,90 @@
 import type { HelpTopic } from './topics';
 
-/** Sin tildes y en minúsculas, para comparar. */
+/**
+ * Sin tildes, en minúsculas y sin asteriscos: «Veri*Factu», «verifactu» y
+ * «VERIFACTU» son lo mismo.
+ */
 export function normalizeHelpText(text: string): string {
-  return text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  return text.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\*/g, '').toLowerCase();
 }
 
-/** Singular aproximado: «usuarios» encuentra «usuario», «remesas» encuentra «remesa». */
+/** Singular aproximado: «usuarios» encuentra «usuario», «meses» encuentra «mes». */
 export function stemHelpWord(word: string): string {
-  if (word.length > 5 && word.endsWith('es')) return word.slice(0, -2);
+  if (word.length > 4 && word.endsWith('es')) return word.slice(0, -2);
   if (word.length > 3 && word.endsWith('s')) return word.slice(0, -1);
   return word;
 }
 
-/** Palabras de una búsqueda, ya normalizadas. */
-export function helpSearchWords(query: string): string[] {
-  return normalizeHelpText(query)
-    .split(/[^a-z0-9ñ*]+/)
-    .filter(Boolean);
+/** Formas de una palabra buscada: ella misma y sus singulares aproximados. */
+function wordForms(word: string): string[] {
+  const forms = new Set<string>([word]);
+  if (word.length > 3 && word.endsWith('s')) forms.add(word.slice(0, -1));
+  if (word.length > 4 && word.endsWith('es')) forms.add(word.slice(0, -2));
+  return [...forms];
 }
 
-/** Todo el texto de la guía en el que se busca. */
+/** Palabras de una búsqueda, ya normalizadas (sin las que no dicen nada). */
+export function helpSearchWords(query: string): string[] {
+  const all = normalizeHelpText(query)
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  const useful = all.filter((w) => w.length > 2 && !SEARCH_STOP_WORDS.has(w));
+  return useful.length > 0 ? useful : all;
+}
+
+/** Palabras vacías que no deben exigirse al buscar («¿cómo doy de alta…?»). */
+const SEARCH_STOP_WORDS = new Set([
+  'como',
+  'doy',
+  'una',
+  'uno',
+  'unos',
+  'unas',
+  'que',
+  'los',
+  'las',
+  'del',
+  'con',
+  'por',
+  'mis',
+  'mas',
+  'cual',
+  'donde',
+  'quiero',
+  'puedo',
+  'hago',
+  'hacer',
+  'sobre',
+]);
+
+/** Todo el texto de la guía en el que se busca, en palabras sueltas. */
 function haystackOf(topic: HelpTopic): string {
-  return normalizeHelpText(
+  const text = normalizeHelpText(
     [
       topic.title,
       topic.summary,
       topic.keywords ?? '',
-      ...topic.steps,
+      ...topic.steps.map(stripStepMarkup),
       ...topic.links.map((l) => l.label),
     ].join(' '),
   );
+  return ` ${text.replace(/[^a-z0-9]+/g, ' ')} `;
 }
 
+/** Quita el formato de los pasos (`**negrita**`, `[texto](/ruta)`) para buscar. */
+function stripStepMarkup(step: string): string {
+  return step.replace(/\[([^\]]+)\]\(\/[^)\s]*\)/g, '$1').replace(/\*\*/g, '');
+}
+
+/**
+ * La palabra (o su singular) está al principio de alguna palabra del texto:
+ * «iva» no encuentra «activa» y «meses» encuentra «mes». Con menos de 3
+ * letras tiene que ser la palabra entera.
+ */
 function wordIn(haystack: string, word: string): boolean {
-  return haystack.includes(word) || haystack.includes(stemHelpWord(word));
+  return wordForms(word).some((form) =>
+    form.length < 3 ? haystack.includes(` ${form} `) : haystack.includes(` ${form}`),
+  );
 }
 
 /** La guía tiene todas las palabras (o su singular). */
@@ -46,6 +97,11 @@ export function helpTopicMatches(topic: HelpTopic, words: string[]): boolean {
 export function searchHelpTopics<T extends HelpTopic>(topics: T[], query: string): T[] {
   const words = helpSearchWords(query);
   return words.length === 0 ? topics : topics.filter((t) => helpTopicMatches(t, words));
+}
+
+/** Quita de un paso su formato y deja el texto plano. */
+export function helpStepPlainText(step: string): string {
+  return stripStepMarkup(step);
 }
 
 /** Palabras que no dicen de qué trata un texto libre. */
@@ -101,7 +157,7 @@ export function relatedHelpTopics<T extends HelpTopic>(topics: T[], text: string
   const scored = topics
     .map((topic, index) => {
       const haystack = haystackOf(topic);
-      const title = normalizeHelpText(`${topic.title} ${topic.keywords ?? ''}`);
+      const title = ` ${normalizeHelpText(`${topic.title} ${topic.keywords ?? ''}`).replace(/[^a-z0-9]+/g, ' ')} `;
       let score = 0;
       for (const w of words) {
         if (!wordIn(haystack, w)) continue;
@@ -124,9 +180,7 @@ export interface HelpHighlightPart {
  * distinguir tildes ni mayúsculas. Sin palabras, una sola parte sin resaltar.
  */
 export function helpHighlightParts(text: string, words: string[]): HelpHighlightPart[] {
-  const terms = [...new Set(words.flatMap((w) => [w, stemHelpWord(w)]))].filter(
-    (t) => t.length >= 2,
-  );
+  const terms = [...new Set(words.flatMap((w) => wordForms(w)))].filter((t) => t.length >= 2);
   if (terms.length === 0 || text.length === 0) return [{ text, match: false }];
 
   // Texto normalizado con, para cada carácter, su posición en el original.
@@ -144,10 +198,14 @@ export function helpHighlightParts(text: string, words: string[]): HelpHighlight
   for (const term of terms) {
     let from = norm.indexOf(term);
     while (from !== -1) {
-      const start = origin[from]!;
-      const end = origin[from + term.length - 1]!;
-      for (let i = start; i <= end; i++) marked[i] = true;
-      from = norm.indexOf(term, from + term.length);
+      // Solo al principio de una palabra: «iva» no se marca dentro de «activa».
+      const atWordStart = from === 0 || !/[a-z0-9]/.test(norm[from - 1]!);
+      if (atWordStart) {
+        const start = origin[from]!;
+        const end = origin[from + term.length - 1]!;
+        for (let i = start; i <= end; i++) marked[i] = true;
+      }
+      from = norm.indexOf(term, from + 1);
     }
   }
 

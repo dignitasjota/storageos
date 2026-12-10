@@ -16,6 +16,30 @@ export interface HelpTopicOverride {
   published: boolean;
   hidden: boolean;
   updatedAt: string | null;
+  /** Huella de la guía del código cuando se guardó el texto propio (null = no se sabe). */
+  originalHash?: string | null;
+}
+
+/**
+ * Huella corta (FNV-1a) del texto de una guía del código. Se guarda al
+ * editarla en el panel para avisar si el código la corrige después.
+ */
+export function helpTopicHash(topic: HelpTopic): string {
+  const text = JSON.stringify([
+    topic.group,
+    topic.title,
+    topic.summary,
+    topic.steps,
+    topic.links,
+    topic.keywords ?? null,
+    topic.feature ?? null,
+  ]);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
 }
 
 function fromContent(id: string, c: HelpTopicContent): HelpTopic {
@@ -56,7 +80,7 @@ export function mergeHelpTopics(
     merged.push({
       ...topic,
       imageUrl: o?.imageUrl ?? null,
-      videoEmbedUrl: videoUrl ? toEmbedVideoUrl(videoUrl) : null,
+      videoEmbedUrl: videoUrl ? toEmbedVideoUrl(videoUrl, { privacy: true }) : null,
       source: 'code',
       edited: !!o?.content,
       hidden: o?.hidden ?? false,
@@ -66,6 +90,9 @@ export function mergeHelpTopics(
       imageKey: o?.imageKey ?? null,
       updatedAt: o?.updatedAt ?? null,
       original,
+      positionChanged: o?.position != null,
+      originalChanged:
+        !!o?.content && !!o.originalHash && o.originalHash !== helpTopicHash(original),
     });
   });
 
@@ -75,7 +102,7 @@ export function mergeHelpTopics(
     merged.push({
       ...fromContent(o.topicId, o.content),
       imageUrl: o.imageUrl,
-      videoEmbedUrl: o.videoUrl ? toEmbedVideoUrl(o.videoUrl) : null,
+      videoEmbedUrl: o.videoUrl ? toEmbedVideoUrl(o.videoUrl, { privacy: true }) : null,
       source: 'custom',
       edited: false,
       hidden: o.hidden,
@@ -85,6 +112,8 @@ export function mergeHelpTopics(
       imageKey: o.imageKey,
       updatedAt: o.updatedAt,
       original: null,
+      positionChanged: o.position != null,
+      originalChanged: false,
     });
   }
 

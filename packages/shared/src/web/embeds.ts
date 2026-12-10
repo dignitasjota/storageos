@@ -34,8 +34,10 @@ export function toEmbedVideoUrl(url: string, opts: { privacy?: boolean } = {}): 
   const youtube = opts.privacy
     ? 'https://www.youtube-nocookie.com/embed/'
     : 'https://www.youtube.com/embed/';
-  const vimeo = (id: string) =>
-    `https://player.vimeo.com/video/${id}${opts.privacy ? '?dnt=1' : ''}`;
+  const vimeo = (id: string, hash?: string) => {
+    const params = [hash ? `h=${hash}` : '', opts.privacy ? 'dnt=1' : ''].filter(Boolean);
+    return `https://player.vimeo.com/video/${id}${params.length > 0 ? `?${params.join('&')}` : ''}`;
+  };
   const trimmed = url.trim();
   // Solo http(s) — evita esquemas peligrosos (`javascript:`, `data:`...).
   const match = trimmed.match(/^https?:\/\/([^/?#]+)([^?#]*)(\?[^#]*)?/i);
@@ -50,7 +52,7 @@ export function toEmbedVideoUrl(url: string, opts: { privacy?: boolean } = {}): 
   if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
     const v = query.match(/[?&]v=([\w-]+)/)?.[1];
     if (v) return `${youtube}${v}`;
-    const id = path.match(/^\/(?:embed|shorts)\/([\w-]+)/)?.[1];
+    const id = path.match(/^\/(?:embed|shorts|live)\/([\w-]+)/)?.[1];
     return id ? `${youtube}${id}` : null;
   }
   if (host === 'youtu.be') {
@@ -58,12 +60,14 @@ export function toEmbedVideoUrl(url: string, opts: { privacy?: boolean } = {}): 
     return id ? `${youtube}${id}` : null;
   }
   if (host === 'vimeo.com') {
-    const id = path.match(/^\/(\d+)/)?.[1];
-    return id ? vimeo(id) : null;
+    // Vídeo público (`/123`), no listado (`/123/abc123`) o dentro de un canal o grupo.
+    const m = path.match(/^\/(?:(?:channels|groups)\/[\w-]+\/(?:videos\/)?)?(\d+)(?:\/(\w+))?/);
+    return m?.[1] ? vimeo(m[1], m[2] ?? query.match(/[?&]h=(\w+)/)?.[1]) : null;
   }
   if (host === 'player.vimeo.com') {
     const id = path.match(/^\/video\/(\d+)/)?.[1];
-    return id ? vimeo(id) : null;
+    const hash = query.match(/[?&]h=(\w+)/)?.[1];
+    return id ? vimeo(id, hash) : null;
   }
   return null;
 }

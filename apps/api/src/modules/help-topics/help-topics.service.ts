@@ -14,6 +14,8 @@ import {
   HELP_TOPIC_GROUPS,
   HELP_TOPICS,
   TenantFeatures,
+  helpTopicHash,
+  isPanelRoute,
   mergeHelpTopics,
   visibleHelpTopics,
 } from '@storageos/shared';
@@ -76,69 +78,152 @@ export class HelpTopicsService {
       });
     }
     await this.checkImage(input.imageKey ?? null);
-    await this.admin.platformHelpTopic.create({
-      data: {
-        topicId: input.id,
-        ...contentData(input.content),
-        imageKey: input.imageKey ?? null,
-        videoUrl: input.videoUrl || null,
-        position: input.position ?? null,
-        published: input.published ?? true,
-      },
-    });
+    try {
+      await this.admin.platformHelpTopic.create({
+        data: {
+          topicId: input.id,
+          ...contentData(input.content),
+          imageKey: input.imageKey ?? null,
+          videoUrl: input.videoUrl || null,
+          position: input.position ?? null,
+          published: input.published ?? true,
+        },
+      });
+    } catch (err) {
+      // Dos altas a la vez con el mismo identificador: gana una.
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        throw new ConflictException({
+          code: 'help_topic_exists',
+          message: 'Ya hay una guía con ese identificador',
+        });
+      }
+      throw err;
+    }
     return this.done(input.id);
   }
 
-  async update(topicId: string, input: UpdateHelpTopicInput): Promise<AdminHelpTopicDto> {
-    const fromCode = HELP_TOPICS.some((t) => t.id === topicId);
-    const row = await this.admin.platformHelpTopic.findUnique({ where: { topicId } });
-    if (!fromCode && !row) throw notFound();
-    if (!fromCode && input.content === null) {
+  /**
+   * Cambios de una guía. Solo se escribe lo que de verdad cambia (guardar un
+   * formulario sin tocar nada no deja huella) y, si el formulario trae
+   * `expectedUpdatedAt`, se rechaza con 409 cuando otra persona la ha cambiado
+   * desde que se abrió. Devuelve también los campos cambiados (para el registro).
+   */
+  async update(
+    topicId: string,
+    input: UpdateHelpTopicInput,
+  ): Promise<{ topic: AdminHelpTopicDto; changed: string[] }> {
+    const original = HELP_TOPICS.find((t) => t.id === topicId);
+    if (!original && !(await this.admin.platformHelpTopic.findUnique({ where: { topicId } }))) {
+      throw notFound();
+    }
+    if (!original && input.content === null) {
       throw new BadRequestException({
         code: 'help_topic_content_required',
         message: 'Una guía creada en el panel necesita su texto',
       });
     }
+    // La imagen nueva tiene que existir y ser de verdad una imagen.
+    if (input.imageKey !== undefined) await this.checkImage(input.imageKey ?? null);
 
-    const data: Prisma.PlatformHelpTopicUncheckedCreateInput = { topicId };
-    if (input.content !== undefined) {
-      Object.assign(data, input.content ? contentData(input.content) : emptyContent());
-    }
-    if (input.imageKey !== undefined) {
-      await this.checkImage(input.imageKey ?? null);
-      data.imageKey = input.imageKey ?? null;
-    }
-    if (input.videoUrl !== undefined) data.videoUrl = input.videoUrl || null;
-    if (input.position !== undefined) data.position = input.position ?? null;
-    if (input.published !== undefined) data.published = input.published;
-    if (input.hidden !== undefined) data.hidden = input.hidden;
+    const outcome = await this.admin.$transaction(async (tx) => {
+      // Bloquea la fila (si existe) para que dos guardados a la vez se ordenen.
+      await tx.$queryRaw`SELECT 1 FROM platform_help_topics WHERE topic_id = ${topicId} FOR UPDATE`;
+      const row = await tx.platformHelpTopic.findUnique({ where: { topicId } });
+      if (input.expectedUpdatedAt !== undefined) {
+        const current = row?.updatedAt.toISOString() ?? null;
+        if (current !== input.expectedUpdatedAt) throw staleTopic();
+      }
 
-    const { topicId: _id, ...changes } = data;
-    await this.admin.platformHelpTopic.upsert({
-      where: { topicId },
-      create: data,
-      update: changes,
+      const data: Prisma.PlatformHelpTopicUncheckedCreateInput = { topicId };
+      const changed: string[] = [];
+      if (input.content !== undefined) {
+        if (input.content) {
+          const next = contentData(input.content);
+          const baseline: HelpTopicContent | null = row?.title
+            ? rowContent(row)
+            : original
+              ? {
+                  group: original.group,
+                  title: original.title,
+                  summary: original.summary,
+                  steps: original.steps,
+                  links: original.links,
+                  keywords: original.keywords ?? null,
+                  feature: original.feature ?? null,
+                }
+              : null;
+          const same = baseline ? sameContent(baseline, input.content) : false;
+          if (!same) {
+            Object.assign(data, next);
+            if (original) data.originalHash = helpTopicHash(original);
+            changed.push('content');
+          }
+        } else if (row?.title) {
+          Object.assign(data, emptyContent());
+          changed.push('content');
+        }
+      }
+      if (input.imageKey !== undefined && (input.imageKey ?? null) !== (row?.imageKey ?? null)) {
+        data.imageKey = input.imageKey ?? null;
+        changed.push('imageKey');
+      }
+      if (input.videoUrl !== undefined && (input.videoUrl || null) !== (row?.videoUrl ?? null)) {
+        data.videoUrl = input.videoUrl || null;
+        changed.push('videoUrl');
+      }
+      if (input.position !== undefined && (input.position ?? null) !== (row?.position ?? null)) {
+        data.position = input.position ?? null;
+        changed.push('position');
+      }
+      if (input.published !== undefined && input.published !== (row?.published ?? true)) {
+        data.published = input.published;
+        changed.push('published');
+      }
+      if (input.hidden !== undefined && input.hidden !== (row?.hidden ?? false)) {
+        data.hidden = input.hidden;
+        changed.push('hidden');
+      }
+
+      if (changed.length > 0) {
+        const { topicId: _id, ...changes } = data;
+        await tx.platformHelpTopic.upsert({
+          where: { topicId },
+          create: data,
+          update: changes,
+        });
+      }
+      return { changed, previousImage: row?.imageKey ?? null };
     });
-    if (input.imageKey !== undefined) {
-      await this.dropImage(row?.imageKey ?? null, input.imageKey ?? null);
+
+    if (outcome.changed.includes('imageKey')) {
+      await this.dropImage(outcome.previousImage, input.imageKey ?? null);
     }
-    return this.done(topicId);
+    return { topic: await this.done(topicId), changed: outcome.changed };
   }
 
   /**
    * Una guía creada en el panel se borra; en una del código se quitan los
    * cambios (vuelve a la original y deja de estar oculta).
    */
-  async remove(topicId: string): Promise<void> {
+  async remove(topicId: string): Promise<'deleted' | 'reset' | 'unchanged'> {
     const fromCode = HELP_TOPICS.some((t) => t.id === topicId);
     const row = await this.admin.platformHelpTopic.findUnique({ where: { topicId } });
     if (!row) {
-      if (fromCode) return;
+      if (fromCode) return 'unchanged';
       throw notFound();
     }
     await this.admin.platformHelpTopic.delete({ where: { topicId } });
     await this.dropImage(row.imageKey, null);
     this.cache.clear();
+    return fromCode ? 'reset' : 'deleted';
+  }
+
+  /**
+   * Comprueba una imagen recién subida (existe, es PNG/JPG/WebP de verdad y
+   * no pasa de 2 MB) antes de guardar la guía; si no vale, se borra.
+   */
+  async confirmImage(key: string): Promise<void> {
+    await this.checkImage(key);
   }
 
   /** URL firmada para subir la imagen de una guía al bucket público. */
@@ -179,6 +264,7 @@ export class HelpTopicsService {
       published: row.published,
       hidden: row.hidden,
       updatedAt: row.updatedAt.toISOString(),
+      originalHash: row.originalHash,
     };
   }
 
@@ -188,11 +274,14 @@ export class HelpTopicsService {
     if (!key.startsWith(HELP_IMAGE_PREFIX) || key.includes('..')) {
       throw new BadRequestException({ code: 'invalid_image_key', message: 'Imagen no válida' });
     }
+    // `mustExist`: una clave que nunca se subió se rechaza (si no, la guía
+    // quedaría con una imagen rota y se borraría la buena).
     await this.files.assertObjectMimeType(
       'public',
       key,
       HELP_IMAGE_MIME_TYPES,
       HELP_IMAGE_MAX_BYTES,
+      { mustExist: true },
     );
   }
 
@@ -202,6 +291,27 @@ export class HelpTopicsService {
       await this.files.deleteObjects('public', [previous]).catch(() => undefined);
     }
   }
+}
+
+function staleTopic(): ConflictException {
+  return new ConflictException({
+    code: 'help_topic_changed',
+    message:
+      'Otra persona ha cambiado esta guía mientras la editabas. Recarga la lista y vuelve a intentarlo.',
+  });
+}
+
+/** El texto guardado es el mismo que el del formulario. */
+function sameContent(saved: HelpTopicContent, input: HelpTopicContentInput): boolean {
+  return (
+    saved.group === input.group &&
+    saved.title === input.title &&
+    saved.summary === input.summary &&
+    JSON.stringify(saved.steps) === JSON.stringify(input.steps) &&
+    JSON.stringify(saved.links) === JSON.stringify(input.links) &&
+    (saved.keywords ?? '') === (input.keywords ?? '') &&
+    (saved.feature ?? null) === (input.feature ?? null)
+  );
 }
 
 function notFound(): NotFoundException {
@@ -217,6 +327,7 @@ function contentData(c: HelpTopicContentInput) {
     links: c.links as unknown as Prisma.InputJsonValue,
     keywords: c.keywords || null,
     feature: c.feature ?? null,
+    originalHash: null,
   };
 }
 
@@ -229,6 +340,7 @@ function emptyContent() {
     links: Prisma.DbNull,
     keywords: null,
     feature: null,
+    originalHash: null,
   };
 }
 
@@ -244,7 +356,11 @@ function rowContent(row: PlatformHelpTopic): HelpTopicContent {
     ? row.links.flatMap((l) => {
         if (!l || typeof l !== 'object' || Array.isArray(l)) return [];
         const { label, href } = l as Record<string, unknown>;
-        return typeof label === 'string' && typeof href === 'string' ? [{ label, href }] : [];
+        // Se vuelve a comprobar al leer: una fila escrita a mano o un enlace a una
+        // pantalla que ya no existe no llegan al tenant.
+        return typeof label === 'string' && typeof href === 'string' && isPanelRoute(href)
+          ? [{ label, href }]
+          : [];
       })
     : [];
   const feature = (TenantFeatures as readonly string[]).includes(row.feature ?? '')

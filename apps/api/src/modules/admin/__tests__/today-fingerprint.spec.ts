@@ -43,7 +43,17 @@ describe('huella de los avisos apartados de «Hoy»', () => {
     );
     expect(todayReappearReason('device', { count: 2 }, { count: 1 })).toBeNull();
     expect(todayReappearReason('device', null, { count: 5 })).toBeNull();
-    expect(todayFingerprintOf('nps', { id: 'x' })).toBeNull();
+    expect(todayFingerprintOf('cron', { id: 'x' })).toBeNull();
+    // Una respuesta NPS apartada vuelve si baja la nota o contesta otra vez.
+    const saved = todayFingerprintOf('nps', { score: 4, respondedAt: '2026-12-01T10:00:00Z' });
+    expect(
+      todayReappearReason(
+        'nps',
+        saved,
+        todayFingerprintOf('nps', { score: 0, respondedAt: '2026-12-02T10:00:00Z' }),
+      ),
+    ).not.toBeNull();
+    expect(todayReappearReason('nps', saved, saved)).toBeNull();
     expect(todayReappearReason('nps', { a: 1 }, null)).toBeNull();
   });
 

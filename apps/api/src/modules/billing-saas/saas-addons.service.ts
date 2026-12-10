@@ -2052,7 +2052,8 @@ export class SaasAddonsService {
         tenant: {
           deletedAt: null,
           billingExempt: false,
-          status: { notIn: ['trial', 'cancelled'] },
+          // Un tenant suspendido no recibe recordatorios de extras (ya tiene los de la suspensión).
+          status: { notIn: ['trial', 'cancelled', 'suspended'] },
           subscriptionAddons: {
             some: {
               billingMode: { not: 'stripe' },
@@ -2116,6 +2117,57 @@ export class SaasAddonsService {
           it.step === 'reminder_1'
             ? { reminder1At: at, reminder2At: null, remindersFor: it.since }
             : { reminder2At: at, remindersFor: it.since },
+      });
+    }
+  }
+
+  /**
+   * Reserva el recordatorio ANTES de enviarlo: solo uno gana si el cron y
+   * «Ejecutar ahora» van a la vez (compara con las marcas que leyó). Devuelve
+   * los extras reservados; el resto los llevó otra ejecución.
+   */
+  async claimAddonReminders(
+    items: {
+      id: string;
+      step: 'reminder_1' | 'reminder_2';
+      since: Date;
+      marks: { reminder1At: Date | null; reminder2At: Date | null };
+    }[],
+    at = new Date(),
+  ): Promise<typeof items> {
+    const claimed: typeof items = [];
+    for (const it of items) {
+      const { count } = await this.admin.tenantSubscriptionAddon.updateMany({
+        where: {
+          id: it.id,
+          reminder1At: it.marks.reminder1At,
+          reminder2At: it.marks.reminder2At,
+        },
+        data:
+          it.step === 'reminder_1'
+            ? { reminder1At: at, reminder2At: null, remindersFor: it.since }
+            : { reminder2At: at, remindersFor: it.since },
+      });
+      if (count > 0) claimed.push(it);
+    }
+    return claimed;
+  }
+
+  /** Deshace la reserva de un recordatorio que no se pudo enviar (vuelve a intentarse). */
+  async releaseAddonReminders(
+    items: {
+      id: string;
+      marks: { reminder1At: Date | null; reminder2At: Date | null; remindersFor: Date | null };
+    }[],
+  ): Promise<void> {
+    for (const it of items) {
+      await this.admin.tenantSubscriptionAddon.update({
+        where: { id: it.id },
+        data: {
+          reminder1At: it.marks.reminder1At,
+          reminder2At: it.marks.reminder2At,
+          remindersFor: it.marks.remindersFor,
+        },
       });
     }
   }

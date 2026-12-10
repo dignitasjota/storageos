@@ -2007,10 +2007,14 @@ export interface AdminTodayDomainDto {
 /** Respuesta baja de una encuesta NPS de la plataforma (últimos 30 días). */
 export interface AdminTodayNpsDto {
   id: string;
+  surveyId: string;
+  respondedAt: string;
   tenantId: string;
   tenantName: string;
   score: number;
   comment: string | null;
+  reappeared?: boolean;
+  reappearedReason?: string | null;
 }
 
 /** Prueba de más de una semana que aún no ha firmado ningún contrato. */

@@ -253,6 +253,7 @@ export class PlatformAnnouncementsService {
   async describeAudience(input: AnnouncementPreviewInput): Promise<AnnouncementAudienceDto> {
     const { tenants, excluded } = await this.segments.resolveTenants(input.segment, {
       commercial: input.commercial,
+      ...(input.payingOnly ? { payingOnly: true } : {}),
     });
     const { recipients: found, unreachable } = await this.segments.recipientsWithExclusions(
       tenants,

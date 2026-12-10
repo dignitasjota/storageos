@@ -67,6 +67,8 @@ export function PublicChrome({
     pathname?.startsWith('/unsubscribe/') ||
     // Baja del resumen de novedades: sin el menú ni las llamadas a probar.
     pathname?.startsWith('/baja-novedades/') ||
+    // Encuesta de satisfacción del enlace del correo: cabecera mínima propia.
+    pathname?.startsWith('/nps/') ||
     pathname?.startsWith('/waitlist-confirm/');
   if (bare) {
     return <main className="flex min-h-screen flex-col">{children}</main>;

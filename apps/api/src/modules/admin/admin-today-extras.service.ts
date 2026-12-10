@@ -199,9 +199,13 @@ export class AdminTodayExtrasService {
         tenant: { deletedAt: null, status: { not: 'cancelled' } },
       },
       orderBy: { respondedAt: 'desc' },
-      take: 20,
+      // Más de las que se enseñan: las apartadas se quitan después y no deben
+      // dejar fuera a las siguientes.
+      take: 100,
       select: {
         id: true,
+        surveyId: true,
+        respondedAt: true,
         tenantId: true,
         score: true,
         comment: true,
@@ -210,6 +214,8 @@ export class AdminTodayExtrasService {
     });
     return rows.map((r) => ({
       id: r.id,
+      surveyId: r.surveyId,
+      respondedAt: (r.respondedAt ?? now).toISOString(),
       tenantId: r.tenantId,
       tenantName: r.tenant.name,
       score: r.score ?? 0,

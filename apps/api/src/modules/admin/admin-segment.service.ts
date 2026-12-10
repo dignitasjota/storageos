@@ -56,6 +56,11 @@ export interface SegmentOptions {
    * segmento las incluya a propósito (`includeExempt`) o se elijan a mano.
    */
   commercial?: boolean;
+  /**
+   * Solo cuentas que pagan: quedan fuera las pruebas terminadas sin pagar
+   * (solo lectura), salvo que se elijan a mano o se pida esa situación de cobro.
+   */
+  payingOnly?: boolean;
 }
 
 /**
@@ -144,6 +149,11 @@ export class AdminSegmentService {
     let rows = found;
 
     if (!selection) {
+      if (opts.payingOnly && !segment.billingStates?.includes('read_only')) {
+        rows = rows.filter(
+          (r) => tenantMetricsState(r.status, r.subscription?.status) !== 'read_only',
+        );
+      }
       if (segment.billingStates?.length) {
         const wanted = new Set<string>(segment.billingStates);
         rows = rows.filter((r) => wanted.has(tenantMetricsState(r.status, r.subscription?.status)));

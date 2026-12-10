@@ -96,7 +96,7 @@ describe('Guías de «Cómo funciona» (e2e)', () => {
       source: 'code',
       edited: true,
       title: 'Alquilar, paso a paso',
-      videoEmbedUrl: 'https://www.youtube.com/embed/abc123',
+      videoEmbedUrl: 'https://www.youtube-nocookie.com/embed/abc123',
     });
 
     await http().put('/admin/help-topics/bajas').set(adminAuth).send({ hidden: true }).expect(200);

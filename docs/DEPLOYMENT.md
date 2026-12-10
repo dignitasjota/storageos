@@ -4935,3 +4935,29 @@ No cambian: el estado de cuenta y la ficha de negocio de cada tenant (totales de
 **Qué comprobar tras desplegar**: vincular GUÁRDALO a su tenant, calcular y revisar que las cifras cuadran con Analítica del propio GUÁRDALO (ocupación de hoy con Analítica → Ocupación); publicar alguna y ver la fecha de los datos en el caso; marcar «Destacar en la portada» y ver la franja (tarda hasta un minuto, como el listado); abrir `/funcionalidades/reserva-online` con el caso publicado y ver el recuadro; abrir el caso desde un navegador que no sea del equipo (o una ventana privada aceptando las cookies) y ver la visita en «Resultados» al día siguiente de haberlo publicado.
 
 **Para el dueño**: revisar las definiciones antes de publicar una cifra calculada (sobre todo «cobro automático», que cuenta lo que entra por pasarela o domiciliación SEPA: un pago online con Redsys sin tarjeta guardada entra como cobro registrado y no suma) y decidir qué caso destacar en la portada.
+
+## 262. Panel admin: arreglos de Correos automáticos, Encuestas NPS y Guías de ayuda
+
+PR de la segunda revisión de «Comunicación» del panel admin (la #1092 usa §261). **Aplicar api y worker juntos** (el worker gana una tarea y las tres migraciones tocan tablas que usan los dos).
+
+**Migraciones** (aditivas, se aplican solas y en este orden):
+
+1. `20270514100000_lifecycle_emails_review`: interruptores por tipo, episodios de los avisos de la prueba y de lo que ya se envió.
+2. `20270514110000_nps_comun2`: `platform_nps_responses.queued_at` (relleno para las encuestas ya enviadas, que no se reenvían).
+3. `20270514120000_help_topic_original_hash`: `platform_help_topics.original_hash` (aviso de que la aplicación corrigió el texto original).
+
+**Qué cambia en cada pantalla**
+
+- **Correos automáticos**: ya no hay plantilla «Pago pendiente» (`past_due`): sus textos pasan a Recordatorios de impago y, si había filas guardadas, se migran. Vista previa con el mismo render que el envío, aviso de variables desconocidas (400 `unknown_variables`), `{empresa}` y demás textos del tenant escapados como texto, un interruptor por tipo, «Ver lo que saldría» (`POST …/run/preview`) y «Enviar los pendientes ahora» con confirmación. Los avisos de la prueba salen una vez por episodio. Las cuentas sin activar solo reciben «activa tu cuenta» y ya no se usa el email de facturación como respaldo para ellas.
+- **Encuestas NPS**: «Reanudar envío» si se corta, el comentario se conserva al reenviar la respuesta, la página pública distingue enlace inválido, cerrada y error, recuento previo igual al envío, registro de acciones y aviso al super admin con notas de 0 a 6 (también en «Hoy»).
+- **Guías de ayuda**: 48 guías (22 nuevas), el «?» de la cabecera cubre las 137 pantallas, buscador por principio de palabra y plurales, imagen comprobada al subir (400 `file_not_uploaded`), edición simultánea detectada (409 `help_topic_changed`), orden visible con flechas y vista previa «como la verá el tenant».
+
+**Avisos antes de desplegar**
+
+- **Interruptor general de Correos automáticos**: ahora apaga también la suspensión, el plan gratuito y las cuentas sin activar (antes solo algunos tipos). **Comprobar en Panel admin → Comunicación → Correos automáticos que está encendido en producción**; si estaba apagado, tras desplegar no saldrá ninguno de esos avisos.
+- **La encuesta NPS pasa a contar como correo comercial**: respeta la baja de «novedades y ofertas» (y a quien marcó spam), lleva enlace de baja de un clic, deja fuera las cuentas **exentas** (casilla para incluirlas), los dados de baja y las pruebas terminadas sin pagar; la demo nunca. Cuentas que antes recibían la encuesta pueden dejar de recibirla.
+- **Tarea nueva del worker**: `help-topics.orphan-images` (a diario) borra las imágenes de guías subidas hace más de 24 h y nunca guardadas.
+
+**El dueño debe revisar** las 22 guías nuevas antes de darlas por buenas (tono y afirmaciones legales: desistimiento, requerimiento de 15 días, expedientes de impago, trasteros cedidos, protección de datos). Están redactadas con lo que hace el código hoy; se pueden ocultar desde Guías de ayuda.
+
+**Qué comprobar tras desplegar**: crear una encuesta de prueba y abrir su enlace `/nps/<token>`; ver la vista previa de un correo automático; abrir `/help` y el «?» en varias pantallas; en `/admin/today` que no hay avisos NPS duplicados.
