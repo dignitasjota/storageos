@@ -384,6 +384,16 @@ describe('Métricas y Finanzas del super admin: mejoras (e2e)', () => {
     const acquisitionOf = async () =>
       (await http().get('/admin/finance/acquisition?months=1').set(auth).expect(200)).body;
     const tenantId = await tenantWith('mfimargin', 'active', 'active');
+    // El correo de bienvenida de la cuenta recién activada sale en segundo plano
+    // (con el interruptor general de Correos automáticos encendido por otras
+    // pruebas); se espera a que el recuento deje de moverse antes de medir.
+    let settled = (await marginOf()).emailsSent;
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 300));
+      const now = (await marginOf()).emailsSent;
+      if (now === settled) break;
+      settled = now;
+    }
     const before = await marginOf();
     const acqBefore = await acquisitionOf();
 

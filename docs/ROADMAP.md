@@ -365,7 +365,7 @@ Análisis de funcionalidades y mejoras para diferenciar el producto, ordenado po
 
 ### ⏳ Pendientes / aparcadas (retomar cuando toque)
 
-- **Stripe Connect — add-on premium «cobra con tarjeta sin TPV»** _(aparcado 2026-07-31, decisión de Jota)_: hoy el cobro tenant→inquilino por **Redsys** y **GoCardless** ya está diferenciado por tenant (cada uno cobra a su banco/cuenta), pero **Stripe NO** (usa la clave única de plataforma `STRIPE_SECRET_KEY`; no hay Stripe Connect). La feature: cada tenant conecta **su propia cuenta Stripe** (Connect Express/OAuth) y los inquilinos pagan por tarjeta a la cuenta del tenant, con un **`application_fee`** que se lleva la plataforma (ingreso sobre GMV). Se vendería como **add-on premium**. **No es prioritario en España** (el alquiler es recurrente → SEPA/GoCardless por-tenant, más barato; la tarjeta puntual la cubre Redsys por-tenant). **Disparadores para retomarla**: internacionalización (Redsys es solo ES) o querer monetizar por comisión de transacción. **Alcance (grande)**: onboarding de cuentas conectadas (Express/OAuth + KYC), direct charges o `on_behalf_of`/`transfer_data` con `application_fee_amount`, webhooks por cuenta conectada, payouts, reembolsos/disputas por cuenta, `stripe_connect_settings` por tenant (patrón de `redsys_settings`/`gocardless_settings`) + gating por add-on.
+- ✅ _(hecho 2026-10-15, #678–#681: el tenant elige tarjeta por Redsys o por su Stripe con cobro automático y comisión configurable)_ **Stripe Connect — add-on premium «cobra con tarjeta sin TPV»** _(aparcado 2026-07-31, decisión de Jota)_: hoy el cobro tenant→inquilino por **Redsys** y **GoCardless** ya está diferenciado por tenant (cada uno cobra a su banco/cuenta), pero **Stripe NO** (usa la clave única de plataforma `STRIPE_SECRET_KEY`; no hay Stripe Connect). La feature: cada tenant conecta **su propia cuenta Stripe** (Connect Express/OAuth) y los inquilinos pagan por tarjeta a la cuenta del tenant, con un **`application_fee`** que se lleva la plataforma (ingreso sobre GMV). Se vendería como **add-on premium**. **No es prioritario en España** (el alquiler es recurrente → SEPA/GoCardless por-tenant, más barato; la tarjeta puntual la cubre Redsys por-tenant). **Disparadores para retomarla**: internacionalización (Redsys es solo ES) o querer monetizar por comisión de transacción. **Alcance (grande)**: onboarding de cuentas conectadas (Express/OAuth + KYC), direct charges o `on_behalf_of`/`transfer_data` con `application_fee_amount`, webhooks por cuenta conectada, payouts, reembolsos/disputas por cuenta, `stripe_connect_settings` por tenant (patrón de `redsys_settings`/`gocardless_settings`) + gating por add-on.
 
 - **Motor de precios — pendientes del análisis** _(aparcado 2026-10-05, decisión de Jota; las partes 1-3 y el precio comparable ya están en `main`, #622–#625)_. Todo seguirá siendo **solo sugerencia**: nada cambia precios ni crea ofertas por su cuenta.
   1. ✅ _(hecho 2026-10-06)_ **Motivo de pérdida en los contactos** (p. ej. «muy caro», «encontró otro», «ya no lo necesita») + **tamaño pedido**: los contactos que piden un tamaño sin contratar suman demanda y muchos perdidos por «muy caro» restan algo en la sugerencia de ese tamaño. Necesita el campo de motivo en el formulario de leads (hoy no existe).
@@ -376,6 +376,15 @@ Análisis de funcionalidades y mejoras para diferenciar el producto, ordenado po
 - **Retención de IRPF — pendiente de confirmar con la asesoría** _(2026-10-08)_: si las operaciones con retención salen del modelo 347 y cómo copiarla a Holded (hoy la factura de Holded no la lleva).
 
 - **SEO de contenido de trasteros.pro** _(2026-10-08, de la auditoría SEO; casi todo hecho el 2026-11-12, #939)_: ✅ blog de la plataforma con 4 guías en borrador (montar un negocio, Veri\*Factu, impagos, accesos) y editor en el panel; ✅ páginas por funcionalidad (9), por tipo de cliente (3) y `/precios`; ✅ testimonios desde el panel (solo reales); ✅ calculadora de rentabilidad y «Pedir una demo» que entran en Leads. **Pendiente**: (1) **comparativas y migración** desde otros programas (decisión de Jota: de momento no); (2) marcado `Review` de los testimonios cuando haya varios reales; (3) más guías (precios del sector, contrato de trastero, guardamuebles); (4) Google Business Profile y fichas en directorios (Capterra, GetApp); (5) la vista previa de la imagen para redes en Web de TrasterOS → SEO pide `/opengraph-image` (404; la real es `/opengraph-image-<hash>`). También: aviso de consentimiento en las webs de los tenants que usan GA4 (hoy se carga sin preguntar).
+
+- **Trasteros cedidos — aportaciones mensuales** _(propuesta 2026-12-08, sin decidir)_: anotar lo que paga cada mes quien tiene un trastero cedido, igual de informativo que la fianza (#1088): sin cobros, facturas, caja ni contabilidad.
+- **Pendiente de la asesoría (2026-12-03 → 12-08)**:
+  - Migración desde SpaceManager (#1078, #1079): el efectivo de los saldos anteriores en el 347 del año del cobro, el 347 solo por efectivo, los saldos en la liquidación del propietario y el recibo «Esto no es una factura» como justificante.
+  - Catálogo y precios (#1081): el texto del aviso de cambio de precio (30 días). SEPA por tramos (#1083): el aviso de inicio de tramos a las cuentas actuales.
+  - Factura de honorarios al propietario (#1064): darla por cobrada al descontarla de la liquidación, la retención de IRPF y el IVA del 21 %.
+  - Cobros (#1071): si ya recibió algún trimestre con facturas sustituidas, el facturado y el IVA pueden cambiar (la sustituida cuenta en su fecha y la sustitutiva solo la diferencia).
+- **Pendiente del dueño (2026-12-07/08)**: confirmar las tres decisiones de novedades de Comunicación (#1087, cada una en su commit); probar «Desbloquear» en Brevo con una dirección propia; preparar y publicar el caso de GUÁRDALO (#1091–#1092).
+- **Conocidos sin arreglar**: el Checkout de Stripe no lleva el suplemento de los tramos SEPA (lo añade la tarea diaria, #1083); una bajada al plan por trastero desde un plan sin trasteros de más cobra los «Trasteros de más» desde el primer cobro tras aplicarse (#1081).
 
 ### Quick wins (alto impacto / esfuerzo bajo-medio)
 
@@ -1319,7 +1328,8 @@ Auditoría de trasteros.pro (la web del SaaS) y guardalobox.es (GUÁRDALO, con d
 - ✅ **Fase 2: contenido y datos** — textos comerciales de trasteros.pro sin prometer de más (#1043); ficha con m² y reserva por tamaño y zonas sin afirmar presencia (#1045); nota de estrellas con todas las valoraciones (#1046); H1 editable, variables de dato real y página de Valencia en el panel (#1052).
 - ✅ **Fase 3: blogs** — blog de TrasterOS con autor, fechas, redirecciones y calculadora con ejemplo (#1044) y con categorías, vista previa y programación (#1055); blog del negocio con un solo H1, autor y categorías (#1048).
 - ✅ **Fase 4: medición y rendimiento** — eventos de GA4 en trasteros.pro (#1049) y en las webs de los negocios (#1053); webs de los negocios más ligeras, `@storageos/shared` también en ESM (#1054).
-- **En PR (con OK de fusión)**: imagen para redes por negocio, 404 con su marca y restos del plan (#1056); `lastmod` real en el sitemap de cada negocio y «En qué plan está» en las funcionalidades (#1060).
+- ✅ **Restos (2026-12-01)**: imagen para redes por negocio, 404 con su marca y restos del plan (#1056); `lastmod` real en el sitemap de cada negocio y «En qué plan está» en las funcionalidades (#1060).
+- ✅ **Segunda revisión (2026-12-02)**: arreglos de todos los fallos (#1067) y cinco funcionalidades (#1068); ver «Segunda revisión del SEO de las webs» más abajo.
 - **Pendiente del dueño**: categorías del blog indexables (cuando haya más entradas), que el pie del dominio propio lleve a `/precios` y `/contacto`, captura para la página de viviendas, la pregunta «¿Qué planes incluyen el control de accesos?» (escrita a mano), «Cancela cuando quieras», crear la página de Valencia en el panel de GUÁRDALO y la guía comparativa (D7).
 - **Pendiente de la asesoría**: los textos fiscales y legales de trasteros.pro (Veri\*Factu, representante, 303/347, IRPF, vivienda, RGPD, permanencia) y las páginas legales.
 - **Pasos manuales**: un Proxy Host y su certificado por cada subdominio (DEPLOYMENT §215), revisar la lista de indexación y poner `jota` en «No» (§213), encender la página de ciudad solo en GUÁRDALO (§218) y configurar GA4 (§223, §227).
@@ -1332,8 +1342,67 @@ El tenant que paga a mano pide la baja desde Suscripción; sigue activo hasta el
 
 Las e2e calculaban «hoy» y «este mes» en UTC y fallaban de 22:00 a 24:00 UTC y en los bordes de mes y de cambio de hora: helper `apps/api/test/helpers/madrid-date.ts` en 76 suites (#1057, #1063 en PR). De paso, siete cálculos del API que usaban UTC donde el resto usa la zona del negocio (#1058, #1059; DEPLOYMENT §231 y §233).
 
-### Pendientes pequeños cerrados (2026-12-01, PR abiertas con OK de fusión)
+### Pendientes pequeños cerrados ✅ (2026-12-01, #1061, #1062, #1064 y #1065)
+
+- ✅ Verificación en dos pasos exigible a propietarios y gestores, a todo el equipo o a roles a medida concretos; solo la cambia el propietario (#1061, DEPLOYMENT §236).
+- ✅ Plan Administrador v2: liquidación del propietario en PDF y Excel y factura de honorarios desde la liquidación (#1064, §235).
 
 - ✅ Plazo configurable para firmar y pagar un trastero adicional del área de clientes, push de fin de contrato en el idioma del inquilino y smoke Playwright del recorrido real del portal (#1062, DEPLOYMENT §234).
 - ✅ Franjas de acceso por credencial hasta las 24:00 (#1065, §237).
 - La «auditoría de impersonación por acción» que seguía en la lista ya estaba hecha desde el 2026-11-04 (`audit_logs.impersonation_id`, DEPLOYMENT §80).
+
+### Segunda revisión del SEO de las webs ✅ (2026-12-02, #1067–#1068)
+
+Arreglos de todos los fallos de la segunda revisión (#1067, DEPLOYMENT §238): `/s/<slug>` solo redirige al subdominio cuando está listo, 404 de verdad y neutros para hosts de nadie, metadatos para todos los rastreadores, `lastmod` real de trasteros.pro (`content_updated_at`), un `@id` por local, imagen para redes en todas las páginas y vuelta de Redsys y GoCardless a la web desde la que se paga. Funcionalidades (#1068, §239–§240): prueba de SEO en la CI (`15-seo.spec.ts`), subdominios comodín `*.trasteros.pro` (ajuste global; la infraestructura se hace a mano), función única de direcciones de la web (`tenantWebAddress`), nota de valoraciones visible, primer pago medido en el servidor (GA4 Measurement Protocol) y SEO Avanzado conectado con los despliegues de las webs.
+
+### Editor del blog ✅ (2026-12-02, #1069–#1070)
+
+Editor de las entradas del blog de los negocios con barra de formato, imágenes en el texto con descripción obligatoria, vídeo de YouTube o Vimeo sin cookies, preguntas frecuentes, índice, recuadros destacados, minutos de lectura y copia del borrador; llamada a la acción final y barra fija del móvil configurables (#1069, DEPLOYMENT §241). El blog de trasteros.pro usa el mismo editor, con su tarjeta «Prueba TrasterOS 30 días gratis» y clics medidos (#1070, §242).
+
+### Cobros del panel admin: arreglos y mejoras ✅ (2026-12-03, #1071–#1072)
+
+Arreglos (#1071, DEPLOYMENT §243): el ciclo de la suscripción se guarda (`billing_cycle`) en vez de deducirse, una sola definición de la deuda (`computeSubscriptionDue`) en Cobros pendientes, estado de cuenta, «Hoy», Calendario y Finanzas, extras de la prueba sin cobrar hasta el primer pago, bajas con deuda, PDF de las facturas de suscripción (no se subía ninguno) y recordatorios de impago con un paso por día en hora de Madrid. Mejoras (#1072, §244): «Registrar pago» por cuotas, una fila por tenant con antigüedad, promesa de pago (hasta 60 días), vista previa e historial del escalado con textos propios, datos fiscales obligatorios antes de pagar y aviso de renovación a quien paga a mano (apagado por defecto). De paso, la cabecera del panel ya no se sale en el móvil sin locales (#1073).
+
+### Cuenta SEPA, Remesas SEPA y TPV Redsys de la plataforma ✅ (2026-12-03, #1074–#1075 y #1077)
+
+Arreglos (#1074, DEPLOYMENT §245): cuotas atrasadas en un adeudo (tope 3), un solo reintento tras una devolución, cupón del 100 % sin cobro, bajas que no pagan, cobros de Redsys sin respuesta a «Hoy» a las 48 h, la prueba del mandato de un tenant anonimizado guardada 14 meses, PDF que cierran Chrome al minuto (`IdlePdfBrowser`) y tenant `cancelled` en solo lectura. Mejoras (#1075, §246): respuesta del banco (pain.002) con su código, lista e historial de mandatos, «Cambiar de cuenta» y «Próximo adeudo» para el tenant, remesa automática por días con aviso, «No incluidos y por qué», «Probar TPV», actividad de Redsys y avisos al tenant del primer rechazo y de la tarjeta que caduca. Confirmar una remesa de madrugada ya registra los cobros (#1077).
+
+### Seguros: asegurados y aviso de la baja ✅ (2026-12-03, #1076)
+
+Periodos de seguro por contrato (`contract_insurance_periods`) con plan, prima y cobertura congelados, pestaña «Asegurados», informes `insured_units` e `insurance_month`, y fecha en que el inquilino avisó de la baja (`notice_received_on`), desde la que cuentan el preaviso y el fin de mes. DEPLOYMENT §247.
+
+### Migración desde SpaceManager y similares ✅ (2026-12-04, #1078–#1079)
+
+Relacionar columnas en los 8 importadores con la relación guardada por negocio y guía «Migrar desde otro programa»; saldos del sistema anterior como documento propio (`kind = 'legacy_balance'`, `SA-…`, sin numeración fiscal ni Veri\*Factu, sin recordatorios hasta activarlos) con deshacer; histórico de facturación de solo consulta (`legacy_invoices`) en la ficha y el área de clientes (#1078, DEPLOYMENT §248). Regla `RECEIVABLE_KIND`: deuda y cobro incluyen los saldos; facturación, no. Tras la primera migración real (#1079, §249): el área de clientes enseña el mandato SEPA, la próxima factura sigue a la recurrente (`nextContractCharge`) y el 347 incluye a quien pasa de 6.000 € en efectivo. Pendiente de la asesoría (ver «Pendientes / aparcadas»).
+
+### Catálogo y precios del panel admin ✅ (2026-12-04, #1080–#1081)
+
+Arreglos (#1080, DEPLOYMENT §250): **cálculo único de la cuota** (`computeSubscriptionCharge`) en todas las vías de cobro, el simulador y el MRR; precio del plan y del trastero de más congelados en la suscripción; cupón asignado a la suscripción; anual solo con precio anual; deuda de los extras cancelados conservada; comisión de Connect devuelta aparte; y el tenant acepta la propuesta desde Suscripción. Mejoras (#1081, §251): cambio de plan sin Stripe con vista previa (subir al momento, bajar al final del periodo pagado), cambios de precio programados con 30 días de aviso, extras por la misma vía que la cuota (Stripe automático, TPV aparte, recordatorios y baja al final del mes pagado), cupones con «Tenants que lo tienen», usos y CSV, propuestas que caducan con aviso e informe de comisiones neto.
+
+### Demo con SEPA, Norma 43 y asesoría ✅ (2026-12-05, #1082)
+
+La cuenta de demostración siembra acreedor SEPA, mandatos migrados y firmados online, remesas confirmadas de tres meses con devoluciones AM04 y MD06, la remesa de este mes por presentar, un extracto Norma 43 y la exportación para la asesoría, para la demo a un operador de 135 trasteros que viene de SpaceManager y cobra con BBVA. Ficheros de ejemplo y guion en `docs/demo/`. DEPLOYMENT §252.
+
+### Domiciliación SEPA por tramos ✅ (2026-12-05, #1083)
+
+La domiciliación de la plataforma se cobra por tramos de mandatos activos del tenant con sus inquilinos (nunca por remesa ni por recibo): Basic y Starter con el extra SEPA, 9 € hasta 150 y 15 € hasta 200; Pro y Administrador, 500 incluidos, +15 € hasta 1.000, +25 € hasta 1.500 y precio a medida por encima. Extra interno «Domiciliaciones adicionales» recalculado antes de cada cobro y cada mañana, aviso al 90 % y una vez por tramo; las cuentas actuales no los pagan hasta programar «Aplicar los tramos a las cuentas actuales» con 30 días de aviso. DEPLOYMENT §253.
+
+### 🔴 Comodines en las comparaciones de texto ✅ (2026-12-05, #1085)
+
+Prisma traduce `mode: 'insensitive'` a `ILIKE` sin escapar: un guion bajo en el email del portal entregaba la sesión de otro inquilino. Helpers `common/insensitive-match.ts` (igualdad real, segunda comprobación en memoria y búsquedas con `_` y `%` escapados) en los 64 usos y en 94 buscadores; los enlaces que dan acceso se envían siempre a la dirección guardada; prueba que recorre `apps/api/src` y falla con un filtro escrito a mano. DEPLOYMENT §254 (consultas para saber si alguien lo aprovechó y cerrar las sesiones abiertas del portal); `docs/AUDITORIA.md`.
+
+### Comunicación del panel admin: arreglos y mejoras ✅ (2026-12-05/07, #1086–#1087)
+
+Arreglos (#1086, DEPLOYMENT §255): destinatarios de cada anuncio guardados antes de enviar y sin duplicados al reanudar, una sola baja de «novedades y ofertas» por dirección (también por queja de spam), resumen de novedades por tandas, banners por nivel y prioridad con cierre por usuario, un correo = una fila en Correos enviados con su tenant y tipos nuevos. Mejoras (#1087, §256): hoja de destinatarios, «Reanudar», «Ver a quién» y prueba; público por situación de cobro, forma de cobro y funciones; hora de España en todo lo programado; cifras de cada novedad y del resumen mensual; banner automático de incidencia desde Estado del servicio; salud de la entrega con umbrales y aviso en «Hoy»; ficha de cada dirección y desbloqueo también en Brevo.
+
+### Fianza de los trasteros cedidos ✅ (2026-12-07, #1088)
+
+Fianza solo informativa de una cesión (importe, recibida, devuelta y nota): resumen «en tu poder / pendientes / por devolver» y filtro en Cedidos, devolución al terminar y propuesta en el asistente al pasar la cesión a contrato. Sin cobros, facturas, caja ni contabilidad. DEPLOYMENT §257.
+
+### «Este mes» y cobrado único en el panel admin ✅ (2026-12-08, #1089–#1090)
+
+Tarjeta «Este mes» en Métricas: esperado = cobrado + en curso + pendiente, con lo vencido de meses anteriores aparte y por forma de cobro (#1089, DEPLOYMENT §258). Después, una sola definición de «cobrado» de la plataforma (`loadPlatformCash`/`platformCashBetween`: bruto por fecha de cobro, devuelto por fecha de la devolución, neto = bruto − devuelto, sin exentas ni anulados) en el calendario, «Hoy», Finanzas, Métricas, objetivos, informe mensual y «Este mes», con la línea «Devuelto» en cada pantalla (#1090, §259).
+
+### Casos de éxito en trasteros.pro (2026-12-08, #1091–#1092, en PR)
+
+Página `/casos-de-exito` y un caso por cliente con 7 bloques activables, cifras destacadas, imágenes con texto alternativo, SEO, vista previa y formulario propio que entra en Leads; no se publica con un hueco `[cifra]` ni un bloque vacío; GUÁRDALO sembrado en borrador (#1091, DEPLOYMENT §260). Cifras calculadas con los datos del centro vinculado, franja en la portada, recuadro «Así lo usa…» en las funcionalidades y medición de visitas y clics sin datos personales (#1092, §261). **Pendiente del dueño**: rellenar los huecos, subir fotos y capturas de la cuenta demo, vincular GUÁRDALO, publicar y destacar.

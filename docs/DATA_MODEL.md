@@ -82,6 +82,8 @@ Empresas clientes del SaaS.
 
 - id, name, slug (único), status (trial/active/suspended/cancelled), trial_ends_at, trial_ended_at (salida de la prueba, la pone el disparador `tenants_trial_ended_at`), billing_email, country, locale, currency, timezone, tax_id, created_at
 - **Fase 12A.1**: `require_two_factor_for_managers BOOLEAN DEFAULT false`. Cuando `true`, todos los users con role `owner`/`manager` quedan obligados a tener 2FA activo; el `/auth/login` les devuelve un `enrolmentToken` corto en lugar de access/refresh hasta que se enrolen. Solo el `owner` puede modificar este flag (`PATCH /settings/tenant/security`).
+- **Política de verificación en dos pasos (2026-12-01, migración `20270421100000_two_factor_policy`)**: `two_factor_scope TEXT DEFAULT 'none'` (CHECK `none|managers|all`) y `two_factor_required_role_ids UUID[] DEFAULT '{}'` (roles a medida a los que también se exige). Quien tenía `require_two_factor_for_managers` pasa a `managers`; esa columna queda como espejo para poder volver atrás. «Propietarios y gestores» incluye un rol a medida cuyo `base_role` sea propietario o gestor (`twoFactorRequiredFor` en shared). Solo la cambia el propietario.
+- **Plazo para pagar un trastero adicional del área de clientes (2026-12-01, migración `20270412100000_portal_unit_payment_hours`)**: `tenants.portal_unit_payment_hours INT DEFAULT 72` (CHECK 24-168) y `contracts.payment_hold_hours` (el plazo que dice el texto firmado de ese contrato). La reserva online de la web sigue con 72 h.
 - **Auto-charge (2026-06-11)**: `auto_charge_on_issue BOOLEAN DEFAULT false`. Cuando `true`, al emitir una factura se encola un cobro automático al método de pago predeterminado del cliente (cola BullMQ `payments`, listener de `domain.invoice_issued`). Solo el `owner` puede modificarlo (`PATCH /settings/tenant/billing`).
 - **Primer pago con el mes siguiente (2026-10-28)**: `first_payment_next_month_from_day INT DEFAULT 20` (NULL = desactivado). Un contrato mensual que empieza a partir de ese día (y no el día 1) paga en su primera factura los días que quedan del mes más el mes siguiente completo; `billing_starts_on` pasa al mes después.
 - **Recargo por mora (2026-06-22)**: `late_fee_enabled BOOLEAN DEFAULT false` (opt-in) + `late_fee_type TEXT DEFAULT 'percentage'` (percentage/fixed) + `late_fee_value DECIMAL(10,2) DEFAULT 5` + `late_fee_grace_days INT DEFAULT 7`. El dunning emite una factura separada de recargo a los N días de vencimiento. `GET/PATCH /settings/tenant/billing` (`billing:configure`). El enlace está en `invoices.late_fee_for_invoice_id` (FK self, único parcial → idempotencia).
@@ -1570,6 +1572,10 @@ Un solo motor para dos ámbitos. **`tenant_id` nulo = proyecto de la plataforma*
 - `seo_projects.ga4_property_id`, `ga4_source`, `ga4_status`, `ga4_last_error`, `ga4_connected_at`, `ga4_synced_at`, `ga4_initial_done_at` y `ai_visibility_settings`.
 - **`seo_ga4_landing_daily`**: tráfico orgánico de Google por proyecto, día, host y página de entrada (sesiones, usuarios, interacción, duración, páginas vistas, eventos clave). Tabla propia y no `ga4_page_rows` (esa es todo el tráfico por página vista, sin canal ni página de entrada).
 - **`seo_ai_prompts`** (prompts y respuestas de los seguidos) y **`seo_ai_sources`** (fuentes y marcas que compiten), con RLS; `seo_ai_visibility.subject_type` (`domain|brand`) y su índice único rehecho.
+
+### Franjas de acceso hasta las 24:00 (2026-12-01)
+
+- `20270406120000_access_window_end_of_day` (solo datos): el fin de las franjas por credencial guardado como `23:59` pasa a `24:00` (`access_credentials.allowed_hours.windows[].end` admite ahora `24:00`, fin del día). El toque de queda del local no cambia.
 
 ### Webs: funcionalidades de la segunda revisión del SEO (2026-12-02)
 

@@ -257,8 +257,9 @@ describe('Correos automáticos: arreglos de la segunda revisión (e2e)', () => {
       });
       await svc.run();
     };
+    // Dos días de Madrid distintos a cualquier hora (la clave es ese día).
+    await expire(3);
     await expire(1);
-    await expire(0.2);
     const ended = (await rows(owner.tenantId)).filter((r) => r.type.startsWith('trial_ended:'));
     expect(ended).toHaveLength(2);
   });
