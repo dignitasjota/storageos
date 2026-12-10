@@ -19,6 +19,8 @@ import {
 } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
+import { loadAiSpend } from '../../common/ai-spend';
+import { TtlCache } from '../../common/cache/ttl-cache';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { currentMonth, zonedDayStart } from '../../common/format';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -78,15 +80,43 @@ export class AiQuotaService {
 
   private readonly webUrl: string;
 
+  /** ¿Alcanzado el tope de gasto? (se recalcula como mucho una vez por minuto). */
+  private readonly capCache = new TtlCache<boolean>();
+
   constructor(
     private readonly admin: PrismaAdminService,
     private readonly settings: PlatformAiSettingsService,
     private readonly notifications: NotificationsService,
     private readonly crypto: CryptoService,
     @InjectQueue(QUEUE_EMAIL) private readonly emailQueue: Queue,
-    config: ConfigService<Env, true>,
+    private readonly config: ConfigService<Env, true>,
   ) {
     this.webUrl = config.get('WEB_BASE_URL', { infer: true }).replace(/\/$/, '');
+  }
+
+  /**
+   * ¿Ha llegado el gasto del mes al tope duro? Apagado por defecto (sin tope).
+   * Con 0, siempre. Al alcanzarlo no se usa más la clave de la plataforma: los
+   * tenants con su propia clave siguen con ella y el resto se queda sin IA
+   * hasta el mes que viene o hasta que se suba el tope. Es aproximado: lo que ya
+   * estaba en marcha termina. La IA de WhatsApp no cuenta ni se pausa.
+   */
+  async capReached(): Promise<boolean> {
+    const cap = this.settings.monthlyCostCapUsd;
+    if (cap === null) return false;
+    if (cap <= 0) return true;
+    const month = currentMonth();
+    return this.capCache.get(`${month.key}:${cap}`, async () => {
+      const spend = await loadAiSpend(
+        this.admin,
+        {
+          inputPerMTokUsd: this.config.get('AI_COST_INPUT_PER_MTOK_USD', { infer: true }),
+          outputPerMTokUsd: this.config.get('AI_COST_OUTPUT_PER_MTOK_USD', { infer: true }),
+        },
+        month.start,
+      );
+      return spend.totalUsd >= cap;
+    });
   }
 
   /** Consultas al mes que añaden los extras activos del tenant. */
@@ -247,7 +277,9 @@ export class AiQuotaService {
       countsAsQuery: true,
       ownKey: true,
     };
-    const ownOnly = tenant.mode === 'own' || !this.settings.platformReady;
+    // Con el tope de gasto alcanzado tampoco se usa la clave de la plataforma.
+    const capped = tenant.mode !== 'own' && (await this.capReached());
+    const ownOnly = tenant.mode === 'own' || !this.settings.platformReady || capped;
     if (ownOnly) {
       if (!own) {
         // Sin clave de la plataforma no se responde a nadie; no es cosa del negocio.
@@ -418,6 +450,22 @@ export class AiQuotaService {
             ? 'El asistente no está disponible ahora. Escríbenos en «Mensajes».'
             : 'La IA no está configurada.',
         );
+      }
+      const row = await this.admin.aiUsageEvent.create({
+        data: { ...ownRow, model: own.model },
+        select: { id: true },
+      });
+      return { id: row.id, ownKey: own };
+    }
+    if (await this.capReached()) {
+      if (!own) {
+        // Al tenant no se le habla del gasto de la plataforma.
+        throw new ServiceUnavailableException({
+          code: 'ai_spend_cap_reached',
+          message: portal
+            ? 'El asistente no está disponible ahora. Escríbenos en «Mensajes».'
+            : 'El asistente IA no está disponible ahora mismo. Inténtalo más adelante o escribe a soporte.',
+        });
       }
       const row = await this.admin.aiUsageEvent.create({
         data: { ...ownRow, model: own.model },

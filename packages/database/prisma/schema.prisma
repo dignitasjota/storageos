@@ -9670,6 +9670,12 @@ model PlatformAiSettings {
   webModel             String? @map("web_model")
   /// Aviso cuando el gasto estimado del mes supera esta cifra (USD); null = sin aviso.
   monthlyCostAlertUsd  Decimal? @map("monthly_cost_alert_usd") @db.Decimal(10, 2)
+  /// Tope duro del gasto del mes (USD): al llegar se pausa la IA de la
+  /// plataforma. null = sin tope; 0 = bloqueada.
+  monthlyCostCapUsd    Decimal? @map("monthly_cost_cap_usd") @db.Decimal(10, 2)
+  /// Modelo del área de clientes y de las redacciones cortas; null = el general.
+  portalModel          String?  @map("portal_model")
+  draftModel           String?  @map("draft_model")
   /// Consultas al mes por plan: { "<slug>": n }; el general para los que no estén.
   planLimits           Json?    @map("plan_limits")
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)

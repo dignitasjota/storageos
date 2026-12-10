@@ -99,6 +99,11 @@ export interface PlatformAiSettingsDto {
   webVisitorDailyLimit: number | null;
   /** Aviso de gasto del mes (USD); null = sin aviso. */
   monthlyCostAlertUsd: number | null;
+  /** Tope duro del gasto del mes (USD): null = sin tope (por defecto); 0 = bloqueada. */
+  monthlyCostCapUsd: number | null;
+  /** Modelo guardado para el área de clientes y las redacciones; null = el general. */
+  panelPortalModel: string | null;
+  panelDraftModel: string | null;
   /** Consultas al mes por plan (slug → n). */
   planLimits: Record<string, number>;
   updatedAt: string | null;
@@ -120,6 +125,9 @@ export interface PlatformAiUsageDto {
   projectedCostUsd: number;
   alertUsd: number | null;
   overAlert: boolean;
+  /** Tope duro (null = sin tope) y si ya se ha alcanzado (la IA está pausada). */
+  capUsd: number | null;
+  capReached: boolean;
   /** Los tenants que más gastan este mes. */
   topTenants: { tenantId: string; name: string; queries: number; costUsd: number }[];
   /**
@@ -165,6 +173,12 @@ export const UpdatePlatformAiSettingsSchema = z.object({
   webMonthlyLimit: aiLimit(1_000_000),
   webVisitorDailyLimit: aiLimit(1000),
   monthlyCostAlertUsd: z.number().min(0).max(1_000_000).nullable().optional(),
+  /** Tope duro del gasto del mes (USD): null = sin tope; 0 = bloqueada. */
+  monthlyCostCapUsd: z.number().min(0).max(1_000_000).nullable().optional(),
+  /** Modelo del área de clientes; `''` = el general. */
+  portalModel: AiModelIdSchema.optional(),
+  /** Modelo de las redacciones y sugerencias; `''` = el general. */
+  draftModel: AiModelIdSchema.optional(),
   planLimits: z.record(z.string().max(60), z.number().int().min(0).max(1_000_000)).optional(),
 });
 export type UpdatePlatformAiSettingsInput = z.infer<typeof UpdatePlatformAiSettingsSchema>;
@@ -187,6 +201,12 @@ export interface AiConnectionTestDto {
   message: string;
   /** Respuesta del modelo a la pregunta de prueba (si se mandó una). */
   answer?: string | null;
+  /** Cuánto ha tardado en responder (o en fallar); null si no se llegó a llamar. */
+  latencyMs: number | null;
+  /** Lo consumido por la prueba y su coste estimado. */
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costUsd: number | null;
 }
 
 /** Consumo del asistente IA de un tenant en el mes (hora de Madrid). */

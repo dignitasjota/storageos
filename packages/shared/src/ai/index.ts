@@ -109,6 +109,7 @@ export interface PortalAiChatResultDto {
   answer: string;
 }
 export * from './limits';
+export * from './report';
 export * from './web-chat';
 
 export const AiScheduleFrequencyEnum = z.enum(['daily', 'weekly']);

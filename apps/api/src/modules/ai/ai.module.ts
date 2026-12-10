@@ -15,6 +15,7 @@ import { AiActionsService } from './ai-actions.service';
 import { AiAdminController } from './ai-admin.controller';
 import { AI_PROVIDER } from './ai-provider';
 import { AiQuotaService } from './ai-quota.service';
+import { AiReportService } from './ai-report.service';
 import { AiScheduledService } from './ai-scheduled.service';
 import { AiToolsService } from './ai-tools.service';
 import { AiController } from './ai.controller';
@@ -49,6 +50,7 @@ import type { Env } from '../../config/env.schema';
     AiActionsService,
     PlatformAiSettingsService,
     AiQuotaService,
+    AiReportService,
     AdminGuard,
     SuperAdminAuditService,
     {

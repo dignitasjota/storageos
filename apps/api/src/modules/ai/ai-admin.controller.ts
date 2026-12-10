@@ -9,12 +9,17 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   type AiConnectionTestDto,
+  type AiCostReportDto,
+  type AiModelListDto,
+  type AiSettingsChangeDto,
+  AI_SETTING_LABELS,
   type AiUsageDto,
   type PlatformAiSettingsDto,
   type PlatformAiUsageDto,
@@ -38,6 +43,7 @@ import { SuperAdminAuditService } from '../admin/super-admin-audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { AiQuotaService } from './ai-quota.service';
+import { AiReportService } from './ai-report.service';
 import { PlatformAiSettingsService } from './platform-ai-settings.service';
 
 import type { Env } from '../../config/env.schema';
@@ -55,6 +61,9 @@ const AUDITED_SETTINGS = [
   'webMonthlyLimit',
   'webVisitorDailyLimit',
   'monthlyCostAlertUsd',
+  'monthlyCostCapUsd',
+  'panelPortalModel',
+  'panelDraftModel',
   'planLimits',
 ] as const;
 
@@ -68,6 +77,27 @@ function changedAiSettings(before: PlatformAiSettingsDto, after: PlatformAiSetti
       `${show(before[k])} → ${show(after[k])}`,
     ]),
   );
+}
+
+/** Las entradas del registro, en palabras. Nunca llevan la clave. */
+function describeAiChanges(changes: unknown): { label: string; detail: string }[] {
+  const c = (changes && typeof changes === 'object' ? changes : {}) as Record<string, unknown>;
+  const out: { label: string; detail: string }[] = [];
+  if (c.keyChanged) {
+    out.push({
+      label: 'Clave de Anthropic',
+      detail: c.keyRemoved ? 'quitada' : 'cambiada',
+    });
+  }
+  for (const [key, value] of Object.entries(c)) {
+    const label = AI_SETTING_LABELS[key];
+    if (!label) continue;
+    out.push({
+      label,
+      detail: typeof value === 'object' ? JSON.stringify(value) : String(value),
+    });
+  }
+  return out;
 }
 
 /**
@@ -85,7 +115,43 @@ export class AiAdminController {
     private readonly audit: SuperAdminAuditService,
     private readonly admin: PrismaAdminService,
     private readonly config: ConfigService<Env, true>,
+    private readonly reports: AiReportService,
   ) {}
+
+  /** Coste y margen de un mes (AAAA-MM; por defecto, el actual). */
+  @Get('ai-settings/report')
+  report(@Query('month') month?: string): Promise<AiCostReportDto> {
+    return this.reports.report(month);
+  }
+
+  /** Modelos que se pueden elegir, leídos de Anthropic (o la lista de respaldo). */
+  @Get('ai-settings/models')
+  async models(): Promise<AiModelListDto> {
+    await this.settings.refresh();
+    return this.settings.models();
+  }
+
+  /** Últimos cambios de los ajustes: qué, de qué a qué, quién y cuándo. */
+  @Get('ai-settings/history')
+  async history(): Promise<AiSettingsChangeDto[]> {
+    const rows = await this.admin.superAdminAuditLog.findMany({
+      where: { action: 'admin.ai_settings.updated' },
+      orderBy: { occurredAt: 'desc' },
+      take: 20,
+      select: {
+        id: true,
+        occurredAt: true,
+        changes: true,
+        superAdmin: { select: { fullName: true } },
+      },
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      occurredAt: r.occurredAt.toISOString(),
+      author: r.superAdmin?.fullName ?? null,
+      changes: describeAiChanges(r.changes),
+    }));
+  }
 
   /**
    * Uso y coste estimado del mes (hora de España) con la clave de la
@@ -127,6 +193,7 @@ export class AiAdminController {
     const nameOf = new Map(names.map((n) => [n.id, n.name]));
     const round2 = (n: number) => Math.round(n * 100) / 100;
     const alertUsd = this.settings.monthlyCostAlertUsd;
+    const capUsd = this.settings.monthlyCostCapUsd;
     return {
       month: month.key,
       queries,
@@ -139,6 +206,8 @@ export class AiAdminController {
       alertUsd,
       // Con 0 o vacío no hay aviso (igual que `AiSpendWatchService`).
       overAlert: alertUsd != null && alertUsd > 0 && spend.totalUsd >= alertUsd,
+      capUsd,
+      capReached: capUsd !== null && spend.totalUsd >= capUsd,
       platformOwn: {
         calls: spend.platformOwn.calls,
         costUsd: round2(spend.platformOwn.costUsd),
