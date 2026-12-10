@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 /**
  * Copia en el navegador de lo que se está escribiendo en una entrada del blog,
@@ -56,11 +56,15 @@ function sameDraft(a: BlogDraftFields, b: BlogDraftFields): boolean {
   return DRAFT_FIELDS.every((k) => a[k] === b[k]);
 }
 
+/** Lo escrito mientras hay una copia anterior ofrecida y sin decidir: no la pisa. */
+const editsKey = (key: string) => `${key}.edits`;
+
 /**
  * Copia en el navegador de un editor del blog: al abrir, si hay una copia
- * distinta de lo guardado (`saved`), la ofrece (`offer`); mientras se escribe
- * con cambios (`dirty`), la guarda cada medio segundo como mucho; sin cambios,
- * la borra. Lo usan el editor del panel del negocio y el del panel admin.
+ * distinta de lo guardado (`saved`), la ofrece (`offer`) y la conserva hasta que
+ * se recupera, se descarta o se guarda; mientras se escribe con cambios
+ * (`dirty`), guarda lo escrito cada medio segundo como mucho; si se deshacen los
+ * cambios, la borra. Lo usan el editor del panel del negocio y el del panel admin.
  */
 export function useBlogDraftBackup({
   open,
@@ -86,11 +90,15 @@ export function useBlogDraftBackup({
   discard: () => void;
 } {
   const [offer, setOffer] = useState<BlogEditorDraft | null>(null);
+  // Sin haber cambiado nada no se borra: la copia que hubiera es de otra vez.
+  const wasDirty = useRef(false);
 
   // Al abrir: si hay una copia en el navegador distinta de lo guardado, se ofrece.
   useEffect(() => {
     if (!open) return;
-    const d = readBlogDraft(initialKey);
+    const [d] = [readBlogDraft(initialKey), readBlogDraft(editsKey(initialKey))]
+      .filter((x): x is BlogEditorDraft => !!x)
+      .sort((a, b) => b.savedAt - a.savedAt);
     if (!d) return;
     if (sameDraft(d, saved)) clearBlogDraft(initialKey);
     else setOffer(d);
@@ -101,14 +109,16 @@ export function useBlogDraftBackup({
   const serialized = JSON.stringify(fields);
   // Mientras se escribe, la copia se guarda en el navegador (cada medio segundo como mucho).
   useEffect(() => {
-    if (!open || offer) return;
+    if (!open) return;
     if (!dirty) {
-      clearBlogDraft(draftKey);
+      if (wasDirty.current && !offer) clearBlogDraft(draftKey);
+      wasDirty.current = false;
       return;
     }
+    wasDirty.current = true;
     const timer = window.setTimeout(
       () =>
-        writeBlogDraft(draftKey, {
+        writeBlogDraft(offer ? editsKey(draftKey) : draftKey, {
           savedAt: Date.now(),
           ...(JSON.parse(serialized) as BlogDraftFields),
         }),
@@ -162,7 +172,10 @@ export function writeBlogDraft(key: string, draft: BlogEditorDraft): void {
 
 export function clearBlogDraft(...keys: string[]): void {
   try {
-    for (const key of keys) window.localStorage.removeItem(key);
+    for (const key of keys) {
+      window.localStorage.removeItem(key);
+      window.localStorage.removeItem(editsKey(key));
+    }
   } catch {
     // Sin permiso: nada que borrar.
   }

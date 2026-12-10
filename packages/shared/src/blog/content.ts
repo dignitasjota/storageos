@@ -233,9 +233,9 @@ function findClose(lines: string[], start: number, close: RegExp): number {
 export function parseBlogFaq(lines: string[]): BlogFaqItem[] | null {
   const items: { question: string; answer: string[] }[] = [];
   for (const line of lines) {
-    const q = /^\s*\?\s*(.*)$/.exec(line);
-    if (q) {
-      const question = q[1]!.trim();
+    const start = line.trimStart();
+    if (start.startsWith('?')) {
+      const question = start.slice(1).trim();
       if (!question || items.length >= BLOG_FAQ_MAX_ITEMS) return null;
       items.push({ question: question.slice(0, BLOG_FAQ_QUESTION_MAX), answer: [] });
       continue;
@@ -262,7 +262,20 @@ function calloutKind(raw: string | undefined): BlogCalloutKind | null {
   return (BLOG_CALLOUT_KINDS as readonly string[]).includes(k) ? (k as BlogCalloutKind) : null;
 }
 
-const BLOCK_RE = /^\[\[\s*([a-zA-Zñáéíóú]+)\s*(?::\s*(.*?))?\s*\]\]$/;
+/**
+ * `[[nombre]]` o `[[nombre: argumento]]` (la línea ya sin espacios alrededor).
+ * Sin una sola expresión regular para toda la línea: la anterior tenía
+ * retroceso cúbico y una línea con muchos espacios bloqueaba el servidor.
+ */
+function parseBlockLine(line: string): { name: string; arg: string } | null {
+  if (line.length < 5 || !line.startsWith('[[') || !line.endsWith(']]')) return null;
+  const inner = line.slice(2, -2).trim();
+  const name = /^[a-zA-Zñáéíóú]+/.exec(inner)?.[0];
+  if (!name) return null;
+  const rest = inner.slice(name.length).trimStart();
+  if (!rest) return { name, arg: '' };
+  return rest.startsWith(':') ? { name, arg: rest.slice(1).trim() } : null;
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Código de cupón que se puede escribir en una entrada. */
@@ -405,10 +418,10 @@ export function splitBlogContent(
         continue;
       }
     }
-    const m = inFence ? null : BLOCK_RE.exec(line.trim());
+    const m = inFence ? null : parseBlockLine(line.trim());
     if (m) {
-      const name = m[1]!.toLowerCase();
-      const arg = m[2] ?? '';
+      const name = m.name.toLowerCase();
+      const arg = m.arg;
       if (name === 'boton' || name === 'botón') {
         const [label, href] = arg.split('|').map((x) => x.trim());
         if (label && href && isBlogCtaHref(href, site)) {

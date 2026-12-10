@@ -17,6 +17,8 @@ import type {
   BlogCoverUploadResponseDto,
   CreatePlatformBlogPostInput,
   PlatformBlogPostDto,
+  PlatformBlogPostListItemDto,
+  UpdatePlatformBlogPostInput,
   PlatformBlogPreviewDto,
   PlatformBlogSettings,
   PlatformBlogStatsDto,
@@ -4048,14 +4050,21 @@ const PLATFORM_BLOG_KEY = ['admin', 'platform', 'blog'] as const;
 export function useAdminPlatformBlogPosts() {
   return useQuery({
     queryKey: PLATFORM_BLOG_KEY,
-    queryFn: () => adminApiFetch<PlatformBlogPostDto[]>('/admin/platform/blog'),
+    queryFn: () => adminApiFetch<PlatformBlogPostListItemDto[]>('/admin/platform/blog'),
+    refetchOnWindowFocus: false,
   });
 }
 
 export function useSavePlatformBlogPost() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, input }: { id?: string; input: CreatePlatformBlogPostInput }) =>
+    mutationFn: ({
+      id,
+      input,
+    }: {
+      id?: string;
+      input: CreatePlatformBlogPostInput | UpdatePlatformBlogPostInput;
+    }) =>
       adminApiFetch<PlatformBlogPostDto>(
         id ? `/admin/platform/blog/${id}` : '/admin/platform/blog',
         { method: id ? 'PATCH' : 'POST', json: input },
