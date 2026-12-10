@@ -2430,6 +2430,12 @@ Páginas propias por promoción en la web del tenant, con el estilo de su planti
 - `POST /me/push/subscribe` body `{ endpoint, keys: { p256dh, auth } }` (204; el mismo navegador pasa a ser de quien lo activa) y `POST /me/push/unsubscribe` `{ endpoint }` (204, solo las suyas).
 - Cada notificación del panel de los tipos de `STAFF_PUSH_TYPES` (contacto nuevo, mensaje del inquilino, WhatsApp —mensaje, paso a persona, reserva—, incidencia, baja, trastero adicional o cambio, oferta que interesa, plan de pagos incumplido, alarma de cámara, puerta bloqueada) se envía además como push a los usuarios activos con el push activado que ven ese local (sin local, a todos; sin locales asignados, todo). Las de facturas pagadas y demás se quedan en la campana.
 
+### Equipo — qué avisos recibe cada uno (`/me/notification-prefs`)
+
+- `GET /me/notification-prefs` (cualquier usuario del panel): `{ groups: [{ key, label, description, push }] }`, solo los grupos que sus permisos dejan ver.
+- `PATCH /me/notification-prefs` body `{ push: { <grupo>: boolean } }`: cambia solo lo enviado y devuelve lo mismo que el `GET`. Un grupo desconocido → 400.
+- Grupos: `bookings`, `contracts_signed`, `leads`, `messages`, `move_outs`, `payments`, `collections`, `billing`, `tasks`, `access`, `deadlines` (`NOTICE_GROUP_INFO` en shared). `contracts_signed`, `payments` y `billing` empiezan apagados.
+
 ### Asistente IA (`/ai/...`)
 
 - `POST /ai/chat` (`ai:use`): body `{ conversationId?, content }`. Crea la conversación si no se pasa id; el asistente puede invocar herramientas read-only (ocupación, vencidas, métricas, búsqueda/resumen de cliente) ejecutadas con el contexto del tenant **y del usuario**: solo se ofrecen las que su rol permite (métricas e ingresos por mes `analytics:read`, ocupación y disponibilidad `units:read`, vencidas `invoices:read`, clientes `customers:read`, contratos que vencen `contracts:read`, leads `leads:read`, tareas `tasks:read`, incidencias `incidents:read`, gastos `expenses:read`) y los datos se filtran por su `facilityScope`. Devuelve `{ conversationId, message }` (con `toolsUsed`). 503 `ai_not_configured` si el provider anthropic no tiene API key; 503 `ai_busy` si el proveedor está saturado (429/529) o tarda más de 2 min, y 503 `ai_failed` si falla por otro motivo (la consulta no cuenta). Manda los 40 últimos mensajes de la conversación. Si el modelo pide herramientas en la octava vuelta, no se ejecutan. Una respuesta cortada por el tope de tokens lo dice al final.

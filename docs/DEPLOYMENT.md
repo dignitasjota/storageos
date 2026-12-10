@@ -4961,3 +4961,13 @@ PR de la segunda revisión de «Comunicación» del panel admin (la #1092 usa §
 **El dueño debe revisar** las 22 guías nuevas antes de darlas por buenas (tono y afirmaciones legales: desistimiento, requerimiento de 15 días, expedientes de impago, trasteros cedidos, protección de datos). Están redactadas con lo que hace el código hoy; se pueden ocultar desde Guías de ayuda.
 
 **Qué comprobar tras desplegar**: crear una encuesta de prueba y abrir su enlace `/nps/<token>`; ver la vista previa de un correo automático; abrir `/help` y el «?» en varias pantallas; en `/admin/today` que no hay avisos NPS duplicados.
+
+## 264. Cada usuario elige sus avisos del móvil
+
+PR 1 de los avisos configurables (la 2 añade Telegram). §263 es la PR de mejoras de Comunicación.
+
+**Migración** `20270516100000_user_notification_prefs` (se aplica sola): `users.notification_prefs`. Api y worker juntos.
+
+**Lo que cambia**: en Configuración → Perfil → Avisos, cada usuario marca qué grupos de avisos quiere en el móvil u ordenador. Sin tocar nada le llega lo mismo que antes. Tres grupos son nuevos y empiezan apagados: «Contratos firmados», «Pagos y facturas vencidas» y «Problemas de facturación» (los dos últimos solo para quien ve facturas). La campana no se filtra; además gana el aviso «Contrato firmado».
+
+**Qué comprobar**: con los avisos activados en un móvil, marcar «Contratos firmados» y firmar un contrato de prueba. Requiere las claves `VAPID_*` (§36).

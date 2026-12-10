@@ -4,6 +4,7 @@ import { OnEvent } from '@nestjs/event-emitter';
 import { isStaffPushType, type PushSubscribeInput } from '@storageos/shared';
 import webpush from 'web-push';
 
+import { shouldReceiveNotice, STAFF_NOTICE_USER_SELECT } from '../../common/staff-notice-recipient';
 import {
   DOMAIN_EVENTS,
   type CustomerNotifyPayload,
@@ -167,9 +168,9 @@ export class PushService {
   }
 
   /**
-   * Push al equipo de una notificación del panel, solo de las que piden actuar
-   * (`STAFF_PUSH_TYPES`) y solo a quien ve ese local: sin local, a todos; con
-   * local, a quien no tiene locales asignados o tiene ese.
+   * Push al equipo de una notificación del panel, solo de las que pueden llegar
+   * al móvil (`STAFF_PUSH_TYPES`): a quien ve ese local y lo tiene elegido en
+   * su perfil.
    */
   async sendToStaff(
     tenantId: string,
@@ -187,16 +188,13 @@ export class PushService {
       (tx) =>
         tx.pushSubscription.findMany({
           where: { tenantId, userId: { not: null }, user: { isActive: true } },
-          include: { user: { select: { facilities: { select: { facilityId: true } } } } },
+          include: { user: { select: STAFF_NOTICE_USER_SELECT } },
         }),
       tenantId,
     );
-    const allowed = subs.filter((s) => {
-      if (n.userId) return s.userId === n.userId;
-      if (!n.facilityId) return true;
-      const scope = s.user?.facilities ?? [];
-      return scope.length === 0 || scope.some((f) => f.facilityId === n.facilityId);
-    });
+    const allowed = subs.filter(
+      (s) => s.userId && s.user && shouldReceiveNotice(s.userId, s.user, n, 'push'),
+    );
     await this.deliver(tenantId, allowed, {
       title: n.title,
       ...(n.body ? { body: n.body } : {}),

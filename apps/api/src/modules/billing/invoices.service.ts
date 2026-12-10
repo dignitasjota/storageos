@@ -70,6 +70,7 @@ import {
   type PlatformFeeRefundFailedPayload,
   type InvoiceVoidedPayload,
   type InvoiceRemindersEnabledPayload,
+  type StaffNoticePayload,
 } from '../automations/domain-events';
 import { CommunicationsService } from '../communications/communications.service';
 import { overdueInvoiceWhere } from '../dashboard/today-filters';
@@ -4563,20 +4564,14 @@ export class InvoicesService {
       this.logger.warn(`[invoices] disputa ganada sin aplicar en ${p.invoiceId}: ${reason}`);
       // El dinero volvió al negocio: si no puede volver a contar (la factura se
       // pagó de otra forma o se anuló), alguien tiene que decidir qué hacer.
-      await this.prisma
-        .withTenant(
-          (tx) =>
-            tx.notification.create({
-              data: {
-                tenantId: p.tenantId,
-                type: 'payment.dispute_won_unapplied',
-                title: 'Disputa ganada sin aplicar',
-                body: `La pasarela ha devuelto ${formatEur(p.amount)} de una disputa ganada, pero el cobro no puede volver a contar en la factura: ${reason.slice(0, 300)} Si el inquilino ya la pagó de otra forma, devuélvele la diferencia.`,
-                link: `/invoices/${p.invoiceId}`,
-              },
-            }),
-          p.tenantId,
-        )
+      await this.events
+        .emitAsync(DOMAIN_EVENTS.staff_notice, {
+          tenantId: p.tenantId,
+          type: 'payment.dispute_won_unapplied',
+          title: 'Disputa ganada sin aplicar',
+          body: `La pasarela ha devuelto ${formatEur(p.amount)} de una disputa ganada, pero el cobro no puede volver a contar en la factura: ${reason.slice(0, 300)} Si el inquilino ya la pagó de otra forma, devuélvele la diferencia.`,
+          link: `/invoices/${p.invoiceId}`,
+        } satisfies StaffNoticePayload)
         .catch(() => undefined);
     }
   }
@@ -4598,20 +4593,14 @@ export class InvoicesService {
       this.logger.error(`[invoices] abono por reembolso de ${p.invoiceId} sin emitir: ${reason}`);
       // El dinero ya se devolvió: sin la rectificativa los libros no cuadran.
       // Se avisa al equipo para que la emita (o lo resuelva) desde la factura.
-      await this.prisma
-        .withTenant(
-          (tx) =>
-            tx.notification.create({
-              data: {
-                tenantId: p.tenantId,
-                type: 'invoice.refund_credit_note_failed',
-                title: 'Falta la rectificativa de un reembolso',
-                body: `Se devolvieron ${p.amount.toFixed(2)} € de una factura pero no se pudo emitir su rectificativa de abono: ${reason.slice(0, 300)}. Revísala en la factura.`,
-                link: `/invoices/${p.invoiceId}`,
-              },
-            }),
-          p.tenantId,
-        )
+      await this.events
+        .emitAsync(DOMAIN_EVENTS.staff_notice, {
+          tenantId: p.tenantId,
+          type: 'invoice.refund_credit_note_failed',
+          title: 'Falta la rectificativa de un reembolso',
+          body: `Se devolvieron ${p.amount.toFixed(2)} € de una factura pero no se pudo emitir su rectificativa de abono: ${reason.slice(0, 300)}. Revísala en la factura.`,
+          link: `/invoices/${p.invoiceId}`,
+        } satisfies StaffNoticePayload)
         .catch(() => undefined);
     }
   }

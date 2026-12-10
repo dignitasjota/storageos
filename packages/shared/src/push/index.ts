@@ -70,6 +70,27 @@ export const STAFF_PUSH_TYPES: Record<string, string> = {
   'unit.cession_review': 'Sigue cedido un trastero sin fecha de fin',
   'invoice.offline_payment_chosen':
     'Un inquilino pagará por transferencia, en el local o domiciliando',
+  // Los de abajo no llegan si el usuario no los elige (ver `NOTICE_GROUP_INFO`).
+  'contract.signed': 'Contrato firmado',
+  'invoice.paid': 'Pago recibido',
+  'invoice.overdue': 'Factura vencida',
+  'invoice.first_invoice_failed': 'No se pudo emitir la primera factura',
+  'invoice.first_invoice_missing_series': 'Falta la serie para emitir la primera factura',
+  'invoice.issue_after_payment_failed': 'Cobro recibido sin factura emitida',
+  'invoice.refund_credit_note_failed': 'Falta la rectificativa de un reembolso',
+  'payment.overpaid': 'Cobro duplicado',
+  'payment.dispute_won_unapplied': 'Disputa ganada sin aplicar',
+  'reservation.signal_not_issued': 'No se pudo emitir la señal de una reserva',
+  'reservation.signal_credit_pending': 'Señal por devolver',
+  'reservation.signal_partially_paid': 'Señal cobrada en parte',
+  'sepa.item_unapplied': 'Un adeudo SEPA no se pudo aplicar',
+  'sepa.mandates_expiring': 'Mandatos SEPA a punto de caducar',
+  'sepa.remittance_auto_failed': 'La remesa automática no se pudo preparar',
+  'sepa.remittance_prepared': 'Remesa SEPA preparada',
+  'sepa.remittance_unconfirmed': 'Remesa SEPA sin confirmar',
+  'aeat.certificate_expiring': 'Tu certificado de la AEAT caduca',
+  'verifactu.renuncia_not_sent': 'La baja de Veri*Factu no se comunicó',
+  'invoicing_mode.holded_not_ready': 'No se pudo pasar a emitir en Holded',
 };
 
 export function isStaffPushType(type: string): boolean {

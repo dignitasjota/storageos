@@ -34,8 +34,8 @@ export function DevicePushCard({
   fetcher: Fetcher;
   /** Ruta con `GET` (estado), `/subscribe` y `/unsubscribe`. */
   basePath: string;
-  /** De qué avisa, para que el usuario sepa qué le llegará. */
-  topics: string[];
+  /** De qué avisa; sin lista cuando el usuario elige sus avisos aparte. */
+  topics?: string[];
   scopeNote?: string;
 }) {
   const [state, setState] = useState<State>({ kind: 'loading' });
@@ -137,7 +137,8 @@ export function DevicePushCard({
         ) : (
           <>
             <p className="text-muted-foreground">
-              Te avisaremos de: {topics.join(', ').toLowerCase()}.{scopeNote ? ` ${scopeNote}` : ''}
+              {topics ? `Te avisaremos de: ${topics.join(', ').toLowerCase()}. ` : ''}
+              {scopeNote}
             </p>
             {state.subscribed ? (
               <Button variant="outline" size="sm" onClick={disable} disabled={busy}>

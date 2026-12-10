@@ -2,12 +2,14 @@ import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { permissionsForRole, type Permission } from '@storageos/shared';
 
+import { formatEur } from '../../common/format';
 import {
   type BookingCreatedPayload,
   DOMAIN_EVENTS,
   type DomainEventPayload,
   type MoveOutCancelledPayload,
   type PaymentOverpaidPayload,
+  type StaffNoticePayload,
 } from '../automations/domain-events';
 import { PrismaService } from '../database/prisma.service';
 import { PushService } from '../push/push.service';
@@ -268,6 +270,34 @@ export class NotificationsService {
   // Listeners de dominio → feed de actividad del tenant (best-effort).
   // --------------------------------------------------------------------------
 
+  @OnEvent(DOMAIN_EVENTS.staff_notice, { async: true, promisify: true })
+  async onStaffNotice({ tenantId, ...notice }: StaffNoticePayload): Promise<void> {
+    await this.safe(tenantId, notice);
+  }
+
+  @OnEvent(DOMAIN_EVENTS.contract_signed, { async: true, promisify: true })
+  async onContractSigned(p: DomainEventPayload): Promise<void> {
+    const num = nested(p.scope, 'contract', 'number');
+    const detail = [
+      nested(p.scope, 'customer', 'displayName'),
+      nested(p.scope, 'unit', 'code') ? `trastero ${nested(p.scope, 'unit', 'code')}` : undefined,
+      nested(p.scope, 'facility', 'name'),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    await this.safe(p.tenantId, {
+      type: 'contract.signed',
+      title: num ? `Contrato firmado — ${num}` : 'Contrato firmado',
+      ...(detail
+        ? {
+            body: p.scope.awaitingFirstPayment ? `${detail}. Falta el primer pago.` : detail,
+          }
+        : {}),
+      link: `/contracts/${p.entityId}`,
+      contractId: p.entityId,
+    });
+  }
+
   @OnEvent(DOMAIN_EVENTS.lead_created, { async: true, promisify: true })
   async onLeadCreated(p: DomainEventPayload): Promise<void> {
     const name = nested(p.scope, 'lead', 'name') ?? nested(p.scope, 'customer', 'displayName');
@@ -304,9 +334,11 @@ export class NotificationsService {
   @OnEvent(DOMAIN_EVENTS.invoice_paid, { async: true, promisify: true })
   async onInvoicePaid(p: DomainEventPayload): Promise<void> {
     const num = nested(p.scope, 'invoice', 'number');
+    const detail = await this.invoiceDetail(p.tenantId, p.entityId);
     await this.safe(p.tenantId, {
       type: 'invoice.paid',
       title: num ? `Pago recibido — ${num}` : 'Pago recibido',
+      ...(detail ? { body: detail } : {}),
       link: `/invoices/${p.entityId}`,
       invoiceId: p.entityId,
     });
@@ -387,6 +419,29 @@ export class NotificationsService {
       title: title ? `Nueva incidencia: ${title}` : 'Nueva incidencia',
       link: `/incidents?incident=${p.entityId}`,
     });
+  }
+
+  /** «Ana García · 60,50 €», para que el aviso se entienda sin abrir el panel. */
+  private async invoiceDetail(tenantId: string, invoiceId: string): Promise<string | null> {
+    try {
+      const inv = await this.prisma.withTenant(
+        (tx) =>
+          tx.invoice.findFirst({
+            where: { id: invoiceId },
+            select: {
+              total: true,
+              customer: { select: { firstName: true, lastName: true, companyName: true } },
+            },
+          }),
+        tenantId,
+      );
+      if (!inv) return null;
+      const c = inv.customer;
+      const name = c?.companyName || [c?.firstName, c?.lastName].filter(Boolean).join(' ');
+      return [name, formatEur(Number(inv.total))].filter(Boolean).join(' · ');
+    } catch {
+      return null;
+    }
   }
 
   private async safe(

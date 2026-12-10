@@ -1,8 +1,10 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 
 import { todayInTimezone } from '../../common/format';
 import { HoldedSettingsService } from '../accounting/holded-settings.service';
 import { AuditService } from '../auth/audit.service';
+import { DOMAIN_EVENTS, type StaffNoticePayload } from '../automations/domain-events';
 import { PrismaService } from '../database/prisma.service';
 
 import { VerifactuService } from './verifactu.service';
@@ -29,6 +31,7 @@ export class InvoicingModeService {
     private readonly holded: HoldedSettingsService,
     private readonly verifactu: VerifactuService,
     private readonly audit: AuditService,
+    private readonly events: EventEmitter2,
   ) {}
 
   /**
@@ -60,15 +63,13 @@ export class InvoicingModeService {
             where: { id: tenantId },
             data: { invoicingModePending: null, invoicingModePendingFrom: null },
           });
-          await tx.notification.create({
-            data: {
-              tenantId,
-              type: 'invoicing_mode.holded_not_ready',
-              title: 'No se ha pasado a emitir en Holded',
-              body: `El cambio programado a Holded no se ha aplicado y tus facturas se siguen emitiendo aquí: ${holded.reason}. Revísalo en Configuración → Contabilidad y vuelve a elegir Holded en Facturación.`,
-              link: '/settings/accounting',
-            },
-          });
+          await this.events.emitAsync(DOMAIN_EVENTS.staff_notice, {
+            tenantId,
+            type: 'invoicing_mode.holded_not_ready',
+            title: 'No se ha pasado a emitir en Holded',
+            body: `El cambio programado a Holded no se ha aplicado y tus facturas se siguen emitiendo aquí: ${holded.reason}. Revísalo en Configuración → Contabilidad y vuelve a elegir Holded en Facturación.`,
+            link: '/settings/accounting',
+          } satisfies StaffNoticePayload);
           return asMode(t.invoicingMode);
         }
       }

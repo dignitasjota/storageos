@@ -9,6 +9,8 @@
  * del trigger asociado.
  */
 export const DOMAIN_EVENTS = {
+  /** Un aviso para el equipo de un servicio que no usa `NotificationsService`. */
+  staff_notice: 'domain.staff_notice',
   customer_created: 'domain.customer_created',
   contract_signed: 'domain.contract_signed',
   contract_ending_soon: 'domain.contract_ending_soon',
@@ -351,4 +353,13 @@ export interface PaymentDisputeWonPayload {
   invoiceId: string;
   paymentId: string;
   amount: number;
+}
+
+export interface StaffNoticePayload {
+  tenantId: string;
+  type: string;
+  title: string;
+  body?: string;
+  link?: string;
+  facilityId?: string | null;
 }
