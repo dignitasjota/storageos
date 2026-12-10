@@ -1248,6 +1248,9 @@ export const UpsertSaasAddonSchema = z.object({
   grantsFacilities: z.number().int().min(0).max(1000).optional().nullable(),
   grantsUsers: z.number().int().min(0).max(1000).optional().nullable(),
   grantsAiQueries: z.number().int().min(0).max(100000).optional().nullable(),
+  /** Respuestas al mes que suma a la IA de WhatsApp y al chat con IA de la web (por unidad). */
+  grantsWhatsappReplies: z.number().int().min(0).max(100000).optional().nullable(),
+  grantsWebChatReplies: z.number().int().min(0).max(100000).optional().nullable(),
   /** Precio por tramos de cantidad; vacío o null = precio único. */
   priceTiers: AddonPriceTiersSchema.nullable().optional(),
   /** Solo en estos planes (slugs); vacío = en cualquiera. */

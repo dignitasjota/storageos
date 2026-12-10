@@ -18,6 +18,7 @@ import { PortalModule } from '../portal/portal.module';
 import { PushModule } from '../push/push.module';
 import { TwoFactorModule } from '../two-factor/two-factor.module';
 import { UsersModule } from '../users/users.module';
+import { WhatsappAiLimitsService } from '../whatsapp-business/whatsapp-ai-limits.service';
 
 import { AdminActivityService } from './admin-activity.service';
 import { AdminApprovalsController } from './admin-approvals.controller';
@@ -343,6 +344,9 @@ import { WeeklyDigestService } from './weekly-digest.service';
     QuoteOfferWatchCron,
     AdminActivityService,
     AdminOpportunitiesService,
+    // Solo depende de la base de datos: el mismo cálculo del límite de
+    // respuestas de WhatsApp que usa su módulo, sin importarlo entero.
+    WhatsappAiLimitsService,
     FeatureExpiryService,
     FeatureExpiryCron,
     // Auditoría de los endpoints marcados con @AdminAudit (solo actúa con esa marca).

@@ -64,7 +64,10 @@ export interface AiCostRowDto {
   costUsd: number;
 }
 
-/** Lo que deja un extra que añade consultas, si el cliente las gasta todas. */
+/**
+ * Lo que deja un extra que añade consultas del asistente o respuestas del chat
+ * de la web, si el cliente las gasta todas.
+ */
 export interface AiExtraMarginDto {
   slug: string;
   name: string;
@@ -72,6 +75,8 @@ export interface AiExtraMarginDto {
   priceEur: number;
   /** Consultas al mes que añade cada unidad. */
   queries: number;
+  /** Respuestas al mes del chat de la web que añade cada unidad. */
+  webReplies: number;
   /** Coste de gastarlas todas; null sin datos de coste. */
   fullUseCostEur: number | null;
   marginEur: number | null;

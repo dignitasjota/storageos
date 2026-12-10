@@ -1,6 +1,7 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { aiPackOffer } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
 import { currentMonth } from '../../common/format';
@@ -9,6 +10,8 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
 
+import { WhatsappAiLimitsService } from './whatsapp-ai-limits.service';
+
 import type { Env } from '../../config/env.schema';
 
 /** Fallos pasajeros seguidos antes de avisar (los de clave o saldo, al primero). */
@@ -16,6 +19,8 @@ export const TRANSIENT_FAILURES_BEFORE_ALERT = 3;
 const MAX_ERROR_LENGTH = 300;
 
 export type NoAiReason = 'limit_reached' | 'platform_unavailable' | 'own_key_missing';
+
+type PackOffer = NonNullable<ReturnType<typeof aiPackOffer>>;
 
 /**
  * Cómo le va a la IA del asistente de WhatsApp y a quién se avisa cuando deja
@@ -32,7 +37,17 @@ export class WhatsappAiHealthService {
     private readonly notifications: NotificationsService,
     private readonly config: ConfigService<Env, true>,
     @InjectQueue(QUEUE_EMAIL) private readonly emailQueue: Queue,
+    private readonly limits: WhatsappAiLimitsService,
   ) {}
+
+  /**
+   * Cómo puede ampliar sus respuestas, para decirlo en un aviso (null si no se
+   * le ofrece ningún paquete o lo tiene suspendido por un pago pendiente).
+   */
+  private async packToOffer(tenantId: string): Promise<PackOffer | null> {
+    const pack = await this.limits.packFor(tenantId).catch(() => null);
+    return pack ? aiPackOffer(pack) : null;
+  }
 
   async platformSucceeded(): Promise<void> {
     await this.safe('estado de la plataforma', async () => {
@@ -169,9 +184,11 @@ export class WhatsappAiHealthService {
       });
       if (claimed.count === 0) return;
       if (limit) await this.tellSuperAdmin(tenantId, 'reached');
+      const pack = limit ? await this.packToOffer(tenantId) : null;
       const body = {
-        limit_reached:
-          'Hasta el mes que viene responde tu equipo. Si pones tu propia clave de IA, el asistente seguirá contestando.',
+        limit_reached: pack
+          ? `Hasta el mes que viene responde tu equipo. ${pack.text} También puedes poner tu propia clave de IA.`
+          : 'Hasta el mes que viene responde tu equipo. Si pones tu propia clave de IA, el asistente seguirá contestando.',
         platform_unavailable:
           'La IA de TrasterOS no está disponible para tu cuenta ahora mismo, así que responde tu equipo. Con tu propia clave de IA el asistente seguiría contestando.',
         own_key_missing:
@@ -183,6 +200,7 @@ export class WhatsappAiHealthService {
           ? 'El asistente de WhatsApp ha llegado al límite del mes'
           : 'El asistente de WhatsApp no puede responder',
         body,
+        pack,
       });
     });
   }
@@ -207,10 +225,14 @@ export class WhatsappAiHealthService {
       });
       if (claimed.count === 0) return;
       await this.tellSuperAdmin(tenantId, 'reached');
+      const pack = await this.packToOffer(tenantId);
       await this.tellTenant(tenantId, {
         type: 'whatsapp.ai_limit_near',
         title: 'El asistente de WhatsApp ha gastado las respuestas del mes',
-        body: 'Sigue respondiendo con tu clave de IA hasta el mes que viene.',
+        body: `Sigue respondiendo con tu clave de IA hasta el mes que viene.${
+          pack ? ` Si prefieres seguir con la IA de TrasterOS: ${pack.text}` : ''
+        }`,
+        pack,
       });
     });
   }
@@ -228,12 +250,16 @@ export class WhatsappAiHealthService {
       });
       if (claimed.count === 0) return;
       await this.tellSuperAdmin(tenantId, 'near');
+      const pack = await this.packToOffer(tenantId);
       await this.tellTenant(tenantId, {
         type: 'whatsapp.ai_limit_near',
         title: 'Al asistente de WhatsApp le quedan pocas respuestas este mes',
-        body: hasOwnKey
-          ? `Lleva ${used} de ${limit}. Al llegar al límite seguirá respondiendo con tu clave de IA.`
-          : `Lleva ${used} de ${limit}. Al llegar al límite responderá tu equipo hasta el mes que viene; con tu propia clave de IA seguiría contestando.`,
+        body: `${
+          hasOwnKey
+            ? `Lleva ${used} de ${limit}. Al llegar al límite seguirá respondiendo con tu clave de IA.`
+            : `Lleva ${used} de ${limit}. Al llegar al límite responderá tu equipo hasta el mes que viene; con tu propia clave de IA seguiría contestando.`
+        }${pack ? ` ${pack.text}` : ''}`,
+        pack,
       });
     });
   }
@@ -264,12 +290,18 @@ export class WhatsappAiHealthService {
     });
   }
 
-  /** Campana y móvil del equipo, y correo a los propietarios. */
+  /**
+   * Campana y móvil del equipo, y correo a los propietarios. Con un paquete que
+   * ofrecer, el aviso lleva a contratarlo (nunca se contrata solo).
+   */
   private async tellTenant(
     tenantId: string,
-    msg: { type: string; title: string; body: string },
+    { pack = null, ...msg }: { type: string; title: string; body: string; pack?: PackOffer | null },
   ): Promise<void> {
-    await this.notifications.create(tenantId, { ...msg, link: '/settings/whatsapp' });
+    await this.notifications.create(tenantId, {
+      ...msg,
+      link: pack ? pack.href : '/settings/whatsapp',
+    });
     const [tenant, owners] = await Promise.all([
       this.admin.tenant.findUnique({ where: { id: tenantId }, select: { name: true } }),
       this.admin.user.findMany({
@@ -278,13 +310,14 @@ export class WhatsappAiHealthService {
       }),
     ]);
     if (owners.length === 0) return;
-    const url = `${this.config.get('WEB_BASE_URL', { infer: true }).replace(/\/+$/, '')}/settings/whatsapp`;
+    const base = this.config.get('WEB_BASE_URL', { infer: true }).replace(/\/+$/, '');
     const text = [
       `Hola, equipo de ${tenant?.name ?? 'tu negocio'}:`,
       '',
       msg.body,
       '',
-      `Ajustes del asistente de WhatsApp: ${url}`,
+      ...(pack ? [`Ampliar las respuestas: ${base}${pack.href}`] : []),
+      `Ajustes del asistente de WhatsApp: ${base}/settings/whatsapp`,
       '',
       'Un saludo,',
       'El equipo de TrasterOS',

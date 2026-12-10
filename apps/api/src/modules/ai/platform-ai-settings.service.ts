@@ -11,6 +11,7 @@ import {
   DEFAULT_WEB_CHAT_MODEL,
   DEFAULT_WEB_CHAT_MONTHLY_LIMIT,
   DEFAULT_WEB_CHAT_VISITOR_DAILY_LIMIT,
+  parseAiPlanLimits,
   type PlatformAiSettingsDto,
   type TestAiPromptInput,
   type UpdatePlatformAiSettingsInput,
@@ -51,15 +52,6 @@ interface Snapshot {
   draftModel: string | null;
   planLimits: Record<string, number>;
   updatedAt: Date | null;
-}
-
-function parsePlanLimits(raw: unknown): Record<string, number> {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  const out: Record<string, number> = {};
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof v === 'number' && Number.isInteger(v) && v >= 0) out[k] = v;
-  }
-  return out;
 }
 
 export interface ResolvedAiConfig {
@@ -149,7 +141,7 @@ export class PlatformAiSettingsService implements OnModuleInit, OnModuleDestroy 
         monthlyCostCapUsd: row?.monthlyCostCapUsd != null ? Number(row.monthlyCostCapUsd) : null,
         portalModel: row?.portalModel || null,
         draftModel: row?.draftModel || null,
-        planLimits: parsePlanLimits(row?.planLimits),
+        planLimits: parseAiPlanLimits(row?.planLimits),
         updatedAt: row?.updatedAt ?? null,
       };
     } catch (err) {

@@ -255,6 +255,8 @@ async function seedAddons() {
     priceMonthly: number;
     feature: string | null;
     grantsAiQueries?: number;
+    grantsWhatsappReplies?: number;
+    grantsWebChatReplies?: number;
     grantsUsers?: number;
     planSlugs?: string[];
     maxQuantity?: number;
@@ -284,6 +286,20 @@ async function seedAddons() {
       priceMonthly: 15,
       feature: null,
       grantsAiQueries: 500,
+    },
+    {
+      slug: 'addon-whatsapp-replies',
+      name: 'Respuestas de WhatsApp ampliadas',
+      priceMonthly: 15,
+      feature: null,
+      grantsWhatsappReplies: 500,
+    },
+    {
+      slug: 'addon-web-chat-replies',
+      name: 'Chat de la web ampliado',
+      priceMonthly: 15,
+      feature: null,
+      grantsWebChatReplies: 500,
     },
     { slug: 'addon-ai-assistant', name: 'Asistente IA', priceMonthly: 12, feature: 'ai_assistant' },
     {
@@ -365,6 +381,8 @@ async function seedAddons() {
         priceMonthly: a.priceMonthly,
         feature: a.feature,
         grantsAiQueries: a.grantsAiQueries ?? null,
+        grantsWhatsappReplies: a.grantsWhatsappReplies ?? null,
+        grantsWebChatReplies: a.grantsWebChatReplies ?? null,
         grantsUsers: a.grantsUsers ?? null,
         planSlugs: a.planSlugs ?? [],
         maxQuantity: a.maxQuantity ?? null,

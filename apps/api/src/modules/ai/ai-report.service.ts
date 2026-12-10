@@ -14,6 +14,7 @@ import {
 } from '@storageos/shared';
 
 import { aiCostUsd, isKnownAiModel, type AiModelPrice } from '../../common/ai-pricing';
+import { packGrant, packWhere } from '../../common/ai-reply-packs';
 import { WHATSAPP_AI_FEATURE } from '../../common/ai-spend';
 import { currentMonth, todayInTimezone, zonedDayStart } from '../../common/format';
 import { listPriceWithoutVat, OWN_KEY_AI_FEATURES } from '../../common/saas-metrics';
@@ -200,7 +201,7 @@ export class AiReportService {
     const avgWeb = webReplies > 0 ? webCost / webReplies : null;
 
     const [extras, plans] = await Promise.all([
-      this.extraMargins(avgQuery, usdEurRate),
+      this.extraMargins(avgQuery, avgWeb, usdEurRate),
       this.planMargins(tenantCost, avgQuery, avgWeb, usdEurRate),
     ]);
 
@@ -252,21 +253,26 @@ export class AiReportService {
     return out;
   }
 
-  /** Extras que añaden consultas («IA ampliada»): precio frente a gastarlas todas. */
+  /**
+   * Extras que añaden consultas («IA ampliada») o respuestas del chat de la web
+   * («Chat de la web ampliado»): precio frente a gastarlas todas.
+   */
   private async extraMargins(
     avgQueryUsd: number | null,
+    avgWebUsd: number | null,
     usdEurRate: number,
   ): Promise<AiExtraMarginDto[]> {
     const [pricing, addons] = await Promise.all([
       platformPricing(this.admin),
       this.admin.subscriptionAddon.findMany({
-        where: { isActive: true, grantsAiQueries: { gt: 0 } },
+        where: { isActive: true, OR: [packWhere('ai'), packWhere('web_chat')] },
         orderBy: { priceMonthly: 'asc' },
         select: {
           slug: true,
           name: true,
           priceMonthly: true,
           grantsAiQueries: true,
+          grantsWebChatReplies: true,
           tenantAddons: {
             where: { suspendedAt: null, tenant: { deletedAt: null } },
             select: { quantity: true, priceMonthly: true },
@@ -276,13 +282,20 @@ export class AiReportService {
     ]);
     return addons.map((a) => {
       const price = listPriceWithoutVat(Number(a.priceMonthly), pricing);
-      const queries = a.grantsAiQueries ?? 0;
-      const cost = avgQueryUsd === null ? null : queries * avgQueryUsd * usdEurRate;
+      const queries = packGrant(a, 'ai');
+      const webReplies = packGrant(a, 'web_chat');
+      // Sin el coste medio de lo que da (consultas o respuestas), no hay cifra.
+      const unknown =
+        (queries > 0 && avgQueryUsd === null) || (webReplies > 0 && avgWebUsd === null);
+      const cost = unknown
+        ? null
+        : (queries * (avgQueryUsd ?? 0) + webReplies * (avgWebUsd ?? 0)) * usdEurRate;
       return {
         slug: a.slug,
         name: a.name,
         priceEur: round2(price),
         queries,
+        webReplies,
         fullUseCostEur: cost === null ? null : round2(cost),
         marginEur: cost === null ? null : round2(price - cost),
         unitsContracted: a.tenantAddons.reduce((s, t) => s + t.quantity, 0),

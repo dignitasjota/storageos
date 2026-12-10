@@ -5089,3 +5089,32 @@ Va después de §268.
 3. **IA de WhatsApp**: configurar el respaldo si se quiere y probarlo con «Probar».
 
 El primer aviso diario y semanal no traen comparación (aún no hay una foto anterior).
+
+## 270. Paquetes de respuestas de IA (WhatsApp y chat de la web) y límite de WhatsApp por plan
+
+Va después de §269.
+
+**Migración** `20270522100000_ai_reply_packs` (se aplica sola; solo columnas nuevas). Api, worker y web juntos. Sin variables nuevas.
+
+**Qué aparece al desplegar**: el arranque crea dos extras nuevos en **Panel admin → Extras** (si ya existen, no los toca):
+
+- «Respuestas de WhatsApp ampliadas»: +500 respuestas al mes de la IA de WhatsApp, 15 €.
+- «Chat de la web ampliado»: +500 respuestas al mes del chat con IA de la web, 15 €.
+
+Son paquetes mensuales de precio fijo, como «IA ampliada»: se contratan en Configuración → Suscripción (el negocio) o se asignan desde su ficha, admiten varias unidades y se cobran por la misma vía que cualquier extra. Los precios son provisionales: **revisar el precio y las respuestas de cada uno en Extras** antes de anunciarlos (lo que suma un extra no se puede cambiar cuando ya lo tiene algún negocio; el precio sí, y quien lo tiene conserva el suyo).
+
+**Cómo queda el límite de cada negocio** (la misma regla en las tres IA):
+
+- Límite = el propio del negocio, o el de su plan, o el general; **más** lo que suman sus paquetes activos × unidades.
+- **Vacío = sin tope**: un paquete no cambia nada y no se le ofrece.
+- **0 = bloqueado**, pero un paquete suma sobre ese 0: el negocio tiene justo lo que ha comprado. Para bloquear del todo a un negocio que tiene un paquete hay que suspendérselo o quitárselo.
+- Un paquete suspendido (por impago) o quitado deja de sumar ese mismo momento.
+- Quien responde siempre con su propia clave no ve los paquetes (no le aportarían nada); tampoco quien no tiene WhatsApp Business (paquete de WhatsApp) o el asistente IA (paquete del chat de la web, que es lo que exige el chat).
+
+**Límite de WhatsApp por plan**: en **IA de WhatsApp → Ajustes → Respuestas al mes por plan**. Nace vacío: todos siguen con el general, nada cambia al desplegar.
+
+**Lo que ve el negocio**: junto a «X de Y respuestas este mes» (Configuración → WhatsApp y Configuración → Asistente IA → Chat con IA en tu web) hay un recuadro para ampliar, destacado desde el 80 %; los avisos del 80 % y del 100 % (campana, móvil y, en WhatsApp, correo) proponen el paquete y enlazan a contratarlo. Nada se contrata solo. Quien ya tiene un paquete y quiere más unidades lo pide a soporte (la cantidad se cambia en su ficha → Extras → Editar).
+
+**Qué comprobar**: en Extras, los dos paquetes; en la ficha de un negocio con WhatsApp, asignarle uno y ver que su límite sube igual en su ficha, en IA de WhatsApp → Negocios y en su Configuración → WhatsApp; en IA de WhatsApp → Consumo y coste → «Margen del extra de WhatsApp», las cifras de los paquetes.
+
+**Pendiente**: el negocio no puede subir él mismo las unidades de un paquete que ya tiene; y si deja de tener WhatsApp Business o el asistente, su paquete no se da de baja solo (igual que «IA ampliada»).

@@ -10,19 +10,23 @@ import {
 import { ConfigService } from '@nestjs/config';
 import {
   AI_LIMIT_WARNING_RATIO,
+  aiPackOffer,
   effectiveAiMonthlyLimit,
   WEB_CHAT_AI_FEATURE,
   type AiKeyMode,
+  type AiReplyPackDto,
   type AiUsageDto,
   type TenantAiSettingsDto,
   type UpdateTenantAiSettingsInput,
 } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
+import { findPack, packExtra, packExtraByTenant } from '../../common/ai-reply-packs';
 import { loadAiSpend } from '../../common/ai-spend';
 import { TtlCache } from '../../common/cache/ttl-cache';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { currentMonth, zonedDayStart } from '../../common/format';
+import { tenantHasFeature } from '../../common/tenant-features';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
@@ -119,13 +123,29 @@ export class AiQuotaService {
     });
   }
 
-  /** Consultas al mes que añaden los extras activos del tenant. */
-  private async extraQueries(tenantId: string): Promise<number> {
-    const rows = await this.admin.tenantSubscriptionAddon.findMany({
-      where: { tenantId, suspendedAt: null, addon: { grantsAiQueries: { gt: 0 } } },
-      select: { quantity: true, addon: { select: { grantsAiQueries: true } } },
-    });
-    return rows.reduce((sum, r) => sum + (r.addon.grantsAiQueries ?? 0) * r.quantity, 0);
+  /** Consultas al mes que añaden los extras activos del tenant («IA ampliada»). */
+  private extraQueries(tenantId: string): Promise<number> {
+    return packExtra(this.admin, tenantId, 'ai');
+  }
+
+  /** Respuestas al mes que añaden al chat de la web sus paquetes activos. */
+  private webExtra(tenantId: string): Promise<number> {
+    return packExtra(this.admin, tenantId, 'web_chat');
+  }
+
+  /**
+   * Paquete con el que el negocio puede ampliar el chat de su web, o null si
+   * no se le ofrece: sin el asistente IA (lo exige el chat), con su propia
+   * clave siempre, sin tope, o si el catálogo no tiene ninguno.
+   */
+  private async webPack(
+    tenantId: string,
+    tenant: { mode: AiKeyMode; planSlug: string | null },
+    limit: number | null,
+  ): Promise<AiReplyPackDto | null> {
+    if (tenant.mode === 'own' || limit === null) return null;
+    if (!(await tenantHasFeature(this.admin, tenantId, 'ai_assistant'))) return null;
+    return findPack(this.admin, tenantId, 'web_chat', tenant.planSlug);
   }
 
   private async tenantInfo(tenantId: string) {
@@ -184,9 +204,32 @@ export class AiQuotaService {
     });
   }
 
-  /** Respuestas al mes del chat de la web: las suyas o las generales. */
-  private webLimit(tenant: { webChatMonthlyLimit: number | null }): number | null {
-    return tenant.webChatMonthlyLimit ?? this.settings.web.monthlyLimit;
+  /**
+   * Respuestas al mes del chat de la web: las suyas o las generales, más las de
+   * sus paquetes (la misma regla que las consultas: null = sin tope; 0 =
+   * bloqueado salvo lo comprado). Único sitio donde se calcula.
+   */
+  private webLimit(tenant: { webChatMonthlyLimit: number | null }, extra: number): number | null {
+    return effectiveAiMonthlyLimit({
+      tenantLimit: tenant.webChatMonthlyLimit,
+      planLimits: null,
+      planSlug: null,
+      general: this.settings.web.monthlyLimit,
+      extra,
+    });
+  }
+
+  /** Límite del chat de la web de varios tenants (listas del panel admin). */
+  async webLimits(tenantIds: string[]): Promise<Map<string, number | null>> {
+    if (tenantIds.length === 0) return new Map();
+    const [tenants, extras] = await Promise.all([
+      this.admin.tenant.findMany({
+        where: { id: { in: tenantIds } },
+        select: { id: true, webChatMonthlyLimit: true },
+      }),
+      packExtraByTenant(this.admin, 'web_chat', tenantIds),
+    ]);
+    return new Map(tenants.map((t) => [t.id, this.webLimit(t, extras.get(t.id) ?? 0)]));
   }
 
   /**
@@ -206,8 +249,9 @@ export class AiQuotaService {
       throw new NotFoundException({ code: 'tenant_not_found', message: 'Tenant no encontrado' });
     }
     const today = todayIn(tenant.timezone);
-    const [extra, used, ownQueries, dailyUsed, webUsed] = await Promise.all([
+    const [extra, webExtra, used, ownQueries, dailyUsed, webUsed] = await Promise.all([
       this.extraQueries(tenantId),
+      this.webExtra(tenantId),
       this.admin.aiUsageEvent.count({
         where: { tenantId, ...PLATFORM_QUERY, createdAt: { gte: month.start } },
       }),
@@ -238,6 +282,7 @@ export class AiQuotaService {
     const customLimit = tenant.aiMonthlyLimit != null;
     const [y, m] = month.key.split('-').map(Number) as [number, number];
     const next = new Date(Date.UTC(y, m, 1));
+    const webLimit = this.webLimit(tenant, webExtra);
     return {
       month: month.key,
       used,
@@ -253,8 +298,10 @@ export class AiQuotaService {
       ownKeyConfigured: !!tenant.ownKeyEncrypted,
       ownQueries,
       webUsed,
-      webLimit: this.webLimit(tenant),
+      webLimit,
       webCustomLimit: tenant.webChatMonthlyLimit != null,
+      webExtra,
+      webPack: await this.webPack(tenantId, tenant, webLimit),
     };
   }
 
@@ -292,7 +339,7 @@ export class AiQuotaService {
       });
       return { kind: 'ok', reservation: { id: row.id, ownKey: own } };
     }
-    const limit = this.webLimit(tenant);
+    const limit = this.webLimit(tenant, await this.webExtra(tenantId));
     const outcome = await this.admin.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${tenantId}), ${WEB_QUOTA_LOCK}::int4)`;
       const used = await tx.aiUsageEvent.count({
@@ -314,15 +361,26 @@ export class AiQuotaService {
     });
     if (outcome.kind === 'limit') {
       // Con el límite a 0 está bloqueado: no se «ha gastado» nada.
-      if (limit) void this.notifyWebLimit(tenantId, month.key, limit);
+      if (limit) void this.notifyWebLimit(tenantId, month.key, limit, tenant);
       return { kind: 'limit' };
     }
     if (outcome.kind === 'own') return { kind: 'ok', reservation: { id: outcome.id, ownKey: own } };
-    if (limit && outcome.used >= limit) void this.notifyWebLimit(tenantId, month.key, limit);
-    else if (limit && outcome.used >= Math.ceil(limit * AI_LIMIT_WARNING_RATIO)) {
-      void this.notifyWebNearLimit(tenantId, month.key, limit, !!own);
+    if (limit && outcome.used >= limit) {
+      void this.notifyWebLimit(tenantId, month.key, limit, tenant);
+    } else if (limit && outcome.used >= Math.ceil(limit * AI_LIMIT_WARNING_RATIO)) {
+      void this.notifyWebNearLimit(tenantId, month.key, limit, !!own, tenant);
     }
     return { kind: 'ok', reservation: { id: outcome.id, ownKey: null } };
+  }
+
+  /** Cómo puede ampliar el chat de la web, para decirlo en un aviso (null = no se le ofrece). */
+  private async webPackOffer(
+    tenantId: string,
+    tenant: { mode: AiKeyMode; planSlug: string | null },
+    limit: number,
+  ) {
+    const pack = await this.webPack(tenantId, tenant, limit).catch(() => null);
+    return pack ? aiPackOffer(pack) : null;
   }
 
   /** Aviso (una vez al mes) de que el chat de la web va por el 80 % de sus respuestas. */
@@ -331,6 +389,7 @@ export class AiQuotaService {
     month: string,
     limit: number,
     hasOwnKey: boolean,
+    tenant: { mode: AiKeyMode; planSlug: string | null },
   ): Promise<void> {
     try {
       const claimed = await this.admin.tenant.updateMany({
@@ -341,13 +400,16 @@ export class AiQuotaService {
         data: { webChatLimitWarned: month },
       });
       if (claimed.count === 0) return;
+      const pack = await this.webPackOffer(tenantId, tenant, limit);
       await this.notifications.create(tenantId, {
         type: 'ai.web_chat_limit_near',
         title: 'El chat de tu web va por el 80 % de sus respuestas del mes',
-        body: hasOwnKey
-          ? `Lleva ${Math.ceil(limit * 0.8)} de ${limit}. Al llegar al límite seguirá respondiendo con tu clave de IA.`
-          : `Lleva ${Math.ceil(limit * 0.8)} de ${limit}. Al llegar al límite dejará de responder hasta el mes que viene; con tu propia clave de IA seguiría respondiendo.`,
-        link: '/settings/ai',
+        body: `${
+          hasOwnKey
+            ? `Lleva ${Math.ceil(limit * 0.8)} de ${limit}. Al llegar al límite seguirá respondiendo con tu clave de IA.`
+            : `Lleva ${Math.ceil(limit * 0.8)} de ${limit}. Al llegar al límite dejará de responder hasta el mes que viene; con tu propia clave de IA seguiría respondiendo.`
+        }${pack ? ` ${pack.text}` : ''}`,
+        link: pack ? pack.href : '/settings/ai',
       });
     } catch (err) {
       this.logger.warn(
@@ -381,7 +443,12 @@ export class AiQuotaService {
   }
 
   /** Aviso (una vez al mes) de que el chat de la web gastó sus respuestas. */
-  private async notifyWebLimit(tenantId: string, month: string, limit: number): Promise<void> {
+  private async notifyWebLimit(
+    tenantId: string,
+    month: string,
+    limit: number,
+    tenant: { mode: AiKeyMode; planSlug: string | null },
+  ): Promise<void> {
     try {
       const claimed = await this.admin.tenant.updateMany({
         where: {
@@ -391,11 +458,14 @@ export class AiQuotaService {
         data: { webChatLimitNotified: month },
       });
       if (claimed.count === 0) return;
+      const pack = await this.webPackOffer(tenantId, tenant, limit);
       await this.notifications.create(tenantId, {
         type: 'ai.web_chat_limit_reached',
         title: 'El chat de tu web ha gastado sus respuestas del mes',
-        body: `Ha respondido ${limit} veces este mes. Hasta el mes que viene, los visitantes verán tu teléfono, WhatsApp y el formulario de contacto. Con tu propia clave de IA seguiría respondiendo.`,
-        link: '/settings/ai',
+        body: `Ha respondido ${limit} veces este mes. Hasta el mes que viene, los visitantes verán tu teléfono, WhatsApp y el formulario de contacto. ${
+          pack ? `${pack.text} ` : ''
+        }Con tu propia clave de IA seguiría respondiendo.`,
+        link: pack ? pack.href : '/settings/ai',
       });
     } catch (err) {
       this.logger.warn(

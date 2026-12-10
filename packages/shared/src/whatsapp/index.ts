@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 import { calendarDateIn, TeamHoursSchema, type TeamHours } from '../messages/team-hours';
 
+import type { AiReplyPackDto } from '../ai/limits';
+
 // ─── Intenciones, horario del asistente y seguimiento ───────────────────────
 
 /** Lo que busca el contacto (lo detecta el asistente en cada mensaje). */
@@ -401,6 +403,11 @@ export const UpdatePlatformWhatsappAiSchema = z.object({
   removeKey: z.boolean().optional(),
   /** 0 = bloqueado (nadie usa la IA de la plataforma); null = sin tope. */
   monthlyReplyLimit: z.number().int().min(0).max(100_000).nullable().optional(),
+  /**
+   * Respuestas al mes por plan (`slug → n`; 0 = bloqueado). Se manda entero:
+   * un plan que no venga usa el general. El límite propio de un tenant manda.
+   */
+  planLimits: z.record(z.string().max(60), z.number().int().min(0).max(100_000)).optional(),
   backup: backupAiSchema.optional(),
   /** Tokens máximos por respuesta; null = automático. */
   maxOutputTokens,
@@ -432,6 +439,8 @@ export interface PlatformWhatsappAiDto {
   keyLast4: string | null;
   /** 0 = bloqueado; null = sin tope. */
   monthlyReplyLimit: number | null;
+  /** Respuestas al mes por plan (slug → n); los que no estén usan el general. */
+  planLimits: Record<string, number>;
   updatedAt: string;
   /** Cómo le va a la IA de la plataforma con los mensajes reales. */
   health: WhatsappAiHealthDto;
@@ -538,6 +547,21 @@ export interface WhatsappAiCostsDto {
     /** Coste de un negocio que gaste todo el límite general. */
     fullLimitCostEur: number | null;
   };
+  /**
+   * Paquetes de respuestas («Respuestas de WhatsApp ampliadas»), sin IVA: ya
+   * van sumados en `addon.revenueEur` y en el margen.
+   */
+  packs: {
+    /** Precio de catálogo de una unidad y respuestas que suma; null = no hay paquete. */
+    priceEur: number | null;
+    replies: number | null;
+    /** Negocios que lo pagan, unidades y lo que suman al mes. */
+    paying: number;
+    units: number;
+    revenueEur: number;
+    /** Coste de gastar todas las respuestas de una unidad; null sin datos. */
+    fullUseCostEur: number | null;
+  };
 }
 
 /** Un negocio en la lista de la página de IA de WhatsApp. */
@@ -550,10 +574,14 @@ export interface WhatsappAiTenantRowDto {
   assistantEnabled: boolean;
   hasFeature: boolean;
   aiMode: WhatsappAiMode;
-  /** Su límite propio (null = el general). */
+  /** Su límite propio (null = el de su plan o el general). */
   ownLimit: number | null;
-  /** El que se le aplica: 0 = bloqueado, null = sin tope. */
+  /** El que se le aplica, con sus paquetes: 0 = bloqueado, null = sin tope. */
   limit: number | null;
+  /** Del límite, cuánto viene de paquetes contratados. */
+  extra: number;
+  /** El límite sale de su plan (ni propio ni el general). */
+  planLimited: boolean;
   platformReplies: number;
   ownReplies: number;
   ownKeyConfigured: boolean;
@@ -565,7 +593,7 @@ export interface WhatsappAiTenantRowDto {
   lastErrorAt: string | null;
   /** Coste este mes con la IA de la plataforma. */
   costEur: number;
-  /** Lo que paga por el extra al mes, sin IVA; null = no lo paga aparte. */
+  /** Lo que paga al mes por el extra y sus paquetes, sin IVA; null = nada aparte. */
   paysEur: number | null;
 }
 
@@ -582,8 +610,17 @@ export interface WhatsappAiUsageDto {
   platformRepliesThisMonth: number;
   /** Respuestas este mes con la clave propia del tenant. */
   ownRepliesThisMonth: number;
-  /** Límite efectivo (el del tenant o el general): 0 = bloqueado, null = sin tope. */
+  /**
+   * Límite efectivo: el del tenant, o el de su plan, o el general; más sus
+   * paquetes. 0 = bloqueado, null = sin tope.
+   */
   limit: number | null;
+  /** Del límite, cuánto viene de paquetes contratados. */
+  extra: number;
+  /** De dónde sale la base del límite. */
+  limitSource: 'tenant' | 'plan' | 'general';
+  /** Paquete con el que puede ampliar las respuestas (null = no se le ofrece). */
+  pack: AiReplyPackDto | null;
 }
 
 export interface AdminTenantWhatsappAiDto {

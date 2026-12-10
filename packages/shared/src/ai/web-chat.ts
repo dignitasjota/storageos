@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { AdClickIdsSchema, utmFields } from '../communications/schemas';
 import { TeamHoursSchema, type TeamHours } from '../messages/team-hours';
 
+import type { AiReplyPackDto } from './limits';
+
 /**
  * Chat con IA en la web pública del tenant: lo usa un visitante anónimo, solo
  * con la información pública del negocio (locales, horarios, tamaños,
@@ -236,8 +238,12 @@ export interface WebChatSettingsDto {
   /** Respuestas del mes con la IA de TrasterOS y su límite. */
   month: string;
   used: number;
-  /** Respuestas al mes (0 = bloqueado; null = sin tope). */
+  /** Respuestas al mes, con sus paquetes (0 = bloqueado; null = sin tope). */
   limit: number | null;
+  /** Del límite, cuánto viene de paquetes contratados. */
+  extra: number;
+  /** Paquete con el que puede ampliar las respuestas (null = no se le ofrece). */
+  pack: AiReplyPackDto | null;
   resetsOn: string;
   /** Va con la clave de IA del propio negocio: sin límite de respuestas. */
   ownKey: boolean;

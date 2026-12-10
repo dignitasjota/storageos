@@ -111,7 +111,7 @@ function TenantRow({ row, canEdit }: { row: WhatsappAiTenantRowDto; canEdit: boo
       const ok = await ask({
         title: `¿Bloquear la IA de TrasterOS a ${row.name}?`,
         description:
-          'Con 0 respuestas al mes su asistente solo responderá si tiene clave propia. Para usar el límite general, deja el campo vacío.',
+          'Con 0 respuestas al mes su asistente solo responderá con su clave propia o con los paquetes de respuestas que tenga. Para usar el límite de su plan o el general, deja el campo vacío.',
         confirmLabel: 'Guardar con 0',
         destructive: true,
       });
@@ -147,6 +147,8 @@ function TenantRow({ row, canEdit }: { row: WhatsappAiTenantRowDto; canEdit: boo
           <p className="text-muted-foreground">
             Este mes: {count(row.platformReplies)}
             {row.limit === null ? ' (sin tope)' : ` de ${count(row.limit)}`} con la IA de TrasterOS
+            {row.extra > 0 ? ` (${count(row.extra)} de paquetes)` : ''}
+            {row.planLimited ? ' · límite de su plan' : ''}
             {row.ownReplies > 0 ? ` y ${count(row.ownReplies)} con su clave` : ''} · coste{' '}
             {money(row.costEur)}
             {row.paysEur !== null ? ` · paga ${money(row.paysEur)} al mes` : ''}
@@ -173,7 +175,7 @@ function TenantRow({ row, canEdit }: { row: WhatsappAiTenantRowDto; canEdit: boo
               inputMode="numeric"
               value={value}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder="El general"
+              placeholder={row.planLimited ? 'El de su plan' : 'El general'}
               disabled={!canEdit}
               aria-invalid={!parsed.ok}
               className="w-32 text-base sm:text-sm"

@@ -7,6 +7,7 @@ import {
 } from '@storageos/shared';
 
 import { aiCostUsd, aiPriceSource } from '../../common/ai-pricing';
+import { packGrant, packWhere } from '../../common/ai-reply-packs';
 import { daysInMonth, WHATSAPP_AI_FEATURE } from '../../common/ai-spend';
 import { currentMonth } from '../../common/format';
 import { listPriceWithoutVat, PAYING_TENANT_WHERE } from '../../common/saas-metrics';
@@ -15,6 +16,8 @@ import { RELEASABLE_TENANT } from '../../common/tenant-suspension';
 import { loadUsdEurRate } from '../../common/usd-eur-rate';
 import { platformPricing } from '../billing-saas/platform-pricing';
 import { PrismaAdminService } from '../database/prisma-admin.service';
+
+import { WhatsappAiLimitsService } from './whatsapp-ai-limits.service';
 
 import type { Env } from '../../config/env.schema';
 
@@ -47,6 +50,7 @@ export class WhatsappAiOverviewService {
   constructor(
     private readonly admin: PrismaAdminService,
     private readonly config: ConfigService<Env, true>,
+    private readonly limits: WhatsappAiLimitsService,
   ) {}
 
   private costUsdOf(r: UsageGroup): number {
@@ -73,31 +77,52 @@ export class WhatsappAiOverviewService {
     };
   }
 
-  /** Lo que paga cada negocio por el extra al mes, sin IVA. */
-  private async payments(): Promise<Map<string, number>> {
+  /**
+   * Lo que paga cada negocio al mes, sin IVA, por el extra de WhatsApp y por
+   * sus paquetes de respuestas (estos, además, aparte: negocios, unidades e
+   * importe).
+   */
+  private async payments(): Promise<{
+    byTenant: Map<string, number>;
+    packs: { paying: number; units: number; revenueEur: number };
+  }> {
     const [pricing, rows] = await Promise.all([
       platformPricing(this.admin),
       this.admin.tenantSubscriptionAddon.findMany({
         where: {
           suspendedAt: null,
-          addon: { feature: FEATURE },
+          addon: { OR: [{ feature: FEATURE }, packWhere('whatsapp')] },
           // La cuenta de demostración y las exentas no pagan.
           tenant: { ...PAYING_TENANT_WHERE, NOT: { tags: { has: DEMO_TENANT_TAG } } },
         },
-        select: { tenantId: true, priceMonthly: true, quantity: true },
+        select: {
+          tenantId: true,
+          priceMonthly: true,
+          quantity: true,
+          addon: { select: { feature: true } },
+        },
       }),
     ]);
     const byTenant = new Map<string, number>();
+    const packTenants = new Set<string>();
+    const packs = { paying: 0, units: 0, revenueEur: 0 };
     for (const r of rows) {
       const net = listPriceWithoutVat(Number(r.priceMonthly) * r.quantity, pricing);
       byTenant.set(r.tenantId, (byTenant.get(r.tenantId) ?? 0) + net);
+      // Un extra que da la función no es un paquete (aunque sume respuestas).
+      if (r.addon.feature !== FEATURE) {
+        packTenants.add(r.tenantId);
+        packs.units += r.quantity;
+        packs.revenueEur += net;
+      }
     }
-    return byTenant;
+    packs.paying = packTenants.size;
+    return { byTenant, packs };
   }
 
   async costs(now = new Date()): Promise<WhatsappAiCostsDto> {
     const month = currentMonth(now);
-    const [settings, groups, replies, payments, addon, pricing] = await Promise.all([
+    const [settings, groups, replies, paid, addon, pricing, pack] = await Promise.all([
       this.settings(),
       this.admin.aiUsageEvent.groupBy({
         by: ['model'],
@@ -124,7 +149,14 @@ export class WhatsappAiOverviewService {
         select: { priceMonthly: true },
       }),
       platformPricing(this.admin),
+      this.admin.subscriptionAddon.findFirst({
+        where: { isActive: true, isSystem: false, ...packWhere('whatsapp') },
+        orderBy: [{ priceMonthly: 'asc' }, { createdAt: 'asc' }],
+        select: { priceMonthly: true, grantsWhatsappReplies: true },
+      }),
     ]);
+    const payments = paid.byTenant;
+    const packReplies = pack ? packGrant(pack, 'whatsapp') : null;
     const models = groups
       .map((g) => ({
         model: g.model,
@@ -168,13 +200,22 @@ export class WhatsappAiOverviewService {
             ? cents(costPerReply * settings.limit)
             : null,
       },
+      packs: {
+        priceEur: pack ? cents(listPriceWithoutVat(Number(pack.priceMonthly), pricing)) : null,
+        replies: packReplies,
+        paying: paid.packs.paying,
+        units: paid.packs.units,
+        revenueEur: cents(paid.packs.revenueEur),
+        fullUseCostEur:
+          costPerReply !== null && packReplies !== null ? cents(costPerReply * packReplies) : null,
+      },
     };
   }
 
   /** Negocios con número de WhatsApp (o con modo o límite propios). */
   async tenants(): Promise<WhatsappAiTenantRowDto[]> {
     const { start } = currentMonth();
-    const [settings, tenants, replies, usage, payments] = await Promise.all([
+    const [settings, tenants, replies, usage, paid] = await Promise.all([
       this.settings(),
       this.admin.tenant.findMany({
         where: {
@@ -226,14 +267,18 @@ export class WhatsappAiOverviewService {
     for (const u of usage) {
       cost.set(u.tenantId, (cost.get(u.tenantId) ?? 0) + this.costUsdOf(u) * settings.rate);
     }
-    const features = await Promise.all(
-      tenants.map((t) => tenantHasFeature(this.admin, t.id, FEATURE)),
-    );
+    const payments = paid.byTenant;
+    const [features, limits] = await Promise.all([
+      Promise.all(tenants.map((t) => tenantHasFeature(this.admin, t.id, FEATURE))),
+      this.limits.forTenants(tenants.map((t) => t.id)),
+    ]);
     return tenants.map((t, i) => {
       const s = t.whatsappSettings;
       const hasFeature = features[i] ?? false;
       const mode = t.whatsappAiMode === 'own' ? ('own' as const) : ('platform' as const);
-      const limit = t.whatsappAiMonthlyLimit ?? settings.limit;
+      // El mismo límite que aplica el asistente (propio, de su plan o general, más paquetes).
+      const replyLimit = limits.get(t.id);
+      const limit = replyLimit ? replyLimit.limit : settings.limit;
       const platformReplies = count.get(`${t.id}:platform`) ?? 0;
       const ownKey = !!s?.ownAiApiKeyEncrypted;
       const responding =
@@ -254,6 +299,8 @@ export class WhatsappAiOverviewService {
         aiMode: mode,
         ownLimit: t.whatsappAiMonthlyLimit,
         limit,
+        extra: replyLimit?.extra ?? 0,
+        planLimited: replyLimit?.source === 'plan',
         platformReplies,
         ownReplies: count.get(`${t.id}:own`) ?? 0,
         ownKeyConfigured: ownKey,

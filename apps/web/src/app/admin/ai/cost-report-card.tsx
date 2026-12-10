@@ -214,7 +214,9 @@ export function AiCostReportCard() {
 
             {r.extras.length > 0 && (
               <section>
-                <h3 className="mb-1 text-sm font-medium">Margen de los extras de consultas</h3>
+                <h3 className="mb-1 text-sm font-medium">
+                  Margen de los extras de consultas y de respuestas del chat web
+                </h3>
                 <ul className="space-y-2 text-sm">
                   {r.extras.map((e) => (
                     <li key={e.slug} className="rounded-md border p-3">
@@ -223,8 +225,16 @@ export function AiCostReportCard() {
                         <Margin value={e.marginEur} />
                       </p>
                       <p className="text-muted-foreground">
-                        {formatEur(e.priceEur)}/mes por {formatNumber(e.queries, 0)} consultas; si
-                        se gastan todas cuestan{' '}
+                        {formatEur(e.priceEur)}/mes por{' '}
+                        {[
+                          e.queries > 0 ? `${formatNumber(e.queries, 0)} consultas` : '',
+                          e.webReplies > 0
+                            ? `${formatNumber(e.webReplies, 0)} respuestas del chat web`
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' y ')}
+                        ; si se gastan todas cuestan{' '}
                         {e.fullUseCostEur === null ? '— (sin datos)' : formatEur(e.fullUseCostEur)}.
                       </p>
                       <p className="text-muted-foreground">

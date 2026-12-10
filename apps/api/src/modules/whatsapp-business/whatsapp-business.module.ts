@@ -13,6 +13,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
 
 import { WhatsappAiAdminController } from './whatsapp-ai-admin.controller';
 import { WhatsappAiHealthService } from './whatsapp-ai-health.service';
+import { WhatsappAiLimitsService } from './whatsapp-ai-limits.service';
 import { WhatsappAiOverviewService } from './whatsapp-ai-overview.service';
 import { WhatsappAiPricesService } from './whatsapp-ai-prices.service';
 import { WhatsappAiClient } from './whatsapp-ai.client';
@@ -57,6 +58,7 @@ import { WhatsappWaitlistService } from './whatsapp-waitlist.service';
     WhatsappWaitlistService,
     WhatsappCloudClient,
     WhatsappAiClient,
+    WhatsappAiLimitsService,
     WhatsappAiHealthService,
     WhatsappAiPricesService,
     WhatsappAiOverviewService,

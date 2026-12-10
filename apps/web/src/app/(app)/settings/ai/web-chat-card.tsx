@@ -9,6 +9,7 @@ import { WebChatTry } from './web-chat-try';
 
 import type { TeamHours } from '@storageos/shared';
 
+import { AiPackOffer } from '@/components/billing/ai-pack-offer';
 import { SectionError } from '@/components/dashboard/section-state';
 import { TeamHoursEditor, teamHoursIssue } from '@/components/team-hours-editor';
 import { Button } from '@/components/ui/button';
@@ -103,7 +104,9 @@ export function WebChatCard() {
                 ? 'Con tu propia clave de IA: sin límite de respuestas.'
                 : s.limit === null
                   ? `${formatNumber(s.used, 0)} respuestas este mes (sin tope).`
-                  : `${formatNumber(s.used, 0)} de ${formatNumber(s.limit, 0)} respuestas este mes (aparte de las del panel). Se reinicia el ${formatDate(s.resetsOn)}.`}
+                  : `${formatNumber(s.used, 0)} de ${formatNumber(s.limit, 0)} respuestas este mes${
+                      s.extra > 0 ? ` (${formatNumber(s.extra, 0)} de tus paquetes)` : ''
+                    }, aparte de las del panel. Se reinicia el ${formatDate(s.resetsOn)}.`}
             </p>
           </div>
           <Checkbox
@@ -118,6 +121,7 @@ export function WebChatCard() {
             }
           />
         </div>
+        {!s.ownKey && <AiPackOffer pack={s.pack} used={s.used} limit={s.limit} />}
         {(
           [
             {

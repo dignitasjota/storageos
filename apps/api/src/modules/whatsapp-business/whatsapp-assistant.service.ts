@@ -28,6 +28,7 @@ import {
   type TestWhatsappAiInput,
   type TestWhatsappOwnAiInput,
   type UpdateWhatsappAssistantInput,
+  parseAiPlanLimits,
   WHATSAPP_AI_PROVIDERS,
   whatsappAiBaseUrl,
   PublicBookingSchema,
@@ -60,6 +61,7 @@ import { BookingService } from '../move-in/booking.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
 import { type NoAiReason, WhatsappAiHealthService } from './whatsapp-ai-health.service';
+import { WhatsappAiLimitsService } from './whatsapp-ai-limits.service';
 import { modelPricesOf, WhatsappAiPricesService } from './whatsapp-ai-prices.service';
 import {
   BOOKING_MARKER_RE,
@@ -199,6 +201,7 @@ export class WhatsappAssistantService {
     private readonly panelAi: AiService,
     private readonly health: WhatsappAiHealthService,
     private readonly prices: WhatsappAiPricesService,
+    private readonly limits: WhatsappAiLimitsService,
   ) {}
 
   // ─── IA de WhatsApp de la plataforma (panel admin) ─────────────────────────
@@ -232,6 +235,7 @@ export class WhatsappAssistantService {
       baseUrl: row.baseUrl,
       keyLast4: last4(row.apiKeyEncrypted, PLATFORM_AAD),
       monthlyReplyLimit: row.monthlyReplyLimit,
+      planLimits: parseAiPlanLimits(row.planLimits),
       updatedAt: row.updatedAt.toISOString(),
       health: healthDto(row.lastOkAt, row.lastErrorAt, row.lastError, row.failingSince),
       backup: {
@@ -263,7 +267,6 @@ export class WhatsappAssistantService {
     enabled: boolean;
     apiKeyEncrypted: string | null;
     model: string;
-    monthlyReplyLimit: number | null;
   }): Promise<PlatformWhatsappAiDto['usage']> {
     const { start } = currentMonth();
     const replies = (aiKeySource: 'platform' | 'own') =>
@@ -282,7 +285,6 @@ export class WhatsappAssistantService {
           tenantId: true,
           assistantEnabled: true,
           ownAiApiKeyEncrypted: true,
-          tenant: { select: { whatsappAiMode: true, whatsappAiMonthlyLimit: true } },
         },
       }),
       replies('platform'),
@@ -295,12 +297,13 @@ export class WhatsappAssistantService {
     const rows = all.filter((_, i) => withFeature[i]);
     const assistant = rows.filter((r) => r.assistantEnabled);
     const available = platform.enabled && !!platform.apiKeyEncrypted && !!platform.model;
+    const limits = await this.limits.forTenants(assistant.map((r) => r.tenantId));
     let onPlatformKey = 0;
     let onOwnKey = 0;
     let withoutAi = 0;
     for (const r of assistant) {
-      const limit = r.tenant.whatsappAiMonthlyLimit ?? platform.monthlyReplyLimit;
-      if (r.tenant.whatsappAiMode !== 'own' && available && limit !== 0) onPlatformKey += 1;
+      const l = limits.get(r.tenantId);
+      if (l && l.mode !== 'own' && available && l.limit !== 0) onPlatformKey += 1;
       else if (r.ownAiApiKeyEncrypted) onOwnKey += 1;
       else withoutAi += 1;
     }
@@ -324,6 +327,7 @@ export class WhatsappAssistantService {
       model: row.model,
       baseUrl: row.baseUrl,
       monthlyReplyLimit: row.monthlyReplyLimit,
+      planLimits: parseAiPlanLimits(row.planLimits),
       backup: {
         enabled: row.backupEnabled,
         provider: row.backupProvider,
@@ -422,6 +426,7 @@ export class WhatsappAssistantService {
         ...(input.monthlyReplyLimit !== undefined
           ? { monthlyReplyLimit: input.monthlyReplyLimit }
           : {}),
+        ...(input.planLimits !== undefined ? { planLimits: input.planLimits } : {}),
         ...(input.maxOutputTokens !== undefined ? { maxOutputTokens: input.maxOutputTokens } : {}),
         ...(modelPrices ? { modelPrices: modelPrices as unknown as Prisma.InputJsonValue } : {}),
         ...(input.limitAlertsEnabled !== undefined
@@ -1051,16 +1056,19 @@ export class WhatsappAssistantService {
   }
 
   private async usage(tenantId: string): Promise<WhatsappAiUsageDto> {
-    const [platform, own, tenant, platformRow] = await Promise.all([
+    const [platform, own, limit] = await Promise.all([
       this.repliesThisMonth(tenantId, 'platform'),
       this.repliesThisMonth(tenantId, 'own'),
-      this.tenantAiSettings(tenantId),
-      this.platformRow(),
+      this.limits.forTenant(tenantId),
     ]);
+    if (!limit) throw new NotFoundException({ code: 'tenant_not_found', message: 'No encontrado' });
     return {
       platformRepliesThisMonth: platform,
       ownRepliesThisMonth: own,
-      limit: tenant.whatsappAiMonthlyLimit ?? platformRow.monthlyReplyLimit,
+      limit: limit.limit,
+      extra: limit.extra,
+      limitSource: limit.source,
+      pack: await this.limits.packFor(tenantId, limit),
     };
   }
 
@@ -1087,8 +1095,11 @@ export class WhatsappAssistantService {
    * mes, con la propia al final; pasado el límite, la del tenant si la tiene.
    */
   private async resolveAi(tenantId: string, conversationId: string): Promise<ResolvedAi> {
-    const tenant = await this.tenantAiSettings(tenantId);
-    const mode: WhatsappAiMode = tenant.whatsappAiMode === 'own' ? 'own' : 'platform';
+    const replyLimit = await this.limits.forTenant(tenantId);
+    if (!replyLimit) {
+      throw new NotFoundException({ code: 'tenant_not_found', message: 'No encontrado' });
+    }
+    const mode: WhatsappAiMode = replyLimit.mode;
     const ownConfig = await this.ownConfig(tenantId);
     const own: AiCandidate[] = ownConfig ? [{ config: ownConfig, source: 'own' }] : [];
     if (mode === 'own') {
@@ -1098,7 +1109,8 @@ export class WhatsappAssistantService {
     }
     const platformRow = await this.platformRow();
     const platform = this.platformCandidates(platformRow);
-    const limit = tenant.whatsappAiMonthlyLimit ?? platformRow.monthlyReplyLimit;
+    // Con sus paquetes: quien tiene el límite a 0 y un paquete, tiene el paquete.
+    const { limit } = replyLimit;
     if (platform.length === 0 || limit === 0) {
       return own.length
         ? { ok: true, candidates: own, limit: null }

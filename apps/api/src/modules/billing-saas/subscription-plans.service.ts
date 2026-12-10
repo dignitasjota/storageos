@@ -151,6 +151,10 @@ export class SubscriptionPlansService {
         ...(r.maxQuantity != null ? { maxQuantity: r.maxQuantity } : {}),
         ...(r.grantsUsers != null ? { grantsUsers: r.grantsUsers } : {}),
         ...(r.grantsAiQueries != null ? { grantsAiQueries: r.grantsAiQueries } : {}),
+        ...(r.grantsWhatsappReplies != null
+          ? { grantsWhatsappReplies: r.grantsWhatsappReplies }
+          : {}),
+        ...(r.grantsWebChatReplies != null ? { grantsWebChatReplies: r.grantsWebChatReplies } : {}),
       })),
     };
   }

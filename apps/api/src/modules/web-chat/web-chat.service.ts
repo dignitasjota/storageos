@@ -2043,6 +2043,8 @@ export class WebChatService {
       month: currentMonth().key,
       used: usage.webUsed,
       limit: usage.webLimit,
+      extra: usage.webExtra,
+      pack: usage.webPack,
       resetsOn: usage.resetsOn,
       ownKey: usage.mode === 'own',
       teamHours: (() => {

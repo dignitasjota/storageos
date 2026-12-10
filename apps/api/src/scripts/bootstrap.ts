@@ -131,6 +131,8 @@ async function main(): Promise<void> {
           priceMonthly: a.priceMonthly,
           feature: a.feature,
           grantsAiQueries: a.grantsAiQueries ?? null,
+          grantsWhatsappReplies: a.grantsWhatsappReplies ?? null,
+          grantsWebChatReplies: a.grantsWebChatReplies ?? null,
           grantsUsers: a.grantsUsers ?? null,
           planSlugs: a.planSlugs ?? [],
           maxQuantity: a.maxQuantity ?? null,

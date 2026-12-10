@@ -91,6 +91,7 @@ export class WhatsappAiAdminController {
         model: result.model,
         baseUrl: result.baseUrl,
         monthlyReplyLimit: result.monthlyReplyLimit,
+        ...(body.planLimits !== undefined ? { planLimits: result.planLimits } : {}),
         keyChanged: body.apiKey !== undefined,
         ...(body.removeKey ? { keyRemoved: true } : {}),
         ...(body.backup

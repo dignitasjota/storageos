@@ -19,6 +19,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useAdminSubscriptionPlans } from '@/lib/admin/hooks';
 import { useUpdateAdminWhatsappAi } from '@/lib/admin/whatsapp-ai-hooks';
 import { ApiError } from '@/lib/auth/api';
 import { formatDateTime } from '@/lib/format';
@@ -34,6 +35,7 @@ export function SettingsPanel({
   return (
     <div className="space-y-4">
       <PrimaryCard data={data} canEdit={canEdit} />
+      <PlanLimitsCard data={data} canEdit={canEdit} />
       <BackupCard data={data} canEdit={canEdit} />
       <OptionsCard data={data} canEdit={canEdit} />
     </div>
@@ -139,8 +141,9 @@ function PrimaryCard({ data, canEdit }: { data: PlatformWhatsappAiDto; canEdit: 
             className="w-40 text-base sm:text-sm"
           />
           <p className="text-xs text-muted-foreground">
-            Se puede cambiar por tenant en la pestaña «Negocios». Vacío = sin tope; 0 = bloqueado
-            (solo responden quienes tengan su propia clave).
+            Se puede cambiar por plan (más abajo) y por tenant en la pestaña «Negocios». Vacío = sin
+            tope; 0 = bloqueado (solo responden quienes tengan su propia clave o hayan comprado un
+            paquete de respuestas).
           </p>
           {!parsedLimit.ok && (
             <p className="text-xs text-destructive">Escribe un número entero entre 0 y 100000.</p>
@@ -158,6 +161,86 @@ function PrimaryCard({ data, canEdit }: { data: PlatformWhatsappAiDto; canEdit: 
           Guardar
         </Button>
         <TestBox idPrefix="wa-ai" draft={draft} target="primary" disabled={!canEdit} />
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Respuestas al mes por plan (como las consultas por plan del Asistente IA). */
+function PlanLimitsCard({ data, canEdit }: { data: PlatformWhatsappAiDto; canEdit: boolean }) {
+  const ask = useConfirm();
+  const { save, saving } = useSave();
+  const plans = useAdminSubscriptionPlans();
+  const saved = Object.fromEntries(Object.entries(data.planLimits).map(([k, v]) => [k, String(v)]));
+  const [draft, setDraft] = useState<Record<string, string> | null>(null);
+  const values = draft ?? saved;
+  const rows = plans.data ?? [];
+  const parsed = rows.map((p) => ({
+    plan: p,
+    result: parseAiLimitInput(values[p.slug] ?? '', 100_000),
+  }));
+  const invalid = parsed.some((r) => !r.result.ok);
+
+  async function submit() {
+    if (invalid) return;
+    const planLimits: Record<string, number> = {};
+    const blocked: string[] = [];
+    for (const { plan, result } of parsed) {
+      if (!result.ok || result.value === null) continue;
+      planLimits[plan.slug] = result.value;
+      if (result.value === 0 && data.planLimits[plan.slug] !== 0) blocked.push(plan.name);
+    }
+    if (blocked.length > 0) {
+      const ok = await ask({
+        title: `¿Bloquear la IA de TrasterOS en ${blocked.join(', ')}?`,
+        description:
+          'Con 0 respuestas al mes, los negocios de ese plan solo responderán con su propia clave o con lo que compren en paquetes de respuestas. Para usar el límite general, deja el campo vacío.',
+        confirmLabel: 'Guardar con 0',
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    if (await save({ planLimits }, 'Límites por plan guardados.')) setDraft(null);
+  }
+
+  if (rows.length === 0) return null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Respuestas al mes por plan</CardTitle>
+        <CardDescription>
+          Vacío = el general. 0 = bloqueado. El límite propio de un negocio manda sobre el de su
+          plan, y los paquetes de respuestas que contrate se suman a cualquiera de ellos.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="grid gap-3 sm:grid-cols-3">
+          {parsed.map(({ plan, result }) => (
+            <div key={plan.slug} className="space-y-1">
+              <Label htmlFor={`wa-plan-${plan.slug}`} className="text-xs">
+                {plan.name}
+              </Label>
+              <Input
+                id={`wa-plan-${plan.slug}`}
+                inputMode="numeric"
+                value={values[plan.slug] ?? ''}
+                placeholder="El general"
+                aria-invalid={!result.ok}
+                onChange={(e) => setDraft({ ...values, [plan.slug]: e.target.value })}
+                className="text-base sm:text-sm"
+              />
+            </div>
+          ))}
+        </div>
+        {invalid && (
+          <p className="text-xs text-destructive">Escribe números enteros entre 0 y 100000.</p>
+        )}
+        <Button
+          onClick={() => void submit()}
+          disabled={saving || !canEdit || invalid || draft === null}
+        >
+          Guardar límites por plan
+        </Button>
       </CardContent>
     </Card>
   );

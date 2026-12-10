@@ -1623,6 +1623,10 @@ export interface SaasAddonDto {
   grantsUsers: number | null;
   /** Consultas al mes del asistente IA que añade (por unidad). */
   grantsAiQueries: number | null;
+  /** Respuestas al mes de la IA de WhatsApp que añade (por unidad). */
+  grantsWhatsappReplies: number | null;
+  /** Respuestas al mes del chat con IA de la web que añade (por unidad). */
+  grantsWebChatReplies: number | null;
   isActive: boolean;
   /** Price recurrente de Stripe mapeado (null = aún sin sincronizar). */
   stripePriceId: string | null;

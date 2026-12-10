@@ -9296,6 +9296,9 @@ model SubscriptionAddon {
   grantsUsers      Int?     @map("grants_users")
   /// Consultas al mes del asistente IA que añade (por unidad).
   grantsAiQueries  Int?     @map("grants_ai_queries")
+  /// Respuestas al mes que añade a la IA de WhatsApp y al chat con IA de la web (por unidad).
+  grantsWhatsappReplies Int? @map("grants_whatsapp_replies")
+  grantsWebChatReplies  Int? @map("grants_web_chat_replies")
   /// Mapeo a Stripe (se autocrea al pasar el add-on a modo Stripe; null = sin Price).
   stripePriceId    String?  @map("stripe_price_id")
   stripeProductId  String?  @map("stripe_product_id")
@@ -9765,6 +9768,8 @@ model PlatformWhatsappAiSettings {
   apiKeyEncrypted   String?  @map("api_key_encrypted")
   /// Respuestas al mes por tenant: 0 = bloqueado, null = sin tope.
   monthlyReplyLimit Int?     @default(300) @map("monthly_reply_limit")
+  /// Respuestas al mes por plan: { "<slug>": n }; el general para los que no estén.
+  planLimits        Json?    @map("plan_limits")
   /// Última respuesta correcta y último fallo del proveedor.
   lastOkAt          DateTime? @map("last_ok_at") @db.Timestamptz(6)
   lastErrorAt       DateTime? @map("last_error_at") @db.Timestamptz(6)

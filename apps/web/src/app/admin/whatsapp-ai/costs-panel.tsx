@@ -26,7 +26,7 @@ export function CostsPanel() {
   }
   const d = costs.data;
   if (!d) return <AdminError onRetry={() => void costs.refetch()} />;
-  const { addon } = d;
+  const { addon, packs } = d;
 
   return (
     <div className="space-y-4">
@@ -82,8 +82,8 @@ export function CostsPanel() {
         <CardHeader className="pb-2">
           <CardTitle className="text-base">Margen del extra de WhatsApp</CardTitle>
           <CardDescription>
-            Sin IVA. Cuenta a quien paga el extra aparte; los negocios que lo tienen incluido en su
-            plan o de cortesía suman coste pero no ingresos aquí.
+            Sin IVA. Cuenta a quien paga aparte el extra o un paquete de respuestas; los negocios
+            que lo tienen incluido en su plan o de cortesía suman coste pero no ingresos aquí.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -95,7 +95,9 @@ export function CostsPanel() {
             <Stat
               label="Ingresos al mes"
               value={money(addon.revenueEur)}
-              hint={`${count(addon.paying)} ${addon.paying === 1 ? 'negocio lo paga' : 'negocios lo pagan'}`}
+              hint={`${count(addon.paying)} ${addon.paying === 1 ? 'negocio paga' : 'negocios pagan'}${
+                packs.revenueEur > 0 ? ` · ${money(packs.revenueEur)} de paquetes` : ''
+              }`}
             />
             <Stat
               label="Margen previsto del mes"
@@ -109,6 +111,31 @@ export function CostsPanel() {
                 addon.fullLimitCostEur === null
                   ? 'Hace falta un límite y alguna respuesta'
                   : 'de coste, con el límite general'
+              }
+            />
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Stat
+              label="Paquete de respuestas"
+              value={packs.priceEur === null ? '—' : money(packs.priceEur)}
+              hint={
+                packs.replies === null
+                  ? 'No hay ninguno activo en Extras'
+                  : `al mes por ${count(packs.replies)} respuestas más`
+              }
+            />
+            <Stat
+              label="Paquetes contratados"
+              value={count(packs.units)}
+              hint={`${count(packs.paying)} ${packs.paying === 1 ? 'negocio' : 'negocios'} · ${money(packs.revenueEur)} al mes`}
+            />
+            <Stat
+              label="Gastar un paquete entero"
+              value={packs.fullUseCostEur === null ? '—' : money(packs.fullUseCostEur)}
+              hint={
+                packs.fullUseCostEur === null || packs.priceEur === null
+                  ? 'Hace falta un paquete y alguna respuesta'
+                  : `de coste: deja ${money(packs.priceEur - packs.fullUseCostEur)}`
               }
             />
           </div>
