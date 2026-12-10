@@ -16,6 +16,7 @@ export * from './leads';
 export * from './leads-insights';
 export * from './profitability';
 export * from './platform-blog';
+export * from './contact-spam';
 export * from './success-stories';
 export * from './success-story-metrics';
 export * from './support';

@@ -489,6 +489,7 @@ export class PlatformBlogService {
       this.admin.platformContactMessage.findMany({
         where: {
           createdAt: { gte: since },
+          spamReason: null,
           OR: [{ utmCampaign: { in: campaigns } }, { landingPath: { startsWith: '/blog/' } }],
         },
         select: { utmCampaign: true, landingPath: true },

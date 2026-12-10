@@ -9475,6 +9475,8 @@ model PlatformContactMessage {
   landingPath  String?   @map("landing_path")
   /// Marcó «quiero recibir novedades y ofertas» en el formulario.
   marketingConsentAt DateTime? @map("marketing_consent_at") @db.Timestamptz(6)
+  /// Motivo por el que se apartó como spam (null = no lo es).
+  spamReason String?   @map("spam_reason")
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   assignedTo SuperAdmin? @relation("ContactMessageAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)

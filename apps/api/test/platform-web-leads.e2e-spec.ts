@@ -135,12 +135,12 @@ describe('Web de TrasterOS: demo, calculadora, testimonios y blog (e2e)', () => 
       other: 400,
       investment: 60000,
     };
-    const send = () =>
+    const send = (name = '[Reclama-tu-reembolso](//sitio-malo.example/x)') =>
       http()
         .post('/platform-contact')
         .send({
           kind: 'calculator',
-          name: '[Reclama-tu-reembolso](https://sitio-malo.example/x)',
+          name,
           email,
           calculator,
           acceptPrivacy: true,
@@ -154,6 +154,12 @@ describe('Web de TrasterOS: demo, calculadora, testimonios y blog (e2e)', () => 
     // La solicitud se guarda siempre; a esa dirección no salen más de 3 informes por hora.
     for (let i = 0; i < 4; i++) await send();
     expect(await db.platformContactMessage.count({ where: { email } })).toBe(5);
+    expect(await db.platformEmailLog.count({ where: { recipient: email } })).toBe(3);
+    // Con una dirección web en el nombre se aparta como spam y no sale nada.
+    await send('[Reclama-tu-reembolso](https://sitio-malo.example/x)');
+    expect(
+      await db.platformContactMessage.count({ where: { email, spamReason: { not: null } } }),
+    ).toBe(1);
     expect(await db.platformEmailLog.count({ where: { recipient: email } })).toBe(3);
   });
 

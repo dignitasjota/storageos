@@ -1167,6 +1167,8 @@ export const SubmitPlatformContactSchema = z
     acceptPrivacy: z.literal(true),
     /** Trampa para bots: un humano no la rellena. */
     hp: z.string().max(200).optional(),
+    /** Sello que la web pide al cargar el formulario (antispam). */
+    formToken: z.string().max(200).optional(),
     /** De dónde vino la visita (lo guarda el navegador). */
     utmSource: z.string().trim().max(120).optional(),
     utmMedium: z.string().trim().max(120).optional(),

@@ -1497,6 +1497,8 @@ export interface PlatformContactMessageDto {
   repliedAt: string | null;
   replySubject: string | null;
   replyBody: string | null;
+  /** Por qué se apartó como spam; `null` si no lo es. */
+  spamReason: string | null;
   createdAt: string;
 }
 

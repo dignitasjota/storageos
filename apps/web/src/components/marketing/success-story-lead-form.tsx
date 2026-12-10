@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { useContactFormToken } from '@/lib/marketing/form-token';
 import { trackConversion } from '@/lib/marketing/track';
 import { salesCodeFields } from '@/lib/sales-code';
 
@@ -42,6 +43,7 @@ export function SuccessStoryLeadForm({
   });
   const [status, setStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
   const [error, setError] = useState<string | null>(null);
+  const formToken = useContactFormToken();
   const set = (k: keyof typeof form, v: string | boolean) => setForm((f) => ({ ...f, [k]: v }));
   const id = (field: string) => `success-story-lead-${field}`;
 
@@ -73,6 +75,7 @@ export function SuccessStoryLeadForm({
           ...(form.message.trim() ? { message: form.message.trim() } : {}),
           ...platformTrafficFields(),
           ...salesCodeFields(),
+          ...formToken(),
         }),
       });
       if (res.ok) {

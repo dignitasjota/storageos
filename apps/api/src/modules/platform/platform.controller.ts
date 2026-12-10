@@ -14,6 +14,7 @@ import {
   Query,
   Req,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import {
   LegalSlugEnum,
@@ -56,6 +57,7 @@ import { CurrentSuperAdmin } from '../admin/current-super-admin.decorator';
 import { RequireSuperadmin } from '../admin/require-superadmin.decorator';
 
 import { PlatformService } from './platform.service';
+import { RevalidatePlatformWebInterceptor } from './revalidate-web.interceptor';
 
 import type { Request } from 'express';
 
@@ -285,6 +287,7 @@ export class PlatformAdminController {
 
   @RequireSuperadmin()
   @AdminAudit('admin.platform.founder_offer_updated')
+  @UseInterceptors(RevalidatePlatformWebInterceptor)
   @Put('founder-offer')
   updateFounderOffer(@Body() body: UpdateFounderOfferDto): Promise<PlatformFounderOfferDto> {
     return this.service.updateFounderOffer(body);
@@ -304,6 +307,7 @@ export class PlatformAdminController {
 
   @RequireSuperadmin()
   @AdminAudit('admin.platform.website_seo_updated')
+  @UseInterceptors(RevalidatePlatformWebInterceptor)
   @Put('website/seo')
   updateSeo(@Body() body: UpdateSeoDto): Promise<PlatformWebsiteDto> {
     return this.service.updateSeo(body);
@@ -326,6 +330,7 @@ export class PlatformAdminController {
 
   @RequireSuperadmin()
   @AdminAudit('admin.platform.website_og_image_updated')
+  @UseInterceptors(RevalidatePlatformWebInterceptor)
   @Put('website/og-image')
   setOgImage(@Body() body: SetLogoDto): Promise<PlatformWebsiteDto> {
     return this.service.setOgImage(body.key);
@@ -333,6 +338,7 @@ export class PlatformAdminController {
 
   @RequireSuperadmin()
   @AdminAudit('admin.platform.website_footer_updated')
+  @UseInterceptors(RevalidatePlatformWebInterceptor)
   @Put('website/footer')
   updateFooter(@Body() body: UpdateFooterDto): Promise<PlatformWebsiteDto> {
     return this.service.updateFooter(body);
@@ -340,6 +346,7 @@ export class PlatformAdminController {
 
   @RequireSuperadmin()
   @AdminAudit('admin.platform.website_home_updated')
+  @UseInterceptors(RevalidatePlatformWebInterceptor)
   @Put('website/home')
   updateHome(@Body() body: UpdateHomeDto): Promise<PlatformWebsiteDto> {
     return this.service.updateHome(body);
@@ -347,6 +354,7 @@ export class PlatformAdminController {
 
   @RequireSuperadmin()
   @AdminAudit('admin.platform.website_logo_updated')
+  @UseInterceptors(RevalidatePlatformWebInterceptor)
   @Put('website/logo')
   setLogo(@Body() body: SetLogoDto): Promise<PlatformWebsiteDto> {
     return this.service.setLogo(body.key);
