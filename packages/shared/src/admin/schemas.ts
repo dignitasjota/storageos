@@ -1620,6 +1620,10 @@ export type UpdatePlatformSendersInput = z.infer<typeof UpdatePlatformSendersSch
 
 export const SendTestEmailSchema = z.object({
   to: z.string().trim().email(),
+  /** Remitente con el que sale (`default` = el común). Sin él, el de los correos de cuenta. */
+  sender: z.enum(['default', ...PLATFORM_SENDER_CATEGORIES]).optional(),
+  /** Solo por este proveedor, sin respaldo. Sin él, como un correo normal. */
+  provider: z.enum(['brevo', 'resend']).optional(),
 });
 export type SendTestEmailInput = z.infer<typeof SendTestEmailSchema>;
 

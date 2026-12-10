@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { suggestEmailFix } from '@storageos/shared';
+import { emailProviderLabel, suggestEmailFix } from '@storageos/shared';
 
 import { emailEquals, literalStartsWith } from '../../common/insensitive-match';
 import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
@@ -10,6 +10,7 @@ import { PlatformEmailLogService } from '../email/platform-email-log.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
 import { SOFT_BOUNCE_PREFIX, messageIdVariants, type DeliveryEvent } from './email-events.parse';
+import { EmailRejectionRetryService } from './email-rejection-retry.service';
 
 /** Un aviso igual al super admin, como mucho cada 24 h. */
 const SUPER_ADMIN_DEDUP_MS = 24 * 60 * 60 * 1000;
@@ -27,6 +28,9 @@ const SUPER_ADMIN_DEDUP_MS = 24 * 60 * 60 * 1000;
  *   corregida si parece mal escrita (`@gmial.com`);
  * - error del proveedor → `failed` + motivo;
  *   en ambos casos se avisa al equipo del tenant (notificación in-app).
+ * - Rechazo por un problema del proveedor o del remitente → se reenvía una vez
+ *   por el otro proveedor (`EmailRejectionRetryService`); si ese reenvío
+ *   también falla, entonces se avisa.
  * - Rechazos de correos que no están en Comunicaciones (los de la plataforma,
  *   los de acceso al portal…) → aviso al super admin (deduplicado por motivo).
  * - Lista de supresión: un rebote permanente (o dirección inválida/bloqueada)
@@ -43,6 +47,7 @@ export class EmailEventsService {
     private readonly notifications: NotificationsService,
     private readonly suppressions: EmailSuppressionsService,
     private readonly platformLog: PlatformEmailLogService,
+    private readonly retry: EmailRejectionRetryService,
   ) {}
 
   /**
@@ -128,9 +133,10 @@ export class EmailEventsService {
       // Correo de la plataforma (verificación, facturas de la suscripción…):
       // se actualiza su historial.
       const platform = await this.platformLog.applyDelivery(messageIdVariants(e.messageId), e);
+      const retriedBy = platform ? await this.retry.retryPlatformEmail(e) : null;
       // Un rebote temporal se reintenta: el super admin solo se entera de los definitivos.
       if (e.outcome !== 'delivered' && e.outcome !== 'soft_bounced') {
-        await this.notifySuperAdmin(e, platform);
+        await this.notifySuperAdmin(e, platform, retriedBy);
       }
       return platform;
     }
@@ -149,6 +155,14 @@ export class EmailEventsService {
           errorMessage: null,
         },
       });
+      return true;
+    }
+
+    // Fallo del proveedor: sale por el otro y de momento no se molesta al
+    // negocio (el super admin sí se entera: hay algo que arreglar).
+    const retriedBy = await this.retry.retryCommunication(e, comm);
+    if (retriedBy) {
+      await this.notifySuperAdmin(e, false, retriedBy);
       return true;
     }
 
@@ -348,9 +362,18 @@ export class EmailEventsService {
     });
   }
 
-  private async notifySuperAdmin(e: DeliveryEvent, inPlatformLog = false): Promise<void> {
+  private async notifySuperAdmin(
+    e: DeliveryEvent,
+    inPlatformLog = false,
+    retriedBy: string | null = null,
+  ): Promise<void> {
     const provider = e.provider === 'brevo' ? 'Brevo' : 'Resend';
-    const body = e.reason ?? 'Sin motivo indicado';
+    const body = [
+      e.reason ?? 'Sin motivo indicado',
+      retriedBy ? `Se ha reenviado por ${emailProviderLabel(retriedBy)}.` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
     const recent = await this.admin.superAdminNotification.findFirst({
       where: {
         type: 'email.provider_rejected',

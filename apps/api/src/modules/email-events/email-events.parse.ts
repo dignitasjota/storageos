@@ -165,6 +165,26 @@ export function parseResendEvent(body: unknown): DeliveryEvent[] {
   ];
 }
 
+/** El problema es de quien envía: remitente, dominio, cupo, cuenta o clave. */
+const PROVIDER_FAULT =
+  /sender|domain.{0,60}(not |un)(verified|authenticated|valid)|(not |un)(verified|authenticated).{0,40}domain|authenticate your domain|unauthori[sz]ed|api[ _-]?key|quota|(daily|monthly|sending|rate).{0,12}limit|limit.{0,20}(reached|exceeded)|credits?\b|account.{0,30}(suspended|disabled|blocked|not activated)/i;
+
+/** El problema es del destinatario: reenviarlo por otro lado no lo arregla. */
+const RECIPIENT_FAULT =
+  /recipient|mailbox|user unknown|no such user|invalid (e-?mail|address)|(e-?mail |)address.{0,30}(not found|does not exist|invalid)|spam|complain|unsubscrib|suppress|blacklist|blocklist/i;
+
+/**
+ * ¿Rechazó el proveedor el correo por un problema suyo o del remitente (y por
+ * otro proveedor sí saldría)? Solo los avisos de error (`email.failed`,
+ * `error`): nunca un rebote del destinatario ni una queja.
+ */
+export function isProviderRejection(e: Pick<DeliveryEvent, 'outcome' | 'reason'>): boolean {
+  if (e.outcome !== 'failed' || !e.reason) return false;
+  // Sin nuestro encabezado («Rechazado por el proveedor: »).
+  const detail = e.reason.replace(/^Rechazado por el proveedor:?\s*/, '');
+  return PROVIDER_FAULT.test(detail) && !RECIPIENT_FAULT.test(detail);
+}
+
 /** Variantes del id con y sin `<…>` (Brevo los usa con ángulos). */
 export function messageIdVariants(id: string): string[] {
   const bare = id.replace(/^<|>$/g, '');

@@ -4668,6 +4668,10 @@ model Communication {
   provider                 String? // "resend", "mailpit", "whatsapp_stub"
   /// Salió por el proveedor de respaldo porque el principal falló.
   viaFallback              Boolean                @default(false) @map("via_fallback")
+  /// Ya se reenvió por el otro proveedor tras un rechazo: no se repite.
+  autoRetriedAt            DateTime?              @map("auto_retried_at") @db.Timestamptz(6)
+  /// Proveedor por el que debe salir ese reenvío.
+  retryProvider            String?                @map("retry_provider")
   /// Origen del envio: nombre legible. e.g. "dunning.email_reminder", "auth.invitation".
   source                   String?
   /// Datos sensibles del envío (p. ej. el PIN de acceso), cifrados. El cuerpo
@@ -7742,6 +7746,8 @@ model PlatformEmailLog {
   providerMessageId String?   @map("provider_message_id")
   /// Salió por el proveedor de respaldo porque el principal falló.
   viaFallback       Boolean   @default(false) @map("via_fallback")
+  /// Reenviado solo por el otro proveedor (o es ese reenvío): no se repite.
+  autoRetriedAt     DateTime? @map("auto_retried_at") @db.Timestamptz(6)
   errorMessage      String?   @map("error_message")
   deliveredAt       DateTime? @map("delivered_at") @db.Timestamptz(6)
   /// El destinatario lo marcó como spam (queja del proveedor).

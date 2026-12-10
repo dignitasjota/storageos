@@ -2695,6 +2695,19 @@ export interface TestEmailResultDto {
   viaFallback: boolean;
   /** Dirección con la que ha salido. */
   from: string;
+  /** Fila de «Correos enviados», para seguir su entrega. */
+  logId: string | null;
+}
+
+/** Qué ha pasado con un correo de prueba. */
+export interface TestEmailStatusDto {
+  /** sent = aceptado por el proveedor, aún sin aviso de entrega. */
+  status: 'sent' | 'delivered' | 'bounced' | 'failed' | 'suppressed';
+  provider: string | null;
+  error: string | null;
+  deliveredAt: string | null;
+  /** El proveedor tiene configurado el aviso de entrega (sin él nunca saldrá «Entregado»). */
+  deliveryEventsConfigured: boolean;
 }
 
 /** Dominio de la cuenta Brevo de la plataforma que ya no usa ningún tenant. */

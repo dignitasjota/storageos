@@ -165,6 +165,8 @@ import type {
   UpdatePlatformEmailSettingsInput,
   UpdatePlatformSendersInput,
   TestEmailResultDto,
+  TestEmailStatusDto,
+  SendTestEmailInput,
   PlatformDomainStatusDto,
   PlatformSendersDto,
   UnusedBrevoDomainDto,
@@ -2321,11 +2323,27 @@ export function useRemoveEmailSuppression() {
 
 export function useSendTestEmail() {
   return useMutation({
-    mutationFn: (to: string) =>
+    mutationFn: (input: SendTestEmailInput) =>
       adminApiFetch<TestEmailResultDto>('/admin/email-settings/test', {
         method: 'POST',
-        json: { to },
+        json: input,
       }),
+  });
+}
+
+/** Sigue un correo de prueba hasta que el proveedor dice qué ha pasado. */
+export function useTestEmailStatus(logId: string | null, polling: boolean) {
+  return useQuery({
+    queryKey: ['admin', 'email-settings', 'test', logId],
+    queryFn: () => adminApiFetch<TestEmailStatusDto>(`/admin/email-settings/test/${logId}`),
+    enabled: !!logId,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (!polling || (data && (data.status !== 'sent' || !data.deliveryEventsConfigured))) {
+        return false;
+      }
+      return 3000;
+    },
   });
 }
 
