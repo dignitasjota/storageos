@@ -9,14 +9,19 @@ import {
   type CreatePlatformBlogPostInput,
   type PlatformBlogPostDto,
   type PlatformBlogPostListItemDto,
+  type PlatformBlogPostSearchDto,
   type PlatformBlogPostStatsDto,
+  type PlatformBlogSearchStatsDto,
 } from '@storageos/shared';
-import { Eye, ExternalLink, ImagePlus, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Eye, ExternalLink, History, ImagePlus, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { PlatformBlogExtraTools, PlatformInsertTargetDialog } from './platform-blog-editor-tools';
+import { PlatformBlogPublishCheck } from './platform-blog-publish-check';
 import { PlatformBlogSettingsCard } from './platform-blog-settings-card';
+import { PlatformBlogVersionsDialog } from './platform-blog-versions-dialog';
 
 import {
   BlogPublishFields,
@@ -47,6 +52,7 @@ import {
   useAdminPlatformBlogPosts,
   useDeletePlatformBlogPost,
   usePlatformBlogPreviewLink,
+  usePlatformBlogSearchStats,
   usePlatformBlogSettings,
   usePlatformBlogStats,
   useRemovePlatformBlogCover,
@@ -63,7 +69,7 @@ import {
   type BlogDraftFields,
   type BlogEditorDraft,
 } from '@/lib/blog/editor-draft';
-import { formatDate } from '@/lib/format';
+import { formatDate, formatNumber } from '@/lib/format';
 import {
   formatZonedDateTime,
   isoToZonedDateTime,
@@ -169,6 +175,8 @@ export default function AdminPlatformBlogPage() {
   const [statsDays, setStatsDays] = useState<30 | 90>(30);
   const stats = usePlatformBlogStats(statsDays);
   const statsBy = new Map((stats.data?.posts ?? []).map((st) => [st.postId, st]));
+  const search = usePlatformBlogSearchStats(statsDays);
+  const searchBy = new Map((search.data?.posts ?? []).map((st) => [st.postId, st]));
   const [opening, setOpening] = useState<string | null>(null);
 
   /** La lista no trae el texto: al abrir se pide la entrada tal como está ahora. */
@@ -249,6 +257,8 @@ export default function AdminPlatformBlogPage() {
         </span>
       </div>
 
+      <SearchSummary data={search.data} failed={search.isError} />
+
       {posts.isError && (
         <p role="alert" className="text-sm text-destructive">
           No se ha podido actualizar la lista.{' '}
@@ -289,6 +299,9 @@ export default function AdminPlatformBlogPage() {
                     {p.categories.length > 0 ? ` · ${p.categories.join(', ')}` : ''}
                   </p>
                   {p.isPublished && <PostStats stats={statsBy.get(p.id) ?? null} />}
+                  {p.isPublished && search.data?.status === 'ok' && (
+                    <PostSearch data={searchBy.get(p.id) ?? null} />
+                  )}
                 </div>
                 <div className="flex shrink-0 gap-1">
                   {!p.isPublished && (
@@ -374,6 +387,73 @@ function PostStats({ stats }: { stats: PlatformBlogPostStatsDto | null }) {
   );
 }
 
+/** De cuándo son las cifras de Google, o por qué no hay. */
+function SearchSummary({
+  data,
+  failed,
+}: {
+  data: PlatformBlogSearchStatsDto | undefined;
+  failed: boolean;
+}) {
+  if (failed) {
+    return (
+      <p className="text-xs text-muted-foreground">No se han podido cargar las cifras de Google.</p>
+    );
+  }
+  if (!data) return null;
+  return (
+    <p className="text-xs text-muted-foreground">
+      {data.status === 'ok' && data.from && data.to ? (
+        `Google: datos de Search Console del ${formatDate(data.from)} al ${formatDate(data.to)}.`
+      ) : (
+        <>
+          {data.status === 'no_project'
+            ? 'Sin cifras de Google: trasteros.pro no está conectado a Search Console. '
+            : 'Sin cifras de Google todavía: Search Console aún no ha descargado datos. '}
+          <Link className="underline" href="/admin/seo">
+            Ver en SEO → Proyectos
+          </Link>
+        </>
+      )}
+    </p>
+  );
+}
+
+/** Clics, apariciones, posición y búsquedas de una entrada en Google. */
+function PostSearch({ data }: { data: PlatformBlogPostSearchDto | null }) {
+  if (!data) {
+    return (
+      <p className="mt-1 text-xs text-muted-foreground">Google: no ha salido en este periodo.</p>
+    );
+  }
+  const position = data.position === null ? '—' : formatNumber(data.position, 1);
+  return (
+    <div className="mt-1 text-xs text-muted-foreground">
+      <p>
+        Google: <span className="font-medium text-foreground">{formatNumber(data.clicks, 0)}</span>{' '}
+        {data.clicks === 1 ? 'clic' : 'clics'} ·{' '}
+        <span className="font-medium text-foreground">{formatNumber(data.impressions, 0)}</span>{' '}
+        {data.impressions === 1 ? 'aparición' : 'apariciones'} · posición media{' '}
+        <span className="font-medium text-foreground">{position}</span>
+      </p>
+      {data.queries.length > 0 && (
+        <details>
+          <summary className="cursor-pointer">Con qué búsquedas</summary>
+          <ul className="mt-1 space-y-0.5">
+            {data.queries.map((q) => (
+              <li key={q.query} className="break-words">
+                «{q.query}»: {formatNumber(q.clicks, 0)} {q.clicks === 1 ? 'clic' : 'clics'},{' '}
+                {formatNumber(q.impressions, 0)} apariciones, posición{' '}
+                {q.position === null ? '—' : formatNumber(q.position, 1)}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
 /** Lo que se copia en el navegador de una entrada (sin la hora). */
 function draftFieldsOf(f: FormState, contentMarkdown: string): BlogDraftFields {
   return {
@@ -412,6 +492,7 @@ function PostDialog({
   const [current, setCurrent] = useState<PlatformBlogPostDto | null>(post);
   const [uploading, setUploading] = useState(0);
   const webPreview = usePreview();
+  const [history, setHistory] = useState(false);
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) =>
     setForm((f) => ({ ...f, [k]: v }));
   const categoryList = parseBlogCategoriesText(form.categoriesText);
@@ -821,6 +902,18 @@ function PostDialog({
               )}
             </div>
 
+            <PlatformBlogPublishCheck
+              input={{
+                title: form.title,
+                excerpt: form.excerpt,
+                contentMarkdown,
+                seoTitle: form.seoTitle,
+                seoDescription: form.seoDescription,
+                hasCover: Boolean(current?.coverImageUrl),
+                coverImageAlt: form.coverImageAlt,
+              }}
+            />
+
             <BlogPublishFields
               mode={form.mode}
               onMode={(m) => set('mode', m)}
@@ -869,18 +962,24 @@ function PostDialog({
           </div>
         </div>
         <DialogFooter className="gap-2 sm:justify-between">
-          {current && !current.isPublished ? (
-            <Button
-              variant="outline"
-              disabled={webPreview.pending}
-              onClick={() => void webPreview.open(current.id)}
-            >
-              <Eye className="mr-2 size-4" />
-              Vista previa en la web
-            </Button>
-          ) : (
-            <span />
-          )}
+          <div className="flex flex-wrap gap-2">
+            {current && !current.isPublished && (
+              <Button
+                variant="outline"
+                disabled={webPreview.pending}
+                onClick={() => void webPreview.open(current.id)}
+              >
+                <Eye className="mr-2 size-4" />
+                Vista previa en la web
+              </Button>
+            )}
+            {current && (
+              <Button variant="outline" onClick={() => setHistory(true)}>
+                <History className="mr-2 size-4" />
+                Historial
+              </Button>
+            )}
+          </div>
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => void requestClose()}>
               Cerrar
@@ -896,6 +995,21 @@ function PostDialog({
             </Button>
           </div>
         </DialogFooter>
+        {history && current && (
+          <PlatformBlogVersionsDialog
+            post={current}
+            canEdit={canEdit}
+            dirty={dirty}
+            onRestored={(restored) => {
+              clearBlogDraft(draftKey);
+              setCurrent(restored);
+              const next = toForm(restored);
+              setForm(next);
+              setContentMarkdown(next.contentMarkdown);
+            }}
+            onClose={() => setHistory(false)}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );

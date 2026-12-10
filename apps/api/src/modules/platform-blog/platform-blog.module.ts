@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 
 import { AdminGuard } from '../admin/admin.guard';
 
+import { PlatformBlogSearchService } from './platform-blog-search.service';
 import {
   PlatformBlogAdminController,
   PlatformBlogPublicController,
@@ -13,7 +14,7 @@ import { PlatformBlogService } from './platform-blog.service';
 @Module({
   imports: [JwtModule.register({})],
   controllers: [PlatformBlogPublicController, PlatformBlogAdminController],
-  providers: [PlatformBlogService, AdminGuard],
+  providers: [PlatformBlogService, PlatformBlogSearchService, AdminGuard],
   // El asistente de SEO crea entradas en borrador desde un brief.
   exports: [PlatformBlogService],
 })

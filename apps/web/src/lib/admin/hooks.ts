@@ -22,6 +22,10 @@ import type {
   PlatformBlogPreviewDto,
   PlatformBlogSettings,
   PlatformBlogStatsDto,
+  PlatformBlogLinkTargetsDto,
+  PlatformBlogSearchStatsDto,
+  PlatformBlogVersionDto,
+  PlatformBlogVersionSummaryDto,
   BlogImageDto,
   CreateTodaySnoozeInput,
   TodayBatchInput,
@@ -4113,6 +4117,54 @@ export function usePlatformBlogStats(days: 30 | 90) {
   return useQuery({
     queryKey: [...PLATFORM_BLOG_KEY, 'stats', days] as const,
     queryFn: () => adminApiFetch<PlatformBlogStatsDto>(`/admin/platform/blog/stats?days=${days}`),
+  });
+}
+
+/** Lo que dice Google de cada entrada (datos de Search Console ya descargados). */
+export function usePlatformBlogSearchStats(days: 30 | 90) {
+  return useQuery({
+    queryKey: [...PLATFORM_BLOG_KEY, 'search-stats', days] as const,
+    queryFn: () =>
+      adminApiFetch<PlatformBlogSearchStatsDto>(`/admin/platform/blog/search-stats?days=${days}`),
+  });
+}
+
+/** Direcciones de entradas y casos, para avisar de enlaces rotos al escribir. */
+export function usePlatformBlogLinkTargets() {
+  return useQuery({
+    queryKey: [...PLATFORM_BLOG_KEY, 'link-targets'] as const,
+    queryFn: () => adminApiFetch<PlatformBlogLinkTargetsDto>('/admin/platform/blog/link-targets'),
+  });
+}
+
+export function usePlatformBlogVersions(postId: string) {
+  return useQuery({
+    queryKey: [...PLATFORM_BLOG_KEY, 'versions', postId] as const,
+    queryFn: () =>
+      adminApiFetch<PlatformBlogVersionSummaryDto[]>(`/admin/platform/blog/${postId}/versions`),
+    // Cada guardado añade una: al abrir se pide de nuevo.
+    staleTime: 0,
+  });
+}
+
+export function usePlatformBlogVersion(postId: string, versionId: string | null) {
+  return useQuery({
+    queryKey: [...PLATFORM_BLOG_KEY, 'versions', postId, versionId] as const,
+    queryFn: () =>
+      adminApiFetch<PlatformBlogVersionDto>(`/admin/platform/blog/${postId}/versions/${versionId}`),
+    enabled: Boolean(versionId),
+  });
+}
+
+export function useRestorePlatformBlogVersion() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { postId: string; versionId: string; expectedUpdatedAt: string }) =>
+      adminApiFetch<PlatformBlogPostDto>(
+        `/admin/platform/blog/${v.postId}/versions/${v.versionId}/restore`,
+        { method: 'POST', json: { expectedUpdatedAt: v.expectedUpdatedAt } },
+      ),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: PLATFORM_BLOG_KEY }),
   });
 }
 
