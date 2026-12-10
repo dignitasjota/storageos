@@ -82,6 +82,7 @@ export const ROUTE_GUIDES: ReadonlyArray<{ prefix: string; guide: string }> = [
   { prefix: '/settings/email', guide: 'automatizaciones' },
   { prefix: '/whatsapp', guide: 'whatsapp' },
   { prefix: '/settings/whatsapp', guide: 'whatsapp' },
+  { prefix: '/settings/telegram', guide: 'mensajes' },
   { prefix: '/marketing', guide: 'web' },
   { prefix: '/settings/web', guide: 'web-contenido' },
   { prefix: '/settings/branding', guide: 'web-contenido' },

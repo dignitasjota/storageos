@@ -2,15 +2,21 @@ import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { permissionsForRole, type Permission } from '@storageos/shared';
 
+import { formatEur } from '../../common/format';
 import {
   type BookingCreatedPayload,
   DOMAIN_EVENTS,
   type DomainEventPayload,
   type MoveOutCancelledPayload,
   type PaymentOverpaidPayload,
+  type StaffNoticePayload,
 } from '../automations/domain-events';
 import { PrismaService } from '../database/prisma.service';
 import { PushService } from '../push/push.service';
+import {
+  TelegramDispatchService,
+  type TelegramAudience,
+} from '../telegram/telegram-dispatch.service';
 
 import type { Prisma } from '@storageos/database';
 import type { NotificationListDto } from '@storageos/shared';
@@ -32,6 +38,7 @@ export class NotificationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly push: PushService,
+    private readonly telegram: TelegramDispatchService,
   ) {}
 
   /**
@@ -53,6 +60,7 @@ export class NotificationsService {
       /** Solo para esta persona (p. ej. a quien se asigna una tarea). */
       userId?: string | null;
     },
+    telegramAudience: TelegramAudience = 'all',
   ): Promise<void> {
     const facilityId =
       input.facilityId ??
@@ -76,7 +84,8 @@ export class NotificationsService {
         }),
       tenantId,
     );
-    // Las que piden actuar llegan también al móvil del equipo (sin esperar).
+    // Las que piden actuar llegan también al móvil y a Telegram (sin esperar).
+    this.telegram.dispatch(tenantId, { ...input, facilityId }, telegramAudience);
     void this.push
       .sendToStaff(tenantId, { ...input, facilityId })
       .catch((err) => this.logger.warn(`[push] equipo: ${(err as Error).message}`));
@@ -109,7 +118,11 @@ export class NotificationsService {
         }),
       tenantId,
     );
-    for (const user of users) await this.create(tenantId, { ...input, userId: user.id });
+    for (const user of users) {
+      await this.create(tenantId, { ...input, userId: user.id }, 'people');
+    }
+    // Una copia por persona, pero una sola vez en el grupo de Telegram.
+    if (users.length > 0) this.telegram.dispatch(tenantId, input, 'group');
   }
 
   /**
@@ -137,13 +150,17 @@ export class NotificationsService {
         }),
       tenantId,
     );
+    let recipients = 0;
     for (const u of users) {
       const perms =
         u.role !== 'owner' && u.tenantRole
           ? (u.tenantRole.permissions as string[])
           : permissionsForRole(u.role);
-      if (perms.includes(permission)) await this.create(tenantId, { ...input, userId: u.id });
+      if (!perms.includes(permission)) continue;
+      await this.create(tenantId, { ...input, userId: u.id }, 'people');
+      recipients += 1;
     }
+    if (recipients > 0) this.telegram.dispatch(tenantId, input, 'group');
   }
 
   /** Local de un contrato, factura o trastero (null si no se sabe). */
@@ -268,6 +285,34 @@ export class NotificationsService {
   // Listeners de dominio → feed de actividad del tenant (best-effort).
   // --------------------------------------------------------------------------
 
+  @OnEvent(DOMAIN_EVENTS.staff_notice, { async: true, promisify: true })
+  async onStaffNotice({ tenantId, ...notice }: StaffNoticePayload): Promise<void> {
+    await this.safe(tenantId, notice);
+  }
+
+  @OnEvent(DOMAIN_EVENTS.contract_signed, { async: true, promisify: true })
+  async onContractSigned(p: DomainEventPayload): Promise<void> {
+    const num = nested(p.scope, 'contract', 'number');
+    const detail = [
+      nested(p.scope, 'customer', 'displayName'),
+      nested(p.scope, 'unit', 'code') ? `trastero ${nested(p.scope, 'unit', 'code')}` : undefined,
+      nested(p.scope, 'facility', 'name'),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    await this.safe(p.tenantId, {
+      type: 'contract.signed',
+      title: num ? `Contrato firmado — ${num}` : 'Contrato firmado',
+      ...(detail
+        ? {
+            body: p.scope.awaitingFirstPayment ? `${detail}. Falta el primer pago.` : detail,
+          }
+        : {}),
+      link: `/contracts/${p.entityId}`,
+      contractId: p.entityId,
+    });
+  }
+
   @OnEvent(DOMAIN_EVENTS.lead_created, { async: true, promisify: true })
   async onLeadCreated(p: DomainEventPayload): Promise<void> {
     const name = nested(p.scope, 'lead', 'name') ?? nested(p.scope, 'customer', 'displayName');
@@ -304,9 +349,11 @@ export class NotificationsService {
   @OnEvent(DOMAIN_EVENTS.invoice_paid, { async: true, promisify: true })
   async onInvoicePaid(p: DomainEventPayload): Promise<void> {
     const num = nested(p.scope, 'invoice', 'number');
+    const detail = await this.invoiceDetail(p.tenantId, p.entityId);
     await this.safe(p.tenantId, {
       type: 'invoice.paid',
       title: num ? `Pago recibido — ${num}` : 'Pago recibido',
+      ...(detail ? { body: detail } : {}),
       link: `/invoices/${p.entityId}`,
       invoiceId: p.entityId,
     });
@@ -387,6 +434,29 @@ export class NotificationsService {
       title: title ? `Nueva incidencia: ${title}` : 'Nueva incidencia',
       link: `/incidents?incident=${p.entityId}`,
     });
+  }
+
+  /** «Ana García · 60,50 €», para que el aviso se entienda sin abrir el panel. */
+  private async invoiceDetail(tenantId: string, invoiceId: string): Promise<string | null> {
+    try {
+      const inv = await this.prisma.withTenant(
+        (tx) =>
+          tx.invoice.findFirst({
+            where: { id: invoiceId },
+            select: {
+              total: true,
+              customer: { select: { firstName: true, lastName: true, companyName: true } },
+            },
+          }),
+        tenantId,
+      );
+      if (!inv) return null;
+      const c = inv.customer;
+      const name = c?.companyName || [c?.firstName, c?.lastName].filter(Boolean).join(' ');
+      return [name, formatEur(Number(inv.total))].filter(Boolean).join(' · ');
+    } catch {
+      return null;
+    }
   }
 
   private async safe(

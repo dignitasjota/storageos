@@ -1,10 +1,12 @@
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { isValidSpanishTaxId, normalizeTaxId } from '@storageos/shared';
 
 import { formatDateLong, todayInTimezone } from '../../common/format';
 import { tenantFiscalDataMissing } from '../../common/tenant-readiness';
 import { AuditService } from '../auth/audit.service';
+import { DOMAIN_EVENTS, type StaffNoticePayload } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 
@@ -113,6 +115,7 @@ export class VerifactuSettingsService {
     private readonly admin: PrismaAdminService,
     private readonly config: ConfigService<Env, true>,
     private readonly audit: AuditService,
+    private readonly events: EventEmitter2,
   ) {}
 
   private get platformMode(): 'stub' | 'sandbox' | 'production' {
@@ -498,15 +501,13 @@ export class VerifactuSettingsService {
         continue;
       }
       await this.admin.tenant.update({ where: { id: t.id }, data: { verifactuEndDate: null } });
-      await this.admin.notification.create({
-        data: {
-          tenantId: t.id,
-          type: 'verifactu.renuncia_not_sent',
-          title: 'Sigues en Veri*Factu',
-          body: `No se pudo comunicar a la AEAT tu baja de Veri*Factu del ${formatDateLong(end, t.timezone)}: ningún envío la llevó antes de acabar el año (no se emitió ninguna factura más). Sigues enviando tus facturas. Si quieres dejarlo, vuelve a programar la baja.`,
-          link: '/settings/billing/verifactu',
-        },
-      });
+      await this.events.emitAsync(DOMAIN_EVENTS.staff_notice, {
+        tenantId: t.id,
+        type: 'verifactu.renuncia_not_sent',
+        title: 'Sigues en Veri*Factu',
+        body: `No se pudo comunicar a la AEAT tu baja de Veri*Factu del ${formatDateLong(end, t.timezone)}: ningún envío la llevó antes de acabar el año (no se emitió ninguna factura más). Sigues enviando tus facturas. Si quieres dejarlo, vuelve a programar la baja.`,
+        link: '/settings/billing/verifactu',
+      } satisfies StaffNoticePayload);
       this.logger.warn(`[verifactu] renuncia del tenant ${t.id} sin comunicar: sigue activado`);
       kept += 1;
     }

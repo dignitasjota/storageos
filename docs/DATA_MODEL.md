@@ -1644,3 +1644,8 @@ Un solo motor para dos ámbitos. **`tenant_id` nulo = proyecto de la plataforma*
 ### Correos automáticos: interruptores por tipo (`20270514100000_lifecycle_emails_review`)
 
 `platform_alert_settings` += `send_trial_ended`, `send_free_plan`, `send_suspension`, `send_unverified`, `send_extra_trial` (todos `true`; `send_trial_ended` toma el valor de `send_trial_reminders`). `send_past_due` ya no se usa (el aviso de pago pendiente de la cuota lo manda Recordatorios de impago). `tenant_lifecycle_emails.type` lleva ahora la fecha en los avisos por episodio: `trial_t7|t3|t1:<día en que acaba>` y `trial_ended:<día>`. Datos: `{importe} al mes` pasa a `{importe}` en los textos propios y el texto propio de `past_due` pasa a `platform_dunning_settings.templates.reminder_1` si ese no tenía el suyo.
+
+### Avisos al equipo y Telegram (2026-12-10)
+
+- `20270516100000_user_notification_prefs`: `users.notification_prefs` (jsonb por canal y grupo, `{push: {...}, telegram: {...}}`; vacío = valores por defecto).
+- `20270517100000_telegram_alerts`: `tenants.telegram_enabled` (apagado) y `telegram_detail` (encendido); tabla global **`platform_telegram_settings`** (REVOKE; token del bot cifrado, usuario, secreto y último error del webhook); tabla **`telegram_chats`** (RLS; `user_id` nulo = grupo del equipo, uno por negocio; único por negocio y usuario y por negocio y chat; `prefs` del grupo). Anonimizar un tenant borra sus chats.

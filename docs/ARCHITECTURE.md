@@ -678,3 +678,7 @@ Plan completo en `docs/SEO_PLAN.md`.
 - Tablas globales con `REVOKE` y contenido por bloques en JSONB; no se publica nada con huecos `[cifra]`, bloques activos vacíos ni imágenes sin texto alternativo (`successStoryPublishIssues`). Sin marcas de reseña: `Article` + `BreadcrumbList`.
 - **Cifras calculadas con las definiciones de la aplicación** (`SuccessStoryMetricsService`: `unitCounts`, histórico de ocupación, altas, cobrado) leídas con `withTenant` del centro vinculado; se proponen y el super admin las aplica, con la fecha de los datos.
 - **Medición sin datos personales**: `platform_success_story_stats` solo guarda recuentos por caso y día (visita una vez por navegador cada 30 minutos, clics), sin contar al equipo, a quien elige «Solo necesarias» ni a robots; los leads se atribuyen por la campaña `caso-<slug>`.
+
+## Avisos al equipo
+
+Todo aviso del panel pasa por `NotificationsService.create`, que lo guarda en la campana y lo reparte a los canales sin esperar: push web (`PushService`) y Telegram (`TelegramDispatchService`, por la cola `telegram`). Qué le llega a cada uno lo decide `shouldReceiveNotice`: destinatario, locales asignados y los grupos que tenga elegidos en ese canal. Un servicio que no pueda depender de `NotificationsService` emite `domain.staff_notice`. La campana no se filtra por preferencias.

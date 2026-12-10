@@ -9,7 +9,12 @@ type Sub = {
   endpoint: string;
   p256dh: string;
   auth: string;
-  user: { facilities: { facilityId: string }[] };
+  userId: string;
+  user: {
+    role: string;
+    facilities: { facilityId: string }[];
+    notificationPrefs?: unknown;
+  };
 };
 
 /** Prisma simulado: `withTenant` ejecuta la función con un `tx` de mentira. */
@@ -31,12 +36,17 @@ function makeService(subs: Sub[]) {
   return { service, findMany, deleteMany };
 }
 
-const sub = (id: string, facilities: string[]): Sub => ({
+const sub = (id: string, facilities: string[], notificationPrefs: unknown = {}): Sub => ({
   id,
+  userId: id,
   endpoint: `https://push.example.com/${id}`,
   p256dh: 'p',
   auth: 'a',
-  user: { facilities: facilities.map((facilityId) => ({ facilityId })) },
+  user: {
+    role: 'owner',
+    facilities: facilities.map((facilityId) => ({ facilityId })),
+    notificationPrefs,
+  },
 });
 
 describe('PushService.sendToStaff', () => {
@@ -47,9 +57,9 @@ describe('PushService.sendToStaff', () => {
   });
   afterEach(() => send.mockRestore());
 
-  it('solo avisa de los tipos que piden actuar', async () => {
+  it('solo avisa de los tipos que pueden llegar al móvil', async () => {
     const { service, findMany } = makeService([sub('a', [])]);
-    await service.sendToStaff('t1', { type: 'invoice.paid', title: 'Pagada' });
+    await service.sendToStaff('t1', { type: 'platform.message', title: 'Mensaje' });
     expect(findMany).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
 
@@ -74,6 +84,22 @@ describe('PushService.sendToStaff', () => {
     });
     const endpoints = send.mock.calls.map((c) => (c[0] as { endpoint: string }).endpoint);
     expect(endpoints).toEqual(['https://push.example.com/todos', 'https://push.example.com/norte']);
+  });
+
+  it('respeta lo que cada uno ha elegido; lo nuevo va apagado', async () => {
+    const { service } = makeService([
+      sub('defecto', []),
+      sub('sinContactos', [], { push: { leads: false } }),
+      sub('conPagos', [], { push: { payments: true } }),
+    ]);
+    const to = () => send.mock.calls.map((c) => (c[0] as { endpoint: string }).endpoint);
+
+    await service.sendToStaff('t1', { type: 'lead.created', title: 'Contacto' });
+    expect(to()).toEqual(['https://push.example.com/defecto', 'https://push.example.com/conPagos']);
+
+    send.mockClear();
+    await service.sendToStaff('t1', { type: 'invoice.paid', title: 'Pagada' });
+    expect(to()).toEqual(['https://push.example.com/conPagos']);
   });
 
   it('borra las suscripciones que el navegador ya no acepta', async () => {

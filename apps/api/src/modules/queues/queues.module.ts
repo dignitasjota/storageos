@@ -18,6 +18,7 @@ import {
   QUEUE_SEO_CRAWL,
   QUEUE_SEO_PAGESPEED,
   QUEUE_SEO_SISTRIX,
+  QUEUE_TELEGRAM,
   QUEUE_VERIFACTU,
   QUEUE_WEBHOOKS,
 } from './queue-names';
@@ -43,6 +44,7 @@ export {
   QUEUE_SEO_CRAWL,
   QUEUE_SEO_PAGESPEED,
   QUEUE_SEO_SISTRIX,
+  QUEUE_TELEGRAM,
   QUEUE_VERIFACTU,
   QUEUE_WEBHOOKS,
   JOB_SEO_GSC_SYNC,
@@ -117,6 +119,7 @@ export const JOB_WEBHOOK_DELIVER = 'deliver';
       { name: QUEUE_SEO_SISTRIX },
       { name: QUEUE_SEO_CRAWL },
       { name: QUEUE_SEO_PAGESPEED },
+      { name: QUEUE_TELEGRAM },
     ),
   ],
   // Heartbeat de los workers: lo escribe el proceso que los ejecuta (el

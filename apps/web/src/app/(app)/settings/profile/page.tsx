@@ -3,7 +3,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
   type ChangePasswordInput,
-  STAFF_PUSH_TYPES,
   ChangePasswordSchema,
   type UpdateProfileInput,
   UpdateProfileSchema,
@@ -17,6 +16,8 @@ import { AppLockPanel } from './app-lock-panel';
 import { DailySummaryCard } from './daily-summary-card';
 import { EmailChange } from './email-change';
 import { EmailNoticesForm } from './email-notices-form';
+import { MyTelegramCard } from './my-telegram-card';
+import { NoticePrefsCard } from './notice-prefs-card';
 import { SessionsPanel } from './sessions-panel';
 import { TwoFactorPanel } from './two-factor-panel';
 
@@ -96,9 +97,10 @@ export default function ProfileSettingsPage() {
           <DevicePushCard
             fetcher={apiFetch}
             basePath="/me/push"
-            topics={Object.values(STAFF_PUSH_TYPES)}
-            scopeNote="Solo de los locales que tienes asignados."
+            scopeNote="Elige abajo qué avisos quieres. Solo te llegan los de tus locales."
           />
+          <MyTelegramCard />
+          <NoticePrefsCard />
           <EmailNoticesForm />
           <DailySummaryCard />
         </TabsContent>

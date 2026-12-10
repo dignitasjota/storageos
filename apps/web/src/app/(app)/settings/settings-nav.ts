@@ -247,6 +247,13 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
         permission: 'settings:manage',
       },
       {
+        href: '/settings/telegram',
+        label: 'Avisos por Telegram',
+        description:
+          'Reservas, mensajes, bajas e impagos al momento en Telegram, para cada persona y para el grupo del equipo.',
+        permission: 'settings:manage',
+      },
+      {
         href: '/settings/ai',
         label: 'Asistente IA',
         description:

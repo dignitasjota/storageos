@@ -12,3 +12,5 @@ export interface NotificationListDto {
   items: NotificationDto[];
   unreadCount: number;
 }
+
+export * from './preferences';

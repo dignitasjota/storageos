@@ -556,7 +556,7 @@ Análisis de funcionalidades y mejoras para diferenciar el producto, ordenado po
 
 ### Vencimientos y avisos ✅ (2026-10-29)
 
-Apuntar lo que no se puede pasar (dominio, hosting, alquiler del local, seguros, revisiones, licencias, impuestos…) y recibir avisos antes: días a elegir, correo, campana y móvil, a propietarios y gestores, a personas concretas o a correos de fuera (asesoría). Repeticiones, marcar hecho con importe, gasto y justificante, posponer, historial, plantillas (calendario fiscal de la AEAT, revisándolo con la asesoría, y las típicas del negocio), plazos que el sistema ya conoce (certificado de la AEAT, documentos de los locales, suscripción), «Hoy», calendario, resumen semanal y enlace ICS para Google o Apple Calendar. Solo en los planes de pago. **Fuera**: avisos por Telegram o Slack para los tenants (solo existen para el super admin).
+Apuntar lo que no se puede pasar (dominio, hosting, alquiler del local, seguros, revisiones, licencias, impuestos…) y recibir avisos antes: días a elegir, correo, campana y móvil, a propietarios y gestores, a personas concretas o a correos de fuera (asesoría). Repeticiones, marcar hecho con importe, gasto y justificante, posponer, historial, plantillas (calendario fiscal de la AEAT, revisándolo con la asesoría, y las típicas del negocio), plazos que el sistema ya conoce (certificado de la AEAT, documentos de los locales, suscripción), «Hoy», calendario, resumen semanal y enlace ICS para Google o Apple Calendar. Solo en los planes de pago. Los avisos por Telegram para los tenants llegaron el 2026-12-10 (ver «Avisos al equipo»).
 
 ### Revisión de Contratos (#907 y PR B, 2026-11-05)
 
@@ -566,6 +566,12 @@ Arreglos: prórroga por el plazo original, reservas que se convierten por el alt
 
 - ✅ **PR A (arreglos)**: editar datos, abrir documentos, buscador completo, mandatos sin firmar, avisos de error, borrado con reservas o deuda, alcance por local, deuda y próximo cargo coherentes, envío masivo, duplicados y validación de documentos.
 - ✅ **PR B (mejoras)**: fusionar duplicados, cronología, resumen con riesgos, caducidad y petición de documentos, acciones en lote, CSV, vistas del equipo, escribir desde la ficha, borrados recuperables, campañas con la selección, contactos y email de facturación de empresas.
+
+### Avisos al equipo: elegir cuáles y recibirlos por Telegram (2026-12-10, PR pendientes de fusionar)
+
+- ✅ **PR 1**: cada usuario elige por temas qué avisos recibe en el móvil; aviso nuevo de contrato firmado; pagos y problemas de facturación opcionales.
+- ✅ **PR 2**: Telegram con un bot de la plataforma, chat personal y grupo del equipo, interruptor por negocio y mensajes con o sin detalle. Pro y Administrador, o extra.
+- **Fuera por ahora**: avisos al equipo por WhatsApp (coste por mensaje y plantillas aprobadas); el resumen del día por Telegram.
 
 ## Criterio de "MVP listo para vender"
 

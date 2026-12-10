@@ -26,6 +26,7 @@ import {
   type InvoicePaymentRevertedPayload,
   type PaymentDisputeWonPayload,
   type PaymentFailedPayload,
+  type StaffNoticePayload,
 } from '../automations/domain-events';
 import { InvoicesService } from '../billing/invoices.service';
 import { PrismaService } from '../database/prisma.service';
@@ -95,20 +96,14 @@ export class PaymentsService {
       this.logger.error(
         `[payments] cobro recibido sin poder emitir la factura ${invoiceId}: ${reason}`,
       );
-      await this.prisma
-        .withTenant(
-          (tx) =>
-            tx.notification.create({
-              data: {
-                tenantId,
-                type: 'invoice.issue_after_payment_failed',
-                title: 'Cobro recibido sin factura emitida',
-                body: 'Ha entrado el primer pago de una reserva, pero la factura no se pudo emitir. Corrige el problema y emítela: quedará pagada.',
-                link: `/invoices/${invoiceId}`,
-              },
-            }),
+      await this.events
+        .emitAsync(DOMAIN_EVENTS.staff_notice, {
           tenantId,
-        )
+          type: 'invoice.issue_after_payment_failed',
+          title: 'Cobro recibido sin factura emitida',
+          body: 'Ha entrado el primer pago de una reserva, pero la factura no se pudo emitir. Corrige el problema y emítela: quedará pagada.',
+          link: `/invoices/${invoiceId}`,
+        } satisfies StaffNoticePayload)
         .catch(() => undefined);
     }
   }

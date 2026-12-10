@@ -13,7 +13,11 @@ import { toCents } from '../../common/money';
 import { isReservationOverlap } from '../../common/reservation-overlap';
 import { describeUnitHold, releaseReservedUnit, unitHeldByOther } from '../../common/unit-holds';
 import { AuditService } from '../auth/audit.service';
-import { DOMAIN_EVENTS, type ReservationExpiringPayload } from '../automations/domain-events';
+import {
+  DOMAIN_EVENTS,
+  type ReservationExpiringPayload,
+  type StaffNoticePayload,
+} from '../automations/domain-events';
 import { InvoicesService } from '../billing/invoices.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -896,28 +900,24 @@ export class ReservationsService {
           },
           meta: {},
         });
-        await this.admin.notification.create({
-          data: {
-            tenantId,
-            type: 'reservation.signal_credit_pending',
-            title: `Señal por devolver — trastero ${r.unit.code}`,
-            body: `${reason}. La señal estaba cobrada: revisa el abono en borrador, emítelo y devuelve el importe si corresponde.`,
-            link: `/invoices/${credit.id}`,
-            facilityId: r.unit.facilityId,
-          },
-        });
+        await this.eventBus.emitAsync(DOMAIN_EVENTS.staff_notice, {
+          tenantId,
+          type: 'reservation.signal_credit_pending',
+          title: `Señal por devolver — trastero ${r.unit.code}`,
+          body: `${reason}. La señal estaba cobrada: revisa el abono en borrador, emítelo y devuelve el importe si corresponde.`,
+          link: `/invoices/${credit.id}`,
+          facilityId: r.unit.facilityId,
+        } satisfies StaffNoticePayload);
       } else if (invoice.amountPaid > 0) {
         // Cobrada en parte no se puede anular: lo decide el equipo.
-        await this.admin.notification.create({
-          data: {
-            tenantId,
-            type: 'reservation.signal_partially_paid',
-            title: `Señal cobrada en parte — trastero ${r.unit.code}`,
-            body: `${reason}. La factura de la señal tiene un cobro parcial: revísala y devuelve lo cobrado si corresponde.`,
-            link: `/invoices/${invoice.id}`,
-            facilityId: r.unit.facilityId,
-          },
-        });
+        await this.eventBus.emitAsync(DOMAIN_EVENTS.staff_notice, {
+          tenantId,
+          type: 'reservation.signal_partially_paid',
+          title: `Señal cobrada en parte — trastero ${r.unit.code}`,
+          body: `${reason}. La factura de la señal tiene un cobro parcial: revísala y devuelve lo cobrado si corresponde.`,
+          link: `/invoices/${invoice.id}`,
+          facilityId: r.unit.facilityId,
+        } satisfies StaffNoticePayload);
       } else if (['draft', 'issued', 'overdue'].includes(invoice.status)) {
         await this.invoices.cancel({
           tenantId,

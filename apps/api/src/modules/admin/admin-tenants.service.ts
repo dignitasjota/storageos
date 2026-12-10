@@ -763,6 +763,7 @@ export class AdminTenantsService {
       cessionRows,
       contractRows,
       seoDomainRows,
+      telegramRows,
     ] = await Promise.all([
       this.admin.tenant.findMany({
         where: tenantWhere,
@@ -945,6 +946,7 @@ export class AdminTenantsService {
         },
         _count: { _all: true },
       }),
+      this.admin.telegramChat.groupBy({ by: ['tenantId'], where: scope, _count: { _all: true } }),
     ]);
 
     const ai = g(aiRows);
@@ -968,6 +970,7 @@ export class AdminTenantsService {
     const areaPages = g(areaPageRows);
     const reminders = g(reminderRows);
     const cessions = g(cessionRows);
+    const telegram = g(telegramRows);
     const seoDomains = new Map(
       seoDomainRows.flatMap((r) => (r.tenantId ? [[r.tenantId, r._count._all] as const] : [])),
     );
@@ -1039,6 +1042,7 @@ export class AdminTenantsService {
       if (has(areaPages)) s.add('local_seo');
       if (has(reminders)) s.add('business_reminders');
       if (has(cessions)) s.add('unit_cession');
+      if (has(telegram)) s.add('telegram_alerts');
       if (has(seoDomains)) s.add('seo_advanced');
       // El panel con su marca solo se ve con la función activa y una marca puesta.
       if (effective.includes('branded_panel') && (t.portalLogoKey || t.portalBrandColor)) {
@@ -2684,6 +2688,7 @@ export class AdminTenantsService {
         },
       });
       await tx.pushSubscription.deleteMany({ where: { tenantId } });
+      await tx.telegramChat.deleteMany({ where: { tenantId } });
       // Lo que escribieron los inquilinos o se anotó sobre ellos.
       const chatFiles = await tx.customerMessage.findMany({
         where: { tenantId, attachmentKey: { not: null } },
