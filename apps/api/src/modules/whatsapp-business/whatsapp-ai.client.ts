@@ -3,6 +3,8 @@ import { type WhatsappAiProvider, whatsappAiBaseUrl } from '@storageos/shared';
 
 import { safePostJson } from '../../common/security/safe-http-post';
 
+import { HANDOFF_MARKER, stripThinking } from './whatsapp-ai-reply';
+
 export interface WhatsappAiConfig {
   provider: WhatsappAiProvider;
   model: string;
@@ -16,22 +18,23 @@ export interface WhatsappAiTurn {
 }
 
 export interface WhatsappAiCompletion {
+  /** Sin el razonamiento del modelo (las marcas para el sistema siguen). */
   text: string;
+  /** El modelo se quedó sin tokens: la respuesta está a medias. */
+  truncated: boolean;
   inputTokens: number;
   outputTokens: number;
 }
 
-export class WhatsappAiError extends Error {}
-
-/** Marca con la que el asistente pide pasar la conversación a una persona. */
-export const HANDOFF_MARKER = '[[HUMANO]]';
-
-/** Marca con la que el asistente pide crear la reserva (JSON con los datos). */
-export const BOOKING_MARKER_RE = /\[\[RESERVA\s*(\{[\s\S]*?\})\s*\]\]/;
-/** Marca con la que el modelo indica el idioma del cliente (la quita el servidor). */
-export const LANGUAGE_MARKER_RE = /\[\[IDIOMA\s+([a-z]{2})\s*\]\]/i;
-/** Marca con la que el modelo indica qué busca el cliente (la quita el servidor). */
-export const INTENT_MARKER_RE = /\[\[INTENCION\s+([a-z]+)\s*\]\]/i;
+export class WhatsappAiError extends Error {
+  /** `permanent`: no se arregla reintentando (clave, saldo, modelo, URL). */
+  constructor(
+    message: string,
+    readonly permanent = false,
+  ) {
+    super(message);
+  }
+}
 
 /**
  * Prompt de sistema: con `{ stable, dynamic }` la parte estable va a la caché
@@ -45,7 +48,31 @@ function systemString(system: WhatsappAiSystem): string {
 }
 
 const MAX_OUTPUT_TOKENS = 700;
+/** Los modelos que razonan gastan tokens antes de escribir la respuesta. */
+const REASONING_OUTPUT_TOKENS = 2000;
 const TIMEOUT_MS = 30_000;
+
+function isReasoningModel(model: string): boolean {
+  return /^(o\d|gpt-5)|minimax-m|reason|deepseek-r/i.test(model);
+}
+
+/** Los errores de red, en palabras. */
+function connectionError(err: unknown): WhatsappAiError {
+  const message = err instanceof Error ? err.message : String(err);
+  if (message.startsWith('unsafe_destination')) {
+    return new WhatsappAiError(
+      'No se puede usar esa URL: apunta a una red interna o no es un servidor público.',
+      true,
+    );
+  }
+  if (message === 'timeout') {
+    return new WhatsappAiError('El proveedor de IA tardó demasiado en responder.');
+  }
+  if (/ENOTFOUND|EAI_AGAIN/.test(message)) {
+    return new WhatsappAiError('No se encuentra el servidor del proveedor de IA: revisa la URL.');
+  }
+  return new WhatsappAiError(`No se pudo conectar con el proveedor de IA: ${message}`);
+}
 
 /**
  * Cliente de la IA del asistente de WhatsApp (independiente de la IA del
@@ -53,14 +80,17 @@ const TIMEOUT_MS = 30_000;
  * `/chat/completions`. Las llamadas van por `safePostJson`: la URL puede
  * ponerla el tenant, así que no se permiten destinos de la red interna.
  *
- * Con `NODE_ENV=test` o `WHATSAPP_BUSINESS_MODE=stub` responde simulado: si el
- * último mensaje pide una persona («humano»/«persona») devuelve la marca de
- * paso a una persona; si la clave empieza por `invalid`, falla.
+ * Con `NODE_ENV=test` (o `WHATSAPP_BUSINESS_MODE=stub` fuera de producción)
+ * responde simulado: si el último mensaje pide una persona («humano»/«persona»)
+ * devuelve la marca de paso a una persona; si la clave empieza por `invalid`,
+ * falla; con «respuesta cortada» devuelve un razonamiento a medias.
  */
 @Injectable()
 export class WhatsappAiClient {
   get stub(): boolean {
-    return process.env.WHATSAPP_BUSINESS_MODE === 'stub' || process.env.NODE_ENV === 'test';
+    if (process.env.NODE_ENV === 'test') return true;
+    // En producción nunca se contesta a un cliente con una respuesta inventada.
+    return process.env.WHATSAPP_BUSINESS_MODE === 'stub' && process.env.NODE_ENV !== 'production';
   }
 
   async complete(
@@ -70,8 +100,8 @@ export class WhatsappAiClient {
   ): Promise<WhatsappAiCompletion> {
     if (this.stub) return this.stubComplete(config, turns);
     const base = whatsappAiBaseUrl(config.provider, config.baseUrl);
-    if (!base) throw new WhatsappAiError('Falta la URL de la API del proveedor');
-    if (!config.model) throw new WhatsappAiError('Falta el modelo');
+    if (!base) throw new WhatsappAiError('Falta la URL de la API del proveedor', true);
+    if (!config.model) throw new WhatsappAiError('Falta el modelo', true);
     return config.provider === 'anthropic'
       ? this.anthropic(base, config, system, turns)
       : this.openaiFormat(base, config, systemString(system), turns);
@@ -112,10 +142,13 @@ export class WhatsappAiClient {
         cache_read_input_tokens?: number;
       }) ?? {};
     return {
-      text: content
-        .filter((b) => b.type === 'text')
-        .map((b) => b.text ?? '')
-        .join('\n'),
+      text: stripThinking(
+        content
+          .filter((b) => b.type === 'text')
+          .map((b) => b.text ?? '')
+          .join('\n'),
+      ),
+      truncated: json.stop_reason === 'max_tokens',
       inputTokens:
         (usage.input_tokens ?? 0) +
         (usage.cache_creation_input_tokens ?? 0) +
@@ -130,19 +163,37 @@ export class WhatsappAiClient {
     system: string,
     turns: WhatsappAiTurn[],
   ): Promise<WhatsappAiCompletion> {
-    const json = await this.post(`${base}/chat/completions`, {
-      headers: { Authorization: `Bearer ${config.apiKey}` },
-      body: {
-        model: config.model,
-        max_tokens: MAX_OUTPUT_TOKENS,
-        messages: [{ role: 'system', content: system }, ...turns],
-      },
-    });
-    const choice = (json.choices as { message?: { content?: string } }[] | undefined)?.[0];
+    const max = isReasoningModel(config.model) ? REASONING_OUTPUT_TOKENS : MAX_OUTPUT_TOKENS;
+    const call = (tokenParam: 'max_tokens' | 'max_completion_tokens') =>
+      this.post(`${base}/chat/completions`, {
+        headers: { Authorization: `Bearer ${config.apiKey}` },
+        body: {
+          model: config.model,
+          [tokenParam]: max,
+          messages: [{ role: 'system', content: system }, ...turns],
+        },
+      });
+    // OpenAI pide `max_completion_tokens` (sus modelos que razonan rechazan
+    // `max_tokens`); los «compatibles» suelen conocer solo el antiguo.
+    let json: Record<string, unknown>;
+    try {
+      json = await call(config.provider === 'openai' ? 'max_completion_tokens' : 'max_tokens');
+    } catch (err) {
+      const retry =
+        config.provider !== 'openai' &&
+        err instanceof WhatsappAiError &&
+        err.message.includes('max_completion_tokens');
+      if (!retry) throw err;
+      json = await call('max_completion_tokens');
+    }
+    const choice = (
+      json.choices as { message?: { content?: string }; finish_reason?: string }[] | undefined
+    )?.[0];
     const usage = (json.usage as { prompt_tokens?: number; completion_tokens?: number }) ?? {};
     return {
       // Algunos modelos razonadores (p. ej. MiniMax) incluyen su razonamiento.
-      text: (choice?.message?.content ?? '').replace(/<think>[\s\S]*?<\/think>/g, ''),
+      text: stripThinking(choice?.message?.content ?? ''),
+      truncated: choice?.finish_reason === 'length',
       inputTokens: usage.prompt_tokens ?? 0,
       outputTokens: usage.completion_tokens ?? 0,
     };
@@ -162,9 +213,7 @@ export class WhatsappAiClient {
         maxResponseBytes: 1_000_000,
       });
     } catch (err) {
-      throw new WhatsappAiError(
-        `No se pudo conectar con el proveedor de IA: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      throw connectionError(err);
     }
     let json: Record<string, unknown> = {};
     try {
@@ -177,6 +226,7 @@ export class WhatsappAiClient {
       const detail = typeof err === 'string' ? err : err?.message;
       throw new WhatsappAiError(
         `El proveedor de IA respondió ${res.status}${detail ? `: ${detail}` : ''}`,
+        res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429,
       );
     }
     return json;
@@ -184,7 +234,10 @@ export class WhatsappAiClient {
 
   private stubComplete(config: WhatsappAiConfig, turns: WhatsappAiTurn[]): WhatsappAiCompletion {
     if (config.apiKey.startsWith('invalid')) {
-      throw new WhatsappAiError('El proveedor de IA respondió 401: clave no válida (simulado)');
+      throw new WhatsappAiError(
+        'El proveedor de IA respondió 401: clave no válida (simulado)',
+        true,
+      );
     }
     const last = [...turns].reverse().find((t) => t.role === 'user')?.content ?? '';
     // «reservar {json}» → la marca de reserva con esos datos (para las pruebas).
@@ -194,8 +247,17 @@ export class WhatsappAiClient {
     if (last.startsWith('RESUMEN:')) {
       return {
         text: 'Busca un trastero y quiere hablar con el equipo.',
+        truncated: false,
         inputTokens: 50,
         outputTokens: 10,
+      };
+    }
+    if (/respuesta cortada/i.test(last)) {
+      return {
+        text: stripThinking('<think>El cliente pregunta por'),
+        truncated: true,
+        inputTokens: 100,
+        outputTokens: 700,
       };
     }
     const intent = /reclam|queja/i.test(last)
@@ -212,6 +274,6 @@ export class WhatsappAiClient {
           ? `Te paso con una persona del equipo, enseguida te escriben. ${HANDOFF_MARKER}`
           : `Respuesta automática (simulada): ${last.slice(0, 80)}`
     }`;
-    return { text, inputTokens: 100, outputTokens: 20 };
+    return { text, truncated: false, inputTokens: 100, outputTokens: 20 };
   }
 }

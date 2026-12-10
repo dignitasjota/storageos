@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -62,6 +63,7 @@ export class WhatsappAiAdminController {
     @Body() body: UpdatePlatformWhatsappAiBody,
     @Req() req: Request,
   ): Promise<PlatformWhatsappAiDto> {
+    const before = await this.assistant.platformSnapshot();
     const result = await this.assistant.updatePlatform(body);
     await this.audit.record({
       superAdminId: admin.sub,
@@ -71,8 +73,11 @@ export class WhatsappAiAdminController {
         enabled: result.enabled,
         provider: result.provider,
         model: result.model,
+        baseUrl: result.baseUrl,
         monthlyReplyLimit: result.monthlyReplyLimit,
         keyChanged: body.apiKey !== undefined,
+        ...(body.removeKey ? { keyRemoved: true } : {}),
+        before,
       },
       ipAddress: req.ip ?? null,
       userAgent: req.header('user-agent') ?? null,
@@ -83,11 +88,37 @@ export class WhatsappAiAdminController {
   @RequireSuperadmin()
   @Post('whatsapp-ai/test')
   @HttpCode(HttpStatus.OK)
-  test(@Body() body: unknown): Promise<WhatsappAiTestResultDto> {
-    const parsed = TestWhatsappAiSchema.safeParse(body ?? {});
-    return this.assistant.testPlatform(
-      parsed.success ? parsed.data.message || undefined : undefined,
-    );
+  async test(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Body() raw: unknown,
+    @Req() req: Request,
+  ): Promise<WhatsappAiTestResultDto> {
+    // A mano: se admite sin cuerpo (probar lo guardado).
+    const parsed = TestWhatsappAiSchema.safeParse(raw ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        code: 'validation_failed',
+        message: parsed.error.issues[0]?.message ?? 'Datos no válidos',
+      });
+    }
+    const body = parsed.data;
+    const result = await this.assistant.testPlatform(body);
+    // Probar manda la clave a un servidor: queda a cuál.
+    await this.audit.record({
+      superAdminId: admin.sub,
+      action: 'admin.whatsapp_ai.tested',
+      targetType: 'PlatformWhatsappAiSettings',
+      changes: {
+        ...(body.provider ? { provider: body.provider } : {}),
+        ...(body.model ? { model: body.model } : {}),
+        ...(body.baseUrl ? { baseUrl: body.baseUrl } : {}),
+        writtenKey: body.apiKey !== undefined,
+        ok: result.ok,
+      },
+      ipAddress: req.ip ?? null,
+      userAgent: req.header('user-agent') ?? null,
+    });
+    return result;
   }
 
   @Get('tenants/:id/whatsapp-ai')
@@ -103,6 +134,7 @@ export class WhatsappAiAdminController {
     @Body() body: UpdateAdminTenantWhatsappAiBody,
     @Req() req: Request,
   ): Promise<AdminTenantWhatsappAiDto> {
+    const { aiMode, aiMonthlyLimit } = await this.assistant.getForAdmin(id);
     const result = await this.assistant.updateForAdmin(id, body);
     await this.audit.record({
       superAdminId: admin.sub,
@@ -110,7 +142,7 @@ export class WhatsappAiAdminController {
       targetType: 'Tenant',
       targetId: id,
       targetTenantId: id,
-      changes: { ...body },
+      changes: { ...body, before: { aiMode, aiMonthlyLimit } },
       ipAddress: req.ip ?? null,
       userAgent: req.header('user-agent') ?? null,
     });

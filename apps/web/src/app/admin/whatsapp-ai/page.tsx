@@ -1,10 +1,16 @@
 'use client';
 
-import { WHATSAPP_AI_PROVIDERS, type WhatsappAiProvider } from '@storageos/shared';
+import {
+  type PlatformWhatsappAiDto,
+  WHATSAPP_AI_PROVIDERS,
+  type WhatsappAiProvider,
+} from '@storageos/shared';
 import { Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { AdminError } from '@/components/admin/admin-error';
+import { useConfirm } from '@/components/confirm-provider';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -25,6 +31,7 @@ import {
   useUpdateAdminWhatsappAi,
 } from '@/lib/admin/whatsapp-ai-hooks';
 import { ApiError } from '@/lib/auth/api';
+import { formatDateTime } from '@/lib/format';
 
 /**
  * IA del asistente de WhatsApp de la plataforma (distinta de la del asistente
@@ -33,6 +40,7 @@ import { ApiError } from '@/lib/auth/api';
  */
 export default function AdminWhatsappAiPage() {
   const canEdit = useIsSuperadmin();
+  const ask = useConfirm();
   const settings = useAdminWhatsappAi();
   const update = useUpdateAdminWhatsappAi();
   const test = useTestAdminWhatsappAi();
@@ -42,51 +50,26 @@ export default function AdminWhatsappAiPage() {
   const [model, setModel] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
-  const [limit, setLimit] = useState('300');
+  const [limit, setLimit] = useState('');
   const [message, setMessage] = useState('');
   const [reply, setReply] = useState<string | null>(null);
+
+  function fill(data: PlatformWhatsappAiDto) {
+    setEnabled(data.enabled);
+    setProvider(data.provider);
+    setModel(data.model);
+    setBaseUrl(data.baseUrl ?? '');
+    setLimit(data.monthlyReplyLimit === null ? '' : String(data.monthlyReplyLimit));
+  }
 
   const loaded = useRef(false);
   useEffect(() => {
     if (!settings.data || loaded.current) return;
     loaded.current = true;
-    setEnabled(settings.data.enabled);
-    setProvider(settings.data.provider);
-    setModel(settings.data.model);
-    setBaseUrl(settings.data.baseUrl ?? '');
-    setLimit(String(settings.data.monthlyReplyLimit));
+    fill(settings.data);
   }, [settings.data]);
 
   const preset = WHATSAPP_AI_PROVIDERS.find((p) => p.value === provider);
-
-  async function save() {
-    try {
-      await update.mutateAsync({
-        enabled,
-        provider,
-        model: model.trim(),
-        baseUrl: provider === 'openai_compatible' ? baseUrl.trim() : '',
-        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-        monthlyReplyLimit: Math.max(0, Number.parseInt(limit, 10) || 0),
-      });
-      setApiKey('');
-      toast.success('IA de WhatsApp guardada.');
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo guardar.');
-    }
-  }
-
-  async function runTest(withMessage = false) {
-    try {
-      setReply(null);
-      const r = await test.mutateAsync(withMessage ? message.trim() : undefined);
-      if (!r.ok) toast.error(r.error ?? 'No funciona.');
-      else if (withMessage) setReply(r.sample ?? '');
-      else toast.success(`Funciona. Respuesta: «${r.sample ?? ''}»`);
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo probar.');
-    }
-  }
 
   if (settings.isLoading) {
     return (
@@ -94,6 +77,89 @@ export default function AdminWhatsappAiPage() {
         <Loader2 className="size-6 animate-spin text-muted-foreground" />
       </div>
     );
+  }
+  // Sin los datos guardados no se pinta el formulario: guardarlo vacío
+  // apagaría la IA y borraría lo configurado.
+  const data = settings.data;
+  if (!data) {
+    return <AdminError onRetry={() => void settings.refetch()} />;
+  }
+
+  // La clave guardada solo vale para el proveedor y la URL con que se escribió.
+  const needsKey =
+    !!data.keyLast4 &&
+    !apiKey.trim() &&
+    (provider !== data.provider ||
+      (provider === 'openai_compatible' &&
+        baseUrl.trim().replace(/\/+$/, '') !== (data.baseUrl ?? '').replace(/\/+$/, '')));
+  const limitValue = limit.trim() === '' ? null : Number(limit);
+  const limitInvalid =
+    limitValue !== null &&
+    (!Number.isInteger(limitValue) || limitValue < 0 || limitValue > 100_000);
+  const written = {
+    provider,
+    model: model.trim(),
+    baseUrl: provider === 'openai_compatible' ? baseUrl.trim() : '',
+    ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+  };
+
+  async function save() {
+    if (limitValue === 0 && data?.monthlyReplyLimit !== 0) {
+      const ok = await ask({
+        title: '¿Bloquear la IA de TrasterOS para todos?',
+        description:
+          'Con 0 respuestas al mes, ningún tenant podrá usar la IA de la plataforma (salvo los que tengan un límite propio en su ficha). Para no poner tope, deja el campo vacío.',
+        confirmLabel: 'Guardar con 0',
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    try {
+      const saved = await update.mutateAsync({
+        ...written,
+        enabled,
+        monthlyReplyLimit: limitValue,
+      });
+      setApiKey('');
+      fill(saved);
+      toast.success('IA de WhatsApp guardada.');
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo guardar.');
+    }
+  }
+
+  async function removeKey() {
+    const ok = await ask({
+      title: '¿Quitar la clave de API?',
+      description:
+        'La IA de la plataforma se apaga y los asistentes sin clave propia dejan de responder.',
+      confirmLabel: 'Quitar la clave',
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      const saved = await update.mutateAsync({ removeKey: true });
+      setApiKey('');
+      fill(saved);
+      toast.success('Clave quitada. La IA de la plataforma queda apagada.');
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo quitar.');
+    }
+  }
+
+  async function runTest(withMessage = false) {
+    try {
+      setReply(null);
+      const r = await test.mutateAsync({
+        ...written,
+        ...(withMessage ? { message: message.trim() } : {}),
+      });
+      if (!r.ok) toast.error(r.error ?? 'No funciona.');
+      else if (withMessage) setReply(r.sample ?? '');
+      else toast.success(`Funciona. Respuesta: «${r.sample ?? ''}»`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo probar.');
+    }
   }
 
   return (
@@ -108,34 +174,57 @@ export default function AdminWhatsappAiPage() {
         </p>
       </div>
 
-      {settings.data && (
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base">Quién la usa</CardTitle>
-            <CardDescription>
-              Tenants con número de WhatsApp activo y respuestas de este mes.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Stat label="Con número activo" value={settings.data.usage.tenantsWithNumber} />
-              <Stat label="Con el asistente activo" value={settings.data.usage.assistantEnabled} />
-              <Stat
-                label="Con la IA de TrasterOS / con su clave"
-                value={`${settings.data.usage.onPlatformKey} / ${settings.data.usage.onOwnKey}`}
-              />
-              <Stat
-                label="Respuestas con la IA de TrasterOS"
-                value={settings.data.usage.platformRepliesThisMonth}
-              />
-              <Stat
-                label="Respuestas con claves de los tenants"
-                value={settings.data.usage.ownRepliesThisMonth}
-              />
-            </div>
-          </CardContent>
-        </Card>
+      {data.health.failingSince && (
+        <div
+          role="alert"
+          className="rounded-md border border-red-300 bg-red-50 p-4 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-200"
+        >
+          <p className="font-medium">
+            La IA de la plataforma está fallando desde el {formatDateTime(data.health.failingSince)}
+            .
+          </p>
+          {data.health.lastError && <p className="mt-1 break-words">{data.health.lastError}</p>}
+          <p className="mt-1">
+            Las conversaciones que no puede contestar pasan al equipo de cada negocio.
+          </p>
+        </div>
       )}
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base">Quién la usa</CardTitle>
+          <CardDescription>
+            Tenants con número de WhatsApp activo y respuestas de este mes.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Stat label="Con número activo" value={data.usage.tenantsWithNumber} />
+            <Stat label="Con el asistente activo" value={data.usage.assistantEnabled} />
+            <Stat
+              label="Con la IA de TrasterOS / con su clave"
+              value={`${data.usage.onPlatformKey} / ${data.usage.onOwnKey}`}
+            />
+            <Stat label="Sin ninguna IA (no responden)" value={data.usage.withoutAi} />
+            <Stat
+              label="Respuestas con la IA de TrasterOS"
+              value={data.usage.platformRepliesThisMonth}
+            />
+            <Stat
+              label="Respuestas con claves de los tenants"
+              value={data.usage.ownRepliesThisMonth}
+            />
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {data.health.lastOkAt
+              ? `Última respuesta correcta de la IA de la plataforma: ${formatDateTime(data.health.lastOkAt)}.`
+              : 'Todavía no hay ninguna respuesta correcta con esta configuración.'}
+            {!data.health.failingSince && data.health.lastErrorAt
+              ? ` Último fallo: ${formatDateTime(data.health.lastErrorAt)}.`
+              : ''}
+          </p>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -202,12 +291,29 @@ export default function AdminWhatsappAiPage() {
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
               placeholder={
-                settings.data?.keyLast4
-                  ? `Guardada (termina en ${settings.data.keyLast4}). Escribe otra para cambiarla.`
+                data.keyLast4
+                  ? `Guardada (termina en ${data.keyLast4}). Escribe otra para cambiarla.`
                   : 'Pega aquí la clave'
               }
               className="text-base sm:text-sm"
             />
+            {needsKey && (
+              <p className="text-xs text-amber-700 dark:text-amber-400">
+                Has cambiado de proveedor o de URL: vuelve a escribir la clave. La guardada no se
+                envía a otro servidor.
+              </p>
+            )}
+            {data.keyLast4 && canEdit && (
+              <Button
+                variant="link"
+                size="sm"
+                className="h-auto p-0 text-xs"
+                onClick={() => void removeKey()}
+                disabled={update.isPending}
+              >
+                Quitar la clave
+              </Button>
+            )}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="wa-ai-limit">Respuestas al mes por tenant</Label>
@@ -217,25 +323,34 @@ export default function AdminWhatsappAiPage() {
               min={0}
               value={limit}
               onChange={(e) => setLimit(e.target.value)}
+              placeholder="Sin tope"
+              aria-invalid={limitInvalid}
               className="w-40 text-base sm:text-sm"
             />
             <p className="text-xs text-muted-foreground">
-              Se puede cambiar por tenant en su ficha. 0 = solo con su propia clave.
+              Se puede cambiar por tenant en su ficha. Vacío = sin tope; 0 = bloqueado (solo
+              responden quienes tengan su propia clave).
             </p>
+            {limitInvalid && (
+              <p className="text-xs text-destructive">Escribe un número entero entre 0 y 100000.</p>
+            )}
           </div>
           <label className="flex items-center gap-2 text-sm">
             <Checkbox checked={enabled} onCheckedChange={(v) => setEnabled(v === true)} />
             Activar la IA de WhatsApp de la plataforma
           </label>
           <div className="flex flex-wrap gap-2">
-            <Button onClick={save} disabled={update.isPending || !canEdit}>
+            <Button
+              onClick={() => void save()}
+              disabled={update.isPending || !canEdit || needsKey || limitInvalid}
+            >
               {update.isPending && <Loader2 className="mr-2 size-4 animate-spin" />}
               Guardar
             </Button>
             <Button
               variant="outline"
               onClick={() => void runTest()}
-              disabled={test.isPending || !canEdit}
+              disabled={test.isPending || !canEdit || needsKey}
             >
               {test.isPending && <Loader2 className="mr-2 size-4 animate-spin" />}
               Probar
@@ -254,7 +369,7 @@ export default function AdminWhatsappAiPage() {
             <Button
               size="sm"
               variant="outline"
-              disabled={test.isPending || !canEdit || !message.trim()}
+              disabled={test.isPending || !canEdit || needsKey || !message.trim()}
               onClick={() => void runTest(true)}
             >
               Enviar
@@ -265,11 +380,17 @@ export default function AdminWhatsappAiPage() {
               </p>
             )}
             <p className="text-xs text-muted-foreground">
-              Con un negocio de ejemplo (no con los datos de ningún tenant); no se guarda.
+              «Probar» y «Enviar» usan lo que hay escrito arriba, aunque no esté guardado. Con un
+              negocio de ejemplo (no con los datos de ningún tenant).
             </p>
           </div>
         </CardContent>
       </Card>
+      {!canEdit && (
+        <p className="text-sm text-muted-foreground">
+          Solo un super admin puede cambiar o probar estos ajustes.
+        </p>
+      )}
     </div>
   );
 }

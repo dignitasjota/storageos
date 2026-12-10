@@ -68,6 +68,8 @@ export const STAFF_PUSH_TYPES: Record<string, string> = {
   'whatsapp.handoff': 'El asistente de WhatsApp pide una persona',
   'whatsapp.booking': 'Reserva desde WhatsApp',
   'whatsapp.intent': 'Un contacto de WhatsApp escribe por algo importante',
+  'whatsapp.ai_unavailable': 'El asistente de WhatsApp ha dejado de responder',
+  'whatsapp.ai_limit_near': 'Al asistente de WhatsApp le quedan pocas respuestas',
   'web_chat.handoff': 'Un visitante de tu web quiere hablar con una persona',
   'web_chat.message': 'Mensaje en el chat de tu web',
   'incident.created': 'Incidencia nueva',
@@ -224,6 +226,7 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'platform_lead.unattended': 'Un lead nuevo lleva horas sin atender',
   'platform_lead.signed_up': 'Un lead se ha registrado',
   'telegram.bot_rejected': 'Telegram rechaza el bot: no salen los avisos',
+  'whatsapp_ai.failing': 'La IA de WhatsApp de la plataforma está fallando',
   'sales.addon_claim': 'Un cliente de un comercial contrata un extra (aprobar comisión)',
   'sales.concept_request': 'Un comercial pide una comisión por un concepto',
   // Avisos personales de cada comercial (solo le llegan a él).

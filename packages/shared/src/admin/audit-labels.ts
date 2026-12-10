@@ -193,6 +193,7 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.help_topic.reset': { label: 'Guía de ayuda restaurada' },
     'admin.ai_settings.updated': { label: 'Ajustes del asistente IA' },
     'admin.whatsapp_ai.updated': { label: 'Ajustes de la IA de WhatsApp' },
+    'admin.whatsapp_ai.tested': { label: 'IA de WhatsApp probada' },
     'admin.platform_alerts.settings_updated': { label: 'Ajustes de alertas' },
     'admin.chat_alerts.settings_updated': { label: 'Avisos por Telegram/Slack' },
     'admin.business_alerts.settings_updated': { label: 'Avisos de negocio' },

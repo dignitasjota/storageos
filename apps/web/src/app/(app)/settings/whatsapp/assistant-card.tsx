@@ -221,7 +221,9 @@ export function AssistantCard({ limited = false }: { limited?: boolean }) {
     }
   }
 
-  const noAi = ownMode ? !d.ownAi?.keyLast4 : !d.platformAiAvailable && !d.ownAi?.keyLast4;
+  const noAi = ownMode
+    ? !d.ownAi?.keyLast4
+    : (!d.platformAiAvailable || d.usage.limit === 0) && !d.ownAi?.keyLast4;
 
   async function disableAssistant() {
     try {
@@ -470,7 +472,11 @@ export function AssistantCard({ limited = false }: { limited?: boolean }) {
             <p className="text-xs text-muted-foreground">
               {ownMode
                 ? `Usa siempre tu propia clave. Este mes: ${d.usage.ownRepliesThisMonth} respuestas.`
-                : `Usa la IA de TrasterOS: ${d.usage.platformRepliesThisMonth} de ${d.usage.limit} respuestas este mes. Si llegas al límite y tienes tu propia clave, seguirá respondiendo con la tuya hasta el mes que viene.`}
+                : d.usage.limit === null
+                  ? `Usa la IA de TrasterOS, sin tope de respuestas. Este mes: ${d.usage.platformRepliesThisMonth}.`
+                  : d.usage.limit === 0
+                    ? 'Tu cuenta no tiene respuestas con la IA de TrasterOS: para que el asistente conteste, pon tu propia clave.'
+                    : `Usa la IA de TrasterOS: ${d.usage.platformRepliesThisMonth} de ${d.usage.limit} respuestas este mes. Si llegas al límite y tienes tu propia clave, seguirá respondiendo con la tuya hasta el mes que viene.`}
             </p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
