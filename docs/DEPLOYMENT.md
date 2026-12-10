@@ -5067,3 +5067,25 @@ Va después de §267.
 - Un correo o chat de avisos que falla crea una notificación con el motivo, y los avisos por chat se reintentan. Un problema de correo saliente abierto se recuerda cada 7 días.
 - El gasto de IA que se ve baja (la caché se cobra a su tarifa y WhatsApp va aparte), aunque ahora se apuntan llamadas que no constaban.
 - Un negocio suspendido o de baja ya no responde por WhatsApp con IA.
+
+## 269. Mejoras de Asistente IA, IA de WhatsApp y Alertas al admin
+
+Va después de §268.
+
+**Migraciones** `20270521100000_ai_cost_cap_models`, `20270521110000_whatsapp_ai_improvements`, `20270521120000_admin_alerts_improvements` y `20270521130000_single_usd_eur_rate` (se aplican solas). Api, worker y web juntos. Sin variables nuevas.
+
+**Nace apagado o vacío** (hay que encenderlo a mano):
+
+- **Asistente IA**: tope de gasto del mes (vacío = sin tope; 0 = la IA de la plataforma bloqueada) y modelo propio para el área de clientes y para las redacciones (vacío = el general).
+- **IA de WhatsApp → Ajustes**: proveedor de respaldo, precio por millón de tokens de modelos sin precio conocido y «Avisarme cuando un negocio llegue al 80 % o al 100 %».
+- **Alertas al admin**: horas de silencio, avisos de «resuelto» y avisos de negocio al momento. La tabla «aviso × canal» nace con todo marcado: llega lo mismo que antes.
+
+**Nace encendido** (avisos de que algo está roto): si el Asistente IA o la IA de WhatsApp dejan de responder, llega por campana, móvil, correo y chat y sale en «Hoy». Si en WhatsApp contesta el respaldo, el aviso lo dice así y vuelve a avisar si también cae.
+
+**Tras desplegar** (nada obligatorio):
+
+1. **Alertas al admin**: pulsar «Probar todos».
+2. **Finanzas**: revisar el cambio dólar-euro (0,92 de serie). Es el único: lo usan el margen, el Asistente IA y la IA de WhatsApp.
+3. **IA de WhatsApp**: configurar el respaldo si se quiere y probarlo con «Probar».
+
+El primer aviso diario y semanal no traen comparación (aún no hay una foto anterior).

@@ -17,6 +17,7 @@ import { aiCostUsd, isKnownAiModel, type AiModelPrice } from '../../common/ai-pr
 import { WHATSAPP_AI_FEATURE } from '../../common/ai-spend';
 import { currentMonth, todayInTimezone, zonedDayStart } from '../../common/format';
 import { listPriceWithoutVat, OWN_KEY_AI_FEATURES } from '../../common/saas-metrics';
+import { loadUsdEurRate } from '../../common/usd-eur-rate';
 import { platformPricing } from '../billing-saas/platform-pricing';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -25,8 +26,6 @@ import { PlatformAiSettingsService } from './platform-ai-settings.service';
 import type { Env } from '../../config/env.schema';
 
 const TIME_ZONE = 'Europe/Madrid';
-/** El cambio por defecto de Finanzas (`platform_finance_settings.usd_eur_rate`). */
-const DEFAULT_USD_EUR = 0.92;
 
 interface UsageRow {
   day: string;
@@ -71,7 +70,7 @@ export class AiReportService {
       inputPerMTokUsd: this.config.get('AI_COST_INPUT_PER_MTOK_USD', { infer: true }),
       outputPerMTokUsd: this.config.get('AI_COST_OUTPUT_PER_MTOK_USD', { infer: true }),
     };
-    const [tenantRows, platformRows, finance] = await Promise.all([
+    const [tenantRows, platformRows, usdEurRate] = await Promise.all([
       this.admin.$queryRaw<UsageRow[]>`
         SELECT to_char(created_at AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD') AS day,
                tenant_id::text AS tenant_id, feature, model, counts_as_query AS is_query,
@@ -94,9 +93,8 @@ export class AiReportService {
         FROM platform_ai_usage_events
         WHERE created_at >= ${from} AND created_at < ${to}
         GROUP BY 1, 2, 3, 4, 5`,
-      this.admin.platformFinanceSettings.findFirst({ select: { usdEurRate: true } }),
+      loadUsdEurRate(this.admin),
     ]);
-    const usdEurRate = finance ? Number(finance.usdEurRate) : DEFAULT_USD_EUR;
 
     const rows = new Map<string, AiCostRowDto>();
     const features = new Map<string, AiCostByFeatureDto>();

@@ -405,8 +405,6 @@ export const UpdatePlatformWhatsappAiSchema = z.object({
   /** Tokens máximos por respuesta; null = automático. */
   maxOutputTokens,
   modelPrices: z.array(WhatsappModelPriceSchema).max(10).optional(),
-  /** Euros por cada dólar, para comparar coste y precio. */
-  usdEurRate: z.number().min(0.5).max(1.5).optional(),
   /** Avisar al super admin cuando un negocio llega al 80 % o al 100 %. */
   limitAlertsEnabled: z.boolean().optional(),
 });
@@ -449,6 +447,7 @@ export interface PlatformWhatsappAiDto {
   modelPrices: WhatsappModelPriceDto[];
   /** Modelos de la plataforma sin precio conocido ni escrito. */
   modelsWithoutPrice: string[];
+  /** Euros por cada dólar (el de Finanzas; se cambia allí). */
   usdEurRate: number;
   limitAlertsEnabled: boolean;
   /** Cómo usan la IA los tenants con número de WhatsApp. */

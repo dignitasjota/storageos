@@ -6,6 +6,7 @@ import {
   type UpdatePlatformWhatsappAiInput,
 } from '@storageos/shared';
 import { Loader2 } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -250,7 +251,6 @@ function OptionsCard({ data, canEdit }: { data: PlatformWhatsappAiDto; canEdit: 
   const [tokens, setTokens] = useState(
     data.maxOutputTokens === null ? '' : String(data.maxOutputTokens),
   );
-  const [rate, setRate] = useState(String(data.usdEurRate).replace('.', ','));
   const parsedTokens = parseDecimal(tokens);
   const tokensValid =
     parsedTokens === null ||
@@ -258,8 +258,6 @@ function OptionsCard({ data, canEdit }: { data: PlatformWhatsappAiDto; canEdit: 
       Number.isInteger(parsedTokens) &&
       parsedTokens >= 200 &&
       parsedTokens <= 8000);
-  const parsedRate = parseDecimal(rate);
-  const rateValid = typeof parsedRate === 'number' && parsedRate >= 0.5 && parsedRate <= 1.5;
 
   return (
     <Card>
@@ -296,28 +294,21 @@ function OptionsCard({ data, canEdit }: { data: PlatformWhatsappAiDto; canEdit: 
             quedan a medias. Entre 200 y 8000.
           </p>
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="wa-ai-rate">Euros por cada dólar</Label>
-          <Input
-            id="wa-ai-rate"
-            inputMode="decimal"
-            value={rate}
-            onChange={(e) => setRate(e.target.value)}
-            aria-invalid={!rateValid}
-            className="w-40 text-base sm:text-sm"
-          />
-          <p className="text-xs text-muted-foreground">
-            Para comparar el coste (en dólares) con lo que cobras (en euros).
-          </p>
-        </div>
+        <p className="text-xs text-muted-foreground">
+          El coste se pasa a euros con 1 $ = {data.usdEurRate.toLocaleString('es-ES')} €, el mismo
+          cambio que usa{' '}
+          <Link href="/admin/finance" className="text-primary hover:underline">
+            Finanzas
+          </Link>
+          .
+        </p>
         <Button
-          disabled={saving || !canEdit || !tokensValid || !rateValid}
+          disabled={saving || !canEdit || !tokensValid}
           onClick={() =>
             void save(
               {
                 limitAlertsEnabled: alerts,
                 maxOutputTokens: parsedTokens ?? null,
-                usdEurRate: parsedRate ?? undefined,
               },
               'Opciones guardadas.',
             )

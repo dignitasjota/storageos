@@ -846,9 +846,13 @@ export default function AdminTodayPage() {
           <TabsContent value="ops" className="mt-4 space-y-6">
             {data.aiDown.length > 0 && (
               <SimpleCard
-                title={`IA que no responde (${data.aiDown.length})`}
+                title={
+                  data.aiDown.every((a) => a.onBackup)
+                    ? `IA con fallos (${data.aiDown.length})`
+                    : `IA que no responde (${data.aiDown.length})`
+                }
                 icon={<AlertTriangle className="size-4 text-red-500" />}
-                description="Se quitará sola en cuanto la IA vuelva a responder."
+                description="Se quitará sola en cuanto el proveedor vuelva a responder."
               >
                 {data.aiDown.map((a) => (
                   <Row

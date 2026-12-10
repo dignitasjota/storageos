@@ -100,7 +100,19 @@ describe('Alertas al admin: mejoras (e2e)', () => {
     await db.platformChatRetry.deleteMany({});
     await db.securityAlertState.deleteMany({});
     await db.platformWhatsappAiSettings.updateMany({
-      data: { enabled: false, failingSince: null, failureCount: 0, failureNotifiedAt: null },
+      data: {
+        enabled: false,
+        failingSince: null,
+        failureCount: 0,
+        failureNotifiedAt: null,
+        backupEnabled: false,
+        backupModel: '',
+        backupApiKeyEncrypted: null,
+        backupLastOkAt: null,
+        backupFailingSince: null,
+        backupFailureCount: 0,
+        backupFailureNotifiedAt: null,
+      },
     });
   }
 
@@ -325,6 +337,84 @@ describe('Alertas al admin: mejoras (e2e)', () => {
     expect(await notices('whatsapp_ai.failing', since)).toHaveLength(0);
     expect((await mails(since))[0]!.subject).toContain('La IA de WhatsApp no responde');
     expect(chat.sentForTests[0]!.text).toContain('La clave no es válida.');
+  });
+
+  it('con el respaldo contestando lo dice así, y vuelve a avisar si también cae', async () => {
+    const admin = app.get(PrismaAdminService);
+    const failingSince = new Date(Date.now() - 60_000);
+    const data = {
+      enabled: true,
+      failingSince,
+      failureNotifiedAt: new Date(),
+      failureCount: 3,
+      lastError: 'La clave no es válida.',
+      backupEnabled: true,
+      backupModel: 'modelo-respaldo',
+      backupApiKeyEncrypted: 'cifrada',
+      backupLastOkAt: new Date(),
+    };
+    if (await admin.platformWhatsappAiSettings.findFirst()) {
+      await admin.platformWhatsappAiSettings.updateMany({ data });
+    } else {
+      await admin.platformWhatsappAiSettings.create({ data });
+    }
+    const watch = app.get(AiDownWatchService);
+    let since = new Date();
+    expect((await watch.check()).notified).toEqual(['whatsapp']);
+    expect((await mails(since)).map((m) => m.subject)).toEqual([
+      '[TrasterOS] La IA de WhatsApp falla, pero responde el respaldo',
+    ]);
+    const today = await http().get('/admin/today?fresh=1').set(auth).expect(200);
+    expect(today.body.aiDown).toMatchObject([{ key: 'whatsapp', onBackup: true }]);
+    expect((await watch.check()).notified).toEqual([]);
+
+    await admin.platformWhatsappAiSettings.updateMany({
+      data: { backupFailingSince: new Date(), backupFailureCount: 3 },
+    });
+    since = new Date();
+    expect((await watch.check()).notified).toEqual(['whatsapp']);
+    expect((await mails(since)).map((m) => m.subject)).toEqual([
+      '[TrasterOS] La IA de WhatsApp no responde',
+    ]);
+    expect((await watch.check()).notified).toEqual([]);
+  });
+
+  it('el límite de un negocio obedece su fila de la tabla en el móvil', async () => {
+    await db.superAdminPushSubscription.deleteMany({});
+    await db.superAdminPushSubscription.create({
+      data: { superAdminId: superAdmin.id, endpoint: ENDPOINT, p256dh: 'p', auth: 'a' },
+    });
+    const push = app.get(PushService);
+    jest.spyOn(push, 'getPublicKey').mockReturnValue('key');
+    const sendOne = jest.spyOn(push, 'sendOne').mockResolvedValue('sent');
+    await db.superAdminNotification.updateMany({
+      where: { pushedAt: null },
+      data: { pushedAt: new Date() },
+    });
+    const sender = app.get(SuperAdminPushService);
+    const notice = () =>
+      db.superAdminNotification.create({
+        data: { type: 'whatsapp_ai.tenant_limit', title: 'Un negocio al límite' },
+      });
+
+    await notice();
+    await sender.sendPending();
+    expect(sendOne).toHaveBeenCalledTimes(1);
+    const history = await http()
+      .get('/admin/platform-alerts/history?kind=ai_limits')
+      .set(auth)
+      .expect(200);
+    expect(history.body.items[0]).toMatchObject({ channel: 'push', kind: 'ai_limits' });
+
+    await http()
+      .put('/admin/platform-alerts/delivery')
+      .set(auth)
+      .send({ channelsOff: { ai_limits: ['push'] } })
+      .expect(200);
+    sendOne.mockClear();
+    await notice();
+    await sender.sendPending();
+    expect(sendOne).not.toHaveBeenCalled();
   });
 
   it('el worker que vuelve avisa de «resuelto» solo si se ha pedido', async () => {

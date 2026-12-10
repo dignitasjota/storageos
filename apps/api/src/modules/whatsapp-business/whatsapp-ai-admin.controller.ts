@@ -107,7 +107,6 @@ export class WhatsappAiAdminController {
           : {}),
         ...(body.maxOutputTokens !== undefined ? { maxOutputTokens: body.maxOutputTokens } : {}),
         ...(body.modelPrices ? { modelPrices: result.modelPrices } : {}),
-        ...(body.usdEurRate !== undefined ? { usdEurRate: result.usdEurRate } : {}),
         ...(body.limitAlertsEnabled !== undefined
           ? { limitAlertsEnabled: result.limitAlertsEnabled }
           : {}),

@@ -49,6 +49,7 @@ import { currentMonth } from '../../common/format';
 import { checkOutboundUrlShape } from '../../common/security/safe-http-post';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { RELEASABLE_TENANT } from '../../common/tenant-suspension';
+import { loadUsdEurRate } from '../../common/usd-eur-rate';
 import { AiService } from '../ai/ai.service';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -251,7 +252,7 @@ export class WhatsappAssistantService {
       modelsWithoutPrice: [...new Set(models)].filter(
         (m) => !!m && aiPriceSource(m) === 'estimate',
       ),
-      usdEurRate: Number(row.usdEurRate),
+      usdEurRate: await loadUsdEurRate(this.admin),
       limitAlertsEnabled: row.limitAlertsEnabled,
       usage: await this.platformUsage(row),
     };
@@ -331,7 +332,6 @@ export class WhatsappAssistantService {
       },
       maxOutputTokens: row.maxOutputTokens,
       modelPrices: modelPricesOf(row.modelPrices),
-      usdEurRate: Number(row.usdEurRate),
       limitAlertsEnabled: row.limitAlertsEnabled,
     };
   }
@@ -424,7 +424,6 @@ export class WhatsappAssistantService {
           : {}),
         ...(input.maxOutputTokens !== undefined ? { maxOutputTokens: input.maxOutputTokens } : {}),
         ...(modelPrices ? { modelPrices: modelPrices as unknown as Prisma.InputJsonValue } : {}),
-        ...(input.usdEurRate !== undefined ? { usdEurRate: input.usdEurRate } : {}),
         ...(input.limitAlertsEnabled !== undefined
           ? { limitAlertsEnabled: input.limitAlertsEnabled }
           : {}),
@@ -592,7 +591,7 @@ export class WhatsappAssistantService {
       inputTokens: completion.inputTokens,
       outputTokens: completion.outputTokens,
       costUsd,
-      costEur: costUsd * Number(row.usdEurRate),
+      costEur: costUsd * (await loadUsdEurRate(this.admin)),
       priceSource: written ? ('custom' as const) : aiPriceSource(model),
     };
     const handoff = HANDOFF_MARKER_RE.test(completion.text);

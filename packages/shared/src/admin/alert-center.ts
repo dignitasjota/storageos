@@ -25,6 +25,7 @@ export const ADMIN_ALERT_TYPES = [
   'email_watch',
   'ai_down',
   'ai_spend',
+  'ai_limits',
   'business',
   'seo_alert',
   'commercial',
@@ -54,7 +55,8 @@ export const ADMIN_ALERT_TYPE_INFO: Record<AdminAlertType, AdminAlertTypeInfo> =
   security: { label: 'Seguridad (fuerza bruta)', channels: ALL, critical: true },
   email_watch: { label: 'Correo saliente con problemas', channels: ALL },
   ai_down: { label: 'La IA deja de responder', channels: ALL },
-  ai_spend: { label: 'Gasto de IA', channels: ALL },
+  ai_spend: { label: 'Gasto de IA y pausa por el tope', channels: ALL },
+  ai_limits: { label: 'Negocios al límite de IA de WhatsApp', channels: ['push'] },
   business: { label: 'Negocio, al momento', channels: ALL },
   seo_alert: { label: 'Alertas de SEO', channels: CHAT },
   commercial: { label: 'Novedades comerciales', channels: CHAT },
@@ -102,6 +104,7 @@ export const ADMIN_PUSH_ALERT_TYPES: Record<string, AdminAlertType> = {
   'ai.assistant_failing': 'ai_down',
   'whatsapp_ai.failing': 'ai_down',
   'ai.spend_alert': 'ai_spend',
+  'whatsapp_ai.tenant_limit': 'ai_limits',
   'business.alert': 'business',
   'platform_contact.received': 'contact',
   'platform_lead.unattended': 'lead_unattended',
@@ -216,4 +219,6 @@ export interface AdminTodayAiDownDto {
   since: string;
   error: string | null;
   href: string;
+  /** Falla el proveedor principal, pero el de respaldo está contestando. */
+  onBackup: boolean;
 }

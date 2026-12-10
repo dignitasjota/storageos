@@ -9789,7 +9789,6 @@ model PlatformWhatsappAiSettings {
   maxOutputTokens         Int?      @map("max_output_tokens")
   /// Precio por millón de tokens de modelos sin precio conocido.
   modelPrices             Json      @default("{}") @map("model_prices")
-  usdEurRate              Decimal   @default(0.92) @map("usd_eur_rate") @db.Decimal(6, 4)
   limitAlertsEnabled      Boolean   @default(false) @map("limit_alerts_enabled")
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 

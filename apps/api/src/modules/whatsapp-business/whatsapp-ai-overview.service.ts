@@ -12,6 +12,7 @@ import { currentMonth } from '../../common/format';
 import { listPriceWithoutVat, PAYING_TENANT_WHERE } from '../../common/saas-metrics';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { RELEASABLE_TENANT } from '../../common/tenant-suspension';
+import { loadUsdEurRate } from '../../common/usd-eur-rate';
 import { platformPricing } from '../billing-saas/platform-pricing';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -60,12 +61,15 @@ export class WhatsappAiOverviewService {
   }
 
   private async settings() {
-    const row = await this.admin.platformWhatsappAiSettings.findFirst();
+    const [row, rate] = await Promise.all([
+      this.admin.platformWhatsappAiSettings.findFirst(),
+      loadUsdEurRate(this.admin),
+    ]);
     return {
       enabled: row?.enabled ?? false,
       available: !!row?.enabled && !!row.apiKeyEncrypted && !!row.model,
       limit: row ? row.monthlyReplyLimit : 300,
-      rate: Number(row?.usdEurRate ?? 0.92),
+      rate,
     };
   }
 

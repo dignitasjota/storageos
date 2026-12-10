@@ -24,6 +24,7 @@ import { Label } from '@/components/ui/label';
 import { useAlertDelivery, useUpdateAlertDelivery } from '@/lib/admin/alert-center-hooks';
 import { useChatAlertSettings } from '@/lib/admin/hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
+import { useAdminWhatsappAi } from '@/lib/admin/whatsapp-ai-hooks';
 import { ApiError } from '@/lib/auth/api';
 
 const REMINDERS: [string, string][] = [
@@ -43,6 +44,7 @@ export function DeliveryCard({ saved }: { saved: PlatformAlertSettingsDto }) {
   const canEdit = useIsSuperadmin();
   const q = useAlertDelivery();
   const chat = useChatAlertSettings();
+  const whatsappAi = useAdminWhatsappAi();
   const update = useUpdateAlertDelivery();
   const [form, setForm] = useState<AdminAlertDeliveryDto | null>(null);
 
@@ -88,6 +90,8 @@ export function DeliveryCard({ saved }: { saved: PlatformAlertSettingsDto }) {
         return byChat && !saved.chatContactEnabled;
       case 'business':
         return !form.businessInstant;
+      case 'ai_limits':
+        return !!whatsappAi.data && !whatsappAi.data.limitAlertsEnabled;
       default:
         return false;
     }

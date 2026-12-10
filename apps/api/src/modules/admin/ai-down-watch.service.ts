@@ -3,7 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { escapeHtml } from '../../common/tenant-email-layout';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
-import { loadAiState } from './ai-down';
+import { loadAiState, WHATSAPP_ON_BACKUP_LABEL } from './ai-down';
 import { loadDeliveryPrefs, reminderMinutes } from './alert-delivery';
 import { closeIncident, durationText, openIncident } from './alert-incidents';
 import { AlertResolvedService } from './alert-resolved.service';
@@ -34,11 +34,13 @@ export class AiDownWatchService {
     const { reminderHours } = await loadDeliveryPrefs(this.admin);
     const notified: string[] = [];
     for (const ai of down) {
-      const state = await openIncident(
-        this.admin,
-        { key: `ai:${ai.key}`, alertType: 'ai_down', title: ai.label },
-        reminderMinutes(reminderHours, REMINDER_HOURS),
-      );
+      const key = `ai:${ai.key}`;
+      const state =
+        (await openIncident(
+          this.admin,
+          { key, alertType: 'ai_down', title: ai.label },
+          reminderMinutes(reminderHours, REMINDER_HOURS),
+        )) ?? (ai.onBackup ? null : await this.escalate(key, ai.label));
       if (!state) continue;
       await this.notify(ai, state === 'reminder', now);
       notified.push(ai.key);
@@ -63,9 +65,22 @@ export class AiDownWatchService {
     return { notified };
   }
 
+  /**
+   * Se avisó de que respondía el respaldo y ahora no responde ninguno: es una
+   * noticia nueva, no un recordatorio.
+   */
+  private async escalate(key: string, title: string): Promise<'new' | null> {
+    const { count } = await this.admin.platformAlertIncident.updateMany({
+      where: { key, title: WHATSAPP_ON_BACKUP_LABEL },
+      data: { title, lastNotifiedAt: new Date() },
+    });
+    return count > 0 ? 'new' : null;
+  }
+
   private async notify(ai: AdminTodayAiDownDto, reminder: boolean, now: Date): Promise<void> {
     const title = reminder ? `Sigue igual: ${ai.label}` : ai.label;
     const body = [
+      ...(ai.onBackup ? ['Las conversaciones se contestan con el proveedor de respaldo.'] : []),
       oneLine(ai.error ?? 'Las peticiones al proveedor están fallando.'),
       ...(reminder
         ? [`Lleva así ${durationText(now.getTime() - new Date(ai.since).getTime())}.`]

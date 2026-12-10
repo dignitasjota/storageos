@@ -207,14 +207,22 @@ describe('IA de WhatsApp: mejoras (e2e)', () => {
   });
 
   it('coste del mes con el precio escrito y margen frente al extra', async () => {
+    // El cambio dólar-euro es el de Finanzas, el mismo para las dos IA.
+    const finance =
+      (await db.platformFinanceSettings.findFirst()) ??
+      (await db.platformFinanceSettings.create({ data: {} }));
+    await db.platformFinanceSettings.update({
+      where: { id: finance.id },
+      data: { usdEurRate: 0.5 },
+    });
     const before = (await get('/admin/whatsapp-ai/costs')).body;
+    expect(before.usdEurRate).toBe(0.5);
     const saved = await platform({
       enabled: true,
       provider: 'openai',
       model: 'modelo-raro',
       apiKey: GOOD_KEY,
       modelPrices: [{ model: 'modelo-raro', inputPerMTokUsd: 10, outputPerMTokUsd: 20 }],
-      usdEurRate: 0.5,
     }).expect(200);
     expect(saved.body.modelsWithoutPrice).toEqual([]);
     await platform({
@@ -275,6 +283,10 @@ describe('IA de WhatsApp: mejoras (e2e)', () => {
     }).expect(200);
     expect(removed.body.modelsWithoutPrice).toEqual(['modelo-raro']);
     await db.tenantSubscriptionAddon.deleteMany({ where: { tenantId: t.tenantId } });
+    await db.platformFinanceSettings.update({
+      where: { id: finance.id },
+      data: { usdEurRate: finance.usdEurRate },
+    });
   });
 
   it('avisos del 80 % y del 100 %: al negocio siempre, al super admin si lo activa', async () => {
