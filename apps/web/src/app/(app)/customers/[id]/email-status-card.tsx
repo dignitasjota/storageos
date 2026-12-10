@@ -44,8 +44,15 @@ export function EmailStatusCard({ customerId }: { customerId: string }) {
       return;
     }
     try {
-      await clear.mutateAsync(customerId);
+      const res = await clear.mutateAsync(customerId);
       toast.success('Email desbloqueado.');
+      // Si el proveedor sigue bloqueándolo, el siguiente correo volvería a rebotar.
+      if (res.brevo === 'failed' || res.checkResend) {
+        toast.warning(
+          'El proveedor de correo puede seguir bloqueándolo. Si vuelve a aparecer bloqueado, escribe a soporte.',
+          { duration: 10_000 },
+        );
+      }
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo desbloquear.');
     }

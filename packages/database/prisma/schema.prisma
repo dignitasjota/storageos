@@ -4666,6 +4666,8 @@ model Communication {
   /// ID del provider (Resend message_id, WhatsApp wamid, etc.) si se envio.
   providerMessageId        String?                @map("provider_message_id")
   provider                 String? // "resend", "mailpit", "whatsapp_stub"
+  /// Salió por el proveedor de respaldo porque el principal falló.
+  viaFallback              Boolean                @default(false) @map("via_fallback")
   /// Origen del envio: nombre legible. e.g. "dunning.email_reminder", "auth.invitation".
   source                   String?
   /// Datos sensibles del envío (p. ej. el PIN de acceso), cifrados. El cuerpo
@@ -7738,6 +7740,8 @@ model PlatformEmailLog {
   status            String
   provider          String?
   providerMessageId String?   @map("provider_message_id")
+  /// Salió por el proveedor de respaldo porque el principal falló.
+  viaFallback       Boolean   @default(false) @map("via_fallback")
   errorMessage      String?   @map("error_message")
   deliveredAt       DateTime? @map("delivered_at") @db.Timestamptz(6)
   /// El destinatario lo marcó como spam (queja del proveedor).

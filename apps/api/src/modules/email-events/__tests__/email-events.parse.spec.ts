@@ -78,6 +78,15 @@ describe('parseResendEvent', () => {
     expect(c).toMatchObject({ outcome: 'complained', suppressReason: 'complaint' });
   });
 
+  it('«email.suppressed»: Resend no lo envía porque la tiene bloqueada', () => {
+    const [s] = parseResendEvent({
+      type: 'email.suppressed',
+      data: { email_id: 're_9', to: ['a@x.es'], suppressed: { message: 'on suppression list' } },
+    });
+    expect(s).toMatchObject({ outcome: 'bounced', suppressReason: 'blocked' });
+    expect(s!.reason).toBe('Bloqueado por el proveedor: on suppression list');
+  });
+
   it('un rebote «Undetermined» es temporal; «Permanent» y sin tipo bloquean', () => {
     const [u] = parseResendEvent({
       type: 'email.bounced',

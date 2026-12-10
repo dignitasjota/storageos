@@ -37,6 +37,8 @@ export interface PlatformEmailRecord {
   status: 'sent' | 'failed' | 'suppressed';
   provider?: string | null | undefined;
   providerMessageId?: string | null | undefined;
+  /** Salió por el proveedor de respaldo. */
+  viaFallback?: boolean | undefined;
   error?: string | null | undefined;
   /**
    * Tenant al que se refiere el correo. `null` = de ninguno (alertas al
@@ -119,6 +121,7 @@ export class PlatformEmailLogService {
         status: r.status,
         provider: r.provider ?? null,
         providerMessageId: r.providerMessageId ?? null,
+        viaFallback: r.viaFallback ?? false,
         errorMessage: error,
         attempts: attempt,
       };

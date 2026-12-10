@@ -61,7 +61,12 @@ export class EmailEventsService {
         data: { [field]: now },
       });
       if (updated.count === 0 && !(await this.admin.platformEmailSettings.findFirst())) {
-        await this.admin.platformEmailSettings.create({ data: { [field]: now } });
+        // Dos avisos a la vez con la tabla vacía: solo uno la crea.
+        await this.admin.platformEmailSettings
+          .create({ data: { [field]: now } })
+          .catch((err: unknown) => {
+            if ((err as { code?: string }).code !== 'P2002') throw err;
+          });
       }
     } catch (err) {
       this.logger.warn(`[email-events] no se pudo anotar el aviso: ${(err as Error).message}`);
@@ -104,7 +109,11 @@ export class EmailEventsService {
       await this.applyComplaint(e, comm, recipient);
       return true;
     }
-    if (e.suppressReason && recipient) {
+    // Brevo mete en sus bloqueados a quien se queja: su «blocked» posterior no
+    // puede dejar a esa dirección sin facturas ni accesos de ningún tenant.
+    const blockedAfterComplaint =
+      e.suppressReason === 'blocked' && recipient ? await this.hasComplained(recipient) : false;
+    if (e.suppressReason && recipient && !blockedAfterComplaint) {
       await this.suppressions.suppress({
         email: recipient,
         tenantId: null,
@@ -184,6 +193,21 @@ export class EmailEventsService {
       invoiceId: comm.invoiceId,
     });
     return true;
+  }
+
+  private async hasComplained(email: string): Promise<boolean> {
+    const address = email.trim().toLowerCase();
+    const [tenantComplaint, platformComplaint] = await Promise.all([
+      this.admin.emailSuppression.findFirst({
+        where: { email: address, reason: 'complaint' },
+        select: { id: true },
+      }),
+      this.admin.platformNewsOptOut.findFirst({
+        where: { email: address, source: 'spam_complaint' },
+        select: { email: true },
+      }),
+    ]);
+    return !!tenantComplaint || !!platformComplaint;
   }
 
   /**

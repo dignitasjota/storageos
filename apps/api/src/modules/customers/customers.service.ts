@@ -15,6 +15,7 @@ import { pageArgs, type PageRequest } from '../../common/pagination';
 import { AuditService } from '../auth/audit.service';
 import { DOMAIN_EVENTS } from '../automations/domain-events';
 import { PrismaService } from '../database/prisma.service';
+import { BrevoBlockedContactsClient } from '../email/brevo-blocked-contacts.client';
 import { EmailSuppressionsService } from '../email/email-suppressions.service';
 import { ReferralsService } from '../referrals/referrals.service';
 
@@ -23,6 +24,7 @@ import type { RequestMeta } from '../auth/auth.service';
 import type { DomainEventPayload } from '../automations/domain-events';
 import type { Customer, Prisma } from '@storageos/database';
 import type {
+  ClearEmailBlockResultDto,
   CreateCustomerInput,
   CustomerDto,
   CustomerDuplicateDto,
@@ -81,6 +83,7 @@ export class CustomersService {
     private readonly events: EventEmitter2,
     private readonly referrals: ReferralsService,
     private readonly suppressions: EmailSuppressionsService,
+    private readonly brevoBlocked: BrevoBlockedContactsClient,
   ) {}
 
   async list(tenantId: string, filters: ListFilters): Promise<CustomerDto[]> {
@@ -544,21 +547,27 @@ export class CustomersService {
     userId: string;
     customerId: string;
     meta: RequestMeta;
-  }): Promise<{ removed: number }> {
+  }): Promise<ClearEmailBlockResultDto> {
     const c = await this.findOrThrow(args.tenantId, args.customerId);
-    if (!c.email) return { removed: 0 };
+    if (!c.email) return { removed: 0, brevo: null, checkResend: false };
+    const blocks = await this.suppressions.forTenantEmail(args.tenantId, c.email);
     const removed = await this.suppressions.clearForTenantEmail(args.tenantId, c.email);
+    // El bloqueo total también está en Brevo: sin quitarlo allí, el siguiente
+    // correo volvería rechazado y la dirección reaparecería bloqueada.
+    const hard = blocks.filter((b) => b.tenantId === null && b.scope === 'all');
+    const brevo = hard.length > 0 ? await this.brevoBlocked.unblock(c.email) : null;
+    const checkResend = hard.some((b) => b.provider === 'resend');
     await this.audit.write({
       tenantId: args.tenantId,
       userId: args.userId,
       action: 'customer.email_block_cleared',
       entityType: 'Customer',
       entityId: args.customerId,
-      changes: { removed },
+      changes: { removed, ...(brevo ? { brevo } : {}) },
       ipAddress: args.meta.ipAddress ?? null,
       userAgent: args.meta.userAgent ?? null,
     });
-    return { removed };
+    return { removed, brevo, checkResend };
   }
 
   private async findOrThrow(tenantId: string, customerId: string): Promise<CustomerWithCounts> {

@@ -1223,8 +1223,10 @@ export interface EmailUsageDto {
   /** Proveedor principal configurado. */
   primary: string;
   providers: EmailProviderUsageDto[];
-  /** Correos que salieron por un proveedor distinto del principal (respaldo). */
+  /** Correos que salieron por el respaldo porque el principal falló. */
   viaFallback: number;
+  /** Hay clave de Brevo pero no responde a la consulta (¿clave inválida?). */
+  brevoAccountError: boolean;
   /** Créditos que le quedan a la cuenta de Brevo (null si no se sabe). */
   brevoCreditsLeft: number | null;
   brevoPlan: string | null;
@@ -2686,9 +2688,13 @@ export interface PlatformSendersDto {
 }
 
 export interface TestEmailResultDto {
-  /** Proveedor que entregó el correo (puede ser el de respaldo). */
+  /** Proveedor que aceptó el correo (puede ser el de respaldo). */
   provider: string;
   providerMessageId: string | null;
+  /** El principal falló y salió por el respaldo. */
+  viaFallback: boolean;
+  /** Dirección con la que ha salido. */
+  from: string;
 }
 
 /** Dominio de la cuenta Brevo de la plataforma que ya no usa ningún tenant. */

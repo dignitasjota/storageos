@@ -92,13 +92,8 @@ export class PlatformEmailSettingsService {
   }
 
   async update(input: UpdatePlatformEmailSettingsInput): Promise<PlatformEmailSettingsDto> {
-    const current = await this.admin.platformEmailSettings.findFirst();
     const data = { provider: input.provider, fallbackEnabled: input.fallbackEnabled };
-    if (current) {
-      await this.admin.platformEmailSettings.update({ where: { id: current.id }, data });
-    } else {
-      await this.admin.platformEmailSettings.create({ data });
-    }
+    await this.save(data);
     this.cache.clear();
     return this.get();
   }
@@ -137,13 +132,23 @@ export class PlatformEmailSettingsService {
       senders: senders as Prisma.InputJsonValue,
       tipoLabels: tipoLabels as Prisma.InputJsonValue,
     };
-    if (current) {
-      await this.admin.platformEmailSettings.update({ where: { id: current.id }, data });
-    } else {
-      await this.admin.platformEmailSettings.create({ data });
-    }
+    await this.save(data);
     this.cache.clear();
     return this.sendersDto(senders, tipoLabels);
+  }
+
+  /** Escribe en el único registro de ajustes (lo crea si no existe). */
+  private async save(data: Prisma.PlatformEmailSettingsUpdateManyMutationInput): Promise<void> {
+    if ((await this.admin.platformEmailSettings.updateMany({ data })).count > 0) return;
+    try {
+      await this.admin.platformEmailSettings.create({
+        data: data as Prisma.PlatformEmailSettingsCreateInput,
+      });
+    } catch (err) {
+      // Otra petición lo creó a la vez (índice de registro único).
+      if ((err as { code?: string }).code !== 'P2002') throw err;
+      await this.admin.platformEmailSettings.updateMany({ data });
+    }
   }
 
   /**
@@ -262,7 +267,7 @@ export class PlatformEmailSettingsService {
     return order;
   }
 
-  private isConfigured(provider: PlatformEmailProvider): boolean {
+  isConfigured(provider: PlatformEmailProvider): boolean {
     const key =
       provider === 'brevo'
         ? this.config.get('BREVO_API_KEY', { infer: true })

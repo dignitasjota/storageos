@@ -1,6 +1,9 @@
 import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
+import { BrevoDomainsClient } from '../src/modules/email-domains/brevo-domains.client';
+import { EmailDomainsService } from '../src/modules/email-domains/email-domains.service';
+
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { deleteAllMessages, waitForEmail } from './helpers/mailpit';
 import { cleanupSuperAdmins, seedSuperAdmin } from './helpers/super-admin';
@@ -89,6 +92,8 @@ describe('Admin: correo saliente (e2e)', () => {
       .send({ to });
     expect(test.status).toBe(200);
     expect(test.body.provider).toBe('smtp');
+    expect(test.body.viaFallback).toBe(false);
+    expect(test.body.from).toMatch(/@/);
     await waitForEmail(to, { subjectIncludes: 'Prueba de correo' });
   });
 
@@ -242,6 +247,126 @@ describe('Admin: correo saliente (e2e)', () => {
         .send({ default: {}, tipoLabels: reset });
     }
   }, 90_000);
+
+  it('pide confirmación antes de guardar un remitente de un dominio sin autenticar', async () => {
+    const auth = await loginAs('superadmin');
+    // En el Brevo simulado, un dominio `fail…` nunca se autentica.
+    const body = { default: { email: 'hola@fail-remitente.es' } };
+    try {
+      const rejected = await request(app.getHttpServer())
+        .put('/admin/email-settings/senders')
+        .set(auth)
+        .send(body)
+        .expect(409);
+      expect(rejected.body.code).toBe('sender_domain_unauthenticated');
+
+      await request(app.getHttpServer())
+        .put('/admin/email-settings/senders')
+        .set(auth)
+        .send({ ...body, confirmUnauthenticated: true })
+        .expect(200);
+      // Ya guardada, cambiar otra cosa no vuelve a preguntar.
+      await request(app.getHttpServer())
+        .put('/admin/email-settings/senders')
+        .set(auth)
+        .send({ default: { ...body.default, name: 'Equipo' } })
+        .expect(200);
+    } finally {
+      await request(app.getHttpServer())
+        .put('/admin/email-settings/senders')
+        .set(auth)
+        .send({ default: {} });
+    }
+  });
+
+  it('un dominio que usa un remitente no sale como «sin uso» ni se puede borrar', async () => {
+    const auth = await loginAs('superadmin');
+    const owner = await registerVerifiedUser(app, 'senderdomain');
+    await setTenantPlan(owner.slug, 'pro');
+    const tAuth = { Authorization: `Bearer ${owner.accessToken}` };
+    const stamp = Date.now().toString(36);
+    const senderDomain = `remitente-${stamp}.es`;
+    for (const domain of [senderDomain, `otro-${stamp}.es`]) {
+      await request(app.getHttpServer())
+        .put('/settings/tenant/email-domain')
+        .set(tAuth)
+        .send({ domain })
+        .expect(200);
+    }
+    const unused = async () => {
+      const res = await request(app.getHttpServer())
+        .get('/admin/email-settings/brevo-domains/unused')
+        .set(auth)
+        .expect(200);
+      return (res.body as { domain: string }[]).map((d) => d.domain);
+    };
+    expect(await unused()).toContain(senderDomain);
+    try {
+      await request(app.getHttpServer())
+        .put('/admin/email-settings/senders')
+        .set(auth)
+        .send({ default: {}, billing: { email: `facturas@${senderDomain}` } })
+        .expect(200);
+      expect(await unused()).not.toContain(senderDomain);
+      const del = await request(app.getHttpServer())
+        .delete(`/admin/email-settings/brevo-domains/${senderDomain}`)
+        .set(auth)
+        .expect(400);
+      expect(del.body.code).toBe('domain_not_allowed');
+    } finally {
+      await request(app.getHttpServer())
+        .put('/admin/email-settings/senders')
+        .set(auth)
+        .send({ default: {} });
+    }
+  });
+
+  it('un dominio borrado en Brevo deja de estar verificado y se recupera al guardarlo', async () => {
+    const owner = await registerVerifiedUser(app, 'gonedomain');
+    await setTenantPlan(owner.slug, 'pro');
+    const tAuth = { Authorization: `Bearer ${owner.accessToken}` };
+    const domain = `gone-${Date.now().toString(36)}.es`;
+    const put = () =>
+      request(app.getHttpServer())
+        .put('/settings/tenant/email-domain')
+        .set(tAuth)
+        .send({ domain })
+        .expect(200);
+    await put();
+    await request(app.getHttpServer())
+      .post('/settings/tenant/email-domain/verify')
+      .set(tAuth)
+      .expect(200);
+    const status = async () =>
+      (await db.tenantEmailDomain.findUniqueOrThrow({ where: { domain } })).status;
+    expect(await status()).toBe('verified');
+
+    await app.get(BrevoDomainsClient).deleteDomain(domain);
+    await app.get(EmailDomainsService).recheckAll();
+    expect(await status()).toBe('failed');
+
+    await put();
+    await app.get(EmailDomainsService).recheckAll();
+    expect(await status()).toBe('verified');
+  });
+
+  it('«por el respaldo» cuenta solo los correos marcados, y los ajustes son un registro', async () => {
+    const auth = await loginAs('superadmin');
+    const usage = async () =>
+      (await request(app.getHttpServer()).get('/admin/email-settings/usage').set(auth).expect(200))
+        .body as { viaFallback: number };
+    const before = (await usage()).viaFallback;
+    const base = { recipient: `fb-${Date.now()}@e2e.local`, subject: 'x', status: 'sent' };
+    // Otro proveedor que el principal (p. ej. un dominio propio en Brevo) no es respaldo.
+    await db.platformEmailLog.create({ data: { ...base, provider: 'brevo' } });
+    await db.platformEmailLog.create({ data: { ...base, provider: 'resend', viaFallback: true } });
+    expect((await usage()).viaFallback).toBe(before + 1);
+    await db.platformEmailLog.deleteMany({ where: { recipient: base.recipient } });
+
+    await db.platformEmailSettings.deleteMany();
+    await db.platformEmailSettings.create({ data: {} });
+    await expect(db.platformEmailSettings.create({ data: {} })).rejects.toThrow();
+  });
 
   it('el rol support puede ver pero no cambiar ni probar', async () => {
     const auth = await loginAs('support');

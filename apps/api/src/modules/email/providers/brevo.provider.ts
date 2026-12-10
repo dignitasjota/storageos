@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import {
+  EMAIL_SEND_TIMEOUT_MS,
   EmailProvider,
   platformFrom,
   sanitizeDisplayName,
@@ -60,6 +61,12 @@ export class BrevoEmailProvider extends EmailProvider {
         'content-type': 'application/json',
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(EMAIL_SEND_TIMEOUT_MS),
+    }).catch((err: unknown) => {
+      const timedOut = (err as { name?: string }).name === 'TimeoutError';
+      const msg = timedOut ? 'no respondió a tiempo' : (err as Error).message;
+      this.logger.error(`Brevo: ${msg} (to=${args.to})`);
+      throw new Error(`Brevo send failed: ${msg}`);
     });
 
     if (!response.ok) {

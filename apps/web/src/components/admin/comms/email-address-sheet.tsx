@@ -2,6 +2,7 @@
 
 import {
   BREVO_UNBLOCK_LABELS,
+  RESEND_SUPPRESSION_NOTE,
   emailProviderLabel,
   type PlatformEmailAddressUserDto,
 } from '@storageos/shared';
@@ -171,6 +172,9 @@ function AddressBody({ email }: { email: string }) {
                       try {
                         const res = await unblock.mutateAsync(a.email);
                         toast.success(`Desbloqueada. ${BREVO_UNBLOCK_LABELS[res.brevo]}`);
+                        if (a.blocked?.provider === 'resend') {
+                          toast.warning(RESEND_SUPPRESSION_NOTE, { duration: 10_000 });
+                        }
                       } catch (err) {
                         toast.error(
                           err instanceof ApiError

@@ -36,6 +36,11 @@ export interface SendEmailArgs {
   forceProvider?: 'brevo' | 'resend';
   /** Cabeceras extra (p. ej. `List-Unsubscribe` en correos comerciales). */
   headers?: Record<string, string>;
+  /**
+   * Identificador del correo que se mantiene entre reintentos de la cola:
+   * Resend descarta el repetido si la respuesta del primero se perdió.
+   */
+  idempotencyKey?: string;
 }
 
 export interface SendEmailResult {
@@ -47,11 +52,16 @@ export interface SendEmailResult {
   suppressed?: string;
   /** Proveedor que entregó el correo (lo rellena el enrutador). */
   provider?: string;
+  /** Salió por el respaldo porque el principal falló. */
+  viaFallback?: boolean;
   /** Fila del historial de correos de la plataforma (solo los de la plataforma). */
   logId?: string;
 }
 
 export const EMAIL_PROVIDER = Symbol('EmailProvider');
+
+/** Un proveedor que no contesta no puede dejar el correo (ni la petición) colgado. */
+export const EMAIL_SEND_TIMEOUT_MS = 15_000;
 
 /**
  * Formatea una dirección para cabeceras RFC 5322 (`"Nombre" <email>`). El
