@@ -64,6 +64,12 @@ export interface SendMailRenderedArgs {
    * los correos de cuenta); en el historial sigue siendo `kind`.
    */
   senderKind?: PlatformEmailKind;
+  /** Sale con el remitente de este tipo (`default` = el común). Prueba del panel. */
+  senderCategory?: PlatformSenderCategory | 'default';
+  /** Solo por este proveedor, sin respaldo (prueba del panel y reenvío automático). */
+  forceProvider?: 'brevo' | 'resend';
+  /** No se reenvía solo si el proveedor lo rechaza después. */
+  noAutoRetry?: boolean;
   subject: string;
   html: string;
   text: string;
@@ -161,6 +167,7 @@ export class EmailService {
       replyTo: args.replyTo ?? null,
       headers: args.headers ?? null,
       resendOfId: args.resendOfId,
+      noAutoRetry: args.noAutoRetry,
     };
     try {
       const result = await this.deliver(args);
@@ -210,7 +217,13 @@ export class EmailService {
     const sender: { from: EmailAddress; replyTo?: EmailAddress; forceProvider?: 'brevo' } =
       args.tenantId
         ? await this.senders.resolve(args.tenantId)
-        : await this.platform.platformSender(args.category, args.senderKind ?? args.kind);
+        : args.senderCategory
+          ? await this.platform.platformSender(
+              args.senderCategory === 'default' ? undefined : args.senderCategory,
+            )
+          : await this.platform.platformSender(args.category, args.senderKind ?? args.kind);
+    // El dominio propio de un negocio manda: solo está autenticado en su proveedor.
+    const forceProvider = sender.forceProvider ?? args.forceProvider;
     const from =
       args.fromName && !args.tenantId
         ? { email: sender.from.email, name: args.fromName.slice(0, 70) }
@@ -223,7 +236,7 @@ export class EmailService {
           : sender.replyTo
             ? { replyTo: sender.replyTo }
             : {}),
-        ...(sender.forceProvider ? { forceProvider: sender.forceProvider } : {}),
+        ...(forceProvider ? { forceProvider } : {}),
         to: args.to,
         subject: args.subject,
         html: args.html,

@@ -103,6 +103,8 @@ import { AeatCertExpiryService } from './aeat-cert-expiry.service';
 import { ChatAlertsController } from './chat-alerts.controller';
 import { ChatAlertsCron } from './chat-alerts.cron';
 import { ChatAlertsService } from './chat-alerts.service';
+import { EmailWatchCron } from './email-watch.cron';
+import { EmailWatchService } from './email-watch.service';
 import { FeatureExpiryCron } from './feature-expiry.cron';
 import { FeatureExpiryService } from './feature-expiry.service';
 import { ImpersonationService } from './impersonation.service';
@@ -343,6 +345,8 @@ import { WeeklyDigestService } from './weekly-digest.service';
     SecurityAlertsCron,
     SystemWatchService,
     SystemWatchCron,
+    EmailWatchService,
+    EmailWatchCron,
     AdminTodayExtrasService,
     TodayWatchService,
     TodayWatchCron,

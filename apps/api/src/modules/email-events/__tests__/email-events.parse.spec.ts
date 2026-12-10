@@ -1,4 +1,9 @@
-import { messageIdVariants, parseBrevoEvents, parseResendEvent } from '../email-events.parse';
+import {
+  isProviderRejection,
+  messageIdVariants,
+  parseBrevoEvents,
+  parseResendEvent,
+} from '../email-events.parse';
 
 describe('parseBrevoEvents', () => {
   it('traduce entregas, rebotes (también los temporales) y errores; ignora aperturas', () => {
@@ -107,5 +112,36 @@ describe('messageIdVariants', () => {
   it('con y sin ángulos', () => {
     expect(messageIdVariants('<a@b>')).toEqual(['<a@b>', 'a@b']);
     expect(messageIdVariants('a@b')).toEqual(['a@b', '<a@b>']);
+  });
+});
+
+describe('isProviderRejection', () => {
+  const failed = (reason: string) => ({ outcome: 'failed' as const, reason });
+
+  it.each([
+    'Rechazado por el proveedor: Sending has been rejected because the sender you used a@b.es is not valid. Validate your sender or authenticate your domain',
+    'Rechazado por el proveedor: The b.es domain is not verified',
+    'Rechazado por el proveedor: reached_daily_quota',
+    'Rechazado por el proveedor: You have reached your daily sending limit',
+    'Rechazado por el proveedor: invalid_api_key',
+  ])('es culpa de quien envía: %s', (reason) => {
+    expect(isProviderRejection(failed(reason))).toBe(true);
+  });
+
+  it.each([
+    'Rechazado por el proveedor: Invalid recipient address',
+    'Rechazado por el proveedor: mailbox unavailable',
+    'Rechazado por el proveedor: Message considered as spam',
+    'Rechazado por el proveedor: recipient domain not valid',
+    'Rechazado por el proveedor: something odd happened',
+    'Rechazado por el proveedor',
+  ])('no se reenvía: %s', (reason) => {
+    expect(isProviderRejection(failed(reason))).toBe(false);
+  });
+
+  it('nunca un rebote ni una queja, diga lo que diga', () => {
+    for (const outcome of ['bounced', 'soft_bounced', 'complained', 'delivered'] as const) {
+      expect(isProviderRejection({ outcome, reason: 'domain is not verified' })).toBe(false);
+    }
   });
 });

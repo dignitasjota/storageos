@@ -20,6 +20,7 @@ import {
 import {
   type EmailUsageDto,
   type EmailSuppressionDto,
+  emailProviderLabel,
   isValidCustomDomain,
   PLATFORM_SENDER_CATEGORIES,
   renderAdminEmail,
@@ -28,6 +29,7 @@ import {
   type PlatformEmailSettingsDto,
   SendTestEmailSchema,
   type TestEmailResultDto,
+  type TestEmailStatusDto,
   type UnusedBrevoDomainDto,
   UpdatePlatformEmailSettingsSchema,
   UpdatePlatformSendersSchema,
@@ -320,8 +322,18 @@ export class AdminEmailSettingsController {
   @Post('test')
   @HttpCode(HttpStatus.OK)
   async test(@Body() body: SendTestEmailDto): Promise<TestEmailResultDto> {
-    // Con el remitente de los correos de cuenta: son los que no pueden fallar.
-    const from = (await this.settings.platformSender(undefined, 'verify_email')).from.email;
+    if (body.provider && !this.settings.isConfigured(body.provider)) {
+      throw new BadRequestException({
+        code: 'email_provider_not_configured',
+        message: `No hay clave de ${emailProviderLabel(body.provider)}: no se puede probar.`,
+      });
+    }
+    // Sin elegir, el remitente de los correos de cuenta: son los que no pueden fallar.
+    const from = (
+      body.sender
+        ? await this.settings.platformSender(body.sender === 'default' ? undefined : body.sender)
+        : await this.settings.platformSender(undefined, 'verify_email')
+    ).from.email;
     const sentAt = new Date().toLocaleString('es-ES', { timeZone: 'Europe/Madrid' });
     const { html, text } = renderAdminEmail(
       `Este es un correo de prueba enviado desde el panel de administración (${sentAt}).`,
@@ -332,7 +344,10 @@ export class AdminEmailSettingsController {
       res = await this.mail.sendRendered({
         to: body.to,
         kind: 'admin_alert',
-        senderKind: 'verify_email',
+        ...(body.sender ? { senderCategory: body.sender } : { senderKind: 'verify_email' }),
+        ...(body.provider ? { forceProvider: body.provider } : {}),
+        // Una prueba dice la verdad sobre su proveedor: no salta a otro después.
+        noAutoRetry: true,
         aboutTenantId: null,
         subject: 'Prueba de correo de TrasterOS',
         html,
@@ -354,6 +369,34 @@ export class AdminEmailSettingsController {
       providerMessageId: res.providerMessageId,
       viaFallback: res.viaFallback ?? false,
       from,
+      logId: res.logId ?? null,
+    };
+  }
+
+  /** Entrega de un correo de prueba (el panel lo consulta hasta ver «Entregado»). */
+  @RequireSuperadmin()
+  @Get('test/:id')
+  async testStatus(@Param('id', new ParseUUIDPipe()) id: string): Promise<TestEmailStatusDto> {
+    const row = await this.admin.platformEmailLog.findFirst({
+      where: { id, kind: 'admin_alert', tenantId: null },
+      select: { status: true, provider: true, errorMessage: true, deliveredAt: true },
+    });
+    if (!row) {
+      throw new NotFoundException({ code: 'email_not_found', message: 'Correo no encontrado' });
+    }
+    const settings = await this.settings.get();
+    const hooks = settings.deliveryWebhooks;
+    return {
+      status: row.status as TestEmailStatusDto['status'],
+      provider: row.provider,
+      error: row.errorMessage,
+      deliveredAt: row.deliveredAt?.toISOString() ?? null,
+      deliveryEventsConfigured:
+        row.provider === 'brevo'
+          ? hooks.brevo.configured
+          : row.provider === 'resend'
+            ? hooks.resend.configured
+            : false,
     };
   }
 }

@@ -63,6 +63,8 @@ export interface PlatformEmailRecord {
   replyTo?: { email: string; name?: string | undefined } | null | undefined;
   headers?: Record<string, string> | null | undefined;
   resendOfId?: string | undefined;
+  /** No se debe reenviar solo (ya es un reenvío automático, o es una prueba). */
+  noAutoRetry?: boolean | undefined;
 }
 
 export interface PlatformEmailLogFilters {
@@ -156,6 +158,7 @@ export class PlatformEmailLogService {
           ? { headers: r.headers as Prisma.InputJsonValue }
           : {}),
         resendOfId: r.resendOfId ?? null,
+        autoRetriedAt: r.noAutoRetry ? new Date() : null,
       };
       try {
         const row = await this.admin.platformEmailLog.create({ data, select: { id: true } });
