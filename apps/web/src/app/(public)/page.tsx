@@ -1,3 +1,4 @@
+import { DEFAULT_PLATFORM_DESCRIPTION, DEFAULT_PLATFORM_TITLE } from '@storageos/shared';
 import { ArrowRight, Calculator, Check, Home, Users, Warehouse } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
@@ -47,10 +48,6 @@ import {
 import { fetchPlatformWebsite } from '@/lib/platform-website';
 import { shareMetadata } from '@/lib/seo/share';
 
-const TITLE = 'Software de gestión de trasteros y self-storage | TrasterOS';
-/** Descripción por defecto (≈155 caracteres: lo que Google muestra sin cortar). */
-const DESCRIPTION =
-  'Gestiona tu self-storage en la nube: contratos con firma electrónica, facturación Veri*Factu, cobros por SEPA y Bizum, accesos y CRM. Prueba gratis 30 días.';
 /** Descripción larga para los datos estructurados. */
 const LONG_DESCRIPTION =
   'Software todo-en-uno para gestionar tu self-storage: inventario y planos, inquilinos, contratos con firma electrónica, facturación conforme a Veri*Factu, cobros por SEPA, tarjeta y Bizum, control de accesos, CRM y analítica. En español, multi-local y con prueba gratis de 30 días.';
@@ -74,8 +71,8 @@ const KEYWORDS = [
 /** Título, descripción, verificaciones e indexación: panel admin → Web de TrasterOS → SEO. */
 export async function generateMetadata(): Promise<Metadata> {
   const { seo } = await fetchPlatformWebsite();
-  const title = seo.title || TITLE;
-  const description = seo.description || DESCRIPTION;
+  const title = seo.title || DEFAULT_PLATFORM_TITLE;
+  const description = seo.description || DEFAULT_PLATFORM_DESCRIPTION;
   const verification: Metadata['verification'] = {
     ...(seo.googleVerification ? { google: seo.googleVerification } : {}),
     ...(seo.bingVerification ? { other: { 'msvalidate.01': seo.bingVerification } } : {}),
@@ -495,7 +492,7 @@ function LandingContent({
 
 /** Formulario de contacto (panel admin → Web de TrasterOS). */
 async function ContactSection() {
-  const { contactForm } = await fetchPlatformWebsite();
+  const { contactForm, footer } = await fetchPlatformWebsite();
   if (!contactForm) return null;
   return (
     <section id="contacto" className="container scroll-mt-20 pb-20" aria-labelledby="contact-title">
@@ -508,7 +505,7 @@ async function ContactSection() {
             <p className="mt-2 text-muted-foreground">{contactForm.subtitle}</p>
           )}
         </div>
-        <PlatformContactForm config={contactForm} />
+        <PlatformContactForm config={contactForm} fallbackEmail={footer.email} />
       </div>
     </section>
   );

@@ -2,6 +2,7 @@
 
 import { Bell, Check, CheckCheck } from 'lucide-react';
 import Link from 'next/link';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -11,6 +12,10 @@ import {
   useMarkNotificationRead,
   useNotifications,
 } from '@/lib/notifications/hooks';
+
+const PAGE = 20;
+/** Tope del servidor. */
+const MAX = 200;
 
 function fmt(iso: string): string {
   return new Date(iso).toLocaleString('es-ES', {
@@ -22,7 +27,8 @@ function fmt(iso: string): string {
 }
 
 export default function NotificationsPage() {
-  const { data, isLoading } = useNotifications();
+  const [limit, setLimit] = useState(PAGE);
+  const { data, isLoading, isError, isFetching, refetch } = useNotifications(limit);
   const markRead = useMarkNotificationRead();
   const markAll = useMarkAllNotificationsRead();
   const items = data?.items ?? [];
@@ -51,6 +57,13 @@ export default function NotificationsPage() {
               {Array.from({ length: 4 }).map((_, i) => (
                 <Skeleton key={i} className="h-12" />
               ))}
+            </div>
+          ) : isError && !data ? (
+            <div className="flex flex-col items-center gap-2 py-12 text-center text-muted-foreground">
+              <p className="text-sm">No se han podido cargar las notificaciones.</p>
+              <Button variant="outline" size="sm" onClick={() => void refetch()}>
+                Reintentar
+              </Button>
             </div>
           ) : items.length === 0 ? (
             <div className="flex flex-col items-center gap-2 py-12 text-center text-muted-foreground">
@@ -107,6 +120,19 @@ export default function NotificationsPage() {
           )}
         </CardContent>
       </Card>
+
+      {items.length >= limit && limit < MAX && (
+        <div className="flex justify-center">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={isFetching}
+            onClick={() => setLimit((n) => Math.min(n + PAGE, MAX))}
+          >
+            Cargar más
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

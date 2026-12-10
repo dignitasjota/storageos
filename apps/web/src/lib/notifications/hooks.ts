@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiFetch } from '../auth/api';
 
@@ -6,10 +6,12 @@ import type { NotificationListDto } from '@storageos/shared';
 
 const notificationsKey = ['notifications'] as const;
 
-export function useNotifications() {
+export function useNotifications(limit = 20) {
   return useQuery({
-    queryKey: notificationsKey,
-    queryFn: () => apiFetch<NotificationListDto>('/notifications'),
+    queryKey: [...notificationsKey, limit],
+    queryFn: () => apiFetch<NotificationListDto>(`/notifications?limit=${limit}`),
+    // Al pedir más no se vacía la lista mientras llega.
+    placeholderData: keepPreviousData,
     // Sondeo ligero para que el badge se actualice sin recargar.
     refetchInterval: 60_000,
   });

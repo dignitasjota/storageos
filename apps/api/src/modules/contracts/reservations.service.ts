@@ -607,16 +607,18 @@ export class ReservationsService {
       return await this.issueDepositInvoice({ tenantId, userId, reservationId, meta: {} });
     } catch (err) {
       this.logger.warn(`Señal de la reserva ${reservationId} sin emitir: ${String(err)}`);
-      await this.admin.notification
-        .create({
-          data: {
-            tenantId,
-            type: 'reservation.signal_not_issued',
-            title: 'Señal sin facturar',
-            body: 'No se ha podido emitir la factura de la señal de una reserva. Puedes volver a intentarlo desde Reservas.',
-            link: '/reservations',
-          },
-        })
+      const held = await this.admin.reservation
+        .findFirst({ where: { id: reservationId, tenantId }, select: { unitId: true } })
+        .catch(() => null);
+      await this.eventBus
+        .emitAsync(DOMAIN_EVENTS.staff_notice, {
+          tenantId,
+          type: 'reservation.signal_not_issued',
+          title: 'Señal sin facturar',
+          body: 'No se ha podido emitir la factura de la señal de una reserva. Puedes volver a intentarlo desde Reservas.',
+          link: '/reservations',
+          unitId: held?.unitId ?? null,
+        } satisfies StaffNoticePayload)
         .catch(() => undefined);
       return null;
     }

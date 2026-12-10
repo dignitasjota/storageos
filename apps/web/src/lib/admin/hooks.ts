@@ -17,6 +17,8 @@ import type {
   BlogCoverUploadResponseDto,
   CreatePlatformBlogPostInput,
   PlatformBlogPostDto,
+  PlatformBlogPostListItemDto,
+  UpdatePlatformBlogPostInput,
   PlatformBlogPreviewDto,
   PlatformBlogSettings,
   PlatformBlogStatsDto,
@@ -67,8 +69,6 @@ import type {
   AdminTenantSummaryDto,
   PlatformPaymentSettingsDto,
   UpdatePlatformPaymentSettingsInput,
-  PlatformContactMessageDto,
-  PlatformContactMessagesPageDto,
   PlatformContactSettingsDto,
   UpdatePlatformContactSettingsInput,
   TenantDataExportDto,
@@ -2870,94 +2870,6 @@ export function useUpdateContactSettings() {
   });
 }
 
-export function useAdminContactMessages(filters: { search?: string; handled?: boolean }) {
-  return useInfiniteQuery({
-    queryKey: ['admin', 'platform', 'contact', 'messages', filters] as const,
-    queryFn: ({ pageParam }: { pageParam: string | undefined }) => {
-      const qs = new URLSearchParams();
-      if (filters.search) qs.set('search', filters.search);
-      if (filters.handled !== undefined) qs.set('handled', String(filters.handled));
-      if (pageParam) qs.set('cursor', pageParam);
-      return adminApiFetch<PlatformContactMessagesPageDto>(
-        `/admin/platform/contact/messages?${qs}`,
-      );
-    },
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => last.nextCursor ?? undefined,
-    placeholderData: (prev) => prev,
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: false,
-  });
-}
-
-export function useDeleteContactMessage() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) =>
-      adminApiFetch<null>(`/admin/platform/contact/messages/${id}`, { method: 'DELETE' }),
-    onSuccess: () =>
-      void qc.invalidateQueries({ queryKey: ['admin', 'platform', 'contact', 'messages'] }),
-  });
-}
-
-export function useSetContactMessageHandled() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { id: string; handled: boolean }) =>
-      adminApiFetch<PlatformContactMessageDto>(
-        `/admin/platform/contact/messages/${input.id}/handled`,
-        { method: 'POST', json: { handled: input.handled } },
-      ),
-    onSuccess: () =>
-      void qc.invalidateQueries({ queryKey: ['admin', 'platform', 'contact', 'messages'] }),
-  });
-}
-
-export function useUpdateContactMessage() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { id: string; note?: string | null; assignedToId?: string | null }) => {
-      const { id, ...body } = input;
-      return adminApiFetch<PlatformContactMessageDto>(`/admin/platform/contact/messages/${id}`, {
-        method: 'PUT',
-        json: body,
-      });
-    },
-    onSuccess: () =>
-      void qc.invalidateQueries({ queryKey: ['admin', 'platform', 'contact', 'messages'] }),
-  });
-}
-
-export function useReplyContactMessage() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { id: string; subject: string; body: string }) =>
-      adminApiFetch<PlatformContactMessageDto>(
-        `/admin/platform/contact/messages/${input.id}/reply`,
-        { method: 'POST', json: { subject: input.subject, body: input.body } },
-      ),
-    onSuccess: () =>
-      void qc.invalidateQueries({ queryKey: ['admin', 'platform', 'contact', 'messages'] }),
-  });
-}
-
-/** Descarga el CSV de los mensajes de contacto (con el filtro de la bandeja). */
-export async function downloadContactMessagesCsv(filters: {
-  search?: string;
-  handled?: boolean;
-}): Promise<void> {
-  const qs = new URLSearchParams();
-  if (filters.search) qs.set('search', filters.search);
-  if (filters.handled !== undefined) qs.set('handled', String(filters.handled));
-  const blob = await adminApiFetchBlob(`/admin/platform/contact/messages/export.csv?${qs}`);
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'contactos-web.csv';
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 export function useUpdatePlatformHome() {
   const qc = useQueryClient();
   return useMutation({
@@ -3130,7 +3042,9 @@ export function useAdminLegalDoc(slug: LegalSlug) {
 export function useUpdateLegalDoc(slug: LegalSlug) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: UpdateLegalDocumentInput & { notifyTenants?: boolean }) =>
+    mutationFn: (
+      input: UpdateLegalDocumentInput & { notifyTenants?: boolean; baseUpdatedAt?: string | null },
+    ) =>
       adminApiFetch<LegalDocumentDto>(`/admin/platform/legal/${slug}`, {
         method: 'PUT',
         json: input,
@@ -3148,6 +3062,18 @@ export function useLegalVersions(slug: LegalSlug) {
 
 export function fetchLegalVersion(slug: LegalSlug, id: string): Promise<LegalVersionDto> {
   return adminApiFetch<LegalVersionDto>(`/admin/platform/legal/${slug}/versions/${id}`);
+}
+
+/** Retirar la petición de aceptación de una versión o reenviar su correo. */
+export function useLegalVersionAction(slug: LegalSlug) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'withdraw' | 'resend-notice' }) =>
+      adminApiFetch<LegalVersionDto>(`/admin/platform/legal/${slug}/versions/${id}/${action}`, {
+        method: 'POST',
+      }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['admin', 'legal', slug, 'versions'] }),
+  });
 }
 
 export function useLegalFill() {
@@ -4048,14 +3974,21 @@ const PLATFORM_BLOG_KEY = ['admin', 'platform', 'blog'] as const;
 export function useAdminPlatformBlogPosts() {
   return useQuery({
     queryKey: PLATFORM_BLOG_KEY,
-    queryFn: () => adminApiFetch<PlatformBlogPostDto[]>('/admin/platform/blog'),
+    queryFn: () => adminApiFetch<PlatformBlogPostListItemDto[]>('/admin/platform/blog'),
+    refetchOnWindowFocus: false,
   });
 }
 
 export function useSavePlatformBlogPost() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, input }: { id?: string; input: CreatePlatformBlogPostInput }) =>
+    mutationFn: ({
+      id,
+      input,
+    }: {
+      id?: string;
+      input: CreatePlatformBlogPostInput | UpdatePlatformBlogPostInput;
+    }) =>
       adminApiFetch<PlatformBlogPostDto>(
         id ? `/admin/platform/blog/${id}` : '/admin/platform/blog',
         { method: id ? 'PATCH' : 'POST', json: input },

@@ -1,7 +1,10 @@
+import { createHash } from 'node:crypto';
+
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import {
+  EMAIL_SEND_TIMEOUT_MS,
   EmailProvider,
   formatAddress,
   platformFrom,
@@ -51,24 +54,37 @@ export class ResendEmailProvider extends EmailProvider {
     }
     const from = formatAddress(args.from ?? platformFrom(this.config));
 
+    const payload = JSON.stringify({
+      from,
+      to: [args.to],
+      ...(args.replyTo ? { reply_to: formatAddress(args.replyTo) } : {}),
+      subject: args.subject,
+      html: args.html,
+      text: args.text,
+      ...(args.headers && Object.keys(args.headers).length > 0 ? { headers: args.headers } : {}),
+      tags: args.tags
+        ? Object.entries(args.tags).map(([name, value]) => ({ name, value }))
+        : undefined,
+    });
+    // La huella del contenido evita el 409 de Resend si un reintento cambia algo.
+    const idempotencyKey = args.idempotencyKey
+      ? createHash('sha256').update(`${args.idempotencyKey}\n${payload}`).digest('hex')
+      : null;
+
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
+        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
       },
-      body: JSON.stringify({
-        from,
-        to: [args.to],
-        ...(args.replyTo ? { reply_to: formatAddress(args.replyTo) } : {}),
-        subject: args.subject,
-        html: args.html,
-        text: args.text,
-        ...(args.headers && Object.keys(args.headers).length > 0 ? { headers: args.headers } : {}),
-        tags: args.tags
-          ? Object.entries(args.tags).map(([name, value]) => ({ name, value }))
-          : undefined,
-      }),
+      body: payload,
+      signal: AbortSignal.timeout(EMAIL_SEND_TIMEOUT_MS),
+    }).catch((err: unknown) => {
+      const timedOut = (err as { name?: string }).name === 'TimeoutError';
+      const msg = timedOut ? 'no respondió a tiempo' : (err as Error).message;
+      this.logger.error(`Resend: ${msg} (to=${args.to})`);
+      throw new Error(`Resend send failed: ${msg}`);
     });
 
     if (!response.ok) {

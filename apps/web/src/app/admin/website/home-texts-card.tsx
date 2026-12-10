@@ -5,6 +5,8 @@ import { Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { LoadErrorCard } from './load-error-card';
+
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -52,6 +54,9 @@ export function HomeTextsCard() {
     });
   }, [website.data, form]);
 
+  if (website.isError && !website.data) {
+    return <LoadErrorCard what="los textos de la portada" onRetry={() => void website.refetch()} />;
+  }
   if (!form) return null;
 
   async function save() {
@@ -138,7 +143,7 @@ export function HomeTextsCard() {
             value={form.heroNote}
             maxLength={160}
             onChange={(e) => setForm({ ...form, heroNote: e.target.value })}
-            placeholder="30 días de prueba, sin tarjeta"
+            placeholder="Prueba 30 días gratis. Sin tarjeta ni permanencia."
           />
         </div>
         <div className="space-y-2">

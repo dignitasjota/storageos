@@ -16,7 +16,7 @@ import { insensitiveEquals } from '../../common/insensitive-match';
 import { escapeHtml } from '../../common/tenant-email-layout';
 import { tenantTwoFactorPolicy, TWO_FACTOR_POLICY_SELECT } from '../../common/two-factor-policy';
 import { AuditService } from '../auth/audit.service';
-import { SessionsService } from '../auth/sessions.service';
+import { disconnectNoticeDevices, SessionsService } from '../auth/sessions.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { EmailService } from '../email/email.service';
@@ -535,6 +535,7 @@ export class UsersService {
       },
       data: { revokedAt: new Date(), revokedReason: 'logout_all' },
     });
+    await disconnectNoticeDevices(this.admin, user.id);
 
     await this.audit.write({
       tenantId: args.tenantId,

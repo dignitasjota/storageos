@@ -63,13 +63,24 @@ export class InvoicingModeService {
             where: { id: tenantId },
             data: { invoicingModePending: null, invoicingModePendingFrom: null },
           });
-          await this.events.emitAsync(DOMAIN_EVENTS.staff_notice, {
-            tenantId,
-            type: 'invoicing_mode.holded_not_ready',
-            title: 'No se ha pasado a emitir en Holded',
-            body: `El cambio programado a Holded no se ha aplicado y tus facturas se siguen emitiendo aquí: ${holded.reason}. Revísalo en Configuración → Contabilidad y vuelve a elegir Holded en Facturación.`,
-            link: '/settings/accounting',
-          } satisfies StaffNoticePayload);
+          // Si la transacción de quien consulta se deshace, el cambio sigue
+          // programado y se volvería a avisar en cada intento: una vez al día.
+          const alreadyTold = await tx.notification.findFirst({
+            where: {
+              tenantId,
+              type: 'invoicing_mode.holded_not_ready',
+              createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+            },
+            select: { id: true },
+          });
+          if (!alreadyTold)
+            await this.events.emitAsync(DOMAIN_EVENTS.staff_notice, {
+              tenantId,
+              type: 'invoicing_mode.holded_not_ready',
+              title: 'No se ha pasado a emitir en Holded',
+              body: `El cambio programado a Holded no se ha aplicado y tus facturas se siguen emitiendo aquí: ${holded.reason}. Revísalo en Configuración → Contabilidad y vuelve a elegir Holded en Facturación.`,
+              link: '/settings/accounting',
+            } satisfies StaffNoticePayload);
           return asMode(t.invoicingMode);
         }
       }

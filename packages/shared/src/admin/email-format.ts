@@ -52,6 +52,16 @@ export function escapeMarkdownText(value: string): string {
     .replace(/[\\*_[\]()#:/-]/g, '\\$&');
 }
 
+/**
+ * Saludo del informe de la calculadora. El nombre lo escribe cualquiera y el
+ * correo va a la dirección que él diga: solo se usa si es una palabra de letras
+ * (nada de direcciones web, correos ni frases).
+ */
+export function calculatorGreeting(name: string): string {
+  const first = name.trim().split(/\s+/)[0] ?? '';
+  return /^[\p{L}\p{M}'’-]{1,30}$/u.test(first) ? `Hola ${escapeMarkdownText(first)}:` : 'Hola:';
+}
+
 const LINK_STYLE = `color:${BRAND};text-decoration:underline`;
 
 /** Línea ya escapada → negritas, cursivas y enlaces. */

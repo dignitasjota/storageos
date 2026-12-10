@@ -90,6 +90,8 @@ const RESEND_OUTCOME: Record<string, DeliveryOutcome> = {
   'email.bounced': 'bounced',
   'email.failed': 'failed',
   'email.complained': 'complained',
+  // La dirección está en la lista de bloqueo de Resend: no lo ha enviado.
+  'email.suppressed': 'bounced',
 };
 
 /** Webhook de Resend: `{ type, created_at, data: { email_id, to[], bounce?, failed? } }`. */
@@ -103,9 +105,11 @@ export function parseResendEvent(body: unknown): DeliveryEvent[] {
       to?: unknown;
       bounce?: { message?: unknown; type?: unknown };
       failed?: { reason?: unknown };
+      suppressed?: { message?: unknown };
     };
   };
   const baseOutcome = typeof e.type === 'string' ? RESEND_OUTCOME[e.type] : undefined;
+  const suppressedByProvider = e.type === 'email.suppressed';
   // Resend marca el rebote como `Permanent`, `Transient` o `Undetermined`.
   // Solo el permanente bloquea la dirección; los otros dos son temporales. Sin
   // tipo (avisos antiguos) se sigue tratando como permanente.
@@ -121,7 +125,9 @@ export function parseResendEvent(body: unknown): DeliveryEvent[] {
       ? e.data.bounce.message
       : typeof e.data?.failed?.reason === 'string'
         ? e.data.failed.reason
-        : null;
+        : typeof e.data?.suppressed?.message === 'string'
+          ? e.data.suppressed.message
+          : null;
   const to = Array.isArray(e.data?.to) ? e.data.to.find((x) => typeof x === 'string') : null;
   return [
     {
@@ -133,20 +139,27 @@ export function parseResendEvent(body: unknown): DeliveryEvent[] {
         outcome === 'delivered'
           ? null
           : [
-              outcome === 'bounced'
-                ? 'Rebote'
-                : outcome === 'soft_bounced'
-                  ? SOFT_BOUNCE_PREFIX
-                  : outcome === 'complained'
-                    ? 'Marcado como spam'
-                    : 'Rechazado por el proveedor',
+              suppressedByProvider
+                ? 'Bloqueado por el proveedor'
+                : outcome === 'bounced'
+                  ? 'Rebote'
+                  : outcome === 'soft_bounced'
+                    ? SOFT_BOUNCE_PREFIX
+                    : outcome === 'complained'
+                      ? 'Marcado como spam'
+                      : 'Rechazado por el proveedor',
               detail,
             ]
               .filter(Boolean)
               .join(': ')
               .slice(0, 500),
-      suppressReason:
-        outcome === 'complained' ? 'complaint' : outcome === 'bounced' ? 'hard_bounce' : null,
+      suppressReason: suppressedByProvider
+        ? 'blocked'
+        : outcome === 'complained'
+          ? 'complaint'
+          : outcome === 'bounced'
+            ? 'hard_bounce'
+            : null,
       occurredAt: parseDate(e.created_at),
     },
   ];

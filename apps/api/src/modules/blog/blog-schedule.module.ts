@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { WORKERS_ENABLED_IN_API } from '../../config/workers-enabled';
 import { AuthModule } from '../auth/auth.module';
 
+import { BlogImagesCleanupCron, BlogImagesCleanupService } from './blog-images.cleanup';
 import { BlogScheduleCron } from './blog-schedule.cron';
 import { BlogScheduleService } from './blog-schedule.service';
 
@@ -13,7 +14,11 @@ import { BlogScheduleService } from './blog-schedule.service';
  */
 @Module({
   imports: [AuthModule],
-  providers: [BlogScheduleService, ...(WORKERS_ENABLED_IN_API ? [BlogScheduleCron] : [])],
-  exports: [BlogScheduleService],
+  providers: [
+    BlogScheduleService,
+    BlogImagesCleanupService,
+    ...(WORKERS_ENABLED_IN_API ? [BlogScheduleCron, BlogImagesCleanupCron] : []),
+  ],
+  exports: [BlogScheduleService, BlogImagesCleanupService],
 })
 export class BlogScheduleModule {}

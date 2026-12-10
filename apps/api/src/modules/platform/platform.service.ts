@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
-import { ForbiddenException, Injectable } from '@nestjs/common';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma, type PlatformWebsite } from '@storageos/database';
 import {
@@ -15,12 +20,14 @@ import {
   type PlatformBannerAudienceState,
   DEFAULT_LEGAL_DOCUMENTS,
   DEFAULT_PLATFORM_HOME_TEXTS,
-  LEGAL_PLACEHOLDERS,
+  LEGAL_SLUGS,
+  fillLegalPlaceholders,
   PlatformHomeTextsSchema,
   DEFAULT_PLATFORM_FOOTER,
   DEFAULT_PLATFORM_SEO,
   PLATFORM_LOGO_MAX_BYTES,
   PLATFORM_LOGO_MIME_TYPES,
+  PLATFORM_OG_MIME_TYPES,
   UpdatePlatformFooterSchema,
   UpdatePlatformSeoSchema,
 } from '@storageos/shared';
@@ -30,6 +37,11 @@ import {
   PLATFORM_GA4_MP_AAD,
   platformServerEventsActive,
 } from '../../common/ga4-server-conversion';
+import {
+  ensureCurrentLegalVersion,
+  legalFillData,
+  publishedLegalDocument,
+} from '../../common/platform-legal';
 import { tenantMetricsState } from '../../common/saas-metrics';
 import {
   listAdminNotifications,
@@ -46,6 +58,7 @@ import type {
   LegalDocumentDto,
   LegalFillDataDto,
   LegalSlug,
+  LegalVersionContentDto,
   LegalVersionDto,
   PendingLegalVersionDto,
   PlatformHomeTextsInput,
@@ -65,6 +78,9 @@ import type {
   UpdatePlatformFounderOfferInput,
   UpdatePlatformSeoInput,
 } from '@storageos/shared';
+
+/** Cuánto se conserva una imagen de la web ya sustituida. */
+const REPLACED_IMAGE_TTL_MS = 10 * 60 * 1000;
 
 /** Banner global + feed de notificaciones del super admin. */
 @Injectable()
@@ -275,7 +291,7 @@ export class PlatformService {
 
   /** URL firmada para subir la imagen para redes (1200×630) al bucket público. */
   async requestOgImageUpload(mimeType: string): Promise<PlatformLogoUploadDto> {
-    const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+    const ext = mimeType === 'image/png' ? 'png' : 'jpg';
     const key = `${PlatformService.OG_PREFIX}${randomUUID()}.${ext}`;
     const { uploadUrl } = await this.files.getPresignedPutUrl({
       bucket: 'public',
@@ -289,10 +305,10 @@ export class PlatformService {
     if (key && (!key.startsWith(PlatformService.OG_PREFIX) || key.includes('..'))) {
       throw new BadRequestException({ code: 'invalid_image_key', message: 'Imagen no válida' });
     }
-    await this.checkImage(key);
+    await this.checkImage(key, PLATFORM_OG_MIME_TYPES);
     const previous = (await this.admin.platformWebsite.findFirst())?.ogImageKey ?? null;
     await this.upsertWebsite({ ogImageKey: key });
-    await this.dropPrevious(previous, key);
+    this.dropPrevious(previous, key);
     return this.getWebsite();
   }
 
@@ -300,29 +316,31 @@ export class PlatformService {
     if (key && (!key.startsWith(PlatformService.LOGO_PREFIX) || key.includes('..'))) {
       throw new BadRequestException({ code: 'invalid_logo_key', message: 'Logo no válido' });
     }
-    await this.checkImage(key);
+    await this.checkImage(key, PLATFORM_LOGO_MIME_TYPES);
     const previous = (await this.admin.platformWebsite.findFirst())?.logoKey ?? null;
     await this.upsertWebsite({ logoKey: key });
-    await this.dropPrevious(previous, key);
+    this.dropPrevious(previous, key);
     return this.getWebsite();
   }
 
-  /** Los bytes subidos son de verdad una imagen permitida y no pasan de 1 MB. */
-  private async checkImage(key: string | null): Promise<void> {
+  /** El fichero ha llegado, es de verdad una imagen permitida y no pasa de 1 MB. */
+  private async checkImage(key: string | null, mimeTypes: readonly string[]): Promise<void> {
     if (!key) return;
-    await this.files.assertObjectMimeType(
-      'public',
-      key,
-      PLATFORM_LOGO_MIME_TYPES,
-      PLATFORM_LOGO_MAX_BYTES,
-    );
+    await this.files.assertObjectMimeType('public', key, mimeTypes, PLATFORM_LOGO_MAX_BYTES, {
+      mustExist: true,
+    });
   }
 
-  /** La imagen sustituida o quitada ya no la usa nadie: fuera del bucket. */
-  private async dropPrevious(previous: string | null, current: string | null): Promise<void> {
-    if (previous && previous !== current) {
-      await this.files.deleteObjects('public', [previous]).catch(() => undefined);
-    }
+  /**
+   * La imagen sustituida o quitada se borra del bucket, pero no al momento: las
+   * páginas públicas guardan su dirección en caché un minuto y se verían rotas.
+   * Si el proceso se reinicia antes, queda un fichero suelto de menos de 1 MB.
+   */
+  private dropPrevious(previous: string | null, current: string | null): void {
+    if (!previous || previous === current) return;
+    setTimeout(() => {
+      void this.files.deleteObjects('public', [previous]).catch(() => undefined);
+    }, REPLACED_IMAGE_TTL_MS).unref();
   }
 
   // ---- banners ----
@@ -814,21 +832,32 @@ export class PlatformService {
 
   /**
    * Documento legal por slug. Si no se ha guardado nunca en BD, devuelve el
-   * contenido por defecto (el redactado en `@storageos/shared`) con
-   * `updatedAt: null`, para que la landing siempre tenga texto que mostrar.
+   * contenido por defecto (el redactado en `@storageos/shared`, con los datos
+   * fiscales que haya) con `updatedAt: null`, para que la landing siempre tenga
+   * texto que mostrar.
    */
-  async getLegal(slug: LegalSlug): Promise<LegalDocumentDto> {
-    const row = await this.admin.platformLegalDocument.findUnique({ where: { slug } });
-    if (row) {
-      return {
-        slug,
-        title: row.title,
-        content: row.content,
-        updatedAt: row.updatedAt.toISOString(),
-      };
-    }
+  getLegal(slug: LegalSlug): Promise<LegalDocumentDto> {
+    return publishedLegalDocument(this.admin, slug);
+  }
+
+  /** Para el editor: además avisa si el texto de serie cambió después de guardar. */
+  async getLegalForAdmin(slug: LegalSlug): Promise<LegalDocumentDto> {
+    const doc = await this.getLegal(slug);
     const def = DEFAULT_LEGAL_DOCUMENTS[slug];
-    return { slug, title: def.title, content: def.content, updatedAt: null };
+    // Día de España en que se guardó (`AAAA-MM-DD`).
+    const savedOn =
+      doc.updatedAt &&
+      new Intl.DateTimeFormat('en-CA', { timeZone: MADRID }).format(new Date(doc.updatedAt));
+    if (!savedOn || def.updatedOn <= savedOn) return { ...doc, defaultUpdate: null };
+    const { values } = await legalFillData(this.admin);
+    const content = fillLegalPlaceholders(def.content, values);
+    return {
+      ...doc,
+      defaultUpdate:
+        content.trim() === doc.content.trim()
+          ? null
+          : { updatedOn: def.updatedOn, title: def.title, content },
+    };
   }
 
   /**
@@ -841,29 +870,43 @@ export class PlatformService {
     superAdminId: string | null = null,
   ): Promise<LegalDocumentDto> {
     const notifyTenants = 'notifyTenants' in input && input.notifyTenants === true;
-    const [row, version] = await this.admin.$transaction([
-      this.admin.platformLegalDocument.upsert({
-        where: { slug },
-        create: { slug, title: input.title, content: input.content },
-        update: { title: input.title, content: input.content },
-      }),
-      this.admin.platformLegalVersion.create({
-        data: {
-          slug,
-          title: input.title,
-          content: input.content,
-          createdById: superAdminId,
-          notifyTenants,
-        },
-      }),
-    ]);
-    if (notifyTenants) {
-      this.events.emit(PLATFORM_LEGAL_PUBLISHED, {
-        versionId: version.id,
-        slug,
-        title: input.title,
-      } satisfies PlatformLegalPublishedEvent);
-    }
+    const baseUpdatedAt = 'baseUpdatedAt' in input ? input.baseUpdatedAt : undefined;
+    // El texto que se va a sustituir queda como versión (también el de serie).
+    await ensureCurrentLegalVersion(this.admin, slug);
+    const { row, version } = await this.admin.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`legal-save:${slug}`}))`;
+      if (baseUpdatedAt !== undefined) {
+        const current = await tx.platformLegalDocument.findUnique({
+          where: { slug },
+          select: { updatedAt: true },
+        });
+        if ((current?.updatedAt.toISOString() ?? null) !== baseUpdatedAt) {
+          throw new ConflictException({
+            code: 'legal_document_changed',
+            message:
+              'Alguien ha guardado este texto mientras lo editabas. Copia tus cambios, recarga la página y vuelve a aplicarlos.',
+          });
+        }
+      }
+      return {
+        row: await tx.platformLegalDocument.upsert({
+          where: { slug },
+          create: { slug, title: input.title, content: input.content },
+          update: { title: input.title, content: input.content },
+        }),
+        version: await tx.platformLegalVersion.create({
+          data: {
+            slug,
+            title: input.title,
+            content: input.content,
+            createdById: superAdminId,
+            notifyTenants,
+            createdAt: new Date(),
+          },
+        }),
+      };
+    });
+    if (notifyTenants) this.publishLegalNotice(version);
     return {
       slug,
       title: row.title,
@@ -872,101 +915,170 @@ export class PlatformService {
     };
   }
 
+  private publishLegalNotice(version: { id: string; slug: string; title: string }): void {
+    this.events.emit(PLATFORM_LEGAL_PUBLISHED, {
+      versionId: version.id,
+      slug: version.slug as LegalSlug,
+      title: version.title,
+    } satisfies PlatformLegalPublishedEvent);
+  }
+
   async listLegalVersions(slug: LegalSlug): Promise<LegalVersionDto[]> {
     const rows = await this.admin.platformLegalVersion.findMany({
       where: { slug },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 100,
-      include: {
-        createdBy: { select: { fullName: true } },
-        _count: { select: { acceptances: true } },
-      },
+      include: LEGAL_VERSION_INCLUDE,
     });
-    return rows.map((r) => ({
-      id: r.id,
-      slug,
-      title: r.title,
-      authorName: r.createdBy?.fullName ?? null,
-      notifyTenants: r.notifyTenants,
-      acceptedCount: r._count.acceptances,
-      createdAt: r.createdAt.toISOString(),
-    }));
+    return rows.map((r) => legalVersionDto(slug, r));
   }
 
   async getLegalVersion(slug: LegalSlug, id: string): Promise<LegalVersionDto> {
     const r = await this.admin.platformLegalVersion.findFirst({
       where: { id, slug },
-      include: {
-        createdBy: { select: { fullName: true } },
-        _count: { select: { acceptances: true } },
-      },
+      include: LEGAL_VERSION_INCLUDE,
     });
-    if (!r) {
-      throw new NotFoundException({ code: 'version_not_found', message: 'Versión no encontrada' });
+    if (!r) throw legalVersionNotFound();
+    return { ...legalVersionDto(slug, r), content: r.content };
+  }
+
+  /** Dejar de pedir la aceptación de una versión (p. ej. se volvió al texto anterior). */
+  async withdrawLegalRequest(slug: LegalSlug, id: string): Promise<LegalVersionDto> {
+    await this.admin.platformLegalVersion.updateMany({
+      where: { id, slug, notifyTenants: true, withdrawnAt: null },
+      data: { withdrawnAt: new Date() },
+    });
+    return this.getLegalVersion(slug, id);
+  }
+
+  /** Volver a mandar el correo de un cambio importante (solo a quien no lo ha aceptado). */
+  async resendLegalNotice(slug: LegalSlug, id: string): Promise<LegalVersionDto> {
+    const version = await this.admin.platformLegalVersion.findFirst({
+      where: { id, slug, notifyTenants: true, withdrawnAt: null },
+    });
+    if (!version) throw legalVersionNotFound();
+    // Con un envío recién hecho no se repite (doble clic, dos pestañas).
+    const { count } = await this.admin.platformLegalVersion.updateMany({
+      where: {
+        id,
+        OR: [{ noticeSentAt: null }, { noticeSentAt: { lt: new Date(Date.now() - 10 * 60_000) } }],
+      },
+      data: { noticeSentAt: null, noticeError: null },
+    });
+    if (count === 0) {
+      throw new ConflictException({
+        code: 'notice_recently_sent',
+        message: 'El aviso se acaba de enviar. Espera diez minutos antes de repetirlo.',
+      });
     }
-    return {
-      id: r.id,
-      slug,
-      title: r.title,
-      content: r.content,
-      authorName: r.createdBy?.fullName ?? null,
-      notifyTenants: r.notifyTenants,
-      acceptedCount: r._count.acceptances,
-      createdAt: r.createdAt.toISOString(),
-    };
+    this.publishLegalNotice(version);
+    return this.getLegalVersion(slug, id);
   }
 
   /** Datos fiscales de Facturación SaaS para rellenar los huecos de los textos. */
-  async legalFillData(): Promise<LegalFillDataDto> {
-    const b = await this.admin.platformBillingSettings.findFirst();
-    const fields: Record<string, string | null | undefined> = {
-      taxId: b?.taxId,
-      address: [b?.address, b?.postalCode, b?.city].filter(Boolean).join(', ') || null,
-      city: b?.city,
-      email: b?.email,
-    };
-    const values: Record<string, string> = {};
-    const missing: string[] = [];
-    for (const p of LEGAL_PLACEHOLDERS) {
-      const v = fields[p.field]?.trim();
-      if (v) values[p.key] = v;
-      else missing.push(p.label);
-    }
-    if (b?.legalName?.trim()) values['**TrasterOS**'] = `**${b.legalName.trim()}**`;
-    return { values, missing };
+  legalFillData(): Promise<LegalFillDataDto> {
+    return legalFillData(this.admin);
+  }
+
+  /** El texto de una versión cuyo cambio se anunció (enlace del correo). */
+  async getAnnouncedLegalVersion(id: string): Promise<LegalVersionContentDto> {
+    const v = await this.admin.platformLegalVersion.findFirst({
+      where: { id, notifyTenants: true },
+    });
+    if (!v) throw legalVersionNotFound();
+    return legalVersionContent(v);
   }
 
   /**
-   * Versiones que el tenant tiene pendientes de aceptar: la última de cada
-   * documento que se pidió aceptar, publicada después de darse de alta.
+   * Lo que el tenant tiene pendiente de aceptar:
+   * - la última versión de cada documento que se pidió aceptar, publicada
+   *   después de darse de alta (si no ha aceptado esa ni una posterior);
+   * - si no consta ninguna aceptación (cuentas creadas desde el panel o
+   *   anteriores a la casilla del registro), los términos y la privacidad
+   *   vigentes.
+   * La cuenta de demostración no acepta nada.
    */
   async pendingLegalForTenant(tenantId: string): Promise<PendingLegalVersionDto[]> {
     const tenant = await this.admin.tenant.findUnique({
       where: { id: tenantId },
-      select: { createdAt: true },
+      select: { createdAt: true, tags: true },
     });
-    if (!tenant) return [];
-    const versions = await this.admin.platformLegalVersion.findMany({
-      where: { notifyTenants: true, createdAt: { gt: tenant.createdAt } },
-      orderBy: { createdAt: 'desc' },
-      select: {
-        id: true,
-        slug: true,
-        title: true,
-        createdAt: true,
-        acceptances: { where: { tenantId }, select: { id: true } },
-      },
+    if (!tenant || tenant.tags.includes(DEMO_TENANT_TAG)) return [];
+    const [versions, accepted, unrecorded] = await Promise.all([
+      this.admin.platformLegalVersion.findMany({
+        where: { notifyTenants: true, withdrawnAt: null, createdAt: { gt: tenant.createdAt } },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: { id: true, slug: true, title: true, createdAt: true },
+      }),
+      this.admin.platformLegalAcceptance.findMany({
+        where: { tenantId },
+        select: { version: { select: { slug: true, createdAt: true } } },
+      }),
+      this.slugsWithoutAcceptance(tenantId),
+    ]);
+    const pending: PendingLegalVersionDto[] = [];
+    for (const slug of LEGAL_SLUGS) {
+      if (unrecorded.includes(slug)) {
+        const current = await ensureCurrentLegalVersion(this.admin, slug);
+        pending.push({
+          id: current.id,
+          slug,
+          title: current.title,
+          createdAt: current.createdAt.toISOString(),
+          initial: true,
+        });
+        continue;
+      }
+      const latest = versions.find((v) => v.slug === slug);
+      if (!latest) continue;
+      const done = accepted.some(
+        (a) => a.version.slug === slug && a.version.createdAt >= latest.createdAt,
+      );
+      if (!done) {
+        pending.push({
+          id: latest.id,
+          slug,
+          title: latest.title,
+          createdAt: latest.createdAt.toISOString(),
+          initial: false,
+        });
+      }
+    }
+    return pending;
+  }
+
+  /** Términos y privacidad de los que no consta ninguna aceptación del tenant. */
+  private async slugsWithoutAcceptance(tenantId: string): Promise<LegalSlug[]> {
+    const registered = await this.admin.user.count({
+      where: { tenantId, termsAcceptedAt: { not: null } },
     });
-    const latest = new Map<string, (typeof versions)[number]>();
-    for (const v of versions) if (!latest.has(v.slug)) latest.set(v.slug, v);
-    return [...latest.values()]
-      .filter((v) => v.acceptances.length === 0)
-      .map((v) => ({
-        id: v.id,
-        slug: v.slug as LegalSlug,
-        title: v.title,
-        createdAt: v.createdAt.toISOString(),
-      }));
+    if (registered > 0) return [];
+    const accepted = await this.admin.platformLegalAcceptance.findMany({
+      where: { tenantId },
+      select: { version: { select: { slug: true } } },
+    });
+    return (['terms', 'privacy'] as const).filter(
+      (slug) => !accepted.some((a) => a.version.slug === slug),
+    );
+  }
+
+  /** ¿Puede el tenant leer y aceptar esta versión? */
+  private async acceptableVersion(tenantId: string, versionId: string) {
+    const version = await this.admin.platformLegalVersion.findUnique({ where: { id: versionId } });
+    if (!version) throw legalVersionNotFound();
+    if (version.notifyTenants && !version.withdrawnAt) return version;
+    // Primera aceptación: vale el texto que se le enseñó, aunque ya haya otro.
+    if ((await this.slugsWithoutAcceptance(tenantId)).includes(version.slug as LegalSlug)) {
+      return version;
+    }
+    throw legalVersionNotFound();
+  }
+
+  async getPendingLegalVersion(
+    tenantId: string,
+    versionId: string,
+  ): Promise<LegalVersionContentDto> {
+    return legalVersionContent(await this.acceptableVersion(tenantId, versionId));
   }
 
   /** El propietario acepta una versión (queda con la fecha, el usuario y la IP). */
@@ -983,24 +1095,65 @@ export class PlatformService {
         message: 'Solo el propietario de la cuenta puede aceptar las condiciones',
       });
     }
-    const version = await this.admin.platformLegalVersion.findFirst({
-      where: { id: args.versionId, notifyTenants: true },
-      select: { id: true },
-    });
-    if (!version) {
-      throw new NotFoundException({ code: 'version_not_found', message: 'Versión no encontrada' });
+    const key = { tenantId: args.tenantId, versionId: args.versionId };
+    if (
+      await this.admin.platformLegalAcceptance.findUnique({ where: { tenantId_versionId: key } })
+    ) {
+      return;
     }
+    await this.acceptableVersion(args.tenantId, args.versionId);
     await this.admin.platformLegalAcceptance.upsert({
-      where: { tenantId_versionId: { tenantId: args.tenantId, versionId: version.id } },
-      create: {
-        tenantId: args.tenantId,
-        userId: args.userId,
-        versionId: version.id,
-        ipAddress: args.ipAddress,
-      },
+      where: { tenantId_versionId: key },
+      create: { ...key, userId: args.userId, ipAddress: args.ipAddress },
       update: {},
     });
   }
+}
+
+const MADRID = 'Europe/Madrid';
+
+const LEGAL_VERSION_INCLUDE = {
+  createdBy: { select: { fullName: true } },
+  _count: { select: { acceptances: true } },
+} satisfies Prisma.PlatformLegalVersionInclude;
+
+function legalVersionDto(
+  slug: LegalSlug,
+  r: Prisma.PlatformLegalVersionGetPayload<{ include: typeof LEGAL_VERSION_INCLUDE }>,
+): LegalVersionDto {
+  return {
+    id: r.id,
+    slug,
+    title: r.title,
+    authorName: r.createdBy?.fullName ?? null,
+    notifyTenants: r.notifyTenants,
+    acceptedCount: r._count.acceptances,
+    withdrawnAt: r.withdrawnAt?.toISOString() ?? null,
+    noticeSentAt: r.noticeSentAt?.toISOString() ?? null,
+    noticeRecipients: r.noticeRecipients,
+    noticeError: r.noticeError,
+    createdAt: r.createdAt.toISOString(),
+  };
+}
+
+function legalVersionContent(v: {
+  id: string;
+  slug: string;
+  title: string;
+  content: string;
+  createdAt: Date;
+}): LegalVersionContentDto {
+  return {
+    id: v.id,
+    slug: v.slug as LegalSlug,
+    title: v.title,
+    content: v.content,
+    createdAt: v.createdAt.toISOString(),
+  };
+}
+
+function legalVersionNotFound(): NotFoundException {
+  return new NotFoundException({ code: 'version_not_found', message: 'Versión no encontrada' });
 }
 
 type BannerRow = {

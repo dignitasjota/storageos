@@ -202,4 +202,152 @@ describe('Avisos por Telegram (e2e)', () => {
     }
     expect(left).toBe(0);
   });
+
+  it('reconectar, /stop en un grupo, supergrupo y límite de Telegram', async () => {
+    const owner = await registerVerifiedUser(app, 'tg-fix');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    await setTenantPlan(owner.slug, 'pro');
+    await http().put('/settings/telegram').set(auth).send({ enabled: true }).expect(200);
+    const secret = (await db.platformTelegramSettings.findFirstOrThrow()).webhookSecret!;
+    const update = (body: object) =>
+      http()
+        .post('/webhooks/telegram')
+        .set('x-telegram-bot-api-secret-token', secret)
+        .send(body)
+        .expect(200);
+    const group = { id: -302, type: 'supergroup', title: 'Equipo' };
+    const groupRows = () => db.telegramChat.count({ where: { tenantId: owner.tenantId } });
+    const link = async () =>
+      tokenOf((await http().post('/settings/telegram/group-link').set(auth).expect(200)).body.url);
+
+    // Abrirlo en un chat privado no gasta el enlace de grupo.
+    const first = await link();
+    await botMessage(`/start ${first}`, { id: 301, type: 'private' });
+    expect(await groupRows()).toBe(0);
+    await botMessage(`/start ${first}`, group);
+    expect(await groupRows()).toBe(1);
+
+    // Reconectar conserva lo elegido.
+    await http()
+      .patch('/settings/telegram/group')
+      .set(auth)
+      .send({ telegram: { leads: false } })
+      .expect(200);
+    await botMessage(`/start ${await link()}`, group);
+    const settings = (await http().get('/settings/telegram').set(auth)).body as TenantTelegramDto;
+    expect(settings.group?.prefs.find((p) => p.key === 'leads')?.telegram).toBe(false);
+
+    // Un miembro cualquiera no apaga el grupo.
+    await update({ message: { text: '/stop', chat: group, from: { id: 666 } } });
+    expect(await groupRows()).toBe(1);
+
+    // Una actualización repetida por Telegram solo se atiende una vez.
+    const updateId = Date.now();
+    client.sentForTests.length = 0;
+    const hello = {
+      update_id: updateId,
+      message: { text: '/start', chat: { id: 303, type: 'private' } },
+    };
+    await update(hello);
+    await update(hello);
+    expect(client.sentForTests.filter((m) => m.chatId === '303')).toHaveLength(1);
+
+    // El administrador sí, y el propietario se entera en la campana.
+    await update({ message: { text: '/stop', chat: group, from: { id: 5 } } });
+    expect(await groupRows()).toBe(0);
+    expect(
+      await db.notification.count({
+        where: { tenantId: owner.tenantId, userId: owner.userId, type: 'telegram.disconnected' },
+      }),
+    ).toBe(1);
+
+    // El grupo ha pasado a supergrupo: se cambia el identificador y llega.
+    const moved = await db.telegramChat.create({
+      data: { tenantId: owner.tenantId, userId: null, chatId: 'moved-1' },
+    });
+    const notices = app.get(NotificationsService);
+    await notices.create(owner.tenantId, { type: 'lead.created', title: 'Nuevo lead: Migrado' });
+    expect(await received('Migrado', 1)).toEqual(['-100777']);
+    expect((await db.telegramChat.findUniqueOrThrow({ where: { id: moved.id } })).chatId).toBe(
+      '-100777',
+    );
+    await db.telegramChat.delete({ where: { id: moved.id } });
+
+    // Telegram pide esperar: se manda después, no se pierde.
+    await db.telegramChat.create({
+      data: { tenantId: owner.tenantId, userId: owner.userId, chatId: 'flood-1' },
+    });
+    await notices.create(owner.tenantId, { type: 'lead.created', title: 'Nuevo lead: Ráfaga' });
+    expect(await received('Ráfaga', 1)).toEqual(['flood-1']);
+  }, 60_000);
+
+  it('cambiar la contraseña desconecta Telegram y el móvil; otro bot, a todos', async () => {
+    const owner = await registerVerifiedUser(app, 'tg-pass');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    await http()
+      .post('/me/push/subscribe')
+      .set(auth)
+      .send({ endpoint: 'https://atacante.example.org/x', keys: { p256dh: 'p', auth: 'a' } })
+      .expect(400);
+    await http()
+      .post('/me/push/subscribe')
+      .set(auth)
+      .send({
+        endpoint: `https://push.example.com/${owner.userId}`,
+        keys: { p256dh: 'p', auth: 'a' },
+      })
+      .expect(204);
+    await db.telegramChat.create({
+      data: { tenantId: owner.tenantId, userId: owner.userId, chatId: '401' },
+    });
+    await http()
+      .post('/me/change-password')
+      .set(auth)
+      .send({ currentPassword: owner.password, newPassword: 'OtraClave456' })
+      .expect(204);
+    expect(await db.telegramChat.count({ where: { userId: owner.userId } })).toBe(0);
+    expect(await db.pushSubscription.count({ where: { userId: owner.userId } })).toBe(0);
+
+    // Un contacto dado de alta a mano se queda en la campana, con su nombre.
+    await db.telegramChat.create({
+      data: { tenantId: owner.tenantId, userId: owner.userId, chatId: '402' },
+    });
+    await db.tenant.update({ where: { id: owner.tenantId }, data: { telegramEnabled: true } });
+    await setTenantPlan(owner.slug, 'pro');
+    client.sentForTests.length = 0;
+    const lead = await http()
+      .post('/leads')
+      .set({ Authorization: `Bearer ${owner.accessToken}` })
+      .send({ firstName: 'Manuela', lastName: 'Amano', email: 'manuela@e2e.local' });
+    expect(lead.status).toBe(201);
+    let bell = null;
+    for (let i = 0; i < 30 && !bell; i++) {
+      await pause(100);
+      bell = await db.notification.findFirst({
+        where: { tenantId: owner.tenantId, type: 'lead.created' },
+      });
+    }
+    expect(bell?.title).toContain('Manuela');
+    expect(bell?.link).toBe(`/leads?lead=${lead.body.id as string}`);
+    await pause(500);
+    expect(client.sentForTests).toEqual([]);
+
+    // Se cambia de bot: los chats se quitan y cada uno se entera.
+    const sa = await seedSuperAdmin('tg2');
+    const login = await http()
+      .post('/admin/auth/login')
+      .send({ email: sa.email, password: sa.password })
+      .expect(200);
+    await http()
+      .put('/admin/telegram')
+      .set({ Authorization: `Bearer ${login.body.accessToken as string}` })
+      .send({ botToken: '123456789:otrobot-xxxxxxxxxxxxxxxxxxxxxxxx' })
+      .expect(200);
+    expect(await db.telegramChat.count({ where: { tenantId: owner.tenantId } })).toBe(0);
+    expect(
+      await db.notification.count({
+        where: { tenantId: owner.tenantId, type: 'telegram.disconnected' },
+      }),
+    ).toBe(1);
+  }, 60_000);
 });

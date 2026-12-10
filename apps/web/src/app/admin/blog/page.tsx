@@ -8,10 +8,11 @@ import {
   parseBlogCategoriesText,
   type CreatePlatformBlogPostInput,
   type PlatformBlogPostDto,
+  type PlatformBlogPostListItemDto,
   type PlatformBlogPostStatsDto,
 } from '@storageos/shared';
 import { Eye, ExternalLink, ImagePlus, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { PlatformBlogExtraTools, PlatformInsertTargetDialog } from './platform-blog-editor-tools';
@@ -26,6 +27,7 @@ import { BlogDraftOffer } from '@/components/blog/blog-draft-offer';
 import { BlogMarkdownEditor } from '@/components/blog/blog-markdown-editor';
 import { useConfirm } from '@/components/confirm-provider';
 import { PLATFORM_BLOG, PlatformBlogContent } from '@/components/marketing/platform-blog-content';
+import { DateSelect } from '@/components/month-year-select';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -40,6 +42,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { adminApiFetch } from '@/lib/admin/api';
 import {
   useAdminPlatformBlogPosts,
   useDeletePlatformBlogPost,
@@ -96,6 +99,8 @@ interface FormState {
   mode: BlogPublishMode;
   scheduleDate: string;
   scheduleTime: string;
+  /** Día de publicación que ve el lector (solo en entradas ya publicadas). */
+  publishedDate: string;
 }
 
 const EMPTY: FormState = {
@@ -112,6 +117,7 @@ const EMPTY: FormState = {
   mode: 'draft',
   scheduleDate: '',
   scheduleTime: '09:00',
+  publishedDate: '',
 };
 
 function toForm(p: PlatformBlogPostDto): FormState {
@@ -130,6 +136,7 @@ function toForm(p: PlatformBlogPostDto): FormState {
     mode: p.isPublished ? 'now' : p.publishAt ? 'schedule' : 'draft',
     scheduleDate: schedule.date,
     scheduleTime: schedule.time || '09:00',
+    publishedDate: isoToZonedDateTime(p.publishedAt, TIME_ZONE).date,
   };
 }
 
@@ -162,8 +169,32 @@ export default function AdminPlatformBlogPage() {
   const [statsDays, setStatsDays] = useState<30 | 90>(30);
   const stats = usePlatformBlogStats(statsDays);
   const statsBy = new Map((stats.data?.posts ?? []).map((st) => [st.postId, st]));
+  const [opening, setOpening] = useState<string | null>(null);
 
-  async function onDelete(p: PlatformBlogPostDto) {
+  /** La lista no trae el texto: al abrir se pide la entrada tal como está ahora. */
+  async function openEditor(id: string) {
+    setOpening(id);
+    try {
+      setEditing(await adminApiFetch<PlatformBlogPostDto>(`/admin/platform/blog/${id}`));
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo abrir la entrada.');
+    } finally {
+      setOpening(null);
+    }
+  }
+
+  // `/admin/blog?post=<id>` (el enlace de «pasar a borrador» del SEO) abre la entrada.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const id = url.searchParams.get('post');
+    if (!id) return;
+    url.searchParams.delete('post');
+    window.history.replaceState(window.history.state, '', url);
+    void openEditor(id);
+    // Solo al entrar en la página.
+  }, []);
+
+  async function onDelete(p: PlatformBlogPostListItemDto) {
     if (
       !(await confirm({ title: `¿Borrar «${p.title}»? No se puede deshacer.`, destructive: true }))
     )
@@ -176,7 +207,8 @@ export default function AdminPlatformBlogPage() {
     }
   }
 
-  if (posts.isError) return <AdminError onRetry={() => void posts.refetch()} />;
+  // Con la lista ya cargada, un refresco fallido no quita la página (ni el editor abierto).
+  if (posts.isError && !posts.data) return <AdminError onRetry={() => void posts.refetch()} />;
 
   return (
     <div className="space-y-6 px-4 py-4 sm:px-6 sm:py-6">
@@ -216,6 +248,15 @@ export default function AdminPlatformBlogPage() {
           (las visitas están en Google Analytics: trasteros.pro no tiene medición propia de páginas)
         </span>
       </div>
+
+      {posts.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          No se ha podido actualizar la lista.{' '}
+          <button type="button" className="underline" onClick={() => void posts.refetch()}>
+            Reintentar
+          </button>
+        </p>
+      )}
 
       {posts.isLoading ? (
         <Loader2 className="size-5 animate-spin text-muted-foreground" />
@@ -273,9 +314,14 @@ export default function AdminPlatformBlogPage() {
                     size="icon"
                     variant="ghost"
                     aria-label="Editar"
-                    onClick={() => setEditing(p)}
+                    disabled={opening !== null}
+                    onClick={() => void openEditor(p.id)}
                   >
-                    <Pencil className="size-4" />
+                    {opening === p.id ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <Pencil className="size-4" />
+                    )}
                   </Button>
                   <Button
                     size="icon"
@@ -388,6 +434,7 @@ function PostDialog({
     canEdit &&
     (JSON.stringify(fields) !== JSON.stringify(savedFields) ||
       form.mode !== savedForm.mode ||
+      form.publishedDate !== savedForm.publishedDate ||
       (form.mode === 'schedule' && scheduledIso !== (current?.publishAt ?? null)));
   const draftKey = blogDraftKey(current?.id, 'platform');
   // Salir de la página (o recargarla) con cambios sin guardar también avisa.
@@ -462,7 +509,10 @@ function PostDialog({
       return;
     }
     try {
-      const saved = await save.mutateAsync({ ...(current ? { id: current.id } : {}), input });
+      const saved = current
+        ? await saveExisting(current, input)
+        : await save.mutateAsync({ input });
+      if (!saved) return;
       clearBlogDraft(draftKey, blogDraftKey(saved.id, 'platform'));
       setCurrent(saved);
       const next = toForm(saved);
@@ -477,6 +527,58 @@ function PostDialog({
       );
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo guardar.');
+    }
+  }
+
+  /**
+   * Guarda diciendo qué versión se estaba editando. Si ya no es la guardada
+   * (otra pestaña, publicación programada) pregunta antes de pisarla; devuelve
+   * null si se decide no guardar.
+   */
+  async function saveExisting(
+    post: PlatformBlogPostDto,
+    input: CreatePlatformBlogPostInput,
+  ): Promise<PlatformBlogPostDto | null> {
+    const dateChanged = form.mode === 'now' && form.publishedDate !== savedForm.publishedDate;
+    // Se conserva la hora que tenía; si cae en el futuro (hoy), ahora mismo.
+    const picked = dateChanged
+      ? zonedDateTimeToIso(
+          form.publishedDate,
+          isoToZonedDateTime(post.publishedAt, TIME_ZONE).time || '09:00',
+          TIME_ZONE,
+        )
+      : null;
+    const publishedAt =
+      picked && new Date(picked).getTime() > Date.now() ? new Date().toISOString() : picked;
+    const body = { ...input, ...(publishedAt ? { publishedAt } : {}) };
+    try {
+      return await save.mutateAsync({
+        id: post.id,
+        input: { ...body, expectedUpdatedAt: post.updatedAt },
+      });
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.body.code !== 'blog_post_changed') throw err;
+      const latest = await adminApiFetch<PlatformBlogPostDto>(`/admin/platform/blog/${post.id}`);
+      const publishedMeanwhile = latest.isPublished && !post.isPublished;
+      const ok = await ask({
+        title: publishedMeanwhile
+          ? 'La entrada se ha publicado mientras la editabas'
+          : 'La entrada ha cambiado mientras la editabas',
+        description: publishedMeanwhile
+          ? 'Si guardas, sigue publicada y con tu versión. Si cancelas, no se guarda nada y tu texto sigue aquí.'
+          : 'Alguien la guardó en otra pestaña. Si guardas, tu versión sustituye a esa. Si cancelas, no se guarda nada y tu texto sigue aquí.',
+        confirmLabel: 'Guardar mi versión',
+        destructive: true,
+      });
+      if (!ok) return null;
+      return save.mutateAsync({
+        id: post.id,
+        input: {
+          ...body,
+          ...(publishedMeanwhile ? { isPublished: true, publishAt: null } : {}),
+          expectedUpdatedAt: latest.updatedAt,
+        },
+      });
     }
   }
 
@@ -730,6 +832,20 @@ function PostDialog({
               scheduledIso={scheduledIso}
               zoneNote="En la hora de España (Madrid)."
             />
+            {form.mode === 'now' && current?.publishedAt && (
+              <div className="space-y-1.5">
+                <Label>Fecha de publicación</Label>
+                <DateSelect
+                  value={form.publishedDate}
+                  onChange={(v) => v && set('publishedDate', v)}
+                  max={isoToZonedDateTime(new Date().toISOString(), TIME_ZONE).date}
+                  labelSuffix="publicación"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Es la que ven el lector y Google, y ordena el blog.
+                </p>
+              </div>
+            )}
             <p className="text-xs text-muted-foreground">
               Publicada, se ve en trasteros.pro/blog y en el mapa del sitio.
             </p>

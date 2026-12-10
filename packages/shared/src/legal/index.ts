@@ -12,6 +12,11 @@ export interface LegalDocumentDto {
   content: string;
   /** ISO; null si aún no se ha guardado en BD (se sirve el contenido por defecto). */
   updatedAt: string | null;
+  /**
+   * Solo en el panel admin: el texto de serie cambió después de la última vez
+   * que se guardó el propio, así que la página publicada no lleva ese cambio.
+   */
+  defaultUpdate?: { updatedOn: string; title: string; content: string } | null;
 }
 
 /** Actualización de un documento legal desde el panel super admin. */
@@ -24,6 +29,11 @@ export type UpdateLegalDocumentInput = z.infer<typeof UpdateLegalDocumentSchema>
 /** Guardar con opción de pedir a los tenants que acepten la versión nueva. */
 export const SaveLegalDocumentSchema = UpdateLegalDocumentSchema.extend({
   notifyTenants: z.boolean().default(false),
+  /**
+   * `updatedAt` del texto que se estaba editando (null = el de serie). Si
+   * alguien ha guardado entretanto, no se pisa (409 `legal_document_changed`).
+   */
+  baseUpdatedAt: z.string().nullable().optional(),
 });
 export type SaveLegalDocumentInput = z.infer<typeof SaveLegalDocumentSchema>;
 
@@ -36,8 +46,14 @@ export interface LegalVersionDto {
   content?: string;
   authorName: string | null;
   notifyTenants: boolean;
-  /** Tenants que la han aceptado (solo si se pidió aceptarla). */
+  /** Tenants que la han aceptado (al registrarse o desde su panel). */
   acceptedCount: number;
+  /** Ya no se pide aceptarla (se retiró la petición). */
+  withdrawnAt: string | null;
+  /** Correo del cambio importante: cuándo salió y a cuántas direcciones. */
+  noticeSentAt: string | null;
+  noticeRecipients: number | null;
+  noticeError: string | null;
   createdAt: string;
 }
 
@@ -46,6 +62,17 @@ export interface PendingLegalVersionDto {
   id: string;
   slug: LegalSlug;
   title: string;
+  createdAt: string;
+  /** La cuenta no tiene ninguna aceptación registrada (no es un cambio). */
+  initial: boolean;
+}
+
+/** El texto exacto de una versión, para leerlo antes de aceptarlo. */
+export interface LegalVersionContentDto {
+  id: string;
+  slug: LegalSlug;
+  title: string;
+  content: string;
   createdAt: string;
 }
 
@@ -62,8 +89,19 @@ export const LEGAL_PLACEHOLDERS = [
   { key: '[NIF]', field: 'taxId', label: 'NIF' },
   { key: '[Domicilio social]', field: 'address', label: 'Domicilio' },
   { key: '[localidad]', field: 'city', label: 'Localidad' },
-  { key: '[correo del DPD]', field: 'email', label: 'Correo' },
 ] as const;
+
+/** Rellena los huecos de un texto con los datos que haya (el resto se queda). */
+export function fillLegalPlaceholders(content: string, values: Record<string, string>): string {
+  let out = content;
+  for (const [key, value] of Object.entries(values)) out = out.split(key).join(value);
+  return out;
+}
+
+/** Huecos por rellenar de un texto: «[NIF]», «[Domicilio social]»… */
+export function legalPlaceholdersIn(content: string): string[] {
+  return [...new Set(content.match(/\[[^\]\n]{2,40}\](?!\()/g) ?? [])];
+}
 
 const TERMS_MD = `## 1. Información del prestador
 
@@ -141,7 +179,7 @@ Estas condiciones se rigen por la legislación española. Para la resolución de
 
 Para cualquier duda sobre estas condiciones, escríbenos a **info@trasteros.pro**.`;
 
-const PRIVACY_MD = `En TrasterOS nos tomamos en serio la protección de tus datos. Esta política explica qué datos personales tratamos, con qué finalidad y base jurídica, con quién los compartimos y qué derechos te asisten, conforme al Reglamento (UE) 2016/679 (RGPD) y a la Ley Orgánica 3/2018 (LOPDGDD). Los campos entre corchetes deben completarse con los datos del prestador antes de publicar.
+const PRIVACY_MD = `En TrasterOS nos tomamos en serio la protección de tus datos. Esta política explica qué datos personales tratamos, con qué finalidad y base jurídica, con quién los compartimos y qué derechos te asisten, conforme al Reglamento (UE) 2016/679 (RGPD) y a la Ley Orgánica 3/2018 (LOPDGDD).
 
 ## 1. Responsable del tratamiento
 
@@ -149,7 +187,6 @@ const PRIVACY_MD = `En TrasterOS nos tomamos en serio la protección de tus dato
 - NIF/CIF: **[NIF]**
 - Domicilio: **[Domicilio social]**
 - Correo de contacto: **info@trasteros.pro**
-- Delegado de Protección de Datos (DPD), si aplica: **[correo del DPD]**
 
 En adelante, «TrasterOS», «nosotros» o «el prestador». TrasterOS es una plataforma de gestión de trasteros (self-storage) que se ofrece como servicio (SaaS) a empresas.
 
@@ -165,7 +202,8 @@ Es importante distinguir dos situaciones, porque nuestro papel cambia en cada un
 - **Datos de registro y cuenta:** nombre y apellidos, correo electrónico, teléfono (si se aporta), contraseña (almacenada cifrada mediante hash) y datos de la empresa (denominación, NIF, dirección de facturación).
 - **Datos de uso y técnicos:** registros de acceso, dirección IP, tipo de dispositivo y navegador, y actividad dentro de la plataforma, con fines de seguridad y funcionamiento.
 - **Datos de facturación de la suscripción:** los necesarios para gestionar el cobro del servicio. Los datos de la tarjeta o cuenta bancaria los tratan directamente los proveedores de pago; nosotros no almacenamos el número completo de la tarjeta.
-- **Comunicaciones:** los datos que nos facilitas al contactar con soporte o por correo electrónico.
+- **Comunicaciones:** los datos que nos facilitas al contactar con soporte, por correo electrónico o con los formularios de la web.
+- **Medición de la web** (solo si pulsas «Aceptar todas» en el aviso de cookies): de qué web, anuncio o enlace llegaste y la primera página que viste, que se adjuntan a tu solicitud o a tu alta, y los datos de uso que recoge Google Analytics.
 
 ## 4. Finalidades y base jurídica
 
@@ -174,6 +212,7 @@ Es importante distinguir dos situaciones, porque nuestro papel cambia en cada un
 - **Seguridad de la plataforma** y prevención del fraude o de accesos no autorizados. Base: interés legítimo (art. 6.1.f RGPD).
 - **Comunicaciones sobre el servicio** (avisos operativos, cambios, incidencias). Base: ejecución del contrato e interés legítimo.
 - **Comunicaciones comerciales** sobre nuestros productos, cuando proceda. Base: consentimiento o interés legítimo, con posibilidad de oposición en cualquier momento.
+- **Medir las visitas de nuestra web** y saber de dónde llegan. Base: consentimiento (art. 6.1.a RGPD), que puedes retirar cuando quieras.
 
 ## 5. Plazo de conservación
 
@@ -190,6 +229,8 @@ No vendemos tus datos. Para prestar el servicio nos apoyamos en proveedores que 
 - Herramientas de monitorización de errores y disponibilidad.
 - Meta Platforms (WhatsApp Business Platform), cuando la empresa cliente conecta su número de WhatsApp.
 - Proveedores de inteligencia artificial que generan las respuestas del asistente automático de WhatsApp (por ejemplo, Anthropic, OpenAI o MiniMax, según la configuración).
+- Telegram, cuando una persona del equipo de la empresa cliente conecta su cuenta (o un grupo) para recibir avisos: se le envían el texto del aviso, que puede incluir nombres e importes salvo que la empresa lo desactive, y el enlace al panel.
+- Google Ireland Ltd. (Google Analytics), solo en nuestra web y si aceptas las cookies de medición.
 
 También podremos comunicar datos a las Administraciones públicas y organismos competentes (por ejemplo, la Agencia Tributaria) cuando exista una obligación legal.
 
@@ -206,7 +247,7 @@ Las empresas clientes pueden conectar su número de WhatsApp Business a TrasterO
 
 ## 8. Transferencias internacionales
 
-Priorizamos proveedores dentro del Espacio Económico Europeo. Algunos servicios, como WhatsApp (Meta) o los proveedores de inteligencia artificial, pueden tratar datos fuera del EEE. Si algún proveedor tratara datos fuera del EEE, la transferencia se ampararía en una decisión de adecuación de la Comisión Europea o en garantías adecuadas (como las Cláusulas Contractuales Tipo), conforme al Capítulo V del RGPD.
+Priorizamos proveedores dentro del Espacio Económico Europeo. Algunos servicios, como WhatsApp (Meta), Telegram, Google Analytics o los proveedores de inteligencia artificial, pueden tratar datos fuera del EEE. Si algún proveedor tratara datos fuera del EEE, la transferencia se ampararía en una decisión de adecuación de la Comisión Europea o en garantías adecuadas (como las Cláusulas Contractuales Tipo), conforme al Capítulo V del RGPD.
 
 ## 9. Tus derechos
 
@@ -228,7 +269,7 @@ Aplicamos medidas técnicas y organizativas apropiadas para proteger los datos, 
 
 ## 11. Cookies
 
-Utilizamos las cookies y tecnologías equivalentes estrictamente necesarias para el funcionamiento y la seguridad de la plataforma (por ejemplo, para mantener la sesión). Si en el futuro empleáramos cookies analíticas o de terceros no necesarias, se recabaría tu consentimiento previo mediante el correspondiente aviso.
+Utilizamos las cookies y tecnologías equivalentes necesarias para el funcionamiento y la seguridad de la plataforma (por ejemplo, para mantener la sesión) y, solo con tu consentimiento, las de medición de nuestra web (origen de la visita y Google Analytics). El detalle está en la [Política de Cookies](/cookies).
 
 ## 12. Menores
 
@@ -250,20 +291,27 @@ Una cookie es un pequeño fichero de texto que un sitio web almacena en tu naveg
 
 ## 2. Cookies que utilizamos
 
-TrasterOS utiliza únicamente las cookies y el almacenamiento **estrictamente necesarios** para el funcionamiento y la seguridad de la plataforma. En particular:
+### Necesarias (siempre)
 
 - **Sesión y autenticación:** para mantener tu sesión iniciada de forma segura y proteger frente a accesos no autorizados. Sin ellas no es posible usar el panel ni el portal.
-- **Preferencias:** para recordar ajustes como el tema (claro/oscuro) o el idioma.
+- **Preferencias:** para recordar ajustes como el tema (claro/oscuro), el idioma o tu elección sobre las cookies.
 
-No utilizamos cookies de **publicidad** ni de **seguimiento de terceros**. Si en el futuro incorporáramos cookies **analíticas** o de terceros no necesarias, se recabaría tu consentimiento previo mediante el correspondiente aviso, y podrías aceptarlas o rechazarlas.
+### De medición (solo si pulsas «Aceptar todas»)
+
+- **Origen de la visita:** guardamos en tu navegador, durante 30 días, de qué web, anuncio o enlace llegaste y la primera página que viste. Si nos escribes o creas una cuenta, ese dato acompaña a tu solicitud.
+- **Google Analytics** (Google Ireland Ltd.), cuando está activado en nuestra web: cookies «_ga», de hasta 2 años, para contar visitas y saber qué páginas se usan. Si creas una cuenta, anotamos el alta en Analytics con el identificador de esa visita.
+
+Con «Solo necesarias» no se guarda ni se envía nada de lo anterior. No utilizamos cookies de publicidad.
+
+Las webs que publican con TrasterOS las empresas clientes tienen su propia política de cookies.
 
 ## 3. Base jurídica
 
-Las cookies estrictamente necesarias no requieren consentimiento, conforme al artículo 22.2 de la LSSI-CE y a las directrices de la Agencia Española de Protección de Datos. Cualquier otra categoría de cookies se instalaría solo con tu consentimiento.
+Las cookies estrictamente necesarias no requieren consentimiento, conforme al artículo 22.2 de la LSSI-CE y a las directrices de la Agencia Española de Protección de Datos. Las de medición se instalan solo con tu consentimiento, que puedes retirar en cualquier momento.
 
-## 4. Cómo gestionar o eliminar las cookies
+## 4. Cómo cambiar tu elección o eliminar las cookies
 
-Puedes configurar tu navegador para bloquear o eliminar las cookies. Ten en cuenta que, si bloqueas las cookies estrictamente necesarias, es posible que la plataforma no funcione correctamente. Consulta la ayuda de tu navegador (Chrome, Firefox, Safari, Edge…) para más información sobre cómo hacerlo.
+Puedes cambiar tu elección con el enlace «Configurar cookies» del pie de la web, o borrando los datos de este sitio en tu navegador (se te volverá a preguntar). También puedes configurar el navegador para bloquearlas; si bloqueas las estrictamente necesarias, es posible que la plataforma no funcione correctamente.
 
 ## 5. Cambios en esta política
 
@@ -311,8 +359,8 @@ export const DEFAULT_LEGAL_DOCUMENTS: Record<
   { title: string; content: string; updatedOn: string }
 > = {
   terms: { title: 'Términos y Condiciones de Uso', content: TERMS_MD, updatedOn: '2026-12-04' },
-  privacy: { title: 'Política de Privacidad', content: PRIVACY_MD, updatedOn: '2026-10-15' },
-  cookies: { title: 'Política de Cookies', content: COOKIES_MD, updatedOn: '2026-07-02' },
+  privacy: { title: 'Política de Privacidad', content: PRIVACY_MD, updatedOn: '2026-12-10' },
+  cookies: { title: 'Política de Cookies', content: COOKIES_MD, updatedOn: '2026-12-10' },
   'data-deletion': {
     title: 'Eliminación de datos',
     content: DATA_DELETION_MD,
@@ -327,3 +375,5 @@ export const DEFAULT_LEGAL_DOCUMENTS: Record<
 export function legalDocumentDate(doc: Pick<LegalDocumentDto, 'slug' | 'updatedAt'>): string {
   return doc.updatedAt ?? DEFAULT_LEGAL_DOCUMENTS[doc.slug].updatedOn;
 }
+
+export * from './diff';

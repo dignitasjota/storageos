@@ -4666,6 +4666,8 @@ model Communication {
   /// ID del provider (Resend message_id, WhatsApp wamid, etc.) si se envio.
   providerMessageId        String?                @map("provider_message_id")
   provider                 String? // "resend", "mailpit", "whatsapp_stub"
+  /// Salió por el proveedor de respaldo porque el principal falló.
+  viaFallback              Boolean                @default(false) @map("via_fallback")
   /// Origen del envio: nombre legible. e.g. "dunning.email_reminder", "auth.invitation".
   source                   String?
   /// Datos sensibles del envío (p. ej. el PIN de acceso), cifrados. El cuerpo
@@ -7738,6 +7740,8 @@ model PlatformEmailLog {
   status            String
   provider          String?
   providerMessageId String?   @map("provider_message_id")
+  /// Salió por el proveedor de respaldo porque el principal falló.
+  viaFallback       Boolean   @default(false) @map("via_fallback")
   errorMessage      String?   @map("error_message")
   deliveredAt       DateTime? @map("delivered_at") @db.Timestamptz(6)
   /// El destinatario lo marcó como spam (queja del proveedor).
@@ -8533,6 +8537,12 @@ model PlatformLegalVersion {
   /// Se pidió a los tenants que la acepten.
   notifyTenants Boolean  @default(false) @map("notify_tenants")
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// Ya no se pide aceptarla.
+  withdrawnAt      DateTime? @map("withdrawn_at") @db.Timestamptz(6)
+  /// Correo del cambio importante: cuándo salió, a cuántos y por qué falló.
+  noticeSentAt     DateTime? @map("notice_sent_at") @db.Timestamptz(6)
+  noticeRecipients Int?      @map("notice_recipients")
+  noticeError      String?   @map("notice_error")
 
   createdBy   SuperAdmin?               @relation("LegalVersionAuthor", fields: [createdById], references: [id], onDelete: SetNull)
   acceptances PlatformLegalAcceptance[]
@@ -9463,6 +9473,8 @@ model PlatformContactMessage {
   utmMedium    String?   @map("utm_medium")
   utmCampaign  String?   @map("utm_campaign")
   landingPath  String?   @map("landing_path")
+  /// Marcó «quiero recibir novedades y ofertas» en el formulario.
+  marketingConsentAt DateTime? @map("marketing_consent_at") @db.Timestamptz(6)
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   assignedTo SuperAdmin? @relation("ContactMessageAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
@@ -9936,6 +9948,9 @@ model PlatformBlogPost {
   publishAt       DateTime? @map("publish_at") @db.Timestamptz(6)
   /// Índice «En este artículo» al principio (si la entrada tiene 3 subtítulos o más).
   showToc         Boolean   @default(true) @map("show_toc")
+  /// Último cambio de lo que se lee (título, entradilla, texto o portada): es la
+  /// fecha «Actualizada el». `updatedAt` cambia con cualquier guardado.
+  contentUpdatedAt DateTime? @map("content_updated_at") @db.Timestamptz(6)
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   slugRedirects   PlatformBlogSlugRedirect[]

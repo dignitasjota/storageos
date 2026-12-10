@@ -36,7 +36,8 @@ import { fetchPlatformWebsite } from '@/lib/platform-website';
 
 /** Página legal: la fecha en que se guardó en el panel o la de su texto de serie. */
 async function legalLastmod(slug: LegalSlug): Promise<string | undefined> {
-  return latestDate([legalDocumentDate(await fetchLegalDoc(slug))]);
+  const doc = await fetchLegalDoc(slug).catch(() => ({ slug, updatedAt: null }));
+  return latestDate([legalDocumentDate(doc)]);
 }
 
 export async function GET(): Promise<Response> {
@@ -121,7 +122,7 @@ export async function GET(): Promise<Response> {
   // Ningún negocio va en el sitemap de la plataforma (SEO web D4): `/s/<slug>`
   // redirige 308 a su dominio propio o a su subdominio, que no se indexa. Con
   // dominio propio, su web va en el sitemap de su dominio (`tenant-seo`).
-  return new Response(renderSitemap(urls), {
+  return new Response(renderSitemap(website.seo.indexable ? urls : []), {
     headers: {
       'Content-Type': 'application/xml; charset=utf-8',
       'Cache-Control': 'public, max-age=3600',

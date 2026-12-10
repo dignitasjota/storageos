@@ -19,6 +19,9 @@ export const metadata: Metadata = {
   }),
 };
 
+// Siempre con el texto vigente: no se genera al compilar.
+export const dynamic = 'force-dynamic';
+
 export default async function PrivacyPage() {
   const doc = await fetchLegalDoc('privacy');
   return (

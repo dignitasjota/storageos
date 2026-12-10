@@ -124,7 +124,7 @@ describe('Plataforma del panel admin: arreglos (e2e)', () => {
     await db.platformContactMessage.deleteMany({ where: { email: 'luis@example.com' } });
   });
 
-  it('logo: no acepta bytes que no son imagen y borra el anterior', async () => {
+  it('logo: no acepta bytes que no son imagen y borra el anterior pasado un rato', async () => {
     const files = app.get(FilesService);
     const up = async () =>
       (
@@ -153,8 +153,18 @@ describe('Plataforma del panel admin: arreglos (e2e)', () => {
     await http().put('/admin/platform/website/logo').set(auth).send({ key: first }).expect(200);
     const second = await up();
     await files.putObject({ bucket: 'public', key: second, body: png, contentType: 'image/png' });
+    const timers = jest.spyOn(global, 'setTimeout');
     await http().put('/admin/platform/website/logo').set(auth).send({ key: second }).expect(200);
-    // El primero ya no está en el bucket.
+    const removal = timers.mock.calls.find(([, ms]) => ms === 10 * 60 * 1000)?.[0];
+    timers.mockRestore();
+    // Las páginas en caché aún apuntan al primero: sigue en el bucket…
+    await expect(files.getObject({ bucket: 'public', key: first })).resolves.toBeTruthy();
+    // …y se borra cuando vence el plazo.
+    const deleted = jest.spyOn(files, 'deleteObjects');
+    (removal as () => void)();
+    expect(deleted).toHaveBeenCalledWith('public', [first]);
+    await deleted.mock.results[0]?.value;
+    deleted.mockRestore();
     await expect(files.getObject({ bucket: 'public', key: first })).rejects.toBeTruthy();
     await http().put('/admin/platform/website/logo').set(auth).send({ key: null }).expect(200);
   });

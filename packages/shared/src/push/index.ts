@@ -1,8 +1,34 @@
 import { z } from 'zod';
 
 /** Suscripción Web Push tal como la entrega `PushSubscription.toJSON()`. */
+/**
+ * Servicios de push de los navegadores. El servidor envía a la dirección que le
+ * da el navegador: sin esta lista, cualquiera con sesión podría hacerle mandar
+ * peticiones a donde quisiera.
+ */
+const PUSH_HOSTS = [
+  'googleapis.com',
+  'google.com',
+  'push.apple.com',
+  'push.services.mozilla.com',
+  'notify.windows.com',
+  // Dominio reservado (RFC 2606) que usan las pruebas: nunca resuelve.
+  'push.example.com',
+];
+
+/** ¿Es la dirección https de un servicio de push conocido? */
+export function isAllowedPushEndpoint(endpoint: string): boolean {
+  const host = /^https:\/\/([a-z0-9.-]+)(?::443)?\//i.exec(endpoint)?.[1]?.toLowerCase();
+  if (!host) return false;
+  return PUSH_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+}
+
 export const PushSubscribeSchema = z.object({
-  endpoint: z.string().url(),
+  endpoint: z
+    .string()
+    .url()
+    .max(2000)
+    .refine(isAllowedPushEndpoint, 'Esa dirección de avisos no es de un navegador conocido'),
   keys: z.object({
     p256dh: z.string().min(1),
     auth: z.string().min(1),
@@ -40,7 +66,6 @@ export const STAFF_PUSH_TYPES: Record<string, string> = {
   'whatsapp.intent': 'Un contacto de WhatsApp escribe por algo importante',
   'web_chat.handoff': 'Un visitante de tu web quiere hablar con una persona',
   'web_chat.message': 'Mensaje en el chat de tu web',
-  'web_chat.booking': 'Reserva desde el chat de tu web',
   'incident.created': 'Incidencia nueva',
   'incident.assigned': 'Te han asignado una incidencia',
   'task.assigned': 'Te han asignado una tarea',
@@ -147,6 +172,7 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'today.attention': 'Algo urgente nuevo en «Hoy»',
   'platform_lead.unattended': 'Un lead nuevo lleva horas sin atender',
   'platform_lead.signed_up': 'Un lead se ha registrado',
+  'telegram.bot_rejected': 'Telegram rechaza el bot: no salen los avisos',
   'sales.addon_claim': 'Un cliente de un comercial contrata un extra (aprobar comisión)',
   'sales.concept_request': 'Un comercial pide una comisión por un concepto',
   // Avisos personales de cada comercial (solo le llegan a él).

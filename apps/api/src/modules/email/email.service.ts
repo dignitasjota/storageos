@@ -59,6 +59,11 @@ export interface SendMailRenderedArgs {
    * `{tipo}` del nombre. Tiene prioridad sobre `category`.
    */
   kind?: PlatformEmailKind;
+  /**
+   * Sale con el remitente de este otro correo (la prueba del panel usa el de
+   * los correos de cuenta); en el historial sigue siendo `kind`.
+   */
+  senderKind?: PlatformEmailKind;
   subject: string;
   html: string;
   text: string;
@@ -164,6 +169,7 @@ export class EmailService {
         status: result.suppressed ? 'suppressed' : 'sent',
         provider: result.provider ?? this.provider.name,
         providerMessageId: result.providerMessageId,
+        viaFallback: result.viaFallback,
         error: result.suppressed ?? null,
       });
       return { ...result, ...(logId ? { logId } : {}) };
@@ -204,7 +210,7 @@ export class EmailService {
     const sender: { from: EmailAddress; replyTo?: EmailAddress; forceProvider?: 'brevo' } =
       args.tenantId
         ? await this.senders.resolve(args.tenantId)
-        : await this.platform.platformSender(args.category, args.kind);
+        : await this.platform.platformSender(args.category, args.senderKind ?? args.kind);
     const from =
       args.fromName && !args.tenantId
         ? { email: sender.from.email, name: args.fromName.slice(0, 70) }
@@ -224,6 +230,7 @@ export class EmailService {
         text: args.text,
         ...(args.tags ? { tags: args.tags } : {}),
         ...(args.headers ? { headers: args.headers } : {}),
+        ...(args.logKey ? { idempotencyKey: args.logKey } : {}),
       });
     } catch (err) {
       this.logger.error(

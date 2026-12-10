@@ -93,7 +93,17 @@ export default function AdminTelegramPage() {
               <Button
                 size="sm"
                 disabled={!canEdit || !token.trim() || save.isPending}
-                onClick={() => save.mutate(token.trim())}
+                onClick={async () => {
+                  if (data.configured) {
+                    const ok = await confirm({
+                      title:
+                        '¿Cambiar el token? Si es de otro bot, todos los negocios tendrán que volver a conectar su Telegram.',
+                      destructive: true,
+                    });
+                    if (!ok) return;
+                  }
+                  save.mutate(token.trim());
+                }}
               >
                 Guardar
               </Button>

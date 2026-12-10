@@ -93,16 +93,40 @@ self.addEventListener('push', (event) => {
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
-// Al pulsar la notificación: abre (o enfoca) la URL indicada.
+// Parte de la web a la que pertenece una ruta: una notificación del panel no
+// debe enfocar ni mover una pestaña del área de clientes o del super admin.
+function appArea(pathname) {
+  const first = pathname.split('/')[1] || '';
+  if (first === 'portal' || first === 'admin') return first;
+  if (['s', 'book', 'sign', 'pay'].includes(first)) return 'public';
+  return 'panel';
+}
+
+// Al pulsar la notificación: enfoca la pestaña que ya está en esa dirección; si
+// no, lleva allí una de la misma parte de la web; si no hay, abre una.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const target = (event.notification.data && event.notification.data.url) || '/portal/login';
+  const raw = (event.notification.data && event.notification.data.url) || '/portal/login';
+  let url = new URL(raw, self.location.origin);
+  // Solo direcciones de esta web.
+  if (url.origin !== self.location.origin) url = new URL('/', self.location.origin);
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-      for (const client of clients) {
-        if (client.url.includes(target) && 'focus' in client) return client.focus();
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clients) => {
+      const exact = clients.find((c) => c.url === url.href);
+      if (exact) return exact.focus();
+      const sameArea = clients.find((c) => {
+        const at = new URL(c.url);
+        return at.origin === url.origin && appArea(at.pathname) === appArea(url.pathname);
+      });
+      if (sameArea) {
+        try {
+          const moved = await sameArea.navigate(url.href);
+          if (moved) return moved.focus();
+        } catch {
+          // Pestaña que este service worker no controla: se abre otra.
+        }
       }
-      return self.clients.openWindow(target);
+      return self.clients.openWindow(url.href);
     }),
   );
 });

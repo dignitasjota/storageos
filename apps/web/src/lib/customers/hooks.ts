@@ -61,6 +61,7 @@ import type {
   SetKycVerifiedInput,
   UpdateContractInput,
   UpdateCustomerInput,
+  ClearEmailBlockResultDto,
 } from '@storageos/shared';
 
 export const customersKey = (search?: string) =>
@@ -194,7 +195,9 @@ export function useClearCustomerEmailBlock() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) =>
-      apiFetch<{ removed: number }>(`/customers/${id}/email-status/clear`, { method: 'POST' }),
+      apiFetch<ClearEmailBlockResultDto>(`/customers/${id}/email-status/clear`, {
+        method: 'POST',
+      }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['customers'] });
     },

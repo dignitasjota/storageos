@@ -4,7 +4,11 @@ import { firstMonthCents, firstMonthPlan, rentTax } from '@storageos/shared';
 
 import { todayInTimezone } from '../../common/format';
 import { toCents } from '../../common/money';
-import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
+import {
+  DOMAIN_EVENTS,
+  type DomainEventPayload,
+  type StaffNoticePayload,
+} from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { centsLabel, claimContractCredit } from './contract-credit';
@@ -118,16 +122,15 @@ export class FirstInvoiceService {
         this.logger.warn(`[first-invoice] tenant ${tenantId} sin serie; no se emite 1ª factura`);
         // Sin factura el inquilino no puede pagar y la reserva caducaría sola:
         // se avisa al equipo para que cree la serie y emita la factura.
-        await this.admin.notification
-          .create({
-            data: {
-              tenantId,
-              type: 'invoice.first_invoice_missing_series',
-              title: 'No se pudo emitir la primera factura',
-              body: 'Hay un contrato nuevo sin su primera factura porque no tienes una serie de facturación por defecto. Crea la serie en Configuración → Facturación y emite la factura desde el contrato; si no, el inquilino no puede pagar.',
-              link: `/contracts/${contractId}`,
-            },
-          })
+        await this.events
+          .emitAsync(DOMAIN_EVENTS.staff_notice, {
+            tenantId,
+            type: 'invoice.first_invoice_missing_series',
+            title: 'No se pudo emitir la primera factura',
+            body: 'Hay un contrato nuevo sin su primera factura porque no tienes una serie de facturación por defecto. Crea la serie en Configuración → Facturación y emite la factura desde el contrato; si no, el inquilino no puede pagar.',
+            link: `/contracts/${contractId}`,
+            contractId,
+          } satisfies StaffNoticePayload)
           .catch(() => undefined);
         return;
       }
@@ -468,18 +471,17 @@ export class FirstInvoiceService {
       );
       // Sin factura el inquilino no puede pagar y la reserva caduca sola: el
       // equipo tiene que saberlo (p. ej. un NIF que la AEAT no admite).
-      await this.admin.notification
-        .create({
-          data: {
-            tenantId,
-            type: 'invoice.first_invoice_failed',
-            title: 'No se pudo emitir la primera factura',
-            body: `${reason}. Corrígelo y emite la factura${
-              invoice ? '' : ' desde el contrato'
-            }; si no, el inquilino no puede pagar y la reserva caduca.`,
-            link: invoice ? `/invoices/${invoice.id}` : `/contracts/${contractId}`,
-          },
-        })
+      await this.events
+        .emitAsync(DOMAIN_EVENTS.staff_notice, {
+          tenantId,
+          type: 'invoice.first_invoice_failed',
+          title: 'No se pudo emitir la primera factura',
+          body: `${reason}. Corrígelo y emite la factura${
+            invoice ? '' : ' desde el contrato'
+          }; si no, el inquilino no puede pagar y la reserva caduca.`,
+          link: invoice ? `/invoices/${invoice.id}` : `/contracts/${contractId}`,
+          contractId,
+        } satisfies StaffNoticePayload)
         .catch(() => undefined);
     }
   }

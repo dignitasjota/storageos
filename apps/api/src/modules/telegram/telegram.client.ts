@@ -17,6 +17,7 @@ export class TelegramApiError extends Error {
     message: string,
     /** 0 = sin respuesta. */
     readonly status: number,
+    readonly parameters: { retryAfter?: number; migrateTo?: string } = {},
   ) {
     super(message);
   }
@@ -24,6 +25,11 @@ export class TelegramApiError extends Error {
   /** El chat ya no admite mensajes: bloqueó el bot, lo sacaron o no existe. */
   get chatGone(): boolean {
     return this.status === 403 || (this.status === 400 && /chat not found/i.test(this.message));
+  }
+
+  /** Telegram ya no reconoce el token del bot. */
+  get botRejected(): boolean {
+    return this.status === 401;
   }
 
   /** Merece la pena reintentarlo más tarde. */
@@ -35,13 +41,16 @@ export class TelegramApiError extends Error {
 /**
  * Bot API de Telegram. Solo se llama a `api.telegram.org`. Con `NODE_ENV=test`
  * no sale nada a la red: los mensajes quedan en `sentForTests`; un token que
- * contiene `invalido` falla y un chat que empieza por `gone` responde 403.
+ * contiene `invalido` falla, un chat que empieza por `gone` responde 403, uno
+ * `moved…` dice que ahora es `-100777`, uno `flood…` pide esperar la primera
+ * vez, y el usuario `666` no es administrador de ningún grupo.
  */
 @Injectable()
 export class TelegramClient {
   private readonly logger = new Logger(TelegramClient.name);
   private readonly stub: boolean;
   readonly sentForTests: TelegramMessage[] = [];
+  private readonly flooded = new Set<string>();
 
   constructor(config: ConfigService<Env, true>) {
     this.stub = config.get('NODE_ENV', { infer: true }) === 'test';
@@ -51,7 +60,7 @@ export class TelegramClient {
   async getMe(token: string): Promise<string> {
     if (this.stub) {
       if (token.includes('invalido')) throw new TelegramApiError('Unauthorized', 401);
-      return 'trasteros_test_bot';
+      return token.includes('otrobot') ? 'otro_test_bot' : 'trasteros_test_bot';
     }
     const me = await this.call<{ username: string }>(token, 'getMe', {});
     return me.username;
@@ -71,10 +80,31 @@ export class TelegramClient {
     await this.call(token, 'deleteWebhook', {});
   }
 
+  /** ¿Es administrador (o creador) de ese grupo? */
+  async isChatAdmin(token: string, chatId: string, userId: string): Promise<boolean> {
+    if (this.stub) return userId !== '666';
+    const member = await this.call<{ status: string }>(token, 'getChatMember', {
+      chat_id: chatId,
+      user_id: Number(userId),
+    });
+    return member.status === 'creator' || member.status === 'administrator';
+  }
+
   async send(token: string, message: TelegramMessage): Promise<void> {
     if (this.stub) {
       if (message.chatId.startsWith('gone')) {
         throw new TelegramApiError('Forbidden: bot was blocked by the user', 403);
+      }
+      if (message.chatId.startsWith('moved')) {
+        throw new TelegramApiError(
+          'Bad Request: group chat was upgraded to a supergroup chat',
+          400,
+          { migrateTo: '-100777' },
+        );
+      }
+      if (message.chatId.startsWith('flood') && !this.flooded.has(message.chatId)) {
+        this.flooded.add(message.chatId);
+        throw new TelegramApiError('Too Many Requests', 429, { retryAfter: 1 });
       }
       this.sentForTests.push(message);
       return;
@@ -111,9 +141,15 @@ export class TelegramClient {
       ok?: boolean;
       result?: T;
       description?: string;
+      parameters?: { retry_after?: number; migrate_to_chat_id?: number };
     } | null;
     if (!res.ok || !json?.ok) {
-      throw new TelegramApiError(json?.description ?? `HTTP ${res.status}`, res.status);
+      const retryAfter = json?.parameters?.retry_after;
+      const migrateTo = json?.parameters?.migrate_to_chat_id;
+      throw new TelegramApiError(json?.description ?? `HTTP ${res.status}`, res.status, {
+        ...(retryAfter ? { retryAfter } : {}),
+        ...(migrateTo ? { migrateTo: String(migrateTo) } : {}),
+      });
     }
     return json.result as T;
   }

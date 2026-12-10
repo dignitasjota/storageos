@@ -103,6 +103,7 @@ export class PaymentsService {
           title: 'Cobro recibido sin factura emitida',
           body: 'Ha entrado el primer pago de una reserva, pero la factura no se pudo emitir. Corrige el problema y emítela: quedará pagada.',
           link: `/invoices/${invoiceId}`,
+          invoiceId,
         } satisfies StaffNoticePayload)
         .catch(() => undefined);
     }

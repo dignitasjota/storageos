@@ -641,7 +641,8 @@ panel admin → Correo saliente → «Avisos de entrega».
   `EMAIL_WEBHOOK_TOKEN` = un valor aleatorio largo (el mismo de la URL).
 - **Resend** → Webhooks → Add endpoint
   `https://api.trasteros.pro/webhooks/email-events/resend`, eventos
-  `email.delivered`, `email.bounced`, `email.failed`; su «Signing secret»
+  `email.delivered`, `email.bounced`, `email.failed`, `email.complained`,
+  `email.suppressed`; su «Signing secret»
   (`whsec_…`) va en `RESEND_WEBHOOK_SECRET`.
 - Sin la variable, el endpoint responde 404 (el aviso queda desactivado).
 
@@ -5000,3 +5001,28 @@ PR 2 de los avisos configurables (va después de la de §264).
 **Qué comprobar**: en una cuenta Pro, Configuración → Avisos por Telegram → encender; en Perfil → Avisos → «Conectar Telegram»; crear una incidencia y ver que llega.
 
 **Asesoría**: Telegram pasa a recibir datos de inquilinos (nombres en los avisos). Añadirlo como destinatario en la política de privacidad. Cada negocio puede quitar los detalles de los mensajes.
+
+## 266. Arreglos de Web, Blog, Páginas legales, Correo saliente y avisos
+
+Arreglos de la revisión del submenú Plataforma, de Telegram y del push.
+
+**Migraciones** `20270518110000_platform_blog_fixes`, `20270518120000_platform_legal_fixes` y `20270518130000_email_outbound_fixes` (se aplican solas). La de correo borra los registros sobrantes de `platform_email_settings` y deja el más antiguo, que es el que se venía usando. Api, worker y web juntos. Sin variables nuevas.
+
+**Pasos tras desplegar**:
+
+1. Si se usa Resend, añadir a su webhook los eventos `email.complained` y `email.suppressed`.
+2. **Panel admin → Plataforma → Páginas legales**: si privacidad o cookies ya estaban guardadas, la web no cambia sola. Cargar el texto de serie desde el aviso, revisarlo (nombra Google Analytics, el origen de la visita y Telegram) y guardar. La línea del Delegado de Protección de Datos se ha quitado del texto de serie: si hay uno, añadirla a mano.
+3. Si la imagen para redes de la web es WebP, volver a subirla en PNG o JPG.
+
+**Cambios que se van a notar**:
+
+- Las cuentas sin aceptación de términos registrada (creadas desde el panel o antiguas) verán el aviso al entrar el propietario. No bloquea el panel.
+- Cambiar la contraseña o cerrar las demás sesiones desconecta Telegram: hay que volver a conectarlo. Cambiar el bot en el panel admin desconecta a todos (pide confirmación).
+- Algunos usuarios con un rol a medida dejan de recibir avisos de cosas que no pueden ver.
+- Una tarea nueva del worker **borra las imágenes del texto del blog de TrasterOS que no se usan en ninguna parte y tienen más de 30 días**. Una usada solo fuera de la aplicación (pegada en un correo externo) también se borra.
+- Un dominio de correo sin autenticar en un proveedor se envía por el otro si ese sí lo tiene.
+- Si en Portainer `VAPID_SUBJECT` acaba en `.local`, se usa `mailto:info@trasteros.pro`.
+
+**Qué comprobar**: enviar el correo de prueba de «Correo saliente»; con el bot real, convertir un grupo conectado en supergrupo y ver que los avisos siguen llegando.
+
+**Asesoría**: revisar los textos nuevos de privacidad y cookies (duraciones, base jurídica, Google Ireland y Telegram como destinatarios, transferencias fuera del EEE).

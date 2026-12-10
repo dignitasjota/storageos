@@ -4,6 +4,7 @@
  *
  *  - cabeceras propias: `x-device-key` (cerraduras), `x-camera-token`
  *    (ingesta de cámaras), `x-inbound-secret` (email entrante),
+ *    `x-telegram-bot-api-secret-token` (webhook de Telegram),
  *    `x-internal-token` (llamadas del servidor del web);
  *  - query string: `GET /access/verify?key=<DEVICE_KEY>&pin=<PIN>` (terminales
  *    que integran por "URL con placeholders") y `hub.verify_token` de Meta;
@@ -23,6 +24,7 @@ export const SENSITIVE_HEADERS = [
   'x-camera-token',
   'x-inbound-secret',
   'x-internal-token',
+  'x-telegram-bot-api-secret-token',
 ] as const;
 
 /** Parámetros de query cuyo valor es un secreto (comparación exacta, sin mayúsculas). */
@@ -58,6 +60,8 @@ const TOKEN_PATH_PATTERNS: RegExp[] = [
   // Páginas del web con un token en la ruta.
   /(\/nps\/)[^/?#]+/g,
   /(\/sign\/)[^/?#]+/g,
+  // El token del bot de Telegram va en la ruta de cada llamada saliente.
+  /(\/bot)\d+:[A-Za-z0-9_-]+/g,
 ];
 
 function isSensitiveQueryKey(key: string): boolean {

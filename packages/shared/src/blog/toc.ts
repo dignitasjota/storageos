@@ -25,15 +25,19 @@ export interface BlogHeading {
   id: string;
 }
 
-/** Texto de un subtítulo o de una línea sin la sintaxis de Markdown en línea. */
+/**
+ * Texto de un subtítulo o de una línea sin la sintaxis de Markdown en línea.
+ * Los cuantificadores van acotados: sin tope, una línea con miles de «[» o «<»
+ * sin cerrar tardaba segundos (cada una se recorría hasta el final).
+ */
 export function blogPlainText(raw: string): string {
   return raw
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/!\[([^\]]{0,300})\]\([^)]{0,2000}\)/g, '$1')
+    .replace(/\[([^\]]{0,300})\]\([^)]{0,2000}\)/g, '$1')
     .replace(/`+/g, '')
     .replace(/(\*\*|__|~~)/g, '')
     .replace(/(^|[^\w])[*_]([^*_]+)[*_](?=[^\w]|$)/g, '$1$2')
-    .replace(/<[^>]*>/g, '')
+    .replace(/<[^>]{0,500}>/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -64,7 +68,21 @@ export function createBlogHeadingIds(): (base: string) => string {
   };
 }
 
-const ATX_RE = /^ {0,3}(#{2,3})[ \t]+(.+?)[ \t]*#*[ \t]*$/;
+const ATX_OPEN_RE = /^ {0,3}(#{2,3})[ \t]/;
+
+/**
+ * `## Texto ##` → nivel y texto. Se recorta a mano: una sola expresión con el
+ * cierre opcional tenía retroceso cúbico en líneas con muchos espacios.
+ */
+function parseAtxHeading(line: string): { level: 2 | 3; raw: string } | null {
+  const open = ATX_OPEN_RE.exec(line);
+  if (!open) return null;
+  const rest = line.slice(open[0].length).trim();
+  let end = rest.length;
+  while (end > 0 && rest[end - 1] === '#') end -= 1;
+  const raw = rest.slice(0, end).trimEnd() || rest.slice(0, 1);
+  return raw ? { level: open[1]!.length === 2 ? 2 : 3, raw } : null;
+}
 const SETEXT_H2_RE = /^ {0,3}-+[ \t]*$/;
 
 /**
@@ -88,12 +106,12 @@ export function blogHeadings(
       continue;
     }
     if (fence !== null) continue;
-    const atx = ATX_RE.exec(line);
+    const atx = parseAtxHeading(line);
     let level: 2 | 3 | null = null;
     let raw = '';
     if (atx) {
-      level = atx[1]!.length === 2 ? 2 : 3;
-      raw = atx[2]!;
+      level = atx.level;
+      raw = atx.raw;
     } else if (SETEXT_H2_RE.test(line) && i > 0) {
       // Texto subrayado con `---` justo debajo: también es un subtítulo de nivel 2.
       const prev = lines[i - 1]!;
@@ -140,11 +158,14 @@ export function blogReadableText(markdown: string, opts: BlogContentOptions = {}
     .map((b) => {
       switch (b.type) {
         case 'markdown':
-          return b.text
-            .split('\n')
-            .filter((l) => !/^\s*(```|~~~|\|?\s*:?-{3,})/.test(l))
-            .map((l) => blogPlainText(l.replace(/^\s*(#{1,6}|>|[-*+]|\d+\.)\s+/, '')))
-            .join(' ');
+          return (
+            b.text
+              .split('\n')
+              // Sin `^\s*` antes del `\|?\s*`: los dos juntos retrocedían en líneas de espacios.
+              .filter((l) => !/^(```|~~~|\|?\s*:?-{3,})/.test(l.trimStart()))
+              .map((l) => blogPlainText(l.replace(/^\s*(#{1,6}|>|[-*+]|\d+\.)\s+/, '')))
+              .join(' ')
+          );
         case 'button':
           return b.label;
         case 'comparison':

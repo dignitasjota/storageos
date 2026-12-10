@@ -37,7 +37,8 @@ export class BrevoDomainsError extends Error {
  * que el tenant pone en su proveedor, y `authenticate` los comprueba.
  *
  * En `NODE_ENV=test` (o `BREVO_DOMAINS_MODE=stub`) responde de forma
- * determinista sin red: un dominio que empieza por `fail` nunca se autentica.
+ * determinista sin red: un dominio que empieza por `fail` nunca se autentica y
+ * uno que empieza por `gone` deja de existir al borrarlo.
  */
 @Injectable()
 export class BrevoDomainsClient {
@@ -65,7 +66,7 @@ export class BrevoDomainsClient {
     try {
       return await this.get(domain);
     } catch (err) {
-      if (!(err instanceof BrevoDomainsError) || !isNotFound(err)) throw err;
+      if (!(err instanceof BrevoDomainsError) || !isBrevoDomainNotFound(err)) throw err;
     }
     let body: unknown;
     try {
@@ -80,7 +81,13 @@ export class BrevoDomainsClient {
   }
 
   async get(domain: string): Promise<BrevoDomainState> {
-    if (this.stub) return stubState(domain, !domain.startsWith('fail'));
+    if (this.stub) {
+      // `gone…` borrado de la cuenta: como Brevo, responde que no existe.
+      if (domain.startsWith('gone') && !stubDomains.has(domain)) {
+        throw new BrevoDomainsError('Domain not found', 404);
+      }
+      return stubState(domain, !domain.startsWith('fail'));
+    }
     const body = (await this.request('GET', `/senders/domains/${encodeURIComponent(domain)}`)) as {
       authenticated?: boolean;
       dns_records?: unknown;
@@ -219,7 +226,7 @@ export function parseDnsRecords(raw: unknown, domain: string): EmailDnsRecordDto
 }
 
 /** Brevo responde 404 (o 400 «not found» en algunas cuentas) si el dominio no existe. */
-function isNotFound(err: BrevoDomainsError): boolean {
+export function isBrevoDomainNotFound(err: BrevoDomainsError): boolean {
   return (
     err.status === 404 || (err.status === 400 && /not\s*found|does not exist/i.test(err.message))
   );

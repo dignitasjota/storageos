@@ -7,6 +7,10 @@ import type { BrevoEmailProvider } from '../providers/brevo.provider';
 import type { EmailProvider } from '../providers/email-provider';
 import type { ResendEmailProvider } from '../providers/resend.provider';
 import type { SmtpEmailProvider } from '../providers/smtp.provider';
+import type {
+  SenderDomainStatus,
+  SenderDomainStatusService,
+} from '../sender-domain-status.service';
 import type { ConfigService } from '@nestjs/config';
 
 function settingsWith(
@@ -66,28 +70,78 @@ describe('RoutingEmailProvider', () => {
   const args = { to: 'a@x.com', subject: 's', html: 'h', text: 't' };
   const provider = (send: jest.Mock) => ({ send }) as unknown as EmailProvider;
 
-  function router(order: string[], brevo: jest.Mock, resend: jest.Mock) {
-    const settings = { sendOrder: jest.fn().mockResolvedValue(order) };
+  function router(
+    order: string[],
+    brevo: jest.Mock,
+    resend: jest.Mock,
+    domain: Partial<SenderDomainStatus> = {},
+  ) {
+    const settings = {
+      sendOrder: jest.fn().mockResolvedValue(order),
+      isConfigured: () => true,
+    };
+    const domains = {
+      cached: jest
+        .fn()
+        .mockResolvedValue({ brevo: 'no_key', resend: 'no_key', brevoRecords: [], ...domain }),
+    };
     return new RoutingEmailProvider(
       settings as unknown as PlatformEmailSettingsService,
       provider(jest.fn()) as unknown as SmtpEmailProvider,
       provider(brevo) as unknown as BrevoEmailProvider,
       provider(resend) as unknown as ResendEmailProvider,
+      domains as unknown as SenderDomainStatusService,
     );
   }
+
+  const fromArgs = { ...args, from: { email: 'cuentas@mi-dominio.es' } };
+  const ok = (id: string) => jest.fn().mockResolvedValue({ providerMessageId: id });
 
   it('si el principal falla, entrega por el respaldo e indica cuál', async () => {
     const brevo = jest.fn().mockRejectedValue(new Error('daily limit reached'));
     const resend = jest.fn().mockResolvedValue({ providerMessageId: 'r1' });
     const res = await router(['brevo', 'resend'], brevo, resend).send(args);
-    expect(res).toEqual({ providerMessageId: 'r1', provider: 'resend' });
+    expect(res).toEqual({ providerMessageId: 'r1', provider: 'resend', viaFallback: true });
     expect(brevo).toHaveBeenCalledTimes(1);
   });
 
-  it('si fallan todos, propaga el último error', async () => {
+  it('si fallan todos, el error lleva los dos motivos y apunta al principal', async () => {
     const brevo = jest.fn().mockRejectedValue(new Error('uno'));
     const resend = jest.fn().mockRejectedValue(new Error('dos'));
-    await expect(router(['brevo', 'resend'], brevo, resend).send(args)).rejects.toThrow('dos');
+    await expect(router(['brevo', 'resend'], brevo, resend).send(args)).rejects.toMatchObject({
+      message: 'brevo: uno · resend: dos',
+      emailProvider: 'brevo',
+    });
+  });
+
+  it('no envía por un proveedor que no tiene autenticado el dominio del remitente', async () => {
+    const brevo = ok('b1');
+    const resend = ok('r1');
+    const res = await router(['brevo', 'resend'], brevo, resend, {
+      brevo: 'missing',
+      resend: 'authenticated',
+    }).send(fromArgs);
+    expect(res.provider).toBe('resend');
+    expect(res.viaFallback).toBeUndefined();
+    expect(brevo).not.toHaveBeenCalled();
+  });
+
+  it('aunque el respaldo esté apagado, usa el que sí tiene el dominio', async () => {
+    const res = await router(['brevo'], ok('b1'), ok('r1'), {
+      brevo: 'pending',
+      resend: 'authenticated',
+    }).send(fromArgs);
+    expect(res.provider).toBe('resend');
+  });
+
+  it('si ninguno lo tiene o no se puede comprobar, respeta el orden', async () => {
+    for (const status of [
+      { brevo: 'missing', resend: 'missing' },
+      { brevo: 'error', resend: 'authenticated' },
+    ] as const) {
+      const res = await router(['brevo', 'resend'], ok('b1'), ok('r1'), status).send(fromArgs);
+      expect(res.provider).toBe('brevo');
+    }
   });
 
   it('con el principal bien no toca el respaldo', async () => {

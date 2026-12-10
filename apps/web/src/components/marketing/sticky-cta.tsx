@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
+import { CONSENT_EVENT, needsConsentPrompt } from '@/components/public/cookie-consent';
 import { Button } from '@/components/ui/button';
 
 /**
@@ -13,17 +14,25 @@ export function StickyMobileCta() {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
-    const onScroll = () => {
-      const demo = document.getElementById('demo');
-      const atDemo = demo
-        ? demo.getBoundingClientRect().top < window.innerHeight &&
-          demo.getBoundingClientRect().bottom > 0
-        : false;
-      setVisible(window.scrollY > 500 && !atDemo);
+    const inView = (id: string) => {
+      const rect = document.getElementById(id)?.getBoundingClientRect();
+      return !!rect && rect.top < window.innerHeight && rect.bottom > 0;
     };
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    const update = () => {
+      // Con el aviso de cookies sin contestar se taparían entre sí.
+      setVisible(
+        window.scrollY > 500 && !inView('demo') && !inView('contacto') && !needsConsentPrompt(true),
+      );
+    };
+    // Al contestar el aviso, la elección se guarda antes de lanzar el evento.
+    const afterChoice = () => window.setTimeout(update, 0);
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    window.addEventListener(CONSENT_EVENT, afterChoice);
+    return () => {
+      window.removeEventListener('scroll', update);
+      window.removeEventListener(CONSENT_EVENT, afterChoice);
+    };
   }, []);
 
   return (

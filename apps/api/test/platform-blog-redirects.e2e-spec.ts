@@ -100,7 +100,7 @@ describe('Blog de TrasterOS: redirección por dirección antigua (e2e)', () => {
     });
   });
 
-  it('una entrada nueva que toma una dirección antigua deja de redirigir a otra', async () => {
+  it('una entrada nueva que toma una dirección antigua deja de redirigir a otra al publicarse', async () => {
     const post = await createPublished(`Tomada ${stamp}`);
     const oldSlug = post.slug;
     await http()
@@ -118,6 +118,13 @@ describe('Blog de TrasterOS: redirección por dirección antigua (e2e)', () => {
       .expect(201);
     slugs.push(taker.body.slug);
     expect(taker.body.slug).toBe(oldSlug);
+    // En borrador todavía no: la dirección antigua se quedaría en un 404.
+    await http().get(`/platform-blog/${oldSlug}/redirect`).expect(200);
+    await http()
+      .patch(`/admin/platform/blog/${taker.body.id}`)
+      .set(adminAuth)
+      .send({ isPublished: true })
+      .expect(200);
     await http().get(`/platform-blog/${oldSlug}/redirect`).expect(404);
   });
 

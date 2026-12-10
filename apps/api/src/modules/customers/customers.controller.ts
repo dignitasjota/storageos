@@ -20,6 +20,7 @@ import {
   SetKycVerifiedSchema,
   SetMarketingPreferenceSchema,
   UpdateCustomerSchema,
+  type ClearEmailBlockResultDto,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
@@ -184,7 +185,7 @@ export class CustomersController {
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', new ParseUUIDPipe()) id: string,
     @Req() req: Request,
-  ): Promise<{ removed: number }> {
+  ): Promise<ClearEmailBlockResultDto> {
     return this.customers.clearEmailBlock({
       tenantId: user.tenantId,
       userId: user.sub,

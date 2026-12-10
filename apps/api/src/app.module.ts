@@ -149,6 +149,7 @@ import type { Options as PinoHttpOptions } from 'pino-http';
               'req.headers["x-camera-token"]',
               'req.headers["x-inbound-secret"]',
               'req.headers["x-internal-token"]',
+              'req.headers["x-telegram-bot-api-secret-token"]',
               'res.headers["set-cookie"]',
               '*.password',
               '*.passwordHash',

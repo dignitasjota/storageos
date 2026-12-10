@@ -117,7 +117,8 @@ describe('Lista de supresión de correo (e2e)', () => {
       .post(`/customers/${customerId}/email-status/clear`)
       .set(auth)
       .expect(200);
-    expect(cleared.body.removed).toBe(1);
+    // También se quita en Brevo (antes volvía a bloquearse en el siguiente envío).
+    expect(cleared.body).toEqual({ removed: 1, brevo: 'removed', checkResend: false });
     const third = await issueAndWait(auth, owner.accessToken, customerId);
     expect(third.status).toBe('sent');
   }, 60_000);
@@ -146,5 +147,16 @@ describe('Lista de supresión de correo (e2e)', () => {
 
     const second = await issueAndWait(auth, owner.accessToken, customerId);
     expect(second.status).toBe('sent');
+
+    // Brevo bloquea a quien se queja: su «blocked» posterior no lo bloquea todo.
+    await request(app.getHttpServer())
+      .post(`/webhooks/email-events/brevo?token=${BREVO_TOKEN}`)
+      .send({ event: 'blocked', 'message-id': second.providerMessageId, email })
+      .expect(200);
+    const after = await request(app.getHttpServer())
+      .get(`/customers/${customerId}/email-status`)
+      .set(auth)
+      .expect(200);
+    expect(after.body.suppressions.map((s: { scope: string }) => s.scope)).toEqual(['marketing']);
   }, 60_000);
 });
