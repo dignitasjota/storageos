@@ -35,8 +35,22 @@ export function shouldReceiveNotice(
 ): boolean {
   if (notice.userId && notice.userId !== userId) return false;
   if (!notice.userId && notice.facilityId) {
-    const scope = user.facilities ?? [];
+    // El propietario ve todos los locales aunque le queden filas antiguas.
+    const scope = user.role === 'owner' ? [] : (user.facilities ?? []);
     if (scope.length > 0 && !scope.some((f) => f.facilityId === notice.facilityId)) return false;
   }
   return wantsNotice(user.notificationPrefs, channel, notice.type, staffPermissions(user));
+}
+
+/**
+ * Un negocio suspendido o de baja no recibe avisos fuera del panel, salvo las
+ * respuestas de soporte (es como puede arreglarlo).
+ */
+export function noticeSilencedByTenant(
+  tenant: { status: string; deletedAt: Date | null } | null,
+  type: string,
+): boolean {
+  if (!tenant || tenant.deletedAt) return true;
+  if (type === 'support.reply') return false;
+  return tenant.status === 'suspended' || tenant.status === 'cancelled';
 }

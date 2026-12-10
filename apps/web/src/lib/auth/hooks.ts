@@ -24,6 +24,7 @@ import type {
 } from '@storageos/shared';
 
 import { clearAppActivity, markAppActive } from '@/lib/app-lock/idle';
+import { rememberStaffPush, removeStaffPushOnLogout } from '@/lib/push/staff-device';
 
 type LoginResponse =
   | AuthSuccessResponse
@@ -213,6 +214,12 @@ export function useLogout() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async () => {
+      // Antes de perder la sesión: el dispositivo deja de recibir sus avisos.
+      // Con tope, para que un navegador atascado no impida salir.
+      await Promise.race([
+        removeStaffPushOnLogout().catch(() => undefined),
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+      ]);
       try {
         await apiFetch<void>('/auth/logout', { method: 'POST' });
       } catch {
@@ -233,6 +240,8 @@ export function useLogoutAll() {
   return useMutation({
     mutationFn: () => apiFetch<{ revokedCount: number }>('/auth/logout-all', { method: 'POST' }),
     onSettled: () => {
+      // El servidor ya ha borrado los dispositivos: que no se repongan solos.
+      rememberStaffPush(null);
       useAuthStore.getState().clear();
       clearAppActivity();
       queryClient.removeQueries({ queryKey: meQueryKey });

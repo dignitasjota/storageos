@@ -34,6 +34,8 @@ function buildConfig() {
 
 interface TxMock {
   user: { updateMany: jest.Mock };
+  pushSubscription: { deleteMany: jest.Mock };
+  telegramChat: { deleteMany: jest.Mock };
   session: {
     create: jest.Mock;
     findUnique: jest.Mock;
@@ -55,6 +57,8 @@ function buildPrismaMock(tx: TxMock) {
 function buildTx(): TxMock {
   return {
     user: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    pushSubscription: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    telegramChat: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     session: {
       create: jest.fn(),
       findUnique: jest.fn(),
@@ -413,6 +417,17 @@ describe('SessionsService', () => {
   });
 
   describe('revokeAllForUser', () => {
+    it('desconecta el móvil y Telegram, salvo que solo cambien sus permisos', async () => {
+      tx.session.updateMany.mockResolvedValue({ count: 1 });
+      await svc.revokeAllForUser({ tenantId: TENANT_A, userId: USER_ID, keepDevices: true });
+      expect(tx.pushSubscription.deleteMany).not.toHaveBeenCalled();
+      expect(tx.telegramChat.deleteMany).not.toHaveBeenCalled();
+
+      await svc.revokeAllForUser({ tenantId: TENANT_A, userId: USER_ID });
+      expect(tx.pushSubscription.deleteMany).toHaveBeenCalledWith({ where: { userId: USER_ID } });
+      expect(tx.telegramChat.deleteMany).toHaveBeenCalledWith({ where: { userId: USER_ID } });
+    });
+
     it('devuelve el numero de sesiones revocadas', async () => {
       tx.session.updateMany.mockResolvedValue({ count: 4 });
       const count = await svc.revokeAllForUser({ tenantId: TENANT_A, userId: USER_ID });

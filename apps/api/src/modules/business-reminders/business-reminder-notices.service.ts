@@ -241,6 +241,15 @@ export class BusinessReminderNoticesService {
             this.logger.warn(`[business-reminders] aviso: ${(err as Error).message}`),
           );
       }
+      // Los dirigidos a personas concretas no se cuentan en el grupo.
+      if (r.notifyPush && r.recipientMode !== 'users' && people.length > 0) {
+        this.notifications.announceToGroup(tenant.id, {
+          type: 'business_reminder.due',
+          title: `${r.title}: ${when.toLowerCase()}`,
+          body: facts.slice(0, 3).join(' · '),
+          link: `/reminders?reminder=${r.id}`,
+        });
+      }
     }
 
     if (!r.notifyEmail) return;

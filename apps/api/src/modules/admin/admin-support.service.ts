@@ -490,7 +490,12 @@ export class AdminSupportService {
     ]);
     // Cambia su rol: las sesiones abiertas deben pedir los permisos nuevos.
     for (const id of [userId, ...owners.map((o) => o.id)]) {
-      await this.sessions.revokeAllForUser({ tenantId, userId: id, reason: 'logout_all' });
+      await this.sessions.revokeAllForUser({
+        tenantId,
+        userId: id,
+        reason: 'logout_all',
+        keepDevices: true,
+      });
     }
     await this.notice(
       tenantId,

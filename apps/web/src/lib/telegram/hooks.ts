@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useState } from 'react';
 
 import type {
   MyTelegramDto,
@@ -12,6 +13,28 @@ import { apiFetch } from '@/lib/auth/api';
 
 const MINE = ['me', 'telegram'];
 const SETTINGS = ['settings', 'telegram'];
+
+/** Lo que vale un enlace de conexión (igual que en el servidor). */
+const LINK_TTL_MS = 15 * 60 * 1000;
+
+/** El enlace recién pedido; pasado su plazo se olvida y queda `expired`. */
+export function useExpiringLink() {
+  const [url, setUrl] = useState<string | null>(null);
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    if (!url) return;
+    const timer = setTimeout(() => {
+      setUrl(null);
+      setExpired(true);
+    }, LINK_TTL_MS);
+    return () => clearTimeout(timer);
+  }, [url]);
+  const set = useCallback((next: string | null) => {
+    setExpired(false);
+    setUrl(next);
+  }, []);
+  return { url, expired, set };
+}
 
 /** `waiting`: se ha abierto el enlace y se espera a que el bot confirme. */
 export function useMyTelegram(waiting = false) {

@@ -1,7 +1,6 @@
 'use client';
 
 import { Loader2 } from 'lucide-react';
-import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -9,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Checkbox } from '@/components/ui/checkbox';
 import { ApiError } from '@/lib/auth/api';
 import {
+  useExpiringLink,
   useTelegramGroupLink,
   useTelegramSettings,
   useUnlinkTelegramGroup,
@@ -20,7 +20,7 @@ const fail = (err: unknown) =>
   toast.error(err instanceof ApiError ? err.body.message : 'No se ha podido guardar');
 
 export default function TelegramSettingsPage() {
-  const [groupUrl, setGroupUrl] = useState<string | null>(null);
+  const { url: groupUrl, expired, set: setGroupUrl } = useExpiringLink();
   const settings = useTelegramSettings(groupUrl !== null);
   const update = useUpdateTelegramSettings();
   const groupLink = useTelegramGroupLink();
@@ -172,18 +172,23 @@ export default function TelegramSettingsPage() {
                       </p>
                     </>
                   ) : (
-                    <Button
-                      size="sm"
-                      disabled={groupLink.isPending}
-                      onClick={() =>
-                        groupLink.mutate(undefined, {
-                          onSuccess: (r) => setGroupUrl(r.url),
-                          onError: fail,
-                        })
-                      }
-                    >
-                      Conectar un grupo
-                    </Button>
+                    <>
+                      {expired && (
+                        <p className="text-muted-foreground">El enlace ha caducado. Pide otro.</p>
+                      )}
+                      <Button
+                        size="sm"
+                        disabled={groupLink.isPending}
+                        onClick={() =>
+                          groupLink.mutate(undefined, {
+                            onSuccess: (r) => setGroupUrl(r.url),
+                            onError: fail,
+                          })
+                        }
+                      >
+                        Conectar un grupo
+                      </Button>
+                    </>
                   )}
                 </CardContent>
               </Card>

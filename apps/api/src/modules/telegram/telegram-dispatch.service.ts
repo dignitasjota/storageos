@@ -4,7 +4,11 @@ import { ConfigService } from '@nestjs/config';
 import { isStaffPushType, STAFF_PUSH_TYPES, wantsNotice, Permissions } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
-import { shouldReceiveNotice, STAFF_NOTICE_USER_SELECT } from '../../common/staff-notice-recipient';
+import {
+  noticeSilencedByTenant,
+  shouldReceiveNotice,
+  STAFF_NOTICE_USER_SELECT,
+} from '../../common/staff-notice-recipient';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -29,7 +33,19 @@ export interface TelegramSendJobData {
   chatRowId: string;
   text: string;
   url: string;
+  /** Cuándo se generó: lo muy viejo ya no se envía. */
+  createdAt?: number;
+  /** Veces aplazado porque Telegram pedía esperar. */
+  deferrals?: number;
 }
+
+/** El texto lleva nombres: no se queda en Redis más de lo necesario. */
+export const TELEGRAM_JOB_OPTIONS = {
+  attempts: 5,
+  backoff: { type: 'exponential' as const, delay: 15_000 },
+  removeOnComplete: { age: 60 * 60, count: 200 },
+  removeOnFail: { age: 24 * 60 * 60, count: 500 },
+};
 
 /**
  * Qué chats reciben cada aviso del panel. `audience`:
@@ -70,8 +86,7 @@ export class TelegramDispatchService {
         telegramDetail: true,
       },
     });
-    if (!tenant?.telegramEnabled || tenant.deletedAt) return;
-    if (tenant.status === 'suspended' || tenant.status === 'cancelled') return;
+    if (!tenant?.telegramEnabled || noticeSilencedByTenant(tenant, notice.type)) return;
     const chats = await this.prisma.withTenant(
       (tx) =>
         tx.telegramChat.findMany({
@@ -98,10 +113,12 @@ export class TelegramDispatchService {
       : [tenant.name, STAFF_PUSH_TYPES[notice.type]!];
     const text = lines.filter(Boolean).join('\n').slice(0, 3500);
     const url = `${this.webBase}${notice.link ?? '/notifications'}`;
+    const createdAt = Date.now();
     await this.queue.addBulk(
       targets.map((chat) => ({
         name: JOB_TELEGRAM_SEND,
-        data: { tenantId, chatRowId: chat.id, text, url } satisfies TelegramSendJobData,
+        data: { tenantId, chatRowId: chat.id, text, url, createdAt } satisfies TelegramSendJobData,
+        opts: TELEGRAM_JOB_OPTIONS,
       })),
     );
   }

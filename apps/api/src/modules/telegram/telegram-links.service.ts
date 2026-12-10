@@ -21,6 +21,7 @@ import { PrismaService } from '../database/prisma.service';
 import { QUEUE_TELEGRAM } from '../queues/queue-names';
 
 import { TelegramBotService } from './telegram-bot.service';
+import { noticeTelegramDisconnected } from './telegram-disconnected';
 
 import type { RequestMeta } from '../auth/auth.service';
 import type { Prisma } from '@storageos/database';
@@ -32,10 +33,13 @@ const linkKey = (token: string) => `telegram:link:${token}`;
 interface LinkTicket {
   tenantId: string;
   userId: string | null;
+  /** Quién pidió el enlace (queda en el registro de actividad). */
+  createdBy: string;
 }
 
 interface RedisLike {
-  set(key: string, value: string, mode: 'EX', ttl: number): Promise<unknown>;
+  set(key: string, value: string, mode: 'EX', ttl: number, nx?: 'NX'): Promise<unknown>;
+  get(key: string): Promise<string | null>;
   getdel(key: string): Promise<string | null>;
 }
 
@@ -149,11 +153,12 @@ export class TelegramLinksService {
     return this.tenantSettings(tenantId);
   }
 
-  async unlinkGroup(tenantId: string): Promise<void> {
-    await this.prisma.withTenant(
+  async unlinkGroup(tenantId: string, actorId: string): Promise<void> {
+    const { count } = await this.prisma.withTenant(
       (tx) => tx.telegramChat.deleteMany({ where: { tenantId, userId: null } }),
       tenantId,
     );
+    if (count > 0) await this.trace(tenantId, actorId, 'tenant.telegram_group_unlinked');
   }
 
   async mine(tenantId: string, userId: string): Promise<MyTelegramDto> {
@@ -168,14 +173,19 @@ export class TelegramLinksService {
   }
 
   async unlinkMine(tenantId: string, userId: string): Promise<void> {
-    await this.prisma.withTenant(
+    const { count } = await this.prisma.withTenant(
       (tx) => tx.telegramChat.deleteMany({ where: { tenantId, userId } }),
       tenantId,
     );
+    if (count > 0) await this.trace(tenantId, userId, 'user.telegram_unlinked');
   }
 
   /** Enlace que abre el bot: en privado (persona) o para elegir un grupo. */
-  async createLink(tenantId: string, userId: string | null): Promise<TelegramLinkDto> {
+  async createLink(
+    tenantId: string,
+    userId: string | null,
+    createdBy: string,
+  ): Promise<TelegramLinkDto> {
     await this.assertFeature(tenantId);
     const bot = await this.requireBot();
     const tenant = await this.admin.tenant.findUniqueOrThrow({
@@ -189,7 +199,7 @@ export class TelegramLinksService {
       });
     }
     const token = randomBytes(24).toString('base64url');
-    const ticket: LinkTicket = { tenantId, userId };
+    const ticket: LinkTicket = { tenantId, userId, createdBy };
     await (await this.redis()).set(linkKey(token), JSON.stringify(ticket), 'EX', LINK_TTL_SECONDS);
     const param = userId ? 'start' : 'startgroup';
     return { url: `https://t.me/${bot.username}?${param}=${token}` };
@@ -197,50 +207,112 @@ export class TelegramLinksService {
 
   /**
    * El bot ha recibido `/start <código>`. Devuelve lo que hay que contestar en
-   * ese chat. El código vale una vez y solo para el tipo de chat que toca.
+   * ese chat. El código vale una vez y solo para el tipo de chat que toca
+   * (abrirlo en el que no es no lo gasta).
    */
   async redeem(
     token: string,
     chat: { id: string; isGroup: boolean; title: string },
   ): Promise<string> {
-    const raw = await (await this.redis()).getdel(linkKey(token));
-    const ticket = raw ? (JSON.parse(raw) as LinkTicket) : null;
-    if (!ticket) return 'Ese enlace ya no vale. Pide uno nuevo desde TrasterOS.';
-    if ((ticket.userId === null) !== chat.isGroup) {
-      return ticket.userId
+    const expired = 'Ese enlace ya no vale. Pide uno nuevo desde TrasterOS.';
+    const redis = await this.redis();
+    const peek = await redis.get(linkKey(token));
+    if (!peek) return expired;
+    const { userId: forUser } = JSON.parse(peek) as LinkTicket;
+    if ((forUser === null) !== chat.isGroup) {
+      return forUser
         ? 'Ese enlace es para tu chat personal: ábrelo sin elegir un grupo.'
         : 'Ese enlace es para un grupo: ábrelo y elige el grupo de tu equipo.';
     }
-    const { tenantId, userId } = ticket;
+    const raw = await redis.getdel(linkKey(token));
+    if (!raw) return expired;
+    const { tenantId, userId, createdBy } = JSON.parse(raw) as LinkTicket;
     const tenant = await this.admin.tenant.findUnique({
       where: { id: tenantId },
       select: { name: true },
     });
-    if (!tenant) return 'Ese enlace ya no vale. Pide uno nuevo desde TrasterOS.';
+    if (!tenant) return expired;
     await this.prisma.withTenant(async (tx) => {
+      // Reconectar no cambia lo que se había elegido.
+      const previous = await tx.telegramChat.findFirst({
+        where: { tenantId, userId },
+        select: { prefs: true },
+      });
       // Sustituye la conexión anterior de esa persona (o el grupo anterior) y
       // lo que ese chat tuviera ya en este negocio.
       await tx.telegramChat.deleteMany({
         where: { tenantId, OR: [{ userId }, { chatId: chat.id }] },
       });
       await tx.telegramChat.create({
-        data: { tenantId, userId, chatId: chat.id, title: chat.title.slice(0, 120) },
+        data: {
+          tenantId,
+          userId,
+          chatId: chat.id,
+          title: chat.title.slice(0, 120),
+          ...(previous?.prefs ? { prefs: previous.prefs as Prisma.InputJsonValue } : {}),
+        },
       });
     }, tenantId);
+    await this.trace(
+      tenantId,
+      createdBy,
+      userId ? 'user.telegram_linked' : 'tenant.telegram_group_linked',
+      { chat: chat.title.slice(0, 120) },
+    );
     return userId
       ? `Listo. Aquí te llegarán tus avisos de ${tenant.name}. Elige cuáles en TrasterOS → Perfil → Avisos. Para dejar de recibirlos, escribe /stop.`
       : `Listo. Este grupo recibirá los avisos de ${tenant.name}. Elige cuáles en TrasterOS → Configuración → Avisos por Telegram.`;
   }
 
   /** `/stop`, bot bloqueado o expulsado: el chat deja de recibir de todos los negocios. */
-  async forgetChat(chatId: string): Promise<number> {
-    const { count } = await this.admin.telegramChat.deleteMany({ where: { chatId } });
-    return count;
+  async forgetChat(chatId: string, reason: 'blocked' | 'stopped'): Promise<number> {
+    const chats = await this.admin.telegramChat.findMany({
+      where: { chatId },
+      select: { id: true, tenantId: true, userId: true },
+    });
+    if (chats.length === 0) return 0;
+    await this.admin.telegramChat.deleteMany({ where: { id: { in: chats.map((c) => c.id) } } });
+    // Quien escribe /stop en su propio chat ya lo sabe.
+    await noticeTelegramDisconnected(
+      this.admin,
+      chats.filter((c) => reason === 'blocked' || !c.userId),
+      reason,
+    );
+    return chats.length;
   }
 
   /** Un grupo pasa a supergrupo y Telegram le cambia el identificador. */
   async moveChat(from: string, to: string): Promise<void> {
-    await this.admin.telegramChat.updateMany({ where: { chatId: from }, data: { chatId: to } });
+    // Solo grupos: un chat personal nunca cambia de identificador.
+    if (!to.startsWith('-')) return;
+    await this.admin.telegramChat.updateMany({
+      where: { chatId: from, userId: null },
+      data: { chatId: to },
+    });
+  }
+
+  /** Telegram repite una actualización si tarda la respuesta: solo se atiende una vez. */
+  async firstTimeSeen(updateId: number): Promise<boolean> {
+    const set = await (
+      await this.redis()
+    ).set(`telegram:update:${updateId}`, '1', 'EX', 3600, 'NX');
+    return set !== null;
+  }
+
+  private async trace(
+    tenantId: string,
+    userId: string,
+    action: string,
+    changes?: Record<string, string>,
+  ): Promise<void> {
+    await this.audit.write({
+      tenantId,
+      userId,
+      action,
+      entityType: 'Tenant',
+      entityId: tenantId,
+      ...(changes ? { changes } : {}),
+    });
   }
 
   private async isAvailable(tenantId: string): Promise<boolean> {

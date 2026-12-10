@@ -1,21 +1,37 @@
 'use client';
 
 import { Loader2, Send } from 'lucide-react';
-import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ApiError } from '@/lib/auth/api';
-import { useMyTelegram, useMyTelegramLink, useUnlinkMyTelegram } from '@/lib/telegram/hooks';
+import {
+  useExpiringLink,
+  useMyTelegram,
+  useMyTelegramLink,
+  useUnlinkMyTelegram,
+} from '@/lib/telegram/hooks';
 
 /** Conectar el Telegram personal. No sale si el negocio no lo tiene encendido. */
 export function MyTelegramCard() {
-  const [url, setUrl] = useState<string | null>(null);
+  const { url, expired, set: setUrl } = useExpiringLink();
   const mine = useMyTelegram(url !== null);
   const link = useMyTelegramLink();
   const unlink = useUnlinkMyTelegram();
 
+  if (mine.isError && !mine.data) {
+    return (
+      <Card>
+        <CardContent className="space-y-2 pt-6 text-sm">
+          <p className="text-muted-foreground">No se ha podido comprobar tu Telegram.</p>
+          <Button variant="outline" size="sm" onClick={() => void mine.refetch()}>
+            Reintentar
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
   if (!mine.data || (!mine.data.available && !mine.data.linked)) return null;
   const { linked } = mine.data;
 
@@ -63,16 +79,19 @@ export function MyTelegramCard() {
             </p>
           </>
         ) : (
-          <Button
-            size="sm"
-            disabled={link.isPending}
-            onClick={() =>
-              link.mutate(undefined, { onSuccess: (r) => setUrl(r.url), onError: fail })
-            }
-          >
-            {link.isPending && <Loader2 className="mr-2 size-4 animate-spin" />}
-            Conectar Telegram
-          </Button>
+          <>
+            {expired && <p className="text-muted-foreground">El enlace ha caducado. Pide otro.</p>}
+            <Button
+              size="sm"
+              disabled={link.isPending}
+              onClick={() =>
+                link.mutate(undefined, { onSuccess: (r) => setUrl(r.url), onError: fail })
+              }
+            >
+              {link.isPending && <Loader2 className="mr-2 size-4 animate-spin" />}
+              Conectar Telegram
+            </Button>
+          </>
         )}
       </CardContent>
     </Card>

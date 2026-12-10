@@ -157,6 +157,8 @@ export interface BookingCreatedPayload {
   tenantId: string;
   contractId: string;
   customerId: string;
+  /** Desde dónde se ha reservado. */
+  channel?: 'web' | 'web_chat' | 'whatsapp';
 }
 
 /** Payload de `payment_failed` (no es trigger de automations). */
@@ -362,4 +364,8 @@ export interface StaffNoticePayload {
   body?: string;
   link?: string;
   facilityId?: string | null;
+  /** De dónde sale el local si no se sabe: así solo lo recibe quien lo ve. */
+  contractId?: string | null;
+  invoiceId?: string | null;
+  unitId?: string | null;
 }

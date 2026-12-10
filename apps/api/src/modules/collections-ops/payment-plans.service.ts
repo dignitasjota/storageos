@@ -381,9 +381,28 @@ export class PaymentPlansService {
         });
         if (res.count === 0) continue;
         broken++;
+        // Con un expediente en pausa por este plan, avisa el expediente.
+        const cases = await this.admin.delinquencyCase.count({
+          where: { tenantId: plan.tenantId, paymentPlanId: plan.id, pausedAt: { not: null } },
+        });
         this.emitStatus(plan.tenantId, plan, 'broken');
+        if (cases > 0) continue;
+        const debt = await this.admin.invoice.findMany({
+          where: { tenantId: plan.tenantId, id: { in: plan.invoiceIds } },
+          select: {
+            facilityId: true,
+            contract: { select: { unit: { select: { facilityId: true } } } },
+          },
+        });
+        const facilityIds = [
+          ...new Set(
+            debt
+              .map((i) => i.contract?.unit.facilityId ?? i.facilityId)
+              .filter((id): id is string => !!id),
+          ),
+        ];
         await this.notifications
-          .create(plan.tenantId, {
+          .createForFacilities(plan.tenantId, facilityIds, {
             type: 'payment_plan.broken',
             title: `Plan de pago incumplido — ${customerName(plan.customer)}`,
             body: 'Una cuota lleva más días sin pagarse de los acordados. El escalado de impagos sigue su curso.',

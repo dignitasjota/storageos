@@ -2,7 +2,7 @@
 
 import { type StaffPushStatusDto } from '@storageos/shared';
 import { BellRing, Loader2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -14,6 +14,7 @@ type State =
   | { kind: 'loading' }
   | { kind: 'unsupported' }
   | { kind: 'not_configured' }
+  | { kind: 'error' }
   | { kind: 'ready'; publicKey: string; subscribed: boolean; endpoint: string | null };
 
 /** Llamada a la API del panel que muestra la tarjeta (equipo o super admin). */
@@ -30,6 +31,7 @@ export function DevicePushCard({
   basePath,
   topics,
   scopeNote,
+  onSubscribedChange,
 }: {
   fetcher: Fetcher;
   /** Ruta con `GET` (estado), `/subscribe` y `/unsubscribe`. */
@@ -37,9 +39,14 @@ export function DevicePushCard({
   /** De qué avisa; sin lista cuando el usuario elige sus avisos aparte. */
   topics?: string[];
   scopeNote?: string;
+  /** Avisa de si este dispositivo lo tiene activado (no se llama al cargar sin él). */
+  onSubscribedChange?: (subscribed: boolean) => void;
 }) {
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const changed = useRef(onSubscribedChange);
+  changed.current = onSubscribedChange;
 
   useEffect(() => {
     let cancelled = false;
@@ -54,7 +61,11 @@ export function DevicePushCard({
       const qs = endpoint ? `?endpoint=${encodeURIComponent(endpoint)}` : '';
       const status = await fetcher<StaffPushStatusDto>(`${basePath}${qs}`).catch(() => null);
       if (cancelled) return;
-      if (!status?.publicKey) {
+      if (!status) {
+        setState({ kind: 'error' });
+        return;
+      }
+      if (!status.publicKey) {
         setState({ kind: 'not_configured' });
         return;
       }
@@ -64,11 +75,14 @@ export function DevicePushCard({
         subscribed: status.subscribed,
         endpoint,
       });
-    })();
+      if (status.subscribed) changed.current?.(true);
+    })().catch(() => {
+      if (!cancelled) setState({ kind: 'error' });
+    });
     return () => {
       cancelled = true;
     };
-  }, [fetcher, basePath]);
+  }, [fetcher, basePath, attempt]);
 
   async function enable() {
     if (state.kind !== 'ready') return;
@@ -86,6 +100,7 @@ export function DevicePushCard({
       });
       await fetcher<void>(`${basePath}/subscribe`, { method: 'POST', json: sub.toJSON() });
       setState({ ...state, subscribed: true, endpoint: sub.endpoint });
+      changed.current?.(true);
       toast.success('Avisos activados en este dispositivo');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudieron activar los avisos');
@@ -105,6 +120,7 @@ export function DevicePushCard({
       const reg = await navigator.serviceWorker.getRegistration();
       await (await reg?.pushManager.getSubscription())?.unsubscribe();
       setState({ ...state, subscribed: false, endpoint: null });
+      changed.current?.(false);
       toast.success('Avisos desactivados en este dispositivo');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudieron desactivar');
@@ -132,6 +148,20 @@ export function DevicePushCard({
             Este navegador no admite avisos. En el iPhone, instala primero la app: en Safari,
             Compartir → «Añadir a pantalla de inicio», y ábrela desde el icono.
           </p>
+        ) : state.kind === 'error' ? (
+          <div className="space-y-2">
+            <p className="text-muted-foreground">No se ha podido comprobar este dispositivo.</p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setState({ kind: 'loading' });
+                setAttempt((n) => n + 1);
+              }}
+            >
+              Reintentar
+            </Button>
+          </div>
         ) : state.kind === 'not_configured' ? (
           <p className="text-muted-foreground">Los avisos al móvil aún no están disponibles.</p>
         ) : (

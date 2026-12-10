@@ -18,7 +18,7 @@ type Sub = {
 };
 
 /** Prisma simulado: `withTenant` ejecuta la función con un `tx` de mentira. */
-function makeService(subs: Sub[]) {
+function makeService(subs: Sub[], status = 'active') {
   const deleteMany = jest.fn().mockResolvedValue({ count: 1 });
   const findMany = jest.fn().mockResolvedValue(subs);
   const tx = { pushSubscription: { findMany, deleteMany } };
@@ -32,7 +32,8 @@ function makeService(subs: Sub[]) {
         VAPID_SUBJECT: 'mailto:test@example.com',
       })[k],
   } as unknown as ConfigService;
-  const service = new PushService(prisma as never, config as never, {} as never);
+  const tenant = { findUnique: jest.fn().mockResolvedValue({ status, deletedAt: null }) };
+  const service = new PushService(prisma as never, config as never, { tenant } as never);
   return { service, findMany, deleteMany };
 }
 
@@ -43,7 +44,7 @@ const sub = (id: string, facilities: string[], notificationPrefs: unknown = {}):
   p256dh: 'p',
   auth: 'a',
   user: {
-    role: 'owner',
+    role: 'manager',
     facilities: facilities.map((facilityId) => ({ facilityId })),
     notificationPrefs,
   },
@@ -100,6 +101,48 @@ describe('PushService.sendToStaff', () => {
     send.mockClear();
     await service.sendToStaff('t1', { type: 'invoice.paid', title: 'Pagada' });
     expect(to()).toEqual(['https://push.example.com/conPagos']);
+  });
+
+  it('al propietario le llega aunque le queden locales asignados de antes', async () => {
+    const owner = sub('dueno', ['F2']);
+    owner.user.role = 'owner';
+    const { service } = makeService([owner]);
+    await service.sendToStaff('t1', {
+      type: 'incident.created',
+      title: 'Incidencia',
+      facilityId: 'F1',
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('un negocio suspendido solo recibe las respuestas de soporte', async () => {
+    const { service } = makeService([sub('a', [])], 'suspended');
+    await service.sendToStaff('t1', { type: 'lead.created', title: 'Contacto' });
+    expect(send).not.toHaveBeenCalled();
+    await service.sendToStaff('t1', { type: 'support.reply', title: 'Respuesta' });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('con tiempo máximo y caducidad; uno que no responde no retiene a los demás', async () => {
+    const { service } = makeService([sub('lento', []), sub('b', [])]);
+    let release: () => void = () => undefined;
+    send.mockImplementationOnce(
+      () => new Promise((resolve) => (release = () => resolve({} as never))),
+    );
+    const done = service.sendToStaff('t1', { type: 'lead.created', title: 'Contacto' });
+    await new Promise((r) => setImmediate(r));
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[0][2]).toEqual({ timeout: 10_000, TTL: 86_400 });
+    release();
+    await done;
+  });
+
+  it('no envía a una dirección que no es de un servicio de push, y la borra', async () => {
+    const intruder = { ...sub('x', []), endpoint: 'https://interno.local/x' };
+    const { service, deleteMany } = makeService([intruder]);
+    await service.sendToStaff('t1', { type: 'lead.created', title: 'Contacto' });
+    expect(send).not.toHaveBeenCalled();
+    expect(deleteMany).toHaveBeenCalledWith({ where: { id: 'x' } });
   });
 
   it('borra las suscripciones que el navegador ya no acepta', async () => {

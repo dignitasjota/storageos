@@ -82,7 +82,7 @@ export class TelegramSettingsController {
   @HttpCode(HttpStatus.OK)
   groupLink(@CurrentUser() user: AuthenticatedUser): Promise<TelegramLinkDto> {
     this.assertOwner(user);
-    return this.links.createLink(user.tenantId, null);
+    return this.links.createLink(user.tenantId, null, user.sub);
   }
 
   @Patch('group')
@@ -98,7 +98,7 @@ export class TelegramSettingsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async unlinkGroup(@CurrentUser() user: AuthenticatedUser): Promise<void> {
     this.assertOwner(user);
-    await this.links.unlinkGroup(user.tenantId);
+    await this.links.unlinkGroup(user.tenantId, user.sub);
   }
 
   private assertOwner(user: AuthenticatedUser): void {
@@ -123,7 +123,7 @@ export class TelegramMeController {
   @Post('link')
   @HttpCode(HttpStatus.OK)
   link(@CurrentUser() user: AuthenticatedUser): Promise<TelegramLinkDto> {
-    return this.links.createLink(user.tenantId, user.sub);
+    return this.links.createLink(user.tenantId, user.sub, user.sub);
   }
 
   @Delete()
@@ -162,7 +162,14 @@ interface TelegramChatRef {
 }
 
 interface TelegramUpdate {
-  message?: { text?: string; chat: TelegramChatRef; migrate_to_chat_id?: number };
+  update_id?: number;
+  message?: {
+    text?: string;
+    chat: TelegramChatRef;
+    from?: { id: number | string };
+    sender_chat?: { id: number | string };
+    migrate_to_chat_id?: number;
+  };
   my_chat_member?: { chat: TelegramChatRef; new_chat_member: { status: string } };
 }
 
@@ -187,6 +194,9 @@ export class TelegramWebhookController {
   ): Promise<{ ok: true }> {
     if (!(await this.bot.isWebhookSecret(secret))) throw new ForbiddenException();
     try {
+      if (typeof update?.update_id === 'number') {
+        if (!(await this.links.firstTimeSeen(update.update_id))) return { ok: true };
+      }
       await this.handle(update);
     } catch (err) {
       // Se responde 200 igualmente: si no, Telegram repite el mensaje sin fin.
@@ -199,7 +209,7 @@ export class TelegramWebhookController {
     const member = update?.my_chat_member;
     if (member) {
       if (['left', 'kicked'].includes(member.new_chat_member.status)) {
-        await this.links.forgetChat(String(member.chat.id));
+        await this.links.forgetChat(String(member.chat.id), 'blocked');
       }
       return;
     }
@@ -222,7 +232,17 @@ export class TelegramWebhookController {
       });
       await this.reply(chatId, reply);
     } else if (name === '/stop') {
-      const removed = await this.links.forgetChat(chatId);
+      // En un grupo solo lo apaga un administrador del grupo (`sender_chat` es
+      // un administrador que escribe en nombre del grupo).
+      if (
+        message.chat.type !== 'private' &&
+        String(message.sender_chat?.id) !== chatId &&
+        !(await this.isGroupAdmin(chatId, message.from?.id))
+      ) {
+        await this.reply(chatId, 'Solo un administrador del grupo puede apagar los avisos.');
+        return;
+      }
+      const removed = await this.links.forgetChat(chatId, 'stopped');
       await this.reply(
         chatId,
         removed ? 'Hecho: aquí ya no llegarán avisos.' : 'Este chat no tenía avisos activados.',
@@ -233,6 +253,12 @@ export class TelegramWebhookController {
         'Para recibir avisos, conéctame desde TrasterOS: Perfil → Avisos → Telegram.',
       );
     }
+  }
+
+  private async isGroupAdmin(chatId: string, userId?: number | string): Promise<boolean> {
+    const bot = await this.bot.active();
+    if (!bot || userId === undefined) return false;
+    return this.client.isChatAdmin(bot.token, chatId, String(userId)).catch(() => false);
   }
 
   private async reply(chatId: string, text: string): Promise<void> {

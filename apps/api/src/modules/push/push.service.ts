@@ -1,10 +1,14 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
-import { isStaffPushType, type PushSubscribeInput } from '@storageos/shared';
+import { isAllowedPushEndpoint, isStaffPushType, type PushSubscribeInput } from '@storageos/shared';
 import webpush from 'web-push';
 
-import { shouldReceiveNotice, STAFF_NOTICE_USER_SELECT } from '../../common/staff-notice-recipient';
+import {
+  noticeSilencedByTenant,
+  shouldReceiveNotice,
+  STAFF_NOTICE_USER_SELECT,
+} from '../../common/staff-notice-recipient';
 import {
   DOMAIN_EVENTS,
   type CustomerNotifyPayload,
@@ -15,6 +19,14 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 
 import type { Env } from '../../config/env.schema';
+
+/** Un servicio de push que no responde no puede retener a los demás. */
+const SEND_TIMEOUT_MS = 10_000;
+/** Pasado un día, un aviso ya no sirve (por defecto se guardaban cuatro semanas). */
+const SEND_TTL_SECONDS = 24 * 60 * 60;
+const SEND_PARALLEL = 20;
+/** Contacto del servidor ante los servicios de push; Apple rechaza un `.local`. */
+const FALLBACK_SUBJECT = 'mailto:info@trasteros.pro';
 
 export interface PushPayload {
   title: string;
@@ -48,7 +60,8 @@ export class PushService {
   ) {
     const pub = config.get('VAPID_PUBLIC_KEY', { infer: true });
     const priv = config.get('VAPID_PRIVATE_KEY', { infer: true });
-    const subject = config.get('VAPID_SUBJECT', { infer: true });
+    const configured = config.get('VAPID_SUBJECT', { infer: true });
+    const subject = !configured || configured.endsWith('.local') ? FALLBACK_SUBJECT : configured;
     this.enabled = Boolean(pub && priv);
     this.publicKey = pub ?? null;
     if (this.enabled) {
@@ -184,6 +197,11 @@ export class PushService {
     },
   ): Promise<void> {
     if (!this.enabled || !isStaffPushType(n.type)) return;
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { status: true, deletedAt: true },
+    });
+    if (noticeSilencedByTenant(tenant, n.type)) return;
     const subs = await this.prisma.withTenant(
       (tx) =>
         tx.pushSubscription.findMany({
@@ -204,14 +222,17 @@ export class PushService {
 
   /** Envía a cada suscripción; borra las que el navegador ya no acepta. */
   private async deliver(tenantId: string, subs: PushTarget[], payload: PushPayload): Promise<void> {
-    for (const sub of subs) {
-      if ((await this.sendOne(sub, payload)) === 'gone') {
-        // Suscripción caducada/cancelada: la borramos.
-        await this.prisma.withTenant(
-          (tx) => tx.pushSubscription.deleteMany({ where: { id: sub.id } }),
-          tenantId,
-        );
-      }
+    for (let i = 0; i < subs.length; i += SEND_PARALLEL) {
+      await Promise.all(
+        subs.slice(i, i + SEND_PARALLEL).map(async (sub) => {
+          if ((await this.sendOne(sub, payload)) !== 'gone') return;
+          // Suscripción caducada/cancelada: la borramos.
+          await this.prisma.withTenant(
+            (tx) => tx.pushSubscription.deleteMany({ where: { id: sub.id } }),
+            tenantId,
+          );
+        }),
+      );
     }
   }
 
@@ -221,10 +242,13 @@ export class PushService {
    */
   async sendOne(sub: PushTarget, payload: PushPayload): Promise<'sent' | 'gone' | 'failed'> {
     if (!this.enabled) return 'failed';
+    // Una guardada antes de que se comprobara la dirección: fuera.
+    if (!isAllowedPushEndpoint(sub.endpoint)) return 'gone';
     try {
       await webpush.sendNotification(
         { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
         JSON.stringify(payload),
+        { timeout: SEND_TIMEOUT_MS, TTL: SEND_TTL_SECONDS },
       );
       return 'sent';
     } catch (err) {
