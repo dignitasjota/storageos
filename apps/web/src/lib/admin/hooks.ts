@@ -65,6 +65,7 @@ import type {
   SubscriptionCouponPreviewDto,
   ApprovalStatus,
   CreateApprovalRequestInput,
+  ChatAlertSaveResultDto,
   ChatAlertSendResultDto,
   ChatAlertSettingsDto,
   UpdateChatAlertSettingsInput,
@@ -126,7 +127,6 @@ import type {
   PlatformLogoUploadDto,
   PlatformWebsiteDto,
   PlatformHomeTextsInput,
-  PlatformAlertLogDto,
   EmailUsageDto,
   LegalVersionDto,
   LegalFillDataDto,
@@ -2909,13 +2909,6 @@ export function useUpdatePlatformHome() {
 }
 
 /** Avisos al administrador enviados (email y chat). */
-export function useAdminAlertLog() {
-  return useQuery({
-    queryKey: ['admin', 'platform-alerts', 'log'] as const,
-    queryFn: () => adminApiFetch<PlatformAlertLogDto[]>('/admin/platform-alerts/log'),
-  });
-}
-
 /** Correos de las últimas 24 horas por proveedor. */
 export function useEmailUsage() {
   return useQuery({
@@ -3353,8 +3346,11 @@ export function useUpdateChatAlertSettings() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: UpdateChatAlertSettingsInput) =>
-      adminApiFetch<ChatAlertSettingsDto>('/admin/chat-alerts', { method: 'PUT', json: input }),
-    onSuccess: (data) => qc.setQueryData(['admin', 'chat-alerts'], data),
+      adminApiFetch<ChatAlertSaveResultDto>('/admin/chat-alerts', { method: 'PUT', json: input }),
+    onSuccess: (data) => {
+      qc.setQueryData(['admin', 'chat-alerts'], data);
+      void qc.invalidateQueries({ queryKey: ['admin', 'platform-alerts'] });
+    },
   });
 }
 

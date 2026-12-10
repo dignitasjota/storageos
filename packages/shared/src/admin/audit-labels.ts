@@ -202,6 +202,8 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.chat_alerts.test_sent': { label: 'Prueba de los avisos por chat' },
     'admin.chat_alerts.daily_sent_manually': { label: '«Hoy» enviado por chat a mano' },
     'admin.business_alerts.settings_updated': { label: 'Avisos de negocio' },
+    'admin.alert_delivery.updated': { label: 'Canales y horas de silencio de tus avisos' },
+    'admin.alert_channels.tested': { label: 'Prueba de todos los canales de aviso' },
     'admin.business_goals.updated': { label: 'Objetivos del negocio' },
   },
   Sistema: {

@@ -39,6 +39,7 @@ export const ADMIN_TODAY_SECTION_LABELS: Record<string, string> = {
   redsysUnanswered: 'cobros con tarjeta sin respuesta',
   sepaRemittances: 'remesas SEPA sin confirmar',
   emailHealth: 'salud de la entrega de los correos',
+  aiDown: 'estado de la IA',
   inactivePaying: 'clientes que han dejado de entrar',
   monthly: 'cuotas de los tenants',
   responseTargets: 'plazos de respuesta',
@@ -83,6 +84,7 @@ export type AdminTodayUrgencySource = Pick<
   | 'failedWebhooks'
   | 'failedJobs'
   | 'emailHealth'
+  | 'aiDown'
 >;
 
 /** Un ticket es urgente si su plazo de respuesta vence en menos de estas horas (o ya venció). */
@@ -123,6 +125,7 @@ export function adminTodayUrgentBreakdown(
   ): AdminTodayUrgentLine => ({ area, key, count, singular, plural });
   const jobs = pluralEs(d.failedJobs, 'job fallido', 'jobs fallidos');
   const all = [
+    line('ops', 'aiDown', d.aiDown.length, 'IA que no responde', 'IA que no responden'),
     line(
       'business',
       'pendingApprovals',
@@ -460,6 +463,7 @@ export function adminTodayVisitItems(d: AdminTodayDto): AdminTodayVisitSnapshotI
   d.failedWebhooks.forEach((w) =>
     add('failedWebhooks', `webhook:${w.tenantId}`, w.tenantName, tenant(w.tenantId), w.reappeared),
   );
+  d.aiDown.forEach((a) => add('aiDown', `ai_down:${a.key}`, a.label, a.href));
   d.emailHealth.forEach((h) =>
     add(
       'emailHealth',

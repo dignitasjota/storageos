@@ -279,6 +279,10 @@ export class DataRetentionService {
         where: { lastSentAt: { lt: before(ALERT_HISTORY_RETENTION_DAYS) } },
       }),
     ]);
+    // La foto con la que se compara el aviso siguiente.
+    await this.admin.platformAlertSnapshot.deleteMany({
+      where: { day: { lt: before(ALERT_HISTORY_RETENTION_DAYS) } },
+    });
     const total = securityLogs.count + logs.count + securityStates.count + states.count;
     if (total > 0) this.logger.log(`data-retention: borrados ${total} registros de avisos`);
     return total;

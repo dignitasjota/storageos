@@ -8,9 +8,12 @@ import {
 import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { AdminAudit } from './admin-audit.decorator';
 import { AdminGuard } from './admin.guard';
+import { runManualAlert } from './alert-delivery';
+import { CurrentSuperAdmin } from './current-super-admin.decorator';
 import { PlatformAlertLogService } from './platform-alert-log.service';
 import { PlatformAlertsService } from './platform-alerts.service';
 import { RequireSuperadmin } from './require-superadmin.decorator';
@@ -25,6 +28,7 @@ export class PlatformAlertsController {
   constructor(
     private readonly alerts: PlatformAlertsService,
     private readonly log: PlatformAlertLogService,
+    private readonly admin: PrismaAdminService,
   ) {}
 
   /** Los últimos avisos enviados (email y chat). */
@@ -50,7 +54,7 @@ export class PlatformAlertsController {
   @AdminAudit('admin.platform_alerts.sent_manually', undefined, { result: true })
   @Post('run')
   @HttpCode(HttpStatus.OK)
-  async run(): Promise<PlatformAlertRunResultDto> {
-    return this.alerts.evaluateAndNotify();
+  async run(@CurrentSuperAdmin('sub') superAdminId: string): Promise<PlatformAlertRunResultDto> {
+    return runManualAlert(this.admin, superAdminId, () => this.alerts.evaluateAndNotify());
   }
 }

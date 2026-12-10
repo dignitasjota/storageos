@@ -20,7 +20,12 @@ import {
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
 
-const CHANNEL: Record<string, string> = { sent: 'enviado', failed: 'falló', off: 'sin configurar' };
+const CHANNEL: Record<string, string> = {
+  sent: 'enviado',
+  failed: 'falló',
+  off: 'sin configurar',
+  held: 'saldrá al acabar el silencio',
+};
 
 function report(r: ChatAlertSendResultDto, what: string): void {
   if (r.reason === 'nothing_urgent') {
@@ -67,7 +72,7 @@ export function ChatAlertsCard() {
 
   async function save() {
     try {
-      await update.mutateAsync({
+      const saved = await update.mutateAsync({
         ...(token ? { telegramBotToken: token } : {}),
         telegramChatId: chatId.trim(),
         ...(slack ? { slackWebhookUrl: slack.trim() } : {}),
@@ -78,6 +83,8 @@ export function ChatAlertsCard() {
       setToken('');
       setSlack('');
       toast.success('Avisos por chat guardados.');
+      // Lo que se ha cambiado se prueba al guardar.
+      if (saved.check) report(saved.check, 'Comprobación');
     } catch (err) {
       fail(err);
     }

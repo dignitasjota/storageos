@@ -100,8 +100,15 @@ import { AdminWebIndexingService } from './admin-web-indexing.service';
 import { AdminGuard } from './admin.guard';
 import { AeatCertExpiryCron } from './aeat-cert-expiry.cron';
 import { AeatCertExpiryService } from './aeat-cert-expiry.service';
+import { AiDownWatchService } from './ai-down-watch.service';
 import { AiSpendWatchCron } from './ai-spend-watch.cron';
 import { AiSpendWatchService } from './ai-spend-watch.service';
+import { AlertCenterController } from './alert-center.controller';
+import { AlertCenterCron } from './alert-center.cron';
+import { AlertCenterService } from './alert-center.service';
+import { AlertHeldService } from './alert-held.service';
+import { AlertResolvedService } from './alert-resolved.service';
+import { BusinessInstantWatchService } from './business-instant-watch.service';
 import { ChatAlertsController } from './chat-alerts.controller';
 import { ChatAlertsCron } from './chat-alerts.cron';
 import { ChatAlertsService } from './chat-alerts.service';
@@ -268,6 +275,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminSuperAdminsController,
     PlatformAlertsController,
     ChatAlertsController,
+    AlertCenterController,
     AdminApprovalsController,
     AdminEmailSettingsController,
     AdminEmailLogController,
@@ -351,6 +359,12 @@ import { WeeklyDigestService } from './weekly-digest.service';
     EmailWatchCron,
     AiSpendWatchService,
     AiSpendWatchCron,
+    AlertResolvedService,
+    AlertCenterService,
+    AlertHeldService,
+    AiDownWatchService,
+    BusinessInstantWatchService,
+    AlertCenterCron,
     AdminTodayExtrasService,
     TodayWatchService,
     TodayWatchCron,

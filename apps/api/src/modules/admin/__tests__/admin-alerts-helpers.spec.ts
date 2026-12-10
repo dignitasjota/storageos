@@ -53,6 +53,11 @@ describe('Avisos al administrador: utilidades', () => {
     const admin = {
       $queryRaw: jest.fn().mockResolvedValue([{ kind: 'system' }]),
       superAdminNotification: { create: created },
+      platformAlertSettings: { findFirst: jest.fn().mockResolvedValue(null) },
+      platformAlertIncident: {
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
     };
     const chat = {
       send: jest.fn().mockResolvedValue({}),
@@ -71,6 +76,7 @@ describe('Avisos al administrador: utilidades', () => {
       chat as never,
       { emailAdmins } as never,
       { sendPending } as never,
+      { resolve: jest.fn() } as never,
       queue as never,
     );
 

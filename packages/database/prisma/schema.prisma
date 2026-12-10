@@ -7481,6 +7481,18 @@ model PlatformAlertSettings {
   dailyHour                 Int       @default(7) @map("daily_hour")
   /// Aviso por chat de cada mensaje del formulario de contacto.
   chatContactEnabled        Boolean   @default(true) @map("chat_contact_enabled")
+  /// Casillas desmarcadas de «aviso × canal»: { "<aviso>": ["telegram"] }.
+  channelsOff               Json      @default("{}") @map("channels_off")
+  quietEnabled              Boolean   @default(false) @map("quiet_enabled")
+  /// Horas de silencio (HH:MM, hora de España).
+  quietStart                String    @default("22:00") @map("quiet_start")
+  quietEnd                  String    @default("08:00") @map("quiet_end")
+  /// Cada cuánto se recuerda un problema abierto: null = cada aviso con su ritmo; 0 = nunca.
+  reminderHours             Int?      @map("reminder_hours")
+  resolvedNoticesEnabled    Boolean   @default(false) @map("resolved_notices_enabled")
+  /// Avisos de negocio importantes al momento.
+  businessInstantEnabled    Boolean   @default(false) @map("business_instant_enabled")
+  businessInstantSince      DateTime? @map("business_instant_since") @db.Timestamptz(6)
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -8688,17 +8700,73 @@ model PlatformSecuritySettings {
 
 model PlatformAlertLog {
   id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
-  /// email | telegram | slack
+  /// email | telegram | slack | push
   channel   String
   /// daily | weekly | commercial | contact | test
   kind      String
   ok        Boolean
   error     String?
   summary   String
+  /// La dirección de correo a la que iba.
+  target    String?
+  /// Quién lo lanzó a mano (null = automático).
+  authorName String?  @map("author_name")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@index([createdAt(sort: Desc)], map: "platform_alert_logs_created_idx")
+  @@index([channel, target, createdAt(sort: Desc)], map: "platform_alert_logs_target_idx")
   @@map("platform_alert_logs")
+}
+
+/// Problema abierto del que ya se avisó. Global (REVOKE).
+model PlatformAlertIncident {
+  key            String   @id
+  alertType      String   @map("alert_type")
+  title          String
+  openedAt       DateTime @default(now()) @map("opened_at") @db.Timestamptz(6)
+  lastNotifiedAt DateTime @default(now()) @map("last_notified_at") @db.Timestamptz(6)
+
+  @@map("platform_alert_incidents")
+}
+
+/// Aviso que espera a que terminen las horas de silencio. Global (REVOKE).
+model PlatformAlertHeld {
+  id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  /// email | telegram | slack
+  channel   String
+  kind      String
+  payload   Json
+  releaseAt DateTime @map("release_at") @db.Timestamptz(6)
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([releaseAt], map: "platform_alert_held_due_idx")
+  @@map("platform_alert_held")
+}
+
+/// Foto de un aviso periódico, para comparar con el anterior. Global (REVOKE).
+model PlatformAlertSnapshot {
+  kind      String
+  day       DateTime @db.Date
+  data      Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@id([kind, day])
+  @@map("platform_alert_snapshots")
+}
+
+/// Estado de la IA del asistente con la clave de la plataforma. Global (REVOKE).
+model PlatformAiHealth {
+  key          String    @id
+  lastOkAt     DateTime? @map("last_ok_at") @db.Timestamptz(6)
+  lastErrorAt  DateTime? @map("last_error_at") @db.Timestamptz(6)
+  lastError    String?   @map("last_error")
+  failingSince DateTime? @map("failing_since") @db.Timestamptz(6)
+  failureCount Int       @default(0) @map("failure_count")
+  /// El fallo no se arregla solo (clave, permiso o modelo).
+  permanent    Boolean   @default(false)
+
+  @@map("platform_ai_health")
 }
 
 /// Aviso por Telegram/Slack que no salió y se reintenta. Global (sin tenant).

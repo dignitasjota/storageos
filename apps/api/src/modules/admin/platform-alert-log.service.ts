@@ -2,7 +2,14 @@ import { Injectable, Logger } from '@nestjs/common';
 
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
-import type { PlatformAlertLogDto } from '@storageos/shared';
+import { loadDeliveryPrefs, manualAlert } from './alert-delivery';
+
+import type { Prisma } from '@storageos/database';
+import type {
+  AdminAlertHistoryQuery,
+  PlatformAlertHistoryPageDto,
+  PlatformAlertLogDto,
+} from '@storageos/shared';
 
 type Channel = PlatformAlertLogDto['channel'];
 
@@ -15,6 +22,7 @@ const CHANNEL_NAMES: Record<Channel, string> = {
   email: 'correo',
   telegram: 'Telegram',
   slack: 'Slack',
+  push: 'móvil',
 };
 
 /** Historial de los avisos al administrador (email y chat). */
@@ -45,6 +53,8 @@ export class PlatformAlertLogService {
           ok: args.ok,
           summary: args.summary.slice(0, 500),
           error: args.error?.slice(0, 500) ?? null,
+          target: args.target ?? null,
+          authorName: manualAlert()?.authorName ?? null,
         },
       });
     } catch (err) {
@@ -65,10 +75,20 @@ export class PlatformAlertLogService {
   }): Promise<void> {
     if (args.channel === 'email' && !args.target) return;
     const identifier = channelIdentifier(args.channel, args.target);
+    const where = args.channel === 'email' ? ` a ${args.target}` : '';
     if (args.ok) {
-      await this.admin.securityAlertState.deleteMany({
+      const { count } = await this.admin.securityAlertState.deleteMany({
         where: { kind: CHANNEL_DOWN_KIND, identifier },
       });
+      if (count > 0 && (await loadDeliveryPrefs(this.admin)).resolvedNotices) {
+        await this.admin.superAdminNotification.create({
+          data: {
+            type: 'alerts.resolved',
+            title: `Tus avisos por ${CHANNEL_NAMES[args.channel]}${where} vuelven a llegar`,
+            link: '/admin/platform-alerts',
+          },
+        });
+      }
       return;
     }
     const fresh = await this.admin.$queryRaw<Array<{ kind: string }>>`
@@ -79,7 +99,6 @@ export class PlatformAlertLogService {
         < now() - make_interval(days => ${CHANNEL_REMINDER_DAYS}::int)
       RETURNING kind`;
     if (fresh.length === 0) return;
-    const where = args.channel === 'email' ? ` a ${args.target}` : '';
     await this.admin.superAdminNotification.create({
       data: {
         type: 'alerts.channel_failed',
@@ -102,16 +121,53 @@ export class PlatformAlertLogService {
       orderBy: { createdAt: 'desc' },
       take: Math.min(Math.max(limit, 1), 200),
     });
-    return rows.map((r) => ({
-      id: r.id,
-      channel: r.channel as Channel,
-      kind: r.kind,
-      ok: r.ok,
-      error: r.error,
-      summary: r.summary,
-      createdAt: r.createdAt.toISOString(),
-    }));
+    return rows.map(toDto);
   }
+
+  /** El historial con filtros, de lo más nuevo a lo más antiguo. */
+  async page(query: AdminAlertHistoryQuery): Promise<PlatformAlertHistoryPageDto> {
+    const limit = query.limit ?? 30;
+    const where: Prisma.PlatformAlertLogWhereInput = {
+      ...(query.kind ? { kind: query.kind } : {}),
+      ...(query.channel ? { channel: query.channel } : {}),
+      ...(query.failed === '1' ? { ok: false } : {}),
+    };
+    const rows = await this.admin.platformAlertLog.findMany({
+      where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+    });
+    const items = rows.slice(0, limit);
+    return {
+      items: items.map(toDto),
+      nextCursor: rows.length > limit ? (items.at(-1)?.id ?? null) : null,
+    };
+  }
+}
+
+function toDto(r: {
+  id: string;
+  channel: string;
+  kind: string;
+  ok: boolean;
+  error: string | null;
+  summary: string;
+  target: string | null;
+  authorName: string | null;
+  createdAt: Date;
+}): PlatformAlertLogDto {
+  return {
+    id: r.id,
+    channel: r.channel as Channel,
+    kind: r.kind,
+    ok: r.ok,
+    error: r.error,
+    summary: r.summary,
+    target: r.target,
+    authorName: r.authorName,
+    createdAt: r.createdAt.toISOString(),
+  };
 }
 
 function channelIdentifier(channel: Channel, target?: string): string {
