@@ -23,6 +23,7 @@ import {
   type UpdateLifecycleEmailInput,
 } from '@storageos/shared';
 
+import { literalStartsWith } from '../../common/insensitive-match';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
 
@@ -305,7 +306,7 @@ export class PlatformEmailTemplatesService {
         let last: Date | null = null;
         let count = 0;
         if (def.lifecycleTypes) {
-          const or = def.lifecycleTypes.map((t) => ({ type: { startsWith: t } }));
+          const or = def.lifecycleTypes.map((t) => ({ type: literalStartsWith(t) }));
           const [row, n] = await Promise.all([
             this.admin.tenantLifecycleEmail.findFirst({
               where: { OR: or },
