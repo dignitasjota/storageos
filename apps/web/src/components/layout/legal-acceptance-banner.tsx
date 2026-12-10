@@ -1,39 +1,60 @@
 'use client';
 
-import { FileText } from 'lucide-react';
+import { FileText, Loader2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import type { PendingLegalVersionDto } from '@storageos/shared';
+
+import { MarkdownView } from '@/components/public/markdown-view';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { ApiError } from '@/lib/auth/api';
 import { useMe } from '@/lib/auth/hooks';
-import { useAcceptLegal, usePendingLegal } from '@/lib/platform/hooks';
+import { useAcceptLegal, usePendingLegal, usePendingLegalText } from '@/lib/platform/hooks';
 
-const PUBLIC_PATH: Record<string, string> = {
-  terms: '/terminos',
-  privacy: '/privacidad',
-  cookies: '/cookies',
-  'data-deletion': '/eliminar-datos',
-};
+/** Avisos que quien no puede aceptar ha cerrado en este navegador. */
+const DISMISSED_KEY = 'storageos.legal-notice-dismissed';
+
+function readDismissed(): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? '[]');
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 /**
- * Aviso de que TrasterOS ha cambiado sus términos o su política de privacidad:
- * el propietario lo lee y lo acepta (queda registrado). Los demás usuarios solo
- * ven el aviso.
+ * Aviso de que hay que leer y aceptar los términos o la privacidad de
+ * TrasterOS. El propietario abre el texto exacto de esa versión y lo acepta
+ * (queda registrado); los demás usuarios pueden leerlo y cerrar el aviso.
  */
 export function LegalAcceptanceBanner() {
   const { data: me } = useMe();
   const pending = usePendingLegal();
-  const accept = useAcceptLegal();
-  const items = pending.data ?? [];
-  if (items.length === 0) return null;
-  const isOwner = me?.user.role === 'owner';
+  const [dismissed, setDismissed] = useState<string[]>([]);
+  const [reading, setReading] = useState<PendingLegalVersionDto | null>(null);
+  useEffect(() => setDismissed(readDismissed()), []);
 
-  async function onAccept(id: string) {
+  const isOwner = me?.user.role === 'owner';
+  const items = (pending.data ?? []).filter((v) => isOwner || !dismissed.includes(v.id));
+  if (items.length === 0) return null;
+
+  function dismiss(id: string) {
+    const next = [...readDismissed(), id].slice(-20);
+    setDismissed(next);
     try {
-      await accept.mutateAsync(id);
-      toast.success('Aceptado. Gracias.');
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo aceptar.');
+      localStorage.setItem(DISMISSED_KEY, JSON.stringify(next));
+    } catch {
+      /* sin localStorage: vale para esta visita */
     }
   }
 
@@ -43,32 +64,96 @@ export function LegalAcceptanceBanner() {
         <div key={v.id} className="flex flex-wrap items-center gap-2">
           <FileText className="size-4 shrink-0" />
           <span className="min-w-0 flex-1">
-            Hemos actualizado{' '}
-            <a
-              href={PUBLIC_PATH[v.slug] ?? '/'}
-              target="_blank"
-              rel="noreferrer"
-              className="font-medium underline"
-            >
-              {v.title}
-            </a>
-            .{' '}
-            {isOwner
-              ? 'Léelo y acéptalo para seguir al día.'
-              : 'El propietario de la cuenta tiene que aceptarlo.'}
+            {v.initial ? 'Falta aceptar ' : 'Hemos actualizado '}
+            <span className="font-medium">{v.title}</span>.{' '}
+            {!isOwner && 'El propietario de la cuenta tiene que aceptarlo.'}
           </span>
-          {isOwner && (
+          <Button size="sm" className="h-7" onClick={() => setReading(v)}>
+            {isOwner ? 'Leer y aceptar' : 'Leer'}
+          </Button>
+          {!isOwner && (
             <Button
               size="sm"
-              className="h-7"
-              disabled={accept.isPending}
-              onClick={() => void onAccept(v.id)}
+              variant="ghost"
+              className="size-7 p-0"
+              aria-label="Cerrar aviso"
+              onClick={() => dismiss(v.id)}
             >
-              He leído y acepto
+              <X className="size-4" />
             </Button>
           )}
         </div>
       ))}
+      {reading && (
+        <LegalDialog version={reading} canAccept={isOwner} onClose={() => setReading(null)} />
+      )}
     </div>
+  );
+}
+
+function LegalDialog({
+  version,
+  canAccept,
+  onClose,
+}: {
+  version: PendingLegalVersionDto;
+  canAccept: boolean;
+  onClose: () => void;
+}) {
+  const text = usePendingLegalText(version.id);
+  const accept = useAcceptLegal();
+
+  async function onAccept() {
+    try {
+      await accept.mutateAsync(version.id);
+      toast.success('Aceptado. Gracias.');
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo aceptar.');
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="flex max-h-[85vh] max-w-2xl flex-col">
+        <DialogHeader>
+          <DialogTitle>{text.data?.title ?? version.title}</DialogTitle>
+          <DialogDescription>
+            Versión del{' '}
+            {new Date(version.createdAt).toLocaleDateString('es-ES', {
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric',
+              timeZone: 'Europe/Madrid',
+            })}
+            .
+          </DialogDescription>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto rounded-md border p-4">
+          {text.data ? (
+            <MarkdownView content={text.data.content} />
+          ) : text.isError ? (
+            <div className="space-y-2 text-sm">
+              <p>No se ha podido cargar el texto.</p>
+              <Button size="sm" variant="outline" onClick={() => void text.refetch()}>
+                Reintentar
+              </Button>
+            </div>
+          ) : (
+            <Loader2 className="size-4 animate-spin text-muted-foreground" />
+          )}
+        </div>
+        <DialogFooter className="gap-2">
+          <Button variant="outline" onClick={onClose}>
+            Cerrar
+          </Button>
+          {canAccept && (
+            <Button disabled={!text.data || accept.isPending} onClick={() => void onAccept()}>
+              He leído y acepto
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

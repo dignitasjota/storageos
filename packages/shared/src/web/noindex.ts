@@ -32,6 +32,7 @@ export const WEB_NOINDEX_PREFIXES = [
   '/baja-novedades',
   '/waitlist-confirm',
   '/nps',
+  '/legal/version',
   '/sign',
   '/sepa-mandate',
   '/g/',

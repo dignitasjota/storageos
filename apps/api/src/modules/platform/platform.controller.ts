@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -28,6 +29,7 @@ import {
   SetPlatformGa4ApiSecretSchema,
   type LegalDocumentDto,
   type LegalFillDataDto,
+  type LegalVersionContentDto,
   type LegalVersionDto,
   type PendingLegalVersionDto,
   type LegalSlug,
@@ -152,6 +154,15 @@ export class PlatformLegalPendingController {
     return this.service.pendingLegalForTenant(user.tenantId);
   }
 
+  /** El texto exacto de la versión que se va a aceptar. */
+  @Get(':versionId')
+  version(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('versionId', new ParseUUIDPipe()) versionId: string,
+  ): Promise<LegalVersionContentDto> {
+    return this.service.getPendingLegalVersion(user.tenantId, versionId);
+  }
+
   @Post(':versionId/accept')
   @HttpCode(HttpStatus.NO_CONTENT)
   async accept(
@@ -159,6 +170,15 @@ export class PlatformLegalPendingController {
     @Param('versionId', new ParseUUIDPipe()) versionId: string,
     @Req() req: Request,
   ): Promise<void> {
+    // La sesión de soporte va a nombre del propietario: aceptar por él dejaría
+    // constancia de algo que no ha hecho.
+    if (user.impersonation) {
+      throw new ForbiddenException({
+        code: 'not_allowed_while_impersonating',
+        message:
+          'Durante una sesión de soporte no se aceptan condiciones en nombre del negocio: tiene que hacerlo su propietario.',
+      });
+    }
     await this.service.acceptLegal({
       tenantId: user.tenantId,
       userId: user.sub,
@@ -174,6 +194,12 @@ export class PlatformLegalPendingController {
 @Controller('platform-legal')
 export class PlatformLegalPublicController {
   constructor(private readonly service: PlatformService) {}
+
+  /** El texto de un cambio anunciado, tal como se publicó (enlace del correo). */
+  @Get('versions/:id')
+  version(@Param('id', new ParseUUIDPipe()) id: string): Promise<LegalVersionContentDto> {
+    return this.service.getAnnouncedLegalVersion(id);
+  }
 
   @Get(':slug')
   get(@Param('slug') slug: string): Promise<LegalDocumentDto> {
@@ -377,7 +403,7 @@ export class PlatformAdminController {
 
   @Get('legal/:slug')
   getLegal(@Param('slug') slug: string): Promise<LegalDocumentDto> {
-    return this.service.getLegal(parseSlug(slug));
+    return this.service.getLegalForAdmin(parseSlug(slug));
   }
 
   @Get('legal/:slug/versions')
@@ -402,5 +428,27 @@ export class PlatformAdminController {
     @CurrentSuperAdmin('sub') superAdminId: string,
   ): Promise<LegalDocumentDto> {
     return this.service.updateLegal(parseSlug(slug), body, superAdminId);
+  }
+
+  @RequireSuperadmin()
+  @AdminAudit('admin.platform.legal_request_withdrawn')
+  @Post('legal/:slug/versions/:id/withdraw')
+  @HttpCode(HttpStatus.OK)
+  withdrawLegalRequest(
+    @Param('slug') slug: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<LegalVersionDto> {
+    return this.service.withdrawLegalRequest(parseSlug(slug), id);
+  }
+
+  @RequireSuperadmin()
+  @AdminAudit('admin.platform.legal_notice_resent')
+  @Post('legal/:slug/versions/:id/resend-notice')
+  @HttpCode(HttpStatus.OK)
+  resendLegalNotice(
+    @Param('slug') slug: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<LegalVersionDto> {
+    return this.service.resendLegalNotice(parseSlug(slug), id);
   }
 }

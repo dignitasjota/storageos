@@ -36,7 +36,8 @@ import { fetchPlatformWebsite } from '@/lib/platform-website';
 
 /** Página legal: la fecha en que se guardó en el panel o la de su texto de serie. */
 async function legalLastmod(slug: LegalSlug): Promise<string | undefined> {
-  return latestDate([legalDocumentDate(await fetchLegalDoc(slug))]);
+  const doc = await fetchLegalDoc(slug).catch(() => ({ slug, updatedAt: null }));
+  return latestDate([legalDocumentDate(doc)]);
 }
 
 export async function GET(): Promise<Response> {

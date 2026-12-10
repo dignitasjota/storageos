@@ -16,7 +16,6 @@ import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
 import {
   DEFAULT_INVOICE_SERIES,
   DEFAULT_TRIAL_PLAN_SLUG,
-  DEFAULT_LEGAL_DOCUMENTS,
   effectiveFeaturesFromList,
   isReservedTenantSlug,
   permissionsForRole,
@@ -29,6 +28,7 @@ import {
   PLATFORM_TENANT_REGISTERED,
   type PlatformTenantRegisteredEvent,
 } from '../../common/platform-lead-events';
+import { ensureCurrentLegalVersion } from '../../common/platform-legal';
 import { verifyAgainstDummyHash } from '../../common/security/dummy-password';
 import { recordTeamActivityDay } from '../../common/team-activity';
 import { liveOverrideWhere } from '../../common/tenant-features';
@@ -173,16 +173,7 @@ export class AuthService {
         },
       });
     }
-    const termsHash = await this.acceptedTermsHash();
-    await this.admin.user.update({
-      where: { id: user.id },
-      data: {
-        termsAcceptedAt: new Date(),
-        termsAcceptedHash: termsHash,
-        termsAcceptedIp: meta.ipAddress ?? null,
-        termsAcceptedUserAgent: meta.userAgent ?? null,
-      },
-    });
+    const termsHash = await this.recordTermsAcceptance(tenant.id, user.id, meta);
 
     // Token de verificacion + email. El tenant + usuario YA estan creados
     // (commit de la $transaction de arriba), asi que un fallo de email NO debe
@@ -822,17 +813,42 @@ export class AuthService {
     return permissionsForRole(user.role);
   }
 
-  /** Huella de los términos y la privacidad vigentes al registrarse. */
-  private async acceptedTermsHash(): Promise<string> {
-    const rows = await this.admin.platformLegalDocument.findMany({
-      where: { slug: { in: ['terms', 'privacy'] } },
-      select: { slug: true, content: true },
-    });
-    const text = (slug: 'terms' | 'privacy') =>
-      rows.find((r) => r.slug === slug)?.content ?? DEFAULT_LEGAL_DOCUMENTS[slug].content;
-    return createHash('sha256')
-      .update(`${text('terms')}\n${text('privacy')}`)
-      .digest('hex');
+  /**
+   * Constancia de lo aceptado al registrarse: la versión exacta de los términos
+   * y la privacidad (se guarda su texto, también si es el de serie) y, en el
+   * usuario, la fecha, la IP y la huella (que es lo que se devuelve).
+   */
+  private async recordTermsAcceptance(
+    tenantId: string,
+    userId: string,
+    meta: RequestMeta,
+  ): Promise<string> {
+    const [terms, privacy] = await Promise.all([
+      ensureCurrentLegalVersion(this.admin, 'terms'),
+      ensureCurrentLegalVersion(this.admin, 'privacy'),
+    ]);
+    const hash = createHash('sha256').update(`${terms.content}\n${privacy.content}`).digest('hex');
+    await this.admin.$transaction([
+      this.admin.user.update({
+        where: { id: userId },
+        data: {
+          termsAcceptedAt: new Date(),
+          termsAcceptedHash: hash,
+          termsAcceptedIp: meta.ipAddress ?? null,
+          termsAcceptedUserAgent: meta.userAgent ?? null,
+        },
+      }),
+      this.admin.platformLegalAcceptance.createMany({
+        data: [terms, privacy].map((v) => ({
+          tenantId,
+          userId,
+          versionId: v.id,
+          ipAddress: meta.ipAddress ?? null,
+        })),
+        skipDuplicates: true,
+      }),
+    ]);
+    return hash;
   }
 
   /**

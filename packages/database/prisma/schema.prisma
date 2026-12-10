@@ -8533,6 +8533,12 @@ model PlatformLegalVersion {
   /// Se pidió a los tenants que la acepten.
   notifyTenants Boolean  @default(false) @map("notify_tenants")
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// Ya no se pide aceptarla.
+  withdrawnAt      DateTime? @map("withdrawn_at") @db.Timestamptz(6)
+  /// Correo del cambio importante: cuándo salió, a cuántos y por qué falló.
+  noticeSentAt     DateTime? @map("notice_sent_at") @db.Timestamptz(6)
+  noticeRecipients Int?      @map("notice_recipients")
+  noticeError      String?   @map("notice_error")
 
   createdBy   SuperAdmin?               @relation("LegalVersionAuthor", fields: [createdById], references: [id], onDelete: SetNull)
   acceptances PlatformLegalAcceptance[]

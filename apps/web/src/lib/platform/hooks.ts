@@ -2,7 +2,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiFetch } from '../auth/api';
 
-import type { PendingLegalVersionDto, PlatformBannerListDto } from '@storageos/shared';
+import type {
+  LegalVersionContentDto,
+  PendingLegalVersionDto,
+  PlatformBannerListDto,
+} from '@storageos/shared';
 
 /** Lo invalida también el canal en vivo cuando cambia un banner. */
 export const PLATFORM_BANNERS_KEY = ['platform-banners'] as const;
@@ -64,6 +68,14 @@ export function usePendingLegal() {
     queryKey: ['platform-legal-pending'] as const,
     queryFn: () => apiFetch<PendingLegalVersionDto[]>('/platform-legal-pending'),
     staleTime: 5 * 60_000,
+  });
+}
+
+/** El texto exacto de la versión que se va a aceptar. */
+export function usePendingLegalText(versionId: string) {
+  return useQuery({
+    queryKey: ['platform-legal-text', versionId] as const,
+    queryFn: () => apiFetch<LegalVersionContentDto>(`/platform-legal-pending/${versionId}`),
   });
 }
 

@@ -3130,7 +3130,9 @@ export function useAdminLegalDoc(slug: LegalSlug) {
 export function useUpdateLegalDoc(slug: LegalSlug) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: UpdateLegalDocumentInput & { notifyTenants?: boolean }) =>
+    mutationFn: (
+      input: UpdateLegalDocumentInput & { notifyTenants?: boolean; baseUpdatedAt?: string | null },
+    ) =>
       adminApiFetch<LegalDocumentDto>(`/admin/platform/legal/${slug}`, {
         method: 'PUT',
         json: input,
@@ -3148,6 +3150,18 @@ export function useLegalVersions(slug: LegalSlug) {
 
 export function fetchLegalVersion(slug: LegalSlug, id: string): Promise<LegalVersionDto> {
   return adminApiFetch<LegalVersionDto>(`/admin/platform/legal/${slug}/versions/${id}`);
+}
+
+/** Retirar la petición de aceptación de una versión o reenviar su correo. */
+export function useLegalVersionAction(slug: LegalSlug) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'withdraw' | 'resend-notice' }) =>
+      adminApiFetch<LegalVersionDto>(`/admin/platform/legal/${slug}/versions/${id}/${action}`, {
+        method: 'POST',
+      }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['admin', 'legal', slug, 'versions'] }),
+  });
 }
 
 export function useLegalFill() {
