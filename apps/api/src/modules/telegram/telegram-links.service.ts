@@ -1,7 +1,12 @@
 import { randomBytes } from 'node:crypto';
 
 import { InjectQueue } from '@nestjs/bullmq';
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadGatewayException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   NOTICE_GROUP_INFO,
   NOTICE_GROUPS,
@@ -21,7 +26,8 @@ import { PrismaService } from '../database/prisma.service';
 import { QUEUE_TELEGRAM } from '../queues/queue-names';
 
 import { TelegramBotService } from './telegram-bot.service';
-import { noticeTelegramDisconnected } from './telegram-disconnected';
+import { noticeTelegramConnected, noticeTelegramDisconnected } from './telegram-disconnected';
+import { TelegramClient } from './telegram.client';
 
 import type { RequestMeta } from '../auth/auth.service';
 import type { Prisma } from '@storageos/database';
@@ -51,6 +57,7 @@ export class TelegramLinksService {
     private readonly admin: PrismaAdminService,
     private readonly audit: AuditService,
     private readonly bot: TelegramBotService,
+    private readonly client: TelegramClient,
     @InjectQueue(QUEUE_TELEGRAM) private readonly queue: Queue,
   ) {}
 
@@ -162,14 +169,59 @@ export class TelegramLinksService {
   }
 
   async mine(tenantId: string, userId: string): Promise<MyTelegramDto> {
-    const [available, linked] = await Promise.all([
+    const [available, chat] = await Promise.all([
       this.isAvailable(tenantId),
       this.prisma.withTenant(
-        (tx) => tx.telegramChat.count({ where: { tenantId, userId } }),
+        (tx) => tx.telegramChat.findFirst({ where: { tenantId, userId } }),
         tenantId,
       ),
     ]);
-    return { available, linked: linked > 0 };
+    return {
+      available,
+      linked: chat !== null,
+      ...(chat
+        ? { chat: { name: chat.title ?? 'Chat', linkedAt: chat.createdAt.toISOString() } }
+        : {}),
+    };
+  }
+
+  /** «Enviarme una prueba»: se manda en el momento para poder decir si ha fallado. */
+  async testMine(tenantId: string, userId: string): Promise<void> {
+    const bot = await this.requireBot();
+    if (!(await this.isAvailable(tenantId))) {
+      throw new ConflictException({
+        code: 'telegram_disabled',
+        message: 'El negocio tiene los avisos por Telegram apagados.',
+      });
+    }
+    const chat = await this.prisma.withTenant(
+      (tx) => tx.telegramChat.findFirst({ where: { tenantId, userId } }),
+      tenantId,
+    );
+    if (!chat) {
+      throw new ConflictException({
+        code: 'telegram_not_linked',
+        message: 'Conecta antes tu Telegram.',
+      });
+    }
+    try {
+      await this.client.send(bot.token, {
+        chatId: chat.chatId,
+        text: 'Prueba de TrasterOS: tus avisos llegan aquí.',
+      });
+    } catch {
+      throw new BadGatewayException({
+        code: 'telegram_send_failed',
+        message:
+          'Telegram no ha aceptado el mensaje. Si has bloqueado el bot, desconéctalo y vuelve a conectarlo.',
+      });
+    }
+  }
+
+  /** `/hoy` como mucho una vez cada pocos segundos por chat. */
+  async claimToday(chatId: string): Promise<boolean> {
+    const set = await (await this.redis()).set(`telegram:today:${chatId}`, '1', 'EX', 20, 'NX');
+    return set !== null;
   }
 
   async unlinkMine(tenantId: string, userId: string): Promise<void> {
@@ -253,6 +305,11 @@ export class TelegramLinksService {
         },
       });
     }, tenantId);
+    await noticeTelegramConnected(this.admin, {
+      tenantId,
+      userId,
+      title: chat.title.slice(0, 120),
+    });
     await this.trace(
       tenantId,
       createdBy,
@@ -260,8 +317,8 @@ export class TelegramLinksService {
       { chat: chat.title.slice(0, 120) },
     );
     return userId
-      ? `Listo. Aquí te llegarán tus avisos de ${tenant.name}. Elige cuáles en TrasterOS → Perfil → Avisos. Para dejar de recibirlos, escribe /stop.`
-      : `Listo. Este grupo recibirá los avisos de ${tenant.name}. Elige cuáles en TrasterOS → Configuración → Avisos por Telegram.`;
+      ? `Listo. Aquí te llegarán tus avisos de ${tenant.name}. Elige cuáles en TrasterOS → Perfil → Avisos. Escribe /hoy para ver lo pendiente y /stop para dejar de recibirlos.`
+      : `Listo. Este grupo recibirá los avisos de ${tenant.name}. Elige cuáles en TrasterOS → Configuración → Avisos por Telegram. Con /hoy se ve lo pendiente.`;
   }
 
   /** `/stop`, bot bloqueado o expulsado: el chat deja de recibir de todos los negocios. */

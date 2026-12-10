@@ -1,7 +1,14 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { isStaffPushType, STAFF_PUSH_TYPES, wantsNotice, Permissions } from '@storageos/shared';
+import {
+  isStaffPushType,
+  Permissions,
+  quietMinutesLeft,
+  resolveNoticeDelivery,
+  STAFF_PUSH_TYPES,
+  wantsNotice,
+} from '@storageos/shared';
 import { Queue } from 'bullmq';
 
 import {
@@ -12,6 +19,13 @@ import {
 import { tenantHasFeature } from '../../common/tenant-features';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
+import {
+  digestNotice,
+  minutesOfDay,
+  NoticeHoldService,
+  type HeldBatch,
+  type HeldNotice,
+} from '../notice-hold/notice-hold.service';
 import { JOB_TELEGRAM_SEND, QUEUE_TELEGRAM } from '../queues/queue-names';
 
 import { TelegramBotService } from './telegram-bot.service';
@@ -66,6 +80,7 @@ export class TelegramDispatchService {
     private readonly bot: TelegramBotService,
     @InjectQueue(QUEUE_TELEGRAM) private readonly queue: Queue,
     config: ConfigService<Env, true>,
+    private readonly holds: NoticeHoldService,
   ) {
     this.webBase = config.get('WEB_BASE_URL', { infer: true }).replace(/\/$/, '');
   }
@@ -76,25 +91,9 @@ export class TelegramDispatchService {
     audience: TelegramAudience = 'all',
   ): Promise<void> {
     if (!isStaffPushType(notice.type)) return;
-    const tenant = await this.admin.tenant.findUnique({
-      where: { id: tenantId },
-      select: {
-        name: true,
-        status: true,
-        deletedAt: true,
-        telegramEnabled: true,
-        telegramDetail: true,
-      },
-    });
+    const tenant = await this.tenantFor(tenantId);
     if (!tenant?.telegramEnabled || noticeSilencedByTenant(tenant, notice.type)) return;
-    const chats = await this.prisma.withTenant(
-      (tx) =>
-        tx.telegramChat.findMany({
-          where: { tenantId },
-          include: { user: { select: { ...STAFF_NOTICE_USER_SELECT, isActive: true } } },
-        }),
-      tenantId,
-    );
+    const chats = await this.chatsOf(tenantId);
     const targets = chats.filter((chat) => {
       if (!chat.userId) {
         // El grupo del equipo no recibe avisos personales.
@@ -105,19 +104,136 @@ export class TelegramDispatchService {
       return shouldReceiveNotice(chat.userId, chat.user, notice, 'telegram');
     });
     if (targets.length === 0) return;
-    if (!(await this.bot.active())) return;
-    if (!(await tenantHasFeature(this.admin, tenantId, 'telegram_alerts'))) return;
+    if (!(await this.available(tenantId))) return;
 
+    // El grupo no tiene horas de silencio; cada persona, las suyas.
+    const now: typeof targets = [];
+    for (const chat of targets) {
+      const wait =
+        chat.userId !== null &&
+        (await this.holds.holdIfNeeded({
+          channel: 'telegram',
+          tenantId,
+          userId: chat.userId,
+          timezone: tenant.timezone,
+          prefs: chat.user?.notificationPrefs,
+          notice,
+        }));
+      if (!wait) now.push(chat);
+    }
+    await this.enqueue(tenantId, tenant, now, notice);
+  }
+
+  /** Lo que estaba esperando para una persona, en un solo mensaje. */
+  async sendDigest(batch: HeldBatch, now = new Date()): Promise<void> {
+    const { tenantId, userId } = batch;
+    const tenant = await this.tenantFor(tenantId);
+    if (!tenant?.telegramEnabled) return;
+    const chat = (await this.chatsOf(tenantId)).find((c) => c.userId === userId);
+    const user = chat?.user;
+    if (!chat || !user?.isActive) return;
+    const notices = batch.notices.filter(
+      (n) =>
+        !noticeSilencedByTenant(tenant, n.type) && shouldReceiveNotice(userId, user, n, 'telegram'),
+    );
+    if (notices.length === 0 || !(await this.available(tenantId))) return;
+    const quiet = quietMinutesLeft(
+      resolveNoticeDelivery(user.notificationPrefs).quiet,
+      minutesOfDay(tenant.timezone, now),
+    );
+    if (quiet > 0) {
+      for (const notice of notices) {
+        await this.holds.holdIfNeeded({
+          channel: 'telegram',
+          tenantId,
+          userId,
+          timezone: tenant.timezone,
+          prefs: user.notificationPrefs,
+          notice,
+          now,
+        });
+      }
+      return;
+    }
+    await this.holds.afterDigest(batch, user.notificationPrefs);
+    // Sin detalles, cada línea dice solo de qué va.
+    const digest = digestNotice(notices, (n) =>
+      tenant.telegramDetail ? n.title : (STAFF_PUSH_TYPES[n.type] ?? 'Aviso'),
+    );
+    if (notices.length === 1) {
+      await this.enqueue(tenantId, tenant, [chat], digest);
+      return;
+    }
+    await this.enqueueText(
+      tenantId,
+      [chat],
+      [tenant.name, digest.title, digest.body].filter(Boolean).join('\n'),
+      digest.link,
+    );
+  }
+
+  private tenantFor(tenantId: string) {
+    return this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: {
+        name: true,
+        status: true,
+        deletedAt: true,
+        timezone: true,
+        telegramEnabled: true,
+        telegramDetail: true,
+      },
+    });
+  }
+
+  private chatsOf(tenantId: string) {
+    return this.prisma.withTenant(
+      (tx) =>
+        tx.telegramChat.findMany({
+          where: { tenantId },
+          include: { user: { select: { ...STAFF_NOTICE_USER_SELECT, isActive: true } } },
+        }),
+      tenantId,
+    );
+  }
+
+  /** Hay bot y el plan del negocio lo incluye. */
+  private async available(tenantId: string): Promise<boolean> {
+    if (!(await this.bot.active())) return false;
+    return tenantHasFeature(this.admin, tenantId, 'telegram_alerts');
+  }
+
+  private async enqueue(
+    tenantId: string,
+    tenant: { name: string; telegramDetail: boolean },
+    chats: { id: string }[],
+    notice: HeldNotice,
+  ): Promise<void> {
     const lines = tenant.telegramDetail
       ? [tenant.name, notice.title, notice.body ?? '']
       : [tenant.name, STAFF_PUSH_TYPES[notice.type]!];
-    const text = lines.filter(Boolean).join('\n').slice(0, 3500);
-    const url = `${this.webBase}${notice.link ?? '/notifications'}`;
+    await this.enqueueText(tenantId, chats, lines.filter(Boolean).join('\n'), notice.link);
+  }
+
+  private async enqueueText(
+    tenantId: string,
+    chats: { id: string }[],
+    text: string,
+    link: string | null | undefined,
+  ): Promise<void> {
+    if (chats.length === 0) return;
+    const url = `${this.webBase}${link ?? '/notifications'}`;
     const createdAt = Date.now();
     await this.queue.addBulk(
-      targets.map((chat) => ({
+      chats.map((chat) => ({
         name: JOB_TELEGRAM_SEND,
-        data: { tenantId, chatRowId: chat.id, text, url, createdAt } satisfies TelegramSendJobData,
+        data: {
+          tenantId,
+          chatRowId: chat.id,
+          text: text.slice(0, 3500),
+          url,
+          createdAt,
+        } satisfies TelegramSendJobData,
         opts: TELEGRAM_JOB_OPTIONS,
       })),
     );

@@ -33,7 +33,14 @@ function makeService(subs: Sub[], status = 'active') {
       })[k],
   } as unknown as ConfigService;
   const tenant = { findUnique: jest.fn().mockResolvedValue({ status, deletedAt: null }) };
-  const service = new PushService(prisma as never, config as never, { tenant } as never);
+  // Sin silencio ni agrupado: todo sale al momento.
+  const holds = { holdIfNeeded: jest.fn().mockResolvedValue(false) };
+  const service = new PushService(
+    prisma as never,
+    config as never,
+    { tenant } as never,
+    holds as never,
+  );
   return { service, findMany, deleteMany };
 }
 

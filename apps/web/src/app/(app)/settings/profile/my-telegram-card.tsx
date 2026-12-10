@@ -6,10 +6,12 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ApiError } from '@/lib/auth/api';
+import { formatDate } from '@/lib/format';
 import {
   useExpiringLink,
   useMyTelegram,
   useMyTelegramLink,
+  useTestMyTelegram,
   useUnlinkMyTelegram,
 } from '@/lib/telegram/hooks';
 
@@ -19,6 +21,7 @@ export function MyTelegramCard() {
   const mine = useMyTelegram(url !== null);
   const link = useMyTelegramLink();
   const unlink = useUnlinkMyTelegram();
+  const test = useTestMyTelegram();
 
   if (mine.isError && !mine.data) {
     return (
@@ -33,7 +36,7 @@ export function MyTelegramCard() {
     );
   }
   if (!mine.data || (!mine.data.available && !mine.data.linked)) return null;
-  const { linked } = mine.data;
+  const { linked, chat } = mine.data;
 
   const fail = (err: unknown) =>
     toast.error(err instanceof ApiError ? err.body.message : 'No se ha podido hacer');
@@ -52,17 +55,38 @@ export function MyTelegramCard() {
       <CardContent className="space-y-3 text-sm">
         {linked ? (
           <>
-            <p className="text-muted-foreground">Tu Telegram está conectado.</p>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={unlink.isPending}
-              onClick={() =>
-                unlink.mutate(undefined, { onSuccess: () => setUrl(null), onError: fail })
-              }
-            >
-              Desconectar
-            </Button>
+            <p className="text-muted-foreground">
+              {chat
+                ? `Conectado con «${chat.name}» desde el ${formatDate(chat.linkedAt)}.`
+                : 'Tu Telegram está conectado.'}{' '}
+              Escribe /hoy al bot para ver lo pendiente.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={test.isPending}
+                onClick={() =>
+                  test.mutate(undefined, {
+                    onSuccess: () => toast.success('Prueba enviada a tu Telegram.'),
+                    onError: fail,
+                  })
+                }
+              >
+                {test.isPending && <Loader2 className="mr-2 size-4 animate-spin" />}
+                Enviarme una prueba
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={unlink.isPending}
+                onClick={() =>
+                  unlink.mutate(undefined, { onSuccess: () => setUrl(null), onError: fail })
+                }
+              >
+                Desconectar
+              </Button>
+            </div>
           </>
         ) : url ? (
           <>

@@ -1,7 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
-import { isAllowedPushEndpoint, isStaffPushType, type PushSubscribeInput } from '@storageos/shared';
+import {
+  describePushDevice,
+  isAllowedPushEndpoint,
+  isStaffPushType,
+  quietMinutesLeft,
+  resolveNoticeDelivery,
+  type PushSubscribeInput,
+  type StaffPushDeviceDto,
+  type StaffPushTestResultDto,
+} from '@storageos/shared';
 import webpush from 'web-push';
 
 import {
@@ -17,6 +26,13 @@ import {
 } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
+import {
+  digestNotice,
+  minutesOfDay,
+  NoticeHoldService,
+  type HeldBatch,
+  type HeldNotice,
+} from '../notice-hold/notice-hold.service';
 
 import type { Env } from '../../config/env.schema';
 
@@ -57,6 +73,7 @@ export class PushService {
     private readonly prisma: PrismaService,
     config: ConfigService<Env, true>,
     private readonly admin: PrismaAdminService,
+    private readonly holds: NoticeHoldService,
   ) {
     const pub = config.get('VAPID_PUBLIC_KEY', { infer: true });
     const priv = config.get('VAPID_PRIVATE_KEY', { infer: true });
@@ -133,7 +150,13 @@ export class PushService {
   // --- Equipo del tenant (PWA del panel) ---
 
   /** Activa el push en este dispositivo para un usuario del equipo. */
-  async subscribeUser(tenantId: string, userId: string, input: PushSubscribeInput): Promise<void> {
+  async subscribeUser(
+    tenantId: string,
+    userId: string,
+    input: PushSubscribeInput,
+    userAgent?: string,
+  ): Promise<void> {
+    const device = userAgent ? { userAgent: userAgent.slice(0, 400) } : {};
     // El navegador puede estar suscrito ya en otro negocio (la misma persona
     // en dos empresas): con RLS no se ve esa fila y el alta chocaría con el
     // endpoint único. Se quita la de fuera y el dispositivo pasa a este.
@@ -150,6 +173,7 @@ export class PushService {
             endpoint: input.endpoint,
             p256dh: input.keys.p256dh,
             auth: input.keys.auth,
+            ...device,
           },
           // El mismo navegador pasa a ser de quien lo activa ahora.
           update: {
@@ -158,6 +182,7 @@ export class PushService {
             customerId: null,
             p256dh: input.keys.p256dh,
             auth: input.keys.auth,
+            ...device,
           },
         }),
       tenantId,
@@ -180,6 +205,49 @@ export class PushService {
     return n > 0;
   }
 
+  /** Los dispositivos donde el usuario tiene los avisos activados. */
+  async listUserDevices(
+    tenantId: string,
+    userId: string,
+    currentEndpoint?: string,
+  ): Promise<StaffPushDeviceDto[]> {
+    const rows = await this.prisma.withTenant(
+      (tx) =>
+        tx.pushSubscription.findMany({
+          where: { tenantId, userId },
+          orderBy: { createdAt: 'desc' },
+        }),
+      tenantId,
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      label: describePushDevice(r.userAgent),
+      createdAt: r.createdAt.toISOString(),
+      current: r.endpoint === currentEndpoint,
+    }));
+  }
+
+  async removeUserDevice(tenantId: string, userId: string, id: string): Promise<boolean> {
+    const { count } = await this.prisma.withTenant(
+      (tx) => tx.pushSubscription.deleteMany({ where: { tenantId, userId, id } }),
+      tenantId,
+    );
+    return count > 0;
+  }
+
+  /** «Enviarme una prueba»: a todos sus dispositivos, sin silencio ni agrupado. */
+  async sendTestToUser(tenantId: string, userId: string): Promise<StaffPushTestResultDto> {
+    const subs = await this.prisma.withTenant(
+      (tx) => tx.pushSubscription.findMany({ where: { tenantId, userId } }),
+      tenantId,
+    );
+    return this.deliver(tenantId, subs, {
+      title: 'Prueba de avisos',
+      body: 'Si lees esto, los avisos de TrasterOS llegan a este dispositivo.',
+      url: '/settings/profile?tab=notices',
+    });
+  }
+
   /**
    * Push al equipo de una notificación del panel, solo de las que pueden llegar
    * al móvil (`STAFF_PUSH_TYPES`): a quien ve ese local y lo tiene elegido en
@@ -199,10 +267,77 @@ export class PushService {
     if (!this.enabled || !isStaffPushType(n.type)) return;
     const tenant = await this.admin.tenant.findUnique({
       where: { id: tenantId },
-      select: { status: true, deletedAt: true },
+      select: { status: true, deletedAt: true, timezone: true },
     });
-    if (noticeSilencedByTenant(tenant, n.type)) return;
-    const subs = await this.prisma.withTenant(
+    if (!tenant || noticeSilencedByTenant(tenant, n.type)) return;
+    const subs = await this.staffSubscriptions(tenantId);
+    const allowed = subs.filter(
+      (s) => s.userId && s.user && shouldReceiveNotice(s.userId, s.user, n, 'push'),
+    );
+    // Quien está en silencio o agrupando lo recibirá después (una vez, no uno
+    // por dispositivo).
+    const held = new Set<string>();
+    for (const s of new Map(allowed.map((a) => [a.userId!, a])).values()) {
+      const wait = await this.holds.holdIfNeeded({
+        channel: 'push',
+        tenantId,
+        userId: s.userId!,
+        timezone: tenant.timezone,
+        prefs: s.user!.notificationPrefs,
+        notice: n,
+      });
+      if (wait) held.add(s.userId!);
+    }
+    await this.deliver(
+      tenantId,
+      allowed.filter((s) => !held.has(s.userId!)),
+      this.staffPayload(n),
+    );
+  }
+
+  /** Lo que estaba esperando para una persona, en un solo aviso. */
+  async sendDigest(batch: HeldBatch, now = new Date()): Promise<void> {
+    if (!this.enabled) return;
+    const { tenantId, userId } = batch;
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { status: true, deletedAt: true, timezone: true },
+    });
+    if (!tenant) return;
+    const subs = (await this.staffSubscriptions(tenantId)).filter((s) => s.userId === userId);
+    const user = subs[0]?.user;
+    if (!user) return;
+    // Puede haber cambiado lo que quiere recibir, o sus permisos.
+    const notices = batch.notices.filter(
+      (n) =>
+        !noticeSilencedByTenant(tenant, n.type) && shouldReceiveNotice(userId, user, n, 'push'),
+    );
+    if (notices.length === 0) return;
+    // Si entretanto ha puesto (o alargado) el silencio, sigue esperando.
+    const quiet = quietMinutesLeft(
+      resolveNoticeDelivery(user.notificationPrefs).quiet,
+      minutesOfDay(tenant.timezone, now),
+    );
+    if (quiet > 0) {
+      for (const notice of notices) {
+        await this.holds.holdIfNeeded({
+          channel: 'push',
+          tenantId,
+          userId,
+          timezone: tenant.timezone,
+          prefs: user.notificationPrefs,
+          notice,
+          now,
+        });
+      }
+      return;
+    }
+    await this.holds.afterDigest(batch, user.notificationPrefs);
+    await this.deliver(tenantId, subs, this.staffPayload(digestNotice(notices)));
+  }
+
+  private staffSubscriptions(tenantId: string) {
+    return this.prisma.withTenant(
       (tx) =>
         tx.pushSubscription.findMany({
           where: { tenantId, userId: { not: null }, user: { isActive: true } },
@@ -210,22 +345,30 @@ export class PushService {
         }),
       tenantId,
     );
-    const allowed = subs.filter(
-      (s) => s.userId && s.user && shouldReceiveNotice(s.userId, s.user, n, 'push'),
-    );
-    await this.deliver(tenantId, allowed, {
+  }
+
+  private staffPayload(n: HeldNotice): PushPayload {
+    return {
       title: n.title,
       ...(n.body ? { body: n.body } : {}),
       url: n.link ?? '/notifications',
-    });
+    };
   }
 
   /** Envía a cada suscripción; borra las que el navegador ya no acepta. */
-  private async deliver(tenantId: string, subs: PushTarget[], payload: PushPayload): Promise<void> {
+  private async deliver(
+    tenantId: string,
+    subs: PushTarget[],
+    payload: PushPayload,
+  ): Promise<StaffPushTestResultDto> {
+    const result = { sent: 0, failed: 0 };
     for (let i = 0; i < subs.length; i += SEND_PARALLEL) {
       await Promise.all(
         subs.slice(i, i + SEND_PARALLEL).map(async (sub) => {
-          if ((await this.sendOne(sub, payload)) !== 'gone') return;
+          const outcome = await this.sendOne(sub, payload);
+          if (outcome === 'sent') result.sent += 1;
+          else result.failed += 1;
+          if (outcome !== 'gone') return;
           // Suscripción caducada/cancelada: la borramos.
           await this.prisma.withTenant(
             (tx) => tx.pushSubscription.deleteMany({ where: { id: sub.id } }),
@@ -234,6 +377,7 @@ export class PushService {
         }),
       );
     }
+    return result;
   }
 
   /**

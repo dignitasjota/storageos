@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { WORKERS_ENABLED_IN_API } from '../../config/workers-enabled';
+import { NoticeHoldModule } from '../notice-hold/notice-hold.module';
 
 import { NoticePrefsController } from './notice-prefs.controller';
 import { NoticePrefsService } from './notice-prefs.service';
@@ -19,6 +20,7 @@ import { SuperAdminPushService } from './super-admin-push.service';
  * corre donde corren los workers.
  */
 @Module({
+  imports: [NoticeHoldModule],
   controllers: [PushStaffController, NoticePrefsController],
   providers: [
     PushService,

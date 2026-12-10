@@ -108,7 +108,8 @@ export default function TelegramSettingsPage() {
                   <CardTitle className="text-base">Grupo del equipo</CardTitle>
                   <CardDescription>
                     Todos los del grupo ven lo que llegue a él, sean cuales sean sus permisos y sus
-                    locales.
+                    locales. Si alguien escribe /hoy, el bot contesta con lo pendiente de los avisos
+                    marcados.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4 text-sm">

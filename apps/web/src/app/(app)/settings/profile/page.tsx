@@ -7,6 +7,7 @@ import {
   type UpdateProfileInput,
   UpdateProfileSchema,
 } from '@storageos/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -17,7 +18,9 @@ import { DailySummaryCard } from './daily-summary-card';
 import { EmailChange } from './email-change';
 import { EmailNoticesForm } from './email-notices-form';
 import { MyTelegramCard } from './my-telegram-card';
+import { NoticeDeliveryCard } from './notice-delivery-card';
 import { NoticePrefsCard } from './notice-prefs-card';
+import { PUSH_DEVICES_KEY, PushDevicesCard } from './push-devices-card';
 import { SessionsPanel } from './sessions-panel';
 import { TwoFactorPanel } from './two-factor-panel';
 
@@ -42,6 +45,7 @@ export default function ProfileSettingsPage() {
   const t = useTranslations('settings.profile');
   const tCommon = useTranslations('common');
   const me = useMe();
+  const queryClient = useQueryClient();
   // `?tab=2fa` (o cualquier otra pestaña) abre directamente esa pestaña.
   const [tab, setTab] = useState('profile');
   useEffect(() => {
@@ -99,10 +103,15 @@ export default function ProfileSettingsPage() {
             fetcher={apiFetch}
             basePath="/me/push"
             scopeNote="Elige abajo qué avisos quieres. Solo te llegan los de tus locales."
-            onSubscribedChange={(on) => rememberStaffPush(on ? (me.data?.user.id ?? null) : null)}
+            onSubscribedChange={(on) => {
+              rememberStaffPush(on ? (me.data?.user.id ?? null) : null);
+              void queryClient.invalidateQueries({ queryKey: PUSH_DEVICES_KEY });
+            }}
           />
+          <PushDevicesCard />
           <MyTelegramCard />
           <NoticePrefsCard />
+          <NoticeDeliveryCard />
           <EmailNoticesForm />
           <DailySummaryCard />
         </TabsContent>

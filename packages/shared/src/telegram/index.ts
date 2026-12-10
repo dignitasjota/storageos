@@ -45,6 +45,8 @@ export interface MyTelegramDto {
   /** El negocio lo tiene en su plan, encendido, y la plataforma tiene bot. */
   available: boolean;
   linked: boolean;
+  /** El chat conectado (su nombre en Telegram) y desde cuándo. */
+  chat?: { name: string; linkedAt: string };
 }
 
 /** Enlace de un solo uso que abre el bot (caduca en 15 minutos). */

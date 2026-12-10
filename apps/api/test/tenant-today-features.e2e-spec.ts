@@ -175,7 +175,7 @@ describe('Mejoras de «Hoy» del panel del tenant (e2e)', () => {
       .set(auth)
       .send({ hour: 10, push: true })
       .expect(200);
-    expect(saved.body).toEqual({ hour: 10, facilityIds: [], push: true });
+    expect(saved.body).toEqual({ hour: 10, facilityIds: [], push: true, telegram: false });
     const read = await http().get('/dashboard/me/daily-summary').set(auth).expect(200);
     expect(read.body.hour).toBe(10);
     await http().put('/dashboard/me/daily-summary').set(auth).send({ hour: 2 }).expect(400);

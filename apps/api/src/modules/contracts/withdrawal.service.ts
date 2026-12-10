@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
   NON_CASH_PAYMENT_METHODS,
   withdrawalKeptCents,
@@ -20,6 +21,7 @@ import { formatDateLong, formatEur, todayInTimezone } from '../../common/format'
 import { toCents } from '../../common/money';
 import { isPendingPreOpening } from '../../common/pre-opening';
 import { AuditService } from '../auth/audit.service';
+import { DOMAIN_EVENTS, type StaffNoticePayload } from '../automations/domain-events';
 import { InvoicesService } from '../billing/invoices.service';
 import { CommunicationsService } from '../communications/communications.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -72,6 +74,7 @@ export class WithdrawalService {
     private readonly refunds: ContractRefundsService,
     private readonly communications: CommunicationsService,
     private readonly audit: AuditService,
+    private readonly events: EventEmitter2,
   ) {}
 
   async preview(
@@ -199,21 +202,21 @@ export class WithdrawalService {
         : null,
       review.length ? `Revisar: ${review.join(', ')}.` : null,
     ].filter(Boolean);
-    await this.admin.notification
-      .create({
-        data: {
-          tenantId: args.tenantId,
-          facilityId: contract.unit.facilityId,
-          type: 'contract.withdrawn',
-          title: `Desistimiento — ${contract.contractNumber}`,
-          body: [
-            `${by === 'customer' ? 'El inquilino ha desistido desde su área de clientes' : 'Desistimiento registrado'} (${why.toLowerCase()}).`,
-            ...parts,
-            'Plazo para devolverlo: 14 días.',
-          ].join(' '),
-          link: `/contracts/${args.contractId}`,
-        },
-      })
+    // Por `NotificationsService`: hay que devolver dinero con plazo, así que
+    // llega también al móvil.
+    await this.events
+      .emitAsync(DOMAIN_EVENTS.staff_notice, {
+        tenantId: args.tenantId,
+        facilityId: contract.unit.facilityId,
+        type: 'contract.withdrawn',
+        title: `Desistimiento — ${contract.contractNumber}`,
+        body: [
+          `${by === 'customer' ? 'El inquilino ha desistido desde su área de clientes' : 'Desistimiento registrado'} (${why.toLowerCase()}).`,
+          ...parts,
+          'Plazo para devolverlo: 14 días.',
+        ].join(' '),
+        link: `/contracts/${args.contractId}`,
+      } satisfies StaffNoticePayload)
       .catch(() => undefined);
     await this.admin.contractEvent.create({
       data: {

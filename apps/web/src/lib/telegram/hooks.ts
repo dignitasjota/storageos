@@ -51,6 +51,12 @@ export function useMyTelegramLink() {
   });
 }
 
+export function useTestMyTelegram() {
+  return useMutation({
+    mutationFn: () => apiFetch<void>('/me/telegram/test', { method: 'POST' }),
+  });
+}
+
 export function useUnlinkMyTelegram() {
   const queryClient = useQueryClient();
   return useMutation({

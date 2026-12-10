@@ -96,9 +96,10 @@ describe('Avisos por Telegram (e2e)', () => {
       .send({ message: { text: '/stop', chat: { id: 1, type: 'private' } } })
       .expect(403);
     await botMessage(`/start ${tokenOf(mine.body.url)}`, { id: 111, type: 'private' });
-    expect((await http().get('/me/telegram').set(auth)).body).toEqual({
+    expect((await http().get('/me/telegram').set(auth)).body).toMatchObject({
       available: true,
       linked: true,
+      chat: { name: 'Ana' },
     });
 
     // El código vale una sola vez.
