@@ -98,8 +98,10 @@ export function ArticleMarkdown({
               <a
                 href={href}
                 className="font-medium text-primary underline underline-offset-2"
-                target="_blank"
-                rel="noopener noreferrer"
+                // Un ancla de la propia entrada, un correo o un teléfono no abren pestaña.
+                {...(href && /^(#|mailto:|tel:)/i.test(href)
+                  ? {}
+                  : { target: '_blank', rel: 'noopener noreferrer' })}
               >
                 {children}
               </a>

@@ -10,7 +10,7 @@ import {
   signupBlock,
   widgetBlock,
   type BlogCtaBlock,
-  type PlatformBlogPostDto,
+  type PlatformBlogPostListItemDto,
 } from '@storageos/shared';
 import { Megaphone, Puzzle } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -87,7 +87,7 @@ function usePlatformTargets(currentPostId: string | undefined): BlogTargetGroup[
     if (others.length > 0) {
       groups.push({
         label: 'Entradas del blog',
-        options: others.map((p: PlatformBlogPostDto) => ({
+        options: others.map((p: PlatformBlogPostListItemDto) => ({
           value: `/blog/${p.slug}`,
           label: p.isPublished ? p.title : `${p.title} (borrador)`,
         })),

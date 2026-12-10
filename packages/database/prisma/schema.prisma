@@ -9463,6 +9463,8 @@ model PlatformContactMessage {
   utmMedium    String?   @map("utm_medium")
   utmCampaign  String?   @map("utm_campaign")
   landingPath  String?   @map("landing_path")
+  /// Marcó «quiero recibir novedades y ofertas» en el formulario.
+  marketingConsentAt DateTime? @map("marketing_consent_at") @db.Timestamptz(6)
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   assignedTo SuperAdmin? @relation("ContactMessageAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
@@ -9936,6 +9938,9 @@ model PlatformBlogPost {
   publishAt       DateTime? @map("publish_at") @db.Timestamptz(6)
   /// Índice «En este artículo» al principio (si la entrada tiene 3 subtítulos o más).
   showToc         Boolean   @default(true) @map("show_toc")
+  /// Último cambio de lo que se lee (título, entradilla, texto o portada): es la
+  /// fecha «Actualizada el». `updatedAt` cambia con cualquier guardado.
+  contentUpdatedAt DateTime? @map("content_updated_at") @db.Timestamptz(6)
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   slugRedirects   PlatformBlogSlugRedirect[]

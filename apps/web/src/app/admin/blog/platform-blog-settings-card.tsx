@@ -53,6 +53,13 @@ export function PlatformBlogSettingsCard({ canEdit }: { canEdit: boolean }) {
       <CardContent>
         {settings.isLoading ? (
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
+        ) : !settings.data ? (
+          <div className="space-y-2 text-sm">
+            <p className="text-muted-foreground">No se han podido cargar los ajustes del blog.</p>
+            <Button variant="outline" size="sm" onClick={() => void settings.refetch()}>
+              Reintentar
+            </Button>
+          </div>
         ) : (
           <fieldset disabled={!canEdit} className="space-y-4">
             <BlogCtaSettingsFields

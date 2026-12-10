@@ -2,6 +2,7 @@ import {
   DEFAULT_PLATFORM_BLOG_SETTINGS,
   blogCategorySlug,
   blogFaqItems,
+  blogPlainText,
   blogUpdatedDate,
 } from '@storageos/shared';
 import Image from 'next/image';
@@ -43,6 +44,15 @@ async function previewToken(searchParams: SearchParams): Promise<string | undefi
   const v = (await searchParams).preview;
   const token = Array.isArray(v) ? v[0] : v;
   return token?.trim() || undefined;
+}
+
+/** La respuesta sin la sintaxis de Markdown, para los datos estructurados. */
+function faqAnswerText(answer: string): string {
+  return answer
+    .split('\n')
+    .map((l) => blogPlainText(l.trimStart().replace(/^([-*+]|\d+\.|>|#{1,6})\s+/, '')))
+    .filter(Boolean)
+    .join(' ');
 }
 
 export async function generateMetadata({
@@ -214,7 +224,7 @@ function PostView({
                     mainEntity: faqs.map((f) => ({
                       '@type': 'Question',
                       name: f.question,
-                      acceptedAnswer: { '@type': 'Answer', text: f.answer },
+                      acceptedAnswer: { '@type': 'Answer', text: faqAnswerText(f.answer) },
                     })),
                   },
                 ]

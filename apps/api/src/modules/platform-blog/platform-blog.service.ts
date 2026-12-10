@@ -1,4 +1,10 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   blogCampaign,
@@ -26,6 +32,7 @@ import type { PlatformBlogPost, Prisma } from '@storageos/database';
 import type {
   CreatePlatformBlogPostInput,
   PlatformBlogPostDto,
+  PlatformBlogPostListItemDto,
   PlatformBlogPreviewDto,
   PlatformBlogSettings,
   PlatformBlogStatsDto,
@@ -65,6 +72,20 @@ const COVER_OWNER = 'platform';
 const BLOG_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 const BLOG_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 
+/** Margen para el reloj del navegador al fijar una fecha de publicación. */
+const CLOCK_SKEW_MS = 5 * 60_000;
+
+/** Clics que cuenta una misma conexión en una entrada por hora (que no se inflen). */
+const CTA_CLICKS_PER_HOUR = 5;
+const CTA_SEEN_MAX = 5_000;
+
+/** Último cambio de lo que se lee; sin cambios desde que salió, la fecha de publicación. */
+function contentDate(row: PlatformBlogPost): Date {
+  const published = row.publishedAt ?? row.createdAt;
+  const changed = row.contentUpdatedAt;
+  return changed && changed > published ? changed : published;
+}
+
 /** El blog de trasteros.pro lee su sintaxis (rutas de la web, planes, alta…). */
 const PLATFORM = { site: 'platform' } as const;
 
@@ -97,6 +118,10 @@ function platformCouponSummary(c: {
 @Injectable()
 export class PlatformBlogService {
   private readonly logger = new Logger(PlatformBlogService.name);
+  /** Minutos de lectura ya calculados: el listado no vuelve a analizar cada texto. */
+  private readonly minutes = new Map<string, { stamp: number; value: number }>();
+  /** Clics recientes por conexión y entrada (en memoria, sin guardar la IP). */
+  private readonly recentClicks = new Map<string, { until: number; count: number }>();
 
   constructor(
     private readonly admin: PrismaAdminService,
@@ -106,8 +131,9 @@ export class PlatformBlogService {
 
   // ── Panel admin ─────────────────────────────────────────────────────────
 
-  async list(): Promise<PlatformBlogPostDto[]> {
+  async list(): Promise<PlatformBlogPostListItemDto[]> {
     const rows = await this.admin.platformBlogPost.findMany({
+      omit: { contentMarkdown: true },
       orderBy: [
         { isPublished: 'asc' },
         { publishAt: { sort: 'asc', nulls: 'last' } },
@@ -115,7 +141,7 @@ export class PlatformBlogService {
         { createdAt: 'desc' },
       ],
     });
-    return rows.map((r) => this.toDto(r));
+    return rows.map((r) => this.toListItem(r));
   }
 
   async get(id: string): Promise<PlatformBlogPostDto> {
@@ -128,8 +154,9 @@ export class PlatformBlogService {
     const publishAt = input.publishAt ? scheduledDate(input.publishAt) : null;
     const publish = !publishAt && input.isPublished === true;
     const row = await this.admin.$transaction(async (tx) => {
-      // Una entrada nueva que toma una dirección antigua deja de redirigir a otra.
-      await tx.platformBlogSlugRedirect.deleteMany({ where: { oldSlug: slug } });
+      // Una entrada nueva que toma una dirección antigua deja de redirigir a otra,
+      // pero solo cuando se publica: un borrador dejaría esa dirección en un 404.
+      if (publish) await tx.platformBlogSlugRedirect.deleteMany({ where: { oldSlug: slug } });
       return tx.platformBlogPost.create({
         data: {
           slug,
@@ -153,6 +180,8 @@ export class PlatformBlogService {
 
   async update(id: string, input: UpdatePlatformBlogPostInput): Promise<PlatformBlogPostDto> {
     const existing = await this.findOrThrow(id);
+    if (input.expectedUpdatedAt)
+      this.assertSameVersion(existing.updatedAt, input.expectedUpdatedAt);
     const data: Prisma.PlatformBlogPostUpdateInput = {};
     const willBePublished = input.isPublished ?? existing.isPublished;
     if (input.publishAt) {
@@ -163,6 +192,8 @@ export class PlatformBlogService {
         });
       }
       data.publishAt = scheduledDate(input.publishAt);
+      // Reprogramada: saldrá con la fecha programada, no con la de la vez anterior.
+      data.publishedAt = null;
     } else if (input.publishAt === null || input.isPublished === true) {
       // Cancelar la programación, o publicar ya (deja de estar programada).
       data.publishAt = null;
@@ -189,16 +220,50 @@ export class PlatformBlogService {
       // despublicar y volver a publicar (es la que ven el lector y Google).
       if (input.isPublished && !existing.publishedAt) data.publishedAt = new Date();
     }
+    if (input.publishedAt && willBePublished) {
+      const at = new Date(input.publishedAt);
+      if (at.getTime() > Date.now() + CLOCK_SKEW_MS) {
+        throw new BadRequestException({
+          code: 'published_at_in_future',
+          message: 'La fecha de publicación no puede ser futura. Para eso, prográmala.',
+        });
+      }
+      data.publishedAt = at;
+    }
+    const readable =
+      (input.title !== undefined && data.title !== existing.title) ||
+      (input.excerpt !== undefined && data.excerpt !== existing.excerpt) ||
+      (input.contentMarkdown !== undefined && data.contentMarkdown !== existing.contentMarkdown);
+    if (readable) data.contentUpdatedAt = new Date();
     const row = await this.admin.$transaction(async (tx) => {
+      if (input.expectedUpdatedAt) {
+        // Con la fila bloqueada: entre la lectura de arriba y aquí pudo guardar otro.
+        const [locked] = await tx.$queryRaw<{ updated_at: Date }[]>`
+          SELECT updated_at FROM platform_blog_posts WHERE id = ${id}::uuid FOR UPDATE`;
+        if (locked) this.assertSameVersion(locked.updated_at, input.expectedUpdatedAt);
+      }
       const updated = await tx.platformBlogPost.update({ where: { id }, data });
       if (updated.slug !== existing.slug) {
-        // La dirección que se deja sigue llevando a la entrada (308), y la nueva
-        // deja de redirigir a otra si era la antigua de alguna.
-        await tx.platformBlogSlugRedirect.upsert({
-          where: { oldSlug: existing.slug },
-          create: { oldSlug: existing.slug, targetId: id },
-          update: { targetId: id },
+        // La dirección que se deja sigue llevando a la entrada (308). Un borrador
+        // que nunca se publicó no le quita la redirección a la entrada que la tenía.
+        if (existing.publishedAt) {
+          await tx.platformBlogSlugRedirect.upsert({
+            where: { oldSlug: existing.slug },
+            create: { oldSlug: existing.slug, targetId: id },
+            update: { targetId: id },
+          });
+        } else {
+          await tx.platformBlogSlugRedirect.createMany({
+            data: [{ oldSlug: existing.slug, targetId: id }],
+            skipDuplicates: true,
+          });
+        }
+        await tx.platformBlogSlugRedirect.deleteMany({
+          where: { oldSlug: updated.slug, targetId: id },
         });
+      }
+      // Publicada: su dirección ya no redirige a otra entrada.
+      if (updated.isPublished) {
         await tx.platformBlogSlugRedirect.deleteMany({ where: { oldSlug: updated.slug } });
       }
       return updated;
@@ -304,15 +369,20 @@ export class PlatformBlogService {
           message: 'La imagen no es de esta entrada',
         });
       }
-      await this.files.assertObjectMimeType('public', coverImageKey, [
-        'image/png',
-        'image/jpeg',
-        'image/webp',
-      ]);
+      await this.files.assertObjectMimeType(
+        'public',
+        coverImageKey,
+        BLOG_IMAGE_TYPES,
+        BLOG_IMAGE_MAX_BYTES,
+        { mustExist: true },
+      );
     }
     const row = await this.admin.platformBlogPost.update({
       where: { id },
-      data: { coverImageKey },
+      data: {
+        coverImageKey,
+        ...(coverImageKey !== existing.coverImageKey ? { contentUpdatedAt: new Date() } : {}),
+      },
     });
     if (existing.coverImageKey && existing.coverImageKey !== coverImageKey) {
       await this.files
@@ -379,7 +449,8 @@ export class PlatformBlogService {
    * Clic en una llamada a la acción de una entrada publicada: solo suma uno al
    * día (sin datos de quien hace clic). Una entrada que no existe no cuenta.
    */
-  async recordCtaClick(slug: string): Promise<void> {
+  async recordCtaClick(slug: string, from: string | null = null): Promise<void> {
+    if (from && !this.countsClick(`${from}|${slug}`)) return;
     const post = await this.admin.platformBlogPost.findFirst({
       where: { slug, isPublished: true },
       select: { id: true },
@@ -532,6 +603,35 @@ export class PlatformBlogService {
 
   // ── Interno ─────────────────────────────────────────────────────────────
 
+  private assertSameVersion(current: Date, expected: string): void {
+    if (current.getTime() === new Date(expected).getTime()) return;
+    throw new ConflictException({
+      code: 'blog_post_changed',
+      message: 'La entrada ha cambiado desde que la abriste.',
+    });
+  }
+
+  private countsClick(key: string): boolean {
+    const now = Date.now();
+    const seen = this.recentClicks.get(key);
+    if (seen && seen.until > now) {
+      seen.count += 1;
+      return seen.count <= CTA_CLICKS_PER_HOUR;
+    }
+    if (this.recentClicks.size >= CTA_SEEN_MAX) this.recentClicks.clear();
+    this.recentClicks.set(key, { until: now + 3_600_000, count: 1 });
+    return true;
+  }
+
+  private readingMinutesOf(row: PlatformBlogPost): number {
+    const stamp = row.updatedAt.getTime();
+    const cached = this.minutes.get(row.id);
+    if (cached?.stamp === stamp) return cached.value;
+    const value = blogReadingMinutes(row.contentMarkdown, PLATFORM);
+    this.minutes.set(row.id, { stamp, value });
+    return value;
+  }
+
   private async findOrThrow(id: string): Promise<PlatformBlogPost> {
     const row = await this.admin.platformBlogPost.findUnique({ where: { id } });
     if (!row) throw new NotFoundException({ code: 'post_not_found', message: 'No existe' });
@@ -552,17 +652,20 @@ export class PlatformBlogService {
     throw new BadRequestException({ code: 'slug_taken', message: 'Elige otra dirección' });
   }
 
-  private coverUrl(row: PlatformBlogPost): string | null {
+  private coverUrl(row: Pick<PlatformBlogPost, 'coverImageKey'>): string | null {
     return row.coverImageKey ? this.files.buildPublicUrl('public', row.coverImageKey) : null;
   }
 
   private toDto(row: PlatformBlogPost): PlatformBlogPostDto {
+    return { ...this.toListItem(row), contentMarkdown: row.contentMarkdown };
+  }
+
+  private toListItem(row: Omit<PlatformBlogPost, 'contentMarkdown'>): PlatformBlogPostListItemDto {
     return {
       id: row.id,
       slug: row.slug,
       title: row.title,
       excerpt: row.excerpt,
-      contentMarkdown: row.contentMarkdown,
       coverImageUrl: this.coverUrl(row),
       coverImageAlt: row.coverImageAlt,
       seoTitle: row.seoTitle,
@@ -589,9 +692,9 @@ export class PlatformBlogService {
       categories: row.categories,
       // En la vista previa de un borrador, la fecha programada o la de hoy.
       publishedAt: (row.publishedAt ?? row.publishAt ?? row.createdAt).toISOString(),
-      updatedAt: row.updatedAt.toISOString(),
+      updatedAt: contentDate(row).toISOString(),
       // Lo que se lee: sin la sintaxis de los bloques (llamadas a la acción, vídeos…).
-      readingMinutes: blogReadingMinutes(row.contentMarkdown, PLATFORM),
+      readingMinutes: this.readingMinutesOf(row),
     };
   }
 }

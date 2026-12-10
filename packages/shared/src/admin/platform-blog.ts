@@ -35,6 +35,9 @@ export interface PlatformBlogPostDto {
   updatedAt: string;
 }
 
+/** Entrada en la lista del panel: sin el texto (se pide al abrirla). */
+export type PlatformBlogPostListItemDto = Omit<PlatformBlogPostDto, 'contentMarkdown'>;
+
 /** Enlace temporal para ver un borrador como lo vería el lector (sin publicarlo). */
 export interface PlatformBlogPreviewDto {
   url: string;
@@ -112,10 +115,20 @@ export const CreatePlatformBlogPostSchema = z.object({
 });
 export type CreatePlatformBlogPostInput = z.infer<typeof CreatePlatformBlogPostSchema>;
 
-export const UpdatePlatformBlogPostSchema = CreatePlatformBlogPostSchema.partial().refine(
-  (v) => Object.values(v).some((field) => field !== undefined),
-  { message: 'Debes enviar al menos un campo' },
-);
+export const UpdatePlatformBlogPostSchema = CreatePlatformBlogPostSchema.partial()
+  .extend({
+    /** Corregir la fecha de publicación que ven el lector y Google (nunca futura). */
+    publishedAt: z.string().datetime({ offset: true }).optional(),
+    /**
+     * `updatedAt` de la versión que se estaba editando: si ya no es la guardada
+     * (otra pestaña, publicación programada) no se pisa (409 `blog_post_changed`).
+     */
+    expectedUpdatedAt: z.string().datetime({ offset: true }).optional(),
+  })
+  .refine(
+    ({ expectedUpdatedAt: _version, ...v }) => Object.values(v).some((f) => f !== undefined),
+    { message: 'Debes enviar al menos un campo' },
+  );
 export type UpdatePlatformBlogPostInput = z.infer<typeof UpdatePlatformBlogPostSchema>;
 
 export const RequestPlatformBlogCoverSchema = z.object({

@@ -183,6 +183,7 @@ export class PlatformContactService {
       data: {
         name: input.name,
         email: input.email,
+        marketingConsentAt: input.acceptsMarketing ? new Date() : null,
         phone,
         company: clean(input.company, asked(settings.contactShowCompany)),
         units: clean(input.units, asked(settings.contactShowUnits)),

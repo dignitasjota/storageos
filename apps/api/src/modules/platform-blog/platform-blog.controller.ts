@@ -11,6 +11,7 @@ import {
   Post,
   Put,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
@@ -22,9 +23,11 @@ import {
   RequestPlatformBlogCoverSchema,
   SetPlatformBlogCoverSchema,
   UpdatePlatformBlogPostSchema,
+  isBotUserAgent,
   type BlogCoverUploadResponseDto,
   type BlogImageDto,
   type PlatformBlogPostDto,
+  type PlatformBlogPostListItemDto,
   type PlatformBlogSettings,
   type PlatformBlogStatsDto,
   type PlatformBlogPreviewDto,
@@ -39,6 +42,8 @@ import { AdminGuard } from '../admin/admin.guard';
 import { RequireSuperadmin } from '../admin/require-superadmin.decorator';
 
 import { PlatformBlogService } from './platform-blog.service';
+
+import type { Request } from 'express';
 
 class CreatePostDto extends createZodDto(CreatePlatformBlogPostSchema) {}
 class UpdatePostDto extends createZodDto(UpdatePlatformBlogPostSchema) {}
@@ -76,10 +81,12 @@ export class PlatformBlogPublicController {
    */
   @Post(':slug/cta-click')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @Throttle({ default: { limit: 30, ttl: 60_000 } })
-  async ctaClick(@Param('slug') slug: string): Promise<void> {
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async ctaClick(@Param('slug') slug: string, @Req() req: Request): Promise<void> {
     if (!/^[a-z0-9][a-z0-9-]{0,119}$/.test(slug)) return;
-    await this.service.recordCtaClick(slug);
+    const agent = req.headers['user-agent'];
+    if (agent && isBotUserAgent(agent)) return;
+    await this.service.recordCtaClick(slug, req.ip ?? null);
   }
 
   /** Dirección actual de una dirección antigua (308 en la web). 404 si no hay. */
@@ -97,7 +104,7 @@ export class PlatformBlogAdminController {
   constructor(private readonly service: PlatformBlogService) {}
 
   @Get()
-  list(): Promise<PlatformBlogPostDto[]> {
+  list(): Promise<PlatformBlogPostListItemDto[]> {
     return this.service.list();
   }
 
