@@ -1,12 +1,13 @@
 'use client';
 
-import { Loader2, RotateCcw } from 'lucide-react';
+import { Loader2, RotateCcw, Send } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import type { LifecycleEmailPreviewDto, LifecycleEmailTemplateDto } from '@storageos/shared';
 
 import { AdminError } from '@/components/admin/admin-error';
+import { LifecycleMapCard } from '@/components/admin/comms/lifecycle-map-card';
 import { LifecycleSettingsCard } from '@/components/admin/comms/lifecycle-settings-card';
 import { useConfirm } from '@/components/confirm-provider';
 import { Badge } from '@/components/ui/badge';
@@ -18,8 +19,12 @@ import { Textarea } from '@/components/ui/textarea';
 import {
   useLifecyclePreview,
   useLifecycleTemplates,
+  useLifecycleTestSend,
+  useLifecycleVersions,
+  useRestoreLifecycleVersion,
   useSaveLifecycleTemplate,
 } from '@/lib/admin/comms-hooks';
+import { useAdminTenants } from '@/lib/admin/hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
 import { formatDateTime } from '@/lib/format';
@@ -60,6 +65,7 @@ export default function AdminEmailTemplatesPage() {
         </p>
       </div>
       <LifecycleSettingsCard />
+      <LifecycleMapCard onEdit={(code) => void pick(code)} />
       {templates.isError ? (
         <AdminError
           message="No se pudieron cargar los textos."
@@ -116,6 +122,13 @@ function TemplateEditor({
   const [body, setBody] = useState(template.body);
   const [preview, setPreview] = useState<LifecycleEmailPreviewDto | null>(null);
   const [previewError, setPreviewError] = useState(false);
+  const [tenantSearch, setTenantSearch] = useState('');
+  const [tenantId, setTenantId] = useState('');
+  const tenants = useAdminTenants(
+    tenantSearch.trim().length >= 2 ? { search: tenantSearch.trim() } : undefined,
+  );
+  const tenantOptions = tenants.data?.pages.flatMap((p) => p.items).slice(0, 15) ?? [];
+  const testSend = useLifecycleTestSend();
   const subjectRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   // Qué campo tuvo el cursor al pulsar una variable.
@@ -132,7 +145,7 @@ function TemplateEditor({
     let cancelled = false;
     const timer = setTimeout(() => {
       runPreview(
-        { code: template.code, input: { subject, body } },
+        { code: template.code, input: { subject, body, ...(tenantId ? { tenantId } : {}) } },
         {
           onSuccess: (data) => {
             if (cancelled) return;
@@ -149,7 +162,7 @@ function TemplateEditor({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [template.code, subject, body, runPreview]);
+  }, [template.code, subject, body, tenantId, runPreview]);
 
   function insertVariable(key: string) {
     const field = lastField.current;
@@ -196,6 +209,19 @@ function TemplateEditor({
   }
 
   const unknown = preview?.unknownVariables ?? [];
+  const broken = preview?.brokenLinks ?? [];
+
+  async function onTest() {
+    try {
+      const res = await testSend.mutateAsync({
+        code: template.code,
+        input: { subject, body, ...(tenantId ? { tenantId } : {}) },
+      });
+      toast.success(`Prueba enviada a ${res.to}.`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo enviar la prueba.');
+    }
+  }
 
   return (
     <div className="grid gap-4 xl:grid-cols-2">
@@ -273,7 +299,23 @@ function TemplateEditor({
               las llaves. Usa solo las variables de la lista.
             </p>
           )}
+          {broken.length > 0 && (
+            <p
+              role="alert"
+              className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"
+            >
+              Estos enlaces no funcionarían: {broken.map((b) => b || '(vacío)').join(', ')}. Deben
+              empezar por https:// (o ser una variable como {'{enlace_pago}'}).
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              disabled={testSend.isPending || unknown.length > 0}
+              onClick={() => void onTest()}
+            >
+              <Send className="mr-1.5 size-4" /> Enviarme una prueba
+            </Button>
             {template.custom && (
               <Button
                 variant="outline"
@@ -284,7 +326,9 @@ function TemplateEditor({
               </Button>
             )}
             <Button
-              disabled={!dirty || !canEdit || save.isPending || unknown.length > 0}
+              disabled={
+                !dirty || !canEdit || save.isPending || unknown.length > 0 || broken.length > 0
+              }
               onClick={() => void onSave()}
             >
               Guardar
@@ -293,7 +337,32 @@ function TemplateEditor({
         </CardContent>
       </Card>
       <div className="space-y-2">
-        <Label>Vista previa (tal como saldría, con un tenant de ejemplo)</Label>
+        <Label>
+          Vista previa (tal como saldría, con{' '}
+          {preview?.tenantName ? `los datos de ${preview.tenantName}` : 'un tenant de ejemplo'})
+        </Label>
+        <div className="flex flex-wrap gap-2">
+          <Input
+            aria-label="Buscar un tenant para la vista previa"
+            placeholder="Buscar un tenant real…"
+            value={tenantSearch}
+            onChange={(e) => setTenantSearch(e.target.value)}
+            className="max-w-[220px]"
+          />
+          <select
+            aria-label="Tenant de la vista previa"
+            value={tenantId}
+            onChange={(e) => setTenantId(e.target.value)}
+            className="h-9 max-w-[260px] rounded-md border bg-background px-2 text-sm"
+          >
+            <option value="">Datos de ejemplo</option>
+            {tenantOptions.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+        </div>
         {previewError ? (
           <p className="text-sm text-muted-foreground">No se pudo calcular la vista previa.</p>
         ) : (
@@ -310,7 +379,66 @@ function TemplateEditor({
             />
           </div>
         )}
+        <VersionHistory code={template.code} canEdit={canEdit} />
       </div>
+    </div>
+  );
+}
+
+function VersionHistory({ code, canEdit }: { code: string; canEdit: boolean }) {
+  const versions = useLifecycleVersions(code);
+  const restore = useRestoreLifecycleVersion();
+  const confirm = useConfirm();
+  const list = versions.data ?? [];
+  if (versions.isError)
+    return <p className="text-xs text-muted-foreground">No se pudo cargar el historial.</p>;
+  if (list.length === 0) return null;
+
+  async function onRestore(id: string) {
+    if (
+      !(await confirm({
+        title: '¿Restaurar esta versión?',
+        description: 'El texto actual pasa al historial y esta versión vuelve a ser la que sale.',
+        confirmLabel: 'Restaurar',
+      }))
+    ) {
+      return;
+    }
+    try {
+      await restore.mutateAsync({ code, versionId: id });
+      toast.success('Versión restaurada.');
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo restaurar.');
+    }
+  }
+
+  return (
+    <div className="space-y-1">
+      <Label>Versiones anteriores</Label>
+      <ul className="divide-y rounded-md border text-sm">
+        {list.map((v) => (
+          <li key={v.id} className="flex items-center justify-between gap-2 px-3 py-2">
+            <span className="min-w-0">
+              <span className="block truncate">{v.subject}</span>
+              <span className="text-xs text-muted-foreground">
+                {formatDateTime(v.replacedAt)}
+                {v.adminName ? ` · ${v.adminName}` : ''}
+                {v.reason === 'reset' ? ' · antes de volver al de serie' : ''}
+              </span>
+            </span>
+            {canEdit && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={restore.isPending}
+                onClick={() => void onRestore(v.id)}
+              >
+                Restaurar
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

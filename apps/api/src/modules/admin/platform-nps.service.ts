@@ -4,6 +4,10 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  NPS_CONTINUOUS_EVERY_MONTHS,
+  NPS_CONTINUOUS_FIRST_DAYS,
+  NPS_LOW_SCORE_MAX,
+  npsOneClickRow,
   npsScore,
   renderAdminEmail,
   type AnnouncementPreviewDto,
@@ -13,9 +17,12 @@ import {
   type NpsSurveyDto,
   type PublicNpsSurveyDto,
   type SubmitNpsResponseInput,
+  type TenantFollowupDto,
+  type UpdateNpsSurveySettingsInput,
 } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
+import { todayInTimezone } from '../../common/format';
 import { platformNewsOptOutsFor } from '../../common/marketing/platform-news-opt-out';
 import {
   platformUnsubscribeFooter,
@@ -26,12 +33,15 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
 
 import { AdminSegmentService } from './admin-segment.service';
+import { AdminTenantFollowupsService } from './admin-tenant-followups.service';
 
 import type { Env } from '../../config/env.schema';
 import type { Prisma } from '@storageos/database';
 
 type SurveyRow = Prisma.PlatformNpsSurveyGetPayload<{
-  include: { responses: { select: { score: true; respondedAt: true; queuedAt: true } } };
+  include: {
+    responses: { select: { score: true; respondedAt: true; queuedAt: true; remindedAt: true } };
+  };
 }>;
 
 /**
@@ -49,6 +59,7 @@ export class PlatformNpsService {
   constructor(
     private readonly admin: PrismaAdminService,
     private readonly segments: AdminSegmentService,
+    private readonly followups: AdminTenantFollowupsService,
     @InjectQueue(QUEUE_EMAIL) private readonly emailQueue: Queue,
     config: ConfigService<Env, true>,
   ) {
@@ -110,7 +121,9 @@ export class PlatformNpsService {
   async list(): Promise<NpsSurveyDto[]> {
     const rows = await this.admin.platformNpsSurvey.findMany({
       orderBy: { createdAt: 'desc' },
-      include: { responses: { select: { score: true, respondedAt: true, queuedAt: true } } },
+      include: {
+        responses: { select: { score: true, respondedAt: true, queuedAt: true, remindedAt: true } },
+      },
     });
     return rows.map((r) => this.toDto(r));
   }
@@ -132,6 +145,8 @@ export class PlatformNpsService {
         score: a.score ?? 0,
         comment: a.comment,
         respondedAt: a.respondedAt!.toISOString(),
+        followupId: a.followupId,
+        round: a.round,
       })),
     };
   }
@@ -142,9 +157,12 @@ export class PlatformNpsService {
         name: input.name,
         question: input.question,
         segment: input.segment as unknown as Prisma.InputJsonValue,
+        reminderDays: input.reminderDays ?? null,
         createdById: superAdminId,
       },
-      include: { responses: { select: { score: true, respondedAt: true, queuedAt: true } } },
+      include: {
+        responses: { select: { score: true, respondedAt: true, queuedAt: true, remindedAt: true } },
+      },
     });
     return this.toDto(row);
   }
@@ -228,42 +246,10 @@ export class PlatformNpsService {
       });
     }
     const skippedIds = new Set(skipped.map((r) => r.id));
-    const question = survey.question
-      .replace(/\*\*/g, '')
-      .replace(/(^|\s)_|_(?=\s|$)/g, '$1')
-      .replace(/\[/g, '(')
-      .replace(/\]/g, ')');
+    const question = this.plainQuestion(survey.question);
     const jobs = rows
       .filter((r) => !skippedIds.has(r.id))
-      .map((r) => {
-        const url = `${this.webBaseUrl}/nps/${this.token(r.id)}`;
-        const name = r.user?.fullName?.trim().split(/\s+/)[0];
-        const body = [
-          `Hola${name ? `, ${name}` : ''}:`,
-          '',
-          question,
-          '',
-          'Te llevará un minuto y nos ayuda mucho a mejorar TrasterOS:',
-          '',
-          `[[boton: Contestar la encuesta | ${url}]]`,
-          '',
-          'Gracias,',
-          'El equipo de TrasterOS',
-        ].join('\n');
-        const unsub = this.unsubscribeFooter(r.userId!);
-        return {
-          name: JOB_EMAIL_SEND,
-          data: {
-            to: r.email,
-            kind: 'nps_survey',
-            aboutTenantId: r.tenantId,
-            subject: '¿Qué tal te va con TrasterOS?',
-            ...renderAdminEmail(body, unsub),
-            headers: unsub.headers,
-          },
-          opts: { jobId: `nps-${r.id}` },
-        };
-      });
+      .map((r) => this.emailJob(r, question, 'first'));
     if (jobs.length > 0) {
       await this.emailQueue.addBulk(jobs);
       await this.admin.platformNpsResponse.updateMany({
@@ -271,6 +257,260 @@ export class PlatformNpsService {
         data: { queuedAt: new Date() },
       });
     }
+  }
+
+  /** La pregunta como texto: no se interpreta como Markdown en el correo. */
+  private plainQuestion(q: string): string {
+    return q
+      .replace(/\*\*/g, '')
+      .replace(/(^|\s)_|_(?=\s|$)/g, '$1')
+      .replace(/\[/g, '(')
+      .replace(/\]/g, ')');
+  }
+
+  /**
+   * El correo de una respuesta: la pregunta, la fila de notas de 0 a 10 (un
+   * clic registra la nota y lleva a la página para el comentario) y el botón.
+   * El recordatorio lleva un trabajo y un asunto propios.
+   */
+  private emailJob(
+    r: {
+      id: string;
+      email: string;
+      tenantId: string;
+      userId: string | null;
+      user: { fullName: string | null } | null;
+    },
+    question: string,
+    kind: 'first' | 'reminder',
+  ) {
+    const url = `${this.webBaseUrl}/nps/${this.token(r.id)}`;
+    const name = r.user?.fullName?.trim().split(/\s+/)[0];
+    const body = [
+      `Hola${name ? `, ${name}` : ''}:`,
+      '',
+      ...(kind === 'reminder'
+        ? ['Hace unos días te preguntamos algo y aún no hemos recibido tu respuesta:', '']
+        : []),
+      question,
+      '',
+      'Pulsa tu nota (0 = nada probable, 10 = muy probable):',
+      '',
+      npsOneClickRow(url),
+      '',
+      'Después podrás añadir un comentario si quieres. Te llevará un minuto y nos ayuda mucho a mejorar TrasterOS:',
+      '',
+      `[[boton: Contestar la encuesta | ${url}]]`,
+      '',
+      'Gracias,',
+      'El equipo de TrasterOS',
+    ].join('\n');
+    const unsub = this.unsubscribeFooter(r.userId!);
+    return {
+      name: JOB_EMAIL_SEND,
+      data: {
+        to: r.email,
+        kind: 'nps_survey',
+        aboutTenantId: r.tenantId,
+        subject:
+          kind === 'reminder'
+            ? 'Recordatorio: ¿qué tal te va con TrasterOS?'
+            : '¿Qué tal te va con TrasterOS?',
+        ...renderAdminEmail(body, unsub),
+        headers: unsub.headers,
+      },
+      opts: { jobId: kind === 'reminder' ? `nps-rem-${r.id}` : `nps-${r.id}` },
+    };
+  }
+
+  /** Recordatorio y encuesta continua de una encuesta ya enviada (no cerrada). */
+  async updateSettings(id: string, input: UpdateNpsSurveySettingsInput): Promise<NpsSurveyDto> {
+    const survey = await this.findOrThrow(id);
+    if (survey.status === 'closed') {
+      throw new BadRequestException({
+        code: 'survey_closed',
+        message: 'La encuesta está cerrada: ya no se pueden cambiar sus ajustes.',
+      });
+    }
+    await this.admin.platformNpsSurvey.update({
+      where: { id },
+      data: {
+        ...(input.reminderDays !== undefined ? { reminderDays: input.reminderDays } : {}),
+        ...(input.continuous !== undefined ? { continuous: input.continuous } : {}),
+      },
+    });
+    return this.toDto(await this.findOrThrow(id));
+  }
+
+  /**
+   * Recordatorio único: a quien no ha respondido pasados `reminderDays` desde
+   * que se le encoló el correo. Respeta bajas, direcciones bloqueadas y a quien
+   * ya no está activo, y no vuelve a recordar a nadie.
+   */
+  async sendReminders(now = new Date()): Promise<number> {
+    const surveys = await this.admin.platformNpsSurvey.findMany({
+      where: { status: 'sent', reminderDays: { not: null } },
+      select: { id: true, question: true, reminderDays: true },
+    });
+    let sent = 0;
+    for (const sv of surveys) {
+      const before = new Date(now.getTime() - (sv.reminderDays ?? 0) * 86_400_000);
+      const rows = await this.admin.platformNpsResponse.findMany({
+        where: {
+          surveyId: sv.id,
+          respondedAt: null,
+          remindedAt: null,
+          queuedAt: { not: null, lte: before },
+          userId: { not: null },
+          tenant: { deletedAt: null, status: { not: 'cancelled' } },
+          user: { isActive: true },
+        },
+        include: { user: { select: { fullName: true } } },
+        take: 500,
+      });
+      if (rows.length === 0) continue;
+      const optOuts = await platformNewsOptOutsFor(
+        this.admin,
+        rows.map((r) => r.email),
+      );
+      const suppressed = await this.admin.emailSuppression.findMany({
+        where: { email: { in: rows.map((r) => r.email) }, tenantId: null, scope: 'all' },
+        select: { email: true },
+      });
+      const blockedEmails = new Set(suppressed.map((x) => x.email));
+      const ok = rows.filter(
+        (r) => !optOuts.has(r.email.toLowerCase()) && !blockedEmails.has(r.email),
+      );
+      // Reserva primero: dos réplicas no recuerdan dos veces.
+      const claimed: typeof ok = [];
+      for (const r of ok) {
+        const res = await this.admin.platformNpsResponse.updateMany({
+          where: { id: r.id, remindedAt: null, respondedAt: null },
+          data: { remindedAt: now },
+        });
+        if (res.count === 1) claimed.push(r);
+      }
+      // Los que no se pueden recordar se marcan para no volver a mirarlos.
+      await this.admin.platformNpsResponse.updateMany({
+        where: { id: { in: rows.filter((r) => !ok.includes(r)).map((r) => r.id) } },
+        data: { remindedAt: now },
+      });
+      if (claimed.length === 0) continue;
+      const question = this.plainQuestion(sv.question);
+      await this.emailQueue.addBulk(claimed.map((r) => this.emailJob(r, question, 'reminder')));
+      sent += claimed.length;
+    }
+    return sent;
+  }
+
+  /**
+   * Encuesta continua: a cada propietario de una cuenta que paga, 30 días tras
+   * el primer pago y después cada 6 meses. No duplica: nadie recibe otra ronda
+   * si ya tiene una respuesta (de cualquier encuesta) creada en los últimos 6
+   * meses ni si su ronda anterior de esta encuesta sigue reciente.
+   */
+  async runContinuous(now = new Date()): Promise<number> {
+    const surveys = await this.admin.platformNpsSurvey.findMany({
+      where: { status: 'sent', continuous: true },
+      select: { id: true, segment: true },
+    });
+    const firstCutoff = new Date(now.getTime() - NPS_CONTINUOUS_FIRST_DAYS * 86_400_000);
+    const everyCutoff = new Date(now);
+    everyCutoff.setUTCMonth(everyCutoff.getUTCMonth() - NPS_CONTINUOUS_EVERY_MONTHS);
+    let created = 0;
+    for (const sv of surveys) {
+      const a = await this.audience(sv.segment as unknown as AnnouncementSegment);
+      if (a.sendable.length === 0) continue;
+      const tenantIds = [...new Set(a.sendable.map((r) => r.tenantId))];
+      const firstPaid = await this.admin.tenantSubscriptionPayment.groupBy({
+        by: ['tenantId'],
+        where: { tenantId: { in: tenantIds }, status: 'paid', amount: { gt: 0 } },
+        _min: { paidAt: true },
+      });
+      const old = new Set(
+        firstPaid
+          .filter((p) => p._min.paidAt && p._min.paidAt <= firstCutoff)
+          .map((p) => p.tenantId),
+      );
+      const candidates = a.sendable.filter((r) => old.has(r.tenantId));
+      if (candidates.length === 0) continue;
+      const userIds = candidates.map((r) => r.userId!);
+      const recent = await this.admin.platformNpsResponse.findMany({
+        where: { userId: { in: userIds }, createdAt: { gt: everyCutoff } },
+        select: { userId: true },
+      });
+      const blockedUsers = new Set(recent.map((x) => x.userId));
+      const last = await this.admin.platformNpsResponse.groupBy({
+        by: ['userId'],
+        where: { surveyId: sv.id, userId: { in: userIds } },
+        _max: { round: true },
+      });
+      const lastRound = new Map(last.map((l) => [l.userId, l._max.round ?? 0]));
+      const data = candidates
+        .filter((r) => !blockedUsers.has(r.userId))
+        .map((r) => ({
+          surveyId: sv.id,
+          tenantId: r.tenantId,
+          userId: r.userId,
+          email: r.email,
+          round: (lastRound.get(r.userId) ?? 0) + 1,
+        }));
+      if (data.length === 0) continue;
+      const res = await this.admin.platformNpsResponse.createMany({ data, skipDuplicates: true });
+      created += res.count;
+      await this.enqueuePending(sv.id);
+    }
+    return created;
+  }
+
+  /** «Crear seguimiento» desde una respuesta baja: queda enlazado a ella. */
+  async createFollowup(responseId: string, superAdminId: string): Promise<TenantFollowupDto> {
+    const resp = await this.admin.platformNpsResponse.findUnique({
+      where: { id: responseId },
+      include: { survey: { select: { name: true } } },
+    });
+    if (!resp || resp.respondedAt == null || resp.score == null) {
+      throw new NotFoundException({
+        code: 'answer_not_found',
+        message: 'Respuesta no encontrada',
+      });
+    }
+    if (resp.score > NPS_LOW_SCORE_MAX) {
+      throw new BadRequestException({
+        code: 'answer_not_low',
+        message: 'Solo se crean seguimientos de notas bajas (0 a 6).',
+      });
+    }
+    if (resp.followupId) {
+      throw new BadRequestException({
+        code: 'followup_exists',
+        message: 'Ya hay un seguimiento creado desde esta respuesta.',
+      });
+    }
+    const due = todayInTimezone('Europe/Madrid');
+    due.setUTCDate(due.getUTCDate() + 2);
+    const created = await this.followups.create({
+      tenantId: resp.tenantId,
+      superAdminId,
+      input: {
+        title: `Contactar: nota ${resp.score} en la encuesta NPS`,
+        note: `Encuesta «${resp.survey.name}»${resp.comment ? ` — ${resp.comment.slice(0, 500)}` : ''}\n${resp.email}`,
+        dueDate: due.toISOString().slice(0, 10),
+      },
+    });
+    // Se enlaza solo si nadie lo hizo antes (doble clic): si no, se retira el sobrante.
+    const linked = await this.admin.platformNpsResponse.updateMany({
+      where: { id: responseId, followupId: null },
+      data: { followupId: created.id },
+    });
+    if (linked.count === 0) {
+      await this.admin.tenantFollowup.delete({ where: { id: created.id } });
+      throw new BadRequestException({
+        code: 'followup_exists',
+        message: 'Ya hay un seguimiento creado desde esta respuesta.',
+      });
+    }
+    return created;
   }
 
   async close(id: string): Promise<NpsSurveyDto> {
@@ -407,7 +647,9 @@ export class PlatformNpsService {
   private async findOrThrow(id: string): Promise<SurveyRow> {
     const row = await this.admin.platformNpsSurvey.findUnique({
       where: { id },
-      include: { responses: { select: { score: true, respondedAt: true, queuedAt: true } } },
+      include: {
+        responses: { select: { score: true, respondedAt: true, queuedAt: true, remindedAt: true } },
+      },
     });
     if (!row) {
       throw new NotFoundException({ code: 'survey_not_found', message: 'Encuesta no encontrada' });
@@ -433,6 +675,9 @@ export class PlatformNpsService {
       passives: scores.filter((s) => s >= 7 && s <= 8).length,
       detractors: scores.filter((s) => s <= 6).length,
       pendingToSend: r.responses.filter((x) => x.queuedAt == null).length,
+      reminderDays: r.reminderDays,
+      reminded: r.responses.filter((x) => x.remindedAt != null).length,
+      continuous: r.continuous,
       createdAt: r.createdAt.toISOString(),
     };
   }

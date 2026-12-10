@@ -66,7 +66,7 @@ describe('Encuestas NPS: arreglos de la revisión (e2e)', () => {
     const job = (await jobs()).find(
       (j) => j.data.to === email.toLowerCase() && String(j.data.text).includes('/nps/'),
     );
-    return /\/nps\/([^\s)]+)/.exec(String(job?.data.text))?.[1] as string;
+    return /\/nps\/([^\s)?]+)/.exec(String(job?.data.text))?.[1] as string;
   };
 
   beforeAll(async () => {

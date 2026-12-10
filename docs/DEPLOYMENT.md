@@ -4962,6 +4962,18 @@ PR de la segunda revisión de «Comunicación» del panel admin (la #1092 usa §
 
 **Qué comprobar tras desplegar**: crear una encuesta de prueba y abrir su enlace `/nps/<token>`; ver la vista previa de un correo automático; abrir `/help` y el «?» en varias pantallas; en `/admin/today` que no hay avisos NPS duplicados.
 
+## 263. Panel admin: mejoras de Correos automáticos, Encuestas NPS y Guías de ayuda
+
+> Va después de los arreglos (§262). Api y worker juntos; las tres migraciones se aplican solas.
+
+- `20270515100000_email_template_versions`: tabla global (REVOKE) con el historial de versiones de las plantillas de correo (restaurar solo superadmin).
+- `20270515110000_nps_mejoras`: `platform_nps_surveys.reminder_days`/`continuous`; `platform_nps_responses.round`/`reminded_at`/`followup_id` (FK a `tenant_followups`, SET NULL); el índice único pasa a (encuesta, usuario, ronda).
+- `20270515120000_help_misses`: tabla global `platform_help_misses` (REVOKE; sin tenant ni usuario) con las búsquedas de guías sin resultado.
+
+**Qué cambia**: Correos automáticos gana el mapa de correos (interruptor, último envío, dónde se edita), «Enviarme una prueba», vista previa con datos de un tenant real, aviso de enlaces rotos al guardar (400 `broken_links`) e historial de versiones. NPS gana «Crear seguimiento» en notas 0-6, recordatorio único (`reminderDays`), encuesta continua opcional (cron `platform-nps.daily`, 10:15 Madrid, API) y respuesta de un clic desde el correo (`?s=N`, la nota se registra con un POST). Guías: «Cobros y facturas» se divide en «Cobros» y «Facturas y fiscalidad», herramienta `search_help` del asistente, tarjeta de búsquedas sin resultado en `/admin/help-topics` y «?» sin guía que lleva a `/help?from=`.
+
+**Qué comprobar tras desplegar**: abrir el mapa en Correos automáticos y mandarse una prueba; abrir una encuesta NPS de prueba y pulsar un número del correo; en `/admin/help-topics` ver la tarjeta de búsquedas sin resultado; preguntar al asistente por una guía. **Con la asesoría**: revisar los textos de las guías que tocan lo legal (desistimiento, requerimiento de 15 días, expedientes de impago).
+
 ## 264. Cada usuario elige sus avisos del móvil
 
 PR 1 de los avisos configurables (la 2 añade Telegram). §263 es la PR de mejoras de Comunicación.

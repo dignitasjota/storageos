@@ -14,6 +14,8 @@ import type {
   AnnouncementTestSendInput,
   AnnouncementTestSendResultDto,
   LifecycleEmailPreviewDto,
+  LifecycleEmailVersionDto,
+  LifecycleMapDto,
   LifecycleEmailTemplateDto,
   PreviewLifecycleEmailInput,
   TenantLifecycleRunResultDto,
@@ -31,6 +33,7 @@ import type {
   SubscriptionPlanDto,
   UpsertPlatformBannerInput,
   CreateNpsSurveyInput,
+  UpdateNpsSurveySettingsInput,
 } from '@storageos/shared';
 
 // ── Anuncios ────────────────────────────────────────────────────────────────
@@ -311,7 +314,10 @@ export function useSaveLifecycleTemplate() {
         method: input ? 'PUT' : 'DELETE',
         ...(input ? { json: input } : {}),
       }),
-    onSuccess: (data) => qc.setQueryData(['admin', 'email-templates'], data),
+    onSuccess: (data, v) => {
+      qc.setQueryData(['admin', 'email-templates'], data);
+      void qc.invalidateQueries({ queryKey: ['admin', 'email-templates', 'versions', v.code] });
+    },
   });
 }
 
@@ -323,6 +329,48 @@ export function useLifecyclePreview() {
         method: 'POST',
         json: input,
       }),
+  });
+}
+
+/** Mapa de lo que la plataforma manda sola a los tenants. */
+export function useLifecycleMap() {
+  return useQuery({
+    queryKey: ['admin', 'email-templates', 'map'] as const,
+    queryFn: () => adminApiFetch<LifecycleMapDto>('/admin/email-templates/map'),
+  });
+}
+
+/** «Enviarme una prueba» de un correo automático. */
+export function useLifecycleTestSend() {
+  return useMutation({
+    mutationFn: ({ code, input }: { code: string; input: PreviewLifecycleEmailInput }) =>
+      adminApiFetch<{ to: string }>(`/admin/email-templates/${code}/test-send`, {
+        method: 'POST',
+        json: input,
+      }),
+  });
+}
+
+export function useLifecycleVersions(code: string) {
+  return useQuery({
+    queryKey: ['admin', 'email-templates', 'versions', code] as const,
+    queryFn: () =>
+      adminApiFetch<LifecycleEmailVersionDto[]>(`/admin/email-templates/${code}/versions`),
+  });
+}
+
+export function useRestoreLifecycleVersion() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ code, versionId }: { code: string; versionId: string }) =>
+      adminApiFetch<LifecycleEmailTemplateDto[]>(
+        `/admin/email-templates/${code}/versions/${versionId}/restore`,
+        { method: 'POST' },
+      ),
+    onSuccess: (data, v) => {
+      qc.setQueryData(['admin', 'email-templates'], data);
+      void qc.invalidateQueries({ queryKey: ['admin', 'email-templates', 'versions', v.code] });
+    },
   });
 }
 
@@ -419,5 +467,34 @@ export function useNpsAction() {
             json: {},
           }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: npsKey }),
+  });
+}
+
+/** Recordatorio y encuesta continua de una encuesta. */
+export function useNpsSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...input }: { id: string } & UpdateNpsSurveySettingsInput) =>
+      adminApiFetch<NpsSurveyDto>(`/admin/nps-surveys/${id}/settings`, {
+        method: 'POST',
+        json: input,
+      }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: npsKey }),
+  });
+}
+
+/** Crea el seguimiento del tenant desde una respuesta de nota baja. */
+export function useNpsFollowup() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (responseId: string) =>
+      adminApiFetch<{ id: string }>(`/admin/nps-surveys/answers/${responseId}/followup`, {
+        method: 'POST',
+        json: {},
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: npsKey });
+      void qc.invalidateQueries({ queryKey: ['admin', 'followups'] });
+    },
   });
 }

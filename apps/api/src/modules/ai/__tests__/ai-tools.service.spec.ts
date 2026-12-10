@@ -9,7 +9,7 @@ describe('AiToolsService — permisos', () => {
       throw new Error('no debería consultar la BD');
     }),
   } as unknown as PrismaService;
-  const tools = new AiToolsService(prisma, {} as never);
+  const tools = new AiToolsService(prisma, {} as never, {} as never, {} as never);
 
   it('solo ofrece al modelo las herramientas que el rol permite', () => {
     const names = tools
@@ -23,6 +23,7 @@ describe('AiToolsService — permisos', () => {
       'search_records',
       'get_record',
       'list_records',
+      'search_help',
     ]);
     // get_record y list_records solo ofrecen los tipos que el rol puede ver.
     const record = tools
@@ -44,8 +45,10 @@ describe('AiToolsService — permisos', () => {
     expect(out.error).toMatch(/permiso/);
   });
 
-  it('sin permisos relevantes no ofrece ninguna herramienta', () => {
-    expect(tools.definitions({ permissions: ['templates:read'] })).toEqual([]);
+  it('sin permisos relevantes solo ofrece la búsqueda en las guías (abierta a todos)', () => {
+    expect(tools.definitions({ permissions: ['templates:read'] }).map((d) => d.name)).toEqual([
+      'search_help',
+    ]);
   });
 
   it('rechaza ejecutar una herramienta no permitida o inventada sin consultar la BD', async () => {

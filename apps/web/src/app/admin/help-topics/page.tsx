@@ -33,6 +33,8 @@ import {
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
+import { HelpMissesCard } from './help-misses-card';
+
 import { AdminError } from '@/components/admin/admin-error';
 import { useConfirm } from '@/components/confirm-provider';
 import { Badge } from '@/components/ui/badge';
@@ -271,6 +273,8 @@ export default function AdminHelpTopicsPage() {
           </Button>
         )}
       </div>
+
+      <HelpMissesCard />
 
       <div className="relative max-w-md">
         <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />

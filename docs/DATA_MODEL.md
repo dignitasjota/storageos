@@ -1131,7 +1131,9 @@ Extra `local_seo` (solo de venta aparte). Tablas de tenant con RLS.
 - `platform_announcement_recipients` (global, REVOKE; 2026-12-05): un destinatario por anuncio, tenant y email (`tenant_name` y `full_name` para rellenar las variables al reanudar), `status` `pending|sent|failed|skipped`, `reason` (`opted_out`, `blocked` o el error), `round` (cada reenvío suma uno; el trabajo de la cola lleva el id fijo `ann-<id>-<round>`), `claimed_at` (reserva del trabajo que lo envía), `delivery` (aviso del proveedor), `provider_message_id`, `email_log_id`. `platform_announcements` gana `recipients_resolved_at`, `sending_started_at`, `scheduled_by_id` y `last_error`. Desde el 2026-12-07, `origin` (`campaign` = pantalla Anuncios, `direct` = mensaje uno a uno desde Tenants o Pruebas; índice `(origin, sent_at)`; la migración marca `direct` los enviados con `tenantIds` en el segmento).
 - `platform_banners` (global, sustituye a `platform_banner`): mensaje, nivel, fechas de inicio y fin, enlace, planes, estados, prioridad.
 - `platform_email_templates` (global): texto propio de los correos automáticos (sin fila = el de serie).
+- `platform_email_template_versions` (global, REVOKE): versiones anteriores de cada correo (`code`, `subject`, `body`, `reason`, `super_admin_id`, `replaced_at`).
 - `platform_nps_surveys` y `platform_nps_responses` (globales): encuestas a los propietarios y sus respuestas (una por usuario; `queued_at` = cuándo se encoló su correo, null = pendiente: el envío se puede reanudar).
+- `platform_nps_surveys` y `platform_nps_responses` (globales): encuestas a los propietarios y sus respuestas (una por usuario; `queued_at` = cuándo se encoló su correo, null = pendiente: el envío se puede reanudar). Mejoras (`20270515110000`): `platform_nps_surveys.reminder_days`/`continuous`; `platform_nps_responses.round` (única por encuesta, usuario y ronda), `reminded_at` y `followup_id` (FK a `tenant_followups`, SET NULL).
 - `product_updates.image_key` y `highlighted`; `tenant_platform_messages.attachments` (jsonb).
 
 ### Plataforma del panel admin: mejoras (2026-11-03)
@@ -1426,6 +1428,7 @@ Todas las tablas nuevas son de la plataforma (sin tenant ni RLS, con `REVOKE` a 
 ### Guías de «Cómo funciona» (`20270217110000_help_topics`)
 
 - **`platform_help_topics`** (global, `REVOKE`): cambios del super admin sobre las guías que vienen en el código (`topic_id`) y guías nuevas: grupo, título, resumen, pasos, enlaces, palabras clave, función de pago, imagen, vídeo, orden, publicada y oculta. `original_hash` (migración `20270514120000`): huella (FNV-1a) del texto de la guía del código cuando se guardó el texto propio, para avisar si el código la corrige después.
+- **`platform_help_misses`** (global, `REVOKE`; migración `20270515120000`): búsquedas de guías sin resultado, pantallas sin guía y preguntas al asistente sin guía. Único `(kind, key)` con `key` = texto normalizado; `query`, `count`, `requested_count` (cuántas veces se pidió la guía), `first_seen_at`, `last_seen_at`, `resolved_at`. Sin datos personales.
 
 ### Soporte (`20270217120000_support_improvements`)
 
