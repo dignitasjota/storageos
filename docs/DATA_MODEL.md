@@ -1664,3 +1664,9 @@ Un solo motor para dos ámbitos. **`tenant_id` nulo = proyecto de la plataforma*
 - `platform_email_logs.auto_retried_at`, `communications.auto_retried_at` y `retry_provider`: reenvío automático por el otro proveedor.
 - `platform_blog_post_versions` (global, `REVOKE`): cómo estaba cada entrada antes de cada guardado (30 por entrada).
 - Mensajes de contacto de la plataforma: motivo por el que se apartan como spam (`20270519140000_platform_contact_spam`).
+
+## Asistente IA, IA de WhatsApp y Alertas al admin: arreglos (2026-12-10)
+
+- `20270520100000_ai_limits_cost`: los cinco límites de `platform_ai_settings` admiten NULL (sin tope; 0 = bloqueado). `ai_usage_events` y `platform_ai_usage_events` += `cache_write_tokens` y `cache_read_tokens` (van dentro de `input_tokens`).
+- `20270520110000_whatsapp_ai_fixes`: `platform_whatsapp_ai_settings` es un solo registro, `monthly_reply_limit` admite NULL y guarda el estado de la IA (`last_ok_at`, `last_error_at`, `last_error`, `failing_since`, `failure_count`, `failure_notified_at`). `tenants.whatsapp_ai_mode` y `whatsapp_ai_monthly_limit` (copiados de `tenant_whatsapp_settings`, cuyas `ai_mode` y `ai_monthly_limit` quedan sin uso). `tenant_whatsapp_settings` += `ai_no_ai_notified_month`, `ai_near_limit_notified_month`, `own_ai_failing_since`. `whatsapp_conversations` += `ai_calls_count`, `ai_calls_since`, `ai_pending_since`.
+- `20270520120000_alerts_fixes`: `platform_alert_settings` es un solo registro. Tabla global **`platform_chat_retries`** (REVOKE): avisos por Telegram o Slack que se vuelven a intentar.

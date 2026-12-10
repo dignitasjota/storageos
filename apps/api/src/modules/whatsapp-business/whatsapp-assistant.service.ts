@@ -851,6 +851,8 @@ export class WhatsappAssistantService {
           model: config.model,
           inputTokens: completion.inputTokens,
           outputTokens: completion.outputTokens,
+          cacheWriteTokens: completion.cacheWriteTokens ?? 0,
+          cacheReadTokens: completion.cacheReadTokens ?? 0,
         },
       })
       .catch((err: Error) => this.logger.warn(`whatsapp-assistant: consumo: ${err.message}`));

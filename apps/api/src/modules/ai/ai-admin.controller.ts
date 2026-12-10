@@ -137,7 +137,8 @@ export class AiAdminController {
       costUsd: round2(spend.totalUsd),
       projectedCostUsd: round2((spend.totalUsd / elapsedDays) * daysInMonth(month.key)),
       alertUsd,
-      overAlert: alertUsd != null && spend.totalUsd >= alertUsd,
+      // Con 0 o vacío no hay aviso (igual que `AiSpendWatchService`).
+      overAlert: alertUsd != null && alertUsd > 0 && spend.totalUsd >= alertUsd,
       platformOwn: {
         calls: spend.platformOwn.calls,
         costUsd: round2(spend.platformOwn.costUsd),

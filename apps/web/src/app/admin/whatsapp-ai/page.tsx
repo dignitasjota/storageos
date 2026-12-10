@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  parseAiLimitInput,
   type PlatformWhatsappAiDto,
   WHATSAPP_AI_PROVIDERS,
   type WhatsappAiProvider,
@@ -92,10 +93,9 @@ export default function AdminWhatsappAiPage() {
     (provider !== data.provider ||
       (provider === 'openai_compatible' &&
         baseUrl.trim().replace(/\/+$/, '') !== (data.baseUrl ?? '').replace(/\/+$/, '')));
-  const limitValue = limit.trim() === '' ? null : Number(limit);
-  const limitInvalid =
-    limitValue !== null &&
-    (!Number.isInteger(limitValue) || limitValue < 0 || limitValue > 100_000);
+  const parsedLimit = parseAiLimitInput(limit, 100_000);
+  const limitInvalid = !parsedLimit.ok;
+  const limitValue = parsedLimit.ok ? parsedLimit.value : null;
   const written = {
     provider,
     model: model.trim(),
@@ -319,8 +319,7 @@ export default function AdminWhatsappAiPage() {
             <Label htmlFor="wa-ai-limit">Respuestas al mes por tenant</Label>
             <Input
               id="wa-ai-limit"
-              type="number"
-              min={0}
+              inputMode="numeric"
               value={limit}
               onChange={(e) => setLimit(e.target.value)}
               placeholder="Sin tope"

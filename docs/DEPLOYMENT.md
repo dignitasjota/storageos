@@ -5044,3 +5044,26 @@ Va después de §266.
 **Web de TrasterOS**: un solo «Guardar» y antispam en contacto, demo y calculadora. Lo sospechoso no se pierde: queda en «Apartados como spam» con «No es spam».
 
 **Qué comprobar**: guardar un texto de la portada y verlo cambiado al recargar la web; enviar el formulario de contacto como lo haría un cliente y ver que llega; «Enviarme una prueba» de avisos en el móvil; `/hoy` en el bot; el correo de prueba hasta que marque «Entregado».
+
+## 268. Arreglos de Asistente IA, IA de WhatsApp y Alertas al admin
+
+Va después de §267.
+
+**Migraciones** `20270520100000_ai_limits_cost`, `20270520110000_whatsapp_ai_fixes` y `20270520120000_alerts_fixes` (se aplican solas). Las dos últimas dejan un solo registro en `platform_whatsapp_ai_settings` (el último que se tocó) y en `platform_alert_settings` (el que tiene email). Api, worker y web juntos. Variable nueva, opcional: `RETENTION_AI_USAGE_DAYS` (760). `AI_PROVIDER` y `AI_MODEL` ya no tienen valor por defecto.
+
+**ANTES de desplegar**: comprobar que hay clave de IA, en **Panel admin → Asistente IA** o con las dos variables `AI_PROVIDER=anthropic` y `ANTHROPIC_API_KEY` en Portainer (la clave sin el `AI_PROVIDER` no vale). Sin ella la IA deja de responder a todos los negocios sin clave propia (503 `ai_not_configured`); antes contestaba el simulador, con datos inventados.
+
+**Tras desplegar**:
+
+1. **Asistente IA**: «Probar conexión», y revisar si algún 0 guardado en «Consultas al mes» o en el chat de la web era intencionado (0 bloquea; vacío es sin tope). Los 0 de los topes diarios pasan solos a vacío.
+2. **IA de WhatsApp**: pulsar «Probar».
+3. **Alertas al admin**: comprobar que hay un email puesto y activar los avisos en el móvil (Notificaciones).
+
+**Avisos que se van a notar**:
+
+- Gasto de IA: sale del aviso diario y llega aparte (80 %, superado y previsión). Si el umbral ya está superado, llega en la primera hora.
+- IA de WhatsApp caída: aviso en el panel y el móvil del super admin; la conversación pasa a una persona y, si falla la clave de un negocio, se le avisa a él. También al 80 % y al agotar las respuestas del mes (campana, móvil, Telegram y correo a los propietarios).
+- Worker parado: el aviso sale del API; sin email en Alertas va a los super admins.
+- Un correo o chat de avisos que falla crea una notificación con el motivo, y los avisos por chat se reintentan. Un problema de correo saliente abierto se recuerda cada 7 días.
+- El gasto de IA que se ve baja (la caché se cobra a su tarifa y WhatsApp va aparte), aunque ahora se apuntan llamadas que no constaban.
+- Un negocio suspendido o de baja ya no responde por WhatsApp con IA.

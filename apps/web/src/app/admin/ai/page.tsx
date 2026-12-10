@@ -366,7 +366,9 @@ export default function AdminAiPage() {
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            El aviso sale en esta página y en el aviso diario por email.
+            Te avisamos al llegar al 80 %, al superarlo y si la previsión del mes lo supera, una vez
+            cada uno: en el panel, el móvil, Telegram o Slack y los emails de Alertas. Vacío o 0,
+            sin aviso. La IA de WhatsApp no cuenta.
           </p>
         </CardContent>
       </Card>

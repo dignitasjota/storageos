@@ -1,6 +1,6 @@
 'use client';
 
-import { type WhatsappAiMode } from '@storageos/shared';
+import { parseAiLimitInput, type WhatsappAiMode } from '@storageos/shared';
 import { Loader2, MessageCircle } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -61,10 +61,9 @@ export function WhatsappAiCard({ tenantId }: { tenantId: string }) {
   const savedLimit = d.aiMonthlyLimit != null ? String(d.aiMonthlyLimit) : '';
   const mode = draftMode ?? d.aiMode;
   const limit = draftLimit ?? savedLimit;
-  const limitValue = limit.trim() === '' ? null : Number(limit);
-  const limitInvalid =
-    limitValue !== null &&
-    (!Number.isInteger(limitValue) || limitValue < 0 || limitValue > 100_000);
+  const parsedLimit = parseAiLimitInput(limit, 100_000);
+  const limitInvalid = !parsedLimit.ok;
+  const limitValue = parsedLimit.ok ? parsedLimit.value : null;
 
   const own = d.usage.ownRepliesThisMonth;
   const summary =
@@ -131,8 +130,7 @@ export function WhatsappAiCard({ tenantId }: { tenantId: string }) {
             <Label htmlFor="wa-tenant-limit">Respuestas al mes con la IA de TrasterOS</Label>
             <Input
               id="wa-tenant-limit"
-              type="number"
-              min={0}
+              inputMode="numeric"
               value={limit}
               onChange={(e) => setDraftLimit(e.target.value)}
               placeholder="El general"

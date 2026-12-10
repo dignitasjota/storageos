@@ -22,8 +22,12 @@ export interface WhatsappAiCompletion {
   text: string;
   /** El modelo se quedó sin tokens: la respuesta está a medias. */
   truncated: boolean;
+  /** Toda la entrada, incluido lo que va a la caché de prompts. */
   inputTokens: number;
   outputTokens: number;
+  /** De la entrada, lo guardado y lo leído de la caché (solo Anthropic). */
+  cacheWriteTokens?: number;
+  cacheReadTokens?: number;
 }
 
 export class WhatsappAiError extends Error {
@@ -154,6 +158,8 @@ export class WhatsappAiClient {
         (usage.cache_creation_input_tokens ?? 0) +
         (usage.cache_read_input_tokens ?? 0),
       outputTokens: usage.output_tokens ?? 0,
+      cacheWriteTokens: usage.cache_creation_input_tokens ?? 0,
+      cacheReadTokens: usage.cache_read_input_tokens ?? 0,
     };
   }
 

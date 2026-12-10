@@ -1,9 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-import { aiCostOfRows } from '../../common/ai-pricing';
+import { daysInMonth, loadAiSpend } from '../../common/ai-spend';
 import { currentMonth, todayInTimezone } from '../../common/format';
-import { OWN_KEY_AI_FEATURES } from '../../common/saas-metrics';
 import { escapeHtml } from '../../common/tenant-email-layout';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -59,36 +58,21 @@ export class AiSpendWatchService {
     private readonly config: ConfigService<Env, true>,
   ) {}
 
-  /** Gasto estimado desde `since`: el de los tenants con nuestra clave y el propio del panel. */
+  /**
+   * Gasto estimado desde `since`, con la misma definición que «Asistente IA» y
+   * Finanzas (`loadAiSpend`): la IA de los tenants con nuestra clave y el uso
+   * propio de la plataforma. WhatsApp va aparte.
+   */
   async costSince(since: Date): Promise<number> {
-    const [tenants, own] = await Promise.all([
-      this.admin.aiUsageEvent.groupBy({
-        by: ['model'],
-        where: {
-          countsAsQuery: false,
-          ownKey: false,
-          feature: { notIn: OWN_KEY_AI_FEATURES },
-          createdAt: { gte: since },
-        },
-        _sum: { inputTokens: true, outputTokens: true },
-      }),
-      this.admin.platformAiUsageEvent.groupBy({
-        by: ['model'],
-        where: { createdAt: { gte: since } },
-        _sum: { inputTokens: true, outputTokens: true },
-      }),
-    ]);
-    return aiCostOfRows(
-      [...tenants, ...own].map((t) => ({
-        model: t.model,
-        inputTokens: t._sum.inputTokens ?? 0,
-        outputTokens: t._sum.outputTokens ?? 0,
-      })),
+    const spend = await loadAiSpend(
+      this.admin,
       {
         inputPerMTokUsd: this.config.get('AI_COST_INPUT_PER_MTOK_USD', { infer: true }),
         outputPerMTokUsd: this.config.get('AI_COST_OUTPUT_PER_MTOK_USD', { infer: true }),
       },
+      since,
     );
+    return spend.totalUsd;
   }
 
   /** Comprueba el gasto del mes y avisa del escalón nuevo, si lo hay. */
@@ -101,12 +85,9 @@ export class AiSpendWatchService {
     if (!(alertUsd > 0)) return { level: null };
     const month = currentMonth(now);
     const today = todayInTimezone('Europe/Madrid', now);
-    const monthDays = new Date(
-      Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0),
-    ).getUTCDate();
     const costUsd = await this.costSince(month.start);
     const elapsedDays = Math.max((now.getTime() - month.start.getTime()) / 86_400_000, 1);
-    const projectedUsd = (costUsd / elapsedDays) * monthDays;
+    const projectedUsd = (costUsd / elapsedDays) * daysInMonth(month.key);
 
     const fresh: AiSpendLevel[] = [];
     for (const level of aiSpendLevels({

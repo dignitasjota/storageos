@@ -385,6 +385,7 @@ function AlertMatrix({ saved }: { saved: PlatformAlertSettingsDto }) {
     ['Seguridad (fuerza bruta)', hasEmail ? 'Sí' : 'Solo SECURITY_ALERT_EMAIL', byChat(), 'Sí'],
     ['Correo saliente con problemas', yes(hasEmail), byChat(), 'Sí'],
     ['Gasto de IA', yes(hasEmail), byChat(), 'Sí'],
+    ['IA de WhatsApp de la plataforma fallando', '—', '—', 'Sí'],
     ['Alertas de SEO', '—', byChat(), 'Sí'],
     ['Avisos comerciales', '—', byChat(!!c?.commercialEnabled), '—'],
     ['Mensajes de la web', 'Al email del formulario', byChat(saved.chatContactEnabled), 'Sí'],

@@ -4241,3 +4241,12 @@ Detalle y despliegue en `docs/DEPLOYMENT.md §239` (comodín) y `§240`.
 - Legales: `GET /platform-legal-pending/:versionId` añade `previous`; `GET /admin/platform/legal/:slug/versions/:id/acceptances[/export]`; `POST …/:id/remind {tenantIds?}` (superadmin, 409 `legal_version_not_requested`); `GET /admin/platform/legal-coherence`.
 - Blog (`/admin/platform/blog`): `GET search-stats?days=30|90`, `GET link-targets`, `GET :id/versions[/:versionId]`, `POST :id/versions/:versionId/restore {expectedUpdatedAt}`; publicar puede devolver 400 `blog_post_not_ready` con `details.issues`.
 - Web: `GET /platform-contact/token`; `POST /platform-contact` admite `formToken`; `GET` de mensajes admite `?spam=true` y `POST /admin/platform/contact/messages/:id/not-spam`.
+
+## Asistente IA, IA de WhatsApp y Alertas al admin: arreglos (2026-12-10)
+
+- Sin clave de IA, todas las funciones de IA responden 503 `ai_not_configured` sin gastar consulta. En los límites, 0 = bloqueado y `null` = sin tope (en un tenant o un plan, el general).
+- `PUT /admin/ai-settings`: los cinco límites admiten `null`; `apiKey` de 20 caracteres o más y sin espacios. `GET` devuelve `source` (`panel` | `env` | `demo` | `none`), `panelKeyUnreadable` y `defaultModel`. `POST /admin/ai-settings/test` admite `apiKey` y `model` sin guardarlos.
+- `GET /admin/ai-settings/usage` añade `webReplies`, `platformOwn` y `whatsapp {calls, costUsd}`; `costUsd` no incluye WhatsApp. `GET /admin/finance` añade `ai.whatsappCostUsdThisMonth`; `GET /admin/usage`, `ai.whatsappCostUsd` y `ai.queryUnlimited`. `GET|PUT /admin/tenants/:id/ai-usage`: 404 si no existe; límites `number | null`.
+- `PUT /admin/whatsapp-ai`: `monthlyReplyLimit` admite `null` y `removeKey`; 400 `ai_key_required_for_destination` (cambiar de proveedor o URL pide la clave) y `ai_base_url_not_allowed` (también en `PUT /settings/whatsapp/assistant`). `GET` añade `health {lastOkAt, lastErrorAt, lastError, failingSince}` y `usage.withoutAi`. `POST …/test` admite `provider`, `model`, `baseUrl`, `apiKey` y `message`.
+- `GET|PUT /admin/tenants/:id/whatsapp-ai` ya no exige un número conectado; añade `hasFeature` y `platformAiAvailable`.
+- `GET /admin/chat-alerts` añade `telegramTokenSaved`; `POST …/test` y `…/daily/run` devuelven `telegramError` y `slackError`. `POST /admin/platform-alerts/run` y `/admin/weekly-digest/run`: `sent: false` con `reason: 'delivery_failed'` (o `no_channel`).

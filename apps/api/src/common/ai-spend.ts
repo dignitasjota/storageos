@@ -1,6 +1,6 @@
 /**
  * Gasto de IA de la plataforma en un periodo. Es la definición única: la usan
- * Asistente IA y Finanzas (y la puede usar el aviso de gasto).
+ * Asistente IA, Finanzas y el aviso de gasto.
  *
  * - `assistant`: la IA del panel, del área de clientes y del chat de la web de
  *   los tenants con la clave de la plataforma.

@@ -47,6 +47,24 @@ describe('cliente de la IA de WhatsApp (sin simulador)', () => {
     });
   });
 
+  it('separa lo que va a la caché de Anthropic (para valorar bien el coste)', async () => {
+    answer(200, {
+      content: [{ type: 'text', text: 'Hola' }],
+      usage: {
+        input_tokens: 10,
+        cache_creation_input_tokens: 20,
+        cache_read_input_tokens: 300,
+        output_tokens: 5,
+      },
+    });
+    await expect(ask(config({ provider: 'anthropic' }))).resolves.toMatchObject({
+      inputTokens: 330,
+      cacheWriteTokens: 20,
+      cacheReadTokens: 300,
+      outputTokens: 5,
+    });
+  });
+
   it('distingue los fallos que no se arreglan solos', async () => {
     answer(401, { error: { message: 'invalid key' } });
     await expect(ask()).rejects.toMatchObject({ permanent: true });
