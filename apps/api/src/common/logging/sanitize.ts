@@ -62,6 +62,8 @@ const TOKEN_PATH_PATTERNS: RegExp[] = [
   /(\/sign\/)[^/?#]+/g,
   // El token del bot de Telegram va en la ruta de cada llamada saliente.
   /(\/bot)\d+:[A-Za-z0-9_-]+/g,
+  // El webhook de Slack es en sí mismo el secreto.
+  /(hooks\.slack\.com\/services\/)[^?#\s]+/g,
 ];
 
 function isSensitiveQueryKey(key: string): boolean {

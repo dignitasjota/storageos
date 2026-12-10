@@ -10,6 +10,7 @@ import {
   DEFAULT_WEB_CHAT_MONTHLY_LIMIT,
   DEFAULT_WEB_CHAT_VISITOR_DAILY_LIMIT,
   type PlatformAiSettingsDto,
+  type TestAiPromptInput,
   type UpdatePlatformAiSettingsInput,
 } from '@storageos/shared';
 
@@ -17,21 +18,26 @@ import { CryptoService } from '../../common/crypto/crypto.service';
 import { type Env } from '../../config/env.schema';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
+import { aiTestFailureMessage, type AiUsage } from './ai-provider';
 import { AnthropicAiProvider, DEFAULT_AI_MODEL } from './anthropic-ai-provider';
 
 const AAD = 'platform-ai-settings';
 /** Cada cuánto se vuelven a leer los ajustes (otros procesos, otras réplicas). */
 const REFRESH_MS = 60_000;
+/** `feature` de las pruebas del panel admin en el uso de la plataforma. */
+const TEST_AI_FEATURE = 'ai_test';
 
+/** Límites: 0 = bloqueado y null = sin tope. */
 interface Snapshot {
   apiKey: string | null;
+  keyUnreadable: boolean;
   model: string | null;
-  monthlyQueryLimit: number;
-  dailyUserLimit: number;
-  portalDailyLimit: number;
+  monthlyQueryLimit: number | null;
+  dailyUserLimit: number | null;
+  portalDailyLimit: number | null;
   webModel: string | null;
-  webMonthlyLimit: number;
-  webVisitorDailyLimit: number;
+  webMonthlyLimit: number | null;
+  webVisitorDailyLimit: number | null;
   monthlyCostAlertUsd: number | null;
   planLimits: Record<string, number>;
   updatedAt: Date | null;
@@ -55,14 +61,18 @@ export interface ResolvedAiConfig {
 /**
  * Clave y modelo del asistente IA del panel. Lo guardado en el panel admin
  * manda; si no hay clave, se usan `ANTHROPIC_API_KEY` (con `AI_PROVIDER=
- * anthropic`) y `AI_MODEL`; si tampoco, el modo demo. Se guarda en memoria y
+ * anthropic`) y `AI_MODEL`; si tampoco, la IA no responde (el simulador solo en
+ * las pruebas y en desarrollo con `AI_PROVIDER=stub`). Se guarda en memoria y
  * se relee cada minuto, para que la lectura sea síncrona en cada llamada.
  */
 @Injectable()
 export class PlatformAiSettingsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PlatformAiSettingsService.name);
+  /** Clave ilegible de la que ya se ha avisado en el log (una vez, no cada minuto). */
+  private loggedUnreadable: string | null = null;
   private snapshot: Snapshot = {
     apiKey: null,
+    keyUnreadable: false,
     model: null,
     monthlyQueryLimit: DEFAULT_AI_MONTHLY_QUERY_LIMIT,
     dailyUserLimit: DEFAULT_AI_DAILY_USER_LIMIT,
@@ -97,22 +107,29 @@ export class PlatformAiSettingsService implements OnModuleInit, OnModuleDestroy 
     try {
       const row = await this.admin.platformAiSettings.findFirst();
       let apiKey: string | null = null;
+      let keyUnreadable = false;
       if (row?.apiKeyEncrypted) {
         try {
           apiKey = this.crypto.decryptString(row.apiKeyEncrypted, AAD);
         } catch {
-          this.logger.error('No se pudo descifrar la clave de IA guardada en el panel');
+          keyUnreadable = true;
+          if (this.loggedUnreadable !== row.apiKeyEncrypted) {
+            this.loggedUnreadable = row.apiKeyEncrypted;
+            this.logger.error('No se pudo descifrar la clave de IA guardada en el panel');
+          }
         }
       }
+      // Sin fila, los de por defecto; con fila, null es «sin tope».
       this.snapshot = {
         apiKey,
+        keyUnreadable,
         model: row?.model || null,
-        monthlyQueryLimit: row?.monthlyQueryLimit ?? DEFAULT_AI_MONTHLY_QUERY_LIMIT,
-        dailyUserLimit: row?.dailyUserLimit ?? DEFAULT_AI_DAILY_USER_LIMIT,
-        portalDailyLimit: row?.portalDailyLimit ?? DEFAULT_AI_PORTAL_DAILY_LIMIT,
+        monthlyQueryLimit: row ? row.monthlyQueryLimit : DEFAULT_AI_MONTHLY_QUERY_LIMIT,
+        dailyUserLimit: row ? row.dailyUserLimit : DEFAULT_AI_DAILY_USER_LIMIT,
+        portalDailyLimit: row ? row.portalDailyLimit : DEFAULT_AI_PORTAL_DAILY_LIMIT,
         webModel: row?.webModel || null,
-        webMonthlyLimit: row?.webMonthlyLimit ?? DEFAULT_WEB_CHAT_MONTHLY_LIMIT,
-        webVisitorDailyLimit: row?.webVisitorDailyLimit ?? DEFAULT_WEB_CHAT_VISITOR_DAILY_LIMIT,
+        webMonthlyLimit: row ? row.webMonthlyLimit : DEFAULT_WEB_CHAT_MONTHLY_LIMIT,
+        webVisitorDailyLimit: row ? row.webVisitorDailyLimit : DEFAULT_WEB_CHAT_VISITOR_DAILY_LIMIT,
         monthlyCostAlertUsd:
           row?.monthlyCostAlertUsd != null ? Number(row.monthlyCostAlertUsd) : null,
         planLimits: parsePlanLimits(row?.planLimits),
@@ -125,7 +142,11 @@ export class PlatformAiSettingsService implements OnModuleInit, OnModuleDestroy 
     }
   }
 
-  get limits(): { monthlyQueryLimit: number; dailyUserLimit: number; portalDailyLimit: number } {
+  get limits(): {
+    monthlyQueryLimit: number | null;
+    dailyUserLimit: number | null;
+    portalDailyLimit: number | null;
+  } {
     return {
       monthlyQueryLimit: this.snapshot.monthlyQueryLimit,
       dailyUserLimit: this.snapshot.dailyUserLimit,
@@ -133,10 +154,9 @@ export class PlatformAiSettingsService implements OnModuleInit, OnModuleDestroy 
     };
   }
 
-  /** Consultas al mes del plan (null = el límite general). */
-  planLimit(planSlug: string | null | undefined): number | null {
-    if (!planSlug) return null;
-    return this.snapshot.planLimits[planSlug] ?? null;
+  /** Consultas al mes por plan (slug → n); el plan que no esté usa el general. */
+  get planLimits(): Record<string, number> {
+    return this.snapshot.planLimits;
   }
 
   get monthlyCostAlertUsd(): number | null {
@@ -144,7 +164,7 @@ export class PlatformAiSettingsService implements OnModuleInit, OnModuleDestroy 
   }
 
   /** Chat de la web pública: modelo (uno barato por defecto) y límites. */
-  get web(): { model: string; monthlyLimit: number; visitorDailyLimit: number } {
+  get web(): { model: string; monthlyLimit: number | null; visitorDailyLimit: number | null } {
     return {
       model: this.snapshot.webModel || DEFAULT_WEB_CHAT_MODEL,
       monthlyLimit: this.snapshot.webMonthlyLimit,
@@ -157,9 +177,24 @@ export class PlatformAiSettingsService implements OnModuleInit, OnModuleDestroy 
     return this.config.get('ANTHROPIC_API_KEY', { infer: true }) || null;
   }
 
-  /** El modelo de las variables solo si está puesto (no el valor por defecto). */
+  /** El modelo de las variables, si está puesto. */
   private envModel(): string | null {
-    return process.env.AI_MODEL?.trim() || null;
+    return this.config.get('AI_MODEL', { infer: true })?.trim() || null;
+  }
+
+  /**
+   * ¿Responde el simulador cuando no hay clave? Solo en las pruebas, o en
+   * desarrollo si se pide con `AI_PROVIDER=stub`. En producción, nunca.
+   */
+  get simulated(): boolean {
+    const env = this.config.get('NODE_ENV', { infer: true });
+    if (env === 'test') return true;
+    return env === 'development' && this.config.get('AI_PROVIDER', { infer: true }) === 'stub';
+  }
+
+  /** ¿Puede responder la IA de la plataforma? */
+  get platformReady(): boolean {
+    return this.simulated || !!this.resolved().apiKey;
   }
 
   /** Qué clave y modelo se usan ahora mismo. */
@@ -168,7 +203,7 @@ export class PlatformAiSettingsService implements OnModuleInit, OnModuleDestroy 
     if (this.snapshot.apiKey) return { source: 'panel', apiKey: this.snapshot.apiKey, model };
     const env = this.envKey();
     if (env) return { source: 'env', apiKey: env, model };
-    return { source: 'demo', apiKey: null, model };
+    return { source: this.simulated ? 'demo' : 'none', apiKey: null, model };
   }
 
   get(): PlatformAiSettingsDto {
@@ -179,8 +214,10 @@ export class PlatformAiSettingsService implements OnModuleInit, OnModuleDestroy 
       panelKeyConfigured: !!this.snapshot.apiKey,
       panelKeyLast4: this.snapshot.apiKey ? this.snapshot.apiKey.slice(-4) : null,
       panelModel: this.snapshot.model,
+      panelKeyUnreadable: this.snapshot.keyUnreadable,
       envKeyConfigured: !!this.envKey(),
       envModel: this.envModel(),
+      defaultModel: DEFAULT_AI_MODEL,
       monthlyQueryLimit: this.snapshot.monthlyQueryLimit,
       dailyUserLimit: this.snapshot.dailyUserLimit,
       portalDailyLimit: this.snapshot.portalDailyLimit,
@@ -223,59 +260,79 @@ export class PlatformAiSettingsService implements OnModuleInit, OnModuleDestroy 
   }
 
   /**
-   * Una llamada al modelo con la clave que se usa ahora. Con `prompt`, la
-   * respuesta del modelo a esa pregunta (sin datos de ningún tenant).
+   * Una llamada al modelo con la clave y el modelo escritos (sin guardarlos) o,
+   * si no llegan, con los que se usan ahora. Con `prompt`, la respuesta del
+   * modelo a esa pregunta (sin datos de ningún tenant).
    */
-  async test(prompt?: string): Promise<AiConnectionTestDto> {
-    const r = this.resolved();
-    if (!r.apiKey) {
+  async test(
+    input: TestAiPromptInput = {},
+    superAdminId: string | null = null,
+  ): Promise<AiConnectionTestDto> {
+    const current = this.resolved();
+    const apiKey = input.apiKey || current.apiKey;
+    const model =
+      input.model === undefined
+        ? current.model
+        : input.model || this.envModel() || DEFAULT_AI_MODEL;
+    const source = current.source;
+    const prompt = input.prompt || undefined;
+    if (!apiKey) {
       return {
         ok: false,
-        model: r.model,
-        source: r.source,
-        message: 'No hay clave: ni en el panel ni en las variables de entorno.',
+        model,
+        source,
+        message: 'No hay clave: ni escrita, ni en el panel, ni en las variables de entorno.',
       };
     }
     if (this.config.get('NODE_ENV', { infer: true }) === 'test') {
-      const ok = !r.apiKey.startsWith('invalid');
+      const ok = !apiKey.startsWith('invalid');
+      if (ok) await this.recordTest(model, superAdminId, { inputTokens: 12, outputTokens: 3 });
       return {
         ok,
-        model: r.model,
-        source: r.source,
+        model,
+        source,
         message: ok ? 'Conexión correcta (simulada).' : 'La clave no es válida (simulado).',
         answer: ok && prompt ? `Respuesta simulada a: ${prompt.slice(0, 80)}` : null,
       };
     }
     try {
-      const res = await new AnthropicAiProvider(r.apiKey, r.model).createMessage({
+      const res = await new AnthropicAiProvider(apiKey, model).createMessage({
         system: prompt
           ? 'Eres el asistente de TrasterOS, un programa de gestión de trasteros. Responde en español, breve.'
           : 'Responde solo «ok».',
         messages: [{ role: 'user', content: prompt || 'ok' }],
         tools: [],
       });
-      const answer = prompt
-        ? res.content
-            .map((b) => (b.type === 'text' ? b.text : ''))
-            .join('')
-            .trim()
-            .slice(0, 2000)
-        : null;
+      if (res.usage) await this.recordTest(model, superAdminId, res.usage);
+      const answer = res.content
+        .map((b) => (b.type === 'text' ? b.text : ''))
+        .join('')
+        .trim()
+        .slice(0, 2000);
       return {
         ok: true,
-        model: r.model,
-        source: r.source,
+        model,
+        source,
         message: 'Conexión correcta.',
-        answer,
+        answer: prompt ? answer : null,
       };
     } catch (err) {
-      const code = err instanceof Error ? err.message : String(err);
-      const message = code.endsWith('401')
-        ? 'La clave no es válida.'
-        : code.endsWith('404')
-          ? `El modelo «${r.model}» no existe o la clave no tiene acceso a él.`
-          : `No se pudo conectar (${code}).`;
-      return { ok: false, model: r.model, source: r.source, message };
+      return { ok: false, model, source, message: aiTestFailureMessage(err, model) };
     }
+  }
+
+  /** Las pruebas también cuestan: se apuntan como uso de la plataforma. */
+  private async recordTest(
+    model: string,
+    superAdminId: string | null,
+    usage: AiUsage,
+  ): Promise<void> {
+    await this.admin.platformAiUsageEvent
+      .create({ data: { superAdminId, feature: TEST_AI_FEATURE, model, ...usage } })
+      .catch((err: unknown) =>
+        this.logger.warn(
+          `[ai-usage] no se pudo registrar la prueba: ${err instanceof Error ? err.message : String(err)}`,
+        ),
+      );
   }
 }

@@ -3,6 +3,7 @@ import { type AdminWeeklyDigestResultDto } from '@storageos/shared';
 
 import { Public } from '../../common/decorators/public.decorator';
 
+import { AdminAudit } from './admin-audit.decorator';
 import { AdminGuard } from './admin.guard';
 import { RequireSuperadmin } from './require-superadmin.decorator';
 import { WeeklyDigestService } from './weekly-digest.service';
@@ -15,6 +16,7 @@ export class WeeklyDigestController {
   constructor(private readonly digest: WeeklyDigestService) {}
 
   @RequireSuperadmin()
+  @AdminAudit('admin.weekly_digest.sent_manually', undefined, { result: true })
   @Post('run')
   @HttpCode(HttpStatus.OK)
   async run(): Promise<AdminWeeklyDigestResultDto> {

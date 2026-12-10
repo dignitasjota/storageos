@@ -360,9 +360,15 @@ export const UpdatePlatformWhatsappAiSchema = z.object({
   provider: WhatsappAiProviderEnum.optional(),
   model: z.string().trim().max(120).optional(),
   baseUrl: aiBaseUrl,
-  /** Vacío/ausente = conservar la actual. */
-  apiKey: z.string().trim().min(10).max(500).optional(),
-  monthlyReplyLimit: z.number().int().min(0).max(100_000).optional(),
+  /**
+   * Ausente = conservar la actual. Si cambia el proveedor o la URL hay que
+   * escribirla de nuevo: una clave guardada no se manda a otro servidor.
+   */
+  apiKey: AiApiKeySchema.optional(),
+  /** Quita la clave guardada (y apaga la IA). */
+  removeKey: z.boolean().optional(),
+  /** 0 = bloqueado (nadie usa la IA de la plataforma); null = sin tope. */
+  monthlyReplyLimit: z.number().int().min(0).max(100_000).nullable().optional(),
 });
 export type UpdatePlatformWhatsappAiInput = z.infer<typeof UpdatePlatformWhatsappAiSchema>;
 
@@ -372,23 +378,42 @@ export interface PlatformWhatsappAiDto {
   model: string;
   baseUrl: string | null;
   keyLast4: string | null;
-  monthlyReplyLimit: number;
+  /** 0 = bloqueado; null = sin tope. */
+  monthlyReplyLimit: number | null;
   updatedAt: string;
+  /** Cómo le va a la IA de la plataforma con los mensajes reales. */
+  health: {
+    lastOkAt: string | null;
+    lastErrorAt: string | null;
+    lastError: string | null;
+    /** Desde cuándo está fallando; null = funciona. */
+    failingSince: string | null;
+  };
   /** Cómo usan la IA los tenants con número de WhatsApp. */
   usage: {
     tenantsWithNumber: number;
     assistantEnabled: number;
     onPlatformKey: number;
     onOwnKey: number;
+    /** Con el asistente activo pero sin ninguna IA con la que responder. */
+    withoutAi: number;
     platformRepliesThisMonth: number;
     ownRepliesThisMonth: number;
   };
 }
 
-/** Probar la IA de WhatsApp con una conversación simulada. */
+/**
+ * Probar la IA de WhatsApp de la plataforma. Prueba lo escrito sin guardarlo
+ * (lo que no se envíe, lo guardado). Con `message`, una conversación simulada.
+ */
 export const TestWhatsappAiSchema = z.object({
   message: z.string().trim().max(1000).optional(),
+  provider: WhatsappAiProviderEnum.optional(),
+  model: z.string().trim().max(120).optional(),
+  baseUrl: aiBaseUrl,
+  apiKey: AiApiKeySchema.optional(),
 });
+export type TestWhatsappAiInput = z.infer<typeof TestWhatsappAiSchema>;
 
 export interface WhatsappAiTestResultDto {
   ok: boolean;
@@ -400,7 +425,7 @@ export interface WhatsappAiTestResultDto {
 /** Ajustes de IA de WhatsApp de un tenant que cambia el super admin. */
 export const UpdateAdminTenantWhatsappAiSchema = z.object({
   aiMode: WhatsappAiModeEnum.optional(),
-  /** null = usar el límite general. */
+  /** null = usar el límite general; 0 = bloqueado. */
   aiMonthlyLimit: z.number().int().min(0).max(100_000).nullable().optional(),
 });
 export type UpdateAdminTenantWhatsappAiInput = z.infer<typeof UpdateAdminTenantWhatsappAiSchema>;
@@ -410,12 +435,16 @@ export interface WhatsappAiUsageDto {
   platformRepliesThisMonth: number;
   /** Respuestas este mes con la clave propia del tenant. */
   ownRepliesThisMonth: number;
-  /** Límite efectivo (el del tenant o el general). */
-  limit: number;
+  /** Límite efectivo (el del tenant o el general): 0 = bloqueado, null = sin tope. */
+  limit: number | null;
 }
 
 export interface AdminTenantWhatsappAiDto {
   configured: boolean;
+  /** Tiene la función «WhatsApp Business» (se puede preparar antes de conectar). */
+  hasFeature: boolean;
+  /** La IA de la plataforma está activada y completa. */
+  platformAiAvailable: boolean;
   displayPhone: string | null;
   assistantEnabled: boolean;
   aiMode: WhatsappAiMode;

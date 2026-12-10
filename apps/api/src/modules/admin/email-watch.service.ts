@@ -26,6 +26,8 @@ export interface EmailWatchCheck {
 }
 
 const ALERT_KIND = 'email_watch';
+/** Un problema que sigue abierto se recuerda cada tanto. */
+const REMINDER_DAYS = 7;
 /** Por debajo de estos créditos en Brevo se avisa. */
 export const LOW_CREDITS = 50;
 /** Sin ningún aviso de entrega en este tiempo, habiendo enviado, algo falla. */
@@ -35,9 +37,9 @@ export const SILENT_MIN_SENT = 10;
 
 /**
  * Vigila lo que hace que los correos dejen de salir sin que nada falle a la
- * vista: dominio sin autenticar, clave que ya no vale, créditos agotándose y
- * avisos de entrega que han dejado de llegar. Avisa una vez por problema; si se
- * arregla y vuelve a pasar, avisa otra vez.
+ * vista: dominio sin autenticar, clave que ya no vale, créditos agotándose (y
+ * agotados) y avisos de entrega que han dejado de llegar. Avisa al aparecer y,
+ * si sigue sin arreglarse, cada semana; si se arregla y vuelve, avisa otra vez.
  */
 @Injectable()
 export class EmailWatchService {
@@ -114,6 +116,13 @@ export class EmailWatchService {
           state: credits === null ? 'unknown' : credits < LOW_CREDITS ? 'bad' : 'ok',
           message: `A Brevo le quedan ${credits} envíos. Cuando se acaben, los correos dejarán de salir por ahí.`,
         },
+        // Quedarse a cero es otro aviso: lo anterior era «quedan pocos».
+        {
+          key: 'credits_empty:brevo',
+          state: credits === null ? 'unknown' : credits <= 0 ? 'bad' : 'ok',
+          message:
+            'Brevo se ha quedado sin envíos: los correos que salgan por ahí no están saliendo.',
+        },
       ];
     } catch (err) {
       const rejected = err instanceof BrevoDomainsError && err.status === 401;
@@ -124,6 +133,7 @@ export class EmailWatchService {
           message: `Brevo rechaza la clave (BREVO_API_KEY): ${(err as Error).message}`,
         },
         { key: 'credits:brevo', state: 'unknown', message: '' },
+        { key: 'credits_empty:brevo', state: 'unknown', message: '' },
       ];
     }
   }
@@ -189,7 +199,7 @@ export class EmailWatchService {
     return out;
   }
 
-  /** Anota los problemas abiertos y devuelve solo los nuevos. */
+  /** Anota los problemas abiertos y devuelve los nuevos y los que toca recordar. */
   private async record(checks: EmailWatchCheck[]): Promise<string[]> {
     const fresh: string[] = [];
     for (const c of checks) {
@@ -197,7 +207,9 @@ export class EmailWatchService {
         const rows = await this.admin.$queryRaw<Array<{ kind: string }>>`
           INSERT INTO security_alert_states (kind, identifier, last_sent_at)
           VALUES (${ALERT_KIND}, ${c.key}, now())
-          ON CONFLICT (kind, identifier) DO NOTHING
+          ON CONFLICT (kind, identifier) DO UPDATE SET last_sent_at = now()
+          WHERE security_alert_states.last_sent_at
+            < now() - make_interval(days => ${REMINDER_DAYS}::int)
           RETURNING kind`;
         if (rows.length > 0) fresh.push(c.message);
       } else if (c.state === 'ok') {

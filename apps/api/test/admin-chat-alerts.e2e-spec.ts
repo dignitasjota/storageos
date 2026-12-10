@@ -79,6 +79,7 @@ describe('Admin: avisos por chat (e2e)', () => {
       .expect(200);
     expect(saved.body).toEqual({
       telegramConfigured: true,
+      telegramTokenSaved: true,
       telegramChatId: '-1001234567',
       slackConfigured: true,
       dailyEnabled: false,
@@ -106,7 +107,7 @@ describe('Admin: avisos por chat (e2e)', () => {
     expect(daily.body.sent).toBe(true);
     const text = chat.sentForTests[0]?.text ?? '';
     expect(text).toMatch(/TrasterOS · Hoy: (1 cosa urgente|\d+ cosas urgentes)/);
-    expect(text).toMatch(/\d+ tickets sin responder/);
+    expect(text).toMatch(/\d+ tickets? urgentes? sin responder/);
     expect(text).toContain('/admin/today');
 
     // Aviso diario apagado → el cron no manda nada.

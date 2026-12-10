@@ -16,6 +16,20 @@ export function UsageLine({ usage }: { usage: AiUsageDto }) {
       </p>
     );
   }
+  if (usage.limit === null) {
+    return (
+      <p className="mt-1 text-xs text-muted-foreground">
+        Este mes: {formatNumber(usage.used, 0)} consultas.
+      </p>
+    );
+  }
+  if (usage.limit === 0 && !usage.ownKeyConfigured) {
+    return (
+      <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+        El asistente está bloqueado para vuestro negocio.
+      </p>
+    );
+  }
   if (usage.used >= usage.limit && usage.ownKeyConfigured) {
     return (
       <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">

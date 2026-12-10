@@ -1,13 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { renderAdminEmail } from '@storageos/shared';
+import { escapeMarkdownText, pluralEs, renderAdminEmail } from '@storageos/shared';
 
-import { aiCostOfRows } from '../../common/ai-pricing';
-import { currentMonth, formatDateLong } from '../../common/format';
-import { OWN_KEY_AI_FEATURES } from '../../common/saas-metrics';
+import { formatDateLong, formatEurGrouped } from '../../common/format';
+import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
 
+import { alertSettingsRow } from './alert-settings-row';
 import { PlatformAlertLogService } from './platform-alert-log.service';
 
 import type { Env } from '../../config/env.schema';
@@ -17,17 +17,24 @@ import type {
   UpdatePlatformAlertSettingsInput,
 } from '@storageos/shared';
 
+interface PastDueTenant {
+  id: string;
+  name: string;
+  slug: string;
+  owed: number;
+}
+
 /**
  * Alertas proactivas de plataforma: el super admin recibe un digest por email
- * con los tenants en `past_due` y los trials que expiran pronto, para actuar a
- * tiempo (retención/cobro). Config en `platform_alert_settings` (singleton).
+ * con los tenants con el pago pendiente y los trials que expiran pronto, para
+ * actuar a tiempo (retención/cobro). Config en `platform_alert_settings`
+ * (fila única). El gasto de IA tiene su propio aviso (`AiSpendWatchService`).
  */
 @Injectable()
 export class PlatformAlertsService {
   private readonly logger = new Logger(PlatformAlertsService.name);
 
   private readonly webBase: string;
-  private readonly aiPrices: { input: number; output: number };
 
   constructor(
     private readonly admin: PrismaAdminService,
@@ -36,50 +43,15 @@ export class PlatformAlertsService {
     config: ConfigService<Env, true>,
   ) {
     this.webBase = config.get('WEB_BASE_URL', { infer: true }).replace(/\/+$/, '');
-    this.aiPrices = {
-      input: config.get('AI_COST_INPUT_PER_MTOK_USD', { infer: true }),
-      output: config.get('AI_COST_OUTPUT_PER_MTOK_USD', { infer: true }),
-    };
   }
 
-  /** Gasto de IA del mes si supera el aviso del panel (null si no hay aviso o no llega). */
-  private async aiOverBudget(): Promise<{ costUsd: number; alertUsd: number } | null> {
-    const ai = await this.admin.platformAiSettings.findFirst({
-      select: { monthlyCostAlertUsd: true },
-    });
-    if (ai?.monthlyCostAlertUsd == null) return null;
-    const alertUsd = Number(ai.monthlyCostAlertUsd);
-    const tokens = await this.admin.aiUsageEvent.groupBy({
-      by: ['model'],
-      where: {
-        countsAsQuery: false,
-        ownKey: false,
-        feature: { notIn: OWN_KEY_AI_FEATURES },
-        createdAt: { gte: currentMonth().start },
-      },
-      _sum: { inputTokens: true, outputTokens: true },
-    });
-    // Coste con el precio de cada modelo (`ai-pricing.ts`).
-    const costUsd = aiCostOfRows(
-      tokens.map((t) => ({
-        model: t.model,
-        inputTokens: t._sum.inputTokens ?? 0,
-        outputTokens: t._sum.outputTokens ?? 0,
-      })),
-      { inputPerMTokUsd: this.aiPrices.input, outputPerMTokUsd: this.aiPrices.output },
-    );
-    return costUsd >= alertUsd ? { costUsd: Math.round(costUsd * 100) / 100, alertUsd } : null;
-  }
-
-  /** Devuelve la config (singleton); la crea con defaults si no existe. */
+  /** Devuelve la config (fila única); la crea con defaults si no existe. */
   async getSettings(): Promise<PlatformAlertSettingsDto> {
-    let row = await this.admin.platformAlertSettings.findFirst();
-    row ??= await this.admin.platformAlertSettings.create({ data: {} });
-    return this.toDto(row);
+    return this.toDto(await alertSettingsRow(this.admin));
   }
 
   async updateSettings(input: UpdatePlatformAlertSettingsInput): Promise<PlatformAlertSettingsDto> {
-    const current = await this.admin.platformAlertSettings.findFirst();
+    const current = await alertSettingsRow(this.admin);
     const data = {
       enabled: input.enabled,
       alertEmail: input.alertEmail ? alertRecipients(input.alertEmail).join(', ') : null,
@@ -105,16 +77,14 @@ export class PlatformAlertsService {
         ? { chatContactEnabled: input.chatContactEnabled }
         : {}),
     };
-    const row = current
-      ? await this.admin.platformAlertSettings.update({ where: { id: current.id }, data })
-      : await this.admin.platformAlertSettings.create({ data });
+    const row = await this.admin.platformAlertSettings.update({ where: { id: current.id }, data });
     return this.toDto(row);
   }
 
   /**
    * Manda un aviso a cada email de las alertas (por el servicio común: queda en
    * «Correos enviados» y respeta los bloqueos) y lo anota en el historial.
-   * Devuelve a cuántos llegó.
+   * Devuelve a cuántos llegó y a cuántos se intentó.
    */
   async emailAdmins(args: {
     kind: string;
@@ -123,11 +93,22 @@ export class PlatformAlertsService {
     text: string;
     /** A quién escribir si en Alertas no hay ningún email. */
     fallbackTo?: string | undefined;
+    /**
+     * Sin ningún email (ni `fallbackTo`), escribe a los super admins activos con
+     * rol `superadmin`: para lo que no puede quedarse sin leer.
+     */
+    fallbackToSuperadmins?: boolean;
   }): Promise<number> {
     const row = await this.admin.platformAlertSettings.findFirst();
-    const configured = alertRecipients(row?.alertEmail ?? '');
-    const recipients =
-      configured.length > 0 ? configured : args.fallbackTo ? [args.fallbackTo] : [];
+    let recipients = alertRecipients(row?.alertEmail ?? '');
+    if (recipients.length === 0 && args.fallbackTo) recipients = [args.fallbackTo];
+    if (recipients.length === 0 && args.fallbackToSuperadmins) {
+      const admins = await this.admin.superAdmin.findMany({
+        where: { isActive: true, role: 'superadmin' },
+        select: { email: true },
+      });
+      recipients = alertRecipients(admins.map((a) => a.email).join(','));
+    }
     let ok = 0;
     for (const to of recipients) {
       try {
@@ -146,7 +127,8 @@ export class PlatformAlertsService {
           kind: args.kind,
           ok: !res.suppressed,
           summary: `${args.subject} → ${to}`,
-          error: res.suppressed ? 'Dirección bloqueada' : null,
+          error: res.suppressed ?? null,
+          target: to,
         });
       } catch (err) {
         await this.log.record({
@@ -155,6 +137,7 @@ export class PlatformAlertsService {
           ok: false,
           summary: `${args.subject} → ${to}`,
           error: err instanceof Error ? err.message : String(err),
+          target: to,
         });
       }
     }
@@ -176,18 +159,7 @@ export class PlatformAlertsService {
 
     // Como «Hoy» y «En riesgo»: ni exentos ni suspendidos o dados de baja.
     const [pastDue, trialExpiring] = await Promise.all([
-      settings.notifyPastDue
-        ? this.admin.tenant.findMany({
-            where: {
-              deletedAt: null,
-              billingExempt: false,
-              status: { in: ['active', 'trial'] },
-              subscription: { status: 'past_due' },
-            },
-            select: { id: true, name: true, slug: true },
-            orderBy: { name: 'asc' },
-          })
-        : Promise.resolve([]),
+      settings.notifyPastDue ? this.pastDueTenants(now) : Promise.resolve([]),
       settings.notifyTrialExpiring
         ? this.admin.tenant.findMany({
             where: {
@@ -202,41 +174,90 @@ export class PlatformAlertsService {
         : Promise.resolve([]),
     ]);
 
-    const ai = await this.aiOverBudget();
-    if (pastDue.length === 0 && trialExpiring.length === 0 && !ai) {
+    if (pastDue.length === 0 && trialExpiring.length === 0) {
       return { sent: false, pastDue: 0, trialExpiring: 0, reason: 'no_signals' };
     }
 
-    const { html, text } = this.renderDigest(pastDue, trialExpiring, ai);
-    await this.emailAdmins({
+    const counts = { pastDue: pastDue.length, trialExpiring: trialExpiring.length };
+    const subject = [
+      ...(pastDue.length > 0
+        ? [pluralEs(pastDue.length, 'pago pendiente', 'pagos pendientes')]
+        : []),
+      ...(trialExpiring.length > 0
+        ? [pluralEs(trialExpiring.length, 'prueba por terminar', 'pruebas por terminar')]
+        : []),
+    ].join(', ');
+    const { html, text } = this.renderDigest(pastDue, trialExpiring);
+    const delivered = await this.emailAdmins({
       kind: 'daily',
-      subject: `[TrasterOS] Alerta de plataforma: ${pastDue.length} pago(s) fallido(s), ${trialExpiring.length} prueba(s) por terminar`,
+      subject: `[TrasterOS] Aviso diario: ${subject}`,
       html,
       text,
     });
+    if (delivered === 0) return { sent: false, ...counts, reason: 'delivery_failed' };
     this.logger.log(
-      `[platform-alerts] digest enviado a ${settings.alertEmail} (pastDue=${pastDue.length}, trialExpiring=${trialExpiring.length})`,
+      `[platform-alerts] digest enviado a ${delivered} (pastDue=${counts.pastDue}, trialExpiring=${counts.trialExpiring})`,
     );
-    return {
-      sent: true,
-      pastDue: pastDue.length,
-      trialExpiring: trialExpiring.length,
-      reason: null,
-    };
+    return { sent: true, ...counts, reason: null };
   }
 
-  /** Markdown escapado por `renderAdminEmail`: el nombre del tenant lo elige el tenant. */
+  /**
+   * Quién debe la cuota, con la misma definición que «Hoy», «En riesgo» y Cobros
+   * pendientes: incluye al de pago a mano con el periodo vencido aún sin marcar y
+   * deja fuera lo que ya está en el banco. De más a menos deuda.
+   */
+  private async pastDueTenants(now: Date): Promise<PastDueTenant[]> {
+    const subs = await this.admin.tenantSubscription.findMany({
+      where: {
+        tenant: {
+          deletedAt: null,
+          billingExempt: false,
+          status: { notIn: ['cancelled', 'trial'] },
+        },
+        OR: [
+          { status: 'past_due' },
+          { status: 'active', billingMode: { not: 'stripe' }, currentPeriodEnd: { lt: now } },
+        ],
+      },
+      include: DUE_SUBSCRIPTION_INCLUDE,
+    });
+    if (subs.length === 0) return [];
+    const { dues } = await computeDues(this.admin, subs, now);
+    const owing = subs.flatMap((s) => {
+      const owed = dues.get(s.tenantId)?.overdue?.pendingAmount ?? 0;
+      return owed > 0 ? [{ id: s.tenantId, owed }] : [];
+    });
+    if (owing.length === 0) return [];
+    const tenants = await this.admin.tenant.findMany({
+      where: { id: { in: owing.map((o) => o.id) } },
+      select: { id: true, name: true, slug: true },
+    });
+    const byId = new Map(tenants.map((t) => [t.id, t]));
+    return owing
+      .sort((a, b) => b.owed - a.owed)
+      .flatMap((o) => {
+        const t = byId.get(o.id);
+        return t ? [{ ...t, owed: o.owed }] : [];
+      });
+  }
+
+  /**
+   * Markdown para `renderAdminEmail`. El nombre y el identificador los elige el
+   * tenant: van escapados (sin saltos de línea, enlaces ni formato).
+   */
   private renderDigest(
-    pastDue: { id: string; name: string; slug: string }[],
+    pastDue: PastDueTenant[],
     trialExpiring: { id: string; name: string; slug: string; trialEndsAt: Date | null }[],
-    ai: { costUsd: number; alertUsd: number } | null = null,
   ): { html: string; text: string } {
-    const clean = (v: string) => v.replace(/[[\]()*_#`]/g, ' ').trim();
     const link = (t: { id: string; name: string; slug: string }) =>
-      `[${clean(t.name)}](${this.webBase}/admin/tenants/${t.id}) (${clean(t.slug)})`;
+      `[${escapeMarkdownText(t.name)}](${this.webBase}/admin/tenants/${t.id}) (${escapeMarkdownText(t.slug)})`;
     const lines: string[] = [];
     if (pastDue.length > 0) {
-      lines.push('## Pagos fallidos', ...pastDue.map((t) => `- ${link(t)}`), '');
+      lines.push(
+        '## Pagos pendientes',
+        ...pastDue.map((t) => `- ${link(t)} — debe ${formatEurGrouped(t.owed)}`),
+        '',
+      );
     }
     if (trialExpiring.length > 0) {
       lines.push(
@@ -244,13 +265,6 @@ export class PlatformAlertsService {
         ...trialExpiring.map(
           (t) => `- ${link(t)} — ${t.trialEndsAt ? formatDateLong(t.trialEndsAt) : '—'}`,
         ),
-        '',
-      );
-    }
-    if (ai) {
-      lines.push(
-        '## Gasto de IA',
-        `El asistente IA lleva **${ai.costUsd} $** este mes (aviso a partir de ${ai.alertUsd} $). [Ver el uso](${this.webBase}/admin/ai)`,
         '',
       );
     }

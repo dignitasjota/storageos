@@ -473,12 +473,21 @@ describe('Métricas y Finanzas del super admin: mejoras (e2e)', () => {
     expect(c.top[0].sharePct).toBeCloseTo(c.top1Pct, 1);
     expect(c.hhi).toBeGreaterThan(0);
 
+    // Un umbral que con esta cartera podría no superar nadie (con menos
+    // clientes de los que caben bajo el umbral no se avisa: sería aritmética).
+    const pct = Math.floor(100 / c.payingTenants) + 1;
+    // Uno que paga mucho más que el resto, para que sí lo supere.
+    const big = await tenantWith('mficoncbig', 'active', 'active');
+    await db.tenantSubscription.update({
+      where: { tenantId: big },
+      data: { planPriceMonthly: 100_000 },
+    });
     const settings = await http()
       .put('/admin/business/alerts/settings')
       .set(auth)
-      .send({ enabled: true, concentrationPct: 1 })
+      .send({ enabled: true, concentrationPct: pct })
       .expect(200);
-    expect(settings.body.settings.concentrationPct).toBe(1);
+    expect(settings.body.settings.concentrationPct).toBe(pct);
     expect(settings.body.alerts.some((a: { kind: string }) => a.kind === 'concentration')).toBe(
       true,
     );

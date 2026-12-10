@@ -25,6 +25,14 @@ interface AlertArgs {
   cooldownMin: number;
 }
 
+interface Alert extends AlertArgs {
+  /** Los intentos iban contra el panel admin. */
+  againstPanel: boolean;
+}
+
+/** Cuántos emails o IP se nombran en un aviso que agrupa varios. */
+const LISTED = 5;
+
 /**
  * Detecta intentos de fuerza bruta agregando los `security_events` recientes y
  * avisa al super admin por todos sus canales: notificación del panel (y push),
@@ -33,7 +41,9 @@ interface AlertArgs {
  *
  * Se ejecuta periódicamente (`SecurityAlertsCron`) o bajo demanda con
  * `POST /admin/security-alerts/scan`. Cada email/IP se avisa una vez por ventana
- * (`security_alert_states`): no se repite entre réplicas ni al reiniciar.
+ * (`security_alert_states`): no se repite entre réplicas ni al reiniciar. Todo
+ * lo que aparece en una pasada va en **un solo aviso**: un barrido con muchos
+ * emails no se convierte en decenas de correos.
  */
 @Injectable()
 export class SecurityAlertsService {
@@ -47,8 +57,8 @@ export class SecurityAlertsService {
   ) {}
 
   /**
-   * Escanea los eventos de la ventana y avisa de cada email/IP que supere el
-   * umbral. Devuelve cuántas alertas ha lanzado (sin las ya avisadas).
+   * Escanea los eventos de la ventana y avisa de los email/IP que superen el
+   * umbral. Devuelve cuántos son (sin los ya avisados).
    */
   async scanAndAlert(): Promise<{ alertsSent: number }> {
     const threshold = this.config.get('SECURITY_BRUTE_FORCE_THRESHOLD', { infer: true });
@@ -90,43 +100,42 @@ export class SecurityAlertsService {
     });
 
     const settings = await this.admin.platformSecuritySettings.findFirst();
-    const cooldownMin = settings?.alertCooldownMinutes ?? 60;
-    let alertsSent = 0;
-    for (const group of reuseGroups) {
-      if (!group.emailAttempted) continue;
-      const sent = await this.maybeAlert({
-        kind: 'reuse',
-        identifier: group.emailAttempted,
-        count: group._count._all,
-        windowMin,
-        cooldownMin,
-      });
-      if (sent) alertsSent++;
-    }
-    for (const group of emailGroups) {
-      if (!group.emailAttempted) continue;
-      const sent = await this.maybeAlert({
-        kind: 'email',
-        identifier: group.emailAttempted,
-        count: group._count._all,
-        windowMin,
-        cooldownMin,
-      });
-      if (sent) alertsSent++;
-    }
-    for (const group of ipGroups) {
-      if (!group.ipAddress) continue;
-      const sent = await this.maybeAlert({
-        kind: 'ip',
-        identifier: group.ipAddress,
-        count: group._count._all,
-        windowMin,
-        cooldownMin,
-      });
-      if (sent) alertsSent++;
+    // Repetir antes de que pase la ventana sería avisar de la misma ráfaga.
+    const cooldownMin = Math.max(settings?.alertCooldownMinutes ?? 60, windowMin);
+    const candidates: Array<Omit<AlertArgs, 'windowMin' | 'cooldownMin'>> = [
+      ...reuseGroups.flatMap((g) =>
+        g.emailAttempted
+          ? [{ kind: 'reuse' as const, identifier: g.emailAttempted, count: g._count._all }]
+          : [],
+      ),
+      ...emailGroups.flatMap((g) =>
+        g.emailAttempted
+          ? [{ kind: 'email' as const, identifier: g.emailAttempted, count: g._count._all }]
+          : [],
+      ),
+      ...ipGroups.flatMap((g) =>
+        g.ipAddress ? [{ kind: 'ip' as const, identifier: g.ipAddress, count: g._count._all }] : [],
+      ),
+    ];
+
+    const alerts: Alert[] = [];
+    for (const candidate of candidates) {
+      const args = { ...candidate, windowMin, cooldownMin };
+      if (!(await this.claim(args))) {
+        this.logger.debug(`Alerta ya enviada en esta ventana: ${args.kind}=${args.identifier}`);
+        continue;
+      }
+      alerts.push({ ...args, againstPanel: await this.touchesAdminPanel(args) });
+      this.logger.warn(
+        `Alerta de fuerza bruta: ${args.kind}=${args.identifier} count=${args.count}`,
+      );
     }
 
-    return { alertsSent };
+    const [first] = alerts;
+    if (first) {
+      await (alerts.length === 1 ? this.alertOne(first) : this.alertMany(alerts, windowMin));
+    }
+    return { alertsSent: alerts.length };
   }
 
   /** Reserva el aviso de este email/IP para la ventana: solo lo gana una réplica. */
@@ -134,29 +143,51 @@ export class SecurityAlertsService {
     return claimAlert(this.admin, args.kind, args.identifier, args.cooldownMin);
   }
 
-  private async maybeAlert(args: AlertArgs): Promise<boolean> {
-    if (!(await this.claim(args))) {
-      this.logger.debug(`Alerta ya enviada en esta ventana: ${args.kind}=${args.identifier}`);
-      return false;
-    }
-    const againstPanel = await this.touchesAdminPanel(args);
-    const target = againstPanel ? ' en el panel admin' : '';
+  private async alertOne(alert: Alert): Promise<void> {
+    const target = alert.againstPanel ? ' en el panel admin' : '';
     const title =
-      args.kind === 'reuse'
+      alert.kind === 'reuse'
         ? 'Sesión reutilizada: posible robo de sesión'
         : `Posible ataque de fuerza bruta${target}`;
-    const detail =
-      args.kind === 'reuse'
-        ? `Se ha reutilizado una sesión ya renovada de ${args.identifier}. Se han cerrado sus sesiones.`
-        : `${args.count} intentos fallidos en ${args.windowMin} min desde ${args.kind === 'ip' ? 'la IP' : 'el email'} ${args.identifier}`;
-
+    const detail = describeAlert(alert);
     await this.notifyPanel(title, detail);
-    await this.sendEmail(args, target);
-    await this.chat.send(`🚨 ${title}\n${detail}`, 'security').catch((err: unknown) => {
-      this.logger.warn(`Aviso de seguridad por chat: ${(err as Error).message}`);
+    await this.sendEmail(alert, target);
+    await this.sendChat(title, detail);
+  }
+
+  private async alertMany(alerts: Alert[], windowMin: number): Promise<void> {
+    const againstPanel = alerts.some((a) => a.againstPanel);
+    const title = `${alerts.length} alertas de seguridad${againstPanel ? ' (también en el panel admin)' : ''}`;
+    const lines = alerts.slice(0, LISTED).map(describeAlert);
+    if (alerts.length > LISTED) lines.push(`… y ${alerts.length - LISTED} más`);
+    const detail = lines.join('\n');
+    await this.notifyPanel(title, detail);
+    const url = this.dashboardUrl();
+    await this.email({
+      subject: `[TrasterOS] Posible brute-force: ${alerts.length} alertas en ${windowMin}min`,
+      html: [
+        '<!DOCTYPE html>',
+        '<html><body style="font-family:Arial,Helvetica,sans-serif;color:#111;">',
+        `<h2 style="color:#b91c1c;">${escapeHtml(title)}</h2>`,
+        `<ul>${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>`,
+        `<p>Revisa el panel de seguridad: <a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p>`,
+        '</body></html>',
+      ].join('\n'),
+      text: [title, '', ...lines, '', `Revisa el panel: ${url}`].join('\n'),
     });
-    this.logger.warn(`Alerta de fuerza bruta: ${args.kind}=${args.identifier} count=${args.count}`);
-    return true;
+    await this.sendChat(title, detail);
+  }
+
+  private async sendChat(title: string, detail: string): Promise<void> {
+    await this.chat
+      .send(`🚨 ${title}\n${detail}\n${this.dashboardUrl()}`, 'security')
+      .catch((err: unknown) => {
+        this.logger.warn(`Aviso de seguridad por chat: ${(err as Error).message}`);
+      });
+  }
+
+  private dashboardUrl(): string {
+    return this.chat.panelUrl('/admin/security-events');
   }
 
   private async touchesAdminPanel(args: AlertArgs): Promise<boolean> {
@@ -186,8 +217,7 @@ export class SecurityAlertsService {
   private async sendEmail(args: AlertArgs, target: string): Promise<void> {
     const kindLabel = args.kind === 'ip' ? 'IP' : 'EMAIL';
     const subject = `[TrasterOS] Posible brute-force: ${args.kind}=${args.identifier} (${args.count} en ${args.windowMin}min)${target}`;
-    const webBase = this.config.get('WEB_BASE_URL', { infer: true });
-    const dashboardUrl = `${webBase}/admin/security-events`;
+    const dashboardUrl = this.dashboardUrl();
 
     const html = [
       '<!DOCTYPE html>',
@@ -213,12 +243,14 @@ export class SecurityAlertsService {
       `Revisa el panel: ${dashboardUrl}`,
     ].join('\n');
 
+    await this.email({ subject, html, text });
+  }
+
+  private async email(mail: { subject: string; html: string; text: string }): Promise<void> {
     try {
       await this.platformAlerts.emailAdmins({
         kind: 'security',
-        subject,
-        html,
-        text,
+        ...mail,
         fallbackTo: this.config.get('SECURITY_ALERT_EMAIL', { infer: true }),
       });
     } catch (err) {
@@ -230,6 +262,12 @@ export class SecurityAlertsService {
   async resetDedup(): Promise<void> {
     await this.admin.securityAlertState.deleteMany({});
   }
+}
+
+function describeAlert(a: Alert): string {
+  return a.kind === 'reuse'
+    ? `Se ha reutilizado una sesión ya renovada de ${a.identifier}. Se han cerrado sus sesiones.`
+    : `${a.count} intentos fallidos en ${a.windowMin} min desde ${a.kind === 'ip' ? 'la IP' : 'el email'} ${a.identifier}`;
 }
 
 /** Escapado mínimo HTML para no romper el layout con identifiers raros. */

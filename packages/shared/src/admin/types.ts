@@ -1234,15 +1234,19 @@ export interface EmailUsageDto {
 
 /** Resultado de evaluar las alertas ahora. */
 export interface PlatformAlertRunResultDto {
+  /** `true` solo si ha llegado al menos a una dirección. */
   sent: boolean;
   pastDue: number;
   trialExpiring: number;
+  /** `disabled_or_no_email`, `no_signals` o `delivery_failed`. */
   reason: string | null;
 }
 
 /** Resultado de enviar el resumen semanal de KPIs ahora. */
 export interface AdminWeeklyDigestResultDto {
+  /** `true` solo si ha llegado por correo o por chat. */
   sent: boolean;
+  /** `disabled_or_no_email`, `no_channel` (solo chat y sin canal) o `delivery_failed`. */
   reason: string | null;
 }
 
@@ -2398,8 +2402,10 @@ export interface AdminFinanceReconciliationDto {
 export interface AdminFinanceAiDto {
   /** Al mes, sin IVA, por el extra del asistente y los de consultas de los tenants que pagan (€). */
   revenueMonthly: number;
-  /** Coste estimado del mes en curso con la IA de la plataforma (USD). */
+  /** Coste estimado del mes en curso del asistente IA, con la clave de la plataforma (USD). */
   costUsdThisMonth: number;
+  /** Coste estimado del mes de la IA de WhatsApp (aparte, USD). */
+  whatsappCostUsdThisMonth: number;
   /** Consultas del mes con la IA de la plataforma y con la clave de cada tenant. */
   queriesThisMonth: number;
   ownKeyQueriesThisMonth: number;
@@ -2842,9 +2848,13 @@ export interface AdminTenantUsageRowDto {
     /** Del total: el asistente y los briefs de SEO Avanzado (`seo_assistant`). */
     seoAssistantCalls: number;
     seoAssistantCostUsd: number;
-    /** Consultas del asistente del panel este mes y su límite (null = sin el asistente). */
+    /** Del total: la IA de WhatsApp con la clave de la plataforma. */
+    whatsappCostUsd: number;
+    /** Consultas del asistente del panel este mes y su límite (null = sin el asistente o sin tope). */
     queriesThisMonth: number;
     queryLimit: number | null;
+    /** Tiene el asistente y no tiene tope de consultas. */
+    queryUnlimited: boolean;
     /** Lo que paga al mes por la IA: el extra del asistente y los de consultas (€). */
     revenueMonthly: number;
   };
@@ -3020,6 +3030,8 @@ export interface AdminTimelinePageDto {
 /** Avisos por chat del panel admin (sin secretos). */
 export interface ChatAlertSettingsDto {
   telegramConfigured: boolean;
+  /** Hay token guardado (sin chat, Telegram no envía nada). */
+  telegramTokenSaved: boolean;
   telegramChatId: string | null;
   slackConfigured: boolean;
   /** Cada mañana, lo urgente del «Hoy» (si hay algo). */
@@ -3038,6 +3050,9 @@ export interface ChatAlertSendResultDto {
   slack: ChatChannelResult;
   /** Motivo si no se envió nada (`nothing_urgent`, `disabled`, `no_channel`). */
   reason: string | null;
+  /** Lo que respondió el canal que falló. */
+  telegramError?: string;
+  slackError?: string;
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'failed';

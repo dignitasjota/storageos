@@ -31,7 +31,10 @@ import {
   type AiMessageParam,
   type AiProvider,
   AiProviderError,
+  aiNotConfigured,
+  type AiRequest,
   type AiSystemPrompt,
+  aiTestFailureMessage,
   type AiToolDef,
   type AiToolResultBlock,
 } from './ai-provider';
@@ -333,13 +336,7 @@ export class AiService {
       });
       return { ok: true, model: own.model, message: 'Conexión correcta.' };
     } catch (err) {
-      const code = err instanceof Error ? err.message : String(err);
-      const message = code.endsWith('401')
-        ? 'La clave no es válida.'
-        : code.endsWith('404')
-          ? `El modelo «${own.model}» no existe o la clave no tiene acceso a él.`
-          : `No se pudo conectar (${code}).`;
-      return { ok: false, model: own.model, message };
+      return { ok: false, model: own.model, message: aiTestFailureMessage(err, own.model) };
     }
   }
 
@@ -393,6 +390,27 @@ export class AiService {
     }
   }
 
+  /**
+   * Una llamada de un tenant: reserva la consulta, pregunta y apunta los tokens
+   * dentro del contexto de la reserva (con clave propia quedan como suyos y con
+   * su modelo).
+   */
+  private askWithQuota(
+    reserve: {
+      tenantId: string;
+      feature: string;
+      userId?: string | null;
+      customerId?: string | null;
+    },
+    request: AiRequest,
+  ): Promise<AiCompletion> {
+    return this.withQuota(reserve, async () => {
+      const completion = await this.llm.createMessage(request).catch(providerFailure);
+      this.recordUsage(reserve.tenantId, reserve.userId ?? null, reserve.feature, completion);
+      return completion;
+    });
+  }
+
   /** La plataforma (panel admin): su clave, sin cuota de tenant. */
   private withPlatformKey<T>(fn: () => Promise<T>): Promise<T> {
     return this.keyContext.run({ provider: this.provider, ownKey: false }, fn);
@@ -427,7 +445,7 @@ export class AiService {
     hooks?: Omit<ChatStreamHooks, 'onStart'>;
     reservation?: AiReservation;
   }): Promise<{ text: string; toolsUsed: string[]; stopped: boolean }> {
-    this.assertAvailable();
+    if (args.tenantId === null) this.assertAvailable();
     const superAdminId = args.superAdminId ?? null;
     const loop = async () => {
       const messages = [...args.messages];
@@ -457,6 +475,7 @@ export class AiService {
               })
             : await this.llm.createMessage(request);
         } catch (err) {
+          this.recordInterrupted(args.tenantId, args.userId, args.feature, err, superAdminId);
           if (signal?.aborted || (err instanceof AiProviderError && err.kind === 'aborted')) {
             stopped = true;
             break;
@@ -536,10 +555,16 @@ export class AiService {
     tenantId: string | null,
     userId: string | null,
     feature: string,
-    completion: AiCompletion,
+    completion: Pick<AiCompletion, 'usage'>,
     superAdminId: string | null = null,
   ): void {
     if (!completion.usage) return;
+    const tokens = {
+      inputTokens: completion.usage.inputTokens,
+      outputTokens: completion.usage.outputTokens,
+      cacheWriteTokens: completion.usage.cacheWriteTokens ?? 0,
+      cacheReadTokens: completion.usage.cacheReadTokens ?? 0,
+    };
     if (tenantId === null) {
       // La plataforma (panel admin): con su clave, sin tenant ni límite.
       void this.admin.platformAiUsageEvent
@@ -548,8 +573,7 @@ export class AiService {
             superAdminId,
             feature,
             model: this.llm.modelName,
-            inputTokens: completion.usage.inputTokens,
-            outputTokens: completion.usage.outputTokens,
+            ...tokens,
           },
         })
         .catch((err: unknown) => {
@@ -566,8 +590,7 @@ export class AiService {
           userId,
           feature,
           model: this.llm.modelName,
-          inputTokens: completion.usage.inputTokens,
-          outputTokens: completion.usage.outputTokens,
+          ...tokens,
           // La consulta ya cuenta por su reserva; esto son solo los tokens.
           countsAsQuery: false,
           ownKey: this.keyContext.getStore()?.ownKey ?? false,
@@ -578,6 +601,19 @@ export class AiService {
           `[ai-usage] no se pudo registrar: ${err instanceof Error ? err.message : String(err)}`,
         );
       });
+  }
+
+  /** Una respuesta detenida o cortada a medias: lo consumido se cobra igual. */
+  private recordInterrupted(
+    tenantId: string | null,
+    userId: string | null,
+    feature: string,
+    err: unknown,
+    superAdminId: string | null = null,
+  ): void {
+    if (err instanceof AiProviderError && err.usage) {
+      this.recordUsage(tenantId, userId, feature, { usage: err.usage }, superAdminId);
+    }
   }
 
   /**
@@ -599,7 +635,7 @@ export class AiService {
     accept?: (text: string) => boolean;
     rejected?: () => Error;
   }): Promise<string> {
-    this.assertAvailable();
+    if (args.tenantId === null) this.assertAvailable();
     const textOf = (c: AiCompletion) =>
       c.content
         .filter((b): b is Extract<typeof b, { type: 'text' }> => b.type === 'text')
@@ -649,21 +685,18 @@ export class AiService {
     user: string;
     file: { mimeType: string; base64: string };
   }): Promise<string> {
-    this.assertAvailable();
     const block = {
       type: args.file.mimeType === 'application/pdf' ? ('document' as const) : ('image' as const),
       source: { type: 'base64' as const, media_type: args.file.mimeType, data: args.file.base64 },
     };
-    const completion = await this.withQuota(
+    const completion = await this.askWithQuota(
       { tenantId: args.tenantId, userId: args.userId, feature: args.feature },
-      () =>
-        this.llm.createMessage({
-          system: args.system,
-          messages: [{ role: 'user', content: [block, { type: 'text', text: args.user }] }],
-          tools: [],
-        }),
+      {
+        system: args.system,
+        messages: [{ role: 'user', content: [block, { type: 'text', text: args.user }] }],
+        tools: [],
+      },
     );
-    this.recordUsage(args.tenantId, args.userId, args.feature, completion);
     return completion.content
       .filter((b): b is Extract<typeof b, { type: 'text' }> => b.type === 'text')
       .map((b) => b.text)
@@ -688,11 +721,6 @@ export class AiService {
     const reserved = await this.quota.reserveWeb(args.tenantId, web.model);
     if (reserved.kind === 'limit') return { limited: true };
     const own = reserved.reservation.ownKey;
-    // Sin clave de la plataforma (modo demo) no se responde a visitantes reales.
-    if (!own && !this.platformSettings.resolved().apiKey && process.env.NODE_ENV !== 'test') {
-      await this.quota.release(reserved.reservation.id);
-      return { limited: true };
-    }
     const provider = own
       ? this.provider.forKey(own.apiKey, own.model, WEB_CHAT_MAX_TOKENS, 'low')
       : this.provider.forModel(web.model, WEB_CHAT_MAX_TOKENS, 'low');
@@ -703,24 +731,15 @@ export class AiService {
         ? await provider.streamMessage(request, args.onText)
         : await provider.createMessage(request);
     } catch (err) {
+      this.keyContext.run({ provider, ownKey: !!own }, () =>
+        this.recordInterrupted(args.tenantId, null, WEB_CHAT_AI_FEATURE, err),
+      );
       await this.quota.release(reserved.reservation.id);
       throw err;
     }
-    if (completion.usage) {
-      void this.admin.aiUsageEvent
-        .create({
-          data: {
-            tenantId: args.tenantId,
-            feature: WEB_CHAT_AI_FEATURE,
-            model: provider.modelName,
-            inputTokens: completion.usage.inputTokens,
-            outputTokens: completion.usage.outputTokens,
-            countsAsQuery: false,
-            ownKey: !!own,
-          },
-        })
-        .catch(() => undefined);
-    }
+    this.keyContext.run({ provider, ownKey: !!own }, () =>
+      this.recordUsage(args.tenantId, null, WEB_CHAT_AI_FEATURE, completion),
+    );
     const text = completion.content
       .filter((b): b is Extract<typeof b, { type: 'text' }> => b.type === 'text')
       .map((b) => b.text)
@@ -742,21 +761,26 @@ export class AiService {
       const reserved = await this.quota.reserveWeb(tenantId, web.model);
       if (reserved.kind === 'limit') return null;
       const own = reserved.reservation.ownKey;
-      if (!own && !this.platformSettings.resolved().apiKey && process.env.NODE_ENV !== 'test') {
-        await this.quota.release(reserved.reservation.id);
-        return null;
-      }
       const provider = own
         ? this.provider.forKey(own.apiKey, own.model, WEB_CHAT_SUMMARY_MAX_TOKENS, 'low')
         : this.provider.forModel(web.model, WEB_CHAT_SUMMARY_MAX_TOKENS, 'low');
       let completion: AiCompletion | null;
       try {
-        completion = await Promise.race([
-          provider.createMessage({
+        // El consumo se apunta cuando llega la respuesta, aunque ya no se espere.
+        const pending = provider
+          .createMessage({
             system: CONVERSATION_SUMMARY_PROMPT,
             messages: [{ role: 'user', content: transcript.slice(-6000) }],
             tools: [],
-          }),
+          })
+          .then((c) => {
+            this.keyContext.run({ provider, ownKey: !!own }, () =>
+              this.recordUsage(tenantId, null, WEB_CHAT_AI_FEATURE, c),
+            );
+            return c;
+          });
+        completion = await Promise.race([
+          pending,
           new Promise<null>((resolve) => setTimeout(() => resolve(null), SUMMARY_TIMEOUT_MS)),
         ]);
       } catch (err) {
@@ -764,21 +788,6 @@ export class AiService {
         throw err;
       }
       if (!completion) return null;
-      if (completion.usage) {
-        void this.admin.aiUsageEvent
-          .create({
-            data: {
-              tenantId,
-              feature: WEB_CHAT_AI_FEATURE,
-              model: provider.modelName,
-              inputTokens: completion.usage.inputTokens,
-              outputTokens: completion.usage.outputTokens,
-              countsAsQuery: false,
-              ownKey: !!own,
-            },
-          })
-          .catch(() => undefined);
-      }
       const text = completion.content
         .filter((b): b is Extract<typeof b, { type: 'text' }> => b.type === 'text')
         .map((b) => b.text)
@@ -802,30 +811,27 @@ export class AiService {
     businessContext: string;
     thread: { from: 'contact' | 'us'; text: string }[];
   }): Promise<{ suggestion: string }> {
-    this.assertAvailable();
     const threadText =
       args.thread
         .map((m) => `${m.from === 'contact' ? 'Cliente' : 'Nosotros'}: ${m.text}`)
         .join('\n') || '(sin mensajes)';
     const channel = args.channel === 'whatsapp' ? 'WhatsApp' : 'el chat de la web';
-    const completion = await this.withQuota(
+    const completion = await this.askWithQuota(
       { tenantId: args.tenantId, userId: args.userId, feature: 'suggest_reply' },
-      () =>
-        this.llm.createMessage({
-          system: {
-            stable: `${CONVERSATION_REPLY_PROMPT}\n\n${args.businessContext}`,
-            dynamic: `Canal: ${channel}.`,
+      {
+        system: {
+          stable: `${CONVERSATION_REPLY_PROMPT}\n\n${args.businessContext}`,
+          dynamic: `Canal: ${channel}.`,
+        },
+        messages: [
+          {
+            role: 'user',
+            content: `Conversación (la última línea del cliente es a lo que respondemos):\n${threadText}\n\nRedacta la respuesta:`,
           },
-          messages: [
-            {
-              role: 'user',
-              content: `Conversación (la última línea del cliente es a lo que respondemos):\n${threadText}\n\nRedacta la respuesta:`,
-            },
-          ],
-          tools: [],
-        }),
+        ],
+        tools: [],
+      },
     );
-    this.recordUsage(args.tenantId, args.userId, 'suggest_reply', completion);
     const suggestion = completion.content
       .filter((b): b is Extract<typeof b, { type: 'text' }> => b.type === 'text')
       .map((b) => b.text)
@@ -834,18 +840,15 @@ export class AiService {
     return { suggestion: suggestion || 'No he podido redactar una respuesta. Escríbela a mano.' };
   }
 
-  /** 503 si el provider no está configurado (antes de abrir un stream). */
+  /**
+   * 503 si la IA de la PLATAFORMA no está configurada. Para un tenant no se usa:
+   * puede responder con su propia clave, y eso lo decide la reserva.
+   */
   assertAvailable(): void {
-    if (!this.provider.available) {
-      throw new ServiceUnavailableException({
-        code: 'ai_not_configured',
-        message: 'El asistente IA no está configurado en este entorno',
-      });
-    }
+    if (!this.platformSettings.platformReady) throw aiNotConfigured();
   }
 
   async chat(args: ChatArgs): Promise<ChatResultDto> {
-    this.assertAvailable();
     return this.withQuota({ tenantId: args.tenantId, userId: args.userId, feature: 'chat' }, () =>
       this.runChat(args),
     );
@@ -863,7 +866,6 @@ export class AiService {
     hooks: ChatStreamHooks,
     reservation: AiReservation,
   ): Promise<ChatResultDto> {
-    this.assertAvailable();
     return this.withReservation(reservation, () => this.runChat(args, hooks));
   }
 
@@ -944,6 +946,7 @@ export class AiService {
             })
           : await this.llm.createMessage(request);
       } catch (err) {
+        this.recordInterrupted(tenantId, userId, 'chat', err);
         if (signal?.aborted || (err instanceof AiProviderError && err.kind === 'aborted')) {
           stopped = true;
           break;
@@ -1097,12 +1100,6 @@ export class AiService {
     /** Con `invoices:read`: la deuda entra en el contexto. */
     money?: boolean;
   }): Promise<{ suggestion: string }> {
-    if (!this.provider.available) {
-      throw new ServiceUnavailableException({
-        code: 'ai_not_configured',
-        message: 'El asistente IA no está configurado en este entorno',
-      });
-    }
     const { tenantId, customerId } = args;
 
     const ctx = await this.prisma.withTenant(async (tx) => {
@@ -1176,16 +1173,14 @@ ${threadText}
 
 Redacta la respuesta al inquilino:`;
 
-    const completion = await this.withQuota(
+    const completion = await this.askWithQuota(
       { tenantId: args.tenantId, userId: args.userId ?? null, feature: 'suggest_reply' },
-      () =>
-        this.llm.createMessage({
-          system: SUGGEST_REPLY_SYSTEM_PROMPT,
-          messages: [{ role: 'user', content: contextText }],
-          tools: [],
-        }),
+      {
+        system: SUGGEST_REPLY_SYSTEM_PROMPT,
+        messages: [{ role: 'user', content: contextText }],
+        tools: [],
+      },
     );
-    this.recordUsage(args.tenantId, args.userId ?? null, 'suggest_reply', completion);
     const suggestion = completion.content
       .filter((b): b is Extract<typeof b, { type: 'text' }> => b.type === 'text')
       .map((b) => b.text)
@@ -1206,12 +1201,6 @@ Redacta la respuesta al inquilino:`;
     input: SuggestAdCampaignInput;
     userId?: string | null;
   }): Promise<AdCampaignDraftDto> {
-    if (!this.provider.available) {
-      throw new ServiceUnavailableException({
-        code: 'ai_not_configured',
-        message: 'El asistente IA no está configurado en este entorno',
-      });
-    }
     const { tenantId, input } = args;
     const ctx = await this.prisma.withTenant(async (tx) => {
       const now = new Date();
@@ -1309,16 +1298,14 @@ ${promoText}
 
 Redacta el borrador de campaña:`;
 
-    const completion = await this.withQuota(
+    const completion = await this.askWithQuota(
       { tenantId: args.tenantId, userId: args.userId ?? null, feature: 'ad_campaign' },
-      () =>
-        this.llm.createMessage({
-          system: AD_CAMPAIGN_SYSTEM_PROMPTS[input.platform],
-          messages: [{ role: 'user', content: contextText }],
-          tools: [],
-        }),
+      {
+        system: AD_CAMPAIGN_SYSTEM_PROMPTS[input.platform],
+        messages: [{ role: 'user', content: contextText }],
+        tools: [],
+      },
     );
-    this.recordUsage(args.tenantId, args.userId ?? null, 'ad_campaign', completion);
     const draft = completion.content
       .filter((b): b is Extract<typeof b, { type: 'text' }> => b.type === 'text')
       .map((b) => b.text)
@@ -1348,30 +1335,36 @@ Redacta el borrador de campaña:`;
     const usage = await this.quota.usage(tenantId);
     let llm: AiProvider = this.provider;
     let ownKey = false;
-    if (usage.mode === 'own') {
+    if (usage.mode === 'own' || !this.platformSettings.platformReady) {
       const own = await this.quota.ownKey(tenantId);
       if (!own) return null;
       llm = this.provider.forKey(own.apiKey, own.model);
       ownKey = true;
-    } else if (usage.used >= usage.limit) {
+    } else if (usage.limit !== null && usage.used >= usage.limit) {
       return null;
     }
     let timer: NodeJS.Timeout | undefined;
     try {
-      const completion = await Promise.race([
-        llm.createMessage({
+      // El consumo se apunta cuando llega la respuesta, aunque ya no se espere.
+      const pending = llm
+        .createMessage({
           system: SUGGESTED_ACTIONS_SYSTEM_PROMPT,
           messages: [{ role: 'user', content: buildSuggestedActionsPrompt(actions) }],
           tools: [],
-        }),
+        })
+        .then((c) => {
+          this.keyContext.run({ provider: llm, ownKey }, () =>
+            this.recordUsage(tenantId, null, 'suggested_actions', c),
+          );
+          return c;
+        });
+      const completion = await Promise.race([
+        pending,
         new Promise<null>((resolve) => {
           timer = setTimeout(() => resolve(null), timeoutMs);
         }),
       ]);
       if (!completion) return null;
-      this.keyContext.run({ provider: llm, ownKey }, () =>
-        this.recordUsage(tenantId, null, 'suggested_actions', completion),
-      );
       const text = completion.content
         .filter((b): b is Extract<typeof b, { type: 'text' }> => b.type === 'text')
         .map((b) => b.text)
@@ -1387,9 +1380,13 @@ Redacta el borrador de campaña:`;
     }
   }
 
-  /** ¿El tenant tiene la feature `ai_assistant` (plan + overrides)? */
+  /** ¿Tiene el asistente en su plan y hay una clave con la que responderle? */
   async isAiEnabled(tenantId: string): Promise<boolean> {
-    if (!this.provider.available) return false;
+    return (await this.hasAiFeature(tenantId)) && (await this.quota.canAnswer(tenantId));
+  }
+
+  /** ¿El tenant tiene la feature `ai_assistant` (plan + overrides)? */
+  async hasAiFeature(tenantId: string): Promise<boolean> {
     return this.prisma.withTenant(async (tx) => {
       const [subscription, overrides] = await Promise.all([
         tx.tenantSubscription.findUnique({
@@ -1421,14 +1418,8 @@ Redacta el borrador de campaña:`;
     customerId: string;
     input: PortalAiChatInput;
   }): Promise<PortalAiChatResultDto> {
-    if (!this.provider.available) {
-      throw new ServiceUnavailableException({
-        code: 'ai_not_configured',
-        message: 'El asistente no está disponible',
-      });
-    }
     const { tenantId, customerId, input } = args;
-    if (!(await this.isAiEnabled(tenantId))) {
+    if (!(await this.hasAiFeature(tenantId))) {
       throw new ForbiddenException({
         code: 'feature_not_in_plan',
         message: 'El asistente no está activo',
@@ -1499,14 +1490,10 @@ Datos del inquilino (${custName}):
       content: m.content,
     }));
     // Cuenta para el tenant y para el tope diario de este inquilino.
-    const completion = await this.withQuota({ tenantId, customerId, feature: 'portal' }, () =>
-      this.llm.createMessage({
-        system,
-        messages: [...history, { role: 'user', content: input.message }],
-        tools: [],
-      }),
+    const completion = await this.askWithQuota(
+      { tenantId, customerId, feature: 'portal' },
+      { system, messages: [...history, { role: 'user', content: input.message }], tools: [] },
     );
-    this.recordUsage(args.tenantId, null, 'portal', completion);
     const answer = completion.content
       .filter((b): b is Extract<typeof b, { type: 'text' }> => b.type === 'text')
       .map((b) => b.text)

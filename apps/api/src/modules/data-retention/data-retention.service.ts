@@ -37,6 +37,10 @@ const STALE_INVITATION_DAYS = 90;
 const WEB_CHAT_RETENTION_DAYS = 90;
 /** Notificaciones del panel del super admin (decisión del dueño, 2026-12-05). */
 const SUPER_ADMIN_NOTIFICATIONS_RETENTION_DAYS = 180;
+/** Historial de los avisos al super admin y la memoria de lo ya avisado. */
+const ALERT_HISTORY_RETENTION_DAYS = 180;
+/** Tipos de `security_alert_states` que se identifican por un email o una IP. */
+const SECURITY_ALERT_STATE_KINDS = ['email', 'ip', 'reuse'];
 
 /** Días que se guarda la IP de quien escribe por el formulario de contacto. */
 const CONTACT_IP_DAYS = 90;
@@ -250,6 +254,36 @@ export class DataRetentionService {
     return count;
   }
 
+  /**
+   * Avisos al super admin: el historial y lo que recuerda de lo ya avisado. Lo
+   * que lleva emails atacados o IP no se guarda más que los eventos de
+   * seguridad de los que sale.
+   */
+  async cleanupAlertHistory(now = new Date()): Promise<number> {
+    const before = (days: number) => new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+    const securityDays = this.config.get('RETENTION_SECURITY_EVENTS_DAYS', { infer: true });
+    const [securityLogs, logs, securityStates, states] = await Promise.all([
+      this.admin.platformAlertLog.deleteMany({
+        where: { kind: 'security', createdAt: { lt: before(securityDays) } },
+      }),
+      this.admin.platformAlertLog.deleteMany({
+        where: { createdAt: { lt: before(ALERT_HISTORY_RETENTION_DAYS) } },
+      }),
+      this.admin.securityAlertState.deleteMany({
+        where: {
+          kind: { in: SECURITY_ALERT_STATE_KINDS },
+          lastSentAt: { lt: before(securityDays) },
+        },
+      }),
+      this.admin.securityAlertState.deleteMany({
+        where: { lastSentAt: { lt: before(ALERT_HISTORY_RETENTION_DAYS) } },
+      }),
+    ]);
+    const total = securityLogs.count + logs.count + securityStates.count + states.count;
+    if (total > 0) this.logger.log(`data-retention: borrados ${total} registros de avisos`);
+    return total;
+  }
+
   /** Borra las filas más antiguas que el plazo de retención de cada tabla. */
   /**
    * Reservas online que nunca se firmaron (el trastero se liberó a las 72 h):
@@ -331,6 +365,20 @@ export class DataRetentionService {
    * contactos y negocios, y los avisos que se repiten se deduplican con ventanas
    * de 30 días como mucho (sus lecturas se borran en cascada).
    */
+  /** Detalle del uso de IA (una fila por consulta y por llamada al modelo). */
+  private async cleanupAiUsage(cutoff: (days: number) => Date): Promise<void> {
+    const before = cutoff(this.config.get('RETENTION_AI_USAGE_DAYS', { infer: true }));
+    const [tenants, platform] = await Promise.all([
+      this.admin.aiUsageEvent.deleteMany({ where: { createdAt: { lt: before } } }),
+      this.admin.platformAiUsageEvent.deleteMany({ where: { createdAt: { lt: before } } }),
+    ]);
+    if (tenants.count + platform.count > 0) {
+      this.logger.log(
+        `data-retention: borradas ${tenants.count + platform.count} filas de uso de IA`,
+      );
+    }
+  }
+
   private async cleanupSuperAdminNotifications(cutoff: (days: number) => Date): Promise<void> {
     const { count } = await this.admin.superAdminNotification.deleteMany({
       where: { createdAt: { lt: cutoff(SUPER_ADMIN_NOTIFICATIONS_RETENTION_DAYS) } },
@@ -557,6 +605,7 @@ export class DataRetentionService {
     await this.files.deleteObjects('uploads', expiredMedia.map((m) => m.mediaKey!).filter(Boolean));
     await this.cleanupGa4Measurement(cutoff);
     await this.cleanupSuperAdminNotifications(cutoff);
+    await this.cleanupAiUsage(cutoff);
 
     const result = {
       auditLogs: auditLogs.count,

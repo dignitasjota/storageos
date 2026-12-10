@@ -278,6 +278,8 @@ const envSchemaBase = z.object({
   /** SEO Avanzado: cruces grandes de Search Console (búsqueda × página y × país), 25 meses. */
   RETENTION_SEO_GSC_DETAIL_DAYS: z.coerce.number().int().positive().default(760),
   /** SEO Avanzado: registro de peticiones a SISTRIX (MCP y API), 90 días. */
+  /** Detalle del uso de IA (tokens y consultas): 25 meses, lo que enseñan las gráficas. */
+  RETENTION_AI_USAGE_DAYS: z.coerce.number().int().min(62).default(760),
   RETENTION_SEO_API_REQUESTS_DAYS: z.coerce.number().int().positive().default(90),
 
   // --- Control de accesos: anti-fuerza-bruta en /access/verify ---
@@ -322,10 +324,18 @@ const envSchemaBase = z.object({
   SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),
 
   // --- Asistente IA ---
-  /** `stub` (dev/test, sin coste) o `anthropic` (Claude real). */
-  AI_PROVIDER: z.enum(['stub', 'anthropic']).default('stub'),
+  /**
+   * `anthropic` = usar `ANTHROPIC_API_KEY`. `stub` = simulador, solo en
+   * desarrollo (en producción nunca responde: sin clave, «IA no configurada»).
+   * Sin valor por defecto a propósito: el simulador hay que pedirlo.
+   */
+  AI_PROVIDER: z.preprocess(
+    (v) => (v === '' ? undefined : v),
+    z.enum(['stub', 'anthropic']).optional(),
+  ),
   ANTHROPIC_API_KEY: z.string().optional(),
-  AI_MODEL: z.string().default('claude-sonnet-4-6'),
+  /** Modelo del asistente si el panel no dice otro (vacío = el de por defecto). */
+  AI_MODEL: z.string().optional(),
   // Precio del modelo (USD por millón de tokens) para estimar el coste de IA
   // por tenant en el panel del super admin. Solo informativo.
   AI_COST_INPUT_PER_MTOK_USD: z.coerce.number().min(0).default(3),

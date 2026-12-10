@@ -86,8 +86,8 @@ export class AiController {
     @Body() body: ChatDto,
     @Res() res: Response,
   ): Promise<void> {
-    this.ai.assertAvailable();
-    // Antes de abrir el stream, para que el límite responda con su 429.
+    // Antes de abrir el stream, para que el límite responda con su 429 (y la
+    // falta de clave, con su 503).
     const reservation = await this.ai.reserveChat(user.tenantId, user.sub);
     res.status(HttpStatus.OK);
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');

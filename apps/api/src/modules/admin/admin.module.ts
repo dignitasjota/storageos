@@ -100,6 +100,8 @@ import { AdminWebIndexingService } from './admin-web-indexing.service';
 import { AdminGuard } from './admin.guard';
 import { AeatCertExpiryCron } from './aeat-cert-expiry.cron';
 import { AeatCertExpiryService } from './aeat-cert-expiry.service';
+import { AiSpendWatchCron } from './ai-spend-watch.cron';
+import { AiSpendWatchService } from './ai-spend-watch.service';
 import { ChatAlertsController } from './chat-alerts.controller';
 import { ChatAlertsCron } from './chat-alerts.cron';
 import { ChatAlertsService } from './chat-alerts.service';
@@ -347,6 +349,8 @@ import { WeeklyDigestService } from './weekly-digest.service';
     SystemWatchCron,
     EmailWatchService,
     EmailWatchCron,
+    AiSpendWatchService,
+    AiSpendWatchCron,
     AdminTodayExtrasService,
     TodayWatchService,
     TodayWatchCron,

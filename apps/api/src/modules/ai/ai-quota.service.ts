@@ -4,11 +4,13 @@ import {
   HttpStatus,
   Injectable,
   Logger,
+  NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   AI_LIMIT_WARNING_RATIO,
+  effectiveAiMonthlyLimit,
   WEB_CHAT_AI_FEATURE,
   type AiKeyMode,
   type AiUsageDto,
@@ -23,6 +25,7 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
 
+import { aiNotConfigured } from './ai-provider';
 import { DEFAULT_AI_MODEL } from './anthropic-ai-provider';
 import { PlatformAiSettingsService } from './platform-ai-settings.service';
 
@@ -64,8 +67,10 @@ function todayIn(timeZone: string, now = new Date()): string {
 /**
  * Límite de consultas del asistente IA: las del mes por tenant (las del plan,
  * o las que le ponga el super admin, más las de los extras contratados) y las
- * del día por usuario. Una consulta es una pregunta (la primera llamada al
- * modelo de cada una); las vueltas para consultar herramientas no cuentan.
+ * del día por usuario. 0 = bloqueado y null = sin tope. Una consulta es una
+ * pregunta (la primera llamada al modelo de cada una); las vueltas para
+ * consultar herramientas no cuentan. Sin clave con la que responder no se
+ * reserva nada (503 `ai_not_configured`).
  */
 @Injectable()
 export class AiQuotaService {
@@ -107,6 +112,7 @@ export class AiQuotaService {
       },
     });
     return {
+      exists: !!tenant,
       webChatMonthlyLimit: tenant?.webChatMonthlyLimit ?? null,
       aiMonthlyLimit: tenant?.aiMonthlyLimit ?? null,
       timezone: tenant?.timezone || 'Europe/Madrid',
@@ -134,9 +140,41 @@ export class AiQuotaService {
     }
   }
 
+  /** Consultas al mes del tenant, con sus extras (0 = bloqueado; null = sin tope). */
+  private monthlyLimit(
+    tenant: { aiMonthlyLimit: number | null; planSlug: string | null },
+    extra: number,
+  ): number | null {
+    return effectiveAiMonthlyLimit({
+      tenantLimit: tenant.aiMonthlyLimit,
+      planLimits: this.settings.planLimits,
+      planSlug: tenant.planSlug,
+      general: this.settings.limits.monthlyQueryLimit,
+      extra,
+    });
+  }
+
+  /** Respuestas al mes del chat de la web: las suyas o las generales. */
+  private webLimit(tenant: { webChatMonthlyLimit: number | null }): number | null {
+    return tenant.webChatMonthlyLimit ?? this.settings.web.monthlyLimit;
+  }
+
+  /**
+   * ¿Hay alguna clave con la que responderle? En modo «su clave», la suya; si
+   * no, la de la plataforma o, si la plataforma no tiene, la suya.
+   */
+  async canAnswer(tenantId: string): Promise<boolean> {
+    const tenant = await this.tenantInfo(tenantId);
+    const own = !!this.ownKeyOf(tenantId, tenant);
+    return tenant.mode === 'own' ? own : this.settings.platformReady || own;
+  }
+
   async usage(tenantId: string, userId: string | null = null): Promise<AiUsageDto> {
     const month = currentMonth();
     const tenant = await this.tenantInfo(tenantId);
+    if (!tenant.exists) {
+      throw new NotFoundException({ code: 'tenant_not_found', message: 'Tenant no encontrado' });
+    }
     const today = todayIn(tenant.timezone);
     const [extra, used, ownQueries, dailyUsed, webUsed] = await Promise.all([
       this.extraQueries(tenantId),
@@ -167,8 +205,6 @@ export class AiQuotaService {
       }),
     ]);
     const { dailyUserLimit } = this.settings.limits;
-    const monthlyQueryLimit =
-      this.settings.planLimit(tenant.planSlug) ?? this.settings.limits.monthlyQueryLimit;
     const customLimit = tenant.aiMonthlyLimit != null;
     const [y, m] = month.key.split('-').map(Number) as [number, number];
     const next = new Date(Date.UTC(y, m, 1));
@@ -177,7 +213,7 @@ export class AiQuotaService {
       used,
       // El límite propio sustituye al del plan; el extra «IA ampliada» se suma
       // siempre (si no, comprarlo no daría nada a quien tiene límite propio).
-      limit: (customLimit ? tenant.aiMonthlyLimit! : monthlyQueryLimit) + extra,
+      limit: this.monthlyLimit(tenant, extra),
       extra,
       customLimit,
       dailyUsed,
@@ -187,7 +223,7 @@ export class AiQuotaService {
       ownKeyConfigured: !!tenant.ownKeyEncrypted,
       ownQueries,
       webUsed,
-      webLimit: tenant.webChatMonthlyLimit ?? this.settings.web.monthlyLimit,
+      webLimit: this.webLimit(tenant),
       webCustomLimit: tenant.webChatMonthlyLimit != null,
     };
   }
@@ -211,9 +247,11 @@ export class AiQuotaService {
       countsAsQuery: true,
       ownKey: true,
     };
-    if (tenant.mode === 'own') {
+    const ownOnly = tenant.mode === 'own' || !this.settings.platformReady;
+    if (ownOnly) {
       if (!own) {
-        void this.notifyWebNoKey(tenantId, month.key);
+        // Sin clave de la plataforma no se responde a nadie; no es cosa del negocio.
+        if (tenant.mode === 'own') void this.notifyWebNoKey(tenantId, month.key);
         return { kind: 'limit' };
       }
       const row = await this.admin.aiUsageEvent.create({
@@ -222,13 +260,13 @@ export class AiQuotaService {
       });
       return { kind: 'ok', reservation: { id: row.id, ownKey: own } };
     }
-    const limit = tenant.webChatMonthlyLimit ?? this.settings.web.monthlyLimit;
+    const limit = this.webLimit(tenant);
     const outcome = await this.admin.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${tenantId}), ${WEB_QUOTA_LOCK}::int4)`;
       const used = await tx.aiUsageEvent.count({
         where: { tenantId, ...WEB_QUERY, createdAt: { gte: month.start } },
       });
-      if (used >= limit) {
+      if (limit !== null && used >= limit) {
         if (!own) return { kind: 'limit' as const, used };
         const row = await tx.aiUsageEvent.create({
           data: { ...ownData, model: own.model },
@@ -243,12 +281,13 @@ export class AiQuotaService {
       return { kind: 'ok' as const, id: row.id, used: used + 1 };
     });
     if (outcome.kind === 'limit') {
-      void this.notifyWebLimit(tenantId, month.key, limit);
+      // Con el límite a 0 está bloqueado: no se «ha gastado» nada.
+      if (limit) void this.notifyWebLimit(tenantId, month.key, limit);
       return { kind: 'limit' };
     }
     if (outcome.kind === 'own') return { kind: 'ok', reservation: { id: outcome.id, ownKey: own } };
-    if (limit > 0 && outcome.used >= limit) void this.notifyWebLimit(tenantId, month.key, limit);
-    else if (limit > 0 && outcome.used >= Math.ceil(limit * 0.8)) {
+    if (limit && outcome.used >= limit) void this.notifyWebLimit(tenantId, month.key, limit);
+    else if (limit && outcome.used >= Math.ceil(limit * AI_LIMIT_WARNING_RATIO)) {
       void this.notifyWebNearLimit(tenantId, month.key, limit, !!own);
     }
     return { kind: 'ok', reservation: { id: outcome.id, ownKey: null } };
@@ -338,8 +377,9 @@ export class AiQuotaService {
    * del mes o la persona (usuario del equipo o inquilino del área de clientes)
    * las de hoy. El recuento y la reserva van con un bloqueo por tenant, así que
    * dos preguntas a la vez no se cuelan en la última. Con clave propia: en modo
-   * `own` siempre va con ella; en `platform`, al gastar el límite sigue con
-   * ella en vez de cortar (esas no cuentan). Avisa al equipo al pasar del 80 %
+   * `own` siempre va con ella; en `platform`, al gastar el límite (o si la
+   * plataforma no tiene clave) sigue con ella en vez de cortar (esas no
+   * cuentan). Sin ninguna clave, 503 sin gastar nada. Avisa al equipo al pasar del 80 %
    * y al llegar al límite. Devuelve la reserva, para `release` si la llamada al
    * modelo falla.
    */
@@ -363,14 +403,21 @@ export class AiQuotaService {
       countsAsQuery: true,
       ownKey: true,
     };
-    if (tenant.mode === 'own') {
+    if (tenant.mode === 'own' && !own) {
+      throw new ServiceUnavailableException({
+        code: 'ai_own_key_missing',
+        message: portal
+          ? 'El asistente no está disponible ahora. Escríbenos en «Mensajes».'
+          : 'El asistente usa vuestra propia clave de IA y no hay ninguna guardada. Añádela en Configuración → Asistente IA.',
+      });
+    }
+    if (tenant.mode === 'own' || !this.settings.platformReady) {
       if (!own) {
-        throw new ServiceUnavailableException({
-          code: 'ai_own_key_missing',
-          message: portal
+        throw aiNotConfigured(
+          portal
             ? 'El asistente no está disponible ahora. Escríbenos en «Mensajes».'
-            : 'El asistente usa vuestra propia clave de IA y no hay ninguna guardada. Añádela en Configuración → Asistente IA.',
-        });
+            : 'La IA no está configurada.',
+        );
       }
       const row = await this.admin.aiUsageEvent.create({
         data: { ...ownRow, model: own.model },
@@ -380,9 +427,7 @@ export class AiQuotaService {
     }
     const extra = await this.extraQueries(tenantId);
     const { dailyUserLimit, portalDailyLimit } = this.settings.limits;
-    const monthlyQueryLimit =
-      this.settings.planLimit(tenant.planSlug) ?? this.settings.limits.monthlyQueryLimit;
-    const limit = (tenant.aiMonthlyLimit ?? monthlyQueryLimit) + extra;
+    const limit = this.monthlyLimit(tenant, extra);
     const dailyLimit = portal ? portalDailyLimit : dailyUserLimit;
     const dayStart = zonedDayStart(todayIn(tenant.timezone), tenant.timezone);
     const person = portal
@@ -396,8 +441,8 @@ export class AiQuotaService {
       const used = await tx.aiUsageEvent.count({
         where: { tenantId, ...PLATFORM_QUERY, createdAt: { gte: month.start } },
       });
-      let over: 'month' | 'day' | null = used >= limit ? 'month' : null;
-      if (!over && person && dailyLimit > 0) {
+      let over: 'month' | 'day' | null = limit !== null && used >= limit ? 'month' : null;
+      if (!over && person && dailyLimit !== null) {
         const today = await tx.aiUsageEvent.count({
           where: { tenantId, ...person, ...PLATFORM_QUERY, createdAt: { gte: dayStart } },
         });
@@ -430,7 +475,7 @@ export class AiQuotaService {
       return { kind: 'ok' as const, used: used + 1, id: row.id };
     });
     if (outcome.kind === 'own') {
-      if (outcome.overMonth) {
+      if (outcome.overMonth && limit) {
         void this.notify(tenantId, { month: month.key, used: outcome.used, limit }, 100, true);
       }
       return { id: outcome.id, ownKey: own };
@@ -438,9 +483,10 @@ export class AiQuotaService {
 
     const [y, m] = month.key.split('-').map(Number) as [number, number];
     const resetsOn = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
-    const notice = { month: month.key, used: outcome.used, limit };
+    // Con el límite a 0 está bloqueado: no se avisa de que «se ha gastado».
+    const notice = limit ? { month: month.key, used: outcome.used, limit } : null;
     if (outcome.kind === 'month') {
-      void this.notify(tenantId, notice, 100);
+      if (notice) void this.notify(tenantId, notice, 100);
       throw new HttpException(
         portal
           ? {
@@ -449,7 +495,10 @@ export class AiQuotaService {
             }
           : {
               code: 'ai_monthly_limit_reached',
-              message: `Has usado las ${limit} consultas del asistente de este mes. Amplíalas con el extra «IA ampliada» en Configuración → Suscripción, o espera al ${resetsOn.split('-').reverse().join('/')}.`,
+              message:
+                limit === 0
+                  ? 'El asistente IA está bloqueado para tu negocio. Escribe a soporte si lo necesitas.'
+                  : `Has usado las ${limit} consultas del asistente de este mes. Amplíalas con el extra «IA ampliada» en Configuración → Suscripción, o espera al ${resetsOn.split('-').reverse().join('/')}.`,
               details: { used: outcome.used, limit, resetsOn },
             },
         HttpStatus.TOO_MANY_REQUESTS,
@@ -461,18 +510,23 @@ export class AiQuotaService {
           ? {
               code: 'ai_daily_limit_reached',
               message:
-                'Has hecho muchas preguntas hoy. Mañana podrás seguir, o escríbenos en «Mensajes».',
+                dailyLimit === 0
+                  ? 'El asistente no está disponible ahora. Escríbenos en «Mensajes».'
+                  : 'Has hecho muchas preguntas hoy. Mañana podrás seguir, o escríbenos en «Mensajes».',
             }
           : {
               code: 'ai_daily_limit_reached',
-              message: `Has hecho las ${dailyLimit} consultas que se permiten al día por persona. Mañana podrás seguir.`,
+              message:
+                dailyLimit === 0
+                  ? 'Las consultas al asistente están bloqueadas.'
+                  : `Has hecho las ${dailyLimit} consultas que se permiten al día por persona. Mañana podrás seguir.`,
               details: { dailyLimit },
             },
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
-    if (limit > 0 && outcome.used >= limit) void this.notify(tenantId, notice, 100, !!own);
-    else if (limit > 0 && outcome.used >= Math.ceil(limit * AI_LIMIT_WARNING_RATIO)) {
+    if (notice && outcome.used >= notice.limit) void this.notify(tenantId, notice, 100, !!own);
+    else if (notice && outcome.used >= Math.ceil(notice.limit * AI_LIMIT_WARNING_RATIO)) {
       void this.notify(tenantId, notice, 80);
     }
     return { id: outcome.id, ownKey: null };
@@ -492,7 +546,7 @@ export class AiQuotaService {
   /** ¿Puede gastar una consulta? (sin lanzar; para lo que la IA hace sola). */
   async hasRoom(tenantId: string): Promise<boolean> {
     const u = await this.usage(tenantId);
-    return u.used < u.limit;
+    return u.limit === null || u.used < u.limit;
   }
 
   private async notify(
@@ -587,6 +641,9 @@ export class AiQuotaService {
       mode?: AiKeyMode | undefined;
     },
   ): Promise<AiUsageDto> {
+    if (!(await this.tenantInfo(tenantId)).exists) {
+      throw new NotFoundException({ code: 'tenant_not_found', message: 'Tenant no encontrado' });
+    }
     await this.admin.tenant.update({
       where: { id: tenantId },
       data: {

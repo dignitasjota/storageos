@@ -14,6 +14,7 @@ const RETENTION: Record<string, number> = {
   RETENTION_CONTACT_MESSAGES_DAYS: 730,
   RETENTION_VERIFACTU_SUBMISSIONS_DAYS: 1461,
   RETENTION_SEO_GSC_DETAIL_DAYS: 760,
+  RETENTION_AI_USAGE_DAYS: 760,
 };
 
 function build() {
@@ -46,6 +47,8 @@ function build() {
     waitlistEntry: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
     verifactuSubmission: { deleteMany: jest.fn().mockResolvedValue({ count: 2 }) },
     seoGscMetric: { deleteMany: jest.fn().mockResolvedValue({ count: 10 }) },
+    aiUsageEvent: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    platformAiUsageEvent: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     platformContactMessage: {
       deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),

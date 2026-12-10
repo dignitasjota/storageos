@@ -25,6 +25,28 @@ describe('ai-pricing', () => {
     expect(isKnownAiModel('claude-sonnet-4-6')).toBe(true);
   });
 
+  it('modelos de otros proveedores, sin distinguir mayúsculas', () => {
+    expect(aiModelPrice('gpt-4o-mini', FALLBACK)).toEqual({
+      inputPerMTokUsd: 0.15,
+      outputPerMTokUsd: 0.6,
+    });
+    expect(aiModelPrice('gpt-4o-2024-08-06', FALLBACK).inputPerMTokUsd).toBe(2.5);
+    expect(aiModelPrice('gpt-5-mini', FALLBACK).outputPerMTokUsd).toBe(2);
+    expect(aiModelPrice('MiniMax-M2', FALLBACK)).toEqual({
+      inputPerMTokUsd: 0.3,
+      outputPerMTokUsd: 1.2,
+    });
+  });
+
+  it('la caché de Anthropic se valora a su tarifa, no a precio de entrada', () => {
+    const cache = { cacheWriteTokens: 1_000_000, cacheReadTokens: 1_000_000 };
+    // Sonnet 4.6 (3 $): 1 M normal + 1 M escrito (×1,25) + 1 M leído (×0,1).
+    expect(aiCostUsd('claude-sonnet-4-6', 3_000_000, 0, FALLBACK, cache)).toBeCloseTo(7.05);
+    // Sonnet 5.5 (2 $) lee a ×0,05 y Fable 5.2 (8 $) a ×0,025.
+    expect(aiCostUsd('claude-sonnet-5-5', 3_000_000, 0, FALLBACK, cache)).toBeCloseTo(4.6);
+    expect(aiCostUsd('claude-fable-5-2', 3_000_000, 0, FALLBACK, cache)).toBeCloseTo(18.2);
+  });
+
   it('coste de varias filas', () => {
     expect(aiCostUsd('claude-haiku-4-5', 1_000_000, 1_000_000, FALLBACK)).toBeCloseTo(6);
     expect(

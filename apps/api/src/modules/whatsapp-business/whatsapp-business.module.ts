@@ -12,6 +12,7 @@ import { MoveInModule } from '../move-in/move-in.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 
 import { WhatsappAiAdminController } from './whatsapp-ai-admin.controller';
+import { WhatsappAiHealthService } from './whatsapp-ai-health.service';
 import { WhatsappAiClient } from './whatsapp-ai.client';
 import { WhatsappAssistantService } from './whatsapp-assistant.service';
 import { WhatsappBookingRemindersCron } from './whatsapp-booking-reminders.cron';
@@ -54,6 +55,7 @@ import { WhatsappWaitlistService } from './whatsapp-waitlist.service';
     WhatsappWaitlistService,
     WhatsappCloudClient,
     WhatsappAiClient,
+    WhatsappAiHealthService,
     WhatsappSettingsService,
     WhatsappAssistantService,
     WhatsappInboxService,

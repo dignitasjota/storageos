@@ -37,6 +37,7 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
 
+import { alertSettingsRow } from './alert-settings-row';
 import { PlatformEmailTemplatesService } from './platform-email-templates.service';
 
 import type { Env } from '../../config/env.schema';
@@ -195,12 +196,8 @@ export class TenantLifecycleEmailsService {
 
   /** Guarda solo los interruptores (no toca el resto de ajustes de las alertas). */
   async updateSettings(input: TenantLifecycleSettingsDto): Promise<TenantLifecycleSettingsDto> {
-    const row = await this.admin.platformAlertSettings.findFirst({ select: { id: true } });
-    if (row) {
-      await this.admin.platformAlertSettings.update({ where: { id: row.id }, data: input });
-    } else {
-      await this.admin.platformAlertSettings.create({ data: input });
-    }
+    const row = await alertSettingsRow(this.admin);
+    await this.admin.platformAlertSettings.update({ where: { id: row.id }, data: input });
     return this.getSettings();
   }
 
