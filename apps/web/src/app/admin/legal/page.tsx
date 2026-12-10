@@ -1,9 +1,20 @@
 'use client';
 
-import { LEGAL_SLUGS, type LegalSlug, type LegalVersionDto } from '@storageos/shared';
-import { useEffect, useState } from 'react';
+import {
+  LEGAL_SLUGS,
+  fillLegalPlaceholders,
+  legalDiff,
+  legalDiffCount,
+  legalPlaceholdersIn,
+  type LegalDiffPart,
+  type LegalDocumentDto,
+  type LegalSlug,
+  type LegalVersionDto,
+} from '@storageos/shared';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { AdminError } from '@/components/admin/admin-error';
 import { useConfirm } from '@/components/confirm-provider';
 import { MarkdownView } from '@/components/public/markdown-view';
 import { Button } from '@/components/ui/button';
@@ -15,12 +26,14 @@ import {
   fetchLegalVersion,
   useAdminLegalDoc,
   useLegalFill,
+  useLegalVersionAction,
   useLegalVersions,
   useUpdateLegalDoc,
 } from '@/lib/admin/hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
-import { formatDateTime } from '@/lib/format';
+import { formatDate, formatDateTime } from '@/lib/format';
+import { useUnsavedChangesGuard } from '@/lib/unsaved-changes';
 
 const SLUG_LABEL: Record<LegalSlug, string> = {
   terms: 'Términos y Condiciones',
@@ -29,24 +42,14 @@ const SLUG_LABEL: Record<LegalSlug, string> = {
   'data-deletion': 'Eliminación de datos',
 };
 
-/** Huecos por rellenar del texto de serie: «[NIF]», «[Domicilio social]»… */
-function placeholders(content: string): string[] {
-  return [...new Set(content.match(/\[[^\]\n]{2,40}\](?!\()/g) ?? [])];
-}
-
 export default function AdminLegalPage() {
   const confirm = useConfirm();
   const [tab, setTab] = useState<LegalSlug>('terms');
   const [dirty, setDirty] = useState<Partial<Record<LegalSlug, boolean>>>({});
   const anyDirty = Object.values(dirty).some(Boolean);
 
-  // Aviso al cerrar o recargar la pestaña con cambios sin guardar.
-  useEffect(() => {
-    if (!anyDirty) return;
-    const handler = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', handler);
-    return () => window.removeEventListener('beforeunload', handler);
-  }, [anyDirty]);
+  // Aviso al cerrar o recargar la pestaña y al salir por el menú.
+  useUnsavedChangesGuard(anyDirty);
 
   async function changeTab(next: string) {
     if (
@@ -64,8 +67,8 @@ export default function AdminLegalPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Páginas legales</h1>
         <p className="text-sm text-muted-foreground">
-          El texto (en Markdown) de las páginas legales de trasteros.pro. La web las muestra en unos
-          minutos tras guardar. Completa los datos entre corchetes (razón social, NIF, domicilio,
+          El texto (en Markdown) de las páginas legales de trasteros.pro. La web las muestra en un
+          minuto tras guardar. Completa los datos entre corchetes (razón social, NIF, domicilio,
           correo…).
         </p>
       </div>
@@ -104,6 +107,8 @@ function LegalEditor({
   const update = useUpdateLegalDoc(slug);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
+  // El texto guardado sobre el que se está editando.
+  const [base, setBase] = useState<LegalDocumentDto | null>(null);
   const [preview, setPreview] = useState(false);
   const [notifyTenants, setNotifyTenants] = useState(false);
   const [viewing, setViewing] = useState<LegalVersionDto | null>(null);
@@ -111,24 +116,29 @@ function LegalEditor({
   const fill = useLegalFill();
   const confirm = useConfirm();
 
-  // Precargar cuando llegan los datos (o se vuelven a cargar tras guardar).
+  const dirty = !!base && (title !== base.title || content !== base.content);
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+
+  function load(next: LegalDocumentDto) {
+    setBase(next);
+    setTitle(next.title);
+    setContent(next.content);
+  }
+
+  // Precargar cuando llegan los datos. Una recarga en segundo plano no pisa lo
+  // que se está escribiendo.
   useEffect(() => {
-    if (doc.data) {
-      setTitle(doc.data.title);
-      setContent(doc.data.content);
-    }
+    if (doc.data && !dirtyRef.current) load(doc.data);
   }, [doc.data]);
 
-  const dirty = !!doc.data && (title !== doc.data.title || content !== doc.data.content);
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
-  const holes = placeholders(content);
+  const holes = legalPlaceholdersIn(content);
   const fillable = holes.filter((h) => fill.data?.values[h]);
+  const changedElsewhere = dirty && !!doc.data && doc.data.updatedAt !== base?.updatedAt;
 
   function fillHoles() {
-    const values = fill.data?.values ?? {};
-    let next = content;
-    for (const [k, v] of Object.entries(values)) next = next.split(k).join(v);
-    setContent(next);
+    setContent(fillLegalPlaceholders(content, fill.data?.values ?? {}));
     toast.success('Rellenado con los datos de Facturación SaaS. Revísalo y guarda.');
   }
 
@@ -143,6 +153,16 @@ function LegalEditor({
   async function save() {
     try {
       if (
+        holes.length > 0 &&
+        !(await confirm({
+          title: 'Quedan datos por rellenar. ¿Publicar igualmente?',
+          description: `Se verán tal cual en la web: ${holes.join(', ')}.`,
+          confirmLabel: 'Publicar así',
+        }))
+      ) {
+        return;
+      }
+      if (
         notifyTenants &&
         !(await confirm({
           title: 'Se avisará por correo a todos los tenants y tendrán que aceptarla en su panel.',
@@ -150,22 +170,35 @@ function LegalEditor({
       ) {
         return;
       }
-      await update.mutateAsync({ title: title.trim(), content, notifyTenants });
+      const saved = await update.mutateAsync({
+        title: title.trim(),
+        content,
+        notifyTenants,
+        baseUpdatedAt: base?.updatedAt ?? null,
+      });
+      load(saved);
       setNotifyTenants(false);
       void versions.refetch();
       toast.success(
         notifyTenants
           ? 'Guardado. Los tenants recibirán el aviso para aceptarla.'
-          : 'Guardado. La página pública lo mostrará en unos minutos.',
+          : 'Guardado. La página pública lo mostrará en un minuto.',
       );
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo guardar.');
+      if (err instanceof ApiError && err.body.code === 'legal_document_changed') {
+        void doc.refetch();
+      }
     }
   }
 
   if (doc.isLoading) {
     return <p className="text-sm text-muted-foreground">Cargando…</p>;
   }
+  if (!doc.data) {
+    return <AdminError onRetry={() => void doc.refetch()} />;
+  }
+  const defaultUpdate = doc.data.defaultUpdate;
 
   return (
     <Card>
@@ -194,6 +227,49 @@ function LegalEditor({
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        {changedElsewhere && (
+          <div className="space-y-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+            <p>
+              Alguien ha guardado este texto mientras lo editabas. Copia tus cambios antes de cargar
+              el nuevo.
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 text-xs"
+              onClick={() => doc.data && load(doc.data)}
+            >
+              Descartar mis cambios y cargar el guardado
+            </Button>
+          </div>
+        )}
+        {defaultUpdate && (
+          <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300">
+            <p>
+              El texto de serie cambió el {formatDate(defaultUpdate.updatedOn)}, después de tu
+              última edición: la página publicada sigue con el tuyo. Compáralo y añade lo que falte.
+            </p>
+            {canEdit && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs"
+                onClick={() => {
+                  setTitle(defaultUpdate.title);
+                  setContent(defaultUpdate.content);
+                  setPreview(false);
+                  toast.info('Texto de serie cargado en el editor. Revísalo antes de guardar.');
+                }}
+              >
+                Cargar el texto de serie en el editor
+              </Button>
+            )}
+            <details>
+              <summary className="cursor-pointer">Ver en qué se diferencia del publicado</summary>
+              <DiffView before={doc.data.content} after={defaultUpdate.content} />
+            </details>
+          </div>
+        )}
         {holes.length > 0 && (
           <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300">
             <p>Quedan datos por rellenar y se publican tal cual: {holes.join(', ')}.</p>
@@ -258,7 +334,16 @@ function LegalEditor({
             </div>
           </>
         )}
-        <VersionsList versions={versions.data ?? []} onOpen={(id) => void openVersion(id)} />
+        {versions.isError ? (
+          <AdminError onRetry={() => void versions.refetch()} />
+        ) : (
+          <VersionsList
+            slug={slug}
+            canEdit={canEdit}
+            versions={versions.data ?? []}
+            onOpen={(id) => void openVersion(id)}
+          />
+        )}
         {viewing && (
           <VersionView
             version={viewing}
@@ -278,36 +363,104 @@ function LegalEditor({
   );
 }
 
+function noticeText(v: LegalVersionDto): string {
+  if (v.withdrawnAt) return 'ya no se pide aceptarla';
+  if (v.noticeError) return 'el correo no ha salido';
+  if (!v.noticeSentAt) return 'enviando el correo…';
+  if (v.noticeRecipients === null) return 'se pidió aceptarla';
+  return `correo enviado a ${v.noticeRecipients}`;
+}
+
 function VersionsList({
+  slug,
+  canEdit,
   versions,
   onOpen,
 }: {
+  slug: LegalSlug;
+  canEdit: boolean;
   versions: LegalVersionDto[];
   onOpen: (id: string) => void;
 }) {
+  const action = useLegalVersionAction(slug);
+  const confirm = useConfirm();
   if (versions.length === 0) return null;
+
+  async function run(id: string, kind: 'withdraw' | 'resend-notice') {
+    const ok = await confirm(
+      kind === 'withdraw'
+        ? {
+            title: '¿Dejar de pedir que se acepte esta versión?',
+            description:
+              'El aviso desaparece del panel de los tenants. Las aceptaciones ya registradas se conservan.',
+          }
+        : {
+            title: '¿Reenviar el correo?',
+            description: 'Solo a los tenants que todavía no la han aceptado.',
+          },
+    );
+    if (!ok) return;
+    try {
+      await action.mutateAsync({ id, action: kind });
+      toast.success(kind === 'withdraw' ? 'Petición retirada.' : 'Se está reenviando el aviso.');
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo completar.');
+    }
+  }
+
   return (
     <details className="rounded-lg border px-3 py-2 text-sm">
       <summary className="cursor-pointer font-medium">Versiones ({versions.length})</summary>
       <ul className="mt-2 divide-y">
         {versions.map((v, i) => (
           <li key={v.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
-            <span>
+            <span className="min-w-0">
               {formatDateTime(v.createdAt)}
               {i === 0 && <span className="ml-1 text-xs text-emerald-600">vigente</span>}
-              {v.authorName && (
-                <span className="text-xs text-muted-foreground"> · {v.authorName}</span>
-              )}
-              {v.notifyTenants && (
-                <span className="text-xs text-muted-foreground">
-                  {' '}
-                  · aceptada por {v.acceptedCount} tenant(s)
+              <span className="text-xs text-muted-foreground">
+                {v.authorName && ` · ${v.authorName}`}
+                {(v.notifyTenants || v.acceptedCount > 0) &&
+                  ` · aceptada por ${v.acceptedCount} ${v.acceptedCount === 1 ? 'tenant' : 'tenants'}`}
+                {v.notifyTenants && ` · ${noticeText(v)}`}
+              </span>
+              {v.noticeError && !v.withdrawnAt && (
+                <span className="block text-xs text-red-600 dark:text-red-400">
+                  {v.noticeError}
                 </span>
               )}
             </span>
-            <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => onOpen(v.id)}>
-              Ver y comparar
-            </Button>
+            <span className="flex flex-wrap gap-1">
+              {canEdit && v.notifyTenants && !v.withdrawnAt && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 text-xs"
+                    disabled={action.isPending}
+                    onClick={() => void run(v.id, 'resend-notice')}
+                  >
+                    Reenviar aviso
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 text-xs"
+                    disabled={action.isPending}
+                    onClick={() => void run(v.id, 'withdraw')}
+                  >
+                    Dejar de pedirla
+                  </Button>
+                </>
+              )}
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 text-xs"
+                onClick={() => onOpen(v.id)}
+              >
+                Ver y comparar
+              </Button>
+            </span>
           </li>
         ))}
       </ul>
@@ -315,36 +468,56 @@ function VersionsList({
   );
 }
 
-/** Diferencias línea a línea entre una versión y el texto del editor. */
-function lineDiff(a: string, b: string): { type: 'same' | 'add' | 'del'; text: string }[] {
-  const x = a.split('\n');
-  const y = b.split('\n');
-  const n = x.length;
-  const m = y.length;
-  // LCS acotado: textos legales de unos cientos de líneas.
-  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      dp[i]![j] = x[i] === y[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
-    }
-  }
-  const out: { type: 'same' | 'add' | 'del'; text: string }[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (x[i] === y[j]) {
-      out.push({ type: 'same', text: x[i]! });
-      i++;
-      j++;
-    } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) {
-      out.push({ type: 'del', text: x[i++]! });
-    } else {
-      out.push({ type: 'add', text: y[j++]! });
-    }
-  }
-  while (i < n) out.push({ type: 'del', text: x[i++]! });
-  while (j < m) out.push({ type: 'add', text: y[j++]! });
-  return out;
+function DiffParts({ parts, mark }: { parts: LegalDiffPart[]; mark: string }) {
+  return (
+    <>
+      {parts.map((p, i) =>
+        p.changed ? (
+          <mark key={i} className={`rounded-sm text-inherit ${mark}`}>
+            {p.text}
+          </mark>
+        ) : (
+          <span key={i}>{p.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+const DEL_LINE = 'bg-red-50 text-red-900 dark:bg-red-950/50 dark:text-red-200';
+const ADD_LINE = 'bg-emerald-50 text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200';
+
+function DiffView({ before, after }: { before: string; after: string }) {
+  return (
+    <div className="mt-2 max-h-[50vh] overflow-auto rounded border bg-background p-2 font-mono text-xs text-foreground">
+      {legalDiff(before, after).map((d, k) =>
+        d.type === 'edit' ? (
+          <div key={k}>
+            <p className={DEL_LINE}>
+              - <DiffParts parts={d.before ?? []} mark="bg-red-200 line-through dark:bg-red-800" />
+            </p>
+            <p className={ADD_LINE}>
+              + <DiffParts parts={d.after ?? []} mark="bg-emerald-200 dark:bg-emerald-800" />
+            </p>
+          </div>
+        ) : (
+          <p
+            key={k}
+            className={
+              d.type === 'add'
+                ? ADD_LINE
+                : d.type === 'del'
+                  ? `${DEL_LINE} line-through`
+                  : 'text-muted-foreground'
+            }
+          >
+            {d.type === 'add' ? '+ ' : d.type === 'del' ? '- ' : '  '}
+            {d.text}
+          </p>
+        ),
+      )}
+    </div>
+  );
 }
 
 function VersionView({
@@ -358,15 +531,18 @@ function VersionView({
   onClose: () => void;
   onRestore: () => void;
 }) {
-  const diff = lineDiff(version.content ?? '', current).filter((d) => d.text.trim() !== '');
-  const changed = diff.filter((d) => d.type !== 'same').length;
+  const changed = legalDiffCount(legalDiff(version.content ?? '', current));
   return (
     <div className="space-y-2 rounded-lg border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-medium">
           Versión del {formatDateTime(version.createdAt)} frente al editor
           <span className="ml-2 text-xs font-normal text-muted-foreground">
-            {changed === 0 ? 'sin cambios' : `${changed} línea(s) distintas`}
+            {changed === 0
+              ? 'sin cambios'
+              : changed === 1
+                ? '1 párrafo distinto'
+                : `${changed} párrafos distintos`}
           </span>
         </p>
         <div className="flex gap-2">
@@ -381,23 +557,7 @@ function VersionView({
       <p className="text-xs text-muted-foreground">
         En rojo, lo que tenía esa versión y ya no está; en verde, lo nuevo del editor.
       </p>
-      <div className="max-h-[50vh] overflow-auto rounded border bg-muted/20 p-2 font-mono text-xs">
-        {diff.map((d, k) => (
-          <p
-            key={k}
-            className={
-              d.type === 'add'
-                ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200'
-                : d.type === 'del'
-                  ? 'bg-red-100 text-red-900 line-through dark:bg-red-950 dark:text-red-200'
-                  : 'text-muted-foreground'
-            }
-          >
-            {d.type === 'add' ? '+ ' : d.type === 'del' ? '- ' : '  '}
-            {d.text}
-          </p>
-        ))}
-      </div>
+      <DiffView before={version.content ?? ''} after={current} />
     </div>
   );
 }

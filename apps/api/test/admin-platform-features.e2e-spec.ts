@@ -189,7 +189,8 @@ describe('Plataforma del panel admin: mejoras (e2e)', () => {
       .expect(200);
 
     const versions = await http().get('/admin/platform/legal/terms/versions').set(auth);
-    expect(versions.body).toHaveLength(2);
+    // Las dos guardadas y, debajo, la del texto que se aceptó al registrarse.
+    expect(versions.body.length).toBeGreaterThanOrEqual(3);
     expect(versions.body[0]).toMatchObject({ notifyTenants: true, acceptedCount: 0 });
     const detail = await http()
       .get(`/admin/platform/legal/terms/versions/${versions.body[1].id}`)

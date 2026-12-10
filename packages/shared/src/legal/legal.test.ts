@@ -17,8 +17,8 @@ function fingerprint(text: string): string {
  */
 const KNOWN: Record<string, { updatedOn: string; fingerprint: string }> = {
   terms: { updatedOn: '2026-12-04', fingerprint: 'ox7dbd' },
-  privacy: { updatedOn: '2026-10-15', fingerprint: '1jsad3q' },
-  cookies: { updatedOn: '2026-07-02', fingerprint: '13s19e8' },
+  privacy: { updatedOn: '2026-12-10', fingerprint: '1z0r3vs' },
+  cookies: { updatedOn: '2026-12-10', fingerprint: 'tdnngk' },
   'data-deletion': { updatedOn: '2026-10-15', fingerprint: '1y90ifr' },
 };
 
@@ -34,6 +34,6 @@ describe('textos legales de serie', () => {
     expect(legalDocumentDate({ slug: 'terms', updatedAt: '2026-11-30T10:00:00.000Z' })).toBe(
       '2026-11-30T10:00:00.000Z',
     );
-    expect(legalDocumentDate({ slug: 'cookies', updatedAt: null })).toBe('2026-07-02');
+    expect(legalDocumentDate({ slug: 'cookies', updatedAt: null })).toBe('2026-12-10');
   });
 });
