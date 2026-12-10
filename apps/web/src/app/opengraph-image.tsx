@@ -16,7 +16,9 @@ export const contentType = 'image/png';
 export default async function OpengraphImage() {
   // Imagen subida en panel admin → Web de TrasterOS → SEO (si la hay).
   const { seo } = await fetchPlatformWebsite();
-  if (seo.ogImageUrl) {
+  // `next/og` no lee WebP (las subidas antes de dejar de admitirlo): sin esto
+  // la imagen salía en blanco.
+  if (seo.ogImageUrl && !/\.webp(\?|$)/i.test(seo.ogImageUrl)) {
     return new ImageResponse(
       <img
         src={seo.ogImageUrl}

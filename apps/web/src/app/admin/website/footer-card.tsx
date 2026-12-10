@@ -11,6 +11,8 @@ import { ArrowDown, ArrowUp, Loader2, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { LoadErrorCard } from './load-error-card';
+
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -43,13 +45,18 @@ function move<T>(list: T[], index: number, dir: -1 | 1): T[] {
 /** Pie de la web: contacto, redes y columnas de enlaces. */
 export function FooterCard() {
   const canEdit = useIsSuperadmin();
-  const { data } = useAdminPlatformWebsite();
+  const website = useAdminPlatformWebsite();
+  const { data } = website;
   const update = useUpdatePlatformFooter();
   const [form, setForm] = useState<UpdatePlatformFooterInput | null>(null);
 
   useEffect(() => {
     if (data && !form) setForm(structuredClone(data.footer));
   }, [data, form]);
+
+  if (website.isError && !data) {
+    return <LoadErrorCard what="el pie de la web" onRetry={() => void website.refetch()} />;
+  }
 
   if (!form) {
     return (
@@ -316,9 +323,9 @@ function describePath(path: (string | number)[], form: UpdatePlatformFooterInput
   const [first, second, third, fourth] = path;
   if (first === 'columns' && typeof second === 'number') {
     const col = form.columns[second];
-    const name = col?.title ? `«${col.title}»` : `columna ${second + 1}`;
+    const name = col?.title ? `«${col.title}»` : String(second + 1);
     if (third === 'links' && typeof fourth === 'number') {
-      return `Enlace ${fourth + 1} de ${name}`;
+      return `Enlace ${fourth + 1} de la columna ${name}`;
     }
     return `Columna ${name}`;
   }

@@ -24,7 +24,14 @@ const SELECT_CLASS =
   'flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-base sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 /** Formulario de contacto de la portada; los campos los decide el panel admin. */
-export function PlatformContactForm({ config }: { config: PublicContactFormDto }) {
+export function PlatformContactForm({
+  config,
+  fallbackEmail,
+}: {
+  config: PublicContactFormDto;
+  /** El email del pie de la web, por si el envío falla. */
+  fallbackEmail?: string;
+}) {
   const [form, setForm] = useState({
     name: '',
     email: '',
@@ -39,6 +46,10 @@ export function PlatformContactForm({ config }: { config: PublicContactFormDto }
   const [status, setStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
   const [error, setError] = useState<string | null>(null);
   const set = (k: keyof typeof form, v: string | boolean) => setForm((f) => ({ ...f, [k]: v }));
+
+  const couldNotSend = `No se pudo enviar. Comprueba tu conexión${
+    fallbackEmail ? ` o escríbenos a ${fallbackEmail}` : ' y vuelve a intentarlo'
+  }.`;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -71,16 +82,16 @@ export function PlatformContactForm({ config }: { config: PublicContactFormDto }
         setStatus('sent');
         return;
       }
-      const body = (await res.json().catch(() => null)) as { code?: string } | null;
+      const body = (await res.json().catch(() => null)) as { message?: unknown } | null;
       setError(
         res.status === 429
           ? 'Has enviado varios mensajes seguidos. Prueba de nuevo en un rato.'
-          : body?.code === 'phone_required'
-            ? 'Indica tu teléfono.'
-            : 'Revisa los datos: el mensaje debe tener al menos 10 caracteres.',
+          : res.status < 500 && typeof body?.message === 'string'
+            ? body.message
+            : couldNotSend,
       );
     } catch {
-      setError('No se pudo enviar. Comprueba tu conexión o escríbenos a info@trasteros.pro.');
+      setError(couldNotSend);
     }
     setStatus('idle');
   }

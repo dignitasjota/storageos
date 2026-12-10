@@ -103,7 +103,9 @@ export function FaqList({ items }: { items: { q: string; a: string }[] }) {
               aria-hidden
             />
           </summary>
-          <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{item.a}</p>
+          <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-muted-foreground">
+            {item.a}
+          </p>
         </details>
       ))}
     </div>

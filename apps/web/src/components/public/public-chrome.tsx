@@ -87,7 +87,6 @@ export function PublicChrome({
         hasContact={hasContact}
         hasStories={hasStories}
         footer={footer}
-        analytics={Boolean(analyticsId)}
       />
       <CookieBanner />
       {analyticsId && (

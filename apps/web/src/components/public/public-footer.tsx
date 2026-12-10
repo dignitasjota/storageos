@@ -75,7 +75,6 @@ export function PublicFooter({
   hasContact = false,
   hasStories = false,
   footer,
-  analytics = false,
 }: {
   logoUrl: string | null;
   hasContact?: boolean;
@@ -83,7 +82,6 @@ export function PublicFooter({
   hasStories?: boolean;
   footer?: UpdatePlatformFooterInput | null;
   /** Con analítica, enlace para cambiar el consentimiento de cookies. */
-  analytics?: boolean;
 }) {
   const t = useTranslations('publicFooter');
   const year = new Date().getUTCFullYear();
@@ -94,7 +92,7 @@ export function PublicFooter({
       ...col,
       links: col.links.filter(
         (l) =>
-          (hasContact || l.href !== '/#contacto') &&
+          (hasContact || (l.href !== '/#contacto' && l.href !== '#contacto')) &&
           (hasStories || !l.href.startsWith('/casos-de-exito')),
       ),
     }))
@@ -223,7 +221,7 @@ export function PublicFooter({
             <Link href="/declaracion-responsable" className="hover:text-white">
               {t('verifactuDeclaration')}
             </Link>
-            {analytics && <CookieSettingsLink label={t('cookieSettings')} />}
+            <CookieSettingsLink label={t('cookieSettings')} />
           </nav>
         </div>
       </div>

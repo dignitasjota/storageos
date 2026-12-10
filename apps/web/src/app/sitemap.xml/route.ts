@@ -121,7 +121,7 @@ export async function GET(): Promise<Response> {
   // Ningún negocio va en el sitemap de la plataforma (SEO web D4): `/s/<slug>`
   // redirige 308 a su dominio propio o a su subdominio, que no se indexa. Con
   // dominio propio, su web va en el sitemap de su dominio (`tenant-seo`).
-  return new Response(renderSitemap(urls), {
+  return new Response(renderSitemap(website.seo.indexable ? urls : []), {
     headers: {
       'Content-Type': 'application/xml; charset=utf-8',
       'Cache-Control': 'public, max-age=3600',

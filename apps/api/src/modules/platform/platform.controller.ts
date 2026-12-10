@@ -22,6 +22,7 @@ import {
   PlatformBannerReachSchema,
   UpdatePlatformFounderOfferSchema,
   RequestPlatformLogoUploadSchema,
+  RequestPlatformOgUploadSchema,
   SetPlatformLogoSchema,
   UpdatePlatformFooterSchema,
   UpdatePlatformSeoSchema,
@@ -64,6 +65,7 @@ class UpdateLegalDto extends createZodDto(SaveLegalDocumentSchema) {}
 class UpdateHomeDto extends createZodDto(PlatformHomeTextsSchema) {}
 class UpdateFounderOfferDto extends createZodDto(UpdatePlatformFounderOfferSchema) {}
 class RequestLogoUploadDto extends createZodDto(RequestPlatformLogoUploadSchema) {}
+class RequestOgUploadDto extends createZodDto(RequestPlatformOgUploadSchema) {}
 class SetLogoDto extends createZodDto(SetPlatformLogoSchema) {}
 class UpdateFooterDto extends createZodDto(UpdatePlatformFooterSchema) {}
 class UpdateSeoDto extends createZodDto(UpdatePlatformSeoSchema) {}
@@ -292,7 +294,7 @@ export class PlatformAdminController {
   @RequireSuperadmin()
   @Post('website/og-image-upload-url')
   @HttpCode(HttpStatus.OK)
-  requestOgImageUpload(@Body() body: RequestLogoUploadDto): Promise<PlatformLogoUploadDto> {
+  requestOgImageUpload(@Body() body: RequestOgUploadDto): Promise<PlatformLogoUploadDto> {
     return this.service.requestOgImageUpload(body.mimeType);
   }
 

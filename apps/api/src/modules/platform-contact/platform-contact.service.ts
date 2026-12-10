@@ -7,13 +7,14 @@ import {
   successStoryCampaign,
   successStoryPath,
   renderAdminEmail,
+  calculatorGreeting,
   type PlatformContactKind,
   type ProfitabilityInput,
   type ProfitabilityResult,
 } from '@storageos/shared';
 
 import { csvLineCell } from '../../common/csv';
-import { insensitiveContains } from '../../common/insensitive-match';
+import { emailEquals, insensitiveContains } from '../../common/insensitive-match';
 import {
   PLATFORM_LEAD_INBOUND,
   type PlatformLeadInboundEvent,
@@ -33,6 +34,9 @@ import type {
   SubmitPlatformContactInput,
   UpdatePlatformContactSettingsInput,
 } from '@storageos/shared';
+
+/** Informes de la calculadora que se mandan a una misma dirección en una hora. */
+const CALCULATOR_REPORTS_PER_HOUR = 3;
 
 /**
  * Formulario de contacto de la web de TrasterOS: el mensaje se guarda siempre
@@ -219,7 +223,9 @@ export class PlatformContactService {
         );
       }
     }
-    if (calculator) await this.sendCalculatorReport(message.name, message.email, calculator);
+    if (calculator && (await this.canSendReport(message.email))) {
+      await this.sendCalculatorReport(message.name, message.email, calculator);
+    }
 
     // El mensaje entra en Leads del panel admin (o se suma al lead que ya hay).
     await this.events
@@ -258,9 +264,26 @@ export class PlatformContactService {
   }
 
   /**
+   * Como mucho `CALCULATOR_REPORTS_PER_HOUR` informes a la misma dirección: la
+   * escribe quien rellena el formulario y sin tope serviría para llenar un
+   * buzón ajeno. La solicitud se guarda igual.
+   */
+  private async canSendReport(email: string): Promise<boolean> {
+    const recent = await this.admin.platformContactMessage.count({
+      where: {
+        kind: 'calculator',
+        email: emailEquals(email),
+        createdAt: { gt: new Date(Date.now() - 60 * 60 * 1000) },
+      },
+    });
+    // La que se acaba de guardar ya cuenta.
+    return recent <= CALCULATOR_REPORTS_PER_HOUR;
+  }
+
+  /**
    * El informe de la calculadora para quien la ha usado. Lo que lleva son las
-   * cifras calculadas aquí y su nombre (escapado): la dirección la escribe el
-   * visitante, por eso el envío está limitado y no lleva texto libre suyo.
+   * cifras calculadas aquí y, si parece un nombre, su nombre: la dirección la
+   * escribe el visitante, por eso no puede llevar texto libre ni enlaces suyos.
    */
   private async sendCalculatorReport(
     name: string,
@@ -556,9 +579,8 @@ export function calculatorReportMarkdown(
   web: string,
 ): string {
   const { input: i, result: r } = calc;
-  const first = name.trim().split(/\s+/)[0] ?? name;
   return [
-    `Hola ${first}:`,
+    calculatorGreeting(name),
     '',
     'Aquí tienes el cálculo de rentabilidad de tu local de trasteros (importes sin IVA).',
     '',

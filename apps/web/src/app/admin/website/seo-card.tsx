@@ -1,13 +1,18 @@
 'use client';
 
 import {
+  DEFAULT_PLATFORM_DESCRIPTION,
+  DEFAULT_PLATFORM_TITLE,
   PLATFORM_LOGO_MAX_BYTES,
+  PLATFORM_OG_MIME_TYPES,
   UpdatePlatformSeoSchema,
   type UpdatePlatformSeoInput,
 } from '@storageos/shared';
 import { Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+
+import { LoadErrorCard } from './load-error-card';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -23,11 +28,6 @@ import {
 } from '@/lib/admin/hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
-
-/** Lo que se ve en Google si los campos quedan vacíos. */
-const DEFAULT_TITLE = 'TrasterOS — Software de gestión para self-storage y trasteros';
-const DEFAULT_DESCRIPTION =
-  'Gestiona tu self-storage en la nube: contratos con firma electrónica, facturación Veri*Factu, cobros por SEPA y Bizum, accesos y CRM. Prueba gratis 30 días.';
 
 /** Longitudes que Google suele mostrar sin cortar. */
 const TITLE_IDEAL = 60;
@@ -46,7 +46,8 @@ function Counter({ value, ideal, max }: { value: number; ideal: number; max: num
 /** Título, descripción, imagen para redes, verificaciones, analítica e indexación. */
 export function SeoCard() {
   const canEdit = useIsSuperadmin();
-  const { data } = useAdminPlatformWebsite();
+  const website = useAdminPlatformWebsite();
+  const { data } = website;
   const update = useUpdatePlatformSeo();
   const upload = useUploadPlatformOgImage();
   const resetImage = useResetPlatformOgImage();
@@ -63,6 +64,10 @@ export function SeoCard() {
       setForm(editable);
     }
   }, [data, form]);
+
+  if (website.isError && !data) {
+    return <LoadErrorCard what="el SEO de la web" onRetry={() => void website.refetch()} />;
+  }
 
   if (!form || !data) {
     return (
@@ -91,8 +96,8 @@ export function SeoCard() {
 
   async function onFile(file: File | undefined) {
     if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-      toast.error('Sube un PNG, JPG o WebP.');
+    if (!(PLATFORM_OG_MIME_TYPES as readonly string[]).includes(file.type)) {
+      toast.error('Sube un PNG o un JPG.');
       return;
     }
     if (file.size > PLATFORM_LOGO_MAX_BYTES) {
@@ -109,8 +114,8 @@ export function SeoCard() {
     }
   }
 
-  const previewTitle = form.title || DEFAULT_TITLE;
-  const previewDescription = form.description || DEFAULT_DESCRIPTION;
+  const previewTitle = form.title || DEFAULT_PLATFORM_TITLE;
+  const previewDescription = form.description || DEFAULT_PLATFORM_DESCRIPTION;
 
   return (
     <Card>
@@ -131,7 +136,7 @@ export function SeoCard() {
             id="seo-title"
             value={form.title}
             maxLength={70}
-            placeholder={DEFAULT_TITLE}
+            placeholder={DEFAULT_PLATFORM_TITLE}
             onChange={(e) => setForm({ ...form, title: e.target.value })}
           />
         </div>
@@ -144,7 +149,7 @@ export function SeoCard() {
             id="seo-description"
             value={form.description}
             maxLength={200}
-            placeholder={DEFAULT_DESCRIPTION}
+            placeholder={DEFAULT_PLATFORM_DESCRIPTION}
             onChange={(e) => setForm({ ...form, description: e.target.value })}
           />
           <p className="text-xs text-muted-foreground">
@@ -169,8 +174,7 @@ export function SeoCard() {
         <div className="space-y-2">
           <p className="text-sm font-medium">Imagen al compartir en redes y mensajería</p>
           <p className="text-xs text-muted-foreground">
-            1200 × 630 px, PNG, JPG o WebP de hasta 1 MB. Sin imagen se usa una generada con la
-            marca.
+            1200 × 630 px, PNG o JPG de hasta 1 MB. Sin imagen se usa una generada con la marca.
           </p>
           <div className="aspect-[1200/630] w-full max-w-md overflow-hidden rounded-lg border bg-muted">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -184,7 +188,7 @@ export function SeoCard() {
             <input
               ref={input}
               type="file"
-              accept="image/png,image/jpeg,image/webp"
+              accept="image/png,image/jpeg"
               className="hidden"
               onChange={(e) => void onFile(e.target.files?.[0])}
             />
@@ -204,6 +208,11 @@ export function SeoCard() {
                   void resetImage
                     .mutateAsync()
                     .then(() => toast.success('Vuelve la imagen generada con la marca.'))
+                    .catch((err: unknown) =>
+                      toast.error(
+                        err instanceof ApiError ? err.body.message : 'No se pudo quitar la imagen.',
+                      ),
+                    )
                 }
               >
                 Usar la imagen de la marca

@@ -122,6 +122,41 @@ describe('Web de TrasterOS: demo, calculadora, testimonios y blog (e2e)', () => 
     expect(mail.HTML).toContain('/register');
   });
 
+  it('la calculadora no mete en el correo enlaces del visitante ni llena un buzón', async () => {
+    const email = `victima-${stamp}@e2e.local`;
+    emails.push(email);
+    const calculator = {
+      units: 100,
+      avgPrice: 60,
+      occupancyPct: 80,
+      rent: 2500,
+      utilities: 300,
+      staff: 600,
+      other: 400,
+      investment: 60000,
+    };
+    const send = () =>
+      http()
+        .post('/platform-contact')
+        .send({
+          kind: 'calculator',
+          name: '[Reclama-tu-reembolso](https://sitio-malo.example/x)',
+          email,
+          calculator,
+          acceptPrivacy: true,
+        })
+        .expect(204);
+    await send();
+    const mail = await waitForEmail(email, { subjectIncludes: 'cálculo de rentabilidad' });
+    expect(mail.HTML).not.toContain('sitio-malo');
+    expect(mail.Text).not.toContain('sitio-malo');
+    expect(mail.Text).toContain('Hola:');
+    // La solicitud se guarda siempre; a esa dirección no salen más de 3 informes por hora.
+    for (let i = 0; i < 4; i++) await send();
+    expect(await db.platformContactMessage.count({ where: { email } })).toBe(5);
+    expect(await db.platformEmailLog.count({ where: { recipient: email } })).toBe(3);
+  });
+
   it('el formulario de contacto sigue pidiendo un mensaje', async () => {
     await http()
       .put('/admin/platform/contact')

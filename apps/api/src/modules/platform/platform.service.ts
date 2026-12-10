@@ -21,6 +21,7 @@ import {
   DEFAULT_PLATFORM_SEO,
   PLATFORM_LOGO_MAX_BYTES,
   PLATFORM_LOGO_MIME_TYPES,
+  PLATFORM_OG_MIME_TYPES,
   UpdatePlatformFooterSchema,
   UpdatePlatformSeoSchema,
 } from '@storageos/shared';
@@ -65,6 +66,9 @@ import type {
   UpdatePlatformFounderOfferInput,
   UpdatePlatformSeoInput,
 } from '@storageos/shared';
+
+/** Cuánto se conserva una imagen de la web ya sustituida. */
+const REPLACED_IMAGE_TTL_MS = 10 * 60 * 1000;
 
 /** Banner global + feed de notificaciones del super admin. */
 @Injectable()
@@ -275,7 +279,7 @@ export class PlatformService {
 
   /** URL firmada para subir la imagen para redes (1200×630) al bucket público. */
   async requestOgImageUpload(mimeType: string): Promise<PlatformLogoUploadDto> {
-    const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+    const ext = mimeType === 'image/png' ? 'png' : 'jpg';
     const key = `${PlatformService.OG_PREFIX}${randomUUID()}.${ext}`;
     const { uploadUrl } = await this.files.getPresignedPutUrl({
       bucket: 'public',
@@ -289,10 +293,10 @@ export class PlatformService {
     if (key && (!key.startsWith(PlatformService.OG_PREFIX) || key.includes('..'))) {
       throw new BadRequestException({ code: 'invalid_image_key', message: 'Imagen no válida' });
     }
-    await this.checkImage(key);
+    await this.checkImage(key, PLATFORM_OG_MIME_TYPES);
     const previous = (await this.admin.platformWebsite.findFirst())?.ogImageKey ?? null;
     await this.upsertWebsite({ ogImageKey: key });
-    await this.dropPrevious(previous, key);
+    this.dropPrevious(previous, key);
     return this.getWebsite();
   }
 
@@ -300,29 +304,31 @@ export class PlatformService {
     if (key && (!key.startsWith(PlatformService.LOGO_PREFIX) || key.includes('..'))) {
       throw new BadRequestException({ code: 'invalid_logo_key', message: 'Logo no válido' });
     }
-    await this.checkImage(key);
+    await this.checkImage(key, PLATFORM_LOGO_MIME_TYPES);
     const previous = (await this.admin.platformWebsite.findFirst())?.logoKey ?? null;
     await this.upsertWebsite({ logoKey: key });
-    await this.dropPrevious(previous, key);
+    this.dropPrevious(previous, key);
     return this.getWebsite();
   }
 
-  /** Los bytes subidos son de verdad una imagen permitida y no pasan de 1 MB. */
-  private async checkImage(key: string | null): Promise<void> {
+  /** El fichero ha llegado, es de verdad una imagen permitida y no pasa de 1 MB. */
+  private async checkImage(key: string | null, mimeTypes: readonly string[]): Promise<void> {
     if (!key) return;
-    await this.files.assertObjectMimeType(
-      'public',
-      key,
-      PLATFORM_LOGO_MIME_TYPES,
-      PLATFORM_LOGO_MAX_BYTES,
-    );
+    await this.files.assertObjectMimeType('public', key, mimeTypes, PLATFORM_LOGO_MAX_BYTES, {
+      mustExist: true,
+    });
   }
 
-  /** La imagen sustituida o quitada ya no la usa nadie: fuera del bucket. */
-  private async dropPrevious(previous: string | null, current: string | null): Promise<void> {
-    if (previous && previous !== current) {
-      await this.files.deleteObjects('public', [previous]).catch(() => undefined);
-    }
+  /**
+   * La imagen sustituida o quitada se borra del bucket, pero no al momento: las
+   * páginas públicas guardan su dirección en caché un minuto y se verían rotas.
+   * Si el proceso se reinicia antes, queda un fichero suelto de menos de 1 MB.
+   */
+  private dropPrevious(previous: string | null, current: string | null): void {
+    if (!previous || previous === current) return;
+    setTimeout(() => {
+      void this.files.deleteObjects('public', [previous]).catch(() => undefined);
+    }, REPLACED_IMAGE_TTL_MS).unref();
   }
 
   // ---- banners ----

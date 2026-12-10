@@ -12,6 +12,7 @@ import { toast } from 'sonner';
 
 import { FooterCard } from './footer-card';
 import { HomeTextsCard } from './home-texts-card';
+import { LoadErrorCard } from './load-error-card';
 import { SeoCard } from './seo-card';
 
 import { PlatformLogo } from '@/components/public/platform-logo';
@@ -35,7 +36,8 @@ import { ApiError } from '@/lib/auth/api';
 /** Ajustes de la web pública de TrasterOS (no las webs de los tenants). */
 export default function AdminWebsitePage() {
   const canEdit = useIsSuperadmin();
-  const { data } = useAdminFounderOffer();
+  const offer = useAdminFounderOffer();
+  const { data } = offer;
   const update = useUpdateFounderOffer();
   const [form, setForm] = useState<PlatformFounderOfferDto | null>(null);
 
@@ -76,8 +78,7 @@ export default function AdminWebsitePage() {
         </div>
         {!canEdit && (
           <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300">
-            Con el rol de soporte puedes ver estos ajustes y atender los mensajes, pero no
-            cambiarlos.
+            Con el rol de soporte puedes ver estos ajustes, pero no cambiarlos.
           </p>
         )}
       </div>
@@ -94,105 +95,111 @@ export default function AdminWebsitePage() {
 
       <ContactMessagesCard />
 
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">Oferta fundador</CardTitle>
-          <CardDescription>
-            Recuadro que aparece encima de los planes, en la sección de precios.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {!form ? (
-            <div className="flex justify-center py-6">
-              <Loader2 className="size-5 animate-spin text-muted-foreground" />
-            </div>
-          ) : (
-            <>
-              <label className="flex items-center gap-2 text-sm font-medium">
-                <input
-                  type="checkbox"
-                  checked={form.enabled}
-                  onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
-                />
-                Mostrar la oferta en la web
-              </label>
-              <div className="space-y-1">
-                <Label htmlFor="fo-title">Título</Label>
-                <Input
-                  id="fo-title"
-                  value={form.title}
-                  maxLength={80}
-                  onChange={(e) => setForm({ ...form, title: e.target.value })}
-                />
+      {offer.isError && !data ? (
+        <LoadErrorCard what="la oferta fundador" onRetry={() => void offer.refetch()} />
+      ) : (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base">Oferta fundador</CardTitle>
+            <CardDescription>
+              Recuadro que aparece encima de los planes, en la sección de precios.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {!form ? (
+              <div className="flex justify-center py-6">
+                <Loader2 className="size-5 animate-spin text-muted-foreground" />
               </div>
-              <div className="space-y-1">
-                <Label htmlFor="fo-text">Texto</Label>
-                <Textarea
-                  id="fo-text"
-                  value={form.text}
-                  maxLength={400}
-                  onChange={(e) => setForm({ ...form, text: e.target.value })}
-                />
-              </div>
-              <div className="grid gap-3 sm:grid-cols-[140px_1fr]">
+            ) : (
+              <>
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    checked={form.enabled}
+                    onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
+                  />
+                  Mostrar la oferta en la web
+                </label>
                 <div className="space-y-1">
-                  <Label htmlFor="fo-strike">Precio tachado</Label>
+                  <Label htmlFor="fo-title">Título</Label>
                   <Input
-                    id="fo-strike"
-                    value={form.setupStrike}
-                    maxLength={30}
-                    placeholder="490€"
-                    onChange={(e) => setForm({ ...form, setupStrike: e.target.value })}
+                    id="fo-title"
+                    value={form.title}
+                    maxLength={80}
+                    onChange={(e) => setForm({ ...form, title: e.target.value })}
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="fo-setup">Texto junto al precio tachado</Label>
-                  <Input
-                    id="fo-setup"
-                    value={form.setupText}
-                    maxLength={200}
-                    onChange={(e) => setForm({ ...form, setupText: e.target.value })}
+                  <Label htmlFor="fo-text">Texto</Label>
+                  <Textarea
+                    id="fo-text"
+                    value={form.text}
+                    maxLength={400}
+                    onChange={(e) => setForm({ ...form, text: e.target.value })}
                   />
                 </div>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Deja vacíos el precio tachado y su texto para quitar esa línea.
-              </p>
+                <div className="grid gap-3 sm:grid-cols-[140px_1fr]">
+                  <div className="space-y-1">
+                    <Label htmlFor="fo-strike">Precio tachado</Label>
+                    <Input
+                      id="fo-strike"
+                      value={form.setupStrike}
+                      maxLength={30}
+                      placeholder="490€"
+                      onChange={(e) => setForm({ ...form, setupStrike: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="fo-setup">Texto junto al precio tachado</Label>
+                    <Input
+                      id="fo-setup"
+                      value={form.setupText}
+                      maxLength={200}
+                      onChange={(e) => setForm({ ...form, setupText: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Deja vacíos el precio tachado y su texto para quitar esa línea.
+                </p>
 
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-muted-foreground">Vista previa</p>
-                <div
-                  className={`rounded-2xl border border-primary/30 bg-primary/5 p-5 text-center ${form.enabled ? '' : 'opacity-50'}`}
-                >
-                  <p className="text-sm font-semibold text-primary">🚀 {form.title}</p>
-                  <p className="mt-1 text-sm text-muted-foreground">{form.text}</p>
-                  {(form.setupStrike || form.setupText) && (
-                    <p className="mt-2 text-sm">
-                      {form.setupStrike && (
-                        <s className="text-muted-foreground">{form.setupStrike}</s>
-                      )}{' '}
-                      {form.setupText && <span className="font-medium">{form.setupText}</span>}
-                    </p>
+                <div className="space-y-1">
+                  <p className="text-xs font-medium text-muted-foreground">Vista previa</p>
+                  <div
+                    className={`rounded-2xl border border-primary/30 bg-primary/5 p-5 text-center ${form.enabled ? '' : 'opacity-50'}`}
+                  >
+                    <p className="text-sm font-semibold text-primary">🚀 {form.title}</p>
+                    <p className="mt-1 text-sm text-muted-foreground">{form.text}</p>
+                    {(form.setupStrike || form.setupText) && (
+                      <p className="mt-2 text-sm">
+                        {form.setupStrike && (
+                          <s className="text-muted-foreground">{form.setupStrike}</s>
+                        )}{' '}
+                        {form.setupText && <span className="font-medium">{form.setupText}</span>}
+                      </p>
+                    )}
+                  </div>
+                  {!form.enabled && (
+                    <p className="text-xs text-muted-foreground">Desactivada: no se muestra.</p>
                   )}
                 </div>
-                {!form.enabled && (
-                  <p className="text-xs text-muted-foreground">Desactivada: no se muestra.</p>
-                )}
-              </div>
 
-              <div className="flex justify-end">
-                <Button
-                  onClick={() => void onSave()}
-                  disabled={update.isPending || !canEdit || !form.title.trim() || !form.text.trim()}
-                >
-                  {update.isPending && <Loader2 className="mr-1 size-4 animate-spin" />}
-                  Guardar
-                </Button>
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
+                <div className="flex justify-end">
+                  <Button
+                    onClick={() => void onSave()}
+                    disabled={
+                      update.isPending || !canEdit || !form.title.trim() || !form.text.trim()
+                    }
+                  >
+                    {update.isPending && <Loader2 className="mr-1 size-4 animate-spin" />}
+                    Guardar
+                  </Button>
+                </div>
+              </>
+            )}
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }
@@ -200,7 +207,8 @@ export default function AdminWebsitePage() {
 /** Logo del header (azul) y del footer (gris oscuro) de la web. */
 function LogoCard() {
   const canEdit = useIsSuperadmin();
-  const { data } = useAdminPlatformWebsite();
+  const website = useAdminPlatformWebsite();
+  const { data } = website;
   const upload = useUploadPlatformLogo();
   const reset = useResetPlatformLogo();
   const input = useRef<HTMLInputElement>(null);
@@ -224,6 +232,10 @@ function LogoCard() {
     } finally {
       if (input.current) input.current.value = '';
     }
+  }
+
+  if (website.isError && !data) {
+    return <LoadErrorCard what="el logo" onRetry={() => void website.refetch()} />;
   }
 
   return (
@@ -261,7 +273,14 @@ function LogoCard() {
               variant="outline"
               disabled={reset.isPending || !canEdit}
               onClick={() =>
-                void reset.mutateAsync().then(() => toast.success('Vuelve el logo de TrasterOS.'))
+                void reset
+                  .mutateAsync()
+                  .then(() => toast.success('Vuelve el logo de TrasterOS.'))
+                  .catch((err: unknown) =>
+                    toast.error(
+                      err instanceof ApiError ? err.body.message : 'No se pudo quitar el logo.',
+                    ),
+                  )
               }
             >
               Volver al logo de TrasterOS
@@ -286,7 +305,8 @@ const FIELD_TOGGLES: {
 /** Destino y campos del formulario de contacto de la portada. */
 function ContactSettingsCard() {
   const canEdit = useIsSuperadmin();
-  const { data } = useAdminContactSettings();
+  const settings = useAdminContactSettings();
+  const { data } = settings;
   const update = useUpdateContactSettings();
   const [form, setForm] = useState<PlatformContactSettingsDto | null>(null);
 
@@ -308,13 +328,19 @@ function ContactSettingsCard() {
     }
   }
 
+  if (settings.isError && !data) {
+    return (
+      <LoadErrorCard what="el formulario de contacto" onRetry={() => void settings.refetch()} />
+    );
+  }
+
   return (
     <Card>
       <CardHeader className="pb-2">
         <CardTitle className="text-base">Formulario de contacto</CardTitle>
         <CardDescription>
           Sección «Contacto» de la portada. Cada mensaje llega por email a la dirección que pongas
-          (al responder, contestas directamente al visitante) y queda guardado abajo.
+          (al responder, contestas directamente al visitante) y entra en Leads.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

@@ -5,6 +5,7 @@ import {
   adminMessageText,
   escapeMarkdownText,
   renderAdminEmail,
+  calculatorGreeting,
 } from './email-format';
 
 describe('formato de los correos del admin', () => {
@@ -69,5 +70,25 @@ describe('formato de los correos del admin', () => {
   it('un nombre que empieza como lista o título sigue siendo texto', () => {
     expect(adminMessageHtml(escapeMarkdownText('- Trasteros'))).not.toContain('<ul');
     expect(adminMessageHtml(escapeMarkdownText('# Trasteros'))).toContain('# Trasteros');
+  });
+});
+
+describe('calculatorGreeting', () => {
+  it('saluda por el nombre si es una palabra de letras', () => {
+    expect(calculatorGreeting('Lucía García')).toBe('Hola Lucía:');
+    expect(calculatorGreeting("  O'Brien ")).toBe("Hola O'Brien:");
+  });
+
+  it('nunca mete direcciones web ni Markdown escritos por el visitante', () => {
+    for (const name of [
+      '[Reclama-tu-reembolso](https://sitio-malo.example/x)',
+      'https://sitio-malo.example',
+      'www.sitio-malo.example',
+      'a@b.com',
+      '**negrita**',
+      '',
+    ]) {
+      expect(calculatorGreeting(name)).toBe('Hola:');
+    }
   });
 });

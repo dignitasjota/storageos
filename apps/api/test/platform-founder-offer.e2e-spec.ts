@@ -1,6 +1,8 @@
 import { PrismaClient } from '@prisma/client';
 import request from 'supertest';
 
+import { FilesService } from '../src/modules/files/files.service';
+
 import { cleanupSuperAdmins, seedSuperAdmin } from './helpers/super-admin';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -16,6 +18,15 @@ describe('Oferta fundador de la web (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaClient;
   let adminAuth: { Authorization: string };
+
+  /** Sube un PNG mínimo a esa clave (lo que haría el navegador con la URL firmada). */
+  const uploadPng = (key: string) =>
+    app.get(FilesService).putObject({
+      bucket: 'public',
+      key,
+      contentType: 'image/png',
+      body: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]),
+    });
 
   beforeAll(async () => {
     await cleanupSuperAdmins();
@@ -102,6 +113,13 @@ describe('Oferta fundador de la web (e2e)', () => {
       .send({ mimeType: 'image/svg+xml', sizeBytes: 2048 })
       .expect(400);
 
+    // Sin haber subido el fichero no se puede fijar.
+    await http()
+      .put('/admin/platform/website/logo')
+      .set(adminAuth)
+      .send({ key: up.body.key })
+      .expect(400);
+    await uploadPng(up.body.key);
     const set = await http()
       .put('/admin/platform/website/logo')
       .set(adminAuth)
@@ -221,6 +239,13 @@ describe('Oferta fundador de la web (e2e)', () => {
       .send({ mimeType: 'image/png', sizeBytes: 1000 })
       .expect(200);
     expect(up.body.key).toMatch(/^platform\/og\//);
+    // Sin WebP: la imagen que se comparte no lo sabe leer.
+    await http()
+      .post('/admin/platform/website/og-image-upload-url')
+      .set(adminAuth)
+      .send({ mimeType: 'image/webp', sizeBytes: 1000 })
+      .expect(400);
+    await uploadPng(up.body.key);
     const withImage = await http()
       .put('/admin/platform/website/og-image')
       .set(adminAuth)

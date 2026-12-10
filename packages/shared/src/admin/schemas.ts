@@ -1083,6 +1083,22 @@ export const RequestPlatformLogoUploadSchema = z.object({
   sizeBytes: z.number().int().positive().max(PLATFORM_LOGO_MAX_BYTES),
 });
 export type RequestPlatformLogoUploadInput = z.infer<typeof RequestPlatformLogoUploadSchema>;
+/**
+ * Imagen para redes. Sin WebP: la dirección `/opengraph-image` la repinta con
+ * `next/og`, que no lo sabe leer.
+ */
+/** Título y descripción de la portada mientras no se escriban otros. */
+export const DEFAULT_PLATFORM_TITLE = 'Software de gestión de trasteros y self-storage | TrasterOS';
+/** ≈155 caracteres: lo que Google muestra sin cortar. */
+export const DEFAULT_PLATFORM_DESCRIPTION =
+  'Gestiona tu self-storage en la nube: contratos con firma electrónica, facturación Veri*Factu, cobros por SEPA y Bizum, accesos y CRM. Prueba gratis 30 días.';
+
+export const PLATFORM_OG_MIME_TYPES = ['image/png', 'image/jpeg'] as const;
+export const RequestPlatformOgUploadSchema = z.object({
+  mimeType: z.enum(PLATFORM_OG_MIME_TYPES),
+  sizeBytes: z.number().int().positive().max(PLATFORM_LOGO_MAX_BYTES),
+});
+
 /** Fija el logo subido (su key) o lo quita (null = logo de la marca). */
 export const SetPlatformLogoSchema = z.object({ key: z.string().max(300).nullable() });
 export type SetPlatformLogoInput = z.infer<typeof SetPlatformLogoSchema>;
@@ -1619,9 +1635,11 @@ export type UpsertSupportCannedResponseInput = z.infer<typeof UpsertSupportCanne
 export const FooterHrefSchema = z
   .string()
   .trim()
-  .min(1)
-  .max(300)
-  .refine((v) => /^(\/(?!\/)|#|https:\/\/|mailto:|tel:)/.test(v), {
+  .min(1, 'Escribe la dirección del enlace')
+  .max(300, 'La dirección es demasiado larga (300 caracteres como mucho)')
+  // La barra invertida y los saltos de línea los traduce el navegador y
+  // convertirían una ruta en otro dominio.
+  .refine((v) => /^(\/(?!\/)|#|https:\/\/|mailto:|tel:)/.test(v) && !/[\\\p{Cc}]/u.test(v), {
     message: 'Usa una ruta (/…), un ancla (#…), https://, mailto: o tel:',
   });
 
@@ -1629,7 +1647,7 @@ export const FooterHrefSchema = z
 const SocialUrlSchema = z
   .string()
   .trim()
-  .max(300)
+  .max(300, 'La dirección es demasiado larga (300 caracteres como mucho)')
   .refine((v) => v === '' || v.startsWith('https://'), { message: 'Debe empezar por https://' });
 
 export const FOOTER_SOCIAL_NETWORKS = [
@@ -1642,21 +1660,29 @@ export const FOOTER_SOCIAL_NETWORKS = [
 export type FooterSocialNetwork = (typeof FOOTER_SOCIAL_NETWORKS)[number];
 
 export const FooterLinkSchema = z.object({
-  label: z.string().trim().min(1).max(60),
+  label: z
+    .string()
+    .trim()
+    .min(1, 'Escribe el texto del enlace')
+    .max(60, 'El texto es demasiado largo (60 caracteres como mucho)'),
   href: FooterHrefSchema,
 });
 export const FooterColumnSchema = z.object({
-  title: z.string().trim().min(1).max(40),
-  links: z.array(FooterLinkSchema).max(12),
+  title: z
+    .string()
+    .trim()
+    .min(1, 'Escribe el título de la columna')
+    .max(40, 'El título es demasiado largo (40 caracteres como mucho)'),
+  links: z.array(FooterLinkSchema).max(12, 'Como mucho 12 enlaces por columna'),
 });
 
 /** Pie de la web de TrasterOS (panel admin → Web de TrasterOS). */
 export const UpdatePlatformFooterSchema = z.object({
-  tagline: z.string().trim().max(300),
-  email: z.string().trim().toLowerCase().email().or(z.literal('')),
-  phone: z.string().trim().max(40),
-  address: z.string().trim().max(200),
-  columns: z.array(FooterColumnSchema).max(5),
+  tagline: z.string().trim().max(300, 'Como mucho 300 caracteres'),
+  email: z.string().trim().toLowerCase().email('Email no válido').or(z.literal('')),
+  phone: z.string().trim().max(40, 'Como mucho 40 caracteres'),
+  address: z.string().trim().max(200, 'Como mucho 200 caracteres'),
+  columns: z.array(FooterColumnSchema).max(5, 'Como mucho 5 columnas'),
   social: z.object({
     linkedin: SocialUrlSchema,
     instagram: SocialUrlSchema,
