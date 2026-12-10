@@ -109,14 +109,12 @@ export class AdminEmailHealthService {
       healthFailurePct: input.failurePct,
       healthMinVolume: input.minVolume,
     };
-    const existing = await this.admin.platformEmailSettings.findFirst({
-      orderBy: { createdAt: 'asc' },
-      select: { id: true },
-    });
-    if (existing) {
-      await this.admin.platformEmailSettings.update({ where: { id: existing.id }, data });
-    } else {
-      await this.admin.platformEmailSettings.create({ data });
+    if ((await this.admin.platformEmailSettings.updateMany({ data })).count === 0) {
+      await this.admin.platformEmailSettings.create({ data }).catch(async (err: unknown) => {
+        // Otra petición lo creó a la vez (índice de registro único).
+        if ((err as { code?: string }).code !== 'P2002') throw err;
+        await this.admin.platformEmailSettings.updateMany({ data });
+      });
     }
     this.cache.clear();
     return this.thresholds();

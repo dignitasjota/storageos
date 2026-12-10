@@ -13,7 +13,6 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma, type TenantEmailDomain } from '@storageos/database';
 import {
   type EmailDnsRecordDto,
-  type PlatformDomainProviderStatus,
   type PlatformDomainStatusDto,
   type EmailDomainDto,
   type EmailDomainStatus,
@@ -24,11 +23,14 @@ import { tenantHasFeature } from '../../common/tenant-features';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
+import { PlatformEmailSettingsService } from '../email/platform-email-settings.service';
+import { SenderDomainStatusService } from '../email/sender-domain-status.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
 import {
   BrevoDomainsClient,
   BrevoDomainsError,
+  isBrevoDomainNotFound,
   type BrevoDomainState,
   type BrevoDomainSummary,
 } from './brevo-domains.client';
@@ -66,6 +68,8 @@ export class EmailDomainsService {
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
     private readonly ownership: DomainOwnershipChecker,
+    private readonly senderDomains: SenderDomainStatusService,
+    private readonly platformSettings: PlatformEmailSettingsService,
   ) {}
 
   async get(tenantId: string): Promise<EmailDomainDto | null> {
@@ -81,7 +85,8 @@ export class EmailDomainsService {
     await this.assertFeature(actor.tenantId);
     this.assertAvailable();
     const domain = input.domain.trim().toLowerCase();
-    if (this.isPlatformDomain(domain)) {
+    const senders = await this.senderDomainList();
+    if (this.isPlatformDomain(domain) || senders.includes(domain)) {
       throw new BadRequestException({
         code: 'domain_not_allowed',
         message: 'Ese dominio es de la plataforma. Usa el dominio de tu negocio.',
@@ -106,7 +111,25 @@ export class EmailDomainsService {
 
     let row: TenantEmailDomain;
     if (current && current.domain === domain) {
-      row = await this.admin.tenantEmailDomain.update({ where: { id: current.id }, data: fields });
+      // Si aún no está verificado, se vuelve a dar de alta en Brevo (o se
+      // adopta): borrado allí, se quedaba atascado sin forma de recrearlo.
+      const state =
+        current.status === 'verified'
+          ? null
+          : await this.callBrevo(() => this.brevo.create(domain));
+      row = await this.admin.tenantEmailDomain.update({
+        where: { id: current.id },
+        data: {
+          ...fields,
+          ...(state
+            ? {
+                status: 'pending',
+                dnsRecords: state.records as unknown as Prisma.InputJsonValue,
+                lastError: null,
+              }
+            : {}),
+        },
+      });
     } else {
       // Dominio nuevo: alta en Brevo (o adopción si ya existía en la cuenta) y
       // código de propiedad nuevo. El dominio anterior NO se borra de Brevo:
@@ -208,12 +231,6 @@ export class EmailDomainsService {
   }
 
   /**
-   * Dominios de la cuenta Brevo de la plataforma que ya no usa ningún tenant
-   * (quitados, cambiados por otro o creados a mano). La app nunca los borra
-   * sola; el super admin los revisa y limpia desde su panel. Se excluyen el
-   * dominio de la plataforma y sus subdominios.
-   */
-  /**
    * ¿Están autenticados los dominios de los remitentes de la plataforma en
    * Brevo y en Resend? Si no lo está, el proveedor acepta el envío y lo rechaza después
    * (la app no se entera): se avisa en el panel admin.
@@ -224,52 +241,8 @@ export class EmailDomainsService {
       : [this.config.get('EMAIL_FROM_ADDRESS', { infer: true }).split('@')[1] ?? ''];
     const unique = [...new Set(list.map((d) => d.toLowerCase()).filter(Boolean))];
     return Promise.all(
-      unique.map(async (domain) => {
-        const [brevo, resend] = await Promise.all([
-          this.brevoDomainStatus(domain),
-          this.resendDomainStatus(domain),
-        ]);
-        return { domain, brevo: brevo.status, resend, brevoRecords: brevo.records };
-      }),
+      unique.map(async (domain) => ({ domain, ...(await this.senderDomains.check(domain)) })),
     );
-  }
-
-  private async brevoDomainStatus(
-    domain: string,
-  ): Promise<{ status: PlatformDomainProviderStatus; records: EmailDnsRecordDto[] }> {
-    if (!this.brevo.available) return { status: 'no_key', records: [] };
-    try {
-      const state = await this.brevo.get(domain);
-      return {
-        status: state.authenticated ? 'authenticated' : 'pending',
-        records: state.records,
-      };
-    } catch (err) {
-      if (err instanceof BrevoDomainsError && (err.status === 404 || err.status === 400)) {
-        return { status: 'missing', records: [] };
-      }
-      this.logger.warn(`Brevo: estado de ${domain}: ${err instanceof Error ? err.message : err}`);
-      return { status: 'error', records: [] };
-    }
-  }
-
-  private async resendDomainStatus(domain: string): Promise<PlatformDomainProviderStatus> {
-    const key = this.config.get('RESEND_API_KEY', { infer: true });
-    if (!key || process.env.NODE_ENV === 'test') return 'no_key';
-    try {
-      const res = await fetch('https://api.resend.com/domains', {
-        headers: { Authorization: `Bearer ${key}` },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!res.ok) return 'error';
-      const body = (await res.json()) as { data?: { name?: string; status?: string }[] };
-      const found = (body.data ?? []).find((d) => d.name?.toLowerCase() === domain);
-      if (!found) return 'missing';
-      return found.status === 'verified' ? 'authenticated' : 'pending';
-    } catch (err) {
-      this.logger.warn(`Resend: estado de ${domain}: ${err instanceof Error ? err.message : err}`);
-      return 'error';
-    }
   }
 
   /** Créditos de la cuenta Brevo de la plataforma (null sin clave o si falla). */
@@ -283,15 +256,22 @@ export class EmailDomainsService {
     }
   }
 
+  /**
+   * Dominios de la cuenta Brevo de la plataforma que ya no usa ningún tenant
+   * (quitados, cambiados por otro o creados a mano). La app nunca los borra
+   * sola; el super admin los revisa y limpia desde su panel. Se excluyen los
+   * de la plataforma, también los de sus remitentes.
+   */
   async listUnusedBrevoDomains(): Promise<BrevoDomainSummary[]> {
     this.assertAvailable();
-    const [inBrevo, inUse] = await Promise.all([
+    const [inBrevo, inUse, senders] = await Promise.all([
       this.callBrevo(() => this.brevo.list()),
       this.admin.tenantEmailDomain.findMany({ select: { domain: true } }),
+      this.senderDomainList(),
     ]);
     const used = new Set(inUse.map((d) => d.domain));
     return inBrevo
-      .filter((d) => !used.has(d.domain) && !this.isPlatformDomain(d.domain))
+      .filter((d) => !used.has(d.domain) && !this.isProtectedDomain(d.domain, senders))
       .sort((a, b) => a.domain.localeCompare(b.domain));
   }
 
@@ -299,10 +279,10 @@ export class EmailDomainsService {
   async deleteUnusedBrevoDomain(domain: string): Promise<void> {
     this.assertAvailable();
     const normalized = domain.trim().toLowerCase();
-    if (this.isPlatformDomain(normalized)) {
+    if (this.isProtectedDomain(normalized, await this.senderDomainList())) {
       throw new BadRequestException({
         code: 'domain_not_allowed',
-        message: 'Es el dominio de la plataforma.',
+        message: 'Es un dominio de la plataforma (lo usa algún remitente).',
       });
     }
     const inUse = await this.admin.tenantEmailDomain.findUnique({ where: { domain: normalized } });
@@ -356,13 +336,29 @@ export class EmailDomainsService {
           });
         }
       } catch (err) {
+        // Borrado en Brevo (a mano): deja de estar verificado, o sus correos
+        // seguirían saliendo con un remitente que Brevo rechaza.
+        const gone = err instanceof BrevoDomainsError && isBrevoDomainNotFound(err);
         await this.admin.tenantEmailDomain.update({
           where: { id: row.id },
           data: {
             lastCheckedAt: new Date(),
-            lastError: err instanceof Error ? err.message.slice(0, 500) : String(err),
+            ...(gone
+              ? {
+                  status: 'failed',
+                  verifiedAt: null,
+                  lastError: 'El dominio ya no está dado de alta. Vuelve a guardarlo.',
+                }
+              : { lastError: err instanceof Error ? err.message.slice(0, 500) : String(err) }),
           },
         });
+        if (gone && row.status === 'verified') {
+          failed++;
+          await this.notify(row.tenantId, {
+            title: `Vuelve a guardar ${row.domain}`,
+            body: 'El dominio ya no está dado de alta para enviar correo: mientras tanto tus correos salen desde la plataforma. Guárdalo otra vez en Configuración → Correo.',
+          });
+        }
       }
     }
     return { checked: rows.length, verified, failed };
@@ -465,6 +461,26 @@ export class EmailDomainsService {
       // sin WEB_BASE_URL válida
     }
     return platform.some((p) => p !== 'localhost' && (domain === p || domain.endsWith(`.${p}`)));
+  }
+
+  /** Dominios de los remitentes puestos en el panel (Correo saliente). */
+  private async senderDomainList(): Promise<string[]> {
+    const { effective } = await this.platformSettings.getSenders();
+    return [
+      ...new Set(
+        Object.values(effective)
+          .map((s) => s.email.split('@')[1]?.toLowerCase() ?? '')
+          .filter(Boolean),
+      ),
+    ];
+  }
+
+  /** No se borra de Brevo: el de la plataforma, el de un remitente o su dominio raíz. */
+  private isProtectedDomain(domain: string, senders: string[]): boolean {
+    return (
+      this.isPlatformDomain(domain) ||
+      senders.some((p) => domain === p || domain.endsWith(`.${p}`) || p.endsWith(`.${domain}`))
+    );
   }
 
   private toDto(row: TenantEmailDomain, active: boolean): EmailDomainDto {

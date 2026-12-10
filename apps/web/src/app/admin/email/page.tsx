@@ -8,6 +8,7 @@ import {
   PLATFORM_SENDER_LABELS,
   PLATFORM_SENDER_PARENT,
   renderSenderName,
+  RESEND_SUPPRESSION_NOTE,
   type PlatformEmailKind,
   type PlatformSenderCategory,
 } from '@storageos/shared';
@@ -15,6 +16,7 @@ import { CheckCircle2, ChevronDown, Loader2, Trash2, XCircle } from 'lucide-reac
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { AdminError } from '@/components/admin/admin-error';
 import { useConfirm } from '@/components/confirm-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -66,7 +68,8 @@ type Choice = 'env' | 'brevo' | 'resend';
 export default function AdminEmailPage() {
   // Guardar y la prueba son del superadmin (el API da 403 al soporte).
   const canEdit = useIsSuperadmin();
-  const { data, isLoading } = useAdminEmailSettings();
+  const settings = useAdminEmailSettings();
+  const { data, isLoading } = settings;
   const platformDomain = usePlatformDomainStatus();
   const refreshDomains = useRefreshEmailDomains();
   const update = useUpdateEmailSettings();
@@ -76,12 +79,14 @@ export default function AdminEmailPage() {
   const [fallback, setFallback] = useState(true);
   const [testTo, setTestTo] = useState('');
 
+  // Solo cuando cambia lo guardado: `data` trae también el «último aviso
+  // recibido», que cambia cada minuto y pisaba una elección sin guardar.
+  const savedProvider = data?.provider;
+  const savedFallback = data?.fallbackEnabled;
   useEffect(() => {
-    if (data) {
-      setChoice(data.provider ?? 'env');
-      setFallback(data.fallbackEnabled);
-    }
-  }, [data]);
+    if (savedProvider !== undefined) setChoice(savedProvider ?? 'env');
+    if (savedFallback !== undefined) setFallback(savedFallback);
+  }, [savedProvider, savedFallback]);
 
   async function onSave() {
     try {
@@ -98,12 +103,27 @@ export default function AdminEmailPage() {
   async function onTest() {
     try {
       const res = await sendTest.mutateAsync(testTo.trim());
-      toast.success(
-        `Correo de prueba enviado por ${PROVIDER_LABELS[res.provider] ?? res.provider}.`,
-      );
+      const provider = PROVIDER_LABELS[res.provider] ?? res.provider;
+      if (res.viaFallback) {
+        toast.warning(
+          `El proveedor principal ha fallado: la prueba ha salido por ${provider}, desde ${res.from}.`,
+        );
+      } else {
+        toast.success(
+          `${provider} ha aceptado la prueba, desde ${res.from}. Comprueba que llega a la bandeja.`,
+        );
+      }
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'Error');
     }
+  }
+
+  if (settings.isError && !data) {
+    return (
+      <div className="px-4 py-4 sm:px-6 sm:py-6">
+        <AdminError onRetry={() => void settings.refetch()} />
+      </div>
+    );
   }
 
   if (isLoading || !data) {
@@ -145,6 +165,11 @@ export default function AdminEmailPage() {
                   platformDomain.data?.map((d) => (
                     <DomainLine key={d.domain} domain={d.domain} status={d[p]} />
                   ))}
+                {data.configured[p] && platformDomain.isError && (
+                  <p className="text-xs text-destructive">
+                    No se pudo comprobar el dominio del remitente.
+                  </p>
+                )}
               </div>
               {data.configured[p] ? (
                 <Badge variant="secondary" className="gap-1">
@@ -228,7 +253,9 @@ export default function AdminEmailPage() {
       <Card>
         <CardHeader>
           <CardTitle>Correo de prueba</CardTitle>
-          <CardDescription>Envía un correo con la configuración actual.</CardDescription>
+          <CardDescription>
+            Envía un correo con la configuración actual y el remitente de los correos de cuenta.
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <form
@@ -279,7 +306,7 @@ export default function AdminEmailPage() {
             configured={data.deliveryWebhooks.resend.configured}
             lastEventAt={data.deliveryWebhooks.resend.lastEventAt}
             url={data.deliveryWebhooks.resend.url}
-            hint="Webhooks → Add endpoint. Eventos: email.delivered, email.bounced, email.failed. Variable: RESEND_WEBHOOK_SECRET con su «Signing secret»."
+            hint="Webhooks → Add endpoint. Eventos: email.delivered, email.bounced, email.failed, email.complained y email.suppressed. Variable: RESEND_WEBHOOK_SECRET con su «Signing secret»."
           />
         </CardContent>
       </Card>
@@ -321,12 +348,15 @@ function EmailSuppressionsCard() {
     try {
       const res = await remove.mutateAsync(id);
       // Un bloqueo total se quita también en Brevo: se dice qué pasó allí.
-      const global = items.find((s) => s.id === id)?.tenantId === null;
+      const item = items.find((s) => s.id === id);
       toast.success(
-        global
+        item?.tenantId === null
           ? `${email} desbloqueada. ${BREVO_UNBLOCK_LABELS[res.brevo]}`
           : `${email} desbloqueada.`,
       );
+      if (item?.tenantId === null && item.provider === 'resend') {
+        toast.warning(RESEND_SUPPRESSION_NOTE, { duration: 10_000 });
+      }
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'Error');
     }
@@ -410,6 +440,7 @@ function EmailSuppressionsCard() {
 
 function UnusedBrevoDomainsCard() {
   const confirm = useConfirm();
+  const canEdit = useIsSuperadmin();
   const { data, isLoading, error } = useUnusedBrevoDomains();
   const remove = useDeleteBrevoDomain();
 
@@ -457,14 +488,16 @@ function UnusedBrevoDomainsCard() {
                     {d.authenticated ? 'Autenticado en Brevo' : 'Sin autenticar'}
                   </p>
                 </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={remove.isPending}
-                  onClick={() => void onDelete(d.domain)}
-                >
-                  <Trash2 className="mr-1.5 h-4 w-4" /> Borrar de Brevo
-                </Button>
+                {canEdit && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={remove.isPending}
+                    onClick={() => void onDelete(d.domain)}
+                  >
+                    <Trash2 className="mr-1.5 h-4 w-4" /> Borrar de Brevo
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
@@ -535,14 +568,18 @@ function EmailUsageCard() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
-        {!u ? (
+        {usage.isError && !u ? (
+          <AdminError onRetry={() => void usage.refetch()} />
+        ) : !u ? (
           <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
         ) : (
           <>
             {u.viaFallback > 0 && (
               <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300">
-                {u.viaFallback} correo(s) salieron por el respaldo: el proveedor principal (
-                {PROVIDER_LABELS[u.primary] ?? u.primary}) ha fallado.
+                {u.viaFallback === 1
+                  ? '1 correo salió por el respaldo'
+                  : `${u.viaFallback} correos salieron por el respaldo`}{' '}
+                porque el proveedor principal falló.
               </p>
             )}
             {u.providers.length === 0 ? (
@@ -573,6 +610,11 @@ function EmailUsageCard() {
                   </li>
                 ))}
               </ul>
+            )}
+            {u.brevoAccountError && (
+              <p className="text-sm text-destructive">
+                Brevo no responde con la clave configurada: comprueba <code>BREVO_API_KEY</code>.
+              </p>
             )}
             {u.brevoCreditsLeft !== null && (
               <p className="text-sm">
@@ -661,7 +703,9 @@ const LONG_SENDER_NAME = 40;
  */
 function PlatformSendersCard() {
   const canEdit = useIsSuperadmin();
-  const { data } = usePlatformSenders();
+  const confirm = useConfirm();
+  const senders = usePlatformSenders();
+  const { data } = senders;
   const update = useUpdatePlatformSenders();
   const [form, setForm] = useState<Record<SenderKey, SenderForm> | null>(null);
   const [tipos, setTipos] = useState<TipoForm | null>(null);
@@ -693,6 +737,18 @@ function PlatformSendersCard() {
     );
   }, [data]);
 
+  if (senders.isError && !data) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Remitente de la plataforma</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <AdminError onRetry={() => void senders.refetch()} />
+        </CardContent>
+      </Card>
+    );
+  }
   if (!data || !form || !tipos) return null;
 
   const set = (key: SenderKey, field: keyof SenderForm, value: string) =>
@@ -727,8 +783,23 @@ function PlatformSendersCard() {
     const tipoLabels = Object.fromEntries(
       PLATFORM_EMAIL_KINDS.map((k) => [k, tipos[k].isDefault ? null : tipos[k].value]),
     ) as Record<PlatformEmailKind, string | null>;
+    const input = { ...form, tipoLabels };
     try {
-      await update.mutateAsync({ ...form, tipoLabels });
+      try {
+        await update.mutateAsync(input);
+      } catch (err) {
+        if (!(err instanceof ApiError) || err.body.code !== 'sender_domain_unauthenticated') {
+          throw err;
+        }
+        const ok = await confirm({
+          title: 'El dominio no está autenticado',
+          description: `${err.body.message} Guárdalo solo si vas a autenticarlo ahora.`,
+          confirmLabel: 'Guardar igualmente',
+          destructive: true,
+        });
+        if (!ok) return;
+        await update.mutateAsync({ ...input, confirmUnauthenticated: true });
+      }
       toast.success('Remitentes guardados. Se aplican en menos de un minuto.');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'Error');

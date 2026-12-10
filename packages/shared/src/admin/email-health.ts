@@ -288,6 +288,19 @@ export const BREVO_UNBLOCK_LABELS: Record<BrevoUnblockResult, string> = {
   failed: 'No se ha podido quitar en Brevo: quítala a mano en Brevo (Contactos → Bloqueados).',
 };
 
+/** Desbloquear el email de un inquilino desde su ficha. */
+export interface ClearEmailBlockResultDto {
+  removed: number;
+  /** Qué pasó en Brevo (null si no había un bloqueo total que quitar allí). */
+  brevo: BrevoUnblockResult | null;
+  /** Lo bloqueó Resend: su lista no se puede quitar desde aquí. */
+  checkResend: boolean;
+}
+
+/** Resend tiene su propia lista de bloqueo y la app no la cambia. */
+export const RESEND_SUPPRESSION_NOTE =
+  'Resend tiene su propia lista: si la bloqueó, quítala también en su panel (Suppressions).';
+
 export interface UnblockEmailAddressResultDto {
   email: string;
   /** Bloqueos quitados de la lista de la plataforma. */

@@ -2,6 +2,7 @@ import {
   BadGatewayException,
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   Get,
@@ -20,6 +21,7 @@ import {
   type EmailUsageDto,
   type EmailSuppressionDto,
   isValidCustomDomain,
+  PLATFORM_SENDER_CATEGORIES,
   renderAdminEmail,
   type PlatformDomainStatusDto,
   type PlatformSendersDto,
@@ -39,6 +41,7 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailSuppressionsService } from '../email/email-suppressions.service';
 import { EmailService } from '../email/email.service';
 import { PlatformEmailSettingsService } from '../email/platform-email-settings.service';
+import { SenderDomainStatusService, isDomainUnusable } from '../email/sender-domain-status.service';
 import { EmailDomainsService } from '../email-domains/email-domains.service';
 
 import { AdminEmailHealthService } from './admin-email-health.service';
@@ -75,6 +78,7 @@ export class AdminEmailSettingsController {
     private readonly suppressions: EmailSuppressionsService,
     private readonly admin: PrismaAdminService,
     private readonly emailHealth: AdminEmailHealthService,
+    private readonly senderDomains: SenderDomainStatusService,
   ) {}
 
   /**
@@ -84,25 +88,33 @@ export class AdminEmailSettingsController {
   @Get('usage')
   async usage(@Query('refresh') refresh?: string): Promise<EmailUsageDto> {
     const since = new Date(Date.now() - 24 * 3_600_000);
-    const [platform, tenants, order, account] = await Promise.all([
-      this.admin.platformEmailLog.groupBy({
-        by: ['provider', 'status'],
-        where: { createdAt: { gte: since } },
-        _count: { _all: true },
-      }),
-      this.admin.communication.groupBy({
-        by: ['provider', 'status'],
-        where: { channel: 'email', createdAt: { gte: since }, provider: { not: null } },
-        _count: { _all: true },
-      }),
-      this.settings.sendOrder(),
-      (async () => {
-        if (refresh === '1') this.providerCache.clear();
-        return this.providerCache.get('brevo-account', () =>
-          this.emailDomains.brevoAccount(),
-        ) as Promise<{ credits: number | null; plan: string | null } | null>;
-      })(),
-    ]);
+    const [platform, tenants, platformFallback, tenantFallback, order, account] = await Promise.all(
+      [
+        this.admin.platformEmailLog.groupBy({
+          by: ['provider', 'status'],
+          where: { createdAt: { gte: since } },
+          _count: { _all: true },
+        }),
+        this.admin.communication.groupBy({
+          by: ['provider', 'status'],
+          where: { channel: 'email', createdAt: { gte: since }, provider: { not: null } },
+          _count: { _all: true },
+        }),
+        this.admin.platformEmailLog.count({
+          where: { createdAt: { gte: since }, viaFallback: true },
+        }),
+        this.admin.communication.count({
+          where: { channel: 'email', createdAt: { gte: since }, viaFallback: true },
+        }),
+        this.settings.sendOrder(),
+        (async () => {
+          if (refresh === '1') this.providerCache.clear();
+          return this.providerCache.get('brevo-account', () =>
+            this.emailDomains.brevoAccount(),
+          ) as Promise<{ credits: number | null; plan: string | null } | null>;
+        })(),
+      ],
+    );
     const primary = order[0] ?? 'smtp';
     const by = new Map<string, { sent: number; failed: number; bounced: number }>();
     for (const row of [...platform, ...tenants]) {
@@ -112,31 +124,29 @@ export class AdminEmailSettingsController {
       if (row.status === 'failed') cur.failed += n;
       else if (row.status === 'bounced') cur.bounced += n;
       else if (row.status === 'sent' || row.status === 'delivered') cur.sent += n;
+      else continue;
       by.set(provider, cur);
     }
     const providers = [...by.entries()]
       .map(([provider, c]) => ({ provider, ...c }))
       .sort((a, b) => b.sent - a.sent);
-    const viaFallback = providers
-      .filter((p) => p.provider !== primary && ['brevo', 'resend'].includes(p.provider))
-      .reduce((n, p) => n + p.sent, 0);
     return {
       primary,
       providers,
-      viaFallback,
+      viaFallback: platformFallback + tenantFallback,
       brevoCreditsLeft: account?.credits ?? null,
       brevoPlan: account?.plan ?? null,
+      brevoAccountError: this.settings.isConfigured('brevo') && account === null,
     };
   }
 
-  /**
-   * Dominios de la cuenta Brevo que ya no usa ningún tenant (la app nunca los
-   * borra sola). 503 `email_domains_not_available` sin `BREVO_API_KEY`.
-   */
   /** ¿Están autenticados en cada proveedor los dominios de los remitentes de la plataforma? */
   @Get('platform-domain')
   async platformDomain(@Query('refresh') refresh?: string): Promise<PlatformDomainStatusDto[]> {
-    if (refresh === '1') this.providerCache.clear();
+    if (refresh === '1') {
+      this.providerCache.clear();
+      this.senderDomains.clear();
+    }
     const senders = await this.settings.getSenders();
     const domains = Object.values(senders.effective).map((s) => s.email.split('@')[1] ?? '');
     return this.providerCache.get(`domains:${[...new Set(domains)].sort().join(',')}`, () =>
@@ -157,7 +167,9 @@ export class AdminEmailSettingsController {
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
     @Req() req: Request,
   ): Promise<PlatformSendersDto> {
+    if (!body.confirmUnauthenticated) await this.assertSenderDomains(body);
     const result = await this.settings.updateSenders(body);
+    this.providerCache.clear();
     await this.audit.record({
       superAdminId: admin.sub,
       action: 'admin.email_senders.updated',
@@ -167,6 +179,31 @@ export class AdminEmailSettingsController {
       userAgent: req.header('user-agent') ?? null,
     });
     return result;
+  }
+
+  /**
+   * Una dirección nueva de un dominio sin autenticar se acepta al enviar y se
+   * rechaza después: se pide confirmación (409 `sender_domain_unauthenticated`).
+   * Solo se miran las direcciones que cambian.
+   */
+  private async assertSenderDomains(body: UpdatePlatformSendersDto): Promise<void> {
+    const current = await this.settings.getSenders();
+    const before = new Set(
+      [current.default, ...Object.values(current.categories)].map((s) => s.email).filter(Boolean),
+    );
+    const added = [body.default, ...PLATFORM_SENDER_CATEGORIES.map((c) => body[c])].flatMap((s) =>
+      s?.email && !before.has(s.email) ? [s.email.split('@')[1]!] : [],
+    );
+    const unusable: string[] = [];
+    for (const domain of new Set(added)) {
+      if (isDomainUnusable(await this.senderDomains.check(domain))) unusable.push(domain);
+    }
+    if (unusable.length === 0) return;
+    throw new ConflictException({
+      code: 'sender_domain_unauthenticated',
+      message: `El dominio ${unusable.join(', ')} no está autenticado en tu proveedor de correo: los correos con esa dirección no llegarán.`,
+      details: { domains: unusable },
+    });
   }
 
   /** Lista de supresión: direcciones que rebotan o marcaron spam. */
@@ -219,6 +256,10 @@ export class AdminEmailSettingsController {
     return { email: removed.email, removed: 1, brevo };
   }
 
+  /**
+   * Dominios de la cuenta Brevo que ya no usa ningún tenant (la app nunca los
+   * borra sola). 503 `email_domains_not_available` sin `BREVO_API_KEY`.
+   */
   @Get('brevo-domains/unused')
   unusedBrevoDomains(@Query('refresh') refresh?: string): Promise<UnusedBrevoDomainDto[]> {
     if (refresh === '1') this.providerCache.clear();
@@ -279,6 +320,8 @@ export class AdminEmailSettingsController {
   @Post('test')
   @HttpCode(HttpStatus.OK)
   async test(@Body() body: SendTestEmailDto): Promise<TestEmailResultDto> {
+    // Con el remitente de los correos de cuenta: son los que no pueden fallar.
+    const from = (await this.settings.platformSender(undefined, 'verify_email')).from.email;
     const sentAt = new Date().toLocaleString('es-ES', { timeZone: 'Europe/Madrid' });
     const { html, text } = renderAdminEmail(
       `Este es un correo de prueba enviado desde el panel de administración (${sentAt}).`,
@@ -289,6 +332,7 @@ export class AdminEmailSettingsController {
       res = await this.mail.sendRendered({
         to: body.to,
         kind: 'admin_alert',
+        senderKind: 'verify_email',
         aboutTenantId: null,
         subject: 'Prueba de correo de TrasterOS',
         html,
@@ -305,6 +349,11 @@ export class AdminEmailSettingsController {
     if (res.suppressed) {
       throw new BadGatewayException({ code: 'email_suppressed', message: res.suppressed });
     }
-    return { provider: res.provider ?? 'unknown', providerMessageId: res.providerMessageId };
+    return {
+      provider: res.provider ?? 'unknown',
+      providerMessageId: res.providerMessageId,
+      viaFallback: res.viaFallback ?? false,
+      from,
+    };
   }
 }

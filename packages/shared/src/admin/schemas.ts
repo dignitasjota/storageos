@@ -1600,6 +1600,8 @@ export const UpdatePlatformSendersSchema = z
     admin_messages: PlatformSenderSchema.optional(),
     web_contact: PlatformSenderSchema.optional(),
     staff_notices: PlatformSenderSchema.optional(),
+    /** Guardar aunque el dominio de una dirección no esté autenticado. */
+    confirmUnauthenticated: z.boolean().optional(),
     /**
      * Texto de `{tipo}` por correo. `null` (o ausente) = el de por defecto;
      * `''` = vacío (la variable desaparece del nombre).

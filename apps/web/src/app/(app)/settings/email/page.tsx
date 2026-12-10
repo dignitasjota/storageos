@@ -185,8 +185,11 @@ function DomainForm({ current, canEdit }: { current: EmailDomainDto | null; canE
   // Con un dominio ya puesto, el dominio no se cambia desde aquí (hay que
   // quitarlo y poner otro); el resto de campos sí se pueden editar.
   const domainLocked = current !== null;
+  // Sin verificar se puede volver a guardar: da de alta otra vez un dominio
+  // que se hubiera borrado en el proveedor.
   const dirty =
     !current ||
+    current.status !== 'verified' ||
     form.fromLocalPart.trim() !== (current.fromAddress.split('@')[0] ?? '') ||
     form.fromName.trim() !== (current.fromName ?? '') ||
     form.replyTo.trim() !== (current.replyTo ?? '');

@@ -513,6 +513,7 @@ export class CommunicationsService {
       let providerMessageId: string | null = null;
       // Proveedor real que entregó el email (Brevo/Resend/SMTP, o el de respaldo).
       let deliveredBy: string | null = null;
+      let viaFallback = false;
       if (comm.channel === 'email') {
         const sealed = comm.secretsEncrypted;
         let text = this.unseal(tenantId, sealed, comm.bodyText);
@@ -561,6 +562,7 @@ export class CommunicationsService {
         }
         providerMessageId = res.providerMessageId;
         deliveredBy = res.provider ?? null;
+        viaFallback = res.viaFallback ?? false;
       } else if (comm.channel === 'whatsapp') {
         // El inquilino pidió no recibir avisos por WhatsApp (área de clientes).
         if (comm.customerId) {
@@ -609,6 +611,7 @@ export class CommunicationsService {
           status: 'sent',
           providerMessageId,
           ...(deliveredBy ? { provider: deliveredBy } : {}),
+          viaFallback,
           sentAt: new Date(),
           errorMessage: null,
         },
@@ -616,9 +619,12 @@ export class CommunicationsService {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error(`dispatch communication ${communicationId} fallo: ${message}`);
+      // Quién falló (lo apunta el enrutador); si no, quedaba como «auto».
+      const failedBy = (err as { emailProvider?: string }).emailProvider;
       await this.admin.communication.update({
         where: { id: comm.id },
         data: {
+          ...(failedBy ? { provider: failedBy } : {}),
           status: 'failed',
           retryCount: { increment: 1 },
           failedAt: new Date(),
