@@ -1649,3 +1649,11 @@ Un solo motor para dos ámbitos. **`tenant_id` nulo = proyecto de la plataforma*
 
 - `20270516100000_user_notification_prefs`: `users.notification_prefs` (jsonb por canal y grupo, `{push: {...}, telegram: {...}}`; vacío = valores por defecto).
 - `20270517100000_telegram_alerts`: `tenants.telegram_enabled` (apagado) y `telegram_detail` (encendido); tabla global **`platform_telegram_settings`** (REVOKE; token del bot cifrado, usuario, secreto y último error del webhook); tabla **`telegram_chats`** (RLS; `user_id` nulo = grupo del equipo, uno por negocio; único por negocio y usuario y por negocio y chat; `prefs` del grupo). Anonimizar un tenant borra sus chats.
+
+## Arreglos de Plataforma (2026-12-10)
+
+- `platform_blog_posts.content_updated_at`: última vez que cambió lo que se lee (título, entradilla, texto o portada).
+- `platform_contact_messages.marketing_consent_at`: cuándo marcó «quiero recibir novedades».
+- `platform_legal_versions` += `withdrawn_at`, `notice_sent_at`, `notice_recipients`, `notice_error`.
+- `platform_email_logs.via_fallback` y `communications.via_fallback`: salió por el proveedor de respaldo.
+- `platform_email_settings` es un solo registro (índice único `platform_email_settings_singleton`).

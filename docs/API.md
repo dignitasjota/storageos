@@ -4226,3 +4226,10 @@ Detalle y despliegue en `docs/DEPLOYMENT.md §239` (comodín) y `§240`.
 >
 > - `POST /platform-banner/:id/dismiss`, `…/seen` y `…/click` también se admiten con el negocio suspendido, en solo lectura o de baja (antes daban 403 `tenant_*_read_only`; el banner de una incidencia les llega).
 > - Las fechas de la lista de banners y la de una novedad programada se enseñan en hora de España, como el selector.
+
+## Arreglos de Plataforma y avisos (2026-12-10)
+
+- Páginas legales: `GET /platform-legal-pending/:versionId` da el texto exacto de la versión que se pide aceptar y `GET /platform-legal/versions/:id` (público) el que enlaza el correo; `POST /platform-legal-pending/:versionId/accept` en una sesión de soporte → 403 `not_allowed_while_impersonating`. Panel admin: `POST /admin/platform/legal/:slug/versions/:id/withdraw` y `…/resend-notice` (409 `notice_recently_sent`); guardar sobre una versión que ya cambió → 409 `legal_document_changed`.
+- Blog de TrasterOS: al guardar una entrada, `expectedUpdatedAt` (409 `blog_post_changed`) y `publishedAt` para corregir la fecha (400 `published_at_in_future`).
+- Correo saliente: `PUT /admin/email-settings/senders` admite `confirmUnauthenticated` (409 `sender_domain_unauthenticated`); la prueba devuelve `viaFallback` y `from`; `usage` añade `brevoAccountError`; `POST /customers/:id/email-status/clear` devuelve `{removed, brevo, checkResend}`.
+- Avisos: `GET /notifications` admite `limit` (hasta 200). Una sesión de soporte no puede usar `/settings/telegram`.
