@@ -202,7 +202,7 @@ export default function AdminUsagePage() {
         r.ai.seoAssistantCalls,
         r.ai.seoAssistantCostUsd,
         r.ai.queriesThisMonth,
-        r.ai.queryLimit ?? '',
+        r.ai.queryUnlimited ? 'sin tope' : (r.ai.queryLimit ?? ''),
         r.ai.revenueMonthly,
         r.storage.bytes,
         r.storage.objects,
@@ -591,6 +591,17 @@ function UsageRow({
                 .slice(0, 3)
                 .map((m) => `${m.model}: ${usd(m.costUsd)}`)
                 .join(' · ')}
+            </div>
+          )}
+          {r.ai.whatsappCostUsd > 0 && (
+            <div className="text-muted-foreground">
+              De ello, IA de WhatsApp: {usd(r.ai.whatsappCostUsd)}
+            </div>
+          )}
+          {r.ai.queryUnlimited && (
+            <div className="text-muted-foreground">
+              {num(r.ai.queriesThisMonth)} consultas este mes (sin tope)
+              {r.ai.revenueMonthly > 0 && ` · paga ${eur(r.ai.revenueMonthly)}/mes`}
             </div>
           )}
           {r.ai.queryLimit != null && (

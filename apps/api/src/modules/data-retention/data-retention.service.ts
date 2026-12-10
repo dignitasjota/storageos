@@ -331,6 +331,20 @@ export class DataRetentionService {
    * contactos y negocios, y los avisos que se repiten se deduplican con ventanas
    * de 30 días como mucho (sus lecturas se borran en cascada).
    */
+  /** Detalle del uso de IA (una fila por consulta y por llamada al modelo). */
+  private async cleanupAiUsage(cutoff: (days: number) => Date): Promise<void> {
+    const before = cutoff(this.config.get('RETENTION_AI_USAGE_DAYS', { infer: true }));
+    const [tenants, platform] = await Promise.all([
+      this.admin.aiUsageEvent.deleteMany({ where: { createdAt: { lt: before } } }),
+      this.admin.platformAiUsageEvent.deleteMany({ where: { createdAt: { lt: before } } }),
+    ]);
+    if (tenants.count + platform.count > 0) {
+      this.logger.log(
+        `data-retention: borradas ${tenants.count + platform.count} filas de uso de IA`,
+      );
+    }
+  }
+
   private async cleanupSuperAdminNotifications(cutoff: (days: number) => Date): Promise<void> {
     const { count } = await this.admin.superAdminNotification.deleteMany({
       where: { createdAt: { lt: cutoff(SUPER_ADMIN_NOTIFICATIONS_RETENTION_DAYS) } },
@@ -557,6 +571,7 @@ export class DataRetentionService {
     await this.files.deleteObjects('uploads', expiredMedia.map((m) => m.mediaKey!).filter(Boolean));
     await this.cleanupGa4Measurement(cutoff);
     await this.cleanupSuperAdminNotifications(cutoff);
+    await this.cleanupAiUsage(cutoff);
 
     const result = {
       auditLogs: auditLogs.count,

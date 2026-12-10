@@ -218,7 +218,11 @@ describe('Plataforma del panel admin: mejoras (e2e)', () => {
     const saved = await http()
       .put('/admin/ai-settings')
       .set(auth)
-      .send({ planLimits: { starter: 7 }, monthlyCostAlertUsd: 25, apiKey: 'sk-ant-test-1234' })
+      .send({
+        planLimits: { starter: 7 },
+        monthlyCostAlertUsd: 25,
+        apiKey: 'sk-ant-test-clave-de-pruebas-1234',
+      })
       .expect(200);
     expect(saved.body).toMatchObject({ planLimits: { starter: 7 }, monthlyCostAlertUsd: 25 });
 

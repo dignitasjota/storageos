@@ -1336,6 +1336,19 @@ export class SalesAccountsService {
           ],
           tools: [],
         });
+        // Con la clave de la plataforma: cuenta como uso suyo.
+        if (completion.usage) {
+          await this.admin.platformAiUsageEvent
+            .create({
+              data: {
+                superAdminId: repId,
+                feature: 'sales_summary',
+                model: this.ai.modelName,
+                ...completion.usage,
+              },
+            })
+            .catch(() => undefined);
+        }
         aiText =
           completion.content
             .filter((b): b is { type: 'text'; text: string } => b.type === 'text')

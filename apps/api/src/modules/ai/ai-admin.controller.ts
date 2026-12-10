@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -20,13 +21,13 @@ import {
   TestAiPromptSchema,
   UpdatePlatformAiSettingsSchema,
   UpdateTenantAiLimitSchema,
+  WEB_CHAT_AI_FEATURE,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
-import { aiCostUsd } from '../../common/ai-pricing';
+import { daysInMonth, loadAiSpend } from '../../common/ai-spend';
 import { Public } from '../../common/decorators/public.decorator';
 import { currentMonth } from '../../common/format';
-import { OWN_KEY_AI_FEATURES } from '../../common/saas-metrics';
 import { AdminGuard } from '../admin/admin.guard';
 import {
   type AuthenticatedSuperAdmin,
@@ -44,6 +45,30 @@ import type { Request } from 'express';
 
 class UpdatePlatformAiSettingsBody extends createZodDto(UpdatePlatformAiSettingsSchema) {}
 class UpdateTenantAiLimitBody extends createZodDto(UpdateTenantAiLimitSchema) {}
+
+const AUDITED_SETTINGS = [
+  'panelModel',
+  'monthlyQueryLimit',
+  'dailyUserLimit',
+  'portalDailyLimit',
+  'panelWebModel',
+  'webMonthlyLimit',
+  'webVisitorDailyLimit',
+  'monthlyCostAlertUsd',
+  'planLimits',
+] as const;
+
+/** Ajustes que han cambiado: `{ campo: 'antes → después' }`. */
+function changedAiSettings(before: PlatformAiSettingsDto, after: PlatformAiSettingsDto) {
+  const show = (v: unknown) =>
+    v === null ? 'vacío' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  return Object.fromEntries(
+    AUDITED_SETTINGS.filter((k) => show(before[k]) !== show(after[k])).map((k) => [
+      k,
+      `${show(before[k])} → ${show(after[k])}`,
+    ]),
+  );
+}
 
 /**
  * Asistente IA del panel (panel admin): clave, modelo y límites de la
@@ -64,72 +89,37 @@ export class AiAdminController {
 
   /**
    * Uso y coste estimado del mes (hora de España) con la clave de la
-   * plataforma, previsión a fin de mes y los tenants que más gastan.
+   * plataforma, previsión a fin de mes y los tenants que más gastan. La IA de
+   * WhatsApp va aparte.
    */
   @Get('ai-settings/usage')
   async platformUsage(): Promise<PlatformAiUsageDto> {
     const month = currentMonth();
-    const platformCalls = {
-      ownKey: false,
-      feature: { notIn: OWN_KEY_AI_FEATURES },
-      createdAt: { gte: month.start },
-    };
-    const [tokens, queries, ownKeyQueries, byTenant, platform] = await Promise.all([
-      this.admin.aiUsageEvent.groupBy({
-        by: ['model'],
-        where: { ...platformCalls, countsAsQuery: false },
-        _sum: { inputTokens: true, outputTokens: true },
+    const thisMonth = { countsAsQuery: true, createdAt: { gte: month.start } };
+    const [spend, queries, webReplies, ownKeyQueries] = await Promise.all([
+      loadAiSpend(
+        this.admin,
+        {
+          inputPerMTokUsd: this.config.get('AI_COST_INPUT_PER_MTOK_USD', { infer: true }),
+          outputPerMTokUsd: this.config.get('AI_COST_OUTPUT_PER_MTOK_USD', { infer: true }),
+        },
+        month.start,
+      ),
+      this.admin.aiUsageEvent.count({
+        where: { ...thisMonth, ownKey: false, feature: { not: WEB_CHAT_AI_FEATURE } },
       }),
       this.admin.aiUsageEvent.count({
-        where: { countsAsQuery: true, ownKey: false, createdAt: { gte: month.start } },
+        where: { ...thisMonth, ownKey: false, feature: WEB_CHAT_AI_FEATURE },
       }),
       this.admin.aiUsageEvent.count({
-        where: { countsAsQuery: true, ownKey: true, createdAt: { gte: month.start } },
-      }),
-      this.admin.aiUsageEvent.groupBy({
-        by: ['tenantId', 'model'],
-        where: { ...platformCalls, countsAsQuery: false },
-        _sum: { inputTokens: true, outputTokens: true },
-        _count: { _all: true },
-      }),
-      // Uso propio de la plataforma (asistente de SEO del panel admin), sin tenant.
-      this.admin.platformAiUsageEvent.groupBy({
-        by: ['model'],
-        where: { createdAt: { gte: month.start } },
-        _sum: { inputTokens: true, outputTokens: true },
-        _count: { _all: true },
+        where: { ...thisMonth, ownKey: true, feature: { not: WEB_CHAT_AI_FEATURE } },
       }),
     ]);
-    // Coste con el precio de cada modelo (`ai-pricing.ts`).
-    const fallback = {
-      inputPerMTokUsd: this.config.get('AI_COST_INPUT_PER_MTOK_USD', { infer: true }),
-      outputPerMTokUsd: this.config.get('AI_COST_OUTPUT_PER_MTOK_USD', { infer: true }),
-    };
-    const input = tokens.reduce((n, t) => n + (t._sum.inputTokens ?? 0), 0);
-    const output = tokens.reduce((n, t) => n + (t._sum.outputTokens ?? 0), 0);
-    const platformCost = platform.reduce(
-      (n, t) => n + aiCostUsd(t.model, t._sum.inputTokens ?? 0, t._sum.outputTokens ?? 0, fallback),
-      0,
-    );
-    const costUsd =
-      tokens.reduce(
-        (n, t) =>
-          n + aiCostUsd(t.model, t._sum.inputTokens ?? 0, t._sum.outputTokens ?? 0, fallback),
-        0,
-      ) + platformCost;
-    const now = Date.now();
-    const elapsedDays = Math.max((now - month.start.getTime()) / 86_400_000, 1);
-    const next = new Date(month.start);
-    next.setUTCMonth(next.getUTCMonth() + 1);
-    const monthDays = (next.getTime() - month.start.getTime()) / 86_400_000;
-    const perTenant = new Map<string, { tenantId: string; queries: number; costUsd: number }>();
-    for (const t of byTenant) {
-      const e = perTenant.get(t.tenantId) ?? { tenantId: t.tenantId, queries: 0, costUsd: 0 };
-      e.queries += t._count._all;
-      e.costUsd += aiCostUsd(t.model, t._sum.inputTokens ?? 0, t._sum.outputTokens ?? 0, fallback);
-      perTenant.set(t.tenantId, e);
-    }
-    const top = [...perTenant.values()].sort((a, b) => b.costUsd - a.costUsd).slice(0, 5);
+    const elapsedDays = Math.max((Date.now() - month.start.getTime()) / 86_400_000, 1);
+    const top = [...spend.assistant.byTenant]
+      .map(([tenantId, t]) => ({ tenantId, queries: t.calls, costUsd: t.costUsd }))
+      .sort((a, b) => b.costUsd - a.costUsd)
+      .slice(0, 5);
     const names = await this.admin.tenant.findMany({
       where: { id: { in: top.map((t) => t.tenantId) } },
       select: { id: true, name: true },
@@ -140,17 +130,19 @@ export class AiAdminController {
     return {
       month: month.key,
       queries,
+      webReplies,
       ownKeyQueries,
-      inputTokens: input,
-      outputTokens: output,
-      costUsd: round2(costUsd),
-      projectedCostUsd: round2((costUsd / elapsedDays) * monthDays),
+      inputTokens: spend.assistant.inputTokens,
+      outputTokens: spend.assistant.outputTokens,
+      costUsd: round2(spend.totalUsd),
+      projectedCostUsd: round2((spend.totalUsd / elapsedDays) * daysInMonth(month.key)),
       alertUsd,
-      overAlert: alertUsd != null && costUsd >= alertUsd,
+      overAlert: alertUsd != null && spend.totalUsd >= alertUsd,
       platformOwn: {
-        calls: platform.reduce((n, t) => n + t._count._all, 0),
-        costUsd: round2(platformCost),
+        calls: spend.platformOwn.calls,
+        costUsd: round2(spend.platformOwn.costUsd),
       },
+      whatsapp: { calls: spend.whatsapp.calls, costUsd: round2(spend.whatsapp.costUsd) },
       topTenants: top.map((t) => ({
         ...t,
         name: nameOf.get(t.tenantId) ?? '—',
@@ -172,23 +164,17 @@ export class AiAdminController {
     @Body() body: UpdatePlatformAiSettingsBody,
     @Req() req: Request,
   ): Promise<PlatformAiSettingsDto> {
+    await this.settings.refresh();
+    const before = this.settings.get();
     const result = await this.settings.update(body);
     await this.audit.record({
       superAdminId: admin.sub,
       action: 'admin.ai_settings.updated',
       targetType: 'PlatformAiSettings',
+      // Solo lo que cambia, con el valor anterior. Nunca la clave.
       changes: {
-        keyChanged: body.apiKey !== undefined,
-        keyRemoved: body.apiKey === '',
-        model: body.model,
-        monthlyQueryLimit: body.monthlyQueryLimit,
-        dailyUserLimit: body.dailyUserLimit,
-        portalDailyLimit: body.portalDailyLimit,
-        webModel: body.webModel,
-        webMonthlyLimit: body.webMonthlyLimit,
-        webVisitorDailyLimit: body.webVisitorDailyLimit,
-        monthlyCostAlertUsd: body.monthlyCostAlertUsd,
-        planLimits: body.planLimits,
+        ...(body.apiKey !== undefined ? { keyChanged: true, keyRemoved: body.apiKey === '' } : {}),
+        ...changedAiSettings(before, result),
       },
       ipAddress: req.ip ?? null,
       userAgent: req.header('user-agent') ?? null,
@@ -199,10 +185,35 @@ export class AiAdminController {
   @RequireSuperadmin()
   @Post('ai-settings/test')
   @HttpCode(HttpStatus.OK)
-  test(@Body() body: unknown): Promise<AiConnectionTestDto> {
-    // Cuerpo opcional: sin él, solo comprueba la conexión.
+  async test(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Body() body: unknown,
+    @Req() req: Request,
+  ): Promise<AiConnectionTestDto> {
+    // Cuerpo opcional: sin él, comprueba lo que se usa ahora.
     const parsed = TestAiPromptSchema.safeParse(body ?? {});
-    return this.settings.test(parsed.success ? parsed.data.prompt || undefined : undefined);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        code: 'validation_failed',
+        message: parsed.error.issues[0]?.message ?? 'Datos no válidos',
+      });
+    }
+    const result = await this.settings.test(parsed.data, admin.sub);
+    await this.audit.record({
+      superAdminId: admin.sub,
+      action: 'admin.ai_settings.tested',
+      targetType: 'PlatformAiSettings',
+      // Ni la clave ni la pregunta: solo qué se probó y cómo fue.
+      changes: {
+        ok: result.ok,
+        model: result.model,
+        typedKey: !!parsed.data.apiKey,
+        withPrompt: !!parsed.data.prompt,
+      },
+      ipAddress: req.ip ?? null,
+      userAgent: req.header('user-agent') ?? null,
+    });
+    return result;
   }
 
   @Get('tenants/:id/ai-usage')

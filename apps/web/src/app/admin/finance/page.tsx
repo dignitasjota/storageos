@@ -258,7 +258,13 @@ export default function AdminFinancePage() {
           <Kpi
             label="Coste estimado (USD)"
             value={`${d.ai.costUsdThisMonth.toFixed(2).replace('.', ',')} $`}
-            hint={<span className="text-xs text-muted-foreground">Con la IA de TrasterOS</span>}
+            hint={
+              <span className="text-xs text-muted-foreground">
+                Asistente con la IA de TrasterOS
+                {d.ai.whatsappCostUsdThisMonth > 0 &&
+                  `. WhatsApp, aparte: ${d.ai.whatsappCostUsdThisMonth.toFixed(2).replace('.', ',')} $`}
+              </span>
+            }
           />
           <Kpi
             label="Consultas con la IA de TrasterOS"

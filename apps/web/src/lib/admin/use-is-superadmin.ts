@@ -26,6 +26,7 @@ export const SUPERADMIN_ONLY_PATHS = [
   '/admin/payments',
   '/admin/website',
   '/admin/email',
+  '/admin/ai',
   '/admin/whatsapp-ai',
   '/admin/telegram',
   '/admin/product-updates',

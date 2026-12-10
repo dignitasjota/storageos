@@ -233,20 +233,42 @@ export class AdminFinanceInsightsService {
         // Ingresos con la definición única de cobrado (cobros menos devoluciones
         // por su fecha, sin cuentas exentas).
         loadPlatformCash(this.admin, from),
+        // Con la IA de la plataforma: la de los tenants y la suya propia (sin tenant).
         this.admin.$queryRaw<
-          { tenant_id: string; m: string; model: string; i: bigint; o: bigint }[]
+          {
+            tenant_id: string | null;
+            m: string;
+            model: string;
+            i: bigint;
+            o: bigint;
+            w: bigint;
+            r: bigint;
+          }[]
         >`
           SELECT tenant_id::text AS tenant_id,
                  to_char(created_at AT TIME ZONE 'Europe/Madrid', 'YYYY-MM') AS m,
                  model,
                  COALESCE(SUM(input_tokens), 0)::bigint AS i,
-                 COALESCE(SUM(output_tokens), 0)::bigint AS o
+                 COALESCE(SUM(output_tokens), 0)::bigint AS o,
+                 COALESCE(SUM(cache_write_tokens), 0)::bigint AS w,
+                 COALESCE(SUM(cache_read_tokens), 0)::bigint AS r
           FROM ai_usage_events
           WHERE created_at >= ${from}
             AND counts_as_query = false
             AND own_key = false
             AND NOT (feature = ANY(${OWN_KEY_AI_FEATURES}))
-          GROUP BY 1, 2, 3`,
+          GROUP BY 1, 2, 3
+          UNION ALL
+          SELECT NULL AS tenant_id,
+                 to_char(created_at AT TIME ZONE 'Europe/Madrid', 'YYYY-MM') AS m,
+                 model,
+                 COALESCE(SUM(input_tokens), 0)::bigint,
+                 COALESCE(SUM(output_tokens), 0)::bigint,
+                 COALESCE(SUM(cache_write_tokens), 0)::bigint,
+                 COALESCE(SUM(cache_read_tokens), 0)::bigint
+          FROM platform_ai_usage_events
+          WHERE created_at >= ${from}
+          GROUP BY 2, 3`,
         this.admin.$queryRaw<{ tenant_id: string | null; m: string; n: bigint }[]>`
           SELECT tenant_id::text AS tenant_id,
                  to_char(created_at AT TIME ZONE 'Europe/Madrid', 'YYYY-MM') AS m,
@@ -317,7 +339,10 @@ export class AdminFinanceInsightsService {
       addTo(month, p.tenantId, 'gatewayFees', gatewayFee(p.amount, pct, fixed));
     }
     for (const r of aiRows) {
-      const usd = aiCostUsd(r.model, Number(r.i), Number(r.o), aiFallback);
+      const usd = aiCostUsd(r.model, Number(r.i), Number(r.o), aiFallback, {
+        cacheWriteTokens: Number(r.w),
+        cacheReadTokens: Number(r.r),
+      });
       addTo(r.m, r.tenant_id, 'aiCost', usd * settings.usdEurRate);
     }
     let emailsSent = 0;

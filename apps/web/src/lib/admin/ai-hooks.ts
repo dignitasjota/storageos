@@ -7,11 +7,13 @@ import type {
   AiUsageDto,
   PlatformAiSettingsDto,
   PlatformAiUsageDto,
+  TestAiPromptInput,
   UpdatePlatformAiSettingsInput,
   UpdateTenantAiLimitInput,
 } from '@storageos/shared';
 
 const settingsKey = ['admin', 'ai-settings'] as const;
+const usageKey = ['admin', 'ai-settings', 'usage'] as const;
 
 /** Clave, modelo y límites del asistente IA del panel. */
 export function useAdminAiSettings() {
@@ -26,16 +28,20 @@ export function useUpdateAdminAiSettings() {
   return useMutation({
     mutationFn: (input: UpdatePlatformAiSettingsInput) =>
       adminApiFetch<PlatformAiSettingsDto>('/admin/ai-settings', { method: 'PUT', json: input }),
-    onSuccess: (data) => qc.setQueryData(settingsKey, data),
+    onSuccess: (data) => {
+      qc.setQueryData(settingsKey, data);
+      // La insignia del aviso de gasto depende de los ajustes.
+      void qc.invalidateQueries({ queryKey: usageKey });
+    },
   });
 }
 
 export function useTestAdminAiSettings() {
   return useMutation({
-    mutationFn: (prompt?: string) =>
+    mutationFn: (input: TestAiPromptInput) =>
       adminApiFetch<AiConnectionTestDto>('/admin/ai-settings/test', {
         method: 'POST',
-        json: prompt ? { prompt } : {},
+        json: input,
       }),
   });
 }
@@ -43,7 +49,7 @@ export function useTestAdminAiSettings() {
 /** Uso y coste del mes con la clave de la plataforma. */
 export function useAdminAiUsage() {
   return useQuery({
-    queryKey: ['admin', 'ai-settings', 'usage'] as const,
+    queryKey: usageKey,
     queryFn: () => adminApiFetch<PlatformAiUsageDto>('/admin/ai-settings/usage'),
   });
 }

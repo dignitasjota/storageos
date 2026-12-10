@@ -477,10 +477,7 @@ export class WebChatService {
         rating: m.rating === 1 || m.rating === -1 ? m.rating : null,
         createdAt: m.createdAt.toISOString(),
       })),
-      limited:
-        conversation.mode === 'ai' && asked >= this.platform.web.visitorDailyLimit
-          ? 'visitor'
-          : null,
+      limited: conversation.mode === 'ai' && this.overVisitorLimit(asked) ? 'visitor' : null,
       mode: conversation.mode === 'human' ? 'human' : 'ai',
       waitingSince: this.waitingSince(conversation),
       leadCaptured: !!conversation.leadId,
@@ -496,6 +493,12 @@ export class WebChatService {
     if (c.mode !== 'human' || !c.handoffRequestedAt) return null;
     if (c.staffRepliedAt && c.staffRepliedAt >= c.handoffRequestedAt) return null;
     return c.handoffRequestedAt.toISOString();
+  }
+
+  /** ¿Ha llegado el visitante a su tope de hoy? (0 = bloqueado; vacío = sin tope). */
+  private overVisitorLimit(asked: number, factor = 1): boolean {
+    const limit = this.platform.web.visitorDailyLimit;
+    return limit !== null && asked >= limit * factor;
   }
 
   /** Preguntas del visitante hoy (en la zona del negocio). */
@@ -643,10 +646,7 @@ export class WebChatService {
       aiBack = true;
     } else if (conversation.mode === 'human') {
       // También aquí hay tope diario: cada mensaje se guarda y avisa al equipo.
-      if (
-        (await this.askedToday(conversation.id, tenant.timezone)) >=
-        this.platform.web.visitorDailyLimit * 2
-      ) {
+      if (this.overVisitorLimit(await this.askedToday(conversation.id, tenant.timezone), 2)) {
         return result(t.visitorLimit, { limited: 'visitor', mode: 'human' });
       }
       await this.saveMessage(tenant.id, conversation.id, 'visitor', input.message);
@@ -663,7 +663,7 @@ export class WebChatService {
 
     // Tope por visitante y día (en la zona del negocio).
     const asked = await this.askedToday(conversation.id, tenant.timezone);
-    if (asked >= this.platform.web.visitorDailyLimit) {
+    if (this.overVisitorLimit(asked)) {
       return result(t.visitorLimit, { limited: 'visitor' });
     }
     // Freno por negocio y hora (un ataque desde muchas IP, o con clave propia).

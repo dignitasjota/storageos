@@ -179,8 +179,11 @@ export class SeoAssistantService {
 
   /** Reserva la consulta antes de abrir el stream (en un tenant; 429 si no quedan). */
   async reserve(actor: SeoAssistantActor): Promise<AiReservation | null> {
-    this.ai.assertAvailable();
-    if (actor.kind !== 'tenant') return null;
+    // Un tenant puede tener su propia clave: lo comprueba la reserva.
+    if (actor.kind !== 'tenant') {
+      this.ai.assertAvailable();
+      return null;
+    }
     return this.ai.reserveFeature(actor.tenantId, actor.userId, SEO_ASSISTANT_FEATURE);
   }
 
@@ -198,7 +201,7 @@ export class SeoAssistantService {
       reservation?: AiReservation | null;
     } = {},
   ): Promise<SeoAssistantChatResultDto> {
-    this.ai.assertAvailable();
+    if (actor.kind !== 'tenant') this.ai.assertAvailable();
     const project = await this.project(actor, options.projectId);
     const person =
       actor.kind === 'tenant'
