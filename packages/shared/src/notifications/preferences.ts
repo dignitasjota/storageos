@@ -4,7 +4,7 @@ import type { Permission } from '../auth/permissions';
 
 /**
  * Qué avisos recibe cada persona del equipo fuera de la campana (push en el
- * móvil y, más adelante, Telegram). Los avisos se agrupan por lo que cuentan;
+ * móvil y Telegram). Los avisos se agrupan por lo que cuentan;
  * cada usuario enciende o apaga grupos por canal. La campana del panel no se
  * filtra nunca.
  */
@@ -177,7 +177,7 @@ export function noticeGroupOf(type: string): NoticeGroup | null {
   return GROUP_BY_TYPE.get(type) ?? null;
 }
 
-export const NOTICE_CHANNELS = ['push'] as const;
+export const NOTICE_CHANNELS = ['push', 'telegram'] as const;
 export type NoticeChannel = (typeof NOTICE_CHANNELS)[number];
 
 function storedChannel(raw: unknown, channel: NoticeChannel): Record<string, unknown> {
@@ -223,7 +223,9 @@ const GroupTogglesSchema = z
   )
   .strict();
 
-export const UpdateNoticePrefsSchema = z.object({ push: GroupTogglesSchema.optional() }).strict();
+export const UpdateNoticePrefsSchema = z
+  .object({ push: GroupTogglesSchema.optional(), telegram: GroupTogglesSchema.optional() })
+  .strict();
 export type UpdateNoticePrefsInput = z.infer<typeof UpdateNoticePrefsSchema>;
 
 export interface NoticeGroupPrefDto {
@@ -231,6 +233,7 @@ export interface NoticeGroupPrefDto {
   label: string;
   description: string;
   push: boolean;
+  telegram: boolean;
 }
 
 export interface MyNoticePrefsDto {

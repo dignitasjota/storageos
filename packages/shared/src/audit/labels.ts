@@ -92,6 +92,7 @@ const EXACT: Record<string, string> = {
   'tenant.trial_expired': 'Fin del periodo de prueba',
   'tenant.verifactu_disabled': 'Veri*Factu desactivado',
   'tenant.web_chat_settings_changed': 'Chat de la web · ajustes cambiados',
+  'tenant.telegram_settings_changed': 'Avisos por Telegram · ajustes cambiados',
   'tenant.web_legal_changed': 'Textos legales de la web cambiados',
   'tenant.whatsapp.assistant_changed': 'WhatsApp · asistente cambiado',
   'portal.access_email_sent': 'Área de clientes · acceso enviado por correo',

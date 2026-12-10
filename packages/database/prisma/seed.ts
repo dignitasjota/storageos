@@ -99,6 +99,7 @@ async function seedPlans() {
         'cameras',
         'branded_panel',
         'business_reminders',
+        'telegram_alerts',
       ],
     },
     {
@@ -124,6 +125,7 @@ async function seedPlans() {
         'branded_panel',
         'multi_owner',
         'business_reminders',
+        'telegram_alerts',
       ],
     },
   ];

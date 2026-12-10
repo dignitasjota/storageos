@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
+  NOTICE_CHANNELS,
   NOTICE_GROUP_INFO,
   NOTICE_GROUPS,
   resolveNoticePrefs,
@@ -21,6 +22,7 @@ export class NoticePrefsService {
     const user = await this.findUser(tenantId, userId);
     const permissions = staffPermissions(user);
     const push = resolveNoticePrefs(user.notificationPrefs, 'push');
+    const telegram = resolveNoticePrefs(user.notificationPrefs, 'telegram');
     return {
       groups: NOTICE_GROUPS.filter((g) => {
         const needed = NOTICE_GROUP_INFO[g].permission;
@@ -30,6 +32,7 @@ export class NoticePrefsService {
         label: NOTICE_GROUP_INFO[g].label,
         description: NOTICE_GROUP_INFO[g].description,
         push: push[g],
+        telegram: telegram[g],
       })),
     };
   }
@@ -49,10 +52,12 @@ export class NoticePrefsService {
       });
       if (!row) throw new NotFoundException('Usuario no encontrado');
       const stored = (row.notificationPrefs ?? {}) as Record<string, Record<string, boolean>>;
-      const next = {
-        ...stored,
-        ...(input.push ? { push: { ...stored.push, ...input.push } } : {}),
-      };
+      const next = { ...stored };
+      for (const channel of NOTICE_CHANNELS) {
+        const toggles = input[channel];
+        if (toggles)
+          next[channel] = { ...stored[channel], ...(toggles as Record<string, boolean>) };
+      }
       await tx.user.update({
         where: { id: userId },
         data: { notificationPrefs: next as Prisma.InputJsonValue },

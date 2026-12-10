@@ -2436,6 +2436,16 @@ Páginas propias por promoción en la web del tenant, con el estilo de su planti
 - `PATCH /me/notification-prefs` body `{ push: { <grupo>: boolean } }`: cambia solo lo enviado y devuelve lo mismo que el `GET`. Un grupo desconocido → 400.
 - Grupos: `bookings`, `contracts_signed`, `leads`, `messages`, `move_outs`, `payments`, `collections`, `billing`, `tasks`, `access`, `deadlines` (`NOTICE_GROUP_INFO` en shared). `contracts_signed`, `payments` y `billing` empiezan apagados.
 
+### Avisos por Telegram
+
+Función `telegram_alerts` (planes Pro y Administrador, o el extra `addon-telegram`).
+
+- `GET /me/telegram` → `{ available, linked }`; `POST /me/telegram/link` → `{ url }` (enlace de un uso, 15 min; 409 `telegram_disabled`, `telegram_not_available`, `feature_not_in_plan`); `DELETE /me/telegram` (204).
+- Solo el propietario: `GET /settings/telegram`, `PUT /settings/telegram {enabled?, detail?}`, `POST /settings/telegram/group-link`, `PATCH /settings/telegram/group {telegram: {<grupo>: boolean}}`, `DELETE /settings/telegram/group`.
+- `/me/notification-prefs` admite también `{ telegram: {...} }`.
+- Super admin: `GET /admin/telegram`, `PUT /admin/telegram {botToken}` (vacío = quitar; 400 `telegram_token_invalid`).
+- Webhook `POST /webhooks/telegram`, autenticado con `X-Telegram-Bot-Api-Secret-Token`.
+
 ### Asistente IA (`/ai/...`)
 
 - `POST /ai/chat` (`ai:use`): body `{ conversationId?, content }`. Crea la conversación si no se pasa id; el asistente puede invocar herramientas read-only (ocupación, vencidas, métricas, búsqueda/resumen de cliente) ejecutadas con el contexto del tenant **y del usuario**: solo se ofrecen las que su rol permite (métricas e ingresos por mes `analytics:read`, ocupación y disponibilidad `units:read`, vencidas `invoices:read`, clientes `customers:read`, contratos que vencen `contracts:read`, leads `leads:read`, tareas `tasks:read`, incidencias `incidents:read`, gastos `expenses:read`) y los datos se filtran por su `facilityScope`. Devuelve `{ conversationId, message }` (con `toolsUsed`). 503 `ai_not_configured` si el provider anthropic no tiene API key; 503 `ai_busy` si el proveedor está saturado (429/529) o tarda más de 2 min, y 503 `ai_failed` si falla por otro motivo (la consulta no cuenta). Manda los 40 últimos mensajes de la conversación. Si el modelo pide herramientas en la octava vuelta, no se ejecutan. Una respuesta cortada por el tope de tokens lo dice al final.

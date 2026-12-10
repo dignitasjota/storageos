@@ -111,6 +111,7 @@ import { SecurityEventsModule } from './modules/security-events/security-events.
 import { SeoAdvancedHttpModule } from './modules/seo-advanced/seo-advanced-http.module';
 import { SepaModule } from './modules/sepa/sepa.module';
 import { SuspensionHoldsModule } from './modules/suspension-holds/suspension-holds.module';
+import { TelegramModule } from './modules/telegram/telegram.module';
 import { TenantDigestModule } from './modules/tenant-digest/tenant-digest.module';
 import { TenantRolesModule } from './modules/tenant-roles/tenant-roles.module';
 import { TwoFactorModule } from './modules/two-factor/two-factor.module';
@@ -297,6 +298,7 @@ import type { Options as PinoHttpOptions } from 'pino-http';
     BankReconciliationModule,
     AiModule,
     PushModule,
+    TelegramModule,
     AppLockModule,
     UnitChangesModule,
     RetentionModule,

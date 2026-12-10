@@ -189,6 +189,14 @@ export const DEFAULT_SAAS_ADDONS: DefaultAddon[] = [
     feature: 'whatsapp_business',
   },
   {
+    slug: 'addon-telegram',
+    name: 'Avisos por Telegram',
+    description:
+      'Reservas, mensajes, bajas, impagos y alarmas al momento en tu Telegram o en el grupo de tu equipo. Cada persona elige qué recibe.',
+    priceMonthly: 5,
+    feature: 'telegram_alerts',
+  },
+  {
     slug: 'addon-local-seo',
     name: 'SEO local',
     description:

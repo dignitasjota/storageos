@@ -28,6 +28,7 @@ export const TenantFeatures = [
   'business_reminders', // /reminders: vencimientos del negocio con avisos (planes de pago)
   'unit_cession', // trasteros cedidos sin contrato ni cobro — SOLO por override del super admin
   'seo_advanced', // /seo-advanced: Search Console con cruces, proyectos y dominios — SOLO add-on (incluye `local_seo`)
+  'telegram_alerts', // avisos al equipo por Telegram
 ] as const;
 
 export type TenantFeature = (typeof TenantFeatures)[number];
@@ -63,6 +64,7 @@ export const PLAN_FEATURES: Record<string, TenantFeature[]> = {
     'cameras',
     'branded_panel',
     'business_reminders',
+    'telegram_alerts',
   ],
   /** Todo Pro + varios propietarios (administradores de cartera). */
   administrador: [
@@ -79,6 +81,7 @@ export const PLAN_FEATURES: Record<string, TenantFeature[]> = {
     'branded_panel',
     'multi_owner',
     'business_reminders',
+    'telegram_alerts',
   ],
 };
 
@@ -247,4 +250,5 @@ export const FEATURE_LABELS: Record<TenantFeature, string> = {
   business_reminders: 'Vencimientos y avisos',
   unit_cession: 'Trasteros cedidos',
   seo_advanced: 'SEO Avanzado',
+  telegram_alerts: 'Avisos por Telegram',
 };

@@ -146,6 +146,7 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.platform.banner_updated': { label: 'Banner actualizado' },
     'admin.platform.banner_deleted': { label: 'Banner borrado' },
     'admin.platform.legal_updated': { label: 'Página legal actualizada' },
+    'admin.telegram.bot_changed': { label: 'Bot de Telegram cambiado', tone: 'destructive' },
     'admin.platform.founder_offer_updated': { label: 'Oferta fundador' },
     'admin.platform.website_home_updated': { label: 'Portada de la web' },
     'admin.platform.website_footer_updated': { label: 'Pie de la web' },

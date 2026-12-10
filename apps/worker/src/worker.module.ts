@@ -47,6 +47,7 @@ import { SearchConsoleModule } from '../../api/src/modules/search-console/search
 import { SecurityEventsModule } from '../../api/src/modules/security-events/security-events.module';
 import { SeoAdvancedModule } from '../../api/src/modules/seo-advanced/seo-advanced.module';
 import { SuspensionHoldsModule } from '../../api/src/modules/suspension-holds/suspension-holds.module';
+import { TelegramCoreModule } from '../../api/src/modules/telegram/telegram-core.module';
 import { UnitCessionsModule } from '../../api/src/modules/unit-cessions/unit-cessions.module';
 import { WaitlistModule } from '../../api/src/modules/waitlist/waitlist.module';
 import { WhatsappBusinessModule } from '../../api/src/modules/whatsapp-business/whatsapp-business.module';
@@ -183,6 +184,7 @@ import type { Options as PinoHttpOptions } from 'pino-http';
     UsageModule,
     // PushModule: listener invoice_overdue (dunning corre aquí en prod) → push.
     PushModule,
+    TelegramCoreModule,
     // WaitlistModule: listener unit_available (contract_ended del cron de bookings
     // impagados + reservas caducadas corren aquí en prod) → avisa a la lista de espera.
     WaitlistModule,

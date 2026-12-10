@@ -1,6 +1,6 @@
 'use client';
 
-import { type MyNoticePrefsDto, type NoticeGroup } from '@storageos/shared';
+import { type MyNoticePrefsDto, type NoticeChannel, type NoticeGroup } from '@storageos/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -9,21 +9,34 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ApiError, apiFetch } from '@/lib/auth/api';
+import { useMyTelegram } from '@/lib/telegram/hooks';
 
 const KEY = ['me', 'notification-prefs'];
 
-/** Qué avisos llegan al móvil u ordenador; cada usuario elige los suyos. */
+const CHANNEL_LABELS: Record<NoticeChannel, string> = { push: 'Móvil', telegram: 'Telegram' };
+
+/** Qué avisos llegan al móvil y a Telegram; cada usuario elige los suyos. */
 export function NoticePrefsCard() {
   const queryClient = useQueryClient();
   const prefs = useQuery({
     queryKey: KEY,
     queryFn: () => apiFetch<MyNoticePrefsDto>('/me/notification-prefs'),
   });
+  const telegram = useMyTelegram();
+  const channels: NoticeChannel[] = telegram.data?.linked ? ['push', 'telegram'] : ['push'];
   const update = useMutation({
-    mutationFn: ({ group, on }: { group: NoticeGroup; on: boolean }) =>
+    mutationFn: ({
+      channel,
+      group,
+      on,
+    }: {
+      channel: NoticeChannel;
+      group: NoticeGroup;
+      on: boolean;
+    }) =>
       apiFetch<MyNoticePrefsDto>('/me/notification-prefs', {
         method: 'PATCH',
-        json: { push: { [group]: on } },
+        json: { [channel]: { [group]: on } },
       }),
     onSuccess: (data) => queryClient.setQueryData(KEY, data),
     onError: (err) =>
@@ -35,8 +48,8 @@ export function NoticePrefsCard() {
       <CardHeader className="pb-2">
         <CardTitle className="text-base">Qué avisos quieres recibir</CardTitle>
         <CardDescription>
-          Lo que marques te llega a los dispositivos donde tengas los avisos activados. La campana
-          del panel lo sigue mostrando todo.
+          Lo que marques te llega a los dispositivos donde tengas los avisos activados y, si lo
+          conectas, a tu Telegram. La campana del panel lo sigue mostrando todo.
         </CardDescription>
       </CardHeader>
       <CardContent className="text-sm">
@@ -52,19 +65,29 @@ export function NoticePrefsCard() {
         ) : (
           <ul className="divide-y">
             {prefs.data.groups.map((g) => (
-              <li key={g.key}>
-                <label className="flex cursor-pointer items-start gap-3 py-3">
-                  <Checkbox
-                    checked={g.push}
-                    disabled={update.isPending}
-                    onCheckedChange={(on) => update.mutate({ group: g.key, on: on === true })}
-                    className="mt-0.5"
-                  />
-                  <span className="min-w-0">
-                    <span className="block font-medium">{g.label}</span>
-                    <span className="block text-muted-foreground">{g.description}</span>
-                  </span>
-                </label>
+              <li
+                key={g.key}
+                className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-3"
+              >
+                <div className="min-w-0 flex-1 basis-48">
+                  <p className="font-medium">{g.label}</p>
+                  <p className="text-muted-foreground">{g.description}</p>
+                </div>
+                <div className="flex shrink-0 gap-4">
+                  {channels.map((channel) => (
+                    <label key={channel} className="flex cursor-pointer items-center gap-2 py-1">
+                      <Checkbox
+                        checked={g[channel]}
+                        disabled={update.isPending}
+                        onCheckedChange={(on) =>
+                          update.mutate({ channel, group: g.key, on: on === true })
+                        }
+                        aria-label={`${g.label} por ${CHANNEL_LABELS[channel]}`}
+                      />
+                      <span>{CHANNEL_LABELS[channel]}</span>
+                    </label>
+                  ))}
+                </div>
               </li>
             ))}
           </ul>

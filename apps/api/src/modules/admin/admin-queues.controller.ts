@@ -28,6 +28,7 @@ import {
   QUEUE_SEO_SISTRIX,
   QUEUE_SEO_CRAWL,
   QUEUE_SEO_PAGESPEED,
+  QUEUE_TELEGRAM,
 } from '../queues/queues.module';
 
 import { AdminAudit } from './admin-audit.decorator';
@@ -88,6 +89,7 @@ export class AdminQueuesController {
     @InjectQueue(QUEUE_SEO_SISTRIX) seoSistrix: Queue,
     @InjectQueue(QUEUE_SEO_CRAWL) seoCrawl: Queue,
     @InjectQueue(QUEUE_SEO_PAGESPEED) seoPagespeed: Queue,
+    @InjectQueue(QUEUE_TELEGRAM) telegram: Queue,
   ) {
     this.queues = [
       billing,
@@ -103,6 +105,7 @@ export class AdminQueuesController {
       seoSistrix,
       seoCrawl,
       seoPagespeed,
+      telegram,
     ];
   }
 

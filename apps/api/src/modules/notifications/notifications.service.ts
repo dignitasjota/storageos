@@ -13,6 +13,10 @@ import {
 } from '../automations/domain-events';
 import { PrismaService } from '../database/prisma.service';
 import { PushService } from '../push/push.service';
+import {
+  TelegramDispatchService,
+  type TelegramAudience,
+} from '../telegram/telegram-dispatch.service';
 
 import type { Prisma } from '@storageos/database';
 import type { NotificationListDto } from '@storageos/shared';
@@ -34,6 +38,7 @@ export class NotificationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly push: PushService,
+    private readonly telegram: TelegramDispatchService,
   ) {}
 
   /**
@@ -55,6 +60,7 @@ export class NotificationsService {
       /** Solo para esta persona (p. ej. a quien se asigna una tarea). */
       userId?: string | null;
     },
+    telegramAudience: TelegramAudience = 'all',
   ): Promise<void> {
     const facilityId =
       input.facilityId ??
@@ -78,7 +84,8 @@ export class NotificationsService {
         }),
       tenantId,
     );
-    // Las que piden actuar llegan también al móvil del equipo (sin esperar).
+    // Las que piden actuar llegan también al móvil y a Telegram (sin esperar).
+    this.telegram.dispatch(tenantId, { ...input, facilityId }, telegramAudience);
     void this.push
       .sendToStaff(tenantId, { ...input, facilityId })
       .catch((err) => this.logger.warn(`[push] equipo: ${(err as Error).message}`));
@@ -111,7 +118,11 @@ export class NotificationsService {
         }),
       tenantId,
     );
-    for (const user of users) await this.create(tenantId, { ...input, userId: user.id });
+    for (const user of users) {
+      await this.create(tenantId, { ...input, userId: user.id }, 'people');
+    }
+    // Una copia por persona, pero una sola vez en el grupo de Telegram.
+    if (users.length > 0) this.telegram.dispatch(tenantId, input, 'group');
   }
 
   /**
@@ -139,13 +150,17 @@ export class NotificationsService {
         }),
       tenantId,
     );
+    let recipients = 0;
     for (const u of users) {
       const perms =
         u.role !== 'owner' && u.tenantRole
           ? (u.tenantRole.permissions as string[])
           : permissionsForRole(u.role);
-      if (perms.includes(permission)) await this.create(tenantId, { ...input, userId: u.id });
+      if (!perms.includes(permission)) continue;
+      await this.create(tenantId, { ...input, userId: u.id }, 'people');
+      recipients += 1;
     }
+    if (recipients > 0) this.telegram.dispatch(tenantId, input, 'group');
   }
 
   /** Local de un contrato, factura o trastero (null si no se sabe). */

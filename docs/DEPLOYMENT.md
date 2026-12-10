@@ -4971,3 +4971,20 @@ PR 1 de los avisos configurables (la 2 añade Telegram). §263 es la PR de mejor
 **Lo que cambia**: en Configuración → Perfil → Avisos, cada usuario marca qué grupos de avisos quiere en el móvil u ordenador. Sin tocar nada le llega lo mismo que antes. Tres grupos son nuevos y empiezan apagados: «Contratos firmados», «Pagos y facturas vencidas» y «Problemas de facturación» (los dos últimos solo para quien ve facturas). La campana no se filtra; además gana el aviso «Contrato firmado».
 
 **Qué comprobar**: con los avisos activados en un móvil, marcar «Contratos firmados» y firmar un contrato de prueba. Requiere las claves `VAPID_*` (§36).
+
+## 265. Avisos por Telegram
+
+PR 2 de los avisos configurables (va después de la de §264).
+
+**Migración** `20270517100000_telegram_alerts` (se aplica sola): `tenants.telegram_enabled/telegram_detail`, tablas `platform_telegram_settings` y `telegram_chats`, y añade la función `telegram_alerts` a los planes Pro y Administrador. Api y worker juntos (el worker es quien envía).
+
+**Pasos tras desplegar** (una vez):
+
+1. En Telegram, hablar con **@BotFather** → `/newbot` → elegir nombre y usuario.
+2. En el mismo BotFather, `/setjoingroups` → **Enable** (para poder añadirlo al grupo del equipo).
+3. Pegar el token en **Panel admin → Plataforma → Bot de Telegram**. Si sale un aviso sobre la dirección, revisar que `API_BASE_URL` sea la pública con https (`https://api.trasteros.pro`).
+4. Revisar en `/admin/addons` el precio del extra «Avisos por Telegram» (se siembra a 5 €/mes) para los planes que no lo incluyen.
+
+**Qué comprobar**: en una cuenta Pro, Configuración → Avisos por Telegram → encender; en Perfil → Avisos → «Conectar Telegram»; crear una incidencia y ver que llega.
+
+**Asesoría**: Telegram pasa a recibir datos de inquilinos (nombres en los avisos). Añadirlo como destinatario en la política de privacidad. Cada negocio puede quitar los detalles de los mensajes.

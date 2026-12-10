@@ -95,6 +95,7 @@ const TREATED_ON_ANONYMIZE = [
   'platform_renewal_notices',
   'platform_sepa_mandates',
   'push_subscriptions',
+  'telegram_chats',
   'recovery_codes',
   'redsys_settings',
   'report_schedules',

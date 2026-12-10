@@ -106,6 +106,7 @@ const RULES: Array<RouteRequirements & { prefix: string }> = [
   { prefix: '/settings/area-pages', feature: 'local_seo' },
   { prefix: '/settings/ai', feature: 'ai_assistant' },
   { prefix: '/settings/whatsapp', feature: 'whatsapp_business' },
+  { prefix: '/settings/telegram', feature: 'telegram_alerts' },
   { prefix: '/settings/domain', feature: 'custom_domain' },
   { prefix: '/settings/access', feature: 'access_control' },
 ];

@@ -83,6 +83,7 @@ export * from './email-domains';
 export * from './bank-reconciliation';
 export * from './ai';
 export * from './push';
+export * from './telegram';
 export * from './unit-changes';
 export * from './retention';
 export * from './inventory';

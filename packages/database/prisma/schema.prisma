@@ -773,6 +773,11 @@ model Tenant {
   platformNpsResponses    PlatformNpsResponse[]
   notificationReads       NotificationRead[]
   pushSubscriptions       PushSubscription[]
+  telegramChats TelegramChat[]
+  /// Avisos al equipo por Telegram: lo enciende el negocio.
+  telegramEnabled Boolean @default(false) @map("telegram_enabled")
+  /// Con nombres e importes en el mensaje; si no, solo el tipo y el enlace.
+  telegramDetail Boolean @default(true) @map("telegram_detail")
   platformRedsysOrders    PlatformRedsysOrder[]
   userPasskeys            UserPasskey[]
   platformRedsysCard      PlatformRedsysCard?
@@ -1026,6 +1031,7 @@ model User {
   unitPriceChanges  UnitPriceHistory[] @relation("UnitPriceChangedBy")
   customerOffers       CustomerOffer[]        @relation("CustomerOfferAuthor")
   pushSubscriptions  PushSubscription[]
+  telegramChats TelegramChat[]
 
   customerMessageReads CustomerMessageRead[]
   passkeys             UserPasskey[]
@@ -4054,6 +4060,39 @@ model PushSubscription {
   @@index([tenantId, customerId])
   @@index([tenantId, userId])
   @@map("push_subscriptions")
+}
+
+/// Bot de Telegram de la plataforma (un registro; sin RLS: solo el super admin).
+model PlatformTelegramSettings {
+  id                String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  botTokenEncrypted String?  @map("bot_token_encrypted")
+  botUsername       String?  @map("bot_username")
+  webhookSecret     String?  @map("webhook_secret")
+  webhookError      String?  @map("webhook_error")
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("platform_telegram_settings")
+}
+
+/// Chat de Telegram que recibe avisos: el de una persona (`userId`) o el grupo
+/// del equipo (`userId` nulo, uno por negocio; índice parcial en la migración).
+model TelegramChat {
+  id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  userId    String?  @map("user_id") @db.Uuid
+  chatId    String   @map("chat_id")
+  title     String?
+  /// Solo del grupo: qué avisos van a él (como `users.notification_prefs`).
+  prefs     Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User?  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId])
+  @@unique([tenantId, chatId])
+  @@index([chatId])
+  @@map("telegram_chats")
 }
 
 /// Solicitud del inquilino para cambiar/ampliar de trastero (la gestiona el staff).

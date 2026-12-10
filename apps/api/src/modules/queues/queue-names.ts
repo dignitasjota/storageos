@@ -16,6 +16,10 @@ export const QUEUE_COMMUNICATIONS = 'communications';
 export const QUEUE_AUTOMATIONS = 'automations';
 export const QUEUE_REPORTS = 'reports';
 export const QUEUE_WEBHOOKS = 'webhooks';
+/** Mensajes a Telegram del equipo de cada negocio. */
+export const QUEUE_TELEGRAM = 'telegram';
+/** Un mensaje a un chat. */
+export const JOB_TELEGRAM_SEND = 'send';
 /** Descargas de SEO Avanzado (Search Console). */
 export const QUEUE_SEO = 'seo';
 
