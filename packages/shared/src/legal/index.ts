@@ -74,6 +74,20 @@ export interface LegalVersionContentDto {
   title: string;
   content: string;
   createdAt: string;
+  /**
+   * Solo en el panel del negocio: el texto que tenía aceptado de ese
+   * documento, para enseñar qué ha cambiado. null si no consta ninguno.
+   */
+  previous?: PreviousLegalVersionDto | null;
+}
+
+export interface PreviousLegalVersionDto {
+  title: string;
+  content: string;
+  createdAt: string;
+  acceptedAt: string;
+  /** `signup`: aceptó al registrarse y se toma el texto publicado entonces. */
+  basis: 'accepted' | 'signup';
 }
 
 /** Datos fiscales de la plataforma para rellenar los huecos de los textos. */
@@ -377,3 +391,4 @@ export function legalDocumentDate(doc: Pick<LegalDocumentDto, 'slug' | 'updatedA
 }
 
 export * from './diff';
+export * from './acceptances';
