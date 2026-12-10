@@ -302,24 +302,28 @@ export const WHATSAPP_AI_PROVIDERS = [
     label: 'Anthropic (Claude)',
     defaultModel: 'claude-haiku-4-5-20251001',
     baseUrl: 'https://api.anthropic.com/v1',
+    models: ['claude-haiku-4-5-20251001', 'claude-haiku-5-5', 'claude-sonnet-5-5'],
   },
   {
     value: 'openai',
     label: 'OpenAI',
     defaultModel: 'gpt-4o-mini',
     baseUrl: 'https://api.openai.com/v1',
+    models: ['gpt-4o-mini', 'gpt-6-luna', 'gpt-5.4-nano', 'gpt-5.4-mini'],
   },
   {
     value: 'minimax',
     label: 'MiniMax',
     defaultModel: 'MiniMax-M2',
     baseUrl: 'https://api.minimax.io/v1',
+    models: ['MiniMax-M2', 'MiniMax-M3', 'MiniMax-M3.1-flash'],
   },
   {
     value: 'openai_compatible',
     label: 'Compatible con OpenAI (otra URL)',
     defaultModel: '',
     baseUrl: null,
+    models: [],
   },
 ] as const;
 export type WhatsappAiProvider = (typeof WHATSAPP_AI_PROVIDERS)[number]['value'];
@@ -354,6 +358,34 @@ const aiBaseUrl = z
 export const WhatsappAiModeEnum = z.enum(['platform', 'own']);
 export type WhatsappAiMode = z.infer<typeof WhatsappAiModeEnum>;
 
+const pricePerMTok = z.number().min(0).max(1000);
+
+/** Precio escrito a mano de un modelo que no tiene precio conocido. */
+export const WhatsappModelPriceSchema = z
+  .object({
+    model: z.string().trim().min(1).max(120),
+    /** Los dos vacíos = quitar el precio. */
+    inputPerMTokUsd: pricePerMTok.nullable(),
+    outputPerMTokUsd: pricePerMTok.nullable(),
+  })
+  .refine(
+    (v) => (v.inputPerMTokUsd === null) === (v.outputPerMTokUsd === null),
+    'Indica el precio de entrada y el de salida',
+  );
+
+/** Proveedor de respaldo de la plataforma (mismas reglas que el principal). */
+const backupAiSchema = z.object({
+  enabled: z.boolean().optional(),
+  provider: WhatsappAiProviderEnum.optional(),
+  model: z.string().trim().max(120).optional(),
+  baseUrl: aiBaseUrl,
+  apiKey: AiApiKeySchema.optional(),
+  removeKey: z.boolean().optional(),
+});
+export type UpdateWhatsappBackupAiInput = z.infer<typeof backupAiSchema>;
+
+const maxOutputTokens = z.number().int().min(200).max(8000).nullable().optional();
+
 /** IA de WhatsApp de la plataforma (panel admin). */
 export const UpdatePlatformWhatsappAiSchema = z.object({
   enabled: z.boolean().optional(),
@@ -369,8 +401,30 @@ export const UpdatePlatformWhatsappAiSchema = z.object({
   removeKey: z.boolean().optional(),
   /** 0 = bloqueado (nadie usa la IA de la plataforma); null = sin tope. */
   monthlyReplyLimit: z.number().int().min(0).max(100_000).nullable().optional(),
+  backup: backupAiSchema.optional(),
+  /** Tokens máximos por respuesta; null = automático. */
+  maxOutputTokens,
+  modelPrices: z.array(WhatsappModelPriceSchema).max(10).optional(),
+  /** Euros por cada dólar, para comparar coste y precio. */
+  usdEurRate: z.number().min(0.5).max(1.5).optional(),
+  /** Avisar al super admin cuando un negocio llega al 80 % o al 100 %. */
+  limitAlertsEnabled: z.boolean().optional(),
 });
 export type UpdatePlatformWhatsappAiInput = z.infer<typeof UpdatePlatformWhatsappAiSchema>;
+
+export interface WhatsappAiHealthDto {
+  lastOkAt: string | null;
+  lastErrorAt: string | null;
+  lastError: string | null;
+  /** Desde cuándo está fallando; null = funciona. */
+  failingSince: string | null;
+}
+
+export interface WhatsappModelPriceDto {
+  model: string;
+  inputPerMTokUsd: number;
+  outputPerMTokUsd: number;
+}
 
 export interface PlatformWhatsappAiDto {
   enabled: boolean;
@@ -382,13 +436,21 @@ export interface PlatformWhatsappAiDto {
   monthlyReplyLimit: number | null;
   updatedAt: string;
   /** Cómo le va a la IA de la plataforma con los mensajes reales. */
-  health: {
-    lastOkAt: string | null;
-    lastErrorAt: string | null;
-    lastError: string | null;
-    /** Desde cuándo está fallando; null = funciona. */
-    failingSince: string | null;
+  health: WhatsappAiHealthDto;
+  backup: {
+    enabled: boolean;
+    provider: WhatsappAiProvider;
+    model: string;
+    baseUrl: string | null;
+    keyLast4: string | null;
+    health: WhatsappAiHealthDto;
   };
+  maxOutputTokens: number | null;
+  modelPrices: WhatsappModelPriceDto[];
+  /** Modelos de la plataforma sin precio conocido ni escrito. */
+  modelsWithoutPrice: string[];
+  usdEurRate: number;
+  limitAlertsEnabled: boolean;
   /** Cómo usan la IA los tenants con número de WhatsApp. */
   usage: {
     tenantsWithNumber: number;
@@ -403,8 +465,9 @@ export interface PlatformWhatsappAiDto {
 }
 
 /**
- * Probar la IA de WhatsApp de la plataforma. Prueba lo escrito sin guardarlo
- * (lo que no se envíe, lo guardado). Con `message`, una conversación simulada.
+ * Probar la IA de WhatsApp de la plataforma con el mismo prompt que usa el
+ * asistente con la cuenta de demostración. Prueba lo escrito sin guardarlo (lo
+ * que no se envíe, lo guardado).
  */
 export const TestWhatsappAiSchema = z.object({
   message: z.string().trim().max(1000).optional(),
@@ -412,6 +475,12 @@ export const TestWhatsappAiSchema = z.object({
   model: z.string().trim().max(120).optional(),
   baseUrl: aiBaseUrl,
   apiKey: AiApiKeySchema.optional(),
+  /** Qué configuración se prueba (por defecto, la principal). */
+  target: z.enum(['primary', 'backup']).optional(),
+  maxOutputTokens,
+  /** Precio escrito y sin guardar, para estimar el coste de la prueba. */
+  inputPerMTokUsd: pricePerMTok.optional(),
+  outputPerMTokUsd: pricePerMTok.optional(),
 });
 export type TestWhatsappAiInput = z.infer<typeof TestWhatsappAiSchema>;
 
@@ -420,6 +489,85 @@ export interface WhatsappAiTestResultDto {
   /** Respuesta de prueba del modelo (recortada). */
   sample: string | null;
   error: string | null;
+  /** Solo al probar la IA de la plataforma. */
+  metrics?: {
+    latencyMs: number;
+    inputTokens: number;
+    outputTokens: number;
+    costUsd: number;
+    costEur: number;
+    /** `estimate`: modelo sin precio conocido ni escrito. */
+    priceSource: 'known' | 'custom' | 'estimate';
+  };
+  /** Cuenta de demostración usada; null = negocio de ejemplo (no hay demo). */
+  demoName?: string | null;
+  /** El asistente habría pasado la conversación a una persona. */
+  handoff?: boolean;
+}
+
+/** Coste y consumo del mes de la IA de WhatsApp de la plataforma. */
+export interface WhatsappAiCostsDto {
+  /** Mes en curso (AAAA-MM, hora de Madrid). */
+  month: string;
+  usdEurRate: number;
+  replies: number;
+  /** Llamadas al modelo (incluye resúmenes y respuestas descartadas). */
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  costEur: number;
+  /** Coste a fin de mes al ritmo actual. */
+  forecastEur: number;
+  costPerReplyEur: number | null;
+  models: {
+    model: string;
+    calls: number;
+    inputTokens: number;
+    outputTokens: number;
+    costEur: number;
+    priceSource: 'known' | 'custom' | 'estimate';
+  }[];
+  addon: {
+    /** Precio de catálogo del extra, sin IVA. */
+    priceEur: number | null;
+    /** Negocios que lo pagan y lo que suman al mes, sin IVA. */
+    paying: number;
+    revenueEur: number;
+    /** Ingresos del mes menos el coste previsto a fin de mes. */
+    marginEur: number;
+    /** Coste de un negocio que gaste todo el límite general. */
+    fullLimitCostEur: number | null;
+  };
+}
+
+/** Un negocio en la lista de la página de IA de WhatsApp. */
+export interface WhatsappAiTenantRowDto {
+  tenantId: string;
+  name: string;
+  displayPhone: string | null;
+  /** Número activo, con la función, el asistente encendido y sin suspender. */
+  responding: boolean;
+  assistantEnabled: boolean;
+  hasFeature: boolean;
+  aiMode: WhatsappAiMode;
+  /** Su límite propio (null = el general). */
+  ownLimit: number | null;
+  /** El que se le aplica: 0 = bloqueado, null = sin tope. */
+  limit: number | null;
+  platformReplies: number;
+  ownReplies: number;
+  ownKeyConfigured: boolean;
+  nearLimit: boolean;
+  atLimit: boolean;
+  /** Con el asistente encendido y sin ninguna IA con la que responder. */
+  withoutAi: boolean;
+  lastError: string | null;
+  lastErrorAt: string | null;
+  /** Coste este mes con la IA de la plataforma. */
+  costEur: number;
+  /** Lo que paga por el extra al mes, sin IVA; null = no lo paga aparte. */
+  paysEur: number | null;
 }
 
 /** Ajustes de IA de WhatsApp de un tenant que cambia el super admin. */
@@ -452,6 +600,14 @@ export interface AdminTenantWhatsappAiDto {
   ownKeyConfigured: boolean;
   ownProvider: WhatsappAiProvider | null;
   usage: WhatsappAiUsageDto;
+  /** Últimos cambios de modo o límite hechos por el super admin. */
+  history: {
+    at: string;
+    by: string | null;
+    aiMode: WhatsappAiMode | null;
+    /** undefined = no se cambió; null = el general. */
+    aiMonthlyLimit?: number | null;
+  }[];
 }
 
 /** Asistente y clave propia (panel del tenant). */

@@ -88,6 +88,15 @@ describe('cliente de la IA de WhatsApp (sin simulador)', () => {
     expect(JSON.parse(post.mock.calls[2][0].body)).toHaveProperty('max_completion_tokens');
   });
 
+  it('respeta los tokens máximos configurados', async () => {
+    answer(200, { choices: [{ message: { content: 'hola' }, finish_reason: 'stop' }] });
+    await ask(config({ maxOutputTokens: 1500 }));
+    expect(JSON.parse(post.mock.calls[0][0].body)).toMatchObject({ max_completion_tokens: 1500 });
+    answer(200, { content: [{ type: 'text', text: 'hola' }] });
+    await ask(config({ provider: 'anthropic', maxOutputTokens: 300 }));
+    expect(JSON.parse(post.mock.calls[1][0].body)).toMatchObject({ max_tokens: 300 });
+  });
+
   it('en producción nunca responde el simulador', () => {
     jest.restoreAllMocks();
     const env = { ...process.env };

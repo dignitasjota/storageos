@@ -9575,6 +9575,10 @@ model TenantWhatsappSettings {
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
+  /// Último fallo de la IA con sus conversaciones (lo ve el super admin).
+  aiLastError          String?   @map("ai_last_error")
+  aiLastErrorAt        DateTime? @map("ai_last_error_at") @db.Timestamptz(6)
+
   @@map("tenant_whatsapp_settings")
 }
 
@@ -9695,6 +9699,24 @@ model PlatformWhatsappAiSettings {
   failingSince      DateTime? @map("failing_since") @db.Timestamptz(6)
   failureCount      Int       @default(0) @map("failure_count")
   failureNotifiedAt DateTime? @map("failure_notified_at") @db.Timestamptz(6)
+  /// Proveedor de respaldo: se usa solo si falla el principal.
+  backupEnabled           Boolean   @default(false) @map("backup_enabled")
+  backupProvider          String    @default("openai") @map("backup_provider")
+  backupModel             String    @default("") @map("backup_model")
+  backupBaseUrl           String?   @map("backup_base_url")
+  backupApiKeyEncrypted   String?   @map("backup_api_key_encrypted")
+  backupLastOkAt          DateTime? @map("backup_last_ok_at") @db.Timestamptz(6)
+  backupLastErrorAt       DateTime? @map("backup_last_error_at") @db.Timestamptz(6)
+  backupLastError         String?   @map("backup_last_error")
+  backupFailingSince      DateTime? @map("backup_failing_since") @db.Timestamptz(6)
+  backupFailureCount      Int       @default(0) @map("backup_failure_count")
+  backupFailureNotifiedAt DateTime? @map("backup_failure_notified_at") @db.Timestamptz(6)
+  /// Tokens máximos por respuesta; null = los de siempre.
+  maxOutputTokens         Int?      @map("max_output_tokens")
+  /// Precio por millón de tokens de modelos sin precio conocido.
+  modelPrices             Json      @default("{}") @map("model_prices")
+  usdEurRate              Decimal   @default(0.92) @map("usd_eur_rate") @db.Decimal(6, 4)
+  limitAlertsEnabled      Boolean   @default(false) @map("limit_alerts_enabled")
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("platform_whatsapp_ai_settings")

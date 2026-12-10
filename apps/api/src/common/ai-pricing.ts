@@ -118,18 +118,44 @@ function priceRow(model: string | null | undefined): PriceRow | null {
   return PRICES.find((p) => p.prefixes.some((x) => id === x || id.startsWith(`${x}-`))) ?? null;
 }
 
-/** Precio del modelo (o el de respaldo si no se conoce). */
+/**
+ * Precios escritos desde el panel (IA de WhatsApp) para modelos que no están en
+ * la tabla. Los mantiene al día `WhatsappAiPricesService`.
+ */
+let customPrices = new Map<string, AiModelPrice>();
+
+export function setCustomAiPrices(prices: ({ model: string } & AiModelPrice)[]): void {
+  customPrices = new Map(
+    prices.map((p) => [
+      p.model.trim().toLowerCase(),
+      { inputPerMTokUsd: p.inputPerMTokUsd, outputPerMTokUsd: p.outputPerMTokUsd },
+    ]),
+  );
+}
+
+function customPrice(model: string | null | undefined): AiModelPrice | undefined {
+  return customPrices.get((model ?? '').trim().toLowerCase());
+}
+
+/** De dónde sale el precio: la tabla, lo escrito en el panel o la estimación. */
+export function aiPriceSource(model: string | null | undefined): 'known' | 'custom' | 'estimate' {
+  return priceRow(model) ? 'known' : customPrice(model) ? 'custom' : 'estimate';
+}
+
+/** Precio del modelo: el de la tabla, el escrito en el panel o el de respaldo. */
 export function aiModelPrice(
   model: string | null | undefined,
   fallback: AiModelPrice,
 ): AiModelPrice {
   const p = priceRow(model);
-  return p ? { inputPerMTokUsd: p.input, outputPerMTokUsd: p.output } : fallback;
+  return p
+    ? { inputPerMTokUsd: p.input, outputPerMTokUsd: p.output }
+    : (customPrice(model) ?? fallback);
 }
 
 /** ¿Conocemos el precio de este modelo? */
 export function isKnownAiModel(model: string | null | undefined): boolean {
-  return priceRow(model) !== null;
+  return aiPriceSource(model) !== 'estimate';
 }
 
 /**

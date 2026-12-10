@@ -8,6 +8,8 @@ import type {
   TestWhatsappAiInput,
   UpdateAdminTenantWhatsappAiInput,
   UpdatePlatformWhatsappAiInput,
+  WhatsappAiCostsDto,
+  WhatsappAiTenantRowDto,
   WhatsappAiTestResultDto,
 } from '@storageos/shared';
 
@@ -26,7 +28,43 @@ export function useUpdateAdminWhatsappAi() {
   return useMutation({
     mutationFn: (input: UpdatePlatformWhatsappAiInput) =>
       adminApiFetch<PlatformWhatsappAiDto>('/admin/whatsapp-ai', { method: 'PUT', json: input }),
-    onSuccess: (data) => qc.setQueryData(platformKey, data),
+    // También cambian el coste y la lista (precios, cambio y límite general).
+    onSuccess: async (data) => {
+      await qc.invalidateQueries({ queryKey: platformKey });
+      qc.setQueryData(platformKey, data);
+    },
+  });
+}
+
+/** Coste y consumo del mes de la IA de la plataforma. */
+export function useAdminWhatsappAiCosts() {
+  return useQuery({
+    queryKey: [...platformKey, 'costs'] as const,
+    queryFn: () => adminApiFetch<WhatsappAiCostsDto>('/admin/whatsapp-ai/costs'),
+  });
+}
+
+/** Negocios que usan WhatsApp. */
+export function useAdminWhatsappAiTenants() {
+  return useQuery({
+    queryKey: [...platformKey, 'tenants'] as const,
+    queryFn: () => adminApiFetch<WhatsappAiTenantRowDto[]>('/admin/whatsapp-ai/tenants'),
+  });
+}
+
+/** Cambiar modo o límite de un negocio desde la lista. */
+export function useUpdateWhatsappAiTenantRow() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ tenantId, ...input }: UpdateAdminTenantWhatsappAiInput & { tenantId: string }) =>
+      adminApiFetch<AdminTenantWhatsappAiDto>(`/admin/tenants/${tenantId}/whatsapp-ai`, {
+        method: 'PUT',
+        json: input,
+      }),
+    onSuccess: async (data, { tenantId }) => {
+      qc.setQueryData(['admin', 'tenants', tenantId, 'whatsapp-ai'], data);
+      await qc.invalidateQueries({ queryKey: platformKey });
+    },
   });
 }
 
