@@ -42,7 +42,7 @@ export class WhatsappAiHealthService {
     });
   }
 
-  async platformFailed(error: string, permanent: boolean): Promise<void> {
+  async platformFailed(error: string, permanent: boolean, hasBackup = false): Promise<void> {
     await this.safe('fallo de la plataforma', async () => {
       const message = error.slice(0, MAX_ERROR_LENGTH);
       const rows = await this.admin.$queryRaw<{ failure_count: number }[]>`
@@ -66,9 +66,62 @@ export class WhatsappAiHealthService {
         data: {
           type: 'whatsapp_ai.failing',
           title: 'La IA de WhatsApp de la plataforma está fallando',
-          body: `El asistente no puede responder con ella y está pasando las conversaciones a los negocios. ${message}`,
+          body: `${
+            hasBackup
+              ? 'El asistente está intentando responder con el proveedor de respaldo.'
+              : 'El asistente no puede responder con ella y está pasando las conversaciones a los negocios.'
+          } ${message}`,
           link: '/admin/whatsapp-ai',
         },
+      });
+    });
+  }
+
+  async backupSucceeded(): Promise<void> {
+    await this.safe('estado del respaldo', async () => {
+      await this.admin.$executeRaw`
+        UPDATE platform_whatsapp_ai_settings
+        SET backup_last_ok_at = now(), backup_failing_since = NULL, backup_failure_count = 0`;
+    });
+  }
+
+  /** Igual que el principal: un aviso por episodio. */
+  async backupFailed(error: string, permanent: boolean): Promise<void> {
+    await this.safe('fallo del respaldo', async () => {
+      const message = error.slice(0, MAX_ERROR_LENGTH);
+      const rows = await this.admin.$queryRaw<{ backup_failure_count: number }[]>`
+        UPDATE platform_whatsapp_ai_settings
+        SET backup_last_error = ${message}, backup_last_error_at = now(),
+            backup_failure_count = backup_failure_count + 1,
+            backup_failing_since = COALESCE(backup_failing_since, now())
+        RETURNING backup_failure_count`;
+      const count = rows[0]?.backup_failure_count ?? 0;
+      if (!permanent && count < TRANSIENT_FAILURES_BEFORE_ALERT) return;
+      const claimed = await this.admin.$executeRaw`
+        UPDATE platform_whatsapp_ai_settings
+        SET backup_failure_notified_at = now()
+        WHERE backup_failing_since IS NOT NULL
+          AND (backup_failure_notified_at IS NULL
+               OR (backup_failure_notified_at < backup_failing_since
+                   AND backup_failure_notified_at < now() - interval '1 hour'))`;
+      if (claimed === 0) return;
+      await this.admin.superAdminNotification.create({
+        data: {
+          type: 'whatsapp_ai.failing',
+          title: 'El proveedor de respaldo de la IA de WhatsApp está fallando',
+          body: `Las conversaciones que no pueda contestar ninguno pasan a los negocios. ${message}`,
+          link: '/admin/whatsapp-ai',
+        },
+      });
+    });
+  }
+
+  /** Último fallo con las conversaciones de un negocio (lista del panel admin). */
+  async tenantError(tenantId: string, error: string): Promise<void> {
+    await this.safe('último error del negocio', async () => {
+      await this.admin.tenantWhatsappSettings.updateMany({
+        where: { tenantId },
+        data: { aiLastError: error.slice(0, MAX_ERROR_LENGTH), aiLastErrorAt: new Date() },
       });
     });
   }
@@ -115,6 +168,7 @@ export class WhatsappAiHealthService {
         data: limit ? { aiLimitNotifiedMonth: key } : { aiNoAiNotifiedMonth: key },
       });
       if (claimed.count === 0) return;
+      if (limit) await this.tellSuperAdmin(tenantId, 'reached');
       const body = {
         limit_reached:
           'Hasta el mes que viene responde tu equipo. Si pones tu propia clave de IA, el asistente seguirá contestando.',
@@ -133,9 +187,36 @@ export class WhatsappAiHealthService {
     });
   }
 
+  /** Tras una respuesta con la IA de la plataforma: ¿toca avisar del límite? */
+  async afterPlatformReply(tenantId: string, used: number, limit: number, hasOwnKey: boolean) {
+    if (used >= limit) await this.limitReached(tenantId, hasOwnKey);
+    else if (used >= Math.ceil(limit * 0.8)) await this.nearLimit(tenantId, used, limit, hasOwnKey);
+  }
+
+  /** Acaba de gastar la última respuesta del mes. */
+  private async limitReached(tenantId: string, hasOwnKey: boolean): Promise<void> {
+    if (!hasOwnKey) return this.noAi(tenantId, 'limit_reached');
+    await this.safe('aviso del 100 %', async () => {
+      const { key } = currentMonth();
+      const claimed = await this.admin.tenantWhatsappSettings.updateMany({
+        where: {
+          tenantId,
+          OR: [{ aiLimitNotifiedMonth: null }, { aiLimitNotifiedMonth: { not: key } }],
+        },
+        data: { aiLimitNotifiedMonth: key },
+      });
+      if (claimed.count === 0) return;
+      await this.tellSuperAdmin(tenantId, 'reached');
+      await this.tellTenant(tenantId, {
+        type: 'whatsapp.ai_limit_near',
+        title: 'El asistente de WhatsApp ha gastado las respuestas del mes',
+        body: 'Sigue respondiendo con tu clave de IA hasta el mes que viene.',
+      });
+    });
+  }
+
   /** Aviso (una vez al mes) al llegar al 80 % de las respuestas. */
-  async nearLimit(tenantId: string, used: number, limit: number, hasOwnKey: boolean) {
-    if (used < Math.ceil(limit * 0.8) || used >= limit) return;
+  private async nearLimit(tenantId: string, used: number, limit: number, hasOwnKey: boolean) {
     await this.safe('aviso del 80 %', async () => {
       const { key } = currentMonth();
       const claimed = await this.admin.tenantWhatsappSettings.updateMany({
@@ -146,12 +227,39 @@ export class WhatsappAiHealthService {
         data: { aiNearLimitNotifiedMonth: key },
       });
       if (claimed.count === 0) return;
+      await this.tellSuperAdmin(tenantId, 'near');
       await this.tellTenant(tenantId, {
         type: 'whatsapp.ai_limit_near',
         title: 'Al asistente de WhatsApp le quedan pocas respuestas este mes',
         body: hasOwnKey
           ? `Lleva ${used} de ${limit}. Al llegar al límite seguirá respondiendo con tu clave de IA.`
           : `Lleva ${used} de ${limit}. Al llegar al límite responderá tu equipo hasta el mes que viene; con tu propia clave de IA seguiría contestando.`,
+      });
+    });
+  }
+
+  /** Campana y móvil del super admin, solo si lo ha activado en la página. */
+  private async tellSuperAdmin(tenantId: string, level: 'near' | 'reached'): Promise<void> {
+    await this.safe('aviso al super admin', async () => {
+      const settings = await this.admin.platformWhatsappAiSettings.findFirst({
+        select: { limitAlertsEnabled: true },
+      });
+      if (!settings?.limitAlertsEnabled) return;
+      const tenant = await this.admin.tenant.findUnique({
+        where: { id: tenantId },
+        select: { name: true },
+      });
+      const name = (tenant?.name ?? 'Un negocio').replace(/\s+/g, ' ');
+      await this.admin.superAdminNotification.create({
+        data: {
+          type: 'whatsapp_ai.tenant_limit',
+          title:
+            level === 'near'
+              ? `${name} va por el 80 % de sus respuestas de WhatsApp`
+              : `${name} ha gastado sus respuestas de WhatsApp del mes`,
+          body: 'Puedes subirle el límite en su ficha o proponerle más respuestas.',
+          link: `/admin/tenants/${tenantId}`,
+        },
       });
     });
   }

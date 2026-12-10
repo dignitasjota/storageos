@@ -25,6 +25,7 @@ import {
   useUpdateAdminTenantWhatsappAi,
 } from '@/lib/admin/whatsapp-ai-hooks';
 import { ApiError } from '@/lib/auth/api';
+import { formatDateTime } from '@/lib/format';
 
 /** IA del asistente de WhatsApp del tenant: modo, límite y uso del mes. */
 export function WhatsappAiCard({ tenantId }: { tenantId: string }) {
@@ -163,6 +164,23 @@ export function WhatsappAiCard({ tenantId }: { tenantId: string }) {
         </Button>
         {!canEdit && (
           <p className="text-xs text-muted-foreground">Solo un super admin puede cambiarlo.</p>
+        )}
+        {d.history.length > 0 && (
+          <div className="space-y-1 border-t pt-3 text-xs text-muted-foreground">
+            <p className="font-medium text-foreground">Últimos cambios</p>
+            <ul className="space-y-1">
+              {d.history.map((h) => (
+                <li key={h.at}>
+                  {formatDateTime(h.at)}
+                  {h.by ? ` · ${h.by}` : ''}
+                  {h.aiMode ? ` · ${h.aiMode === 'own' ? 'su clave' : 'IA de TrasterOS'}` : ''}
+                  {h.aiMonthlyLimit !== undefined
+                    ? ` · límite ${h.aiMonthlyLimit === null ? 'general' : h.aiMonthlyLimit}`
+                    : ''}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </CardContent>
     </Card>

@@ -10,6 +10,8 @@ export interface WhatsappAiConfig {
   model: string;
   baseUrl: string | null;
   apiKey: string;
+  /** Tokens máximos de la respuesta; sin valor, los de siempre. */
+  maxOutputTokens?: number | null;
 }
 
 export interface WhatsappAiTurn {
@@ -132,7 +134,7 @@ export class WhatsappAiClient {
       },
       body: {
         model: config.model,
-        max_tokens: MAX_OUTPUT_TOKENS,
+        max_tokens: config.maxOutputTokens ?? MAX_OUTPUT_TOKENS,
         system: blocks,
         messages: turns,
       },
@@ -169,7 +171,9 @@ export class WhatsappAiClient {
     system: string,
     turns: WhatsappAiTurn[],
   ): Promise<WhatsappAiCompletion> {
-    const max = isReasoningModel(config.model) ? REASONING_OUTPUT_TOKENS : MAX_OUTPUT_TOKENS;
+    const max =
+      config.maxOutputTokens ??
+      (isReasoningModel(config.model) ? REASONING_OUTPUT_TOKENS : MAX_OUTPUT_TOKENS);
     const call = (tokenParam: 'max_tokens' | 'max_completion_tokens') =>
       this.post(`${base}/chat/completions`, {
         headers: { Authorization: `Bearer ${config.apiKey}` },

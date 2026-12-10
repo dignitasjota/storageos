@@ -229,6 +229,7 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'platform_lead.signed_up': 'Un lead se ha registrado',
   'telegram.bot_rejected': 'Telegram rechaza el bot: no salen los avisos',
   'whatsapp_ai.failing': 'La IA de WhatsApp de la plataforma está fallando',
+  'whatsapp_ai.tenant_limit': 'Un negocio llega a su límite de respuestas de WhatsApp',
   'sales.addon_claim': 'Un cliente de un comercial contrata un extra (aprobar comisión)',
   'sales.concept_request': 'Un comercial pide una comisión por un concepto',
   // Avisos personales de cada comercial (solo le llegan a él).
