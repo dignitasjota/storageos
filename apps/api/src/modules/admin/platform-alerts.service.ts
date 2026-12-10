@@ -1,13 +1,20 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { escapeMarkdownText, pluralEs, renderAdminEmail } from '@storageos/shared';
+import {
+  escapeMarkdownText,
+  isAlertChannelOn,
+  pluralEs,
+  renderAdminEmail,
+} from '@storageos/shared';
 
-import { formatDateLong, formatEurGrouped } from '../../common/format';
+import { formatDateLong, formatEurGrouped, todayInTimezone } from '../../common/format';
 import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
 
+import { decideDelivery, holdAlert, loadDeliveryPrefs, manualAlert } from './alert-delivery';
 import { alertSettingsRow } from './alert-settings-row';
+import { previousSnapshot, saveSnapshot } from './alert-snapshots';
 import { PlatformAlertLogService } from './platform-alert-log.service';
 
 import type { Env } from '../../config/env.schema';
@@ -22,6 +29,15 @@ interface PastDueTenant {
   name: string;
   slug: string;
   owed: number;
+  /** Días desde la primera cuota sin pagar. */
+  days: number;
+}
+
+/** Lo que dijo el aviso diario, para señalar al día siguiente lo nuevo. */
+interface DailySnapshot {
+  pastDue: string[];
+  trials: string[];
+  totalOwed: number;
 }
 
 /**
@@ -98,9 +114,11 @@ export class PlatformAlertsService {
      * rol `superadmin`: para lo que no puede quedarse sin leer.
      */
     fallbackToSuperadmins?: boolean;
+    /** Solo a estas direcciones (la prueba de los canales). */
+    to?: string[];
   }): Promise<number> {
     const row = await this.admin.platformAlertSettings.findFirst();
-    let recipients = alertRecipients(row?.alertEmail ?? '');
+    let recipients = args.to ?? alertRecipients(row?.alertEmail ?? '');
     if (recipients.length === 0 && args.fallbackTo) recipients = [args.fallbackTo];
     if (recipients.length === 0 && args.fallbackToSuperadmins) {
       const admins = await this.admin.superAdmin.findMany({
@@ -108,6 +126,27 @@ export class PlatformAlertsService {
         select: { email: true },
       });
       recipients = alertRecipients(admins.map((a) => a.email).join(','));
+    }
+    if (recipients.length === 0) return 0;
+    const decision = decideDelivery(await loadDeliveryPrefs(this.admin), args.kind, 'email');
+    if (decision.action === 'off') return 0;
+    if (decision.action === 'hold') {
+      // Cuenta como entregado: sale solo cuando terminen las horas de silencio.
+      const { kind, subject, html, text, fallbackTo, fallbackToSuperadmins } = args;
+      await holdAlert(
+        this.admin,
+        'email',
+        kind,
+        {
+          subject,
+          html,
+          text,
+          ...(fallbackTo ? { fallbackTo } : {}),
+          ...(fallbackToSuperadmins ? { fallbackToSuperadmins } : {}),
+        },
+        decision.releaseAt,
+      );
+      return recipients.length;
     }
     let ok = 0;
     for (const to of recipients) {
@@ -151,7 +190,9 @@ export class PlatformAlertsService {
    */
   async evaluateAndNotify(): Promise<PlatformAlertRunResultDto> {
     const settings = await this.getSettings();
-    if (!settings.enabled || !settings.alertEmail) {
+    const { channelsOff } = await loadDeliveryPrefs(this.admin);
+    const unchecked = !manualAlert() && !isAlertChannelOn(channelsOff, 'daily', 'email');
+    if (!settings.enabled || !settings.alertEmail || unchecked) {
       return { sent: false, pastDue: 0, trialExpiring: 0, reason: 'disabled_or_no_email' };
     }
     const now = new Date();
@@ -174,20 +215,32 @@ export class PlatformAlertsService {
         : Promise.resolve([]),
     ]);
 
+    const day = todayInTimezone('Europe/Madrid', now);
+    const previous = await previousSnapshot<DailySnapshot>(this.admin, 'daily_email', day);
+    const current: DailySnapshot = {
+      pastDue: pastDue.map((t) => t.id),
+      trials: trialExpiring.map((t) => t.id),
+      totalOwed: Math.round(pastDue.reduce((sum, t) => sum + t.owed, 0) * 100) / 100,
+    };
+    const remember = () => saveSnapshot(this.admin, 'daily_email', day, { ...current });
+
     if (pastDue.length === 0 && trialExpiring.length === 0) {
+      await remember();
       return { sent: false, pastDue: 0, trialExpiring: 0, reason: 'no_signals' };
     }
 
     const counts = { pastDue: pastDue.length, trialExpiring: trialExpiring.length };
     const subject = [
       ...(pastDue.length > 0
-        ? [pluralEs(pastDue.length, 'pago pendiente', 'pagos pendientes')]
+        ? [
+            `${pluralEs(pastDue.length, 'pago pendiente', 'pagos pendientes')} (${formatEurGrouped(current.totalOwed)})`,
+          ]
         : []),
       ...(trialExpiring.length > 0
         ? [pluralEs(trialExpiring.length, 'prueba por terminar', 'pruebas por terminar')]
         : []),
     ].join(', ');
-    const { html, text } = this.renderDigest(pastDue, trialExpiring);
+    const { html, text } = this.renderDigest(pastDue, trialExpiring, current, previous);
     const delivered = await this.emailAdmins({
       kind: 'daily',
       subject: `[TrasterOS] Aviso diario: ${subject}`,
@@ -195,6 +248,7 @@ export class PlatformAlertsService {
       text,
     });
     if (delivered === 0) return { sent: false, ...counts, reason: 'delivery_failed' };
+    await remember();
     this.logger.log(
       `[platform-alerts] digest enviado a ${delivered} (pastDue=${counts.pastDue}, trialExpiring=${counts.trialExpiring})`,
     );
@@ -224,8 +278,9 @@ export class PlatformAlertsService {
     if (subs.length === 0) return [];
     const { dues } = await computeDues(this.admin, subs, now);
     const owing = subs.flatMap((s) => {
-      const owed = dues.get(s.tenantId)?.overdue?.pendingAmount ?? 0;
-      return owed > 0 ? [{ id: s.tenantId, owed }] : [];
+      const overdue = dues.get(s.tenantId)?.overdue;
+      const owed = overdue?.pendingAmount ?? 0;
+      return owed > 0 ? [{ id: s.tenantId, owed, days: overdue?.days ?? 0 }] : [];
     });
     if (owing.length === 0) return [];
     const tenants = await this.admin.tenant.findMany({
@@ -237,7 +292,7 @@ export class PlatformAlertsService {
       .sort((a, b) => b.owed - a.owed)
       .flatMap((o) => {
         const t = byId.get(o.id);
-        return t ? [{ ...t, owed: o.owed }] : [];
+        return t ? [{ ...t, owed: o.owed, days: o.days }] : [];
       });
   }
 
@@ -248,22 +303,58 @@ export class PlatformAlertsService {
   private renderDigest(
     pastDue: PastDueTenant[],
     trialExpiring: { id: string; name: string; slug: string; trialEndsAt: Date | null }[],
+    current: DailySnapshot,
+    previous: { day: Date; data: DailySnapshot } | null,
   ): { html: string; text: string } {
+    // Sin un aviso anterior no se marca nada: todo sería «nuevo».
+    const isNew = (before: string[] | undefined, id: string) =>
+      before && !before.includes(id) ? '**Nuevo:** ' : '';
     const link = (t: { id: string; name: string; slug: string }) =>
       `[${escapeMarkdownText(t.name)}](${this.webBase}/admin/tenants/${t.id}) (${escapeMarkdownText(t.slug)})`;
     const lines: string[] = [];
-    if (pastDue.length > 0) {
+    if (previous) {
+      const before = previous.data;
+      const fresh =
+        current.pastDue.filter((id) => !before.pastDue.includes(id)).length +
+        current.trials.filter((id) => !before.trials.includes(id)).length;
+      const paid = before.pastDue.filter((id) => !current.pastDue.includes(id)).length;
       lines.push(
-        '## Pagos pendientes',
-        ...pastDue.map((t) => `- ${link(t)} — debe ${formatEurGrouped(t.owed)}`),
+        `Desde el aviso del ${formatDateLong(previous.day)}: ${[
+          fresh > 0 ? pluralEs(fresh, 'novedad', 'novedades') : 'sin novedades',
+          ...(paid > 0
+            ? [pluralEs(paid, 'tenant ha dejado de deber', 'tenants han dejado de deber')]
+            : []),
+        ].join(' y ')}.`,
         '',
       );
+    }
+    if (pastDue.length > 0) {
+      const change = previous ? current.totalOwed - previous.data.totalOwed : 0;
+      lines.push(
+        '## Pagos pendientes',
+        `Deuda total: **${formatEurGrouped(current.totalOwed)}**${
+          Math.abs(change) >= 0.01
+            ? ` (${change > 0 ? '+' : '−'}${formatEurGrouped(Math.abs(change))})`
+            : ''
+        }.`,
+        '',
+        ...pastDue.map(
+          (t) =>
+            `- ${isNew(previous?.data.pastDue, t.id)}${link(t)} — debe ${formatEurGrouped(t.owed)}${
+              t.days > 0 ? `, desde hace ${pluralEs(t.days, 'día', 'días')}` : ''
+            }`,
+        ),
+        '',
+      );
+    } else if (previous && previous.data.totalOwed > 0) {
+      lines.push('No queda ningún pago pendiente.', '');
     }
     if (trialExpiring.length > 0) {
       lines.push(
         '## Pruebas que terminan pronto',
         ...trialExpiring.map(
-          (t) => `- ${link(t)} — ${t.trialEndsAt ? formatDateLong(t.trialEndsAt) : '—'}`,
+          (t) =>
+            `- ${isNew(previous?.data.trials, t.id)}${link(t)} — ${t.trialEndsAt ? formatDateLong(t.trialEndsAt) : '—'}`,
         ),
         '',
       );

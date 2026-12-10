@@ -12,7 +12,12 @@ type Row = {
 
 function makeService(
   rows: Row[],
-  opts: { enabled?: boolean; subs?: number; roles?: { id: string; role: string }[] } = {},
+  opts: {
+    enabled?: boolean;
+    subs?: number;
+    roles?: { id: string; role: string }[];
+    settings?: Record<string, unknown>;
+  } = {},
 ) {
   const owners =
     opts.roles ??
@@ -31,6 +36,8 @@ function makeService(
   const admin = {
     $queryRaw: queryRaw,
     superAdminPushSubscription: { findMany, deleteMany },
+    platformAlertSettings: { findFirst: jest.fn().mockResolvedValue(opts.settings ?? null) },
+    platformAlertLog: { create: jest.fn().mockResolvedValue({}) },
   };
   const sendOne = jest.fn().mockResolvedValue('sent');
   const push = {
@@ -127,6 +134,15 @@ describe('SuperAdminPushService.sendPending', () => {
       ['boss', 'Ticket nuevo'],
       ['rep1', 'Alta con tu código'],
     ]);
+  });
+
+  it('lo desmarcado en la tabla de canales no va al móvil, salvo lo crítico', async () => {
+    const { service, sendOne } = makeService(
+      [row('today.attention', 'Urgente'), row('system.attention', 'Worker parado')],
+      { settings: { channelsOff: { today: ['push'], system: ['push'] } } },
+    );
+    expect(await service.sendPending()).toEqual({ notifications: 1, sent: 1 });
+    expect(sendOne.mock.calls[0]![1]).toMatchObject({ title: 'Worker parado' });
   });
 
   it('sin avisos que envíen no busca dispositivos', async () => {

@@ -37,6 +37,7 @@ const empty: AdminTodayUrgencySource = {
   failedWebhooks: [],
   failedJobs: 0,
   emailHealth: [],
+  aiDown: [],
 };
 
 const lead = (assignedToId: string | null) =>

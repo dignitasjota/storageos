@@ -11,6 +11,10 @@ import {
 } from '../email/sender-domain-status.service';
 import { BrevoDomainsClient, BrevoDomainsError } from '../email-domains/brevo-domains.client';
 
+import { loadDeliveryPrefs, reminderMinutes } from './alert-delivery';
+import { openIncident } from './alert-incidents';
+import { AlertResolvedService } from './alert-resolved.service';
+import { claimAlert } from './alert-state';
 import { ChatAlertsService } from './chat-alerts.service';
 import { PlatformAlertsService } from './platform-alerts.service';
 
@@ -28,6 +32,8 @@ export interface EmailWatchCheck {
 const ALERT_KIND = 'email_watch';
 /** Un problema que sigue abierto se recuerda cada tanto. */
 const REMINDER_DAYS = 7;
+/** Más que cualquier episodio: para «no recordar». */
+const NEVER_MINUTES = 10 * 365 * 24 * 60;
 /** Por debajo de estos créditos en Brevo se avisa. */
 export const LOW_CREDITS = 50;
 /** Sin ningún aviso de entrega en este tiempo, habiendo enviado, algo falla. */
@@ -53,6 +59,7 @@ export class EmailWatchService {
     private readonly chat: ChatAlertsService,
     private readonly platformAlerts: PlatformAlertsService,
     private readonly config: ConfigService<Env, true>,
+    private readonly resolved: AlertResolvedService,
   ) {}
 
   async check(now = new Date()): Promise<{ problems: string[] }> {
@@ -201,26 +208,28 @@ export class EmailWatchService {
 
   /** Anota los problemas abiertos y devuelve los nuevos y los que toca recordar. */
   private async record(checks: EmailWatchCheck[]): Promise<string[]> {
+    const { reminderHours } = await loadDeliveryPrefs(this.admin);
+    // Sin recordatorios: se avisa una sola vez mientras siga abierto.
+    const repeat = reminderMinutes(reminderHours, REMINDER_DAYS * 24) || NEVER_MINUTES;
     const fresh: string[] = [];
     for (const c of checks) {
+      const key = `email:${c.key}`;
       if (c.state === 'bad') {
-        const rows = await this.admin.$queryRaw<Array<{ kind: string }>>`
-          INSERT INTO security_alert_states (kind, identifier, last_sent_at)
-          VALUES (${ALERT_KIND}, ${c.key}, now())
-          ON CONFLICT (kind, identifier) DO UPDATE SET last_sent_at = now()
-          WHERE security_alert_states.last_sent_at
-            < now() - make_interval(days => ${REMINDER_DAYS}::int)
-          RETURNING kind`;
-        if (rows.length > 0) fresh.push(c.message);
+        await openIncident(this.admin, { key, alertType: 'email_watch', title: c.message });
+        if (await claimAlert(this.admin, ALERT_KIND, c.key, repeat)) fresh.push(c.message);
       } else if (c.state === 'ok') {
         await this.admin.securityAlertState.deleteMany({
           where: { kind: ALERT_KIND, identifier: c.key },
         });
+        await this.resolved.resolve(key, '/admin/email');
       }
     }
     // Lo que ya no se mira (dominio que se dejó de usar, clave quitada).
     await this.admin.securityAlertState.deleteMany({
       where: { kind: ALERT_KIND, identifier: { notIn: checks.map((c) => c.key) } },
+    });
+    await this.admin.platformAlertIncident.deleteMany({
+      where: { alertType: 'email_watch', key: { notIn: checks.map((c) => `email:${c.key}`) } },
     });
     return fresh;
   }
@@ -231,12 +240,12 @@ export class EmailWatchService {
     await this.admin.superAdminNotification.create({
       data: { type: 'email.watch', title, body, link: '/admin/email' },
     });
-    await this.chat.send(`⚠️ ${title}\n${body}`, 'system').catch((err: unknown) => {
+    await this.chat.send(`⚠️ ${title}\n${body}`, 'email_watch').catch((err: unknown) => {
       this.logger.warn(`Aviso del correo por chat: ${(err as Error).message}`);
     });
     await this.platformAlerts
       .emailAdmins({
-        kind: 'system',
+        kind: 'email_watch',
         subject: `[TrasterOS] ${title}`,
         html: `<p>${problems.map(escapeHtml).join('<br>')}</p>`,
         text: body,

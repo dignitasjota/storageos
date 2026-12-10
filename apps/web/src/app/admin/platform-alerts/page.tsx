@@ -1,12 +1,15 @@
 'use client';
 
-import { pluralEs, type PlatformAlertSettingsDto } from '@storageos/shared';
+import { pluralEs } from '@storageos/shared';
 import { Loader2 } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { ChannelStatusCard } from './channel-status-card';
 import { ChatAlertsCard } from './chat-alerts-card';
+import { DeliveryCard } from './delivery-card';
+import { HistoryCard } from './history-card';
 
 import { AdminError } from '@/components/admin/admin-error';
 import { Button } from '@/components/ui/button';
@@ -15,8 +18,6 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
-  useChatAlertSettings,
-  useAdminAlertLog,
   useAdminPlatformAlerts,
   useRunPlatformAlerts,
   useRunWeeklyDigest,
@@ -24,7 +25,6 @@ import {
 } from '@/lib/admin/hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
-import { formatDateTime } from '@/lib/format';
 
 export default function PlatformAlertsPage() {
   const canEdit = useIsSuperadmin();
@@ -146,13 +146,15 @@ export default function PlatformAlertsPage() {
         </p>
       </div>
 
+      <ChannelStatusCard />
+
       <Card className="max-w-xl">
         <CardHeader>
           <CardTitle className="text-base">Aviso diario y destinatarios</CardTitle>
           <CardDescription>
-            Cada día a la hora que elijas (hora de España), solo si hay algo. No cuenta las cuentas
-            exentas ni las suspendidas. El gasto de IA tiene su propio aviso: al llegar al 80 % del
-            umbral de{' '}
+            Cada día a la hora que elijas (hora de España), solo si hay algo, con la deuda total y
+            lo nuevo desde el aviso anterior. No cuenta las cuentas exentas ni las suspendidas. El
+            gasto de IA tiene su propio aviso: al llegar al 80 % del umbral de{' '}
             <Link href="/admin/ai" className="text-primary hover:underline">
               Asistente IA
             </Link>
@@ -247,9 +249,9 @@ export default function PlatformAlertsPage() {
         <CardHeader>
           <CardTitle className="text-base">Resumen semanal de KPIs</CardTitle>
           <CardDescription>
-            Recibe cada lunes a las 08:00 (hora de España) un email con los KPIs clave (MRR y su
-            variación, net new MRR, churn, ARPU, nuevos tenants, trials por convertir y tickets
-            abiertos) y los avisos de negocio, al email de destino de arriba, sin entrar al panel.
+            Cada lunes a las 08:00 (hora de España), al email de arriba: lo cobrado, las altas y las
+            bajas de la semana frente a la anterior, las cifras clave con lo que han cambiado, tus
+            objetivos y los avisos de negocio.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -331,147 +333,9 @@ export default function PlatformAlertsPage() {
         </CardContent>
       </Card>
 
-      <AlertMatrix saved={data} />
+      <DeliveryCard saved={data} />
 
-      <AlertLogCard />
+      <HistoryCard />
     </div>
-  );
-}
-
-const KIND_LABEL: Record<string, string> = {
-  daily: 'Aviso diario',
-  weekly: 'Resumen semanal',
-  commercial: 'Aviso comercial',
-  contact: 'Mensaje de la web',
-  today: 'Urgente en «Hoy»',
-  system: 'Sistema o correo saliente',
-  security: 'Seguridad',
-  seo_alert: 'Alerta de SEO',
-  seo: 'SEO',
-  ai_spend: 'Gasto de IA',
-  test: 'Prueba',
-  other: 'Otro',
-};
-const CHANNEL_LABEL: Record<string, string> = {
-  email: 'Email',
-  telegram: 'Telegram',
-  slack: 'Slack',
-};
-
-/** Qué aviso va por cada canal, con lo que está guardado. */
-function AlertMatrix({ saved }: { saved: PlatformAlertSettingsDto }) {
-  const chat = useChatAlertSettings();
-  const c = chat.data;
-  const chatOn = !!c && (c.telegramConfigured || c.slackConfigured);
-  const hasEmail = !!saved.alertEmail;
-  const yes = (v: boolean) => (v ? 'Sí' : 'No');
-  const byChat = (v = true) => (c ? yes(chatOn && v) : '…');
-  /** [aviso, email, chat, panel y móvil] */
-  const rows: [string, string, string, string][] = [
-    ['Aviso diario', yes(saved.enabled && hasEmail), byChat(!!c?.dailyEnabled), '—'],
-    [
-      'Resumen semanal (con los avisos de negocio)',
-      yes(saved.weeklyDigestEnabled && hasEmail),
-      byChat(!!c?.weeklyEnabled),
-      '—',
-    ],
-    [
-      'Urgente en «Hoy», al momento',
-      '—',
-      byChat(saved.instantAlertsEnabled),
-      yes(saved.instantAlertsEnabled),
-    ],
-    ['Worker parado y tareas atrasadas', hasEmail ? 'Sí' : 'A los super admins', byChat(), 'Sí'],
-    ['Seguridad (fuerza bruta)', hasEmail ? 'Sí' : 'Solo SECURITY_ALERT_EMAIL', byChat(), 'Sí'],
-    ['Correo saliente con problemas', yes(hasEmail), byChat(), 'Sí'],
-    ['Gasto de IA', yes(hasEmail), byChat(), 'Sí'],
-    ['IA de WhatsApp de la plataforma fallando', '—', '—', 'Sí'],
-    ['Alertas de SEO', '—', byChat(), 'Sí'],
-    ['Avisos comerciales', '—', byChat(!!c?.commercialEnabled), '—'],
-    ['Mensajes de la web', 'Al email del formulario', byChat(saved.chatContactEnabled), 'Sí'],
-    ['Leads sin atender', '—', byChat(saved.chatContactEnabled), 'Sí'],
-    ['Un canal de avisos que falla', '—', '—', 'Sí'],
-  ];
-  const tone = (v: string) =>
-    v === 'Sí' ? 'text-emerald-600' : v === 'No' || v === '—' ? 'text-muted-foreground' : '';
-  return (
-    <Card className="max-w-3xl">
-      <CardHeader>
-        <CardTitle className="text-base">Qué te llega y por dónde</CardTitle>
-        <CardDescription>
-          Según los ajustes guardados. Para recibirlos en el móvil, activa los avisos en este
-          dispositivo desde{' '}
-          <Link href="/admin/notifications" className="text-primary hover:underline">
-            Notificaciones
-          </Link>
-          . {c && !chatOn && 'Configura Telegram o Slack arriba para recibir avisos por chat.'}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-xs text-muted-foreground">
-              <th className="pb-2 pr-2 font-normal">Aviso</th>
-              <th className="pb-2 pr-2 font-normal">Email</th>
-              <th className="pb-2 pr-2 font-normal">Chat</th>
-              <th className="pb-2 font-normal">Panel y móvil</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y">
-            {rows.map(([label, email, byChatValue, panel]) => (
-              <tr key={label}>
-                <td className="py-1.5 pr-2">{label}</td>
-                <td className={`py-1.5 pr-2 ${tone(email)}`}>{email}</td>
-                <td className={`py-1.5 pr-2 ${tone(byChatValue)}`}>{byChatValue}</td>
-                <td className={`py-1.5 ${tone(panel)}`}>{panel}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </CardContent>
-    </Card>
-  );
-}
-
-/** Los últimos avisos enviados (email y chat). */
-function AlertLogCard() {
-  const log = useAdminAlertLog();
-  return (
-    <Card className="max-w-3xl">
-      <CardHeader>
-        <CardTitle className="text-base">Avisos enviados</CardTitle>
-        <CardDescription>Los últimos 100, por email y por chat.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {log.isLoading ? (
-          <Loader2 className="size-5 animate-spin text-muted-foreground" />
-        ) : !log.data ? (
-          <AdminError
-            onRetry={() => void log.refetch()}
-            message="No se ha podido cargar el historial."
-          />
-        ) : log.data.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Todavía no se ha enviado ninguno.</p>
-        ) : (
-          <ul className="divide-y text-sm">
-            {log.data.map((l) => (
-              <li key={l.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
-                <div className="min-w-0">
-                  <p className="truncate">{l.summary}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {KIND_LABEL[l.kind] ?? l.kind} · {CHANNEL_LABEL[l.channel] ?? l.channel}
-                    {!l.ok && l.error && <span className="text-destructive"> · {l.error}</span>}
-                  </p>
-                </div>
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {formatDateTime(l.createdAt)}
-                  {!l.ok && <span className="ml-1 text-destructive">✕</span>}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
   );
 }

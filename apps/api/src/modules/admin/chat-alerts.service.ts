@@ -1,9 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
-import { adminTodayUrgentBreakdown, pluralEs } from '@storageos/shared';
+import { adminTodayUrgentBreakdown, adminTodayVisitItems, pluralEs } from '@storageos/shared';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { formatEurGrouped, todayInTimezone } from '../../common/format';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import {
   PLATFORM_CONTACT_RECEIVED,
@@ -16,12 +17,15 @@ import {
 
 import { AdminActivityService } from './admin-activity.service';
 import { AdminTodayService } from './admin-today.service';
+import { decideDelivery, holdAlert, loadDeliveryPrefs } from './alert-delivery';
 import { alertSettingsRow } from './alert-settings-row';
+import { previousSnapshot, saveSnapshot } from './alert-snapshots';
 import { PlatformAlertLogService } from './platform-alert-log.service';
 
 import type { Env } from '../../config/env.schema';
 import type {
   AdminTodayDto,
+  ChatAlertSaveResultDto,
   ChatAlertSendResultDto,
   ChatAlertSettingsDto,
   ChatChannelResult,
@@ -38,7 +42,18 @@ const TELEGRAM_MAX_CHARS = 4_000;
  * Avisos de una sola vez: si el chat falla, se guardan y se reintentan (el
  * asunto ya quedó reservado y nadie lo volvería a mandar).
  */
-const RETRY_KINDS = new Set(['today', 'security', 'system', 'contact', 'seo_alert', 'ai_spend']);
+const RETRY_KINDS = new Set([
+  'today',
+  'security',
+  'system',
+  'email_watch',
+  'contact',
+  'lead_unattended',
+  'seo_alert',
+  'ai_spend',
+  'ai_down',
+  'business',
+]);
 /** Los programados se repiten enteros si no llega a ningún canal. */
 const SCHEDULED_KINDS = new Set(['daily', 'weekly', 'commercial']);
 const MAX_RETRIES = 6;
@@ -49,6 +64,20 @@ type Channel = 'telegram' | 'slack';
 interface ChannelOutcome {
   result: ChatChannelResult;
   error?: string;
+}
+
+/** Lo que cambia en el aviso diario respecto al anterior. */
+export interface DailyChanges {
+  /** Cuántas cosas nuevas hay en cada apartado de «Hoy». */
+  fresh: Record<string, number>;
+  /** Deuda total y su variación, en euros. */
+  debt: number;
+  debtChange: number;
+}
+
+interface ChatDailySnapshot {
+  keys: string[];
+  debt: number;
 }
 
 const OFF: ChannelOutcome = { result: 'off' };
@@ -155,23 +184,66 @@ export class ChatAlertsService {
     return this.getSettings();
   }
 
+  /**
+   * Guarda los canales y, si algo ha cambiado, manda un mensaje por cada uno de
+   * los cambiados: así un token o un webhook mal copiado se ve al momento.
+   */
+  async saveAndCheck(input: UpdateChatAlertSettingsInput): Promise<ChatAlertSaveResultDto> {
+    const before = await this.row();
+    const saved = await this.updateSettings(input);
+    const changed: Channel[] = [
+      ...(saved.telegramConfigured &&
+      (input.telegramBotToken ||
+        (input.telegramChatId && input.telegramChatId !== before.telegramChatId))
+        ? (['telegram'] as const)
+        : []),
+      ...(input.slackWebhookUrl ? (['slack'] as const) : []),
+    ];
+    if (changed.length === 0) return { ...saved, check: null };
+    return {
+      ...saved,
+      check: await this.send(
+        '✅ TrasterOS: los avisos del panel admin llegan a este chat.',
+        'test',
+        changed,
+      ),
+    };
+  }
+
   /** Envía un texto a los canales configurados y lo anota en el historial. */
-  async send(text: string, kind = 'other'): Promise<ChatAlertSendResultDto> {
+  async send(
+    text: string,
+    kind = 'other',
+    only: Channel[] = ['telegram', 'slack'],
+  ): Promise<ChatAlertSendResultDto> {
     const channels = await this.channels();
     if (!channels.telegram && !channels.slack) {
       return { sent: false, telegram: 'off', slack: 'off', reason: 'no_channel' };
     }
-    const [telegram, slack] = await Promise.all([
-      this.deliver('telegram', channels, text),
-      this.deliver('slack', channels, text),
-    ]);
-    const sent = telegram.result === 'sent' || slack.result === 'sent';
+    const prefs = await loadDeliveryPrefs(this.admin);
+    let unchecked = 0;
+    const attempt = async (channel: Channel): Promise<ChannelOutcome> => {
+      if (!channels[channel] || !only.includes(channel)) return OFF;
+      const decision = decideDelivery(prefs, kind, channel);
+      if (decision.action === 'off') {
+        unchecked += 1;
+        return OFF;
+      }
+      if (decision.action === 'hold') {
+        await holdAlert(this.admin, channel, kind, { text }, decision.releaseAt);
+        return { result: 'held' };
+      }
+      return this.deliver(channel, channels, text);
+    };
+    const [telegram, slack] = await Promise.all([attempt('telegram'), attempt('slack')]);
+    // Lo que espera a que acabe el silencio ya está en camino.
+    const sent = [telegram, slack].some((o) => o.result === 'sent' || o.result === 'held');
     const summary = text.split('\n')[0] ?? '';
     for (const [channel, out] of [
       ['telegram', telegram],
       ['slack', slack],
     ] as const) {
-      if (out.result === 'off') continue;
+      if (out.result === 'off' || out.result === 'held') continue;
       await this.record(channel, kind, summary, out);
       if (
         out.result === 'failed' &&
@@ -184,10 +256,19 @@ export class ChatAlertsService {
       sent,
       telegram: telegram.result,
       slack: slack.result,
-      reason: null,
+      reason: unchecked > 0 && !sent && !telegram.error && !slack.error ? 'disabled' : null,
       ...(telegram.error ? { telegramError: telegram.error } : {}),
       ...(slack.error ? { slackError: slack.error } : {}),
     };
+  }
+
+  /** Manda lo que esperaba a que terminasen las horas de silencio. */
+  async sendHeld(channel: Channel, kind: string, text: string): Promise<boolean> {
+    const out = await this.deliver(channel, await this.channels(), text);
+    if (out.result === 'off') return true;
+    await this.record(channel, kind, text.split('\n')[0] ?? '', out);
+    if (out.result === 'failed') await this.queueRetry(channel, kind, text);
+    return out.result === 'sent';
   }
 
   /** Vuelve a intentar los avisos que no salieron (cada 10 minutos, 6 veces). */
@@ -325,7 +406,7 @@ export class ChatAlertsService {
           `TrasterOS · ${oneLine(name)} lleva ${hours} h sin atender`,
           `${this.webBase}/admin/leads?lead=${leadId}`,
         ].join('\n'),
-        'contact',
+        'lead_unattended',
       );
     } catch (err) {
       this.logger.warn(`Aviso de lead sin atender: ${err instanceof Error ? err.message : err}`);
@@ -347,23 +428,55 @@ export class ChatAlertsService {
       return { sent: false, telegram: 'off', slack: 'off', reason: 'disabled' };
     }
     const today = await this.today.getToday();
+    const day = todayInTimezone('Europe/Madrid');
+    const previous = await previousSnapshot<ChatDailySnapshot>(this.admin, 'daily_chat', day);
+    const items = adminTodayVisitItems(today);
+    const debt = Math.round(today.pastDue.reduce((n, t) => n + (t.owedAmount ?? 0), 0) * 100) / 100;
+    const remember = () =>
+      saveSnapshot(this.admin, 'daily_chat', day, { keys: items.map((i) => i.key), debt });
     if (today.urgentCount === 0) {
+      await remember();
       return { sent: false, telegram: 'off', slack: 'off', reason: 'nothing_urgent' };
     }
-    return this.send(this.dailyText(today), 'daily');
+    let changes: DailyChanges | undefined;
+    if (previous) {
+      const known = new Set(previous.data.keys);
+      const fresh: Record<string, number> = {};
+      for (const i of items) {
+        if (!known.has(i.key)) fresh[i.section] = (fresh[i.section] ?? 0) + 1;
+      }
+      changes = { fresh, debt, debtChange: debt - previous.data.debt };
+    }
+    const result = await this.send(this.dailyText(today, changes), 'daily');
+    if (result.sent) await remember();
+    return result;
   }
 
   /**
    * Texto del aviso diario (se exporta para tests). Las líneas salen de la misma
    * cuenta que el titular: lo que se anuncia es lo que se lista.
    */
-  dailyText(t: AdminTodayDto): string {
-    const body = adminTodayUrgentBreakdown(t).map(
-      (l) => `• ${pluralEs(l.count, l.singular, l.plural)}`,
-    );
+  dailyText(t: AdminTodayDto, changes?: DailyChanges): string {
+    const body = adminTodayUrgentBreakdown(t).map((l) => {
+      const fresh = Math.min(changes?.fresh[l.key] ?? 0, l.count);
+      return `• ${pluralEs(l.count, l.singular, l.plural)}${
+        fresh > 0 ? ` (${pluralEs(fresh, 'nueva', 'nuevas')} desde ayer)` : ''
+      }`;
+    });
+    const debt = t.pastDue?.reduce((n, p) => n + (p.owedAmount ?? 0), 0) ?? 0;
+    const change = changes?.debtChange ?? 0;
     return [
       `TrasterOS · Hoy: ${pluralEs(t.urgentCount, 'cosa urgente', 'cosas urgentes')}`,
       ...body,
+      ...(debt > 0
+        ? [
+            `Deuda pendiente: ${formatEurGrouped(debt)}${
+              Math.abs(change) >= 0.01
+                ? ` (${change > 0 ? '+' : '−'}${formatEurGrouped(Math.abs(change))} desde ayer)`
+                : ''
+            }`,
+          ]
+        : []),
       `${this.webBase}/admin/today`,
     ].join('\n');
   }
@@ -402,7 +515,8 @@ export class ChatAlertsService {
       );
       if (!text) return { sent: false, telegram: 'off', slack: 'off', reason: 'nothing_urgent' };
       const result = await this.send(text, 'commercial');
-      if (!result.sent) await giveBack();
+      // Desmarcado en la tabla de canales: no se guarda para más tarde.
+      if (!result.sent && result.reason !== 'disabled') await giveBack();
       return result;
     } catch (err) {
       await giveBack();

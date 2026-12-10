@@ -9,14 +9,17 @@ import { QUEUE_BILLING } from '../queues/queues.module';
 import { WORKERS_HEARTBEAT_KEY } from '../queues/workers-heartbeat.cron';
 
 import { AdminOpsHealthService } from './admin-ops-health.service';
+import { loadDeliveryPrefs, reminderMinutes } from './alert-delivery';
+import { openIncident } from './alert-incidents';
+import { AlertResolvedService } from './alert-resolved.service';
 import { claimAlert } from './alert-state';
 import { ChatAlertsService } from './chat-alerts.service';
 import { PlatformAlertsService } from './platform-alerts.service';
 
 /** A partir de cuánto retraso una tarea merece un aviso. */
 const CRON_LATE_MS = 60 * 60 * 1000;
-/** No se repite el aviso del mismo problema antes de este plazo. */
-const REPEAT_MINUTES = 6 * 60;
+/** Por defecto, no se repite el aviso del mismo problema antes de este plazo. */
+const REPEAT_HOURS = 6;
 /** Con Redis caído, `get` se queda esperando: pasado esto, se da por caído. */
 const REDIS_TIMEOUT_MS = 5_000;
 
@@ -36,32 +39,77 @@ export class SystemWatchService {
     private readonly chat: ChatAlertsService,
     private readonly platformAlerts: PlatformAlertsService,
     private readonly push: SuperAdminPushService,
+    private readonly resolved: AlertResolvedService,
     @InjectQueue(QUEUE_BILLING) private readonly queue: Queue,
   ) {}
 
   async check(now = new Date()): Promise<{ problems: string[] }> {
-    const problems: string[] = [];
+    /** Todo lo que está mal ahora, se avise o no en esta pasada. */
+    const present: { id: string; title: string; message: string }[] = [];
+    let redisDown = false;
     try {
       if (!(await this.readHeartbeat())) {
-        if (await this.claim('worker')) problems.push('El worker no da señales de vida.');
+        present.push({
+          id: 'worker',
+          title: 'El worker no da señales de vida',
+          message: 'El worker no da señales de vida.',
+        });
       }
     } catch (err) {
       this.logger.warn(`Redis: ${(err as Error).message}`);
-      if (await this.claim('redis')) {
-        problems.push(
+      redisDown = true;
+      present.push({
+        id: 'redis',
+        title: 'Redis no responde',
+        message:
           'Redis no responde: las colas están paradas y no se puede saber si el worker funciona.',
-        );
-      }
+      });
     }
     for (const cron of await this.ops.crons(now)) {
       const next = cron.nextRunAt ? new Date(cron.nextRunAt).getTime() : null;
       if (!cron.overdue || next === null || now.getTime() - next < CRON_LATE_MS) continue;
-      if (await this.claim(cron.name)) {
-        problems.push(`La tarea ${cron.name} lleva más de una hora atrasada.`);
-      }
+      present.push({
+        id: cron.name,
+        title: `La tarea ${cron.name} está atrasada`,
+        message: `La tarea ${cron.name} lleva más de una hora atrasada.`,
+      });
+    }
+
+    // Es crítico: aunque se hayan quitado los recordatorios, se repite.
+    const { reminderHours } = await loadDeliveryPrefs(this.admin);
+    const repeat = reminderMinutes(reminderHours, REPEAT_HOURS) || REPEAT_HOURS * 60;
+    const problems: string[] = [];
+    for (const p of present) {
+      await openIncident(this.admin, {
+        key: `system:${p.id}`,
+        alertType: 'system',
+        title: p.title,
+      });
+      if (await claimAlert(this.admin, 'system', p.id, repeat)) problems.push(p.message);
     }
     if (problems.length > 0) await this.notify(problems);
+    await this.closeRecovered(
+      present.map((p) => `system:${p.id}`),
+      redisDown,
+      now,
+    );
     return { problems };
+  }
+
+  private async closeRecovered(present: string[], redisDown: boolean, now: Date): Promise<void> {
+    const gone = await this.admin.platformAlertIncident.findMany({
+      where: { alertType: 'system', key: { notIn: present } },
+      select: { key: true },
+    });
+    for (const { key } of gone) {
+      // Sin Redis no se sabe si el worker ha vuelto.
+      if (redisDown && key === 'system:worker') continue;
+      await this.resolved.resolve(key, '/admin/queues', now);
+      // Si vuelve a caerse, es otro problema: que avise sin esperar.
+      await this.admin.securityAlertState.deleteMany({
+        where: { kind: 'system', identifier: key.slice('system:'.length) },
+      });
+    }
   }
 
   private async readHeartbeat(): Promise<string | null> {
@@ -77,10 +125,6 @@ export class SystemWatchService {
     } finally {
       clearTimeout(timer);
     }
-  }
-
-  private claim(identifier: string): Promise<boolean> {
-    return claimAlert(this.admin, 'system', identifier, REPEAT_MINUTES);
   }
 
   private async notify(problems: string[]): Promise<void> {
