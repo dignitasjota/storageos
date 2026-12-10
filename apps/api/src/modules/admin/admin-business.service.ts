@@ -30,6 +30,7 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { AdminMetricsService } from './admin-metrics.service';
 import { AdminTenantsService } from './admin-tenants.service';
 import { AdminUsageService } from './admin-usage.service';
+import { alertSettingsRow } from './alert-settings-row';
 import { MrrSnapshotService } from './mrr-snapshot.service';
 import { TenantHealthService } from './tenant-health.service';
 
@@ -261,13 +262,8 @@ export class AdminBusinessService {
 
   // --- Avisos de negocio ---------------------------------------------------
 
-  private async alertSettingsRow() {
-    const row = await this.admin.platformAlertSettings.findFirst();
-    return row ?? this.admin.platformAlertSettings.create({ data: {} });
-  }
-
   private toAlertSettings(
-    r: Awaited<ReturnType<AdminBusinessService['alertSettingsRow']>>,
+    r: Awaited<ReturnType<typeof alertSettingsRow>>,
   ): AdminBusinessAlertSettingsDto {
     return {
       enabled: r.businessAlertsEnabled,
@@ -282,7 +278,7 @@ export class AdminBusinessService {
   async updateAlertSettings(
     input: UpdateBusinessAlertSettingsInput,
   ): Promise<AdminBusinessAlertsDto> {
-    const row = await this.alertSettingsRow();
+    const row = await alertSettingsRow(this.admin);
     await this.admin.platformAlertSettings.update({
       where: { id: row.id },
       data: {
@@ -305,7 +301,7 @@ export class AdminBusinessService {
    * la última semana. Los usa el resumen semanal (correo y chat).
    */
   async businessAlerts(): Promise<AdminBusinessAlertsDto> {
-    const settings = this.toAlertSettings(await this.alertSettingsRow());
+    const settings = this.toAlertSettings(await alertSettingsRow(this.admin));
     if (!settings.enabled) return { settings, alerts: [] };
 
     const [movements, overview, health, usage, currentMrr, payingNow, drops, anomalies] =
@@ -356,7 +352,9 @@ export class AdminBusinessService {
     const mrrBy = new Map(currentMrr.map((r) => [r.tenantId, Number(r.mrr)]));
     // Concentración: un solo cliente pesa más del umbral en el MRR de ahora.
     const totalMrr = [...payingNow.values()].reduce((sum, p) => sum + p.total, 0);
-    if (totalMrr > 0 && payingNow.size > 1) {
+    // Con pocos clientes alguno supera el umbral por pura aritmética (con 4 o
+    // menos y un 25 %, siempre): solo se avisa si podría no superarlo nadie.
+    if (totalMrr > 0 && payingNow.size * settings.concentrationPct > 100) {
       const big = [...payingNow.values()]
         .map((p) => ({ ...p, share: (p.total / totalMrr) * 100 }))
         .filter((p) => p.share > settings.concentrationPct)

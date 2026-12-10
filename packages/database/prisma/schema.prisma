@@ -8701,6 +8701,21 @@ model PlatformAlertLog {
   @@map("platform_alert_logs")
 }
 
+/// Aviso por Telegram/Slack que no salió y se reintenta. Global (sin tenant).
+model PlatformChatRetry {
+  id            String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  /// telegram | slack
+  channel       String
+  kind          String
+  body          String
+  attempts      Int      @default(0)
+  nextAttemptAt DateTime @map("next_attempt_at") @db.Timestamptz(6)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([nextAttemptAt], map: "platform_chat_retries_due_idx")
+  @@map("platform_chat_retries")
+}
+
 /// Dedupe de ejecuciones de crons entre réplicas: cada cron reclama su
 /// ejecución diaria insertando (name, run_on); la PK garantiza un solo ganador.
 /// Global (sin tenant, sin RLS).

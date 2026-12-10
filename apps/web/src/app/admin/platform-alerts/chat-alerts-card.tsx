@@ -1,11 +1,12 @@
 'use client';
 
-import { MessageCircle } from 'lucide-react';
+import { Loader2, MessageCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import type { ChatAlertSendResultDto } from '@storageos/shared';
 
+import { AdminError } from '@/components/admin/admin-error';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -31,7 +32,10 @@ function report(r: ChatAlertSendResultDto, what: string): void {
     return;
   }
   const msg = `${what}: Telegram ${CHANNEL[r.telegram]}, Slack ${CHANNEL[r.slack]}.`;
-  if (r.sent) toast.success(msg);
+  const why = [r.telegramError, r.slackError].filter(Boolean).join(' · ');
+  const options = why ? { description: why } : undefined;
+  if (r.telegram === 'failed' || r.slack === 'failed') toast.error(msg, options);
+  else if (r.sent) toast.success(msg);
   else toast.error(msg);
 }
 
@@ -92,8 +96,29 @@ export function ChatAlertsCard() {
     }
   }
 
+  // Sin lo guardado no se pinta: «Guardar» borraría el chat y apagaría los avisos.
+  if (!s) {
+    return (
+      <Card className="max-w-xl">
+        <CardHeader>
+          <CardTitle className="text-base">Avisos por Telegram y Slack</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {q.isError ? (
+            <AdminError
+              onRetry={() => void q.refetch()}
+              message="No se han podido cargar los avisos por chat."
+            />
+          ) : (
+            <Loader2 className="size-5 animate-spin text-muted-foreground" />
+          )}
+        </CardContent>
+      </Card>
+    );
+  }
+
   return (
-    <Card>
+    <Card className="max-w-xl">
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
           <MessageCircle className="size-4" /> Avisos por Telegram y Slack
@@ -109,10 +134,16 @@ export function ChatAlertsCard() {
             <p className="text-sm font-medium">
               Telegram{' '}
               <span className="font-normal text-muted-foreground">
-                {s?.telegramConfigured ? '· configurado' : '· sin configurar'}
+                {s.telegramConfigured
+                  ? '· configurado'
+                  : s.telegramTokenSaved
+                    ? '· falta el chat: no se envía nada'
+                    : s.telegramChatId
+                      ? '· falta el token: no se envía nada'
+                      : '· sin configurar'}
               </span>
             </p>
-            {s?.telegramConfigured && canEdit && (
+            {(s.telegramTokenSaved || s.telegramChatId) && canEdit && (
               <Button variant="ghost" size="sm" onClick={() => void remove('telegram')}>
                 Quitar
               </Button>
@@ -127,7 +158,7 @@ export function ChatAlertsCard() {
                 autoComplete="off"
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
-                placeholder={s?.telegramConfigured ? '•••••• (sin cambios)' : '123456:ABC…'}
+                placeholder={s.telegramTokenSaved ? '•••••• (sin cambios)' : '123456:ABC…'}
               />
             </div>
             <div className="space-y-1.5">
@@ -151,10 +182,10 @@ export function ChatAlertsCard() {
             <p className="text-sm font-medium">
               Slack{' '}
               <span className="font-normal text-muted-foreground">
-                {s?.slackConfigured ? '· configurado' : '· sin configurar'}
+                {s.slackConfigured ? '· configurado' : '· sin configurar'}
               </span>
             </p>
-            {s?.slackConfigured && canEdit && (
+            {s.slackConfigured && canEdit && (
               <Button variant="ghost" size="sm" onClick={() => void remove('slack')}>
                 Quitar
               </Button>
@@ -169,7 +200,7 @@ export function ChatAlertsCard() {
               value={slack}
               onChange={(e) => setSlack(e.target.value)}
               placeholder={
-                s?.slackConfigured ? '•••••• (sin cambios)' : 'https://hooks.slack.com/services/…'
+                s.slackConfigured ? '•••••• (sin cambios)' : 'https://hooks.slack.com/services/…'
               }
             />
           </div>

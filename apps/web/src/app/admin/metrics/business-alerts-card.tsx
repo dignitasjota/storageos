@@ -7,17 +7,20 @@ import { toast } from 'sonner';
 
 import type { AdminBusinessAlertSettingsDto } from '@storageos/shared';
 
+import { AdminError } from '@/components/admin/admin-error';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useBusinessAlerts, useUpdateBusinessAlertSettings } from '@/lib/admin/business-hooks';
+import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
 
 /** Avisos de negocio de ahora mismo (los mismos que van en el resumen semanal). */
 export function BusinessAlertsCard() {
   const q = useBusinessAlerts();
+  const canEdit = useIsSuperadmin();
   const [editing, setEditing] = useState(false);
   const d = q.data;
 
@@ -27,8 +30,8 @@ export function BusinessAlertsCard() {
         <div>
           <CardTitle className="text-base">Avisos de negocio</CardTitle>
           <p className="text-xs text-muted-foreground">
-            Caída del MRR, churn alto, tenants grandes en riesgo y gasto de IA. Van también en el
-            resumen semanal por correo y por Telegram o Slack.
+            Caída del MRR, churn alto, tenants grandes en riesgo y gasto de IA. Solo se envían
+            dentro del resumen semanal: con él apagado, se ven únicamente aquí.
           </p>
         </div>
         <Button
@@ -37,13 +40,18 @@ export function BusinessAlertsCard() {
           aria-label="Umbrales de los avisos"
           title="Umbrales de los avisos"
           onClick={() => setEditing((v) => !v)}
-          disabled={!d}
+          disabled={!d || !canEdit}
         >
           <Settings2 className="size-4" />
         </Button>
       </CardHeader>
       <CardContent className="space-y-4">
-        {q.isLoading || !d ? (
+        {!d && q.isError ? (
+          <AdminError
+            onRetry={() => void q.refetch()}
+            message="No se han podido cargar los avisos de negocio."
+          />
+        ) : !d ? (
           <div className="flex justify-center py-6">
             <Loader2 className="size-5 animate-spin text-muted-foreground" />
           </div>
@@ -103,7 +111,16 @@ function AlertSettingsForm({
     bigTenantMrr: String(settings.bigTenantMrr),
     concentrationPct: String(settings.concentrationPct),
   });
-  const n = (v: string) => Number(v.replace(',', '.'));
+  // Un campo vacío o con letras no es un 0: no se puede guardar.
+  const n = (v: string) => (v.trim() === '' ? Number.NaN : Number(v.replace(',', '.')));
+  const between = (v: number, min: number, max: number) => v >= min && v <= max;
+  const pct = (v: number) => Number.isInteger(v) && between(v, 1, 100);
+  const valid =
+    pct(n(form.mrrDropPct)) &&
+    pct(n(form.churnPct)) &&
+    pct(n(form.concentrationPct)) &&
+    between(n(form.aiCostUsdWeek), 0, 100_000) &&
+    between(n(form.bigTenantMrr), 0, 1_000_000);
 
   async function save() {
     try {
@@ -149,14 +166,19 @@ function AlertSettingsForm({
         {field('mrrDropPct', 'Caída del MRR frente al mes pasado (%)')}
         {field('churnPct', 'Churn del mes (%)')}
         {field('bigTenantMrr', 'Tenant grande desde (€/mes)')}
-        {field('aiCostUsdWeek', 'Gasto de IA de un tenant en 7 días ($)')}
+        {field('aiCostUsdWeek', 'Gasto de IA de un tenant en 7 días ($; 0 = sin este aviso)')}
         {field('concentrationPct', 'Un solo cliente pesa más de (% del MRR)')}
       </div>
+      {!valid && (
+        <p className="text-xs text-destructive">
+          Rellena todos los campos. Los porcentajes son números enteros de 1 a 100.
+        </p>
+      )}
       <div className="flex justify-end gap-2">
         <Button variant="outline" size="sm" onClick={onDone}>
           Cancelar
         </Button>
-        <Button size="sm" onClick={() => void save()} disabled={update.isPending}>
+        <Button size="sm" onClick={() => void save()} disabled={update.isPending || !valid}>
           Guardar
         </Button>
       </div>

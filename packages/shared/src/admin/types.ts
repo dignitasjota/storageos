@@ -1234,15 +1234,19 @@ export interface EmailUsageDto {
 
 /** Resultado de evaluar las alertas ahora. */
 export interface PlatformAlertRunResultDto {
+  /** `true` solo si ha llegado al menos a una dirección. */
   sent: boolean;
   pastDue: number;
   trialExpiring: number;
+  /** `disabled_or_no_email`, `no_signals` o `delivery_failed`. */
   reason: string | null;
 }
 
 /** Resultado de enviar el resumen semanal de KPIs ahora. */
 export interface AdminWeeklyDigestResultDto {
+  /** `true` solo si ha llegado por correo o por chat. */
   sent: boolean;
+  /** `disabled_or_no_email`, `no_channel` (solo chat y sin canal) o `delivery_failed`. */
   reason: string | null;
 }
 
@@ -3026,6 +3030,8 @@ export interface AdminTimelinePageDto {
 /** Avisos por chat del panel admin (sin secretos). */
 export interface ChatAlertSettingsDto {
   telegramConfigured: boolean;
+  /** Hay token guardado (sin chat, Telegram no envía nada). */
+  telegramTokenSaved: boolean;
   telegramChatId: string | null;
   slackConfigured: boolean;
   /** Cada mañana, lo urgente del «Hoy» (si hay algo). */
@@ -3044,6 +3050,9 @@ export interface ChatAlertSendResultDto {
   slack: ChatChannelResult;
   /** Motivo si no se envió nada (`nothing_urgent`, `disabled`, `no_channel`). */
   reason: string | null;
+  /** Lo que respondió el canal que falló. */
+  telegramError?: string;
+  slackError?: string;
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'failed';

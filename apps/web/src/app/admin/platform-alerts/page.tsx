@@ -1,5 +1,6 @@
 'use client';
 
+import { pluralEs, type PlatformAlertSettingsDto } from '@storageos/shared';
 import { Loader2 } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -7,6 +8,7 @@ import { toast } from 'sonner';
 
 import { ChatAlertsCard } from './chat-alerts-card';
 
+import { AdminError } from '@/components/admin/admin-error';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -26,7 +28,7 @@ import { formatDateTime } from '@/lib/format';
 
 export default function PlatformAlertsPage() {
   const canEdit = useIsSuperadmin();
-  const { data, isLoading } = useAdminPlatformAlerts();
+  const { data, isLoading, refetch } = useAdminPlatformAlerts();
   const update = useUpdatePlatformAlerts();
   const run = useRunPlatformAlerts();
   const runDigest = useRunWeeklyDigest();
@@ -73,13 +75,15 @@ export default function PlatformAlertsPage() {
       const res = await run.mutateAsync();
       if (res.sent) {
         toast.success(
-          `Digest enviado: ${res.pastDue} pago(s) fallido(s), ${res.trialExpiring} trial(es).`,
+          `Aviso enviado: ${pluralEs(res.pastDue, 'pago pendiente', 'pagos pendientes')} y ${pluralEs(res.trialExpiring, 'prueba por terminar', 'pruebas por terminar')}.`,
         );
+      } else if (res.reason === 'delivery_failed') {
+        toast.error('No ha llegado a ninguna dirección. Mira el motivo en «Avisos enviados».');
       } else {
         toast.info(
           res.reason === 'no_signals'
-            ? 'No hay señales que reportar ahora mismo.'
-            : 'Alertas desactivadas o sin email configurado.',
+            ? 'No hay nada de lo que avisar ahora mismo.'
+            : 'El aviso diario está desactivado o no tiene email de destino.',
         );
       }
     } catch (err) {
@@ -92,6 +96,10 @@ export default function PlatformAlertsPage() {
       const res = await runDigest.mutateAsync();
       if (res.sent) {
         toast.success('Resumen semanal de KPIs enviado.');
+      } else if (res.reason === 'delivery_failed') {
+        toast.error('El resumen no ha llegado. Mira el motivo en «Avisos enviados».');
+      } else if (res.reason === 'no_channel') {
+        toast.info('Configura Telegram o Slack, o activa el resumen por email.');
       } else {
         toast.info('Activa el resumen semanal y configura un email de destino.');
       }
@@ -108,23 +116,47 @@ export default function PlatformAlertsPage() {
     );
   }
 
+  // Sin los ajustes no se pinta el formulario: guardarlo grabaría valores por defecto.
+  if (!data) {
+    return (
+      <div className="px-4 py-4 sm:px-6 sm:py-6">
+        <AdminError
+          onRetry={() => void refetch()}
+          message="No se han podido cargar los ajustes de las alertas."
+        />
+      </div>
+    );
+  }
+
+  const validDays = form.trialExpiringDays >= 1 && form.trialExpiringDays <= 30;
+  const canSave = canEdit && validDays && !update.isPending;
+  // «Enviar ahora» usa lo guardado, no lo que está escrito sin guardar.
+  const dirty = (Object.keys(form) as (keyof typeof form)[]).some(
+    (key) => form[key] !== (key === 'alertEmail' ? (data.alertEmail ?? '') : data[key]),
+  );
+
   return (
     <div className="space-y-4 px-4 py-4 sm:px-6 sm:py-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Alertas al admin</h1>
         <p className="text-sm text-muted-foreground">
           Lo que te llega a ti: el aviso diario por email con los tenants con el pago pendiente y
-          las pruebas que terminan, el resumen semanal y los avisos por Telegram o Slack.
+          las pruebas que terminan, el resumen semanal, lo urgente al momento y los avisos por
+          Telegram o Slack.
         </p>
       </div>
 
       <Card className="max-w-xl">
         <CardHeader>
-          <CardTitle className="text-base">Configuración</CardTitle>
+          <CardTitle className="text-base">Aviso diario y destinatarios</CardTitle>
           <CardDescription>
             Cada día a la hora que elijas (hora de España), solo si hay algo. No cuenta las cuentas
-            exentas ni las suspendidas. También avisa si el gasto de IA del mes pasa del aviso de
-            Asistente IA.
+            exentas ni las suspendidas. El gasto de IA tiene su propio aviso: al llegar al 80 % del
+            umbral de{' '}
+            <Link href="/admin/ai" className="text-primary hover:underline">
+              Asistente IA
+            </Link>
+            , al superarlo y si la previsión del mes lo supera.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -133,7 +165,7 @@ export default function PlatformAlertsPage() {
               checked={form.enabled}
               onCheckedChange={(v) => setForm((f) => ({ ...f, enabled: v === true }))}
             />
-            Activar alertas
+            Activar el aviso diario por email
           </label>
           <div className="space-y-1">
             <Label>Emails de destino</Label>
@@ -145,7 +177,9 @@ export default function PlatformAlertsPage() {
               onChange={(e) => setForm((f) => ({ ...f, alertEmail: e.target.value }))}
             />
             <p className="text-xs text-muted-foreground">
-              Uno o varios, separados por comas. También reciben el resumen semanal.
+              Uno o varios, separados por comas. Reciben también el resumen semanal y los avisos de
+              sistema, seguridad, correo saliente y gasto de IA, aunque el aviso diario esté
+              apagado. Sin ninguno, los avisos de sistema (worker parado) van a los super admins.
             </p>
           </div>
           <div className="space-y-1">
@@ -190,21 +224,22 @@ export default function PlatformAlertsPage() {
               className="w-24"
             />
           </div>
-          <div className="flex gap-2">
-            <Button
-              onClick={onSave}
-              disabled={
-                update.isPending ||
-                !canEdit ||
-                !(form.trialExpiringDays >= 1 && form.trialExpiringDays <= 30)
-              }
-            >
+          {!validDays && (
+            <p className="text-xs text-destructive">Los días de antelación van de 1 a 30.</p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={onSave} disabled={!canSave}>
               Guardar
             </Button>
-            <Button variant="outline" onClick={onRun} disabled={run.isPending || !canEdit}>
+            <Button variant="outline" onClick={onRun} disabled={run.isPending || !canEdit || dirty}>
               Evaluar y enviar ahora
             </Button>
           </div>
+          {dirty && (
+            <p className="text-xs text-muted-foreground">
+              Hay cambios sin guardar: guárdalos antes de enviar.
+            </p>
+          )}
         </CardContent>
       </Card>
 
@@ -214,7 +249,7 @@ export default function PlatformAlertsPage() {
           <CardDescription>
             Recibe cada lunes a las 08:00 (hora de España) un email con los KPIs clave (MRR y su
             variación, net new MRR, churn, ARPU, nuevos tenants, trials por convertir y tickets
-            abiertos) al email de destino de arriba, sin entrar al panel.
+            abiertos) y los avisos de negocio, al email de destino de arriba, sin entrar al panel.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -225,26 +260,40 @@ export default function PlatformAlertsPage() {
             />
             Resumen semanal de KPIs por email
           </label>
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox
-              checked={form.instantAlertsEnabled}
-              onCheckedChange={(v) => setForm((f) => ({ ...f, instantAlertsEnabled: v === true }))}
-            />
-            Avisar al momento de lo urgente de «Hoy» (tickets urgentes, pagos pendientes nuevos y
-            dispositivos sin conexión)
-          </label>
-          <div className="flex gap-2">
-            <Button onClick={onSave} disabled={update.isPending || !canEdit}>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={onSave} disabled={!canSave}>
               Guardar
             </Button>
             <Button
               variant="outline"
               onClick={onRunDigest}
-              disabled={runDigest.isPending || !canEdit}
+              disabled={runDigest.isPending || !canEdit || dirty}
             >
               Enviar ahora
             </Button>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card className="max-w-xl">
+        <CardHeader>
+          <CardTitle className="text-base">Lo urgente, al momento</CardTitle>
+          <CardDescription>
+            Tickets urgentes, pagos pendientes nuevos y dispositivos de acceso sin conexión: en el
+            panel, en el móvil y por Telegram o Slack.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={form.instantAlertsEnabled}
+              onCheckedChange={(v) => setForm((f) => ({ ...f, instantAlertsEnabled: v === true }))}
+            />
+            Avisar al momento de lo urgente de «Hoy»
+          </label>
+          <Button onClick={onSave} disabled={!canSave}>
+            Guardar
+          </Button>
         </CardContent>
       </Card>
 
@@ -264,7 +313,8 @@ export default function PlatformAlertsPage() {
           <CardTitle className="text-base">Mensajes de la web</CardTitle>
           <CardDescription>
             Cada mensaje del formulario de contacto de trasteros.pro te llega al momento por
-            Telegram o Slack (si están configurados arriba), además de al email del formulario.
+            Telegram o Slack (si están configurados arriba), además de al email del formulario. El
+            mismo interruptor manda el aviso de un lead que lleva horas sin atender.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -273,21 +323,15 @@ export default function PlatformAlertsPage() {
               checked={form.chatContactEnabled}
               onCheckedChange={(v) => setForm((f) => ({ ...f, chatContactEnabled: v === true }))}
             />
-            Avisarme por chat de cada mensaje de contacto
+            Avisarme por chat de los mensajes de contacto y de los leads sin atender
           </label>
-          <Button onClick={onSave} disabled={update.isPending || !canEdit}>
+          <Button onClick={onSave} disabled={!canSave}>
             Guardar
           </Button>
         </CardContent>
       </Card>
 
-      <AlertMatrix
-        email={{
-          daily: form.enabled && !!form.alertEmail,
-          weekly: form.weeklyDigestEnabled && !!form.alertEmail,
-        }}
-        contactChat={form.chatContactEnabled}
-      />
+      <AlertMatrix saved={data} />
 
       <AlertLogCard />
     </div>
@@ -299,6 +343,12 @@ const KIND_LABEL: Record<string, string> = {
   weekly: 'Resumen semanal',
   commercial: 'Aviso comercial',
   contact: 'Mensaje de la web',
+  today: 'Urgente en «Hoy»',
+  system: 'Sistema o correo saliente',
+  security: 'Seguridad',
+  seo_alert: 'Alerta de SEO',
+  seo: 'SEO',
+  ai_spend: 'Gasto de IA',
   test: 'Prueba',
   other: 'Otro',
 };
@@ -308,55 +358,71 @@ const CHANNEL_LABEL: Record<string, string> = {
   slack: 'Slack',
 };
 
-/** Qué aviso va por cada canal (resumen de los ajustes de esta página). */
-function AlertMatrix({
-  email,
-  contactChat,
-}: {
-  email: { daily: boolean; weekly: boolean };
-  contactChat: boolean;
-}) {
+/** Qué aviso va por cada canal, con lo que está guardado. */
+function AlertMatrix({ saved }: { saved: PlatformAlertSettingsDto }) {
   const chat = useChatAlertSettings();
   const c = chat.data;
   const chatOn = !!c && (c.telegramConfigured || c.slackConfigured);
-  const rows: [string, boolean | null, boolean][] = [
-    ['Aviso diario', email.daily, chatOn && !!c?.dailyEnabled],
-    ['Resumen semanal', email.weekly, chatOn && !!c?.weeklyEnabled],
-    ['Avisos comerciales', null, chatOn && !!c?.commercialEnabled],
-    ['Mensajes de la web', null, chatOn && contactChat],
+  const hasEmail = !!saved.alertEmail;
+  const yes = (v: boolean) => (v ? 'Sí' : 'No');
+  const byChat = (v = true) => (c ? yes(chatOn && v) : '…');
+  /** [aviso, email, chat, panel y móvil] */
+  const rows: [string, string, string, string][] = [
+    ['Aviso diario', yes(saved.enabled && hasEmail), byChat(!!c?.dailyEnabled), '—'],
+    [
+      'Resumen semanal (con los avisos de negocio)',
+      yes(saved.weeklyDigestEnabled && hasEmail),
+      byChat(!!c?.weeklyEnabled),
+      '—',
+    ],
+    [
+      'Urgente en «Hoy», al momento',
+      '—',
+      byChat(saved.instantAlertsEnabled),
+      yes(saved.instantAlertsEnabled),
+    ],
+    ['Worker parado y tareas atrasadas', hasEmail ? 'Sí' : 'A los super admins', byChat(), 'Sí'],
+    ['Seguridad (fuerza bruta)', hasEmail ? 'Sí' : 'Solo SECURITY_ALERT_EMAIL', byChat(), 'Sí'],
+    ['Correo saliente con problemas', yes(hasEmail), byChat(), 'Sí'],
+    ['Gasto de IA', yes(hasEmail), byChat(), 'Sí'],
+    ['Alertas de SEO', '—', byChat(), 'Sí'],
+    ['Avisos comerciales', '—', byChat(!!c?.commercialEnabled), '—'],
+    ['Mensajes de la web', 'Al email del formulario', byChat(saved.chatContactEnabled), 'Sí'],
+    ['Leads sin atender', '—', byChat(saved.chatContactEnabled), 'Sí'],
+    ['Un canal de avisos que falla', '—', '—', 'Sí'],
   ];
-  const mark = (v: boolean | null) =>
-    v === null ? (
-      <span className="text-muted-foreground">—</span>
-    ) : v ? (
-      <span className="text-emerald-600">Sí</span>
-    ) : (
-      <span className="text-muted-foreground">No</span>
-    );
+  const tone = (v: string) =>
+    v === 'Sí' ? 'text-emerald-600' : v === 'No' || v === '—' ? 'text-muted-foreground' : '';
   return (
-    <Card className="max-w-xl">
+    <Card className="max-w-3xl">
       <CardHeader>
         <CardTitle className="text-base">Qué te llega y por dónde</CardTitle>
         <CardDescription>
-          Resumen de los ajustes guardados.{' '}
-          {!chatOn && 'Configura Telegram o Slack arriba para recibir avisos por chat.'}
+          Según los ajustes guardados. Para recibirlos en el móvil, activa los avisos en este
+          dispositivo desde{' '}
+          <Link href="/admin/notifications" className="text-primary hover:underline">
+            Notificaciones
+          </Link>
+          . {c && !chatOn && 'Configura Telegram o Slack arriba para recibir avisos por chat.'}
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-xs text-muted-foreground">
-              <th className="pb-2 font-normal">Aviso</th>
-              <th className="pb-2 font-normal">Email</th>
-              <th className="pb-2 font-normal">Chat</th>
+              <th className="pb-2 pr-2 font-normal">Aviso</th>
+              <th className="pb-2 pr-2 font-normal">Email</th>
+              <th className="pb-2 pr-2 font-normal">Chat</th>
+              <th className="pb-2 font-normal">Panel y móvil</th>
             </tr>
           </thead>
           <tbody className="divide-y">
-            {rows.map(([label, e, ch]) => (
+            {rows.map(([label, email, byChatValue, panel]) => (
               <tr key={label}>
-                <td className="py-1.5">{label}</td>
-                <td className="py-1.5">{mark(e)}</td>
-                <td className="py-1.5">{mark(ch)}</td>
+                <td className="py-1.5 pr-2">{label}</td>
+                <td className={`py-1.5 pr-2 ${tone(email)}`}>{email}</td>
+                <td className={`py-1.5 pr-2 ${tone(byChatValue)}`}>{byChatValue}</td>
+                <td className={`py-1.5 ${tone(panel)}`}>{panel}</td>
               </tr>
             ))}
           </tbody>
@@ -378,11 +444,16 @@ function AlertLogCard() {
       <CardContent>
         {log.isLoading ? (
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
-        ) : (log.data ?? []).length === 0 ? (
+        ) : !log.data ? (
+          <AdminError
+            onRetry={() => void log.refetch()}
+            message="No se ha podido cargar el historial."
+          />
+        ) : log.data.length === 0 ? (
           <p className="text-sm text-muted-foreground">Todavía no se ha enviado ninguno.</p>
         ) : (
           <ul className="divide-y text-sm">
-            {(log.data ?? []).map((l) => (
+            {log.data.map((l) => (
               <li key={l.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
                 <div className="min-w-0">
                   <p className="truncate">{l.summary}</p>

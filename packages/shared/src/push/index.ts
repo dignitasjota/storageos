@@ -218,6 +218,8 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'platform_redsys.notification_review': 'Un aviso del TPV necesita revisión',
   'email.provider_rejected': 'El proveedor de correo rechaza envíos',
   'email.watch': 'Algo del correo saliente necesita arreglo',
+  'alerts.channel_failed': 'Un aviso para ti no está llegando por correo o por chat',
+  'ai.spend_alert': 'El gasto de IA del mes llega a tu aviso',
   'nps.low_score': 'Un propietario ha puesto una nota baja en la encuesta NPS',
   feature_interest: 'Un tenant insiste en una función de pago',
   'security.brute_force': 'Posible ataque de fuerza bruta',
