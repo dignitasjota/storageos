@@ -9955,9 +9955,35 @@ model PlatformBlogPost {
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   slugRedirects   PlatformBlogSlugRedirect[]
   ctaClicks       PlatformBlogCtaClick[]
+  versions        PlatformBlogPostVersion[]
 
   @@index([isPublished, publishedAt(sort: Desc)], map: "platform_blog_posts_published_idx")
   @@map("platform_blog_posts")
+}
+
+/// Versiones anteriores de una entrada del blog de TrasterOS: cada vez que un
+/// guardado cambia el contenido, se guarda cómo estaba. Global (sin tenant).
+model PlatformBlogPostVersion {
+  id              String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  postId          String   @map("post_id") @db.Uuid
+  title           String
+  excerpt         String?
+  contentMarkdown String   @map("content_markdown")
+  seoTitle        String?  @map("seo_title")
+  seoDescription  String?  @map("seo_description")
+  coverImageAlt   String?  @map("cover_image_alt")
+  authorName      String?  @map("author_name")
+  categories      String[] @default([])
+  showToc         Boolean  @default(true) @map("show_toc")
+  wasPublished    Boolean  @default(false) @map("was_published")
+  /// Cuándo se había guardado este contenido.
+  savedAt         DateTime @map("saved_at") @db.Timestamptz(6)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  post PlatformBlogPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId, createdAt(sort: Desc)], map: "platform_blog_post_versions_post_idx")
+  @@map("platform_blog_post_versions")
 }
 
 /// Clics en las llamadas a la acción de una entrada del blog de TrasterOS, por

@@ -219,6 +219,77 @@ export interface PlatformBlogStatsDto {
   posts: PlatformBlogPostStatsDto[];
 }
 
+// ── Historial de versiones ──────────────────────────────────────────────────
+
+/** Versiones anteriores que se guardan de cada entrada. */
+export const PLATFORM_BLOG_MAX_VERSIONS = 30;
+
+/** Una versión anterior en la lista (sin el texto). */
+export interface PlatformBlogVersionSummaryDto {
+  id: string;
+  /** Cuándo se había guardado ese contenido. */
+  savedAt: string;
+  /** Cuándo se sustituyó por otro. */
+  replacedAt: string;
+  title: string;
+  characters: number;
+  /** La entrada estaba publicada con este contenido. */
+  wasPublished: boolean;
+}
+
+export interface PlatformBlogVersionDto extends PlatformBlogVersionSummaryDto {
+  excerpt: string | null;
+  contentMarkdown: string;
+  seoTitle: string | null;
+  seoDescription: string | null;
+  coverImageAlt: string | null;
+  authorName: string | null;
+  categories: string[];
+  showToc: boolean;
+}
+
+export const RestorePlatformBlogVersionSchema = z.object({
+  /** `updatedAt` de la entrada tal como se está viendo (409 `blog_post_changed`). */
+  expectedUpdatedAt: z.string().datetime({ offset: true }).optional(),
+});
+export type RestorePlatformBlogVersionInput = z.infer<typeof RestorePlatformBlogVersionSchema>;
+
+/** Direcciones de entradas y casos de éxito, para comprobar los enlaces de un texto. */
+export interface PlatformBlogLinkTargetsDto {
+  published: string[];
+  unpublished: string[];
+}
+
+// ── Cifras de Google ────────────────────────────────────────────────────────
+
+export interface PlatformBlogSearchQueryDto {
+  query: string;
+  clicks: number;
+  impressions: number;
+  position: number | null;
+}
+
+export interface PlatformBlogPostSearchDto {
+  postId: string;
+  clicks: number;
+  impressions: number;
+  /** Posición media ponderada por apariciones; null sin datos. */
+  position: number | null;
+  /** Las búsquedas con las que más se ve (hasta 5). */
+  queries: PlatformBlogSearchQueryDto[];
+}
+
+/** Lo que dice Search Console de cada entrada (datos ya descargados por SEO Avanzado). */
+export interface PlatformBlogSearchStatsDto {
+  days: number;
+  /** `no_project`: nadie ha conectado trasteros.pro; `no_data`: aún no hay datos. */
+  status: 'ok' | 'no_project' | 'no_data';
+  from: string | null;
+  to: string | null;
+  /** Solo las entradas que han salido alguna vez en el periodo. */
+  posts: PlatformBlogPostSearchDto[];
+}
+
 /** Minutos de lectura (unas 200 palabras por minuto, mínimo uno). */
 export function readingMinutes(markdown: string): number {
   const words = markdown.split(/\s+/).filter(Boolean).length;
