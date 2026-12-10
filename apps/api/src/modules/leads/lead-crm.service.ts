@@ -443,14 +443,16 @@ export class LeadCrmService {
         isActive: true,
         role: { in: ['owner', 'manager', 'staff'] },
       },
-      select: { id: true, facilities: { select: { facilityId: true } } },
+      select: { id: true, role: true, facilities: { select: { facilityId: true } } },
       orderBy: { createdAt: 'asc' },
     });
+    // También por turnos: nunca a quien no ve el local del contacto (no podría
+    // abrirlo).
     const candidates = users
       .filter(
         (u) =>
-          mode !== 'facility' ||
           !lead.preferredFacilityId ||
+          u.role === 'owner' ||
           u.facilities.length === 0 ||
           u.facilities.some((f) => f.facilityId === lead.preferredFacilityId),
       )

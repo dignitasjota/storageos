@@ -35,6 +35,7 @@ import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ApiError, apiFetch } from '@/lib/auth/api';
 import { useMe } from '@/lib/auth/hooks';
+import { rememberStaffPush } from '@/lib/push/staff-device';
 import { useChangePassword, useUpdateProfile } from '@/lib/users/hooks';
 
 export default function ProfileSettingsPage() {
@@ -98,6 +99,7 @@ export default function ProfileSettingsPage() {
             fetcher={apiFetch}
             basePath="/me/push"
             scopeNote="Elige abajo qué avisos quieres. Solo te llegan los de tus locales."
+            onSubscribedChange={(on) => rememberStaffPush(on ? (me.data?.user.id ?? null) : null)}
           />
           <MyTelegramCard />
           <NoticePrefsCard />

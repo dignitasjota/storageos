@@ -7,7 +7,7 @@ import { SecurityEventsService } from '../security-events/security-events.servic
 import { TokensService } from './tokens.service';
 
 import type { Env } from '../../config/env.schema';
-import type { Session } from '@storageos/database';
+import type { Prisma, Session } from '@storageos/database';
 
 export interface CreateSessionArgs {
   tenantId: string;
@@ -74,6 +74,19 @@ const REUSE_SENSITIVE_REASONS = new Set<string>(['rotated', 'lost_response']);
  *   - `revoke`: logout simple, revoca la sesion actual.
  *   - `revokeAllForUser`: logout global.
  */
+/**
+ * Quien tenía la sesión podría seguir enterándose de todo por el móvil o por
+ * Telegram: al cerrar las sesiones se desconectan también. El dispositivo que
+ * sigue dentro vuelve a darse de alta solo al abrir el panel.
+ */
+export async function disconnectNoticeDevices(
+  tx: Prisma.TransactionClient,
+  userId: string,
+): Promise<void> {
+  await tx.pushSubscription.deleteMany({ where: { userId } });
+  await tx.telegramChat.deleteMany({ where: { userId } });
+}
+
 @Injectable()
 export class SessionsService {
   private readonly logger = new Logger(SessionsService.name);
@@ -359,18 +372,18 @@ export class SessionsService {
     userId: string;
     keepSessionId: string | null;
   }): Promise<number> {
-    const res = await this.prisma.withTenant(
-      (tx) =>
-        tx.session.updateMany({
-          where: {
-            userId: args.userId,
-            revokedAt: null,
-            ...(args.keepSessionId ? { id: { not: args.keepSessionId } } : {}),
-          },
-          data: { revokedAt: new Date(), revokedReason: 'logout_all' },
-        }),
-      args.tenantId,
-    );
+    const res = await this.prisma.withTenant(async (tx) => {
+      const revoked = await tx.session.updateMany({
+        where: {
+          userId: args.userId,
+          revokedAt: null,
+          ...(args.keepSessionId ? { id: { not: args.keepSessionId } } : {}),
+        },
+        data: { revokedAt: new Date(), revokedReason: 'logout_all' },
+      });
+      await disconnectNoticeDevices(tx, args.userId);
+      return revoked;
+    }, args.tenantId);
     return res.count;
   }
 
@@ -378,6 +391,8 @@ export class SessionsService {
     tenantId: string;
     userId: string;
     reason?: RevocationReason;
+    /** Solo cambian sus permisos: el móvil y Telegram siguen conectados. */
+    keepDevices?: boolean;
   }): Promise<number> {
     const now = new Date();
     const result = await this.prisma.withTenant(async (tx) => {
@@ -391,6 +406,7 @@ export class SessionsService {
       // El access token dura 15 minutos y no lleva la sesión: sin esta fecha
       // seguiría valiendo hasta caducar (la comprueba `JwtStrategy`).
       await tx.user.updateMany({ where: { id: args.userId }, data: { tokensValidAfter: now } });
+      if (!args.keepDevices) await disconnectNoticeDevices(tx, args.userId);
       return revoked;
     }, args.tenantId);
     return result.count;

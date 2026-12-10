@@ -1,4 +1,13 @@
-import { Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+} from '@nestjs/common';
 
 import {
   type AuthenticatedUser,
@@ -27,8 +36,12 @@ export class NotificationsController {
   constructor(private readonly notifications: NotificationsService) {}
 
   @Get()
-  list(@CurrentUser() user: AuthenticatedUser): Promise<NotificationListDto> {
-    return this.notifications.list(user.tenantId, viewer(user));
+  list(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('limit') limit?: string,
+  ): Promise<NotificationListDto> {
+    const take = Math.min(Math.max(Number.parseInt(limit ?? '', 10) || 20, 1), 200);
+    return this.notifications.list(user.tenantId, viewer(user), take);
   }
 
   @Post(':id/read')

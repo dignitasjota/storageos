@@ -70,7 +70,11 @@ export function NotificationBell() {
           )}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        {items.length === 0 ? (
+        {notifications.isError && !notifications.data ? (
+          <p className="px-2 py-6 text-center text-sm text-muted-foreground">
+            No se han podido cargar
+          </p>
+        ) : items.length === 0 ? (
           <p className="px-2 py-6 text-center text-sm text-muted-foreground">Sin notificaciones</p>
         ) : (
           items.map((n) => (

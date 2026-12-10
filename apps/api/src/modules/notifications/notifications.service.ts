@@ -59,6 +59,8 @@ export class NotificationsService {
       unitId?: string | null;
       /** Solo para esta persona (p. ej. a quien se asigna una tarea). */
       userId?: string | null;
+      /** Solo la campana: lo ha hecho el propio equipo, no hace falta sonar. */
+      bellOnly?: boolean;
     },
     telegramAudience: TelegramAudience = 'all',
   ): Promise<void> {
@@ -85,6 +87,7 @@ export class NotificationsService {
       tenantId,
     );
     // Las que piden actuar llegan también al móvil y a Telegram (sin esperar).
+    if (input.bellOnly) return;
     this.telegram.dispatch(tenantId, { ...input, facilityId }, telegramAudience);
     void this.push
       .sendToStaff(tenantId, { ...input, facilityId })
@@ -110,6 +113,7 @@ export class NotificationsService {
           where: {
             isActive: true,
             OR: [
+              { role: 'owner' },
               { facilities: { none: {} } },
               { facilities: { some: { facilityId: { in: facilityIds } } } },
             ],
@@ -146,12 +150,26 @@ export class NotificationsService {
       (tx) =>
         tx.user.findMany({
           where: { isActive: true },
-          select: { id: true, role: true, tenantRole: { select: { permissions: true } } },
+          select: {
+            id: true,
+            role: true,
+            tenantRole: { select: { permissions: true } },
+            facilities: { select: { facilityId: true } },
+          },
         }),
       tenantId,
     );
     let recipients = 0;
     for (const u of users) {
+      // De un local: no se le copia a quien no lo ve.
+      if (
+        input.facilityId &&
+        u.role !== 'owner' &&
+        u.facilities.length > 0 &&
+        !u.facilities.some((f) => f.facilityId === input.facilityId)
+      ) {
+        continue;
+      }
       const perms =
         u.role !== 'owner' && u.tenantRole
           ? (u.tenantRole.permissions as string[])
@@ -161,6 +179,17 @@ export class NotificationsService {
       recipients += 1;
     }
     if (recipients > 0) this.telegram.dispatch(tenantId, input, 'group');
+  }
+
+  /**
+   * Para los avisos que se copian persona a persona desde fuera: el grupo de
+   * Telegram del equipo lo recibe una sola vez.
+   */
+  announceToGroup(
+    tenantId: string,
+    input: { type: string; title: string; body?: string; link?: string },
+  ): void {
+    this.telegram.dispatch(tenantId, input, 'group');
   }
 
   /** Local de un contrato, factura o trastero (null si no se sabe). */
@@ -200,18 +229,26 @@ export class NotificationsService {
     }, tenantId);
   }
 
-  /** Lo que ve el usuario: las de empresa y las de sus locales. */
+  /** Lo que ve el usuario: las suyas, las de empresa y las de sus locales. */
   private visible(
     userId: string,
     facilityScope: string[] | null,
   ): { where: Prisma.NotificationWhereInput; unread: Prisma.NotificationWhereInput } {
-    // Las de una persona solo las ve ella; el resto, según su local.
+    // Las de una persona solo las ve ella (aunque sean de otro local: si le ha
+    // llegado al móvil, la tiene que ver aquí); el resto, según su local.
     const where: Prisma.NotificationWhereInput = {
       AND: [
-        { OR: [{ userId: null }, { userId }] },
-        ...(facilityScope
-          ? [{ OR: [{ facilityId: null }, { facilityId: { in: facilityScope } }] }]
-          : []),
+        {
+          OR: [
+            { userId },
+            {
+              userId: null,
+              ...(facilityScope
+                ? { OR: [{ facilityId: null }, { facilityId: { in: facilityScope } }] }
+                : {}),
+            },
+          ],
+        },
       ],
     };
     return { where, unread: { ...where, reads: { none: { userId } } } };
@@ -315,17 +352,28 @@ export class NotificationsService {
 
   @OnEvent(DOMAIN_EVENTS.lead_created, { async: true, promisify: true })
   async onLeadCreated(p: DomainEventPayload): Promise<void> {
-    const name = nested(p.scope, 'lead', 'name') ?? nested(p.scope, 'customer', 'displayName');
+    const name = nested(p.scope, 'lead', 'displayName');
+    const lead = await this.prisma
+      .withTenant(
+        (tx) =>
+          tx.lead.findFirst({ where: { id: p.entityId }, select: { preferredFacilityId: true } }),
+        p.tenantId,
+      )
+      .catch(() => null);
     await this.safe(p.tenantId, {
       type: 'lead.created',
       title: name ? `Nuevo lead: ${name}` : 'Nuevo lead',
-      link: '/leads',
+      link: `/leads?lead=${p.entityId}`,
+      facilityId: lead?.preferredFacilityId ?? null,
+      bellOnly: p.scope.createdByTeam === true,
     });
   }
 
   /** Una reserva online retiene el trastero 72 h: el equipo debe enterarse en el panel. */
   @OnEvent(DOMAIN_EVENTS.booking_created, { async: true, promisify: true })
   async onBookingCreated(p: BookingCreatedPayload): Promise<void> {
+    // La de WhatsApp ya la avisa el asistente, con el nombre de quien reserva.
+    if (p.channel === 'whatsapp') return;
     await this.safe(p.tenantId, {
       type: 'booking.created',
       title: 'Reserva online nueva',

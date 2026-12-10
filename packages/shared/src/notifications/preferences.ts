@@ -42,7 +42,6 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
     types: [
       'booking.created',
       'whatsapp.booking',
-      'web_chat.booking',
       'unit_request.created',
       'unit_change.requested',
       'customer.offer_interested',
@@ -200,6 +199,40 @@ export function resolveNoticePrefs(
   ) as Record<NoticeGroup, boolean>;
 }
 
+/**
+ * Permiso de cada aviso, además del de su grupo: lo que no se puede abrir en el
+ * panel (rol a medida) tampoco llega al móvil ni a Telegram. Los que se asignan
+ * a una persona no lo piden.
+ */
+export const NOTICE_TYPE_PERMISSIONS: Record<string, Permission> = {
+  'lead.created': 'leads:read',
+  'lead.unattended': 'leads:read',
+  'customer.message': 'customers:read',
+  'customer.message_unanswered': 'customers:read',
+  'whatsapp.message': 'communications:read',
+  'whatsapp.handoff': 'communications:read',
+  'whatsapp.intent': 'communications:read',
+  'web_chat.handoff': 'communications:read',
+  'web_chat.message': 'communications:read',
+  'review.low_score': 'reviews:read',
+  'payment_plan.broken': 'payments:read',
+  'collections.long_overdue': 'collections:read',
+  'collections.case_opened': 'collections:read',
+  'collections.surplus_to_return': 'collections:read',
+  'collections.case_closed_paid': 'collections:read',
+  'collections.deadline_soon': 'collections:read',
+  'collections.abandonment_possible': 'collections:read',
+  'collections.stalled': 'collections:read',
+  'collections.pickup_requested': 'collections:read',
+  'collections.plan_broken': 'collections:read',
+  'invoice.offline_payment_chosen': 'invoices:read',
+  'camera.alarm': 'access:read',
+  'access.device_locked': 'access:read',
+  'access.cut_attempt': 'access:read',
+  'access.night_attempt': 'access:read',
+  'access.device_offline': 'access:read',
+};
+
 /** ¿Quiere este usuario este aviso por este canal (y tiene permiso para verlo)? */
 export function wantsNotice(
   raw: unknown,
@@ -209,6 +242,8 @@ export function wantsNotice(
 ): boolean {
   const group = noticeGroupOf(type);
   if (!group) return true;
+  const typePermission = NOTICE_TYPE_PERMISSIONS[type];
+  if (typePermission && !permissions.includes(typePermission)) return false;
   const { permission } = NOTICE_GROUP_INFO[group];
   if (permission && !permissions.includes(permission)) return false;
   return resolveNoticePrefs(raw, channel)[group];

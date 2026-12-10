@@ -797,6 +797,7 @@ export class BookingService {
       tenantId,
       contractId: contract.id,
       customerId,
+      channel: opts.channel ?? 'web',
     } satisfies BookingCreatedPayload);
 
     // El email ya era de un inquilino: quien rellena el formulario puede no ser

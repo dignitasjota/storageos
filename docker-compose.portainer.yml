@@ -124,7 +124,7 @@ x-app-env: &app-env
   # Avisos push (inquilino, equipo y super admin). Sin claves, desactivados.
   VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
   VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
-  VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@storageos.local}
+  VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:info@trasteros.pro}
   # Proxies delante del API (Nginx Proxy Manager = 1).
   TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
   LOCK_PROVIDER: ${LOCK_PROVIDER:-stub}

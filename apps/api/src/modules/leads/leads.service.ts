@@ -357,7 +357,7 @@ export class LeadsService {
       ...(args.meta.ipAddress ? { ipAddress: args.meta.ipAddress } : {}),
       ...(args.meta.userAgent ? { userAgent: args.meta.userAgent } : {}),
     });
-    this.emitLeadCreated(args.tenantId, created);
+    this.emitLeadCreated(args.tenantId, created, { byTeam: true });
     return this.toDto(created);
   }
 
@@ -1399,7 +1399,7 @@ export class LeadsService {
     this.events.emit(DOMAIN_EVENTS.customer_created, payload);
   }
 
-  private emitLeadCreated(tenantId: string, lead: Lead): void {
+  private emitLeadCreated(tenantId: string, lead: Lead, opts: { byTeam?: boolean } = {}): void {
     const displayName = leadDisplayName(lead);
     const payload: DomainEventPayload = {
       tenantId,
@@ -1409,6 +1409,8 @@ export class LeadsService {
       recipientPhone: lead.phone,
       leadId: lead.id,
       scope: {
+        // Lo ha dado de alta el equipo: el aviso se queda en la campana.
+        ...(opts.byTeam ? { createdByTeam: true } : {}),
         lead: {
           firstName: lead.firstName ?? '',
           lastName: lead.lastName ?? '',

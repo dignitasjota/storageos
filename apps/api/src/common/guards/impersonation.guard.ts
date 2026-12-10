@@ -32,6 +32,8 @@ const ACCOUNT_PATHS = new RegExp(
       'settings/webhooks(?:/[^/]+)?(?:/rotate-secret)?/?$',
       'customers/[^/]+/portal-link(?:/|$)',
       'customers/bulk/portal-access',
+      // Un grupo de Telegram conectado recibiría los avisos del negocio para siempre.
+      'settings/telegram(?:/|$)',
     ].join('|') +
     ')',
 );

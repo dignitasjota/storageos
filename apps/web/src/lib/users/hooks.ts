@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiFetch } from '../auth/api';
+import { resyncCurrentStaffPush } from '../push/staff-device';
 
 import type {
   EmailChangeStatusDto,
@@ -91,6 +92,9 @@ export function useChangePassword() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['me', 'sessions'] });
       void qc.invalidateQueries({ queryKey: ['me', 'email-change'] });
+      // También desconecta Telegram y los móviles: este navegador vuelve solo.
+      void qc.invalidateQueries({ queryKey: ['me', 'telegram'] });
+      void resyncCurrentStaffPush().catch(() => undefined);
     },
   });
 }
@@ -117,7 +121,11 @@ export function useRevokeOtherSessions() {
   return useMutation({
     mutationFn: () =>
       apiFetch<{ revoked: number }>('/me/sessions/revoke-others', { method: 'POST' }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: mySessionsKey }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: mySessionsKey });
+      void qc.invalidateQueries({ queryKey: ['me', 'telegram'] });
+      void resyncCurrentStaffPush().catch(() => undefined);
+    },
   });
 }
 

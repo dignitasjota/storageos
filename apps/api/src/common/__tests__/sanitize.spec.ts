@@ -83,3 +83,16 @@ describe('serializeRequestForLog', () => {
     });
   });
 });
+
+describe('secretos de Telegram', () => {
+  it('tapa el token del bot en la dirección de las llamadas salientes', () => {
+    const url = sanitizeUrl('https://api.telegram.org/bot123456789:AAbb-cc_dd/sendMessage');
+    expect(url).toBe(`https://api.telegram.org/bot${REDACTED}/sendMessage`);
+  });
+
+  it('tapa el secreto del webhook', () => {
+    expect(sanitizeHeaders({ 'x-telegram-bot-api-secret-token': 's3cr3t' })).toEqual({
+      'x-telegram-bot-api-secret-token': REDACTED,
+    });
+  });
+});

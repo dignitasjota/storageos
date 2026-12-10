@@ -373,7 +373,7 @@ const envSchemaBase = z.object({
   // `npx web-push generate-vapid-keys`.
   VAPID_PUBLIC_KEY: z.string().optional(),
   VAPID_PRIVATE_KEY: z.string().optional(),
-  VAPID_SUBJECT: z.string().default('mailto:admin@storageos.local'),
+  VAPID_SUBJECT: z.string().default('mailto:info@trasteros.pro'),
 
   // --- Logger ---
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),

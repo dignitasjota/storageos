@@ -4571,6 +4571,7 @@ export class InvoicesService {
           title: 'Disputa ganada sin aplicar',
           body: `La pasarela ha devuelto ${formatEur(p.amount)} de una disputa ganada, pero el cobro no puede volver a contar en la factura: ${reason.slice(0, 300)} Si el inquilino ya la pagó de otra forma, devuélvele la diferencia.`,
           link: `/invoices/${p.invoiceId}`,
+          invoiceId: p.invoiceId,
         } satisfies StaffNoticePayload)
         .catch(() => undefined);
     }
@@ -4600,6 +4601,7 @@ export class InvoicesService {
           title: 'Falta la rectificativa de un reembolso',
           body: `Se devolvieron ${p.amount.toFixed(2)} € de una factura pero no se pudo emitir su rectificativa de abono: ${reason.slice(0, 300)}. Revísala en la factura.`,
           link: `/invoices/${p.invoiceId}`,
+          invoiceId: p.invoiceId,
         } satisfies StaffNoticePayload)
         .catch(() => undefined);
     }

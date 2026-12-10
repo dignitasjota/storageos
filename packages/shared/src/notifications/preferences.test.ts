@@ -41,6 +41,14 @@ describe('preferencias de avisos del equipo', () => {
     expect(wantsNotice(raw, 'push', 'invoice.paid', [])).toBe(false);
   });
 
+  it('un rol a medida sin el permiso no recibe lo que no puede abrir', () => {
+    expect(wantsNotice({}, 'push', 'collections.case_opened', ['collections:read'])).toBe(true);
+    expect(wantsNotice({}, 'push', 'collections.case_opened', [])).toBe(false);
+    expect(wantsNotice({}, 'telegram', 'whatsapp.message', ['customers:read'])).toBe(false);
+    // Lo que te asignan te llega siempre.
+    expect(wantsNotice({}, 'push', 'task.assigned', [])).toBe(true);
+  });
+
   it('lo que no tiene grupo llega siempre', () => {
     expect(noticeGroupOf('today.daily_summary')).toBeNull();
     expect(wantsNotice({}, 'push', 'today.daily_summary', [])).toBe(true);

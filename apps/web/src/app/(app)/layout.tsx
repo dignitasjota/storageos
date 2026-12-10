@@ -16,6 +16,7 @@ import { TrialBanner } from '@/components/layout/trial-banner';
 import { VerifactuAlertBanner } from '@/components/layout/verifactu-alert-banner';
 import { StaffNoTrack } from '@/components/marketing/staff-no-track';
 import { RealtimeListener } from '@/components/messages/realtime-listener';
+import { StaffPushSync } from '@/components/push/staff-push-sync';
 import { PanelAppHead } from '@/components/pwa/panel-app-head';
 import { PwaRegister } from '@/components/pwa/pwa-register';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
@@ -47,6 +48,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           <ConfirmProvider>
             <PanelAppHead />
             <RealtimeListener />
+            <StaffPushSync />
             <AppLockGate>
               <SidebarProvider>
                 <AppSidebar />

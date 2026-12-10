@@ -6,12 +6,17 @@ import { ConfigService } from '@nestjs/config';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
+import { noticeTelegramDisconnected } from './telegram-disconnected';
 import { TelegramClient } from './telegram.client';
 
 import type { Env } from '../../config/env.schema';
 import type { AdminTelegramSettingsDto } from '@storageos/shared';
 
 const AAD = 'platform-telegram-bot';
+/** El webhook es público: el secreto no se lee de la base en cada petición. */
+const SECRET_CACHE_MS = 30_000;
+const REJECTED_MESSAGE =
+  'Telegram rechaza el token del bot (se ha revocado o cambiado): vuelve a pegarlo. Mientras tanto no sale ningún aviso.';
 
 export interface ActiveBot {
   token: string;
@@ -22,6 +27,7 @@ export interface ActiveBot {
 @Injectable()
 export class TelegramBotService {
   private readonly webhookUrl: string;
+  private cachedSecret: { value: string | null; until: number } | null = null;
 
   constructor(
     private readonly admin: PrismaAdminService,
@@ -54,6 +60,7 @@ export class TelegramBotService {
 
   /** Comprueba el token con Telegram y registra el webhook; vacío = quitar. */
   async save(botToken: string): Promise<AdminTelegramSettingsDto> {
+    this.cachedSecret = null;
     const row =
       (await this.admin.platformTelegramSettings.findFirst()) ??
       (await this.admin.platformTelegramSettings.create({ data: {} }));
@@ -80,6 +87,7 @@ export class TelegramBotService {
         message: 'Telegram no reconoce ese token. Cópialo de nuevo desde @BotFather.',
       });
     }
+    const previous = await this.active();
     const secret = randomBytes(32).toString('base64url');
     let webhookError: string | null = null;
     try {
@@ -96,15 +104,59 @@ export class TelegramBotService {
         webhookError,
       },
     });
+    this.cachedSecret = null;
+    // Otro bot: los chats conectados no lo han iniciado y no les llegaría nada.
+    if (previous && previous.username !== username) {
+      await this.client.deleteWebhook(previous.token).catch(() => undefined);
+      const chats = await this.admin.telegramChat.findMany({
+        select: { id: true, tenantId: true, userId: true },
+      });
+      await this.admin.telegramChat.deleteMany({ where: { id: { in: chats.map((c) => c.id) } } });
+      await noticeTelegramDisconnected(this.admin, chats, 'bot_changed');
+    }
     return this.settings();
   }
 
   /** ¿La petición del webhook trae el secreto que le dimos a Telegram? */
   async isWebhookSecret(received: string | undefined): Promise<boolean> {
-    const row = await this.admin.platformTelegramSettings.findFirst();
-    if (!row?.webhookSecret || !received) return false;
+    if (!received) return false;
+    if (!this.cachedSecret || this.cachedSecret.until < Date.now()) {
+      const row = await this.admin.platformTelegramSettings.findFirst();
+      this.cachedSecret = {
+        value: row?.webhookSecret ?? null,
+        until: Date.now() + SECRET_CACHE_MS,
+      };
+    }
+    if (!this.cachedSecret.value) return false;
     const a = Buffer.from(received);
-    const b = Buffer.from(row.webhookSecret);
-    return a.length === b.length && timingSafeEqual(a, b);
+    const b = Buffer.from(this.cachedSecret.value);
+    if (a.length === b.length && timingSafeEqual(a, b)) return true;
+    // Puede haber cambiado en otra réplica: la próxima vez se vuelve a leer,
+    // como mucho una vez cada pocos segundos.
+    this.cachedSecret.until = Math.min(this.cachedSecret.until, Date.now() + 5_000);
+    return false;
+  }
+
+  /** Telegram ya no admite el token: se dice en el panel y se avisa (una vez al día). */
+  async reportRejected(): Promise<void> {
+    await this.admin.platformTelegramSettings.updateMany({
+      data: { webhookError: REJECTED_MESSAGE },
+    });
+    const told = await this.admin.superAdminNotification.findFirst({
+      where: {
+        type: 'telegram.bot_rejected',
+        createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+      },
+      select: { id: true },
+    });
+    if (told) return;
+    await this.admin.superAdminNotification.create({
+      data: {
+        type: 'telegram.bot_rejected',
+        title: 'Telegram rechaza el bot',
+        body: REJECTED_MESSAGE,
+        link: '/admin/telegram',
+      },
+    });
   }
 }
