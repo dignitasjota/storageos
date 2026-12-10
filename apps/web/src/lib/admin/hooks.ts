@@ -2352,9 +2352,11 @@ export function useTestEmailStatus(logId: string | null, polling: boolean) {
 }
 
 export function useRunPlatformAlerts() {
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: () =>
       adminApiFetch<PlatformAlertRunResultDto>('/admin/platform-alerts/run', { method: 'POST' }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['admin', 'platform-alerts', 'log'] }),
   });
 }
 
@@ -2366,9 +2368,11 @@ export function useRunTenantLifecycleEmails() {
 }
 
 export function useRunWeeklyDigest() {
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: () =>
       adminApiFetch<AdminWeeklyDigestResultDto>('/admin/weekly-digest/run', { method: 'POST' }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['admin', 'platform-alerts', 'log'] }),
   });
 }
 
@@ -3355,9 +3359,11 @@ export function useUpdateChatAlertSettings() {
 }
 
 export function useChatAlertAction(action: 'test' | 'daily/run') {
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: () =>
       adminApiFetch<ChatAlertSendResultDto>(`/admin/chat-alerts/${action}`, { method: 'POST' }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['admin', 'platform-alerts', 'log'] }),
   });
 }
 

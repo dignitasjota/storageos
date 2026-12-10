@@ -39,7 +39,7 @@ export class PlatformAlertsController {
   }
 
   @RequireSuperadmin()
-  @AdminAudit('admin.platform_alerts.settings_updated')
+  @AdminAudit('admin.platform_alerts.settings_updated', undefined, { values: true })
   @Put()
   @HttpCode(HttpStatus.OK)
   async update(@Body() input: UpdatePlatformAlertSettingsDto): Promise<PlatformAlertSettingsDto> {
@@ -47,6 +47,7 @@ export class PlatformAlertsController {
   }
 
   @RequireSuperadmin()
+  @AdminAudit('admin.platform_alerts.sent_manually', undefined, { result: true })
   @Post('run')
   @HttpCode(HttpStatus.OK)
   async run(): Promise<PlatformAlertRunResultDto> {

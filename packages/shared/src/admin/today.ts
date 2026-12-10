@@ -93,13 +93,220 @@ export function isTicketUrgent(t: { priority: string; dueInHours: number }): boo
   return t.priority === 'urgent' || t.dueInHours < TICKET_URGENT_HOURS;
 }
 
+/** Un apartado de «Hoy» con cosas urgentes: cuántas y cómo se llaman. */
+export interface AdminTodayUrgentLine {
+  key: keyof AdminTodayUrgencySource;
+  area: 'business' | 'ops';
+  count: number;
+  singular: string;
+  plural: string;
+}
+
+/**
+ * Lo urgente de «Hoy», apartado por apartado. Es la única fuente: de aquí salen
+ * el número de la cabecera, el de las pestañas y las líneas del aviso por chat,
+ * así que no pueden decir cosas distintas. Lo que tiene días por delante va a
+ * «Esta semana» y no es urgente; un lead ya asignado tampoco, salvo en «Lo mío»
+ * de quien lo tiene (`mine`). De los tickets abiertos, los de prioridad urgente
+ * y los que vencen en menos de 2 h o ya están fuera de plazo.
+ */
+export function adminTodayUrgentBreakdown(
+  d: AdminTodayUrgencySource,
+  options: { mine?: boolean } = {},
+): AdminTodayUrgentLine[] {
+  const line = (
+    area: 'business' | 'ops',
+    key: keyof AdminTodayUrgencySource,
+    count: number,
+    singular: string,
+    plural: string,
+  ): AdminTodayUrgentLine => ({ area, key, count, singular, plural });
+  const jobs = pluralEs(d.failedJobs, 'job fallido', 'jobs fallidos');
+  const all = [
+    line(
+      'business',
+      'pendingApprovals',
+      d.pendingApprovals.length,
+      'solicitud de soporte por aprobar',
+      'solicitudes de soporte por aprobar',
+    ),
+    line(
+      'business',
+      'openTickets',
+      d.openTickets.filter(isTicketUrgent).length,
+      'ticket urgente sin responder',
+      'tickets urgentes sin responder',
+    ),
+    line(
+      'business',
+      'newLeads',
+      d.newLeads.filter((l) => !l.assignedToId).length,
+      'lead nuevo sin asignar',
+      'leads nuevos sin asignar',
+    ),
+    line(
+      'business',
+      'assignedLeads',
+      options.mine ? d.assignedLeads.length : 0,
+      'lead tuyo sin atender',
+      'leads tuyos sin atender',
+    ),
+    line(
+      'business',
+      'leadFollowupsDue',
+      d.leadFollowupsDue.length,
+      'seguimiento de leads para hoy',
+      'seguimientos de leads para hoy',
+    ),
+    line(
+      'business',
+      'staleLeads',
+      d.staleLeads.filter((l) => l.highValue).length,
+      'lead de alto valor parado',
+      'leads de alto valor parados',
+    ),
+    line(
+      'business',
+      'pastDue',
+      d.pastDue.length,
+      'tenant con pago pendiente',
+      'tenants con pago pendiente',
+    ),
+    line(
+      'business',
+      'paymentFailures',
+      d.paymentFailures.length,
+      'cobro de la suscripción rechazado',
+      'cobros de la suscripción rechazados',
+    ),
+    line(
+      'business',
+      'redsysUnanswered',
+      d.redsysUnanswered.length,
+      'cobro con tarjeta sin respuesta del banco',
+      'cobros con tarjeta sin respuesta del banco',
+    ),
+    line(
+      'business',
+      'sepaRemittances',
+      d.sepaRemittances.filter((r) => r.state !== 'waiting').length,
+      'remesa SEPA sin confirmar',
+      'remesas SEPA sin confirmar',
+    ),
+    line(
+      'business',
+      'addonCharges',
+      d.addonCharges.length,
+      'cobro de extras por registrar',
+      'cobros de extras por registrar',
+    ),
+    line(
+      'business',
+      'manualRenewalsDue',
+      d.manualRenewalsDue.filter((r) => r.daysLeft <= 1).length,
+      'renovación manual por vencer',
+      'renovaciones manuales por vencer',
+    ),
+    line(
+      'business',
+      'expiringOverrides',
+      d.expiringOverrides.filter((o) => o.daysLeft <= 1).length,
+      'cortesía o prueba gratis que caduca',
+      'cortesías o pruebas gratis que caducan',
+    ),
+    line(
+      'business',
+      'followupsDue',
+      d.followupsDue.length,
+      'seguimiento para hoy',
+      'seguimientos para hoy',
+    ),
+    line(
+      'business',
+      'domainsReady',
+      d.domainsReady.length,
+      'dominio propio por activar',
+      'dominios propios por activar',
+    ),
+    line(
+      'business',
+      'rgpdOverdue',
+      d.rgpdOverdue.length,
+      'tenant con solicitudes RGPD fuera de plazo',
+      'tenants con solicitudes RGPD fuera de plazo',
+    ),
+    line(
+      'ops',
+      'aeatIssues',
+      d.aeatIssues.length,
+      'tenant con problemas en Veri*Factu',
+      'tenants con problemas en Veri*Factu',
+    ),
+    line(
+      'ops',
+      'certificatesExpiring',
+      d.certificatesExpiring.filter((c) => c.daysLeft <= 15).length,
+      'certificado de la AEAT que caduca',
+      'certificados de la AEAT que caducan',
+    ),
+    line(
+      'ops',
+      'holdedReview',
+      d.holdedReview.length,
+      'tenant con envíos de Holded por revisar',
+      'tenants con envíos de Holded por revisar',
+    ),
+    line(
+      'ops',
+      'devicesOffline',
+      d.devicesOffline.length,
+      'tenant con dispositivos de acceso sin conexión',
+      'tenants con dispositivos de acceso sin conexión',
+    ),
+    line(
+      'ops',
+      'overdueCrons',
+      d.overdueCrons.length,
+      'tarea programada atrasada',
+      'tareas programadas atrasadas',
+    ),
+    line(
+      'ops',
+      'failedWebhooks',
+      d.failedWebhooks.length,
+      'tenant con webhooks fallidos',
+      'tenants con webhooks fallidos',
+    ),
+    // Las colas cuentan como una sola cosa, con cuántos jobs son.
+    line(
+      'ops',
+      'failedJobs',
+      d.failedJobs > 0 ? 1 : 0,
+      `aviso de las colas: ${jobs}`,
+      `avisos de las colas: ${jobs}`,
+    ),
+    line(
+      'ops',
+      'subdomainsPending',
+      d.subdomainsPending.length,
+      'subdominio por crear',
+      'subdominios por crear',
+    ),
+    line(
+      'ops',
+      'emailHealth',
+      d.emailHealth.length,
+      'problema en la entrega de los correos',
+      'problemas en la entrega de los correos',
+    ),
+  ];
+  return all.filter((l) => l.count > 0);
+}
+
 /**
  * Urgentes de «Hoy» por pestaña. La misma cuenta en el servidor (cabecera y
  * contador del menú) y en la web (pestañas), para que siempre cuadren:
- * `business + ops = total`. Lo que tiene días por delante va a «Esta semana» y
- * no es urgente; un lead ya asignado tampoco, salvo en «Lo mío» de quien lo
- * tiene (`mine`). De los tickets abiertos, los de prioridad urgente y los que
- * vencen en menos de 2 h o ya están fuera de plazo.
+ * `business + ops = total`.
  */
 export function adminTodayUrgentCounts(
   d: AdminTodayUrgencySource,
@@ -109,33 +316,11 @@ export function adminTodayUrgentCounts(
   ops: number;
   total: number;
 } {
-  const business =
-    d.pendingApprovals.length +
-    d.addonCharges.length +
-    d.pastDue.length +
-    d.manualRenewalsDue.filter((r) => r.daysLeft <= 1).length +
-    d.followupsDue.length +
-    d.openTickets.filter(isTicketUrgent).length +
-    d.expiringOverrides.filter((o) => o.daysLeft <= 1).length +
-    d.newLeads.filter((l) => !l.assignedToId).length +
-    (options.mine ? d.assignedLeads.length : 0) +
-    d.paymentFailures.length +
-    d.redsysUnanswered.length +
-    d.sepaRemittances.filter((r) => r.state !== 'waiting').length +
-    d.leadFollowupsDue.length +
-    d.staleLeads.filter((l) => l.highValue).length +
-    d.domainsReady.length +
-    d.rgpdOverdue.length;
-  const ops =
-    d.aeatIssues.length +
-    d.certificatesExpiring.filter((c) => c.daysLeft <= 15).length +
-    d.holdedReview.length +
-    d.devicesOffline.length +
-    d.overdueCrons.length +
-    d.failedWebhooks.length +
-    (d.failedJobs > 0 ? 1 : 0) +
-    d.subdomainsPending.length +
-    d.emailHealth.length;
+  const lines = adminTodayUrgentBreakdown(d, options);
+  const sum = (area: 'business' | 'ops') =>
+    lines.filter((l) => l.area === area).reduce((n, l) => n + l.count, 0);
+  const business = sum('business');
+  const ops = sum('ops');
   return { business, ops, total: business + ops };
 }
 

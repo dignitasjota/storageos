@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   isTicketUrgent,
   adminTodaySectionLabel,
+  adminTodayUrgentBreakdown,
   adminTodayUrgentCounts,
   adminTodayVisitSummary,
   pluralEs,
@@ -168,5 +169,24 @@ describe('resumen desde la última visita', () => {
     );
     expect(recent.show).toBe(false);
     expect(adminTodayVisitSummary(null, [item('a')], new Set(), now).show).toBe(false);
+  });
+});
+
+describe('líneas del aviso diario', () => {
+  it('suman exactamente lo urgente y no listan lo que no lo es', () => {
+    const d = {
+      ...empty,
+      // Una remesa sin confirmar es urgente; un lead ya asignado, no.
+      sepaRemittances: [{ state: 'unconfirmed' }, { state: 'waiting' }],
+      newLeads: [lead('x')],
+      failedJobs: 4,
+    } as unknown as AdminTodayUrgencySource;
+    const lines = adminTodayUrgentBreakdown(d);
+    expect(lines.map((l) => [l.key, l.count])).toEqual([
+      ['sepaRemittances', 1],
+      ['failedJobs', 1],
+    ]);
+    expect(lines[1]!.singular).toBe('aviso de las colas: 4 jobs fallidos');
+    expect(lines.reduce((n, l) => n + l.count, 0)).toBe(adminTodayUrgentCounts(d).total);
   });
 });

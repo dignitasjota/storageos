@@ -28,13 +28,15 @@ export class ChatAlertsController {
   }
 
   @RequireSuperadmin()
-  @AdminAudit('admin.chat_alerts.settings_updated')
+  // El resultado no lleva el token ni el webhook: dice cómo ha quedado.
+  @AdminAudit('admin.chat_alerts.settings_updated', undefined, { result: true })
   @Put()
   update(@Body() input: UpdateChatAlertSettingsDto): Promise<ChatAlertSettingsDto> {
     return this.chat.updateSettings(input);
   }
 
   @RequireSuperadmin()
+  @AdminAudit('admin.chat_alerts.test_sent', undefined, { result: true })
   @Post('test')
   @HttpCode(HttpStatus.OK)
   test(): Promise<ChatAlertSendResultDto> {
@@ -43,6 +45,7 @@ export class ChatAlertsController {
 
   /** Manda ya lo urgente del «Hoy» (aunque el aviso diario esté apagado). */
   @RequireSuperadmin()
+  @AdminAudit('admin.chat_alerts.daily_sent_manually', undefined, { result: true })
   @Post('daily/run')
   @HttpCode(HttpStatus.OK)
   runDaily(): Promise<ChatAlertSendResultDto> {
