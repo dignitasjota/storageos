@@ -1,5 +1,10 @@
-import { codeHelpTopicDtos, HELP_TOPICS, type HelpTopicDto } from '@storageos/shared';
-import { useQuery } from '@tanstack/react-query';
+import {
+  codeHelpTopicDtos,
+  HELP_TOPICS,
+  type HelpTopicDto,
+  type ReportHelpMissInput,
+} from '@storageos/shared';
+import { useMutation, useQuery } from '@tanstack/react-query';
 
 import { apiFetch } from '../auth/api';
 
@@ -42,4 +47,17 @@ export function useHelpTopics(): UseHelpTopics {
     loadedIds: data ? new Set(data.map((t) => t.id)) : null,
     refetch: () => void query.refetch(),
   };
+}
+
+/**
+ * Avisa de lo que no se ha encontrado (búsqueda sin resultado, pantalla sin
+ * guía) para que el equipo de TrasterOS sepa qué guía escribir. Nunca falla
+ * hacia el usuario.
+ */
+export function useReportHelpMiss() {
+  return useMutation({
+    mutationFn: (input: ReportHelpMissInput) =>
+      apiFetch<void>('/help-topics/misses', { method: 'POST', json: input }),
+    onError: () => undefined,
+  });
 }

@@ -7,6 +7,7 @@ import { SuperAdminAuditService } from '../admin/super-admin-audit.service';
 import { AuthModule } from '../auth/auth.module';
 import { BillingModule } from '../billing/billing.module';
 import { CustomerMessagesModule } from '../customer-messages/customer-messages.module';
+import { HelpTopicsModule } from '../help-topics/help-topics.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { OperationsModule } from '../operations/operations.module';
 
@@ -37,6 +38,7 @@ import type { Env } from '../../config/env.schema';
     BillingModule,
     CustomerMessagesModule,
     NotificationsModule,
+    HelpTopicsModule,
     JwtModule.register({}),
   ],
   controllers: [AiController, AiAdminController],

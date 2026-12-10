@@ -16,7 +16,12 @@ import { guideForPath, helpHrefForPath } from '@/lib/help/route-guides';
 export function HelpButton() {
   const pathname = usePathname();
   const { loadedIds } = useHelpTopics();
-  const href = helpHrefForPath(pathname, loadedIds ?? undefined);
+  const guided = helpHrefForPath(pathname, loadedIds ?? undefined);
+  // Sin guía para esta pantalla: «Cómo funciona» con la ruta, para buscar o pedirla.
+  const href =
+    guided === '/help' && !guideForPath(pathname)
+      ? `/help?from=${encodeURIComponent(pathname)}`
+      : guided;
   const label =
     guideForPath(pathname) && href.includes('#')
       ? '¿Cómo funciona esto? Ver la guía de esta pantalla'

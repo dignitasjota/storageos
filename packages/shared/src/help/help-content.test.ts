@@ -14,6 +14,9 @@ const REPO = fileURLToPath(new URL('../../../../', import.meta.url));
 const APP_DIR = join(REPO, 'apps/web/src/app/(app)');
 const ids = new Set(HELP_TOPICS.map((t) => t.id));
 
+/** Guías sin pantalla propia que se encuentran solo con el buscador de «Cómo funciona». */
+const HELP_REACHED_BY_SEARCH = new Set<string>([]);
+
 /** Rutas de las páginas de `(app)`: `[id]` queda como parámetro. */
 function appRoutes(): string[] {
   const out: string[] = [];
@@ -116,5 +119,58 @@ describe('guías y enlaces', () => {
     expect(helpHrefForPath('/dashboard')).toBe('/help');
     expect(helpHrefForPath('/contracts', new Set(['bajas']))).toBe('/help');
     expect(helpHrefForPath('/contracts', new Set(['alquilar']))).toBe('/help#alquilar');
+  });
+});
+
+describe.skipIf(!existsSync(join(REPO, 'apps/web/src/lib/navigation/route-access.ts')))(
+  'guías frente a las reglas de acceso del panel',
+  () => {
+    const src = readFileSync(join(REPO, 'apps/web/src/lib/navigation/route-access.ts'), 'utf8');
+    const rules = [...src.matchAll(/prefix:\s*'([^']+)'([^}]*)\}/g)].map((m) => ({
+      prefix: m[1]!,
+      feature: /feature:\s*'([^']+)'/.exec(m[2]!)?.[1],
+    }));
+
+    it('se han leído las reglas de acceso', () => {
+      expect(rules.length).toBeGreaterThan(50);
+    });
+
+    it('toda regla de acceso apunta a una pantalla real del panel', () => {
+      for (const r of rules) {
+        const known = PANEL_ROUTES.some((p) => p === r.prefix || p.startsWith(`${r.prefix}/`));
+        expect(known, r.prefix).toBe(true);
+      }
+    });
+
+    it('la función de una guía coincide con la de sus pantallas', () => {
+      for (const t of HELP_TOPICS) {
+        const mapped = rules.filter((r) => guideForPath(r.prefix) === t.id);
+        if (mapped.length === 0) continue;
+        // Una pantalla con función obliga a que la guía no diga otra.
+        for (const r of mapped) {
+          if (r.feature && t.feature) expect(t.feature, `${t.id} ← ${r.prefix}`).toBe(r.feature);
+        }
+        // Si todas sus pantallas piden la misma función, la guía la declara.
+        const features = new Set(mapped.map((r) => r.feature));
+        if (features.size === 1 && [...features][0]) {
+          expect(t.feature, `${t.id} debería declarar ${[...features][0]}`).toBe([...features][0]);
+        }
+      }
+    });
+  },
+);
+
+describe('guías sin huérfanas', () => {
+  it('toda guía se llega desde una pantalla, un enlace del código o otra guía', () => {
+    const fromRoutes = new Set(ROUTE_GUIDES.map((r) => r.guide));
+    const fromTopics = new Set<string>();
+    for (const t of HELP_TOPICS) {
+      const text = [...t.steps, ...t.links.map((l) => l.href), t.summary].join('\n');
+      for (const m of text.matchAll(/\/help#([a-z0-9-]+)/g)) fromTopics.add(m[1]!);
+    }
+    const orphans = HELP_TOPICS.filter(
+      (t) => !fromRoutes.has(t.id) && !fromTopics.has(t.id) && !HELP_REACHED_BY_SEARCH.has(t.id),
+    ).map((t) => t.id);
+    expect(orphans).toEqual([]);
   });
 });

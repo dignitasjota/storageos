@@ -124,6 +124,7 @@ import { PlatformEmailTemplatesService } from './platform-email-templates.servic
 import { PlatformLegalNoticeService } from './platform-legal-notice.service';
 import { PlatformMessagesTenantController } from './platform-messages-tenant.controller';
 import { PlatformNpsAdminController, PlatformNpsPublicController } from './platform-nps.controller';
+import { PlatformNpsCron } from './platform-nps.cron';
 import { PlatformNpsService } from './platform-nps.service';
 import { PlatformSecurityController } from './platform-security.controller';
 import { PlatformSecurityService } from './platform-security.service';
@@ -390,6 +391,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     PlatformAnnouncementsService,
     PlatformEmailTemplatesService,
     PlatformNpsService,
+    PlatformNpsCron,
   ],
   exports: [
     SuperAdminService,

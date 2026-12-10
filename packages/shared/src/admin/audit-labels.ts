@@ -140,6 +140,8 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.broadcast_resent': { label: 'Anuncio reenviado' },
     'admin.nps.created': { label: 'Encuesta NPS creada' },
     'admin.nps.sent': { label: 'Encuesta NPS enviada' },
+    'admin.nps.settings_changed': { label: 'Ajustes de encuesta NPS cambiados' },
+    'admin.nps.followup_created': { label: 'Seguimiento creado desde una nota NPS baja' },
     'admin.nps.closed': { label: 'Encuesta NPS cerrada' },
     'admin.nps.deleted': { label: 'Encuesta NPS borrada', tone: 'destructive' },
     'admin.platform.banner_created': { label: 'Banner creado' },

@@ -3,7 +3,8 @@ import type { TenantFeature } from '../features';
 /** Grupos de «Cómo funciona», en el orden en que se enseñan. */
 export const HELP_TOPIC_GROUPS = [
   'Día a día',
-  'Cobros y facturas',
+  'Cobros',
+  'Facturas y fiscalidad',
   'Clientes y ventas',
   'Tu negocio',
 ] as const;
@@ -44,6 +45,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     links: [
       { label: 'Nuevo contrato', href: '/contracts/new' },
       { label: 'Reservas', href: '/reservations' },
+      { label: 'El inquilino y su área de clientes', href: '/help#area-clientes' },
     ],
     keywords: 'contrato reserva firma inquilino alta',
   },
@@ -61,6 +63,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     links: [
       { label: 'Contratos', href: '/contracts' },
       { label: 'Plantilla de contrato', href: '/settings/contract-template' },
+      { label: 'Desistimiento de 14 días', href: '/help#desistimiento' },
     ],
     keywords: 'baja fianza devolver fin de contrato preaviso final de mes salida',
   },
@@ -141,7 +144,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   },
   {
     id: 'cobrar',
-    group: 'Cobros y facturas',
+    group: 'Cobros',
     title: 'Cobrar cada mes',
     summary: 'Cómo salen las facturas y cómo se cobran.',
     steps: [
@@ -159,7 +162,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   },
   {
     id: 'impagos',
-    group: 'Cobros y facturas',
+    group: 'Cobros',
     title: 'Si alguien no paga',
     summary: 'Recordatorios, recargos y planes de pago.',
     steps: [
@@ -178,7 +181,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   },
   {
     id: 'caja',
-    group: 'Cobros y facturas',
+    group: 'Cobros',
     title: 'Cierre de caja',
     summary: 'Cuadrar lo cobrado en el local cada día.',
     steps: [
@@ -191,7 +194,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   },
   {
     id: 'domiciliacion',
-    group: 'Cobros y facturas',
+    group: 'Cobros',
     title: 'Domiciliación y banco',
     summary: 'Remesas SEPA y conciliación del extracto.',
     steps: [
@@ -209,7 +212,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   },
   {
     id: 'fiscal',
-    group: 'Cobros y facturas',
+    group: 'Facturas y fiscalidad',
     title: 'Impuestos y gestoría',
     summary: 'Veri*Factu, libro de IVA y lo que necesita tu asesoría.',
     steps: [
@@ -226,7 +229,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   },
   {
     id: 'verifactu',
-    group: 'Cobros y facturas',
+    group: 'Facturas y fiscalidad',
     title: 'Veri*Factu paso a paso',
     summary: 'Enviar tus facturas a la AEAT.',
     steps: [
@@ -482,6 +485,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       { label: 'Trasteros', href: '/units' },
       { label: 'Etiquetas de las puertas', href: '/units/labels' },
       { label: 'Locales borrados', href: '/facilities/deleted' },
+      { label: 'Alquilar viviendas', href: '/help#viviendas' },
     ],
     keywords: 'crear trastero local plano planta tipo tamaño estado etiqueta masivo alta',
   },
@@ -600,7 +604,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   },
   {
     id: 'facturas',
-    group: 'Cobros y facturas',
+    group: 'Facturas y fiscalidad',
     title: 'Facturas a mano, rectificar y anular',
     summary: 'Crear una factura suelta y corregirla cuando hace falta.',
     steps: [
@@ -621,7 +625,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   },
   {
     id: 'expedientes',
-    group: 'Cobros y facturas',
+    group: 'Cobros',
     title: 'Expedientes de impago y recibos devueltos',
     summary: 'Cuando la deuda se alarga o el banco devuelve un recibo.',
     steps: [
@@ -643,7 +647,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   },
   {
     id: 'subidas',
-    group: 'Cobros y facturas',
+    group: 'Cobros',
     title: 'Subir la cuota a los inquilinos actuales',
     summary: 'Revisar las cuotas con preaviso, sin sorpresas.',
     steps: [
@@ -663,7 +667,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   },
   {
     id: 'facturacion-ajustes',
-    group: 'Cobros y facturas',
+    group: 'Facturas y fiscalidad',
     title: 'Cómo se emiten tus facturas',
     summary: 'Datos fiscales, series y qué se hace solo.',
     steps: [
@@ -683,7 +687,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   },
   {
     id: 'saldos-historico',
-    group: 'Cobros y facturas',
+    group: 'Facturas y fiscalidad',
     title: 'Saldos e histórico del programa anterior',
     summary: 'Lo que debían tus inquilinos y lo que se les facturó antes de TrasterOS.',
     steps: [
@@ -702,7 +706,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   },
   {
     id: 'suscripcion',
-    group: 'Cobros y facturas',
+    group: 'Cobros',
     title: 'Tu suscripción a TrasterOS',
     summary: 'Tu plan, tus extras y cómo pagas.',
     steps: [
