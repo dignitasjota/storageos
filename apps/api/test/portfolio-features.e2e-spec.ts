@@ -360,8 +360,13 @@ describe('Cartera: mejoras de subidas y renovaciones (e2e)', () => {
       })
       .expect(201);
     const renewed = await http().get(`/contracts/${c.id}`).set(auth).expect(200);
-    const expectedEnd = new Date(`${soon}T00:00:00Z`);
-    expectedEnd.setUTCMonth(expectedEnd.getUTCMonth() + 6);
+    // Como el API: si el mes de destino es más corto, se queda en su último día
+    // (31 de diciembre + 6 meses = 30 de junio, no 1 de julio).
+    const end = new Date(`${soon}T00:00:00Z`);
+    const y = end.getUTCFullYear();
+    const m = end.getUTCMonth() + 6;
+    const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    const expectedEnd = new Date(Date.UTC(y, m, Math.min(end.getUTCDate(), lastDay)));
     expect(renewed.body.endDate.slice(0, 10)).toBe(ymd(expectedEnd));
     expect(renewed.body.scheduledPrice).toMatchObject({ amount: 55 });
     const annexes = await http().get(`/contracts/${c.id}/annexes`).set(auth).expect(200);
