@@ -4,23 +4,38 @@ import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import {
   parseDailySummaryPrefs,
+  Permissions,
   permissionsForRole,
+  resolveNoticePrefs,
   resolveStaffEmailSettings,
   resolveUserEmailNotices,
 } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
 import { formatEur, todayInTimezone } from '../../common/format';
+import {
+  noticeSilencedByTenant,
+  staffPermissions,
+  STAFF_NOTICE_USER_SELECT,
+} from '../../common/staff-notice-recipient';
+import { tenantHasFeature } from '../../common/tenant-features';
 import { escapeHtml } from '../customer-emails/customer-emails.templates';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PushService } from '../push/push.service';
 import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
+import { TelegramDispatchService } from '../telegram/telegram-dispatch.service';
 
 import { TodayExtrasService } from './today-extras.service';
 import { TodayService } from './today.service';
 
 import type { Env } from '../../config/env.schema';
-import type { DailySummaryPrefs, Permission, TodayDto, TodayExtrasDto } from '@storageos/shared';
+import type {
+  DailySummaryPrefs,
+  NoticeGroup,
+  Permission,
+  TodayDto,
+  TodayExtrasDto,
+} from '@storageos/shared';
 
 /**
  * Si el API estaba parado a la hora elegida (un despliegue), sale en la
@@ -41,9 +56,15 @@ function localHour(timeZone: string, now: Date): number {
   }
 }
 
+/** ¿Se cuenta lo de este grupo de avisos? (el grupo de Telegram elige cuáles). */
+type IncludeGroup = (group: NoticeGroup) => boolean;
+
 /** Líneas del resumen; vacío si no hay nada que contar. */
-export function dailySummaryLines(t: TodayDto): string[] {
+export function dailySummaryLines(t: TodayDto, include: IncludeGroup = () => true): string[] {
   const lines: string[] = [];
+  const add = (group: NoticeGroup, line: string) => {
+    if (include(group)) lines.push(line);
+  };
   const names = (items: { label: string; detail: string | null }[]) =>
     items
       .slice(0, 4)
@@ -51,74 +72,88 @@ export function dailySummaryLines(t: TodayDto): string[] {
       .join(', ');
   const more = (count: number, shown: number) => (count > shown ? ` y ${count - shown} más` : '');
   if (t.moveInsToday.count > 0) {
-    lines.push(
+    add(
+      'bookings',
       `Entradas: ${t.moveInsToday.count} — ${names(t.moveInsToday.items)}${more(t.moveInsToday.count, Math.min(4, t.moveInsToday.items.length))}`,
     );
   }
   if (t.moveOutsToday.count > 0) {
-    lines.push(
+    add(
+      'move_outs',
       `Salidas: ${t.moveOutsToday.count} — ${names(t.moveOutsToday.items)}${more(t.moveOutsToday.count, Math.min(4, t.moveOutsToday.items.length))}`,
     );
   }
   if (t.invoicesDueToday.count > 0) {
-    lines.push(
+    add(
+      'payments',
       `Facturas que vencen hoy: ${t.invoicesDueToday.count} (${formatEur(t.invoicesDueToday.totalDue)})`,
     );
   }
   if (t.invoicesOverdue.count > 0) {
-    lines.push(
+    add(
+      'payments',
       `Facturas vencidas: ${t.invoicesOverdue.count} (${formatEur(t.invoicesOverdue.totalPending)} pendientes)`,
     );
   }
   if (t.signaturesPending.count > 0) {
-    lines.push(`Contratos esperando firma: ${t.signaturesPending.count}`);
+    add('contracts_signed', `Contratos esperando firma: ${t.signaturesPending.count}`);
   }
-  if (t.tasksDue.count > 0) lines.push(`Tareas para hoy o atrasadas: ${t.tasksDue.count}`);
+  if (t.tasksDue.count > 0) add('tasks', `Tareas para hoy o atrasadas: ${t.tasksDue.count}`);
   const followups = t.followupsDue.count + (t.leadFollowupsDue?.count ?? 0);
-  if (followups > 0) lines.push(`Seguimientos para hoy: ${followups}`);
+  if (followups > 0) add('leads', `Seguimientos para hoy: ${followups}`);
   if ((t.unattendedLeads?.count ?? 0) > 0) {
-    lines.push(`Contactos sin atender: ${t.unattendedLeads.count}`);
+    add('leads', `Contactos sin atender: ${t.unattendedLeads.count}`);
   }
-  if (t.unreadMessages > 0) lines.push(`Mensajes de inquilinos sin leer: ${t.unreadMessages}`);
-  if (t.incidentsOpen > 0) lines.push(`Incidencias abiertas: ${t.incidentsOpen}`);
+  if (t.unreadMessages > 0) add('messages', `Mensajes de inquilinos sin leer: ${t.unreadMessages}`);
+  if (t.incidentsOpen > 0) add('tasks', `Incidencias abiertas: ${t.incidentsOpen}`);
   if (t.collectionsDeadlines.count > 0) {
-    lines.push(`Impagos con el plazo vencido: ${t.collectionsDeadlines.count}`);
+    add('collections', `Impagos con el plazo vencido: ${t.collectionsDeadlines.count}`);
   }
   const deposits = t.depositsToSettle.count + t.depositsToCollect.count;
-  if (deposits > 0) lines.push(`Fianzas por cobrar o liquidar: ${deposits}`);
+  if (deposits > 0) add('billing', `Fianzas por cobrar o liquidar: ${deposits}`);
   if (t.depositsToRegister.count > 0) {
-    lines.push(`Fianzas sin depositar: ${t.depositsToRegister.count}`);
+    add('billing', `Fianzas sin depositar: ${t.depositsToRegister.count}`);
   }
   if (t.businessRemindersDue.count > 0) {
-    lines.push(`Vencimientos del negocio: ${t.businessRemindersDue.count}`);
+    add('deadlines', `Vencimientos del negocio: ${t.businessRemindersDue.count}`);
   }
   if ((t.expensesToPay?.count ?? 0) > 0) {
-    lines.push(`Gastos por pagar esta semana: ${t.expensesToPay.count}`);
+    add('billing', `Gastos por pagar esta semana: ${t.expensesToPay.count}`);
   }
   if (t.rgpdRequestsDue.count > 0) {
-    lines.push(`Solicitudes de protección de datos: ${t.rgpdRequestsDue.count}`);
+    add('deadlines', `Solicitudes de protección de datos: ${t.rgpdRequestsDue.count}`);
   }
   if (t.customerDocumentsExpiring.count > 0) {
-    lines.push(`Documentos de inquilinos que caducan: ${t.customerDocumentsExpiring.count}`);
+    add('deadlines', `Documentos de inquilinos que caducan: ${t.customerDocumentsExpiring.count}`);
   }
   if (t.facilityDocumentsExpiring.count > 0) {
-    lines.push(`Documentos de locales que caducan: ${t.facilityDocumentsExpiring.count}`);
+    add('deadlines', `Documentos de locales que caducan: ${t.facilityDocumentsExpiring.count}`);
   }
   return lines;
 }
 
 /** Lo de los apartados que completan «Hoy» y cuentan como asunto del día. */
-export function dailySummaryExtraLines(e: TodayExtrasDto): string[] {
+export function dailySummaryExtraLines(
+  e: TodayExtrasDto,
+  include: IncludeGroup = () => true,
+): string[] {
   const lines: string[] = [];
+  const add = (group: NoticeGroup, line: string) => {
+    if (include(group)) lines.push(line);
+  };
   if (e.chatsWaiting.count > 0)
-    lines.push(`Chats esperando a una persona: ${e.chatsWaiting.count}`);
+    add('messages', `Chats esperando a una persona: ${e.chatsWaiting.count}`);
   if (e.paymentProblems.count > 0) {
-    lines.push(`Cobros rechazados o devueltos hoy: ${e.paymentProblems.count}`);
+    add('payments', `Cobros rechazados o devueltos hoy: ${e.paymentProblems.count}`);
   }
   if (e.draftsAttention.count > 0) {
-    lines.push(`Contratos sin firmar que ya deberían estarlo: ${e.draftsAttention.count}`);
+    add(
+      'contracts_signed',
+      `Contratos sin firmar que ya deberían estarlo: ${e.draftsAttention.count}`,
+    );
   }
-  if (e.plansLate.count > 0) lines.push(`Planes de pago con cuota vencida: ${e.plansLate.count}`);
+  if (e.plansLate.count > 0)
+    add('collections', `Planes de pago con cuota vencida: ${e.plansLate.count}`);
   return lines;
 }
 
@@ -138,6 +173,7 @@ export class DailySummaryService {
     private readonly today: TodayService,
     private readonly extras: TodayExtrasService,
     private readonly push: PushService,
+    private readonly telegram: TelegramDispatchService,
     private readonly config: ConfigService<Env, true>,
     @InjectQueue(QUEUE_EMAIL) private readonly emailQueue: Queue,
   ) {}
@@ -169,6 +205,78 @@ export class DailySummaryService {
       data: { dailySummaryPrefs: prefs },
     });
     return prefs;
+  }
+
+  /**
+   * Respuesta a `/hoy` en Telegram. En un chat personal, lo que ve esa persona
+   * (sus permisos y locales); en el grupo del equipo, solo lo de los avisos que
+   * el grupo tiene activados. Sin «detalles», solo los recuentos.
+   */
+  async todayForChat(chatId: string): Promise<string> {
+    const chats = await this.admin.telegramChat.findMany({
+      where: { chatId },
+      include: {
+        user: { select: { ...STAFF_NOTICE_USER_SELECT, isActive: true } },
+        tenant: {
+          select: {
+            name: true,
+            status: true,
+            deletedAt: true,
+            telegramEnabled: true,
+            telegramDetail: true,
+          },
+        },
+      },
+    });
+    if (chats.length === 0) {
+      return 'Este chat no está conectado. Conéctalo desde TrasterOS: Perfil → Avisos → Telegram.';
+    }
+    const answers: string[] = [];
+    for (const chat of chats) {
+      const { tenant, tenantId } = chat;
+      if (!tenant.telegramEnabled || noticeSilencedByTenant(tenant, 'today.daily_summary'))
+        continue;
+      if (!(await tenantHasFeature(this.admin, tenantId, 'telegram_alerts'))) continue;
+      let userId = chat.userId;
+      let permissions: Permission[] = [...Permissions];
+      let scope: string[] | null = null;
+      let include: IncludeGroup = () => true;
+      if (chat.userId) {
+        if (!chat.user?.isActive) continue;
+        permissions = staffPermissions(chat.user) as Permission[];
+        const own = chat.user.role === 'owner' ? [] : (chat.user.facilities ?? []);
+        scope = own.length > 0 ? own.map((f) => f.facilityId) : null;
+      } else {
+        const prefs = resolveNoticePrefs(chat.prefs, 'telegram');
+        include = (group) => prefs[group];
+        // «Hoy» se calcula como lo ve un propietario y se recorta por grupos.
+        const owner = await this.admin.user.findFirst({
+          where: { tenantId, role: 'owner', isActive: true },
+          select: { id: true },
+        });
+        userId = owner?.id ?? null;
+      }
+      if (!userId || !permissions.includes('contracts:read')) {
+        answers.push(`${tenant.name}\nTu usuario no tiene permiso para ver «Hoy».`);
+        continue;
+      }
+      const options = { facilityScope: scope, userId, permissions };
+      const data = await this.today.getToday(tenantId, options);
+      const extra = await this.extras.extras(tenantId, options);
+      let lines = [...dailySummaryLines(data, include), ...dailySummaryExtraLines(extra, include)];
+      // Sin nombres ni importes: «Entradas: 2», «Facturas vencidas: 3».
+      if (!tenant.telegramDetail) {
+        lines = lines.map((l) => l.replace(/ — .*$/, '').replace(/ \(.*\)$/, ''));
+      }
+      answers.push(
+        [
+          `Hoy en ${tenant.name}`,
+          ...(lines.length > 0 ? lines.map((l) => `• ${l}`) : ['No hay nada pendiente.']),
+        ].join('\n'),
+      );
+    }
+    if (answers.length === 0) return 'Los avisos por Telegram están apagados en tu negocio.';
+    return answers.join('\n\n').slice(0, 3500);
   }
 
   /** Personas en su hora de envío que aún no lo han recibido hoy. */
@@ -246,7 +354,7 @@ export class DailySummaryService {
       const wantsEmail =
         !!onlyUserId ||
         (companyEmail && resolveUserEmailNotices(u.emailNoticePrefs, u.role).daily_summary);
-      if (!wantsEmail && !prefs.push) continue;
+      if (!wantsEmail && !prefs.push && !prefs.telegram) continue;
       try {
         if (slot && !(await this.claimUser(u.id, prefs, slot))) continue;
         const allowed = u.facilities.map((f) => f.facilityId);
@@ -287,6 +395,19 @@ export class DailySummaryService {
             link: '/today',
             userId: u.id,
           });
+        }
+        if (prefs.telegram && !onlyUserId) {
+          await this.telegram.sendNotice(
+            tenantId,
+            {
+              type: 'today.daily_summary',
+              title: subject,
+              body: body.map((l) => `• ${l}`).join('\n'),
+              link: '/today',
+              userId: u.id,
+            },
+            'people',
+          );
         }
         if (!wantsEmail) continue;
         const url = `${base}/today`;

@@ -3,6 +3,7 @@ import {
   NOTICE_CHANNELS,
   NOTICE_GROUP_INFO,
   NOTICE_GROUPS,
+  resolveNoticeDelivery,
   resolveNoticePrefs,
   type MyNoticePrefsDto,
   type UpdateNoticePrefsInput,
@@ -24,6 +25,7 @@ export class NoticePrefsService {
     const push = resolveNoticePrefs(user.notificationPrefs, 'push');
     const telegram = resolveNoticePrefs(user.notificationPrefs, 'telegram');
     return {
+      delivery: resolveNoticeDelivery(user.notificationPrefs),
       groups: NOTICE_GROUPS.filter((g) => {
         const needed = NOTICE_GROUP_INFO[g].permission;
         return !needed || permissions.includes(needed);
@@ -51,8 +53,9 @@ export class NoticePrefsService {
         select: { notificationPrefs: true },
       });
       if (!row) throw new NotFoundException('Usuario no encontrado');
-      const stored = (row.notificationPrefs ?? {}) as Record<string, Record<string, boolean>>;
+      const stored = (row.notificationPrefs ?? {}) as Record<string, Record<string, unknown>>;
       const next = { ...stored };
+      if (input.delivery) next['delivery'] = { ...stored['delivery'], ...input.delivery };
       for (const channel of NOTICE_CHANNELS) {
         const toggles = input[channel];
         if (toggles)

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { WORKERS_ENABLED_IN_API } from '../../config/workers-enabled';
+import { NoticeHoldModule } from '../notice-hold/notice-hold.module';
 
 import { TelegramBotService } from './telegram-bot.service';
 import { TelegramDispatchService } from './telegram-dispatch.service';
@@ -12,6 +13,7 @@ import { TelegramProcessor } from './telegram.processor';
  * del panel, también desde el worker (que es quien envía en producción).
  */
 @Module({
+  imports: [NoticeHoldModule],
   providers: [
     TelegramClient,
     TelegramBotService,

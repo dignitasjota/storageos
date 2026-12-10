@@ -434,6 +434,8 @@ export const DailySummaryPrefsSchema = z.object({
   facilityIds: z.array(z.string().uuid()).max(100).default([]),
   /** Además del correo (o sin él), un aviso en el móvil. */
   push: z.boolean().default(false),
+  /** También por Telegram, a quien tenga el suyo conectado. */
+  telegram: z.boolean().default(false),
 });
 export type DailySummaryPrefs = z.infer<typeof DailySummaryPrefsSchema>;
 

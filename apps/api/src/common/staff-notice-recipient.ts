@@ -30,7 +30,11 @@ export const STAFF_NOTICE_USER_SELECT = {
 export function shouldReceiveNotice(
   userId: string,
   user: StaffNoticeUser,
-  notice: { type: string; userId?: string | null; facilityId?: string | null },
+  notice: {
+    type: string;
+    userId?: string | null | undefined;
+    facilityId?: string | null | undefined;
+  },
   channel: NoticeChannel,
 ): boolean {
   if (notice.userId && notice.userId !== userId) return false;

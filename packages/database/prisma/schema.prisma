@@ -4051,6 +4051,8 @@ model PushSubscription {
   endpoint   String   @unique
   p256dh     String
   auth       String
+  /// Navegador con el que se activó (equipo): para listar sus dispositivos.
+  userAgent  String?  @map("user_agent")
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)

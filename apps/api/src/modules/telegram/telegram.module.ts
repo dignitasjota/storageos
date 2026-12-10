@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 
 import { AdminGuard } from '../admin/admin.guard';
 import { AuthModule } from '../auth/auth.module';
+import { DashboardModule } from '../dashboard/dashboard.module';
 
 import { TelegramCoreModule } from './telegram-core.module';
 import { TelegramLinksService } from './telegram-links.service';
@@ -15,7 +16,7 @@ import {
 
 /** Ajustes, vinculación y webhook de Telegram (solo en el API). */
 @Module({
-  imports: [TelegramCoreModule, AuthModule, JwtModule.register({})],
+  imports: [TelegramCoreModule, AuthModule, DashboardModule, JwtModule.register({})],
   controllers: [
     TelegramSettingsController,
     TelegramMeController,
