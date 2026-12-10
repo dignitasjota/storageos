@@ -6,7 +6,6 @@ import {
   legalDiff,
   legalDiffCount,
   legalPlaceholdersIn,
-  type LegalDiffPart,
   type LegalDocumentDto,
   type LegalSlug,
   type LegalVersionDto,
@@ -15,7 +14,10 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { AdminError } from '@/components/admin/admin-error';
+import { LegalAcceptancesDialog } from '@/components/admin/legal/acceptances-dialog';
+import { LegalCoherenceCard } from '@/components/admin/legal/coherence-card';
 import { useConfirm } from '@/components/confirm-provider';
+import { DiffView } from '@/components/legal/diff-view';
 import { MarkdownView } from '@/components/public/markdown-view';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -72,6 +74,8 @@ export default function AdminLegalPage() {
           correo…).
         </p>
       </div>
+
+      <LegalCoherenceCard labels={SLUG_LABEL} onOpen={(slug) => void changeTab(slug)} />
 
       <Tabs value={tab} onValueChange={(v) => void changeTab(v)}>
         <TabsList className="flex h-auto flex-wrap">
@@ -384,6 +388,7 @@ function VersionsList({
 }) {
   const action = useLegalVersionAction(slug);
   const confirm = useConfirm();
+  const [acceptancesOf, setAcceptancesOf] = useState<string | null>(null);
   if (versions.length === 0) return null;
 
   async function run(id: string, kind: 'withdraw' | 'resend-notice') {
@@ -452,6 +457,16 @@ function VersionsList({
                   </Button>
                 </>
               )}
+              {(v.notifyTenants || v.acceptedCount > 0) && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 text-xs"
+                  onClick={() => setAcceptancesOf(v.id)}
+                >
+                  Quién ha aceptado
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="ghost"
@@ -464,59 +479,15 @@ function VersionsList({
           </li>
         ))}
       </ul>
+      {acceptancesOf && (
+        <LegalAcceptancesDialog
+          slug={slug}
+          versionId={acceptancesOf}
+          canEdit={canEdit}
+          onClose={() => setAcceptancesOf(null)}
+        />
+      )}
     </details>
-  );
-}
-
-function DiffParts({ parts, mark }: { parts: LegalDiffPart[]; mark: string }) {
-  return (
-    <>
-      {parts.map((p, i) =>
-        p.changed ? (
-          <mark key={i} className={`rounded-sm text-inherit ${mark}`}>
-            {p.text}
-          </mark>
-        ) : (
-          <span key={i}>{p.text}</span>
-        ),
-      )}
-    </>
-  );
-}
-
-const DEL_LINE = 'bg-red-50 text-red-900 dark:bg-red-950/50 dark:text-red-200';
-const ADD_LINE = 'bg-emerald-50 text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200';
-
-function DiffView({ before, after }: { before: string; after: string }) {
-  return (
-    <div className="mt-2 max-h-[50vh] overflow-auto rounded border bg-background p-2 font-mono text-xs text-foreground">
-      {legalDiff(before, after).map((d, k) =>
-        d.type === 'edit' ? (
-          <div key={k}>
-            <p className={DEL_LINE}>
-              - <DiffParts parts={d.before ?? []} mark="bg-red-200 line-through dark:bg-red-800" />
-            </p>
-            <p className={ADD_LINE}>
-              + <DiffParts parts={d.after ?? []} mark="bg-emerald-200 dark:bg-emerald-800" />
-            </p>
-          </div>
-        ) : (
-          <p
-            key={k}
-            className={
-              d.type === 'add'
-                ? ADD_LINE
-                : d.type === 'del'
-                  ? `${DEL_LINE} line-through`
-                  : 'text-muted-foreground'
-            }
-          >
-            {d.type === 'add' ? '+ ' : d.type === 'del' ? '- ' : '  '}
-            {d.text}
-          </p>
-        ),
-      )}
-    </div>
   );
 }
 

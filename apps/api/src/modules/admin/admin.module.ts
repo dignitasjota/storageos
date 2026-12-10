@@ -121,6 +121,8 @@ import { PlatformAnnouncementsController } from './platform-announcements.contro
 import { PlatformAnnouncementsService } from './platform-announcements.service';
 import { PlatformEmailTemplatesController } from './platform-email-templates.controller';
 import { PlatformEmailTemplatesService } from './platform-email-templates.service';
+import { PlatformLegalAcceptancesController } from './platform-legal-acceptances.controller';
+import { PlatformLegalAcceptancesService } from './platform-legal-acceptances.service';
 import { PlatformLegalNoticeService } from './platform-legal-notice.service';
 import { PlatformMessagesTenantController } from './platform-messages-tenant.controller';
 import { PlatformNpsAdminController, PlatformNpsPublicController } from './platform-nps.controller';
@@ -225,6 +227,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     TenantDataExportModule,
   ],
   controllers: [
+    PlatformLegalAcceptancesController,
     AdminHealthInsightsController,
     SalesController,
     SalesTeamController,
@@ -316,6 +319,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     PlatformLeadToolsService,
     PlatformAlertLogService,
     PlatformLegalNoticeService,
+    PlatformLegalAcceptancesService,
     AdminTenantToolsService,
     AdminGuard,
     AdminTenantsOverviewService,
