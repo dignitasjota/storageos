@@ -23,9 +23,13 @@ export const WEB_CHAT_HANDOFFS_PER_IP = 3;
 export const WEB_CHAT_BOOKINGS_PER_IP = 2;
 /** Respuestas de la IA por negocio y hora: freno ante un ataque desde muchas IP. */
 export const WEB_CHAT_ANSWERS_PER_TENANT_HOUR = 200;
+/** Mensajes por IP y día cuando el tope por visitante está vacío: el freno antiabuso sigue. */
+const WEB_CHAT_MESSAGES_PER_IP_UNLIMITED = 300;
 /** Mensajes por IP y día: el tope por visitante, con margen para una oficina o una familia. */
-export const webChatMessagesPerIp = (visitorDailyLimit: number) =>
-  Math.max(30, visitorDailyLimit * 3);
+export const webChatMessagesPerIp = (visitorDailyLimit: number | null) =>
+  visitorDailyLimit === null
+    ? WEB_CHAT_MESSAGES_PER_IP_UNLIMITED
+    : Math.max(30, visitorDailyLimit * 3);
 
 /**
  * Límites del chat de la web que no dependen del identificador que pone el

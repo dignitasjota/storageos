@@ -90,7 +90,11 @@ describe('Asistente IA: ajustes y límite de consultas (e2e)', () => {
     const ok = await http().post('/admin/ai-settings/test').set(admin()).expect(200);
     expect(ok.body).toMatchObject({ ok: true, source: 'panel' });
 
-    await http().put('/admin/ai-settings').set(admin()).send({ apiKey: 'invalid-key' });
+    await http()
+      .put('/admin/ai-settings')
+      .set(admin())
+      .send({ apiKey: 'invalid-clave-de-pruebas-0000' })
+      .expect(200);
     const bad = await http().post('/admin/ai-settings/test').set(admin()).expect(200);
     expect(bad.body.ok).toBe(false);
 

@@ -236,8 +236,12 @@ export class AiScheduledService {
       return fail('Esta persona ya no está en el equipo: la pregunta se ha pausado.', true);
     const permissions =
       (user.tenantRole?.permissions as Permission[] | undefined) ?? permissionsForRole(user.role);
-    if (!permissions.includes('ai:use') || !(await this.ai.isAiEnabled(q.tenantId))) {
+    if (!permissions.includes('ai:use') || !(await this.ai.hasAiFeature(q.tenantId))) {
       return fail('El asistente ya no está disponible para esta cuenta: se ha pausado.', true);
+    }
+    // Sin clave de IA no se pausa: volverá a intentarse cuando la haya.
+    if (!(await this.ai.isAiEnabled(q.tenantId))) {
+      return fail('La IA no está configurada ahora mismo.');
     }
     let result;
     try {

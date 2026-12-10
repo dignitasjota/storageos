@@ -737,7 +737,7 @@ export class ExpensesService {
     userId: string | null,
     key: string,
   ): Promise<ExpenseReceiptReadDto> {
-    if (!(await this.ai.isAiEnabled(tenantId))) {
+    if (!(await this.ai.hasAiFeature(tenantId))) {
       throw new ForbiddenException({
         code: 'feature_not_in_plan',
         message: 'Leer facturas con IA necesita el asistente IA en tu plan',

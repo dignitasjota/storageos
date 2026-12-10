@@ -271,7 +271,7 @@ export class CompetitorsMarketService {
     text: string,
     facilityScope?: FacilityScope,
   ): Promise<CompetitorAiParseResultDto> {
-    if (!(await this.ai.isAiEnabled(tenantId))) {
+    if (!(await this.ai.hasAiFeature(tenantId))) {
       throw new ForbiddenException({
         code: 'feature_not_in_plan',
         message: 'Leer tarifas con IA necesita el asistente IA en tu plan',

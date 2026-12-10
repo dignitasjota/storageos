@@ -12,6 +12,7 @@ import {
   type AdminUsageMonthDto,
   type TenantFeature,
   WEB_CHAT_AI_FEATURE,
+  effectiveAiMonthlyLimit,
 } from '@storageos/shared';
 
 import {
@@ -20,6 +21,7 @@ import {
   isKnownAiModel,
   type AiModelPrice,
 } from '../../common/ai-pricing';
+import { WHATSAPP_AI_FEATURE } from '../../common/ai-spend';
 import { currentMonth } from '../../common/format';
 import {
   madridMonthIndex,
@@ -111,7 +113,12 @@ export class AdminUsageService {
           // Solo las llamadas al modelo (no las reservas de consulta del límite).
           where: { ...scope, createdAt: { gte: since }, countsAsQuery: false },
           _count: { _all: true },
-          _sum: { inputTokens: true, outputTokens: true },
+          _sum: {
+            inputTokens: true,
+            outputTokens: true,
+            cacheWriteTokens: true,
+            cacheReadTokens: true,
+          },
         }),
         this.admin.tenantStorageUsage.findMany({ where: scope }),
         this.admin.whatsappMessage.groupBy({
@@ -150,6 +157,7 @@ export class AdminUsageService {
         cost: number;
         seoCalls: number;
         seoCost: number;
+        whatsappCost: number;
       }
     >();
     const models = new Map<string, number>();
@@ -163,6 +171,7 @@ export class AdminUsageService {
         cost: 0,
         seoCalls: 0,
         seoCost: 0,
+        whatsappCost: 0,
       };
       const seo = r.feature === SEO_ASSISTANT_FEATURE;
       if (r.ownKey || OWN_KEY_AI_FEATURES.includes(r.feature)) {
@@ -170,7 +179,11 @@ export class AdminUsageService {
       } else {
         const input = r._sum.inputTokens ?? 0;
         const output = r._sum.outputTokens ?? 0;
-        const cost = aiCostUsd(r.model, input, output, this.fallback);
+        const cost = aiCostUsd(r.model, input, output, this.fallback, {
+          cacheWriteTokens: r._sum.cacheWriteTokens ?? 0,
+          cacheReadTokens: r._sum.cacheReadTokens ?? 0,
+        });
+        if (r.feature === WHATSAPP_AI_FEATURE) a.whatsappCost += cost;
         a.calls += r._count._all;
         a.input += input;
         a.output += output;
@@ -214,7 +227,13 @@ export class AdminUsageService {
           ownKeyCalls: a?.own ?? 0,
           seoAssistantCalls: a?.seoCalls ?? 0,
           seoAssistantCostUsd: Math.round((a?.seoCost ?? 0) * 100) / 100,
-          ...(ai30.get(t.id) ?? { queriesThisMonth: 0, queryLimit: null, revenueMonthly: 0 }),
+          whatsappCostUsd: Math.round((a?.whatsappCost ?? 0) * 100) / 100,
+          ...(ai30.get(t.id) ?? {
+            queriesThisMonth: 0,
+            queryLimit: null,
+            queryUnlimited: false,
+            revenueMonthly: 0,
+          }),
         },
         storage: {
           bytes: s ? Number(s.bytes) : 0,
@@ -303,13 +322,28 @@ export class AdminUsageService {
           AND created_at >= ${s120} ${scope}
         GROUP BY 1`,
       this.admin.$queryRaw<
-        { tenant_id: string; model: string; i0: bigint; o0: bigint; i1: bigint; o1: bigint }[]
+        {
+          tenant_id: string;
+          model: string;
+          i0: bigint;
+          o0: bigint;
+          w0: bigint;
+          r0: bigint;
+          i1: bigint;
+          o1: bigint;
+          w1: bigint;
+          r1: bigint;
+        }[]
       >`
         SELECT tenant_id::text AS tenant_id, model,
                COALESCE(SUM(input_tokens) FILTER (WHERE created_at >= ${s30}), 0)::bigint AS i0,
                COALESCE(SUM(output_tokens) FILTER (WHERE created_at >= ${s30}), 0)::bigint AS o0,
+               COALESCE(SUM(cache_write_tokens) FILTER (WHERE created_at >= ${s30}), 0)::bigint AS w0,
+               COALESCE(SUM(cache_read_tokens) FILTER (WHERE created_at >= ${s30}), 0)::bigint AS r0,
                COALESCE(SUM(input_tokens) FILTER (WHERE created_at < ${s30}), 0)::bigint AS i1,
-               COALESCE(SUM(output_tokens) FILTER (WHERE created_at < ${s30}), 0)::bigint AS o1
+               COALESCE(SUM(output_tokens) FILTER (WHERE created_at < ${s30}), 0)::bigint AS o1,
+               COALESCE(SUM(cache_write_tokens) FILTER (WHERE created_at < ${s30}), 0)::bigint AS w1,
+               COALESCE(SUM(cache_read_tokens) FILTER (WHERE created_at < ${s30}), 0)::bigint AS r1
         FROM ai_usage_events
         WHERE created_at >= ${s120} AND counts_as_query = false AND own_key = false
           AND NOT (feature = ANY(${OWN_KEY_AI_FEATURES})) ${scope}
@@ -349,8 +383,14 @@ export class AdminUsageService {
     const aiBy = new Map<string, { cur: number; prev: number }>();
     for (const r of aiRows) {
       const a = aiBy.get(r.tenant_id) ?? { cur: 0, prev: 0 };
-      a.cur += aiCostUsd(r.model, Number(r.i0), Number(r.o0), this.fallback);
-      a.prev += aiCostUsd(r.model, Number(r.i1), Number(r.o1), this.fallback);
+      a.cur += aiCostUsd(r.model, Number(r.i0), Number(r.o0), this.fallback, {
+        cacheWriteTokens: Number(r.w0),
+        cacheReadTokens: Number(r.r0),
+      });
+      a.prev += aiCostUsd(r.model, Number(r.i1), Number(r.o1), this.fallback, {
+        cacheWriteTokens: Number(r.w1),
+        cacheReadTokens: Number(r.r1),
+      });
       aiBy.set(r.tenant_id, a);
     }
     const usd = (n: number) => `${n.toFixed(2).replace('.', ',')} $`;
@@ -415,11 +455,15 @@ export class AdminUsageService {
         SELECT to_char(created_at AT TIME ZONE 'Europe/Madrid', 'YYYY-MM') AS m, COUNT(*)::bigint AS n
         FROM whatsapp_messages WHERE created_at >= ${from} ${scope}
         GROUP BY 1`,
-      this.admin.$queryRaw<{ m: string; model: string; n: bigint; i: bigint; o: bigint }[]>`
+      this.admin.$queryRaw<
+        { m: string; model: string; n: bigint; i: bigint; o: bigint; w: bigint; r: bigint }[]
+      >`
         SELECT to_char(created_at AT TIME ZONE 'Europe/Madrid', 'YYYY-MM') AS m, model,
                COUNT(*)::bigint AS n,
                COALESCE(SUM(input_tokens), 0)::bigint AS i,
-               COALESCE(SUM(output_tokens), 0)::bigint AS o
+               COALESCE(SUM(output_tokens), 0)::bigint AS o,
+               COALESCE(SUM(cache_write_tokens), 0)::bigint AS w,
+               COALESCE(SUM(cache_read_tokens), 0)::bigint AS r
         FROM ai_usage_events
         WHERE created_at >= ${from} AND counts_as_query = false AND own_key = false
           AND NOT (feature = ANY(${OWN_KEY_AI_FEATURES})) ${scope}
@@ -441,7 +485,10 @@ export class AdminUsageService {
     for (const r of aiRows) {
       const a = aiBy.get(r.m) ?? { calls: 0, cost: 0 };
       a.calls += Number(r.n);
-      a.cost += aiCostUsd(r.model, Number(r.i), Number(r.o), this.fallback);
+      a.cost += aiCostUsd(r.model, Number(r.i), Number(r.o), this.fallback, {
+        cacheWriteTokens: Number(r.w),
+        cacheReadTokens: Number(r.r),
+      });
       aiBy.set(r.m, a);
     }
     const storageBy = new Map(
@@ -491,7 +538,15 @@ export class AdminUsageService {
     tenantIds: string[],
     now: Date,
   ): Promise<
-    Map<string, { queriesThisMonth: number; queryLimit: number | null; revenueMonthly: number }>
+    Map<
+      string,
+      {
+        queriesThisMonth: number;
+        queryLimit: number | null;
+        queryUnlimited: boolean;
+        revenueMonthly: number;
+      }
+    >
   > {
     const month = currentMonth(now);
     const [settings, tenants, overrides, addons, queries] = await Promise.all([
@@ -535,7 +590,8 @@ export class AdminUsageService {
         _count: { _all: true },
       }),
     ]);
-    const general = settings?.monthlyQueryLimit ?? DEFAULT_AI_MONTHLY_QUERY_LIMIT;
+    // Con ajustes guardados, null es «sin tope»; sin ellos, el de por defecto.
+    const general = settings ? settings.monthlyQueryLimit : DEFAULT_AI_MONTHLY_QUERY_LIMIT;
     const queriesBy = new Map(queries.map((q) => [q.tenantId, q._count._all]));
     const overridesBy = new Map<string, { feature: TenantFeature; enabled: boolean }[]>();
     for (const o of overrides) {
@@ -552,7 +608,12 @@ export class AdminUsageService {
     }
     const result = new Map<
       string,
-      { queriesThisMonth: number; queryLimit: number | null; revenueMonthly: number }
+      {
+        queriesThisMonth: number;
+        queryLimit: number | null;
+        queryUnlimited: boolean;
+        revenueMonthly: number;
+      }
     >();
     for (const t of tenants) {
       const plan = t.subscription?.plan;
@@ -561,12 +622,18 @@ export class AdminUsageService {
         overridesBy.get(t.id) ?? [],
       );
       const extra = extraBy.get(t.id) ?? { queries: 0, revenue: 0 };
+      const hasAssistant = features.includes('ai_assistant');
+      const limit = effectiveAiMonthlyLimit({
+        tenantLimit: t.aiMonthlyLimit,
+        planLimits: settings?.planLimits,
+        planSlug: t.subscription?.plan.slug,
+        general,
+        extra: extra.queries,
+      });
       result.set(t.id, {
         queriesThisMonth: queriesBy.get(t.id) ?? 0,
-        queryLimit: features.includes('ai_assistant')
-          ? (t.aiMonthlyLimit ??
-              planBase(settings?.planLimits, t.subscription?.plan.slug, general)) + extra.queries
-          : null,
+        queryLimit: hasAssistant ? limit : null,
+        queryUnlimited: hasAssistant && limit === null,
         revenueMonthly: Math.round(extra.revenue * 100) / 100,
       });
     }
@@ -606,7 +673,3 @@ function bucketBytes(raw: unknown): Record<string, number> {
 }
 
 /** El límite del plan si el panel le puso uno; si no, el general. */
-function planBase(raw: unknown, slug: string | undefined, general: number): number {
-  const v = slug && raw && typeof raw === 'object' ? (raw as Record<string, unknown>)[slug] : null;
-  return typeof v === 'number' ? v : general;
-}

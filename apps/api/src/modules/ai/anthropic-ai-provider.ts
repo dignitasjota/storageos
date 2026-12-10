@@ -9,6 +9,7 @@ import {
   type AiRequest,
   type AiSystemPrompt,
   type AiToolDef,
+  type AiUsage,
 } from './ai-provider';
 
 /** Caché de prompts de Anthropic (5 min): solo se aplica a partir de un tamaño mínimo. */
@@ -32,10 +33,16 @@ export function anthropicPromptParts(system: AiSystemPrompt, tools: AiToolDef[])
   return { system: blocks, tools: cachedTools };
 }
 
-/** Tokens de entrada contando también los leídos o guardados en la caché. */
-function inputTokensOf(u: Record<string, unknown> | undefined): number {
+/** Tokens de entrada: el total (con la caché) y, de ellos, lo escrito y lo leído. */
+function inputUsageOf(u: Record<string, unknown> | undefined): Omit<AiUsage, 'outputTokens'> {
   const n = (k: string) => (typeof u?.[k] === 'number' ? (u[k] as number) : 0);
-  return n('input_tokens') + n('cache_creation_input_tokens') + n('cache_read_input_tokens');
+  const cacheWriteTokens = n('cache_creation_input_tokens');
+  const cacheReadTokens = n('cache_read_input_tokens');
+  return {
+    inputTokens: n('input_tokens') + cacheWriteTokens + cacheReadTokens,
+    cacheWriteTokens,
+    cacheReadTokens,
+  };
 }
 
 /** Modelo por defecto si ni el panel ni `AI_MODEL` dicen otro. */
@@ -128,7 +135,9 @@ export class AnthropicAiProvider extends AiProvider {
     const body = await res.text();
     this.logger.error(`Anthropic API ${res.status}: ${body.slice(0, 500)}`);
     // 429 (demasiadas peticiones) y 529/503 (saturado): se puede reintentar enseguida.
-    throw new AiProviderError([429, 503, 529].includes(res.status) ? 'busy' : 'failed');
+    throw new AiProviderError([429, 503, 529].includes(res.status) ? 'busy' : 'failed', {
+      status: res.status,
+    });
   }
 
   async createMessage(args: AiRequest): Promise<AiCompletion> {
@@ -152,10 +161,7 @@ export class AnthropicAiProvider extends AiProvider {
     return {
       stopReason: data.stop_reason,
       content,
-      usage: {
-        inputTokens: inputTokensOf(data.usage),
-        outputTokens: data.usage?.output_tokens ?? 0,
-      },
+      usage: { ...inputUsageOf(data.usage), outputTokens: data.usage?.output_tokens ?? 0 },
     };
   }
 
@@ -177,24 +183,30 @@ export class AnthropicAiProvider extends AiProvider {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
-    for (;;) {
-      let chunk: Awaited<ReturnType<typeof reader.read>>;
-      try {
-        chunk = await reader.read();
-      } catch {
-        // Se cortó a mitad: el usuario se fue, el tiempo se acabó o la red.
-        throw new AiProviderError(args.signal?.aborted ? 'aborted' : 'failed');
+    try {
+      for (;;) {
+        let chunk: Awaited<ReturnType<typeof reader.read>>;
+        try {
+          chunk = await reader.read();
+        } catch {
+          // Se cortó a mitad: el usuario se fue, el tiempo se acabó o la red.
+          throw new AiProviderError(args.signal?.aborted ? 'aborted' : 'failed');
+        }
+        const { done, value } = chunk;
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sep: number;
+        while ((sep = buffer.indexOf('\n\n')) !== -1) {
+          accumulator.handleEvent(buffer.slice(0, sep));
+          buffer = buffer.slice(sep + 2);
+        }
       }
-      const { done, value } = chunk;
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let sep: number;
-      while ((sep = buffer.indexOf('\n\n')) !== -1) {
-        accumulator.handleEvent(buffer.slice(0, sep));
-        buffer = buffer.slice(sep + 2);
-      }
+      if (buffer.trim()) accumulator.handleEvent(buffer);
+    } catch (err) {
+      // Lo consumido hasta el corte se cobra igual: viaja con el error.
+      if (err instanceof AiProviderError) err.usage = accumulator.partialUsage();
+      throw err;
     }
-    if (buffer.trim()) accumulator.handleEvent(buffer);
     return accumulator.result();
   }
 }
@@ -210,8 +222,9 @@ type PartialBlock =
 export class AnthropicStreamAccumulator {
   private readonly blocks = new Map<number, PartialBlock>();
   private stopReason = 'end_turn';
-  private inputTokens = 0;
+  private input: Omit<AiUsage, 'outputTokens'> = { inputTokens: 0 };
   private outputTokens = 0;
+  private textLength = 0;
 
   constructor(private readonly onText: (delta: string) => void) {}
 
@@ -251,6 +264,7 @@ export class AnthropicStreamAccumulator {
         if (delta.type === 'text_delta' && block.type === 'text') {
           const text = String(delta.text ?? '');
           block.text += text;
+          this.textLength += text.length;
           if (text) this.onText(text);
         }
         if (delta.type === 'input_json_delta' && block.type === 'tool_use') {
@@ -261,7 +275,7 @@ export class AnthropicStreamAccumulator {
       case 'message_start': {
         const message = event.message as Record<string, unknown> | undefined;
         const usage = message?.usage as Record<string, unknown> | undefined;
-        if (usage) this.inputTokens = inputTokensOf(usage);
+        if (usage) this.input = inputUsageOf(usage);
         break;
       }
       case 'message_delta': {
@@ -282,6 +296,18 @@ export class AnthropicStreamAccumulator {
     }
   }
 
+  /**
+   * Consumo de una respuesta que no ha terminado: la entrada la dice el primer
+   * evento; la salida, si no llegó, se estima (≈4 caracteres por token).
+   */
+  partialUsage(): AiUsage | undefined {
+    if (this.input.inputTokens === 0) return undefined;
+    return {
+      ...this.input,
+      outputTokens: Math.max(this.outputTokens, Math.ceil(this.textLength / 4)),
+    };
+  }
+
   result(): AiCompletion {
     const content: AiContentBlock[] = [...this.blocks.entries()]
       .sort(([a], [b]) => a - b)
@@ -298,7 +324,7 @@ export class AnthropicStreamAccumulator {
     return {
       stopReason: this.stopReason,
       content,
-      usage: { inputTokens: this.inputTokens, outputTokens: this.outputTokens },
+      usage: { ...this.input, outputTokens: this.outputTokens },
     };
   }
 }

@@ -11,6 +11,7 @@ import {
   resolvePlanFeatures,
   SEPA_ADDON_SLUG,
   type TenantFeature,
+  effectiveAiMonthlyLimit,
 } from '@storageos/shared';
 
 import { currentMonth } from '../../common/format';
@@ -482,7 +483,7 @@ export class AdminOpportunitiesService {
         select: { tenantId: true, quantity: true, addon: { select: { grantsAiQueries: true } } },
       }),
     ]);
-    const general = settings?.monthlyQueryLimit ?? DEFAULT_AI_MONTHLY_QUERY_LIMIT;
+    const general = settings ? settings.monthlyQueryLimit : DEFAULT_AI_MONTHLY_QUERY_LIMIT;
     const extraBy = new Map<string, number>();
     for (const e of extras) {
       extraBy.set(
@@ -494,12 +495,15 @@ export class AdminOpportunitiesService {
     for (const r of rows) counts.set(`${r.tenant_id}:${r.month}`, r.n);
     const result = new Map<string, string>();
     for (const t of tenantRows) {
-      const planLimits = (settings?.planLimits ?? {}) as Record<string, unknown>;
-      const slug = t.subscription?.plan.slug;
-      const base =
-        slug && typeof planLimits[slug] === 'number' ? (planLimits[slug] as number) : general;
-      const limit = (t.aiMonthlyLimit ?? base) + (extraBy.get(t.id) ?? 0);
-      if (limit <= 0) continue;
+      const limit = effectiveAiMonthlyLimit({
+        tenantLimit: t.aiMonthlyLimit,
+        planLimits: settings?.planLimits,
+        planSlug: t.subscription?.plan.slug,
+        general,
+        extra: extraBy.get(t.id) ?? 0,
+      });
+      // Sin tope no hay límite al que llegar; bloqueado no es «se le queda corto».
+      if (!limit) continue;
       const [older, last, now0] = keys.map((k) => counts.get(`${t.id}:${k}`) ?? 0) as [
         number,
         number,

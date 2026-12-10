@@ -1,16 +1,34 @@
-import { type AiCompletion, type AiEffort, AiProvider, type AiRequest } from './ai-provider';
+import {
+  type AiCompletion,
+  type AiEffort,
+  AiProvider,
+  type AiRequest,
+  aiNotConfigured,
+} from './ai-provider';
 import { AnthropicAiProvider } from './anthropic-ai-provider';
 import { type PlatformAiSettingsService } from './platform-ai-settings.service';
 import { StubAiProvider } from './stub-ai-provider';
 
+/** Sin clave: no se responde nada (nunca contenido inventado). */
+class UnconfiguredAiProvider extends AiProvider {
+  readonly available = false;
+  readonly modelName = '';
+
+  createMessage(): Promise<AiCompletion> {
+    return Promise.reject(aiNotConfigured());
+  }
+}
+
 /**
  * El provider que usa la app: en cada llamada elige el real (con la clave y el
- * modelo del panel o de las variables) o el de demostración. Así cambiar la
- * clave en el panel admin no exige volver a desplegar. En los tests siempre
- * el de demostración (nunca sale a la red).
+ * modelo del panel o de las variables). Así cambiar la clave en el panel admin
+ * no exige volver a desplegar. Sin clave, la IA no está disponible. En los
+ * tests siempre el de demostración (nunca sale a la red), y en desarrollo solo
+ * si se pide con `AI_PROVIDER=stub`; en producción nunca.
  */
 export class DelegatingAiProvider extends AiProvider {
   private readonly stub = new StubAiProvider();
+  private readonly unconfigured = new UnconfiguredAiProvider();
   private cached: { key: string; provider: AnthropicAiProvider } | null = null;
   /** Claves propias de los tenants (pocas; se reutilizan entre llamadas). */
   private readonly ownProviders = new Map<string, AnthropicAiProvider>();
@@ -22,10 +40,14 @@ export class DelegatingAiProvider extends AiProvider {
     super();
   }
 
+  private withoutKey(): AiProvider {
+    return this.settings.simulated ? this.stub : this.unconfigured;
+  }
+
   private current(): AiProvider {
     if (this.testMode) return this.stub;
     const r = this.settings.resolved();
-    if (!r.apiKey) return this.stub;
+    if (!r.apiKey) return this.withoutKey();
     const key = `${r.model}:${r.apiKey}`;
     if (this.cached?.key !== key) {
       this.cached = { key, provider: new AnthropicAiProvider(r.apiKey, r.model) };
@@ -53,7 +75,7 @@ export class DelegatingAiProvider extends AiProvider {
   override forModel(model: string, maxTokens?: number, effort?: AiEffort): AiProvider {
     if (this.testMode) return this.stub;
     const r = this.settings.resolved();
-    if (!r.apiKey) return this.stub;
+    if (!r.apiKey) return this.withoutKey();
     const key = `${model}:${maxTokens ?? ''}:${effort ?? ''}:${r.apiKey}`;
     let provider = this.ownProviders.get(key);
     if (!provider) {

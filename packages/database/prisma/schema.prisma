@@ -8930,6 +8930,9 @@ model AiUsageEvent {
   model        String
   inputTokens  Int      @default(0) @map("input_tokens")
   outputTokens Int      @default(0) @map("output_tokens")
+  /// De la entrada, lo guardado y lo leído de la caché de prompts.
+  cacheWriteTokens Int  @default(0) @map("cache_write_tokens")
+  cacheReadTokens  Int  @default(0) @map("cache_read_tokens")
   /// La primera llamada de cada pregunta: cuenta para el límite mensual.
   countsAsQuery Boolean @default(false) @map("counts_as_query")
   /// Inquilino que pregunta (chatbot del área de clientes).
@@ -9627,12 +9630,13 @@ model PlatformAiSettings {
   id                String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   apiKeyEncrypted   String?  @map("api_key_encrypted")
   model             String?
-  monthlyQueryLimit Int      @default(300) @map("monthly_query_limit")
-  dailyUserLimit    Int      @default(50) @map("daily_user_limit")
-  portalDailyLimit  Int      @default(20) @map("portal_daily_limit")
+  /// En los límites: 0 = bloqueado y null = sin tope.
+  monthlyQueryLimit Int?     @default(300) @map("monthly_query_limit")
+  dailyUserLimit    Int?     @default(50) @map("daily_user_limit")
+  portalDailyLimit  Int?     @default(20) @map("portal_daily_limit")
   /// Chat de la web pública: respuestas al mes por tenant y por visitante al día.
-  webMonthlyLimit      Int     @default(300) @map("web_monthly_limit")
-  webVisitorDailyLimit Int     @default(15) @map("web_visitor_daily_limit")
+  webMonthlyLimit      Int?    @default(300) @map("web_monthly_limit")
+  webVisitorDailyLimit Int?    @default(15) @map("web_visitor_daily_limit")
   webModel             String? @map("web_model")
   /// Aviso cuando el gasto estimado del mes supera esta cifra (USD); null = sin aviso.
   monthlyCostAlertUsd  Decimal? @map("monthly_cost_alert_usd") @db.Decimal(10, 2)
@@ -12303,6 +12307,8 @@ model PlatformAiUsageEvent {
   model        String
   inputTokens  Int      @default(0) @map("input_tokens")
   outputTokens Int      @default(0) @map("output_tokens")
+  cacheWriteTokens Int  @default(0) @map("cache_write_tokens")
+  cacheReadTokens  Int  @default(0) @map("cache_read_tokens")
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@index([createdAt], map: "platform_ai_usage_events_created_at_idx")

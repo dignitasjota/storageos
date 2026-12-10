@@ -25,8 +25,53 @@ export const DEFAULT_WEB_CHAT_MODEL = 'claude-haiku-5-5';
 /** A partir de qué parte del límite se avisa (80 %). */
 export const AI_LIMIT_WARNING_RATIO = 0.8;
 
-/** De dónde sale la clave que se usa: el panel, las variables o ninguna (demo). */
-export type AiKeySource = 'panel' | 'env' | 'demo';
+/*
+ * Los límites significan siempre lo mismo: **0 = bloqueado** y **null (campo
+ * vacío) = sin tope**. En un ajuste propio de un tenant o de un plan, vacío =
+ * «el general».
+ */
+
+/**
+ * Consultas al mes de un tenant: su límite propio, o el de su plan, o el
+ * general; más las de los extras contratados. null = sin tope.
+ */
+export function effectiveAiMonthlyLimit(args: {
+  /** Límite propio del tenant (null = el de su plan o el general). */
+  tenantLimit: number | null | undefined;
+  planLimits: unknown;
+  planSlug: string | null | undefined;
+  /** Límite general (null = sin tope). */
+  general: number | null;
+  /** Consultas que añaden los extras contratados. */
+  extra?: number;
+}): number | null {
+  const plans = (args.planLimits ?? {}) as Record<string, unknown>;
+  const plan = args.planSlug ? plans[args.planSlug] : undefined;
+  const base = args.tenantLimit ?? (typeof plan === 'number' ? plan : args.general);
+  return base === null ? null : base + (args.extra ?? 0);
+}
+
+/**
+ * Lee un campo de límite de un formulario: vacío = null; un entero desde 0.
+ * Cualquier otra cosa («-1», «abc», «2,5») no vale: nunca se convierte en 0.
+ */
+export function parseAiLimitInput(
+  raw: string,
+  max = 1_000_000,
+): { ok: true; value: number | null } | { ok: false } {
+  const v = raw.trim();
+  if (v === '') return { ok: true, value: null };
+  if (!/^\d{1,7}$/.test(v)) return { ok: false };
+  const n = Number(v);
+  return n <= max ? { ok: true, value: n } : { ok: false };
+}
+
+/**
+ * De dónde sale la clave que se usa: el panel, las variables, el simulador
+ * (solo pruebas y desarrollo con `AI_PROVIDER=stub`) o ninguna (la IA no
+ * responde).
+ */
+export type AiKeySource = 'panel' | 'env' | 'demo' | 'none';
 
 export interface PlatformAiSettingsDto {
   source: AiKeySource;
@@ -36,17 +81,22 @@ export interface PlatformAiSettingsDto {
   panelKeyConfigured: boolean;
   panelKeyLast4: string | null;
   panelModel: string | null;
+  /** Hay una clave guardada que no se puede descifrar (no se usa). */
+  panelKeyUnreadable: boolean;
   /** Lo que hay en las variables de entorno (respaldo). */
   envKeyConfigured: boolean;
   envModel: string | null;
-  monthlyQueryLimit: number;
-  dailyUserLimit: number;
-  portalDailyLimit: number;
+  /** Modelo que se usa si ni el panel ni las variables dicen otro. */
+  defaultModel: string;
+  /** 0 = bloqueado; null = sin tope. */
+  monthlyQueryLimit: number | null;
+  dailyUserLimit: number | null;
+  portalDailyLimit: number | null;
   /** Chat de la web: modelo que se usa, el guardado y los límites. */
   webModel: string;
   panelWebModel: string | null;
-  webMonthlyLimit: number;
-  webVisitorDailyLimit: number;
+  webMonthlyLimit: number | null;
+  webVisitorDailyLimit: number | null;
   /** Aviso de gasto del mes (USD); null = sin aviso. */
   monthlyCostAlertUsd: number | null;
   /** Consultas al mes por plan (slug → n). */
@@ -61,6 +111,8 @@ export interface PlatformAiUsageDto {
   /** Preguntas con la clave de la plataforma y con las claves de los tenants. */
   queries: number;
   ownKeyQueries: number;
+  /** Respuestas del chat de la web con la clave de la plataforma (tienen su propio límite). */
+  webReplies: number;
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
@@ -71,10 +123,16 @@ export interface PlatformAiUsageDto {
   /** Los tenants que más gastan este mes. */
   topTenants: { tenantId: string; name: string; queries: number; costUsd: number }[];
   /**
-   * Uso propio de la plataforma (el asistente de SEO en el panel admin), sin
-   * tenant: llamadas al modelo y su coste, que ya va sumado en `costUsd`.
+   * Uso propio de la plataforma (asistente de SEO del panel admin, resumen de
+   * cuentas de los comerciales y las pruebas), sin tenant: llamadas al modelo y
+   * su coste, que ya va sumado en `costUsd`.
    */
   platformOwn: { calls: number; costUsd: number };
+  /**
+   * IA de WhatsApp con la clave de la plataforma: va aparte, NO está en
+   * `costUsd` ni en la previsión.
+   */
+  whatsapp: { calls: number; costUsd: number };
 }
 
 /** Modelos de Claude que se proponen en el panel (se puede escribir otro). */
@@ -82,40 +140,45 @@ export const SUGGESTED_AI_MODELS = [
   'claude-opus-5-5',
   'claude-sonnet-5-5',
   'claude-haiku-5-5',
-  'claude-fable-5-1',
+  'claude-fable-5-2',
 ] as const;
+
+const AiModelIdSchema = z
+  .string()
+  .trim()
+  .max(100)
+  .regex(/^[a-zA-Z0-9._:-]*$/, 'Modelo no válido');
+
+/** Un límite: entero desde 0 (bloqueado) o null (sin tope). */
+const aiLimit = (max: number) => z.number().int().min(0).max(max).nullable().optional();
 
 export const UpdatePlatformAiSettingsSchema = z.object({
   /** Clave nueva; `''` la quita (vuelve a las variables de entorno). */
-  apiKey: z.string().trim().max(500).optional(),
+  apiKey: AiApiKeySchema.optional().or(z.literal('')),
   /** Modelo; `''` = el de las variables o el de por defecto. */
-  model: z
-    .string()
-    .trim()
-    .max(100)
-    .regex(/^[a-zA-Z0-9._:-]*$/, 'Modelo no válido')
-    .optional(),
-  monthlyQueryLimit: z.number().int().min(0).max(1_000_000).optional(),
-  dailyUserLimit: z.number().int().min(0).max(100_000).optional(),
-  portalDailyLimit: z.number().int().min(0).max(100_000).optional(),
+  model: AiModelIdSchema.optional(),
+  monthlyQueryLimit: aiLimit(1_000_000),
+  dailyUserLimit: aiLimit(100_000),
+  portalDailyLimit: aiLimit(100_000),
   /** Modelo del chat de la web; `''` = el de por defecto. */
-  webModel: z
-    .string()
-    .trim()
-    .max(100)
-    .regex(/^[a-zA-Z0-9._:-]*$/, 'Modelo no válido')
-    .optional(),
-  webMonthlyLimit: z.number().int().min(0).max(1_000_000).optional(),
-  webVisitorDailyLimit: z.number().int().min(0).max(1000).optional(),
+  webModel: AiModelIdSchema.optional(),
+  webMonthlyLimit: aiLimit(1_000_000),
+  webVisitorDailyLimit: aiLimit(1000),
   monthlyCostAlertUsd: z.number().min(0).max(1_000_000).nullable().optional(),
   planLimits: z.record(z.string().max(60), z.number().int().min(0).max(1_000_000)).optional(),
 });
-
-/** Probar el asistente con una pregunta propia (sin guardar nada). */
-export const TestAiPromptSchema = z.object({
-  prompt: z.string().trim().max(2000).optional(),
-});
 export type UpdatePlatformAiSettingsInput = z.infer<typeof UpdatePlatformAiSettingsSchema>;
+
+/**
+ * Probar la IA de la plataforma sin guardar nada: la clave y el modelo escritos
+ * (si no llegan, los que se usan ahora) y, opcionalmente, una pregunta.
+ */
+export const TestAiPromptSchema = z.object({
+  prompt: z.string().trim().max(2000, 'La pregunta admite como mucho 2.000 caracteres').optional(),
+  apiKey: AiApiKeySchema.optional(),
+  model: AiModelIdSchema.optional(),
+});
+export type TestAiPromptInput = z.infer<typeof TestAiPromptSchema>;
 
 export interface AiConnectionTestDto {
   ok: boolean;
@@ -131,15 +194,15 @@ export interface AiUsageDto {
   /** AAAA-MM. */
   month: string;
   used: number;
-  /** Límite efectivo: el del tenant o el general + extras. */
-  limit: number;
+  /** Límite efectivo: el del tenant o el general + extras. 0 = bloqueado; null = sin tope. */
+  limit: number | null;
   /** Del límite, cuánto viene de extras contratados. */
   extra: number;
   /** El super admin le puso un límite propio. */
   customLimit: boolean;
   /** Consultas del usuario que pregunta hoy y su tope diario. */
   dailyUsed: number | null;
-  dailyLimit: number;
+  dailyLimit: number | null;
   /** Día en que se reinicia (YYYY-MM-DD, primer día del mes siguiente). */
   resetsOn: string;
   /** platform = la IA de TrasterOS (con límite); own = siempre su clave. */
@@ -150,7 +213,7 @@ export interface AiUsageDto {
   ownQueries: number;
   /** Chat de la web pública: respuestas del mes (con la IA de TrasterOS) y su límite. */
   webUsed: number;
-  webLimit: number;
+  webLimit: number | null;
   webCustomLimit: boolean;
 }
 
@@ -158,7 +221,7 @@ export const AiKeyModeEnum = z.enum(['platform', 'own']);
 export type AiKeyMode = z.infer<typeof AiKeyModeEnum>;
 
 export const UpdateTenantAiLimitSchema = z.object({
-  /** null = el general + extras; sin enviar = no cambia. */
+  /** null = el general + extras; 0 = bloqueado; sin enviar = no cambia. */
   monthlyLimit: z.number().int().min(0).max(1_000_000).nullable().optional(),
   /** Respuestas al mes del chat de la web (null = el general). */
   webMonthlyLimit: z.number().int().min(0).max(1_000_000).nullable().optional(),

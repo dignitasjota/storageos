@@ -50,8 +50,44 @@ describe('AnthropicStreamAccumulator', () => {
         { type: 'text', text: 'Voy a mirarlo.' },
         { type: 'tool_use', id: 'tu_1', name: 'get_monthly_revenue', input: { months: 6 } },
       ],
-      usage: { inputTokens: 120, outputTokens: 34 },
+      usage: { inputTokens: 120, outputTokens: 34, cacheWriteTokens: 0, cacheReadTokens: 0 },
     });
+  });
+
+  it('separa lo escrito y lo leído de la caché, que van dentro de la entrada', () => {
+    const acc = new AnthropicStreamAccumulator(() => undefined);
+    acc.handleEvent(
+      ev({
+        type: 'message_start',
+        message: {
+          usage: {
+            input_tokens: 100,
+            cache_creation_input_tokens: 200,
+            cache_read_input_tokens: 7000,
+          },
+        },
+      }),
+    );
+    expect(acc.result().usage).toMatchObject({
+      inputTokens: 7300,
+      cacheWriteTokens: 200,
+      cacheReadTokens: 7000,
+    });
+  });
+
+  it('una respuesta cortada a medias conserva lo consumido (la salida, estimada)', () => {
+    const acc = new AnthropicStreamAccumulator(() => undefined);
+    expect(acc.partialUsage()).toBeUndefined();
+    acc.handleEvent(ev({ type: 'message_start', message: { usage: { input_tokens: 500 } } }));
+    acc.handleEvent(ev({ type: 'content_block_start', index: 0, content_block: { type: 'text' } }));
+    acc.handleEvent(
+      ev({
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'text_delta', text: 'a'.repeat(40) },
+      }),
+    );
+    expect(acc.partialUsage()).toMatchObject({ inputTokens: 500, outputTokens: 10 });
   });
 
   it('un evento de error de la API corta el stream', () => {

@@ -2398,8 +2398,10 @@ export interface AdminFinanceReconciliationDto {
 export interface AdminFinanceAiDto {
   /** Al mes, sin IVA, por el extra del asistente y los de consultas de los tenants que pagan (€). */
   revenueMonthly: number;
-  /** Coste estimado del mes en curso con la IA de la plataforma (USD). */
+  /** Coste estimado del mes en curso del asistente IA, con la clave de la plataforma (USD). */
   costUsdThisMonth: number;
+  /** Coste estimado del mes de la IA de WhatsApp (aparte, USD). */
+  whatsappCostUsdThisMonth: number;
   /** Consultas del mes con la IA de la plataforma y con la clave de cada tenant. */
   queriesThisMonth: number;
   ownKeyQueriesThisMonth: number;
@@ -2842,9 +2844,13 @@ export interface AdminTenantUsageRowDto {
     /** Del total: el asistente y los briefs de SEO Avanzado (`seo_assistant`). */
     seoAssistantCalls: number;
     seoAssistantCostUsd: number;
-    /** Consultas del asistente del panel este mes y su límite (null = sin el asistente). */
+    /** Del total: la IA de WhatsApp con la clave de la plataforma. */
+    whatsappCostUsd: number;
+    /** Consultas del asistente del panel este mes y su límite (null = sin el asistente o sin tope). */
     queriesThisMonth: number;
     queryLimit: number | null;
+    /** Tiene el asistente y no tiene tope de consultas. */
+    queryUnlimited: boolean;
     /** Lo que paga al mes por la IA: el extra del asistente y los de consultas (€). */
     revenueMonthly: number;
   };

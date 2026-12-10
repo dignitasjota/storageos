@@ -146,7 +146,9 @@ export default function AiSettingsPage() {
             <CardDescription>
               {own
                 ? 'Usáis vuestra propia clave: las consultas no tienen límite de TrasterOS.'
-                : `${formatNumber(u.used, 0)} de ${formatNumber(u.limit, 0)} consultas. Se reinicia el ${formatDate(u.resetsOn)}.`}
+                : u.limit === null
+                  ? `${formatNumber(u.used, 0)} consultas. No tenéis tope este mes.`
+                  : `${formatNumber(u.used, 0)} de ${formatNumber(u.limit, 0)} consultas. Se reinicia el ${formatDate(u.resetsOn)}.`}
               {u.ownQueries > 0 && ` ${formatNumber(u.ownQueries, 0)} con vuestra clave.`}
             </CardDescription>
           </CardHeader>

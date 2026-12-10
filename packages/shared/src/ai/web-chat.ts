@@ -236,7 +236,8 @@ export interface WebChatSettingsDto {
   /** Respuestas del mes con la IA de TrasterOS y su límite. */
   month: string;
   used: number;
-  limit: number;
+  /** Respuestas al mes (0 = bloqueado; null = sin tope). */
+  limit: number | null;
   resetsOn: string;
   /** Va con la clave de IA del propio negocio: sin límite de respuestas. */
   ownKey: boolean;

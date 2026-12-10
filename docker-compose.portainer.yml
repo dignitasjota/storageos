@@ -76,10 +76,12 @@ x-app-env: &app-env
   STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-pk_test_dummy}
   STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-whsec_dummy}
   STRIPE_CONNECT_WEBHOOK_SECRET: ${STRIPE_CONNECT_WEBHOOK_SECRET:-whsec_connect_dummy}
-  # IA (asistente, sugerencias, textos de las páginas de zona). Sin clave: modo demo.
-  AI_PROVIDER: ${AI_PROVIDER:-stub}
+  # IA (asistente, sugerencias, textos de las páginas de zona). La clave se pone en
+  # el panel admin o aquí (con AI_PROVIDER=anthropic). Sin clave, la IA no responde.
+  AI_PROVIDER: ${AI_PROVIDER:-}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-  AI_MODEL: ${AI_MODEL:-claude-sonnet-4-6}
+  AI_MODEL: ${AI_MODEL:-}
+  RETENTION_AI_USAGE_DAYS: ${RETENTION_AI_USAGE_DAYS:-760}
   # Cuenta de servicio de Google para Search Console (extra «SEO local»): el JSON completo.
   GSC_SERVICE_ACCOUNT_JSON: ${GSC_SERVICE_ACCOUNT_JSON:-}
   # Clave de PageSpeed Insights (SEO Avanzado; gratuita). Vacía = cuota baja de Google.

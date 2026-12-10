@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { summarizePlatformCash } from '@storageos/shared';
+import { summarizePlatformCash, WEB_CHAT_AI_FEATURE } from '@storageos/shared';
 
-import { aiCostOfRows } from '../../common/ai-pricing';
+import { loadAiSpend } from '../../common/ai-spend';
 import { currentMonth } from '../../common/format';
 import { platformInvoiceNetAggregate } from '../../common/platform-invoice-net';
 import {
@@ -13,7 +13,6 @@ import {
   madridMonthIndex,
   monthIndexLabel,
   monthIndexStart,
-  OWN_KEY_AI_FEATURES,
   sameInstantLastYear,
 } from '../../common/saas-metrics';
 import { platformPricing } from '../billing-saas/platform-pricing';
@@ -51,7 +50,8 @@ export class AdminFinanceService {
   /** Lo que pagan por la IA (solo los tenants que pagan, sin IVA) y lo que cuesta este mes. */
   private async aiOverview(payingIds: string[]): Promise<AdminFinanceAiDto> {
     const month = currentMonth();
-    const [addons, tokens, queries, own, pricing] = await Promise.all([
+    const thisMonth = { countsAsQuery: true, createdAt: { gte: month.start } };
+    const [addons, spend, queries, own, pricing] = await Promise.all([
       this.admin.tenantSubscriptionAddon.findMany({
         where: {
           suspendedAt: null,
@@ -60,41 +60,28 @@ export class AdminFinanceService {
         },
         select: { priceMonthly: true, quantity: true },
       }),
-      this.admin.aiUsageEvent.groupBy({
-        by: ['model'],
-        where: {
-          countsAsQuery: false,
-          ownKey: false,
-          feature: { notIn: OWN_KEY_AI_FEATURES },
-          createdAt: { gte: month.start },
+      // El mismo gasto que enseña Asistente IA (`common/ai-spend.ts`).
+      loadAiSpend(
+        this.admin,
+        {
+          inputPerMTokUsd: this.config.get('AI_COST_INPUT_PER_MTOK_USD', { infer: true }),
+          outputPerMTokUsd: this.config.get('AI_COST_OUTPUT_PER_MTOK_USD', { infer: true }),
         },
-        _sum: { inputTokens: true, outputTokens: true },
+        month.start,
+      ),
+      this.admin.aiUsageEvent.count({
+        where: { ...thisMonth, ownKey: false, feature: { not: WEB_CHAT_AI_FEATURE } },
       }),
       this.admin.aiUsageEvent.count({
-        where: { countsAsQuery: true, ownKey: false, createdAt: { gte: month.start } },
-      }),
-      this.admin.aiUsageEvent.count({
-        where: { countsAsQuery: true, ownKey: true, createdAt: { gte: month.start } },
+        where: { ...thisMonth, ownKey: true, feature: { not: WEB_CHAT_AI_FEATURE } },
       }),
       platformPricing(this.admin),
     ]);
-    // Coste con el precio de cada modelo (`ai-pricing.ts`); los que no
-    // conocemos, con el de las variables de entorno.
-    const cost = aiCostOfRows(
-      tokens.map((t) => ({
-        model: t.model,
-        inputTokens: t._sum.inputTokens ?? 0,
-        outputTokens: t._sum.outputTokens ?? 0,
-      })),
-      {
-        inputPerMTokUsd: this.config.get('AI_COST_INPUT_PER_MTOK_USD', { infer: true }),
-        outputPerMTokUsd: this.config.get('AI_COST_OUTPUT_PER_MTOK_USD', { infer: true }),
-      },
-    );
     const gross = addons.reduce((n, a) => n + Number(a.priceMonthly) * a.quantity, 0);
     return {
       revenueMonthly: round2(listPriceWithoutVat(gross, pricing)),
-      costUsdThisMonth: round2(cost),
+      costUsdThisMonth: round2(spend.totalUsd),
+      whatsappCostUsdThisMonth: round2(spend.whatsapp.costUsd),
       queriesThisMonth: queries,
       ownKeyQueriesThisMonth: own,
     };

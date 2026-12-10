@@ -1,8 +1,9 @@
+import { ServiceUnavailableException } from '@nestjs/common';
+
 /**
  * Abstracción del proveedor de IA (modelo de lenguaje con tool-use). La forma
  * sigue la Messages API de Anthropic, de modo que el provider real es fino y el
- * stub la imita. Selección por `AI_PROVIDER=stub|anthropic` (factory en el
- * módulo).
+ * stub la imita. Quién responde lo decide `DelegatingAiProvider`.
  */
 
 export interface AiTextBlock {
@@ -42,8 +43,12 @@ export interface AiToolDef {
 
 /** Tokens consumidos por una llamada (los devuelve el proveedor). */
 export interface AiUsage {
+  /** Toda la entrada, incluida la que va a la caché de prompts. */
   inputTokens: number;
   outputTokens: number;
+  /** De la entrada, lo guardado y lo leído de la caché (cada uno a su tarifa). */
+  cacheWriteTokens?: number;
+  cacheReadTokens?: number;
 }
 
 export interface AiCompletion {
@@ -68,14 +73,57 @@ export function systemText(system: AiSystemPrompt): string {
 
 export const AI_PROVIDER = Symbol('AI_PROVIDER');
 
+/** 503: no hay clave con la que responder. */
+export function aiNotConfigured(
+  message = 'La IA no está configurada.',
+): ServiceUnavailableException {
+  return new ServiceUnavailableException({ code: 'ai_not_configured', message });
+}
+
 /**
  * Fallo del proveedor que se puede explicar al usuario: `busy` (saturado o
  * demasiadas peticiones), `aborted` (el usuario se fue o pulsó «Detener») y
  * `failed` (cualquier otro).
  */
 export class AiProviderError extends Error {
-  constructor(readonly kind: 'busy' | 'aborted' | 'failed') {
+  /** Código HTTP del proveedor, si llegó a responder. */
+  readonly status: number | undefined;
+  /** Lo consumido antes de cortarse (se cobra igual). */
+  usage: AiUsage | undefined;
+
+  constructor(
+    readonly kind: 'busy' | 'aborted' | 'failed',
+    details: { status?: number; usage?: AiUsage } = {},
+  ) {
     super(`ai_provider_${kind}`);
+    this.status = details.status;
+    this.usage = details.usage;
+  }
+}
+
+/** Por qué falló una prueba de conexión, en palabras. */
+export function aiTestFailureMessage(err: unknown, model: string): string {
+  if (!(err instanceof AiProviderError)) {
+    return `No se pudo conectar (${err instanceof Error ? err.message : String(err)}).`;
+  }
+  switch (err.status) {
+    case 401:
+      return 'La clave no es válida.';
+    case 403:
+      return 'La clave no tiene permiso para usar la API.';
+    case 404:
+      return `El modelo «${model}» no existe o la clave no tiene acceso a él.`;
+    case 400:
+      return 'Anthropic ha rechazado la petición: revisa el modelo y el saldo de la cuenta.';
+    case 429:
+      return 'Demasiadas peticiones, o la cuenta no tiene saldo. Vuelve a intentarlo en un minuto.';
+    default:
+      if (err.kind === 'busy') {
+        return 'El proveedor de IA está saturado o no ha respondido a tiempo. Vuelve a intentarlo.';
+      }
+      return err.status
+        ? `El proveedor de IA ha respondido con un error (${err.status}).`
+        : 'No se pudo conectar con el proveedor de IA.';
   }
 }
 
