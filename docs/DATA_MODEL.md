@@ -1657,3 +1657,10 @@ Un solo motor para dos ámbitos. **`tenant_id` nulo = proyecto de la plataforma*
 - `platform_legal_versions` += `withdrawn_at`, `notice_sent_at`, `notice_recipients`, `notice_error`.
 - `platform_email_logs.via_fallback` y `communications.via_fallback`: salió por el proveedor de respaldo.
 - `platform_email_settings` es un solo registro (índice único `platform_email_settings_singleton`).
+
+## Mejoras de Plataforma y avisos (2026-12-10)
+
+- `push_subscriptions.user_agent`: para nombrar cada dispositivo.
+- `platform_email_logs.auto_retried_at`, `communications.auto_retried_at` y `retry_provider`: reenvío automático por el otro proveedor.
+- `platform_blog_post_versions` (global, `REVOKE`): cómo estaba cada entrada antes de cada guardado (30 por entrada).
+- Mensajes de contacto de la plataforma: motivo por el que se apartan como spam (`20270519140000_platform_contact_spam`).

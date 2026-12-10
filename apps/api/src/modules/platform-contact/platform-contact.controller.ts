@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Param,
@@ -14,6 +15,7 @@ import {
   Req,
   Res,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import {
   ReplyContactMessageSchema,
@@ -32,6 +34,7 @@ import { ThrottleLogin } from '../../common/decorators/throttle-presets';
 import { AdminAudit } from '../admin/admin-audit.decorator';
 import { AdminGuard } from '../admin/admin.guard';
 import { RequireSuperadmin } from '../admin/require-superadmin.decorator';
+import { RevalidatePlatformWebInterceptor } from '../platform/revalidate-web.interceptor';
 
 import { PlatformContactService } from './platform-contact.service';
 
@@ -48,6 +51,13 @@ class HandledDto extends createZodDto(z.object({ handled: z.boolean() })) {}
 @Controller('platform-contact')
 export class PlatformContactPublicController {
   constructor(private readonly service: PlatformContactService) {}
+
+  /** Sello que la web pide al cargar un formulario (antispam). */
+  @Get('token')
+  @Header('Cache-Control', 'no-store')
+  token(): { token: string } {
+    return { token: this.service.formToken() };
+  }
 
   @ThrottleLogin()
   @Post()
@@ -71,6 +81,7 @@ export class PlatformContactAdminController {
 
   @RequireSuperadmin()
   @AdminAudit('admin.platform.contact_settings_updated')
+  @UseInterceptors(RevalidatePlatformWebInterceptor)
   @Put()
   updateSettings(@Body() body: UpdateContactSettingsDto): Promise<PlatformContactSettingsDto> {
     return this.service.updateSettings(body);
@@ -82,6 +93,7 @@ export class PlatformContactAdminController {
     @Query('cursor') cursor?: string,
     @Query('search') search?: string,
     @Query('handled') handled?: string,
+    @Query('spam') spam?: string,
   ): Promise<PlatformContactMessagesPageDto> {
     if (cursor && !/^[0-9a-f-]{36}$/i.test(cursor)) {
       throw new BadRequestException({ code: 'invalid_cursor', message: 'Cursor no válido' });
@@ -90,7 +102,17 @@ export class PlatformContactAdminController {
       ...(cursor ? { cursor } : {}),
       ...(search?.trim() ? { search: search.trim() } : {}),
       ...(handled === 'true' || handled === 'false' ? { handled: handled === 'true' } : {}),
+      spam: spam === 'true',
     });
+  }
+
+  /** «No es spam»: el envío apartado avisa y entra en Leads como cualquiera. */
+  @RequireSuperadmin()
+  @AdminAudit('admin.platform.contact_message_not_spam')
+  @Post('messages/:id/not-spam')
+  @HttpCode(HttpStatus.OK)
+  markNotSpam(@Param('id', new ParseUUIDPipe()) id: string): Promise<PlatformContactMessageDto> {
+    return this.service.markNotSpam(id);
   }
 
   /** CSV (Excel) de los mensajes, con el mismo filtro que la bandeja. */

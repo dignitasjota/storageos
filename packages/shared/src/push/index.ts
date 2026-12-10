@@ -56,6 +56,10 @@ export const STAFF_PUSH_TYPES: Record<string, string> = {
   'booking.created': 'Reserva online nueva',
   'lead.unattended': 'Un contacto lleva tiempo sin atender',
   'lead.assigned': 'Te han asignado un contacto',
+  'lead.reply': 'Un contacto ha respondido',
+  'waitlist.match': 'Hay trastero libre para alguien de la lista de espera',
+  'waitlist.no_reply': 'Alguien de la lista de espera no responde: llámale',
+  'contract.withdrawn': 'Un inquilino desiste del contrato: hay que devolverle',
   'customer.message': 'Mensaje de un inquilino',
   'customer.message_unanswered': 'Un inquilino lleva un día sin respuesta',
   'customer.conversation_assigned': 'Te han asignado una conversación',
@@ -122,6 +126,52 @@ export function isStaffPushType(type: string): boolean {
   return Object.prototype.hasOwnProperty.call(STAFF_PUSH_TYPES, type);
 }
 
+/** Un dispositivo del usuario con los avisos activados. */
+export interface StaffPushDeviceDto {
+  id: string;
+  /** «Chrome en Android», según lo que dijo el navegador al activarlo. */
+  label: string;
+  createdAt: string;
+  /** Es el dispositivo desde el que se está mirando. */
+  current: boolean;
+}
+
+export interface StaffPushTestResultDto {
+  sent: number;
+  failed: number;
+}
+
+/** Nombre legible de un navegador a partir de su `User-Agent`. */
+export function describePushDevice(userAgent: string | null | undefined): string {
+  const ua = userAgent ?? '';
+  const browser = /Edg\//.test(ua)
+    ? 'Edge'
+    : /SamsungBrowser/.test(ua)
+      ? 'Samsung Internet'
+      : /Firefox|FxiOS/.test(ua)
+        ? 'Firefox'
+        : /Chrome|CriOS/.test(ua)
+          ? 'Chrome'
+          : /Safari/.test(ua)
+            ? 'Safari'
+            : null;
+  const system = /iPhone/.test(ua)
+    ? 'iPhone'
+    : /iPad/.test(ua)
+      ? 'iPad'
+      : /Android/.test(ua)
+        ? 'Android'
+        : /Windows/.test(ua)
+          ? 'Windows'
+          : /Mac OS X|Macintosh/.test(ua)
+            ? 'Mac'
+            : /Linux/.test(ua)
+              ? 'Linux'
+              : null;
+  if (browser && system) return `${browser} en ${system}`;
+  return browser ?? system ?? 'Dispositivo';
+}
+
 export interface StaffPushStatusDto {
   /** Clave pública VAPID o null si el push no está configurado en la plataforma. */
   publicKey: string | null;
@@ -165,6 +215,7 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'platform_redsys.payment_unapplied': 'Un pago con tarjeta cobrado no se ha podido registrar',
   'platform_redsys.notification_review': 'Un aviso del TPV necesita revisión',
   'email.provider_rejected': 'El proveedor de correo rechaza envíos',
+  'email.watch': 'Algo del correo saliente necesita arreglo',
   'nps.low_score': 'Un propietario ha puesto una nota baja en la encuesta NPS',
   feature_interest: 'Un tenant insiste en una función de pago',
   'security.brute_force': 'Posible ataque de fuerza bruta',

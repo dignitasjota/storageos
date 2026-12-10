@@ -16,6 +16,8 @@ import { CheckCircle2, ChevronDown, Loader2, Trash2, XCircle } from 'lucide-reac
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { TestEmailCard } from './test-email-card';
+
 import { AdminError } from '@/components/admin/admin-error';
 import { useConfirm } from '@/components/confirm-provider';
 import { Badge } from '@/components/ui/badge';
@@ -41,7 +43,6 @@ import {
   useDeleteBrevoDomain,
   useEmailSuppressions,
   useRemoveEmailSuppression,
-  useSendTestEmail,
   useUnusedBrevoDomains,
   useUpdateEmailSettings,
 } from '@/lib/admin/hooks';
@@ -73,11 +74,9 @@ export default function AdminEmailPage() {
   const platformDomain = usePlatformDomainStatus();
   const refreshDomains = useRefreshEmailDomains();
   const update = useUpdateEmailSettings();
-  const sendTest = useSendTestEmail();
 
   const [choice, setChoice] = useState<Choice>('env');
   const [fallback, setFallback] = useState(true);
-  const [testTo, setTestTo] = useState('');
 
   // Solo cuando cambia lo guardado: `data` trae también el «último aviso
   // recibido», que cambia cada minuto y pisaba una elección sin guardar.
@@ -95,24 +94,6 @@ export default function AdminEmailPage() {
         fallbackEnabled: fallback,
       });
       toast.success('Ajustes de correo guardados. Se aplican en menos de un minuto.');
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.body.message : 'Error');
-    }
-  }
-
-  async function onTest() {
-    try {
-      const res = await sendTest.mutateAsync(testTo.trim());
-      const provider = PROVIDER_LABELS[res.provider] ?? res.provider;
-      if (res.viaFallback) {
-        toast.warning(
-          `El proveedor principal ha fallado: la prueba ha salido por ${provider}, desde ${res.from}.`,
-        );
-      } else {
-        toast.success(
-          `${provider} ha aceptado la prueba, desde ${res.from}. Comprueba que llega a la bandeja.`,
-        );
-      }
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'Error');
     }
@@ -250,40 +231,7 @@ export default function AdminEmailPage() {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Correo de prueba</CardTitle>
-          <CardDescription>
-            Envía un correo con la configuración actual y el remitente de los correos de cuenta.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form
-            className="flex flex-col gap-2 sm:flex-row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void onTest();
-            }}
-          >
-            <Input
-              type="email"
-              required
-              placeholder="tu@email.com"
-              value={testTo}
-              onChange={(e) => setTestTo(e.target.value)}
-              className="sm:max-w-xs"
-            />
-            <Button
-              type="submit"
-              variant="outline"
-              disabled={sendTest.isPending || !testTo || !canEdit}
-            >
-              {sendTest.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Enviar prueba
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
+      <TestEmailCard settings={data} />
       <Card>
         <CardHeader>
           <CardTitle>Avisos de entrega</CardTitle>

@@ -21,6 +21,7 @@ import {
   PlatformBlogSettingsSchema,
   RequestBlogImageUploadSchema,
   RequestPlatformBlogCoverSchema,
+  RestorePlatformBlogVersionSchema,
   SetPlatformBlogCoverSchema,
   UpdatePlatformBlogPostSchema,
   isBotUserAgent,
@@ -31,6 +32,10 @@ import {
   type PlatformBlogSettings,
   type PlatformBlogStatsDto,
   type PlatformBlogPreviewDto,
+  type PlatformBlogLinkTargetsDto,
+  type PlatformBlogSearchStatsDto,
+  type PlatformBlogVersionDto,
+  type PlatformBlogVersionSummaryDto,
   type PublicPlatformBlogPostDto,
   type PublicPlatformBlogPostSummaryDto,
 } from '@storageos/shared';
@@ -41,6 +46,7 @@ import { AdminAudit } from '../admin/admin-audit.decorator';
 import { AdminGuard } from '../admin/admin.guard';
 import { RequireSuperadmin } from '../admin/require-superadmin.decorator';
 
+import { PlatformBlogSearchService } from './platform-blog-search.service';
 import { PlatformBlogService } from './platform-blog.service';
 
 import type { Request } from 'express';
@@ -52,6 +58,7 @@ class SetCoverDto extends createZodDto(SetPlatformBlogCoverSchema) {}
 class ImageUploadDto extends createZodDto(RequestBlogImageUploadSchema) {}
 class ConfirmImageDto extends createZodDto(ConfirmBlogImageSchema) {}
 class SettingsDto extends createZodDto(PlatformBlogSettingsSchema) {}
+class RestoreVersionDto extends createZodDto(RestorePlatformBlogVersionSchema) {}
 
 /** Entradas publicadas del blog de trasteros.pro. */
 @Public()
@@ -101,7 +108,10 @@ export class PlatformBlogPublicController {
 @UseGuards(AdminGuard)
 @Controller('admin/platform/blog')
 export class PlatformBlogAdminController {
-  constructor(private readonly service: PlatformBlogService) {}
+  constructor(
+    private readonly service: PlatformBlogService,
+    private readonly search: PlatformBlogSearchService,
+  ) {}
 
   @Get()
   list(): Promise<PlatformBlogPostListItemDto[]> {
@@ -127,6 +137,18 @@ export class PlatformBlogAdminController {
     return this.service.stats(days === '90' ? 90 : 30);
   }
 
+  /** Lo que dice Google de cada entrada (datos ya descargados de Search Console). */
+  @Get('search-stats')
+  searchStats(@Query('days') days?: string): Promise<PlatformBlogSearchStatsDto> {
+    return this.search.stats(days === '90' ? 90 : 30);
+  }
+
+  /** Direcciones de entradas y casos, para comprobar los enlaces antes de publicar. */
+  @Get('link-targets')
+  linkTargets(): Promise<PlatformBlogLinkTargetsDto> {
+    return this.service.linkTargets();
+  }
+
   /** Imagen dentro del texto: se puede subir antes de guardar la entrada. */
   @RequireSuperadmin()
   @Post('images/upload-url')
@@ -150,6 +172,31 @@ export class PlatformBlogAdminController {
   @Get(':id')
   get(@Param('id', new ParseUUIDPipe()) id: string): Promise<PlatformBlogPostDto> {
     return this.service.get(id);
+  }
+
+  @Get(':id/versions')
+  versions(@Param('id', new ParseUUIDPipe()) id: string): Promise<PlatformBlogVersionSummaryDto[]> {
+    return this.service.listVersions(id);
+  }
+
+  @Get(':id/versions/:versionId')
+  version(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('versionId', new ParseUUIDPipe()) versionId: string,
+  ): Promise<PlatformBlogVersionDto> {
+    return this.service.getVersion(id, versionId);
+  }
+
+  @RequireSuperadmin()
+  @AdminAudit('admin.platform.blog_post_restored')
+  @Post(':id/versions/:versionId/restore')
+  @HttpCode(HttpStatus.OK)
+  restore(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('versionId', new ParseUUIDPipe()) versionId: string,
+    @Body() body: RestoreVersionDto,
+  ): Promise<PlatformBlogPostDto> {
+    return this.service.restoreVersion(id, versionId, body.expectedUpdatedAt);
   }
 
   @RequireSuperadmin()

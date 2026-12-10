@@ -5,6 +5,7 @@ import {
   type PlatformWebsiteDto,
 } from '@storageos/shared';
 
+import { PLATFORM_WEB_TAG } from '@/lib/platform-web-tag';
 import { SERVER_API_URL, internalApiHeaders, serverApiTimeout } from '@/lib/server-api';
 
 const API_URL = SERVER_API_URL;
@@ -37,7 +38,7 @@ export async function fetchPlatformWebsite(): Promise<PlatformWebsiteDto> {
     const res = await fetch(`${API_URL}/v1/platform-website`, {
       headers: internalApiHeaders(),
       signal: serverApiTimeout(),
-      next: { revalidate: 60 },
+      next: { revalidate: 60, tags: [PLATFORM_WEB_TAG] },
     });
     if (res.ok) {
       const data = (await res.json()) as Partial<PlatformWebsiteDto>;

@@ -13,6 +13,7 @@ import { platformTrafficFields } from '@/components/public/platform-attribution'
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useContactFormToken } from '@/lib/marketing/form-token';
 import { trackConversion } from '@/lib/marketing/track';
 import { salesCodeFields } from '@/lib/sales-code';
 
@@ -183,6 +184,7 @@ function ReportForm({ input }: { input: ProfitabilityInput }) {
   const [hp, setHp] = useState('');
   const [status, setStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
   const [error, setError] = useState<string | null>(null);
+  const formToken = useContactFormToken();
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -206,6 +208,7 @@ function ReportForm({ input }: { input: ProfitabilityInput }) {
           hp,
           ...platformTrafficFields(),
           ...salesCodeFields(),
+          ...formToken(),
         }),
       });
       if (res.ok) {

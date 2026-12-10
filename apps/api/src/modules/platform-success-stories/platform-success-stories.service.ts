@@ -474,7 +474,12 @@ export class PlatformSuccessStoriesService {
         _sum: { visits: true, demoClicks: true, trialClicks: true, websiteClicks: true },
       }),
       this.admin.platformContactMessage.count({
-        where: { kind: 'success_story', utmCampaign: { in: campaigns }, ...created },
+        where: {
+          kind: 'success_story',
+          utmCampaign: { in: campaigns },
+          spamReason: null,
+          ...created,
+        },
       }),
       this.admin.platformLead.findMany({
         where: { discardedAt: null, utmCampaign: { in: campaigns }, ...created },

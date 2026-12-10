@@ -4233,3 +4233,11 @@ Detalle y despliegue en `docs/DEPLOYMENT.md §239` (comodín) y `§240`.
 - Blog de TrasterOS: al guardar una entrada, `expectedUpdatedAt` (409 `blog_post_changed`) y `publishedAt` para corregir la fecha (400 `published_at_in_future`).
 - Correo saliente: `PUT /admin/email-settings/senders` admite `confirmUnauthenticated` (409 `sender_domain_unauthenticated`); la prueba devuelve `viaFallback` y `from`; `usage` añade `brevoAccountError`; `POST /customers/:id/email-status/clear` devuelve `{removed, brevo, checkResend}`.
 - Avisos: `GET /notifications` admite `limit` (hasta 200). Una sesión de soporte no puede usar `/settings/telegram`.
+
+## Mejoras de Plataforma y avisos (2026-12-10)
+
+- Avisos: `GET /me/push/devices`, `DELETE /me/push/devices/:id`, `POST /me/push/test` (409 `push_not_configured`/`push_no_devices`); `POST /me/telegram/test` (409 `telegram_not_linked`/`telegram_disabled`, 502 `telegram_send_failed`); `GET /me/telegram` añade `chat`; `/me/notification-prefs` lleva `delivery {grouping, quiet {enabled, from, to}}`.
+- Correo: `POST /admin/email-settings/test` admite `sender` y `provider` (400 `email_provider_not_configured`) y devuelve `logId`; `GET /admin/email-settings/test/:id` → `{status, provider, error, deliveredAt, deliveryEventsConfigured}`.
+- Legales: `GET /platform-legal-pending/:versionId` añade `previous`; `GET /admin/platform/legal/:slug/versions/:id/acceptances[/export]`; `POST …/:id/remind {tenantIds?}` (superadmin, 409 `legal_version_not_requested`); `GET /admin/platform/legal-coherence`.
+- Blog (`/admin/platform/blog`): `GET search-stats?days=30|90`, `GET link-targets`, `GET :id/versions[/:versionId]`, `POST :id/versions/:versionId/restore {expectedUpdatedAt}`; publicar puede devolver 400 `blog_post_not_ready` con `details.issues`.
+- Web: `GET /platform-contact/token`; `POST /platform-contact` admite `formToken`; `GET` de mensajes admite `?spam=true` y `POST /admin/platform/contact/messages/:id/not-spam`.

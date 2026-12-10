@@ -551,6 +551,10 @@ export class CommunicationsService {
           text,
           ...(headers ? { headers } : {}),
           ...(comm.replyTo ? { replyTo: { email: comm.replyTo } } : {}),
+          // Reenvío tras un rechazo: por el otro proveedor.
+          ...(comm.retryProvider === 'brevo' || comm.retryProvider === 'resend'
+            ? { forceProvider: comm.retryProvider }
+            : {}),
           tags: { tenantId, communicationId },
         });
         if (res.suppressed) {
@@ -1066,7 +1070,7 @@ export class CommunicationsService {
       (tx) =>
         tx.communication.update({
           where: { id },
-          data: { status: 'pending', errorMessage: null },
+          data: { status: 'pending', errorMessage: null, retryProvider: null },
         }),
       tenantId,
     );

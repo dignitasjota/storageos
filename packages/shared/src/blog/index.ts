@@ -115,4 +115,5 @@ export * from './content';
 export * from './cta';
 export * from './draft';
 export * from './meta';
+export * from './publish-check';
 export * from './toc';

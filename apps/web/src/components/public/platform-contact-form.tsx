@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { useContactFormToken } from '@/lib/marketing/form-token';
 import { trackConversion } from '@/lib/marketing/track';
 import { salesCodeFields } from '@/lib/sales-code';
 
@@ -45,6 +46,7 @@ export function PlatformContactForm({
   });
   const [status, setStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
   const [error, setError] = useState<string | null>(null);
+  const formToken = useContactFormToken();
   const set = (k: keyof typeof form, v: string | boolean) => setForm((f) => ({ ...f, [k]: v }));
 
   const couldNotSend = `No se pudo enviar. Comprueba tu conexión${
@@ -75,6 +77,7 @@ export function PlatformContactForm({
           ...(config.showProfile && form.profile ? { profile: form.profile } : {}),
           ...platformTrafficFields(),
           ...salesCodeFields(),
+          ...formToken(),
         }),
       });
       if (res.ok) {

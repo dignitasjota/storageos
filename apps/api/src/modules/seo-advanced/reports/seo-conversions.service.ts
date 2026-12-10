@@ -298,6 +298,7 @@ export class SeoConversionsService {
         FROM platform_contact_messages m
         WHERE ${organic(Prisma.sql`m.utm_source`, Prisma.sql`m.utm_medium`)}
           AND ${inRange(Prisma.sql`m.created_at`)}
+          AND m.spam_reason IS NULL
         GROUP BY 1, 2`),
       this.admin.$queryRaw<ConvRow[]>(Prisma.sql`
         SELECT ${madridDay(Prisma.sql`t.created_at`)} AS d, t.signup_landing_path AS landing,

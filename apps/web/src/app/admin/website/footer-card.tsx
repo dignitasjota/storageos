@@ -8,10 +8,10 @@ import {
   type UpdatePlatformFooterInput,
 } from '@storageos/shared';
 import { ArrowDown, ArrowUp, Loader2, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { LoadErrorCard } from './load-error-card';
+import { useSaveSection, useSectionForm } from './save-context';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -19,8 +19,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useAdminPlatformWebsite, useUpdatePlatformFooter } from '@/lib/admin/hooks';
-import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
-import { ApiError } from '@/lib/auth/api';
 
 const SOCIAL_LABELS: Record<FooterSocialNetwork, string> = {
   linkedin: 'LinkedIn',
@@ -44,15 +42,30 @@ function move<T>(list: T[], index: number, dir: -1 | 1): T[] {
 
 /** Pie de la web: contacto, redes y columnas de enlaces. */
 export function FooterCard() {
-  const canEdit = useIsSuperadmin();
   const website = useAdminPlatformWebsite();
   const { data } = website;
   const update = useUpdatePlatformFooter();
-  const [form, setForm] = useState<UpdatePlatformFooterInput | null>(null);
+  const { form, setForm, dirty, reset, discard } = useSectionForm<UpdatePlatformFooterInput>(
+    data ? structuredClone(data.footer) : null,
+  );
 
-  useEffect(() => {
-    if (data && !form) setForm(structuredClone(data.footer));
-  }, [data, form]);
+  useSaveSection('footer', {
+    label: 'Pie de la web',
+    dirty,
+    discard,
+    save: async () => {
+      if (!form) return;
+      const parsed = UpdatePlatformFooterSchema.safeParse(form);
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        throw new Error(
+          issue ? `${describePath(issue.path, form)}: ${issue.message}` : 'Revisa los datos.',
+        );
+      }
+      const res = await update.mutateAsync(parsed.data);
+      reset(structuredClone(res.footer));
+    },
+  });
 
   if (website.isError && !data) {
     return <LoadErrorCard what="el pie de la web" onRetry={() => void website.refetch()} />;
@@ -72,25 +85,6 @@ export function FooterCard() {
     setForm({ ...form, columns });
   const setColumn = (i: number, col: UpdatePlatformFooterInput['columns'][number]) =>
     setColumns(form.columns.map((c, idx) => (idx === i ? col : c)));
-
-  async function onSave() {
-    if (!form) return;
-    const parsed = UpdatePlatformFooterSchema.safeParse(form);
-    if (!parsed.success) {
-      const issue = parsed.error.issues[0];
-      toast.error(
-        issue ? `${describePath(issue.path, form)}: ${issue.message}` : 'Revisa los datos.',
-      );
-      return;
-    }
-    try {
-      const res = await update.mutateAsync(parsed.data);
-      setForm(structuredClone(res.footer));
-      toast.success('Pie guardado. La web lo mostrará en un minuto como mucho.');
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo guardar.');
-    }
-  }
 
   return (
     <Card>
@@ -307,10 +301,6 @@ export function FooterCard() {
             }}
           >
             Restaurar el de por defecto
-          </Button>
-          <Button onClick={() => void onSave()} disabled={update.isPending || !canEdit}>
-            {update.isPending && <Loader2 className="mr-1 size-4 animate-spin" />}
-            Guardar
           </Button>
         </div>
       </CardContent>

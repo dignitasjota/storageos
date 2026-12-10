@@ -150,6 +150,7 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.platform.legal_updated': { label: 'Página legal actualizada' },
     'admin.platform.legal_request_withdrawn': { label: 'Petición de aceptación legal retirada' },
     'admin.platform.legal_notice_resent': { label: 'Aviso de cambio legal reenviado' },
+    'admin.platform.legal_reminded': { label: 'Recordatorio de aceptación legal enviado' },
     'admin.telegram.bot_changed': { label: 'Bot de Telegram cambiado', tone: 'destructive' },
     'admin.platform.founder_offer_updated': { label: 'Oferta fundador' },
     'admin.platform.website_home_updated': { label: 'Portada de la web' },

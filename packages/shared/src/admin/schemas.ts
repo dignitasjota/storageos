@@ -1167,6 +1167,8 @@ export const SubmitPlatformContactSchema = z
     acceptPrivacy: z.literal(true),
     /** Trampa para bots: un humano no la rellena. */
     hp: z.string().max(200).optional(),
+    /** Sello que la web pide al cargar el formulario (antispam). */
+    formToken: z.string().max(200).optional(),
     /** De dónde vino la visita (lo guarda el navegador). */
     utmSource: z.string().trim().max(120).optional(),
     utmMedium: z.string().trim().max(120).optional(),
@@ -1620,6 +1622,10 @@ export type UpdatePlatformSendersInput = z.infer<typeof UpdatePlatformSendersSch
 
 export const SendTestEmailSchema = z.object({
   to: z.string().trim().email(),
+  /** Remitente con el que sale (`default` = el común). Sin él, el de los correos de cuenta. */
+  sender: z.enum(['default', ...PLATFORM_SENDER_CATEGORIES]).optional(),
+  /** Solo por este proveedor, sin respaldo. Sin él, como un correo normal. */
+  provider: z.enum(['brevo', 'resend']).optional(),
 });
 export type SendTestEmailInput = z.infer<typeof SendTestEmailSchema>;
 

@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 
 import type { PendingLegalVersionDto } from '@storageos/shared';
 
+import { DiffView } from '@/components/legal/diff-view';
 import { MarkdownView } from '@/components/public/markdown-view';
 import { Button } from '@/components/ui/button';
 import {
@@ -91,6 +92,14 @@ export function LegalAcceptanceBanner() {
   );
 }
 
+const longDate = (iso: string) =>
+  new Date(iso).toLocaleDateString('es-ES', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Europe/Madrid',
+  });
+
 function LegalDialog({
   version,
   canAccept,
@@ -102,6 +111,9 @@ function LegalDialog({
 }) {
   const text = usePendingLegalText(version.id);
   const accept = useAcceptLegal();
+  const previous = text.data?.previous ?? null;
+  const [full, setFull] = useState(false);
+  const showChanges = !!previous && !full;
 
   async function onAccept() {
     try {
@@ -118,20 +130,48 @@ function LegalDialog({
       <DialogContent className="flex max-h-[85vh] max-w-2xl flex-col">
         <DialogHeader>
           <DialogTitle>{text.data?.title ?? version.title}</DialogTitle>
-          <DialogDescription>
-            Versión del{' '}
-            {new Date(version.createdAt).toLocaleDateString('es-ES', {
-              day: 'numeric',
-              month: 'long',
-              year: 'numeric',
-              timeZone: 'Europe/Madrid',
-            })}
-            .
-          </DialogDescription>
+          <DialogDescription>Versión del {longDate(version.createdAt)}.</DialogDescription>
         </DialogHeader>
+        {previous && (
+          <div className="space-y-1">
+            <div className="flex flex-wrap gap-1">
+              <Button
+                size="sm"
+                variant={full ? 'outline' : 'default'}
+                onClick={() => setFull(false)}
+              >
+                Qué ha cambiado
+              </Button>
+              <Button
+                size="sm"
+                variant={full ? 'default' : 'outline'}
+                onClick={() => setFull(true)}
+              >
+                Texto completo
+              </Button>
+            </div>
+            {showChanges && (
+              <p className="text-xs text-muted-foreground">
+                {previous.basis === 'accepted'
+                  ? `Comparado con el que aceptaste el ${longDate(previous.acceptedAt)}.`
+                  : `Comparado con el publicado cuando te diste de alta, el ${longDate(previous.acceptedAt)}.`}{' '}
+                En rojo lo que se quita y en verde lo nuevo.
+              </p>
+            )}
+          </div>
+        )}
         <div className="min-h-0 flex-1 overflow-y-auto rounded-md border p-4">
           {text.data ? (
-            <MarkdownView content={text.data.content} />
+            showChanges ? (
+              <DiffView
+                before={previous.content}
+                after={text.data.content}
+                onlyChanges
+                className="text-sm"
+              />
+            ) : (
+              <MarkdownView content={text.data.content} />
+            )
           ) : text.isError ? (
             <div className="space-y-2 text-sm">
               <p>No se ha podido cargar el texto.</p>

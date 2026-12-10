@@ -7,9 +7,11 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  PLATFORM_BLOG_MAX_VERSIONS,
   blogCampaign,
   blogCouponCodes,
   blogImageFileName,
+  blogPublishBlockers,
   blogReadingMinutes,
   normalizeBlogCategories,
   parsePlatformBlogSettings,
@@ -28,7 +30,7 @@ import { platformBlogPreviewKey } from './platform-blog-preview';
 import { redirectDestination } from './platform-blog-redirect';
 
 import type { Env } from '../../config/env.schema';
-import type { PlatformBlogPost, Prisma } from '@storageos/database';
+import type { PlatformBlogPost, PlatformBlogPostVersion, Prisma } from '@storageos/database';
 import type {
   CreatePlatformBlogPostInput,
   PlatformBlogPostDto,
@@ -36,6 +38,10 @@ import type {
   PlatformBlogPreviewDto,
   PlatformBlogSettings,
   PlatformBlogStatsDto,
+  PlatformBlogLinkTargetsDto,
+  PlatformBlogVersionDto,
+  PlatformBlogVersionSummaryDto,
+  BlogPublishCheckInput,
   PublicBlogCouponDto,
   PublicPlatformBlogPostDto,
   PublicPlatformBlogPostSummaryDto,
@@ -51,6 +57,34 @@ function slugify(s: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 100);
+}
+
+/** No se publica (ni se programa) algo que dejaría la página rota. */
+function assertPublishable(input: BlogPublishCheckInput): void {
+  const issues = blogPublishBlockers(input);
+  if (issues.length === 0) return;
+  throw new BadRequestException({
+    code: 'blog_post_not_ready',
+    message: issues.map((i) => i.message).join(' '),
+    details: { issues },
+  });
+}
+
+/** Lo que se guarda en cada versión: si nada de esto cambia, no hay versión nueva. */
+const VERSIONED_FIELDS = [
+  'title',
+  'excerpt',
+  'contentMarkdown',
+  'seoTitle',
+  'seoDescription',
+  'coverImageAlt',
+  'authorName',
+  'categories',
+  'showToc',
+] as const;
+
+function contentChanged(before: PlatformBlogPost, after: PlatformBlogPost): boolean {
+  return VERSIONED_FIELDS.some((f) => JSON.stringify(before[f]) !== JSON.stringify(after[f]));
 }
 
 /** La fecha programada debe ser futura (con un minuto de margen). */
@@ -153,6 +187,13 @@ export class PlatformBlogService {
     // Programada: queda en borrador hasta la fecha.
     const publishAt = input.publishAt ? scheduledDate(input.publishAt) : null;
     const publish = !publishAt && input.isPublished === true;
+    if (publish || publishAt) {
+      assertPublishable({
+        title: input.title,
+        excerpt: input.excerpt ?? null,
+        contentMarkdown: input.contentMarkdown,
+      });
+    }
     const row = await this.admin.$transaction(async (tx) => {
       // Una entrada nueva que toma una dirección antigua deja de redirigir a otra,
       // pero solo cuando se publica: un borrador dejaría esa dirección en un 404.
@@ -230,19 +271,34 @@ export class PlatformBlogService {
       }
       data.publishedAt = at;
     }
+    // Solo al publicar, programar o cambiar lo que se lee de algo que se verá:
+    // retocar la dirección o la fecha de una entrada antigua no se bloquea.
+    const goesLive = (input.isPublished === true && !existing.isPublished) || !!input.publishAt;
+    const next = {
+      title: (data.title as string | undefined) ?? existing.title,
+      excerpt: data.excerpt !== undefined ? (data.excerpt as string | null) : existing.excerpt,
+      contentMarkdown: input.contentMarkdown ?? existing.contentMarkdown,
+    };
+    const rewritten =
+      next.title !== existing.title ||
+      next.excerpt !== existing.excerpt ||
+      next.contentMarkdown !== existing.contentMarkdown;
+    const staysVisible = willBePublished || (!!existing.publishAt && input.publishAt !== null);
+    if (goesLive || (staysVisible && rewritten)) assertPublishable(next);
     const readable =
       (input.title !== undefined && data.title !== existing.title) ||
       (input.excerpt !== undefined && data.excerpt !== existing.excerpt) ||
       (input.contentMarkdown !== undefined && data.contentMarkdown !== existing.contentMarkdown);
     if (readable) data.contentUpdatedAt = new Date();
     const row = await this.admin.$transaction(async (tx) => {
+      // Con la fila bloqueada: entre la lectura de arriba y aquí pudo guardar otro.
+      await tx.$queryRaw`SELECT 1 FROM platform_blog_posts WHERE id = ${id}::uuid FOR UPDATE`;
+      const before = await tx.platformBlogPost.findUniqueOrThrow({ where: { id } });
       if (input.expectedUpdatedAt) {
-        // Con la fila bloqueada: entre la lectura de arriba y aquí pudo guardar otro.
-        const [locked] = await tx.$queryRaw<{ updated_at: Date }[]>`
-          SELECT updated_at FROM platform_blog_posts WHERE id = ${id}::uuid FOR UPDATE`;
-        if (locked) this.assertSameVersion(locked.updated_at, input.expectedUpdatedAt);
+        this.assertSameVersion(before.updatedAt, input.expectedUpdatedAt);
       }
       const updated = await tx.platformBlogPost.update({ where: { id }, data });
+      if (contentChanged(before, updated)) await this.keepVersion(tx, before);
       if (updated.slug !== existing.slug) {
         // La dirección que se deja sigue llevando a la entrada (308). Un borrador
         // que nunca se publicó no le quita la redirección a la entrada que la tenía.
@@ -269,6 +325,123 @@ export class PlatformBlogService {
       return updated;
     });
     return this.toDto(row);
+  }
+
+  // ── Historial de versiones ──────────────────────────────────────────────
+
+  async listVersions(id: string): Promise<PlatformBlogVersionSummaryDto[]> {
+    await this.findOrThrow(id);
+    const rows = await this.admin.platformBlogPostVersion.findMany({
+      where: { postId: id },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: PLATFORM_BLOG_MAX_VERSIONS,
+    });
+    return rows.map((r) => this.toVersionSummary(r));
+  }
+
+  async getVersion(id: string, versionId: string): Promise<PlatformBlogVersionDto> {
+    const row = await this.admin.platformBlogPostVersion.findFirst({
+      where: { id: versionId, postId: id },
+    });
+    if (!row) {
+      throw new NotFoundException({ code: 'version_not_found', message: 'Esa versión no existe' });
+    }
+    return {
+      ...this.toVersionSummary(row),
+      excerpt: row.excerpt,
+      contentMarkdown: row.contentMarkdown,
+      seoTitle: row.seoTitle,
+      seoDescription: row.seoDescription,
+      coverImageAlt: row.coverImageAlt,
+      authorName: row.authorName,
+      categories: row.categories,
+      showToc: row.showToc,
+    };
+  }
+
+  /**
+   * Devuelve el contenido a como estaba en una versión (lo de ahora queda a su
+   * vez en el historial). No cambia la dirección, la portada ni si está publicada.
+   */
+  async restoreVersion(
+    id: string,
+    versionId: string,
+    expectedUpdatedAt?: string,
+  ): Promise<PlatformBlogPostDto> {
+    const v = await this.getVersion(id, versionId);
+    return this.update(id, {
+      title: v.title,
+      excerpt: v.excerpt ?? '',
+      contentMarkdown: v.contentMarkdown,
+      seoTitle: v.seoTitle ?? '',
+      seoDescription: v.seoDescription ?? '',
+      coverImageAlt: v.coverImageAlt ?? '',
+      authorName: v.authorName ?? '',
+      categories: v.categories,
+      showToc: v.showToc,
+      ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}),
+    });
+  }
+
+  private async keepVersion(tx: Prisma.TransactionClient, post: PlatformBlogPost): Promise<void> {
+    await tx.platformBlogPostVersion.create({
+      data: {
+        postId: post.id,
+        title: post.title,
+        excerpt: post.excerpt,
+        contentMarkdown: post.contentMarkdown,
+        seoTitle: post.seoTitle,
+        seoDescription: post.seoDescription,
+        coverImageAlt: post.coverImageAlt,
+        authorName: post.authorName,
+        categories: post.categories,
+        showToc: post.showToc,
+        wasPublished: post.isPublished,
+        savedAt: post.updatedAt,
+      },
+    });
+    const old = await tx.platformBlogPostVersion.findMany({
+      where: { postId: post.id },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: PLATFORM_BLOG_MAX_VERSIONS,
+      select: { id: true },
+    });
+    if (old.length > 0) {
+      await tx.platformBlogPostVersion.deleteMany({ where: { id: { in: old.map((o) => o.id) } } });
+    }
+  }
+
+  private toVersionSummary(row: PlatformBlogPostVersion): PlatformBlogVersionSummaryDto {
+    return {
+      id: row.id,
+      savedAt: row.savedAt.toISOString(),
+      replacedAt: row.createdAt.toISOString(),
+      title: row.title,
+      characters: row.contentMarkdown.length,
+      wasPublished: row.wasPublished,
+    };
+  }
+
+  /** Direcciones de entradas y casos de éxito (para avisar de enlaces rotos). */
+  async linkTargets(): Promise<PlatformBlogLinkTargetsDto> {
+    const [posts, redirects, stories] = await Promise.all([
+      this.admin.platformBlogPost.findMany({ select: { slug: true, isPublished: true } }),
+      this.admin.platformBlogSlugRedirect.findMany({
+        select: { oldSlug: true, target: { select: { isPublished: true } } },
+      }),
+      this.admin.platformSuccessStory.findMany({ select: { slug: true, isPublished: true } }),
+    ]);
+    const all = [
+      ...posts.map((p) => ({ path: `/blog/${p.slug}`, live: p.isPublished })),
+      // Una dirección antigua responde 308: sirve si su entrada está publicada.
+      ...redirects.map((r) => ({ path: `/blog/${r.oldSlug}`, live: r.target.isPublished })),
+      ...stories.map((s) => ({ path: `/casos-de-exito/${s.slug}`, live: s.isPublished })),
+    ];
+    const published = new Set(all.filter((x) => x.live).map((x) => x.path));
+    return {
+      published: [...published],
+      unpublished: all.filter((x) => !x.live && !published.has(x.path)).map((x) => x.path),
+    };
   }
 
   /**
@@ -489,6 +662,7 @@ export class PlatformBlogService {
       this.admin.platformContactMessage.findMany({
         where: {
           createdAt: { gte: since },
+          spamReason: null,
           OR: [{ utmCampaign: { in: campaigns } }, { landingPath: { startsWith: '/blog/' } }],
         },
         select: { utmCampaign: true, landingPath: true },

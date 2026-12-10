@@ -53,6 +53,7 @@ import { TenantSenderService } from './tenant-sender.service';
     PlatformEmailSettingsService,
     BrevoBlockedContactsClient,
     SenderDomainStatusService,
+    BrevoDomainsClient,
     EMAIL_PROVIDER,
   ],
 })

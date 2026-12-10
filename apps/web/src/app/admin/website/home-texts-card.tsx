@@ -1,11 +1,14 @@
 'use client';
 
-import { type PlatformHomeTextsInput, type PlatformTestimonialInput } from '@storageos/shared';
+import {
+  type PlatformHomeTextsInput,
+  type PlatformTestimonialInput,
+  type PlatformWebsiteDto,
+} from '@storageos/shared';
 import { Plus, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { toast } from 'sonner';
 
 import { LoadErrorCard } from './load-error-card';
+import { useSaveSection, useSectionForm } from './save-context';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -13,98 +16,94 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useAdminPlatformWebsite, useUpdatePlatformHome } from '@/lib/admin/hooks';
-import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
-import { ApiError } from '@/lib/auth/api';
 
 type Faq = { q: string; a: string };
 type Testimonial = { quote: string; name: string; role: string; business: string };
+
+interface HomeForm {
+  heroTitle: string;
+  heroSubtitle: string;
+  heroNote: string;
+  faq: Faq[];
+  customFaq: boolean;
+  testimonials: Testimonial[];
+}
+
+function toForm(h: PlatformWebsiteDto['home']): HomeForm {
+  return {
+    heroTitle: h.heroTitle ?? '',
+    heroSubtitle: h.heroSubtitle ?? '',
+    heroNote: h.heroNote ?? '',
+    faq: h.faq ?? [],
+    customFaq: !!h.faq?.length,
+    testimonials: (h.testimonials ?? []).map((t) => ({
+      quote: t.quote,
+      name: t.name,
+      role: t.role ?? '',
+      business: t.business ?? '',
+    })),
+  };
+}
 
 /**
  * Titular, subtítulo, nota, preguntas frecuentes y testimonios de la portada de
  * trasteros.pro (los testimonios salen también en Precios).
  */
 export function HomeTextsCard() {
-  const canEdit = useIsSuperadmin();
   const website = useAdminPlatformWebsite();
   const update = useUpdatePlatformHome();
-  const [form, setForm] = useState<{
-    heroTitle: string;
-    heroSubtitle: string;
-    heroNote: string;
-    faq: Faq[];
-    customFaq: boolean;
-    testimonials: Testimonial[];
-  } | null>(null);
+  const { form, setForm, dirty, reset, discard } = useSectionForm<HomeForm>(
+    website.data?.home ? toForm(website.data.home) : null,
+  );
 
-  useEffect(() => {
-    const h = website.data?.home;
-    if (!h || form) return;
-    setForm({
-      heroTitle: h.heroTitle ?? '',
-      heroSubtitle: h.heroSubtitle ?? '',
-      heroNote: h.heroNote ?? '',
-      faq: h.faq ?? [],
-      customFaq: !!h.faq?.length,
-      testimonials: (h.testimonials ?? []).map((t) => ({
-        quote: t.quote,
-        name: t.name,
-        role: t.role ?? '',
-        business: t.business ?? '',
-      })),
-    });
-  }, [website.data, form]);
+  useSaveSection('home', {
+    label: 'Textos de la portada',
+    dirty,
+    discard,
+    save: async () => {
+      if (!form) return;
+      const faq = form.faq.filter((f) => f.q.trim() && f.a.trim());
+      const incomplete = form.testimonials.some(
+        (t) =>
+          (t.quote.trim() || t.name.trim()) &&
+          (t.quote.trim().length < 10 || t.name.trim().length < 2),
+      );
+      if (incomplete) {
+        throw new Error('Cada testimonio necesita el texto (al menos 10 caracteres) y el nombre.');
+      }
+      const testimonials: PlatformTestimonialInput[] = form.testimonials
+        .filter((t) => t.quote.trim() && t.name.trim())
+        .map((t) => ({
+          quote: t.quote.trim(),
+          name: t.name.trim(),
+          role: t.role.trim(),
+          business: t.business.trim(),
+        }));
+      const input: PlatformHomeTextsInput = {
+        heroTitle: form.heroTitle.trim() || null,
+        heroSubtitle: form.heroSubtitle.trim() || null,
+        heroNote: form.heroNote.trim() || null,
+        faq: form.customFaq && faq.length ? faq : null,
+        testimonials,
+      };
+      const res = await update.mutateAsync(input);
+      reset(toForm(res.home));
+    },
+  });
 
   if (website.isError && !website.data) {
     return <LoadErrorCard what="los textos de la portada" onRetry={() => void website.refetch()} />;
   }
   if (!form) return null;
 
-  async function save() {
-    if (!form) return;
-    const faq = form.faq.filter((f) => f.q.trim() && f.a.trim());
-    const incomplete = form.testimonials.some(
-      (t) =>
-        (t.quote.trim() || t.name.trim()) &&
-        (t.quote.trim().length < 10 || t.name.trim().length < 2),
-    );
-    if (incomplete) {
-      toast.error('Cada testimonio necesita el texto (al menos 10 caracteres) y el nombre.');
-      return;
-    }
-    const testimonials: PlatformTestimonialInput[] = form.testimonials
-      .filter((t) => t.quote.trim() && t.name.trim())
-      .map((t) => ({
-        quote: t.quote.trim(),
-        name: t.name.trim(),
-        role: t.role.trim(),
-        business: t.business.trim(),
-      }));
-    const input: PlatformHomeTextsInput = {
-      heroTitle: form.heroTitle.trim() || null,
-      heroSubtitle: form.heroSubtitle.trim() || null,
-      heroNote: form.heroNote.trim() || null,
-      faq: form.customFaq && faq.length ? faq : null,
-      testimonials,
-    };
-    try {
-      await update.mutateAsync(input);
-      toast.success('Guardado. La portada lo mostrará en un minuto como mucho.');
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo guardar.');
-    }
-  }
-
   const setTestimonial = (i: number, patch: Partial<Testimonial>) =>
-    setForm((f) =>
-      f
-        ? { ...f, testimonials: f.testimonials.map((x, j) => (j === i ? { ...x, ...patch } : x)) }
-        : f,
-    );
+    setForm((f) => ({
+      ...f,
+      testimonials: f.testimonials.map((x, j) => (j === i ? { ...x, ...patch } : x)),
+    }));
 
   const setFaq = (i: number, patch: Partial<Faq>) =>
-    setForm((f) =>
-      f ? { ...f, faq: f.faq.map((x, j) => (j === i ? { ...x, ...patch } : x)) } : f,
-    );
+    setForm((f) => ({ ...f, faq: f.faq.map((x, j) => (j === i ? { ...x, ...patch } : x)) }));
 
   return (
     <Card>
@@ -283,9 +282,6 @@ export function HomeTextsCard() {
             )}
           </div>
         </div>
-        <Button onClick={() => void save()} disabled={update.isPending || !canEdit}>
-          Guardar
-        </Button>
       </CardContent>
     </Card>
   );

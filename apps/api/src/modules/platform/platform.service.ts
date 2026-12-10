@@ -61,6 +61,7 @@ import type {
   LegalVersionContentDto,
   LegalVersionDto,
   PendingLegalVersionDto,
+  PreviousLegalVersionDto,
   PlatformHomeTextsInput,
   SaveLegalDocumentInput,
   PlatformBannerDto,
@@ -1078,7 +1079,57 @@ export class PlatformService {
     tenantId: string,
     versionId: string,
   ): Promise<LegalVersionContentDto> {
-    return legalVersionContent(await this.acceptableVersion(tenantId, versionId));
+    const version = await this.acceptableVersion(tenantId, versionId);
+    return {
+      ...legalVersionContent(version),
+      previous: await this.previousAccepted(tenantId, version),
+    };
+  }
+
+  /**
+   * El texto de ese documento que el tenant tenía aceptado antes de esta
+   * versión. Las cuentas antiguas solo tienen la casilla del registro: se toma
+   * lo que estaba publicado ese día, si se guardó.
+   */
+  private async previousAccepted(
+    tenantId: string,
+    version: { slug: string; createdAt: Date; title: string; content: string },
+  ): Promise<PreviousLegalVersionDto | null> {
+    const accepted = await this.admin.platformLegalAcceptance.findFirst({
+      where: { tenantId, version: { slug: version.slug, createdAt: { lt: version.createdAt } } },
+      orderBy: { version: { createdAt: 'desc' } },
+      include: { version: true },
+    });
+    let found: { text: typeof version; acceptedAt: Date; basis: 'accepted' | 'signup' } | null =
+      accepted
+        ? { text: accepted.version, acceptedAt: accepted.acceptedAt, basis: 'accepted' }
+        : null;
+    if (!found && (version.slug === 'terms' || version.slug === 'privacy')) {
+      const signup = await this.admin.user.findFirst({
+        where: { tenantId, termsAcceptedAt: { not: null } },
+        orderBy: { termsAcceptedAt: 'asc' },
+        select: { termsAcceptedAt: true },
+      });
+      const at = signup?.termsAcceptedAt;
+      const then = at
+        ? await this.admin.platformLegalVersion.findFirst({
+            where: { slug: version.slug, createdAt: { lte: at, lt: version.createdAt } },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          })
+        : null;
+      if (at && then) found = { text: then, acceptedAt: at, basis: 'signup' };
+    }
+    // El mismo texto no tiene nada que comparar.
+    if (!found || (found.text.content === version.content && found.text.title === version.title)) {
+      return null;
+    }
+    return {
+      title: found.text.title,
+      content: found.text.content,
+      createdAt: found.text.createdAt.toISOString(),
+      acceptedAt: found.acceptedAt.toISOString(),
+      basis: found.basis,
+    };
   }
 
   /** El propietario acepta una versión (queda con la fecha, el usuario y la IP). */

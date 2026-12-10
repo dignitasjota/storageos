@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/select';
 import { useDailySummaryPrefs, useSaveDailySummaryPrefs } from '@/lib/dashboard/hooks';
 import { useFacilities } from '@/lib/facilities/hooks';
+import { useMyTelegram } from '@/lib/telegram/hooks';
 
 const HOURS = Array.from({ length: 16 }, (_, i) => i + 5);
 
@@ -26,6 +27,7 @@ export function DailySummaryCard() {
   const prefs = useDailySummaryPrefs();
   const save = useSaveDailySummaryPrefs();
   const facilities = useFacilities();
+  const telegram = useMyTelegram();
   const [form, setForm] = useState<DailySummaryPrefs | null>(null);
   useEffect(() => {
     if (prefs.data) setForm(prefs.data);
@@ -97,6 +99,18 @@ export function DailySummaryCard() {
             Avisarme también en el móvil
           </Label>
         </div>
+        {(telegram.data?.linked || form.telegram) && (
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="summary-telegram"
+              checked={form.telegram}
+              onCheckedChange={(v) => setForm({ ...form, telegram: v === true })}
+            />
+            <Label htmlFor="summary-telegram" className="font-normal">
+              Enviármelo también por Telegram
+            </Label>
+          </div>
+        )}
         <Button disabled={save.isPending} onClick={() => void submit()}>
           Guardar
         </Button>

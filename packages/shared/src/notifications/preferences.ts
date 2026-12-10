@@ -37,7 +37,7 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
   bookings: {
     label: 'Reservas y peticiones',
     description:
-      'Reservas online (web, WhatsApp o chat), peticiones de otro trastero y ofertas que interesan.',
+      'Reservas online (web, WhatsApp o chat), peticiones de otro trastero, lista de espera y ofertas que interesan.',
     defaultOn: true,
     types: [
       'booking.created',
@@ -45,6 +45,8 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
       'unit_request.created',
       'unit_change.requested',
       'customer.offer_interested',
+      'waitlist.match',
+      'waitlist.no_reply',
     ],
   },
   contracts_signed: {
@@ -56,9 +58,10 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
   },
   leads: {
     label: 'Contactos',
-    description: 'Contactos nuevos, los que te asignan y los que llevan tiempo sin atender.',
+    description:
+      'Contactos nuevos, los que te asignan, sus respuestas y los que llevan tiempo sin atender.',
     defaultOn: true,
-    types: ['lead.created', 'lead.unattended', 'lead.assigned'],
+    types: ['lead.created', 'lead.unattended', 'lead.assigned', 'lead.reply'],
   },
   messages: {
     label: 'Mensajes y valoraciones',
@@ -80,9 +83,9 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
   },
   move_outs: {
     label: 'Bajas',
-    description: 'Un inquilino pide la baja.',
+    description: 'Un inquilino pide la baja o desiste del contrato.',
     defaultOn: true,
-    types: ['contract.move_out_requested'],
+    types: ['contract.move_out_requested', 'contract.withdrawn'],
   },
   payments: {
     label: 'Pagos y facturas vencidas',
@@ -207,6 +210,10 @@ export function resolveNoticePrefs(
 export const NOTICE_TYPE_PERMISSIONS: Record<string, Permission> = {
   'lead.created': 'leads:read',
   'lead.unattended': 'leads:read',
+  'lead.reply': 'leads:read',
+  'waitlist.match': 'reservations:read',
+  'waitlist.no_reply': 'reservations:read',
+  'contract.withdrawn': 'contracts:read',
   'customer.message': 'customers:read',
   'customer.message_unanswered': 'customers:read',
   'whatsapp.message': 'communications:read',
@@ -258,8 +265,80 @@ const GroupTogglesSchema = z
   )
   .strict();
 
+// --- Cuándo llegan: agrupados y horas de silencio ---
+
+/** Con «agrupar», lo que llegue en este rato tras un aviso sale junto al final. */
+export const NOTICE_GROUPING_MINUTES = 10;
+
+export interface NoticeDelivery {
+  /** Varios avisos seguidos llegan en uno solo. */
+  grouping: boolean;
+  /** Horas sin avisos (hora del negocio); al terminar llega un resumen. */
+  quiet: { enabled: boolean; from: string; to: string };
+}
+
+export const DEFAULT_NOTICE_DELIVERY: NoticeDelivery = {
+  grouping: false,
+  quiet: { enabled: false, from: '22:00', to: '08:00' },
+};
+
+/** Llegan siempre al momento: una alarma no espera, y el resumen tiene su hora. */
+export const IMMEDIATE_NOTICE_TYPES: readonly string[] = [
+  'camera.alarm',
+  'access.device_locked',
+  'access.night_attempt',
+  'today.daily_summary',
+];
+
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const TimeSchema = z.string().regex(TIME_RE, 'La hora tiene que ser HH:MM');
+
+const QuietHoursSchema = z
+  .object({ enabled: z.boolean(), from: TimeSchema, to: TimeSchema })
+  .strict()
+  .refine((q) => q.from !== q.to, 'La hora de inicio y la de fin no pueden ser la misma');
+
+const DeliverySchema = z
+  .object({ grouping: z.boolean().optional(), quiet: QuietHoursSchema.optional() })
+  .strict();
+
+/** Lo que tiene elegido un usuario sobre cuándo llegan sus avisos. */
+export function resolveNoticeDelivery(raw: unknown): NoticeDelivery {
+  const stored =
+    raw && typeof raw === 'object' ? (raw as Record<string, unknown>)['delivery'] : undefined;
+  const parsed = DeliverySchema.safeParse(stored ?? {});
+  const value = parsed.success ? parsed.data : {};
+  return {
+    grouping: value.grouping ?? DEFAULT_NOTICE_DELIVERY.grouping,
+    quiet: value.quiet ?? DEFAULT_NOTICE_DELIVERY.quiet,
+  };
+}
+
+const toMinutes = (time: string): number => {
+  const [h = 0, m = 0] = time.split(':').map(Number);
+  return h * 60 + m;
+};
+
+/**
+ * Minutos que quedan de silencio a las `nowMinutes` (minutos desde medianoche);
+ * 0 si ahora se puede avisar. El tramo puede cruzar la medianoche.
+ */
+export function quietMinutesLeft(quiet: NoticeDelivery['quiet'], nowMinutes: number): number {
+  if (!quiet.enabled) return 0;
+  const from = toMinutes(quiet.from);
+  const to = toMinutes(quiet.to);
+  const inside =
+    from < to ? nowMinutes >= from && nowMinutes < to : nowMinutes >= from || nowMinutes < to;
+  if (!inside) return 0;
+  return (to - nowMinutes + 24 * 60) % (24 * 60);
+}
+
 export const UpdateNoticePrefsSchema = z
-  .object({ push: GroupTogglesSchema.optional(), telegram: GroupTogglesSchema.optional() })
+  .object({
+    push: GroupTogglesSchema.optional(),
+    telegram: GroupTogglesSchema.optional(),
+    delivery: DeliverySchema.optional(),
+  })
   .strict();
 export type UpdateNoticePrefsInput = z.infer<typeof UpdateNoticePrefsSchema>;
 
@@ -274,4 +353,5 @@ export interface NoticeGroupPrefDto {
 export interface MyNoticePrefsDto {
   /** Solo los grupos que el usuario puede ver según sus permisos. */
   groups: NoticeGroupPrefDto[];
+  delivery: NoticeDelivery;
 }

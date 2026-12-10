@@ -30,6 +30,7 @@ export class BlogImagesCleanupService {
     for (const key of keys) {
       const used = await this.admin.$queryRaw<unknown[]>`
         SELECT 1 FROM platform_blog_posts t WHERE strpos(t.content_markdown, ${key}) > 0
+        UNION ALL SELECT 1 FROM platform_blog_post_versions t WHERE strpos(t.content_markdown, ${key}) > 0
         UNION ALL SELECT 1 FROM blog_posts t WHERE strpos(t.content_markdown, ${key}) > 0
         UNION ALL SELECT 1 FROM platform_success_stories t WHERE strpos(t::text, ${key}) > 0
         UNION ALL SELECT 1 FROM platform_announcements t WHERE strpos(t::text, ${key}) > 0

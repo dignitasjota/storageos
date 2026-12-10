@@ -33,9 +33,11 @@ import {
 } from '../../common/decorators/current-user.decorator';
 import { Public } from '../../common/decorators/public.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { ThrottleLogin } from '../../common/decorators/throttle-presets';
 import { AdminAudit } from '../admin/admin-audit.decorator';
 import { AdminGuard } from '../admin/admin.guard';
 import { RequireSuperadmin } from '../admin/require-superadmin.decorator';
+import { DailySummaryService } from '../dashboard/daily-summary.service';
 
 import { TelegramBotService } from './telegram-bot.service';
 import { TelegramLinksService } from './telegram-links.service';
@@ -126,6 +128,13 @@ export class TelegramMeController {
     return this.links.createLink(user.tenantId, user.sub, user.sub);
   }
 
+  @Post('test')
+  @ThrottleLogin()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async test(@CurrentUser() user: AuthenticatedUser): Promise<void> {
+    await this.links.testMine(user.tenantId, user.sub);
+  }
+
   @Delete()
   @HttpCode(HttpStatus.NO_CONTENT)
   async unlink(@CurrentUser() user: AuthenticatedUser): Promise<void> {
@@ -182,6 +191,7 @@ export class TelegramWebhookController {
     private readonly bot: TelegramBotService,
     private readonly client: TelegramClient,
     private readonly links: TelegramLinksService,
+    private readonly summary: DailySummaryService,
   ) {}
 
   @Post()
@@ -247,6 +257,10 @@ export class TelegramWebhookController {
         chatId,
         removed ? 'Hecho: aquí ya no llegarán avisos.' : 'Este chat no tenía avisos activados.',
       );
+    } else if (name === '/hoy') {
+      if (await this.links.claimToday(chatId)) {
+        await this.reply(chatId, await this.summary.todayForChat(chatId));
+      }
     } else if (name === '/start') {
       await this.reply(
         chatId,

@@ -11,6 +11,7 @@ import { InventoryModule } from '../inventory/inventory.module';
 import { MoveInModule } from '../move-in/move-in.module';
 import { PushModule } from '../push/push.module';
 import { QUEUE_EMAIL } from '../queues/queue-names';
+import { TelegramCoreModule } from '../telegram/telegram-core.module';
 
 import { DailySummaryService } from './daily-summary.service';
 import { DashboardOverviewService } from './dashboard-overview.service';
@@ -33,6 +34,7 @@ import { TodayService } from './today.service';
     InventoryModule,
     MoveInModule,
     PushModule,
+    TelegramCoreModule,
   ],
   controllers: [DashboardController],
   // El resumen del día corre en el API sin gatear: es ligero (encola correos)
@@ -46,5 +48,7 @@ import { TodayService } from './today.service';
     DashboardOverviewService,
     DailySummaryService,
   ],
+  // `/hoy` del bot de Telegram.
+  exports: [DailySummaryService],
 })
 export class DashboardModule {}

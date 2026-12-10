@@ -8,11 +8,18 @@ import {
   successStoryPath,
   renderAdminEmail,
   calculatorGreeting,
+  contactSpamReason,
+  isDisallowedIp,
   type PlatformContactKind,
   type ProfitabilityInput,
   type ProfitabilityResult,
 } from '@storageos/shared';
 
+import {
+  buildContactFormToken,
+  contactFormKey,
+  contactFormTokenState,
+} from '../../common/contact-form-token';
 import { csvLineCell } from '../../common/csv';
 import { emailEquals, insensitiveContains } from '../../common/insensitive-match';
 import {
@@ -89,11 +96,52 @@ export class PlatformContactService {
     return toSettingsDto(updated);
   }
 
+  /** Sello que la web pide al cargar un formulario (antispam). */
+  formToken(): string {
+    return buildContactFormToken(this.formKey());
+  }
+
+  private formKey(): Buffer {
+    return contactFormKey(this.config.get<string>('MASTER_ENCRYPTION_KEY') ?? '');
+  }
+
+  /**
+   * Señales de spam del envío. Los topes por conexión no cuentan con una IP
+   * privada: significaría que el proxy no pasa la del visitante y todos
+   * compartirían el mismo contador.
+   */
+  private async spamReason(
+    input: SubmitPlatformContactInput,
+    ipAddress: string | null,
+  ): Promise<string | null> {
+    const since = (ms: number) => ({ gt: new Date(Date.now() - ms) });
+    const publicIp = ipAddress && !isDisallowedIp(ipAddress) ? ipAddress : null;
+    const [previousFromEmail, previousFromIp] = await Promise.all([
+      this.admin.platformContactMessage.count({
+        where: { email: emailEquals(input.email), createdAt: since(60 * 60 * 1000) },
+      }),
+      publicIp
+        ? this.admin.platformContactMessage.count({
+            where: { ipAddress: publicIp, createdAt: since(24 * 60 * 60 * 1000) },
+          })
+        : Promise.resolve(0),
+    ]);
+    return contactSpamReason({
+      name: input.name,
+      message: input.message ?? '',
+      company: input.company ?? '',
+      token: contactFormTokenState(this.formKey(), input.formToken),
+      previousFromEmail,
+      previousFromIp,
+    });
+  }
+
   /**
    * Un envío de la web: el formulario de contacto, una petición de demo o el
    * informe de la calculadora. Se guarda siempre, avisa al email del panel (si
    * lo hay) y entra en Leads con su origen. La calculadora manda además el
-   * informe al visitante, recalculado aquí.
+   * informe al visitante, recalculado aquí. Lo que parece spam solo se guarda,
+   * apartado, y se puede recuperar desde el panel (`markNotSpam`).
    */
   async submit(input: SubmitPlatformContactInput, ipAddress: string | null): Promise<void> {
     // Un bot que rellena el campo oculto: se le responde igual, sin guardar.
@@ -179,8 +227,10 @@ export class PlatformContactService {
     const landingPath =
       input.landingPath?.trim() ||
       (post ? `/blog/${post.slug}` : story ? successStoryPath(story.slug) : null);
+    const spamReason = await this.spamReason(input, ipAddress);
     const message = await this.admin.platformContactMessage.create({
       data: {
+        spamReason,
         name: input.name,
         email: input.email,
         marketingConsentAt: input.acceptsMarketing ? new Date() : null,
@@ -198,7 +248,26 @@ export class PlatformContactService {
         landingPath,
       },
     });
+    if (spamReason) {
+      this.logger.log(`[contacto] mensaje ${message.id} apartado como spam: ${spamReason}`);
+      return;
+    }
+    await this.deliver(message, settings, input.salesCode?.trim() || null);
+    if (calculator && (await this.canSendReport(message.email))) {
+      await this.sendCalculatorReport(message.name, message.email, calculator);
+    }
+  }
 
+  /**
+   * Lo que ocurre con un mensaje que no es spam: correo al buzón del panel,
+   * Leads, aviso por chat y notificación.
+   */
+  private async deliver(
+    message: PlatformContactMessage,
+    settings: PlatformWebsite,
+    salesCode: string | null,
+  ): Promise<void> {
+    const kind = message.kind as PlatformContactKind;
     if (settings.contactEmail) {
       try {
         const mail = renderContactEmail(message, kind);
@@ -224,9 +293,6 @@ export class PlatformContactService {
         );
       }
     }
-    if (calculator && (await this.canSendReport(message.email))) {
-      await this.sendCalculatorReport(message.name, message.email, calculator);
-    }
 
     // El mensaje entra en Leads del panel admin (o se suma al lead que ya hay).
     await this.events
@@ -240,10 +306,10 @@ export class PlatformContactService {
         units: message.units,
         profile: message.profile,
         message: message.message,
-        utmSource,
-        utmMedium,
-        utmCampaign,
-        salesCode: input.salesCode?.trim() || null,
+        utmSource: message.utmSource,
+        utmMedium: message.utmMedium,
+        utmCampaign: message.utmCampaign,
+        salesCode,
       } satisfies PlatformLeadInboundEvent)
       .catch((err: unknown) =>
         this.logger.warn(`[contacto] el mensaje ${message.id} no entró en Leads: ${String(err)}`),
@@ -312,11 +378,31 @@ export class PlatformContactService {
     }
   }
 
+  /**
+   * Recupera un envío apartado como spam: sigue el mismo camino que uno normal
+   * (el informe de la calculadora no se reenvía).
+   */
+  async markNotSpam(id: string): Promise<PlatformContactMessageDto> {
+    const { count } = await this.admin.platformContactMessage.updateMany({
+      where: { id, spamReason: { not: null } },
+      data: { spamReason: null },
+    });
+    const message = await this.findOrThrow(id);
+    if (count > 0) await this.deliver(message, await this.row(), null);
+    const row = await this.admin.platformContactMessage.findUniqueOrThrow({
+      where: { id },
+      include: WITH_ASSIGNEE,
+    });
+    return toMessageDto(row);
+  }
+
   async listMessages(
-    f: { cursor?: string; search?: string; handled?: boolean } = {},
+    f: { cursor?: string; search?: string; handled?: boolean; spam?: boolean } = {},
   ): Promise<PlatformContactMessagesPageDto> {
     const take = 30;
-    const where: Prisma.PlatformContactMessageWhereInput = {};
+    const where: Prisma.PlatformContactMessageWhereInput = {
+      spamReason: f.spam ? { not: null } : null,
+    };
     if (f.handled !== undefined) where.handledAt = f.handled ? { not: null } : null;
     if (f.search) {
       const contains = insensitiveContains(f.search);
@@ -335,7 +421,7 @@ export class PlatformContactService {
         take: take + 1,
         ...(f.cursor ? { cursor: { id: f.cursor }, skip: 1 } : {}),
       }),
-      this.admin.platformContactMessage.count({ where: { handledAt: null } }),
+      this.admin.platformContactMessage.count({ where: { handledAt: null, spamReason: null } }),
     ]);
     const page = rows.slice(0, take);
     return {
@@ -434,7 +520,7 @@ export class PlatformContactService {
 
   /** Todos los mensajes (o los del filtro) en CSV para Excel. */
   async exportCsv(f: { search?: string; handled?: boolean } = {}): Promise<string> {
-    const where: Prisma.PlatformContactMessageWhereInput = {};
+    const where: Prisma.PlatformContactMessageWhereInput = { spamReason: null };
     if (f.handled !== undefined) where.handledAt = f.handled ? { not: null } : null;
     if (f.search) {
       const contains = insensitiveContains(f.search);
@@ -539,6 +625,7 @@ function toMessageDto(
     repliedAt: r.repliedAt?.toISOString() ?? null,
     replySubject: r.replySubject,
     replyBody: r.replyBody,
+    spamReason: r.spamReason,
     createdAt: r.createdAt.toISOString(),
   };
 }

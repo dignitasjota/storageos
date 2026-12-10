@@ -4051,6 +4051,8 @@ model PushSubscription {
   endpoint   String   @unique
   p256dh     String
   auth       String
+  /// Navegador con el que se activó (equipo): para listar sus dispositivos.
+  userAgent  String?  @map("user_agent")
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -4668,6 +4670,10 @@ model Communication {
   provider                 String? // "resend", "mailpit", "whatsapp_stub"
   /// Salió por el proveedor de respaldo porque el principal falló.
   viaFallback              Boolean                @default(false) @map("via_fallback")
+  /// Ya se reenvió por el otro proveedor tras un rechazo: no se repite.
+  autoRetriedAt            DateTime?              @map("auto_retried_at") @db.Timestamptz(6)
+  /// Proveedor por el que debe salir ese reenvío.
+  retryProvider            String?                @map("retry_provider")
   /// Origen del envio: nombre legible. e.g. "dunning.email_reminder", "auth.invitation".
   source                   String?
   /// Datos sensibles del envío (p. ej. el PIN de acceso), cifrados. El cuerpo
@@ -7742,6 +7748,8 @@ model PlatformEmailLog {
   providerMessageId String?   @map("provider_message_id")
   /// Salió por el proveedor de respaldo porque el principal falló.
   viaFallback       Boolean   @default(false) @map("via_fallback")
+  /// Reenviado solo por el otro proveedor (o es ese reenvío): no se repite.
+  autoRetriedAt     DateTime? @map("auto_retried_at") @db.Timestamptz(6)
   errorMessage      String?   @map("error_message")
   deliveredAt       DateTime? @map("delivered_at") @db.Timestamptz(6)
   /// El destinatario lo marcó como spam (queja del proveedor).
@@ -9475,6 +9483,8 @@ model PlatformContactMessage {
   landingPath  String?   @map("landing_path")
   /// Marcó «quiero recibir novedades y ofertas» en el formulario.
   marketingConsentAt DateTime? @map("marketing_consent_at") @db.Timestamptz(6)
+  /// Motivo por el que se apartó como spam (null = no lo es).
+  spamReason String?   @map("spam_reason")
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   assignedTo SuperAdmin? @relation("ContactMessageAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
@@ -9955,9 +9965,35 @@ model PlatformBlogPost {
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   slugRedirects   PlatformBlogSlugRedirect[]
   ctaClicks       PlatformBlogCtaClick[]
+  versions        PlatformBlogPostVersion[]
 
   @@index([isPublished, publishedAt(sort: Desc)], map: "platform_blog_posts_published_idx")
   @@map("platform_blog_posts")
+}
+
+/// Versiones anteriores de una entrada del blog de TrasterOS: cada vez que un
+/// guardado cambia el contenido, se guarda cómo estaba. Global (sin tenant).
+model PlatformBlogPostVersion {
+  id              String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  postId          String   @map("post_id") @db.Uuid
+  title           String
+  excerpt         String?
+  contentMarkdown String   @map("content_markdown")
+  seoTitle        String?  @map("seo_title")
+  seoDescription  String?  @map("seo_description")
+  coverImageAlt   String?  @map("cover_image_alt")
+  authorName      String?  @map("author_name")
+  categories      String[] @default([])
+  showToc         Boolean  @default(true) @map("show_toc")
+  wasPublished    Boolean  @default(false) @map("was_published")
+  /// Cuándo se había guardado este contenido.
+  savedAt         DateTime @map("saved_at") @db.Timestamptz(6)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  post PlatformBlogPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId, createdAt(sort: Desc)], map: "platform_blog_post_versions_post_idx")
+  @@map("platform_blog_post_versions")
 }
 
 /// Clics en las llamadas a la acción de una entrada del blog de TrasterOS, por

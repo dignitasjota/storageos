@@ -6,13 +6,15 @@ import {
   PLATFORM_LOGO_MAX_BYTES,
   PLATFORM_OG_MIME_TYPES,
   UpdatePlatformSeoSchema,
+  type PlatformWebsiteDto,
   type UpdatePlatformSeoInput,
 } from '@storageos/shared';
 import { Loader2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { LoadErrorCard } from './load-error-card';
+import { useSaveSection, useSectionForm } from './save-context';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -43,6 +45,19 @@ function Counter({ value, ideal, max }: { value: number; ideal: number; max: num
   );
 }
 
+/** Solo los campos editables (la imagen y la clave van aparte). */
+function editableSeo(seo: PlatformWebsiteDto['seo']): UpdatePlatformSeoInput {
+  return {
+    title: seo.title,
+    description: seo.description,
+    googleVerification: seo.googleVerification,
+    bingVerification: seo.bingVerification,
+    ga4MeasurementId: seo.ga4MeasurementId,
+    indexable: seo.indexable,
+    organizationName: seo.organizationName,
+  };
+}
+
 /** Título, descripción, imagen para redes, verificaciones, analítica e indexación. */
 export function SeoCard() {
   const canEdit = useIsSuperadmin();
@@ -52,18 +67,25 @@ export function SeoCard() {
   const upload = useUploadPlatformOgImage();
   const resetImage = useResetPlatformOgImage();
   const input = useRef<HTMLInputElement>(null);
-  const [form, setForm] = useState<UpdatePlatformSeoInput | null>(null);
+  const { form, setForm, dirty, reset, discard } = useSectionForm<UpdatePlatformSeoInput>(
+    data ? editableSeo(data.seo) : null,
+  );
   const siteHost =
     (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://trasteros.pro').replace(/^https?:\/\//, '') ||
     'trasteros.pro';
 
-  useEffect(() => {
-    if (data && !form) {
-      // Solo los campos editables (la URL de la imagen va aparte).
-      const { ogImageUrl: _ignored, ...editable } = data.seo;
-      setForm(editable);
-    }
-  }, [data, form]);
+  useSaveSection('seo', {
+    label: 'SEO de la web',
+    dirty,
+    discard,
+    save: async () => {
+      if (!form) return;
+      const parsed = UpdatePlatformSeoSchema.safeParse(form);
+      if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? 'Revisa los datos.');
+      const res = await update.mutateAsync(parsed.data);
+      reset(editableSeo(res.seo));
+    },
+  });
 
   if (website.isError && !data) {
     return <LoadErrorCard what="el SEO de la web" onRetry={() => void website.refetch()} />;
@@ -77,21 +99,6 @@ export function SeoCard() {
         </CardContent>
       </Card>
     );
-  }
-
-  async function onSave() {
-    if (!form) return;
-    const parsed = UpdatePlatformSeoSchema.safeParse(form);
-    if (!parsed.success) {
-      toast.error(parsed.error.issues[0]?.message ?? 'Revisa los datos.');
-      return;
-    }
-    try {
-      await update.mutateAsync(parsed.data);
-      toast.success('SEO guardado. La web lo aplicará en un minuto como mucho.');
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo guardar.');
-    }
   }
 
   async function onFile(file: File | undefined) {
@@ -335,13 +342,6 @@ export function SeoCard() {
             Con esto desactivado, Google irá retirando trasteros.pro de sus resultados.
           </p>
         )}
-
-        <div className="flex justify-end">
-          <Button onClick={() => void onSave()} disabled={update.isPending || !canEdit}>
-            {update.isPending && <Loader2 className="mr-1 size-4 animate-spin" />}
-            Guardar
-          </Button>
-        </div>
       </CardContent>
     </Card>
   );

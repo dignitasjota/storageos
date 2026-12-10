@@ -5026,3 +5026,21 @@ Arreglos de la revisión del submenú Plataforma, de Telegram y del push.
 **Qué comprobar**: enviar el correo de prueba de «Correo saliente»; con el bot real, convertir un grupo conectado en supergrupo y ver que los avisos siguen llegando.
 
 **Asesoría**: revisar los textos nuevos de privacidad y cookies (duraciones, base jurídica, Google Ireland y Telegram como destinatarios, transferencias fuera del EEE).
+
+## 267. Mejoras de Plataforma (web, blog, legales, correo) y de los avisos
+
+Va después de §266.
+
+**Migraciones** `20270519100000_push_device_user_agent`, `20270519110000_email_provider_retry`, `20270519130000_platform_blog_versions` y `20270519140000_platform_contact_spam` (se aplican solas). Api, worker y web juntos. Sin variables nuevas; la publicación inmediata usa `INTERNAL_API_TOKEN` (§26), también ahora para las webs de los negocios (antes pedía `REVALIDATE_SECRET`, que el compose no pasa).
+
+**Avisos (equipo de cada negocio)**: en Configuración → Perfil → Avisos se puede agrupar los avisos y poner horas de silencio (apagado de inicio; las alarmas se saltan ambos), enviarse una prueba, ver y quitar dispositivos, activar el resumen diario por Telegram y usar `/hoy` en el bot. **Llegan avisos nuevos sin tocar nada**: desistimientos, lista de espera y respuestas de contactos.
+
+**Correo**: tarea horaria `email-watch.check` que avisa de dominios sin autenticar, claves rechazadas, pocos créditos en Brevo o avisos de entrega que no llegan. La primera pasada avisará de lo que ya esté mal. Un correo rechazado por culpa del proveedor se reenvía una vez por el otro (no los de cuenta ni los de dominios propios).
+
+**Legales**: «Quién ha aceptado» con recordatorio y CSV, y aviso si se usa un servicio que los textos no nombran.
+
+**Blog**: comprobación antes de publicar (bloquea huecos sin rellenar, imágenes sin dirección y bloques mal escritos), historial de versiones (empieza vacío) y cifras de Google por entrada si SEO Avanzado ya las descarga.
+
+**Web de TrasterOS**: un solo «Guardar» y antispam en contacto, demo y calculadora. Lo sospechoso no se pierde: queda en «Apartados como spam» con «No es spam».
+
+**Qué comprobar**: guardar un texto de la portada y verlo cambiado al recargar la web; enviar el formulario de contacto como lo haría un cliente y ver que llega; «Enviarme una prueba» de avisos en el móvil; `/hoy` en el bot; el correo de prueba hasta que marque «Entregado».

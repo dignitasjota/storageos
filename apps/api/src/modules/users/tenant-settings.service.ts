@@ -120,7 +120,11 @@ export class TenantSettingsService {
    * ventana ISR).
    */
   private async revalidateLanding(slug: string): Promise<void> {
-    const secret = this.config.get('REVALIDATE_SECRET', { infer: true });
+    // Sin `REVALIDATE_SECRET` (el compose de producción no lo pasa) vale el
+    // token interno, que la web y el API ya comparten.
+    const secret =
+      this.config.get('REVALIDATE_SECRET', { infer: true }) ||
+      this.config.get('INTERNAL_API_TOKEN', { infer: true });
     if (!secret) return;
     const base = this.config.get('WEB_BASE_URL', { infer: true });
     try {

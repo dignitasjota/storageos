@@ -11,6 +11,7 @@ import { platformTrafficFields } from '@/components/public/platform-attribution'
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useContactFormToken } from '@/lib/marketing/form-token';
 import { trackConversion } from '@/lib/marketing/track';
 import { salesCodeFields } from '@/lib/sales-code';
 
@@ -44,6 +45,7 @@ export function PlatformBlogLeadForm({
   });
   const [status, setStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
   const [error, setError] = useState<string | null>(null);
+  const formToken = useContactFormToken();
   const set = (k: keyof typeof form, v: string | boolean) => setForm((f) => ({ ...f, [k]: v }));
   const id = (field: string) => `platform-blog-lead-${field}`;
 
@@ -76,6 +78,7 @@ export function PlatformBlogLeadForm({
           ...(form.units ? { units: form.units } : {}),
           ...platformTrafficFields(),
           ...salesCodeFields(),
+          ...formToken(),
         }),
       });
       if (res.ok) {
