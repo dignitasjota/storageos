@@ -36,6 +36,7 @@ import type {
   SalesPendingAssignmentDto,
   SalesRepAccountsDto,
   SalesRepDetailDto,
+  SuperAdminEmailResultDto,
   SalesSettlementDto,
   SalesTargetDto,
   SalesTeamComparisonDto,
@@ -195,7 +196,10 @@ function useTeamMutation<TVars, TRes>(request: (vars: TVars) => Promise<TRes>) {
 
 export function useCreateSalesRep() {
   return useTeamMutation((input: CreateSalesRepInput) =>
-    adminApiFetch<SalesRepDetailDto>('/admin/sales-team/reps', { method: 'POST', json: input }),
+    adminApiFetch<SalesRepDetailDto & SuperAdminEmailResultDto>('/admin/sales-team/reps', {
+      method: 'POST',
+      json: input,
+    }),
   );
 }
 
@@ -205,12 +209,6 @@ export function useUpdateSalesRep(id: string) {
       method: 'PATCH',
       json: input,
     }),
-  );
-}
-
-export function useSetSalesRepActive(id: string) {
-  return useTeamMutation((isActive: boolean) =>
-    adminApiFetch(`/admin/super-admins/${id}/active`, { method: 'PATCH', json: { isActive } }),
   );
 }
 

@@ -217,7 +217,11 @@ import type {
   SuperAdminAuditLogsListResponseDto,
   SuperAdminAuditTenantOptionDto,
   CreateSuperAdminInput,
+  SetSuperAdminActiveInput,
   SuperAdminDto,
+  SuperAdminEmailResultDto,
+  SuperAdminHandoverDto,
+  UpdateSuperAdminInput,
   SuperAdminLoginInput,
   SuperAdminLoginRequires2faResponse,
   SuperAdminRecoveryCodesResponse,
@@ -283,6 +287,9 @@ export function useAdminMe() {
     queryFn: () => adminApiFetch<SuperAdminDto>('/admin/auth/me'),
     enabled: Boolean(token),
     staleTime: 60_000,
+    // Si le cambian el rol, el panel lo nota al volver a la pestaña o en unos minutos.
+    refetchOnWindowFocus: true,
+    refetchInterval: 5 * 60_000,
     retry: false,
   });
 }
@@ -2042,32 +2049,95 @@ export function useCreateSuperAdmin() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: CreateSuperAdminInput) =>
-      adminApiFetch<SuperAdminDto>('/admin/super-admins', { method: 'POST', json: input }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'super-admins'] }),
+      adminApiFetch<SuperAdminDto & SuperAdminEmailResultDto>('/admin/super-admins', {
+        method: 'POST',
+        json: input,
+      }),
+    // También si falla: la cuenta puede haber quedado creada.
+    onSettled: () => qc.invalidateQueries({ queryKey: ['admin', 'super-admins'] }),
+  });
+}
+
+/** Cualquier cambio en una cuenta refresca la lista y el equipo comercial. */
+function useSuperAdminMutation<TArgs, TResult>(mutationFn: (args: TArgs) => Promise<TResult>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'super-admins'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'sales-team'] });
+    },
   });
 }
 
 export function useSetSuperAdminActive() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (args: { id: string; isActive: boolean }) =>
-      adminApiFetch<SuperAdminDto>(`/admin/super-admins/${args.id}/active`, {
-        method: 'PATCH',
-        json: { isActive: args.isActive },
-      }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'super-admins'] }),
-  });
+  return useSuperAdminMutation(({ id, ...json }: { id: string } & SetSuperAdminActiveInput) =>
+    adminApiFetch<SuperAdminDto & SuperAdminEmailResultDto>(`/admin/super-admins/${id}/active`, {
+      method: 'PATCH',
+      json,
+    }),
+  );
 }
 
 export function useSetSuperAdminRole() {
+  return useSuperAdminMutation((args: { id: string; role: SuperAdminRoleValue }) =>
+    adminApiFetch<SuperAdminDto>(`/admin/super-admins/${args.id}/role`, {
+      method: 'PATCH',
+      json: { role: args.role },
+    }),
+  );
+}
+
+export function useUpdateSuperAdmin() {
+  return useSuperAdminMutation(({ id, ...json }: { id: string } & UpdateSuperAdminInput) =>
+    adminApiFetch<SuperAdminDto & SuperAdminEmailResultDto>(`/admin/super-admins/${id}`, {
+      method: 'PATCH',
+      json,
+    }),
+  );
+}
+
+export function useDeleteSuperAdmin() {
+  return useSuperAdminMutation((id: string) =>
+    adminApiFetch<void>(`/admin/super-admins/${id}`, { method: 'DELETE' }),
+  );
+}
+
+export function useResendSuperAdminInvitation() {
+  return useSuperAdminMutation((id: string) =>
+    adminApiFetch<SuperAdminEmailResultDto>(`/admin/super-admins/${id}/resend-invitation`, {
+      method: 'POST',
+    }),
+  );
+}
+
+export function useResetSuperAdminTwoFactor() {
+  return useSuperAdminMutation((args: { id: string; password: string }) =>
+    adminApiFetch<SuperAdminDto>(`/admin/super-admins/${args.id}/reset-two-factor`, {
+      method: 'POST',
+      json: { password: args.password },
+    }),
+  );
+}
+
+/** Lo que una cuenta tiene a su nombre (antes de desactivarla). */
+export function useSuperAdminHandover(id: string) {
+  return useQuery({
+    queryKey: ['admin', 'super-admins', id, 'handover'] as const,
+    queryFn: () => adminApiFetch<SuperAdminHandoverDto>(`/admin/super-admins/${id}/handover`),
+    staleTime: 0,
+  });
+}
+
+export function useCloseSuperAdminSession() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: { id: string; role: SuperAdminRoleValue }) =>
-      adminApiFetch<SuperAdminDto>(`/admin/super-admins/${args.id}/role`, {
-        method: 'PATCH',
-        json: { role: args.role },
+    mutationFn: (args: { id: string; sessionId: string }) =>
+      adminApiFetch<void>(`/admin/super-admins/${args.id}/sessions/${args.sessionId}`, {
+        method: 'DELETE',
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'super-admins'] }),
+    onSettled: (_data, _err, args) =>
+      qc.invalidateQueries({ queryKey: ['admin', 'super-admins', args.id] }),
   });
 }
 

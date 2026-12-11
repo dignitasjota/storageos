@@ -5579,6 +5579,8 @@ model SuperAdmin {
   passwordResetExpiresAt          DateTime?      @map("password_reset_expires_at") @db.Timestamptz(6)
   /// Los access tokens emitidos antes de esta fecha ya no valen.
   tokensValidAfter                DateTime?      @map("tokens_valid_after") @db.Timestamptz(6)
+  /// Invitación sin aceptar: la cuenta no está activa hasta que elija su contraseña.
+  invitedAt                       DateTime?      @map("invited_at") @db.Timestamptz(6)
   /// Comercial: código de su enlace y su QR, y cómo contactarle.
   salesCode                       String?        @unique @map("sales_code")
   phone                           String?

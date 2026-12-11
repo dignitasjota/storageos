@@ -177,6 +177,7 @@ import { SecurityEventsController } from './security-events.controller';
 import { SuperAdminAuditController } from './super-admin-audit.controller';
 import { SuperAdminAuditService } from './super-admin-audit.service';
 import { SuperAdminAuthController } from './super-admin-auth.controller';
+import { SuperAdminHandoverService } from './super-admin-handover.service';
 import { SuperAdminSessionsService } from './super-admin-sessions.service';
 import { SuperAdminTwoFactorService } from './super-admin-two-factor.service';
 import { SuperAdminService } from './super-admin.service';
@@ -390,6 +391,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     TenantLifecycleEmailsCron,
     AdminImpersonationAuditService,
     SuperAdminService,
+    SuperAdminHandoverService,
     SuperAdminSessionsService,
     SuperAdminTwoFactorService,
     AdminTenantsService,

@@ -1110,6 +1110,12 @@ export class SupportTicketsService {
           message: 'Super admin no encontrado o desactivado',
         });
       }
+      if (target.role === 'sales') {
+        throw new BadRequestException({
+          code: 'invalid_assignee',
+          message: 'Los comerciales no atienden tickets de soporte',
+        });
+      }
     }
     const updated = await this.admin.supportTicket.update({
       where: { id: args.ticketId },

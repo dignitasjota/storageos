@@ -64,6 +64,7 @@ import {
   type SalesSettlementDto,
   type SalesTargetDto,
   type SalesTeamDto,
+  type SuperAdminEmailResultDto,
   type SalesTemplateDto,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
@@ -319,7 +320,7 @@ export class SalesTeamController {
   createRep(
     @CurrentSuperAdmin('sub') byId: string,
     @Body() body: CreateRepDto,
-  ): Promise<SalesRepDetailDto> {
+  ): Promise<SalesRepDetailDto & SuperAdminEmailResultDto> {
     return this.team.createRep(body, byId);
   }
 

@@ -25,6 +25,7 @@ import {
 import { DemoExtraLinks } from '@/components/admin/sales/demo-links';
 import { DistributeDialog } from '@/components/admin/sales/distribute-dialog';
 import { offerDemoLink } from '@/components/admin/sales/offer-demo-link';
+import { toastEmailResult } from '@/components/admin/super-admins/account-actions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -80,9 +81,7 @@ function NewRepDialog({ open, onClose }: { open: boolean; onClose: () => void })
         ...(form.phone.trim() ? { phone: form.phone.trim() } : {}),
         ...(form.salesCode.trim() ? { salesCode: form.salesCode.trim() } : {}),
       });
-      toast.success(
-        `Comercial creado con el código ${rep.salesCode}. Le llega un correo para elegir su contraseña.`,
-      );
+      toastEmailResult(`Comercial creado con el código ${rep.salesCode}.`, rep);
       setForm({ fullName: '', email: '', phone: '', salesCode: '' });
       onClose();
     } catch (err) {
@@ -96,8 +95,8 @@ function NewRepDialog({ open, onClose }: { open: boolean; onClose: () => void })
         <DialogHeader>
           <DialogTitle>Nuevo comercial</DialogTitle>
           <DialogDescription>
-            Entra al panel de administración, pero solo ve su cartera. La primera vez tendrá que
-            activar la verificación en dos pasos.
+            Le llega una invitación y su cuenta se activa cuando elija la contraseña. Solo ve su
+            cartera, y la primera vez tendrá que activar la verificación en dos pasos.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
@@ -783,7 +782,15 @@ export default function SalesTeamPage() {
                     </Link>
                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                       <span>{r.salesCode}</span>
-                      {!r.isActive && <Badge variant="secondary">Desactivado</Badge>}
+                      {r.invitation ? (
+                        <Badge variant="outline">
+                          {r.invitation === 'pending'
+                            ? 'Invitación pendiente'
+                            : 'Invitación caducada'}
+                        </Badge>
+                      ) : (
+                        !r.isActive && <Badge variant="secondary">Desactivado</Badge>
+                      )}
                       {r.isActive && !r.twoFactorEnabled && (
                         <Badge variant="outline">Sin 2FA</Badge>
                       )}

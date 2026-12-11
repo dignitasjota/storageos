@@ -56,6 +56,42 @@ export interface SuperAdminDto {
   createdAt: string;
   /** Solo comerciales: su código. */
   salesCode?: string | null;
+  /** Invitación sin aceptar (la cuenta no está activa): pendiente o caducada. */
+  invitation?: SuperAdminInvitationState | null;
+  invitationExpiresAt?: string | null;
+  /** Último uso del panel (entrada o renovación de la sesión). Solo en la lista. */
+  lastActiveAt?: string | null;
+}
+
+export type SuperAdminInvitationState = 'pending' | 'expired';
+
+/** Si el correo que acompaña a una acción sobre una cuenta ha salido. */
+export interface SuperAdminEmailResultDto {
+  emailSent: boolean;
+  emailError: string | null;
+}
+
+/** Lo que una cuenta tiene a su nombre, para decidir antes de desactivarla. */
+export interface SuperAdminHandoverDto {
+  tickets: number;
+  tenantFollowups: number;
+  leads: number;
+  leadFollowups: number;
+  contactMessages: number;
+  seoTasks: number;
+  /** Comerciales: citas por celebrar y cartera. */
+  appointments: number;
+  salesProspects: number;
+  salesClients: number;
+  /** Lo que no se traspasa: sigue su curso. */
+  pendingApprovals: number;
+  scheduledAnnouncements: number;
+  scheduledTenantActions: number;
+  openSessions: number;
+  supportSessions: number;
+  inAlertEmails: boolean;
+  /** A quién se le puede pasar. */
+  candidates: { id: string; fullName: string; role: SuperAdminRoleValue }[];
 }
 
 export interface SuperAdminSessionDto {

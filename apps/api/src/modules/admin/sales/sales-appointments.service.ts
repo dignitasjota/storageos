@@ -30,7 +30,7 @@ const PAST_GRACE = 5 * MINUTE;
 
 const INCLUDE = {
   lead: { select: { companyName: true, contactName: true, email: true, phone: true } },
-  rep: { select: { fullName: true } },
+  rep: { select: { fullName: true, isActive: true } },
   createdBy: { select: { fullName: true } },
 } satisfies Prisma.SalesAppointmentInclude;
 type Row = Prisma.SalesAppointmentGetPayload<{ include: typeof INCLUDE }>;
@@ -459,7 +459,7 @@ export class SalesAppointmentsService {
       });
       if (!count) continue;
       const minutes = Math.max(1, Math.round((r.startsAt.getTime() - now.getTime()) / MINUTE));
-      await this.notify.rep(r.repId, {
+      await this.remind(r, {
         type: 'sales.appointment_reminder',
         title: `A las ${appointmentTime(r.startsAt)} (en ${minutes} min): cita con ${platformLeadName(r.lead)}`,
         body: this.summary(r),
@@ -481,7 +481,7 @@ export class SalesAppointmentsService {
       });
       if (!count) continue;
       const sameDay = madridToday(r.startsAt) === todayKey;
-      await this.notify.rep(r.repId, {
+      await this.remind(r, {
         type: 'sales.appointment_reminder',
         title: `${sameDay ? 'Hoy' : 'Mañana'} a las ${appointmentTime(r.startsAt)}: cita con ${platformLeadName(r.lead)}`,
         body: this.summary(r),
@@ -490,5 +490,18 @@ export class SalesAppointmentsService {
       day += 1;
     }
     return { day, hour };
+  }
+
+  /** Al comercial; si su cuenta ya no está activa, a la dirección. */
+  private async remind(
+    row: Row,
+    notice: { type: string; title: string; body: string; link: string },
+  ): Promise<void> {
+    if (row.rep.isActive) return this.notify.rep(row.repId, notice);
+    await this.notify.team({
+      ...notice,
+      title: `Cita sin comercial (${row.rep.fullName} está de baja). ${notice.title}`,
+      link: '/admin/sales-team/appointments',
+    });
   }
 }
