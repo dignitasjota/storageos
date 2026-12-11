@@ -33,6 +33,18 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
   },
   'Super admins y seguridad': {
     'admin.super_admin.created': { label: 'Super admin creado' },
+    'admin.super_admin.invitation_sent': { label: 'Invitación de super admin reenviada' },
+    'admin.super_admin.invitation_accepted': { label: 'Invitación de super admin aceptada' },
+    'admin.super_admin.updated': { label: 'Datos de un super admin cambiados' },
+    'admin.super_admin.deleted': { label: 'Super admin borrado', tone: 'destructive' },
+    'admin.super_admin.two_factor_reset': {
+      label: '2FA de otra cuenta restablecida',
+      tone: 'destructive',
+    },
+    'admin.super_admin.rescued': {
+      label: 'Cuenta rescatada desde el servidor',
+      tone: 'destructive',
+    },
     'admin.super_admin.deactivated': { label: 'Super admin desactivado', tone: 'destructive' },
     'admin.super_admin.reactivated': { label: 'Super admin reactivado' },
     'admin.super_admin.role_changed': { label: 'Rol de super admin cambiado', tone: 'destructive' },

@@ -459,6 +459,7 @@ export class SuperAdminTwoFactorService {
         email: record.email,
         role: record.role,
         purpose: 'superadmin',
+        iatMs: Date.now(),
       } satisfies Omit<AuthenticatedSuperAdmin, 'sub' | 'iat' | 'exp'>,
       {
         subject: record.id,

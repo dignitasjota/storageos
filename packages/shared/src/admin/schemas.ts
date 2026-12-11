@@ -16,6 +16,20 @@ import { RetentionPlaybookReasonEnum } from './tenant-ops';
 export const SuperAdminRoleEnum = z.enum(['superadmin', 'support', 'sales']);
 export type SuperAdminRoleValue = z.infer<typeof SuperAdminRoleEnum>;
 
+export const SUPER_ADMIN_ROLE_LABELS: Record<SuperAdminRoleValue, string> = {
+  superadmin: 'Superadmin',
+  support: 'Soporte',
+  sales: 'Comercial',
+};
+
+/** Una línea sobre qué puede hacer cada rol. */
+export const SUPER_ADMIN_ROLE_HELP: Record<SuperAdminRoleValue, string> = {
+  superadmin: 'Acceso total, también cobros, precios, configuración y cuentas.',
+  support:
+    'Atiende tickets, tenants y leads. No toca cobros, precios, configuración ni cuentas: lo delicado lo pide para que se apruebe.',
+  sales: 'Solo ve su cartera de ventas.',
+};
+
 export const SupportTicketStatusEnum = z.enum([
   'open',
   'in_progress',
@@ -786,11 +800,34 @@ export const CreateSuperAdminSchema = z.object({
 });
 export type CreateSuperAdminInput = z.infer<typeof CreateSuperAdminSchema>;
 
-export const SetSuperAdminActiveSchema = z.object({ isActive: z.boolean() });
+export const SetSuperAdminActiveSchema = z.object({
+  isActive: z.boolean(),
+  /** Al desactivar: a quién pasa su trabajo pendiente. Sin nadie, queda sin asignar. */
+  handoverToId: z.string().uuid().nullish(),
+  /** Al desactivar: quitar su email de «Alertas al admin». */
+  removeFromAlerts: z.boolean().optional(),
+});
 export type SetSuperAdminActiveInput = z.infer<typeof SetSuperAdminActiveSchema>;
 
 export const SetSuperAdminRoleSchema = z.object({ role: SuperAdminRoleEnum });
 export type SetSuperAdminRoleInput = z.infer<typeof SetSuperAdminRoleSchema>;
+
+/** Corregir el nombre o el email de una cuenta. */
+export const UpdateSuperAdminSchema = z
+  .object({
+    fullName: z.string().trim().min(2).max(120).optional(),
+    email: z.string().trim().toLowerCase().email().optional(),
+  })
+  .refine((v) => v.fullName !== undefined || v.email !== undefined, {
+    message: 'No hay nada que cambiar',
+  });
+export type UpdateSuperAdminInput = z.infer<typeof UpdateSuperAdminSchema>;
+
+/** Quitar la verificación en dos pasos a otra cuenta pide la contraseña propia. */
+export const ResetSuperAdminTwoFactorSchema = z.object({
+  password: z.string().min(1).max(200),
+});
+export type ResetSuperAdminTwoFactorInput = z.infer<typeof ResetSuperAdminTwoFactorSchema>;
 
 export const SuperAdminChangePasswordSchema = z.object({
   currentPassword: z.string().min(1).max(200),

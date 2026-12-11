@@ -12,12 +12,13 @@ import {
   type SalesRepDetailDto,
   type SalesRepSummaryDto,
   type SalesTeamDto,
+  type SuperAdminEmailResultDto,
   type UpdateSalesRepInput,
 } from '@storageos/shared';
 
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 import { SuperAdminAuditService } from '../super-admin-audit.service';
-import { SuperAdminService } from '../super-admin.service';
+import { invitationState, SuperAdminService } from '../super-admin.service';
 
 import { SalesAccountsService } from './sales-accounts.service';
 import { SalesAssignmentService } from './sales-assignment.service';
@@ -112,6 +113,7 @@ export class SalesTeamService {
         fullName: r.fullName,
         email: r.email,
         isActive: r.isActive,
+        invitation: invitationState(r, now),
         twoFactorEnabled: r.twoFactorEnabled,
         twoFactorRequired: !r.salesTwoFactorExempt,
         lastLoginAt: r.lastLoginAt?.toISOString() ?? null,
@@ -203,7 +205,10 @@ export class SalesTeamService {
   }
 
   /** Alta de un comercial: le llega un enlace para elegir su contraseña. */
-  async createRep(input: CreateSalesRepInput, byId: string): Promise<SalesRepDetailDto> {
+  async createRep(
+    input: CreateSalesRepInput,
+    byId: string,
+  ): Promise<SalesRepDetailDto & SuperAdminEmailResultDto> {
     const wanted = input.salesCode ? normalizeSalesCode(input.salesCode) : null;
     if (input.salesCode && !wanted) {
       throw new ConflictException({
@@ -235,7 +240,9 @@ export class SalesTeamService {
       targetId: created.id,
       changes: { email: input.email, salesCode: code },
     });
-    return this.repDetail(created.id);
+    // Lo último: si el correo falla, la cuenta queda entera y se puede reenviar.
+    const mail = await this.superAdmins.sendAccessEmail(created.id);
+    return { ...(await this.repDetail(created.id)), ...mail };
   }
 
   async updateRep(

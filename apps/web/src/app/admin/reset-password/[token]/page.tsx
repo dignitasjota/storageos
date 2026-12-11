@@ -19,6 +19,7 @@ export default function AdminResetPasswordPage() {
   const reset = useAdminResetPassword();
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
+  const [expired, setExpired] = useState(false);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -35,7 +36,8 @@ export default function AdminResetPasswordPage() {
       toast.success('Contraseña guardada. Ya puedes entrar.');
       router.replace('/admin/login');
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.body.message : 'No hemos podido guardarla.');
+      if (err instanceof ApiError && err.body.code === 'invalid_token') setExpired(true);
+      else toast.error(err instanceof ApiError ? err.body.message : 'No hemos podido guardarla.');
     }
   }
 
@@ -48,6 +50,13 @@ export default function AdminResetPasswordPage() {
         </CardHeader>
         <CardContent>
           <form className="space-y-4" onSubmit={onSubmit}>
+            {expired && (
+              <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm">
+                El enlace no es válido o ha caducado. Si era una invitación, pide que te la
+                reenvíen. Si ya tenías cuenta, usa «He olvidado mi contraseña» en la pantalla de
+                entrada.
+              </p>
+            )}
             <div className="space-y-1">
               <Label htmlFor="password">Contraseña nueva</Label>
               <Input

@@ -75,7 +75,10 @@ const DELICATE: Record<string, { download?: boolean; when?: (changes: Changes) =
   'admin.super_admin.role_changed': {},
   'admin.super_admin.deactivated': {},
   'admin.super_admin.reactivated': {},
+  'admin.super_admin.deleted': {},
+  'admin.super_admin.updated': { when: (c) => !!at(c, 'email') },
   // Quitar la verificación en dos pasos.
+  'admin.super_admin.two_factor_reset': {},
   'admin.user.2fa_disabled': {},
   'admin.2fa.disabled': {},
   'admin.sales.rep_two_factor_changed': { when: (c) => at(c, 'required') === false },
@@ -104,6 +107,28 @@ const DELICATE: Record<string, { download?: boolean; when?: (changes: Changes) =
 };
 
 export const DELICATE_ACTIONS = Object.keys(DELICATE);
+
+/** Acciones que dan o abren un acceso total cuando la cuenta afectada es superadmin. */
+const FULL_ACCESS = new Set([
+  'admin.super_admin.created',
+  'admin.super_admin.role_changed',
+  'admin.super_admin.reactivated',
+  'admin.super_admin.two_factor_reset',
+  'admin.super_admin.updated',
+]);
+
+/**
+ * Alguien gana acceso total, o se abre la puerta de una cuenta que lo tiene.
+ * Avisa a todos los superadmins, lo tengan encendido o no, también a quien lo
+ * hace: con su sesión robada, crear otra cuenta no puede pasar en silencio.
+ */
+export function grantsFullAccess(action: string, changes: Changes): boolean {
+  return (
+    FULL_ACCESS.has(action) &&
+    at(changes, 'role') === 'superadmin' &&
+    delicateAction(action, changes) !== null
+  );
+}
 
 /** Null si no es delicada. */
 export function delicateAction(action: string, changes: Changes): { download: boolean } | null {

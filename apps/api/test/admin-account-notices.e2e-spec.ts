@@ -165,7 +165,8 @@ describe('Avisos de cuenta y registro con antes y después (e2e)', () => {
     expect(told).toHaveLength(1);
     expect(told[0]!.title).toBe('Test notice-actor: Rol de super admin cambiado');
     expect(told[0]!.body).toContain('Test notice-target');
-    expect(await notices(actor.id, 'team.delicate_action')).toEqual([]);
+    // Dar acceso total avisa a todos los superadmins, también a quien lo hace.
+    expect(await notices(actor.id, 'team.delicate_action')).toHaveLength(1);
 
     // El registro dice qué rol tenía antes y sobre quién.
     const log = await lastLog('admin.super_admin.role_changed', actor.id);

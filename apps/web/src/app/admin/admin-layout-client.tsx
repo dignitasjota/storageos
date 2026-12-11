@@ -82,6 +82,7 @@ import {
   useAdminNotifUnreadCount,
   useAdminOpenTicketsCount,
   useAdminTodayCount,
+  useAdminMe,
 } from '@/lib/admin/hooks';
 import { useSalesTeamPendingCount } from '@/lib/admin/sales-team-hooks';
 import { useFollowupsOverdueCount } from '@/lib/admin/tenant-ops-hooks';
@@ -361,6 +362,13 @@ function AdminGuard({ children }: { children: ReactNode }) {
  */
 function AdminByRole({ children }: { children: ReactNode }) {
   const role = useAdminAuthStore((s) => s.superAdmin?.role);
+  const currentId = useAdminAuthStore((s) => s.superAdmin?.id);
+  const setAdmin = useAdminAuthStore((s) => s.setAdmin);
+  const me = useAdminMe();
+  // El rol manda desde el servidor: sin esto se veían botones que ya daban 403.
+  useEffect(() => {
+    if (me.data && me.data.id === currentId) setAdmin(me.data);
+  }, [me.data, currentId, setAdmin]);
   if (role === 'sales') return <SalesShell>{children}</SalesShell>;
   return (
     <>

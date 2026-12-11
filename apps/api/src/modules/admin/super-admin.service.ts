@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -11,7 +12,8 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
-import { renderAdminEmail } from '@storageos/shared';
+import { Prisma, type SuperAdmin } from '@storageos/database';
+import { renderAdminEmail, SUPER_ADMIN_ROLE_LABELS } from '@storageos/shared';
 
 import { verifyAgainstDummyHash } from '../../common/security/dummy-password';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -25,9 +27,9 @@ import { SuperAdminTwoFactorService } from './super-admin-two-factor.service';
 
 import type { AuthenticatedSuperAdmin } from './current-super-admin.decorator';
 import type { Env } from '../../config/env.schema';
-import type { SuperAdmin } from '@storageos/database';
 import type {
   SuperAdminDto,
+  SuperAdminEmailResultDto,
   SuperAdminLoginInput,
   SuperAdminLoginRequires2faResponse,
   SuperAdminRoleValue,
@@ -36,11 +38,21 @@ import type {
 
 /** El enlace de recuperar la contraseña caduca pronto; el de la invitación, a los días. */
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
-const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Invitación sin aceptar: la cuenta aún no está activa. */
+export function invitationState(
+  record: Pick<SuperAdmin, 'isActive' | 'invitedAt' | 'passwordResetExpiresAt'>,
+  now = new Date(),
+): 'pending' | 'expired' | null {
+  if (record.isActive || !record.invitedAt) return null;
+  const expires = record.passwordResetExpiresAt;
+  return expires && expires.getTime() > now.getTime() ? 'pending' : 'expired';
+}
 
 interface CreateSuperAdminInput {
   email: string;
-  /** Sin contraseña se le envía un enlace para que la elija. */
+  /** Sin contraseña queda como invitación: no está activa hasta que elija la suya. */
   password?: string | undefined;
   fullName: string;
   role?: SuperAdminRoleValue;
@@ -195,6 +207,7 @@ export class SuperAdminService {
         email: record.email,
         role: record.role,
         purpose: 'superadmin',
+        iatMs: Date.now(),
       } satisfies Omit<AuthenticatedSuperAdmin, 'sub' | 'iat' | 'exp'>,
       {
         subject: record.id,
@@ -270,6 +283,7 @@ export class SuperAdminService {
         email: record.email,
         role: record.role,
         purpose: 'superadmin',
+        iatMs: Date.now(),
       } satisfies Omit<AuthenticatedSuperAdmin, 'sub' | 'iat' | 'exp'>,
       {
         subject: record.id,
@@ -300,38 +314,86 @@ export class SuperAdminService {
   }
 
   async list(): Promise<SuperAdminDto[]> {
-    const rows = await this.admin.superAdmin.findMany({
-      orderBy: { createdAt: 'asc' },
+    const [rows, sessions] = await Promise.all([
+      this.admin.superAdmin.findMany({ orderBy: { createdAt: 'asc' } }),
+      // Cada renovación crea una sesión: la más reciente es el último uso.
+      this.admin.superAdminSession.groupBy({ by: ['superAdminId'], _max: { createdAt: true } }),
+    ]);
+    const renewed = new Map(sessions.map((s) => [s.superAdminId, s._max.createdAt]));
+    return rows.map((r) => {
+      const dates = [r.lastLoginAt, renewed.get(r.id)].filter((d): d is Date => !!d);
+      const last = dates.length ? new Date(Math.max(...dates.map((d) => d.getTime()))) : null;
+      return { ...this.toDto(r), lastActiveAt: last?.toISOString() ?? null };
     });
-    return rows.map((r) => this.toDto(r));
   }
 
   // ============================== create ===================================
 
   /**
-   * Crea un super admin. Sin contraseña se le genera una al azar que nadie
-   * conoce y recibe un enlace para elegir la suya.
+   * Crea un super admin. Sin contraseña es una invitación: la cuenta no está
+   * activa hasta que la acepte. No envía nada: quien llama anota primero el alta
+   * y después usa `sendAccessEmail`, para que un fallo del correo no la deje sin
+   * rastro.
    */
   async create(input: CreateSuperAdminInput): Promise<SuperAdminDto> {
-    const existing = await this.admin.superAdmin.findUnique({ where: { email: input.email } });
-    if (existing) {
-      throw new ForbiddenException({
-        code: 'super_admin_exists',
-        message: 'Ya existe un super admin con ese email',
+    const exists = new ConflictException({
+      code: 'super_admin_exists',
+      message: 'Ya existe un super admin con ese email',
+    });
+    if (await this.admin.superAdmin.findUnique({ where: { email: input.email } })) throw exists;
+    const passwordHash = await argonHash(input.password ?? randomBytes(32).toString('base64url'));
+    const now = new Date();
+    let created: SuperAdmin;
+    try {
+      created = await this.admin.superAdmin.create({
+        data: {
+          email: input.email,
+          passwordHash,
+          fullName: input.fullName,
+          role: input.role ?? 'support',
+          ...(input.password
+            ? {}
+            : {
+                isActive: false,
+                invitedAt: now,
+                passwordResetExpiresAt: new Date(now.getTime() + INVITATION_TTL_MS),
+              }),
+        },
+      });
+    } catch (err) {
+      if (isUniqueViolation(err)) throw exists;
+      throw err;
+    }
+    this.logger.log(`Super admin creado: ${created.email} (${created.role})`);
+    return this.toDto(created);
+  }
+
+  /**
+   * El correo de una cuenta recién creada: la invitación, o el aviso de que ya
+   * existe (si se le puso la contraseña a mano). Nunca lanza.
+   */
+  async sendAccessEmail(id: string): Promise<SuperAdminEmailResultDto> {
+    const record = await this.findOrThrow(id);
+    if (record.invitedAt) return this.sendInvitation(record);
+    const url = `${this.config.get('WEB_BASE_URL', { infer: true })}/admin/login`;
+    return this.deliver(record.email, 'Tu cuenta del panel de TrasterOS', [
+      `Hola, ${record.fullName}:`,
+      `Te han creado una cuenta en el panel de administración de TrasterOS (${SUPER_ADMIN_ROLE_LABELS[record.role]}).`,
+      'Pide la contraseña a quien te la ha creado y cámbiala al entrar, en «Seguridad».',
+      `[[boton: Entrar al panel | ${url}]]`,
+    ]);
+  }
+
+  /** Enlace nuevo para una invitación sin aceptar; el anterior deja de valer. */
+  async resendInvitation(id: string): Promise<SuperAdminEmailResultDto> {
+    const record = await this.findOrThrow(id);
+    if (record.isActive || !record.invitedAt) {
+      throw new BadRequestException({
+        code: 'invitation_not_pending',
+        message: 'Esa cuenta no tiene una invitación pendiente',
       });
     }
-    const passwordHash = await argonHash(input.password ?? randomBytes(32).toString('base64url'));
-    const created = await this.admin.superAdmin.create({
-      data: {
-        email: input.email,
-        passwordHash,
-        fullName: input.fullName,
-        role: input.role ?? 'support',
-      },
-    });
-    this.logger.log(`Super admin creado: ${created.email} (${created.role})`);
-    if (!input.password) await this.sendInvitation(created);
-    return this.toDto(created);
+    return this.sendInvitation(record);
   }
 
   // ============================ contraseña =================================
@@ -401,9 +463,11 @@ export class SuperAdminService {
     const [adminId, secret] = input.token.split('.');
     if (!adminId || !secret || !/^[0-9a-f-]{36}$/i.test(adminId)) throw invalid;
     const record = await this.admin.superAdmin.findUnique({ where: { id: adminId } });
+    // Una invitación sin aceptar todavía no está activa: aceptarla la activa.
+    const invited = !!record && !record.isActive && !!record.invitedAt;
     if (
       !record ||
-      !record.isActive ||
+      (!record.isActive && !invited) ||
       !record.passwordResetTokenHash ||
       !record.passwordResetExpiresAt ||
       record.passwordResetExpiresAt.getTime() < Date.now() ||
@@ -414,13 +478,17 @@ export class SuperAdminService {
     // Dos envíos a la vez con el mismo enlace: solo gana uno.
     const claimed = await this.admin.superAdmin.updateMany({
       where: { id: adminId, passwordResetTokenHash: record.passwordResetTokenHash },
-      data: { passwordResetTokenHash: null, passwordResetExpiresAt: null },
+      data: {
+        passwordResetTokenHash: null,
+        passwordResetExpiresAt: null,
+        ...(invited ? { isActive: true, invitedAt: null } : {}),
+      },
     });
     if (claimed.count !== 1) throw invalid;
     await this.storePassword(adminId, input.newPassword);
     await this.audit.record({
       superAdminId: adminId,
-      action: 'admin.password.reset',
+      action: invited ? 'admin.super_admin.invitation_accepted' : 'admin.password.reset',
       ipAddress: meta.ipAddress ?? null,
       userAgent: meta.userAgent ?? null,
     });
@@ -451,24 +519,37 @@ export class SuperAdminService {
     return `${webBase}/admin/reset-password/${adminId}.${secret}`;
   }
 
-  private async sendInvitation(record: SuperAdmin): Promise<void> {
+  private async sendInvitation(record: SuperAdmin): Promise<SuperAdminEmailResultDto> {
     const url = await this.issuePasswordLink(record.id, INVITATION_TTL_MS);
-    const { html, text } = renderAdminEmail(
-      [
-        `Hola, ${record.fullName}:`,
-        'Te han dado acceso al panel de administración de TrasterOS.',
-        `[[boton: Elegir mi contraseña | ${url}]]`,
-        'El enlace caduca en 7 días.',
-      ].join('\n\n'),
-    );
-    await this.email.sendRendered({
-      to: record.email,
-      kind: 'invitation',
-      aboutTenantId: null,
-      subject: 'Tu acceso al panel de TrasterOS',
-      html,
-      text,
-    });
+    return this.deliver(record.email, 'Tu acceso al panel de TrasterOS', [
+      `Hola, ${record.fullName}:`,
+      'Te han invitado al panel de administración de TrasterOS. Tu cuenta se activa cuando elijas tu contraseña.',
+      `[[boton: Elegir mi contraseña | ${url}]]`,
+      'El enlace caduca en 7 días. Si caduca, pide que te reenvíen la invitación.',
+    ]);
+  }
+
+  /** Envía un correo de cuenta y dice si ha salido, sin romper la acción. */
+  private async deliver(
+    to: string,
+    subject: string,
+    paragraphs: string[],
+  ): Promise<SuperAdminEmailResultDto> {
+    const { html, text } = renderAdminEmail(paragraphs.join('\n\n'));
+    try {
+      const result = await this.email.sendRendered({
+        to,
+        kind: 'invitation',
+        aboutTenantId: null,
+        subject,
+        html,
+        text,
+      });
+      return { emailSent: !result.suppressed, emailError: result.suppressed ?? null };
+    } catch (err) {
+      this.logger.warn(`Correo de cuenta sin enviar: ${(err as Error).message}`);
+      return { emailSent: false, emailError: 'El proveedor de correo no ha aceptado el envío' };
+    }
   }
 
   private recordFailedLogin(
@@ -485,57 +566,115 @@ export class SuperAdminService {
     });
   }
 
+  // ============================ gestión ====================================
+
   /**
-   * Activa/desactiva un super admin. No permite modificarse a sí mismo ni
-   * desactivar al último super admin con rol `superadmin` (evita lock-out).
-   * Al desactivar, revoca sus sesiones.
+   * Un cambio sobre la cuenta de otra persona. Van en fila (candado) y se vuelve
+   * a comprobar dentro que quien actúa sigue siendo superadmin activo: así dos
+   * superadmins que se desactivan el uno al otro a la vez no dejan la plataforma
+   * sin ninguno. Como nadie se toca a sí mismo, siempre queda quien actúa.
    */
-  async setActive(args: {
-    actorId: string;
-    targetId: string;
-    isActive: boolean;
-  }): Promise<SuperAdminDto> {
-    const target = await this.admin.superAdmin.findUnique({ where: { id: args.targetId } });
-    if (!target) {
-      throw new NotFoundException({ code: 'super_admin_not_found', message: 'No encontrado' });
-    }
-    if (args.targetId === args.actorId) {
-      throw new BadRequestException({
-        code: 'cannot_modify_self',
-        message: 'No puedes modificar tu propia cuenta',
-      });
-    }
-    if (!args.isActive && target.isActive && target.role === 'superadmin') {
-      const activeSuperadmins = await this.admin.superAdmin.count({
-        where: { isActive: true, role: 'superadmin' },
-      });
-      if (activeSuperadmins <= 1) {
+  private manage<T>(
+    args: { actorId: string; targetId: string; selfMessage?: string },
+    run: (tx: Prisma.TransactionClient, target: SuperAdmin) => Promise<T>,
+  ): Promise<T> {
+    return this.admin.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('super-admin-team'))`;
+      const target = await tx.superAdmin.findUnique({ where: { id: args.targetId } });
+      if (!target) throw notFound();
+      if (args.targetId === args.actorId) {
         throw new BadRequestException({
-          code: 'last_super_admin',
-          message: 'No puedes desactivar al último super admin',
+          code: 'cannot_modify_self',
+          message: args.selfMessage ?? 'No puedes modificar tu propia cuenta',
         });
       }
-    }
-    const updated = await this.admin.superAdmin.update({
-      where: { id: args.targetId },
-      data: { isActive: args.isActive },
+      const actor = await tx.superAdmin.findUnique({
+        where: { id: args.actorId },
+        select: { isActive: true, role: true },
+      });
+      if (!actor?.isActive || actor.role !== 'superadmin') {
+        throw new ForbiddenException({
+          code: 'insufficient_super_admin_role',
+          message: 'Tu cuenta ya no puede hacer este cambio',
+        });
+      }
+      return run(tx, target);
     });
-    if (!args.isActive) {
-      await this.admin.superAdminSession.deleteMany({ where: { superAdminId: args.targetId } });
-      // Si se reactiva antes de que caduquen, sus access tokens no reviven.
-      await this.sessions.invalidateAccessTokens(args.targetId);
+  }
+
+  /**
+   * Activa o desactiva una cuenta. Desactivar cierra sus sesiones y anula el
+   * enlace de contraseña que tuviera; reactivar le obliga a elegir una nueva.
+   * Pedir el estado que ya tiene no hace nada (`changed: false`).
+   */
+  async setActive(args: { actorId: string; targetId: string; isActive: boolean }): Promise<{
+    admin: SuperAdminDto;
+    changed: boolean;
+    sessionsClosed: number;
+    supportSessionsClosed: number;
+  }> {
+    // La contraseña anterior deja de valer al reactivar (se calcula fuera del candado).
+    const unusable = args.isActive ? await argonHash(randomBytes(32).toString('base64url')) : null;
+    return this.manage(args, async (tx, target) => {
+      if (args.isActive && !target.isActive && target.invitedAt) {
+        throw new BadRequestException({
+          code: 'invitation_pending',
+          message: 'Aún no ha aceptado la invitación: reenvíasela',
+        });
+      }
+      if (target.isActive === args.isActive) {
+        return {
+          admin: this.toDto(target),
+          changed: false,
+          sessionsClosed: 0,
+          supportSessionsClosed: 0,
+        };
+      }
+      const now = new Date();
+      const updated = await tx.superAdmin.update({
+        where: { id: target.id },
+        data: {
+          isActive: args.isActive,
+          passwordResetTokenHash: null,
+          passwordResetExpiresAt: null,
+          // Si se reactiva antes de que caduquen, sus access tokens no reviven.
+          tokensValidAfter: now,
+          ...(unusable ? { passwordHash: unusable } : {}),
+        },
+      });
+      const openSessions = await tx.superAdminSession.count({
+        where: {
+          superAdminId: target.id,
+          revokedAt: null,
+          rotatedAt: null,
+          expiresAt: { gt: now },
+        },
+      });
+      await tx.superAdminSession.deleteMany({ where: { superAdminId: target.id } });
       // Sus sesiones de soporte abiertas tampoco siguen vivas.
-      await this.admin.impersonationLog.updateMany({
-        where: { superAdminId: args.targetId, revokedAt: null, expiresAt: { gt: new Date() } },
-        data: { revokedAt: new Date() },
+      const support = await tx.impersonationLog.updateMany({
+        where: { superAdminId: target.id, revokedAt: null, expiresAt: { gt: now } },
+        data: { revokedAt: now },
       });
-      // Sus seguimientos pendientes quedan sin asignar (si no, nadie los ve como suyos).
-      await this.admin.tenantFollowup.updateMany({
-        where: { assignedToId: args.targetId, status: 'pending' },
-        data: { assignedToId: null },
-      });
-    }
-    return this.toDto(updated);
+      return {
+        admin: this.toDto(updated),
+        changed: true,
+        sessionsClosed: openSessions,
+        supportSessionsClosed: support.count,
+      };
+    });
+  }
+
+  /** Tras reactivar: el enlace para elegir una contraseña nueva. */
+  async sendReactivationEmail(id: string): Promise<SuperAdminEmailResultDto> {
+    const record = await this.findOrThrow(id);
+    const url = await this.issuePasswordLink(record.id, INVITATION_TTL_MS);
+    return this.deliver(record.email, 'Tu cuenta del panel de TrasterOS vuelve a estar activa', [
+      `Hola, ${record.fullName}:`,
+      'Han reactivado tu cuenta del panel de administración. La contraseña anterior ya no vale: elige una nueva.',
+      `[[boton: Elegir una contraseña nueva | ${url}]]`,
+      'El enlace caduca en 7 días. Después puedes pedir otro con «He olvidado mi contraseña».',
+    ]);
   }
 
   /** Cambia el rol. Nadie se cambia el suyo ni se queda la plataforma sin superadmin. */
@@ -543,47 +682,183 @@ export class SuperAdminService {
     actorId: string;
     targetId: string;
     role: SuperAdminRoleValue;
-  }): Promise<SuperAdminDto> {
-    const target = await this.admin.superAdmin.findUnique({ where: { id: args.targetId } });
-    if (!target) {
-      throw new NotFoundException({ code: 'super_admin_not_found', message: 'No encontrado' });
-    }
-    if (args.targetId === args.actorId) {
-      throw new BadRequestException({
-        code: 'cannot_modify_self',
-        message: 'No puedes cambiar tu propio rol',
+  }): Promise<{ admin: SuperAdminDto; previousRole: SuperAdminRoleValue; changed: boolean }> {
+    return this.manage(
+      { ...args, selfMessage: 'No puedes cambiar tu propio rol' },
+      async (tx, target) => {
+        // Un comercial tiene código, cartera y comisiones: se gestiona en «Equipo comercial».
+        if ((target.role === 'sales') !== (args.role === 'sales')) {
+          throw new BadRequestException({
+            code: 'sales_role_locked',
+            message: 'Los comerciales se dan de alta y de baja en «Equipo comercial»',
+          });
+        }
+        if (target.role === args.role) {
+          return { admin: this.toDto(target), previousRole: target.role, changed: false };
+        }
+        const updated = await tx.superAdmin.update({
+          where: { id: target.id },
+          data: { role: args.role },
+        });
+        // Con otro rol, las sesiones de soporte que abrió con el anterior se cierran.
+        await tx.impersonationLog.updateMany({
+          where: { superAdminId: target.id, revokedAt: null, expiresAt: { gt: new Date() } },
+          data: { revokedAt: new Date() },
+        });
+        return { admin: this.toDto(updated), previousRole: target.role, changed: true };
+      },
+    );
+  }
+
+  /**
+   * Corrige el nombre o el email. El nombre propio sí se puede cambiar; el email
+   * propio, no. Cambiar el email anula los enlaces enviados al anterior.
+   */
+  async updateDetails(args: {
+    actorId: string;
+    targetId: string;
+    fullName?: string | undefined;
+    email?: string | undefined;
+  }): Promise<{
+    admin: SuperAdminDto;
+    changes: {
+      fullName?: { before: string; after: string };
+      email?: { before: string; after: string };
+    };
+  }> {
+    const exists = new ConflictException({
+      code: 'super_admin_exists',
+      message: 'Ya existe un super admin con ese email',
+    });
+    const apply = async (tx: Prisma.TransactionClient, target: SuperAdmin) => {
+      const fullName =
+        args.fullName && args.fullName !== target.fullName ? args.fullName : undefined;
+      const email = args.email && args.email !== target.email ? args.email : undefined;
+      if (email && (await tx.superAdmin.findUnique({ where: { email }, select: { id: true } }))) {
+        throw exists;
+      }
+      const updated = await tx.superAdmin.update({
+        where: { id: target.id },
+        data: {
+          ...(fullName ? { fullName } : {}),
+          ...(email ? { email, passwordResetTokenHash: null } : {}),
+        },
       });
+      return {
+        admin: this.toDto(updated),
+        changes: {
+          ...(fullName ? { fullName: { before: target.fullName, after: fullName } } : {}),
+          ...(email ? { email: { before: target.email, after: email } } : {}),
+        },
+      };
+    };
+    try {
+      if (args.actorId === args.targetId) {
+        const target = await this.findOrThrow(args.targetId);
+        if (args.email && args.email !== target.email) {
+          throw new BadRequestException({
+            code: 'cannot_modify_self',
+            message: 'No puedes cambiar tu propio email',
+          });
+        }
+        return await this.admin.$transaction((tx) => apply(tx, target));
+      }
+      return await this.manage(args, apply);
+    } catch (err) {
+      if (isUniqueViolation(err)) throw exists;
+      throw err;
     }
-    // Un comercial tiene código, cartera y comisiones: se gestiona en «Equipo comercial».
-    if ((target.role === 'sales') !== (args.role === 'sales')) {
-      throw new BadRequestException({
-        code: 'sales_role_locked',
-        message: 'Los comerciales se dan de alta y de baja en «Equipo comercial»',
+  }
+
+  /** Aviso a la dirección anterior de que la cuenta ha pasado a otra. */
+  async notifyEmailChanged(oldEmail: string, newEmail: string): Promise<void> {
+    await this.deliver(oldEmail, 'Han cambiado el email de tu cuenta del panel de TrasterOS', [
+      'Hola:',
+      `Tu cuenta del panel de administración de TrasterOS ha pasado a la dirección ${newEmail}.`,
+      'Si no lo esperabas, háblalo con quien administra la plataforma.',
+    ]);
+  }
+
+  /**
+   * Borra una cuenta creada por error (o cancela una invitación): solo si nunca
+   * ha entrado y no tiene nada de ventas a su nombre. El resto se desactivan.
+   */
+  async remove(args: { actorId: string; targetId: string }): Promise<SuperAdminDto> {
+    return this.manage(args, async (tx, target) => {
+      const used = await tx.superAdminAuditLog.count({
+        where: { superAdminId: target.id, action: { startsWith: 'admin.login.success' } },
       });
-    }
-    if (target.role === 'superadmin' && args.role !== 'superadmin' && target.isActive) {
-      const activeSuperadmins = await this.admin.superAdmin.count({
-        where: { isActive: true, role: 'superadmin' },
-      });
-      if (activeSuperadmins <= 1) {
-        throw new BadRequestException({
-          code: 'last_super_admin',
-          message: 'Tiene que quedar al menos un super admin',
+      if (target.lastLoginAt || used > 0) {
+        throw new ConflictException({
+          code: 'account_has_history',
+          message: 'Esa cuenta ya se ha usado: desactívala en vez de borrarla',
         });
       }
-    }
-    const updated = await this.admin.superAdmin.update({
-      where: { id: args.targetId },
-      data: { role: args.role },
+      const [tenants, leads, items, settlements] = await Promise.all([
+        tx.tenant.count({ where: { salesRepId: target.id } }),
+        tx.platformLead.count({ where: { salesRepId: target.id } }),
+        tx.salesCommissionItem.count({ where: { repId: target.id } }),
+        tx.salesSettlement.count({ where: { repId: target.id } }),
+      ]);
+      if (tenants + leads + items + settlements > 0) {
+        throw new ConflictException({
+          code: 'account_has_portfolio',
+          message: 'Tiene cartera o comisiones: pásalas a otro comercial antes de borrarla',
+        });
+      }
+      await tx.superAdmin.delete({ where: { id: target.id } });
+      return this.toDto(target);
     });
-    // Con otro rol, las sesiones de soporte que abrió con el anterior se cierran.
-    if (args.role !== target.role) {
-      await this.admin.impersonationLog.updateMany({
-        where: { superAdminId: args.targetId, revokedAt: null, expiresAt: { gt: new Date() } },
-        data: { revokedAt: new Date() },
+  }
+
+  /**
+   * Quita la verificación en dos pasos a otra cuenta (móvil perdido). Pide la
+   * contraseña de quien lo hace y cierra las sesiones de la afectada.
+   */
+  async resetTwoFactor(args: {
+    actorId: string;
+    targetId: string;
+    password: string;
+  }): Promise<SuperAdminDto> {
+    const actor = await this.findOrThrow(args.actorId);
+    if (!(await argonVerify(actor.passwordHash, args.password))) {
+      throw new ForbiddenException({
+        code: 'wrong_password',
+        message: 'Tu contraseña no es correcta',
       });
     }
+    const updated = await this.manage(
+      { ...args, selfMessage: 'La tuya se desactiva desde «Seguridad»' },
+      async (tx, target) => {
+        if (!target.twoFactorEnabled) {
+          throw new BadRequestException({
+            code: 'not_enabled',
+            message: 'Esa cuenta no tiene la verificación en dos pasos',
+          });
+        }
+        await tx.superAdminRecoveryCode.deleteMany({ where: { superAdminId: target.id } });
+        return tx.superAdmin.update({
+          where: { id: target.id },
+          data: {
+            twoFactorSecretEncrypted: null,
+            twoFactorPendingSecretEncrypted: null,
+            twoFactorEnabled: false,
+            twoFactorEnrolledAt: null,
+            twoFactorLastStep: null,
+            twoFactorFailedCount: 0,
+            twoFactorFailedSince: null,
+          },
+        });
+      },
+    );
+    await this.sessions.revokeAll({ superAdminId: updated.id, reason: 'two_factor_disabled' });
     return this.toDto(updated);
+  }
+
+  async findOrThrow(id: string): Promise<SuperAdmin> {
+    const record = await this.admin.superAdmin.findUnique({ where: { id } });
+    if (!record) throw notFound();
+    return record;
   }
 
   // ============================ helpers ====================================
@@ -598,7 +873,23 @@ export class SuperAdminService {
       twoFactorEnabled: record.twoFactorEnabled,
       lastLoginAt: record.lastLoginAt ? record.lastLoginAt.toISOString() : null,
       createdAt: record.createdAt.toISOString(),
+      invitation: invitationState(record),
+      invitationExpiresAt:
+        !record.isActive && record.invitedAt
+          ? (record.passwordResetExpiresAt?.toISOString() ?? null)
+          : null,
       ...(record.role === 'sales' ? { salesCode: record.salesCode ?? null } : {}),
     };
   }
+}
+
+function notFound() {
+  return new NotFoundException({
+    code: 'super_admin_not_found',
+    message: 'Super admin no encontrado',
+  });
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  return err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
 }

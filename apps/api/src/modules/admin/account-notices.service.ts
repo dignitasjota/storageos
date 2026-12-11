@@ -6,13 +6,15 @@ import {
   formatAuditDate,
   renderAdminEmail,
   superAdminAuditLabel,
+  SUPER_ADMIN_ROLE_LABELS,
+  type SuperAdminRoleValue,
   type UpdateAccountNoticePrefsInput,
 } from '@storageos/shared';
 
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
 
-import { delicateAction, deviceLabel, networkKey } from './account-notices.rules';
+import { delicateAction, deviceLabel, grantsFullAccess, networkKey } from './account-notices.rules';
 import {
   type RecordSuperAdminAuditArgs,
   SUPER_ADMIN_ACTION_EVENT,
@@ -40,6 +42,8 @@ const CHANGES_TO_AN_ACCOUNT = new Set([
   'admin.super_admin.role_changed',
   'admin.super_admin.deactivated',
   'admin.super_admin.reactivated',
+  'admin.super_admin.two_factor_reset',
+  'admin.super_admin.updated',
   'admin.sales.rep_two_factor_changed',
 ]);
 
@@ -152,14 +156,27 @@ export class AccountNoticesService {
       case 'admin.super_admin.role_changed':
       case 'admin.super_admin.deactivated':
       case 'admin.super_admin.reactivated':
+      case 'admin.super_admin.two_factor_reset':
+      case 'admin.super_admin.sessions_closed':
+      case 'admin.super_admin.updated':
       case 'admin.sales.rep_two_factor_changed': {
         const targetId = args.targetId;
         if (!targetId || targetId === actorId) return;
         const who = await this.nameOf(actorId);
+        const role = SUPER_ADMIN_ROLE_LABELS[args.changes?.role as SuperAdminRoleValue];
         const what = {
-          'admin.super_admin.role_changed': 'ha cambiado el rol de tu cuenta',
+          'admin.super_admin.role_changed': `ha cambiado el rol de tu cuenta${role ? ` a ${role}` : ''}`,
           'admin.super_admin.deactivated': 'ha desactivado tu cuenta',
           'admin.super_admin.reactivated': 'ha reactivado tu cuenta',
+          'admin.super_admin.two_factor_reset':
+            'ha quitado la verificación en dos pasos de tu cuenta: vuelve a activarla',
+          'admin.super_admin.sessions_closed':
+            args.changes?.sessionId !== undefined
+              ? 'ha cerrado una de tus sesiones'
+              : 'ha cerrado tus sesiones',
+          'admin.super_admin.updated': args.changes?.email
+            ? 'ha cambiado el email de tu cuenta'
+            : 'ha cambiado los datos de tu cuenta',
           'admin.sales.rep_two_factor_changed':
             args.changes?.required === false
               ? 'ha quitado la verificación en dos pasos obligatoria de tu cuenta'
@@ -241,14 +258,15 @@ export class AccountNoticesService {
     if (!actorId) return;
     const rule = delicateAction(args.action, args.changes);
     if (!rule) return;
+    const everyone = grantsFullAccess(args.action, args.changes);
     const alreadyTold =
       CHANGES_TO_AN_ACCOUNT.has(args.action) && args.targetId ? [args.targetId] : [];
     const recipients = await this.admin.superAdmin.findMany({
       where: {
-        id: { notIn: [actorId, ...alreadyTold] },
+        id: { notIn: [...(everyone ? [] : [actorId]), ...alreadyTold] },
         isActive: true,
         role: 'superadmin',
-        delicateActionNotices: true,
+        ...(everyone ? {} : { delicateActionNotices: true }),
       },
       select: PERSON,
     });

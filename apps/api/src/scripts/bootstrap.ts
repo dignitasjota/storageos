@@ -7,9 +7,10 @@
  *      exige el plan `starter`; sin el, falla con "Configuracion de planes
  *      incompleta".
  *   2. Super admin inicial — SOLO si se definen las env
- *      `BOOTSTRAP_SUPERADMIN_EMAIL` y `BOOTSTRAP_SUPERADMIN_PASSWORD`. Si el
- *      admin ya existe, NO se le resetea la password (solo se reasegura
- *      role=superadmin + isActive), para no pisar un cambio manual.
+ *      `BOOTSTRAP_SUPERADMIN_EMAIL` y `BOOTSTRAP_SUPERADMIN_PASSWORD` (de 8
+ *      a 200 caracteres; recomendado, 12 o más). Si la cuenta ya existe NO se toca nada: ni la
+ *      contraseña, ni el rol, ni si está activa. Para recuperar una cuenta
+ *      bloqueada está `node dist/scripts/rescue-superadmin.js`.
  *
  * Uso:
  *   - Manual:   docker exec <api> node dist/scripts/bootstrap.js
@@ -18,7 +19,6 @@
  * Conecta con el rol admin (DATABASE_ADMIN_URL, bypass RLS) para poder
  * escribir en tablas globales (subscription_plans, super_admins).
  */
-import { hash as argonHash } from '@node-rs/argon2';
 import { Prisma, PrismaClient } from '@storageos/database';
 import {
   DEFAULT_INVOICE_SERIES,
@@ -28,6 +28,8 @@ import {
 } from '@storageos/shared';
 
 import { BUILTIN_TEMPLATES } from '../modules/communications/builtin-templates';
+
+import { ensureBootstrapSuperAdmin } from './superadmin-bootstrap';
 
 /** Planes de serie (las funciones de cada uno, en `PLAN_FEATURES` de shared). */
 const PLANS: Prisma.SubscriptionPlanCreateInput[] = [
@@ -202,22 +204,11 @@ async function main(): Promise<void> {
     const email = process.env.BOOTSTRAP_SUPERADMIN_EMAIL?.trim().toLowerCase();
     const password = process.env.BOOTSTRAP_SUPERADMIN_PASSWORD;
     if (email && password) {
-      // @node-rs/argon2 usa Argon2id por defecto (igual que AuthService).
-      const passwordHash = await argonHash(password);
-      await prisma.superAdmin.upsert({
-        where: { email },
-        // Si ya existe no se toca nada: ni la contraseña (puede haberla
-        // cambiado), ni el rol, ni si está activa. Antes cada despliegue
-        // reactivaba una cuenta que se hubiera desactivado a propósito.
-        update: {},
-        create: {
-          email,
-          passwordHash,
-          fullName: process.env.BOOTSTRAP_SUPERADMIN_NAME?.trim() || email,
-          role: 'superadmin',
-        },
+      await ensureBootstrapSuperAdmin(prisma, {
+        email,
+        password,
+        fullName: process.env.BOOTSTRAP_SUPERADMIN_NAME?.trim() || email,
       });
-      console.info(`[bootstrap] super admin OK: ${email}`);
     } else {
       console.info(
         '[bootstrap] super admin omitido (define BOOTSTRAP_SUPERADMIN_EMAIL y BOOTSTRAP_SUPERADMIN_PASSWORD)',
@@ -228,7 +219,9 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((err: unknown) => {
-  console.error('[bootstrap] error:', err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err: unknown) => {
+    console.error('[bootstrap] error:', err);
+    process.exit(1);
+  });
+}
