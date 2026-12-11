@@ -28,7 +28,7 @@ import { createZodDto } from 'nestjs-zod';
 import { Public } from '../../common/decorators/public.decorator';
 import { madridMonthIndex, parseMonthsParam } from '../../common/saas-metrics';
 
-import { AdminAudit } from './admin-audit.decorator';
+import { AdminAudit, AdminAuditRead } from './admin-audit.decorator';
 import { AdminBillingOpsService } from './admin-billing-ops.service';
 import { AdminFinanceInsightsService } from './admin-finance-insights.service';
 import { AdminFinanceService } from './admin-finance.service';
@@ -128,7 +128,7 @@ export class AdminFinanceController {
   }
 
   @RequireSuperadmin()
-  @AdminAudit('admin.marketing_spend.updated')
+  @AdminAudit('admin.marketing_spend.updated', undefined, { values: true })
   @Put('marketing-spend/:month')
   @HttpCode(HttpStatus.OK)
   setMarketingSpend(
@@ -139,6 +139,7 @@ export class AdminFinanceController {
   }
 
   /** CSV: `kind` = monthly, providers, vat, margin o reconciliation. */
+  @AdminAuditRead('admin.finance.exported', undefined, { before: true })
   @Get('export.csv')
   async exportCsv(
     @Res({ passthrough: true }) res: Response,
@@ -158,6 +159,7 @@ export class AdminFinanceController {
   }
 
   /** Informe de Finanzas en PDF. */
+  @AdminAuditRead('admin.finance.report_downloaded')
   @Get('report.pdf')
   async reportPdf(
     @Query('months') months?: string,

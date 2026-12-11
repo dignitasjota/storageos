@@ -169,6 +169,7 @@ export class AdminSeoGa4Controller {
     return this.ga4.disconnect(null, id);
   }
 
+  @AdminAudit('admin.seo.ga4_synced')
   @Post('sync')
   @RequireSuperadmin()
   @HttpCode(200)

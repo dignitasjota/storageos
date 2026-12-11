@@ -218,6 +218,7 @@ export class AdminSeoReportsController {
     return this.conversions.summary(undefined, id, parsePanelQuery(query));
   }
 
+  @AdminAudit('admin.seo.conversions_recalculated')
   @Post('conversions/recalc')
   @RequireSuperadmin()
   @HttpCode(200)
@@ -240,6 +241,7 @@ export class AdminSeoReportsController {
     return this.alerts.list(undefined, id, parseSeoAlertQuery(query));
   }
 
+  @AdminAudit('admin.seo.alerts_checked')
   @Post('alerts/check')
   @RequireSuperadmin()
   @HttpCode(200)
@@ -247,6 +249,7 @@ export class AdminSeoReportsController {
     return this.alerts.checkNow(null, id);
   }
 
+  @AdminAudit('admin.seo.alert_settings_updated', undefined, { values: true })
   @Put('alerts/settings')
   @RequireSuperadmin()
   alertSettings(
@@ -256,6 +259,7 @@ export class AdminSeoReportsController {
     return this.alerts.updateSettings(null, id, body);
   }
 
+  @AdminAudit('admin.seo.alert_silenced', undefined, { values: true })
   @Post('alerts/:alertId/silence')
   @RequireSuperadmin()
   @HttpCode(200)
@@ -267,6 +271,7 @@ export class AdminSeoReportsController {
     return this.alerts.silence(null, id, alertId, body.days);
   }
 
+  @AdminAudit('admin.seo.alert_unsilenced')
   @Post('alerts/:alertId/unsilence')
   @RequireSuperadmin()
   @HttpCode(200)
@@ -277,6 +282,7 @@ export class AdminSeoReportsController {
     return this.alerts.unsilence(null, id, alertId);
   }
 
+  @AdminAudit('admin.seo.alert_resolved')
   @Post('alerts/:alertId/resolve')
   @RequireSuperadmin()
   @HttpCode(200)
@@ -300,6 +306,7 @@ export class AdminSeoReportsController {
     return this.reports.preview(undefined, id, kindOf(kind));
   }
 
+  @AdminAudit('admin.seo.report_settings_updated', undefined, { values: true })
   @Put('reports/settings')
   @RequireSuperadmin()
   reportSettings(
@@ -309,6 +316,7 @@ export class AdminSeoReportsController {
     return this.reports.updateSettings(null, id, body);
   }
 
+  @AdminAudit('admin.seo.report_sent', undefined, { values: true })
   @Post('reports/send')
   @RequireSuperadmin()
   @HttpCode(200)

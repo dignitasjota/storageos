@@ -1,6 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@storageos/database';
-import { platformLeadName, sepaUploadDeadline } from '@storageos/shared';
+import {
+  platformLeadName,
+  sepaUploadDeadline,
+  SUPER_ADMIN_AUDIT_PASSIVE_ACTIONS,
+} from '@storageos/shared';
 
 import { todayInTimezone, zonedDayStart } from '../../common/format';
 import { loadMrrContext, mrrFor, MRR_SUBSCRIPTION_SELECT } from '../../common/saas-metrics';
@@ -612,6 +616,7 @@ export class AdminTodayExtrasService {
         where: {
           occurredAt: { gte: start },
           superAdminId: { not: null },
+          action: { notIn: [...SUPER_ADMIN_AUDIT_PASSIVE_ACTIONS] },
           NOT: [{ action: { startsWith: 'admin.login' } }, { action: { startsWith: 'admin.2fa' } }],
         },
         orderBy: { occurredAt: 'desc' },

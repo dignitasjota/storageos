@@ -120,12 +120,14 @@ export class AdminSeoSistrixController {
     return this.oauth.start(superAdminId);
   }
 
+  @AdminAudit('admin.seo.sistrix_tested')
   @Post('sistrix/test')
   @RequireSuperadmin()
   test(@CurrentSuperAdmin('sub') superAdminId: string): Promise<SeoSistrixTestResultDto> {
     return this.sistrix.testMcp(superAdminId);
   }
 
+  @AdminAudit('admin.seo.sistrix_tools_refreshed')
   @Post('sistrix/tools/refresh')
   @RequireSuperadmin()
   refreshTools(): Promise<SeoSistrixIntegrationsDto> {
@@ -147,6 +149,7 @@ export class AdminSeoSistrixController {
     return this.sistrix.updateApi(null, body);
   }
 
+  @AdminAudit('admin.seo.sistrix_api_tested')
   @Post('sistrix/api/test')
   @RequireSuperadmin()
   testApi(): Promise<SeoSistrixTestResultDto> {
@@ -204,6 +207,7 @@ export class AdminSeoSistrixController {
     return this.sistrix.requests({ pool: null, cursor, status, provider, projectId });
   }
 
+  @AdminAudit('admin.seo.sistrix_run_cancelled')
   @Post('sistrix/runs/:runId/cancel')
   @RequireSuperadmin()
   cancelRun(@Param('runId', ParseUUIDPipe) runId: string): Promise<SeoSistrixRunDto> {
@@ -244,6 +248,7 @@ export class AdminSeoSistrixController {
     return this.data.competitors(undefined, id);
   }
 
+  @AdminAudit('admin.seo.competitor_added', undefined, { values: true })
   @Post('projects/:id/competitors')
   @RequireSuperadmin()
   addCompetitor(
@@ -253,6 +258,7 @@ export class AdminSeoSistrixController {
     return this.data.addCompetitor(null, id, body);
   }
 
+  @AdminAudit('admin.seo.competitor_updated', undefined, { values: true })
   @Patch('projects/:id/competitors/:competitorId')
   @RequireSuperadmin()
   updateCompetitor(
@@ -263,6 +269,7 @@ export class AdminSeoSistrixController {
     return this.data.updateCompetitor(null, id, competitorId, body);
   }
 
+  @AdminAudit('admin.seo.competitor_removed')
   @Delete('projects/:id/competitors/:competitorId')
   @RequireSuperadmin()
   removeCompetitor(
@@ -304,6 +311,7 @@ export class AdminSeoSistrixController {
     return this.data.keywords(undefined, id);
   }
 
+  @AdminAudit('admin.seo.keywords_added')
   @Post('projects/:id/keywords')
   @RequireSuperadmin()
   addKeywords(
@@ -313,6 +321,7 @@ export class AdminSeoSistrixController {
     return this.data.addKeywords(null, id, body);
   }
 
+  @AdminAudit('admin.seo.keyword_updated', undefined, { values: true })
   @Patch('projects/:id/keywords/:keywordId')
   @RequireSuperadmin()
   updateKeyword(
@@ -323,6 +332,7 @@ export class AdminSeoSistrixController {
     return this.data.updateKeyword(null, id, keywordId, body);
   }
 
+  @AdminAudit('admin.seo.keyword_removed')
   @Delete('projects/:id/keywords/:keywordId')
   @RequireSuperadmin()
   @HttpCode(HttpStatus.OK)

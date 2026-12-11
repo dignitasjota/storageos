@@ -158,6 +158,7 @@ export class SuperAdminAuthController {
 
   // ============================ logout =====================================
 
+  @AdminAudit('admin.super_admin.logout')
   @Public()
   @UseGuards(AdminGuard)
   @Post('logout')
@@ -178,6 +179,7 @@ export class SuperAdminAuthController {
     this.logger.log(`admin.session.revoked adminId=${admin.sub} reason=logout`);
   }
 
+  @AdminAudit('admin.super_admin.logout_all')
   @Public()
   @UseGuards(AdminGuard)
   @Post('logout-all')
@@ -214,6 +216,7 @@ export class SuperAdminAuthController {
     return { revoked: await this.sessions.revokeOthers(admin.sub, this.currentSessionId(req)) };
   }
 
+  @AdminAudit('admin.super_admin.session_closed', 'super_admin_session')
   @Public()
   @UseGuards(AdminGuard)
   @Delete('sessions/:id')
@@ -286,6 +289,7 @@ export class SuperAdminAuthController {
     return this.twoFactor.status(admin.sub);
   }
 
+  @AdminAudit('admin.2fa.setup_started')
   @Public()
   @UseGuards(AdminGuard)
   @Post('2fa/setup')

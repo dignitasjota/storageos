@@ -24,6 +24,7 @@ import { createZodDto } from 'nestjs-zod';
 import { Public } from '../../common/decorators/public.decorator';
 import { PlatformPaymentSettingsService } from '../payments/stripe-connect/platform-payment-settings.service';
 
+import { AdminAuditRead } from './admin-audit.decorator';
 import { AdminGuard } from './admin.guard';
 import { CurrentSuperAdmin } from './current-super-admin.decorator';
 import { RequireSuperadmin } from './require-superadmin.decorator';
@@ -107,6 +108,7 @@ export class AdminPaymentSettingsController {
   }
 
   /** El informe en CSV: una fila por tenant y mes y el total de cada mes. */
+  @AdminAuditRead('admin.payment_settings.fee_report_exported', undefined, { before: true })
   @Get('fee-report.csv')
   async feeReportCsv(
     @Query('months') months: string | undefined,

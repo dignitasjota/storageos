@@ -21,6 +21,7 @@ import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
 
+import { AdminAudit } from './admin-audit.decorator';
 import { AdminGuard } from './admin.guard';
 import { type AuthenticatedSuperAdmin, CurrentSuperAdmin } from './current-super-admin.decorator';
 import { SupportAgilityService } from './support-agility.service';
@@ -47,6 +48,7 @@ export class SupportAgilityController {
     return this.service.listCanned();
   }
 
+  @AdminAudit('admin.support.canned_response_created', 'canned_response')
   @Post('canned-responses')
   create(
     @Body() body: UpsertCannedDto,
@@ -55,6 +57,7 @@ export class SupportAgilityController {
     return this.service.createCanned(body, admin.sub);
   }
 
+  @AdminAudit('admin.support.canned_response_updated', 'canned_response')
   @Put('canned-responses/:id')
   update(
     @Param('id', new ParseUUIDPipe()) id: string,
@@ -63,6 +66,7 @@ export class SupportAgilityController {
     return this.service.updateCanned(id, body);
   }
 
+  @AdminAudit('admin.support.canned_response_deleted', 'canned_response')
   @Delete('canned-responses/:id')
   @HttpCode(HttpStatus.NO_CONTENT)
   async remove(@Param('id', new ParseUUIDPipe()) id: string): Promise<void> {

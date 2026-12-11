@@ -167,6 +167,7 @@ export class AdminTenantLifecycleService {
           cancelScheduledReason: input.churnReason,
           cancelScheduledNote: input.reason,
           cancelScheduledBy: meta.superAdminId,
+          cancelScheduledBillingMode: stopped.previousMode,
         },
       });
     } else {
@@ -219,13 +220,7 @@ export class AdminTenantLifecycleService {
         message: 'No tiene ninguna baja programada pendiente de aplicar.',
       });
     }
-    const last = await this.admin.superAdminAuditLog.findFirst({
-      where: { targetTenantId: tenantId, action: 'admin.tenant.cancel_scheduled' },
-      orderBy: { occurredAt: 'desc' },
-      select: { changes: true },
-    });
-    const previous = (last?.changes as { previousBillingMode?: string } | null)
-      ?.previousBillingMode;
+    const previous = t.cancelScheduledBillingMode;
     let restoredMode: string = 'manual';
     if (previous === 'sepa' && (await this.sepaMandates.hasActiveMandate(tenantId))) {
       restoredMode = 'sepa';

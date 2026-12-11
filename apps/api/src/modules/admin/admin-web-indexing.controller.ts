@@ -39,7 +39,7 @@ export class AdminWebIndexingController {
   }
 
   @RequireSuperadmin()
-  @AdminAudit('admin.tenant.web_indexing_changed')
+  @AdminAudit('admin.tenant.web_indexing_changed', undefined, { values: true })
   @Put('tenants/:id')
   set(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
@@ -53,7 +53,7 @@ export class AdminWebIndexingController {
   }
 
   @RequireSuperadmin()
-  @AdminAudit('admin.tenant.city_page_single_facility_changed')
+  @AdminAudit('admin.tenant.city_page_single_facility_changed', undefined, { values: true })
   @Put('tenants/:id/city-page')
   setCityPage(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,

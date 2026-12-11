@@ -33,6 +33,7 @@ import { z } from 'zod';
 
 import { Public } from '../../common/decorators/public.decorator';
 
+import { AdminAuditRead } from './admin-audit.decorator';
 import { AdminBillingNoticesService } from './admin-billing-notices.service';
 import {
   AdminBillingOpsHealthService,
@@ -147,6 +148,7 @@ export class AdminBillingOpsHealthController {
     return this.health.detail(invoiceId);
   }
 
+  @AdminAuditRead('admin.invoice.xml_viewed')
   @Get('invoices/:invoiceId/xml')
   xml(@Param('invoiceId', ParseUUIDPipe) invoiceId: string): Promise<{ xml: string | null }> {
     return this.health.recordXml(invoiceId);

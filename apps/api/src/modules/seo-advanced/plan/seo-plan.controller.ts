@@ -309,6 +309,7 @@ export class AdminSeoPlanController {
     return this.changes.create(null, id, body, { superAdminId });
   }
 
+  @AdminAudit('admin.seo.change_updated')
   @Patch('changes/:changeId')
   @RequireSuperadmin()
   updateChange(
@@ -319,6 +320,7 @@ export class AdminSeoPlanController {
     return this.changes.update(null, id, changeId, body);
   }
 
+  @AdminAudit('admin.seo.change_deleted')
   @Delete('changes/:changeId')
   @RequireSuperadmin()
   @HttpCode(204)
@@ -357,6 +359,7 @@ export class AdminSeoPlanController {
     return this.tasks.get(undefined, id, taskId);
   }
 
+  @AdminAudit('admin.seo.task_created')
   @Post('tasks')
   @RequireSuperadmin()
   createTask(
@@ -367,6 +370,7 @@ export class AdminSeoPlanController {
     return this.tasks.create(null, id, body, { superAdminId });
   }
 
+  @AdminAudit('admin.seo.task_updated')
   @Patch('tasks/:taskId')
   @RequireSuperadmin()
   updateTask(
@@ -378,6 +382,7 @@ export class AdminSeoPlanController {
     return this.tasks.update(null, id, taskId, body, { superAdminId });
   }
 
+  @AdminAudit('admin.seo.task_moved', undefined, { values: true })
   @Post('tasks/:taskId/move')
   @RequireSuperadmin()
   @HttpCode(200)
@@ -389,6 +394,7 @@ export class AdminSeoPlanController {
     return this.tasks.move(null, id, taskId, body);
   }
 
+  @AdminAudit('admin.seo.task_deleted')
   @Delete('tasks/:taskId')
   @RequireSuperadmin()
   @HttpCode(204)

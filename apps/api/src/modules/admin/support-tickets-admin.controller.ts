@@ -32,6 +32,7 @@ import { createZodDto } from 'nestjs-zod';
 import { Public } from '../../common/decorators/public.decorator';
 import { realtimeChannels, RealtimeService } from '../realtime/realtime.service';
 
+import { AdminAudit } from './admin-audit.decorator';
 import { AdminGuard } from './admin.guard';
 import { type AuthenticatedSuperAdmin, CurrentSuperAdmin } from './current-super-admin.decorator';
 import { SupportTicketsService } from './support-tickets.service';
@@ -134,6 +135,7 @@ export class SupportTicketsAdminController {
     return this.tickets.requestAttachmentUploadAsAdmin(id, body.mimeType);
   }
 
+  @AdminAudit('admin.support.message_sent', 'support_ticket')
   @Post(':id/messages')
   @HttpCode(HttpStatus.CREATED)
   async addMessage(
@@ -150,6 +152,7 @@ export class SupportTicketsAdminController {
     });
   }
 
+  @AdminAudit('admin.support.ticket_transitioned', 'support_ticket', { values: true })
   @Post(':id/transition')
   @HttpCode(HttpStatus.OK)
   async transition(
@@ -166,6 +169,7 @@ export class SupportTicketsAdminController {
     });
   }
 
+  @AdminAudit('admin.support.ticket_assigned', 'support_ticket', { values: true })
   @Post(':id/assign')
   @HttpCode(HttpStatus.OK)
   async assign(

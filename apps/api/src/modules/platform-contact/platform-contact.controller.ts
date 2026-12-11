@@ -31,7 +31,7 @@ import { z } from 'zod';
 
 import { Public } from '../../common/decorators/public.decorator';
 import { ThrottleLogin } from '../../common/decorators/throttle-presets';
-import { AdminAudit } from '../admin/admin-audit.decorator';
+import { AdminAudit, AdminAuditRead } from '../admin/admin-audit.decorator';
 import { AdminGuard } from '../admin/admin.guard';
 import { RequireSuperadmin } from '../admin/require-superadmin.decorator';
 import { RevalidatePlatformWebInterceptor } from '../platform/revalidate-web.interceptor';
@@ -116,6 +116,7 @@ export class PlatformContactAdminController {
   }
 
   /** CSV (Excel) de los mensajes, con el mismo filtro que la bandeja. */
+  @AdminAuditRead('admin.platform.contact_messages_exported', undefined, { before: true })
   @Get('messages/export.csv')
   async exportCsv(
     @Res() res: Response,

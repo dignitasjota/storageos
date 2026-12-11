@@ -375,13 +375,13 @@ export class AdminApprovalsService {
     }
   }
 
-  private auditExecuted(
+  private async auditExecuted(
     tenantId: string,
     action: string,
     meta: Meta,
     changes: Record<string, unknown>,
   ): Promise<void> {
-    return this.audit.record({
+    await this.audit.record({
       superAdminId: meta.superAdminId,
       action,
       targetType: 'tenant',

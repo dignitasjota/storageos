@@ -162,7 +162,7 @@ export class PlatformSepaRemittanceController {
   ): Promise<{ filename: string; xml: string }> {
     const file = await this.remittances.getXml(id);
     const meta = extractMeta(req);
-    await this.audit.record({
+    await this.audit.recordRequired({
       superAdminId: admin.sub,
       action: 'admin.platform_sepa.remittance_file_downloaded',
       targetType: 'platform_sepa_remittance',

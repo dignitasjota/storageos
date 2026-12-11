@@ -23,7 +23,7 @@ import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
 
-import { AdminAudit } from './admin-audit.decorator';
+import { AdminAudit, AdminAuditRead } from './admin-audit.decorator';
 import { AdminGuard } from './admin.guard';
 import { type AuthenticatedSuperAdmin, CurrentSuperAdmin } from './current-super-admin.decorator';
 import { RequireSuperadmin } from './require-superadmin.decorator';
@@ -113,6 +113,7 @@ export class AdminSuperAdminsController {
     return updated;
   }
 
+  @AdminAuditRead('admin.super_admin.sessions_viewed', 'super_admin', { once: true })
   @RequireSuperadmin()
   @Get(':id/sessions')
   sessions(@Param('id', new ParseUUIDPipe()) id: string): Promise<SuperAdminOpenSessionDto[]> {

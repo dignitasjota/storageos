@@ -271,8 +271,13 @@ const envSchemaBase = z.object({
   RETENTION_ADMIN_SESSIONS_DAYS: z.coerce.number().int().positive().default(30),
   /** Registro de impersonaciones: 24 meses. */
   RETENTION_IMPERSONATION_LOGS_DAYS: z.coerce.number().int().positive().default(730),
-  /** Registro de acciones del super admin: 24 meses. */
-  RETENTION_SUPER_ADMIN_AUDIT_DAYS: z.coerce.number().int().positive().default(730),
+  /** Registro de acciones del super admin: 24 meses (nunca menos de 90 días). */
+  RETENTION_SUPER_ADMIN_AUDIT_DAYS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(730)
+    .transform((days) => Math.max(days, 90)),
   /** Envíos a la AEAT (Veri*Factu, con su CSV): 4 años, lo que prescribe una inspección. */
   RETENTION_VERIFACTU_SUBMISSIONS_DAYS: z.coerce.number().int().positive().default(1461),
   /** SEO Avanzado: cruces grandes de Search Console (búsqueda × página y × país), 25 meses. */

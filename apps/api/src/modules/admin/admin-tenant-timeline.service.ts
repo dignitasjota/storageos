@@ -1,5 +1,9 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { PLATFORM_ADMIN_MESSAGE_KINDS } from '@storageos/shared';
+import {
+  PLATFORM_ADMIN_MESSAGE_KINDS,
+  SUPER_ADMIN_AUDIT_PASSIVE_ACTIONS,
+  superAdminAuditLabel,
+} from '@storageos/shared';
 
 import { CASH_METHOD_WHERE } from '../analytics/business-metrics';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -121,8 +125,8 @@ const SKIP_ACTIONS = new Set([
   'admin.tenant.interaction_deleted',
   'admin.tenant.followup_created',
   'admin.tenant.email_sent',
-  // Abrir la ficha no es una acción sobre el tenant.
-  'admin.sales.account_viewed',
+  // Mirar o intentar no es hacer algo sobre el tenant (sale en el Registro).
+  ...SUPER_ADMIN_AUDIT_PASSIVE_ACTIONS,
 ]);
 
 const NEGATIVE_ACTIONS = new Set([
@@ -137,10 +141,9 @@ const NEGATIVE_ACTIONS = new Set([
 ]);
 
 /** Una acción sin texto propio: la última parte, legible («plan_changed» → «Plan changed»). */
+/** El mismo nombre que en el Registro de acciones. */
 function fallbackLabel(action: string): string {
-  const last = action.split('.').pop() ?? action;
-  const text = last.replace(/_/g, ' ');
-  return `Acción del panel: ${text}`;
+  return superAdminAuditLabel(action);
 }
 
 const INTERACTION_LABELS: Record<string, string> = {

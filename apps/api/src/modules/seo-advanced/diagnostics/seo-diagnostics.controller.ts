@@ -342,6 +342,7 @@ export class AdminSeoDiagnosticsController {
     return this.diagnostics.updateSettings(null, id, body);
   }
 
+  @AdminAudit('admin.seo.diagnostics_recalculated')
   @Post('recalculate')
   @RequireSuperadmin()
   recalculate(@Param('id', ParseUUIDPipe) id: string): Promise<SeoDiagnosticsRecalcDto> {
@@ -370,6 +371,7 @@ export class AdminSeoDiagnosticsController {
     return this.diagnostics.cannibalizationCsv(undefined, id, parseSeoDiagnosticQuery(q));
   }
 
+  @AdminAudit('admin.seo.cannibalization_updated', undefined, { values: true })
   @Patch('cannibalization/:itemId')
   @RequireSuperadmin()
   updateCannibalization(
@@ -405,6 +407,7 @@ export class AdminSeoDiagnosticsController {
     return this.diagnostics.sitemaps(undefined, id);
   }
 
+  @AdminAudit('admin.seo.index_finding_updated', undefined, { values: true })
   @Patch('index-findings/:itemId')
   @RequireSuperadmin()
   updateIndex(

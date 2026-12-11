@@ -33,6 +33,7 @@ import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
 
+import { AdminAuditRead } from './admin-audit.decorator';
 import { AdminCommsService } from './admin-comms.service';
 import { AdminGuard } from './admin.guard';
 import { type AuthenticatedSuperAdmin, CurrentSuperAdmin } from './current-super-admin.decorator';
@@ -121,6 +122,7 @@ export class PlatformAnnouncementsController {
   }
 
   /** Destinatarios de un anuncio (`?filter=&search=&cursor=`). */
+  @AdminAuditRead('admin.announcement.recipients_viewed', 'announcement', { once: true })
   @Get('announcements/:id/recipients')
   recipients(
     @Param('id', new ParseUUIDPipe()) id: string,
@@ -135,6 +137,7 @@ export class PlatformAnnouncementsController {
     });
   }
 
+  @AdminAuditRead('admin.announcement.recipients_exported', 'announcement')
   @Get('announcements/:id/recipients/csv')
   @Header('Content-Type', 'text/csv; charset=utf-8')
   @Header('Content-Disposition', 'attachment; filename="destinatarios-anuncio.csv"')
