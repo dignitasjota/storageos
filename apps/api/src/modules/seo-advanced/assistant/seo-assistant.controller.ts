@@ -40,6 +40,7 @@ import {
 import { Public } from '../../../common/decorators/public.decorator';
 import { RequireFeature } from '../../../common/decorators/require-feature.decorator';
 import { RequirePermission } from '../../../common/decorators/require-permission.decorator';
+import { AdminAudit } from '../../admin/admin-audit.decorator';
 import { AdminGuard } from '../../admin/admin.guard';
 import {
   type AuthenticatedSuperAdmin,
@@ -347,6 +348,7 @@ export class AdminSeoAssistantController {
     return this.assistant.getConversation(adminActor(admin), id, projectId);
   }
 
+  @AdminAudit('admin.seo.assistant_conversation_deleted')
   @Delete('conversations/:conversationId')
   @HttpCode(204)
   async remove(
@@ -357,6 +359,7 @@ export class AdminSeoAssistantController {
     await this.assistant.deleteConversation(adminActor(admin), id, projectId);
   }
 
+  @AdminAudit('admin.seo.assistant_asked')
   @Post('chat')
   @HttpCode(200)
   @Throttle(CHAT_THROTTLE)
@@ -368,6 +371,7 @@ export class AdminSeoAssistantController {
     return this.assistant.chat(adminActor(admin), body, { projectId });
   }
 
+  @AdminAudit('admin.seo.assistant_asked')
   @Post('chat/stream')
   @Throttle(CHAT_THROTTLE)
   async chatStream(
@@ -387,6 +391,7 @@ export class AdminSeoAssistantController {
     );
   }
 
+  @AdminAudit('admin.seo.assistant_action_confirmed')
   @Post('actions/:actionId/confirm')
   @RequireSuperadmin()
   @HttpCode(200)
@@ -398,6 +403,7 @@ export class AdminSeoAssistantController {
     return this.assistant.confirmAction(adminActor(admin), id, projectId);
   }
 
+  @AdminAudit('admin.seo.assistant_action_discarded')
   @Post('actions/:actionId/discard')
   @HttpCode(200)
   discard(
@@ -443,6 +449,7 @@ export class AdminSeoBriefsController {
     return (await this.briefs.get(undefined, projectId, id)).contentMarkdown;
   }
 
+  @AdminAudit('admin.seo.brief_created')
   @Post()
   @RequireSuperadmin()
   @Throttle(CHAT_THROTTLE)
@@ -457,6 +464,7 @@ export class AdminSeoBriefsController {
     });
   }
 
+  @AdminAudit('admin.seo.brief_updated')
   @Patch(':briefId')
   @RequireSuperadmin()
   update(
@@ -467,6 +475,7 @@ export class AdminSeoBriefsController {
     return this.briefs.update(null, projectId, id, body);
   }
 
+  @AdminAudit('admin.seo.brief_deleted')
   @Delete(':briefId')
   @RequireSuperadmin()
   @HttpCode(204)
@@ -477,6 +486,7 @@ export class AdminSeoBriefsController {
     await this.briefs.remove(null, projectId, id);
   }
 
+  @AdminAudit('admin.seo.brief_drafted')
   @Post(':briefId/draft')
   @RequireSuperadmin()
   @HttpCode(200)

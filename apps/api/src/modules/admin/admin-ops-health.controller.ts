@@ -29,6 +29,7 @@ export class AdminOpsHealthController {
   }
 
   /** Vuelve a medir el almacenamiento de todos los tenants. */
+  @AdminAudit('admin.usage.storage_measured')
   @Post('usage/measure-storage')
   @HttpCode(200)
   @RequireSuperadmin()

@@ -1,7 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma, type SecurityEvent, type SecurityEventType } from '@storageos/database';
+import { isoToZonedParts, STALE_INVITATION_REASONS, zonedWallTimeToIso } from '@storageos/shared';
 
+import { TtlCache } from '../../common/cache/ttl-cache';
 import { insensitiveContains } from '../../common/insensitive-match';
+import { normalizeIp } from '../../common/security/normalize-ip';
+import { OncePerWindow } from '../../common/security/once-per-window';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 /** Argumentos para persistir un evento de seguridad. */
@@ -26,8 +30,12 @@ export interface ListSecurityEventsArgs {
   limit?: number | undefined;
 }
 
+export type SecurityEventWithTenant = SecurityEvent & {
+  tenant: { id: string; name: string } | null;
+};
+
 export interface ListSecurityEventsResult {
-  items: SecurityEvent[];
+  items: SecurityEventWithTenant[];
   nextCursor: string | null;
 }
 
@@ -41,10 +49,16 @@ export const ADMIN_FAILURE_EVENT_TYPES = [
 export const EMAIL_FAILURE_EVENT_TYPES = [
   'login_failed_wrong_password',
   'login_failed_email_not_found',
+  'portal_login_failed',
+  'two_factor_failed',
   ...ADMIN_FAILURE_EVENT_TYPES,
 ] as const satisfies readonly SecurityEventType[];
 
-/** Fallos que cuentan por IP: además, el barrido de slugs de tenants. */
+/**
+ * Fallos que cuentan por IP: además, el barrido de slugs, lo que frena el
+ * límite de peticiones y los enlaces o claves inventados. `login_blocked` no
+ * está: avisar de algo que ya está cortado solo hace ruido.
+ */
 export const IP_FAILURE_EVENT_TYPES = [
   ...EMAIL_FAILURE_EVENT_TYPES,
   'login_failed_tenant_not_found',
@@ -52,26 +66,63 @@ export const IP_FAILURE_EVENT_TYPES = [
   'register_throttled',
   'password_reset_throttled',
   'invitation_token_invalid',
-  'login_blocked',
+  'api_key_invalid',
 ] as const satisfies readonly SecurityEventType[];
+
+/** Los eventos de esos tipos, sin los enlaces de invitación viejos de verdad. */
+function failuresWhere(types: readonly SecurityEventType[]): Prisma.SecurityEventWhereInput {
+  return {
+    eventType: { in: [...types] },
+    OR: [
+      { eventType: { not: 'invitation_token_invalid' } },
+      { reason: null },
+      { reason: { notIn: [...STALE_INVITATION_REASONS] } },
+    ],
+  };
+}
+
+/** Algo que ahora mismo merece un aviso. */
+export interface SecuritySignal {
+  /** `email` e `ip` superan el umbral; `reuse` y `recovered` bastan con una vez. */
+  kind: 'email' | 'ip' | 'reuse' | 'recovered';
+  identifier: string;
+  count: number;
+  /** Ya hay un bloqueo en vigor para ese email o esa IP. */
+  blocked: boolean;
+}
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
+const SPAIN = 'Europe/Madrid';
+const HOUR_MS = 3_600_000;
+
+/** Topes de lo que llega de fuera: sin ellos una fila puede pesar cientos de KB. */
+const MAX_EMAIL = 320;
+const MAX_USER_AGENT = 512;
+const MAX_SLUG = 100;
+const MAX_REASON = 100;
+
+function clip(value: string | null | undefined, max: number): string | null {
+  if (!value) return null;
+  return value.length > max ? value.slice(0, max) : value;
+}
 
 /**
  * Persiste y consulta eventos de seguridad globales (sin tenant context).
  *
- * Se utiliza desde AuthService / SessionsService cuando el flujo de auth
- * recibe peticiones contra slugs o emails inexistentes, throttles, reuso
- * de refresh tokens, etc. La tabla `security_events` es global (sin RLS)
- * y solo es accesible via `PrismaAdminService`. El endpoint
- * `/admin/security-events` la expone al super admin.
+ * La tabla `security_events` es global (sin RLS) y solo es accesible via
+ * `PrismaAdminService`. El endpoint `/admin/security-events` la expone al
+ * super admin.
  *
  * Retencion `RETENTION_SECURITY_EVENTS_DAYS` gestionada por cron diario (`cleanup`).
  */
 @Injectable()
 export class SecurityEventsService {
   private readonly logger = new Logger(SecurityEventsService.name);
+  private readonly limiter = new OncePerWindow(60_000);
+  private readonly statsCache = new TtlCache<SecurityEventStatsResult>(
+    process.env.NODE_ENV === 'test' ? 0 : 20_000,
+  );
 
   constructor(private readonly admin: PrismaAdminService) {}
 
@@ -85,11 +136,11 @@ export class SecurityEventsService {
       await this.admin.securityEvent.create({
         data: {
           eventType: args.eventType,
-          emailAttempted: args.emailAttempted ?? null,
-          tenantSlugAttempted: args.tenantSlugAttempted ?? null,
-          ipAddress: args.ipAddress ?? null,
-          userAgent: args.userAgent ?? null,
-          reason: args.reason ?? null,
+          emailAttempted: clip(args.emailAttempted, MAX_EMAIL),
+          tenantSlugAttempted: clip(args.tenantSlugAttempted, MAX_SLUG),
+          ipAddress: args.ipAddress ? normalizeIp(args.ipAddress) : null,
+          userAgent: clip(args.userAgent, MAX_USER_AGENT),
+          reason: clip(args.reason, MAX_REASON),
           // Prisma diferencia null SQL vs JsonNull: usamos DbNull para que
           // la columna quede NULL en SQL (no el JSON literal `null`).
           rawMetadata:
@@ -106,6 +157,20 @@ export class SecurityEventsService {
   }
 
   /**
+   * Como `record`, pero como mucho una vez por minuto y clave: para lo que se
+   * puede repetir miles de veces. Cuántas se han omitido queda en el siguiente.
+   */
+  async recordOnce(key: string, args: RecordSecurityEventArgs): Promise<void> {
+    const slot = this.limiter.take(`${args.eventType}|${key}`);
+    if (!slot) return;
+    await this.record(
+      slot.skipped > 0
+        ? { ...args, rawMetadata: { ...(args.rawMetadata ?? {}), omitted: slot.skipped } }
+        : args,
+    );
+  }
+
+  /**
    * Lista eventos con paginacion cursor (id desc + occurredAt desc). El
    * cursor es el `id` del ultimo elemento de la pagina anterior. Limit
    * default 50, maximo 200.
@@ -118,11 +183,12 @@ export class SecurityEventsService {
     if (args.emailAttempted) {
       where.emailAttempted = insensitiveContains(args.emailAttempted.trim());
     }
-    if (args.ipAddress) where.ipAddress = args.ipAddress;
+    if (args.ipAddress) where.ipAddress = normalizeIp(args.ipAddress);
     if (args.fromDate || args.toDate) {
       where.occurredAt = {};
       if (args.fromDate) where.occurredAt.gte = args.fromDate;
-      if (args.toDate) where.occurredAt.lte = args.toDate;
+      // Excluida: es el inicio del día siguiente al último que se quiere ver.
+      if (args.toDate) where.occurredAt.lt = args.toDate;
     }
 
     const rows = await this.admin.securityEvent.findMany({
@@ -136,7 +202,33 @@ export class SecurityEventsService {
     const items = hasMore ? rows.slice(0, limit) : rows;
     const nextCursor = hasMore ? (items[items.length - 1]?.id ?? null) : null;
 
-    return { items, nextCursor };
+    return { items: await this.withTenants(items), nextCursor };
+  }
+
+  /** A qué negocio se refiere cada evento (por su identificador o por el detalle). */
+  private async withTenants(rows: SecurityEvent[]): Promise<SecurityEventWithTenant[]> {
+    const slugs = new Set<string>();
+    const ids = new Set<string>();
+    for (const row of rows) {
+      if (row.tenantSlugAttempted) slugs.add(row.tenantSlugAttempted);
+      const id = metadataTenantId(row.rawMetadata);
+      if (id) ids.add(id);
+    }
+    const tenants =
+      slugs.size > 0 || ids.size > 0
+        ? await this.admin.tenant.findMany({
+            where: {
+              deletedAt: null,
+              OR: [{ slug: { in: [...slugs] } }, { id: { in: [...ids] } }],
+            },
+            select: { id: true, name: true, slug: true },
+          })
+        : [];
+    return rows.map((row) => {
+      const id = metadataTenantId(row.rawMetadata);
+      const match = tenants.find((t) => t.id === id || t.slug === row.tenantSlugAttempted);
+      return { ...row, tenant: match ? { id: match.id, name: match.name } : null };
+    });
   }
 
   /**
@@ -152,124 +244,169 @@ export class SecurityEventsService {
   }
 
   /**
-   * Agrega los eventos de la ventana indicada para el dashboard admin.
-   * Devuelve KPIs, distribuciones top y timeseries. Las alertas activas se
-   * miden como el escáner: fallos de acceso en los últimos
-   * `bruteForceWindowMinutes`, no en todo el periodo que se está viendo.
-   *
-   * `bucket` controla la granularidad del timeseries:
-   *   - `hour`: 1 punto por hora (usar con `windowHours <= 48`)
-   *   - `day`: 1 punto por día (usar con `windowHours >= 24*7`)
+   * Lo que ahora mismo merece un aviso en la ventana de fuerza bruta. Lo usan
+   * el escáner de alertas y el panel, para que digan lo mismo.
    */
-  async stats(args: {
-    windowHours: number;
-    bucket: 'hour' | 'day';
-    bruteForceThreshold: number;
-    bruteForceWindowMinutes: number;
-    topLimit?: number;
-  }): Promise<SecurityEventStatsResult> {
-    const since = new Date(Date.now() - args.windowHours * 60 * 60 * 1000);
+  async activeSignals(threshold: number, windowMinutes: number): Promise<SecuritySignal[]> {
+    const cutoff = new Date(Date.now() - windowMinutes * 60_000);
+    const since = { gte: cutoff };
+    const [emails, ips, single, blocks] = await Promise.all([
+      this.admin.securityEvent.groupBy({
+        by: ['emailAttempted'],
+        where: {
+          occurredAt: since,
+          emailAttempted: { not: null },
+          ...failuresWhere(EMAIL_FAILURE_EVENT_TYPES),
+        },
+        _count: { _all: true },
+        having: { emailAttempted: { _count: { gte: threshold } } },
+      }),
+      // Por IP también cuenta el tenant inexistente: indica un barrido de slugs.
+      this.admin.securityEvent.groupBy({
+        by: ['ipAddress'],
+        where: {
+          occurredAt: since,
+          ipAddress: { not: null },
+          ...failuresWhere(IP_FAILURE_EVENT_TYPES),
+        },
+        _count: { _all: true },
+        having: { ipAddress: { _count: { gte: threshold } } },
+      }),
+      // Una sola sesión reutilizada o recuperada ya es grave: no espera al umbral.
+      this.admin.securityEvent.groupBy({
+        by: ['eventType', 'emailAttempted'],
+        where: {
+          occurredAt: since,
+          eventType: { in: ['refresh_token_reuse', 'session_recovered'] },
+          emailAttempted: { not: null },
+        },
+        _count: { _all: true },
+      }),
+      this.admin.securityBlock.findMany({
+        where: { OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+        select: { kind: true, value: true },
+      }),
+    ]);
+    const isBlocked = (kind: 'email' | 'ip', value: string) =>
+      blocks.some((b) => b.kind === kind && b.value === value);
+    return [
+      ...single.map((g) => ({
+        kind: g.eventType === 'session_recovered' ? ('recovered' as const) : ('reuse' as const),
+        identifier: g.emailAttempted!,
+        count: g._count._all,
+        blocked: false,
+      })),
+      ...emails.map((g) => ({
+        kind: 'email' as const,
+        identifier: g.emailAttempted!,
+        count: g._count._all,
+        blocked: isBlocked('email', g.emailAttempted!),
+      })),
+      ...ips.map((g) => ({
+        kind: 'ip' as const,
+        identifier: g.ipAddress!,
+        count: g._count._all,
+        blocked: isBlocked('ip', normalizeIp(g.ipAddress!)),
+      })),
+    ];
+  }
+
+  /**
+   * Agrega los eventos del periodo para el panel. Las alertas activas se miden
+   * como el escáner: en los últimos `bruteForceWindowMinutes`, no en todo el
+   * periodo que se está viendo. Horas enteras o días de España.
+   */
+  async stats(args: StatsArgs): Promise<SecurityEventStatsResult> {
+    return this.statsCache.get(`${args.windowHours}|${args.bucket}`, () => this.computeStats(args));
+  }
+
+  private async computeStats(args: StatsArgs): Promise<SecurityEventStatsResult> {
+    const buckets = bucketStarts(args.windowHours, args.bucket);
+    const since = buckets[0]!;
     const topLimit = args.topLimit ?? 10;
-    const active = await this.activeAlerts(args.bruteForceThreshold, args.bruteForceWindowMinutes);
-    const isActive = (kind: 'email' | 'ip', identifier: string): boolean =>
+    const inPeriod = { occurredAt: { gte: since } };
+    const truncated =
+      args.bucket === 'hour'
+        ? Prisma.sql`date_trunc('hour', occurred_at AT TIME ZONE 'UTC')`
+        : Prisma.sql`date_trunc('day', occurred_at AT TIME ZONE 'Europe/Madrid')`;
+
+    const [active, total, byTypeRaw, topEmailsRaw, topIpsRaw, distinct, seriesRows, loginRows] =
+      await Promise.all([
+        this.activeSignals(args.bruteForceThreshold, args.bruteForceWindowMinutes),
+        this.admin.securityEvent.count({ where: inPeriod }),
+        this.admin.securityEvent.groupBy({
+          by: ['eventType'],
+          where: inPeriod,
+          _count: { _all: true },
+          orderBy: { _count: { eventType: 'desc' } },
+        }),
+        // La columna dice «Fallos»: ni bloqueos ni sesiones reutilizadas.
+        this.admin.securityEvent.groupBy({
+          by: ['emailAttempted'],
+          where: {
+            ...inPeriod,
+            emailAttempted: { not: null },
+            ...failuresWhere(EMAIL_FAILURE_EVENT_TYPES),
+          },
+          _count: { _all: true },
+          orderBy: { _count: { emailAttempted: 'desc' } },
+          take: topLimit,
+        }),
+        this.admin.securityEvent.groupBy({
+          by: ['ipAddress'],
+          where: {
+            ...inPeriod,
+            ipAddress: { not: null },
+            ...failuresWhere(IP_FAILURE_EVENT_TYPES),
+          },
+          _count: { _all: true },
+          orderBy: { _count: { ipAddress: 'desc' } },
+          take: topLimit,
+        }),
+        this.admin.$queryRaw<Array<{ count: bigint }>>`
+          SELECT COUNT(DISTINCT ip_address)::bigint AS count
+          FROM security_events
+          WHERE occurred_at >= ${since}`,
+        this.admin.$queryRaw<Array<{ bucket: Date; count: bigint }>>`
+          SELECT ${truncated} AS bucket, COUNT(*)::bigint AS count
+          FROM security_events
+          WHERE occurred_at >= ${since}
+          GROUP BY 1`,
+        // Con 2FA la entrada es `challenge.success`; el `login.success` que se
+        // escribe después lleva `method` y no se cuenta otra vez.
+        this.admin.$queryRaw<Array<{ bucket: Date; success: bigint; failed: bigint }>>`
+          SELECT ${truncated} AS bucket,
+                 COUNT(*) FILTER (
+                   WHERE action = 'admin.2fa.challenge.success'
+                      OR (action = 'admin.login.success' AND changes->>'method' IS NULL)
+                 )::bigint AS success,
+                 COUNT(*) FILTER (
+                   WHERE action IN ('admin.login.failed', 'admin.2fa.challenge.failed')
+                 )::bigint AS failed
+          FROM super_admin_audit_logs
+          WHERE occurred_at >= ${since}
+            AND action IN ('admin.login.success', 'admin.login.failed',
+                           'admin.2fa.challenge.success', 'admin.2fa.challenge.failed')
+          GROUP BY 1`,
+      ]);
+
+    // La base devuelve la hora (UTC) o el día (de España) sin zona.
+    const keyOfRow = (d: Date) => d.toISOString().slice(0, args.bucket === 'hour' ? 13 : 10);
+    const keyOfStart = (d: Date) =>
+      args.bucket === 'hour' ? d.toISOString().slice(0, 13) : isoToZonedParts(d.toISOString()).date;
+    const series = new Map(seriesRows.map((r) => [keyOfRow(r.bucket), Number(r.count)]));
+    const logins = new Map(loginRows.map((r) => [keyOfRow(r.bucket), r]));
+
+    const flagged = (kind: 'email' | 'ip', identifier: string) =>
       active.some((a) => a.kind === kind && a.identifier === identifier);
-
-    const total = await this.admin.securityEvent.count({
-      where: { occurredAt: { gte: since } },
-    });
-
-    const byTypeRaw = await this.admin.securityEvent.groupBy({
-      by: ['eventType'],
-      where: { occurredAt: { gte: since } },
-      _count: { _all: true },
-      orderBy: { _count: { eventType: 'desc' } },
-    });
-    const byEventType = byTypeRaw.map((g) => ({
-      eventType: g.eventType,
-      count: g._count._all,
-    }));
-
-    const topEmailsRaw = await this.admin.securityEvent.groupBy({
-      by: ['emailAttempted'],
-      where: {
-        occurredAt: { gte: since },
-        emailAttempted: { not: null },
-      },
-      _count: { _all: true },
-      orderBy: { _count: { emailAttempted: 'desc' } },
-      take: topLimit,
-    });
-    const topEmails = topEmailsRaw.map((g) => ({
-      email: g.emailAttempted!,
-      count: g._count._all,
-      exceedsThreshold: isActive('email', g.emailAttempted!),
-    }));
-
-    const topIpsRaw = await this.admin.securityEvent.groupBy({
-      by: ['ipAddress'],
-      where: {
-        occurredAt: { gte: since },
-        ipAddress: { not: null },
-      },
-      _count: { _all: true },
-      orderBy: { _count: { ipAddress: 'desc' } },
-      take: topLimit,
-    });
-    const topIps = topIpsRaw.map((g) => ({
-      ip: g.ipAddress!,
-      count: g._count._all,
-      exceedsThreshold: isActive('ip', g.ipAddress!),
-    }));
-
-    const [distinctIps] = await this.admin.$queryRaw<Array<{ count: bigint }>>`
-      SELECT COUNT(DISTINCT ip_address)::bigint AS count
-      FROM security_events
-      WHERE occurred_at >= ${since}`;
-
-    // Timeseries: usamos SQL raw porque Prisma no soporta `date_trunc` en groupBy.
-    const truncUnit = args.bucket === 'hour' ? 'hour' : 'day';
-    const timeseriesRows = await this.admin.$queryRawUnsafe<Array<{ bucket: Date; count: bigint }>>(
-      `SELECT date_trunc($1, occurred_at) AS bucket, COUNT(*)::bigint AS count
-       FROM security_events
-       WHERE occurred_at >= $2
-       GROUP BY 1
-       ORDER BY 1 ASC`,
-      truncUnit,
+    const topEmails = await this.tenantsOfEmails(
+      topEmailsRaw.map((g) => ({
+        email: g.emailAttempted!,
+        count: g._count._all,
+        exceedsThreshold: flagged('email', g.emailAttempted!),
+      })),
       since,
     );
-    const timeseries = timeseriesRows.map((r) => ({
-      bucket: r.bucket.toISOString(),
-      count: Number(r.count),
-    }));
-
-    const loginRows = await this.admin.$queryRawUnsafe<
-      Array<{ bucket: Date; success: bigint; failed: bigint }>
-    >(
-      `SELECT date_trunc($1, occurred_at) AS bucket,
-              COUNT(*) FILTER (WHERE action = 'admin.login.success')::bigint AS success,
-              COUNT(*) FILTER (WHERE action = 'admin.login.failed')::bigint AS failed
-       FROM super_admin_audit_logs
-       WHERE occurred_at >= $2 AND action IN ('admin.login.success', 'admin.login.failed')
-       GROUP BY 1
-       ORDER BY 1 ASC`,
-      truncUnit,
-      since,
-    );
-    const adminLogins = loginRows.map((r) => ({
-      bucket: r.bucket.toISOString(),
-      success: Number(r.success),
-      failed: Number(r.failed),
-    }));
-
-    // De qué tenant es cada email: lleva a su ficha desde el panel.
-    const owners = await this.admin.user.findMany({
-      where: { email: { in: topEmails.map((t) => t.email) } },
-      select: { email: true, tenant: { select: { id: true, name: true } } },
-    });
-    const withTenant = topEmails.map((t) => {
-      const match = owners.find((o) => o.email === t.email);
-      return { ...t, tenantId: match?.tenant.id ?? null, tenantName: match?.tenant.name ?? null };
-    });
 
     return {
       windowHours: args.windowHours,
@@ -277,53 +414,116 @@ export class SecurityEventsService {
       bruteForceThreshold: args.bruteForceThreshold,
       bruteForceWindowMinutes: args.bruteForceWindowMinutes,
       total,
-      uniqueIps: Number(distinctIps?.count ?? 0),
-      byEventType,
-      topEmails: withTenant,
-      adminLogins,
-      topIps,
-      timeseries,
+      uniqueIps: Number(distinct[0]?.count ?? 0),
+      byEventType: byTypeRaw.map((g) => ({ eventType: g.eventType, count: g._count._all })),
+      topEmails,
+      topIps: topIpsRaw.map((g) => ({
+        ip: g.ipAddress!,
+        count: g._count._all,
+        exceedsThreshold: flagged('ip', g.ipAddress!),
+      })),
+      timeseries:
+        total === 0
+          ? []
+          : buckets.map((b) => ({
+              bucket: b.toISOString(),
+              count: series.get(keyOfStart(b)) ?? 0,
+            })),
+      adminLogins:
+        loginRows.length === 0
+          ? []
+          : buckets.map((b) => {
+              const row = logins.get(keyOfStart(b));
+              return {
+                bucket: b.toISOString(),
+                success: Number(row?.success ?? 0),
+                failed: Number(row?.failed ?? 0),
+              };
+            }),
       activeAlerts: active,
     };
   }
 
-  /** Emails e IPs que ahora mismo superan el umbral en la ventana de fuerza bruta. */
-  private async activeAlerts(
-    threshold: number,
-    windowMinutes: number,
-  ): Promise<SecurityEventStatsResult['activeAlerts']> {
-    const cutoff = new Date(Date.now() - windowMinutes * 60_000);
-    const [emails, ips] = await Promise.all([
+  /**
+   * De qué negocio es cada email, para llevar a su ficha. Si los intentos
+   * nombraban uno, ese; si no, el del usuario cuando solo está en uno. Con
+   * varios no se adivina.
+   */
+  private async tenantsOfEmails<T extends { email: string }>(
+    rows: T[],
+    since: Date,
+  ): Promise<Array<T & { tenantId: string | null; tenantName: string | null }>> {
+    const emails = rows.map((r) => r.email);
+    if (emails.length === 0) return [];
+    const [attempted, users] = await Promise.all([
       this.admin.securityEvent.groupBy({
-        by: ['emailAttempted'],
+        by: ['emailAttempted', 'tenantSlugAttempted'],
         where: {
-          occurredAt: { gte: cutoff },
-          eventType: { in: [...EMAIL_FAILURE_EVENT_TYPES] },
-          emailAttempted: { not: null },
+          occurredAt: { gte: since },
+          emailAttempted: { in: emails },
+          tenantSlugAttempted: { not: null },
         },
-        _count: { _all: true },
-        having: { emailAttempted: { _count: { gte: threshold } } },
       }),
-      this.admin.securityEvent.groupBy({
-        by: ['ipAddress'],
+      this.admin.user.findMany({
         where: {
-          occurredAt: { gte: cutoff },
-          eventType: { in: [...IP_FAILURE_EVENT_TYPES] },
-          ipAddress: { not: null },
+          email: { in: emails },
+          isActive: true,
+          tenant: { deletedAt: null, status: { not: 'cancelled' } },
         },
-        _count: { _all: true },
-        having: { ipAddress: { _count: { gte: threshold } } },
+        select: { email: true, tenant: { select: { id: true, name: true } } },
       }),
     ]);
-    return [
-      ...emails.map((g) => ({
-        kind: 'email' as const,
-        identifier: g.emailAttempted!,
-        count: g._count._all,
-      })),
-      ...ips.map((g) => ({ kind: 'ip' as const, identifier: g.ipAddress!, count: g._count._all })),
-    ];
+    const named = await this.admin.tenant.findMany({
+      where: {
+        deletedAt: null,
+        slug: { in: attempted.map((a) => a.tenantSlugAttempted!) },
+      },
+      select: { id: true, name: true, slug: true },
+    });
+    return rows.map((row) => {
+      const slugs = attempted
+        .filter((a) => a.emailAttempted === row.email)
+        .map((a) => a.tenantSlugAttempted);
+      const bySlug = named.filter((t) => slugs.includes(t.slug));
+      const byUser = users.filter((u) => u.email === row.email).map((u) => u.tenant);
+      const candidates = bySlug.length > 0 ? bySlug : byUser;
+      const only = candidates.length === 1 ? candidates[0]! : null;
+      return { ...row, tenantId: only?.id ?? null, tenantName: only?.name ?? null };
+    });
   }
+}
+
+function metadataTenantId(metadata: Prisma.JsonValue): string | null {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return null;
+  const id = metadata.tenantId;
+  return typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id) ? id : null;
+}
+
+/** El inicio de cada hora (o de cada día de España) del periodo, hasta ahora. */
+function bucketStarts(windowHours: number, bucket: 'hour' | 'day'): Date[] {
+  const now = Date.now();
+  if (bucket === 'hour') {
+    const current = Math.floor(now / HOUR_MS) * HOUR_MS;
+    return Array.from(
+      { length: windowHours },
+      (_, i) => new Date(current - (windowHours - 1 - i) * HOUR_MS),
+    );
+  }
+  const days = Math.round(windowHours / 24);
+  const today = isoToZonedParts(new Date(now).toISOString(), SPAIN).date;
+  return Array.from({ length: days }, (_, i) => {
+    const day = new Date(`${today}T00:00:00Z`);
+    day.setUTCDate(day.getUTCDate() - (days - 1 - i));
+    return new Date(zonedWallTimeToIso(day.toISOString().slice(0, 10), '00:00', SPAIN));
+  });
+}
+
+interface StatsArgs {
+  windowHours: number;
+  bucket: 'hour' | 'day';
+  bruteForceThreshold: number;
+  bruteForceWindowMinutes: number;
+  topLimit?: number;
 }
 
 export interface SecurityEventStatsResult {
@@ -344,5 +544,5 @@ export interface SecurityEventStatsResult {
   }>;
   topIps: Array<{ ip: string; count: number; exceedsThreshold: boolean }>;
   timeseries: Array<{ bucket: string; count: number }>;
-  activeAlerts: Array<{ kind: 'email' | 'ip'; identifier: string; count: number }>;
+  activeAlerts: SecuritySignal[];
 }

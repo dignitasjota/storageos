@@ -105,7 +105,7 @@ export type RegisterInput = z.infer<typeof RegisterSchema>;
  */
 export const LoginSchema = z.object({
   tenantSlug: z.string().trim().toLowerCase().min(3).max(63).regex(slugRegex, 'Slug invalido'),
-  email: z.string().trim().toLowerCase().email('Email no valido'),
+  email: z.string().trim().toLowerCase().email('Email no valido').max(320, 'Email demasiado largo'),
   password: z.string().min(1, 'La contrasena es obligatoria'),
 });
 export type LoginInput = z.infer<typeof LoginSchema>;
@@ -121,20 +121,20 @@ export type VerifyEmailInput = z.infer<typeof VerifyEmailSchema>;
 /** POST /auth/resend-verification — body. */
 export const ResendVerificationSchema = z.object({
   tenantSlug: z.string().trim().toLowerCase().min(3).max(63).regex(slugRegex, 'Slug invalido'),
-  email: z.string().trim().toLowerCase().email('Email no valido'),
+  email: z.string().trim().toLowerCase().email('Email no valido').max(320, 'Email demasiado largo'),
 });
 export type ResendVerificationInput = z.infer<typeof ResendVerificationSchema>;
 
 /** POST /auth/password/forgot — body. */
 export const ForgotPasswordSchema = z.object({
   tenantSlug: z.string().trim().toLowerCase().min(3).max(63).regex(slugRegex, 'Slug invalido'),
-  email: z.string().trim().toLowerCase().email('Email no valido'),
+  email: z.string().trim().toLowerCase().email('Email no valido').max(320, 'Email demasiado largo'),
 });
 export type ForgotPasswordInput = z.infer<typeof ForgotPasswordSchema>;
 
 /** POST /auth/forgot-tenant — body: recuerda por correo el identificador de la empresa. */
 export const ForgotTenantSchema = z.object({
-  email: z.string().trim().toLowerCase().email('Email no valido'),
+  email: z.string().trim().toLowerCase().email('Email no valido').max(320, 'Email demasiado largo'),
 });
 export type ForgotTenantInput = z.infer<typeof ForgotTenantSchema>;
 

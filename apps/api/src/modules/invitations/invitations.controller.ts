@@ -27,7 +27,7 @@ import {
 } from '../../common/decorators/current-user.decorator';
 import { Public } from '../../common/decorators/public.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
-import { ThrottleLogin } from '../../common/decorators/throttle-presets';
+import { ThrottleLinkView, ThrottleLogin } from '../../common/decorators/throttle-presets';
 import { isInstalledAppRequest } from '../../common/http/app-mode';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -117,6 +117,7 @@ export class InvitationsController {
   // ============================== publicos =================================
 
   @Public()
+  @ThrottleLinkView()
   @Get('token/:token')
   async findByToken(
     @Param('token') token: string,

@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist } from 'zustand/middleware';
 
 import { useFacilities } from './hooks';
+
+import { panelStorage } from '@/lib/auth/panel-storage';
 
 interface FacilityState {
   /** id de la facility seleccionada en AppHeader. `null` = "Todas". */
@@ -16,7 +18,7 @@ export const useFacilityStore = create<FacilityState>()(
       currentFacilityId: null,
       setCurrentFacility: (id) => set({ currentFacilityId: id }),
     }),
-    { name: 'storageos.facility' },
+    { name: 'storageos.facility', storage: createJSONStorage(() => panelStorage) },
   ),
 );
 

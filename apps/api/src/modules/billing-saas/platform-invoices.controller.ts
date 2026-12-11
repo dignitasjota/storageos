@@ -42,7 +42,7 @@ import { z } from 'zod';
 
 import { Public } from '../../common/decorators/public.decorator';
 import { todayInTimezone } from '../../common/format';
-import { AdminAudit } from '../admin/admin-audit.decorator';
+import { AdminAudit, AdminAuditRead } from '../admin/admin-audit.decorator';
 import { AdminGuard } from '../admin/admin.guard';
 import { RequireSuperadmin } from '../admin/require-superadmin.decorator';
 
@@ -81,6 +81,7 @@ export class PlatformInvoicesController {
     return this.holded.getSettings();
   }
 
+  @AdminAudit('admin.platform_holded.settings_updated')
   @Put('platform-billing/holded')
   @RequireSuperadmin()
   updateHolded(@Body() body: UpdateHoldedDto): Promise<PlatformHoldedSettingsDto> {
@@ -93,6 +94,7 @@ export class PlatformInvoicesController {
     return this.holded.listSeries();
   }
 
+  @AdminAudit('admin.platform_holded.tested', undefined, { result: true })
   @Post('platform-billing/holded/test')
   @HttpCode(HttpStatus.OK)
   @RequireSuperadmin()
@@ -100,6 +102,7 @@ export class PlatformInvoicesController {
     return this.holded.test();
   }
 
+  @AdminAudit('admin.platform_holded.backfilled', undefined, { result: true })
   @Post('platform-billing/holded/backfill')
   @HttpCode(HttpStatus.OK)
   @RequireSuperadmin()
@@ -112,6 +115,7 @@ export class PlatformInvoicesController {
     return this.holded.listReview();
   }
 
+  @AdminAudit('admin.platform_holded.review_resolved', undefined, { values: true })
   @Post('platform-billing/holded/review/:invoiceId')
   @HttpCode(HttpStatus.NO_CONTENT)
   @RequireSuperadmin()
@@ -182,6 +186,7 @@ export class PlatformInvoicesController {
    * Dato sensible → solo el rol `superadmin`. Devuelve el CSV directamente
    * (`@Res()`), con BOM UTF-8 y separador `;` para Excel es-ES.
    */
+  @AdminAuditRead('admin.platform_invoice.exported', undefined, { before: true })
   @Get('platform-billing/export')
   @RequireSuperadmin()
   async exportInvoices(@Res() res: Response, @Query('year') year?: string): Promise<void> {
@@ -200,6 +205,7 @@ export class PlatformInvoicesController {
    * rango, con las suscripciones y el negocio propio juntos. `format=json`
    * (vista previa), `csv` (una tabla por fichero, según `kind`) o `xlsx` (dos hojas).
    */
+  @AdminAuditRead('admin.platform_invoice.accountant_exported', undefined, { before: true })
   @Get('platform-billing/accountant-export')
   @RequireSuperadmin()
   async accountantExport(
@@ -253,7 +259,7 @@ export class PlatformInvoicesController {
   }
 
   @RequireSuperadmin()
-  @AdminAudit('admin.platform_invoice.issued')
+  @AdminAudit('admin.platform_invoice.issued', undefined, { values: true, result: true })
   @Post('platform-invoices/issue')
   issue(@Body() body: IssueDto): Promise<PlatformInvoiceDto> {
     return this.service.issueForPayment(body.paymentId);
@@ -262,7 +268,7 @@ export class PlatformInvoicesController {
   /** Rectificativa de una factura de suscripción (sustitución o abono). */
   @Post('platform-invoices/:id/rectify')
   @RequireSuperadmin()
-  @AdminAudit('admin.platform_invoice.rectified')
+  @AdminAudit('admin.platform_invoice.rectified', undefined, { values: true, result: true })
   rectify(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() body: RectifyDto,
@@ -270,6 +276,7 @@ export class PlatformInvoicesController {
     return this.service.rectify(id, body);
   }
 
+  @AdminAuditRead('admin.platform_invoice.pdf_downloaded', 'platform_invoice')
   @Get('platform-invoices/:id/pdf')
   pdf(@Param('id', new ParseUUIDPipe()) id: string): Promise<{ url: string }> {
     return this.service.getPdfUrl(id);
@@ -297,7 +304,7 @@ export class PlatformInvoicesController {
   @Post('platform-invoices/:id/substitute')
   @HttpCode(HttpStatus.OK)
   @RequireSuperadmin()
-  @AdminAudit('admin.platform_invoice.substituted')
+  @AdminAudit('admin.platform_invoice.substituted', undefined, { values: true, result: true })
   substitute(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() body: SubstituteOwnDto,

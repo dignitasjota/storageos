@@ -135,12 +135,12 @@ describe('Fase 12A.2: security alerts brute-force (e2e)', () => {
       expect(result.alertsSent).toBeGreaterThanOrEqual(1);
 
       const mail = await waitForEmail(ALERT_EMAIL, {
-        subjectIncludes: '[TrasterOS] Posible brute-force: email=',
+        subjectIncludes: '[TrasterOS] Posible ataque de fuerza bruta: email=',
       });
       expect(mail.Subject).toContain(target);
-      expect(mail.Subject).toContain('15min');
+      expect(mail.Subject).toContain('15 min');
       // El cuerpo debe mencionar el count (>=5; podria haber mas por IP null).
-      expect(mail.HTML).toMatch(/<strong>5<\/strong>/);
+      expect(mail.HTML).toContain('5 intentos fallidos');
     } finally {
       spy.mockRestore();
     }
@@ -183,7 +183,7 @@ describe('Fase 12A.2: security alerts brute-force (e2e)', () => {
       expect(result.alertsSent).toBeGreaterThanOrEqual(1);
 
       const mail = await waitForEmail(ALERT_EMAIL, {
-        subjectIncludes: '[TrasterOS] Posible brute-force: ip=',
+        subjectIncludes: '[TrasterOS] Posible ataque de fuerza bruta: ip=',
       });
       expect(mail.Subject).toContain(ip);
     } finally {

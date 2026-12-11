@@ -1,6 +1,10 @@
-import { randomUUID } from 'node:crypto';
-
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import {
@@ -14,10 +18,23 @@ import {
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 import { SuperAdminAuditService } from './super-admin-audit.service';
 
 import type { Env } from '../../config/env.schema';
+
+/** Varias entradas seguidas del mismo super admin se avisan una sola vez. */
+const OWNER_NOTICE_COOLDOWN_MS = 15 * 60_000;
+
+const spainDateTime = (date: Date): string =>
+  new Intl.DateTimeFormat('es-ES', {
+    day: 'numeric',
+    month: 'long',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Europe/Madrid',
+  }).format(date);
 
 interface ImpersonateArgs {
   superAdminId: string;
@@ -41,9 +58,8 @@ interface ImpersonateArgs {
  * que el resto de la API lo acepte sin tocar guards. Añadimos:
  *   - `purpose: 'impersonation'` -> rastreable.
  *   - `superAdminId: <id>` -> quien impersona, para audit.
- *   - `sub: <random uuid v4>` -> un id sintetico que NO coincide con
- *     ningun User real para evitar colisiones de auditoria; el resto del
- *     codigo solo lo usa para el claim del audit log.
+ *   - `sub: <usuario real>` -> el elegido o el propietario: las acciones se
+ *     auditan con su id y con la sesión (`audit_logs.impersonation_id`).
  *
  * Persistimos un `ImpersonationLog` con `expiresAt = now + IMPERSONATION_TTL_SECONDS`
  * para auditoria. La expiracion real del JWT viene del propio token.
@@ -59,6 +75,7 @@ export class ImpersonationService {
     private readonly config: ConfigService<Env, true>,
     private readonly superAdminAudit: SuperAdminAuditService,
     private readonly email: EmailService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async impersonate(args: ImpersonateArgs): Promise<ImpersonationTokenDto> {
@@ -69,13 +86,13 @@ export class ImpersonationService {
         message: 'Tenant no encontrado',
       });
     }
-    // Un tenant cancelado (baja/anonimizado) no debe poder "revivirse" via
-    // impersonación; suspended SÍ se permite a propósito (soporte necesita
-    // entrar a verificar datos antes de reactivar).
-    if (tenant.status === 'cancelled') {
-      throw new NotFoundException({
-        code: 'tenant_cancelled',
-        message: 'No se puede impersonar un tenant cancelado',
+    // Un tenant dado de baja (aún sin anonimizar) solo consulta, igual que sus
+    // usuarios: se puede mirar, no cambiar nada. Suspended sí admite cambios a
+    // propósito (soporte entra a arreglar cosas antes de reactivar).
+    if (tenant.status === 'cancelled' && !args.readOnly) {
+      throw new BadRequestException({
+        code: 'tenant_cancelled_read_only',
+        message: 'El negocio está dado de baja: solo se puede entrar en solo lectura.',
       });
     }
     // Como un usuario concreto: con sus permisos y su alcance por local.
@@ -116,40 +133,58 @@ export class ImpersonationService {
             : permissionsForRole(role),
       };
     }
+    // El token va a nombre de un usuario real (las acciones quedan en
+    // `audit_logs` con su id): el elegido o el propietario activo más antiguo.
+    const owner = asUser
+      ? null
+      : await this.admin.user.findFirst({
+          where: { tenantId: tenant.id, role: 'owner', isActive: true },
+          orderBy: { createdAt: 'asc' },
+          select: { id: true },
+        });
+    const subject = asUser?.id ?? owner?.id;
+    if (!subject) {
+      throw new ConflictException({
+        code: 'tenant_without_owner',
+        message:
+          'Este negocio no tiene ningún propietario activo: elige otro usuario o reactiva al propietario.',
+      });
+    }
     const ttl = this.config.get('IMPERSONATION_TTL_SECONDS', { infer: true });
     const expiresAt = new Date(Date.now() + ttl * 1000);
+    const wantsNotice = !args.readOnly && !args.skipOwnerNotice;
 
-    const log = await this.admin.impersonationLog.create({
-      data: {
-        superAdminId: args.superAdminId,
-        tenantId: args.tenantId,
-        reason: args.reason,
-        readOnly: args.readOnly ?? false,
-        userId: asUser?.id ?? null,
-        ipAddress: args.ipAddress ?? null,
-        userAgent: args.userAgent ?? null,
-        expiresAt,
-      },
+    const log = await this.admin.$transaction(async (tx) => {
+      let notice: 'pending' | 'recent' | null = null;
+      if (wantsNotice) {
+        // Con candado: tres clics seguidos no son tres correos.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('impersonation-notice'), hashtext(${tenant.id}))`;
+        const recent = await tx.impersonationLog.count({
+          where: {
+            tenantId: tenant.id,
+            superAdminId: args.superAdminId,
+            userId: asUser?.id ?? null,
+            ownerNoticeStatus: { in: ['pending', 'sent'] },
+            createdAt: { gt: new Date(Date.now() - OWNER_NOTICE_COOLDOWN_MS) },
+          },
+        });
+        notice = recent > 0 ? 'recent' : 'pending';
+      }
+      return tx.impersonationLog.create({
+        data: {
+          superAdminId: args.superAdminId,
+          tenantId: args.tenantId,
+          reason: args.reason,
+          readOnly: args.readOnly ?? false,
+          userId: asUser?.id ?? null,
+          ipAddress: args.ipAddress ?? null,
+          userAgent: args.userAgent ?? null,
+          expiresAt,
+          ownerNoticeStatus: notice,
+        },
+      });
     });
 
-    // 🐛 Fix 2026-07-04: el `sub` era un UUID sintético que NO apuntaba a
-    // ningún User real → toda escritura durante la impersonación que usara
-    // `user.sub` como userId (audit_logs.userId, createdByUserId de
-    // contratos/facturas…) violaba la FK: el audit se descartaba en silencio
-    // (try/catch de AuditService) y las mutaciones daban 500. Ahora el token
-    // se emite en nombre del OWNER activo del tenant (usuario real): las
-    // acciones quedan registradas en audit_logs (atribuidas a ese usuario) y
-    // la ventana del ImpersonationLog + el claim `superAdminId` identifican
-    // al impersonador (la página /admin/impersonation ya cruza ambas).
-    const owner = await this.admin.user.findFirst({
-      where: { tenantId: tenant.id, role: 'owner', isActive: true },
-      orderBy: { createdAt: 'asc' },
-      select: { id: true },
-    });
-    // Sin owner activo (tenant vacío/anonimizado a medias): sub sintético.
-    // `JwtStrategy` no encuentra ese usuario y rechaza el token, así que la
-    // sesión no sirve; el panel lo dice al abrirla.
-    const subject = asUser?.id ?? owner?.id ?? randomUUID();
     const accessToken = await this.jwt.signAsync(
       {
         tenantId: tenant.id,
@@ -174,8 +209,15 @@ export class ImpersonationService {
       },
     );
 
-    if (!args.readOnly && !args.skipOwnerNotice) {
-      void this.notifyOwners(tenant.id, tenant.name, args.reason);
+    if (log.ownerNoticeStatus === 'pending') {
+      void this.notifyOwners({
+        sessionId: log.id,
+        superAdminId: args.superAdminId,
+        tenantId: tenant.id,
+        tenantName: tenant.name,
+        asUserName: asUser?.fullName ?? null,
+        expiresAt,
+      });
     }
 
     await this.audit.write({
@@ -223,32 +265,82 @@ export class ImpersonationService {
     };
   }
 
-  /** Entrar con permiso para hacer cambios se avisa al propietario. No bloquea la entrada. */
-  private async notifyOwners(tenantId: string, tenantName: string, reason: string): Promise<void> {
+  /**
+   * Entrar con permiso para hacer cambios se avisa a los propietarios (correo y
+   * campana). El motivo es una nota interna: no se envía. No bloquea la entrada,
+   * y queda apuntado si el correo salió.
+   */
+  private async notifyOwners(args: {
+    sessionId: string;
+    superAdminId: string;
+    tenantId: string;
+    tenantName: string;
+    asUserName: string | null;
+    expiresAt: Date;
+  }): Promise<void> {
+    let sent = 0;
+    let problem = 'No hay ningún propietario activo';
     try {
       const owners = await this.admin.user.findMany({
-        where: { tenantId, role: 'owner', isActive: true },
-        select: { email: true },
+        where: { tenantId: args.tenantId, role: 'owner', isActive: true },
+        select: { id: true, email: true },
       });
+      const until = spainDateTime(args.expiresAt);
       const { html, text } = renderAdminEmail(
         [
-          `El equipo de soporte de TrasterOS ha entrado en la cuenta de ${tenantName} con permiso para hacer cambios.`,
-          `Motivo: ${reason}`,
+          `El equipo de soporte de TrasterOS ha entrado en la cuenta de ${args.tenantName} con permiso para hacer cambios${args.asUserName ? `, como ${args.asUserName}` : ''}.`,
+          `El acceso termina como muy tarde el ${until} (hora de España).`,
+          'Lo que se cambie queda en Configuración → Registro de actividad como «Soporte de TrasterOS».',
           'Si no esperabas este acceso, escríbenos desde Soporte en tu panel.',
         ].join('\n\n'),
       );
       for (const owner of owners) {
-        await this.email.sendRendered({
-          to: owner.email,
-          kind: 'admin_message',
-          aboutTenantId: tenantId,
-          subject: 'El soporte de TrasterOS ha entrado en tu cuenta',
-          html,
-          text,
-        });
+        await this.notifications
+          .create(args.tenantId, {
+            type: 'support.access',
+            title: 'El soporte de TrasterOS ha entrado en tu cuenta',
+            body: `Con permiso para hacer cambios, como muy tarde hasta el ${until}.`,
+            link: '/settings/audit',
+            userId: owner.id,
+            bellOnly: true,
+          })
+          .catch((err: Error) => this.logger.warn(`Aviso de impersonación: ${err.message}`));
+        try {
+          const result = await this.email.sendRendered({
+            to: owner.email,
+            kind: 'admin_message',
+            aboutTenantId: args.tenantId,
+            subject: 'El soporte de TrasterOS ha entrado en tu cuenta',
+            html,
+            text,
+          });
+          if (result.suppressed) problem = result.suppressed;
+          else sent += 1;
+        } catch (err) {
+          problem = (err as Error).message;
+        }
       }
     } catch (err) {
+      problem = (err as Error).message;
+    }
+    try {
+      await this.admin.impersonationLog.update({
+        where: { id: args.sessionId },
+        data: { ownerNoticeStatus: sent > 0 ? 'sent' : 'failed', ownerNoticeAt: new Date() },
+      });
+    } catch (err) {
       this.logger.warn(`Aviso de impersonación: ${(err as Error).message}`);
+    }
+    if (sent === 0) {
+      this.logger.warn(`Aviso de impersonación no enviado (${args.tenantId}): ${problem}`);
+      await this.superAdminAudit.record({
+        superAdminId: args.superAdminId,
+        action: 'admin.impersonation.notice_failed',
+        targetType: 'tenant',
+        targetId: args.tenantId,
+        targetTenantId: args.tenantId,
+        changes: { sessionId: args.sessionId, error: problem.slice(0, 300) },
+      });
     }
   }
 }

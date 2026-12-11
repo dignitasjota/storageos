@@ -70,6 +70,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { apiFetch, ApiError } from '@/lib/auth/api';
 import { useHasFeature, useHasPermission, useMe, usePermissions } from '@/lib/auth/hooks';
+import { panelStorage } from '@/lib/auth/panel-storage';
 import { useBulkRemindInvoices, useChargeInvoice } from '@/lib/billing/hooks';
 import { useRenewContract, useRequestSignature } from '@/lib/customers/hooks';
 import { useToday, useTodayExtras, useTodaySummary } from '@/lib/dashboard/hooks';
@@ -322,7 +323,7 @@ export default function TodayPage() {
   const [mine, setMine] = useState(false);
   useEffect(() => {
     try {
-      setMine(window.localStorage.getItem(MINE_KEY) === '1');
+      setMine(panelStorage.getItem(MINE_KEY) === '1');
     } catch {
       /* almacenamiento no disponible */
     }
@@ -330,7 +331,7 @@ export default function TodayPage() {
   function changeMine(next: boolean) {
     setMine(next);
     try {
-      window.localStorage.setItem(MINE_KEY, next ? '1' : '0');
+      panelStorage.setItem(MINE_KEY, next ? '1' : '0');
     } catch {
       /* almacenamiento no disponible */
     }

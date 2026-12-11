@@ -55,6 +55,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { ApiError } from '@/lib/auth/api';
+import { panelStorage } from '@/lib/auth/panel-storage';
 import { toastBulkResult } from '@/lib/billing/bulk-report';
 import {
   fetchAllInvoices,
@@ -162,7 +163,7 @@ export default function InvoicesPage() {
   const [hideCancelled, setHideCancelled] = useState(true);
   useEffect(() => {
     try {
-      if (window.localStorage.getItem(HIDE_CANCELLED_KEY) === 'false') setHideCancelled(false);
+      if (panelStorage.getItem(HIDE_CANCELLED_KEY) === 'false') setHideCancelled(false);
     } catch {
       // Sin almacenamiento: se queda el de inicio.
     }
@@ -170,7 +171,7 @@ export default function InvoicesPage() {
   function toggleHideCancelled(): void {
     setHideCancelled((v) => {
       try {
-        window.localStorage.setItem(HIDE_CANCELLED_KEY, String(!v));
+        panelStorage.setItem(HIDE_CANCELLED_KEY, String(!v));
       } catch {
         // Sin almacenamiento: solo vale para esta visita.
       }

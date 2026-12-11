@@ -15,6 +15,7 @@ import {
   type ApiKeyScope,
 } from '../../modules/integrations/api-key-scopes';
 import { ApiKeysService } from '../../modules/integrations/api-keys.service';
+import { SecurityEventsService } from '../../modules/security-events/security-events.service';
 import { REQUIRE_SCOPE_KEY } from '../decorators/require-scope.decorator';
 
 import type { AuthenticatedUser } from '../decorators/current-user.decorator';
@@ -48,6 +49,7 @@ export class ApiKeyGuard implements CanActivate {
     private readonly apiKeys: ApiKeysService,
     private readonly reflector: Reflector,
     private readonly rateLimit: ApiKeyRateLimitService,
+    private readonly securityEvents: SecurityEventsService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -61,6 +63,13 @@ export class ApiKeyGuard implements CanActivate {
     }
     const result = await this.apiKeys.verify(token);
     if (!result) {
+      // Usar una clave revocada o inventada es una señal que merece verse.
+      await this.securityEvents.recordOnce(req.ip ?? '', {
+        eventType: 'api_key_invalid',
+        ipAddress: req.ip ?? null,
+        userAgent: req.headers['user-agent'] ?? null,
+        reason: 'api_key',
+      });
       throw new UnauthorizedException({
         code: 'api_key_invalid',
         message: 'API key invalida o revocada',

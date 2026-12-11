@@ -38,6 +38,7 @@ import {
   CurrentUser,
 } from '../../common/decorators/current-user.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { isSupportSession } from '../../common/impersonation/support-session';
 
 import { type InvoiceListQuery, parseInvoiceListQuery } from './invoice-list-query';
 import { InvoiceToolsService } from './invoice-tools.service';
@@ -190,6 +191,7 @@ export class InvoiceToolsController {
     @Req() req: Request,
   ): Promise<SendInvoiceEmailResultDto> {
     return this.tools.sendEmail({
+      noPaymentLinks: isSupportSession(user),
       tenantId: user.tenantId,
       userId: user.sub,
       invoiceId: id,

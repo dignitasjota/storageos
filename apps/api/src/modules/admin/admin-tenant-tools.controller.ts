@@ -33,6 +33,7 @@ import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
 
+import { AdminAuditRead } from './admin-audit.decorator';
 import { AdminTenantToolsService } from './admin-tenant-tools.service';
 import { AdminGuard } from './admin.guard';
 import { type AuthenticatedSuperAdmin, CurrentSuperAdmin } from './current-super-admin.decorator';
@@ -139,6 +140,7 @@ export class AdminTenantToolsController {
     return this.tools.resendAeat(invoiceId, body.reason, meta(admin, req));
   }
 
+  @AdminAuditRead('admin.user.sessions_viewed', 'tenant', { once: true })
   @Get('tenants/:id/users/:userId/sessions')
   sessions(
     @Param('id', ParseUUIDPipe) id: string,

@@ -84,6 +84,7 @@ import {
 } from '@/components/ui/sidebar';
 import { useWebChatPending } from '@/lib/ai/web-chat-hooks';
 import { useCompanyWide, useFeatures, usePanelBrand, usePermissions } from '@/lib/auth/hooks';
+import { panelStorage } from '@/lib/auth/panel-storage';
 import { useRemindersDueCount } from '@/lib/business-reminders/hooks';
 import { useCustomerUnreadSummary } from '@/lib/customers/hooks';
 import { useFollowupDueCount } from '@/lib/followups/hooks';
@@ -522,7 +523,7 @@ export function AppSidebar() {
   const [fullMenu, setFullMenu] = useState(false);
   useEffect(() => {
     try {
-      setFullMenu(localStorage.getItem(FULL_MENU_KEY) === '1');
+      setFullMenu(panelStorage.getItem(FULL_MENU_KEY) === '1');
     } catch {
       // Sin almacenamiento se queda el menú corto.
     }
@@ -532,7 +533,7 @@ export function AppSidebar() {
   const showFullMenu = () => {
     setFullMenu(true);
     try {
-      localStorage.setItem(FULL_MENU_KEY, '1');
+      panelStorage.setItem(FULL_MENU_KEY, '1');
     } catch {
       // Vale para esta visita.
     }
@@ -592,7 +593,7 @@ export function AppSidebar() {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(COLLAPSE_KEY);
+      const raw = panelStorage.getItem(COLLAPSE_KEY);
       if (raw) setCollapsed(new Set(JSON.parse(raw) as string[]));
     } catch {
       /* localStorage no disponible */
@@ -604,7 +605,7 @@ export function AppSidebar() {
       if (next.has(key)) next.delete(key);
       else next.add(key);
       try {
-        localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...next]));
+        panelStorage.setItem(COLLAPSE_KEY, JSON.stringify([...next]));
       } catch {
         /* noop */
       }

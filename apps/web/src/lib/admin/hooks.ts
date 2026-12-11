@@ -215,6 +215,7 @@ import type {
   SecurityEventTypeValue,
   SecurityEventsListResponseDto,
   SuperAdminAuditLogsListResponseDto,
+  SuperAdminAuditTenantOptionDto,
   CreateSuperAdminInput,
   SuperAdminDto,
   SuperAdminLoginInput,
@@ -224,6 +225,7 @@ import type {
   SuperAdminSetup2faResponse,
   SuperAdminTwoFactorChallengeInput,
   SuperAdminTwoFactorDisableInput,
+  SuperAdminTwoFactorRegenerateInput,
   SuperAdminTwoFactorStatusResponse,
   SuperAdminTwoFactorVerifyInput,
   SupportTicketDto,
@@ -395,10 +397,10 @@ export function useAdmin2faDisable() {
 export function useAdmin2faRegenerateRecoveryCodes() {
   const qc = useQueryClient();
   return useMutation({
-    // El backend no pide body en este endpoint.
-    mutationFn: () =>
+    mutationFn: (input: SuperAdminTwoFactorRegenerateInput) =>
       adminApiFetch<SuperAdminRecoveryCodesResponse>('/admin/auth/2fa/recovery-codes/regenerate', {
         method: 'POST',
+        json: input,
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: admin2faStatusKey });
@@ -1260,7 +1262,12 @@ export interface SecurityEventStatsResponse {
   }>;
   topIps: Array<{ ip: string; count: number; exceedsThreshold: boolean }>;
   timeseries: Array<{ bucket: string; count: number }>;
-  activeAlerts: Array<{ kind: 'email' | 'ip'; identifier: string; count: number }>;
+  activeAlerts: Array<{
+    kind: 'email' | 'ip' | 'reuse' | 'recovered';
+    identifier: string;
+    count: number;
+    blocked: boolean;
+  }>;
 }
 
 export const adminSecurityStatsKey = (window: '24h' | '7d' | '30d') =>
@@ -1310,6 +1317,20 @@ export function useAdminAuditLogs(filters?: AdminAuditLogsFilters) {
         `/admin/audit-logs${qs.toString() ? `?${qs}` : ''}`,
       ),
     staleTime: 15_000,
+  });
+}
+
+/** Tenants para el filtro del registro: también los dados de baja y anonimizados. */
+export function useAdminAuditTenants(args: { search: string; id?: string | null }) {
+  const qs = new URLSearchParams();
+  if (args.id) qs.set('id', args.id);
+  else qs.set('search', args.search.trim());
+  return useQuery({
+    queryKey: ['admin', 'audit-logs-tenants', qs.toString()] as const,
+    queryFn: () =>
+      adminApiFetch<SuperAdminAuditTenantOptionDto[]>(`/admin/audit-logs/tenants?${qs}`),
+    enabled: !!args.id || args.search.trim().length >= 2,
+    staleTime: 30_000,
   });
 }
 
@@ -2095,6 +2116,16 @@ export function useCloseAdminSession() {
   });
 }
 
+/** Cierra todas las sesiones propias menos la de este navegador. */
+export function useRevokeOtherAdminSessions() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      adminApiFetch<{ revoked: number }>('/admin/auth/sessions/revoke-others', { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'own-sessions'] }),
+  });
+}
+
 export function useSuperAdminSessions(id: string | null) {
   return useQuery({
     queryKey: ['admin', 'super-admins', id, 'sessions'],
@@ -2417,7 +2448,8 @@ export function useRevokeImpersonation() {
       adminApiFetch<AdminImpersonationSessionDto>(`/admin/impersonation-logs/${id}/revoke`, {
         method: 'POST',
       }),
-    onSuccess: () => {
+    // También si falla: «ya había caducado» deja la lista desfasada.
+    onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['admin', 'impersonation-logs'] });
     },
   });

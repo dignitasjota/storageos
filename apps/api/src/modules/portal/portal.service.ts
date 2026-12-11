@@ -53,6 +53,8 @@ import { PaymentsService } from '../payments/payments.service';
 import { ProductSalesService } from '../products/product-sales.service';
 import { ProductsService } from '../products/products.service';
 import { QUEUE_EMAIL } from '../queues/queues.module';
+import { SecurityBlocksService } from '../security-events/security-blocks.service';
+import { SecurityEventsService } from '../security-events/security-events.service';
 
 import type { FacilityScope } from '../../common/facility-scope';
 import type { Env } from '../../config/env.schema';
@@ -112,6 +114,16 @@ const EMAIL_CHANGE_KEY_PREFIX = 'portal:emailchange:';
 /** Sesiones del portal cerradas a mano (hasta que caduca el token). */
 const CLOSED_SESSION_KEY_PREFIX = 'portal:closed:';
 
+/** Desde dónde llega la petición (bloqueos y eventos de seguridad). */
+export interface PortalRequestMeta {
+  ipAddress?: string | undefined;
+  userAgent?: string | undefined;
+}
+
+function invalidPortalLink(): UnauthorizedException {
+  return new UnauthorizedException({ code: 'portal_token_invalid', message: 'Enlace invalido' });
+}
+
 /** El valor en BD es texto libre; cualquier valor no reconocido cae a 'es'. */
 function normalizePortalLocale(value: string): PortalLocaleValue {
   return value === 'en' ? 'en' : 'es';
@@ -164,6 +176,8 @@ export class PortalService {
     @InjectQueue(QUEUE_EMAIL) private readonly emailQueue: Queue,
     private readonly generalTerms: GeneralTermsService,
     private readonly invoicePdf: InvoicePdfService,
+    private readonly securityEvents: SecurityEventsService,
+    private readonly blocks: SecurityBlocksService,
   ) {}
 
   /** Formas de pago que ofrece el portal (la tarjeta por Stripe puede estar desactivada). */
@@ -405,7 +419,12 @@ export class PortalService {
     }
   }
 
-  async requestMagicLink(input: PortalRequestMagicLinkInput): Promise<void> {
+  async requestMagicLink(
+    input: PortalRequestMagicLinkInput,
+    meta: PortalRequestMeta = {},
+  ): Promise<void> {
+    // La respuesta ya es siempre la misma: al bloqueado simplemente no le llega.
+    if (await this.blocks.isBlocked({ email: input.email, ...meta })) return;
     const tenant = await this.admin.tenant.findUnique({
       where: { slug: input.tenantSlug },
     });
@@ -488,7 +507,13 @@ export class PortalService {
     return sorted[0]!;
   }
 
-  async consumeMagicLink(token: string, installedApp = false): Promise<PortalSessionDto> {
+  async consumeMagicLink(
+    token: string,
+    installedApp = false,
+    meta: PortalRequestMeta = {},
+  ): Promise<PortalSessionDto> {
+    // Antes de gastar el enlace: es de un solo uso.
+    await this.blocks.assertAllowed({ ...meta, error: invalidPortalLink() });
     if (!PORTAL_TOKEN_PREFIX_REGEX.test(token)) {
       throw new UnauthorizedException({
         code: 'portal_token_invalid',
@@ -530,6 +555,11 @@ export class PortalService {
         message: 'Enlace no válido para esta cuenta',
       });
     }
+    await this.blocks.assertAllowed({
+      email: customer.email,
+      ...meta,
+      error: invalidPortalLink(),
+    });
     return this.buildSession(customer, tenant, installedApp);
   }
 
@@ -551,7 +581,22 @@ export class PortalService {
    * cualquier fallo (no filtra si existe el email, si tiene contraseña, etc.).
    * Recuperación: el inquilino usa el magic link para entrar y re-fija la clave.
    */
-  async loginWithPassword(input: PortalLoginPasswordInput): Promise<PortalSessionDto> {
+  async loginWithPassword(
+    input: PortalLoginPasswordInput,
+    meta: PortalRequestMeta = {},
+  ): Promise<PortalSessionDto> {
+    const failed = () =>
+      new UnauthorizedException({
+        code: 'portal_login_failed',
+        message: 'Email o contraseña incorrectos',
+      });
+    await this.blocks.assertAllowed({
+      email: input.email,
+      tenantSlug: input.tenantSlug,
+      ...meta,
+      password: input.password,
+      error: failed(),
+    });
     const tenant = await this.admin.tenant.findUnique({ where: { slug: input.tenantSlug } });
     const tenantUsable =
       !!tenant &&
@@ -587,10 +632,15 @@ export class PortalService {
     const passwordOk = await argonVerify(hashToVerify, input.password).catch(() => false);
 
     if (!customer || !passwordOk) {
-      throw new UnauthorizedException({
-        code: 'portal_login_failed',
-        message: 'Email o contraseña incorrectos',
+      await this.securityEvents.record({
+        eventType: 'portal_login_failed',
+        emailAttempted: input.email,
+        tenantSlugAttempted: input.tenantSlug,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+        reason: 'portal_password',
       });
+      throw failed();
     }
     return this.buildSession(customer, tenant!, input.installedApp ?? false);
   }
@@ -664,7 +714,11 @@ export class PortalService {
    * enlace de reset (single-use, 30 min). 204 silencioso para no filtrar si el
    * email pertenece a un cliente. Sirve también para FIJAR la primera contraseña.
    */
-  async requestPasswordReset(input: PortalRequestMagicLinkInput): Promise<void> {
+  async requestPasswordReset(
+    input: PortalRequestMagicLinkInput,
+    meta: PortalRequestMeta = {},
+  ): Promise<void> {
+    if (await this.blocks.isBlocked({ email: input.email, ...meta })) return;
     const tenant = await this.admin.tenant.findUnique({ where: { slug: input.tenantSlug } });
     if (!tenant || !tenantUsable(tenant)) return;
     const customer = await this.findCustomerByEmail(tenant.id, input.email);
@@ -709,7 +763,9 @@ export class PortalService {
     token: string,
     password: string,
     installedApp = false,
+    meta: PortalRequestMeta = {},
   ): Promise<PortalSessionDto> {
+    await this.blocks.assertAllowed({ ...meta, error: invalidPortalLink() });
     if (!PORTAL_TOKEN_PREFIX_REGEX.test(token)) {
       throw new UnauthorizedException({ code: 'portal_token_invalid', message: 'Enlace invalido' });
     }
@@ -737,6 +793,11 @@ export class PortalService {
         message: 'Enlace no válido para esta cuenta',
       });
     }
+    await this.blocks.assertAllowed({
+      email: customer.email,
+      ...meta,
+      error: invalidPortalLink(),
+    });
     const portalPasswordHash = await argonHash(password);
     const updated = await this.admin.customer.update({
       where: { id: customer.id },

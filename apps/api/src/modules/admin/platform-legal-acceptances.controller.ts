@@ -23,7 +23,7 @@ import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
 
-import { AdminAudit } from './admin-audit.decorator';
+import { AdminAudit, AdminAuditRead } from './admin-audit.decorator';
 import { AdminGuard } from './admin.guard';
 import { PlatformLegalAcceptancesService } from './platform-legal-acceptances.service';
 import { RequireSuperadmin } from './require-superadmin.decorator';
@@ -50,6 +50,7 @@ export class PlatformLegalAcceptancesController {
     return this.service.coherence();
   }
 
+  @AdminAuditRead('admin.platform.legal_acceptances_viewed', undefined, { once: true })
   @Get('legal/:slug/versions/:id/acceptances')
   acceptances(
     @Param('slug') slug: string,
@@ -58,6 +59,7 @@ export class PlatformLegalAcceptancesController {
     return this.service.acceptances(parseSlug(slug), id);
   }
 
+  @AdminAuditRead('admin.platform.legal_acceptances_exported')
   @Get('legal/:slug/versions/:id/acceptances/export')
   @Header('Content-Type', 'text/csv; charset=utf-8')
   @Header('Content-Disposition', 'attachment; filename="aceptaciones.csv"')

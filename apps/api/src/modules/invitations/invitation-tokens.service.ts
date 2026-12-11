@@ -9,6 +9,14 @@ import type { Invitation } from '@storageos/database';
 
 const TOKEN_BYTES = 32;
 const TTL_DAYS = 7;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Por qué no vale un enlace que sí existió. */
+export interface StaleInvitation {
+  reason: 'invitation_expired' | 'invitation_accepted' | 'invitation_revoked';
+  invitationId: string;
+  tenantId: string;
+}
 
 export interface IssuedToken {
   /** Plaintext `<id>.<secret>` que va al email. */
@@ -51,22 +59,41 @@ export class InvitationTokensService {
    * coincide el secret.
    */
   async lookup(plaintext: string): Promise<Invitation | null> {
-    const parsed = this.parse(plaintext);
-    if (!parsed) return null;
-
-    const record = await this.admin.invitation.findUnique({ where: { id: parsed.id } });
+    const record = await this.find(plaintext);
     if (!record) return null;
     if (record.acceptedAt !== null) return null;
     if (record.revokedAt !== null) return null;
     if (record.expiresAt.getTime() <= Date.now()) return null;
+    return record;
+  }
 
-    let matches = false;
+  /**
+   * Para un enlace que `lookup` rechaza: si era auténtico (ya usado, anulado o
+   * caducado) dice cuál es; `null` si es inventado.
+   */
+  async explain(plaintext: string): Promise<StaleInvitation | null> {
+    const record = await this.find(plaintext);
+    if (!record) return null;
+    const reason =
+      record.acceptedAt !== null
+        ? 'invitation_accepted'
+        : record.revokedAt !== null
+          ? 'invitation_revoked'
+          : 'invitation_expired';
+    return { reason, invitationId: record.id, tenantId: record.tenantId };
+  }
+
+  /** La invitación de un token con el secreto correcto, valga todavía o no. */
+  private async find(plaintext: string): Promise<Invitation | null> {
+    const parsed = this.parse(plaintext);
+    if (!parsed || !UUID_REGEX.test(parsed.id)) return null;
+    const record = await this.admin.invitation.findUnique({ where: { id: parsed.id } });
+    if (!record) return null;
     try {
-      matches = await argonVerify(record.tokenHash, parsed.secret);
+      return (await argonVerify(record.tokenHash, parsed.secret)) ? record : null;
     } catch {
-      matches = false;
+      return null;
     }
-    return matches ? record : null;
   }
 
   /**

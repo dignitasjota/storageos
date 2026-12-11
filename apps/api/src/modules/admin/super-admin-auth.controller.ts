@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -23,6 +24,7 @@ import {
   SuperAdminResetPasswordSchema,
   SuperAdminTwoFactorChallengeSchema,
   SuperAdminTwoFactorDisableSchema,
+  SuperAdminTwoFactorRegenerateSchema,
   SuperAdminTwoFactorVerifySchema,
   type SuperAdminDto,
   type SuperAdminOpenSessionDto,
@@ -49,6 +51,7 @@ import {
 } from '../../common/decorators/throttle-presets';
 import { respondThenRun } from '../../common/security/respond-then-run';
 
+import { AdminAudit } from './admin-audit.decorator';
 import { AdminGuard } from './admin.guard';
 import { CurrentSuperAdmin, type AuthenticatedSuperAdmin } from './current-super-admin.decorator';
 import { AllowWithoutTwoFactor, SalesAccess } from './require-superadmin.decorator';
@@ -65,6 +68,7 @@ class SuperAdminForgotPasswordDto extends createZodDto(SuperAdminForgotPasswordS
 class SuperAdminResetPasswordDto extends createZodDto(SuperAdminResetPasswordSchema) {}
 class SuperAdminTwoFactorVerifyDto extends createZodDto(SuperAdminTwoFactorVerifySchema) {}
 class SuperAdminTwoFactorDisableDto extends createZodDto(SuperAdminTwoFactorDisableSchema) {}
+class SuperAdminTwoFactorRegenerateDto extends createZodDto(SuperAdminTwoFactorRegenerateSchema) {}
 class SuperAdminTwoFactorChallengeDto extends createZodDto(SuperAdminTwoFactorChallengeSchema) {}
 
 /**
@@ -89,6 +93,8 @@ const COOKIE_PATH = '/v1/admin';
  *   - Refresh cookie acotada a path `/admin` y con `sameSite=strict`.
  *   - Login en dos pasos cuando hay 2FA (analogo al flujo de tenant pero
  *     con secret independiente y purpose='superadmin-2fa-pending').
+ *   - Renovar y cerrar sesión comprueban el origen: los subdominios de los
+ *     negocios son «el mismo sitio» que el API y `strict` no los separa.
  *   - Endpoints `2fa/*` montados aqui en lugar de en un controller aparte
  *     para mantener todas las rutas bajo `/admin/auth/*`.
  */
@@ -134,6 +140,7 @@ export class SuperAdminAuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<SuperAdminRefreshResponse> {
+    this.assertPanelOrigin(req);
     const cookieValue = this.readRefreshCookie(req);
     if (!cookieValue) {
       throw new UnauthorizedException({
@@ -151,6 +158,7 @@ export class SuperAdminAuthController {
 
   // ============================ logout =====================================
 
+  @AdminAudit('admin.super_admin.logout')
   @Public()
   @UseGuards(AdminGuard)
   @Post('logout')
@@ -160,19 +168,19 @@ export class SuperAdminAuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<void> {
-    const cookieValue = this.readRefreshCookie(req);
-    if (cookieValue) {
-      const parsed = this.sessions.parseRefreshToken(cookieValue);
-      if (parsed) {
-        await this.sessions.revokeSession({ sessionId: parsed.sessionId, reason: 'logout' });
-      }
+    this.assertPanelOrigin(req);
+    const sessionId = this.currentSessionId(req);
+    if (sessionId) {
+      await this.sessions.revokeSession({ sessionId, superAdminId: admin.sub, reason: 'logout' });
     }
     // Los otros dispositivos sacan un token nuevo solos con su cookie de refresh.
     await this.sessions.invalidateAccessTokens(admin.sub);
+    await this.sessions.endSupportSessions(admin.sub);
     this.clearRefreshCookie(res);
     this.logger.log(`admin.session.revoked adminId=${admin.sub} reason=logout`);
   }
 
+  @AdminAudit('admin.super_admin.logout_all')
   @Public()
   @UseGuards(AdminGuard)
   @Post('logout-all')
@@ -194,11 +202,22 @@ export class SuperAdminAuthController {
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
     @Req() req: Request,
   ): Promise<SuperAdminOpenSessionDto[]> {
-    const cookie = this.readRefreshCookie(req);
-    const current = cookie ? this.sessions.parseRefreshToken(cookie)?.sessionId : null;
-    return this.sessions.listOpen(admin.sub, current ?? null);
+    return this.sessions.listOpen(admin.sub, this.currentSessionId(req));
   }
 
+  @Public()
+  @UseGuards(AdminGuard)
+  @AdminAudit('admin.super_admin.session_closed')
+  @Post('sessions/revoke-others')
+  @HttpCode(HttpStatus.OK)
+  async revokeOtherSessions(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Req() req: Request,
+  ): Promise<{ revoked: number }> {
+    return { revoked: await this.sessions.revokeOthers(admin.sub, this.currentSessionId(req)) };
+  }
+
+  @AdminAudit('admin.super_admin.session_closed', 'super_admin_session')
   @Public()
   @UseGuards(AdminGuard)
   @Delete('sessions/:id')
@@ -271,6 +290,7 @@ export class SuperAdminAuthController {
     return this.twoFactor.status(admin.sub);
   }
 
+  @AdminAudit('admin.2fa.setup_started')
   @Public()
   @UseGuards(AdminGuard)
   @Post('2fa/setup')
@@ -290,7 +310,12 @@ export class SuperAdminAuthController {
     @Body() input: SuperAdminTwoFactorVerifyDto,
     @Req() req: Request,
   ): Promise<SuperAdminRecoveryCodesResponse> {
-    return this.twoFactor.verify(admin.sub, input.code, this.extractMeta(req));
+    return this.twoFactor.verify(
+      admin.sub,
+      input.code,
+      this.extractMeta(req),
+      this.currentSessionId(req),
+    );
   }
 
   @Public()
@@ -312,13 +337,15 @@ export class SuperAdminAuthController {
 
   @Public()
   @UseGuards(AdminGuard)
+  @Throttle2fa()
   @Post('2fa/recovery-codes/regenerate')
   @HttpCode(HttpStatus.OK)
   async twoFactorRegenerate(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Body() input: SuperAdminTwoFactorRegenerateDto,
     @Req() req: Request,
   ): Promise<SuperAdminRecoveryCodesResponse> {
-    return this.twoFactor.regenerateRecoveryCodes(admin.sub, this.extractMeta(req));
+    return this.twoFactor.regenerateRecoveryCodes(admin.sub, input.password, this.extractMeta(req));
   }
 
   @Public()
@@ -352,6 +379,33 @@ export class SuperAdminAuthController {
       ...(ua ? { userAgent: ua } : {}),
       ...(ip ? { ipAddress: ip } : {}),
     };
+  }
+
+  /** La sesión de este navegador, según su cookie. */
+  private currentSessionId(req: Request): string | null {
+    const cookie = this.readRefreshCookie(req);
+    return (cookie ? this.sessions.parseRefreshToken(cookie)?.sessionId : null) ?? null;
+  }
+
+  /**
+   * Una petición de navegador con la cookie del panel solo vale desde el panel.
+   * CORS admite los subdominios y dominios de los negocios con credenciales: un
+   * script en la web de uno podría sacar un token de super admin. Sin cabecera
+   * `Origin` (no es un navegador) no hay cookie que robar.
+   */
+  private assertPanelOrigin(req: Request): void {
+    const origin = req.header('origin');
+    if (!origin) return;
+    const allowed = [
+      ...this.config.get('ALLOWED_ORIGINS', { infer: true }),
+      new URL(this.config.get('WEB_BASE_URL', { infer: true })).origin,
+    ];
+    if (!allowed.includes(origin)) {
+      throw new ForbiddenException({
+        code: 'origin_not_allowed',
+        message: 'Origen no permitido',
+      });
+    }
   }
 
   private readRefreshCookie(req: Request): string | undefined {

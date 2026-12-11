@@ -45,6 +45,7 @@ import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
 
+import { AdminAudit, AdminAuditRead } from './admin-audit.decorator';
 import { AdminCommsService } from './admin-comms.service';
 import { AdminSupportService } from './admin-support.service';
 import { AdminTenantInteractionsService } from './admin-tenant-interactions.service';
@@ -313,6 +314,7 @@ export class AdminTenantLifecycleController {
     return this.exports.list(id);
   }
 
+  @AdminAuditRead('admin.tenant.data_export_downloaded', 'tenant')
   @RequireSuperadmin()
   @Get('tenants/:id/data-exports/:exportId/download')
   downloadExport(
@@ -324,6 +326,7 @@ export class AdminTenantLifecycleController {
 
   // ------------------------------------------------------- historial
 
+  @AdminAudit('admin.tenant.interaction_pinned', 'tenant', { values: true })
   @Post('tenants/:id/interactions/:interactionId/pin')
   @HttpCode(HttpStatus.OK)
   pin(
@@ -336,6 +339,7 @@ export class AdminTenantLifecycleController {
 
   // ---------------------------------------- inquilinos y locales por páginas
 
+  @AdminAuditRead('admin.tenant.customers_viewed', 'tenant', { once: true })
   @Get('tenants/:id/customers/page')
   customersPage(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,

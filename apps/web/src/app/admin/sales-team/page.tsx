@@ -24,6 +24,7 @@ import {
 } from '@/components/admin/sales/common';
 import { DemoExtraLinks } from '@/components/admin/sales/demo-links';
 import { DistributeDialog } from '@/components/admin/sales/distribute-dialog';
+import { offerDemoLink } from '@/components/admin/sales/offer-demo-link';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -63,7 +64,7 @@ import {
   useTeamComparison,
   useTeamForecast,
 } from '@/lib/admin/sales-team-hooks';
-import { openImpersonationTab } from '@/lib/auth/impersonation';
+import { reserveImpersonationTab } from '@/lib/auth/impersonation';
 import { formatDate, formatDateTime, formatEur } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -389,12 +390,20 @@ function DemoCard({ settings }: { settings: PlatformSalesSettingsDto }) {
                 size="sm"
                 variant="outline"
                 disabled={open.isPending}
-                onClick={() =>
+                onClick={() => {
+                  // La pestaña se reserva ya, con el clic.
+                  const tab = reserveImpersonationTab();
                   void open
                     .mutateAsync()
-                    .then((s) => openImpersonationTab(s))
-                    .catch((err) => toast.error(errorText(err)))
-                }
+                    .then((s) => {
+                      const url = tab.open(s);
+                      if (url) offerDemoLink(url);
+                    })
+                    .catch((err) => {
+                      tab.cancel();
+                      toast.error(errorText(err));
+                    });
+                }}
               >
                 <MonitorPlay className="mr-1.5 size-4" />
                 Abrir

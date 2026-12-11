@@ -25,6 +25,7 @@ import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
 
+import { AdminAudit } from './admin-audit.decorator';
 import { AdminGuard } from './admin.guard';
 import { CurrentSuperAdmin } from './current-super-admin.decorator';
 import { PlatformEmailTemplatesService } from './platform-email-templates.service';
@@ -75,6 +76,7 @@ export class PlatformEmailTemplatesController {
   }
 
   /** «Enviarme una prueba»: solo a quien la pide, con «[Prueba]» en el asunto. */
+  @AdminAudit('admin.email_template.test_sent')
   @Post(':code/test-send')
   @HttpCode(HttpStatus.OK)
   async testSend(

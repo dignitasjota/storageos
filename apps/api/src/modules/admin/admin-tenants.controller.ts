@@ -76,7 +76,7 @@ import { BillingSaasService } from '../billing-saas/billing-saas.service';
 import { PlatformSepaMandateService } from '../billing-saas/platform-sepa/platform-sepa-mandate.service';
 
 import { AdminAtRiskOpsService } from './admin-at-risk-ops.service';
-import { AdminAudit } from './admin-audit.decorator';
+import { AdminAudit, AdminAuditRead } from './admin-audit.decorator';
 import { AdminCustomDomainsService } from './admin-custom-domains.service';
 import { AdminSupportService } from './admin-support.service';
 import { AdminTenantConfigService } from './admin-tenant-config.service';
@@ -590,7 +590,8 @@ export class AdminTenantsController {
       ...(cleanReason ? { reason: cleanReason } : {}),
     });
     const meta = extractMeta(req);
-    await this.audit.record({
+    // Sin entrada en el registro no se entrega (lleva el IBAN).
+    await this.audit.recordRequired({
       superAdminId: admin.sub,
       action: retained
         ? 'admin.tenant.sepa_mandate_evidence_viewed'
@@ -862,6 +863,7 @@ export class AdminTenantsController {
   }
 
   /** Usuarios (staff) del tenant — para el desglose de la card «Uso». */
+  @AdminAuditRead('admin.tenant.users_viewed', 'tenant', { once: true })
   @Get(':id/users')
   async users(@Param('id', new ParseUUIDPipe()) id: string): Promise<AdminTenantUserDto[]> {
     return this.tenants.listUsers(id);
@@ -874,6 +876,7 @@ export class AdminTenantsController {
   }
 
   /** Inquilinos del tenant (desglose de la card «Uso»). */
+  @AdminAuditRead('admin.tenant.customers_viewed', 'tenant', { once: true })
   @Get(':id/customers')
   async customers(
     @Param('id', new ParseUUIDPipe()) id: string,

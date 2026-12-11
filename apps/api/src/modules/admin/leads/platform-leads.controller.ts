@@ -58,6 +58,7 @@ import {
 import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../../common/decorators/public.decorator';
+import { AdminAudit, AdminAuditRead } from '../admin-audit.decorator';
 import { AdminGuard } from '../admin.guard';
 import { type AuthenticatedSuperAdmin, CurrentSuperAdmin } from '../current-super-admin.decorator';
 import { RequireSuperadmin, SalesAccess } from '../require-superadmin.decorator';
@@ -251,6 +252,7 @@ export class PlatformLeadsController {
     return this.sequences.list();
   }
 
+  @AdminAudit('admin.platform_lead.sequence_created', 'lead_sequence')
   @RequireSuperadmin()
   @Post('sequences')
   @HttpCode(HttpStatus.CREATED)
@@ -258,6 +260,7 @@ export class PlatformLeadsController {
     return this.sequences.save(null, body);
   }
 
+  @AdminAudit('admin.platform_lead.sequence_updated', 'lead_sequence')
   @RequireSuperadmin()
   @Patch('sequences/:sequenceId')
   updateSequence(
@@ -267,6 +270,7 @@ export class PlatformLeadsController {
     return this.sequences.save(sequenceId, body);
   }
 
+  @AdminAudit('admin.platform_lead.sequence_deleted', 'lead_sequence')
   @RequireSuperadmin()
   @Delete('sequences/:sequenceId')
   @HttpCode(HttpStatus.NO_CONTENT)
@@ -353,6 +357,7 @@ export class PlatformLeadsController {
     return { leadId };
   }
 
+  @AdminAuditRead('admin.platform_lead.exported', undefined, { before: true })
   @Get('export.csv')
   async exportCsv(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
@@ -536,6 +541,7 @@ export class PlatformLeadsController {
     await this.leads.remove(id, actor(admin, req));
   }
 
+  @AdminAudit('admin.platform_lead.activity_created', 'platform_lead')
   @Post(':id/activities')
   @HttpCode(HttpStatus.CREATED)
   createActivity(

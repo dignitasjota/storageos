@@ -134,12 +134,19 @@ export class AuthService {
   // Nota: `login_failed_throttled`, `register_throttled` y
   //   `password_reset_throttled` los persiste `SecurityThrottlerGuard`
   //   (extiende `ThrottlerGuard`) cuando el rate-limit corta el request,
-  //   no este service. `invitation_token_invalid` sigue pendiente de
-  //   instrumentar en `InvitationsService`.
+  //   no este service.
 
   // ============================ register ===================================
 
   async register(input: RegisterInput, meta: RequestMeta): Promise<RegisterPendingResponse> {
+    await this.blocks.assertAllowed({
+      email: input.email,
+      ...meta,
+      error: new ForbiddenException({
+        code: 'registration_unavailable',
+        message: 'No se puede completar el registro',
+      }),
+    });
     // El plan elegido, si se ofrece; si no (oculto o desactivado), el de siempre.
     const chosen = input.planSlug
       ? await this.admin.subscriptionPlan.findFirst({
@@ -238,7 +245,12 @@ export class AuthService {
     | { body: LoginRequires2faResponse }
     | { body: LoginRequires2faEnrolmentResponse }
   > {
-    await this.blocks.assertAllowed({ email: input.email, ...meta });
+    await this.blocks.assertAllowed({
+      email: input.email,
+      tenantSlug: input.tenantSlug,
+      ...meta,
+      password: input.password,
+    });
     const tenant = await this.admin.tenant.findUnique({ where: { slug: input.tenantSlug } });
     if (!tenant || tenant.deletedAt) {
       // Sin tenant_id: el evento no puede ir a audit_logs. Lo persistimos
@@ -493,6 +505,11 @@ export class AuthService {
     refreshToken: string,
     meta: RequestMeta,
   ): Promise<AuthFlowResult<RefreshSuccessResponse>> {
+    // Una IP bloqueada tampoco renueva la sesión que ya tuviera.
+    await this.blocks.assertAllowed({
+      ...meta,
+      error: new UnauthorizedException('Refresh invalido'),
+    });
     const result = await this.sessions.rotate({
       refreshToken,
       userAgent: meta.userAgent,
@@ -508,6 +525,14 @@ export class AuthService {
         reason: 'logout',
       });
       throw new UnauthorizedException('Cuenta no disponible');
+    }
+    if (await this.blocks.isBlocked({ email: user.email, ...meta })) {
+      await this.sessions.revoke({
+        tenantId: result.tenantId,
+        sessionId: result.session.id,
+        reason: 'logout',
+      });
+      throw new UnauthorizedException('Refresh invalido');
     }
 
     // La política de verificación en dos pasos también se aplica al renovar:
@@ -614,7 +639,8 @@ export class AuthService {
     });
   }
 
-  async resendVerification(input: ResendVerificationInput): Promise<void> {
+  async resendVerification(input: ResendVerificationInput, meta: RequestMeta = {}): Promise<void> {
+    if (await this.blocks.isBlocked({ email: input.email, ...meta })) return;
     const tenant = await this.admin.tenant.findUnique({ where: { slug: input.tenantSlug } });
     if (!tenant) return;
     const user = await this.admin.user.findUnique({
@@ -628,6 +654,8 @@ export class AuthService {
   // ========================= password reset ================================
 
   async forgotPassword(input: ForgotPasswordInput, meta: RequestMeta): Promise<void> {
+    // La respuesta ya es siempre la misma: al bloqueado simplemente no le llega.
+    if (await this.blocks.isBlocked({ email: input.email, ...meta })) return;
     const tenant = await this.admin.tenant.findUnique({ where: { slug: input.tenantSlug } });
     if (!tenant) return;
     const user = await this.admin.user.findUnique({
@@ -668,6 +696,10 @@ export class AuthService {
   }
 
   async resetPassword(input: ResetPasswordInput, meta: RequestMeta): Promise<void> {
+    await this.blocks.assertAllowed({
+      ...meta,
+      error: new UnauthorizedException('Token invalido o caducado'),
+    });
     const record = await this.passwordResetTokens.consume(input.token);
     if (!record) {
       throw new UnauthorizedException('Token invalido o caducado');
@@ -855,7 +887,8 @@ export class AuthService {
    * Recuerda por correo el identificador de cada empresa en la que el email
    * tiene usuario. No dice si existe: el endpoint responde igual.
    */
-  async sendTenantReminder(input: ForgotTenantInput): Promise<void> {
+  async sendTenantReminder(input: ForgotTenantInput, meta: RequestMeta = {}): Promise<void> {
+    if (await this.blocks.isBlocked({ email: input.email, ...meta })) return;
     const users = await this.admin.user.findMany({
       where: { email: input.email, isActive: true, tenant: { deletedAt: null } },
       select: { tenant: { select: { name: true, slug: true } } },

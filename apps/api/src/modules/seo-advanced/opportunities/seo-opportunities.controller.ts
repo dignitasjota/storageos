@@ -198,6 +198,7 @@ export class AdminSeoOpportunitiesController {
     return this.opportunities.assignees(undefined, id);
   }
 
+  @AdminAudit('admin.seo.opportunities_recalculated')
   @Post('recalculate')
   @RequireSuperadmin()
   recalculate(@Param('id', ParseUUIDPipe) id: string): Promise<SeoOpportunityRecalcDto> {
@@ -212,6 +213,7 @@ export class AdminSeoOpportunitiesController {
     return this.opportunities.detail(undefined, id, opportunityId);
   }
 
+  @AdminAudit('admin.seo.opportunity_updated', undefined, { values: true })
   @Patch(':opportunityId')
   @RequireSuperadmin()
   update(

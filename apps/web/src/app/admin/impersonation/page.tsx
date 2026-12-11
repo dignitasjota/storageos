@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import { AdminError } from '@/components/admin/admin-error';
 import { useConfirm } from '@/components/confirm-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -24,12 +25,23 @@ import {
 } from '@/lib/admin/hooks';
 import { ApiError } from '@/lib/auth/api';
 
+/** Desde entonces cada acción lleva apuntada su sesión de soporte. */
+const TRACKED_SINCE = new Date('2026-11-04T00:00:00Z');
+
 function fmt(iso: string): string {
   return new Date(iso).toLocaleString('es-ES');
 }
 
-function SessionActivity({ id }: { id: string }) {
-  const { data, isLoading } = useAdminImpersonationActivity(id);
+function SessionActivity({ id, createdAt }: { id: string; createdAt: string }) {
+  const { data, isLoading, isError, refetch } = useAdminImpersonationActivity(id);
+  if (isError) {
+    // Un fallo no es «no se hizo nada».
+    return (
+      <div className="px-4 py-3">
+        <AdminError onRetry={() => void refetch()} />
+      </div>
+    );
+  }
   if (isLoading) {
     return (
       <div className="px-4 py-3 text-sm text-muted-foreground">
@@ -38,17 +50,25 @@ function SessionActivity({ id }: { id: string }) {
     );
   }
   const items = data ?? [];
+  const note = new Date(createdAt) < TRACKED_SINCE && (
+    <p className="text-xs text-amber-700 dark:text-amber-400">
+      Sesión anterior al 4 de noviembre de 2026: se muestra toda la actividad del negocio durante
+      esa hora, no solo la del soporte.
+    </p>
+  );
   if (items.length === 0) {
     return (
       <div className="px-4 py-3 text-sm text-muted-foreground">
+        {note}
         No se hizo ningún cambio durante esta sesión.
       </div>
     );
   }
   return (
     <div className="space-y-1 px-4 py-3">
+      {note}
       {items.map((a) => (
-        <div key={a.id} className="flex items-center gap-2 text-xs">
+        <div key={a.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
           <span className="w-36 shrink-0 text-muted-foreground">{fmt(a.occurredAt)}</span>
           <Badge variant="outline" className="text-[10px]">
             {a.action}
@@ -128,7 +148,9 @@ export default function ImpersonationPage() {
           </Select>
         </CardHeader>
         <CardContent>
-          {isLoading ? (
+          {logs.isError && sessions.length === 0 ? (
+            <AdminError onRetry={() => void logs.refetch()} />
+          ) : isLoading ? (
             <Loader2 className="size-5 animate-spin text-muted-foreground" />
           ) : sessions.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">
@@ -141,23 +163,24 @@ export default function ImpersonationPage() {
                 const isLive = !s.revokedAt && new Date(s.expiresAt) > new Date();
                 return (
                   <div key={s.id}>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
                       <button
                         type="button"
                         onClick={() => setOpen(isOpen ? null : s.id)}
-                        className="flex min-w-0 flex-1 items-center gap-3 py-3 text-left text-sm hover:bg-accent/30"
+                        aria-expanded={isOpen}
+                        className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 py-3 text-left text-sm hover:bg-accent/30 sm:flex-nowrap"
                       >
                         {isOpen ? (
                           <ChevronDown className="size-4 shrink-0" />
                         ) : (
                           <ChevronRight className="size-4 shrink-0" />
                         )}
-                        <span className="w-40 shrink-0 text-muted-foreground">
+                        <span className="shrink-0 text-muted-foreground sm:w-40">
                           {fmt(s.createdAt)}
                         </span>
                         <span className="font-medium">{s.superAdminName ?? s.superAdminEmail}</span>
                         <span className="text-muted-foreground">→ {s.tenantName}</span>
-                        <span className="ml-auto truncate text-xs text-muted-foreground">
+                        <span className="w-full min-w-0 truncate text-xs text-muted-foreground sm:ml-auto sm:w-auto">
                           {s.reason}
                         </span>
                         {s.actionsCount > 0 && (
@@ -188,7 +211,7 @@ export default function ImpersonationPage() {
                         </Button>
                       )}
                     </div>
-                    {isOpen && <SessionActivity id={s.id} />}
+                    {isOpen && <SessionActivity id={s.id} createdAt={s.createdAt} />}
                   </div>
                 );
               })}

@@ -4269,3 +4269,27 @@ Rutas de `/admin` con `AdminGuard`; las de lectura admiten soporte y las que cam
 - Chat de la web: `GET /web-chat/settings` añade `extra` y `pack`; `GET /ai/usage` y `GET /admin/tenants/:id/ai-usage`, `webExtra` y `webPack` (`webLimit` ya incluye los paquetes).
 - `GET /admin/ai-settings/report`: `extras[]` incluye los paquetes del chat de la web (`webReplies`). `GET /admin/opportunities` propone cada paquete a quien ha gastado sus respuestas dos meses seguidos.
 - Los avisos `whatsapp.ai_limit_near`, `whatsapp.ai_unavailable` (límite), `ai.web_chat_limit_near` y `ai.web_chat_limit_reached` enlazan a `/settings/saas-billing?extra=<slug>#extras` cuando hay un paquete que ofrecer (a `/support` si ya lo tiene).
+
+## Seguridad, Registro de acciones e Impersonaciones: arreglos (2026-12-11)
+
+| Método | Ruta                                        | Cambio                                                                                              |
+| ------ | ------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| POST   | `/admin/auth/sessions/revoke-others`        | Nuevo → `{revoked}`                                                                                 |
+| POST   | `/admin/auth/2fa/recovery-codes/regenerate` | Exige `{password}` (403 `wrong_password`)                                                           |
+| POST   | `/admin/auth/refresh`, `/logout`            | 403 `origin_not_allowed` si `Origin` no está en `ALLOWED_ORIGINS` ni es `WEB_BASE_URL`              |
+| POST   | `/admin/security-blocks`                    | Admite `replace` y `confirmAdminIp`; 409 `block_would_shorten`, `ip_used_by_super_admin`            |
+| GET    | `/admin/security-settings`                  | Añade `adminsWithoutTwoFactorList` y `adminTwoFactorDeadline`                                       |
+| PUT    | `/admin/security-settings`                  | Todos los campos son opcionales                                                                     |
+| GET    | `/admin/security-events`                    | Cada fila añade `tenantId` y `tenantName`; `toDate` pasa a ser **excluida**                         |
+| GET    | `/admin/security-events/stats`              | `activeAlerts` añade `blocked` y los tipos `reuse` y `recovered`                                    |
+| GET    | `/invitations/token/:token`                 | Límite de 20 por minuto                                                                             |
+| GET    | `/admin/audit-logs`                         | Soporte solo ve lo suyo; `superAdminId=none`; `toDate` excluida; `export=true` anota la exportación |
+| GET    | `/admin/audit-logs/tenants?search=\|id=`    | Nuevo: tenants para el filtro, incluidos bajas y anonimizados                                       |
+| POST   | `/impersonation/end`                        | Nuevo (token de soporte, 204): salir corta la sesión en el servidor                                 |
+| POST   | `/admin/tenants/:id/impersonate`            | `reason` de 5 caracteres como mínimo; 409 `tenant_without_owner`; 400 `tenant_cancelled_read_only`  |
+| POST   | `/admin/impersonation-logs/:id/revoke`      | 400 `already_expired`                                                                               |
+
+- `toDate` de Eventos y del Registro es el inicio del día siguiente al último elegido, en hora de España (`spainDayRange` en shared).
+- Registro: 400 `invalid_date_range` y `cursor_expired`; cada fila añade `targetName`, `targetTenantName` y `targetTenantGone`.
+- Lecturas sensibles (exportaciones, descargas de datos, listas de personas): 503 `audit_unavailable` si no se pueden anotar.
+- Durante una impersonación, 403 `not_allowed_while_impersonating` en las rutas que crean accesos, enlaces o pagos; los secretos salen ocultos en las respuestas.

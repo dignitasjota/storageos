@@ -1,3 +1,5 @@
+import { OwnAccountButton } from './own-account-button';
+
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
@@ -14,6 +16,7 @@ export default function ImpersonationEndedPage() {
         Ya no estás dentro del panel del tenant. Puedes cerrar esta pestaña y volver al panel de
         administración.
       </p>
+      <OwnAccountButton />
     </div>
   );
 }

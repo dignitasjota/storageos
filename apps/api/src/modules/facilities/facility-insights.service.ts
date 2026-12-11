@@ -4,6 +4,7 @@ import { tenantWebAddress, UNIT_HOLD_LABELS } from '@storageos/shared';
 
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
 import { todayInTimezone, zonedDayStart } from '../../common/format';
+import { auditActorName } from '../../common/impersonation/support-session';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { assertUuid } from '../../common/pagination';
 import { withWildcardSubdomains } from '../../common/platform-subdomains';
@@ -458,7 +459,7 @@ export class FacilityInsightsService {
       items: page.map((r) => ({
         id: r.id,
         action: r.action,
-        userName: r.user?.fullName ?? null,
+        userName: auditActorName(r),
         occurredAt: r.occurredAt.toISOString(),
         changes: (r.changes as Record<string, unknown>) ?? null,
       })),

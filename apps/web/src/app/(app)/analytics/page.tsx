@@ -114,6 +114,7 @@ import {
 } from '@/lib/analytics/hooks';
 import { ApiError } from '@/lib/auth/api';
 import { useCompanyWide, useHasPermission } from '@/lib/auth/hooks';
+import { panelStorage } from '@/lib/auth/panel-storage';
 import { useFacilities } from '@/lib/facilities/hooks';
 import { useFacilityFilterState } from '@/lib/facilities/store';
 import { formatDate } from '@/lib/format';
@@ -154,7 +155,7 @@ interface SavedView {
 /** La pestaña y el periodo que se miraron la última vez (en este navegador). */
 function readSavedView(): SavedView {
   try {
-    const raw = JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}') as {
+    const raw = JSON.parse(panelStorage.getItem(VIEW_KEY) ?? '{}') as {
       tab?: string;
       periodKey?: string;
       from?: string;
@@ -186,7 +187,7 @@ function readSavedView(): SavedView {
 
 function saveView(v: { tab: string; period: Period; compare: CompareMode; closedOnly: boolean }) {
   try {
-    localStorage.setItem(
+    panelStorage.setItem(
       VIEW_KEY,
       JSON.stringify({
         tab: v.tab,

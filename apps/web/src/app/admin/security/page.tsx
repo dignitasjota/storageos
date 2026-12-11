@@ -2,6 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
+  formatSpainDateTime,
   type SuperAdminTwoFactorDisableInput,
   SuperAdminTwoFactorDisableSchema,
   type SuperAdminTwoFactorVerifyInput,
@@ -13,6 +14,9 @@ import { type FormEvent, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 
+import { AdminError } from '@/components/admin/admin-error';
+import { TwoFactorPolicyCard } from '@/components/admin/security/two-factor-policy-card';
+import { useConfirm } from '@/components/confirm-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -45,10 +49,8 @@ import {
   useAdminChangePassword,
   useAdminOwnSessions,
   useCloseAdminSession,
-  useAdminSecuritySettings,
-  useUpdateAdminSecuritySettings,
+  useRevokeOtherAdminSessions,
 } from '@/lib/admin/hooks';
-import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
 
 function formatDate(value: string | null): string {
@@ -127,8 +129,26 @@ function ChangePasswordCard() {
 function OwnSessionsCard() {
   const sessions = useAdminOwnSessions();
   const close = useCloseAdminSession();
+  const closeOthers = useRevokeOtherAdminSessions();
+  const confirm = useConfirm();
   const rows = sessions.data ?? [];
-  if (rows.length === 0) return null;
+  const others = rows.filter((s) => !s.current).length;
+
+  async function onCloseOthers() {
+    const ok = await confirm({
+      title: '¿Cerrar todas las demás sesiones?',
+      description: 'Solo seguirá abierta la de este navegador.',
+      confirmLabel: 'Cerrar las demás',
+      destructive: true,
+    });
+    if (!ok) return;
+    closeOthers.mutate(undefined, {
+      onSuccess: () => toast.success('Las demás sesiones están cerradas.'),
+      onError: (err) =>
+        toast.error(err instanceof ApiError ? err.body.message : 'Error de la API.'),
+    });
+  }
+
   return (
     <Card>
       <CardHeader>
@@ -136,113 +156,58 @@ function OwnSessionsCard() {
         <CardDescription>Si no reconoces una, ciérrala y cambia la contraseña.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-2">
-        {rows.map((s) => (
-          <div
-            key={s.id}
-            className="flex items-center justify-between gap-3 rounded-md border p-2 text-sm"
-          >
-            <div className="min-w-0">
-              <div className="truncate">{s.userAgent ?? 'Dispositivo desconocido'}</div>
-              <div className="text-xs text-muted-foreground">
-                {s.ipAddress ?? 'IP desconocida'} · {formatDate(s.createdAt)}
+        {sessions.isError ? (
+          <AdminError
+            message="No se pudieron cargar tus sesiones."
+            onRetry={() => void sessions.refetch()}
+          />
+        ) : !sessions.data ? (
+          <Loader2 className="size-5 animate-spin text-muted-foreground" />
+        ) : (
+          rows.map((s) => (
+            <div
+              key={s.id}
+              className="flex items-center justify-between gap-3 rounded-md border p-2 text-sm"
+            >
+              <div className="min-w-0">
+                <div className="truncate">{s.userAgent ?? 'Dispositivo desconocido'}</div>
+                <div className="text-xs text-muted-foreground">
+                  {s.ipAddress ?? 'IP desconocida'} · {formatSpainDateTime(s.createdAt)}
+                </div>
               </div>
+              {s.current ? (
+                <Badge variant="secondary">Este navegador</Badge>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={close.isPending}
+                  onClick={() =>
+                    close.mutate(s.id, {
+                      onSuccess: () => toast.success('Sesión cerrada.'),
+                      onError: (err) =>
+                        toast.error(
+                          err instanceof ApiError ? err.body.message : 'Error de la API.',
+                        ),
+                    })
+                  }
+                >
+                  Cerrar
+                </Button>
+              )}
             </div>
-            {s.current ? (
-              <Badge variant="secondary">Este navegador</Badge>
-            ) : (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={close.isPending}
-                onClick={() =>
-                  close.mutate(s.id, {
-                    onSuccess: () => toast.success('Sesión cerrada.'),
-                    onError: (err) =>
-                      toast.error(err instanceof ApiError ? err.body.message : 'Error de la API.'),
-                  })
-                }
-              >
-                Cerrar
-              </Button>
-            )}
-          </div>
-        ))}
-      </CardContent>
-    </Card>
-  );
-}
-
-/** Política de la plataforma: obligar a todos los super admins a tener 2FA. */
-function TwoFactorPolicyCard() {
-  const settings = useAdminSecuritySettings();
-  const update = useUpdateAdminSecuritySettings();
-  const isSuperadmin = useIsSuperadmin();
-  const [graceDays, setGraceDays] = useState<number | null>(null);
-  const [cooldown, setCooldown] = useState<number | null>(null);
-  if (!settings.data) return null;
-  const days = graceDays ?? settings.data.adminTwoFactorGraceDays;
-  const required = settings.data.requireAdminTwoFactor;
-  const cooldownMinutes = cooldown ?? settings.data.alertCooldownMinutes;
-
-  async function save(requireAdminTwoFactor: boolean) {
-    try {
-      await update.mutateAsync({
-        requireAdminTwoFactor,
-        adminTwoFactorGraceDays: days,
-        alertCooldownMinutes: cooldownMinutes,
-      });
-      toast.success('Política guardada.');
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.body.message : 'Error de la API.');
-    }
-  }
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Obligar a todos los super admins</CardTitle>
-        <CardDescription>
-          Pasado el plazo, quien no tenga la verificación en dos pasos solo podrá activarla. Ahora
-          mismo no la tienen: {settings.data.adminsWithoutTwoFactor}.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-wrap items-end gap-3">
-        <div className="space-y-1">
-          <Label htmlFor="grace-days">Días de plazo</Label>
-          <Input
-            id="grace-days"
-            type="number"
-            min={0}
-            max={30}
-            className="w-28"
-            disabled={!isSuperadmin}
-            value={days}
-            onChange={(e) => setGraceDays(Number(e.target.value))}
-          />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="cooldown">Repetir una alerta cada (minutos)</Label>
-          <Input
-            id="cooldown"
-            type="number"
-            min={5}
-            max={1440}
-            className="w-28"
-            disabled={!isSuperadmin}
-            value={cooldownMinutes}
-            onChange={(e) => setCooldown(Number(e.target.value))}
-          />
-        </div>
-        <Button
-          variant={required ? 'outline' : 'default'}
-          disabled={!isSuperadmin || update.isPending}
-          onClick={() => save(!required)}
-        >
-          {required ? 'Dejar de obligar' : 'Obligar'}
-        </Button>
-        <Button variant="outline" disabled={!isSuperadmin} onClick={() => save(required)}>
-          Guardar
-        </Button>
+          ))
+        )}
+        {others > 0 && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={closeOthers.isPending}
+            onClick={() => void onCloseOthers()}
+          >
+            Cerrar todas las demás
+          </Button>
+        )}
       </CardContent>
     </Card>
   );
@@ -318,12 +283,21 @@ export default function AdminSecurityPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'storageos-admin-recovery-codes.txt';
+    a.download = 'trasteros-admin-codigos-recuperacion.txt';
     a.click();
     URL.revokeObjectURL(url);
   }
 
-  if (status.isLoading || !status.data) {
+  if (status.isError && !status.data) {
+    return (
+      <AdminError
+        message="No se pudo cargar la seguridad de tu cuenta."
+        onRetry={() => void status.refetch()}
+      />
+    );
+  }
+
+  if (!status.data) {
     return (
       <div className="flex items-center justify-center py-12">
         <Loader2 className="size-6 animate-spin text-muted-foreground" />
@@ -540,8 +514,8 @@ export default function AdminSecurityPage() {
       <RegenerateAdminCodesDialog
         open={regenerateOpen}
         onClose={() => setRegenerateOpen(false)}
-        onSubmit={async () => {
-          const res = await regenerate.mutateAsync();
+        onSubmit={async (password) => {
+          const res = await regenerate.mutateAsync({ password });
           setRegenerateOpen(false);
           setShowCodes(res.recoveryCodes);
           setCodesAcknowledged(false);
@@ -569,7 +543,7 @@ function DisableAdmin2faDialog({ open, onClose, onSubmit }: DisableDialogProps) 
       form.reset();
     } catch (err) {
       if (err instanceof ApiError) {
-        if (err.statusCode === 401 || err.statusCode === 403) {
+        if (err.body.code === 'wrong_password') {
           toast.error('Contraseña incorrecta.');
           form.setValue('password', '');
           return;
@@ -624,16 +598,19 @@ function DisableAdmin2faDialog({ open, onClose, onSubmit }: DisableDialogProps) 
 interface RegenerateDialogProps {
   open: boolean;
   onClose: () => void;
-  onSubmit: () => Promise<void>;
+  onSubmit: (password: string) => Promise<void>;
 }
 
 function RegenerateAdminCodesDialog({ open, onClose, onSubmit }: RegenerateDialogProps) {
   const [submitting, setSubmitting] = useState(false);
+  const [password, setPassword] = useState('');
 
-  async function handle() {
+  async function handle(e: FormEvent) {
+    e.preventDefault();
     setSubmitting(true);
     try {
-      await onSubmit();
+      await onSubmit(password);
+      setPassword('');
     } catch (err) {
       if (err instanceof ApiError) {
         toast.error(err.body.message || 'Error de la API.');
@@ -655,14 +632,26 @@ function RegenerateAdminCodesDialog({ open, onClose, onSubmit }: RegenerateDialo
             asegúrate de guardarlos en un lugar seguro.
           </DialogDescription>
         </DialogHeader>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button type="button" onClick={handle} disabled={submitting}>
-            {submitting ? 'Regenerando...' : 'Regenerar'}
-          </Button>
-        </DialogFooter>
+        <form className="space-y-4" onSubmit={handle}>
+          <div className="space-y-1">
+            <Label htmlFor="regenerate-password">Contraseña actual</Label>
+            <Input
+              id="regenerate-password"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button type="submit" disabled={submitting || !password}>
+              {submitting ? 'Regenerando...' : 'Regenerar'}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );

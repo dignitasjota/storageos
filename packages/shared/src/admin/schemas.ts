@@ -33,8 +33,9 @@ export type SupportTicketPriorityValue = z.infer<typeof SupportTicketPriorityEnu
 // ============================================================================
 
 export const SuperAdminLoginSchema = z.object({
-  email: z.string().trim().toLowerCase().email(),
-  password: z.string().min(8).max(120),
+  email: z.string().trim().toLowerCase().email().max(320),
+  // El mismo máximo que al crearla, cambiarla o restablecerla.
+  password: z.string().min(8).max(200),
 });
 export type SuperAdminLoginInput = z.infer<typeof SuperAdminLoginSchema>;
 
@@ -222,7 +223,8 @@ export const SetBillingExemptSchema = z.object({
 export type SetBillingExemptInput = z.infer<typeof SetBillingExemptSchema>;
 
 export const ImpersonateSchema = z.object({
-  reason: z.string().trim().min(1).max(500),
+  /** Nota interna (no se envía al negocio). */
+  reason: z.string().trim().min(5, 'Escribe el motivo (al menos 5 caracteres)').max(500),
   /** Solo lectura: el panel del tenant se ve pero no se puede cambiar nada. */
   readOnly: z.boolean().default(true),
   /** Entrar como este usuario (activo del tenant); sin él, el propietario. */
@@ -673,6 +675,10 @@ export const SecurityEventTypeEnum = z.enum([
   'admin_login_failed',
   'admin_two_factor_failed',
   'login_blocked',
+  'portal_login_failed',
+  'two_factor_failed',
+  'session_recovered',
+  'api_key_invalid',
 ]);
 export type SecurityEventTypeValue = z.infer<typeof SecurityEventTypeEnum>;
 
@@ -698,13 +704,17 @@ export type ListSecurityEventsInput = z.infer<typeof ListSecurityEventsSchema>;
  * service: cualquier string se acepta como filtro.
  */
 export const ListSuperAdminAuditLogsSchema = z.object({
-  superAdminId: z.string().uuid().optional(),
+  /** `none` = las entradas sin autor (el sistema o alguien sin sesión). */
+  superAdminId: z.union([z.string().uuid(), z.literal('none')]).optional(),
   action: z.string().trim().min(1).max(120).optional(),
   targetTenantId: z.string().uuid().optional(),
   fromDate: z.coerce.date().optional(),
+  /** Excluida: el inicio del día siguiente al último que se quiere ver. */
   toDate: z.coerce.date().optional(),
   cursor: z.string().uuid().optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
+  /** La petición es para exportar: queda anotada en el propio registro. */
+  export: z.enum(['true']).optional(),
 });
 export type ListSuperAdminAuditLogsInput = z.infer<typeof ListSuperAdminAuditLogsSchema>;
 
@@ -799,13 +809,25 @@ export const SuperAdminResetPasswordSchema = z.object({
 });
 export type SuperAdminResetPasswordInput = z.infer<typeof SuperAdminResetPasswordSchema>;
 
-/** Política de acceso al panel admin. */
+/**
+ * Política de acceso al panel admin. Solo se cambia lo que llega: guardar los
+ * minutos de las alertas desde una pantalla abierta hace rato no puede quitar
+ * una obligación que otro super admin acaba de activar.
+ */
 export const UpdatePlatformSecuritySettingsSchema = z.object({
-  requireAdminTwoFactor: z.boolean(),
-  adminTwoFactorGraceDays: z.number().int().min(0).max(30),
+  requireAdminTwoFactor: z.boolean().optional(),
+  adminTwoFactorGraceDays: z.number().int().min(0).max(30).optional(),
   /** Minutos antes de repetir una alerta del mismo email o IP. */
   alertCooldownMinutes: z.number().int().min(5).max(1440).optional(),
 });
+
+/** Regenerar los códigos de recuperación pide la contraseña. */
+export const SuperAdminTwoFactorRegenerateSchema = z.object({
+  password: z.string().min(1).max(200),
+});
+export type SuperAdminTwoFactorRegenerateInput = z.infer<
+  typeof SuperAdminTwoFactorRegenerateSchema
+>;
 
 /** Avisos de «Hoy» que se pueden apartar unos días. */
 export const TodaySnoozeKindEnum = z.enum([
@@ -889,6 +911,10 @@ export const CreateSecurityBlockSchema = z
     value: z.string().trim().toLowerCase().min(3).max(320),
     reason: z.string().trim().max(300).optional(),
     expiresInHours: z.number().int().min(1).max(8760).optional(),
+    /** Confirma que se quiere acortar un bloqueo que ya existía. */
+    replace: z.boolean().optional(),
+    /** Confirma el bloqueo de una IP desde la que hay un super admin conectado. */
+    confirmAdminIp: z.boolean().optional(),
   })
   .refine(
     (b) =>

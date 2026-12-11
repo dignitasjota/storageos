@@ -1696,3 +1696,9 @@ Migraciones `20270519100000_push_device_user_agent`, `20270519110000_email_provi
 - `20270522100000_ai_reply_packs`: `subscription_addons` += `grants_whatsapp_replies` y `grants_web_chat_replies` (respuestas al mes que suma cada unidad del extra a la IA de WhatsApp y al chat con IA de la web; como `grants_ai_queries`). `platform_whatsapp_ai_settings` += `plan_limits` (jsonb `{ "<slug>": n }`, respuestas al mes por plan; un plan que no esté usa `monthly_reply_limit`).
 - Límite efectivo de cada IA = (el propio del tenant, o el de su plan, o el general) + lo que suman sus extras con `suspended_at` nulo × `quantity`. NULL = sin tope (los paquetes no cambian nada); 0 = bloqueado salvo lo comprado. Se calcula en un solo sitio por IA: `effectiveAiMonthlyLimit` (shared) con `common/ai-reply-packs.ts`, desde `WhatsappAiLimitsService` (WhatsApp) y `AiQuotaService` (asistente y chat de la web).
 - Extras de serie nuevos (los crea el arranque): `addon-whatsapp-replies` y `addon-web-chat-replies` (500 respuestas, 15 €, sin función propia).
+
+## Seguridad, Registro de acciones e Impersonaciones (2026-12-11)
+
+- `20270523100000_security_events_coverage`: `security_event_type` += `portal_login_failed`, `two_factor_failed`, `session_recovered`, `api_key_invalid`; índice `security_events (ip_address, occurred_at DESC)`; las IP de `security_blocks` pasan a su forma canónica.
+- `20270523110000_super_admin_audit_fixes`: `super_admin_audit_logs` += `actor_name`, `actor_email` (copia del autor). `tenants` += `cancel_scheduled_billing_mode`, `retention_playbook_at` (ninguna regla lee ya del registro). `super_admins` += `two_factor_failed_count`, `two_factor_failed_since`. Borra los textos personales del registro de los tenants ya anonimizados.
+- `20270523120000_impersonation_owner_notice`: `impersonation_logs` += `owner_notice_status` (`pending`|`sent`|`failed`|`recent`; nulo = no tocaba avisar) y `owner_notice_at`.

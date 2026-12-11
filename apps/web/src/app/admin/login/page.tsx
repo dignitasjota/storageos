@@ -208,7 +208,12 @@ function AdminChallengeStep({
           return;
         }
         if (err.statusCode === 429) {
-          toast.error('Demasiados intentos. Espera unos segundos.');
+          // El bloqueo por códigos fallidos dura minutos y lo dice el servidor.
+          toast.error(
+            err.body.code === 'too_many_2fa_attempts'
+              ? err.body.message
+              : 'Demasiados intentos. Espera un minuto.',
+          );
           return;
         }
         toast.error(err.body.message || 'Error de la API.');

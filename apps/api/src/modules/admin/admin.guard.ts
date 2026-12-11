@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 import {
   CanActivate,
   type ExecutionContext,
@@ -21,6 +23,8 @@ import {
 import type { AuthenticatedSuperAdmin } from './current-super-admin.decorator';
 import type { Env } from '../../config/env.schema';
 import type { Request } from 'express';
+
+const deniedRecently = new Map<string, number>();
 
 /**
  * Guard explicito para los controllers `/admin/...`. Comprueba que el JWT
@@ -111,6 +115,7 @@ export class AdminGuard implements CanActivate {
         ctx.getClass(),
       ]);
       if (!salesAllowed) {
+        await this.recordDenied(req, payload.sub);
         throw new ForbiddenException({
           code: 'sales_not_allowed',
           message: 'Esta sección no está disponible para los comerciales',
@@ -127,6 +132,7 @@ export class AdminGuard implements CanActivate {
     // `superadmin` a `support` surte efecto en la siguiente petición.
     const role = record.role as AuthenticatedSuperAdmin['role'];
     if (requiresSuperadmin && role !== 'superadmin') {
+      await this.recordDenied(req, payload.sub);
       throw new ForbiddenException({
         code: 'insufficient_super_admin_role',
         message: 'Esta acción requiere el rol superadmin',
@@ -134,6 +140,30 @@ export class AdminGuard implements CanActivate {
     }
     req.user = { ...payload, role };
     return true;
+  }
+
+  /**
+   * Quien prueba a hacer algo que su rol no permite queda anotado (solo los
+   * intentos de cambiar algo; una vez cada 10 minutos por persona y ruta).
+   */
+  private async recordDenied(req: Request, superAdminId: string): Promise<void> {
+    if (req.method === 'GET' || req.method === 'HEAD') return;
+    const route = String((req.route as { path?: unknown } | undefined)?.path ?? req.path);
+    const key = `${superAdminId} ${req.method} ${route}`;
+    if ((deniedRecently.get(key) ?? 0) > Date.now()) return;
+    if (deniedRecently.size > 2_000) deniedRecently.clear();
+    deniedRecently.set(key, Date.now() + 10 * 60_000);
+    await this.adminDb.superAdminAuditLog
+      .create({
+        data: {
+          superAdminId,
+          action: 'admin.access.denied',
+          changes: { method: req.method, route },
+          ipAddress: req.ip && isIP(req.ip) ? req.ip : null,
+          userAgent: req.header('user-agent')?.slice(0, 500) ?? null,
+        },
+      })
+      .catch(() => undefined);
   }
 
   /** Pasado el plazo de la política, sin 2FA solo se puede activarla. */

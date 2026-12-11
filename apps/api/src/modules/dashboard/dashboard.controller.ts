@@ -29,6 +29,7 @@ import {
 } from '../../common/decorators/current-user.decorator';
 import { RequireFeature } from '../../common/decorators/require-feature.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { isSupportSession } from '../../common/impersonation/support-session';
 import { AccessCredentialsService } from '../access/access-credentials.service';
 import { AuditService } from '../auth/audit.service';
 
@@ -168,6 +169,8 @@ export class DashboardController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() body: UpdateDashboardLayoutDto,
   ): Promise<DashboardLayout> {
+    // Sus preferencias son suyas: la sesión de soporte no las cambia.
+    if (isSupportSession(user)) return this.overview.getLayout(user.tenantId, user.sub);
     return this.overview.setLayout(user.tenantId, user.sub, body);
   }
 
@@ -317,6 +320,7 @@ export class DashboardController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() body: UpdateDailySummaryPrefsDto,
   ): Promise<DailySummaryPrefs> {
+    if (isSupportSession(user)) return this.dailySummary.getPrefs(user.tenantId, user.sub);
     return this.dailySummary.setPrefs(user.tenantId, user.sub, body);
   }
 }

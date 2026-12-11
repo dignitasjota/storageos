@@ -30,7 +30,7 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
 import { PlatformEmailLogService } from '../email/platform-email-log.service';
 
-import { AdminAudit } from './admin-audit.decorator';
+import { AdminAudit, AdminAuditRead } from './admin-audit.decorator';
 import { AdminGuard } from './admin.guard';
 import { type AuthenticatedSuperAdmin, CurrentSuperAdmin } from './current-super-admin.decorator';
 import { RequireSuperadmin } from './require-superadmin.decorator';
@@ -79,6 +79,7 @@ export class AdminEmailLogController {
     return this.log.problems();
   }
 
+  @AdminAuditRead('admin.email_log.exported')
   @Get('export')
   @Header('Content-Type', 'text/csv; charset=utf-8')
   @Header('Content-Disposition', 'attachment; filename="correos-enviados.csv"')
@@ -130,6 +131,7 @@ export class AdminEmailLogController {
     });
   }
 
+  @AdminAuditRead('admin.email_log.body_viewed', undefined, { once: true })
   @Get(':id/body')
   body(
     @CurrentSuperAdmin() viewer: AuthenticatedSuperAdmin,

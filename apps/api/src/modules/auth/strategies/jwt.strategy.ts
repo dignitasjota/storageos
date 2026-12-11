@@ -76,7 +76,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     if (payload.purpose === 'impersonation' && payload.impersonationId) {
       const log = await this.admin.impersonationLog.findUnique({
         where: { id: payload.impersonationId },
-        select: { revokedAt: true, readOnly: true, expiresAt: true },
+        select: { revokedAt: true, readOnly: true, expiresAt: true, tenantId: true },
       });
       if (!log || log.revokedAt) {
         throw new UnauthorizedException({
@@ -88,6 +88,10 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
         id: payload.impersonationId,
         readOnly: log.readOnly,
         expiresAt: log.expiresAt,
+        demo:
+          (await this.admin.platformSalesSettings.count({
+            where: { demoTenantId: log.tenantId },
+          })) > 0,
       };
     }
     // El token dura 15 minutos: sin esta comprobación, un usuario desactivado o

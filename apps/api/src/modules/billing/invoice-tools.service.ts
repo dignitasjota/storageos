@@ -1,10 +1,16 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { NON_CASH_PAYMENT_METHODS } from '@storageos/shared';
 
 import { ACCESS_CUT_APPLIED_WHERE } from '../../common/access-cut';
 import { assertCashDayOpen, invoiceFacilityId } from '../../common/cash-day';
 import { todayInTimezone } from '../../common/format';
+import { auditActorName } from '../../common/impersonation/support-session';
 import { toCents } from '../../common/money';
 import { CHARGEABLE_MANDATE_WHERE, hasPaymentInFlight } from '../../common/sepa-remittance-guard';
 import { tenantFiscalDataMissing } from '../../common/tenant-readiness';
@@ -258,7 +264,7 @@ export class InvoiceToolsService {
         history: history.map((h) => ({
           id: h.id,
           action: h.action,
-          userName: h.user?.fullName ?? null,
+          userName: auditActorName(h),
           createdAt: h.occurredAt.toISOString(),
           changes:
             h.changes && typeof h.changes === 'object' && !Array.isArray(h.changes)
@@ -674,11 +680,20 @@ export class InvoiceToolsService {
     input: SendInvoiceEmailInput;
     facilityScope?: string[] | null;
     meta: RequestMeta;
+    /** Sesión de soporte: no manda el correo que lleva un enlace nuevo para pagar. */
+    noPaymentLinks?: boolean;
   }): Promise<SendInvoiceEmailResultDto> {
     const dto = await this.invoices.detail(args.tenantId, args.invoiceId, args.facilityScope);
     // Primer pago de un contrato firmado por enlace (sin número hasta que se
     // cobra): se le reenvía lo que tiene que pagar, con el PDF y el botón.
     if (dto.status === 'draft' && dto.issueOnPayment) {
+      if (args.noPaymentLinks) {
+        throw new ForbiddenException({
+          code: 'not_allowed_while_impersonating',
+          message:
+            'Este correo lleva un enlace nuevo para pagar: durante una sesión de soporte tiene que enviarlo el propio negocio.',
+        });
+      }
       const sent = await this.customerEmails.sendFirstPaymentCopy({
         tenantId: args.tenantId,
         invoiceId: args.invoiceId,

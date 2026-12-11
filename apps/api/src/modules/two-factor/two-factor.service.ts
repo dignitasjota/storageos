@@ -18,6 +18,8 @@ import { AuditService } from '../auth/audit.service';
 import { AuthService, type RequestMeta } from '../auth/auth.service';
 import { TokensService } from '../auth/tokens.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
+import { SecurityBlocksService } from '../security-events/security-blocks.service';
+import { SecurityEventsService } from '../security-events/security-events.service';
 
 import { RecoveryCodesService } from './recovery-codes.service';
 import { TotpService } from './totp.service';
@@ -73,6 +75,8 @@ export class TwoFactorService {
     private readonly audit: AuditService,
     private readonly authService: AuthService,
     private readonly tokens: TokensService,
+    private readonly securityEvents: SecurityEventsService,
+    private readonly blocks: SecurityBlocksService,
   ) {}
 
   async status(userId: string): Promise<TwoFactorStatusResponse> {
@@ -267,6 +271,7 @@ export class TwoFactorService {
         code: 'user_not_found',
       });
     }
+    await this.assertNotBlocked(user.email, meta);
     if (!user.twoFactorEnabled || !user.twoFactorSecretEncrypted) {
       // El user quito 2FA entre login y challenge: dejamos que vuelva a empezar.
       throw new ForbiddenException({
@@ -299,6 +304,9 @@ export class TwoFactorService {
         ipAddress: meta.ipAddress ?? null,
         userAgent: meta.userAgent ?? null,
       });
+      // Quien llega aquí ya tiene la contraseña: tiene que verse en el panel
+      // de la plataforma y contar para las alertas.
+      await this.recordFailedCode(user, input.recoveryCode ? 'recovery_code' : 'totp', meta);
       throw new ForbiddenException({
         message: 'Codigo invalido',
         code: 'invalid_code',
@@ -377,6 +385,7 @@ export class TwoFactorService {
         code: 'user_not_found',
       });
     }
+    await this.assertNotBlocked(user.email, meta);
     if (user.twoFactorEnabled) {
       throw new BadRequestException({
         message: '2FA ya esta activado',
@@ -391,6 +400,7 @@ export class TwoFactorService {
     }
     const secret = this.crypto.decryptString(user.twoFactorPendingSecretEncrypted, userId);
     if (!this.totp.verify(secret, input.code)) {
+      await this.recordFailedCode(user, 'totp', meta);
       throw new ForbiddenException({
         message: 'Codigo invalido',
         code: 'invalid_code',
@@ -422,6 +432,35 @@ export class TwoFactorService {
       body: { ...session.body, recoveryCodes },
       refreshToken: session.refreshToken,
     };
+  }
+
+  /** Bloqueado: el mismo error que con un código malo. */
+  private async assertNotBlocked(email: string, meta: RequestMeta): Promise<void> {
+    await this.blocks.assertAllowed({
+      email,
+      ...meta,
+      error: new ForbiddenException({ message: 'Codigo invalido', code: 'invalid_code' }),
+    });
+  }
+
+  private async recordFailedCode(
+    user: { id: string; email: string; tenantId: string },
+    reason: 'totp' | 'recovery_code',
+    meta: RequestMeta,
+  ): Promise<void> {
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: user.tenantId },
+      select: { slug: true },
+    });
+    await this.securityEvents.record({
+      eventType: 'two_factor_failed',
+      emailAttempted: user.email,
+      tenantSlugAttempted: tenant?.slug ?? null,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      reason,
+      rawMetadata: { tenantId: user.tenantId, userId: user.id },
+    });
   }
 
   /**

@@ -66,6 +66,7 @@ import {
 } from '@/components/ui/select';
 import { ApiError } from '@/lib/auth/api';
 import { useHasFeature, useHasPermission } from '@/lib/auth/hooks';
+import { panelStorage } from '@/lib/auth/panel-storage';
 import { downloadCsv } from '@/lib/csv';
 import { useCreateFacility, useFacilities } from '@/lib/facilities/hooks';
 import { useFacilitySummary } from '@/lib/facilities/inventory-hooks';
@@ -207,7 +208,7 @@ export default function FacilitiesPage() {
 
   useEffect(() => {
     try {
-      if (localStorage.getItem(VIEW_KEY) === 'table') setView('table');
+      if (panelStorage.getItem(VIEW_KEY) === 'table') setView('table');
     } catch {
       // Sin almacenamiento se queda en tarjetas.
     }
@@ -216,7 +217,7 @@ export default function FacilitiesPage() {
   function changeView(next: View) {
     setView(next);
     try {
-      localStorage.setItem(VIEW_KEY, next);
+      panelStorage.setItem(VIEW_KEY, next);
     } catch {
       // Sin almacenamiento solo se pierde para la próxima visita.
     }

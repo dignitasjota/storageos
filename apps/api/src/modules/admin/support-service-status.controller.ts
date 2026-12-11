@@ -26,7 +26,7 @@ export class SupportServiceStatusAdminController {
 
   @Put()
   @RequireSuperadmin()
-  @AdminAudit('admin.service_status.updated')
+  @AdminAudit('admin.service_status.updated', undefined, { values: true })
   update(
     @Body() body: UpdateServiceStatusDto,
     @CurrentSuperAdmin('sub') superAdminId: string,

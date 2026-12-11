@@ -162,6 +162,7 @@ export class PlatformBlogAdminController {
     return { uploadUrl, key, expiresIn, requiredHeaders: { 'Content-Type': body.mimeType } };
   }
 
+  @AdminAudit('admin.platform.blog_image_confirmed')
   @RequireSuperadmin()
   @Post('images/confirm')
   @HttpCode(HttpStatus.OK)

@@ -182,6 +182,7 @@ export class AdminSeoTechnicalController {
     return this.inspection.history(undefined, id, urlParam(url));
   }
 
+  @AdminAudit('admin.seo.inspection_requested')
   @Post('inspections')
   @RequireSuperadmin()
   @HttpCode(200)
@@ -193,6 +194,7 @@ export class AdminSeoTechnicalController {
     return this.inspection.inspect(null, id, body.url, { superAdminId });
   }
 
+  @AdminAudit('admin.seo.inspection_batch_started')
   @Post('inspections/batch')
   @RequireSuperadmin()
   @HttpCode(200)
@@ -225,6 +227,7 @@ export class AdminSeoTechnicalController {
     return this.pagespeed.history(undefined, id, urlParam(url), strategyOf(strategy));
   }
 
+  @AdminAudit('admin.seo.pagespeed_requested')
   @Post('pagespeed')
   @RequireSuperadmin()
   @HttpCode(200)
