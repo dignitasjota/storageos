@@ -4,6 +4,7 @@ import { Eye, LogOut } from 'lucide-react';
 import { useEffect } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { exitImpersonation } from '@/lib/auth/exit-impersonation';
 import { useMe } from '@/lib/auth/hooks';
 import { leaveImpersonation } from '@/lib/auth/impersonation';
 import { useAuthStore } from '@/lib/auth/store';
@@ -48,15 +49,7 @@ export function ImpersonationBanner() {
         Sesión de soporte en <strong>{me.data.tenant.name}</strong>
         {imp.readOnly ? ' · solo lectura' : ''} · termina a las {until}
       </span>
-      <Button
-        size="sm"
-        variant="outline"
-        className="h-7"
-        onClick={() => {
-          useAuthStore.getState().clear();
-          leaveImpersonation();
-        }}
-      >
+      <Button size="sm" variant="outline" className="h-7" onClick={() => void exitImpersonation()}>
         <LogOut className="mr-1 size-3.5" aria-hidden /> Salir
       </Button>
     </div>

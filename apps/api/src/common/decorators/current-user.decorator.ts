@@ -19,7 +19,13 @@ export interface AuthenticatedUser {
    */
   facilityScope?: string[] | null;
   /** Solo si el token es una impersonación del soporte de TrasterOS. */
-  impersonation?: { id: string; readOnly: boolean; expiresAt: Date };
+  impersonation?: {
+    id: string;
+    readOnly: boolean;
+    expiresAt: Date;
+    /** Es la cuenta de demostración de los comerciales (datos inventados). */
+    demo?: boolean;
+  };
 }
 
 /**

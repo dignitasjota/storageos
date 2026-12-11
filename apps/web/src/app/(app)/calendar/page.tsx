@@ -23,6 +23,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ApiError, apiFetch } from '@/lib/auth/api';
 import { useHasPermission } from '@/lib/auth/hooks';
+import { panelStorage } from '@/lib/auth/panel-storage';
 import { useCalendar } from '@/lib/calendar/hooks';
 
 const TYPE_COLOR: Record<CalendarEventType, string> = {
@@ -57,7 +58,7 @@ const HIDDEN_KEY = 'storageos.calendar.hidden';
 
 function readHidden(): CalendarEventType[] {
   try {
-    const raw = window.localStorage.getItem(HIDDEN_KEY);
+    const raw = panelStorage.getItem(HIDDEN_KEY);
     return raw ? (JSON.parse(raw) as CalendarEventType[]) : [];
   } catch {
     return [];
@@ -100,7 +101,7 @@ export default function CalendarPage() {
     setHidden((prev) => {
       const next = prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t];
       try {
-        window.localStorage.setItem(HIDDEN_KEY, JSON.stringify(next));
+        panelStorage.setItem(HIDDEN_KEY, JSON.stringify(next));
       } catch {
         /* sin almacenamiento */
       }

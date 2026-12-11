@@ -169,6 +169,7 @@ export class SuperAdminAuthController {
     }
     // Los otros dispositivos sacan un token nuevo solos con su cookie de refresh.
     await this.sessions.invalidateAccessTokens(admin.sub);
+    await this.sessions.endSupportSessions(admin.sub);
     this.clearRefreshCookie(res);
     this.logger.log(`admin.session.revoked adminId=${admin.sub} reason=logout`);
   }

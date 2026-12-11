@@ -14,6 +14,7 @@ import {
   SalesPage,
 } from '@/components/admin/sales/common';
 import { DemoExtraLinks } from '@/components/admin/sales/demo-links';
+import { offerDemoLink } from '@/components/admin/sales/offer-demo-link';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -24,7 +25,7 @@ import {
   useSalesMe,
   useUpdateSalesMe,
 } from '@/lib/admin/sales-hooks';
-import { openImpersonationTab } from '@/lib/auth/impersonation';
+import { reserveImpersonationTab } from '@/lib/auth/impersonation';
 import { formatDateTime } from '@/lib/format';
 
 function QrBlock({ url, code }: { url: string; code: string }) {
@@ -93,10 +94,13 @@ export default function SalesProfilePage() {
   }
 
   async function startDemo() {
+    // La pestaña se reserva ya, con el clic.
+    const tab = reserveImpersonationTab();
     try {
-      const session = await openDemo.mutateAsync();
-      openImpersonationTab(session);
+      const url = tab.open(await openDemo.mutateAsync());
+      if (url) offerDemoLink(url);
     } catch (err) {
+      tab.cancel();
       toast.error(errorText(err, 'No se ha podido abrir la demo.'));
     }
   }

@@ -2,6 +2,7 @@ import { featuresForPlan, permissionsForRole } from '@storageos/shared';
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiFetch } from './api';
+import { rememberOwnTab } from './impersonation';
 import { rememberTenantSlug } from './last-tenant';
 import { useAuthStore } from './store';
 
@@ -40,6 +41,7 @@ export const meQueryKey = ['auth', 'me'] as const;
  * al servidor, que tiene los permisos de un rol a medida y los locales.
  */
 export function seedMeFromAuth(qc: QueryClient, data: AuthSuccessResponse): void {
+  rememberOwnTab();
   qc.setQueryData<MeResponse>(meQueryKey, {
     user: data.user,
     tenant: data.tenant,

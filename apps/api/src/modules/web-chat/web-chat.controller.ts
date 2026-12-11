@@ -48,6 +48,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Public } from '../../common/decorators/public.decorator';
 import { RequireFeature } from '../../common/decorators/require-feature.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { isSupportSession } from '../../common/impersonation/support-session';
 import { parsePageRequest } from '../../common/pagination';
 import { marketingViewer } from '../marketing/marketing-viewer';
 
@@ -344,6 +345,7 @@ export class WebChatController {
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<void> {
+    if (isSupportSession(user)) return;
     await this.chat.markRead(user.tenantId, id);
   }
 

@@ -89,10 +89,43 @@ test.describe('Super admin + impersonación', () => {
     await expect(popup).toHaveURL(/\/customers$/);
     await expect(popup.getByText(/Sesión de soporte en/)).toBeVisible({ timeout: 15_000 });
 
+    // Una pestaña nueva no hereda la sesión de soporte: lo dice antes de entrar
+    // en la cuenta que tenga el navegador.
+    const other = await popup.context().newPage();
+    await other.goto('/customers');
+    await expect(other.getByText('Esta pestaña no es de la sesión de soporte')).toBeVisible({
+      timeout: 15_000,
+    });
+    await other.close();
+
     // Salir cierra la sesión en esa pestaña y no deja entrar otra vez sin el admin.
     await popup.getByRole('button', { name: 'Salir' }).click();
     await expect(popup).toHaveURL(/\/impersonation-ended/);
     await popup.goto('/dashboard');
     await expect(popup).toHaveURL(/\/login/, { timeout: 15_000 });
+
+    // Recargar una pestaña de soporte ya caducada se despide; no pasa a otra cuenta.
+    await page
+      .getByRole('button', { name: /Más acciones/i })
+      .first()
+      .click();
+    await page
+      .getByRole('menuitem', { name: /Impersonar/i })
+      .first()
+      .click();
+    await page.getByPlaceholder(/Investigación|Investigacion/i).fill('Smoke test caducidad');
+    const secondPromise = page.waitForEvent('popup');
+    await page.getByRole('button', { name: /Iniciar impersonación/i }).click();
+    const second = await secondPromise;
+    await expect(second.getByText(/Sesión de soporte en/)).toBeVisible({ timeout: 15_000 });
+    await second.evaluate(() => {
+      const raw = window.sessionStorage.getItem('storageos.impersonation') ?? '{}';
+      window.sessionStorage.setItem(
+        'storageos.impersonation',
+        JSON.stringify({ ...JSON.parse(raw), expiresAt: Date.now() - 1000 }),
+      );
+    });
+    await second.reload();
+    await expect(second).toHaveURL(/\/impersonation-ended/, { timeout: 15_000 });
   });
 });

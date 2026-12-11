@@ -44,6 +44,11 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.tenant.impersonate': { label: 'Impersonación', tone: 'destructive' },
     'admin.impersonation.started': { label: 'Impersonación iniciada', tone: 'destructive' },
     'admin.impersonation.revoked': { label: 'Impersonación revocada' },
+    'admin.impersonation.ended': { label: 'Salida de la impersonación' },
+    'admin.impersonation.notice_failed': {
+      label: 'Aviso de impersonación sin enviar',
+      tone: 'destructive',
+    },
   },
   Tenants: {
     'admin.tenant.suspended': { label: 'Tenant suspendido', tone: 'destructive' },

@@ -39,6 +39,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useHasFeature, useHasPermission } from '@/lib/auth/hooks';
+import { panelStorage } from '@/lib/auth/panel-storage';
 import { useDashboardLayout, useDashboardOverview } from '@/lib/dashboard/hooks';
 import { useHeaderFacilityId } from '@/lib/facilities/store';
 
@@ -60,7 +61,7 @@ export function DashboardMetrics() {
 
   useEffect(() => {
     try {
-      const saved = DashboardPeriodEnum.safeParse(localStorage.getItem(PERIOD_KEY));
+      const saved = DashboardPeriodEnum.safeParse(panelStorage.getItem(PERIOD_KEY));
       if (saved.success) setPeriod(saved.data);
     } catch {
       // Sin almacenamiento se queda el mes en curso.
@@ -70,7 +71,7 @@ export function DashboardMetrics() {
   function changePeriod(next: DashboardPeriod) {
     setPeriod(next);
     try {
-      localStorage.setItem(PERIOD_KEY, next);
+      panelStorage.setItem(PERIOD_KEY, next);
     } catch {
       // Solo es una comodidad: no pasa nada si no se guarda.
     }
