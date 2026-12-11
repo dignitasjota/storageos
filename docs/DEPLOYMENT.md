@@ -5121,7 +5121,7 @@ Son paquetes mensuales de precio fijo, como «IA ampliada»: se contratan en Con
 
 ## 271. Resumen: orden de los pasos manuales de §266–§270
 
-Un solo redespliegue (api, worker y web juntos) con las PR #1102 y #1103 ya fusionadas aplica todas las migraciones. Si se despliega antes de fusionarlas, §269 y §270 quedan para el siguiente. El detalle está en cada apartado.
+Un solo redespliegue (api, worker y web juntos) aplica todas las migraciones: #1101, #1102 y #1103 están fusionadas. El detalle está en cada apartado.
 
 **Antes de desplegar**
 

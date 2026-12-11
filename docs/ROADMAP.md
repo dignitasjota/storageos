@@ -1438,8 +1438,8 @@ Arreglos (#1099, DEPLOYMENT §266) de Web, Blog, Páginas legales, Correo salien
 
 ### Asistente IA, IA de WhatsApp y Alertas al admin (2026-12-10, #1101–#1102)
 
-Arreglos (#1101, fusionada, DEPLOYMENT §268), con tres decisiones del dueño: sin clave de IA no se responde; en los límites, 0 bloquea y vacío es sin tope; con el worker parado avisa el API. Además, coste de IA más real y avisos que solo constan como enviados si llegan. Mejoras (#1102, en PR a 2026-12-11, §269): coste y margen, tope de gasto opcional, proveedor de respaldo en WhatsApp, tabla de avisos por canal, horas de silencio, vigilancia de las dos IA y «resuelto».
+Arreglos (#1101, fusionada, DEPLOYMENT §268), con tres decisiones del dueño: sin clave de IA no se responde; en los límites, 0 bloquea y vacío es sin tope; con el worker parado avisa el API. Además, coste de IA más real y avisos que solo constan como enviados si llegan. Mejoras (#1102, fusionada, §269): coste y margen, tope de gasto opcional, proveedor de respaldo en WhatsApp, tabla de avisos por canal, horas de silencio, vigilancia de las dos IA y «resuelto».
 
-### Paquetes de respuestas de IA (2026-12-11, #1103, en PR; va después de la #1102)
+### Paquetes de respuestas de IA (2026-12-11, #1103, fusionada)
 
 Dos extras mensuales de precio fijo (+500 respuestas, 15 € de serie) para la IA de WhatsApp y el chat con IA de la web, y límite de WhatsApp por plan. Decisión del dueño: paquetes de precio fijo, no pago por uso. DEPLOYMENT §270.

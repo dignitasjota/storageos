@@ -706,5 +706,3 @@ Corrige lo descrito en las secciones de octubre sobre el asistente y WhatsApp.
 - **Vigilancia**: la IA del asistente se llama a través de `AI_PROVIDER`, envuelto por `MonitoredAiProvider`. Con la IA de WhatsApp caída se prueba la clave propia del negocio o el proveedor de respaldo y, si no, la conversación pasa a una persona.
 - **Alertas al super admin**: un aviso nuevo va en una fila de `ADMIN_ALERT_TYPES` (con su `kind` en correo y chat y su tipo en `ADMIN_PUSH_ALERT_TYPES`) para que obedezca la tabla aviso × canal y las horas de silencio. «Enviado» solo si ha llegado a alguien.
 - **Lo que corta servicio o manda avisos nuevos nace apagado**, salvo los avisos de que algo está roto.
-
-Las reglas de esta sección sobre vigilancia, tabla de canales, respaldo y paquetes llegan con #1102 y #1103.
