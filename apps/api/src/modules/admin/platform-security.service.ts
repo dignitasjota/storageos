@@ -9,7 +9,7 @@ import type {
   UpdatePlatformSecuritySettingsInput,
 } from '@storageos/shared';
 
-/** Política de acceso al panel admin: de momento, la 2FA obligatoria. */
+/** Política de acceso al panel admin: 2FA obligatoria, alertas y bloqueo automático. */
 @Injectable()
 export class PlatformSecurityService {
   constructor(private readonly admin: PrismaAdminService) {}
@@ -34,6 +34,9 @@ export class PlatformSecurityService {
       adminTwoFactorGraceDays: row?.adminTwoFactorGraceDays ?? 7,
       adminTwoFactorRequiredSince: row?.adminTwoFactorRequiredSince?.toISOString() ?? null,
       alertCooldownMinutes: row?.alertCooldownMinutes ?? 60,
+      autoBlockEnabled: row?.autoBlockEnabled ?? false,
+      autoBlockThreshold: row?.autoBlockThreshold ?? 30,
+      autoBlockHours: row?.autoBlockHours ?? 24,
       adminsWithoutTwoFactor: without.length,
       adminsWithoutTwoFactorList: without,
       adminTwoFactorDeadline:
@@ -74,6 +77,11 @@ export class PlatformSecurityService {
       ...(input.alertCooldownMinutes !== undefined
         ? { alertCooldownMinutes: input.alertCooldownMinutes }
         : {}),
+      ...(input.autoBlockEnabled !== undefined ? { autoBlockEnabled: input.autoBlockEnabled } : {}),
+      ...(input.autoBlockThreshold !== undefined
+        ? { autoBlockThreshold: input.autoBlockThreshold }
+        : {}),
+      ...(input.autoBlockHours !== undefined ? { autoBlockHours: input.autoBlockHours } : {}),
       adminTwoFactorRequiredSince: !required
         ? null
         : !wasRequired

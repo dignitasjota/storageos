@@ -8,10 +8,15 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { CreateSecurityBlockSchema, type SecurityBlockDto } from '@storageos/shared';
+import {
+  CreateSecurityBlockSchema,
+  type SecurityBlockDto,
+  type SecurityBlockHistoryDto,
+} from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
@@ -37,6 +42,11 @@ export class SecurityBlocksController {
     return this.blocks.list();
   }
 
+  @Get('history')
+  history(@Query('value') value?: string): Promise<SecurityBlockHistoryDto[]> {
+    return this.blocks.history(typeof value === 'string' ? value.slice(0, 320) : undefined);
+  }
+
   @RequireSuperadmin()
   @AdminAudit('admin.security_block.created', undefined, { values: true })
   @Post()
@@ -55,7 +65,10 @@ export class SecurityBlocksController {
   @AdminAudit('admin.security_block.removed', undefined, { result: true })
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  remove(@Param('id', new ParseUUIDPipe()) id: string): Promise<SecurityBlockDto> {
-    return this.blocks.remove(id);
+  remove(
+    @CurrentSuperAdmin() actor: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<SecurityBlockDto> {
+    return this.blocks.remove(id, actor.sub);
   }
 }

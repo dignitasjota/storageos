@@ -168,7 +168,9 @@ import { TenantSalesRepController } from './sales/tenant-sales-rep.controller';
 import { SecurityAlertsController } from './security-alerts.controller';
 import { SecurityAlertsCron } from './security-alerts.cron';
 import { SecurityAlertsService } from './security-alerts.service';
+import { SecurityAutoBlockService } from './security-auto-block.service';
 import { SecurityBlocksController } from './security-blocks.controller';
+import { SecurityEventInsightsService } from './security-event-insights.service';
 import { SecurityEventsController } from './security-events.controller';
 import { SuperAdminAuditController } from './super-admin-audit.controller';
 import { SuperAdminAuditService } from './super-admin-audit.service';
@@ -358,6 +360,8 @@ import { WeeklyDigestService } from './weekly-digest.service';
     PlatformSecurityService,
     // Corre en el API: el aviso se reserva en BD, así que no se repite entre réplicas.
     SecurityAlertsService,
+    SecurityAutoBlockService,
+    SecurityEventInsightsService,
     SecurityAlertsCron,
     SystemWatchService,
     SystemWatchCron,

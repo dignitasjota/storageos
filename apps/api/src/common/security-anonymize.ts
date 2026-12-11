@@ -40,4 +40,7 @@ export async function eraseSecurityTracesOfTenant(
     },
   });
   await admin.securityBlock.deleteMany({ where: { kind: 'email', value: { in: exclusive } } });
+  await admin.securityBlockHistory.deleteMany({
+    where: { kind: 'email', value: { in: exclusive } },
+  });
 }

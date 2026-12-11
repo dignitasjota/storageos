@@ -8697,11 +8697,36 @@ model SecurityBlock {
   expiresAt   DateTime? @map("expires_at") @db.Timestamptz(6)
   createdById String?   @map("created_by_id") @db.Uuid
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// manual | auto (bloqueo temporal de una IP reincidente)
+  source      String    @default("manual")
 
   createdBy SuperAdmin? @relation("SecurityBlockAuthor", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@unique([kind, value])
   @@map("security_blocks")
+}
+
+/// Cada bloqueo que ha existido: quién lo puso, por qué y cómo terminó. El
+/// nombre se copia: borrar al autor no cambia el pasado. Tabla global.
+model SecurityBlockHistory {
+  id            String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  kind          String
+  value         String
+  reason        String?
+  source        String    @default("manual")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt     DateTime? @map("expires_at") @db.Timestamptz(6)
+  createdById   String?   @map("created_by_id") @db.Uuid
+  createdByName String?   @map("created_by_name")
+  endedAt       DateTime? @map("ended_at") @db.Timestamptz(6)
+  /// removed | expired | replaced
+  endedHow      String?   @map("ended_how")
+  endedById     String?   @map("ended_by_id") @db.Uuid
+  endedByName   String?   @map("ended_by_name")
+
+  @@index([kind, value, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@map("security_block_history")
 }
 
 /// Política de acceso al panel admin (un registro).
@@ -8711,6 +8736,11 @@ model PlatformSecuritySettings {
   adminTwoFactorGraceDays     Int       @default(7) @map("admin_two_factor_grace_days")
   adminTwoFactorRequiredSince DateTime? @map("admin_two_factor_required_since") @db.Timestamptz(6)
   alertCooldownMinutes        Int       @default(60) @map("alert_cooldown_minutes")
+  /// Bloqueo temporal automático de IP reincidentes. Apagado por defecto.
+  autoBlockEnabled            Boolean   @default(false) @map("auto_block_enabled")
+  /// Fallos en una hora desde la misma IP.
+  autoBlockThreshold          Int       @default(30) @map("auto_block_threshold")
+  autoBlockHours              Int       @default(24) @map("auto_block_hours")
   updatedAt                   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("platform_security_settings")
