@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  auditDayRange,
+  spainDayRange,
   formatAuditChanges,
   formatAuditDate,
   SUPER_ADMIN_AUDIT_GROUPS,
@@ -121,7 +121,7 @@ export default function AdminAuditLogsPage() {
     ...(action ? { action } : {}),
     ...(superAdminId && isSuperadmin ? { superAdminId } : {}),
     ...(tenantId ? { targetTenantId: tenantId } : {}),
-    ...(invertedRange ? {} : auditDayRange(fromDate, toDate)),
+    ...(invertedRange ? {} : spainDayRange(fromDate, toDate)),
     ...(cursor ? { cursor } : {}),
     limit: 50,
   };

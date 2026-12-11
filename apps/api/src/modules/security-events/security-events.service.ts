@@ -187,7 +187,8 @@ export class SecurityEventsService {
     if (args.fromDate || args.toDate) {
       where.occurredAt = {};
       if (args.fromDate) where.occurredAt.gte = args.fromDate;
-      if (args.toDate) where.occurredAt.lte = args.toDate;
+      // Excluida: es el inicio del día siguiente al último que se quiere ver.
+      if (args.toDate) where.occurredAt.lt = args.toDate;
     }
 
     const rows = await this.admin.securityEvent.findMany({

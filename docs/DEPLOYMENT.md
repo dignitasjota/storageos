@@ -5118,3 +5118,28 @@ Son paquetes mensuales de precio fijo, como «IA ampliada»: se contratan en Con
 **Qué comprobar**: en Extras, los dos paquetes; en la ficha de un negocio con WhatsApp, asignarle uno y ver que su límite sube igual en su ficha, en IA de WhatsApp → Negocios y en su Configuración → WhatsApp; en IA de WhatsApp → Consumo y coste → «Margen del extra de WhatsApp», las cifras de los paquetes.
 
 **Pendiente**: el negocio no puede subir él mismo las unidades de un paquete que ya tiene; y si deja de tener WhatsApp Business o el asistente, su paquete no se da de baja solo (igual que «IA ampliada»).
+
+## 272. Arreglos de Seguridad, Eventos de seguridad, Registro de acciones e Impersonaciones
+
+Va después de §271.
+
+**Antes de desplegar**: `ALLOWED_ORIGINS` o `WEB_BASE_URL` tienen que incluir **exactamente** la dirección desde la que se usa el panel admin (protocolo, dominio y puerto). Renovar y cerrar la sesión del panel comprueban el origen: si no coincide, 403 `origin_not_allowed` y no se puede renovar la sesión.
+
+**Migraciones** (se aplican solas): `20270523100000_security_events_coverage`, `20270523110000_super_admin_audit_fixes`, `20270523120000_impersonation_owner_notice`. Api, worker y web juntos. Sin variables nuevas.
+
+**La migración borra datos**: quita del registro de acciones los textos personales (emails, destinatarios, motivos, notas) de los tenants que **ya** estaban anonimizados, conservando acción, autor y fecha. También deja las IP bloqueadas en su forma canónica y, si dos quedan iguales, conserva la que dura más. Si hace falta lo anterior, copia de seguridad antes.
+
+**Lo que se notará**:
+
+- El despliegue ya **no reactiva** la cuenta inicial de super admin si se desactivó. `BOOTSTRAP_SUPERADMIN_EMAIL` se pasa a minúsculas: si la cuenta se creó con mayúsculas (no podía entrar), se crea la de minúsculas.
+- El rol **soporte** ve y exporta en el Registro de acciones **solo lo suyo**. El historial de cada tenant y «Hecho hoy» le siguen enseñando lo de otras personas (sin IP).
+- Las exportaciones y consultas sensibles quedan anotadas; si no se pueden anotar, no se entregan (503 `audit_unavailable`). Si el registro falla, llega un aviso al panel y al móvil.
+- Activar la verificación en dos pasos cierra las demás sesiones; regenerar los códigos pide la contraseña; bloquear un email cierra sus sesiones.
+- Los fallos de entrada del área de clientes, de la verificación en dos pasos o el PIN de un equipo y las claves de API no válidas dejan evento y cuentan para las alertas.
+- En una **sesión de soporte** no se ven PIN, QR, tarjetas ni enlaces de acceso, y con cambios no se crean accesos, no se abren puertas, no se generan enlaces de firma o pago, no se aceptan propuestas de cuota ni se aplican cupones. La cuenta de demostración de los comerciales abierta con cambios queda fuera de estos bloqueos nuevos.
+- El propietario recibe un aviso con texto fijo (sin el motivo, que pasa a ser una nota interna) y una notificación en la campana.
+- Salir, cerrar sesión en el panel admin, cerrar una sesión propia, cambiar la contraseña, un refresh reutilizado, desactivar o cambiar de rol cortan las sesiones de soporte abiertas de ese super admin.
+
+**Qué comprobar**: entrar al panel admin con la verificación en dos pasos y recargar la página (la sesión se renueva); «Seguridad» → la gráfica de entradas la cuenta; «Eventos» y «Registro de acciones» filtrando «Desde» y «Hasta» el día de hoy; impersonar en solo lectura y abrir Accesos (los códigos salen ocultos).
+
+**Pendiente**: las pantallas no se han probado en un navegador. La lista de lo prohibido durante una impersonación es por rutas: una ruta nueva que cree accesos hay que añadirla en `common/guards/impersonation.guard.ts`.

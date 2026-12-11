@@ -3,7 +3,7 @@
 import {
   formatSpainDateTime,
   SECURITY_EVENT_LABELS,
-  securityDayRange,
+  spainDayRange,
   securityReasonLabel,
   type SecurityEventTypeValue,
 } from '@storageos/shared';
@@ -127,7 +127,7 @@ function SecurityEvents() {
     ...(eventType ? { eventType } : {}),
     ...(emailAttempted ? { emailAttempted } : {}),
     ...(isIp(ipAddress) ? { ipAddress } : {}),
-    ...securityDayRange(fromDate, toDate),
+    ...spainDayRange(fromDate, toDate),
     ...(cursor ? { cursor } : {}),
     limit: 50,
   };
