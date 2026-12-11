@@ -27,6 +27,7 @@ import {
 import { AuditService } from '../auth/audit.service';
 import { SessionsService } from '../auth/sessions.service';
 import { PrismaService } from '../database/prisma.service';
+import { SecurityEventsService } from '../security-events/security-events.service';
 
 import type { Env } from '../../config/env.schema';
 import type { RequestMeta } from '../auth/auth.service';
@@ -50,6 +51,7 @@ export class AppLockService {
     private readonly sessions: SessionsService,
     private readonly audit: AuditService,
     config: ConfigService<Env, true>,
+    private readonly securityEvents: SecurityEventsService,
   ) {
     const web = new URL(config.get('WEB_BASE_URL', { infer: true }));
     this.rpId = web.hostname;
@@ -296,7 +298,12 @@ export class AppLockService {
       (tx) =>
         tx.user.findUniqueOrThrow({
           where: { id: userId },
-          select: { appPinHash: true, appPinFailedAttempts: true },
+          select: {
+            appPinHash: true,
+            appPinFailedAttempts: true,
+            email: true,
+            tenant: { select: { slug: true } },
+          },
         }),
       tenantId,
     );
@@ -312,6 +319,15 @@ export class AppLockService {
       }
       return { unlocked: true };
     }
+    await this.securityEvents.record({
+      eventType: 'two_factor_failed',
+      emailAttempted: user.email,
+      tenantSlugAttempted: user.tenant.slug,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      reason: 'app_pin',
+      rawMetadata: { tenantId, userId },
+    });
     // Incremento atómico: dos intentos a la vez no se pisan el contador.
     const updated = await this.prisma.withTenant(
       (tx) =>

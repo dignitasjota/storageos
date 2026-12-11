@@ -10,6 +10,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import { AdminError } from '@/components/admin/admin-error';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -67,7 +68,12 @@ function SessionsDialog({ admin, onClose }: { admin: SuperAdminDto; onClose: () 
           <DialogTitle>Sesiones de {admin.fullName}</DialogTitle>
           <DialogDescription>Dispositivos con la sesión abierta ahora.</DialogDescription>
         </DialogHeader>
-        {sessions.isLoading ? (
+        {sessions.isError ? (
+          <AdminError
+            message="No se pudieron cargar sus sesiones."
+            onRetry={() => void sessions.refetch()}
+          />
+        ) : sessions.isLoading ? (
           <Skeleton className="h-16" />
         ) : rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">No tiene sesiones abiertas.</p>
@@ -85,11 +91,9 @@ function SessionsDialog({ admin, onClose }: { admin: SuperAdminDto; onClose: () 
           </ul>
         )}
         <DialogFooter>
-          <Button
-            variant="destructive"
-            disabled={revoke.isPending || rows.length === 0}
-            onClick={closeAll}
-          >
+          {/* Siempre disponible: sin sesiones abiertas puede quedar un acceso vivo
+              unas horas, y esto también lo corta. */}
+          <Button variant="destructive" disabled={revoke.isPending} onClick={closeAll}>
             Cerrar todas
           </Button>
         </DialogFooter>

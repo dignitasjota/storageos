@@ -33,7 +33,7 @@ function buildConfig() {
 }
 
 interface TxMock {
-  user: { updateMany: jest.Mock };
+  user: { updateMany: jest.Mock; findUnique: jest.Mock };
   pushSubscription: { deleteMany: jest.Mock };
   telegramChat: { deleteMany: jest.Mock };
   session: {
@@ -56,7 +56,10 @@ function buildPrismaMock(tx: TxMock) {
 
 function buildTx(): TxMock {
   return {
-    user: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    user: {
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      findUnique: jest.fn().mockResolvedValue({ email: 'a@b.es', tenant: { slug: 'demo' } }),
+    },
     pushSubscription: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     telegramChat: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     session: {

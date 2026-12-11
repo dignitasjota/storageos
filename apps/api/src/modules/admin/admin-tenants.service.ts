@@ -33,6 +33,7 @@ import {
   loadMrrContext,
   mrrFor,
 } from '../../common/saas-metrics';
+import { eraseSecurityTracesOfTenant } from '../../common/security-anonymize';
 import { lastTeamActivityByTenant } from '../../common/team-activity';
 import { liveOverrideWhere } from '../../common/tenant-features';
 import { anonymizeWhatsappConversations } from '../../common/whatsapp-anonymize';
@@ -2638,6 +2639,7 @@ export class AdminTenantsService {
     // Correos del historial sin tenant que eran de este (invitaciones a sus
     // usuarios…): se calculan antes de anonimizar sus direcciones.
     const untaggedEmails = await untaggedPlatformEmailsOf(this.admin, tenantId);
+    await eraseSecurityTracesOfTenant(this.admin, { id: tenantId, slug: existing.slug });
 
     const counts = await this.admin.$transaction(async (tx) => {
       await tx.customer.updateMany({

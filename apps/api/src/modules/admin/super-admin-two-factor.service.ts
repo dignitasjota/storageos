@@ -15,6 +15,7 @@ import QRCode from 'qrcode';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
+import { SecurityBlocksService } from '../security-events/security-blocks.service';
 import { SecurityEventsService } from '../security-events/security-events.service';
 import { TotpService } from '../two-factor/totp.service';
 import {
@@ -100,6 +101,7 @@ export class SuperAdminTwoFactorService {
     private readonly config: ConfigService<Env, true>,
     private readonly auditService: SuperAdminAuditService,
     private readonly securityEvents: SecurityEventsService,
+    private readonly blocks: SecurityBlocksService,
   ) {}
 
   // ----------------------------- status ------------------------------------
@@ -159,6 +161,7 @@ export class SuperAdminTwoFactorService {
     adminId: string,
     code: string,
     meta: { ipAddress?: string | undefined; userAgent?: string | undefined },
+    currentSessionId: string | null,
   ): Promise<SuperAdminRecoveryCodesResponse> {
     const record = await this.admin.superAdmin.findUniqueOrThrow({ where: { id: adminId } });
     if (record.twoFactorEnabled) {
@@ -191,6 +194,9 @@ export class SuperAdminTwoFactorService {
         twoFactorEnrolledAt: new Date(),
       },
     });
+    // Quien activa la 2FA porque sospecha que alguien tiene su contraseña no
+    // puede dejarle dentro: se cierran las demás sesiones.
+    await this.sessions.revokeOthers(adminId, currentSessionId);
     this.logger.log(
       `admin.2fa.enabled adminId=${adminId} ip=${meta.ipAddress ?? '-'} ua=${meta.userAgent ?? '-'}`,
     );
@@ -268,6 +274,7 @@ export class SuperAdminTwoFactorService {
 
   async regenerateRecoveryCodes(
     adminId: string,
+    password: string,
     meta: { ipAddress?: string | undefined; userAgent?: string | undefined },
   ): Promise<SuperAdminRecoveryCodesResponse> {
     const record = await this.admin.superAdmin.findUniqueOrThrow({ where: { id: adminId } });
@@ -275,6 +282,13 @@ export class SuperAdminTwoFactorService {
       throw new BadRequestException({
         code: 'not_enabled',
         message: '2FA no esta activado',
+      });
+    }
+    // Con una sesión ajena abierta no se pueden sacar códigos nuevos.
+    if (!(await argonVerify(record.passwordHash, password))) {
+      throw new ForbiddenException({
+        code: 'wrong_password',
+        message: 'Contraseña incorrecta',
       });
     }
     const recoveryCodes = await this.issueRecoveryCodes(adminId);
@@ -341,6 +355,11 @@ export class SuperAdminTwoFactorService {
         message: 'Cuenta desactivada',
       });
     }
+    await this.blocks.assertAllowed({
+      email: record.email,
+      ...meta,
+      error: new ForbiddenException({ code: 'invalid_code', message: 'Codigo invalido' }),
+    });
     if (!record.twoFactorEnabled || !record.twoFactorSecretEncrypted) {
       // El admin desactivo 2FA entre login y challenge: rechazamos limpio.
       throw new ForbiddenException({
@@ -421,6 +440,15 @@ export class SuperAdminTwoFactorService {
     await this.admin.superAdmin.update({
       where: { id: record.id },
       data: { lastLoginAt: new Date() },
+    });
+    // La entrada al panel, como la de quien no tiene 2FA: sin ella el filtro
+    // «Entrada al panel» salía vacío para estas cuentas.
+    await this.auditService.record({
+      superAdminId: record.id,
+      action: 'admin.login.success',
+      ipAddress: meta.ipAddress ?? null,
+      userAgent: meta.userAgent ?? null,
+      changes: { method: usedRecovery ? 'recovery_code' : 'totp' },
     });
 
     const expiresIn = this.config.get('SUPER_ADMIN_JWT_TTL_SECONDS', { infer: true });

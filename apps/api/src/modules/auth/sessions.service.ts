@@ -308,8 +308,23 @@ export class SessionsService {
     this.logger.warn(
       `Reuso de refresh detectado en sesion ${session.id} (user ${session.userId}); revocadas ${revokedCount.count} sesiones`,
     );
+    // El token ya está castigado: si vuelve a aparecer, es un 401 sin más (ni
+    // otro evento ni otro cierre de sesiones cada vez que lo repitan).
+    const owner = await this.prisma.withTenant(async (tx) => {
+      await tx.session.updateMany({
+        where: { id: session.id },
+        data: { revokedReason: 'refresh_reuse' },
+      });
+      // Con el email y el negocio: sin ellos no se sabe de quién es ni se avisa.
+      return tx.user.findUnique({
+        where: { id: session.userId },
+        select: { email: true, tenant: { select: { slug: true } } },
+      });
+    }, tenantId);
     await this.securityEvents.record({
       eventType: 'refresh_token_reuse',
+      emailAttempted: owner?.email ?? null,
+      tenantSlugAttempted: owner?.tenant.slug ?? null,
       ipAddress: args.ipAddress,
       userAgent: args.userAgent,
       reason,

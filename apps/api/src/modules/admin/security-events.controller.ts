@@ -13,12 +13,12 @@ import { Public } from '../../common/decorators/public.decorator';
 import {
   SecurityEventsService,
   type SecurityEventStatsResult,
+  type SecurityEventWithTenant,
 } from '../security-events/security-events.service';
 
 import { AdminGuard } from './admin.guard';
 
 import type { Env } from '../../config/env.schema';
-import type { SecurityEvent } from '@storageos/database';
 
 class ListSecurityEventsDto extends createZodDto(ListSecurityEventsSchema) {}
 
@@ -78,7 +78,7 @@ export class SecurityEventsController {
   }
 }
 
-function toSecurityEventDto(row: SecurityEvent): SecurityEventDto {
+function toSecurityEventDto(row: SecurityEventWithTenant): SecurityEventDto {
   return {
     id: row.id,
     occurredAt: row.occurredAt.toISOString(),
@@ -94,5 +94,7 @@ function toSecurityEventDto(row: SecurityEvent): SecurityEventDto {
       !Array.isArray(row.rawMetadata)
         ? (row.rawMetadata as Record<string, unknown>)
         : null,
+    tenantId: row.tenant?.id ?? null,
+    tenantName: row.tenant?.name ?? null,
   };
 }

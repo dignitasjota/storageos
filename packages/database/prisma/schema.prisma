@@ -6246,6 +6246,10 @@ enum SecurityEventType {
   admin_login_failed
   admin_two_factor_failed
   login_blocked
+  portal_login_failed
+  two_factor_failed
+  session_recovered
+  api_key_invalid
 
   @@map("security_event_type")
 }
@@ -6264,6 +6268,7 @@ model SecurityEvent {
   @@index([occurredAt(sort: Desc)])
   @@index([eventType, occurredAt(sort: Desc)])
   @@index([emailAttempted, occurredAt(sort: Desc)])
+  @@index([ipAddress, occurredAt(sort: Desc)])
   @@map("security_events")
 }
 

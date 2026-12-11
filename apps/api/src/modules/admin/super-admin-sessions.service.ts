@@ -57,6 +57,11 @@ export type SuperAdminRevocationReason =
  * normales que no son un robo: dos pestañas que refrescan a la vez (margen de
  * `SUPER_ADMIN_REFRESH_GRACE_MS`) y una respuesta que no llegó (la sesión que
  * salió de ese token sigue sin usarse). Igual que en `SessionsService`.
+ *
+ * La recuperación por respuesta perdida deja un evento que avisa, deja sin
+ * valor los access tokens emitidos y, si la sesión sustituida vuelve a
+ * aparecer, cuenta como reuso: aquí el access token dura horas y la sesión
+ * heredera casi siempre está sin usar, así que es el camino de una cookie robada.
  */
 @Injectable()
 export class SuperAdminSessionsService {
@@ -132,7 +137,12 @@ export class SuperAdminSessionsService {
 
     // Caducada o cerrada a mano sin haber rotado: no hay indicio de robo. Un
     // dispositivo cerrado desde otro intentará renovar y no debe cerrar el resto.
-    if (!isRotated && (isExpired || isRevoked)) {
+    // Tampoco se castiga dos veces el mismo token. La excepción es la sesión
+    // sustituida por «respuesta perdida»: si aparece, ese token sí llegó a
+    // alguien, así que hay dos con la misma sesión.
+    const alreadyPunished = session.revokedReason === 'refresh_reuse';
+    const replaced = session.revokedReason === 'lost_response';
+    if (alreadyPunished || (!isRotated && (isExpired || isRevoked) && !replaced)) {
       throw new UnauthorizedException({
         code: 'invalid_refresh',
         message: 'Refresh invalido',
@@ -165,13 +175,13 @@ export class SuperAdminSessionsService {
         data: { revokedAt: now, revokedReason: 'refresh_reuse' },
       });
       await this.invalidateAccessTokens(session.superAdminId);
-      const owner = await this.admin.superAdmin.findUnique({
-        where: { id: session.superAdminId },
-        select: { email: true },
+      await this.admin.superAdminSession.updateMany({
+        where: { id: session.id },
+        data: { revokedReason: 'refresh_reuse' },
       });
       await this.securityEvents.record({
         eventType: 'refresh_token_reuse',
-        emailAttempted: owner?.email ?? null,
+        emailAttempted: await this.emailOf(session.superAdminId),
         ipAddress: args.ipAddress ?? null,
         userAgent: args.userAgent ?? null,
         reason: 'super_admin',
@@ -189,9 +199,17 @@ export class SuperAdminSessionsService {
     const newHash = await argonHash(newSecret);
     const newExpiresAt = this.computeExpiresAt();
 
-    // Rotacion atomica via $transaction: marca la actual rotated + crea la
-    // nueva apuntando a ella con `replacedBySessionId`.
+    // Rotacion atomica: la sesion solo se marca rotada si SIGUE sin rotar ni
+    // cerrar en el momento de escribir. Entre la lectura y aqui van dos argon2:
+    // sin la condicion, dos renovaciones a la vez (varias pestañas restauradas)
+    // dejaban varias sesiones vivas, y una renovacion que coincidiera con
+    // «cerrar todas» sobrevivia.
     const newSession = await this.admin.$transaction(async (tx) => {
+      const claimed = await tx.superAdminSession.updateMany({
+        where: { id: session.id, rotatedAt: null, revokedAt: null },
+        data: { rotatedAt: now },
+      });
+      if (claimed.count === 0) return null;
       const created = await tx.superAdminSession.create({
         data: {
           superAdminId: session.superAdminId,
@@ -204,13 +222,13 @@ export class SuperAdminSessionsService {
       });
       await tx.superAdminSession.update({
         where: { id: session.id },
-        data: {
-          rotatedAt: now,
-          replacedBySessionId: created.id,
-        },
+        data: { replacedBySessionId: created.id },
       });
       return created;
     });
+
+    // Otra petición se ha adelantado: se vuelve a leer, ya como rotada o cerrada.
+    if (!newSession) return this.rotateSession(args);
 
     return {
       session: newSession,
@@ -260,11 +278,22 @@ export class SuperAdminSessionsService {
     session: SuperAdminSession,
     args: RotateSuperAdminSessionArgs,
   ): Promise<RotateSuperAdminSessionResult | null> {
-    const siblings = await this.admin.superAdminSession.count({
-      where: { rotatedFromId: session.id },
+    const secret = randomBytes(32).toString('base64url');
+    const refreshTokenHash = await argonHash(secret);
+    // Contar y crear van juntos y en fila: sin el candado, diez peticiones a la
+    // vez contaban lo mismo y todas pasaban el tope.
+    const sibling = await this.admin.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${session.id}))`;
+      const siblings = await tx.superAdminSession.count({ where: { rotatedFromId: session.id } });
+      if (siblings >= 1 + SUPER_ADMIN_REFRESH_GRACE_MAX_FORKS) return null;
+      return tx.superAdminSession.create({ data: this.heirData(session, args, refreshTokenHash) });
     });
-    if (siblings >= 1 + SUPER_ADMIN_REFRESH_GRACE_MAX_FORKS) return null;
-    return this.createHeir(session, args);
+    if (!sibling) return null;
+    return {
+      session: sibling,
+      refreshToken: this.formatRefreshToken(sibling.id, secret),
+      superAdminId: session.superAdminId,
+    };
   }
 
   /**
@@ -292,7 +321,26 @@ export class SuperAdminSessionsService {
       data: { revokedAt: new Date(), revokedReason: 'lost_response' },
     });
     if (claimed.count !== live.length) return null;
-    return this.createHeir(session, args);
+    const heir = await this.createHeir(session, args);
+    // Si quien tenía la sesión sustituida no era quien pide esta, su access
+    // token no puede seguir valiendo horas.
+    await this.invalidateAccessTokens(session.superAdminId);
+    await this.securityEvents.record({
+      eventType: 'session_recovered',
+      emailAttempted: await this.emailOf(session.superAdminId),
+      ipAddress: args.ipAddress ?? null,
+      userAgent: args.userAgent ?? null,
+      reason: 'lost_response',
+    });
+    return heir;
+  }
+
+  private async emailOf(superAdminId: string): Promise<string | null> {
+    const owner = await this.admin.superAdmin.findUnique({
+      where: { id: superAdminId },
+      select: { email: true },
+    });
+    return owner?.email ?? null;
   }
 
   private async createHeir(
@@ -301,19 +349,27 @@ export class SuperAdminSessionsService {
   ): Promise<RotateSuperAdminSessionResult> {
     const secret = randomBytes(32).toString('base64url');
     const heir = await this.admin.superAdminSession.create({
-      data: {
-        superAdminId: session.superAdminId,
-        refreshTokenHash: await argonHash(secret),
-        userAgent: args.userAgent ?? null,
-        ipAddress: args.ipAddress ?? null,
-        expiresAt: this.computeExpiresAt(),
-        rotatedFromId: session.id,
-      },
+      data: this.heirData(session, args, await argonHash(secret)),
     });
     return {
       session: heir,
       refreshToken: this.formatRefreshToken(heir.id, secret),
       superAdminId: session.superAdminId,
+    };
+  }
+
+  private heirData(
+    session: SuperAdminSession,
+    args: RotateSuperAdminSessionArgs,
+    refreshTokenHash: string,
+  ) {
+    return {
+      superAdminId: session.superAdminId,
+      refreshTokenHash,
+      userAgent: args.userAgent ?? null,
+      ipAddress: args.ipAddress ?? null,
+      expiresAt: this.computeExpiresAt(),
+      rotatedFromId: session.id,
     };
   }
 
@@ -328,12 +384,41 @@ export class SuperAdminSessionsService {
     });
   }
 
+  /**
+   * Cierra todas menos la de este navegador y devuelve cuántas estaban abiertas.
+   * Si había alguna, sus access tokens dejan de valer (este navegador saca uno
+   * nuevo solo con su cookie).
+   */
+  async revokeOthers(superAdminId: string, keepSessionId: string | null): Promise<number> {
+    const others = {
+      superAdminId,
+      revokedAt: null,
+      ...(keepSessionId ? { id: { not: keepSessionId } } : {}),
+    };
+    const open = await this.admin.superAdminSession.count({
+      where: { ...others, rotatedAt: null, expiresAt: { gt: new Date() } },
+    });
+    await this.admin.superAdminSession.updateMany({
+      where: others,
+      data: { revokedAt: new Date(), revokedReason: 'logout_all' },
+    });
+    if (open === 0) return 0;
+    await this.invalidateAccessTokens(superAdminId);
+    await this.admin.impersonationLog.updateMany({
+      where: { superAdminId, revokedAt: null, expiresAt: { gt: new Date() } },
+      data: { revokedAt: new Date() },
+    });
+    return open;
+  }
+
+  /** Solo cierra la sesión si es de ese super admin. */
   async revokeSession(args: {
     sessionId: string;
+    superAdminId: string;
     reason?: SuperAdminRevocationReason;
   }): Promise<void> {
     await this.admin.superAdminSession.updateMany({
-      where: { id: args.sessionId, revokedAt: null },
+      where: { id: args.sessionId, superAdminId: args.superAdminId, revokedAt: null },
       data: {
         revokedAt: new Date(),
         revokedReason: args.reason ?? 'logout',

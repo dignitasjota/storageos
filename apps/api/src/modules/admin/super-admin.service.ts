@@ -107,7 +107,16 @@ export class SuperAdminService {
     input: SuperAdminLoginInput,
     meta: SuperAdminLoginMeta = {},
   ): Promise<SuperAdminLoginResult> {
-    await this.blocks.assertAllowed({ email: input.email, ...meta });
+    // El mismo cuerpo y el mismo coste que una contraseña mala.
+    await this.blocks.assertAllowed({
+      email: input.email,
+      ...meta,
+      password: input.password,
+      error: new UnauthorizedException({
+        code: 'invalid_credentials',
+        message: 'Credenciales invalidas',
+      }),
+    });
     const record = await this.admin.superAdmin.findUnique({ where: { email: input.email } });
     if (!record) {
       // No autenticado: superAdminId queda null pero registramos el intento
@@ -231,6 +240,11 @@ export class SuperAdminService {
     refreshToken: string;
     refreshTtlSeconds: number;
   }> {
+    const blocked = new UnauthorizedException({
+      code: 'invalid_refresh',
+      message: 'Refresh invalido',
+    });
+    await this.blocks.assertAllowed({ ...meta, error: blocked });
     const result = await this.sessions.rotateSession({
       refreshToken,
       ...(meta.userAgent !== undefined ? { userAgent: meta.userAgent } : {}),
@@ -240,7 +254,11 @@ export class SuperAdminService {
       where: { id: result.superAdminId },
     });
     if (!record || !record.isActive) {
-      await this.sessions.revokeSession({ sessionId: result.session.id, reason: 'logout' });
+      await this.sessions.revokeSession({
+        sessionId: result.session.id,
+        superAdminId: result.superAdminId,
+        reason: 'logout',
+      });
       throw new UnauthorizedException({
         code: 'account_disabled',
         message: 'Cuenta no disponible',
@@ -342,6 +360,7 @@ export class SuperAdminService {
 
   /** Nunca dice si el email existe: la respuesta es la misma en todos los casos. */
   async requestPasswordReset(email: string, meta: SuperAdminLoginMeta = {}): Promise<void> {
+    if (await this.blocks.isBlocked({ email, ...meta })) return;
     const record = await this.admin.superAdmin.findUnique({ where: { email } });
     if (!record || !record.isActive) return;
     const url = await this.issuePasswordLink(record.id, PASSWORD_RESET_TTL_MS);
@@ -378,6 +397,7 @@ export class SuperAdminService {
       code: 'invalid_token',
       message: 'El enlace no es válido o ha caducado',
     });
+    await this.blocks.assertAllowed({ ...meta, error: invalid });
     const [adminId, secret] = input.token.split('.');
     if (!adminId || !secret || !/^[0-9a-f-]{36}$/i.test(adminId)) throw invalid;
     const record = await this.admin.superAdmin.findUnique({ where: { id: adminId } });
@@ -502,6 +522,8 @@ export class SuperAdminService {
     });
     if (!args.isActive) {
       await this.admin.superAdminSession.deleteMany({ where: { superAdminId: args.targetId } });
+      // Si se reactiva antes de que caduquen, sus access tokens no reviven.
+      await this.sessions.invalidateAccessTokens(args.targetId);
       // Sus sesiones de soporte abiertas tampoco siguen vivas.
       await this.admin.impersonationLog.updateMany({
         where: { superAdminId: args.targetId, revokedAt: null, expiresAt: { gt: new Date() } },

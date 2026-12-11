@@ -21,6 +21,10 @@ export const ThrottleLogin = () =>
 export const ThrottleChat = () =>
   applyDecorators(Throttle({ default: { limit: 20, ttl: MINUTE } }));
 
+/** Abrir una página desde un enlace con token (se recarga al volver a ella). */
+export const ThrottleLinkView = () =>
+  applyDecorators(Throttle({ default: { limit: 20, ttl: MINUTE } }));
+
 export const ThrottleRegister = () =>
   applyDecorators(Throttle({ default: { limit: 3, ttl: HOUR } }));
 

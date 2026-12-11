@@ -198,15 +198,18 @@ async function main(): Promise<void> {
     }
     console.info(`[bootstrap] serie por defecto creada en ${withoutSeries.length} tenants`);
 
-    const email = process.env.BOOTSTRAP_SUPERADMIN_EMAIL?.trim();
+    // En minúsculas, como llega en el login: con mayúsculas no podría entrar.
+    const email = process.env.BOOTSTRAP_SUPERADMIN_EMAIL?.trim().toLowerCase();
     const password = process.env.BOOTSTRAP_SUPERADMIN_PASSWORD;
     if (email && password) {
       // @node-rs/argon2 usa Argon2id por defecto (igual que AuthService).
       const passwordHash = await argonHash(password);
       await prisma.superAdmin.upsert({
         where: { email },
-        // No reseteamos la password si ya existe (puede haberla cambiado).
-        update: { role: 'superadmin', isActive: true },
+        // Si ya existe no se toca nada: ni la contraseña (puede haberla
+        // cambiado), ni el rol, ni si está activa. Antes cada despliegue
+        // reactivaba una cuenta que se hubiera desactivado a propósito.
+        update: {},
         create: {
           email,
           passwordHash,

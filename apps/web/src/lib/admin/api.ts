@@ -48,14 +48,16 @@ async function performAdminRefresh(): Promise<string | null> {
         credentials: 'include',
       });
       if (!res.ok) {
-        useAdminAuthStore.getState().clear();
+        // Solo un «no» del servidor cierra la sesión: con el límite de
+        // peticiones (429) o el API caído, la cookie sigue valiendo.
+        if (res.status === 401 || res.status === 403) useAdminAuthStore.getState().clear();
         return null;
       }
       const data = (await res.json()) as SuperAdminRefreshResponse;
       useAdminAuthStore.getState().setAccessToken(data.accessToken);
       return data.accessToken;
     } catch {
-      useAdminAuthStore.getState().clear();
+      // Sin red: se conserva la sesión y la siguiente petición reintenta.
       return null;
     } finally {
       refreshInFlight = null;

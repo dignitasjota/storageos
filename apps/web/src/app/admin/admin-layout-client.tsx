@@ -286,9 +286,9 @@ function AdminGuard({ children }: { children: ReactNode }) {
             credentials: 'include',
           });
           if (cancelled) return;
-          // Sin sesión (401/403) → login; un 5xx (API caída) no es motivo
-          // para echar al admin: se ofrece reintentar.
-          if (res.status >= 500) {
+          // Sin sesión (401/403) → login; un 5xx (API caída) o el límite de
+          // peticiones no son motivo para echar al admin: se ofrece reintentar.
+          if (res.status >= 500 || res.status === 429) {
             setFailed(true);
             return;
           }
