@@ -80,6 +80,7 @@ describe('Avisos al administrador: utilidades', () => {
       queue as never,
       { queues: [], memory: jest.fn() } as never,
       { ping: jest.fn().mockResolvedValue(undefined) } as never,
+      { state: jest.fn().mockResolvedValue({ active: false, until: null }) } as never,
     );
 
     const { problems } = await watch.check();

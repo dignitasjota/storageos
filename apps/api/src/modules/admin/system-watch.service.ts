@@ -1,5 +1,6 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
+import { adminCronLabel } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
 import { escapeHtml } from '../../common/tenant-email-layout';
@@ -18,6 +19,7 @@ import { claimAlert } from './alert-state';
 import { ChatAlertsService } from './chat-alerts.service';
 import { PlatformAlertsService } from './platform-alerts.service';
 import { QueueInspectorService, REDIS_WARN_PCT } from './queue-inspector.service';
+import { SystemMaintenanceService } from './system-maintenance.service';
 import { queueProblems, type SystemProblem } from './system-watch-queues';
 
 /** A partir de cuánto retraso una tarea merece un aviso. */
@@ -35,6 +37,10 @@ const REDIS_TIMEOUT_MS = 5_000;
 /** Arranques del worker en este plazo que indican que se reinicia en bucle. */
 const BOOT_WINDOW_MS = 15 * 60_000;
 const BOOT_LIMIT = 4;
+/** Con Redis así de lleno, el worker no puede ni escribir su señal de vida. */
+const REDIS_FULL_PCT = 95;
+/** La primera pasada tras un mantenimiento lo dice en el título. */
+const AFTER_MAINTENANCE_MS = 15 * 60_000;
 
 /** Tareas que ya avisan por su cuenta cuando fallan: aquí no se repite. */
 const OWN_FAILURE_NOTICE = new Set(['webhooks.deliveries.cleanup']);
@@ -45,6 +51,9 @@ const NEEDS_REDIS = /^system:(worker$|worker-restarts$|redis-memory$|queue-)/;
 const SINGLE_RESOLVE = /^system:(worker$|worker-restarts$|redis$|redis-memory$|minio$|queue-)/;
 
 /**
+ * En modo mantenimiento no avisa, ni abre ni cierra problemas: lo que siga mal
+ * al terminar se avisa entonces.
+ *
  * Avisa por los canales del super admin si el worker no late, Redis no responde
  * o está casi lleno, MinIO no contesta, una cola se queda atrás o una tarea
  * falla, se atrasa o se pierde. Corre en el API y no depende del worker para
@@ -65,9 +74,15 @@ export class SystemWatchService {
     @InjectQueue(QUEUE_BILLING) private readonly queue: Queue,
     private readonly inspector: QueueInspectorService,
     private readonly files: FilesService,
+    private readonly maintenance: SystemMaintenanceService,
   ) {}
 
   async check(now = new Date()): Promise<{ problems: string[] }> {
+    const maintenance = await this.maintenance.state(now);
+    if (maintenance.active) return { problems: [] };
+    const justEnded =
+      maintenance.until !== null &&
+      now.getTime() - Date.parse(maintenance.until) < AFTER_MAINTENANCE_MS;
     /** Todo lo que está mal ahora, se avise o no en esta pasada. */
     const present: SystemProblem[] = [];
     /** Siguen abiertos aunque ahora no se anuncien. */
@@ -100,8 +115,8 @@ export class SystemWatchService {
         } else {
           crons.push({
             id: cron.name,
-            title: `La tarea ${cron.name} está atrasada`,
-            message: `La tarea ${cron.name} lleva más de una hora atrasada.`,
+            title: `La tarea «${adminCronLabel(cron.name)}» está atrasada`,
+            message: `La tarea «${adminCronLabel(cron.name)}» lleva más de una hora atrasada.`,
           });
         }
       }
@@ -113,16 +128,17 @@ export class SystemWatchService {
       ) {
         crons.push({
           id: `failed:${cron.name}`,
-          title: `La tarea ${cron.name} está fallando`,
-          message: `La tarea ${cron.name} ha terminado con error${cron.consecutiveFailures > 1 ? ` ${cron.consecutiveFailures} veces seguidas` : ''}: ${(cron.lastError ?? 'sin detalle').slice(0, 160)}`,
+          title: `La tarea «${adminCronLabel(cron.name)}» está fallando`,
+          message: `La tarea «${adminCronLabel(cron.name)}» ha terminado con error${cron.consecutiveFailures > 1 ? ` ${cron.consecutiveFailures} veces seguidas` : ''}: ${(cron.lastError ?? 'sin detalle').slice(0, 160)}`,
           repeatMinutes: FAILED_CRON_REPEAT_MINUTES,
         });
       }
       if (cron.missedAt) {
         crons.push({
           id: `missed:${cron.name}`,
-          title: `La tarea ${cron.name} no llegó a ejecutarse`,
-          message: `La tarea ${cron.name} tocaba el ${spanishTime(cron.missedAt)} y no se ejecutó porque el proceso estaba parado.`,
+          missedTask: `«${adminCronLabel(cron.name)}» (${spanishTime(cron.missedAt)})`,
+          title: `La tarea «${adminCronLabel(cron.name)}» no llegó a ejecutarse`,
+          message: `La tarea «${adminCronLabel(cron.name)}» tocaba el ${spanishTime(cron.missedAt)} y no se ejecutó porque el proceso estaba parado.`,
           repeatMinutes: MISSED_CRON_REPEAT_MINUTES,
         });
       }
@@ -137,14 +153,25 @@ export class SystemWatchService {
       });
     }
     present.push(...crons);
-    if (!redisDown) present.push(...(await this.redisProblems(workerDown, now)));
+    if (!redisDown) {
+      const found = await this.redisProblems(workerDown, now);
+      // Con Redis lleno, el worker «caído» es consecuencia: un solo aviso.
+      const full = found.find((p) => p.id === 'redis-memory' && p.redisFull);
+      const worker = present.findIndex((p) => p.id === 'worker');
+      if (full && worker >= 0) {
+        present.splice(worker, 1);
+        kept.push('system:worker');
+        full.message += ' El worker no puede escribir su señal de vida por eso.';
+      }
+      present.push(...found);
+    }
     const minio = await this.minioProblem();
     if (minio) present.push(minio);
 
     // Es crítico: aunque se hayan quitado los recordatorios, se repite.
     const { reminderHours } = await loadDeliveryPrefs(this.admin);
     const repeat = reminderMinutes(reminderHours, REPEAT_HOURS) || REPEAT_HOURS * 60;
-    const problems: string[] = [];
+    const claimed: SystemProblem[] = [];
     for (const p of present) {
       await openIncident(this.admin, {
         key: `system:${p.id}`,
@@ -152,10 +179,16 @@ export class SystemWatchService {
         title: p.title,
       });
       if (await claimAlert(this.admin, 'system', p.id, p.repeatMinutes ?? repeat)) {
-        problems.push(p.message);
+        claimed.push(p);
       }
     }
-    if (problems.length > 0) await this.notify(problems);
+    const problems = oneLinePerCause(claimed);
+    if (problems.length > 0) {
+      await this.notify(
+        problems,
+        justEnded ? 'Tras el mantenimiento, hay que revisar el sistema' : undefined,
+      );
+    }
     await this.closeRecovered([...present.map((p) => `system:${p.id}`), ...kept], {
       redisDown,
       workerDown,
@@ -178,6 +211,7 @@ export class SystemWatchService {
       if (memory && memory.pct >= REDIS_WARN_PCT) {
         found.push({
           id: 'redis-memory',
+          redisFull: memory.pct >= REDIS_FULL_PCT,
           title: 'Redis está casi lleno',
           message: `Redis está al ${memory.pct} % de su memoria. Si se llena, se paran todas las colas.`,
         });
@@ -196,6 +230,12 @@ export class SystemWatchService {
     });
     for (const queue of this.inspector.queues) {
       await safe(`la cola ${queue.name}`, async () => {
+        if (!workerDown) {
+          await this.inspector.addWaitingSample(queue.name, {
+            at: now.getTime(),
+            waiting: await queue.getWaitingCount(),
+          });
+        }
         found.push(
           ...(await queueProblems(this.inspector, queue, { workerDown, now: now.getTime() })),
         );
@@ -230,7 +270,9 @@ export class SystemWatchService {
       .map((g) => g.key)
       // Sin Redis (o sin worker) no se sabe si se han arreglado.
       .filter((key) => !(state.redisDown && NEEDS_REDIS.test(key)))
-      .filter((key) => !(state.workerDown && /^system:queue-(waiting|stuck|idle):/.test(key)));
+      .filter(
+        (key) => !(state.workerDown && /^system:queue-(waiting|growing|stuck|idle):/.test(key)),
+      );
     const alone = keys.filter((key) => SINGLE_RESOLVE.test(key));
     const together = keys.filter((key) => !SINGLE_RESOLVE.test(key));
     for (const key of alone) await this.resolved.resolve(key, '/admin/queues', state.now);
@@ -255,8 +297,7 @@ export class SystemWatchService {
     );
   }
 
-  private async notify(problems: string[]): Promise<void> {
-    const title = 'Hay que revisar el sistema';
+  private async notify(problems: string[], title = 'Hay que revisar el sistema'): Promise<void> {
     const body = problems.join('\n');
     await this.admin.superAdminNotification.create({
       data: { type: 'system.attention', title, body, link: '/admin/queues' },
@@ -282,6 +323,18 @@ export class SystemWatchService {
         this.logger.warn(`Aviso del sistema por correo: ${(err as Error).message}`);
       });
   }
+}
+
+/** Las ejecuciones perdidas tienen una sola causa (el proceso parado): una frase. */
+function oneLinePerCause(problems: SystemProblem[]): string[] {
+  const missed = problems.filter((p) => p.missedTask);
+  if (missed.length < 2) return problems.map((p) => p.message);
+  return [
+    ...problems.filter((p) => !p.missedTask).map((p) => p.message),
+    `${missed.length} tareas no llegaron a ejecutarse porque el proceso estaba parado: ${missed
+      .map((p) => p.missedTask)
+      .join(', ')}.`,
+  ];
 }
 
 /** «11/12, 09:00» en hora de España. */

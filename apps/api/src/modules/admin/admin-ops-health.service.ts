@@ -19,6 +19,7 @@ import type {
   AdminBillingHealthDto,
   AdminBillingIssueInvoiceDto,
   AdminCertificateExpiringDto,
+  AdminCronRunDto,
   AdminCronStatusDto,
   AdminOwnerCertificateDto,
   AdminTenantBillingHealthDto,
@@ -103,6 +104,7 @@ export class AdminOpsHealthService {
         lastDurationMs: r.lastDurationMs,
         consecutiveFailures: r.consecutiveFailures,
         missedAt: r.missedAt?.toISOString() ?? null,
+        history: Array.isArray(r.history) ? (r.history as unknown as AdminCronRunDto[]) : [],
         status: failed
           ? 'failed'
           : overdue

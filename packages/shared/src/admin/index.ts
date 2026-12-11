@@ -24,6 +24,7 @@ export * from './success-stories';
 export * from './success-story-metrics';
 export * from './support';
 export * from './today';
+export * from './cron-catalog';
 export * from './system-queues';
 export * from './alert-center';
 export * from './metrics-insights';

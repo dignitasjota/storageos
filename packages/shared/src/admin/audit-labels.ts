@@ -617,6 +617,8 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.queue.paused': { label: 'Cola pausada', tone: 'destructive' },
     'admin.queue.resumed': { label: 'Cola reanudada' },
     'admin.cron.removed': { label: 'Tarea retirada de la lista' },
+    'admin.system.maintenance_started': { label: 'Modo mantenimiento activado' },
+    'admin.system.maintenance_ended': { label: 'Modo mantenimiento terminado' },
     'admin.cron.acknowledged': { label: 'Fallo de una tarea dado por visto' },
     'admin.queue.failed_viewed': { label: 'Trabajos fallidos consultados' },
     'admin.queue.job_data_viewed': { label: 'Datos de un trabajo vistos sin tapar' },

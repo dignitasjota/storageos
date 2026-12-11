@@ -55,6 +55,7 @@ export class AdminSystemController {
         return {
           detail: `Memoria: ${mb(memory.usedBytes)} de ${mb(memory.maxBytes)} MB (${memory.pct} %)`,
           warning: memory.pct >= REDIS_WARN_PCT,
+          usagePct: memory.pct,
         };
       }),
       this.check('minio', 'Almacenamiento (MinIO)', detailed, async () => {
@@ -72,12 +73,24 @@ export class AdminSystemController {
     key: string,
     label: string,
     detailed: boolean,
-    fn: () => Promise<{ detail?: string; warning?: boolean }>,
+    fn: () => Promise<{ detail?: string; warning?: boolean; usagePct?: number }>,
   ): Promise<AdminSystemServiceDto> {
     const start = Date.now();
     try {
-      const { detail = null, warning = false } = await withTimeout(fn(), CHECK_TIMEOUT_MS);
-      return { key, label, status: 'up', detail, warning, latencyMs: Date.now() - start };
+      const {
+        detail = null,
+        warning = false,
+        usagePct = null,
+      } = await withTimeout(fn(), CHECK_TIMEOUT_MS);
+      return {
+        key,
+        label,
+        status: 'up',
+        detail,
+        warning,
+        usagePct,
+        latencyMs: Date.now() - start,
+      };
     } catch (err) {
       return {
         key,

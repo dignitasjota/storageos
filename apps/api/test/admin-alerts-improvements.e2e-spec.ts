@@ -423,14 +423,18 @@ describe('Alertas al admin: mejoras (e2e)', () => {
     const watch = app.get(SystemWatchService);
     const since = new Date();
     await client.del(WORKERS_HEARTBEAT_KEY);
-    expect((await watch.check()).problems).toContain('El worker no da señales de vida.');
+    expect(
+      (await watch.check()).problems.some((p) => p.startsWith('El worker no da señales de vida.')),
+    ).toBe(true);
     await client.set(WORKERS_HEARTBEAT_KEY, new Date().toISOString(), 'EX', 60);
     await watch.check();
     const resolved = await notices('alerts.resolved', since);
     expect(resolved.map((n) => n.title)).toContain('Resuelto: El worker no da señales de vida');
     // Si vuelve a caerse, avisa sin esperar las 6 horas.
     await client.del(WORKERS_HEARTBEAT_KEY);
-    expect((await watch.check()).problems).toContain('El worker no da señales de vida.');
+    expect(
+      (await watch.check()).problems.some((p) => p.startsWith('El worker no da señales de vida.')),
+    ).toBe(true);
   });
 
   it('el aviso diario marca lo nuevo y la deuda; el semanal compara con la semana anterior', async () => {
