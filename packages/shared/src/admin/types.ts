@@ -820,6 +820,8 @@ export interface AdminSystemServiceDto {
   warning?: boolean;
   /** Último latido del worker. */
   heartbeatAt?: string | null;
+  /** Memoria usada, en % del máximo (solo Redis con tope). */
+  usagePct?: number | null;
 }
 
 export interface AdminSystemHealthDto {
@@ -2281,6 +2283,19 @@ export interface AdminCronStatusDto {
   /** Tocaba a esa hora y el proceso estaba parado. */
   missedAt: string | null;
   status: AdminCronState;
+  /** Las últimas ejecuciones, de la más nueva a la más antigua. */
+  history: AdminCronRunDto[];
+}
+
+/** Cuántas ejecuciones se recuerdan de cada tarea. */
+export const CRON_HISTORY_SIZE = 15;
+
+export interface AdminCronRunDto {
+  at: string;
+  /** `missed`: tocaba con el proceso parado. */
+  status: 'ok' | 'error' | 'missed';
+  durationMs: number | null;
+  error: string | null;
 }
 
 export type AdminCronState = 'ok' | 'running' | 'failed' | 'missed' | 'overdue';

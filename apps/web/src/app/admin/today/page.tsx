@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  adminCronLabel,
   adminTodaySectionLabel,
   adminTodayUrgentCounts,
   emailHealthAlertText,
@@ -993,9 +994,9 @@ export default function AdminTodayPage() {
                   <Row
                     key={c.name}
                     urgent
-                    title={<span className="font-mono text-xs">{c.name}</span>}
-                    detail={`${c.process} · tocaba ${c.nextRunAt ? fmtDateTime(c.nextRunAt) : '—'}`}
-                    snooze={{ kind: 'cron', ref: c.name, label: c.name }}
+                    title={adminCronLabel(c.name)}
+                    detail={`${c.process === 'worker' ? 'Worker' : 'API'} · tocaba ${c.nextRunAt ? fmtDateTime(c.nextRunAt) : '—'}`}
+                    snooze={{ kind: 'cron', ref: c.name, label: adminCronLabel(c.name) }}
                   />
                 ))}
               </SimpleCard>

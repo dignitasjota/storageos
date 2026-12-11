@@ -1,5 +1,6 @@
 import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
+import { CRON_HISTORY_SIZE, type AdminCronRunDto } from '@storageos/shared';
 
 import {
   captureCronErrors,
@@ -84,6 +85,15 @@ export class CronMonitorService implements OnApplicationBootstrap {
     }
     await started;
     const finishedAt = new Date();
+    // Una vuelta que no ha hecho nada (la hizo otra réplica) no entra en el historial.
+    if (!store.skipped || store.errors.length > 0) {
+      await this.remember(name, {
+        at: startedAt.toISOString(),
+        status: store.errors.length > 0 ? 'error' : 'ok',
+        durationMs: Math.min(finishedAt.getTime() - startedAt.getTime(), 2_000_000_000),
+        error: store.errors[0]?.slice(0, 200) ?? null,
+      });
+    }
     const timing = {
       lastFinishedAt: finishedAt,
       lastDurationMs: Math.min(finishedAt.getTime() - startedAt.getTime(), 2_000_000_000),
@@ -119,6 +129,14 @@ export class CronMonitorService implements OnApplicationBootstrap {
         expected.getTime() < Date.now() - MISSED_GRACE_MS &&
         (!previous?.lastRunAt || previous.lastRunAt.getTime() < expected.getTime() - 1000);
       await this.save(name, job, missed ? { missedAt: expected } : {});
+      if (missed) {
+        await this.remember(name, {
+          at: expected.toISOString(),
+          status: 'missed',
+          durationMs: null,
+          error: null,
+        });
+      }
       await this.admin.$executeRaw`
         UPDATE cron_heartbeats
            SET processes = array_append(array_remove(processes, ${PROCESS_NAME}), ${PROCESS_NAME})
@@ -150,6 +168,20 @@ export class CronMonitorService implements OnApplicationBootstrap {
          WHERE NOT (name = ANY(${names})) AND ${PROCESS_NAME} = ANY(processes)`;
     } catch (err) {
       this.warn('las tareas retiradas', err);
+    }
+  }
+
+  /** Añade una ejecución al historial corto (se quedan las últimas). */
+  private async remember(name: string, run: AdminCronRunDto): Promise<void> {
+    try {
+      const entry = JSON.stringify([run]);
+      const last = `$[0 to ${CRON_HISTORY_SIZE - 1}]`;
+      await this.admin.$executeRaw`
+        UPDATE cron_heartbeats
+           SET history = jsonb_path_query_array(${entry}::jsonb || history, ${last}::jsonpath)
+         WHERE name = ${name}`;
+    } catch (err) {
+      this.warn(name, err);
     }
   }
 

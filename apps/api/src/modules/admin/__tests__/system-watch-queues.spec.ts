@@ -1,4 +1,4 @@
-import { queueProblems } from '../system-watch-queues';
+import { isQueueGrowing, queueProblems } from '../system-watch-queues';
 
 const NOW = Date.UTC(2026, 11, 11, 12);
 const MINUTE = 60_000;
@@ -16,8 +16,15 @@ function queue(overrides: Record<string, unknown> = {}) {
   } as never;
 }
 
+/** Muestras de la más nueva a la más antigua, una cada diez minutos. */
+const samples = (...waiting: number[]) =>
+  waiting.map((n, i) => ({ at: NOW - i * 10 * MINUTE, waiting: n }));
+
+const inspector = (waiting: ReturnType<typeof samples> = []) =>
+  ({ waitingSamples: async () => waiting }) as never;
+
 const check = async (q: never, workerDown = false) =>
-  (await queueProblems({} as never, q, { workerDown, now: NOW })).map((p) => p.id);
+  (await queueProblems(inspector(), q, { workerDown, now: NOW })).map((p) => p.id);
 
 describe('Vigilancia de las colas', () => {
   it('una cola al día no da nada', async () => {
@@ -48,5 +55,15 @@ describe('Vigilancia de las colas', () => {
       getWorkersCount: async () => 0,
     });
     expect(await check(q, true)).toEqual(['queue-failures:payments']);
+  });
+
+  it('una cola crece si sube en cuatro muestras seguidas y ya hay bastante esperando', () => {
+    expect(isQueueGrowing(samples(400, 300, 200, 120), NOW)).toBe(true);
+    // Con un bajón por medio, con poco esperando o con pocas muestras, no.
+    expect(isQueueGrowing(samples(400, 300, 350, 120), NOW)).toBe(false);
+    expect(isQueueGrowing(samples(40, 30, 20, 10), NOW)).toBe(false);
+    expect(isQueueGrowing(samples(400, 300, 200), NOW)).toBe(false);
+    // Muestras viejas no dicen nada de ahora.
+    expect(isQueueGrowing(samples(400, 300, 200, 120), NOW + 60 * MINUTE)).toBe(false);
   });
 });

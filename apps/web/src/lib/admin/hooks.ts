@@ -87,6 +87,8 @@ import type {
   AdminTenantConfigDto,
   AdminBillingHealthDto,
   AdminCronStatusDto,
+  AdminMaintenanceDto,
+  StartMaintenanceInput,
   AccountantExportDto,
   RectifyPlatformInvoiceInput,
   HoldedSeriesListDto,
@@ -3558,6 +3560,36 @@ export function useRemoveAdminCron() {
     mutationFn: (name: string) =>
       adminApiFetch(`/admin/crons/${encodeURIComponent(name)}`, { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'crons'] }),
+  });
+}
+
+export function useSystemMaintenance() {
+  return useQuery({
+    queryKey: ['admin', 'system-maintenance'],
+    queryFn: () => adminApiFetch<AdminMaintenanceDto>('/admin/system-maintenance'),
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+  });
+}
+
+export function useStartMaintenance() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: StartMaintenanceInput) =>
+      adminApiFetch<AdminMaintenanceDto>('/admin/system-maintenance', {
+        method: 'POST',
+        json: body,
+      }),
+    onSuccess: (data) => qc.setQueryData(['admin', 'system-maintenance'], data),
+  });
+}
+
+export function useEndMaintenance() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      adminApiFetch<AdminMaintenanceDto>('/admin/system-maintenance', { method: 'DELETE' }),
+    onSuccess: (data) => qc.setQueryData(['admin', 'system-maintenance'], data),
   });
 }
 

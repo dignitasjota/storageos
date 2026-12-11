@@ -360,7 +360,10 @@ describe('Sistema y colas: arreglos de la revisión (e2e)', () => {
     const row = await db.cronHeartbeat.findUniqueOrThrow({ where: { name } });
     expect(row.missedAt?.getTime()).toBe(expected.getTime());
     const { problems } = await app.get(SystemWatchService).check();
-    expect(problems.some((p) => p.includes(name) && p.includes('no se ejecutó'))).toBe(true);
+    // Con otras perdidas a la vez, salen juntas en una sola frase.
+    expect(
+      problems.some((p) => p.includes(name) && /no se ejecutó|no llegaron a ejecutarse/.test(p)),
+    ).toBe(true);
   });
 
   it('con el worker caído hay un solo aviso, no uno por cada tarea suya', async () => {

@@ -191,6 +191,8 @@ import { SupportServiceStatusService } from './support-service-status.service';
 import { SupportTicketsAdminController } from './support-tickets-admin.controller';
 import { SupportTicketsTenantController } from './support-tickets-tenant.controller';
 import { SupportTicketsService } from './support-tickets.service';
+import { SystemMaintenanceController } from './system-maintenance.controller';
+import { SystemMaintenanceService } from './system-maintenance.service';
 import { SystemWatchCron } from './system-watch.cron';
 import { SystemWatchService } from './system-watch.service';
 import { TenantDataExportController } from './tenant-data-export.controller';
@@ -275,6 +277,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminTenantsController,
     AdminMetricsController,
     AdminQueuesController,
+    SystemMaintenanceController,
     AdminSystemController,
     SecurityEventsController,
     SecurityAlertsController,
@@ -369,6 +372,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     SecurityEventInsightsService,
     SecurityAlertsCron,
     QueueInspectorService,
+    SystemMaintenanceService,
     SystemWatchService,
     SystemWatchCron,
     EmailWatchService,

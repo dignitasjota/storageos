@@ -32,6 +32,7 @@ import { CurrentSuperAdmin } from './current-super-admin.decorator';
 import { maskJobData, maskReason } from './job-data-mask';
 import { QueueInspectorService } from './queue-inspector.service';
 import { RequireSuperadmin } from './require-superadmin.decorator';
+import { queueProblems } from './system-watch-queues';
 
 import type {
   AdminFailedJobsPageDto,
@@ -62,11 +63,14 @@ export class AdminQueuesController {
   @Get()
   async list(): Promise<AdminQueueStatusDto[]> {
     return this.orUnavailable(
-      Promise.all(this.inspector.queues.map((queue) => this.status(queue))),
+      (async () => {
+        const workerDown = await this.inspector.workerDown();
+        return Promise.all(this.inspector.queues.map((queue) => this.status(queue, workerDown)));
+      })(),
     );
   }
 
-  private async status(queue: Queue): Promise<AdminQueueStatusDto> {
+  private async status(queue: Queue, workerDown: boolean): Promise<AdminQueueStatusDto> {
     const [counts, failedJobs, paused] = await Promise.all([
       queue.getJobCounts(
         'waiting',
@@ -81,6 +85,10 @@ export class AdminQueuesController {
       queue.isPaused(),
     ]);
     const pause = paused ? await this.inspector.pauseInfo(queue.name) : null;
+    const problems = await queueProblems(this.inspector, queue, {
+      workerDown,
+      now: Date.now(),
+    }).catch(() => []);
     return {
       name: queue.name,
       label: adminQueueLabel(queue.name),
@@ -88,6 +96,7 @@ export class AdminQueuesController {
       pausedAt: pause?.at ?? null,
       pausedBy: pause?.by ?? null,
       keepsFailed: ADMIN_QUEUE_INFO[queue.name]?.keepsFailed ?? true,
+      issues: problems.map((p) => p.message),
       counts: {
         // Al pausar, lo que esperaba pasa a «paused»: sigue esperando.
         waiting: (counts.waiting ?? 0) + (counts.paused ?? 0) + (counts.prioritized ?? 0),

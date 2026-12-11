@@ -9228,8 +9228,21 @@ model CronHeartbeat {
   consecutiveFailures Int       @default(0) @map("consecutive_failures")
   /// Tocaba a esa hora y el proceso estaba parado.
   missedAt            DateTime? @map("missed_at") @db.Timestamptz(6)
+  /// Últimas ejecuciones, la más nueva primero.
+  history             Json      @default("[]")
 
   @@map("cron_heartbeats")
+}
+
+/// Modo mantenimiento (una sola fila): hasta `until` no salen avisos del sistema.
+model SystemMaintenance {
+  id        Int      @id @default(1) @db.SmallInt
+  startedAt DateTime @map("started_at") @db.Timestamptz(6)
+  until     DateTime @db.Timestamptz(6)
+  startedBy String?  @map("started_by")
+  note      String?
+
+  @@map("system_maintenance")
 }
 
 model CronRun {
