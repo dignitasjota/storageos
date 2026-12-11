@@ -819,6 +819,11 @@ export const UpdatePlatformSecuritySettingsSchema = z.object({
   adminTwoFactorGraceDays: z.number().int().min(0).max(30).optional(),
   /** Minutos antes de repetir una alerta del mismo email o IP. */
   alertCooldownMinutes: z.number().int().min(5).max(1440).optional(),
+  /** Bloquear solas, un rato, las IP que no paran de fallar. */
+  autoBlockEnabled: z.boolean().optional(),
+  /** Fallos en una hora desde la misma IP. */
+  autoBlockThreshold: z.number().int().min(10).max(1000).optional(),
+  autoBlockHours: z.number().int().min(1).max(720).optional(),
 });
 
 /** Regenerar los códigos de recuperación pide la contraseña. */

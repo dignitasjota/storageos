@@ -45,7 +45,7 @@ export function BlockDialog({ target, onClose }: { target: BlockTarget; onClose:
   const create = useCreateSecurityBlock();
   const confirm = useConfirm();
   const [duration, setDuration] = useState('24');
-  const [reason, setReason] = useState('');
+  const [reason, setReason] = useState('Intentos de entrar sospechosos');
 
   async function send(input: CreateSecurityBlockInput): Promise<void> {
     try {
@@ -85,7 +85,7 @@ export function BlockDialog({ target, onClose }: { target: BlockTarget; onClose:
       kind: target.kind,
       value: target.value,
       ...(duration === 'forever' ? {} : { expiresInHours: Number(duration) }),
-      ...(reason.trim() ? { reason: reason.trim() } : {}),
+      reason: reason.trim(),
     });
   }
 
@@ -117,9 +117,10 @@ export function BlockDialog({ target, onClose }: { target: BlockTarget; onClose:
             </Select>
           </div>
           <div className="space-y-1">
-            <Label htmlFor="block-reason">Motivo (opcional)</Label>
+            <Label htmlFor="block-reason">Motivo (queda en el historial)</Label>
             <Input
               id="block-reason"
+              required
               maxLength={300}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
@@ -129,7 +130,11 @@ export function BlockDialog({ target, onClose }: { target: BlockTarget; onClose:
             <Button type="button" variant="outline" onClick={onClose}>
               Cancelar
             </Button>
-            <Button type="submit" variant="destructive" disabled={create.isPending}>
+            <Button
+              type="submit"
+              variant="destructive"
+              disabled={create.isPending || !reason.trim()}
+            >
               Bloquear
             </Button>
           </DialogFooter>

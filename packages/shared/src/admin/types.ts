@@ -121,6 +121,8 @@ export interface SecurityBlockDto {
   expiresAt: string | null;
   createdByName: string | null;
   createdAt: string;
+  /** `auto`: lo ha puesto el bloqueo temporal automático. */
+  source: 'manual' | 'auto';
 }
 
 /** Un job fallido con sus datos, para la lista paginada de una cola. */
@@ -146,6 +148,9 @@ export interface PlatformSecuritySettingsDto {
   adminTwoFactorGraceDays: number;
   adminTwoFactorRequiredSince: string | null;
   alertCooldownMinutes: number;
+  autoBlockEnabled: boolean;
+  autoBlockThreshold: number;
+  autoBlockHours: number;
   /** Super admins activos sin 2FA (sin los comerciales exentos). */
   adminsWithoutTwoFactor: number;
   adminsWithoutTwoFactorList: Array<{ id: string; fullName: string; email: string }>;

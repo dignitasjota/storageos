@@ -99,6 +99,7 @@ function buildService(opts: { tx: TxMock; tenantFindUnique: jest.Mock }): {
     // Sus emails fuera de los eventos y bloqueos de seguridad.
     securityEvent: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     securityBlock: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    securityBlockHistory: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     // Correos del historial sin tenant que eran suyos: sin usuarios ni invitaciones.
     user: { findMany: jest.fn().mockResolvedValue([]) },
     invitation: { findMany: jest.fn().mockResolvedValue([]) },

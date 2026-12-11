@@ -1,9 +1,13 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Query, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import {
   ListSecurityEventsSchema,
-  type SecurityEventDto,
+  SecurityEventGroupDetailSchema,
+  SecurityEventGroupsSchema,
+  type SecurityEventDetailDto,
+  type SecurityEventGroupDetailDto,
+  type SecurityEventGroupsDto,
   type SecurityEventsListResponseDto,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
@@ -13,14 +17,17 @@ import { Public } from '../../common/decorators/public.decorator';
 import {
   SecurityEventsService,
   type SecurityEventStatsResult,
-  type SecurityEventWithTenant,
 } from '../security-events/security-events.service';
 
 import { AdminGuard } from './admin.guard';
+import { SecurityEventInsightsService } from './security-event-insights.service';
+import { toSecurityEventDto } from './security-event.mapper';
 
 import type { Env } from '../../config/env.schema';
 
 class ListSecurityEventsDto extends createZodDto(ListSecurityEventsSchema) {}
+class SecurityEventGroupsDtoIn extends createZodDto(SecurityEventGroupsSchema) {}
+class SecurityEventGroupDetailDtoIn extends createZodDto(SecurityEventGroupDetailSchema) {}
 
 const StatsQuerySchema = z.object({
   window: z.enum(['24h', '7d', '30d']).default('24h'),
@@ -42,7 +49,20 @@ export class SecurityEventsController {
   constructor(
     private readonly service: SecurityEventsService,
     private readonly config: ConfigService<Env, true>,
+    private readonly insights: SecurityEventInsightsService,
   ) {}
+
+  /** Una fila por IP o por email. */
+  @Get('groups')
+  groups(@Query() query: SecurityEventGroupsDtoIn): Promise<SecurityEventGroupsDto> {
+    return this.insights.groups(query);
+  }
+
+  /** Lo que hay detrás de una fila agrupada. */
+  @Get('groups/detail')
+  groupDetail(@Query() query: SecurityEventGroupDetailDtoIn): Promise<SecurityEventGroupDetailDto> {
+    return this.insights.groupDetail(query);
+  }
 
   @Get('stats')
   async stats(@Query() query: StatsQueryDto): Promise<SecurityEventStatsResult> {
@@ -76,25 +96,10 @@ export class SecurityEventsController {
       nextCursor: result.nextCursor,
     };
   }
-}
 
-function toSecurityEventDto(row: SecurityEventWithTenant): SecurityEventDto {
-  return {
-    id: row.id,
-    occurredAt: row.occurredAt.toISOString(),
-    eventType: row.eventType,
-    emailAttempted: row.emailAttempted,
-    tenantSlugAttempted: row.tenantSlugAttempted,
-    ipAddress: row.ipAddress,
-    userAgent: row.userAgent,
-    reason: row.reason,
-    rawMetadata:
-      row.rawMetadata !== null &&
-      typeof row.rawMetadata === 'object' &&
-      !Array.isArray(row.rawMetadata)
-        ? (row.rawMetadata as Record<string, unknown>)
-        : null,
-    tenantId: row.tenant?.id ?? null,
-    tenantName: row.tenant?.name ?? null,
-  };
+  // Al final: `:id` se tragaría `stats` y `groups`.
+  @Get(':id')
+  detail(@Param('id', new ParseUUIDPipe()) id: string): Promise<SecurityEventDetailDto> {
+    return this.insights.detail(id);
+  }
 }
