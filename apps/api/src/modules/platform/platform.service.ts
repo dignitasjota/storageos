@@ -451,7 +451,7 @@ export class PlatformService {
   }
 
   /** Plan y situación de cada tenant vivo (sin los anonimizados). */
-  private async bannerAudienceTenants(): Promise<
+  async bannerAudienceTenants(): Promise<
     { plan: string | null; state: PlatformBannerAudienceState; demo: boolean }[]
   > {
     const rows = await this.admin.tenant.findMany({
@@ -504,6 +504,15 @@ export class PlatformService {
   /** Borra el banner y devuelve lo que decía (queda en el registro de acciones). */
   async deleteBanner(id: string): Promise<AdminPlatformBannerDto> {
     const dto = await this.adminBanner(id);
+    // El de la incidencia en curso se quita desde Estado del servicio: borrarlo
+    // dejaría allí la casilla marcada sin banner y sin forma de recuperarlo.
+    if (dto.source === 'service_status' && dto.live) {
+      throw new BadRequestException({
+        code: 'banner_managed_by_service_status',
+        message:
+          'Es el banner de la incidencia en curso: quítalo en «Estado del servicio» desmarcando la casilla del banner.',
+      });
+    }
     await this.admin.platformBanner.delete({ where: { id } });
     this.signalBanners();
     return dto;
@@ -692,7 +701,7 @@ export class PlatformService {
    * transacción que publica el estado. Con «degradado» o «incidencia» (y el
    * banner pedido) sale a todos los tenants con el nivel según la gravedad;
    * al volver a «todo funciona», o si se pide sin banner, termina ahora. Uno
-   * por incidencia (índice único): dos publicaciones a la vez no crean dos.
+   * por incidencia (índice único).
    * Devuelve si ha cambiado algo, para avisar en vivo tras la transacción.
    */
   async syncServiceStatusBanner(

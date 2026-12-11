@@ -15,7 +15,7 @@ import {
   type SupportTicketPriorityValue,
   type SupportTicketStatusValue,
 } from '@storageos/shared';
-import { AlertTriangle, Bot, Loader2, Paperclip, Plus, Search } from 'lucide-react';
+import { AlertTriangle, Bot, CheckCircle2, Loader2, Paperclip, Plus, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -128,7 +128,10 @@ function useEtaText(): (
   t: Pick<SupportTicketDto, 'priority' | 'status' | 'firstResponseAt'>,
 ) => string | null {
   const times = useSupportResponseTimes();
+  // Con una incidencia en curso el plazo habitual no vale.
+  const incident = useServiceStatus().data?.status === 'incident';
   return (t) => {
+    if (incident) return null;
     if (t.firstResponseAt || (t.status !== 'open' && t.status !== 'in_progress')) return null;
     const hours = times.data?.byPriority[t.priority]?.hours;
     return hours === undefined ? null : supportResponseTimeText(hours);
@@ -367,11 +370,49 @@ export default function SupportPage() {
   );
 }
 
+/** Fecha y hora en España: «11 de diciembre, 12:40». */
+function spainMoment(iso: string): string {
+  return new Date(iso).toLocaleString('es-ES', {
+    day: 'numeric',
+    month: 'long',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Europe/Madrid',
+  });
+}
+
 /** Si TrasterOS tiene una incidencia, se avisa arriba: no hace falta abrir ticket. */
 function ServiceStatusNotice() {
   const status = useServiceStatus();
   const s = status.data;
-  if (!s || s.status === 'ok') return null;
+  if (!s) {
+    // Callar aquí se leería como «todo funciona».
+    if (!status.isError) return null;
+    return (
+      <p className="text-sm text-muted-foreground">
+        No hemos podido comprobar el estado del servicio.{' '}
+        <button
+          type="button"
+          className="underline underline-offset-2"
+          onClick={() => void status.refetch()}
+        >
+          Reintentar
+        </button>
+      </p>
+    );
+  }
+  if (s.status === 'ok') {
+    if (!s.resolvedAt) return null;
+    return (
+      <div
+        role="status"
+        className="flex items-start gap-3 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950 dark:text-emerald-200"
+      >
+        <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+        <p>Resuelto el {spainMoment(s.resolvedAt)}: todo vuelve a funcionar con normalidad.</p>
+      </div>
+    );
+  }
   const incident = s.status === 'incident';
   return (
     <div
@@ -387,14 +428,9 @@ function ServiceStatusNotice() {
         <p className="font-medium">
           {incident
             ? 'Estamos con una incidencia'
-            : 'Algunas partes de TrasterOS van más lentas de lo normal'}
+            : 'Algunas partes de TrasterOS no funcionan con normalidad'}
           {' · desde el '}
-          {new Date(s.since).toLocaleString('es-ES', {
-            day: 'numeric',
-            month: 'long',
-            hour: '2-digit',
-            minute: '2-digit',
-          })}
+          {spainMoment(s.since)}
         </p>
         {s.message && <p className="whitespace-pre-wrap">{s.message}</p>}
         <p>Ya lo sabemos y estamos en ello: no hace falta que abras un ticket por esto.</p>
@@ -582,7 +618,8 @@ function CreateTicketDialog({
     setAi((prev) => (prev.step === 'answered' ? { step: 'idle' } : prev));
   }, [subject, body]);
 
-  const eta = times.data?.byPriority[priority]?.hours;
+  const incident = useServiceStatus().data?.status === 'incident';
+  const eta = incident ? undefined : times.data?.byPriority[priority]?.hours;
 
   /** Cancelar (o crearlo) deja el formulario vacío para la próxima vez. */
   function close() {

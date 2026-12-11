@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   DEFAULT_SUPPORT_RESPONSE_HOURS,
   medianHours,
+  responseMedianHours,
   SUPPORT_RESPONSE_MIN_SAMPLE,
   type SupportResponseTimesDto,
 } from '@storageos/shared';
@@ -70,26 +71,47 @@ export class SupportAgilityService {
 
   /**
    * Plazo orientativo de primera respuesta por prioridad: la mediana real de
-   * los últimos 90 días o, con pocos tickets, un valor por defecto.
+   * los últimos 90 días (contando lo que llevan los que siguen sin respuesta,
+   * si ya la superan) o, con pocos tickets, un valor por defecto.
    */
   async responseTimes(now = new Date()): Promise<SupportResponseTimesDto> {
     const since = new Date(now.getTime() - RESPONSE_TIMES_DAYS * DAY_MS);
     const rows = await this.admin.supportTicket.findMany({
-      where: { createdAt: { gte: since }, openedByAdmin: false, firstResponseAt: { not: null } },
+      where: {
+        openedByAdmin: false,
+        OR: [
+          { createdAt: { gte: since }, firstResponseAt: { not: null } },
+          // Los que esperan cuentan aunque se abrieran antes del periodo.
+          { firstResponseAt: null, status: { notIn: ['resolved', 'closed'] } },
+        ],
+      },
       select: { priority: true, createdAt: true, firstResponseAt: true },
     });
-    const minutes: Record<keyof typeof DEFAULT_SUPPORT_RESPONSE_HOURS, number[]> = {
+    const empty = (): Record<keyof typeof DEFAULT_SUPPORT_RESPONSE_HOURS, number[]> => ({
       low: [],
       normal: [],
       high: [],
       urgent: [],
-    };
+    });
+    const minutes = empty();
+    const waiting = empty();
     for (const r of rows) {
-      minutes[r.priority].push((r.firstResponseAt!.getTime() - r.createdAt.getTime()) / 60_000);
+      const until = r.firstResponseAt ?? now;
+      (r.firstResponseAt ? minutes : waiting)[r.priority].push(
+        (until.getTime() - r.createdAt.getTime()) / 60_000,
+      );
     }
     const entry = (p: keyof typeof DEFAULT_SUPPORT_RESPONSE_HOURS) => {
       const sample = minutes[p].length;
-      const median = sample >= SUPPORT_RESPONSE_MIN_SAMPLE ? medianHours(minutes[p]) : null;
+      const enough = sample >= SUPPORT_RESPONSE_MIN_SAMPLE;
+      // Con pocos respondidos vale el plazo por defecto, salvo que haya una
+      // cola que ya lo ha superado.
+      const overdue = waiting[p].filter((m) => m / 60 > DEFAULT_SUPPORT_RESPONSE_HOURS[p]);
+      const median = enough
+        ? responseMedianHours(minutes[p], waiting[p])
+        : overdue.length >= SUPPORT_RESPONSE_MIN_SAMPLE
+          ? medianHours(overdue)
+          : null;
       return median === null
         ? { hours: DEFAULT_SUPPORT_RESPONSE_HOURS[p], sample, fromData: false }
         : { hours: median, sample, fromData: true };

@@ -99,6 +99,11 @@ export const UpdateServiceStatusSchema = z
       .max(500, 'El mensaje no puede pasar de 500 caracteres')
       .optional()
       .or(z.literal('')),
+    /**
+     * `updatedAt` del estado que se estaba viendo al publicar. Si otra persona
+     * ha publicado entretanto, no se pisa (409 `service_status_changed`).
+     */
+    expectedUpdatedAt: z.string().datetime().optional(),
   })
   .refine((v) => v.status === 'ok' || (v.message ?? '').length >= 5, {
     message: 'Cuenta qué pasa (al menos 5 caracteres)',
@@ -109,9 +114,18 @@ export type UpdateServiceStatusInput = z.infer<typeof UpdateServiceStatusSchema>
 export interface ServiceStatusDto {
   status: ServiceStatusValue;
   message: string | null;
-  /** Desde cuándo está en este estado. */
+  /** Desde cuándo está en este estado (con una incidencia, cuándo empezó). */
   since: string;
   updatedAt: string;
+}
+
+/** Cuánto tiempo se sigue diciendo «Resuelto» tras cerrar una incidencia. */
+export const SERVICE_RESOLVED_NOTICE_HOURS = 12;
+
+/** Lo que consulta el negocio en Soporte. */
+export interface TenantServiceStatusDto extends ServiceStatusDto {
+  /** Con todo en orden, cuándo se resolvió la última incidencia reciente. */
+  resolvedAt: string | null;
 }
 
 /** El banner que sale solo con la incidencia en curso, con sus cifras. */
@@ -126,6 +140,16 @@ export interface ServiceStatusBannerSummaryDto {
   seenUsers: number;
   seenTenants: number;
   dismissedCount: number;
+  /** Otro banner que va por delante y lo tapa a parte (o a todo) su público. */
+  shadowedBy: ServiceBannerShadowDto | null;
+}
+
+export interface ServiceBannerShadowDto {
+  message: string;
+  /** Si se puede cerrar, cada usuario verá el de la incidencia al cerrarlo. */
+  dismissible: boolean;
+  /** A cuántos de los tenants del banner de la incidencia se lo tapa. */
+  tenants: number;
 }
 
 export interface ServiceIncidentDto {
@@ -145,6 +169,13 @@ export interface AdminServiceStatusDto extends ServiceStatusDto {
   banner: ServiceStatusBannerSummaryDto | null;
   /** Últimas incidencias, la más reciente primero. */
   incidents: ServiceIncidentDto[];
+  /** Para pedir las anteriores (null si no hay más). */
+  incidentsNextCursor: string | null;
+}
+
+export interface ServiceIncidentPageDto {
+  items: ServiceIncidentDto[];
+  nextCursor: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -188,6 +219,29 @@ export function supportResponseTimeText(hours: number): string {
 }
 
 /** Mediana en horas de una lista de minutos (null si está vacía). */
+/**
+ * Mediana de la primera respuesta contando también los tickets que siguen sin
+ * responder y ya llevan más que esa mediana: calcularla solo con los
+ * respondidos daría «unas 2 horas» con una cola de varios días. De cada uno se
+ * cuenta lo que lleva esperando (tardará al menos eso).
+ */
+export function responseMedianHours(
+  answeredMinutes: readonly number[],
+  waitingMinutes: readonly number[],
+): number | null {
+  let median = medianHours(answeredMinutes);
+  const sorted = [...waitingMinutes].sort((a, b) => a - b);
+  const counted: number[] = [];
+  // Cada vez que sube la mediana pueden quedar fuera esperas más cortas: se
+  // añaden de menor a mayor solo las que la superan.
+  for (const w of sorted) {
+    if (median !== null && w / 60 <= median) continue;
+    counted.push(w);
+    median = medianHours([...answeredMinutes, ...counted]);
+  }
+  return median;
+}
+
 export function medianHours(minutes: readonly number[]): number | null {
   if (minutes.length === 0) return null;
   const sorted = [...minutes].sort((a, b) => a - b);
