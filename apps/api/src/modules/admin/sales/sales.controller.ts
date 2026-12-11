@@ -79,6 +79,7 @@ import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 
 import { Public } from '../../../common/decorators/public.decorator';
+import { AdminAudit } from '../admin-audit.decorator';
 import { AdminGuard } from '../admin.guard';
 import { CurrentSuperAdmin, type AuthenticatedSuperAdmin } from '../current-super-admin.decorator';
 import { SalesAccess } from '../require-superadmin.decorator';
@@ -185,6 +186,7 @@ export class SalesController {
     return this.accounts.me(this.actor(admin, req).repId);
   }
 
+  @AdminAudit('admin.sales.profile_updated')
   @Patch('me')
   updateMe(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
@@ -268,6 +270,7 @@ export class SalesController {
     return this.accounts.account(actor.repId, leadId, actor);
   }
 
+  @AdminAudit('admin.sales.lead_updated', 'platform_lead')
   @Patch('accounts/:leadId')
   updateLead(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
@@ -279,6 +282,7 @@ export class SalesController {
     return this.accounts.updateLead(actor.repId, leadId, body, actor);
   }
 
+  @AdminAudit('admin.sales.account_profile_updated', 'platform_lead')
   @Put('accounts/:leadId/profile')
   profile(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
@@ -348,6 +352,7 @@ export class SalesController {
     return this.accounts.reopen(actor.repId, leadId, actor);
   }
 
+  @AdminAudit('admin.sales.activity_created', 'platform_lead')
   @Post('accounts/:leadId/activities')
   activity(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
@@ -381,6 +386,7 @@ export class SalesController {
     return this.accounts.createFollowup(actor.repId, leadId, body, actor);
   }
 
+  @AdminAudit('admin.sales.followup_updated', 'sales_followup')
   @Patch('followups/:id')
   updateFollowup(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
@@ -391,6 +397,7 @@ export class SalesController {
     return this.accounts.updateFollowup(this.actor(admin, req).repId, id, body);
   }
 
+  @AdminAudit('admin.sales.followup_deleted', 'sales_followup')
   @Delete('followups/:id')
   @HttpCode(HttpStatus.NO_CONTENT)
   async deleteFollowup(
@@ -418,6 +425,7 @@ export class SalesController {
     });
   }
 
+  @AdminAudit('admin.sales.appointment_created', 'platform_lead')
   @Post('accounts/:leadId/appointments')
   createAppointment(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
@@ -428,6 +436,7 @@ export class SalesController {
     return this.appointments.createByRep(this.actor(admin, req).repId, leadId, body);
   }
 
+  @AdminAudit('admin.sales.appointment_updated', 'sales_appointment')
   @Patch('appointments/:id')
   updateAppointment(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
@@ -438,6 +447,7 @@ export class SalesController {
     return this.appointments.updateByRep(this.actor(admin, req).repId, id, body);
   }
 
+  @AdminAudit('admin.sales.appointment_deleted', 'sales_appointment')
   @Delete('appointments/:id')
   @HttpCode(HttpStatus.NO_CONTENT)
   async deleteAppointment(
@@ -491,6 +501,7 @@ export class SalesController {
     return this.selling.sendQuote(actor.repId, leadId, body, actor);
   }
 
+  @AdminAudit('admin.sales.cadence_enrolled', 'platform_lead', { values: true })
   @Post('accounts/:leadId/cadence')
   enroll(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
@@ -502,6 +513,7 @@ export class SalesController {
     return this.accounts.enrollCadence(actor.repId, leadId, body.cadenceId, actor);
   }
 
+  @AdminAudit('admin.sales.cadence_stopped', 'platform_lead')
   @Delete('accounts/:leadId/cadence')
   stopCadence(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
@@ -626,6 +638,7 @@ export class SalesController {
     return this.selling.claims(this.actor(admin, req).repId);
   }
 
+  @AdminAudit('admin.sales.claim_note_updated')
   @Put('claims/:id/note')
   claimNote(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
@@ -644,6 +657,7 @@ export class SalesController {
     return this.commissions.view(this.actor(admin, req).repId);
   }
 
+  @AdminAudit('admin.sales.concept_requested', undefined, { values: true })
   @Post('commissions/concepts')
   requestConcept(
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
@@ -662,6 +676,7 @@ export class SalesController {
   }
 
   /** Confirma que ha recibido la liquidación (en efectivo). */
+  @AdminAudit('admin.sales.settlement_received')
   @Post('settlements/:id/received')
   @HttpCode(HttpStatus.OK)
   settlementReceived(

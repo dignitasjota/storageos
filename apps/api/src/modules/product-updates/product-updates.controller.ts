@@ -37,7 +37,7 @@ import { createZodDto } from 'nestjs-zod';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Public } from '../../common/decorators/public.decorator';
 import { parsePageRequest } from '../../common/pagination';
-import { AdminAudit } from '../admin/admin-audit.decorator';
+import { AdminAudit, AdminAuditRead } from '../admin/admin-audit.decorator';
 import { AdminGuard } from '../admin/admin.guard';
 import {
   type AuthenticatedSuperAdmin,
@@ -217,6 +217,7 @@ export class AdminProductUpdatesController {
   }
 
   /** CSV completo de quién queda fuera del resumen de un mes (la pantalla enseña 1.000). */
+  @AdminAuditRead('admin.product_update.audience_exported')
   @Get('digest/audience/csv')
   @Header('Content-Type', 'text/csv; charset=utf-8')
   @Header('Content-Disposition', 'attachment; filename="resumen-novedades-fuera.csv"')

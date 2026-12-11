@@ -198,14 +198,13 @@ export class AdminOpportunitiesService {
         _count: { _all: true },
         _max: { createdAt: true },
       }),
-      this.admin.superAdminAuditLog.findMany({
+      this.admin.platformAddonOffer.findMany({
         where: {
-          action: OFFER_ACTION,
-          occurredAt: { gte: new Date(now.getTime() - 90 * DAY) },
-          ...(onlyTenantIds ? { targetTenantId: { in: onlyTenantIds } } : {}),
+          sentAt: { gte: new Date(now.getTime() - 90 * DAY) },
+          ...(onlyTenantIds ? { tenantId: { in: onlyTenantIds } } : {}),
         },
-        select: { targetTenantId: true, changes: true, occurredAt: true },
-        orderBy: { occurredAt: 'desc' },
+        select: { tenantId: true, addonId: true, sentAt: true },
+        orderBy: { sentAt: 'desc' },
       }),
     ]);
     const ids = tenants.map((t) => t.id);
@@ -346,9 +345,8 @@ export class AdminOpportunitiesService {
     const aiOver = await this.aiLimitReasons(tenants, now);
     const offerBy = new Map<string, Date>();
     for (const o of offers) {
-      const addonId = (o.changes as { addonId?: string } | null)?.addonId;
-      const key = `${o.targetTenantId}:${addonId}`;
-      if (addonId && !offerBy.has(key)) offerBy.set(key, o.occurredAt);
+      const key = `${o.tenantId}:${o.addonId}`;
+      if (!offerBy.has(key)) offerBy.set(key, o.sentAt);
     }
     const overridesBy = new Map<string, { feature: TenantFeature; enabled: boolean }[]>();
     for (const o of overrides) {
@@ -608,10 +606,10 @@ export class AdminOpportunitiesService {
     const since = new Date(Date.now() - ADDON_OFFER_COOLDOWN_DAYS * DAY);
     const [owned, recentOffers, triedBefore] = await Promise.all([
       this.admin.tenantSubscriptionAddon.count({ where: { tenantId, addonId: addon.id } }),
-      this.admin.superAdminAuditLog.findMany({
-        where: { action: OFFER_ACTION, targetTenantId: tenantId, occurredAt: { gte: since } },
-        select: { changes: true, occurredAt: true },
-        orderBy: { occurredAt: 'desc' },
+      this.admin.platformAddonOffer.findMany({
+        where: { tenantId, sentAt: { gte: since } },
+        select: { addonId: true, sentAt: true },
+        orderBy: { sentAt: 'desc' },
       }),
       input.trialDays
         ? this.admin.tenantAddonTrial.count({ where: { tenantId, addonId: addon.id } })
@@ -633,20 +631,15 @@ export class AdminOpportunitiesService {
         message: 'Este extra no se puede tener en su plan.',
       });
     }
-    const lastOffer = recentOffers.find(
-      (o) => (o.changes as { addonId?: string } | null)?.addonId === addon.id,
-    );
+    const lastOffer = recentOffers.find((o) => o.addonId === addon.id);
     if (lastOffer) {
       throw new ConflictException({
         code: 'addon_offer_recent',
-        message: `Ya se le propuso este extra el ${lastOffer.occurredAt.toLocaleDateString(
-          'es-ES',
-          {
-            day: 'numeric',
-            month: 'long',
-            timeZone: 'Europe/Madrid',
-          },
-        )}: espera a que pasen ${ADDON_OFFER_COOLDOWN_DAYS} días para volver a proponérselo.`,
+        message: `Ya se le propuso este extra el ${lastOffer.sentAt.toLocaleDateString('es-ES', {
+          day: 'numeric',
+          month: 'long',
+          timeZone: 'Europe/Madrid',
+        })}: espera a que pasen ${ADDON_OFFER_COOLDOWN_DAYS} días para volver a proponérselo.`,
       });
     }
     if (triedBefore > 0) {

@@ -380,6 +380,10 @@ model Tenant {
   cancelScheduledReason        String?               @map("cancel_scheduled_reason")
   cancelScheduledNote          String?               @map("cancel_scheduled_note")
   cancelScheduledBy            String?               @map("cancel_scheduled_by") @db.Uuid
+  /// Forma de cobro que tenía al programar la baja (para poder deshacerla).
+  cancelScheduledBillingMode String? @map("cancel_scheduled_billing_mode")
+  /// Último playbook de retención lanzado.
+  retentionPlaybookAt DateTime? @map("retention_playbook_at") @db.Timestamptz(6)
   /// Anonimización programada (periodo de gracia): el cron la ejecuta ese día.
   anonymizeScheduledAt         DateTime?             @map("anonymize_scheduled_at") @db.Timestamptz(6)
   anonymizeScheduledReason     String?               @map("anonymize_scheduled_reason")
@@ -5565,6 +5569,9 @@ model SuperAdmin {
   twoFactorEnabled                Boolean        @default(false) @map("two_factor_enabled")
   /// Anti-replay TOTP: último paso de 30 s aceptado en un login.
   twoFactorLastStep               BigInt?        @map("two_factor_last_step")
+  /// Códigos de 2FA fallidos desde `twoFactorFailedSince` (tope por ventana).
+  twoFactorFailedCount Int       @default(0) @map("two_factor_failed_count")
+  twoFactorFailedSince DateTime? @map("two_factor_failed_since") @db.Timestamptz(6)
   twoFactorEnrolledAt             DateTime?      @map("two_factor_enrolled_at") @db.Timestamptz(6)
   lastLoginAt                     DateTime?      @map("last_login_at") @db.Timestamptz(6)
   /// Enlace para elegir contraseña (recuperación o invitación): huella del secreto.
@@ -6293,6 +6300,9 @@ model SuperAdminAuditLog {
   changes        Json?
   ipAddress      String?  @map("ip_address") @db.Inet
   userAgent      String?  @map("user_agent")
+  /// Copia del autor en el momento: renombrarlo o borrarlo no cambia el pasado.
+  actorName      String?  @map("actor_name")
+  actorEmail     String?  @map("actor_email")
 
   superAdmin SuperAdmin? @relation(fields: [superAdminId], references: [id], onDelete: SetNull)
 

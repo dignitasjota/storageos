@@ -166,6 +166,7 @@ export class AdminSeoController {
     return this.projects.removeDomain(null, id, domainId);
   }
 
+  @AdminAudit('admin.seo.domain_checked')
   @Post('projects/:id/domains/:domainId/check')
   @RequireSuperadmin()
   checkDomain(

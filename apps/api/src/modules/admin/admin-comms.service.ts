@@ -1028,13 +1028,7 @@ export class AdminCommsService {
       this.admin.tenantFollowup.count({
         where: { tenantId, status: 'pending', title: RETENTION_FOLLOWUP_TITLE },
       }),
-      this.admin.superAdminAuditLog.count({
-        where: {
-          targetTenantId: tenantId,
-          action: 'admin.tenant.retention_playbook',
-          occurredAt: { gte: since },
-        },
-      }),
+      this.admin.tenant.count({ where: { id: tenantId, retentionPlaybookAt: { gte: since } } }),
     ]);
     if (pending > 0 || recent > 0) {
       throw new ConflictException({
@@ -1101,6 +1095,11 @@ export class AdminCommsService {
           `email de retención encolado a ${emailRecipients} destinatario(s).` +
           (meta.note ? `\nNota: ${meta.note}` : ''),
       },
+    });
+
+    await this.admin.tenant.update({
+      where: { id: tenantId },
+      data: { retentionPlaybookAt: new Date() },
     });
 
     // 4) Auditoría (acción sensible → @RequireSuperadmin en el endpoint).

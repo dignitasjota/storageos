@@ -1,6 +1,13 @@
+import { isIP } from 'node:net';
+
 import { Injectable, Logger } from '@nestjs/common';
 
 import { impersonationContext } from '../../common/async-context/impersonation-context';
+import {
+  AUDIT_DETAIL_LOST,
+  sanitizeAuditText,
+  sanitizeAuditValue,
+} from '../../common/audit-sanitize';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import type { Prisma } from '@storageos/database';
@@ -36,18 +43,21 @@ export class AuditService {
   constructor(private readonly admin: PrismaAdminService) {}
 
   async write(entry: AuditEntry): Promise<void> {
+    const base = {
+      tenantId: entry.tenantId,
+      userId: entry.userId ?? null,
+      action: sanitizeAuditText(entry.action),
+      entityType: entry.entityType,
+      entityId: entry.entityId ?? null,
+      impersonationId: impersonationContext.getStore()?.impersonationId ?? null,
+    };
     try {
       await this.admin.auditLog.create({
         data: {
-          tenantId: entry.tenantId,
-          userId: entry.userId ?? null,
-          action: entry.action,
-          entityType: entry.entityType,
-          entityId: entry.entityId ?? null,
-          changes: entry.changes ?? {},
-          ipAddress: entry.ipAddress ?? null,
-          userAgent: entry.userAgent ?? null,
-          impersonationId: impersonationContext.getStore()?.impersonationId ?? null,
+          ...base,
+          changes: (sanitizeAuditValue(entry.changes) ?? {}) as Prisma.InputJsonValue,
+          ipAddress: entry.ipAddress && isIP(entry.ipAddress) ? entry.ipAddress : null,
+          userAgent: entry.userAgent ? sanitizeAuditText(entry.userAgent) : null,
         },
       });
     } catch (err) {
@@ -55,6 +65,14 @@ export class AuditService {
         `Fallo al escribir audit log "${entry.action}" para tenant ${entry.tenantId}`,
         err instanceof Error ? err.stack : String(err),
       );
+      // Mejor una entrada sin detalle que ninguna.
+      await this.admin.auditLog
+        .create({ data: { ...base, changes: { ...AUDIT_DETAIL_LOST } } })
+        .catch((retryErr: unknown) => {
+          this.logger.error(
+            `Tampoco se pudo guardar sin detalle "${entry.action}": ${(retryErr as Error).message}`,
+          );
+        });
     }
   }
 }

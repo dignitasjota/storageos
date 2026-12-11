@@ -13,6 +13,7 @@ import {
   WEB_CHAT_AI_FEATURE,
 } from '@storageos/shared';
 
+import { anonymizeSuperAdminAuditTx } from '../../common/admin-audit-anonymize';
 import { TtlCache } from '../../common/cache/ttl-cache';
 import { reconcileCustomDomainPause } from '../../common/custom-domain-pause';
 import { todayInTimezone, zonedNextDayStart } from '../../common/format';
@@ -529,18 +530,16 @@ export class AdminTenantsService {
     // Último playbook de retención (14 días): la fila lo dice y el botón espera.
     const shown = [...trialExpiring, ...pastDueList, ...inactive, ...trialExpired, ...lowHealth];
     const playbooks = shown.length
-      ? await this.admin.superAdminAuditLog.groupBy({
-          by: ['targetTenantId'],
+      ? await this.admin.tenant.findMany({
           where: {
-            action: 'admin.tenant.retention_playbook',
-            targetTenantId: { in: [...new Set(shown.map((t) => t.id))] },
-            occurredAt: { gte: new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000) },
+            id: { in: [...new Set(shown.map((t) => t.id))] },
+            retentionPlaybookAt: { gte: new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000) },
           },
-          _max: { occurredAt: true },
+          select: { id: true, retentionPlaybookAt: true },
         })
       : [];
     const playbookBy = new Map(
-      playbooks.map((p) => [p.targetTenantId, p._max.occurredAt?.toISOString() ?? null]),
+      playbooks.map((p) => [p.id, p.retentionPlaybookAt?.toISOString() ?? null]),
     );
     const withPlaybook = (rows: AdminAtRiskTenantDto[]): AdminAtRiskTenantDto[] =>
       rows.map((r) => {
@@ -3023,6 +3022,8 @@ export class AdminTenantsService {
       // WhatsApp: conversaciones sin texto ni números y fuera el token del número.
       const whatsapp = await anonymizeWhatsappConversations(tx, { tenantId });
       await tx.tenantWhatsappSettings.deleteMany({ where: { tenantId } });
+      // El registro de acciones del super admin: sin sus datos personales.
+      await anonymizeSuperAdminAuditTx(tx, tenantId);
       // Su lead del panel admin: se queda la fase y el origen (cifras), sin
       // datos de contacto ni lo hablado.
       const lead = await tx.platformLead.findUnique({ where: { tenantId }, select: { id: true } });

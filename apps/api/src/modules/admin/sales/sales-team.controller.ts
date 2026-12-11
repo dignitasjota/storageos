@@ -69,6 +69,7 @@ import {
 import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../../common/decorators/public.decorator';
+import { AdminAudit, AdminAuditRead } from '../admin-audit.decorator';
 import { AdminGuard } from '../admin.guard';
 import { CurrentSuperAdmin } from '../current-super-admin.decorator';
 import { RequireSuperadmin } from '../require-superadmin.decorator';
@@ -170,6 +171,7 @@ export class SalesTeamController {
   }
 
   /** Las mismas filas para el CSV (hasta 5.000, sin paginar). */
+  @AdminAuditRead('admin.sales.portfolios_exported')
   @Get('portfolios/export')
   portfoliosExport(@Query() query: Record<string, string>): Promise<SalesPortfolioRowDto[]> {
     return this.portfolios.exportRows(portfoliosQuery(query));
@@ -276,6 +278,7 @@ export class SalesTeamController {
     return this.appointments.createByAdmin(body, byId);
   }
 
+  @AdminAudit('admin.sales.appointment_updated', 'sales_appointment')
   @Patch('appointments/:id')
   updateAppointment(
     @Param('id', new ParseUUIDPipe()) id: string,
@@ -285,6 +288,7 @@ export class SalesTeamController {
     return this.appointments.updateByAdmin(id, body, byId);
   }
 
+  @AdminAudit('admin.sales.appointment_deleted', 'sales_appointment')
   @Delete('appointments/:id')
   @HttpCode(HttpStatus.NO_CONTENT)
   async deleteAppointment(
@@ -522,6 +526,7 @@ export class SalesTeamController {
   }
 
   /** Recalcula ya (lo hace solo cada hora). */
+  @AdminAudit('admin.sales.commissions_recalculated', undefined, { values: true })
   @Post('commissions/recalculate')
   @HttpCode(HttpStatus.OK)
   async recalculate(): Promise<{ claims: number; created: number }> {
@@ -566,6 +571,7 @@ export class SalesTeamController {
   }
 
   /** Cierra un mes terminado: tramos y bonus por objetivo (lo hace sola cada hora). */
+  @AdminAudit('admin.sales.month_closed', undefined, { values: true })
   @Post('commissions/close-month')
   @HttpCode(HttpStatus.OK)
   closeMonth(@Body() body: { month?: string }): Promise<{ tiers: number; bonuses: number }> {

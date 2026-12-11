@@ -698,13 +698,17 @@ export type ListSecurityEventsInput = z.infer<typeof ListSecurityEventsSchema>;
  * service: cualquier string se acepta como filtro.
  */
 export const ListSuperAdminAuditLogsSchema = z.object({
-  superAdminId: z.string().uuid().optional(),
+  /** `none` = las entradas sin autor (el sistema o alguien sin sesión). */
+  superAdminId: z.union([z.string().uuid(), z.literal('none')]).optional(),
   action: z.string().trim().min(1).max(120).optional(),
   targetTenantId: z.string().uuid().optional(),
   fromDate: z.coerce.date().optional(),
+  /** Excluida: el inicio del día siguiente al último que se quiere ver. */
   toDate: z.coerce.date().optional(),
   cursor: z.string().uuid().optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
+  /** La petición es para exportar: queda anotada en el propio registro. */
+  export: z.enum(['true']).optional(),
 });
 export type ListSuperAdminAuditLogsInput = z.infer<typeof ListSuperAdminAuditLogsSchema>;
 

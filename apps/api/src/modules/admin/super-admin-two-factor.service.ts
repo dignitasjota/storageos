@@ -349,15 +349,16 @@ export class SuperAdminTwoFactorService {
       });
     }
 
-    // Tope de fallos por super admin (los fallos quedan en super_admin_audit_logs).
-    const recentFailures = await this.admin.superAdminAuditLog.count({
-      where: {
-        superAdminId: record.id,
-        action: 'admin.2fa.challenge.failed',
-        occurredAt: { gte: new Date(Date.now() - TWO_FACTOR_FAILURE_WINDOW_MS) },
-      },
-    });
-    if (recentFailures >= TWO_FACTOR_MAX_FAILURES) throw twoFactorLockedException();
+    // Tope de fallos por super admin, con su propio contador: no puede depender
+    // de que el registro de acciones se haya podido escribir.
+    const windowStart = new Date(Date.now() - TWO_FACTOR_FAILURE_WINDOW_MS);
+    if (
+      record.twoFactorFailedSince &&
+      record.twoFactorFailedSince >= windowStart &&
+      record.twoFactorFailedCount >= TWO_FACTOR_MAX_FAILURES
+    ) {
+      throw twoFactorLockedException();
+    }
 
     const usedRecovery = isRecoveryCodeShape(code);
     let ok = false;
@@ -385,6 +386,7 @@ export class SuperAdminTwoFactorService {
     }
 
     if (!ok) {
+      await this.countFailure(record.id, windowStart);
       this.logger.warn(
         `admin.2fa.challenge.failed adminId=${record.id} ip=${meta.ipAddress ?? '-'} ua=${meta.userAgent ?? '-'}`,
       );
@@ -482,6 +484,19 @@ export class SuperAdminTwoFactorService {
       }),
     ]);
     return plaintexts;
+  }
+
+  /** Suma un fallo; pasada la ventana, empieza a contar de nuevo (en una sola sentencia). */
+  private async countFailure(adminId: string, windowStart: Date): Promise<void> {
+    await this.admin.$executeRaw`
+      UPDATE super_admins SET
+        two_factor_failed_count = CASE
+          WHEN two_factor_failed_since IS NULL OR two_factor_failed_since < ${windowStart} THEN 1
+          ELSE two_factor_failed_count + 1 END,
+        two_factor_failed_since = CASE
+          WHEN two_factor_failed_since IS NULL OR two_factor_failed_since < ${windowStart} THEN now()
+          ELSE two_factor_failed_since END
+      WHERE id = ${adminId}::uuid`;
   }
 
   /**

@@ -28,6 +28,7 @@ import {
 import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { AdminAudit } from '../admin/admin-audit.decorator';
 import { AdminGuard } from '../admin/admin.guard';
 import {
   CurrentSuperAdmin,
@@ -97,6 +98,7 @@ export class AdminHelpTopicsController {
     return this.misses.list();
   }
 
+  @AdminAudit('admin.help_topic.miss_resolved')
   @RequireSuperadmin()
   @Post('misses/:missId/resolve')
   @HttpCode(HttpStatus.NO_CONTENT)
@@ -104,6 +106,7 @@ export class AdminHelpTopicsController {
     return this.misses.resolve(missId);
   }
 
+  @AdminAudit('admin.help_topic.miss_deleted')
   @RequireSuperadmin()
   @Delete('misses/:missId')
   @HttpCode(HttpStatus.NO_CONTENT)
@@ -119,6 +122,7 @@ export class AdminHelpTopicsController {
   }
 
   /** Comprueba la imagen recién subida antes de guardarla en una guía. */
+  @AdminAudit('admin.help_topic.image_confirmed')
   @RequireSuperadmin()
   @Post('image-confirm')
   @HttpCode(HttpStatus.NO_CONTENT)
@@ -171,7 +175,7 @@ export class AdminHelpTopicsController {
     else if (kind === 'reset') await this.record(admin, req, 'admin.help_topic.reset', id, []);
   }
 
-  private record(
+  private async record(
     admin: AuthenticatedSuperAdmin,
     req: Request,
     action: string,
@@ -179,7 +183,7 @@ export class AdminHelpTopicsController {
     fields: string[],
     extra: Record<string, unknown> = {},
   ): Promise<void> {
-    return this.audit.record({
+    await this.audit.record({
       superAdminId: admin.sub,
       action,
       targetType: 'PlatformHelpTopic',

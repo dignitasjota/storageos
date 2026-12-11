@@ -85,7 +85,7 @@ export class AdminTodayController {
    * Varios avisos a la vez: apartar, asignarme o recordar el pago (este último,
    * solo el rol superadmin: lo comprueba el servicio).
    */
-  @AdminAudit('admin.today.batch')
+  @AdminAudit('admin.today.batch', undefined, { values: true })
   @Post('batch')
   @HttpCode(HttpStatus.OK)
   batch(

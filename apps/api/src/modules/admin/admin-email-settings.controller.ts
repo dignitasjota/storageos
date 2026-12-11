@@ -46,6 +46,7 @@ import { PlatformEmailSettingsService } from '../email/platform-email-settings.s
 import { SenderDomainStatusService, isDomainUnusable } from '../email/sender-domain-status.service';
 import { EmailDomainsService } from '../email-domains/email-domains.service';
 
+import { AdminAudit } from './admin-audit.decorator';
 import { AdminEmailHealthService } from './admin-email-health.service';
 import { AdminGuard } from './admin.guard';
 import { type AuthenticatedSuperAdmin, CurrentSuperAdmin } from './current-super-admin.decorator';
@@ -318,6 +319,7 @@ export class AdminEmailSettingsController {
     return result;
   }
 
+  @AdminAudit('admin.email_settings.test_sent')
   @RequireSuperadmin()
   @Post('test')
   @HttpCode(HttpStatus.OK)

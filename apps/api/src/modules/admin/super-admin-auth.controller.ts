@@ -49,6 +49,7 @@ import {
 } from '../../common/decorators/throttle-presets';
 import { respondThenRun } from '../../common/security/respond-then-run';
 
+import { AdminAudit } from './admin-audit.decorator';
 import { AdminGuard } from './admin.guard';
 import { CurrentSuperAdmin, type AuthenticatedSuperAdmin } from './current-super-admin.decorator';
 import { AllowWithoutTwoFactor, SalesAccess } from './require-superadmin.decorator';
@@ -151,6 +152,7 @@ export class SuperAdminAuthController {
 
   // ============================ logout =====================================
 
+  @AdminAudit('admin.super_admin.logout')
   @Public()
   @UseGuards(AdminGuard)
   @Post('logout')
@@ -173,6 +175,7 @@ export class SuperAdminAuthController {
     this.logger.log(`admin.session.revoked adminId=${admin.sub} reason=logout`);
   }
 
+  @AdminAudit('admin.super_admin.logout_all')
   @Public()
   @UseGuards(AdminGuard)
   @Post('logout-all')
@@ -199,6 +202,7 @@ export class SuperAdminAuthController {
     return this.sessions.listOpen(admin.sub, current ?? null);
   }
 
+  @AdminAudit('admin.super_admin.session_closed', 'super_admin_session')
   @Public()
   @UseGuards(AdminGuard)
   @Delete('sessions/:id')
@@ -271,6 +275,7 @@ export class SuperAdminAuthController {
     return this.twoFactor.status(admin.sub);
   }
 
+  @AdminAudit('admin.2fa.setup_started')
   @Public()
   @UseGuards(AdminGuard)
   @Post('2fa/setup')

@@ -263,6 +263,7 @@ export class AdminSeoCrawlController {
     return this.views.overview(undefined, id);
   }
 
+  @AdminAudit('admin.seo.crawl_started')
   @Post()
   @RequireSuperadmin()
   @HttpCode(200)
@@ -273,6 +274,7 @@ export class AdminSeoCrawlController {
     return this.crawler.start(null, id, { superAdminId });
   }
 
+  @AdminAudit('admin.seo.crawl_cancelled')
   @Post(':crawlId/cancel')
   @RequireSuperadmin()
   @HttpCode(204)
@@ -305,6 +307,7 @@ export class AdminSeoCrawlController {
     return this.views.issuesCsv(undefined, id, parseCrawlIssueQuery(q));
   }
 
+  @AdminAudit('admin.seo.crawl_issue_updated', undefined, { values: true })
   @Patch('issues/:issueId')
   @RequireSuperadmin()
   updateIssue(

@@ -215,6 +215,7 @@ import type {
   SecurityEventTypeValue,
   SecurityEventsListResponseDto,
   SuperAdminAuditLogsListResponseDto,
+  SuperAdminAuditTenantOptionDto,
   CreateSuperAdminInput,
   SuperAdminDto,
   SuperAdminLoginInput,
@@ -1310,6 +1311,20 @@ export function useAdminAuditLogs(filters?: AdminAuditLogsFilters) {
         `/admin/audit-logs${qs.toString() ? `?${qs}` : ''}`,
       ),
     staleTime: 15_000,
+  });
+}
+
+/** Tenants para el filtro del registro: también los dados de baja y anonimizados. */
+export function useAdminAuditTenants(args: { search: string; id?: string | null }) {
+  const qs = new URLSearchParams();
+  if (args.id) qs.set('id', args.id);
+  else qs.set('search', args.search.trim());
+  return useQuery({
+    queryKey: ['admin', 'audit-logs-tenants', qs.toString()] as const,
+    queryFn: () =>
+      adminApiFetch<SuperAdminAuditTenantOptionDto[]>(`/admin/audit-logs/tenants?${qs}`),
+    enabled: !!args.id || args.search.trim().length >= 2,
+    staleTime: 30_000,
   });
 }
 

@@ -38,7 +38,7 @@ export class SecurityBlocksController {
   }
 
   @RequireSuperadmin()
-  @AdminAudit('admin.security_block.created')
+  @AdminAudit('admin.security_block.created', undefined, { values: true })
   @Post()
   @HttpCode(HttpStatus.NO_CONTENT)
   async create(

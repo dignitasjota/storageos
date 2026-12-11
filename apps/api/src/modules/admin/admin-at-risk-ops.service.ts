@@ -82,16 +82,14 @@ export class AdminAtRiskOpsService {
   /** «Playbook lanzado el X» (14 días) en las filas de las secciones de aquí. */
   private async markPlaybooks(rows: AdminAtRiskTenantDto[], now: Date): Promise<void> {
     if (rows.length === 0) return;
-    const recent = await this.admin.superAdminAuditLog.groupBy({
-      by: ['targetTenantId'],
+    const recent = await this.admin.tenant.findMany({
       where: {
-        action: 'admin.tenant.retention_playbook',
-        targetTenantId: { in: [...new Set(rows.map((r) => r.id))] },
-        occurredAt: { gte: new Date(now.getTime() - 14 * 86_400_000) },
+        id: { in: [...new Set(rows.map((r) => r.id))] },
+        retentionPlaybookAt: { gte: new Date(now.getTime() - 14 * 86_400_000) },
       },
-      _max: { occurredAt: true },
+      select: { id: true, retentionPlaybookAt: true },
     });
-    const by = new Map(recent.map((r) => [r.targetTenantId, r._max.occurredAt]));
+    const by = new Map(recent.map((r) => [r.id, r.retentionPlaybookAt]));
     for (const r of rows) {
       const at = by.get(r.id);
       if (at) r.playbookAt = at.toISOString();

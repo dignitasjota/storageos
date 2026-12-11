@@ -1029,6 +1029,19 @@ export interface SuperAdminAuditLogDto {
   changes: Record<string, unknown> | null;
   ipAddress: string | null;
   userAgent: string | null;
+  /** Nombre de aquello sobre lo que se actuó (persona, cupón, factura…). */
+  targetName: string | null;
+  targetTenantName: string | null;
+  /** El tenant está dado de baja o anonimizado. */
+  targetTenantGone: boolean;
+}
+
+/** Opción del filtro por tenant del registro (incluye los dados de baja). */
+export interface SuperAdminAuditTenantOptionDto {
+  id: string;
+  name: string;
+  slug: string;
+  gone: boolean;
 }
 
 export interface SuperAdminAuditLogsListResponseDto {

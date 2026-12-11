@@ -32,6 +32,7 @@ import {
 import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../../common/decorators/public.decorator';
+import { AdminAudit } from '../../admin/admin-audit.decorator';
 import { AdminGuard } from '../../admin/admin.guard';
 import {
   CurrentSuperAdmin,
@@ -139,6 +140,7 @@ export class PlatformRedsysController {
   }
 
   /** Comprueba ya las tarjetas que caducan (lo hace también la tarea diaria). */
+  @AdminAudit('admin.platform_redsys.card_notices_run', undefined, { result: true })
   @RequireSuperadmin()
   @Post('card-notices/run')
   @HttpCode(HttpStatus.OK)
