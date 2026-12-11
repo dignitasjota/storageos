@@ -1,5 +1,9 @@
-import { Body, Controller, Get, Put, UseGuards } from '@nestjs/common';
-import { UpdateServiceStatusSchema, type AdminServiceStatusDto } from '@storageos/shared';
+import { Body, Controller, Get, ParseUUIDPipe, Put, Query, UseGuards } from '@nestjs/common';
+import {
+  UpdateServiceStatusSchema,
+  type AdminServiceStatusDto,
+  type ServiceIncidentPageDto,
+} from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
 import { Public } from '../../common/decorators/public.decorator';
@@ -22,6 +26,14 @@ export class SupportServiceStatusAdminController {
   @Get()
   get(): Promise<AdminServiceStatusDto> {
     return this.status.getForAdmin();
+  }
+
+  /** Incidencias anteriores a las que trae el estado. */
+  @Get('incidents')
+  incidents(
+    @Query('cursor', new ParseUUIDPipe({ optional: true })) cursor?: string,
+  ): Promise<ServiceIncidentPageDto> {
+    return this.status.incidents(cursor);
   }
 
   @Put()

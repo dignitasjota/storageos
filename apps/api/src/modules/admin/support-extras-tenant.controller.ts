@@ -10,9 +10,9 @@ import { SupportServiceStatusService } from './support-service-status.service';
 import { SupportTicketsService } from './support-tickets.service';
 
 import type {
-  ServiceStatusDto,
   SupportResponseTimesDto,
   SupportTeammateDto,
+  TenantServiceStatusDto,
 } from '@storageos/shared';
 
 /**
@@ -28,8 +28,8 @@ export class SupportExtrasTenantController {
   ) {}
 
   @Get('service-status')
-  serviceStatus(): Promise<ServiceStatusDto> {
-    return this.status.get();
+  serviceStatus(@CurrentUser() user: AuthenticatedUser): Promise<TenantServiceStatusDto> {
+    return this.status.getForTenant(user.tenantId);
   }
 
   @Get('response-times')

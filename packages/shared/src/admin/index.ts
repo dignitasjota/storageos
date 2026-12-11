@@ -11,6 +11,7 @@ export * from './tenant-reset';
 export * from './email-format';
 export * from './comms';
 export * from './banners';
+export * from './service-status';
 export * from './audit-format';
 export * from './audit-labels';
 export * from './account-notices';
