@@ -751,6 +751,21 @@ export class AiQuotaService {
   }
 
   /** Ajustes del super admin: límite propio (null = el general) y de quién es la IA. */
+  /** Los límites propios de un negocio, para dejar en el registro cómo estaban. */
+  async tenantLimits(tenantId: string): Promise<Record<string, unknown>> {
+    const t = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { aiMonthlyLimit: true, webChatMonthlyLimit: true, aiMode: true },
+    });
+    return t
+      ? {
+          monthlyLimit: t.aiMonthlyLimit,
+          webMonthlyLimit: t.webChatMonthlyLimit,
+          mode: t.aiMode,
+        }
+      : {};
+  }
+
   async setTenantLimit(
     tenantId: string,
     input: {

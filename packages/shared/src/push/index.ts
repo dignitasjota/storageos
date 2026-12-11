@@ -186,6 +186,13 @@ export interface StaffPushStatusDto {
  * ordenador: los que piden actuar. El resto se quedan en la campana.
  */
 export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
+  // Seguridad de tu cuenta: personales, no se pueden silenciar.
+  'account.new_login': 'Entrada a tu cuenta desde un dispositivo o una IP nuevos',
+  'account.password_changed': 'Ha cambiado la contraseña de tu cuenta',
+  'account.two_factor_changed': 'Ha cambiado la verificación en dos pasos de tu cuenta',
+  'account.recovery_code_used': 'Se ha usado un código de recuperación de tu cuenta',
+  'account.access_changed': 'Otra persona ha cambiado el acceso de tu cuenta',
+  'team.delicate_action': 'Otra persona del panel ha hecho una acción delicada',
   support_ticket: 'Ticket de soporte nuevo o con respuesta',
   'support_ticket.assigned': 'Te han asignado un ticket de soporte',
   'approval.requested': 'Soporte pide aprobar una acción',

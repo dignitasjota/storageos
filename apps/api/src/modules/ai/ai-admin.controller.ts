@@ -299,6 +299,7 @@ export class AiAdminController {
     @Body() body: UpdateTenantAiLimitBody,
     @Req() req: Request,
   ): Promise<AiUsageDto> {
+    const before = await this.quota.tenantLimits(id);
     const result = await this.quota.setTenantLimit(id, body);
     await this.audit.record({
       superAdminId: admin.sub,
@@ -310,6 +311,7 @@ export class AiAdminController {
         monthlyLimit: body.monthlyLimit,
         webMonthlyLimit: body.webMonthlyLimit,
         mode: body.mode,
+        previous: before,
       },
       ipAddress: req.ip ?? null,
       userAgent: req.header('user-agent') ?? null,

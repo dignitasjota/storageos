@@ -2,10 +2,12 @@ import { isIP } from 'node:net';
 
 import {
   BadRequestException,
+  Inject,
   Injectable,
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma, type SuperAdminAuditLog } from '@storageos/database';
 
 import {
@@ -64,6 +66,12 @@ const MAX_LIMIT = 200;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HOUR = 3_600_000;
 
+/**
+ * Se emite con cada acción anotada (con `RecordSuperAdminAuditArgs`). Lo escuchan
+ * los avisos de cuenta: no leen el registro, se enteran al escribirlo.
+ */
+export const SUPER_ADMIN_ACTION_EVENT = 'platform.super_admin_action';
+
 /** Entradas fallidas de alguien sin cuenta que se guardan por IP y hora. */
 export const ANONYMOUS_FAILURES_PER_HOUR = 30;
 
@@ -90,11 +98,25 @@ export class SuperAdminAuditService {
   private readonly anonymousFailures = new Map<string, number[]>();
   private readonly recentViews = new Map<string, number>();
 
-  constructor(private readonly admin: PrismaAdminService) {}
+  constructor(
+    private readonly admin: PrismaAdminService,
+    @Inject(EventEmitter2) private readonly events?: EventEmitter2,
+  ) {}
 
   /** Persiste una entrada. Devuelve `false` si no se ha podido guardar nada. */
   async record(args: RecordSuperAdminAuditArgs): Promise<boolean> {
     if (this.isAnonymousNoise(args) || this.isRepeatedView(args)) return true;
+    const saved = await this.persist(args);
+    // Aunque no se haya podido guardar: la acción ha ocurrido igual.
+    try {
+      await this.events?.emitAsync(SUPER_ADMIN_ACTION_EVENT, args);
+    } catch (err) {
+      this.logger.error(`Aviso de ${args.action}: ${(err as Error).message}`);
+    }
+    return saved;
+  }
+
+  private async persist(args: RecordSuperAdminAuditArgs): Promise<boolean> {
     const action = sanitizeAuditText(args.action);
     const superAdminId = uuidOrNull(args.superAdminId);
     const targetId = uuidOrNull(args.targetId);
@@ -294,8 +316,24 @@ export class SuperAdminAuditService {
     const planIds = idsOf('subscription_plan', 'plan');
     const addonIds = idsOf('subscription_addon', 'saas_addon', 'addon');
     const leadIds = idsOf('platform_lead', 'lead');
+    const ticketIds = idsOf('support_ticket');
+    const surveyIds = idsOf('nps_survey');
+    const updateIds = idsOf('ProductUpdate');
+    const announcementIds = idsOf('announcement');
 
-    const [tenants, admins, invoices, coupons, plans, addons, leads] = await Promise.all([
+    const [
+      tenants,
+      admins,
+      invoices,
+      coupons,
+      plans,
+      addons,
+      leads,
+      tickets,
+      surveys,
+      updates,
+      announcements,
+    ] = await Promise.all([
       load(tenantIds, () =>
         this.admin.tenant.findMany({
           where: { id: { in: tenantIds } },
@@ -338,6 +376,30 @@ export class SuperAdminAuditService {
           select: { id: true, companyName: true, contactName: true, email: true },
         }),
       ),
+      load(ticketIds, () =>
+        this.admin.supportTicket.findMany({
+          where: { id: { in: ticketIds } },
+          select: { id: true, subject: true },
+        }),
+      ),
+      load(surveyIds, () =>
+        this.admin.platformNpsSurvey.findMany({
+          where: { id: { in: surveyIds } },
+          select: { id: true, name: true },
+        }),
+      ),
+      load(updateIds, () =>
+        this.admin.productUpdate.findMany({
+          where: { id: { in: updateIds } },
+          select: { id: true, title: true },
+        }),
+      ),
+      load(announcementIds, () =>
+        this.admin.platformAnnouncement.findMany({
+          where: { id: { in: announcementIds } },
+          select: { id: true, subject: true },
+        }),
+      ),
     ]);
 
     const tenantBy = new Map(tenants.map((t) => [t.id, t]));
@@ -351,6 +413,10 @@ export class SuperAdminAuditService {
       ...leads.map(
         (l) => [l.id, l.companyName ?? l.contactName ?? l.email ?? 'Lead'] as [string, string],
       ),
+      ...tickets.map((t) => [t.id, `Ticket «${t.subject}»`] as [string, string]),
+      ...surveys.map((s) => [s.id, `Encuesta «${s.name}»`] as [string, string]),
+      ...updates.map((u) => [u.id, `Novedad «${u.title}»`] as [string, string]),
+      ...announcements.map((a) => [a.id, `Anuncio «${a.subject}»`] as [string, string]),
     ]);
 
     return rows.map((r) => {

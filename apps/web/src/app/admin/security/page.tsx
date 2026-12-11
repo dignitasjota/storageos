@@ -15,6 +15,7 @@ import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 
 import { AdminError } from '@/components/admin/admin-error';
+import { AccountNoticesCard } from '@/components/admin/security/account-notices-card';
 import { TwoFactorPolicyCard } from '@/components/admin/security/two-factor-policy-card';
 import { useConfirm } from '@/components/confirm-provider';
 import { Badge } from '@/components/ui/badge';
@@ -381,6 +382,7 @@ export default function AdminSecurityPage() {
 
       <ChangePasswordCard />
       <OwnSessionsCard />
+      <AccountNoticesCard />
       {!isSales && <TwoFactorPolicyCard />}
 
       {setupUri && setupSecret && setupQrCode && (

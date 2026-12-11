@@ -116,7 +116,9 @@ export class AdminDomainsOpsService {
     await this.audit.record({
       superAdminId: meta.superAdminId,
       action: 'admin.domain.settings_changed',
-      changes: { notifyTenantEnabled: enabled },
+      changes: {
+        changed: { notifyTenantEnabled: { before: s.notifyTenantEnabled, after: enabled } },
+      },
       ipAddress: meta.ipAddress ?? null,
       userAgent: meta.userAgent ?? null,
     });

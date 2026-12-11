@@ -12,6 +12,7 @@ import {
 } from '@storageos/shared';
 
 import { PrismaAdminService } from '../../database/prisma-admin.service';
+import { settingsDiff } from '../admin-audit-snapshots';
 import { SuperAdminAuditService } from '../super-admin-audit.service';
 
 import type { PlatformLeadSettings, Prisma } from '@storageos/database';
@@ -125,7 +126,7 @@ export class PlatformLeadSettingsService {
       action: 'admin.platform_lead.settings_changed',
       targetType: 'platform',
       targetId: null,
-      changes: { fields: Object.keys(input) },
+      changes: { fields: Object.keys(input), changed: settingsDiff(current, row) },
     });
     return this.toDto(row);
   }

@@ -5586,6 +5586,8 @@ model SuperAdmin {
   bookingUrl                      String?        @map("booking_url")
   /// La dirección le quita la verificación en dos pasos obligatoria.
   salesTwoFactorExempt            Boolean        @default(false) @map("sales_two_factor_exempt")
+  /// Quiere saber cuándo otra persona del panel hace una acción delicada.
+  delicateActionNotices           Boolean        @default(false) @map("delicate_action_notices")
   createdAt                       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -5614,6 +5616,7 @@ model SuperAdmin {
   messagesAuthored   SupportTicketMessage[]   @relation("MessageAuthorAdmin")
   impersonationLogs  ImpersonationLog[]       @relation("ImpersonationAdmin")
   recoveryCodes      SuperAdminRecoveryCode[]
+  knownDevices       SuperAdminKnownDevice[]
   refreshSessions    SuperAdminSession[]
   auditLogs          SuperAdminAuditLog[]
   tenantInteractions TenantInteraction[]      @relation("TenantInteractionAuthor")
@@ -5653,6 +5656,21 @@ model SuperAdminPushSubscription {
 
   @@index([superAdminId])
   @@map("super_admin_push_subscriptions")
+}
+
+/// IP (`ip`) y dispositivos (`device`) desde los que ya ha entrado cada super
+/// admin: una entrada desde otro avisa. Global, REVOKE.
+model SuperAdminKnownDevice {
+  superAdminId String   @map("super_admin_id") @db.Uuid
+  kind         String
+  value        String
+  firstSeenAt  DateTime @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  lastSeenAt   DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+
+  superAdmin SuperAdmin @relation(fields: [superAdminId], references: [id], onDelete: Cascade)
+
+  @@id([superAdminId, kind, value])
+  @@map("super_admin_known_devices")
 }
 
 /// Codigos de recuperacion 2FA para super admin. 10 codigos `XXXX-XXXX`

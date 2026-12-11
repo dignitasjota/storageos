@@ -2276,6 +2276,11 @@ export class AdminTenantsService {
     const effectiveOverrides = args.overrides.filter(
       (o) => o.enabled !== planFeatures.has(o.feature) && !managedSet.has(o.feature),
     );
+    const previousOverrides = await this.admin.tenantFeatureOverride.findMany({
+      where: { tenantId, source: 'manual' },
+      select: { feature: true, enabled: true },
+      orderBy: { feature: 'asc' },
+    });
     // Solo gestiona los overrides de cortesía (`source='manual'`); NO toca los
     // activados por add-ons (`source='addon'`), que gestiona el motor de add-ons.
     await this.admin.$transaction([
@@ -2333,7 +2338,7 @@ export class AdminTenantsService {
       targetTenantId: tenantId,
       ipAddress: args.ipAddress ?? null,
       userAgent: args.userAgent ?? null,
-      changes: { overrides: effectiveOverrides },
+      changes: { overrides: effectiveOverrides, previousOverrides },
     });
     await reconcileCustomDomainPause(this.admin, tenantId);
     return this.getFeatures(tenantId);
