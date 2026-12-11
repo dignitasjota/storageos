@@ -7481,6 +7481,18 @@ model PlatformAlertSettings {
   dailyHour                 Int       @default(7) @map("daily_hour")
   /// Aviso por chat de cada mensaje del formulario de contacto.
   chatContactEnabled        Boolean   @default(true) @map("chat_contact_enabled")
+  /// Casillas desmarcadas de «aviso × canal»: { "<aviso>": ["telegram"] }.
+  channelsOff               Json      @default("{}") @map("channels_off")
+  quietEnabled              Boolean   @default(false) @map("quiet_enabled")
+  /// Horas de silencio (HH:MM, hora de España).
+  quietStart                String    @default("22:00") @map("quiet_start")
+  quietEnd                  String    @default("08:00") @map("quiet_end")
+  /// Cada cuánto se recuerda un problema abierto: null = cada aviso con su ritmo; 0 = nunca.
+  reminderHours             Int?      @map("reminder_hours")
+  resolvedNoticesEnabled    Boolean   @default(false) @map("resolved_notices_enabled")
+  /// Avisos de negocio importantes al momento.
+  businessInstantEnabled    Boolean   @default(false) @map("business_instant_enabled")
+  businessInstantSince      DateTime? @map("business_instant_since") @db.Timestamptz(6)
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -8688,17 +8700,73 @@ model PlatformSecuritySettings {
 
 model PlatformAlertLog {
   id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
-  /// email | telegram | slack
+  /// email | telegram | slack | push
   channel   String
   /// daily | weekly | commercial | contact | test
   kind      String
   ok        Boolean
   error     String?
   summary   String
+  /// La dirección de correo a la que iba.
+  target    String?
+  /// Quién lo lanzó a mano (null = automático).
+  authorName String?  @map("author_name")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@index([createdAt(sort: Desc)], map: "platform_alert_logs_created_idx")
+  @@index([channel, target, createdAt(sort: Desc)], map: "platform_alert_logs_target_idx")
   @@map("platform_alert_logs")
+}
+
+/// Problema abierto del que ya se avisó. Global (REVOKE).
+model PlatformAlertIncident {
+  key            String   @id
+  alertType      String   @map("alert_type")
+  title          String
+  openedAt       DateTime @default(now()) @map("opened_at") @db.Timestamptz(6)
+  lastNotifiedAt DateTime @default(now()) @map("last_notified_at") @db.Timestamptz(6)
+
+  @@map("platform_alert_incidents")
+}
+
+/// Aviso que espera a que terminen las horas de silencio. Global (REVOKE).
+model PlatformAlertHeld {
+  id        String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  /// email | telegram | slack
+  channel   String
+  kind      String
+  payload   Json
+  releaseAt DateTime @map("release_at") @db.Timestamptz(6)
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([releaseAt], map: "platform_alert_held_due_idx")
+  @@map("platform_alert_held")
+}
+
+/// Foto de un aviso periódico, para comparar con el anterior. Global (REVOKE).
+model PlatformAlertSnapshot {
+  kind      String
+  day       DateTime @db.Date
+  data      Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@id([kind, day])
+  @@map("platform_alert_snapshots")
+}
+
+/// Estado de la IA del asistente con la clave de la plataforma. Global (REVOKE).
+model PlatformAiHealth {
+  key          String    @id
+  lastOkAt     DateTime? @map("last_ok_at") @db.Timestamptz(6)
+  lastErrorAt  DateTime? @map("last_error_at") @db.Timestamptz(6)
+  lastError    String?   @map("last_error")
+  failingSince DateTime? @map("failing_since") @db.Timestamptz(6)
+  failureCount Int       @default(0) @map("failure_count")
+  /// El fallo no se arregla solo (clave, permiso o modelo).
+  permanent    Boolean   @default(false)
+
+  @@map("platform_ai_health")
 }
 
 /// Aviso por Telegram/Slack que no salió y se reintenta. Global (sin tenant).
@@ -9228,6 +9296,9 @@ model SubscriptionAddon {
   grantsUsers      Int?     @map("grants_users")
   /// Consultas al mes del asistente IA que añade (por unidad).
   grantsAiQueries  Int?     @map("grants_ai_queries")
+  /// Respuestas al mes que añade a la IA de WhatsApp y al chat con IA de la web (por unidad).
+  grantsWhatsappReplies Int? @map("grants_whatsapp_replies")
+  grantsWebChatReplies  Int? @map("grants_web_chat_replies")
   /// Mapeo a Stripe (se autocrea al pasar el add-on a modo Stripe; null = sin Price).
   stripePriceId    String?  @map("stripe_price_id")
   stripeProductId  String?  @map("stripe_product_id")
@@ -9575,6 +9646,10 @@ model TenantWhatsappSettings {
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
+  /// Último fallo de la IA con sus conversaciones (lo ve el super admin).
+  aiLastError          String?   @map("ai_last_error")
+  aiLastErrorAt        DateTime? @map("ai_last_error_at") @db.Timestamptz(6)
+
   @@map("tenant_whatsapp_settings")
 }
 
@@ -9670,6 +9745,12 @@ model PlatformAiSettings {
   webModel             String? @map("web_model")
   /// Aviso cuando el gasto estimado del mes supera esta cifra (USD); null = sin aviso.
   monthlyCostAlertUsd  Decimal? @map("monthly_cost_alert_usd") @db.Decimal(10, 2)
+  /// Tope duro del gasto del mes (USD): al llegar se pausa la IA de la
+  /// plataforma. null = sin tope; 0 = bloqueada.
+  monthlyCostCapUsd    Decimal? @map("monthly_cost_cap_usd") @db.Decimal(10, 2)
+  /// Modelo del área de clientes y de las redacciones cortas; null = el general.
+  portalModel          String?  @map("portal_model")
+  draftModel           String?  @map("draft_model")
   /// Consultas al mes por plan: { "<slug>": n }; el general para los que no estén.
   planLimits           Json?    @map("plan_limits")
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -9687,6 +9768,8 @@ model PlatformWhatsappAiSettings {
   apiKeyEncrypted   String?  @map("api_key_encrypted")
   /// Respuestas al mes por tenant: 0 = bloqueado, null = sin tope.
   monthlyReplyLimit Int?     @default(300) @map("monthly_reply_limit")
+  /// Respuestas al mes por plan: { "<slug>": n }; el general para los que no estén.
+  planLimits        Json?    @map("plan_limits")
   /// Última respuesta correcta y último fallo del proveedor.
   lastOkAt          DateTime? @map("last_ok_at") @db.Timestamptz(6)
   lastErrorAt       DateTime? @map("last_error_at") @db.Timestamptz(6)
@@ -9695,6 +9778,23 @@ model PlatformWhatsappAiSettings {
   failingSince      DateTime? @map("failing_since") @db.Timestamptz(6)
   failureCount      Int       @default(0) @map("failure_count")
   failureNotifiedAt DateTime? @map("failure_notified_at") @db.Timestamptz(6)
+  /// Proveedor de respaldo: se usa solo si falla el principal.
+  backupEnabled           Boolean   @default(false) @map("backup_enabled")
+  backupProvider          String    @default("openai") @map("backup_provider")
+  backupModel             String    @default("") @map("backup_model")
+  backupBaseUrl           String?   @map("backup_base_url")
+  backupApiKeyEncrypted   String?   @map("backup_api_key_encrypted")
+  backupLastOkAt          DateTime? @map("backup_last_ok_at") @db.Timestamptz(6)
+  backupLastErrorAt       DateTime? @map("backup_last_error_at") @db.Timestamptz(6)
+  backupLastError         String?   @map("backup_last_error")
+  backupFailingSince      DateTime? @map("backup_failing_since") @db.Timestamptz(6)
+  backupFailureCount      Int       @default(0) @map("backup_failure_count")
+  backupFailureNotifiedAt DateTime? @map("backup_failure_notified_at") @db.Timestamptz(6)
+  /// Tokens máximos por respuesta; null = los de siempre.
+  maxOutputTokens         Int?      @map("max_output_tokens")
+  /// Precio por millón de tokens de modelos sin precio conocido.
+  modelPrices             Json      @default("{}") @map("model_prices")
+  limitAlertsEnabled      Boolean   @default(false) @map("limit_alerts_enabled")
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("platform_whatsapp_ai_settings")

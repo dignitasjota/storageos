@@ -21,6 +21,7 @@ export * from './success-stories';
 export * from './success-story-metrics';
 export * from './support';
 export * from './today';
+export * from './alert-center';
 export * from './metrics-insights';
 export * from './health-insights';
 export * from './tenant-lifecycle';

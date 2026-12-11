@@ -1,3 +1,4 @@
+import type { AdminTodayAiDownDto } from './alert-center';
 import type { AdminBusinessGoalsDto, AdminPeriodComparisonDto } from './business';
 import type { PlatformCouponResultsDto } from './coupon-tools';
 import type { PlatformEmailHealthAlertDto } from './email-health';
@@ -1203,12 +1204,21 @@ export interface PlatformAlertSettingsDto {
 /** Un aviso enviado al administrador (email o chat). */
 export interface PlatformAlertLogDto {
   id: string;
-  channel: 'email' | 'telegram' | 'slack';
+  channel: 'email' | 'telegram' | 'slack' | 'push';
   kind: string;
   ok: boolean;
   error: string | null;
   summary: string;
+  /** La dirección de correo a la que iba. */
+  target: string | null;
+  /** Quién lo lanzó a mano; null = automático. */
+  authorName: string | null;
   createdAt: string;
+}
+
+export interface PlatformAlertHistoryPageDto {
+  items: PlatformAlertLogDto[];
+  nextCursor: string | null;
 }
 
 /** Consumo de correo de las últimas 24 horas por proveedor. */
@@ -1613,6 +1623,10 @@ export interface SaasAddonDto {
   grantsUsers: number | null;
   /** Consultas al mes del asistente IA que añade (por unidad). */
   grantsAiQueries: number | null;
+  /** Respuestas al mes de la IA de WhatsApp que añade (por unidad). */
+  grantsWhatsappReplies: number | null;
+  /** Respuestas al mes del chat con IA de la web que añade (por unidad). */
+  grantsWebChatReplies: number | null;
   isActive: boolean;
   /** Price recurrente de Stripe mapeado (null = aún sin sincronizar). */
   stripePriceId: string | null;
@@ -2137,6 +2151,8 @@ export interface AdminTodayDto {
    * 30 días por encima de su umbral (Correos enviados → Salud).
    */
   emailHealth: PlatformEmailHealthAlertDto[];
+  /** IA de la plataforma que ha dejado de responder. */
+  aiDown: AdminTodayAiDownDto[];
   /** Secciones que no se pudieron cargar (claves de `ADMIN_TODAY_SECTION_LABELS`). */
   failedSections: string[];
   urgentCount: number;
@@ -3042,7 +3058,8 @@ export interface ChatAlertSettingsDto {
   commercialEnabled: boolean;
 }
 
-export type ChatChannelResult = 'sent' | 'failed' | 'off';
+/** `held`: saldrá cuando terminen las horas de silencio. */
+export type ChatChannelResult = 'sent' | 'failed' | 'off' | 'held';
 
 export interface ChatAlertSendResultDto {
   sent: boolean;
@@ -3053,6 +3070,11 @@ export interface ChatAlertSendResultDto {
   /** Lo que respondió el canal que falló. */
   telegramError?: string;
   slackError?: string;
+}
+
+/** Al guardar, lo que ha pasado al probar los canales cambiados. */
+export interface ChatAlertSaveResultDto extends ChatAlertSettingsDto {
+  check: ChatAlertSendResultDto | null;
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'failed';

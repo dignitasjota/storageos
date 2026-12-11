@@ -25,6 +25,7 @@ import {
   useUpdateAdminTenantWhatsappAi,
 } from '@/lib/admin/whatsapp-ai-hooks';
 import { ApiError } from '@/lib/auth/api';
+import { formatDateTime } from '@/lib/format';
 
 /** IA del asistente de WhatsApp del tenant: modo, límite y uso del mes. */
 export function WhatsappAiCard({ tenantId }: { tenantId: string }) {
@@ -71,14 +72,22 @@ export function WhatsappAiCard({ tenantId }: { tenantId: string }) {
       ? `este mes: ${own} respuestas con su propia clave.`
       : `este mes: ${d.usage.platformRepliesThisMonth}${
           d.usage.limit === null ? ' (sin tope)' : ` de ${d.usage.limit}`
-        } respuestas con la IA de TrasterOS${own > 0 ? ` y ${own} con la suya` : ''}.`;
+        } respuestas con la IA de TrasterOS${
+          d.usage.extra > 0 ? ` (${d.usage.extra} de paquetes)` : ''
+        }${
+          d.usage.limitSource === 'tenant'
+            ? ', con límite propio'
+            : d.usage.limitSource === 'plan'
+              ? ', con el límite de su plan'
+              : ''
+        }${own > 0 ? ` y ${own} con la suya` : ''}.`;
 
   async function save() {
     if (limitValue === 0 && d?.aiMonthlyLimit !== 0) {
       const ok = await ask({
         title: '¿Bloquear la IA de TrasterOS a este tenant?',
         description:
-          'Con 0 respuestas al mes su asistente solo responderá si tiene clave propia. Para usar el límite general, deja el campo vacío.',
+          'Con 0 respuestas al mes su asistente solo responderá con su clave propia o con los paquetes de respuestas que tenga. Para usar el límite de su plan o el general, deja el campo vacío.',
         confirmLabel: 'Guardar con 0',
         destructive: true,
       });
@@ -138,7 +147,8 @@ export function WhatsappAiCard({ tenantId }: { tenantId: string }) {
               className="text-base sm:text-sm"
             />
             <p className="text-xs text-muted-foreground">
-              Vacío = el límite general; 0 = bloqueado.
+              Vacío = el de su plan o el general; 0 = bloqueado. Los paquetes de respuestas que
+              tenga contratados se suman.
             </p>
             {limitInvalid && (
               <p className="text-xs text-destructive">Escribe un número entero entre 0 y 100000.</p>
@@ -163,6 +173,23 @@ export function WhatsappAiCard({ tenantId }: { tenantId: string }) {
         </Button>
         {!canEdit && (
           <p className="text-xs text-muted-foreground">Solo un super admin puede cambiarlo.</p>
+        )}
+        {d.history.length > 0 && (
+          <div className="space-y-1 border-t pt-3 text-xs text-muted-foreground">
+            <p className="font-medium text-foreground">Últimos cambios</p>
+            <ul className="space-y-1">
+              {d.history.map((h) => (
+                <li key={h.at}>
+                  {formatDateTime(h.at)}
+                  {h.by ? ` · ${h.by}` : ''}
+                  {h.aiMode ? ` · ${h.aiMode === 'own' ? 'su clave' : 'IA de TrasterOS'}` : ''}
+                  {h.aiMonthlyLimit !== undefined
+                    ? ` · límite ${h.aiMonthlyLimit === null ? 'general' : h.aiMonthlyLimit}`
+                    : ''}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </CardContent>
     </Card>

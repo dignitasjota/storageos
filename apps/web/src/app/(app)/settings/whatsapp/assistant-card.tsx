@@ -14,6 +14,7 @@ import { Bot, Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { AiPackOffer } from '@/components/billing/ai-pack-offer';
 import { useConfirm } from '@/components/confirm-provider';
 import { SectionError } from '@/components/dashboard/section-state';
 import { TeamHoursEditor, teamHoursIssue } from '@/components/team-hours-editor';
@@ -475,10 +476,19 @@ export function AssistantCard({ limited = false }: { limited?: boolean }) {
                 : d.usage.limit === null
                   ? `Usa la IA de TrasterOS, sin tope de respuestas. Este mes: ${d.usage.platformRepliesThisMonth}.`
                   : d.usage.limit === 0
-                    ? 'Tu cuenta no tiene respuestas con la IA de TrasterOS: para que el asistente conteste, pon tu propia clave.'
-                    : `Usa la IA de TrasterOS: ${d.usage.platformRepliesThisMonth} de ${d.usage.limit} respuestas este mes. Si llegas al límite y tienes tu propia clave, seguirá respondiendo con la tuya hasta el mes que viene.`}
+                    ? `Tu cuenta no tiene respuestas con la IA de TrasterOS: para que el asistente conteste, pon tu propia clave${d.usage.pack ? ' o amplía las respuestas' : ''}.`
+                    : `Usa la IA de TrasterOS: ${d.usage.platformRepliesThisMonth} de ${d.usage.limit} respuestas este mes${
+                        d.usage.extra > 0 ? ` (${d.usage.extra} de tus paquetes)` : ''
+                      }. Si llegas al límite y tienes tu propia clave, seguirá respondiendo con la tuya hasta el mes que viene.`}
             </p>
           </div>
+          {!ownMode && (
+            <AiPackOffer
+              pack={d.usage.pack}
+              used={d.usage.platformRepliesThisMonth}
+              limit={d.usage.limit}
+            />
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label>Tu proveedor de IA {ownMode ? '' : '(opcional)'}</Label>

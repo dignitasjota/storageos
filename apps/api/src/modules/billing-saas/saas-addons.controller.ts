@@ -54,6 +54,8 @@ const AUDITED_FIELDS = [
   'grantsFacilities',
   'grantsUsers',
   'grantsAiQueries',
+  'grantsWhatsappReplies',
+  'grantsWebChatReplies',
   'priceTiers',
   'planSlugs',
   'maxQuantity',

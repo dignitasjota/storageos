@@ -32,8 +32,15 @@ export const AI_LIMIT_WARNING_RATIO = 0.8;
  */
 
 /**
- * Consultas al mes de un tenant: su límite propio, o el de su plan, o el
- * general; más las de los extras contratados. null = sin tope.
+ * Límite mensual de un tenant: el suyo propio, o el de su plan, o el general;
+ * más lo que suman sus extras contratados. Es la misma regla para las
+ * consultas del asistente del panel («IA ampliada»), las respuestas de la IA
+ * de WhatsApp y las del chat con IA de la web (sus paquetes):
+ *
+ * - **vacío (null) = sin tope**: los paquetes no cambian nada (y no se ofrecen);
+ * - **0 = bloqueado**, pero un paquete contratado suma sobre ese 0: el negocio
+ *   tiene justo lo que ha comprado (si no, pagarlo no le daría nada);
+ * - un paquete suspendido o quitado deja de sumar.
  */
 export function effectiveAiMonthlyLimit(args: {
   /** Límite propio del tenant (null = el de su plan o el general). */
@@ -42,13 +49,82 @@ export function effectiveAiMonthlyLimit(args: {
   planSlug: string | null | undefined;
   /** Límite general (null = sin tope). */
   general: number | null;
-  /** Consultas que añaden los extras contratados. */
+  /** Lo que añaden los extras contratados (activos × cantidad). */
   extra?: number;
 }): number | null {
   const plans = (args.planLimits ?? {}) as Record<string, unknown>;
   const plan = args.planSlug ? plans[args.planSlug] : undefined;
   const base = args.tenantLimit ?? (typeof plan === 'number' ? plan : args.general);
   return base === null ? null : base + (args.extra ?? 0);
+}
+
+/** Límites por plan guardados (`{ slug: n }`): solo los enteros desde 0. */
+export function parseAiPlanLimits(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'number' && Number.isInteger(v) && v >= 0) out[k] = v;
+  }
+  return out;
+}
+
+/** Qué límite amplía un paquete de IA. */
+export type AiPackKind = 'ai' | 'whatsapp' | 'web_chat';
+
+/**
+ * Paquete (extra del catálogo) con el que un negocio amplía un límite mensual
+ * de IA. Se contrata en Configuración → Suscripción, como cualquier extra.
+ */
+export interface AiReplyPackDto {
+  addonId: string;
+  slug: string;
+  name: string;
+  /** Respuestas (o consultas) al mes que suma cada unidad. */
+  replies: number;
+  /** Precio de catálogo al mes por unidad. */
+  priceMonthly: number;
+  /** Unidades que ya tiene contratadas (0 = no lo tiene). */
+  quantity: number;
+  /** Lo tiene suspendido por un pago pendiente (no suma). */
+  suspended: boolean;
+}
+
+/** Dónde se contrata un paquete (Suscripción, con el extra señalado). */
+export function aiPackHref(pack: { slug: string }): string {
+  return `/settings/saas-billing?extra=${encodeURIComponent(pack.slug)}#extras`;
+}
+
+/**
+ * Cómo se amplía con ese paquete: contratándolo en Suscripción o, si ya lo
+ * tiene, pidiendo más unidades a soporte (la cantidad no se cambia sola). null
+ * si lo tiene suspendido por un pago pendiente: primero se regulariza.
+ */
+export function aiPackOffer(
+  pack: AiReplyPackDto,
+  unit = 'respuestas',
+): { href: string; label: string; text: string } | null {
+  if (pack.suspended) return null;
+  if (pack.quantity > 0) {
+    return {
+      href: '/support',
+      label: 'Pedir más',
+      text: `Ya tienes «${pack.name}» (+${pack.replies * pack.quantity} ${unit} al mes). Para añadir más unidades, escribe a soporte.`,
+    };
+  }
+  return {
+    href: aiPackHref(pack),
+    label: 'Ampliar',
+    text: `Puedes ampliarlas con el extra «${pack.name}» (+${pack.replies} ${unit} al mes) en Configuración → Suscripción.`,
+  };
+}
+
+/**
+ * ¿Toca ofrecer ampliar? Desde el 80 % del límite (o con el límite a 0 y el
+ * negocio sin respuestas). Sin tope no hay nada que ampliar.
+ */
+export function aiPackWorthOffering(used: number, limit: number | null): boolean {
+  if (limit === null) return false;
+  return used >= Math.ceil(limit * AI_LIMIT_WARNING_RATIO);
 }
 
 /**
@@ -99,6 +175,11 @@ export interface PlatformAiSettingsDto {
   webVisitorDailyLimit: number | null;
   /** Aviso de gasto del mes (USD); null = sin aviso. */
   monthlyCostAlertUsd: number | null;
+  /** Tope duro del gasto del mes (USD): null = sin tope (por defecto); 0 = bloqueada. */
+  monthlyCostCapUsd: number | null;
+  /** Modelo guardado para el área de clientes y las redacciones; null = el general. */
+  panelPortalModel: string | null;
+  panelDraftModel: string | null;
   /** Consultas al mes por plan (slug → n). */
   planLimits: Record<string, number>;
   updatedAt: string | null;
@@ -120,6 +201,9 @@ export interface PlatformAiUsageDto {
   projectedCostUsd: number;
   alertUsd: number | null;
   overAlert: boolean;
+  /** Tope duro (null = sin tope) y si ya se ha alcanzado (la IA está pausada). */
+  capUsd: number | null;
+  capReached: boolean;
   /** Los tenants que más gastan este mes. */
   topTenants: { tenantId: string; name: string; queries: number; costUsd: number }[];
   /**
@@ -165,6 +249,12 @@ export const UpdatePlatformAiSettingsSchema = z.object({
   webMonthlyLimit: aiLimit(1_000_000),
   webVisitorDailyLimit: aiLimit(1000),
   monthlyCostAlertUsd: z.number().min(0).max(1_000_000).nullable().optional(),
+  /** Tope duro del gasto del mes (USD): null = sin tope; 0 = bloqueada. */
+  monthlyCostCapUsd: z.number().min(0).max(1_000_000).nullable().optional(),
+  /** Modelo del área de clientes; `''` = el general. */
+  portalModel: AiModelIdSchema.optional(),
+  /** Modelo de las redacciones y sugerencias; `''` = el general. */
+  draftModel: AiModelIdSchema.optional(),
   planLimits: z.record(z.string().max(60), z.number().int().min(0).max(1_000_000)).optional(),
 });
 export type UpdatePlatformAiSettingsInput = z.infer<typeof UpdatePlatformAiSettingsSchema>;
@@ -187,6 +277,12 @@ export interface AiConnectionTestDto {
   message: string;
   /** Respuesta del modelo a la pregunta de prueba (si se mandó una). */
   answer?: string | null;
+  /** Cuánto ha tardado en responder (o en fallar); null si no se llegó a llamar. */
+  latencyMs: number | null;
+  /** Lo consumido por la prueba y su coste estimado. */
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costUsd: number | null;
 }
 
 /** Consumo del asistente IA de un tenant en el mes (hora de Madrid). */
@@ -213,8 +309,13 @@ export interface AiUsageDto {
   ownQueries: number;
   /** Chat de la web pública: respuestas del mes (con la IA de TrasterOS) y su límite. */
   webUsed: number;
+  /** Límite efectivo: el suyo o el general + paquetes. 0 = bloqueado; null = sin tope. */
   webLimit: number | null;
   webCustomLimit: boolean;
+  /** Del límite del chat de la web, cuánto viene de paquetes contratados. */
+  webExtra: number;
+  /** Paquete con el que puede ampliar el chat de la web (null = no se le ofrece). */
+  webPack: AiReplyPackDto | null;
 }
 
 export const AiKeyModeEnum = z.enum(['platform', 'own']);

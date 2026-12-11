@@ -52,6 +52,7 @@ import { AdminSubdomainsService } from './admin-subdomains.service';
 import { AdminTenantFollowupsService } from './admin-tenant-followups.service';
 import { AdminTenantsService } from './admin-tenants.service';
 import { AdminTodayExtrasService } from './admin-today-extras.service';
+import { loadAiState } from './ai-down';
 import { FeatureExpiryService } from './feature-expiry.service';
 import { PlatformLeadsService } from './leads/platform-leads.service';
 import { SuperAdminAuditService } from './super-admin-audit.service';
@@ -317,6 +318,7 @@ export class AdminTodayService {
       redsysUnanswered,
       sepaRemittances,
       emailHealthAll,
+      aiDown,
     ] = await Promise.all([
       safe('addonCharges', () => this.addonChargesDue(now), []),
       safe('manualRenewalsDue', () => this.manualRenewalsDue(now), []),
@@ -362,6 +364,7 @@ export class AdminTodayService {
       safe('redsysUnanswered', () => this.extras.redsysUnanswered(now), []),
       safe('sepaRemittances', () => this.extras.sepaRemittances(now), []),
       safe('emailHealth', () => this.emailHealth.alerts(now), []),
+      safe('aiDown', async () => (await loadAiState(this.admin)).down, []),
     ]);
     const responseTargets = await targetsP;
     // Lo apartado por el equipo no sale hasta que venza, salvo que empeore:
@@ -480,6 +483,8 @@ export class AdminTodayService {
       sepaRemittances,
       // Las quejas primero; vuelve a salir si la tasa empeora.
       emailHealth: keep(emailHealthAll, 'email_health', (h) => h.key),
+      // Sin «Apartar»: algo está roto hasta que la IA vuelva a responder.
+      aiDown,
     };
     // Lo que paga cada tenant: lo que hay en juego en cada fila.
     const monthly = await safe(

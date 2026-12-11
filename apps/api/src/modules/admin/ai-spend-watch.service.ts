@@ -18,7 +18,7 @@ const ONCE_A_MONTH_MINUTES = 40 * 24 * 60;
 const PROJECTION_FROM_DAY = 5;
 
 /** De más a menos grave: se manda el primero de los que son nuevos. */
-export type AiSpendLevel = 'reached' | 'near' | 'projected';
+export type AiSpendLevel = 'capped' | 'reached' | 'near' | 'projected';
 
 /** Qué escalones del aviso se han alcanzado, de más a menos grave. */
 export function aiSpendLevels(args: {
@@ -26,10 +26,14 @@ export function aiSpendLevels(args: {
   projectedUsd: number;
   alertUsd: number;
   dayOfMonth: number;
+  /** Tope duro (opcional): al alcanzarlo la IA queda pausada. */
+  capUsd?: number | null;
 }): AiSpendLevel[] {
-  const { costUsd, projectedUsd, alertUsd, dayOfMonth } = args;
-  if (!(alertUsd > 0)) return [];
+  const { costUsd, projectedUsd, alertUsd, dayOfMonth, capUsd } = args;
   const levels: AiSpendLevel[] = [];
+  // Un tope a 0 es un bloqueo puesto a propósito: no se avisa de él.
+  if (capUsd && costUsd >= capUsd) levels.push('capped');
+  if (!(alertUsd > 0)) return levels;
   if (costUsd >= alertUsd) levels.push('reached');
   if (costUsd >= alertUsd * 0.8) levels.push('near');
   if (dayOfMonth >= PROJECTION_FROM_DAY && projectedUsd >= alertUsd) levels.push('projected');
@@ -43,7 +47,8 @@ function usd(n: number): string {
 
 /**
  * Aviso del gasto de IA que paga la plataforma frente al umbral de «Asistente
- * IA»: al llegar al 80 %, al superarlo y cuando la previsión del mes lo supera.
+ * IA»: al llegar al 80 %, al superarlo y cuando la previsión del mes lo supera;
+ * y cuando se alcanza el tope duro (la IA queda pausada).
  * Cada escalón una vez al mes, por notificación del panel (y móvil), Telegram o
  * Slack y los emails de Alertas; no depende del aviso diario.
  */
@@ -78,11 +83,12 @@ export class AiSpendWatchService {
   /** Comprueba el gasto del mes y avisa del escalón nuevo, si lo hay. */
   async check(now = new Date()): Promise<{ level: AiSpendLevel | null }> {
     const settings = await this.admin.platformAiSettings.findFirst({
-      select: { monthlyCostAlertUsd: true },
+      select: { monthlyCostAlertUsd: true, monthlyCostCapUsd: true },
     });
     const alertUsd = Number(settings?.monthlyCostAlertUsd ?? 0);
-    // Sin umbral (o a 0) no hay aviso.
-    if (!(alertUsd > 0)) return { level: null };
+    const capUsd = Number(settings?.monthlyCostCapUsd ?? 0);
+    // Sin umbral ni tope (o a 0) no hay aviso.
+    if (!(alertUsd > 0) && !(capUsd > 0)) return { level: null };
     const month = currentMonth(now);
     const today = todayInTimezone('Europe/Madrid', now);
     const costUsd = await this.costSince(month.start);
@@ -95,17 +101,22 @@ export class AiSpendWatchService {
       projectedUsd,
       alertUsd,
       dayOfMonth: today.getUTCDate(),
+      capUsd,
     })) {
-      const id = `${month.key}:${alertUsd}:${level}`;
+      const id = `${month.key}:${level === 'capped' ? capUsd : alertUsd}:${level}`;
       if (await claimAlert(this.admin, 'ai_spend', id, ONCE_A_MONTH_MINUTES)) fresh.push(level);
     }
     // Si ya se avisó de algo más grave este mes, lo menor no aporta.
     const [level] = fresh;
     if (!level) return { level: null };
-    if (level !== 'reached' && (await this.alreadySent(month.key, alertUsd, 'reached'))) {
+    if (
+      level !== 'capped' &&
+      level !== 'reached' &&
+      (await this.alreadySent(month.key, alertUsd, 'reached'))
+    ) {
       return { level: null };
     }
-    await this.notify(level, costUsd, projectedUsd, alertUsd);
+    await this.notify(level, costUsd, projectedUsd, level === 'capped' ? capUsd : alertUsd);
     return { level };
   }
 
@@ -124,11 +135,15 @@ export class AiSpendWatchService {
     alertUsd: number,
   ): Promise<void> {
     const title = {
+      capped: `IA pausada: el gasto del mes ha llegado a tu tope de ${usd(alertUsd)}`,
       reached: `El gasto de IA del mes ha superado tu aviso de ${usd(alertUsd)}`,
       near: `El gasto de IA del mes va por el 80 % de tu aviso de ${usd(alertUsd)}`,
       projected: `El gasto de IA va camino de superar tu aviso de ${usd(alertUsd)}`,
     }[level];
-    const body = `Llevas ${usd(costUsd)} este mes; a este ritmo acabará en ${usd(Math.max(projectedUsd, costUsd))}.`;
+    const body =
+      level === 'capped'
+        ? `Llevas ${usd(costUsd)} este mes. Los tenants sin clave propia se quedan sin asistente ni chat web hasta el mes que viene o hasta que subas el tope.`
+        : `Llevas ${usd(costUsd)} este mes; a este ritmo acabará en ${usd(Math.max(projectedUsd, costUsd))}.`;
     const url = this.chat.panelUrl('/admin/ai');
     await this.admin.superAdminNotification.create({
       data: { type: 'ai.spend_alert', title, body, link: '/admin/ai' },

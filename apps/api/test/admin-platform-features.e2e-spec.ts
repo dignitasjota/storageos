@@ -73,6 +73,8 @@ describe('Plataforma del panel admin: mejoras (e2e)', () => {
       .set(auth)
       .send({ telegramBotToken: TOKEN, telegramChatId: '-1001234567' })
       .expect(200);
+    // Al guardar se manda un mensaje de comprobación.
+    chat.sentForTests.length = 0;
     await http()
       .put('/admin/platform/contact')
       .set(auth)

@@ -21,6 +21,7 @@ import {
   isKnownAiModel,
   type AiModelPrice,
 } from '../../common/ai-pricing';
+import { packGrant, packWhere } from '../../common/ai-reply-packs';
 import { WHATSAPP_AI_FEATURE } from '../../common/ai-spend';
 import { currentMonth } from '../../common/format';
 import {
@@ -569,7 +570,13 @@ export class AdminUsageService {
         where: {
           tenantId: { in: tenantIds },
           suspendedAt: null,
-          OR: [{ addon: { feature: 'ai_assistant' } }, { addon: { grantsAiQueries: { gt: 0 } } }],
+          // Lo que paga por la IA: el asistente, «IA ampliada» y los paquetes
+          // del chat de la web (solo las consultas amplían el límite del panel).
+          OR: [
+            { addon: { feature: 'ai_assistant' } },
+            { addon: packWhere('ai') },
+            { addon: packWhere('web_chat') },
+          ],
         },
         select: {
           tenantId: true,
@@ -602,7 +609,7 @@ export class AdminUsageService {
     const extraBy = new Map<string, { queries: number; revenue: number }>();
     for (const a of addons) {
       const e = extraBy.get(a.tenantId) ?? { queries: 0, revenue: 0 };
-      e.queries += (a.addon.grantsAiQueries ?? 0) * a.quantity;
+      e.queries += packGrant(a.addon, 'ai') * a.quantity;
       e.revenue += Number(a.priceMonthly) * a.quantity;
       extraBy.set(a.tenantId, e);
     }

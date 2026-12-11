@@ -28,10 +28,12 @@ import {
 } from '@storageos/shared';
 import StripeSDK from 'stripe';
 
+import { addonFitsPlan } from '../../common/addon-plan';
+import { packGrant } from '../../common/ai-reply-packs';
 import { reconcileCustomDomainPause } from '../../common/custom-domain-pause';
 import { RECEIVABLE_KIND } from '../../common/invoice-kinds';
 import { isPayingSubscription, listPriceWithoutVat } from '../../common/saas-metrics';
-import { tenantHasFeature } from '../../common/tenant-features';
+import { tenantFeatures } from '../../common/tenant-features';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { StripeGateway } from '../payments/stripe.gateway';
 import { PlanLimitsService } from '../plan-limits/plan-limits.service';
@@ -99,10 +101,7 @@ function tiersValue(
     : Prisma.DbNull;
 }
 
-/** Si el extra se puede tener en ese plan (vacío = en cualquiera). */
-export function addonFitsPlan(addon: { planSlugs: string[] }, planSlug: string | null): boolean {
-  return addon.planSlugs.length === 0 || (!!planSlug && addon.planSlugs.includes(planSlug));
-}
+export { addonFitsPlan };
 
 /** Plan y cantidad permitidos para contratar un extra. */
 function assertAddonAllowed(
@@ -154,6 +153,15 @@ interface PlanContext {
   billingMode: string | null;
 }
 
+/** Paquete de IA: suma consultas del asistente o respuestas de WhatsApp o del chat web. */
+function givesAi(addon: Parameters<typeof packGrant>[0]): boolean {
+  return (
+    packGrant(addon, 'ai') > 0 ||
+    packGrant(addon, 'whatsapp') > 0 ||
+    packGrant(addon, 'web_chat') > 0
+  );
+}
+
 /** Extra solo de capacidad cuyo plan ya da ilimitado todo lo que aporta. */
 function capacityUnneeded(
   addon: {
@@ -162,10 +170,12 @@ function capacityUnneeded(
     grantsFacilities: number | null;
     grantsUsers: number | null;
     grantsAiQueries: number | null;
+    grantsWhatsappReplies: number | null;
+    grantsWebChatReplies: number | null;
   },
   ctx: Pick<PlanContext, 'planLimits'>,
 ): boolean {
-  if (addon.feature || (addon.grantsAiQueries ?? 0) > 0 || !ctx.planLimits) return false;
+  if (addon.feature || givesAi(addon) || !ctx.planLimits) return false;
   const grants = [
     [addon.grantsUnits, ctx.planLimits.units],
     [addon.grantsFacilities, ctx.planLimits.facilities],
@@ -173,6 +183,59 @@ function capacityUnneeded(
   ] as const;
   const given = grants.filter(([g]) => (g ?? 0) > 0);
   return given.length > 0 && given.every(([, limit]) => limit === null);
+}
+
+/** Lo que decide si un paquete de IA le sirve a un tenant. */
+interface AiPackContext {
+  /** Asistente del panel o SEO Avanzado (su asistente gasta las mismas consultas). */
+  panelAi: boolean;
+  /** Asistente IA: es lo que exige el chat con IA de la web. */
+  aiAssistant: boolean;
+  whatsapp: boolean;
+  /** Responde siempre con su propia clave (asistente y chat de la web / WhatsApp). */
+  aiOwnKey: boolean;
+  whatsappOwnKey: boolean;
+}
+
+/** Por qué no puede tener ese paquete de IA (null = sí puede, o no es un paquete). */
+function aiPackBlock(
+  addon: Parameters<typeof packGrant>[0],
+  ctx: AiPackContext,
+): { code: string; message: string; details: { requiredFeature: string } } | null {
+  if (packGrant(addon, 'ai') > 0 && !ctx.panelAi) {
+    return {
+      code: 'addon_requires_ai_assistant',
+      message: 'Este extra amplía las consultas de IA y no tiene el asistente ni SEO Avanzado.',
+      details: { requiredFeature: 'ai_assistant' },
+    };
+  }
+  if (packGrant(addon, 'web_chat') > 0 && !ctx.aiAssistant) {
+    return {
+      code: 'addon_requires_ai_assistant',
+      message:
+        'Este extra amplía las respuestas del chat con IA de la web y no tiene el asistente IA.',
+      details: { requiredFeature: 'ai_assistant' },
+    };
+  }
+  if (packGrant(addon, 'whatsapp') > 0 && !ctx.whatsapp) {
+    return {
+      code: 'addon_requires_whatsapp_business',
+      message:
+        'Este extra amplía las respuestas de la IA de WhatsApp y no tiene WhatsApp Business.',
+      details: { requiredFeature: 'whatsapp_business' },
+    };
+  }
+  return null;
+}
+
+/** Paquete que no le aporta nada: todo lo que amplía lo responde ya su propia clave. */
+function aiPackUseless(addon: Parameters<typeof packGrant>[0], ctx: AiPackContext): boolean {
+  const own = [
+    packGrant(addon, 'ai') > 0 ? ctx.aiOwnKey : null,
+    packGrant(addon, 'web_chat') > 0 ? ctx.aiOwnKey : null,
+    packGrant(addon, 'whatsapp') > 0 ? ctx.whatsappOwnKey : null,
+  ].filter((v): v is boolean => v !== null);
+  return own.length > 0 && own.every(Boolean);
 }
 
 /** «12,50 €». */
@@ -476,6 +539,8 @@ export class SaasAddonsService {
         grantsFacilities: input.grantsFacilities ?? null,
         grantsUsers: input.grantsUsers ?? null,
         grantsAiQueries: input.grantsAiQueries ?? null,
+        grantsWhatsappReplies: input.grantsWhatsappReplies ?? null,
+        grantsWebChatReplies: input.grantsWebChatReplies ?? null,
         priceTiers: tiersValue(input.priceTiers),
         planSlugs: input.planSlugs ?? [],
         maxQuantity: input.maxQuantity ?? null,
@@ -514,6 +579,8 @@ export class SaasAddonsService {
         grantsFacilities: null,
         grantsUsers: null,
         grantsAiQueries: null,
+        grantsWhatsappReplies: null,
+        grantsWebChatReplies: null,
         planSlugs: current.planSlugs,
         maxQuantity: null,
         isActive: true,
@@ -536,7 +603,9 @@ export class SaasAddonsService {
       (input.grantsUnits ?? null) !== current.grantsUnits ||
       (input.grantsFacilities ?? null) !== current.grantsFacilities ||
       (input.grantsUsers ?? null) !== current.grantsUsers ||
-      (input.grantsAiQueries ?? null) !== current.grantsAiQueries;
+      (input.grantsAiQueries ?? null) !== current.grantsAiQueries ||
+      (input.grantsWhatsappReplies ?? null) !== current.grantsWhatsappReplies ||
+      (input.grantsWebChatReplies ?? null) !== current.grantsWebChatReplies;
     if (newFeature !== current.feature || grantsChanged) {
       const assignments = await this.admin.tenantSubscriptionAddon.count({
         where: { addonId: id },
@@ -574,6 +643,8 @@ export class SaasAddonsService {
         grantsFacilities: input.grantsFacilities ?? null,
         grantsUsers: input.grantsUsers ?? null,
         grantsAiQueries: input.grantsAiQueries ?? null,
+        grantsWhatsappReplies: input.grantsWhatsappReplies ?? null,
+        grantsWebChatReplies: input.grantsWebChatReplies ?? null,
         ...(input.priceTiers !== undefined ? { priceTiers: tiersValue(input.priceTiers) } : {}),
         ...(input.planSlugs !== undefined ? { planSlugs: input.planSlugs } : {}),
         ...(input.maxQuantity !== undefined ? { maxQuantity: input.maxQuantity } : {}),
@@ -1109,17 +1180,16 @@ export class SaasAddonsService {
     // Lo que ya tiene sin pagar el extra: su plan y lo que traen consigo el
     // plan y sus otros extras (con SEO Avanzado no se ofrece SEO local).
     const covered = await this.coveredFeatures(tenantId);
-    // Las consultas extra del asistente solo tienen sentido con el asistente
-    // del panel o con SEO Avanzado (su asistente gasta las mismas consultas).
-    const hasAi =
-      (await tenantHasFeature(this.admin, tenantId, 'ai_assistant')) ||
-      (await tenantHasFeature(this.admin, tenantId, 'seo_advanced'));
+    // Los paquetes de IA solo se ofrecen a quien tiene la función que amplían
+    // y no usa siempre su propia clave (con ella no le aportarían nada).
+    const ai = await this.aiPackContext(tenantId);
     const notOwned = catalog.filter(
       (a) =>
         !owned.has(a.id) &&
         !a.isSystem &&
         addonFitsPlan(a, planSlug) &&
-        (hasAi || !(a.grantsAiQueries && a.grantsAiQueries > 0)),
+        !aiPackBlock(a, ai) &&
+        !aiPackUseless(a, ai),
     );
     const inPlan = (a: { feature: string | null }) => !!a.feature && covered.has(a.feature);
     const available = notOwned.filter((a) => !inPlan(a)).map((a) => this.toCatalogDto(a));
@@ -1373,6 +1443,25 @@ export class SaasAddonsService {
     return result;
   }
 
+  /** Qué funciones de IA tiene el tenant y si responde siempre con su clave. */
+  private async aiPackContext(tenantId: string): Promise<AiPackContext> {
+    const [features, tenant] = await Promise.all([
+      tenantFeatures(this.admin, tenantId),
+      this.admin.tenant.findUnique({
+        where: { id: tenantId },
+        select: { aiMode: true, whatsappAiMode: true },
+      }),
+    ]);
+    const aiAssistant = features.includes('ai_assistant');
+    return {
+      panelAi: aiAssistant || features.includes('seo_advanced'),
+      aiAssistant,
+      whatsapp: features.includes('whatsapp_business'),
+      aiOwnKey: tenant?.aiMode === 'own',
+      whatsappOwnKey: tenant?.whatsappAiMode === 'own',
+    };
+  }
+
   /** Funciones que incluye el plan del tenant y si su cuenta está exenta. */
   private async planContext(tenantId: string): Promise<PlanContext> {
     const tenant = await this.admin.tenant.findUnique({
@@ -1451,6 +1540,17 @@ export class SaasAddonsService {
         code: 'addon_already_assigned',
         message: 'Ya tienes este extra contratado.',
       });
+    }
+    // Con su propia clave de IA siempre, un paquete no le daría nada.
+    if (givesAi(addon)) {
+      const ai = await this.aiPackContext(tenantId);
+      if (!aiPackBlock(addon, ai) && aiPackUseless(addon, ai)) {
+        throw new BadRequestException({
+          code: 'addon_not_needed_own_key',
+          message:
+            'Tu cuenta responde siempre con tu propia clave de IA, sin límite: este paquete no te aportaría nada.',
+        });
+      }
     }
     await this.assign(tenantId, { addonId, quantity });
     const tenant = await this.admin.tenant.findUnique({
@@ -1669,17 +1769,12 @@ export class SaasAddonsService {
         message: 'El plan (u otro extra) ya incluye esta función: no hace falta pagarla aparte.',
       });
     }
-    // Las consultas extra de IA solo sirven con el asistente o con SEO Avanzado.
-    if (
-      addon.grantsAiQueries &&
-      addon.grantsAiQueries > 0 &&
-      !(await tenantHasFeature(this.admin, tenantId, 'ai_assistant')) &&
-      !(await tenantHasFeature(this.admin, tenantId, 'seo_advanced'))
-    ) {
-      throw new BadRequestException({
-        code: 'addon_requires_ai_assistant',
-        message: 'Este extra amplía las consultas de IA y no tiene el asistente ni SEO Avanzado.',
-      });
+    // Un paquete de IA solo sirve con la función que amplía: el asistente (o
+    // SEO Avanzado) para las consultas, el asistente para el chat de la web y
+    // WhatsApp Business para sus respuestas.
+    if (givesAi(addon)) {
+      const block = aiPackBlock(addon, await this.aiPackContext(tenantId));
+      if (block) throw new BadRequestException(block);
     }
     // Sin precio negociado, el del tramo que alcanza la cantidad (congelado).
     const price =
@@ -3011,6 +3106,8 @@ export class SaasAddonsService {
     grantsFacilities: number | null;
     grantsUsers: number | null;
     grantsAiQueries: number | null;
+    grantsWhatsappReplies: number | null;
+    grantsWebChatReplies: number | null;
     stripePriceId: string | null;
     priceTiers?: Prisma.JsonValue;
     planSlugs?: string[];
@@ -3030,6 +3127,8 @@ export class SaasAddonsService {
       grantsFacilities: r.grantsFacilities,
       grantsUsers: r.grantsUsers,
       grantsAiQueries: r.grantsAiQueries,
+      grantsWhatsappReplies: r.grantsWhatsappReplies,
+      grantsWebChatReplies: r.grantsWebChatReplies,
       planSlugs: r.planSlugs ?? [],
       maxQuantity: r.maxQuantity ?? null,
       isSystem: r.isSystem ?? false,

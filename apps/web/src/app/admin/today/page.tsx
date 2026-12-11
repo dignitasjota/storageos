@@ -8,6 +8,7 @@ import {
   PLATFORM_LEAD_STAGE_LABELS,
   pluralEs,
   superAdminAuditLabel,
+  formatSpainDateTime,
 } from '@storageos/shared';
 import {
   AlertTriangle,
@@ -160,6 +161,7 @@ function onlyMine(data: AdminTodayDto, me: string | undefined): AdminTodayDto {
     npsNegative: [],
     activationStalled: [],
     emailHealth: [],
+    aiDown: [],
   };
 }
 
@@ -249,6 +251,7 @@ export default function AdminTodayPage() {
     data.overdueCrons.length +
     data.failedWebhooks.length +
     data.emailHealth.length +
+    data.aiDown.length +
     (data.failedJobs > 0 ? 1 : 0);
   const businessCount =
     data.pendingApprovals.length +
@@ -841,6 +844,30 @@ export default function AdminTodayPage() {
           </TabsContent>
 
           <TabsContent value="ops" className="mt-4 space-y-6">
+            {data.aiDown.length > 0 && (
+              <SimpleCard
+                title={
+                  data.aiDown.every((a) => a.onBackup)
+                    ? `IA con fallos (${data.aiDown.length})`
+                    : `IA que no responde (${data.aiDown.length})`
+                }
+                icon={<AlertTriangle className="size-4 text-red-500" />}
+                description="Se quitará sola en cuanto el proveedor vuelva a responder."
+              >
+                {data.aiDown.map((a) => (
+                  <Row
+                    key={a.key}
+                    urgent
+                    title={
+                      <Link href={a.href} data-row-link="" className="font-medium hover:underline">
+                        {a.label}
+                      </Link>
+                    }
+                    detail={`Desde el ${formatSpainDateTime(a.since)}${a.error ? ` · ${a.error}` : ''}`}
+                  />
+                ))}
+              </SimpleCard>
+            )}
             {data.emailHealth.length > 0 && (
               <SimpleCard
                 title={`Salud de los correos (${data.emailHealth.length})`}

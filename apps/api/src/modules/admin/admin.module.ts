@@ -18,6 +18,7 @@ import { PortalModule } from '../portal/portal.module';
 import { PushModule } from '../push/push.module';
 import { TwoFactorModule } from '../two-factor/two-factor.module';
 import { UsersModule } from '../users/users.module';
+import { WhatsappAiLimitsService } from '../whatsapp-business/whatsapp-ai-limits.service';
 
 import { AdminActivityService } from './admin-activity.service';
 import { AdminApprovalsController } from './admin-approvals.controller';
@@ -100,8 +101,15 @@ import { AdminWebIndexingService } from './admin-web-indexing.service';
 import { AdminGuard } from './admin.guard';
 import { AeatCertExpiryCron } from './aeat-cert-expiry.cron';
 import { AeatCertExpiryService } from './aeat-cert-expiry.service';
+import { AiDownWatchService } from './ai-down-watch.service';
 import { AiSpendWatchCron } from './ai-spend-watch.cron';
 import { AiSpendWatchService } from './ai-spend-watch.service';
+import { AlertCenterController } from './alert-center.controller';
+import { AlertCenterCron } from './alert-center.cron';
+import { AlertCenterService } from './alert-center.service';
+import { AlertHeldService } from './alert-held.service';
+import { AlertResolvedService } from './alert-resolved.service';
+import { BusinessInstantWatchService } from './business-instant-watch.service';
 import { ChatAlertsController } from './chat-alerts.controller';
 import { ChatAlertsCron } from './chat-alerts.cron';
 import { ChatAlertsService } from './chat-alerts.service';
@@ -268,6 +276,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminSuperAdminsController,
     PlatformAlertsController,
     ChatAlertsController,
+    AlertCenterController,
     AdminApprovalsController,
     AdminEmailSettingsController,
     AdminEmailLogController,
@@ -335,6 +344,9 @@ import { WeeklyDigestService } from './weekly-digest.service';
     QuoteOfferWatchCron,
     AdminActivityService,
     AdminOpportunitiesService,
+    // Solo depende de la base de datos: el mismo cálculo del límite de
+    // respuestas de WhatsApp que usa su módulo, sin importarlo entero.
+    WhatsappAiLimitsService,
     FeatureExpiryService,
     FeatureExpiryCron,
     // Auditoría de los endpoints marcados con @AdminAudit (solo actúa con esa marca).
@@ -351,6 +363,12 @@ import { WeeklyDigestService } from './weekly-digest.service';
     EmailWatchCron,
     AiSpendWatchService,
     AiSpendWatchCron,
+    AlertResolvedService,
+    AlertCenterService,
+    AlertHeldService,
+    AiDownWatchService,
+    BusinessInstantWatchService,
+    AlertCenterCron,
     AdminTodayExtrasService,
     TodayWatchService,
     TodayWatchCron,

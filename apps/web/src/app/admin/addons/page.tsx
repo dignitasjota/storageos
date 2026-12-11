@@ -297,6 +297,12 @@ function AddonDialog({
   const [grantsFacilities, setGrantsFacilities] = useState(String(addon?.grantsFacilities ?? ''));
   const [grantsUsers, setGrantsUsers] = useState(String(addon?.grantsUsers ?? ''));
   const [grantsAiQueries, setGrantsAiQueries] = useState(String(addon?.grantsAiQueries ?? ''));
+  const [grantsWhatsappReplies, setGrantsWhatsappReplies] = useState(
+    String(addon?.grantsWhatsappReplies ?? ''),
+  );
+  const [grantsWebChatReplies, setGrantsWebChatReplies] = useState(
+    String(addon?.grantsWebChatReplies ?? ''),
+  );
   const [isActive, setIsActive] = useState(addon?.isActive ?? true);
   const [planSlugs, setPlanSlugs] = useState<string[]>(addon?.planSlugs ?? []);
   const [maxQuantity, setMaxQuantity] = useState(String(addon?.maxQuantity ?? ''));
@@ -359,6 +365,8 @@ function AddonDialog({
         grantsFacilities: toNum(grantsFacilities),
         grantsUsers: toNum(grantsUsers),
         grantsAiQueries: toNum(grantsAiQueries),
+        grantsWhatsappReplies: toNum(grantsWhatsappReplies),
+        grantsWebChatReplies: toNum(grantsWebChatReplies),
         planSlugs,
         // Un número entero de 1 en adelante; vacío o 0 = sin límite.
         maxQuantity:
@@ -529,6 +537,40 @@ function AddonDialog({
                       type="number"
                       value={grantsAiQueries}
                       onChange={(e) => setGrantsAiQueries(e.target.value)}
+                      placeholder="—"
+                    />
+                  </div>
+                </div>
+                <p className="pt-2 text-xs font-medium">
+                  Paquetes de respuestas de IA (por unidad, al mes)
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Se suman al límite del negocio mientras el extra esté activo. Solo lo puede
+                  contratar quien tiene WhatsApp Business (respuestas de WhatsApp) o el asistente IA
+                  (chat de la web), y no se ofrece a quien responde siempre con su propia clave.
+                </p>
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label htmlFor="addon-grants-whatsapp" className="text-xs">
+                      Respuestas de la IA de WhatsApp
+                    </Label>
+                    <Input
+                      id="addon-grants-whatsapp"
+                      type="number"
+                      value={grantsWhatsappReplies}
+                      onChange={(e) => setGrantsWhatsappReplies(e.target.value)}
+                      placeholder="—"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="addon-grants-web-chat" className="text-xs">
+                      Respuestas del chat con IA de la web
+                    </Label>
+                    <Input
+                      id="addon-grants-web-chat"
+                      type="number"
+                      value={grantsWebChatReplies}
+                      onChange={(e) => setGrantsWebChatReplies(e.target.value)}
                       placeholder="—"
                     />
                   </div>

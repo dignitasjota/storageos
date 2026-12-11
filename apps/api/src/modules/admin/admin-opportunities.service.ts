@@ -12,13 +12,17 @@ import {
   SEPA_ADDON_SLUG,
   type TenantFeature,
   effectiveAiMonthlyLimit,
+  WEB_CHAT_AI_FEATURE,
 } from '@storageos/shared';
 
+import { packExtraByTenant, packGrant } from '../../common/ai-reply-packs';
 import { currentMonth } from '../../common/format';
 import { liveOverrideWhere } from '../../common/tenant-features';
+import { AiQuotaService } from '../ai/ai-quota.service';
 import { platformPricing } from '../billing-saas/platform-pricing';
 import { addonFitsPlan, SaasAddonsService } from '../billing-saas/saas-addons.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
+import { WhatsappAiLimitsService } from '../whatsapp-business/whatsapp-ai-limits.service';
 
 import { AdminTenantFollowupsService } from './admin-tenant-followups.service';
 import { AdminTenantInteractionsService } from './admin-tenant-interactions.service';
@@ -30,6 +34,7 @@ import type {
   AdminAddonOpportunityDto,
   AdminOpportunityCandidateDto,
   AdminProposeAddonResultDto,
+  AiPackKind,
   ProposeAddonInput,
 } from '@storageos/shared';
 
@@ -122,6 +127,8 @@ export class AdminOpportunitiesService {
     private readonly interactions: AdminTenantInteractionsService,
     private readonly followups: AdminTenantFollowupsService,
     private readonly audit: SuperAdminAuditService,
+    private readonly aiQuota: AiQuotaService,
+    private readonly whatsappLimits: WhatsappAiLimitsService,
   ) {}
 
   /** `onlyTenantIds` limita el cálculo a esos tenants (p. ej. la cartera de un comercial). */
@@ -151,6 +158,8 @@ export class AdminOpportunitiesService {
           status: true,
           customDomain: true,
           customDomainVerifiedAt: true,
+          aiMode: true,
+          whatsappAiMode: true,
           subscription: {
             select: {
               plan: {
@@ -390,9 +399,21 @@ export class AdminOpportunitiesService {
           !s.features.has('seo_advanced')
         )
           continue;
+        // Los paquetes de respuestas, a quien tiene la función que amplían y
+        // no responde siempre con su propia clave (no le aportarían nada).
+        const givesWhatsapp = packGrant(addon, 'whatsapp') > 0;
+        const givesWebChat = packGrant(addon, 'web_chat') > 0;
+        if (givesWhatsapp && (!s.features.has('whatsapp_business') || t.whatsappAiMode === 'own')) {
+          continue;
+        }
+        if (givesWebChat && (!s.features.has('ai_assistant') || t.aiMode === 'own')) continue;
         const reasons: string[] = [];
-        const ai = addon.grantsAiQueries ? aiOver.get(t.id) : undefined;
+        const ai = addon.grantsAiQueries ? aiOver.ai.get(t.id) : undefined;
         if (ai) reasons.push(ai);
+        const whatsapp = givesWhatsapp ? aiOver.whatsapp.get(t.id) : undefined;
+        if (whatsapp) reasons.push(whatsapp);
+        const webChat = givesWebChat ? aiOver.web_chat.get(t.id) : undefined;
+        if (webChat) reasons.push(webChat);
         const int = feature ? interestBy.get(`${t.id}:${feature}`) : undefined;
         if (int) {
           reasons.push(
@@ -445,13 +466,22 @@ export class AdminOpportunitiesService {
   }
 
   /**
-   * Tenants que han llegado al límite de consultas del asistente dos meses
-   * seguidos (el pasado y el anterior, o el pasado y el actual), con su límite
-   * de ahora: el general más sus extras, o el propio.
+   * Tenants que han llegado al límite dos meses seguidos (el pasado y el
+   * anterior, o el pasado y el actual), con su límite de ahora (el propio, el de
+   * su plan o el general, más sus extras), para cada IA: las consultas del
+   * asistente, las respuestas de WhatsApp y las del chat de la web.
    */
-  private async aiLimitReasons(tenants: { id: string }[], now: Date): Promise<Map<string, string>> {
+  private async aiLimitReasons(
+    tenants: { id: string }[],
+    now: Date,
+  ): Promise<Record<AiPackKind, Map<string, string>>> {
+    const result: Record<AiPackKind, Map<string, string>> = {
+      ai: new Map(),
+      whatsapp: new Map(),
+      web_chat: new Map(),
+    };
     const ids = tenants.map((t) => t.id);
-    if (ids.length === 0) return new Map();
+    if (ids.length === 0) return result;
     const current = currentMonth(now);
     const [y, m] = current.key.split('-').map(Number) as [number, number];
     const keys = [-2, -1, 0].map((d) => {
@@ -459,62 +489,81 @@ export class AdminOpportunitiesService {
       return date.toISOString().slice(0, 7);
     });
     const from = new Date(Date.UTC(y, m - 3, 1) - 2 * 3_600_000);
-    const [rows, settings, tenantRows, extras] = await Promise.all([
-      this.admin.$queryRaw<{ tenant_id: string; month: string; n: number }[]>`
+    const [rows, whatsappRows, settings, tenantRows, extraBy, whatsappLimits, webLimits] =
+      await Promise.all([
+        // Las del chat de la web tienen su propio límite: se cuentan aparte.
+        this.admin.$queryRaw<{ tenant_id: string; month: string; web: boolean; n: number }[]>`
         SELECT tenant_id, to_char(created_at AT TIME ZONE 'Europe/Madrid', 'YYYY-MM') AS month,
-               COUNT(*)::int AS n
+               (feature = ${WEB_CHAT_AI_FEATURE}) AS web, COUNT(*)::int AS n
         FROM ai_usage_events
         WHERE counts_as_query AND NOT own_key AND created_at >= ${from}
           AND tenant_id = ANY(${ids}::uuid[])
+        GROUP BY 1, 2, 3`,
+        this.admin.$queryRaw<{ tenant_id: string; month: string; n: number }[]>`
+        SELECT tenant_id, to_char(created_at AT TIME ZONE 'Europe/Madrid', 'YYYY-MM') AS month,
+               COUNT(*)::int AS n
+        FROM whatsapp_messages
+        WHERE sender = 'assistant' AND ai_key_source = 'platform' AND status <> 'failed'
+          AND created_at >= ${from} AND tenant_id = ANY(${ids}::uuid[])
         GROUP BY 1, 2`,
-      this.admin.platformAiSettings.findFirst({
-        select: { monthlyQueryLimit: true, planLimits: true },
-      }),
-      this.admin.tenant.findMany({
-        where: { id: { in: ids } },
-        select: {
-          id: true,
-          aiMonthlyLimit: true,
-          subscription: { select: { plan: { select: { slug: true } } } },
-        },
-      }),
-      this.admin.tenantSubscriptionAddon.findMany({
-        where: { tenantId: { in: ids }, suspendedAt: null, addon: { grantsAiQueries: { gt: 0 } } },
-        select: { tenantId: true, quantity: true, addon: { select: { grantsAiQueries: true } } },
-      }),
-    ]);
+        this.admin.platformAiSettings.findFirst({
+          select: { monthlyQueryLimit: true, planLimits: true },
+        }),
+        this.admin.tenant.findMany({
+          where: { id: { in: ids } },
+          select: {
+            id: true,
+            aiMonthlyLimit: true,
+            subscription: { select: { plan: { select: { slug: true } } } },
+          },
+        }),
+        packExtraByTenant(this.admin, 'ai', ids),
+        // Los mismos límites que aplican el asistente de WhatsApp y el chat de la web.
+        this.whatsappLimits.forTenants(ids),
+        this.aiQuota.webLimits(ids),
+      ]);
     const general = settings ? settings.monthlyQueryLimit : DEFAULT_AI_MONTHLY_QUERY_LIMIT;
-    const extraBy = new Map<string, number>();
-    for (const e of extras) {
-      extraBy.set(
-        e.tenantId,
-        (extraBy.get(e.tenantId) ?? 0) + (e.addon.grantsAiQueries ?? 0) * e.quantity,
-      );
-    }
-    const counts = new Map<string, number>();
-    for (const r of rows) counts.set(`${r.tenant_id}:${r.month}`, r.n);
-    const result = new Map<string, string>();
-    for (const t of tenantRows) {
-      const limit = effectiveAiMonthlyLimit({
-        tenantLimit: t.aiMonthlyLimit,
-        planLimits: settings?.planLimits,
-        planSlug: t.subscription?.plan.slug,
-        general,
-        extra: extraBy.get(t.id) ?? 0,
-      });
+    const counts: Record<AiPackKind, Map<string, number>> = {
+      ai: new Map(),
+      whatsapp: new Map(),
+      web_chat: new Map(),
+    };
+    for (const r of rows) counts[r.web ? 'web_chat' : 'ai'].set(`${r.tenant_id}:${r.month}`, r.n);
+    for (const r of whatsappRows) counts.whatsapp.set(`${r.tenant_id}:${r.month}`, r.n);
+    const what: Record<AiPackKind, (limit: number) => string> = {
+      ai: (limit) =>
+        `Ha llegado al límite del asistente IA (${limit} consultas) dos meses seguidos`,
+      whatsapp: (limit) =>
+        `Ha gastado las respuestas de la IA de WhatsApp (${limit}) dos meses seguidos`,
+      web_chat: (limit) =>
+        `Ha gastado las respuestas del chat de su web (${limit}) dos meses seguidos`,
+    };
+    const check = (kind: AiPackKind, tenantId: string, limit: number | null | undefined) => {
       // Sin tope no hay límite al que llegar; bloqueado no es «se le queda corto».
-      if (!limit) continue;
-      const [older, last, now0] = keys.map((k) => counts.get(`${t.id}:${k}`) ?? 0) as [
+      if (!limit) return;
+      const [older, last, now0] = keys.map((k) => counts[kind].get(`${tenantId}:${k}`) ?? 0) as [
         number,
         number,
         number,
       ];
       if (last >= limit && (older >= limit || now0 >= limit)) {
-        result.set(
-          t.id,
-          `Ha llegado al límite del asistente IA (${limit} consultas) dos meses seguidos`,
-        );
+        result[kind].set(tenantId, what[kind](limit));
       }
+    };
+    for (const t of tenantRows) {
+      check(
+        'ai',
+        t.id,
+        effectiveAiMonthlyLimit({
+          tenantLimit: t.aiMonthlyLimit,
+          planLimits: settings?.planLimits,
+          planSlug: t.subscription?.plan.slug,
+          general,
+          extra: extraBy.get(t.id) ?? 0,
+        }),
+      );
+      check('whatsapp', t.id, whatsappLimits.get(t.id)?.limit);
+      check('web_chat', t.id, webLimits.get(t.id));
     }
     return result;
   }

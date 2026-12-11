@@ -364,10 +364,27 @@ export class AiService {
     return this.keyContext.getStore()?.provider ?? this.provider;
   }
 
+  /** El proveedor de la plataforma para una función (puede tener modelo propio). */
+  private platformProviderFor(feature: string): AiProvider {
+    const model = this.platformSettings.modelFor(feature);
+    return model ? this.provider.forModel(model) : this.provider;
+  }
+
+  /** El modelo con el que se reserva una consulta de esa función. */
+  private modelNameFor(feature: string): string {
+    return this.platformSettings.modelFor(feature) ?? this.provider.modelName;
+  }
+
   /** Ejecuta `fn` con el proveedor que corresponde a la reserva. */
-  private withReservation<T>(reservation: AiReservation, fn: () => Promise<T>): Promise<T> {
+  private withReservation<T>(
+    reservation: AiReservation,
+    fn: () => Promise<T>,
+    feature = 'chat',
+  ): Promise<T> {
     const own = reservation.ownKey;
-    const provider = own ? this.provider.forKey(own.apiKey, own.model) : this.provider;
+    const provider = own
+      ? this.provider.forKey(own.apiKey, own.model)
+      : this.platformProviderFor(feature);
     return this.keyContext.run({ provider, ownKey: !!own }, fn);
   }
 
@@ -381,9 +398,12 @@ export class AiService {
     },
     fn: () => Promise<T>,
   ): Promise<T> {
-    const reservation = await this.quota.reserve({ ...reserve, model: this.provider.modelName });
+    const reservation = await this.quota.reserve({
+      ...reserve,
+      model: this.modelNameFor(reserve.feature),
+    });
     try {
-      return await this.withReservation(reservation, fn);
+      return await this.withReservation(reservation, fn, reserve.feature);
     } catch (err) {
       await this.quota.release(reservation.id);
       throw err;
@@ -543,7 +563,7 @@ export class AiService {
     };
     const tenantId = args.tenantId;
     if (tenantId === null) return this.withPlatformKey(loop);
-    if (args.reservation) return this.withReservation(args.reservation, loop);
+    if (args.reservation) return this.withReservation(args.reservation, loop, args.feature);
     return this.withQuota({ tenantId, userId: args.userId, feature: args.feature }, loop);
   }
 
@@ -1333,9 +1353,10 @@ Redacta el borrador de campaña:`;
     // Con su propia clave, con ella (antes iba con la de la plataforma); si no,
     // lo que la IA hace sola no gasta consultas, pero tampoco sigue sin ellas.
     const usage = await this.quota.usage(tenantId);
-    let llm: AiProvider = this.provider;
+    let llm: AiProvider = this.platformProviderFor('suggested_actions');
     let ownKey = false;
-    if (usage.mode === 'own' || !this.platformSettings.platformReady) {
+    const capped = usage.mode !== 'own' && (await this.quota.capReached());
+    if (usage.mode === 'own' || !this.platformSettings.platformReady || capped) {
       const own = await this.quota.ownKey(tenantId);
       if (!own) return null;
       llm = this.provider.forKey(own.apiKey, own.model);

@@ -220,6 +220,9 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'email.watch': 'Algo del correo saliente necesita arreglo',
   'alerts.channel_failed': 'Un aviso para ti no está llegando por correo o por chat',
   'ai.spend_alert': 'El gasto de IA del mes llega a tu aviso',
+  'ai.assistant_failing': 'La IA del asistente ha dejado de responder',
+  'alerts.resolved': 'Un problema del que te avisamos se ha resuelto',
+  'business.alert': 'Algo importante del negocio',
   'nps.low_score': 'Un propietario ha puesto una nota baja en la encuesta NPS',
   feature_interest: 'Un tenant insiste en una función de pago',
   'security.brute_force': 'Posible ataque de fuerza bruta',
@@ -229,6 +232,7 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'platform_lead.signed_up': 'Un lead se ha registrado',
   'telegram.bot_rejected': 'Telegram rechaza el bot: no salen los avisos',
   'whatsapp_ai.failing': 'La IA de WhatsApp de la plataforma está fallando',
+  'whatsapp_ai.tenant_limit': 'Un negocio llega a su límite de respuestas de WhatsApp',
   'sales.addon_claim': 'Un cliente de un comercial contrata un extra (aprobar comisión)',
   'sales.concept_request': 'Un comercial pide una comisión por un concepto',
   // Avisos personales de cada comercial (solo le llegan a él).

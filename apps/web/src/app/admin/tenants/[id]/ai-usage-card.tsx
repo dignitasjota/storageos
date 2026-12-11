@@ -160,6 +160,7 @@ export function AiUsageCard({ tenantId }: { tenantId: string }) {
               {u.webLimit === null
                 ? `${formatCount(u.webUsed)} respuestas, sin tope`
                 : `${formatCount(u.webUsed)} de ${formatCount(u.webLimit)} respuestas`}
+              {u.webExtra > 0 ? ` (${formatCount(u.webExtra)} de paquetes)` : ''}
               {u.webCustomLimit ? ' (límite propio)' : ''}.
             </>
           )}

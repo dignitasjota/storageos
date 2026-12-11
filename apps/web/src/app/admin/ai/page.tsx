@@ -1,11 +1,14 @@
 'use client';
 
-import { parseAiLimitInput, SUGGESTED_AI_MODELS } from '@storageos/shared';
+import { parseAiLimitInput } from '@storageos/shared';
 import { Loader2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import type { UpdatePlatformAiSettingsInput } from '@storageos/shared';
+import { AiCostReportCard } from './cost-report-card';
+import { AiHistoryCard } from './history-card';
+
+import type { AiConnectionTestDto, UpdatePlatformAiSettingsInput } from '@storageos/shared';
 
 import { AdminError } from '@/components/admin/admin-error';
 import { useConfirm } from '@/components/confirm-provider';
@@ -16,6 +19,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import {
+  useAdminAiModels,
   useAdminAiSettings,
   useAdminAiUsage,
   useTestAdminAiSettings,
@@ -52,6 +56,7 @@ export default function AdminAiPage() {
   const test = useTestAdminAiSettings();
   const usage = useAdminAiUsage();
   const plans = useAdminSubscriptionPlans();
+  const models = useAdminAiModels();
   const d = settings.data;
 
   const [apiKey, setApiKey] = useState('');
@@ -63,6 +68,11 @@ export default function AdminAiPage() {
   const webMonthly = useDraft(asText(d?.webMonthlyLimit));
   const webDaily = useDraft(asText(d?.webVisitorDailyLimit));
   const costAlert = useDraft(asText(d?.monthlyCostAlertUsd));
+  const costCap = useDraft(asText(d?.monthlyCostCapUsd));
+  const portalModel = useDraft(d ? (d.panelPortalModel ?? '') : undefined);
+  const draftModel = useDraft(d ? (d.panelDraftModel ?? '') : undefined);
+  const [testResult, setTestResult] = useState<AiConnectionTestDto | null>(null);
+  const [checking, setChecking] = useState(false);
   // Límites por plan, como JSON `{ slug: texto }`.
   const plansDraft = useDraft(
     d
@@ -86,6 +96,30 @@ export default function AdminAiPage() {
       toast.success('Ajustes del asistente guardados. Se aplican en menos de un minuto.');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo guardar.');
+    }
+  }
+
+  /**
+   * Antes de guardar una clave o un modelo nuevos se prueban. Si la prueba
+   * falla se pregunta: se puede guardar igualmente (p. ej. Anthropic caído).
+   */
+  async function passesTest(input: { apiKey?: string; model?: string }): Promise<boolean> {
+    setChecking(true);
+    try {
+      const r = await test.mutateAsync(input);
+      setTestResult(r);
+      if (r.ok) return true;
+      return !!(await confirm({
+        title: 'La prueba ha fallado',
+        description: `${r.message} Si lo guardas, la IA puede dejar de responder.`,
+        confirmLabel: 'Guardar de todas formas',
+        destructive: true,
+      }));
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo probar.');
+      return false;
+    } finally {
+      setChecking(false);
     }
   }
 
@@ -179,6 +213,9 @@ export default function AdminAiPage() {
       fields.map((f) => ({ label: f.label, text: f.draft.value, max: f.max })),
     );
     if (!values) return;
+    const newModel = webModel.dirty ? webModel.value.trim() : '';
+    // Sin clave no hay con qué probarlo.
+    if (newModel && d?.source !== 'none' && !(await passesTest({ model: newModel }))) return;
     await send(
       {
         ...Object.fromEntries(fields.map((f, i) => [f.key, values[i]])),
@@ -192,14 +229,37 @@ export default function AdminAiPage() {
   }
 
   async function saveKey() {
+    const key = apiKey.trim();
+    const input = {
+      ...(model.dirty ? { model: model.value.trim() } : {}),
+      ...(key ? { apiKey: key } : {}),
+    };
+    if (Object.keys(input).length > 0 && (key || d?.source !== 'none')) {
+      if (!(await passesTest(input))) return;
+    }
+    await send(input, () => {
+      model.reset();
+      setApiKey('');
+    });
+  }
+
+  async function saveFunctionModels() {
+    const changed = [portalModel, draftModel]
+      .filter((m) => m.dirty && m.value.trim())
+      .map((m) => m.value.trim());
+    if (d?.source !== 'none') {
+      for (const m of new Set(changed)) {
+        if (!(await passesTest({ model: m }))) return;
+      }
+    }
     await send(
       {
-        ...(model.dirty ? { model: model.value.trim() } : {}),
-        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+        ...(portalModel.dirty ? { portalModel: portalModel.value.trim() } : {}),
+        ...(draftModel.dirty ? { draftModel: draftModel.value.trim() } : {}),
       },
       () => {
-        model.reset();
-        setApiKey('');
+        portalModel.reset();
+        draftModel.reset();
       },
     );
   }
@@ -220,29 +280,61 @@ export default function AdminAiPage() {
     await send({ apiKey: '' }, () => setApiKey(''));
   }
 
-  async function saveAlert() {
-    const text = costAlert.value.trim().replace(',', '.');
-    const value = text === '' ? null : Number(text);
-    if (value !== null && (!Number.isFinite(value) || value < 0)) {
-      toast.error('Escribe un importe en dólares, o déjalo vacío para no avisar.');
+  /** Un importe en dólares: vacío = null; `undefined` si no se entiende. */
+  function readUsd(text: string): number | null | undefined {
+    const t = text.trim().replace(',', '.');
+    if (t === '') return null;
+    const value = Number(t);
+    return Number.isFinite(value) && value >= 0 ? value : undefined;
+  }
+
+  async function saveSpend() {
+    const alert = readUsd(costAlert.value);
+    const cap = readUsd(costCap.value);
+    if (alert === undefined || cap === undefined) {
+      toast.error('Escribe un importe en dólares, o déjalo vacío.');
       return;
     }
-    await send(costAlert.dirty ? { monthlyCostAlertUsd: value } : {}, costAlert.reset);
+    // Un tope que ya está alcanzado pausa la IA en cuanto se guarda.
+    const spent = usage.data?.costUsd ?? 0;
+    if (
+      costCap.dirty &&
+      cap !== null &&
+      cap <= spent &&
+      !(await confirm({
+        title: 'La IA se pausará ahora',
+        description: `Este mes ya llevas ${formatNumber(spent)} $. Con un tope de ${formatNumber(cap)} $, los tenants sin clave propia se quedan sin asistente ni chat web.`,
+        confirmLabel: 'Pausar la IA',
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
+    await send(
+      {
+        ...(costAlert.dirty ? { monthlyCostAlertUsd: alert } : {}),
+        ...(costCap.dirty ? { monthlyCostCapUsd: cap } : {}),
+      },
+      () => {
+        costAlert.reset();
+        costCap.reset();
+      },
+    );
   }
 
   async function runTest(withPrompt = false) {
     try {
       setAnswer(null);
+      setTestResult(null);
       // Se prueba lo escrito, aunque no esté guardado.
       const r = await test.mutateAsync({
         ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
         ...(model.dirty ? { model: model.value.trim() } : {}),
         ...(withPrompt ? { prompt: prompt.trim() } : {}),
       });
-      if (r.ok) {
-        if (r.answer) setAnswer(r.answer);
-        else toast.success(`${r.message} Modelo: ${r.model}.`);
-      } else toast.error(r.message);
+      setTestResult(r);
+      if (r.answer) setAnswer(r.answer);
+      if (!r.ok) toast.error(r.message);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo probar.');
     }
@@ -277,6 +369,15 @@ export default function AdminAiPage() {
         >
           No hay ninguna clave de IA: el asistente, el área de clientes y el chat de las webs no
           responden (salvo en los tenants con su propia clave).
+        </p>
+      )}
+      {u?.capReached && (
+        <p
+          role="alert"
+          className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200"
+        >
+          IA pausada: el gasto del mes ha llegado a tu tope de {formatNumber(u.capUsd)} $. Solo
+          responde a los tenants con su propia clave. Sube el tope o quítalo para reanudarla.
         </p>
       )}
       {d.panelKeyUnreadable && (
@@ -349,7 +450,7 @@ export default function AdminAiPage() {
           ) : (
             <Loader2 className="size-5 animate-spin text-muted-foreground" />
           )}
-          <div className="flex flex-wrap items-end gap-2">
+          <div className="flex flex-wrap items-end gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="ai-cost-alert">Avisarme si el gasto del mes pasa de ($)</Label>
               <Input
@@ -361,17 +462,35 @@ export default function AdminAiPage() {
                 className="w-40 text-base sm:text-sm"
               />
             </div>
-            <Button onClick={() => void saveAlert()} disabled={update.isPending || !canEdit}>
+            <div className="space-y-1.5">
+              <Label htmlFor="ai-cost-cap">Tope: pausar la IA al llegar a ($)</Label>
+              <Input
+                id="ai-cost-cap"
+                inputMode="decimal"
+                value={costCap.value}
+                onChange={(e) => costCap.set(e.target.value)}
+                placeholder="Sin tope"
+                className="w-40 text-base sm:text-sm"
+              />
+            </div>
+            <Button onClick={() => void saveSpend()} disabled={update.isPending || !canEdit}>
               Guardar
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            Te avisamos al llegar al 80 %, al superarlo y si la previsión del mes lo supera, una vez
-            cada uno: en el panel, el móvil, Telegram o Slack y los emails de Alertas. Vacío o 0,
-            sin aviso. La IA de WhatsApp no cuenta.
+            Aviso: al llegar al 80 %, al superarlo y si la previsión del mes lo supera, una vez cada
+            uno, en el panel, el móvil, Telegram o Slack y los emails de Alertas. Vacío o 0, sin
+            aviso.
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Tope (opcional): al llegar, el asistente, el área de clientes y el chat de las webs
+            dejan de usar tu clave hasta el mes que viene; los tenants con clave propia siguen.
+            Vacío = sin tope. 0 = bloqueada. La IA de WhatsApp no cuenta en ninguno de los dos.
           </p>
         </CardContent>
       </Card>
+
+      <AiCostReportCard />
 
       <Card>
         <CardHeader>
@@ -429,14 +548,28 @@ export default function AdminAiPage() {
             </div>
           </div>
           <datalist id="ai-models">
-            {SUGGESTED_AI_MODELS.map((m) => (
-              <option key={m} value={m} />
+            {(models.data?.models ?? []).map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.inputPerMTokUsd === null
+                  ? `${m.name} · precio sin registrar`
+                  : `${m.name} · ${formatNumber(m.inputPerMTokUsd)} / ${formatNumber(m.outputPerMTokUsd)} $ por millón`}
+              </option>
             ))}
           </datalist>
+          {models.data && (
+            <p className="text-xs text-muted-foreground">
+              {models.data.live
+                ? `Lista de ${models.data.models.length} modelos leída de Anthropic con tu clave.`
+                : 'Lista de modelos de respaldo (sin clave o Anthropic no responde). Puedes escribir otro.'}
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => void saveKey()} disabled={update.isPending || !canEdit}>
-              {update.isPending && <Loader2 className="mr-2 size-4 animate-spin" />}
-              Guardar
+            <Button
+              onClick={() => void saveKey()}
+              disabled={update.isPending || checking || !canEdit}
+            >
+              {(update.isPending || checking) && <Loader2 className="mr-2 size-4 animate-spin" />}
+              Probar y guardar
             </Button>
             <Button
               variant="outline"
@@ -457,8 +590,36 @@ export default function AdminAiPage() {
             )}
           </div>
           <p className="text-xs text-muted-foreground">
-            La prueba usa la clave y el modelo que hayas escrito, aunque no estén guardados.
+            La prueba usa la clave y el modelo que hayas escrito, aunque no estén guardados. Si
+            falla, se te pregunta antes de guardar.
           </p>
+          {testResult && <TestResult result={testResult} />}
+          <div className="space-y-3 border-t pt-4">
+            <p className="text-sm font-medium">Un modelo distinto para algunas funciones</p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <ModelInput
+                id="ai-portal-model"
+                label="Área de clientes"
+                draft={portalModel}
+                help="Lo que preguntan los inquilinos. Vacío = el general."
+              />
+              <ModelInput
+                id="ai-draft-model"
+                label="Redacciones y sugerencias"
+                draft={draftModel}
+                help="Sugerir respuestas, anuncios, páginas, blog y «Sugerencias de hoy». Vacío = el general."
+              />
+            </div>
+            <Button
+              size="sm"
+              onClick={() => void saveFunctionModels()}
+              disabled={
+                update.isPending || checking || !canEdit || !(portalModel.dirty || draftModel.dirty)
+              }
+            >
+              Probar y guardar
+            </Button>
+          </div>
           <div className="space-y-2 border-t pt-4">
             <Label htmlFor="ai-prompt">Probar con una pregunta</Label>
             <Textarea
@@ -593,11 +754,65 @@ export default function AdminAiPage() {
               help="Vacío = sin tope. 0 = nadie puede preguntar. Además hay un freno por IP."
             />
           </div>
-          <Button onClick={() => void saveWeb()} disabled={update.isPending || !canEdit}>
+          <Button
+            onClick={() => void saveWeb()}
+            disabled={update.isPending || checking || !canEdit}
+          >
             Guardar
           </Button>
         </CardContent>
       </Card>
+
+      <AiHistoryCard />
+    </div>
+  );
+}
+
+/** Cómo ha ido la última prueba: tiempo de respuesta y lo que ha costado. */
+function TestResult({ result }: { result: AiConnectionTestDto }) {
+  return (
+    <div
+      role="status"
+      className={
+        result.ok
+          ? 'rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200'
+          : 'rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200'
+      }
+    >
+      <p className="font-medium">{result.message}</p>
+      <p className="break-all">
+        Modelo {result.model}
+        {result.latencyMs !== null && ` · ha tardado ${formatNumber(result.latencyMs / 1000, 1)} s`}
+        {result.costUsd !== null &&
+          ` · coste de la prueba ${formatNumber(result.costUsd, 6)} $ (${result.inputTokens} + ${result.outputTokens} tokens)`}
+      </p>
+    </div>
+  );
+}
+
+function ModelInput({
+  id,
+  label,
+  help,
+  draft,
+}: {
+  id: string;
+  label: string;
+  help: string;
+  draft: { value: string; set: (v: string) => void };
+}) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Input
+        id={id}
+        list="ai-models"
+        value={draft.value}
+        placeholder="El general"
+        onChange={(e) => draft.set(e.target.value)}
+        className="font-mono text-base sm:text-sm"
+      />
+      <p className="text-xs text-muted-foreground">{help}</p>
     </div>
   );
 }

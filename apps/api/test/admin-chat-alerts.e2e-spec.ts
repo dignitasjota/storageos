@@ -78,6 +78,7 @@ describe('Admin: avisos por chat (e2e)', () => {
       .send({ telegramBotToken: TOKEN, telegramChatId: '-1001234567', slackWebhookUrl: SLACK })
       .expect(200);
     expect(saved.body).toEqual({
+      check: expect.objectContaining({ telegram: 'sent', slack: 'sent' }),
       telegramConfigured: true,
       telegramTokenSaved: true,
       telegramChatId: '-1001234567',

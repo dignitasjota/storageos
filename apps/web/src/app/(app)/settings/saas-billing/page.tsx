@@ -1,6 +1,11 @@
 'use client';
 
-import { FEATURE_LABELS, expandIncludedFeatures, sepaPlanFeatureLine } from '@storageos/shared';
+import {
+  FEATURE_LABELS,
+  addonUnitPrice,
+  expandIncludedFeatures,
+  sepaPlanFeatureLine,
+} from '@storageos/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { Check, Loader2 } from 'lucide-react';
 import Link from 'next/link';
@@ -18,7 +23,7 @@ import { RedsysPaySection } from './redsys-pay-section';
 import { ScheduledPlanChangeNotice } from './scheduled-plan-change';
 import { SepaMandateSection } from './sepa-mandate-section';
 
-import type { TenantSelfAddonsDto } from '@storageos/shared';
+import type { SaasAddonDto, TenantSelfAddonsDto } from '@storageos/shared';
 
 import { SalesRepCard } from '@/components/billing/sales-rep-card';
 import { SepaTierStatus } from '@/components/billing/sepa-tier-status';
@@ -1025,9 +1030,35 @@ function SaasInvoicesSection() {
   );
 }
 
+/** Paquete de IA: suma consultas o respuestas al mes y admite varias unidades. */
+function packOf(a: SaasAddonDto): { amount: number; unit: string } | null {
+  if ((a.grantsWhatsappReplies ?? 0) > 0) {
+    return { amount: a.grantsWhatsappReplies ?? 0, unit: 'respuestas de WhatsApp' };
+  }
+  if ((a.grantsWebChatReplies ?? 0) > 0) {
+    return { amount: a.grantsWebChatReplies ?? 0, unit: 'respuestas del chat de la web' };
+  }
+  if ((a.grantsAiQueries ?? 0) > 0) {
+    return { amount: a.grantsAiQueries ?? 0, unit: 'consultas del asistente' };
+  }
+  return null;
+}
+
 function SelfAddonsSection() {
   const data = useSelfAddons();
   const contract = useContractAddon();
+  // Unidades elegidas de cada paquete (por defecto, una).
+  const [units, setUnits] = useState<Record<string, number>>({});
+  // `?extra=<slug>`: el extra al que lleva un botón «Ampliar» o un aviso.
+  const [wanted, setWanted] = useState<string | null>(null);
+  const wantedRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    setWanted(new URLSearchParams(window.location.search).get('extra'));
+  }, []);
+  const loaded = !!data.data;
+  useEffect(() => {
+    if (wanted && loaded) wantedRef.current?.scrollIntoView({ block: 'center' });
+  }, [wanted, loaded]);
   const cancel = useCancelAddon();
   const keep = useKeepAddon();
   const trial = useSelfAddonTrial();
@@ -1038,12 +1069,17 @@ function SelfAddonsSection() {
   const onStripe = charging === 'stripe';
   const vat = data.data?.summary.pricesIncludeVat === false ? ' + IVA' : ' (IVA incluido)';
 
-  async function doContract(addon: {
-    id: string;
-    name: string;
-    priceMonthly: number;
-    slug?: string;
-  }) {
+  async function doContract(base: SaasAddonDto) {
+    const pack = packOf(base);
+    // De un paquete se pueden contratar varias unidades a la vez.
+    const quantity = pack ? Math.max(1, units[base.id] ?? 1) : 1;
+    const addon = {
+      ...base,
+      name: quantity > 1 ? `${quantity} × ${base.name}` : base.name,
+      priceMonthly: pack
+        ? addonUnitPrice(base.priceMonthly, base.priceTiers, quantity) * quantity
+        : base.priceMonthly,
+    };
     const exemptNow = data.data?.billingExempt ?? false;
     const sepa = addon.slug === 'addon-sepa' ? data.data?.sepaContract : null;
     if (!exemptNow) {
@@ -1057,17 +1093,23 @@ function SelfAddonsSection() {
                   ? 'en tu suscripción de Stripe'
                   : 'aparte de la cuota, mes a mes'
             }. ${sepa.note.replace(/^\* /, '')} Se cuenta antes de cada cobro.`
-          : withPlan
-            ? `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya y se cobra en el mismo cargo que tu cuota.`
-            : onStripe
-              ? `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya y se añade a tu suscripción: la parte de este mes va en tu próxima factura.`
-              : `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya; el primer mes se paga ahora, aparte de la cuota: te enviamos por correo el importe y cómo pagarlo (también lo puedes pagar aquí).`,
+          : `${
+              pack
+                ? `Suma ${(pack.amount * quantity).toLocaleString('es-ES')} ${pack.unit} al mes mientras lo tengas. `
+                : ''
+            }${
+              withPlan
+                ? `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya y se cobra en el mismo cargo que tu cuota.`
+                : onStripe
+                  ? `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya y se añade a tu suscripción: la parte de este mes va en tu próxima factura.`
+                  : `${eur(addon.priceMonthly)} al mes${vat}. Se activa ya; el primer mes se paga ahora, aparte de la cuota: te enviamos por correo el importe y cómo pagarlo (también lo puedes pagar aquí).`
+            }`,
         confirmLabel: 'Contratar',
       });
       if (!ok) return;
     }
     try {
-      await contract.mutateAsync({ addonId: addon.id, quantity: 1 });
+      await contract.mutateAsync({ addonId: addon.id, quantity });
       toast.success(
         exemptNow
           ? 'Extra activado.'
@@ -1147,7 +1189,7 @@ function SelfAddonsSection() {
   const price = (n: number) => (exempt ? 'Sin coste' : `${eur(n)}/mes`);
 
   return (
-    <Card>
+    <Card id="extras" className="scroll-mt-20">
       <CardHeader>
         <CardTitle>Extras de tu cuenta</CardTitle>
       </CardHeader>
@@ -1173,6 +1215,7 @@ function SelfAddonsSection() {
                       className={a.suspended ? 'font-medium text-muted-foreground' : 'font-medium'}
                     >
                       {a.name}
+                      {a.quantity > 1 && !a.isSystem ? ` × ${a.quantity}` : ''}
                       {a.suspended && (
                         <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">
                           {a.cancelled ? 'Cancelado' : 'Suspendido por un pago pendiente'}
@@ -1258,7 +1301,10 @@ function SelfAddonsSection() {
                 {available.map((a) => (
                   <div
                     key={a.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm"
+                    ref={a.slug === wanted ? wantedRef : undefined}
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm ${
+                      a.slug === wanted ? 'border-primary ring-2 ring-primary/30' : ''
+                    }`}
                   >
                     <div>
                       <span className="font-medium">{a.name}</span>
@@ -1279,8 +1325,34 @@ function SelfAddonsSection() {
                       )}
                     </div>
                     <div className="flex items-center gap-2">
+                      {packOf(a) && (
+                        <label className="flex items-center gap-1 text-xs text-muted-foreground">
+                          Unidades
+                          <Input
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            max={a.maxQuantity ?? 20}
+                            value={units[a.id] ?? 1}
+                            onChange={(e) => {
+                              const n = Math.floor(Number(e.target.value));
+                              const max = a.maxQuantity ?? 20;
+                              setUnits((u) => ({
+                                ...u,
+                                [a.id]: Number.isFinite(n) ? Math.min(max, Math.max(1, n)) : 1,
+                              }));
+                            }}
+                            className="h-8 w-16 text-base sm:text-sm"
+                          />
+                        </label>
+                      )}
                       <span className="font-semibold">
-                        {price(a.priceMonthly)}
+                        {price(
+                          packOf(a)
+                            ? addonUnitPrice(a.priceMonthly, a.priceTiers, units[a.id] ?? 1) *
+                                (units[a.id] ?? 1)
+                            : a.priceMonthly,
+                        )}
                         {a.slug === 'addon-sepa' && !exempt ? '*' : ''}
                       </span>
                       {a.feature && !exempt && !tried.has(a.id) && !trialUntil(a.id) && (

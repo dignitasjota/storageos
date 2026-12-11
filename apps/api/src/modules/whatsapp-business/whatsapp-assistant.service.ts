@@ -11,6 +11,7 @@ import {
   type AdminTenantWhatsappAiDto,
   assistantRespondsNow,
   calendarDateIn,
+  DEMO_TENANT_TAG,
   hasOpenDay,
   isWhatsappAiProvider,
   isWhatsappIntent,
@@ -22,9 +23,12 @@ import {
   type PublicLandingDto,
   type UpdateAdminTenantWhatsappAiInput,
   type UpdatePlatformWhatsappAiInput,
+  type UpdateWhatsappBackupAiInput,
+  type WhatsappAiProvider,
   type TestWhatsappAiInput,
   type TestWhatsappOwnAiInput,
   type UpdateWhatsappAssistantInput,
+  parseAiPlanLimits,
   WHATSAPP_AI_PROVIDERS,
   whatsappAiBaseUrl,
   PublicBookingSchema,
@@ -40,11 +44,13 @@ import {
   type TenantWebSite,
 } from '@storageos/shared';
 
+import { aiCostUsd, aiModelPrice, aiPriceSource } from '../../common/ai-pricing';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { currentMonth } from '../../common/format';
 import { checkOutboundUrlShape } from '../../common/security/safe-http-post';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { RELEASABLE_TENANT } from '../../common/tenant-suspension';
+import { loadUsdEurRate } from '../../common/usd-eur-rate';
 import { AiService } from '../ai/ai.service';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -55,6 +61,8 @@ import { BookingService } from '../move-in/booking.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
 import { type NoAiReason, WhatsappAiHealthService } from './whatsapp-ai-health.service';
+import { WhatsappAiLimitsService } from './whatsapp-ai-limits.service';
+import { modelPricesOf, WhatsappAiPricesService } from './whatsapp-ai-prices.service';
 import {
   BOOKING_MARKER_RE,
   HANDOFF_MARKER,
@@ -77,13 +85,60 @@ import type { Env } from '../../config/env.schema';
 import type { RequestMeta } from '../auth/auth.service';
 
 const PLATFORM_AAD = 'platform-whatsapp-ai';
+const BACKUP_AAD = 'platform-whatsapp-ai-backup';
 const HISTORY_MESSAGES = 20;
 const PREVIEW_LENGTH = 120;
 
 interface AiCandidate {
   config: WhatsappAiConfig;
   source: 'platform' | 'own';
+  /** El proveedor de respaldo de la plataforma. */
+  backup?: boolean;
 }
+
+/** Una conexión de la plataforma tal como está guardada (principal o respaldo). */
+interface StoredConnection {
+  enabled: boolean;
+  provider: string;
+  model: string;
+  baseUrl: string | null;
+  apiKeyEncrypted: string | null;
+}
+
+type PlatformRow = Prisma.PlatformWhatsappAiSettingsGetPayload<object>;
+
+const primaryOf = (row: PlatformRow): StoredConnection => ({
+  enabled: row.enabled,
+  provider: row.provider,
+  model: row.model,
+  baseUrl: row.baseUrl,
+  apiKeyEncrypted: row.apiKeyEncrypted,
+});
+
+const backupOf = (row: PlatformRow): StoredConnection => ({
+  enabled: row.backupEnabled,
+  provider: row.backupProvider,
+  model: row.backupModel,
+  baseUrl: row.backupBaseUrl,
+  apiKeyEncrypted: row.backupApiKeyEncrypted,
+});
+
+const providerOf = (v: string): WhatsappAiProvider => (isWhatsappAiProvider(v) ? v : 'anthropic');
+
+const defaultModelOf = (provider: WhatsappAiProvider): string =>
+  WHATSAPP_AI_PROVIDERS.find((p) => p.value === provider)?.defaultModel ?? '';
+
+const healthDto = (
+  lastOkAt: Date | null,
+  lastErrorAt: Date | null,
+  lastError: string | null,
+  failingSince: Date | null,
+) => ({
+  lastOkAt: lastOkAt?.toISOString() ?? null,
+  lastErrorAt: lastErrorAt?.toISOString() ?? null,
+  lastError,
+  failingSince: failingSince?.toISOString() ?? null,
+});
 
 type ResolvedAi =
   /** Por orden: si la primera falla, se prueba la siguiente. */
@@ -104,6 +159,10 @@ export const DAILY_AI_CALLS_PER_CONVERSATION = 60;
 const TYPING_PAUSE_MS = 5000;
 /** Una respuesta en curso reserva su hueco del límite mensual durante este tiempo. */
 const PENDING_REPLY_MS = 2 * 60_000;
+
+/** Para probar la IA de la plataforma cuando no hay cuenta de demostración. */
+const EXAMPLE_PROMPT =
+  'Eres el asistente de WhatsApp de «Trasteros Ejemplo», un negocio de trasteros en Madrid. Tienes trasteros de 2, 4 y 8 m² desde 39 €/mes, IVA incluido; abierto de 7:00 a 22:00. Responde breve, en el idioma del cliente.';
 
 /** Instrucción para el resumen que acompaña al paso a una persona. */
 const HANDOFF_SUMMARY_PROMPT =
@@ -141,6 +200,8 @@ export class WhatsappAssistantService {
     private readonly config: ConfigService<Env, true>,
     private readonly panelAi: AiService,
     private readonly health: WhatsappAiHealthService,
+    private readonly prices: WhatsappAiPricesService,
+    private readonly limits: WhatsappAiLimitsService,
   ) {}
 
   // ─── IA de WhatsApp de la plataforma (panel admin) ─────────────────────────
@@ -161,21 +222,42 @@ export class WhatsappAssistantService {
 
   async getPlatform(): Promise<PlatformWhatsappAiDto> {
     const row = await this.platformRow();
-    const key = row.apiKeyEncrypted ? this.decrypt(row.apiKeyEncrypted, PLATFORM_AAD) : null;
+    const last4 = (encrypted: string | null, aad: string) => {
+      const key = encrypted ? this.decrypt(encrypted, aad) : null;
+      return key ? key.slice(-4) : null;
+    };
+    const modelPrices = modelPricesOf(row.modelPrices);
+    const models = [row.model, ...(row.backupApiKeyEncrypted ? [row.backupModel] : [])];
     return {
       enabled: row.enabled,
-      provider: isWhatsappAiProvider(row.provider) ? row.provider : 'anthropic',
+      provider: providerOf(row.provider),
       model: row.model,
       baseUrl: row.baseUrl,
-      keyLast4: key ? key.slice(-4) : null,
+      keyLast4: last4(row.apiKeyEncrypted, PLATFORM_AAD),
       monthlyReplyLimit: row.monthlyReplyLimit,
+      planLimits: parseAiPlanLimits(row.planLimits),
       updatedAt: row.updatedAt.toISOString(),
-      health: {
-        lastOkAt: row.lastOkAt?.toISOString() ?? null,
-        lastErrorAt: row.lastErrorAt?.toISOString() ?? null,
-        lastError: row.lastError,
-        failingSince: row.failingSince?.toISOString() ?? null,
+      health: healthDto(row.lastOkAt, row.lastErrorAt, row.lastError, row.failingSince),
+      backup: {
+        enabled: row.backupEnabled,
+        provider: providerOf(row.backupProvider),
+        model: row.backupModel,
+        baseUrl: row.backupBaseUrl,
+        keyLast4: last4(row.backupApiKeyEncrypted, BACKUP_AAD),
+        health: healthDto(
+          row.backupLastOkAt,
+          row.backupLastErrorAt,
+          row.backupLastError,
+          row.backupFailingSince,
+        ),
       },
+      maxOutputTokens: row.maxOutputTokens,
+      modelPrices,
+      modelsWithoutPrice: [...new Set(models)].filter(
+        (m) => !!m && aiPriceSource(m) === 'estimate',
+      ),
+      usdEurRate: await loadUsdEurRate(this.admin),
+      limitAlertsEnabled: row.limitAlertsEnabled,
       usage: await this.platformUsage(row),
     };
   }
@@ -185,7 +267,6 @@ export class WhatsappAssistantService {
     enabled: boolean;
     apiKeyEncrypted: string | null;
     model: string;
-    monthlyReplyLimit: number | null;
   }): Promise<PlatformWhatsappAiDto['usage']> {
     const { start } = currentMonth();
     const replies = (aiKeySource: 'platform' | 'own') =>
@@ -204,7 +285,6 @@ export class WhatsappAssistantService {
           tenantId: true,
           assistantEnabled: true,
           ownAiApiKeyEncrypted: true,
-          tenant: { select: { whatsappAiMode: true, whatsappAiMonthlyLimit: true } },
         },
       }),
       replies('platform'),
@@ -217,12 +297,13 @@ export class WhatsappAssistantService {
     const rows = all.filter((_, i) => withFeature[i]);
     const assistant = rows.filter((r) => r.assistantEnabled);
     const available = platform.enabled && !!platform.apiKeyEncrypted && !!platform.model;
+    const limits = await this.limits.forTenants(assistant.map((r) => r.tenantId));
     let onPlatformKey = 0;
     let onOwnKey = 0;
     let withoutAi = 0;
     for (const r of assistant) {
-      const limit = r.tenant.whatsappAiMonthlyLimit ?? platform.monthlyReplyLimit;
-      if (r.tenant.whatsappAiMode !== 'own' && available && limit !== 0) onPlatformKey += 1;
+      const l = limits.get(r.tenantId);
+      if (l && l.mode !== 'own' && available && l.limit !== 0) onPlatformKey += 1;
       else if (r.ownAiApiKeyEncrypted) onOwnKey += 1;
       else withoutAi += 1;
     }
@@ -237,7 +318,7 @@ export class WhatsappAssistantService {
     };
   }
 
-  /** Lo que queda en el registro de acciones (sin la clave). */
+  /** Lo que queda en el registro de acciones (sin las claves). */
   async platformSnapshot() {
     const row = await this.platformRow();
     return {
@@ -246,18 +327,133 @@ export class WhatsappAssistantService {
       model: row.model,
       baseUrl: row.baseUrl,
       monthlyReplyLimit: row.monthlyReplyLimit,
+      planLimits: parseAiPlanLimits(row.planLimits),
+      backup: {
+        enabled: row.backupEnabled,
+        provider: row.backupProvider,
+        model: row.backupModel,
+        baseUrl: row.backupBaseUrl,
+      },
+      maxOutputTokens: row.maxOutputTokens,
+      modelPrices: modelPricesOf(row.modelPrices),
+      limitAlertsEnabled: row.limitAlertsEnabled,
     };
   }
 
   async updatePlatform(input: UpdatePlatformWhatsappAiInput): Promise<PlatformWhatsappAiDto> {
     const row = await this.platformRow();
-    const current = isWhatsappAiProvider(row.provider) ? row.provider : 'anthropic';
+    // Solo se toca la conexión de la que llega algo.
+    const { enabled, provider, model, baseUrl, apiKey, removeKey } = input;
+    const touchesPrimary = [enabled, provider, model, baseUrl, apiKey, removeKey].some(
+      (v) => v !== undefined,
+    );
+    const primary = touchesPrimary
+      ? this.connectionChange(
+          primaryOf(row),
+          { enabled, provider, model, baseUrl, apiKey, removeKey },
+          PLATFORM_AAD,
+        )
+      : null;
+    const backup = input.backup
+      ? this.connectionChange(backupOf(row), input.backup, BACKUP_AAD)
+      : null;
+
+    let modelPrices: ReturnType<typeof modelPricesOf> | null = null;
+    if (input.modelPrices) {
+      const byModel = new Map(
+        modelPricesOf(row.modelPrices).map((p) => [p.model.toLowerCase(), p]),
+      );
+      for (const p of input.modelPrices) {
+        if (p.inputPerMTokUsd === null || p.outputPerMTokUsd === null) {
+          byModel.delete(p.model.toLowerCase());
+        } else {
+          byModel.set(p.model.toLowerCase(), {
+            model: p.model,
+            inputPerMTokUsd: p.inputPerMTokUsd,
+            outputPerMTokUsd: p.outputPerMTokUsd,
+          });
+        }
+      }
+      modelPrices = [...byModel.values()];
+    }
+
+    await this.admin.platformWhatsappAiSettings.update({
+      where: { id: row.id },
+      data: {
+        ...(primary
+          ? {
+              enabled: primary.enabled,
+              provider: primary.provider,
+              baseUrl: primary.baseUrl,
+              model: primary.model,
+              ...(primary.apiKeyEncrypted !== undefined
+                ? { apiKeyEncrypted: primary.apiKeyEncrypted }
+                : {}),
+              // Con otra configuración, los fallos anteriores ya no dicen nada.
+              ...(primary.connectionChanged
+                ? {
+                    failingSince: null,
+                    failureCount: 0,
+                    failureNotifiedAt: null,
+                    lastError: null,
+                    lastErrorAt: null,
+                    lastOkAt: null,
+                  }
+                : {}),
+            }
+          : {}),
+        ...(backup
+          ? {
+              backupEnabled: backup.enabled,
+              backupProvider: backup.provider,
+              backupBaseUrl: backup.baseUrl,
+              backupModel: backup.model,
+              ...(backup.apiKeyEncrypted !== undefined
+                ? { backupApiKeyEncrypted: backup.apiKeyEncrypted }
+                : {}),
+              ...(backup.connectionChanged
+                ? {
+                    backupFailingSince: null,
+                    backupFailureCount: 0,
+                    backupFailureNotifiedAt: null,
+                    backupLastError: null,
+                    backupLastErrorAt: null,
+                    backupLastOkAt: null,
+                  }
+                : {}),
+            }
+          : {}),
+        ...(input.monthlyReplyLimit !== undefined
+          ? { monthlyReplyLimit: input.monthlyReplyLimit }
+          : {}),
+        ...(input.planLimits !== undefined ? { planLimits: input.planLimits } : {}),
+        ...(input.maxOutputTokens !== undefined ? { maxOutputTokens: input.maxOutputTokens } : {}),
+        ...(modelPrices ? { modelPrices: modelPrices as unknown as Prisma.InputJsonValue } : {}),
+        ...(input.limitAlertsEnabled !== undefined
+          ? { limitAlertsEnabled: input.limitAlertsEnabled }
+          : {}),
+      },
+    });
+    if (modelPrices) await this.prices.refresh();
+    return this.getPlatform();
+  }
+
+  /**
+   * Cómo queda una conexión de la plataforma con lo que llega. Una clave
+   * guardada solo se manda al servidor para el que se escribió.
+   */
+  private connectionChange(
+    stored: StoredConnection,
+    input: UpdateWhatsappBackupAiInput,
+    aad: string,
+  ) {
+    const current = providerOf(stored.provider);
     const provider = input.provider ?? current;
     const baseUrl =
       provider === 'openai_compatible'
         ? input.baseUrl !== undefined
           ? input.baseUrl || null
-          : row.baseUrl
+          : stored.baseUrl
         : null;
     if (provider === 'openai_compatible' && !baseUrl) {
       throw new BadRequestException({
@@ -266,11 +462,10 @@ export class WhatsappAssistantService {
       });
     }
     this.assertPublicBaseUrl(baseUrl);
-    // Una clave guardada solo se manda al servidor para el que se escribió.
     const destinationChanged =
       provider !== current ||
-      whatsappAiBaseUrl(provider, baseUrl) !== whatsappAiBaseUrl(current, row.baseUrl);
-    if (row.apiKeyEncrypted && destinationChanged && !input.apiKey && !input.removeKey) {
+      whatsappAiBaseUrl(provider, baseUrl) !== whatsappAiBaseUrl(current, stored.baseUrl);
+    if (stored.apiKeyEncrypted && destinationChanged && !input.apiKey && !input.removeKey) {
       throw new BadRequestException({
         code: 'ai_key_required_for_destination',
         message: 'Has cambiado de proveedor o de URL: vuelve a escribir la clave de API',
@@ -278,89 +473,222 @@ export class WhatsappAssistantService {
     }
     // Sin modelo escrito, el de por defecto del proveedor.
     const model =
-      (input.model ?? (provider !== current ? '' : row.model)) ||
-      (WHATSAPP_AI_PROVIDERS.find((p) => p.value === provider)?.defaultModel ?? '');
+      (input.model ?? (provider !== current ? '' : stored.model)) || defaultModelOf(provider);
     const removing = !!input.removeKey && !input.apiKey;
-    const enabled = removing ? false : (input.enabled ?? row.enabled);
-    const hasKey = !!input.apiKey || (!!row.apiKeyEncrypted && !removing);
+    const enabled = removing ? false : (input.enabled ?? stored.enabled);
+    const hasKey = !!input.apiKey || (!!stored.apiKeyEncrypted && !removing);
     if ((enabled && (!hasKey || !model)) || (removing && input.enabled === true)) {
       throw new BadRequestException({
         code: 'ai_config_incomplete',
         message: 'Para activarla hacen falta el modelo y la clave de API',
       });
     }
-    const connectionChanged =
-      !!input.apiKey || removing || destinationChanged || model !== row.model;
-    await this.admin.platformWhatsappAiSettings.update({
-      where: { id: row.id },
-      data: {
-        enabled,
-        provider,
-        baseUrl,
-        model,
-        ...(input.apiKey
-          ? { apiKeyEncrypted: this.crypto.encryptString(input.apiKey, PLATFORM_AAD) }
-          : removing
-            ? { apiKeyEncrypted: null }
-            : {}),
-        ...(input.monthlyReplyLimit !== undefined
-          ? { monthlyReplyLimit: input.monthlyReplyLimit }
-          : {}),
-        // Con otra configuración, los fallos anteriores ya no dicen nada.
-        ...(connectionChanged
-          ? {
-              failingSince: null,
-              failureCount: 0,
-              failureNotifiedAt: null,
-              lastError: null,
-              lastErrorAt: null,
-              lastOkAt: null,
-            }
-          : {}),
-      },
-    });
-    return this.getPlatform();
+    return {
+      enabled,
+      provider,
+      baseUrl,
+      model,
+      /** undefined = no se toca la guardada. */
+      apiKeyEncrypted: input.apiKey
+        ? this.crypto.encryptString(input.apiKey, aad)
+        : removing
+          ? null
+          : undefined,
+      connectionChanged: !!input.apiKey || removing || destinationChanged || model !== stored.model,
+    };
   }
 
   /**
-   * Prueba lo escrito en el formulario sin guardarlo; lo que no se envíe, lo
-   * guardado. La clave guardada nunca se manda a un destino distinto.
+   * Prueba lo escrito en el formulario sin guardarlo (lo que no se envíe, lo
+   * guardado), con el mismo prompt que usa el asistente en la cuenta de
+   * demostración. La clave guardada nunca se manda a un destino distinto.
    */
-  async testPlatform(input: TestWhatsappAiInput = {}): Promise<WhatsappAiTestResultDto> {
+  async testPlatform(
+    superAdminId: string,
+    input: TestWhatsappAiInput = {},
+  ): Promise<WhatsappAiTestResultDto> {
     const row = await this.platformRow();
-    const current = isWhatsappAiProvider(row.provider) ? row.provider : 'anthropic';
+    const isBackup = input.target === 'backup';
+    const stored = isBackup ? backupOf(row) : primaryOf(row);
+    const aad = isBackup ? BACKUP_AAD : PLATFORM_AAD;
+    const current = providerOf(stored.provider);
     const provider = input.provider ?? current;
     const baseUrl =
       provider === 'openai_compatible'
         ? input.baseUrl !== undefined
           ? input.baseUrl || null
-          : row.baseUrl
+          : stored.baseUrl
         : null;
     const fail = (error: string) => ({ ok: false, sample: null, error });
     if (!whatsappAiBaseUrl(provider, baseUrl)) return fail('Indica la URL de la API del proveedor');
     const model =
-      (input.model ?? (provider !== current ? '' : row.model)) ||
-      (WHATSAPP_AI_PROVIDERS.find((p) => p.value === provider)?.defaultModel ?? '');
+      (input.model ?? (provider !== current ? '' : stored.model)) || defaultModelOf(provider);
     if (!model) return fail('Indica el modelo');
     let apiKey = input.apiKey ?? null;
     if (!apiKey) {
       const sameDestination =
         provider === current &&
-        whatsappAiBaseUrl(provider, baseUrl) === whatsappAiBaseUrl(current, row.baseUrl);
-      if (row.apiKeyEncrypted && !sameDestination) {
+        whatsappAiBaseUrl(provider, baseUrl) === whatsappAiBaseUrl(current, stored.baseUrl);
+      if (stored.apiKeyEncrypted && !sameDestination) {
         return fail('Has cambiado de proveedor o de URL: escribe la clave para probarlo');
       }
-      apiKey = row.apiKeyEncrypted ? this.decrypt(row.apiKeyEncrypted, PLATFORM_AAD) : null;
+      apiKey = stored.apiKeyEncrypted ? this.decrypt(stored.apiKeyEncrypted, aad) : null;
     }
     if (!apiKey) return fail('Falta la clave de API');
-    return this.test({ provider, model, baseUrl, apiKey }, input.message || undefined);
+    const config: WhatsappAiConfig = {
+      provider,
+      model,
+      baseUrl,
+      apiKey,
+      maxOutputTokens:
+        input.maxOutputTokens !== undefined ? input.maxOutputTokens : row.maxOutputTokens,
+    };
+
+    const demo = await this.demoPrompt();
+    const started = Date.now();
+    let completion: WhatsappAiCompletion;
+    try {
+      completion = await this.ai.complete(config, demo.system, [
+        { role: 'user', content: input.message || '¿Qué trasteros tenéis y cuánto cuestan?' },
+      ]);
+    } catch (err) {
+      return { ...fail(err instanceof Error ? err.message : String(err)), demoName: demo.name };
+    }
+    const latencyMs = Date.now() - started;
+    await this.admin.platformAiUsageEvent
+      .create({
+        data: {
+          superAdminId,
+          feature: 'whatsapp_test',
+          model,
+          inputTokens: completion.inputTokens,
+          outputTokens: completion.outputTokens,
+          cacheWriteTokens: completion.cacheWriteTokens ?? 0,
+          cacheReadTokens: completion.cacheReadTokens ?? 0,
+        },
+      })
+      .catch((err: Error) => this.logger.warn(`whatsapp-assistant: consumo: ${err.message}`));
+
+    const fallback = {
+      inputPerMTokUsd: this.config.get('AI_COST_INPUT_PER_MTOK_USD', { infer: true }),
+      outputPerMTokUsd: this.config.get('AI_COST_OUTPUT_PER_MTOK_USD', { infer: true }),
+    };
+    // Un precio escrito y sin guardar solo vale para esta estimación.
+    const written =
+      input.inputPerMTokUsd !== undefined &&
+      input.outputPerMTokUsd !== undefined &&
+      aiPriceSource(model) !== 'known'
+        ? { inputPerMTokUsd: input.inputPerMTokUsd, outputPerMTokUsd: input.outputPerMTokUsd }
+        : null;
+    const costUsd = written
+      ? (completion.inputTokens * written.inputPerMTokUsd +
+          completion.outputTokens * written.outputPerMTokUsd) /
+        1_000_000
+      : aiCostUsd(
+          model,
+          completion.inputTokens,
+          completion.outputTokens,
+          aiModelPrice(model, fallback),
+          completion,
+        );
+    const metrics = {
+      latencyMs,
+      inputTokens: completion.inputTokens,
+      outputTokens: completion.outputTokens,
+      costUsd,
+      costEur: costUsd * (await loadUsdEurRate(this.admin)),
+      priceSource: written ? ('custom' as const) : aiPriceSource(model),
+    };
+    const handoff = HANDOFF_MARKER_RE.test(completion.text);
+    const text = stripMarkers(completion.text);
+    if (!text) {
+      return {
+        ...fail(
+          completion.truncated
+            ? 'El modelo se quedó sin espacio antes de escribir la respuesta: prueba con más tokens o con otro modelo.'
+            : 'El proveedor ha contestado, pero sin texto: revisa la URL y el modelo.',
+        ),
+        metrics,
+        demoName: demo.name,
+      };
+    }
+    return {
+      ok: true,
+      sample: text.slice(0, 1500),
+      error: null,
+      metrics,
+      demoName: demo.name,
+      handoff,
+    };
   }
 
-  private async platformConfig(): Promise<WhatsappAiConfig | null> {
-    const row = await this.platformRow();
-    const apiKey = row.apiKeyEncrypted ? this.decrypt(row.apiKeyEncrypted, PLATFORM_AAD) : null;
-    if (!apiKey || !row.model || !isWhatsappAiProvider(row.provider)) return null;
-    return { provider: row.provider, model: row.model, baseUrl: row.baseUrl, apiKey };
+  /**
+   * El prompt que recibiría el modelo con los datos de la cuenta de
+   * demostración; sin ella, un negocio de ejemplo.
+   */
+  private async demoPrompt(): Promise<{ system: WhatsappAiSystem; name: string | null }> {
+    const demo = await this.admin.tenant.findFirst({
+      where: { tags: { has: DEMO_TENANT_TAG }, deletedAt: null },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, slug: true, name: true },
+    });
+    const landing = demo ? await this.landing.getBySlug(demo.slug).catch(() => null) : null;
+    if (!demo || !landing) return { system: EXAMPLE_PROMPT, name: null };
+    const [faqs, settings] = await Promise.all([
+      this.admin.faqEntry.findMany({
+        where: { tenantId: demo.id, isPublished: true },
+        select: { question: true, answer: true },
+        orderBy: { position: 'asc' },
+        take: 30,
+      }),
+      this.admin.tenantWhatsappSettings.findUnique({
+        where: { tenantId: demo.id },
+        select: { assistantInstructions: true },
+      }),
+    ]);
+    return {
+      name: demo.name,
+      system: this.buildSystemPrompt({
+        tenantName: demo.name,
+        landing,
+        faqs,
+        instructions: settings?.assistantInstructions ?? null,
+        bookingUrl: this.bookingUrl(demo.slug, landing),
+        firstReply: true,
+        bookingsEnabled: true,
+        contactPhone: '+34600000000',
+      }),
+    };
+  }
+
+  /** La configuración utilizable (con clave y modelo) de una conexión, o null. */
+  private connectionConfig(
+    stored: StoredConnection,
+    aad: string,
+    maxOutputTokens: number | null,
+  ): WhatsappAiConfig | null {
+    const apiKey = stored.apiKeyEncrypted ? this.decrypt(stored.apiKeyEncrypted, aad) : null;
+    if (!apiKey || !stored.model || !isWhatsappAiProvider(stored.provider)) return null;
+    return {
+      provider: stored.provider,
+      model: stored.model,
+      baseUrl: stored.baseUrl,
+      apiKey,
+      maxOutputTokens,
+    };
+  }
+
+  /** Lo de la plataforma que se puede usar ahora, por orden: principal y respaldo. */
+  private platformCandidates(row: PlatformRow): AiCandidate[] {
+    if (!row.enabled) return [];
+    const primary = this.connectionConfig(primaryOf(row), PLATFORM_AAD, row.maxOutputTokens);
+    const backup = row.backupEnabled
+      ? this.connectionConfig(backupOf(row), BACKUP_AAD, row.maxOutputTokens)
+      : null;
+    return [
+      ...(primary ? [{ config: primary, source: 'platform' as const }] : []),
+      ...(backup ? [{ config: backup, source: 'platform' as const, backup: true }] : []),
+    ];
   }
 
   private assertPublicBaseUrl(baseUrl: string | null): void {
@@ -372,17 +700,11 @@ export class WhatsappAssistantService {
     }
   }
 
-  /**
-   * Con `message`, una conversación simulada de un negocio de trasteros de
-   * ejemplo (sin datos de ningún tenant); sin él, una prueba mínima.
-   */
-  private async test(config: WhatsappAiConfig, message?: string): Promise<WhatsappAiTestResultDto> {
+  /** Prueba mínima de la clave propia de un tenant. */
+  private async test(config: WhatsappAiConfig): Promise<WhatsappAiTestResultDto> {
     try {
-      const system = message
-        ? 'Eres el asistente de WhatsApp de «Trasteros Ejemplo», un negocio de trasteros en Madrid. Tienes trasteros de 2, 4 y 8 m² desde 39 €/mes, IVA incluido; abierto de 7:00 a 22:00. Responde breve, en el idioma del cliente.'
-        : 'Responde en una frase corta en español.';
-      const r = await this.ai.complete(config, system, [
-        { role: 'user', content: message || 'Di «hola, funciono».' },
+      const r = await this.ai.complete(config, 'Responde en una frase corta en español.', [
+        { role: 'user', content: 'Di «hola, funciono».' },
       ]);
       const text = stripMarkers(r.text);
       if (!text) {
@@ -394,7 +716,7 @@ export class WhatsappAssistantService {
             : 'El proveedor ha contestado, pero sin texto: revisa la URL y el modelo.',
         };
       }
-      return { ok: true, sample: text.slice(0, message ? 1500 : 200), error: null };
+      return { ok: true, sample: text.slice(0, 200), error: null };
     } catch (err) {
       return { ok: false, sample: null, error: err instanceof Error ? err.message : String(err) };
     }
@@ -420,7 +742,29 @@ export class WhatsappAssistantService {
       ownKeyConfigured: !!row?.ownAiApiKeyEncrypted,
       ownProvider: isWhatsappAiProvider(row?.ownAiProvider) ? row.ownAiProvider : null,
       usage: await this.usage(tenantId),
+      history: await this.limitHistory(tenantId),
     };
+  }
+
+  /** Últimos cambios de modo o límite, del registro de acciones. */
+  private async limitHistory(tenantId: string): Promise<AdminTenantWhatsappAiDto['history']> {
+    const rows = await this.admin.superAdminAuditLog.findMany({
+      where: { targetTenantId: tenantId, action: 'admin.tenant.whatsapp_ai_changed' },
+      orderBy: { occurredAt: 'desc' },
+      take: 5,
+      select: { occurredAt: true, changes: true, superAdmin: { select: { fullName: true } } },
+    });
+    return rows.map((r) => {
+      const c = (r.changes ?? {}) as { aiMode?: unknown; aiMonthlyLimit?: unknown };
+      return {
+        at: r.occurredAt.toISOString(),
+        by: r.superAdmin?.fullName ?? null,
+        aiMode: c.aiMode === 'own' || c.aiMode === 'platform' ? c.aiMode : null,
+        ...(c.aiMonthlyLimit === null || typeof c.aiMonthlyLimit === 'number'
+          ? { aiMonthlyLimit: c.aiMonthlyLimit }
+          : {}),
+      };
+    });
   }
 
   /** Se puede fijar antes de que conecte el número, y no se pierde al desconectarlo. */
@@ -712,16 +1056,19 @@ export class WhatsappAssistantService {
   }
 
   private async usage(tenantId: string): Promise<WhatsappAiUsageDto> {
-    const [platform, own, tenant, platformRow] = await Promise.all([
+    const [platform, own, limit] = await Promise.all([
       this.repliesThisMonth(tenantId, 'platform'),
       this.repliesThisMonth(tenantId, 'own'),
-      this.tenantAiSettings(tenantId),
-      this.platformRow(),
+      this.limits.forTenant(tenantId),
     ]);
+    if (!limit) throw new NotFoundException({ code: 'tenant_not_found', message: 'No encontrado' });
     return {
       platformRepliesThisMonth: platform,
       ownRepliesThisMonth: own,
-      limit: tenant.whatsappAiMonthlyLimit ?? platformRow.monthlyReplyLimit,
+      limit: limit.limit,
+      extra: limit.extra,
+      limitSource: limit.source,
+      pack: await this.limits.packFor(tenantId, limit),
     };
   }
 
@@ -744,12 +1091,15 @@ export class WhatsappAssistantService {
 
   /**
    * Qué IA usar ahora. Modo «own» → siempre la del tenant. Modo «platform» →
-   * la de la plataforma hasta el límite del mes (con la propia de respaldo si
-   * falla); pasado el límite, la del tenant si la tiene.
+   * la de la plataforma (principal y, si falla, su respaldo) hasta el límite del
+   * mes, con la propia al final; pasado el límite, la del tenant si la tiene.
    */
   private async resolveAi(tenantId: string, conversationId: string): Promise<ResolvedAi> {
-    const tenant = await this.tenantAiSettings(tenantId);
-    const mode: WhatsappAiMode = tenant.whatsappAiMode === 'own' ? 'own' : 'platform';
+    const replyLimit = await this.limits.forTenant(tenantId);
+    if (!replyLimit) {
+      throw new NotFoundException({ code: 'tenant_not_found', message: 'No encontrado' });
+    }
+    const mode: WhatsappAiMode = replyLimit.mode;
     const ownConfig = await this.ownConfig(tenantId);
     const own: AiCandidate[] = ownConfig ? [{ config: ownConfig, source: 'own' }] : [];
     if (mode === 'own') {
@@ -758,9 +1108,10 @@ export class WhatsappAssistantService {
         : { ok: false, reason: 'own_key_missing' };
     }
     const platformRow = await this.platformRow();
-    const platform = platformRow.enabled ? await this.platformConfig() : null;
-    const limit = tenant.whatsappAiMonthlyLimit ?? platformRow.monthlyReplyLimit;
-    if (!platform || limit === 0) {
+    const platform = this.platformCandidates(platformRow);
+    // Con sus paquetes: quien tiene el límite a 0 y un paquete, tiene el paquete.
+    const { limit } = replyLimit;
+    if (platform.length === 0 || limit === 0) {
       return own.length
         ? { ok: true, candidates: own, limit: null }
         : { ok: false, reason: 'platform_unavailable' };
@@ -770,7 +1121,7 @@ export class WhatsappAssistantService {
         ? { ok: true, candidates: own, limit: null }
         : { ok: false, reason: 'limit_reached' };
     }
-    return { ok: true, candidates: [{ config: platform, source: 'platform' }, ...own], limit };
+    return { ok: true, candidates: [...platform, ...own], limit };
   }
 
   /**
@@ -826,9 +1177,10 @@ export class WhatsappAssistantService {
    */
   private async callAi(
     tenantId: string,
-    { config, source }: AiCandidate,
+    { config, source, backup }: AiCandidate,
     system: WhatsappAiSystem,
     turns: WhatsappAiTurn[],
+    hasBackup = false,
   ): Promise<WhatsappAiCompletion> {
     let completion: WhatsappAiCompletion;
     try {
@@ -836,8 +1188,14 @@ export class WhatsappAssistantService {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.warn(`whatsapp-assistant: ${tenantId}: IA (${source}): ${message}`);
-      if (source === 'platform') {
-        await this.health.platformFailed(message, err instanceof WhatsappAiError && err.permanent);
+      const permanent = err instanceof WhatsappAiError && err.permanent;
+      await this.health.tenantError(
+        tenantId,
+        `${source === 'own' ? 'Su clave' : backup ? 'Respaldo' : 'IA de TrasterOS'}: ${message}`,
+      );
+      if (backup) await this.health.backupFailed(message, permanent);
+      else if (source === 'platform') {
+        await this.health.platformFailed(message, permanent, hasBackup);
       } else {
         await this.health.ownFailed(tenantId, message);
       }
@@ -856,7 +1214,8 @@ export class WhatsappAssistantService {
         },
       })
       .catch((err: Error) => this.logger.warn(`whatsapp-assistant: consumo: ${err.message}`));
-    if (source === 'platform') await this.health.platformSucceeded();
+    if (backup) await this.health.backupSucceeded();
+    else if (source === 'platform') await this.health.platformSucceeded();
     else await this.health.ownSucceeded(tenantId);
     return completion;
   }
@@ -1032,7 +1391,13 @@ export class WhatsappAssistantService {
         return;
       }
       try {
-        completion = await this.callAi(tenantId, candidate, system, turns);
+        completion = await this.callAi(
+          tenantId,
+          candidate,
+          system,
+          turns,
+          resolved.candidates.some((c) => c.backup),
+        );
         used = candidate;
         break;
       } catch {
@@ -1108,7 +1473,7 @@ export class WhatsappAssistantService {
     }
     if (text) await this.send(settings, conversation, text, used.source);
     if (text && used.source === 'platform' && resolved.limit !== null) {
-      await this.health.nearLimit(
+      await this.health.afterPlatformReply(
         tenantId,
         await this.repliesThisMonth(tenantId, 'platform'),
         resolved.limit,

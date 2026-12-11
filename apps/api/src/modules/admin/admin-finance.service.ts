@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { summarizePlatformCash, WEB_CHAT_AI_FEATURE } from '@storageos/shared';
 
+import { packWhere } from '../../common/ai-reply-packs';
 import { loadAiSpend } from '../../common/ai-spend';
 import { currentMonth } from '../../common/format';
 import { platformInvoiceNetAggregate } from '../../common/platform-invoice-net';
@@ -56,7 +57,13 @@ export class AdminFinanceService {
         where: {
           suspendedAt: null,
           tenantId: { in: payingIds },
-          OR: [{ addon: { feature: 'ai_assistant' } }, { addon: { grantsAiQueries: { gt: 0 } } }],
+          // El asistente, «IA ampliada» y los paquetes del chat de la web (su
+          // coste va en este gasto; la IA de WhatsApp y sus paquetes, aparte).
+          OR: [
+            { addon: { feature: 'ai_assistant' } },
+            { addon: packWhere('ai') },
+            { addon: packWhere('web_chat') },
+          ],
         },
         select: { priceMonthly: true, quantity: true },
       }),

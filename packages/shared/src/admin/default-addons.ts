@@ -22,6 +22,10 @@ export interface DefaultAddon {
   feature: TenantFeature | null;
   /** Consultas al mes del asistente IA que añade. */
   grantsAiQueries?: number;
+  /** Respuestas al mes de la IA de WhatsApp que añade (por unidad). */
+  grantsWhatsappReplies?: number;
+  /** Respuestas al mes del chat con IA de la web que añade (por unidad). */
+  grantsWebChatReplies?: number;
   /** Usuarios de más que da (por unidad). */
   grantsUsers?: number;
   /** Solo en estos planes (vacío = en cualquiera). */
@@ -40,6 +44,10 @@ export const BASIC_PLAN_SLUG = 'basic';
 export const EXTRA_UNITS_ADDON_SLUG = 'addon-extra-units';
 /** Segundo usuario del plan Basic. */
 export const BASIC_USER_ADDON_SLUG = 'addon-basic-user';
+
+/** Paquetes mensuales de respuestas de IA (precio fijo, varias unidades). */
+export const WHATSAPP_REPLIES_ADDON_SLUG = 'addon-whatsapp-replies';
+export const WEB_CHAT_REPLIES_ADDON_SLUG = 'addon-web-chat-replies';
 
 /** Trasteros que se cobran aparte: los que pasan de los incluidos. */
 export function extraUnitsFor(units: number, includedUnits: number | null | undefined): number {
@@ -75,6 +83,22 @@ export const DEFAULT_SAAS_ADDONS: DefaultAddon[] = [
     priceMonthly: 15,
     feature: null,
     grantsAiQueries: 500,
+  },
+  {
+    slug: WHATSAPP_REPLIES_ADDON_SLUG,
+    name: 'Respuestas de WhatsApp ampliadas',
+    description: '500 respuestas más al mes del asistente de IA de tu WhatsApp.',
+    priceMonthly: 15,
+    feature: null,
+    grantsWhatsappReplies: 500,
+  },
+  {
+    slug: WEB_CHAT_REPLIES_ADDON_SLUG,
+    name: 'Chat de la web ampliado',
+    description: '500 respuestas más al mes del chat con IA de tu web.',
+    priceMonthly: 15,
+    feature: null,
+    grantsWebChatReplies: 500,
   },
   {
     slug: 'addon-ai-assistant',

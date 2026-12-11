@@ -15,6 +15,8 @@ import {
 import {
   type AdminTenantWhatsappAiDto,
   type PlatformWhatsappAiDto,
+  type WhatsappAiCostsDto,
+  type WhatsappAiTenantRowDto,
   UpdateAdminTenantWhatsappAiSchema,
   UpdatePlatformWhatsappAiSchema,
   type WhatsappAiTestResultDto,
@@ -31,6 +33,7 @@ import {
 import { RequireSuperadmin } from '../admin/require-superadmin.decorator';
 import { SuperAdminAuditService } from '../admin/super-admin-audit.service';
 
+import { WhatsappAiOverviewService } from './whatsapp-ai-overview.service';
 import { WhatsappAssistantService } from './whatsapp-assistant.service';
 
 import type { Request } from 'express';
@@ -49,11 +52,24 @@ export class WhatsappAiAdminController {
   constructor(
     private readonly assistant: WhatsappAssistantService,
     private readonly audit: SuperAdminAuditService,
+    private readonly overview: WhatsappAiOverviewService,
   ) {}
 
   @Get('whatsapp-ai')
   get(): Promise<PlatformWhatsappAiDto> {
     return this.assistant.getPlatform();
+  }
+
+  /** Coste y consumo del mes y margen frente al extra. */
+  @Get('whatsapp-ai/costs')
+  costs(): Promise<WhatsappAiCostsDto> {
+    return this.overview.costs();
+  }
+
+  /** Negocios que usan WhatsApp: modo, límite, uso y último error. */
+  @Get('whatsapp-ai/tenants')
+  tenants(): Promise<WhatsappAiTenantRowDto[]> {
+    return this.overview.tenants();
   }
 
   @RequireSuperadmin()
@@ -75,8 +91,26 @@ export class WhatsappAiAdminController {
         model: result.model,
         baseUrl: result.baseUrl,
         monthlyReplyLimit: result.monthlyReplyLimit,
+        ...(body.planLimits !== undefined ? { planLimits: result.planLimits } : {}),
         keyChanged: body.apiKey !== undefined,
         ...(body.removeKey ? { keyRemoved: true } : {}),
+        ...(body.backup
+          ? {
+              backup: {
+                enabled: result.backup.enabled,
+                provider: result.backup.provider,
+                model: result.backup.model,
+                baseUrl: result.backup.baseUrl,
+                keyChanged: body.backup.apiKey !== undefined,
+                ...(body.backup.removeKey ? { keyRemoved: true } : {}),
+              },
+            }
+          : {}),
+        ...(body.maxOutputTokens !== undefined ? { maxOutputTokens: body.maxOutputTokens } : {}),
+        ...(body.modelPrices ? { modelPrices: result.modelPrices } : {}),
+        ...(body.limitAlertsEnabled !== undefined
+          ? { limitAlertsEnabled: result.limitAlertsEnabled }
+          : {}),
         before,
       },
       ipAddress: req.ip ?? null,
@@ -102,13 +136,14 @@ export class WhatsappAiAdminController {
       });
     }
     const body = parsed.data;
-    const result = await this.assistant.testPlatform(body);
+    const result = await this.assistant.testPlatform(admin.sub, body);
     // Probar manda la clave a un servidor: queda a cuál.
     await this.audit.record({
       superAdminId: admin.sub,
       action: 'admin.whatsapp_ai.tested',
       targetType: 'PlatformWhatsappAiSettings',
       changes: {
+        ...(body.target ? { target: body.target } : {}),
         ...(body.provider ? { provider: body.provider } : {}),
         ...(body.model ? { model: body.model } : {}),
         ...(body.baseUrl ? { baseUrl: body.baseUrl } : {}),
