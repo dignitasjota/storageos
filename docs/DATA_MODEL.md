@@ -1132,7 +1132,6 @@ Extra `local_seo` (solo de venta aparte). Tablas de tenant con RLS.
 - `platform_banners` (global, sustituye a `platform_banner`): mensaje, nivel, fechas de inicio y fin, enlace, planes, estados, prioridad.
 - `platform_email_templates` (global): texto propio de los correos automáticos (sin fila = el de serie).
 - `platform_email_template_versions` (global, REVOKE): versiones anteriores de cada correo (`code`, `subject`, `body`, `reason`, `super_admin_id`, `replaced_at`).
-- `platform_nps_surveys` y `platform_nps_responses` (globales): encuestas a los propietarios y sus respuestas (una por usuario; `queued_at` = cuándo se encoló su correo, null = pendiente: el envío se puede reanudar).
 - `platform_nps_surveys` y `platform_nps_responses` (globales): encuestas a los propietarios y sus respuestas (una por usuario; `queued_at` = cuándo se encoló su correo, null = pendiente: el envío se puede reanudar). Mejoras (`20270515110000`): `platform_nps_surveys.reminder_days`/`continuous`; `platform_nps_responses.round` (única por encuesta, usuario y ronda), `reminded_at` y `followup_id` (FK a `tenant_followups`, SET NULL).
 - `product_updates.image_key` y `highlighted`; `tenant_platform_messages.attachments` (jsonb).
 
@@ -1584,6 +1583,16 @@ Un solo motor para dos ámbitos. **`tenant_id` nulo = proyecto de la plataforma*
 - `20270426130000_ga4_measurement_protocol`: `tenants.ga4_api_secret_encrypted` (AES-GCM, AAD = tenant), `tenants.signup_ga4_client_id/signup_ga4_session_id`, `contracts.ga4_client_id/ga4_session_id` (identificador de GA4 con «Aceptar todas»; se borra a los 90 días y al anonimizar), `platform_website.ga4_api_secret_encrypted` (AAD `platform-ga4-mp`) y **`ga4_measurement_events`** (global, `REVOKE`; única por `destination`, `event_name` y `dedupe_key`: la fila es la reserva atómica del envío; estado `pending|sending|sent|failed|skipped`, intentos y siguiente intento; se borra a los 180 días).
 - `20270429100000_platform_blog_editor`: `platform_blog_posts.show_toc` (por defecto `true`), `platform_website.blog_settings` (JSONB, null = tarjeta final «Prueba TrasterOS 30 días gratis» → `/register` y barra del móvil apagada) y **`platform_blog_cta_clicks`** (global, `REVOKE`; clave `(post_id, day)`, `clicks`; borrado en cascada con la entrada; solo el recuento, sin datos de quien hace clic). `platform_leads.source` y `platform_contact_messages.kind` admiten `blog`.
 
+### Plan SEO de las webs y baja del plan (2026-11-29/30, `20270401100000` → `20270405100000`)
+
+- `20270401100000_city_page_single_facility`: `tenants.city_page_for_single_facility` (apagado; la página de la ciudad es la página con reserva aunque haya un solo local).
+- `20270402100000_platform_blog_author`: `platform_blog_posts.author_name`.
+- `20270402100000_saas_cancel_request`: `tenant_subscriptions.cancel_requested_at` y `cancel_request_reason` (baja pedida con pago manual; se aplica al vencer `current_period_end` y un pago posterior la anula).
+- `20270402110000_platform_blog_slug_redirects`: tabla global (REVOKE) `platform_blog_slug_redirects` (`old_slug` único → `target_id`, en cascada).
+- `20270403100000_tenant_blog_meta`: `blog_posts.author_name` y `categories` (TEXT[]).
+- `20270404100000_tenant_h1_variables`: `web_area_pages.h1`; `facilities.seo_title` y `seo_description`.
+- `20270405100000_platform_blog_schedule_categories`: `platform_blog_posts.categories` (TEXT[]) y `publish_at` (publicación programada).
+
 ### Cobros del panel admin: arreglos (2026-12-03)
 
 - `20270430100000_subscription_billing_cycle`: `tenant_subscriptions.billing_cycle` (`monthly|yearly`, CHECK, por defecto `monthly`; el ciclo se guarda, no se deduce del periodo) y `cancelled_debt_amount` / `cancelled_debt_periods` / `cancelled_debt_since` (deuda de una baja por impago); `platform_redsys_orders.coupon_id` / `coupon_discount_cents` / `coupon_periods` y `platform_sepa_remittance_items.coupon_id` / `coupon_discount_cents` (el cupón aplicado al cobrar, para anotar su uso al confirmar).
@@ -1652,6 +1661,8 @@ Un solo motor para dos ámbitos. **`tenant_id` nulo = proyecto de la plataforma*
 
 ## Arreglos de Plataforma (2026-12-10)
 
+Migraciones `20270518110000_platform_blog_fixes`, `20270518120000_platform_legal_fixes` y `20270518130000_email_outbound_fixes`.
+
 - `platform_blog_posts.content_updated_at`: última vez que cambió lo que se lee (título, entradilla, texto o portada).
 - `platform_contact_messages.marketing_consent_at`: cuándo marcó «quiero recibir novedades».
 - `platform_legal_versions` += `withdrawn_at`, `notice_sent_at`, `notice_recipients`, `notice_error`.
@@ -1660,10 +1671,12 @@ Un solo motor para dos ámbitos. **`tenant_id` nulo = proyecto de la plataforma*
 
 ## Mejoras de Plataforma y avisos (2026-12-10)
 
+Migraciones `20270519100000_push_device_user_agent`, `20270519110000_email_provider_retry`, `20270519130000_platform_blog_versions` y `20270519140000_platform_contact_spam`.
+
 - `push_subscriptions.user_agent`: para nombrar cada dispositivo.
 - `platform_email_logs.auto_retried_at`, `communications.auto_retried_at` y `retry_provider`: reenvío automático por el otro proveedor.
 - `platform_blog_post_versions` (global, `REVOKE`): cómo estaba cada entrada antes de cada guardado (30 por entrada).
-- Mensajes de contacto de la plataforma: motivo por el que se apartan como spam (`20270519140000_platform_contact_spam`).
+- `platform_contact_messages.spam_reason`: motivo por el que se aparta como spam (no avisa ni entra en Leads, y se puede recuperar).
 
 ## Asistente IA, IA de WhatsApp y Alertas al admin: arreglos (2026-12-10)
 

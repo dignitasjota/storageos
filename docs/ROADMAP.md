@@ -384,6 +384,17 @@ Análisis de funcionalidades y mejoras para diferenciar el producto, ordenado po
   - Factura de honorarios al propietario (#1064): darla por cobrada al descontarla de la liquidación, la retención de IRPF y el IVA del 21 %.
   - Cobros (#1071): si ya recibió algún trimestre con facturas sustituidas, el facturado y el IVA pueden cambiar (la sustituida cuenta en su fecha y la sustitutiva solo la diferencia).
 - **Pendiente del dueño (2026-12-07/08)**: confirmar las tres decisiones de novedades de Comunicación (#1087, cada una en su commit); probar «Desbloquear» en Brevo con una dirección propia; preparar y publicar el caso de GUÁRDALO (#1091–#1092).
+- **IA y paquetes de respuestas — pendientes** _(2026-12-11, #1101–#1103)_:
+  - Cambiar en autoservicio las unidades de un paquete ya contratado (hoy lo hace soporte desde la ficha del tenant).
+  - Un paquete no se da de baja solo si el negocio pierde WhatsApp Business o el asistente IA (igual que «IA ampliada»).
+  - Cobro por uso de las respuestas de más: de momento no (decisión del dueño: paquetes de precio fijo).
+  - Contrastar el coste calculado con la API de uso de Anthropic (exige una clave de administración).
+  - Cola para la respuesta de WhatsApp: hoy una respuesta en curso se pierde si el API se reinicia.
+  - Con el proveedor principal de WhatsApp caído, cada mensaje lo intenta antes de pasar al respaldo (hasta 30 s; no hay cortocircuito).
+  - El tope de gasto no corta el uso propio de la plataforma ni WhatsApp, y es aproximado (se recalcula cada minuto). El margen por plan usa los tenants que hay ahora en cada plan, también en meses anteriores.
+  - Modelo por defecto del asistente: sigue en `claude-sonnet-4-6`; conviene probar uno más nuevo con la clave real antes de cambiarlo.
+- **Alertas al admin — pendientes** _(2026-12-10, #1101–#1102)_: unir el aviso diario por correo y por chat; que el historial anote lo omitido; avisos de «resuelto» para dispositivos de acceso y tickets; que los reintentos por chat respeten las horas de silencio; que «Probar conexión» del Asistente IA cierre el aviso de IA caída.
+- **Sin probar en navegador** _(a 2026-12-11)_: las pantallas de #1094–#1103, el bot de Telegram real y el push en dispositivos reales.
 - **Conocidos sin arreglar**: el Checkout de Stripe no lleva el suplemento de los tramos SEPA (lo añade la tarea diaria, #1083); una bajada al plan por trastero desde un plan sin trasteros de más cobra los «Trasteros de más» desde el primer cobro tras aplicarse (#1081).
 
 ### Quick wins (alto impacto / esfuerzo bajo-medio)
@@ -1409,6 +1420,26 @@ Fianza solo informativa de una cesión (importe, recibida, devuelta y nota): res
 
 Tarjeta «Este mes» en Métricas: esperado = cobrado + en curso + pendiente, con lo vencido de meses anteriores aparte y por forma de cobro (#1089, DEPLOYMENT §258). Después, una sola definición de «cobrado» de la plataforma (`loadPlatformCash`/`platformCashBetween`: bruto por fecha de cobro, devuelto por fecha de la devolución, neto = bruto − devuelto, sin exentas ni anulados) en el calendario, «Hoy», Finanzas, Métricas, objetivos, informe mensual y «Este mes», con la línea «Devuelto» en cada pantalla (#1090, §259).
 
-### Casos de éxito en trasteros.pro (2026-12-08, #1091–#1092, en PR)
+### Casos de éxito en trasteros.pro ✅ (2026-12-08, #1091–#1092)
 
 Página `/casos-de-exito` y un caso por cliente con 7 bloques activables, cifras destacadas, imágenes con texto alternativo, SEO, vista previa y formulario propio que entra en Leads; no se publica con un hueco `[cifra]` ni un bloque vacío; GUÁRDALO sembrado en borrador (#1091, DEPLOYMENT §260). Cifras calculadas con los datos del centro vinculado, franja en la portada, recuadro «Así lo usa…» en las funcionalidades y medición de visitas y clics sin datos personales (#1092, §261). **Pendiente del dueño**: rellenar los huecos, subir fotos y capturas de la cuenta demo, vincular GUÁRDALO, publicar y destacar.
+
+### Comunicación del panel admin, segunda revisión ✅ (2026-12-09/10, #1094–#1095)
+
+Arreglos (#1094, DEPLOYMENT §262): interruptor por tipo de correo automático, avisos de la prueba una vez por episodio, vista previa con el mismo render que el envío; la encuesta NPS pasa a contar como correo comercial y el envío se puede reanudar; 48 guías de ayuda (22 nuevas) y el «?» cubre todas las pantallas. Mejoras (#1095, §263): mapa de correos con prueba, historial de versiones y aviso de enlaces rotos; NPS con seguimiento, recordatorio, encuesta continua y respuesta de un clic; el asistente busca en las guías. **Pendiente del dueño**: revisar las 22 guías nuevas.
+
+### Avisos al equipo configurables y por Telegram ✅ (2026-12-10, #1096–#1097)
+
+Cada usuario elige por grupos qué avisos recibe en el móvil (§264) y por Telegram, con chat personal y un grupo por negocio (§265). Telegram va incluido en Pro y Administrador; para el resto, extra de 5 €. **Pendiente del dueño**: crear el bot en @BotFather, revisar el precio y nombrar Telegram en la política de privacidad. #1098 quitó unas marcas de conflicto que habían quedado en `CLAUDE.md`.
+
+### Plataforma del panel admin y avisos: arreglos y mejoras ✅ (2026-12-10, #1099–#1100)
+
+Arreglos (#1099, DEPLOYMENT §266) de Web, Blog, Páginas legales, Correo saliente, Telegram y push; entre los graves, una línea con miles de espacios bloqueaba el API y soporte podía aceptar los términos en nombre de un negocio. Mejoras (#1100, §267): agrupar avisos y horas de silencio, resumen diario y `/hoy` por Telegram, vigilancia del correo y reenvío por el otro proveedor, «quién ha aceptado» los textos legales, comprobación e historial del blog, publicación inmediata y antispam en los formularios de trasteros.pro.
+
+### Asistente IA, IA de WhatsApp y Alertas al admin (2026-12-10, #1101–#1102)
+
+Arreglos (#1101, fusionada, DEPLOYMENT §268), con tres decisiones del dueño: sin clave de IA no se responde; en los límites, 0 bloquea y vacío es sin tope; con el worker parado avisa el API. Además, coste de IA más real y avisos que solo constan como enviados si llegan. Mejoras (#1102, fusionada, §269): coste y margen, tope de gasto opcional, proveedor de respaldo en WhatsApp, tabla de avisos por canal, horas de silencio, vigilancia de las dos IA y «resuelto».
+
+### Paquetes de respuestas de IA (2026-12-11, #1103, fusionada)
+
+Dos extras mensuales de precio fijo (+500 respuestas, 15 € de serie) para la IA de WhatsApp y el chat con IA de la web, y límite de WhatsApp por plan. Decisión del dueño: paquetes de precio fijo, no pago por uso. DEPLOYMENT §270.

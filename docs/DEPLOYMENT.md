@@ -5118,3 +5118,21 @@ Son paquetes mensuales de precio fijo, como «IA ampliada»: se contratan en Con
 **Qué comprobar**: en Extras, los dos paquetes; en la ficha de un negocio con WhatsApp, asignarle uno y ver que su límite sube igual en su ficha, en IA de WhatsApp → Negocios y en su Configuración → WhatsApp; en IA de WhatsApp → Consumo y coste → «Margen del extra de WhatsApp», las cifras de los paquetes.
 
 **Pendiente**: el negocio no puede subir él mismo las unidades de un paquete que ya tiene; y si deja de tener WhatsApp Business o el asistente, su paquete no se da de baja solo (igual que «IA ampliada»).
+
+## 271. Resumen: orden de los pasos manuales de §266–§270
+
+Un solo redespliegue (api, worker y web juntos) aplica todas las migraciones: #1101, #1102 y #1103 están fusionadas. El detalle está en cada apartado.
+
+**Antes de desplegar**
+
+1. Comprobar que hay **clave de IA**: Panel admin → Asistente IA, o `AI_PROVIDER=anthropic` **y** `ANTHROPIC_API_KEY` en Portainer (§268). Sin ella la IA deja de responder.
+
+**Después de desplegar**
+
+2. Resend (si se usa): añadir al webhook los eventos `email.complained` y `email.suppressed` (§266).
+3. Páginas legales: cargar, revisar y guardar los textos nuevos de privacidad y cookies (§266).
+4. Correo saliente: enviar la prueba y esperar a «Entregado» (§266–§267).
+5. Asistente IA → «Probar conexión» y revisar los límites a 0; IA de WhatsApp → «Probar» (§268).
+6. Alertas al admin: comprobar que hay un email, activar el push en el móvil y pulsar «Probar todos» (§268–§269).
+7. Finanzas: revisar el cambio dólar-euro; decidir si se encienden el tope de gasto, el proveedor de respaldo, las horas de silencio, «resuelto» y los avisos de negocio al momento (§269).
+8. Extras: **revisar precio y respuestas** de «Respuestas de WhatsApp ampliadas» y «Chat de la web ampliado» antes de anunciarlos (§270).
