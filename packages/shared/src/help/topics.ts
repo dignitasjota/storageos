@@ -854,11 +854,13 @@ export const HELP_TOPICS: HelpTopic[] = [
       'En Perfil → Sesiones ves dónde tienes la sesión abierta y puedes cerrar las demás; cambiar la contraseña también cierra el resto.',
       'Con la app instalada en el móvil, puedes protegerla con Face ID, huella o un PIN (Perfil → App del móvil).',
       'En Registro de actividad queda quién hizo qué.',
+      'En Accesos del soporte ves cuándo ha entrado el soporte de TrasterOS en tu cuenta, si podía hacer cambios y cuáles hizo.',
     ],
     links: [
       { label: 'Perfil', href: '/settings/profile' },
       { label: 'Seguridad', href: '/settings/security' },
       { label: 'Registro de actividad', href: '/settings/audit' },
+      { label: 'Accesos del soporte', href: '/settings/support-access' },
     ],
     keywords: '2fa dos pasos verificacion contraseña sesion pin face id totp seguridad',
   },

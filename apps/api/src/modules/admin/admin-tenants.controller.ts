@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -1092,7 +1093,10 @@ export class AdminTenantsController {
     });
   }
 
-  @RequireSuperadmin()
+  /**
+   * El rol `support` también entra, pero solo en solo lectura (con su motivo);
+   * entrar con cambios es de un superadmin. Los comerciales no llegan aquí.
+   */
   @Post(':id/impersonate')
   @HttpCode(HttpStatus.OK)
   async impersonate(
@@ -1101,6 +1105,12 @@ export class AdminTenantsController {
     @Body() input: ImpersonateDto,
     @Req() req: Request,
   ): Promise<ImpersonationTokenDto> {
+    if (admin.role !== 'superadmin' && !input.readOnly) {
+      throw new ForbiddenException({
+        code: 'insufficient_super_admin_role',
+        message: 'Con el rol soporte solo se puede entrar en solo lectura',
+      });
+    }
     const meta = extractMeta(req);
     return this.impersonation.impersonate({
       superAdminId: admin.sub,

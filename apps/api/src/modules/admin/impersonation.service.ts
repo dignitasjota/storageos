@@ -290,7 +290,7 @@ export class ImpersonationService {
         [
           `El equipo de soporte de TrasterOS ha entrado en la cuenta de ${args.tenantName} con permiso para hacer cambios${args.asUserName ? `, como ${args.asUserName}` : ''}.`,
           `El acceso termina como muy tarde el ${until} (hora de España).`,
-          'Lo que se cambie queda en Configuración → Registro de actividad como «Soporte de TrasterOS».',
+          'Puedes ver cuándo ha entrado el soporte y qué ha cambiado en Configuración → Accesos del soporte.',
           'Si no esperabas este acceso, escríbenos desde Soporte en tu panel.',
         ].join('\n\n'),
       );
@@ -300,7 +300,7 @@ export class ImpersonationService {
             type: 'support.access',
             title: 'El soporte de TrasterOS ha entrado en tu cuenta',
             body: `Con permiso para hacer cambios, como muy tarde hasta el ${until}.`,
-            link: '/settings/audit',
+            link: '/settings/support-access',
             userId: owner.id,
             bellOnly: true,
           })

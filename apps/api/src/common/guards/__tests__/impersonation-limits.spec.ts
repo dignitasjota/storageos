@@ -3,55 +3,99 @@ import { ImpersonationGuard } from '../impersonation.guard';
 
 import type { ExecutionContext } from '@nestjs/common';
 
+/** Petición de una sesión de soporte a `Controlador.método`. */
 const request = (
   method: string,
-  originalUrl: string,
+  route: string,
   impersonation: { readOnly: boolean; demo?: boolean },
-) =>
-  ({
+  extra: { url?: string; body?: unknown } = {},
+) => {
+  const [controller, handler] = route.split('.');
+  return {
     getType: () => 'http',
+    getClass: () => ({ name: controller }),
+    getHandler: () => ({ name: handler }),
     switchToHttp: () => ({
-      getRequest: () => ({ method, originalUrl, user: { impersonation } }),
+      getRequest: () => ({
+        method,
+        originalUrl: extra.url ?? '/v1/x',
+        body: extra.body,
+        user: { impersonation },
+      }),
     }),
-  }) as unknown as ExecutionContext;
+  } as unknown as ExecutionContext;
+};
 
 describe('límites de la sesión de soporte', () => {
   const guard = new ImpersonationGuard();
   const rw = { readOnly: false };
+  const ro = { readOnly: true };
+  const demo = { readOnly: false, demo: true };
 
-  it('no distingue mayúsculas ni la barra final', () => {
-    for (const path of [
-      '/v1/Invitations',
-      '/V1/INVITATIONS/',
-      '/v1/settings/Api-keys?x=1',
-      '/v1/settings/saas-billing/Offers/abc/Accept',
-      '/v1/Access/Devices/abc/OPEN/',
+  it('con cambios se puede lo permitido', () => {
+    for (const route of [
+      'CustomersController.create',
+      'AccessCredentialsController.suspend',
+      'AccessDevicesController.close',
+      'InvoiceToolsController.send',
+      'BillingSaasController.updateBillingDetails',
     ]) {
-      expect(() => guard.canActivate(request('POST', path, rw))).toThrow();
+      expect(guard.canActivate(request('POST', route, rw))).toBe(true);
     }
   });
 
-  it('la demo con cambios enseña accesos, pero no crea usuarios ni paga', () => {
-    const demo = { readOnly: false, demo: true };
-    expect(guard.canActivate(request('POST', '/v1/access/devices/abc/open', demo))).toBe(true);
-    expect(
-      guard.canActivate(request('GET', '/v1/dashboard/today/desk/customers/a/access', demo)),
-    ).toBe(true);
-    expect(() => guard.canActivate(request('POST', '/v1/invitations', demo))).toThrow();
-    expect(() =>
-      guard.canActivate(request('POST', '/v1/settings/saas-billing/coupon', demo)),
-    ).toThrow();
+  it('nunca se crean usuarios ni claves, ni se paga, tampoco en la demo', () => {
+    for (const route of [
+      'InvitationsController.create',
+      'IntegrationsController.createApiKey',
+      'BillingSaasController.applyCoupon',
+      'TenantQuoteOffersController.accept',
+      'PlatformLegalPendingController.accept',
+      'TelegramSettingsController.groupLink',
+      'UnitCessionsController.rotate',
+    ]) {
+      for (const session of [rw, ro, demo]) {
+        expect(() => guard.canActivate(request('POST', route, session))).toThrow();
+      }
+    }
   });
 
-  it('lo demás sigue abierto con cambios', () => {
-    for (const [method, path] of [
-      ['POST', '/v1/customers'],
-      ['POST', '/v1/access/credentials/abc/suspend'],
-      ['POST', '/v1/access/devices/abc/close'],
-      ['GET', '/v1/access/credentials'],
-      ['POST', '/v1/invoices/abc/send'],
-    ] as const) {
-      expect(guard.canActivate(request(method, path, rw))).toBe(true);
+  it('la demo con cambios enseña accesos y el asistente; una cuenta real no', () => {
+    for (const route of ['AccessDevicesController.open', 'AiController.chat']) {
+      expect(guard.canActivate(request('POST', route, demo))).toBe(true);
+      expect(() => guard.canActivate(request('POST', route, rw))).toThrow();
+    }
+    const read = { url: '/v1/Dashboard/today/desk/customers/a/ACCESS/' };
+    expect(guard.canActivate(request('GET', 'DashboardController.deskAccess', demo, read))).toBe(
+      true,
+    );
+    for (const session of [rw, ro]) {
+      expect(() =>
+        guard.canActivate(request('GET', 'DashboardController.deskAccess', session, read)),
+      ).toThrow();
+    }
+  });
+
+  it('ampliar el plazo solo vale sin avisar al inquilino', () => {
+    const route = 'ContractSignaturesController.extendPaymentDeadline';
+    expect(guard.canActivate(request('POST', route, rw, { body: { notifyCustomer: false } }))).toBe(
+      true,
+    );
+    expect(() => guard.canActivate(request('POST', route, rw, { body: {} }))).toThrow();
+  });
+
+  it('una ruta sin clasificar no se puede, tampoco en la demo', () => {
+    for (const session of [rw, ro, demo]) {
+      expect(() =>
+        guard.canActivate(request('POST', 'CustomersController.nuevaRuta', session)),
+      ).toThrow();
+    }
+  });
+
+  it('en solo lectura no se cambia nada, salvo lo que no hace nada y salir', () => {
+    expect(() => guard.canActivate(request('POST', 'CustomersController.create', ro))).toThrow();
+    for (const route of ['ImpersonationExitController.end', 'ProductUpdatesController.seen']) {
+      expect(guard.canActivate(request('POST', route, ro))).toBe(true);
     }
   });
 

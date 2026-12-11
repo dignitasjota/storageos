@@ -2455,6 +2455,18 @@ export function useRevokeImpersonation() {
   });
 }
 
+/** «Cortar todas»: las abiertas (las propias si no es superadmin); la demo, no. */
+export function useRevokeAllImpersonations() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      adminApiFetch<{ closed: number }>('/admin/impersonation-logs/revoke-all', { method: 'POST' }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'impersonation-logs'] });
+    },
+  });
+}
+
 // ============================================================================
 // Gestión de planes (CRUD)
 // ============================================================================

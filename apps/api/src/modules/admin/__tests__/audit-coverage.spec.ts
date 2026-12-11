@@ -117,6 +117,7 @@ const AUDITED_IN_CODE = [
   'AdminFollowupsController.remove',
   'AdminHealthInsightsController.bulkFollowups',
   'AdminImpersonationAuditController.revoke',
+  'AdminImpersonationAuditController.revokeAll',
   'AdminOpportunitiesController.propose',
   'AdminPaymentSettingsController.update',
   'AdminPaymentSettingsController.setTenantFee',

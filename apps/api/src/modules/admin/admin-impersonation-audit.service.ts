@@ -123,9 +123,8 @@ export class AdminImpersonationAuditService {
     args: {
       superAdminId: string;
       /**
-       * Rol de quien la corta: un superadmin corta cualquiera. Hoy solo un
-       * superadmin abre sesiones desde la ficha; las de la demo las abren los
-       * comerciales, que no llegan a esta pantalla.
+       * Rol de quien la corta: un superadmin corta cualquiera; el resto, solo
+       * las suyas.
        */
       role?: string;
       ipAddress?: string | null;
@@ -174,6 +173,47 @@ export class AdminImpersonationAuditService {
       changes: { sessionId, originalSuperAdminId: session.superAdminId },
     });
     return this.toDto(updated);
+  }
+
+  /** «Cortar todas»: ver el controlador. */
+  async revokeAll(args: {
+    superAdminId: string;
+    role: string;
+    ipAddress?: string | null;
+    userAgent?: string | null;
+  }): Promise<{ closed: number }> {
+    const demo = await this.admin.platformSalesSettings.findFirst({
+      select: { demoTenantId: true },
+    });
+    const live = await this.admin.impersonationLog.findMany({
+      where: {
+        revokedAt: null,
+        expiresAt: { gt: new Date() },
+        ...(args.role === 'superadmin' ? {} : { superAdminId: args.superAdminId }),
+        ...(demo?.demoTenantId ? { tenantId: { not: demo.demoTenantId } } : {}),
+      },
+      select: { id: true, tenantId: true, superAdminId: true },
+    });
+    let closed = 0;
+    for (const session of live) {
+      const updated = await this.admin.impersonationLog.updateMany({
+        where: { id: session.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      if (updated.count === 0) continue;
+      closed += 1;
+      await this.superAdminAudit.record({
+        superAdminId: args.superAdminId,
+        action: 'admin.impersonation.revoked',
+        targetType: 'tenant',
+        targetId: session.tenantId,
+        targetTenantId: session.tenantId,
+        ipAddress: args.ipAddress ?? null,
+        userAgent: args.userAgent ?? null,
+        changes: { sessionId: session.id, originalSuperAdminId: session.superAdminId, all: true },
+      });
+    }
+    return { closed };
   }
 
   /** «Salir» desde la propia sesión de soporte: se cierra también en el servidor. */
