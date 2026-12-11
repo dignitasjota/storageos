@@ -270,6 +270,19 @@ services:
     # Tope de memoria (auditoría 2026-07): sin límites, el OOM killer del
     # host mata contenedores al azar cuando la RAM se agota.
     mem_limit: 1g
+    healthcheck:
+      # Marca el contenedor como `unhealthy` en Portainer si deja de responder.
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3001/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
     environment:
       <<: *app-env
       # API HTTP-only: los Processors/Crons los ejecuta el `worker`.

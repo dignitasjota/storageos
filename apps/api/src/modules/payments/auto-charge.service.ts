@@ -1,9 +1,11 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
+import { JOB_EXPIRED_REASON } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
 import { impersonationContext } from '../../common/async-context/impersonation-context';
+import { invoiceInActivePlan } from '../../common/payment-plan-guard';
 import { RELEASABLE_TENANT } from '../../common/tenant-suspension';
 import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -71,6 +73,30 @@ export class AutoChargeService {
     }
   }
 
+  /**
+   * El cobro llevaba demasiado en la cola: no se hace (nadie lo espera ya) y
+   * queda en la actividad de la factura. Si sigue sin pagarse, entra en los
+   * reintentos y recordatorios de siempre.
+   */
+  async expire(data: AutoChargeJobData): Promise<{ charged: false; reason: string }> {
+    const invoice = await this.admin.invoice.findFirst({
+      where: { id: data.invoiceId, tenantId: data.tenantId },
+      select: { id: true },
+    });
+    if (invoice) {
+      await this.admin.auditLog.create({
+        data: {
+          tenantId: data.tenantId,
+          action: 'invoice.auto_charge_expired',
+          entityType: 'Invoice',
+          entityId: invoice.id,
+          changes: { reason: JOB_EXPIRED_REASON },
+        },
+      });
+    }
+    return this.skip(data.invoiceId, 'expired');
+  }
+
   async processAutoCharge(data: AutoChargeJobData): Promise<{ charged: boolean; reason?: string }> {
     const { impersonationId } = data;
     return impersonationId
@@ -122,6 +148,10 @@ export class AutoChargeService {
     if (!invoice.customerId) return this.skip(invoiceId, 'no_customer'); // F2
     if (Number(invoice.total) - Number(invoice.amountPaid) <= 0) {
       return this.skip(invoiceId, 'nothing_pending');
+    }
+    // Con un plan de pagos acordado se cobra lo del plan, no la factura entera.
+    if (await invoiceInActivePlan(this.admin, invoiceId)) {
+      return this.skip(invoiceId, 'in_payment_plan');
     }
     const defaultPm = await this.admin.paymentMethod.findFirst({
       where: {

@@ -1,19 +1,37 @@
 import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
 
+import {
+  captureCronErrors,
+  cronRunContext,
+  type CronRunStore,
+} from '../../common/cron-run-context';
 import { PrismaAdminService } from '../database/prisma-admin.service';
+
+import type { Prisma } from '@storageos/database';
 
 /** Tipo del job de la librería `cron` (sin depender de ella directamente). */
 type CronJob = ReturnType<SchedulerRegistry['getCronJob']>;
 
+/** Lo que se necesita tocar por dentro para saber cuándo termina cada ejecución. */
+interface CronInternals {
+  _callbacks?: Array<(...args: unknown[]) => unknown>;
+  context?: unknown;
+}
+
 /** Proceso que ejecuta las tareas: el worker lo indica al arrancar. */
 const PROCESS_NAME = process.env.APP_PROCESS === 'worker' ? 'worker' : 'api';
 
+/** Las tareas más frecuentes que esto se recuperan solas: no se dan por perdidas. */
+const MISSABLE_PERIOD_SECONDS = 3600;
+/** Margen para no dar por perdida la que está a punto de ejecutarse. */
+const MISSED_GRACE_MS = 60_000;
+
 /**
  * Vigila TODAS las tareas programadas (`@Cron`) sin tocarlas: al arrancar
- * registra cada una con su expresión y su próxima ejecución, y en cada
- * ejecución anota la hora y la siguiente prevista. Si la prevista pasa sin
- * ejecutarse (proceso caído, tarea bloqueada…), el panel del super admin avisa.
+ * registra cada una con su expresión y su próxima ejecución (y detecta las que
+ * tocaban con el proceso parado), y en cada ejecución anota cuándo empezó,
+ * cuánto tardó y si terminó bien o con errores.
  * Best-effort: un fallo al anotar nunca afecta a la tarea.
  */
 @Injectable()
@@ -25,13 +43,89 @@ export class CronMonitorService implements OnApplicationBootstrap {
     private readonly admin: PrismaAdminService,
   ) {}
 
-  onApplicationBootstrap(): void {
+  async onApplicationBootstrap(): Promise<void> {
+    captureCronErrors();
     const jobs = this.registry.getCronJobs();
-    for (const [name, job] of jobs) {
-      void this.record(name, job, false);
-      job.addCallback(() => this.record(name, job, true));
+    for (const [name, job] of jobs) this.instrument(name, job);
+    // Sin esperar: el arranque no depende de esto.
+    void Promise.all([...jobs].map(([name, job]) => this.register(name, job))).then(() =>
+      this.forgetRemoved([...jobs.keys()]),
+    );
+  }
+
+  /** Envuelve la ejecución para saber cuándo termina y con qué resultado. */
+  instrument(name: string, job: CronJob): void {
+    const internals = job as unknown as CronInternals;
+    const callbacks = internals._callbacks;
+    if (!Array.isArray(callbacks) || callbacks.length === 0) {
+      this.logger.warn(`[cron-monitor] no se puede seguir el resultado de ${name}`);
+      return;
     }
-    void this.forgetRemoved([...jobs.keys()]);
+    const originals = [...callbacks];
+    internals._callbacks = [
+      (...args: unknown[]) =>
+        this.track(name, job, async () => {
+          for (const callback of originals) await callback.apply(internals.context ?? job, args);
+        }),
+    ];
+  }
+
+  async track(name: string, job: CronJob, run: () => Promise<void>): Promise<void> {
+    const startedAt = new Date();
+    const started = this.save(name, job, { lastRunAt: startedAt });
+    const store: CronRunStore = { errors: [], skipped: false, done: false };
+    try {
+      await cronRunContext.run(store, run);
+    } catch (err) {
+      store.errors.push(err instanceof Error ? err.message : String(err));
+      this.logger.error(`[cron-monitor] ${name}: ${store.errors.at(-1)}`);
+    } finally {
+      store.done = true;
+    }
+    await started;
+    const finishedAt = new Date();
+    const timing = {
+      lastFinishedAt: finishedAt,
+      lastDurationMs: Math.min(finishedAt.getTime() - startedAt.getTime(), 2_000_000_000),
+    };
+    if (store.errors.length > 0) {
+      await this.save(
+        name,
+        job,
+        { ...timing, lastErrorAt: finishedAt, lastError: store.errors[0]!.slice(0, 500) },
+        { consecutiveFailures: { increment: 1 } },
+      );
+    } else if (store.skipped) {
+      await this.save(name, job, { lastFinishedAt: finishedAt });
+    } else {
+      await this.save(name, job, {
+        ...timing,
+        lastSuccessAt: finishedAt,
+        consecutiveFailures: 0,
+        missedAt: null,
+      });
+    }
+  }
+
+  /** Alta al arrancar. Si la ejecución prevista pasó con todo parado, queda anotada. */
+  private async register(name: string, job: CronJob): Promise<void> {
+    try {
+      const previous = await this.admin.cronHeartbeat.findUnique({ where: { name } });
+      const period = periodSeconds(job);
+      const expected = previous?.nextRunAt ?? null;
+      const missed =
+        expected !== null &&
+        (period ?? 0) >= MISSABLE_PERIOD_SECONDS &&
+        expected.getTime() < Date.now() - MISSED_GRACE_MS &&
+        (!previous?.lastRunAt || previous.lastRunAt.getTime() < expected.getTime() - 1000);
+      await this.save(name, job, missed ? { missedAt: expected } : {});
+      await this.admin.$executeRaw`
+        UPDATE cron_heartbeats
+           SET processes = array_append(array_remove(processes, ${PROCESS_NAME}), ${PROCESS_NAME})
+         WHERE name = ${name}`;
+    } catch (err) {
+      this.warn(name, err);
+    }
   }
 
   /**
@@ -42,39 +136,68 @@ export class CronMonitorService implements OnApplicationBootstrap {
     if (names.length === 0) return;
     try {
       await this.admin.cronHeartbeat.deleteMany({
-        where: { process: PROCESS_NAME, name: { notIn: names } },
+        where: {
+          name: { notIn: names },
+          OR: [
+            { processes: { equals: [PROCESS_NAME] } },
+            { processes: { isEmpty: true }, process: PROCESS_NAME },
+          ],
+        },
       });
+      // Las que ahora solo corren en el otro proceso.
+      await this.admin.$executeRaw`
+        UPDATE cron_heartbeats SET processes = array_remove(processes, ${PROCESS_NAME})
+         WHERE NOT (name = ANY(${names})) AND ${PROCESS_NAME} = ANY(processes)`;
     } catch (err) {
-      this.logger.warn(
-        `[cron-monitor] no se pudieron limpiar tareas: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      this.warn('las tareas retiradas', err);
     }
   }
 
-  private async record(name: string, job: CronJob, ran: boolean): Promise<void> {
+  private async save(
+    name: string,
+    job: CronJob,
+    data: Omit<Prisma.CronHeartbeatUpdateInput, 'name' | 'consecutiveFailures'> & {
+      consecutiveFailures?: number;
+    },
+    extra: Pick<Prisma.CronHeartbeatUpdateInput, 'consecutiveFailures'> = {},
+  ): Promise<void> {
     try {
-      const nextRunAt = job.nextDate().toJSDate();
-      const expression = String(job.cronTime.source);
+      const base = {
+        process: PROCESS_NAME,
+        expression: String(job.cronTime.source),
+        nextRunAt: job.nextDate().toJSDate(),
+        timeZone: (job.cronTime as { timeZone?: string }).timeZone ?? null,
+        periodSeconds: periodSeconds(job),
+      };
       await this.admin.cronHeartbeat.upsert({
         where: { name },
         create: {
+          processes: [PROCESS_NAME],
+          ...base,
+          ...(data as Omit<Prisma.CronHeartbeatCreateInput, 'name' | 'process' | 'expression'>),
+          ...(extra.consecutiveFailures ? { consecutiveFailures: 1 } : {}),
           name,
-          process: PROCESS_NAME,
-          expression,
-          nextRunAt,
-          ...(ran ? { lastRunAt: new Date() } : {}),
         },
-        update: {
-          process: PROCESS_NAME,
-          expression,
-          nextRunAt,
-          ...(ran ? { lastRunAt: new Date() } : {}),
-        },
+        update: { ...base, ...data, ...extra },
       });
     } catch (err) {
-      this.logger.warn(
-        `[cron-monitor] no se pudo anotar ${name}: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      this.warn(name, err);
     }
+  }
+
+  private warn(what: string, err: unknown): void {
+    this.logger.warn(
+      `[cron-monitor] no se pudo anotar ${what}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
+/** Separación entre las dos próximas ejecuciones. */
+function periodSeconds(job: CronJob): number | null {
+  try {
+    const [a, b] = job.nextDates(2);
+    return a && b ? Math.round((b.toMillis() - a.toMillis()) / 1000) : null;
+  } catch {
+    return null;
   }
 }

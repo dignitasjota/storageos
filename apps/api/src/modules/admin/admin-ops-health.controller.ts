@@ -49,6 +49,15 @@ export class AdminOpsHealthController {
     return this.health.crons();
   }
 
+  /** Da por visto el error o la ejecución perdida de una tarea. */
+  @RequireSuperadmin()
+  @AdminAudit('admin.cron.acknowledged')
+  @Post('crons/:name/acknowledge')
+  @HttpCode(200)
+  acknowledgeCron(@Param('name') name: string): Promise<{ acknowledged: number }> {
+    return this.health.acknowledgeCron(name);
+  }
+
   /** Quita de la lista una tarea que ya no existe (si existe, reaparece al arrancar). */
   @RequireSuperadmin()
   @AdminAudit('admin.cron.removed')

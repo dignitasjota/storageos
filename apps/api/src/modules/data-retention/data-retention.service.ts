@@ -9,6 +9,7 @@ import {
 import { attachmentKeysOf } from '../../common/message-attachments';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
+import { DIGEST_DONE_PREFIX } from '../product-updates/digest-done-prefix';
 
 import type { Env } from '../../config/env.schema';
 
@@ -34,6 +35,8 @@ const ACCOUNTANT_REPORT_RETENTION_MS = 61 * 24 * 60 * 60 * 1000;
 const STALE_INVITATION_DAYS = 90;
 
 /** Días que se guardan las conversaciones del chat de la web. */
+/** Una reserva de hace más de esto ya no evita nada. */
+const CRON_RUNS_DAYS = 120;
 const WEB_CHAT_RETENTION_DAYS = 90;
 /** Notificaciones del panel del super admin (decisión del dueño, 2026-12-05). */
 const SUPER_ADMIN_NOTIFICATIONS_RETENTION_DAYS = 180;
@@ -423,6 +426,20 @@ export class DataRetentionService {
     }
   }
 
+  /**
+   * Reservas de las tareas programadas (unas 150 filas al día). Las marcas de
+   * «resumen de novedades ya enviado» se consultan por mes: se conservan.
+   */
+  private async cleanupCronRuns(before: Date): Promise<void> {
+    try {
+      await this.admin.cronRun.deleteMany({
+        where: { runOn: { lt: before }, NOT: { name: { startsWith: DIGEST_DONE_PREFIX } } },
+      });
+    } catch (err) {
+      this.logger.warn(`data-retention: reservas de tareas: ${String(err)}`);
+    }
+  }
+
   async runCleanup(): Promise<{
     auditLogs: number;
     accessLogs: number;
@@ -610,6 +627,7 @@ export class DataRetentionService {
     await this.cleanupGa4Measurement(cutoff);
     await this.cleanupSuperAdminNotifications(cutoff);
     await this.cleanupAiUsage(cutoff);
+    await this.cleanupCronRuns(cutoff(CRON_RUNS_DAYS));
 
     const result = {
       auditLogs: auditLogs.count,

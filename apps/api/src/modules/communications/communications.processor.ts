@@ -2,6 +2,7 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 
+import { jobExpired } from '../queues/job-expiry';
 import { JOB_COMMUNICATIONS_DISPATCH, QUEUE_COMMUNICATIONS } from '../queues/queues.module';
 
 import { CommunicationsService, type DispatchJobData } from './communications.service';
@@ -24,6 +25,10 @@ export class CommunicationsProcessor extends WorkerHost {
       return;
     }
     const { tenantId, communicationId } = job.data;
+    if (jobExpired(QUEUE_COMMUNICATIONS, job)) {
+      await this.service.expire(tenantId, communicationId);
+      return;
+    }
     await this.service.dispatch(tenantId, communicationId);
   }
 }

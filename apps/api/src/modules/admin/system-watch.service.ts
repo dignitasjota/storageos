@@ -3,10 +3,12 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Queue } from 'bullmq';
 
 import { escapeHtml } from '../../common/tenant-email-layout';
+import { withTimeout } from '../../common/with-timeout';
 import { PrismaAdminService } from '../database/prisma-admin.service';
+import { FilesService } from '../files/files.service';
 import { SuperAdminPushService } from '../push/super-admin-push.service';
 import { QUEUE_BILLING } from '../queues/queues.module';
-import { WORKERS_HEARTBEAT_KEY } from '../queues/workers-heartbeat.cron';
+import { WORKERS_BOOTS_KEY, WORKERS_HEARTBEAT_KEY } from '../queues/workers-heartbeat.cron';
 
 import { AdminOpsHealthService } from './admin-ops-health.service';
 import { loadDeliveryPrefs, reminderMinutes } from './alert-delivery';
@@ -15,19 +17,36 @@ import { AlertResolvedService } from './alert-resolved.service';
 import { claimAlert } from './alert-state';
 import { ChatAlertsService } from './chat-alerts.service';
 import { PlatformAlertsService } from './platform-alerts.service';
+import { QueueInspectorService, REDIS_WARN_PCT } from './queue-inspector.service';
+import { queueProblems, type SystemProblem } from './system-watch-queues';
 
 /** A partir de cuánto retraso una tarea merece un aviso. */
 const CRON_LATE_MS = 60 * 60 * 1000;
 /** Por defecto, no se repite el aviso del mismo problema antes de este plazo. */
 const REPEAT_HOURS = 6;
+/** Una tarea que falla se recuerda una vez al día; una ejecución perdida, una sola vez. */
+const FAILED_CRON_REPEAT_MINUTES = 24 * 60;
+const MISSED_CRON_REPEAT_MINUTES = 60 * 24 * 60;
+/** Las tareas frecuentes avisan a la tercera vez seguida; el resto, a la primera. */
+const FREQUENT_PERIOD_SECONDS = 6 * 3600;
+const FREQUENT_FAILURES = 3;
 /** Con Redis caído, `get` se queda esperando: pasado esto, se da por caído. */
 const REDIS_TIMEOUT_MS = 5_000;
+/** Arranques del worker en este plazo que indican que se reinicia en bucle. */
+const BOOT_WINDOW_MS = 15 * 60_000;
+const BOOT_LIMIT = 4;
+
+/** Lo que no se puede comprobar con Redis caído: no se da por resuelto. */
+const NEEDS_REDIS = /^system:(worker$|worker-restarts$|redis-memory$|queue-)/;
+/** Los problemas de tareas se resuelven en un solo mensaje. */
+const SINGLE_RESOLVE = /^system:(worker$|worker-restarts$|redis$|redis-memory$|minio$|queue-)/;
 
 /**
  * Avisa por los canales del super admin si el worker no late, Redis no responde
- * o una tarea lleva más de una hora atrasada. Corre en el API y no depende del
- * worker para nada: el push sale desde aquí y, sin emails en Alertas, el correo
- * va a los super admins.
+ * o está casi lleno, MinIO no contesta, una cola se queda atrás o una tarea
+ * falla, se atrasa o se pierde. Corre en el API y no depende del worker para
+ * nada: el push sale desde aquí y, sin emails en Alertas, el correo va a los
+ * super admins.
  */
 @Injectable()
 export class SystemWatchService {
@@ -41,20 +60,19 @@ export class SystemWatchService {
     private readonly push: SuperAdminPushService,
     private readonly resolved: AlertResolvedService,
     @InjectQueue(QUEUE_BILLING) private readonly queue: Queue,
+    private readonly inspector: QueueInspectorService,
+    private readonly files: FilesService,
   ) {}
 
   async check(now = new Date()): Promise<{ problems: string[] }> {
     /** Todo lo que está mal ahora, se avise o no en esta pasada. */
-    const present: { id: string; title: string; message: string }[] = [];
+    const present: SystemProblem[] = [];
+    /** Siguen abiertos aunque ahora no se anuncien. */
+    const kept: string[] = [];
     let redisDown = false;
+    let workerDown = false;
     try {
-      if (!(await this.readHeartbeat())) {
-        present.push({
-          id: 'worker',
-          title: 'El worker no da señales de vida',
-          message: 'El worker no da señales de vida.',
-        });
-      }
+      workerDown = !(await this.redis((c) => c.get(WORKERS_HEARTBEAT_KEY)));
     } catch (err) {
       this.logger.warn(`Redis: ${(err as Error).message}`);
       redisDown = true;
@@ -65,15 +83,59 @@ export class SystemWatchService {
           'Redis no responde: las colas están paradas y no se puede saber si el worker funciona.',
       });
     }
+
+    // Con el worker parado, sus tareas van a salir atrasadas una tras otra:
+    // es un solo problema.
+    let waitingCrons = 0;
+    const crons: SystemProblem[] = [];
     for (const cron of await this.ops.crons(now)) {
       const next = cron.nextRunAt ? new Date(cron.nextRunAt).getTime() : null;
-      if (!cron.overdue || next === null || now.getTime() - next < CRON_LATE_MS) continue;
+      if (cron.overdue && next !== null && now.getTime() - next >= CRON_LATE_MS) {
+        if ((workerDown || redisDown) && !(cron.processes ?? []).includes('api')) {
+          waitingCrons += 1;
+          kept.push(`system:${cron.name}`);
+        } else {
+          crons.push({
+            id: cron.name,
+            title: `La tarea ${cron.name} está atrasada`,
+            message: `La tarea ${cron.name} lleva más de una hora atrasada.`,
+          });
+        }
+      }
+      const frequent = (cron.periodSeconds ?? FREQUENT_PERIOD_SECONDS) < FREQUENT_PERIOD_SECONDS;
+      if (
+        cron.status === 'failed' &&
+        cron.consecutiveFailures >= (frequent ? FREQUENT_FAILURES : 1)
+      ) {
+        crons.push({
+          id: `failed:${cron.name}`,
+          title: `La tarea ${cron.name} está fallando`,
+          message: `La tarea ${cron.name} ha terminado con error${cron.consecutiveFailures > 1 ? ` ${cron.consecutiveFailures} veces seguidas` : ''}: ${(cron.lastError ?? 'sin detalle').slice(0, 160)}`,
+          repeatMinutes: FAILED_CRON_REPEAT_MINUTES,
+        });
+      }
+      if (cron.missedAt) {
+        crons.push({
+          id: `missed:${cron.name}`,
+          title: `La tarea ${cron.name} no llegó a ejecutarse`,
+          message: `La tarea ${cron.name} tocaba el ${spanishTime(cron.missedAt)} y no se ejecutó porque el proceso estaba parado.`,
+          repeatMinutes: MISSED_CRON_REPEAT_MINUTES,
+        });
+      }
+    }
+    if (workerDown) {
       present.push({
-        id: cron.name,
-        title: `La tarea ${cron.name} está atrasada`,
-        message: `La tarea ${cron.name} lleva más de una hora atrasada.`,
+        id: 'worker',
+        title: 'El worker no da señales de vida',
+        message:
+          'El worker no da señales de vida.' +
+          (waitingCrons > 0 ? ` Hay ${waitingCrons} tareas programadas esperando.` : ''),
       });
     }
+    present.push(...crons);
+    if (!redisDown) present.push(...(await this.redisProblems(workerDown, now)));
+    const minio = await this.minioProblem();
+    if (minio) present.push(minio);
 
     // Es crítico: aunque se hayan quitado los recordatorios, se repite.
     const { reminderHours } = await loadDeliveryPrefs(this.admin);
@@ -85,46 +147,108 @@ export class SystemWatchService {
         alertType: 'system',
         title: p.title,
       });
-      if (await claimAlert(this.admin, 'system', p.id, repeat)) problems.push(p.message);
+      if (await claimAlert(this.admin, 'system', p.id, p.repeatMinutes ?? repeat)) {
+        problems.push(p.message);
+      }
     }
     if (problems.length > 0) await this.notify(problems);
-    await this.closeRecovered(
-      present.map((p) => `system:${p.id}`),
+    await this.closeRecovered([...present.map((p) => `system:${p.id}`), ...kept], {
       redisDown,
+      workerDown,
       now,
-    );
+    });
     return { problems };
   }
 
-  private async closeRecovered(present: string[], redisDown: boolean, now: Date): Promise<void> {
+  private async redisProblems(workerDown: boolean, now: Date): Promise<SystemProblem[]> {
+    const found: SystemProblem[] = [];
+    const safe = async (what: string, load: () => Promise<void>) => {
+      try {
+        await withTimeout(load(), REDIS_TIMEOUT_MS);
+      } catch (err) {
+        this.logger.warn(`Vigilancia de ${what}: ${(err as Error).message}`);
+      }
+    };
+    await safe('la memoria de Redis', async () => {
+      const memory = await this.inspector.memory();
+      if (memory && memory.pct >= REDIS_WARN_PCT) {
+        found.push({
+          id: 'redis-memory',
+          title: 'Redis está casi lleno',
+          message: `Redis está al ${memory.pct} % de su memoria. Si se llena, se paran todas las colas.`,
+        });
+      }
+    });
+    await safe('los arranques del worker', async () => {
+      const boots = await (await this.queue.client).lrange(WORKERS_BOOTS_KEY, 0, 9);
+      const recent = boots.filter((b) => now.getTime() - Date.parse(b) < BOOT_WINDOW_MS);
+      if (recent.length >= BOOT_LIMIT) {
+        found.push({
+          id: 'worker-restarts',
+          title: 'El worker se está reiniciando sin parar',
+          message: `El worker ha arrancado ${recent.length} veces en los últimos 15 minutos.`,
+        });
+      }
+    });
+    for (const queue of this.inspector.queues) {
+      await safe(`la cola ${queue.name}`, async () => {
+        found.push(
+          ...(await queueProblems(this.inspector, queue, { workerDown, now: now.getTime() })),
+        );
+      });
+    }
+    return found;
+  }
+
+  private async minioProblem(): Promise<SystemProblem | null> {
+    try {
+      await withTimeout(this.files.ping(), REDIS_TIMEOUT_MS);
+      return null;
+    } catch (err) {
+      this.logger.warn(`MinIO: ${(err as Error).message}`);
+      return {
+        id: 'minio',
+        title: 'El almacenamiento de ficheros no responde',
+        message: 'MinIO no responde: no se pueden subir ni descargar ficheros.',
+      };
+    }
+  }
+
+  private async closeRecovered(
+    present: string[],
+    state: { redisDown: boolean; workerDown: boolean; now: Date },
+  ): Promise<void> {
     const gone = await this.admin.platformAlertIncident.findMany({
       where: { alertType: 'system', key: { notIn: present } },
       select: { key: true },
     });
-    for (const { key } of gone) {
-      // Sin Redis no se sabe si el worker ha vuelto.
-      if (redisDown && key === 'system:worker') continue;
-      await this.resolved.resolve(key, '/admin/queues', now);
-      // Si vuelve a caerse, es otro problema: que avise sin esperar.
+    const keys = gone
+      .map((g) => g.key)
+      // Sin Redis (o sin worker) no se sabe si se han arreglado.
+      .filter((key) => !(state.redisDown && NEEDS_REDIS.test(key)))
+      .filter((key) => !(state.workerDown && /^system:queue-(waiting|stuck|idle):/.test(key)));
+    const alone = keys.filter((key) => SINGLE_RESOLVE.test(key));
+    const together = keys.filter((key) => !SINGLE_RESOLVE.test(key));
+    for (const key of alone) await this.resolved.resolve(key, '/admin/queues', state.now);
+    if (together.length === 1) {
+      await this.resolved.resolve(together[0]!, '/admin/queues', state.now);
+    } else if (together.length > 1) {
+      await this.resolved.resolveTogether(together, '/admin/queues', state.now);
+    }
+    // Si vuelve a caerse, es otro problema: que avise sin esperar.
+    if (keys.length > 0) {
       await this.admin.securityAlertState.deleteMany({
-        where: { kind: 'system', identifier: key.slice('system:'.length) },
+        where: { kind: 'system', identifier: { in: keys.map((k) => k.slice('system:'.length)) } },
       });
     }
   }
 
-  private async readHeartbeat(): Promise<string | null> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('sin respuesta')), REDIS_TIMEOUT_MS);
-    });
-    try {
-      return await Promise.race([
-        (async () => (await this.queue.client).get(WORKERS_HEARTBEAT_KEY))(),
-        timeout,
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
+  private redis<T>(run: (client: Awaited<Queue['client']>) => Promise<T>): Promise<T> {
+    return withTimeout(
+      (async () => run(await this.queue.client))(),
+      REDIS_TIMEOUT_MS,
+      'sin respuesta',
+    );
   }
 
   private async notify(problems: string[]): Promise<void> {
@@ -154,4 +278,15 @@ export class SystemWatchService {
         this.logger.warn(`Aviso del sistema por correo: ${(err as Error).message}`);
       });
   }
+}
+
+/** «11/12, 09:00» en hora de España. */
+function spanishTime(iso: string): string {
+  return new Intl.DateTimeFormat('es-ES', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Europe/Madrid',
+  }).format(new Date(iso));
 }

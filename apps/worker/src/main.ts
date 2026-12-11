@@ -18,6 +18,7 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { Logger } from 'nestjs-pino';
 
+import { startWatchdog } from './watchdog';
 import { WorkerModule } from './worker.module';
 
 /**
@@ -43,6 +44,8 @@ async function bootstrap(): Promise<void> {
 
   const logger = app.get(Logger);
   logger.log('TrasterOS worker started');
+  // Solo en producción: en desarrollo un punto de parada lo dispararía.
+  if (process.env.NODE_ENV === 'production') startWatchdog();
 
   const shutdown = async (signal: string): Promise<void> => {
     logger.log(`${signal} received, shutting down worker`);

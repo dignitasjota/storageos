@@ -3,9 +3,13 @@ import { Controller, Get, ServiceUnavailableException, VERSION_NEUTRAL } from '@
 import { Queue } from 'bullmq';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { withTimeout } from '../../common/with-timeout';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { QUEUE_BILLING } from '../queues/queues.module';
 import { WORKERS_HEARTBEAT_KEY } from '../queues/workers-heartbeat.cron';
+
+/** Un monitor externo debe recibir un 503, no quedarse esperando. */
+const CHECK_TIMEOUT_MS = 3_000;
 
 /**
  * Endpoints de health. Se montan como `VERSION_NEUTRAL` para que tanto
@@ -41,15 +45,18 @@ export class HealthController {
       redis: 'down',
     };
     try {
-      await this.admin.$queryRaw`SELECT 1`;
+      await withTimeout(Promise.resolve(this.admin.$queryRaw`SELECT 1`), CHECK_TIMEOUT_MS);
       checks.database = 'up';
     } catch {
       // database queda 'down'
     }
     try {
       // La conexion ioredis de BullMQ ya existe; un PING no crea nada nuevo.
-      const client = await this.queue.client;
-      if ((await client.ping()) === 'PONG') checks.redis = 'up';
+      const pong = await withTimeout(
+        (async () => (await this.queue.client).ping())(),
+        CHECK_TIMEOUT_MS,
+      );
+      if (pong === 'PONG') checks.redis = 'up';
     } catch {
       // redis queda 'down'
     }
@@ -78,8 +85,10 @@ export class HealthController {
   async worker() {
     let lastHeartbeat: string | null = null;
     try {
-      const client = await this.queue.client;
-      lastHeartbeat = await client.get(WORKERS_HEARTBEAT_KEY);
+      lastHeartbeat = await withTimeout(
+        (async () => (await this.queue.client).get(WORKERS_HEARTBEAT_KEY))(),
+        CHECK_TIMEOUT_MS,
+      );
     } catch {
       // Redis caido: el heartbeat tampoco es legible.
     }

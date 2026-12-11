@@ -13,6 +13,7 @@ interface AdminMock {
   tenant: { findUnique: jest.Mock };
   invoice: { findFirst: jest.Mock };
   paymentMethod: { findFirst: jest.Mock };
+  paymentPlan: { findFirst: jest.Mock };
 }
 
 function buildAdmin(): AdminMock {
@@ -20,6 +21,7 @@ function buildAdmin(): AdminMock {
     tenant: { findUnique: jest.fn() },
     invoice: { findFirst: jest.fn() },
     paymentMethod: { findFirst: jest.fn() },
+    paymentPlan: { findFirst: jest.fn().mockResolvedValue(null) },
   };
 }
 

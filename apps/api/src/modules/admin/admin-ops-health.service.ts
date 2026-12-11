@@ -28,6 +28,8 @@ import type {
 const HOUR_MS = 60 * 60 * 1000;
 /** Margen tras la hora prevista antes de dar una tarea por atrasada. */
 const CRON_GRACE_MS = 15 * 60 * 1000;
+/** Pasado esto, una ejecución sin final no se enseña como «en curso». */
+const CRON_RUNNING_MAX_MS = 2 * 60 * 60 * 1000;
 /** Un dispositivo visto antes y sin señal desde hace más de esto está sin conexión. */
 const DEVICE_OFFLINE_MS = HOUR_MS;
 /** Los envíos enteros fallidos se enseñan durante este plazo. */
@@ -76,14 +78,51 @@ export class AdminOpsHealthService {
   /** Tareas programadas: última ejecución, siguiente prevista y si va con retraso. */
   async crons(now = new Date()): Promise<AdminCronStatusDto[]> {
     const rows = await this.admin.cronHeartbeat.findMany({ orderBy: { name: 'asc' } });
-    return rows.map((r) => ({
-      name: r.name,
-      process: r.process,
-      expression: r.expression,
-      lastRunAt: r.lastRunAt?.toISOString() ?? null,
-      nextRunAt: r.nextRunAt?.toISOString() ?? null,
-      overdue: r.nextRunAt !== null && r.nextRunAt.getTime() < now.getTime() - CRON_GRACE_MS,
-    }));
+    return rows.map((r) => {
+      const overdue = r.nextRunAt !== null && r.nextRunAt.getTime() < now.getTime() - CRON_GRACE_MS;
+      const failed =
+        r.lastErrorAt !== null && (!r.lastSuccessAt || r.lastErrorAt > r.lastSuccessAt);
+      const running =
+        r.lastRunAt !== null &&
+        (!r.lastFinishedAt || r.lastFinishedAt < r.lastRunAt) &&
+        now.getTime() - r.lastRunAt.getTime() < CRON_RUNNING_MAX_MS;
+      return {
+        name: r.name,
+        process: r.process,
+        processes: r.processes.length > 0 ? [...r.processes].sort() : [r.process],
+        expression: r.expression,
+        periodSeconds: r.periodSeconds,
+        timeZone: r.timeZone,
+        lastRunAt: r.lastRunAt?.toISOString() ?? null,
+        nextRunAt: r.nextRunAt?.toISOString() ?? null,
+        overdue,
+        running,
+        lastSuccessAt: r.lastSuccessAt?.toISOString() ?? null,
+        lastErrorAt: r.lastErrorAt?.toISOString() ?? null,
+        lastError: failed ? r.lastError : null,
+        lastDurationMs: r.lastDurationMs,
+        consecutiveFailures: r.consecutiveFailures,
+        missedAt: r.missedAt?.toISOString() ?? null,
+        status: failed
+          ? 'failed'
+          : overdue
+            ? 'overdue'
+            : r.missedAt
+              ? 'missed'
+              : running
+                ? 'running'
+                : 'ok',
+      };
+    });
+  }
+
+  /** Dar por visto el error o la ejecución perdida de una tarea. */
+  async acknowledgeCron(name: string): Promise<{ acknowledged: number }> {
+    const { count } = await this.admin.cronHeartbeat.updateMany({
+      where: { name },
+      data: { missedAt: null, consecutiveFailures: 0, lastError: null, lastErrorAt: null },
+    });
+    return { acknowledged: count };
   }
 
   async certificatesExpiring(now = new Date()): Promise<AdminCertificateExpiringDto[]> {

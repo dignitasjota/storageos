@@ -21,12 +21,14 @@ import { Job, Queue } from 'bullmq';
 
 import { TtlCache } from '../../common/cache/ttl-cache';
 import { todayInTimezone } from '../../common/format';
+import { withTimeout } from '../../common/with-timeout';
 import { BillingSaasService } from '../billing-saas/billing-saas.service';
 import { PlatformDunningService } from '../billing-saas/platform-dunning.service';
 import { amountToCharge, platformPricing } from '../billing-saas/platform-pricing';
 import { SaasAddonsService } from '../billing-saas/saas-addons.service';
 import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
+import { failedJobsSince, jobFailedAt } from '../queues/failed-jobs';
 import {
   QUEUE_AUTOMATIONS,
   QUEUE_BILLING,
@@ -41,6 +43,7 @@ import {
   QUEUE_SEO_SISTRIX,
   QUEUE_SEO_CRAWL,
   QUEUE_SEO_PAGESPEED,
+  QUEUE_TELEGRAM,
 } from '../queues/queue-names';
 
 import { AdminActivityService } from './admin-activity.service';
@@ -54,6 +57,7 @@ import { AdminTenantsService } from './admin-tenants.service';
 import { AdminTodayExtrasService } from './admin-today-extras.service';
 import { loadAiState } from './ai-down';
 import { FeatureExpiryService } from './feature-expiry.service';
+import { maskReason } from './job-data-mask';
 import { PlatformLeadsService } from './leads/platform-leads.service';
 import { SuperAdminAuditService } from './super-admin-audit.service';
 import { SupportAgilityService } from './support-agility.service';
@@ -152,13 +156,9 @@ const trialEnd = (t: AdminAtRiskTenantDto): number =>
 const trialUsageScore = (t: AdminAtRiskTenantDto): number =>
   t.usage ? t.usage.contracts * 1000 + t.usage.units * 10 + t.usage.facilities : 0;
 
-/** Cuándo falló un trabajo de una cola (ms). */
-const jobFailedAt = (job: Job): number =>
-  job?.finishedOn ?? job?.processedOn ?? job?.timestamp ?? 0;
-
 /** Primera línea del motivo del fallo, recortada. */
 function shortReason(reason: string | undefined | null): string | null {
-  const line = (reason ?? '').split('\n')[0]?.trim() ?? '';
+  const line = maskReason((reason ?? '').split('\n')[0]?.trim() ?? '');
   if (!line) return null;
   return line.length > 160 ? `${line.slice(0, 157)}…` : line;
 }
@@ -208,6 +208,7 @@ export class AdminTodayService {
     @InjectQueue(QUEUE_SEO_SISTRIX) seoSistrixQueue: Queue,
     @InjectQueue(QUEUE_SEO_CRAWL) seoCrawlQueue: Queue,
     @InjectQueue(QUEUE_SEO_PAGESPEED) seoPagespeedQueue: Queue,
+    @InjectQueue(QUEUE_TELEGRAM) telegramQueue: Queue,
   ) {
     this.queues = [
       billingQueue,
@@ -223,6 +224,7 @@ export class AdminTodayService {
       seoSistrixQueue,
       seoCrawlQueue,
       seoPagespeedQueue,
+      telegramQueue,
     ];
   }
 
@@ -944,20 +946,22 @@ export class AdminTodayService {
    */
   private async recentFailedJobs(now: Date): Promise<AdminTodayFailedJobDto[]> {
     const since = now.getTime() - FAILED_JOBS_WINDOW_MS;
-    const perQueue = await Promise.all(
-      this.queues.map(async (q) => {
-        const jobs = await q.getFailed(0, FAILED_JOBS_SCAN - 1);
-        return jobs
-          .filter((job) => jobFailedAt(job) >= since)
-          .map((job) => ({
+    // Con Redis caído se da la sección por fallida en vez de esperar minutos.
+    const perQueue = await withTimeout(
+      Promise.all(
+        this.queues.map(async (q) => {
+          const jobs = await failedJobsSince(q, since, FAILED_JOBS_SCAN);
+          return jobs.map((job) => ({
             queue: q.name,
-            id: String(job?.id ?? ''),
-            name: job?.name ?? '—',
-            reason: shortReason(job?.failedReason),
+            id: String(job.id ?? ''),
+            name: job.name ?? '—',
+            reason: shortReason(job.failedReason),
             failedAtMs: jobFailedAt(job),
-            attempts: job?.attemptsMade ?? 0,
+            attempts: job.attemptsMade ?? 0,
           }));
-      }),
+        }),
+      ),
+      5_000,
     );
     const all = perQueue.flat();
     if (all.length === 0) return [];
