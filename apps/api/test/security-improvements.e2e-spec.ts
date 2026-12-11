@@ -274,6 +274,16 @@ describe('Mejoras de alertas, bloqueos y eventos de seguridad (e2e)', () => {
     expect(event.body.people[0]).toMatchObject({ email: owner.email });
   });
 
+  it('el email atacado desde una IP que se bloquea sola no se avisa aparte', async () => {
+    const email = `cubierto-${RUN}@example.com`;
+    await fail(ip(30), 15, { email });
+    await scan();
+    expect(await blockOf(ip(30))).not.toBeNull();
+    // Tampoco en la pasada siguiente.
+    await scan();
+    expect(await db.superAdminNotification.count({ where: { body: { contains: email } } })).toBe(0);
+  });
+
   it('sin sesión del panel no se ve nada', async () => {
     await http().get('/admin/security-events/groups?by=ip').expect(401);
     await http().get('/admin/security-blocks/history').expect(401);

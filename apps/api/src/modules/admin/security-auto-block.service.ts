@@ -104,7 +104,10 @@ export class SecurityAutoBlockService {
       await this.admin.superAdminAuditLog.create({
         data: {
           action: 'admin.security_block.auto_created',
-          changes: { values: { kind: 'ip', value: ip, reason, expiresInHours: hours } },
+          changes: {
+            targetLabel: ip,
+            values: { kind: 'ip', value: ip, reason, expiresInHours: hours },
+          },
         },
       });
     } catch (err) {

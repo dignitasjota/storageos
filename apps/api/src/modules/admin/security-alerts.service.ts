@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import {
   ADMIN_FAILURE_EVENT_TYPES,
+  EMAIL_FAILURE_EVENT_TYPES,
   SecurityEventsService,
   type SecuritySignal,
 } from '../security-events/security-events.service';
@@ -89,6 +90,10 @@ export class SecurityAlertsService {
         this.logger.debug(`Alerta ya enviada en esta ventana: ${kind}=${identifier}`);
         continue;
       }
+      // Mismo ataque que la IP recién bloqueada: ya va en ese aviso.
+      if (kind === 'email' && (await this.coveredByAutoBlock(args, blockedNow, threshold))) {
+        continue;
+      }
       alerts.push({ ...args, againstPanel: await this.touchesAdminPanel(args) });
       this.logger.warn(`Alerta de seguridad: ${kind}=${identifier} count=${count}`);
     }
@@ -98,6 +103,24 @@ export class SecurityAlertsService {
       await (alerts.length === 1 ? this.alertOne(first) : this.alertMany(alerts));
     }
     return { alertsSent: alerts.length };
+  }
+
+  /** Sin los fallos de las IP que se acaban de bloquear, el email no llega al umbral. */
+  private async coveredByAutoBlock(
+    args: AlertArgs,
+    blocked: AutoBlockedIp[],
+    threshold: number,
+  ): Promise<boolean> {
+    if (blocked.length === 0) return false;
+    const elsewhere = await this.admin.securityEvent.count({
+      where: {
+        occurredAt: { gte: new Date(Date.now() - args.windowMin * 60_000) },
+        eventType: { in: [...EMAIL_FAILURE_EVENT_TYPES] },
+        emailAttempted: args.identifier,
+        OR: [{ ipAddress: null }, { ipAddress: { notIn: blocked.map((b) => b.ip) } }],
+      },
+    });
+    return elsewhere < threshold;
   }
 
   /** Reserva el aviso de este email/IP para la ventana: solo lo gana una réplica. */

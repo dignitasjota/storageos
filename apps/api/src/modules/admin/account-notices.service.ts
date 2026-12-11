@@ -35,6 +35,14 @@ interface Notice {
   link?: string;
 }
 
+/** Cambios en la cuenta de otra persona: a ella ya le llega el aviso de su cuenta. */
+const CHANGES_TO_AN_ACCOUNT = new Set([
+  'admin.super_admin.role_changed',
+  'admin.super_admin.deactivated',
+  'admin.super_admin.reactivated',
+  'admin.sales.rep_two_factor_changed',
+]);
+
 const PERSON = { id: true, email: true, fullName: true, role: true } as const;
 const HOUR = 3_600_000;
 const NOT_ME = 'Si no has sido tú, cambia tu contraseña y cierra las sesiones abiertas.';
@@ -233,9 +241,11 @@ export class AccountNoticesService {
     if (!actorId) return;
     const rule = delicateAction(args.action, args.changes);
     if (!rule) return;
+    const alreadyTold =
+      CHANGES_TO_AN_ACCOUNT.has(args.action) && args.targetId ? [args.targetId] : [];
     const recipients = await this.admin.superAdmin.findMany({
       where: {
-        id: { not: actorId },
+        id: { notIn: [actorId, ...alreadyTold] },
         isActive: true,
         role: 'superadmin',
         delicateActionNotices: true,

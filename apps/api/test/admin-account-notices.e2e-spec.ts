@@ -148,7 +148,19 @@ describe('Avisos de cuenta y registro con antes y después (e2e)', () => {
     const prefs = await http().get('/admin/auth/account-notices').set(bearer(ownerToken));
     expect(prefs.body).toEqual({ delicateActions: true });
 
+    // Aunque tenga encendidas las acciones delicadas, a quien sufre el cambio
+    // le llega un solo aviso: el de su cuenta.
+    await db.superAdmin.update({
+      where: { id: target.id },
+      data: { delicateActionNotices: true },
+    });
     await setRole('superadmin');
+    expect(await notices(target.id, 'account.access_changed')).toHaveLength(2);
+    expect(await notices(target.id, 'team.delicate_action')).toEqual([]);
+    await db.superAdmin.update({
+      where: { id: target.id },
+      data: { delicateActionNotices: false },
+    });
     const told = await notices(owner.id, 'team.delicate_action');
     expect(told).toHaveLength(1);
     expect(told[0]!.title).toBe('Test notice-actor: Rol de super admin cambiado');

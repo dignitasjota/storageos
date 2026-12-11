@@ -4293,3 +4293,21 @@ Rutas de `/admin` con `AdminGuard`; las de lectura admiten soporte y las que cam
 - Registro: 400 `invalid_date_range` y `cursor_expired`; cada fila añade `targetName`, `targetTenantName` y `targetTenantGone`.
 - Lecturas sensibles (exportaciones, descargas de datos, listas de personas): 503 `audit_unavailable` si no se pueden anotar.
 - Durante una impersonación, 403 `not_allowed_while_impersonating` en las rutas que crean accesos, enlaces o pagos; los secretos salen ocultos en las respuestas.
+
+## Seguridad, Registro de acciones e Impersonaciones: mejoras (2026-12-11)
+
+| Método | Ruta                                               | Cambio                                                                                        |
+| ------ | -------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| GET    | `/admin/security-events/groups?by=ip\|email&page=` | Nuevo: eventos agrupados, con los filtros de la lista                                         |
+| GET    | `/admin/security-events/groups/detail?by=&key=`    | Nuevo: negocios, cuentas, emails o IP, navegadores y últimos eventos del grupo                |
+| GET    | `/admin/security-events/:id`                       | Nuevo: un evento con la cuenta y los demás de su IP                                           |
+| GET    | `/admin/security-blocks/history?value=`            | Nuevo: historial de bloqueos (autor, motivo y cómo terminó)                                   |
+| GET    | `/admin/security-blocks`                           | Cada bloqueo añade `source` (`manual` \| `auto`)                                              |
+| PUT    | `/admin/security-settings`                         | Admite `autoBlockEnabled`, `autoBlockThreshold` (10-1000) y `autoBlockHours` (1-720)          |
+| GET    | `/admin/auth/account-notices`                      | Nuevo (superadmin): `{delicateActions}`                                                       |
+| PUT    | `/admin/auth/account-notices`                      | Nuevo (superadmin): enciende o apaga el aviso de acciones delicadas de otras personas         |
+| GET    | `/settings/support-access?cursor=`                 | Nuevo (`settings:manage`): accesos del soporte a la cuenta y lo que cambiaron                 |
+| POST   | `/admin/impersonation-logs/revoke-all`             | Nuevo → `{closed}`. Superadmin, todas; soporte, las suyas. No toca las de la demo             |
+| POST   | `/admin/tenants/:id/impersonate`                   | Admite el rol soporte, solo con `readOnly` (con cambios, 403 `insufficient_super_admin_role`) |
+
+- Durante una impersonación, una ruta de escritura que no esté en la lista cerrada (`support-write-routes.ts`) responde 403.

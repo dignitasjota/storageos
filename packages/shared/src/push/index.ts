@@ -232,7 +232,7 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'business.alert': 'Algo importante del negocio',
   'nps.low_score': 'Un propietario ha puesto una nota baja en la encuesta NPS',
   feature_interest: 'Un tenant insiste en una función de pago',
-  'security.brute_force': 'Posible ataque de fuerza bruta',
+  'security.brute_force': 'Posible ataque de fuerza bruta o IP bloqueada sola',
   'system.attention': 'Una tarea programada o el worker no responden',
   'today.attention': 'Algo urgente nuevo en «Hoy»',
   'platform_lead.unattended': 'Un lead nuevo lleva horas sin atender',

@@ -313,6 +313,7 @@ export class SecurityBlocksService {
           data: {
             action: 'admin.security_block.expired',
             changes: {
+              targetLabel: row.value,
               values: {
                 kind: row.kind,
                 value: row.value,

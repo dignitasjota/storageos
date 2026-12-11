@@ -52,7 +52,11 @@ export const ADMIN_ALERT_TYPE_INFO: Record<AdminAlertType, AdminAlertTypeInfo> =
   weekly: { label: 'Resumen semanal', channels: MAIL_AND_CHAT },
   today: { label: 'Urgente en «Hoy», al momento', channels: CHAT_AND_PUSH },
   system: { label: 'Worker parado y tareas atrasadas', channels: ALL, critical: true },
-  security: { label: 'Seguridad (fuerza bruta)', channels: ALL, critical: true },
+  security: {
+    label: 'Seguridad (fuerza bruta y bloqueos automáticos)',
+    channels: ALL,
+    critical: true,
+  },
   email_watch: { label: 'Correo saliente con problemas', channels: ALL },
   ai_down: { label: 'La IA deja de responder', channels: ALL },
   ai_spend: { label: 'Gasto de IA y pausa por el tope', channels: ALL },

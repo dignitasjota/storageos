@@ -90,6 +90,11 @@ const KEY_LABELS: Record<string, string> = {
   webIndexing: 'Indexación de la web',
   cityPageForSingleFacility: 'Página de ciudad con un solo local',
   delicateActionNotices: 'Avisos de acciones delicadas',
+  delicateActions: 'Avisos de acciones delicadas',
+  autoBlockEnabled: 'Bloqueo automático',
+  autoBlockThreshold: 'Fallos para bloquear una IP',
+  autoBlockHours: 'Horas de bloqueo automático',
+  expiresInHours: 'Duración en horas',
 };
 
 const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;

@@ -5161,3 +5161,31 @@ Va después de §271.
 **Qué comprobar**: entrar al panel admin con la verificación en dos pasos y recargar la página (la sesión se renueva); «Seguridad» → la gráfica de entradas la cuenta; «Eventos» y «Registro de acciones» filtrando «Desde» y «Hasta» el día de hoy; impersonar en solo lectura y abrir Accesos (los códigos salen ocultos).
 
 **Pendiente**: las pantallas no se han probado en un navegador. La lista de lo prohibido durante una impersonación es por rutas: una ruta nueva que cree accesos hay que añadirla en `common/guards/impersonation.guard.ts`.
+
+## 273. Mejoras de Seguridad, Registro de acciones e Impersonaciones
+
+Va después de §272.
+
+**Migraciones** (se aplican solas): `20270524100000_security_block_history`, `20270524110000_account_notices`. Solo tablas y columnas nuevas. Api, worker y web juntos. Sin variables nuevas.
+
+**Nace apagado** (nada corta el acceso ni avisa de más hasta encenderlo):
+
+- **Bloqueo automático de IP reincidentes**: Panel admin → Seguridad → «Bloqueo automático». De serie, 30 fallos en una hora y 24 horas de bloqueo. No bloquea redes internas, una IP desde la que haya entrado un super admin en los últimos 30 días, una compartida por 3 o más usuarios en 7 días ni una desbloqueada a mano en los últimos 7 días. Un super admin que falle muchas veces desde una red desde la que nunca ha entrado puede quedar bloqueado: se deshace desde otra red.
+- **Aviso de acciones delicadas de otras personas** (anonimizar, vaciar, cambiar roles, quitar la verificación en dos pasos, descargas de datos): cada superadmin lo enciende en su menú de usuario → Seguridad (2FA) → «Avisos de tu cuenta».
+
+**Lo que se notará**:
+
+- **Avisos de tu cuenta**, siempre encendidos (campana, móvil y correo): entrada desde un dispositivo o una IP nuevos, contraseña o verificación en dos pasos cambiadas, código de recuperación usado y cambios que otra persona haga en tu acceso. Con IP dinámica (red móvil) habrá avisos al cambiar de red. La primera entrada tras desplegar compara con las sesiones de los últimos 30 días.
+- El **rol soporte** ya puede impersonar, solo en solo lectura y con motivo. En solo lectura ve lo mismo que el propietario (salvo códigos, tarjetas y enlaces secretos), incluidos los documentos de identidad que el panel admin le enseña enmascarados.
+- El propietario tiene **Configuración → Accesos del soporte**, también con las sesiones anteriores (sin motivo, IP ni nombre de quien entró). El correo y la campana de «ha entrado el soporte» llevan ahí.
+- **Cortar todas** las sesiones de soporte en Panel admin → Impersonaciones.
+- El Registro de acciones enseña **antes y después** en los ajustes y el nombre de lo afectado.
+- Eventos de seguridad: vistas «Por IP» y «Por email», y **historial de bloqueos** en Seguridad.
+
+**Para quien programa** (sustituye lo que decía §272): lo que el soporte puede cambiar es una lista cerrada, `apps/api/src/common/impersonation/support-write-routes.ts`. Una ruta de escritura nueva sin clasificar se rechaza y hace fallar `support-write-routes.spec.ts`. Una acción delicada nueva se añade en `account-notices.rules.ts`.
+
+**Conviene confirmar** (siguen permitidos en una sesión con cambios): firmar un contrato desde el panel, cambiar las cuentas de cobro (IBAN, acreedor SEPA, Redsys, GoCardless, desconectar Stripe), subir o revocar el certificado de la AEAT, programar envíos a correos externos, descargar todos los datos y anonimizar inquilinos.
+
+**Qué comprobar**: encender lo que se quiera; entrar al panel desde otro navegador (llega el aviso); entrar en solo lectura en un tenant y verlo en su Configuración → Accesos del soporte.
+
+**Pendiente**: las pantallas no se han probado en un navegador. No hay cierre de la sesión de soporte por inactividad (caduca a la hora y se puede cortar).
