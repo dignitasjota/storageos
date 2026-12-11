@@ -249,7 +249,9 @@ export function AdminLayoutClient({ children }: { children: ReactNode }) {
       storageKey="storageos-admin-theme"
     >
       <ConfirmProvider>
-        {pathname === '/admin/login' || pathname.startsWith('/admin/reset-password/') ? (
+        {pathname === '/admin/login' ||
+        pathname.startsWith('/admin/reset-password/') ||
+        pathname.startsWith('/admin/confirm-email/') ? (
           <div className="min-h-screen bg-background">{children}</div>
         ) : (
           <AdminGuard>

@@ -36,6 +36,14 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.super_admin.invitation_sent': { label: 'Invitación de super admin reenviada' },
     'admin.super_admin.invitation_accepted': { label: 'Invitación de super admin aceptada' },
     'admin.super_admin.updated': { label: 'Datos de un super admin cambiados' },
+    'admin.super_admin.email_changed': { label: 'Email nuevo de un super admin confirmado' },
+    'admin.super_admin.email_change_cancelled': {
+      label: 'Cambio de email de un super admin anulado',
+    },
+    'admin.super_admin.owner_changed': {
+      label: 'Cuenta propietaria cambiada',
+      tone: 'destructive',
+    },
     'admin.super_admin.deleted': { label: 'Super admin borrado', tone: 'destructive' },
     'admin.super_admin.two_factor_reset': {
       label: '2FA de otra cuenta restablecida',
@@ -579,6 +587,7 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     },
     'admin.user.sessions_viewed': { label: 'Sesiones de un usuario vistas' },
     'admin.super_admin.sessions_viewed': { label: 'Sesiones de otro super admin vistas' },
+    'admin.super_admin.viewed': { label: 'Ficha de un super admin vista' },
     'admin.platform_invoice.exported': { label: 'Facturas de suscripción exportadas' },
     'admin.platform_invoice.accountant_exported': { label: 'Exportación para la asesoría' },
     'admin.platform_invoice.pdf_downloaded': { label: 'PDF de una factura descargado' },

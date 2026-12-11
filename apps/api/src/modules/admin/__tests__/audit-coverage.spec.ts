@@ -132,6 +132,8 @@ const AUDITED_IN_CODE = [
   'AdminSuperAdminsController.remove',
   'AdminSuperAdminsController.resendInvitation',
   'AdminSuperAdminsController.resetTwoFactor',
+  'AdminSuperAdminsController.cancelEmailChange',
+  'AdminSuperAdminsController.setOwner',
   'AdminSuperAdminsController.closeSession',
   'AdminSuperAdminsController.revokeSessions',
   'AdminTenantLifecycleController.cancel',

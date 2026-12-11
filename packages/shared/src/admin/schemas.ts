@@ -791,12 +791,20 @@ export type StartAddonTrialInput = z.infer<typeof StartAddonTrialSchema>;
 export type SetTenantFeaturesInput = z.infer<typeof SetTenantFeaturesSchema>;
 
 // --- Gestión de super admins (CRUD) ---
+/**
+ * La contraseña de quien hace el cambio. La piden crear una cuenta, reactivarla,
+ * ascender a superadmin, cambiar un email y la cuenta propietaria: sin ella
+ * responde 403 `password_required`.
+ */
+const ActorPasswordSchema = z.string().max(200).optional();
+
 export const CreateSuperAdminSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
   fullName: z.string().trim().min(2).max(120),
   /** Sin contraseña se le envía un enlace para que la elija. */
   password: z.string().min(12).max(200).optional(),
   role: SuperAdminRoleEnum.optional(),
+  actorPassword: ActorPasswordSchema,
 });
 export type CreateSuperAdminInput = z.infer<typeof CreateSuperAdminSchema>;
 
@@ -806,10 +814,16 @@ export const SetSuperAdminActiveSchema = z.object({
   handoverToId: z.string().uuid().nullish(),
   /** Al desactivar: quitar su email de «Alertas al admin». */
   removeFromAlerts: z.boolean().optional(),
+  /** Al reactivar. */
+  actorPassword: ActorPasswordSchema,
 });
 export type SetSuperAdminActiveInput = z.infer<typeof SetSuperAdminActiveSchema>;
 
-export const SetSuperAdminRoleSchema = z.object({ role: SuperAdminRoleEnum });
+export const SetSuperAdminRoleSchema = z.object({
+  role: SuperAdminRoleEnum,
+  /** Para ascender a superadmin. */
+  actorPassword: ActorPasswordSchema,
+});
 export type SetSuperAdminRoleInput = z.infer<typeof SetSuperAdminRoleSchema>;
 
 /** Corregir el nombre o el email de una cuenta. */
@@ -817,6 +831,8 @@ export const UpdateSuperAdminSchema = z
   .object({
     fullName: z.string().trim().min(2).max(120).optional(),
     email: z.string().trim().toLowerCase().email().optional(),
+    /** Si cambia el email. */
+    actorPassword: ActorPasswordSchema,
   })
   .refine((v) => v.fullName !== undefined || v.email !== undefined, {
     message: 'No hay nada que cambiar',
@@ -828,6 +844,17 @@ export const ResetSuperAdminTwoFactorSchema = z.object({
   password: z.string().min(1).max(200),
 });
 export type ResetSuperAdminTwoFactorInput = z.infer<typeof ResetSuperAdminTwoFactorSchema>;
+
+/** Hacer propietaria a una cuenta pide la contraseña de quien lo hace. */
+export const SetSuperAdminOwnerSchema = z.object({
+  password: z.string().min(1).max(200),
+});
+export type SetSuperAdminOwnerInput = z.infer<typeof SetSuperAdminOwnerSchema>;
+
+export const ConfirmSuperAdminEmailSchema = z.object({
+  token: z.string().min(20).max(300),
+});
+export type ConfirmSuperAdminEmailInput = z.infer<typeof ConfirmSuperAdminEmailSchema>;
 
 export const SuperAdminChangePasswordSchema = z.object({
   currentPassword: z.string().min(1).max(200),

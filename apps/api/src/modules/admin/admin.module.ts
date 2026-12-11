@@ -175,6 +175,7 @@ import { SecurityAutoBlockService } from './security-auto-block.service';
 import { SecurityBlocksController } from './security-blocks.controller';
 import { SecurityEventInsightsService } from './security-event-insights.service';
 import { SecurityEventsController } from './security-events.controller';
+import { SuperAdminAccountService } from './super-admin-account.service';
 import { SuperAdminAuditController } from './super-admin-audit.controller';
 import { SuperAdminAuditService } from './super-admin-audit.service';
 import { SuperAdminAuthController } from './super-admin-auth.controller';
@@ -394,6 +395,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminImpersonationAuditService,
     SuperAdminService,
     SuperAdminHandoverService,
+    SuperAdminAccountService,
     SuperAdminSessionsService,
     SuperAdminTwoFactorService,
     AdminTenantsService,

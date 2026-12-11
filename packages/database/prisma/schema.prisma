@@ -5581,6 +5581,13 @@ model SuperAdmin {
   tokensValidAfter                DateTime?      @map("tokens_valid_after") @db.Timestamptz(6)
   /// Invitación sin aceptar: la cuenta no está activa hasta que elija su contraseña.
   invitedAt                       DateTime?      @map("invited_at") @db.Timestamptz(6)
+  /// Cuenta propietaria: nadie más puede desactivarla, degradarla ni cambiarle el
+  /// email o la verificación en dos pasos. Como mucho una (índice parcial).
+  isOwner                         Boolean        @default(false) @map("is_owner")
+  /// Cambio de email pendiente de confirmar desde la dirección nueva.
+  pendingEmail                    String?        @map("pending_email")
+  emailChangeTokenHash            String?        @map("email_change_token_hash")
+  emailChangeExpiresAt            DateTime?      @map("email_change_expires_at") @db.Timestamptz(6)
   /// Comercial: código de su enlace y su QR, y cómo contactarle.
   salesCode                       String?        @unique @map("sales_code")
   phone                           String?

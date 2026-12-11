@@ -61,6 +61,41 @@ export interface SuperAdminDto {
   invitationExpiresAt?: string | null;
   /** Último uso del panel (entrada o renovación de la sesión). Solo en la lista. */
   lastActiveAt?: string | null;
+  /** Cuenta propietaria: solo ella (o el comando del servidor) puede tocarla. */
+  isOwner?: boolean;
+  /** Email nuevo pendiente de que lo confirmen desde esa dirección. */
+  pendingEmail?: string | null;
+}
+
+/** La ficha de una cuenta del panel. */
+export interface SuperAdminAccountDetailDto {
+  account: SuperAdminDto;
+  activity: {
+    lastLoginAt: string | null;
+    lastActiveAt: string | null;
+    /** Cosas anotadas en el registro a su nombre en los últimos 30 días. */
+    actionsLast30Days: number;
+    /** Días distintos (hora de España) con algo anotado en los últimos 30. */
+    activeDaysLast30: number;
+  };
+  twoFactor: {
+    enabled: boolean;
+    enrolledAt: string | null;
+    required: boolean;
+    /** Si es obligatoria y no la tiene: hasta cuándo puede usar el panel sin ella. */
+    deadline: string | null;
+    recoveryCodesLeft: number;
+  };
+  sessions: SuperAdminOpenSessionDto[];
+  /** Navegadores e IP desde los que ha entrado alguna vez. */
+  devices: { kind: 'device' | 'ip'; value: string; firstSeenAt: string; lastSeenAt: string }[];
+  recentActions: {
+    id: string;
+    action: string;
+    occurredAt: string;
+    ipAddress: string | null;
+    tenantName: string | null;
+  }[];
 }
 
 export type SuperAdminInvitationState = 'pending' | 'expired';

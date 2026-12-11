@@ -72,6 +72,7 @@ import { cn } from '@/lib/utils';
 function NewRepDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const create = useCreateSalesRep();
   const [form, setForm] = useState({ fullName: '', email: '', phone: '', salesCode: '' });
+  const [password, setPassword] = useState('');
 
   async function submit() {
     try {
@@ -80,9 +81,11 @@ function NewRepDialog({ open, onClose }: { open: boolean; onClose: () => void })
         email: form.email.trim(),
         ...(form.phone.trim() ? { phone: form.phone.trim() } : {}),
         ...(form.salesCode.trim() ? { salesCode: form.salesCode.trim() } : {}),
+        actorPassword: password,
       });
       toastEmailResult(`Comercial creado con el código ${rep.salesCode}.`, rep);
       setForm({ fullName: '', email: '', phone: '', salesCode: '' });
+      setPassword('');
       onClose();
     } catch (err) {
       toast.error(errorText(err, 'No se ha podido crear.'));
@@ -137,6 +140,15 @@ function NewRepDialog({ open, onClose }: { open: boolean; onClose: () => void })
               onChange={(e) => setForm((f) => ({ ...f, salesCode: e.target.value.toUpperCase() }))}
             />
           </Field>
+          <Field id="nr-password" label="Tu contraseña, para confirmarlo">
+            <Input
+              id="nr-password"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </Field>
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
@@ -144,7 +156,10 @@ function NewRepDialog({ open, onClose }: { open: boolean; onClose: () => void })
           </Button>
           <Button
             disabled={
-              form.fullName.trim().length < 2 || !form.email.includes('@') || create.isPending
+              form.fullName.trim().length < 2 ||
+              !form.email.includes('@') ||
+              !password ||
+              create.isPending
             }
             onClick={() => void submit()}
           >

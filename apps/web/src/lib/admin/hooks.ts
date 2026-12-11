@@ -219,6 +219,7 @@ import type {
   SuperAdminAuditTenantOptionDto,
   CreateSuperAdminInput,
   SetSuperAdminActiveInput,
+  SuperAdminAccountDetailDto,
   SuperAdminDto,
   SuperAdminEmailResultDto,
   SuperAdminHandoverDto,
@@ -2106,12 +2107,44 @@ export function useSetSuperAdminActive() {
 }
 
 export function useSetSuperAdminRole() {
-  return useSuperAdminMutation((args: { id: string; role: SuperAdminRoleValue }) =>
-    adminApiFetch<SuperAdminDto>(`/admin/super-admins/${args.id}/role`, {
-      method: 'PATCH',
-      json: { role: args.role },
+  return useSuperAdminMutation(
+    ({ id, ...json }: { id: string; role: SuperAdminRoleValue; actorPassword?: string }) =>
+      adminApiFetch<SuperAdminDto>(`/admin/super-admins/${id}/role`, { method: 'PATCH', json }),
+  );
+}
+
+/** La ficha de una cuenta. */
+export function useSuperAdminAccount(id: string) {
+  return useQuery({
+    queryKey: ['admin', 'super-admins', id, 'detail'] as const,
+    queryFn: () => adminApiFetch<SuperAdminAccountDetailDto>(`/admin/super-admins/${id}`),
+  });
+}
+
+export function useSetSuperAdminOwner() {
+  return useSuperAdminMutation((args: { id: string; password: string }) =>
+    adminApiFetch<SuperAdminDto>(`/admin/super-admins/${args.id}/owner`, {
+      method: 'PUT',
+      json: { password: args.password },
     }),
   );
+}
+
+export function useCancelSuperAdminEmailChange() {
+  return useSuperAdminMutation((id: string) =>
+    adminApiFetch<void>(`/admin/super-admins/${id}/email-change`, { method: 'DELETE' }),
+  );
+}
+
+export function useConfirmSuperAdminEmail() {
+  return useMutation({
+    mutationFn: (token: string) =>
+      adminApiFetch<void>('/admin/auth/email-change/confirm', {
+        method: 'POST',
+        json: { token },
+        requiresAuth: false,
+      }),
+  });
 }
 
 export function useUpdateSuperAdmin() {
