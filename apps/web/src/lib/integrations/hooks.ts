@@ -120,7 +120,12 @@ export function webhookDeliveriesKey(
   return ['settings', 'webhooks', webhookId, 'deliveries', filters] as const;
 }
 
-type WebhookDeliveriesPage = { items: WebhookDeliveryDto[]; nextCursor: string | null };
+type WebhookDeliveriesPage = {
+  items: WebhookDeliveryDto[];
+  nextCursor: string | null;
+  /** Cuántos días se guardan los envíos. */
+  retentionDays?: number;
+};
 
 /** Entregas de un webhook, por páginas: «Cargar más» añade sin vaciar la lista. */
 export function useWebhookDeliveries(

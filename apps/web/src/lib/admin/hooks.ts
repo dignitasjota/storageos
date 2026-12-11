@@ -1,4 +1,5 @@
 import {
+  keepPreviousData,
   type QueryClient,
   useInfiniteQuery,
   useMutation,
@@ -1362,6 +1363,17 @@ export interface WebhookCleanupStatsResponse {
   oldestAt: string | null;
   newestAt: string | null;
   byStatus: Array<{ status: string; count: number }>;
+  /** Plazo de la limpieza nocturna. */
+  retentionDays: number;
+  minDays: number;
+  maxDays: number;
+  lastAutomaticRun: {
+    at: string;
+    retentionDays: number;
+    deleted: number;
+    durationMs: number;
+    error: string | null;
+  } | null;
 }
 
 export const adminWebhooksCleanupStatsKey = (olderThanDays?: number) =>
@@ -1373,6 +1385,8 @@ export function useAdminWebhooksCleanupStats(olderThanDays?: number) {
     queryKey: adminWebhooksCleanupStatsKey(olderThanDays),
     queryFn: () => adminApiFetch<WebhookCleanupStatsResponse>(`/admin/webhooks-cleanup/stats${qs}`),
     staleTime: 30_000,
+    // Al cambiar el plazo se mantienen las cifras mientras llegan las nuevas.
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -1380,10 +1394,10 @@ export function useAdminWebhooksCleanupRun() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (args: { olderThanDays?: number }) =>
-      adminApiFetch<{ deleted: number; olderThanDays: number }>('/admin/webhooks-cleanup/run', {
-        method: 'POST',
-        json: args,
-      }),
+      adminApiFetch<{ deleted: number; olderThanDays: number; remaining: boolean }>(
+        '/admin/webhooks-cleanup/run',
+        { method: 'POST', json: args },
+      ),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin', 'webhooks-cleanup'] });
     },

@@ -7,6 +7,7 @@ import { BillingSaasModule } from '../billing-saas/billing-saas.module';
 import { AutoChargeProcessor } from './auto-charge.processor';
 import { AutoChargeService } from './auto-charge.service';
 import { GoCardlessCoreModule } from './gocardless/gocardless-core.module';
+import { GoCardlessEventsService } from './gocardless/gocardless-events.service';
 import { PAYMENT_GATEWAY } from './payment-gateway.interface';
 import { PaymentMethodsController } from './payment-methods.controller';
 import { PaymentMethodsService } from './payment-methods.service';
@@ -54,6 +55,8 @@ import { StripeGateway } from './stripe.gateway';
     PaymentMethodsService,
     PaymentsService,
     StripeEventsService,
+    // Solo para la limpieza de sus eventos (no depende de nada más).
+    GoCardlessEventsService,
     ApplicationFeeRefundsService,
     // Listener de domain.invoice_issued: SIEMPRE en el API (encola); el
     // processor de la cola `payments` solo con workers activos.

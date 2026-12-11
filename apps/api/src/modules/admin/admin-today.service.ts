@@ -885,46 +885,46 @@ export class AdminTodayService {
    * Tenants con entregas de webhook salientes en `failed` en los últimos 7 días
    * (agotaron los reintentos) que siguen rotas: cada webhook cuenta solo los
    * fallos posteriores a su última entrega correcta. Si la integración ya
-   * vuelve a funcionar, el tenant no sale.
+   * vuelve a funcionar, el tenant no sale. Tampoco cuentan los webhooks
+   * revocados ni los envíos de prueba.
    */
   private async failedWebhooks(now: Date): Promise<AdminFailedWebhooksDto[]> {
     const since = new Date(now.getTime() - 7 * MS_PER_DAY);
     const groups = await this.admin.$queryRaw<
-      { tenant_id: string; failed: number; last_failed_at: Date }[]
+      {
+        tenant_id: string;
+        failed: number;
+        last_failed_at: Date;
+        last_error: string | null;
+      }[]
     >`
-      SELECT d.tenant_id, count(*)::int AS failed, max(d.created_at) AS last_failed_at
+      SELECT d.tenant_id,
+             count(*)::int AS failed,
+             max(d.created_at) AS last_failed_at,
+             (array_agg(COALESCE(d.error_message, 'HTTP ' || d.status_code)
+                        ORDER BY d.created_at DESC))[1] AS last_error
       FROM webhook_deliveries d
-      LEFT JOIN (
-        SELECT webhook_id, max(created_at) AS last_ok
-        FROM webhook_deliveries
-        WHERE status = 'success'
-        GROUP BY webhook_id
-      ) ok ON ok.webhook_id = d.webhook_id
+      JOIN webhooks w ON w.id = d.webhook_id AND w.is_active AND w.revoked_at IS NULL
       WHERE d.status = 'failed'
         AND d.created_at >= ${since}
-        AND (ok.last_ok IS NULL OR d.created_at > ok.last_ok)
+        AND COALESCE(d.payload->>'test', '') <> 'true'
+        AND NOT EXISTS (
+          SELECT 1 FROM webhook_deliveries ok
+          WHERE ok.webhook_id = d.webhook_id
+            AND ok.status = 'success'
+            AND ok.created_at >= d.created_at
+        )
       GROUP BY d.tenant_id`;
     if (groups.length === 0) return [];
-    const tenantIds = groups.map((g) => g.tenant_id);
-    const [tenants, lastErrors] = await Promise.all([
-      this.admin.tenant.findMany({
-        where: { id: { in: tenantIds }, deletedAt: null, status: { not: 'cancelled' } },
-        select: { id: true, name: true },
-      }),
-      this.admin.webhookDelivery.findMany({
-        where: { tenantId: { in: tenantIds }, status: 'failed', createdAt: { gte: since } },
-        orderBy: { createdAt: 'desc' },
-        distinct: ['tenantId'],
-        select: { tenantId: true, errorMessage: true, statusCode: true },
-      }),
-    ]);
+    const tenants = await this.admin.tenant.findMany({
+      where: {
+        id: { in: groups.map((g) => g.tenant_id) },
+        deletedAt: null,
+        status: { not: 'cancelled' },
+      },
+      select: { id: true, name: true },
+    });
     const names = new Map(tenants.map((t) => [t.id, t.name]));
-    const errors = new Map(
-      lastErrors.map((e) => [
-        e.tenantId,
-        e.errorMessage ?? (e.statusCode != null ? `HTTP ${e.statusCode}` : null),
-      ]),
-    );
     return groups
       .filter((g) => names.has(g.tenant_id))
       .map((g) => ({
@@ -932,7 +932,7 @@ export class AdminTodayService {
         tenantName: names.get(g.tenant_id) ?? '—',
         failedCount: g.failed,
         lastFailedAt: new Date(g.last_failed_at).toISOString(),
-        lastError: errors.get(g.tenant_id) ?? null,
+        lastError: g.last_error,
       }))
       .sort((a, b) => b.failedCount - a.failedCount);
   }

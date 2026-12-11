@@ -6357,6 +6357,8 @@ model ProcessedStripeEvent {
   id         String   @id
   eventType  String   @map("event_type")
   receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+  /// Null mientras se está procesando (o si se cortó a medias).
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
 
   @@index([receivedAt])
   @@map("processed_stripe_events")
@@ -6368,6 +6370,8 @@ model ProcessedGoCardlessEvent {
   id         String   @id
   eventType  String   @map("event_type")
   receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+  /// Null mientras se está procesando (o si se cortó a medias).
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
 
   @@index([receivedAt])
   @@map("processed_gocardless_events")
@@ -6419,6 +6423,9 @@ model Webhook {
   isActive  Boolean   @default(true) @map("is_active")
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  /// Secreto anterior (cifrado): firma una cabecera aparte hasta que caduca.
+  previousSecret          String?   @map("previous_secret")
+  previousSecretExpiresAt DateTime? @map("previous_secret_expires_at") @db.Timestamptz(6)
 
   tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   deliveries WebhookDelivery[]
@@ -6429,8 +6436,8 @@ model Webhook {
 
 /// Cada intento de entrega de un evento a un webhook. Sirve como audit
 /// trail y permite reintento manual desde la UI. Retry exponencial via
-/// BullMQ (60s, 5min, 30min). Tras `attempts >= 3`, el delivery se marca
-/// como `failed` y no se reintenta automaticamente.
+/// BullMQ: 5 intentos (1, 2, 4 y 8 minutos de espera). Tras el último, el
+/// envío queda `failed` y solo se reintenta a mano.
 model WebhookDelivery {
   id           String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   tenantId     String    @map("tenant_id") @db.Uuid
@@ -6452,7 +6459,23 @@ model WebhookDelivery {
 
   @@index([tenantId, status])
   @@index([webhookId, createdAt(sort: Desc)])
+  @@index([createdAt])
+  @@index([status, createdAt])
   @@map("webhook_deliveries")
+}
+
+/// Cada ejecución de la limpieza de envíos de webhooks. Tabla global (REVOKE).
+model PlatformWebhookCleanupRun {
+  id            String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  automatic     Boolean
+  retentionDays Int      @map("retention_days")
+  deleted       Int      @default(0)
+  durationMs    Int      @default(0) @map("duration_ms")
+  errorMessage  String?  @map("error_message")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([automatic, createdAt])
+  @@map("platform_webhook_cleanup_runs")
 }
 
 /// Interaccion manual con un inquilino (llamada, visita, nota de lo hablado).

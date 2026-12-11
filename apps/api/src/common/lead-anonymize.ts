@@ -1,3 +1,4 @@
+import { anonymizeWebhookDeliveriesTx } from './webhook-anonymize';
 import { anonymizeWhatsappConversations } from './whatsapp-anonymize';
 
 import type { Prisma } from '@storageos/database';
@@ -43,6 +44,7 @@ export async function anonymizeLeadsTx(
     await tx.webChatConversation.deleteMany({ where: { id: { in: ids } } });
   }
   const whatsapp = await anonymizeWhatsappConversations(tx, { leadId: { in: leadIds } });
+  await anonymizeWebhookDeliveriesTx(tx, { leadIds });
   const { count } = await tx.lead.updateMany({
     where: { id: { in: leadIds } },
     data: {
