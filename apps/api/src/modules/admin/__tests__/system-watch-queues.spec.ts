@@ -41,6 +41,17 @@ describe('Vigilancia de las colas', () => {
     expect(await check(waiting(5 * MINUTE))).toEqual([]);
   });
 
+  it('cuenta también lo que espera con turno (webhooks)', async () => {
+    const q = queue({
+      getPrioritizedCount: async () => 3,
+      getJobs: async (types: string[]) =>
+        types[0] === 'prioritized'
+          ? [{ attemptsMade: 0, timestamp: NOW - 90 * MINUTE, opts: {} }]
+          : [],
+    });
+    expect(await check(q)).toEqual(['queue-waiting:payments']);
+  });
+
   it('avisa de un trabajo atascado y de una cola que nadie atiende', async () => {
     const stuck = queue({ getActive: async () => [{ processedOn: NOW - 45 * MINUTE }] });
     expect(await check(stuck)).toEqual(['queue-stuck:payments']);

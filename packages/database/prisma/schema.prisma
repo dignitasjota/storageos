@@ -6476,6 +6476,11 @@ model Webhook {
   /// Secreto anterior (cifrado): firma una cabecera aparte hasta que caduca.
   previousSecret          String?   @map("previous_secret")
   previousSecretExpiresAt DateTime? @map("previous_secret_expires_at") @db.Timestamptz(6)
+  /// Primer fallo desde la última entrega correcta.
+  failingSince            DateTime? @map("failing_since") @db.Timestamptz(6)
+  consecutiveFailures     Int       @default(0) @map("consecutive_failures")
+  /// En pausa automática: no se le envía nada hasta que una prueba sale bien.
+  pausedAt                DateTime? @map("paused_at") @db.Timestamptz(6)
 
   tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   deliveries WebhookDelivery[]
@@ -6486,8 +6491,8 @@ model Webhook {
 
 /// Cada intento de entrega de un evento a un webhook. Sirve como audit
 /// trail y permite reintento manual desde la UI. Retry exponencial via
-/// BullMQ: 5 intentos (1, 2, 4 y 8 minutos de espera). Tras el último, el
-/// envío queda `failed` y solo se reintenta a mano.
+/// BullMQ: 7 intentos repartidos en unas 24 h. Tras el último, el envío queda
+/// `failed` y solo se reintenta a mano.
 model WebhookDelivery {
   id           String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   tenantId     String    @map("tenant_id") @db.Uuid
@@ -6526,6 +6531,16 @@ model PlatformWebhookCleanupRun {
 
   @@index([automatic, createdAt])
   @@map("platform_webhook_cleanup_runs")
+}
+
+/// Ajustes de los webhooks de la plataforma. Tabla global de una fila (REVOKE).
+model PlatformWebhookSettings {
+  id            Int      @id @default(1)
+  /// Días que se guardan los envíos; null = la variable de entorno.
+  retentionDays Int?     @map("retention_days")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("platform_webhook_settings")
 }
 
 /// Interaccion manual con un inquilino (llamada, visita, nota de lo hablado).

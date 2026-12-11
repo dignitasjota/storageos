@@ -630,6 +630,7 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.today.snoozed': { label: 'Aviso de «Hoy» apartado' },
     'admin.today.unsnoozed': { label: 'Aviso de «Hoy» recuperado' },
     'admin.webhooks_cleanup.run': { label: 'Limpieza de webhooks' },
+    'admin.webhooks_cleanup.retention_updated': { label: 'Plazo de la limpieza de webhooks' },
     'admin.queue.job_reviewed': { label: 'Fallo marcado como revisado' },
     'admin.today.batch': { label: 'Acción en lote en «Hoy»' },
     'admin.usage.storage_measured': { label: 'Almacenamiento medido' },

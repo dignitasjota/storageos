@@ -92,7 +92,9 @@ export async function queueProblems(
 
   if (options.workerDown || paused) return found;
 
-  const waiting = await queue.getWaitingCount();
+  // Los webhooks esperan con turno (prioridad): BullMQ los cuenta aparte.
+  const prioritized = (await queue.getPrioritizedCount?.()) ?? 0;
+  const waiting = (await queue.getWaitingCount()) + prioritized;
   if (waiting > 0) {
     if ((await queue.getWorkersCount().catch(() => 1)) === 0) {
       found.push({
@@ -108,9 +110,17 @@ export async function queueProblems(
         message: `La cola ${label} tiene ${waiting} en espera y lleva un rato creciendo: entra más de lo que se procesa.`,
       });
     }
-    const [oldest] = await queue.getJobs(['waiting'], 0, 0, true);
+    const candidates = await queue.getJobs(['waiting'], 0, 0, true);
+    if (prioritized > 0) {
+      // Van ordenados por turno, no por antigüedad: se miran los dos extremos.
+      candidates.push(...(await queue.getJobs(['prioritized'], 0, 0, true)));
+      candidates.push(...(await queue.getJobs(['prioritized'], 0, 0, false)));
+    }
     // Los reintentados conservan su fecha original: no cuentan.
-    if (oldest && oldest.attemptsMade === 0) {
+    const [oldest] = candidates
+      .filter((j) => j && j.attemptsMade === 0)
+      .sort((a, b) => a.timestamp - b.timestamp);
+    if (oldest) {
       const age = now - (oldest.timestamp + (oldest.opts?.delay ?? 0));
       if (age > waitingLimit(name)) {
         found.push({
