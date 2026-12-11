@@ -9191,6 +9191,20 @@ model CronHeartbeat {
   lastRunAt  DateTime? @map("last_run_at") @db.Timestamptz(6)
   nextRunAt  DateTime? @map("next_run_at") @db.Timestamptz(6)
   updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  /// Procesos que la tienen programada (algunas corren en los dos).
+  processes           String[]  @default([])
+  /// Zona horaria de la expresión (null = la del servidor).
+  timeZone            String?   @map("time_zone")
+  /// Segundos entre dos ejecuciones.
+  periodSeconds       Int?      @map("period_seconds")
+  lastFinishedAt      DateTime? @map("last_finished_at") @db.Timestamptz(6)
+  lastSuccessAt       DateTime? @map("last_success_at") @db.Timestamptz(6)
+  lastErrorAt         DateTime? @map("last_error_at") @db.Timestamptz(6)
+  lastError           String?   @map("last_error")
+  lastDurationMs      Int?      @map("last_duration_ms")
+  consecutiveFailures Int       @default(0) @map("consecutive_failures")
+  /// Tocaba a esa hora y el proceso estaba parado.
+  missedAt            DateTime? @map("missed_at") @db.Timestamptz(6)
 
   @@map("cron_heartbeats")
 }

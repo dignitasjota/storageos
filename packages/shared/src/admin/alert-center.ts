@@ -51,7 +51,7 @@ export const ADMIN_ALERT_TYPE_INFO: Record<AdminAlertType, AdminAlertTypeInfo> =
   daily: { label: 'Aviso diario', channels: MAIL_AND_CHAT },
   weekly: { label: 'Resumen semanal', channels: MAIL_AND_CHAT },
   today: { label: 'Urgente en «Hoy», al momento', channels: CHAT_AND_PUSH },
-  system: { label: 'Worker parado y tareas atrasadas', channels: ALL, critical: true },
+  system: { label: 'Sistema: worker, colas y tareas', channels: ALL, critical: true },
   security: {
     label: 'Seguridad (fuerza bruta y bloqueos automáticos)',
     channels: ALL,

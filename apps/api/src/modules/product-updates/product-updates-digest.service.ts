@@ -45,6 +45,7 @@ import {
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
 
+import { DIGEST_DONE_PREFIX } from './digest-done-prefix';
 import {
   digestSchedule,
   monthWindow,
@@ -75,7 +76,7 @@ const AUDIENCE_CSV_MAX = 100_000;
 /** Envíos del historial que se enseñan en el panel. */
 const RUNS_LIMIT = 24;
 /** Marca de «el resumen de este mes ya salió entero» en `cron_runs`. */
-export const DIGEST_DONE_PREFIX = 'product-updates-digest.done:';
+export { DIGEST_DONE_PREFIX };
 /** Prefijo del trabajo de la cola de cada correo de un envío (sin «:», BullMQ no lo admite). */
 const jobPrefix = (runId: string) => `digest-${runId}-`;
 

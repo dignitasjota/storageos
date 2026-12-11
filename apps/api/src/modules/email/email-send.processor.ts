@@ -1,11 +1,14 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
+import { JOB_EXPIRED_REASON } from '@storageos/shared';
 import { Job } from 'bullmq';
 
+import { jobExpired } from '../queues/job-expiry';
 import { JOB_EMAIL_SEND, QUEUE_EMAIL } from '../queues/queue-names';
 
 import { AnnouncementRecipientTracker } from './announcement-recipient-tracker';
 import { EmailService } from './email.service';
+import { PlatformEmailLogService } from './platform-email-log.service';
 
 import type { PlatformEmailKind, PlatformSenderCategory } from '@storageos/shared';
 
@@ -47,6 +50,7 @@ export class EmailSendProcessor extends WorkerHost {
   constructor(
     private readonly email: EmailService,
     private readonly recipients: AnnouncementRecipientTracker,
+    private readonly log: PlatformEmailLogService,
   ) {
     super();
   }
@@ -58,6 +62,10 @@ export class EmailSendProcessor extends WorkerHost {
     }
     const { to, announcementId } = job.data;
     const recipientId = job.data.announcementRecipientId;
+    if (jobExpired(QUEUE_EMAIL, job)) {
+      await this.discard(job);
+      return;
+    }
     // Ya enviado (o enviándose en otro trabajo): no se repite.
     if (recipientId && !(await this.recipients.claim(recipientId))) return;
     const attempt = job.attemptsMade + 1;
@@ -70,6 +78,32 @@ export class EmailSendProcessor extends WorkerHost {
       throw err;
     }
     if (recipientId) await this.recipients.sent(recipientId, to, announcementId, result);
+  }
+
+  /** Caducado: no sale, y queda anotado en «Correos enviados» como fallido. */
+  private async discard(job: Job<EmailSendJobData>): Promise<void> {
+    const d = job.data;
+    this.logger.warn(`[email] trabajo ${job.id ?? '?'} caducado: no se envía`);
+    await this.log.record({
+      to: d.to,
+      subject: d.subject,
+      text: d.text,
+      html: d.html,
+      kind: d.kind,
+      category: d.category,
+      announcementId: d.announcementId,
+      ...(d.aboutTenantId !== undefined ? { tenantId: d.aboutTenantId } : {}),
+      customerId: d.aboutCustomerId ?? null,
+      leadId: d.aboutLeadId ?? null,
+      ...(job.id ? { jobKey: `email:${job.id}:${job.timestamp}` } : {}),
+      status: 'failed',
+      error: JOB_EXPIRED_REASON,
+      // El reenvío automático de correos fallidos no lo recoge.
+      noAutoRetry: true,
+    });
+    if (d.announcementRecipientId) {
+      await this.recipients.failed(d.announcementRecipientId, new Error(JOB_EXPIRED_REASON), true);
+    }
   }
 
   private send(job: Job<EmailSendJobData>, attempt: number, finalAttempt: boolean) {

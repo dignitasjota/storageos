@@ -167,8 +167,11 @@ export interface AdminFailedJobDto {
   name: string;
   failedReason: string | null;
   attemptsMade: number;
-  timestamp: string | null;
-  /** Datos del job en JSON, recortados. */
+  /** Cuándo falló. */
+  failedAt: string | null;
+  /** Si se reintenta, se descarta sin ejecutarse. */
+  expired: boolean;
+  /** Datos del job en JSON, recortados y con lo personal tapado. */
   data: string;
 }
 
@@ -810,9 +813,13 @@ export interface AdminSystemServiceDto {
   key: string;
   label: string;
   status: 'up' | 'down';
-  /** Info extra: último latido del worker, mensaje de error, etc. */
+  /** Info extra: memoria de Redis, mensaje de error, etc. */
   detail: string | null;
   latencyMs: number | null;
+  /** Funciona, pero hay que mirarlo (p. ej. Redis casi lleno). */
+  warning?: boolean;
+  /** Último latido del worker. */
+  heartbeatAt?: string | null;
 }
 
 export interface AdminSystemHealthDto {
@@ -2258,7 +2265,34 @@ export interface AdminCronStatusDto {
   nextRunAt: string | null;
   /** La ejecución prevista ya pasó (con margen) y no se ha hecho. */
   overdue: boolean;
+  /** Procesos que la ejecutan (`api`, `worker`). */
+  processes: string[];
+  /** Segundos entre dos ejecuciones. */
+  periodSeconds: number | null;
+  /** Zona horaria de la programación (null = la del servidor, UTC). */
+  timeZone: string | null;
+  running: boolean;
+  lastSuccessAt: string | null;
+  lastErrorAt: string | null;
+  lastError: string | null;
+  lastDurationMs: number | null;
+  /** Ejecuciones seguidas con error. */
+  consecutiveFailures: number;
+  /** Tocaba a esa hora y el proceso estaba parado. */
+  missedAt: string | null;
+  status: AdminCronState;
 }
+
+export type AdminCronState = 'ok' | 'running' | 'failed' | 'missed' | 'overdue';
+
+/** Orden de la tabla: lo que hay que mirar, primero. */
+export const ADMIN_CRON_STATE_ORDER: Record<AdminCronState, number> = {
+  failed: 0,
+  overdue: 1,
+  missed: 2,
+  running: 3,
+  ok: 4,
+};
 
 /** Certificado de la AEAT de un propietario (plan Administrador). */
 export interface AdminOwnerCertificateDto {

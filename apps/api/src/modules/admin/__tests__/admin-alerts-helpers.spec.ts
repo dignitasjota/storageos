@@ -78,6 +78,8 @@ describe('Avisos al administrador: utilidades', () => {
       { sendPending } as never,
       { resolve: jest.fn() } as never,
       queue as never,
+      { queues: [], memory: jest.fn() } as never,
+      { ping: jest.fn().mockResolvedValue(undefined) } as never,
     );
 
     const { problems } = await watch.check();

@@ -1,9 +1,11 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Job } from 'bullmq';
 
 import { claimDailyCronRun } from '../../common/cron-claim';
 import { PrismaAdminService } from '../database/prisma-admin.service';
+import { jobExpired } from '../queues/job-expiry';
 import { QUEUE_DUNNING } from '../queues/queues.module';
 
 import {
@@ -23,6 +25,8 @@ import {
  */
 @Processor(QUEUE_DUNNING)
 export class DunningProcessor extends WorkerHost {
+  private readonly logger = new Logger(DunningProcessor.name);
+
   constructor(
     private readonly dunning: DunningService,
     private readonly admin: PrismaAdminService,
@@ -45,6 +49,12 @@ export class DunningProcessor extends WorkerHost {
   }
 
   async process(job: Job<ProcessInvoiceJobData | ExecuteActionJobData>): Promise<{ ok: boolean }> {
+    // Un recordatorio atascado no se ejecuta tarde: la acción sigue programada
+    // y el repaso diario la vuelve a encolar si todavía toca.
+    if (jobExpired(QUEUE_DUNNING, job)) {
+      this.logger.warn(`[dunning] trabajo ${job.id ?? '?'} caducado: no se ejecuta`);
+      return { ok: false };
+    }
     return this.dunning.handleJob(job.name, job.data);
   }
 }

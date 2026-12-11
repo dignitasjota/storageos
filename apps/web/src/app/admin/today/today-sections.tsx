@@ -511,8 +511,19 @@ export function FailedJobsCard({ total, jobs }: { total: number; jobs: AdminToda
   const canAct = useIsSuperadmin();
   const retry = useTodayFailedJobs('retry');
   const review = useTodayFailedJobs('review');
+  const confirm = useConfirm();
   const busy = retry.isPending || review.isPending;
   const ref = (j: AdminTodayFailedJobDto) => ({ queue: j.queue, id: j.id });
+
+  async function retryAll() {
+    const times = jobs.map((j) => j.failedAt).sort();
+    const ok = await confirm({
+      title: `¿Reintentar ${jobs.length} trabajos fallidos?`,
+      description: `Fallaron entre el ${fmtDateTime(times[0]!)} y el ${fmtDateTime(times.at(-1)!)}. Puede enviar correos o hacer cobros.`,
+      confirmLabel: 'Reintentar',
+    });
+    if (ok) act('retry', jobs);
+  }
 
   function act(kind: 'retry' | 'review', list: AdminTodayFailedJobDto[]) {
     const mutation = kind === 'retry' ? retry : review;
@@ -538,7 +549,7 @@ export function FailedJobsCard({ total, jobs }: { total: number; jobs: AdminToda
             {total > jobs.length ? ` (se ven los ${jobs.length} más recientes)` : ''}.
           </span>
           {canAct && jobs.length > 1 && (
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => act('retry', jobs)}>
+            <Button size="sm" variant="outline" disabled={busy} onClick={retryAll}>
               Reintentar todos
             </Button>
           )}

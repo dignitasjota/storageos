@@ -257,6 +257,9 @@ import type {
   AdminTenantWebIndexingDto,
   AdminWebIndexingPreviewDto,
   WebIndexingMode,
+  AdminQueueStatusDto,
+  AdminRetryPreviewDto,
+  AdminRetryResultDto,
 } from '@storageos/shared';
 
 // ============================================================================
@@ -1401,29 +1404,10 @@ export function useAdminWebhooksCleanupRun() {
 // Colas BullMQ
 // ============================================================================
 
-export interface AdminQueueStatus {
-  name: string;
-  paused: boolean;
-  counts: {
-    waiting: number;
-    active: number;
-    delayed: number;
-    failed: number;
-    completed: number;
-  };
-  recentFailed: Array<{
-    id: string;
-    name: string;
-    failedReason: string | null;
-    attemptsMade: number;
-    timestamp: string | null;
-  }>;
-}
-
 export function useAdminQueues() {
   return useQuery({
     queryKey: ['admin', 'queues'],
-    queryFn: () => adminApiFetch<AdminQueueStatus[]>('/admin/queues'),
+    queryFn: () => adminApiFetch<AdminQueueStatusDto[]>('/admin/queues'),
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
   });
@@ -1778,15 +1762,31 @@ export function useAdminSystemHealth() {
   });
 }
 
-/** Reintentar / limpiar los jobs fallidos de una cola. */
-export function useQueueFailedAction(action: 'retry-failed' | 'clean-failed') {
+/** Qué relanzaría «Reintentar» en una cola, para confirmarlo antes. */
+export function fetchRetryPreview(queueName: string) {
+  return adminApiFetch<AdminRetryPreviewDto>(`/admin/queues/${queueName}/retry-preview`);
+}
+
+/** Reintenta los fallidos recientes de una cola. */
+export function useQueueRetryFailed() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (queueName: string) =>
-      adminApiFetch<{ retried?: number; cleaned?: number }>(
-        `/admin/queues/${queueName}/${action}`,
-        { method: 'POST' },
-      ),
+      adminApiFetch<AdminRetryResultDto>(`/admin/queues/${queueName}/retry-failed`, {
+        method: 'POST',
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'queues'] }),
+  });
+}
+
+/** Elimina los jobs fallidos de una cola. */
+export function useQueueCleanFailed() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (queueName: string) =>
+      adminApiFetch<{ cleaned: number }>(`/admin/queues/${queueName}/clean-failed`, {
+        method: 'POST',
+      }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'queues'] }),
   });
 }
@@ -1795,11 +1795,23 @@ export function useQueueFailedAction(action: 'retry-failed' | 'clean-failed') {
 export function useQueueJobAction() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: { queue: string; id: string; action: 'retry' | 'remove' }) =>
-      args.action === 'retry'
-        ? adminApiFetch(`/admin/queues/${args.queue}/jobs/${args.id}/retry`, { method: 'POST' })
-        : adminApiFetch(`/admin/queues/${args.queue}/jobs/${args.id}`, { method: 'DELETE' }),
+    mutationFn: (args: { queue: string; id: string; action: 'retry' | 'remove' }) => {
+      const url = `/admin/queues/${args.queue}/jobs/${encodeURIComponent(args.id)}`;
+      return args.action === 'retry'
+        ? adminApiFetch<{ expired?: boolean }>(`${url}/retry`, { method: 'POST' })
+        : adminApiFetch<{ expired?: boolean }>(url, { method: 'DELETE' });
+    },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'queues'] }),
+  });
+}
+
+/** Los datos de un job sin tapar (queda anotado en el registro). */
+export function useQueueJobData() {
+  return useMutation({
+    mutationFn: (args: { queue: string; id: string }) =>
+      adminApiFetch<{ data: string }>(
+        `/admin/queues/${args.queue}/jobs/${encodeURIComponent(args.id)}/data`,
+      ),
   });
 }
 
@@ -3517,7 +3529,15 @@ export function useAdminBillingHealth() {
   });
 }
 
-/** Tareas programadas: última ejecución y si van con retraso. */
+export function useAcknowledgeAdminCron() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) =>
+      adminApiFetch(`/admin/crons/${encodeURIComponent(name)}/acknowledge`, { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'crons'] }),
+  });
+}
+
 export function useRemoveAdminCron() {
   const qc = useQueryClient();
   return useMutation({

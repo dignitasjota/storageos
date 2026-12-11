@@ -145,6 +145,7 @@ import { PlatformNpsCron } from './platform-nps.cron';
 import { PlatformNpsService } from './platform-nps.service';
 import { PlatformSecurityController } from './platform-security.controller';
 import { PlatformSecurityService } from './platform-security.service';
+import { QueueInspectorService } from './queue-inspector.service';
 import { QuoteOfferWatchCron } from './quote-offer-watch.cron';
 import { QuoteOfferWatchService } from './quote-offer-watch.service';
 import { SalesAccountsService } from './sales/sales-accounts.service';
@@ -367,6 +368,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     SecurityAutoBlockService,
     SecurityEventInsightsService,
     SecurityAlertsCron,
+    QueueInspectorService,
     SystemWatchService,
     SystemWatchCron,
     EmailWatchService,

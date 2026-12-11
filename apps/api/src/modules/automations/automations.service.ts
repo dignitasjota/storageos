@@ -2,6 +2,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
+import { JOB_EXPIRED_REASON } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
 import { type EmailLocale, emailLocale, formatDateLong, formatEur } from '../../common/format';
@@ -225,6 +226,29 @@ export class AutomationsService {
       const delay = rule.delayMinutes > 0 ? rule.delayMinutes * 60_000 : 0;
       await this.queue.add(JOB_AUTOMATIONS_RUN, job, delay > 0 ? { delay } : {});
     }
+  }
+
+  /** Caducada: no se ejecuta, y queda en las ejecuciones como omitida. */
+  async expireJob(job: AutomationJobData): Promise<void> {
+    const rule = await this.admin.automationRule.findFirst({
+      where: { id: job.ruleId, tenantId: job.tenantId },
+      select: { id: true },
+    });
+    this.logger.warn(`Automatización ${job.ruleId} caducada: no se ejecuta`);
+    if (!rule) return;
+    await this.admin.automationRun.create({
+      data: {
+        tenantId: job.tenantId,
+        ruleId: job.ruleId,
+        trigger: job.trigger,
+        status: 'skipped',
+        entityType: job.entityType,
+        entityId: job.entityId,
+        eventPayload: job.scope as Prisma.InputJsonValue,
+        errorMessage: JOB_EXPIRED_REASON,
+        finishedAt: new Date(),
+      },
+    });
   }
 
   /** Llamado por el worker (BullMQ). */

@@ -12,6 +12,8 @@ import {
   COMMUNICATION_CHANNEL_LABELS,
   COMMUNICATION_SOURCE_GROUPS,
   communicationSourceLabel,
+  JOB_EXPIRED_REASON,
+  JOB_EXPIRY_HOURS,
   type CommunicationSourceGroup,
 } from '@storageos/shared';
 import { Queue } from 'bullmq';
@@ -441,6 +443,24 @@ export class CommunicationsService {
     return { released, expired };
   }
 
+  /**
+   * El envío llevaba demasiado en la cola: no sale. Queda como fallido con el
+   * motivo, para que el negocio decida si reintentarlo (eso crea un trabajo
+   * nuevo y sale).
+   */
+  async expire(tenantId: string, communicationId: string): Promise<boolean> {
+    const { count } = await this.admin.communication.updateMany({
+      where: { id: communicationId, tenantId, status: { in: ['pending', 'failed'] }, heldAt: null },
+      data: {
+        status: 'failed',
+        failedAt: new Date(),
+        errorMessage: `${JOB_EXPIRED_REASON}. Si sigue haciendo falta, reinténtalo.`,
+      },
+    });
+    if (count > 0) this.logger.warn(`[communications] ${communicationId} caducado: no se envía`);
+    return count > 0;
+  }
+
   /** Llamado por el worker (BullMQ) o por retry manual. */
   /** ¿Es la cuenta de demostración de los comerciales? */
   private async isDemoTenant(tenantId: string): Promise<boolean> {
@@ -708,11 +728,17 @@ export class CommunicationsService {
         createdAt: { lt: cutoff },
         OR: [{ scheduledFor: null }, { scheduledFor: { lt: cutoff } }],
       },
-      select: { id: true, tenantId: true },
+      select: { id: true, tenantId: true, createdAt: true, scheduledFor: true },
       orderBy: { createdAt: 'asc' },
       take: 200,
     });
+    const tooOld = Date.now() - JOB_EXPIRY_HOURS * 3_600_000;
     for (const c of stuck) {
+      // Un pendiente de hace días ya no se manda por sorpresa.
+      if ((c.scheduledFor ?? c.createdAt).getTime() < tooOld) {
+        await this.expire(c.tenantId, c.id);
+        continue;
+      }
       await this.queue.add(JOB_COMMUNICATIONS_DISPATCH, {
         tenantId: c.tenantId,
         communicationId: c.id,
