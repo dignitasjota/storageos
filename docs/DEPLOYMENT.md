@@ -5176,7 +5176,7 @@ Va después de §272.
 **Lo que se notará**:
 
 - **Avisos de tu cuenta**, siempre encendidos (campana, móvil y correo): entrada desde un dispositivo o una IP nuevos, contraseña o verificación en dos pasos cambiadas, código de recuperación usado y cambios que otra persona haga en tu acceso. Con IP dinámica (red móvil) habrá avisos al cambiar de red. La primera entrada tras desplegar compara con las sesiones de los últimos 30 días.
-- El **rol soporte** ya puede impersonar, solo en solo lectura y con motivo. En solo lectura ve lo mismo que el propietario (salvo códigos, tarjetas y enlaces secretos), incluidos los documentos de identidad que el panel admin le enseña enmascarados.
+- El **rol soporte** ya puede impersonar, solo en solo lectura y con motivo. En solo lectura ve lo mismo que el propietario salvo códigos, tarjetas, enlaces secretos y los **documentos de identidad de los inquilinos**: salen enmascarados (`***` y los 4 últimos, como en el panel admin), también dentro de textos y exportaciones, y no puede descargar los documentos subidos ni los PDF que los llevan (contrato, anexo, factura, mandato SEPA y depósito de la fianza).
 - El propietario tiene **Configuración → Accesos del soporte**, también con las sesiones anteriores (sin motivo, IP ni nombre de quien entró). El correo y la campana de «ha entrado el soporte» llevan ahí.
 - **Cortar todas** las sesiones de soporte en Panel admin → Impersonaciones.
 - El Registro de acciones enseña **antes y después** en los ajustes y el nombre de lo afectado.
@@ -5184,7 +5184,9 @@ Va después de §272.
 
 **Para quien programa** (sustituye lo que decía §272): lo que el soporte puede cambiar es una lista cerrada, `apps/api/src/common/impersonation/support-write-routes.ts`. Una ruta de escritura nueva sin clasificar se rechaza y hace fallar `support-write-routes.spec.ts`. Una acción delicada nueva se añade en `account-notices.rules.ts`.
 
-**Conviene confirmar** (siguen permitidos en una sesión con cambios): firmar un contrato desde el panel, cambiar las cuentas de cobro (IBAN, acreedor SEPA, Redsys, GoCardless, desconectar Stripe), subir o revocar el certificado de la AEAT, programar envíos a correos externos, descargar todos los datos y anonimizar inquilinos.
+**Tampoco con cambios** una sesión de soporte puede: firmar un contrato, cambiar a dónde va el dinero (IBAN de transferencia y de propietarios, acreedor SEPA, Redsys, GoCardless, Stripe Connect y proveedor de tarjeta), subir, cambiar o revocar el certificado de la AEAT, descargar todos los datos (exportación del negocio y exportación RGPD de un inquilino, esta tampoco en solo lectura) ni anonimizar o fusionar inquilinos (la fusión no se puede deshacer). La cuenta demo de los comerciales, abierta con cambios, queda fuera. Los envíos programados a correos externos siguen permitidos.
+
+**Límites del enmascarado**: oculta los documentos guardados (fichas, personas autorizadas y facturas) y cualquier DNI o NIE válido. Un pasaporte o CIF que ya no esté guardado y solo siga escrito en un texto antiguo se ve. No se mira dentro de imágenes ni de ficheros que no se bloquean (fotos de incidencias o de inspección, informes generados).
 
 **Qué comprobar**: encender lo que se quiera; entrar al panel desde otro navegador (llega el aviso); entrar en solo lectura en un tenant y verlo en su Configuración → Accesos del soporte.
 

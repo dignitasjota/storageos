@@ -34,7 +34,9 @@ import {
   CurrentUser,
 } from '../../common/decorators/current-user.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { loadIdentityData, maskIdentity } from '../../common/impersonation/mask-identity';
 import { AccountantExportService } from '../billing-saas/accountant-export.service';
+import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { AccountantReportService } from './accountant-report.service';
 import { FiscalPeriodsService } from './fiscal-periods.service';
@@ -105,6 +107,7 @@ export class FiscalController {
     private readonly accountant: AccountantExportService,
     private readonly periods: FiscalPeriodsService,
     private readonly reports: AccountantReportService,
+    private readonly admin: PrismaAdminService,
   ) {}
 
   /** Libro registro de facturas recibidas (gastos desglosados). */
@@ -233,12 +236,16 @@ export class FiscalController {
       });
     }
     const { from, to, format, kind } = parsed.data;
-    const dto = await this.accountant.buildForTenant(
+    const built = await this.accountant.buildForTenant(
       user.tenantId,
       from,
       to,
       parseOwner(query.ownerId),
     );
+    // Se envía con `@Res`, así que el enmascarado de las respuestas no lo ve.
+    const dto = user.impersonation?.maskIdentity
+      ? (maskIdentity(built, await loadIdentityData(this.admin, user.tenantId)) as typeof built)
+      : built;
     if (format === 'json') {
       res.json(dto);
       return;

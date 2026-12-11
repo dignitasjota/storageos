@@ -16,6 +16,17 @@
  *   - `access`: crea un acceso o una clave, abre una puerta o genera un enlace
  *     de firma o de pago. No en cuentas reales; sí en la demostración.
  *   - `deadline`: como `access` salvo que no avise al inquilino.
+ *   - `signature`: firma en nombre de las partes. No en cuentas reales.
+ *   - `payout`: cambia a dónde va el dinero (cuentas y pasarelas de cobro).
+ *     No en cuentas reales.
+ *   - `payoutIban`: como `payout` solo si la petición trae un IBAN.
+ *   - `certificate`: sube, cambia o revoca un certificado de la AEAT. No en
+ *     cuentas reales.
+ *   - `dataExport`: descarga todos los datos. No en cuentas reales.
+ *   - `erase`: borra datos de un inquilino sin vuelta atrás. No en cuentas
+ *     reales.
+ *
+ * Las cinco últimas, como `access`, sí se admiten en la demostración.
  *   - `personal`: lo que es de la persona (su asistente, su opinión). No en
  *     cuentas reales; sí en la demostración.
  */
@@ -27,7 +38,13 @@ export type SupportRouteRule =
   | 'cessionCode'
   | 'access'
   | 'deadline'
-  | 'personal';
+  | 'personal'
+  | 'signature'
+  | 'payout'
+  | 'payoutIban'
+  | 'certificate'
+  | 'dataExport'
+  | 'erase';
 
 export const SUPPORT_WRITE_ROUTES: Record<
   string,
@@ -283,9 +300,9 @@ export const SUPPORT_WRITE_ROUTES: Record<
       'setInsurance',
       'setIrpfRetention',
       'settleDeposit',
-      'sign',
       'update',
     ],
+    signature: ['sign'],
   },
   CouponsController: {
     allow: ['create', 'createPersonal', 'remove', 'update', 'updateSettings', 'validate'],
@@ -306,7 +323,6 @@ export const SUPPORT_WRITE_ROUTES: Record<
       'bulkTags',
       'cancelRequest',
       'deleteView',
-      'doMerge',
       'message',
       'messageFacility',
       'removeContact',
@@ -315,6 +331,7 @@ export const SUPPORT_WRITE_ROUTES: Record<
       'saveView',
       'updateContact',
     ],
+    erase: ['doMerge'],
   },
   CustomerInteractionsController: {
     allow: ['create', 'remove'],
@@ -424,8 +441,9 @@ export const SUPPORT_WRITE_ROUTES: Record<
     allow: ['connect', 'disconnect', 'sync'],
   },
   GoCardlessController: {
-    allow: ['test', 'update'],
+    allow: ['test'],
     access: ['completeMandate', 'startMandate'],
+    payout: ['update'],
   },
   GoogleAdsController: {
     allow: ['remove', 'test', 'update'],
@@ -604,13 +622,13 @@ export const SUPPORT_WRITE_ROUTES: Record<
     allow: ['dismiss', 'propose', 'proposeBulk', 'undismiss'],
   },
   OwnerAeatCredentialController: {
-    allow: ['revoke', 'upload'],
+    certificate: ['revoke', 'upload'],
   },
   OwnerStatementsController: {
     allow: ['feeInvoice', 'save'],
   },
   OwnersController: {
-    allow: ['create', 'update'],
+    payoutIban: ['create', 'update'],
   },
   PaymentMethodsController: {
     allow: ['register', 'remove', 'setupIntent'],
@@ -672,8 +690,9 @@ export const SUPPORT_WRITE_ROUTES: Record<
     account: ['removeDevice', 'subscribe', 'test', 'unsubscribe'],
   },
   RedsysController: {
-    allow: ['test', 'update'],
+    allow: ['test'],
     access: ['redirect'],
+    payout: ['update'],
   },
   RentIncreasesController: {
     allow: [
@@ -709,7 +728,8 @@ export const SUPPORT_WRITE_ROUTES: Record<
     allow: ['publish', 'request', 'requestGoogle', 'resend'],
   },
   RgpdController: {
-    allow: ['anonymize', 'create', 'update'],
+    allow: ['create', 'update'],
+    erase: ['anonymize'],
   },
   SearchConsoleController: {
     allow: [
@@ -835,9 +855,9 @@ export const SUPPORT_WRITE_ROUTES: Record<
       'markItemReturned',
       'preview',
       'resendPrenotices',
-      'updateSettings',
     ],
     access: ['createMandate', 'resendSigningLink'],
+    payout: ['updateSettings'],
   },
   SocialController: {
     allow: ['connect', 'disconnect', 'sync'],
@@ -846,8 +866,9 @@ export const SUPPORT_WRITE_ROUTES: Record<
     allow: ['update'],
   },
   StripeConnectController: {
-    allow: ['disconnect', 'refresh', 'setCardProvider'],
+    allow: ['refresh'],
     payment: ['dashboard', 'onboarding'],
+    payout: ['disconnect', 'setCardProvider'],
   },
   SupportTicketsTenantController: {
     allow: ['addMessage', 'close', 'create', 'reopen', 'setWatchers', 'update', 'uploadUrl'],
@@ -877,10 +898,10 @@ export const SUPPORT_WRITE_ROUTES: Record<
     account: ['groupLink', 'groupPrefs', 'unlinkGroup', 'update'],
   },
   TenantAeatCredentialsController: {
-    allow: ['revoke', 'setRepresentative', 'upload'],
+    certificate: ['revoke', 'setRepresentative', 'upload'],
   },
   TenantDataExportController: {
-    allow: ['export'],
+    dataExport: ['export'],
   },
   TenantDigestController: {
     allow: ['run', 'update'],
@@ -903,7 +924,6 @@ export const SUPPORT_WRITE_ROUTES: Record<
       'setOgImage',
       'setWebHeroImage',
       'updateAccess',
-      'updateBilling',
       'updateBranding',
       'updateContractTemplate',
       'updateProfile',
@@ -912,6 +932,7 @@ export const SUPPORT_WRITE_ROUTES: Record<
       'updateSecurity',
       'updateWeb',
     ],
+    payoutIban: ['updateBilling'],
   },
   TwoFactorController: {
     account: ['disable', 'regenerate', 'setup', 'verify'],
@@ -1012,6 +1033,25 @@ const RULES = new Map<string, SupportRouteRule>(
     ),
   ),
 );
+
+/**
+ * Lecturas que una sesión de soporte no hace en una cuenta real, tampoco en
+ * solo lectura.
+ */
+export const SUPPORT_DATA_EXPORT_READS: readonly string[] = ['RgpdController.exportCustomer'];
+
+/**
+ * Ficheros que identifican a un inquilino (lo que ha subido y los PDF que llevan
+ * su documento). No los descarga quien entra con el rol soporte.
+ */
+export const SUPPORT_IDENTITY_FILE_READS: readonly string[] = [
+  'CustomerDocumentsController.download',
+  'ContractsController.signedPdf',
+  'ContractAnnexesController.pdf',
+  'InvoicesController.signedPdf',
+  'SepaController.mandateDocument',
+  'DepositRegistryController.receipt',
+];
 
 export function supportRuleFor(controller: string, handler: string): SupportRouteRule | undefined {
   return RULES.get(`${controller}.${handler}`);

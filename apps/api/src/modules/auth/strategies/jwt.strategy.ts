@@ -76,7 +76,13 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     if (payload.purpose === 'impersonation' && payload.impersonationId) {
       const log = await this.admin.impersonationLog.findUnique({
         where: { id: payload.impersonationId },
-        select: { revokedAt: true, readOnly: true, expiresAt: true, tenantId: true },
+        select: {
+          revokedAt: true,
+          readOnly: true,
+          expiresAt: true,
+          tenantId: true,
+          superAdmin: { select: { role: true } },
+        },
       });
       if (!log || log.revokedAt) {
         throw new UnauthorizedException({
@@ -84,14 +90,16 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
           message: 'La sesión de impersonación fue revocada',
         });
       }
+      const demo =
+        (await this.admin.platformSalesSettings.count({
+          where: { demoTenantId: log.tenantId },
+        })) > 0;
       impersonation = {
         id: payload.impersonationId,
         readOnly: log.readOnly,
         expiresAt: log.expiresAt,
-        demo:
-          (await this.admin.platformSalesSettings.count({
-            where: { demoTenantId: log.tenantId },
-          })) > 0,
+        demo,
+        maskIdentity: !demo && log.superAdmin?.role !== 'superadmin',
       };
     }
     // El token dura 15 minutos: sin esta comprobación, un usuario desactivado o

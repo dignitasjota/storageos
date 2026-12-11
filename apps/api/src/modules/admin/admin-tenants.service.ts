@@ -23,6 +23,7 @@ import {
   platformNewsOptOutsFor,
   toPlatformNewsOptOutDto,
 } from '../../common/marketing/platform-news-opt-out';
+import { maskDocumentNumber } from '../../common/mask-document';
 import { attachmentKeysOf } from '../../common/message-attachments';
 import {
   anonymizePlatformEmails,
@@ -1386,7 +1387,7 @@ export class AdminTenantsService {
         documentType: c.documentType,
         documentNumber:
           opts.maskDocuments && c.documentNumber
-            ? `***${c.documentNumber.slice(-4)}`
+            ? maskDocumentNumber(c.documentNumber)
             : c.documentNumber,
         kycVerified: c.kycVerified,
         contractCount: c._count.contracts,
@@ -1525,7 +1526,7 @@ export class AdminTenantsService {
           documentType: c.documentType,
           documentNumber:
             opts.maskDocuments && c.documentNumber
-              ? `***${c.documentNumber.slice(-4)}`
+              ? maskDocumentNumber(c.documentNumber)
               : c.documentNumber,
           kycVerified: c.kycVerified,
           contractCount: c._count.contracts,

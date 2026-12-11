@@ -3,7 +3,11 @@ import { join, relative } from 'node:path';
 
 import * as ts from 'typescript';
 
-import { SUPPORT_WRITE_ROUTES } from '../support-write-routes';
+import {
+  SUPPORT_DATA_EXPORT_READS,
+  SUPPORT_IDENTITY_FILE_READS,
+  SUPPORT_WRITE_ROUTES,
+} from '../support-write-routes';
 
 /**
  * La lista de lo que el soporte puede hacer entrando en una cuenta es cerrada:
@@ -23,8 +27,8 @@ function sources(dir: string): string[] {
   });
 }
 
-/** Rutas que cambian algo y piden la sesión de un negocio (las `@Public` no). */
-function tenantWriteRoutes() {
+/** Rutas que piden la sesión de un negocio (las `@Public` no). */
+function tenantRoutes(methods: RegExp) {
   const routes: string[] = [];
   const inherited: string[] = [];
   for (const path of sources(SRC)) {
@@ -45,7 +49,7 @@ function tenantWriteRoutes() {
       for (const member of node.members) {
         if (!ts.isMethodDeclaration(member)) continue;
         const list = decorators(member);
-        if (!list.some((d) => /^(Post|Put|Patch|Delete|All)\(/.test(d))) continue;
+        if (!list.some((d) => methods.test(d))) continue;
         if (isPublic(own) || isPublic(list)) continue;
         routes.push(`${node.name.text}.${member.name.getText(sf)}`);
       }
@@ -55,7 +59,7 @@ function tenantWriteRoutes() {
 }
 
 describe('lista cerrada de lo que el soporte puede cambiar', () => {
-  const { routes, inherited } = tenantWriteRoutes();
+  const { routes, inherited } = tenantRoutes(/^(Post|Put|Patch|Delete|All)\(/);
   const listed = Object.entries(SUPPORT_WRITE_ROUTES).flatMap(([controller, rules]) =>
     Object.values(rules).flatMap((handlers) => handlers.map((h) => `${controller}.${h}`)),
   );
@@ -72,6 +76,14 @@ describe('lista cerrada de lo que el soporte puede cambiar', () => {
   it('la lista no nombra rutas que ya no existen', () => {
     const real = new Set(routes);
     expect(listed.filter((r) => !real.has(r))).toEqual([]);
+  });
+
+  it('las lecturas que se bloquean existen', () => {
+    // Si se renombra el método, el bloqueo dejaría de aplicarse sin avisar.
+    const reads = new Set(tenantRoutes(/^Get\(/).routes);
+    expect(
+      [...SUPPORT_DATA_EXPORT_READS, ...SUPPORT_IDENTITY_FILE_READS].filter((r) => !reads.has(r)),
+    ).toEqual([]);
   });
 
   it('cada ruta tiene una sola clasificación', () => {
