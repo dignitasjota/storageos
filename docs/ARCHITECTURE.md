@@ -682,3 +682,29 @@ Plan completo en `docs/SEO_PLAN.md`.
 ## Avisos al equipo
 
 Todo aviso del panel pasa por `NotificationsService.create`, que lo guarda en la campana y lo reparte a los canales sin esperar: push web (`PushService`) y Telegram (`TelegramDispatchService`, por la cola `telegram`). Qué le llega a cada uno lo decide `shouldReceiveNotice`: destinatario, locales asignados y los grupos que tenga elegidos en ese canal. Un servicio que no pueda depender de `NotificationsService` emite `domain.staff_notice`. La campana no se filtra por preferencias.
+
+Desde el 2026-12-10 (#1096–#1100):
+
+- Un tipo nuevo que llegue al móvil va en `STAFF_PUSH_TYPES` **y** en un grupo de `NOTICE_GROUP_INFO` (una prueba falla si no). Un aviso al equipo se crea con `NotificationsService` o `domain.staff_notice`, nunca con `notification.create` a mano (otra prueba recorre `src`).
+- Agrupar ráfagas y las horas de silencio nacen apagados, y las alarmas se saltan ambos. El resumen diario y `/hoy` van por Telegram (tarea `notifications.digest`, en el worker).
+- Los envíos de correo y push llevan tiempo máximo. Cambiar la contraseña o cerrar sesiones desconecta Telegram.
+
+## Plataforma: correo, legales y web de TrasterOS (2026-12-10, #1099–#1100)
+
+- **Correo saliente**: un dominio sin autenticar en un proveedor sale por el otro si ese sí lo tiene; un correo rechazado por culpa del proveedor se reenvía una sola vez por el otro (nunca tras un rebote o una queja). `via_fallback` guarda cuál salió por el respaldo y `email-watch.check` vigila cada hora.
+- **Texto de fuera**: ninguna expresión regular con retroceso sobre texto de usuarios, y un correo a una dirección escrita por un visitante no lleva texto libre suyo.
+- **Publicación inmediata** de la web con `REVALIDATE_SECRET` o `INTERNAL_API_TOKEN`; lo sospechoso de los formularios se aparta como spam, no se rechaza.
+
+## IA de la plataforma: clave, límites, coste y vigilancia (2026-12-10/11, #1101–#1103)
+
+Corrige lo descrito en las secciones de octubre sobre el asistente y WhatsApp.
+
+- **Sin clave no se responde** (503 `ai_not_configured`), salvo quien tiene clave propia. El simulador solo existe en las pruebas y en desarrollo con `AI_PROVIDER=stub`. Motivo: en producción llegó a contestar con datos inventados.
+- **0 = bloqueado y vacío = sin tope** en todos los límites; un límite de un formulario se lee con `parseAiLimitInput`.
+- **Límite efectivo con una sola regla** (`effectiveAiMonthlyLimit`, shared): el propio del tenant, o el de su plan, o el general, más lo que suman sus paquetes activos. Lo que suma cada extra se lee solo en `common/ai-reply-packs.ts`; el límite de WhatsApp lo da `WhatsappAiLimitsService` y el del chat de la web, `AiQuotaService.webLimits`.
+- **Gasto en un solo sitio**: `loadAiSpend` (`common/ai-spend.ts`), con la caché a su tarifa y WhatsApp aparte; el cambio dólar-euro es solo el de Finanzas (`loadUsdEurRate`).
+- **Vigilancia**: la IA del asistente se llama a través de `AI_PROVIDER`, envuelto por `MonitoredAiProvider`. Con la IA de WhatsApp caída se prueba la clave propia del negocio o el proveedor de respaldo y, si no, la conversación pasa a una persona.
+- **Alertas al super admin**: un aviso nuevo va en una fila de `ADMIN_ALERT_TYPES` (con su `kind` en correo y chat y su tipo en `ADMIN_PUSH_ALERT_TYPES`) para que obedezca la tabla aviso × canal y las horas de silencio. «Enviado» solo si ha llegado a alguien.
+- **Lo que corta servicio o manda avisos nuevos nace apagado**, salvo los avisos de que algo está roto.
+
+Las reglas de esta sección sobre vigilancia, tabla de canales, respaldo y paquetes llegan con #1102 y #1103.
