@@ -179,6 +179,8 @@ export class SuperAdminSessionsService {
         where: { id: session.id },
         data: { revokedReason: 'refresh_reuse' },
       });
+      // Si alguien robó la sesión, lo que abrió como soporte tampoco sigue vivo.
+      await this.endSupportSessions(session.superAdminId);
       await this.securityEvents.record({
         eventType: 'refresh_token_reuse',
         emailAttempted: await this.emailOf(session.superAdminId),
@@ -271,6 +273,15 @@ export class SuperAdminSessionsService {
       throw new NotFoundException({ code: 'session_not_found', message: 'Sesión no encontrada' });
     }
     await this.invalidateAccessTokens(superAdminId);
+    await this.endSupportSessions(superAdminId);
+  }
+
+  /** Corta las sesiones de soporte (impersonación) que tenga abiertas. */
+  async endSupportSessions(superAdminId: string): Promise<void> {
+    await this.admin.impersonationLog.updateMany({
+      where: { superAdminId, revokedAt: null, expiresAt: { gt: new Date() } },
+      data: { revokedAt: new Date() },
+    });
   }
 
   /** Token rotado hace nada en el mismo navegador: sesión hermana, sin cerrar nada. */
@@ -404,10 +415,7 @@ export class SuperAdminSessionsService {
     });
     if (open === 0) return 0;
     await this.invalidateAccessTokens(superAdminId);
-    await this.admin.impersonationLog.updateMany({
-      where: { superAdminId, revokedAt: null, expiresAt: { gt: new Date() } },
-      data: { revokedAt: new Date() },
-    });
+    await this.endSupportSessions(superAdminId);
     return open;
   }
 
@@ -439,10 +447,7 @@ export class SuperAdminSessionsService {
     });
     await this.invalidateAccessTokens(args.superAdminId);
     // Cerrar todas sus sesiones cierra también las de soporte que tenga abiertas.
-    await this.admin.impersonationLog.updateMany({
-      where: { superAdminId: args.superAdminId, revokedAt: null, expiresAt: { gt: new Date() } },
-      data: { revokedAt: new Date() },
-    });
+    await this.endSupportSessions(args.superAdminId);
     return result.count;
   }
 

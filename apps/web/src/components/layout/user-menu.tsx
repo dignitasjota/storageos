@@ -14,9 +14,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { exitImpersonation } from '@/lib/auth/exit-impersonation';
 import { useLogout, useLogoutAll, useMe } from '@/lib/auth/hooks';
-import { leaveImpersonation } from '@/lib/auth/impersonation';
-import { useAuthStore } from '@/lib/auth/store';
 
 function initials(name: string | undefined): string {
   if (!name) return '·';
@@ -65,14 +64,9 @@ export function UserMenu() {
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         {impersonating ? (
-          // Sesión de soporte: salir solo cierra esta pestaña; no toca la sesión
-          // de nadie (la cookie del navegador puede ser de otra cuenta).
-          <DropdownMenuItem
-            onClick={() => {
-              useAuthStore.getState().clear();
-              leaveImpersonation();
-            }}
-          >
+          // Sesión de soporte: salir la termina; no toca la sesión de nadie (la
+          // cookie del navegador puede ser de otra cuenta).
+          <DropdownMenuItem onClick={() => void exitImpersonation()}>
             <LogOut className="mr-2 size-4" aria-hidden />
             Salir de la sesión de soporte
           </DropdownMenuItem>

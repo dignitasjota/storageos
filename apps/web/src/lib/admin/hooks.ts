@@ -2448,7 +2448,8 @@ export function useRevokeImpersonation() {
       adminApiFetch<AdminImpersonationSessionDto>(`/admin/impersonation-logs/${id}/revoke`, {
         method: 'POST',
       }),
-    onSuccess: () => {
+    // También si falla: «ya había caducado» deja la lista desfasada.
+    onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['admin', 'impersonation-logs'] });
     },
   });

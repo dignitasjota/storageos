@@ -3,6 +3,7 @@ import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { Queue } from 'bullmq';
 
+import { impersonationContext } from '../../common/async-context/impersonation-context';
 import { RELEASABLE_TENANT } from '../../common/tenant-suspension';
 import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -13,6 +14,8 @@ import { PaymentsService } from './payments.service';
 export interface AutoChargeJobData {
   tenantId: string;
   invoiceId: string;
+  /** Emitida durante una sesión de soporte: el cobro se apunta también a ella. */
+  impersonationId?: string;
 }
 
 /**
@@ -49,9 +52,11 @@ export class AutoChargeService {
         select: { autoChargeOnIssue: true },
       });
       if (!tenant?.autoChargeOnIssue) return;
+      const impersonationId = impersonationContext.getStore()?.impersonationId;
       await this.queue.add(JOB_PAYMENTS_AUTO_CHARGE, {
         tenantId: payload.tenantId,
         invoiceId: payload.entityId,
+        ...(impersonationId ? { impersonationId } : {}),
       } satisfies AutoChargeJobData);
       this.logger.log(
         `[auto-charge] encolado cobro para invoice ${payload.entityId} (tenant ${payload.tenantId})`,
@@ -67,6 +72,13 @@ export class AutoChargeService {
   }
 
   async processAutoCharge(data: AutoChargeJobData): Promise<{ charged: boolean; reason?: string }> {
+    const { impersonationId } = data;
+    return impersonationId
+      ? impersonationContext.run({ impersonationId }, () => this.charge(data))
+      : this.charge(data);
+  }
+
+  private async charge(data: AutoChargeJobData): Promise<{ charged: boolean; reason?: string }> {
     const { tenantId, invoiceId } = data;
     // Re-chequear el flag: pudo apagarse entre el encolado y el proceso.
     const tenant = await this.admin.tenant.findUnique({

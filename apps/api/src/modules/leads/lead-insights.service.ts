@@ -11,6 +11,7 @@ import {
 
 import { type FacilityScope } from '../../common/facility-scope';
 import { formatEur } from '../../common/format';
+import { auditActorName } from '../../common/impersonation/support-session';
 import { leadScopeWhere } from '../../common/lead-scope';
 import { PrismaService } from '../database/prisma.service';
 
@@ -263,7 +264,7 @@ export class LeadInsightsService {
           at: a.occurredAt.toISOString(),
           title: `Pasó a «${LEAD_STATUS_LABELS[status] ?? status}»`,
           body: typeof reason === 'string' ? reason : null,
-          by: a.user?.fullName ?? null,
+          by: auditActorName(a),
           status,
         });
       }

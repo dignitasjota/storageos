@@ -5833,6 +5833,9 @@ model ImpersonationLog {
   expiresAt    DateTime  @map("expires_at") @db.Timestamptz(6)
   revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(6)
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// Aviso al propietario: pending | sent | failed | recent (null = no tocaba).
+  ownerNoticeStatus String?   @map("owner_notice_status")
+  ownerNoticeAt     DateTime? @map("owner_notice_at") @db.Timestamptz(6)
 
   superAdmin SuperAdmin @relation("ImpersonationAdmin", fields: [superAdminId], references: [id], onDelete: Cascade)
   tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)

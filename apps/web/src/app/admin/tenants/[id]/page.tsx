@@ -118,7 +118,7 @@ import { useRequestAnonymize } from '@/lib/admin/tenant-lifecycle-hooks';
 import { useAnonymizePreview } from '@/lib/admin/tenant-tools-hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
-import { IMPERSONATION_HANDOFF_KEY, IMPERSONATION_URL_PARAM } from '@/lib/auth/impersonation';
+import { reserveImpersonationTab } from '@/lib/auth/impersonation';
 
 /** Pestañas de la ficha (las que admite `?tab=`). */
 const TENANT_TABS = [
@@ -606,6 +606,7 @@ export default function AdminTenantDetailPage() {
       <ImpersonateDialog
         open={dialog === 'impersonate'}
         tenantId={t.id}
+        cancelled={t.status === 'cancelled'}
         onClose={() => setDialog(null)}
       />
       <ResetDataDialog
@@ -1033,10 +1034,13 @@ function ExtendTrialDialog({
 function ImpersonateDialog({
   open,
   tenantId,
+  cancelled,
   onClose,
 }: {
   open: boolean;
   tenantId: string;
+  /** Dado de baja: solo se puede mirar. */
+  cancelled: boolean;
   onClose: () => void;
 }) {
   const impersonate = useImpersonateTenant();
@@ -1050,45 +1054,30 @@ function ImpersonateDialog({
     defaultValues: { reason: '', readOnly: true },
   });
 
+  const readOnly = form.watch('readOnly');
+
   async function onSubmit(values: ImpersonateInput) {
     // La pestaña se abre ya (con el clic); la petición la navega después.
-    const tab = window.open('about:blank', '_blank');
+    const tab = reserveImpersonationTab();
     try {
       const session = await impersonate.mutateAsync({
         id: tenantId,
-        input: { ...values, ...(asUser !== 'owner' ? { userId: asUser } : {}) },
+        input: {
+          ...values,
+          ...(cancelled ? { readOnly: true } : {}),
+          ...(asUser !== 'owner' ? { userId: asUser } : {}),
+        },
       });
-      // El panel del tenant (pestaña nueva, mismo origen) recoge el token solo
-      // si la URL trae este código de un solo uso; luego lo borra de aquí.
-      const nonce = crypto.randomUUID();
-      window.localStorage.setItem(
-        IMPERSONATION_HANDOFF_KEY,
-        JSON.stringify({
-          accessToken: session.accessToken,
-          tenantName: session.tenantName,
-          tenantSlug: session.tenantSlug,
-          expiresAt: Date.now() + session.expiresIn * 1000,
-          readOnly: session.readOnly,
-          nonce,
-        }),
-      );
-      const url = `/dashboard?${IMPERSONATION_URL_PARAM}=${nonce}`;
-      // Si nadie lo recoge en 2 minutos, el código se borra.
-      window.setTimeout(() => {
-        const raw = window.localStorage.getItem(IMPERSONATION_HANDOFF_KEY);
-        if (raw?.includes(nonce)) window.localStorage.removeItem(IMPERSONATION_HANDOFF_KEY);
-      }, 120_000);
-      if (tab) {
-        tab.opener = null;
-        tab.location.href = url;
-        toast.success(`Abierto ${session.tenantName} en una pestaña nueva.`);
-        form.reset();
-        onClose();
-      } else {
+      const url = tab.open(session);
+      if (url) {
         setManualUrl(url);
+        return;
       }
+      toast.success(`Abierto ${session.tenantName} en una pestaña nueva.`);
+      form.reset();
+      onClose();
     } catch (err) {
-      tab?.close();
+      tab.cancel();
       if (err instanceof ApiError) toast.error(err.body.message);
       else toast.error('Error de red.');
     }
@@ -1149,17 +1138,17 @@ function ImpersonateDialog({
                   <FormItem className="flex items-start gap-2 space-y-0">
                     <FormControl>
                       <Checkbox
-                        checked={field.value}
+                        checked={cancelled || field.value}
+                        disabled={cancelled}
                         onCheckedChange={(v) => field.onChange(v === true)}
                       />
                     </FormControl>
                     <div className="space-y-0.5">
                       <FormLabel className="font-normal">Solo lectura</FormLabel>
                       <p className="text-xs text-muted-foreground">
-                        Ves lo mismo que el propietario pero no puedes cambiar nada. Desmárcalo solo
-                        si necesitas hacer un cambio por él; aun así no podrás invitar usuarios,
-                        traspasar la propiedad, crear claves de API o webhooks ni enlaces del área
-                        de clientes.
+                        {cancelled
+                          ? 'El negocio está dado de baja: solo se puede mirar.'
+                          : 'Ves lo mismo que el propietario pero no puedes cambiar nada. Desmárcalo solo si necesitas hacer un cambio por él; aun así no podrás ver códigos de acceso, crear accesos ni claves, abrir puertas, mandar enlaces de firma o de pago, invitar usuarios, crear claves de API o webhooks, ni pagar o contratar en su nombre.'}
                       </p>
                     </div>
                   </FormItem>
@@ -1170,14 +1159,24 @@ function ImpersonateDialog({
                 name="reason"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Motivo</FormLabel>
+                    <FormLabel>Motivo (nota interna)</FormLabel>
                     <FormControl>
                       <Textarea {...field} rows={3} placeholder="Investigación incidencia #1234" />
                     </FormControl>
+                    <p className="text-xs text-muted-foreground">
+                      Solo lo ve el equipo de TrasterOS: no se envía al negocio.
+                    </p>
                     <FormMessage />
                   </FormItem>
                 )}
               />
+              {!cancelled && !readOnly && (
+                <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                  Al entrar con cambios, sus propietarios reciben un correo y un aviso en el panel:
+                  que el soporte de TrasterOS ha entrado con permiso para hacer cambios, como quién
+                  y hasta cuándo. El motivo no va en el mensaje.
+                </p>
+              )}
               <DialogFooter>
                 <Button type="button" variant="ghost" onClick={close}>
                   Cancelar

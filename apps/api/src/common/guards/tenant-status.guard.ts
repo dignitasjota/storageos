@@ -20,7 +20,7 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
  * queda en solo lectura.
  */
 const SUSPENDED_WRITABLE_PATHS =
-  /^\/(?:v\d+\/)?(?:settings\/saas-billing(?:\/|$)|support\/(?:tickets|platform-messages)(?:\/|$)|me(?:\/|$)|auth\/|notifications(?:\/|$)|product-updates\/(?:seen|[0-9a-f-]{36}\/(?:reaction|highlight-seen|events))$|platform-banner\/[0-9a-f-]{36}\/(?:dismiss|seen|click)$|platform-legal-pending(?:\/|$)|settings\/data-export$)/;
+  /^\/(?:v\d+\/)?(?:settings\/saas-billing(?:\/|$)|support\/(?:tickets|platform-messages)(?:\/|$)|me(?:\/|$)|auth\/|notifications(?:\/|$)|product-updates\/(?:seen|[0-9a-f-]{36}\/(?:reaction|highlight-seen|events))$|platform-banner\/[0-9a-f-]{36}\/(?:dismiss|seen|click)$|platform-legal-pending(?:\/|$)|settings\/data-export$|impersonation\/end$)/;
 
 /**
  * Para poder caber en un plan más pequeño: desactivar a un usuario y retirar
@@ -39,7 +39,7 @@ const SUSPENDED_WRITABLE_ACTIONS: { method: string; path: RegExp }[] = [
  * el panel admin (reactivar o registrar el pago de una deuda).
  */
 const CANCELLED_WRITABLE_PATHS =
-  /^\/(?:v\d+\/)?(?:support\/(?:tickets|platform-messages)(?:\/|$)|me(?:\/|$)|auth\/|notifications(?:\/|$)|product-updates\/(?:seen|[0-9a-f-]{36}\/(?:highlight-seen|events))$|platform-banner\/[0-9a-f-]{36}\/(?:dismiss|seen|click)$|platform-legal-pending(?:\/|$)|settings\/data-export$|settings\/saas-billing\/billing-details$)/;
+  /^\/(?:v\d+\/)?(?:support\/(?:tickets|platform-messages)(?:\/|$)|me(?:\/|$)|auth\/|notifications(?:\/|$)|product-updates\/(?:seen|[0-9a-f-]{36}\/(?:highlight-seen|events))$|platform-banner\/[0-9a-f-]{36}\/(?:dismiss|seen|click)$|platform-legal-pending(?:\/|$)|settings\/data-export$|settings\/saas-billing\/billing-details$|impersonation\/end$)/;
 
 function writableWhenReadOnly(method: string, path: string): boolean {
   return (

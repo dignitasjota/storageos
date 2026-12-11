@@ -122,7 +122,11 @@ export class AdminImpersonationAuditService {
     sessionId: string,
     args: {
       superAdminId: string;
-      /** Rol de quien la corta: un superadmin corta cualquiera; el resto, solo las suyas. */
+      /**
+       * Rol de quien la corta: un superadmin corta cualquiera. Hoy solo un
+       * superadmin abre sesiones desde la ficha; las de la demo las abren los
+       * comerciales, que no llegan a esta pantalla.
+       */
       role?: string;
       ipAddress?: string | null;
       userAgent?: string | null;
@@ -147,6 +151,13 @@ export class AdminImpersonationAuditService {
         message: 'La sesión ya estaba revocada',
       });
     }
+    // Cortarla ahora le pondría una hora de fin posterior a la real.
+    if (session.expiresAt.getTime() <= Date.now()) {
+      throw new BadRequestException({
+        code: 'already_expired',
+        message: 'La sesión ya había caducado',
+      });
+    }
     const updated = await this.admin.impersonationLog.update({
       where: { id: sessionId },
       data: { revokedAt: new Date() },
@@ -163,6 +174,32 @@ export class AdminImpersonationAuditService {
       changes: { sessionId, originalSuperAdminId: session.superAdminId },
     });
     return this.toDto(updated);
+  }
+
+  /** «Salir» desde la propia sesión de soporte: se cierra también en el servidor. */
+  async endOwn(
+    sessionId: string,
+    meta: { ipAddress?: string | null; userAgent?: string | null },
+  ): Promise<void> {
+    const closed = await this.admin.impersonationLog.updateMany({
+      where: { id: sessionId, revokedAt: null, expiresAt: { gt: new Date() } },
+      data: { revokedAt: new Date() },
+    });
+    if (closed.count === 0) return;
+    const session = await this.admin.impersonationLog.findUniqueOrThrow({
+      where: { id: sessionId },
+      select: { superAdminId: true, tenantId: true },
+    });
+    await this.superAdminAudit.record({
+      superAdminId: session.superAdminId,
+      action: 'admin.impersonation.ended',
+      targetType: 'tenant',
+      targetId: session.tenantId,
+      targetTenantId: session.tenantId,
+      ipAddress: meta.ipAddress ?? null,
+      userAgent: meta.userAgent ?? null,
+      changes: { sessionId },
+    });
   }
 
   /** Actividad del tenant durante la ventana de la sesión de impersonación. */

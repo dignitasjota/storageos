@@ -54,6 +54,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { ApiError, apiFetch } from '@/lib/auth/api';
 import { useHasPermission } from '@/lib/auth/hooks';
+import { panelStorage } from '@/lib/auth/panel-storage';
 import { useFollowupInbox } from '@/lib/followups/hooks';
 import { useUsers } from '@/lib/users/hooks';
 
@@ -68,7 +69,7 @@ const NONE = '__none';
 
 function readMine(): boolean {
   try {
-    return localStorage.getItem(MINE_KEY) === '1';
+    return panelStorage.getItem(MINE_KEY) === '1';
   } catch {
     return false;
   }
@@ -152,7 +153,7 @@ export default function FollowupsPage() {
   const toggleMine = (v: boolean) => {
     setMine(v);
     try {
-      localStorage.setItem(MINE_KEY, v ? '1' : '0');
+      panelStorage.setItem(MINE_KEY, v ? '1' : '0');
     } catch {
       /* sin almacenamiento */
     }

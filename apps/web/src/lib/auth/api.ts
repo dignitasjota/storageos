@@ -1,7 +1,7 @@
 import { env } from '../env';
 import { isInstalledApp } from '../pwa/installed';
 
-import { getImpersonation, leaveImpersonation } from './impersonation';
+import { isSupportTab, leaveImpersonation } from './impersonation';
 import { useAuthStore } from './store';
 
 export interface ApiErrorBody {
@@ -82,7 +82,7 @@ export class RefreshUnavailableError extends Error {
 export async function performRefresh(): Promise<string | null> {
   // Una sesión de soporte (impersonación) no se renueva con la cookie: sería
   // la sesión de otra persona en este navegador. Al caducar, se termina.
-  if (getImpersonation()) {
+  if (isSupportTab()) {
     useAuthStore.getState().clear();
     leaveImpersonation();
     return null;

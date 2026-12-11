@@ -56,6 +56,11 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.impersonation.revoked': { label: 'Impersonación revocada' },
     'admin.super_admin.logout': { label: 'Sesión cerrada (salir)' },
     'admin.super_admin.logout_all': { label: 'Todas sus sesiones cerradas' },
+    'admin.impersonation.ended': { label: 'Salida de la impersonación' },
+    'admin.impersonation.notice_failed': {
+      label: 'Aviso de impersonación sin enviar',
+      tone: 'destructive',
+    },
   },
   Tenants: {
     'admin.tenant.suspended': { label: 'Tenant suspendido', tone: 'destructive' },

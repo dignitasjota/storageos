@@ -53,8 +53,11 @@ export default function AppLayout({ children }: { children: ReactNode }) {
               <SidebarProvider>
                 <AppSidebar />
                 <SidebarInset className="bg-app">
-                  <ImpersonationBanner />
-                  <AppHeader />
+                  {/* Juntos y fijos: el aviso de soporte no se pierde al bajar. */}
+                  <div className="sticky top-0 z-30">
+                    <ImpersonationBanner />
+                    <AppHeader />
+                  </div>
                   <PlatformBanner />
                   <LegalAcceptanceBanner />
                   <HighlightedUpdateDialog />

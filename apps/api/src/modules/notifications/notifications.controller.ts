@@ -14,6 +14,7 @@ import {
   CurrentUser,
 } from '../../common/decorators/current-user.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { isSupportSession } from '../../common/impersonation/support-session';
 
 import { NotificationsService } from './notifications.service';
 
@@ -50,12 +51,15 @@ export class NotificationsController {
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', new ParseUUIDPipe()) id: string,
   ): Promise<void> {
+    // El soporte no marca como leídos los avisos de la persona.
+    if (isSupportSession(user)) return;
     await this.notifications.markRead(user.tenantId, viewer(user), id);
   }
 
   @Post('read-all')
   @HttpCode(HttpStatus.NO_CONTENT)
   async markAllRead(@CurrentUser() user: AuthenticatedUser): Promise<void> {
+    if (isSupportSession(user)) return;
     await this.notifications.markAllRead(user.tenantId, viewer(user));
   }
 }

@@ -117,6 +117,7 @@ import { EmailWatchCron } from './email-watch.cron';
 import { EmailWatchService } from './email-watch.service';
 import { FeatureExpiryCron } from './feature-expiry.cron';
 import { FeatureExpiryService } from './feature-expiry.service';
+import { ImpersonationExitController } from './impersonation-exit.controller';
 import { ImpersonationService } from './impersonation.service';
 import { PlatformLeadsCoreModule } from './leads/core/platform-leads-core.module';
 import { PlatformLeadSettingsService } from './leads/platform-lead-settings.service';
@@ -282,6 +283,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminEmailLogController,
     AdminEmailHealthController,
     AdminImpersonationAuditController,
+    ImpersonationExitController,
     SupportTicketsAdminController,
     SupportTicketsTenantController,
     PlatformMessagesTenantController,

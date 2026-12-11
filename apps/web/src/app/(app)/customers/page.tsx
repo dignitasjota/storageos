@@ -62,6 +62,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { ApiError } from '@/lib/auth/api';
 import { useHasPermission } from '@/lib/auth/hooks';
+import { panelStorage } from '@/lib/auth/panel-storage';
 import { downloadCsv } from '@/lib/csv';
 import {
   useCustomerViews,
@@ -168,7 +169,7 @@ const COLUMNS_KEY = 'storageos.customers.columns';
 
 function readStorage<T>(key: string, fallback: T): T {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = panelStorage.getItem(key);
     return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback;
@@ -176,7 +177,7 @@ function readStorage<T>(key: string, fallback: T): T {
 }
 function writeStorage(key: string, value: unknown) {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    panelStorage.setItem(key, JSON.stringify(value));
   } catch {
     /* sin almacenamiento */
   }
@@ -251,7 +252,7 @@ export default function CustomersPage() {
     if (local.length === 0) return;
     void Promise.all(
       local.map((v) => saveViewMutation.mutateAsync({ name: v.name, filters: { ...v.filters } })),
-    ).then(() => localStorage.removeItem(VIEWS_KEY));
+    ).then(() => panelStorage.removeItem(VIEWS_KEY));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const unreadByCustomer = useCustomerUnreadSummary().data?.byCustomer ?? {};

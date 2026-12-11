@@ -69,6 +69,7 @@ import { CreateUnitDialog } from '@/components/units/create-unit-dialog';
 import { useDeleteUnitAction } from '@/components/units/use-delete-unit';
 import { ApiError } from '@/lib/auth/api';
 import { useHasFeature, useHasPermission } from '@/lib/auth/hooks';
+import { panelStorage } from '@/lib/auth/panel-storage';
 import { downloadCsv } from '@/lib/csv';
 import { useFacilities, useFloors, useUnitTypes } from '@/lib/facilities/hooks';
 import {
@@ -131,7 +132,7 @@ const COLUMNS_KEY = 'storageos.units.columns';
 
 function readColumns(): ColumnKey[] {
   try {
-    const raw = localStorage.getItem(COLUMNS_KEY);
+    const raw = panelStorage.getItem(COLUMNS_KEY);
     return raw ? (JSON.parse(raw) as ColumnKey[]) : DEFAULT_COLUMNS;
   } catch {
     return DEFAULT_COLUMNS;
@@ -140,7 +141,7 @@ function readColumns(): ColumnKey[] {
 
 function writeColumns(columns: ColumnKey[]) {
   try {
-    localStorage.setItem(COLUMNS_KEY, JSON.stringify(columns));
+    panelStorage.setItem(COLUMNS_KEY, JSON.stringify(columns));
   } catch {
     /* sin almacenamiento */
   }

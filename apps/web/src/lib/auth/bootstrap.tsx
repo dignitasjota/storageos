@@ -1,11 +1,16 @@
 'use client';
 
-import { Loader2, WifiOff } from 'lucide-react';
+import { Eye, Loader2, WifiOff } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import { RefreshUnavailableError, performRefresh } from './api';
-import { claimImpersonation } from './impersonation';
+import {
+  claimImpersonation,
+  leaveImpersonation,
+  pendingSupportWarning,
+  rememberOwnTab,
+} from './impersonation';
 import { useAuthStore } from './store';
 
 import { Button } from '@/components/ui/button';
@@ -50,6 +55,14 @@ export function AuthBootstrap({ children }: { children: ReactNode }) {
   const [offline, setOffline] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  // Pestaña nueva con una sesión de soporte abierta en el navegador: antes de
+  // entrar en la cuenta propia hay que decir que esta no es la de soporte.
+  const [supportElsewhere, setSupportElsewhere] = useState<string | null>(null);
+  const enterOwnAccount = () => {
+    rememberOwnTab();
+    setSupportElsewhere(null);
+    retry();
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -60,9 +73,19 @@ export function AuthBootstrap({ children }: { children: ReactNode }) {
       // `/auth/refresh` en paralelo con la misma cookie.
       // Sesión de soporte abierta desde el panel admin: usa su token tal cual.
       const impersonation = claimImpersonation();
-      if (impersonation) {
-        setAccessToken(impersonation.accessToken);
+      if (impersonation.status === 'active') {
+        setAccessToken(impersonation.session.accessToken);
         setBootstrapping(false);
+        return;
+      }
+      if (impersonation.status === 'ended') {
+        setAccessToken(null);
+        leaveImpersonation();
+        return;
+      }
+      const warning = pendingSupportWarning();
+      if (warning) {
+        setSupportElsewhere(warning);
         return;
       }
       try {
@@ -74,6 +97,7 @@ export function AuthBootstrap({ children }: { children: ReactNode }) {
           router.replace(expiredLoginUrl());
           return;
         }
+        rememberOwnTab();
         setAccessToken(token);
       } catch (err) {
         if (cancelled) return;
@@ -107,6 +131,23 @@ export function AuthBootstrap({ children }: { children: ReactNode }) {
       window.clearInterval(timer);
     };
   }, [offline, retry]);
+
+  if (supportElsewhere) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 px-6 text-center">
+        <Eye className="size-8 text-violet-600" aria-hidden />
+        <p className="font-medium">Esta pestaña no es de la sesión de soporte</p>
+        <p className="max-w-sm text-sm text-muted-foreground">
+          Hay una sesión de soporte abierta en {supportElsewhere}, pero solo vale en su pestaña.
+          Para seguir allí, vuelve a ella. Si continúas aquí entrarás en tu propia cuenta y lo que
+          cambies se cambiará en ella.
+        </p>
+        <Button variant="outline" onClick={enterOwnAccount}>
+          Entrar en mi cuenta
+        </Button>
+      </div>
+    );
+  }
 
   if (offline && !accessToken) {
     return (

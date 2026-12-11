@@ -223,7 +223,8 @@ export const SetBillingExemptSchema = z.object({
 export type SetBillingExemptInput = z.infer<typeof SetBillingExemptSchema>;
 
 export const ImpersonateSchema = z.object({
-  reason: z.string().trim().min(1).max(500),
+  /** Nota interna (no se envía al negocio). */
+  reason: z.string().trim().min(5, 'Escribe el motivo (al menos 5 caracteres)').max(500),
   /** Solo lectura: el panel del tenant se ve pero no se puede cambiar nada. */
   readOnly: z.boolean().default(true),
   /** Entrar como este usuario (activo del tenant); sin él, el propietario. */
