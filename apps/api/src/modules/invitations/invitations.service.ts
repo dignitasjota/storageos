@@ -18,6 +18,7 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
 import { InvitationEmail } from '../email/templates/invitation-email';
 import { PlanLimitsService } from '../plan-limits/plan-limits.service';
+import { SecurityBlocksService } from '../security-events/security-blocks.service';
 import { SecurityEventsService } from '../security-events/security-events.service';
 
 import { InvitationTokensService } from './invitation-tokens.service';
@@ -52,6 +53,7 @@ export class InvitationsService {
     private readonly config: ConfigService<Env, true>,
     private readonly securityEvents: SecurityEventsService,
     private readonly limits: PlanLimitsService,
+    private readonly blocks: SecurityBlocksService,
   ) {}
 
   // ============================ list/create ================================
@@ -391,17 +393,40 @@ export class InvitationsService {
 
   // ============================== public ===================================
 
+  private async assertIpAllowed(meta: RequestMeta): Promise<void> {
+    await this.blocks.assertAllowed({
+      ...meta,
+      error: new NotFoundException('Token invalido o caducado'),
+    });
+  }
+
+  /**
+   * Un enlace viejo de verdad (caducado, usado o reenviado) queda anotado con su
+   * motivo y no cuenta para las alertas; uno inventado, sí. La página puede
+   * pedirlo varias veces: se anota una vez por minuto.
+   */
+  private async recordInvalidToken(
+    token: string,
+    fallbackReason: 'lookup_failed' | 'accept_failed',
+    meta: RequestMeta,
+  ): Promise<void> {
+    const stale = await this.invitationTokens.explain(token);
+    await this.securityEvents.recordOnce(`${meta.ipAddress ?? ''}|${token.slice(0, 80)}`, {
+      eventType: 'invitation_token_invalid',
+      ipAddress: meta.ipAddress ?? null,
+      userAgent: meta.userAgent ?? null,
+      reason: stale?.reason ?? fallbackReason,
+      ...(stale
+        ? { rawMetadata: { tenantId: stale.tenantId, invitationId: stale.invitationId } }
+        : {}),
+    });
+  }
+
   async findByToken(token: string, meta: RequestMeta = {}): Promise<PublicInvitationDto> {
+    await this.assertIpAllowed(meta);
     const record = await this.invitationTokens.lookup(token);
     if (!record) {
-      // Era la ultima traza de seguridad sin registrar: los bots que
-      // prueban tokens de invitacion quedan ahora en security_events.
-      await this.securityEvents.record({
-        eventType: 'invitation_token_invalid',
-        ipAddress: meta.ipAddress ?? null,
-        userAgent: meta.userAgent ?? null,
-        reason: 'lookup_failed',
-      });
+      await this.recordInvalidToken(token, 'lookup_failed', meta);
       throw new NotFoundException('Token invalido o caducado');
     }
     const tenant = await this.admin.tenant.findUniqueOrThrow({ where: { id: record.tenantId } });
@@ -422,16 +447,17 @@ export class InvitationsService {
     input: AcceptInvitationInput,
     meta: RequestMeta,
   ): Promise<AuthFlowResult<AuthSuccessResponse>> {
+    await this.assertIpAllowed(meta);
     const record = await this.invitationTokens.lookup(token);
     if (!record) {
-      await this.securityEvents.record({
-        eventType: 'invitation_token_invalid',
-        ipAddress: meta.ipAddress ?? null,
-        userAgent: meta.userAgent ?? null,
-        reason: 'accept_failed',
-      });
+      await this.recordInvalidToken(token, 'accept_failed', meta);
       throw new NotFoundException('Token invalido o caducado');
     }
+    await this.blocks.assertAllowed({
+      email: record.email,
+      ...meta,
+      error: new NotFoundException('Token invalido o caducado'),
+    });
 
     // Rol a medida (si sigue existiendo) y locales (los que sigan sin borrar).
     const customRole = record.tenantRoleId

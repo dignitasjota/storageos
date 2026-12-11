@@ -40,3 +40,5 @@ export * from './platform-news';
 export * from './email-health';
 export * from './this-month';
 export * from './platform-cash';
+export * from './security-labels';
+export * from './security-day-range';

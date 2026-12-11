@@ -2,6 +2,8 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
+import { adminTwoFactorDeadline } from './admin-two-factor-policy';
+
 import type {
   PlatformSecuritySettingsDto,
   UpdatePlatformSecuritySettingsInput,
@@ -13,27 +15,48 @@ export class PlatformSecurityService {
   constructor(private readonly admin: PrismaAdminService) {}
 
   async get(): Promise<PlatformSecuritySettingsDto> {
-    const [row, adminsWithoutTwoFactor] = await Promise.all([
+    const [row, without] = await Promise.all([
       this.admin.platformSecuritySettings.findFirst(),
-      this.admin.superAdmin.count({ where: { isActive: true, twoFactorEnabled: false } }),
+      this.admin.superAdmin.findMany({
+        // Un comercial exento no está obligado: no cuenta como pendiente.
+        where: {
+          isActive: true,
+          twoFactorEnabled: false,
+          NOT: { role: 'sales', salesTwoFactorExempt: true },
+        },
+        select: { id: true, fullName: true, email: true },
+        orderBy: { fullName: 'asc' },
+      }),
     ]);
+    const since = row?.requireAdminTwoFactor ? row.adminTwoFactorRequiredSince : null;
     return {
       requireAdminTwoFactor: row?.requireAdminTwoFactor ?? false,
       adminTwoFactorGraceDays: row?.adminTwoFactorGraceDays ?? 7,
       adminTwoFactorRequiredSince: row?.adminTwoFactorRequiredSince?.toISOString() ?? null,
       alertCooldownMinutes: row?.alertCooldownMinutes ?? 60,
-      adminsWithoutTwoFactor,
+      adminsWithoutTwoFactor: without.length,
+      adminsWithoutTwoFactorList: without,
+      adminTwoFactorDeadline:
+        since && row ? (adminTwoFactorDeadline(row, since)?.toISOString() ?? null) : null,
     };
   }
 
-  /** Quien la activa debe tenerla: si no, se dejaría fuera a sí mismo. */
+  /**
+   * Cambiar la obligación (activarla o quitarla) o su plazo exige tener la
+   * verificación en dos pasos: quien la activa sin tenerla se dejaría fuera, y
+   * quien aún está en plazo no debe poder quitársela de encima.
+   */
   async update(
     actorId: string,
     input: UpdatePlatformSecuritySettingsInput,
   ): Promise<PlatformSecuritySettingsDto> {
     const row = await this.admin.platformSecuritySettings.findFirst();
-    const turningOn = input.requireAdminTwoFactor && !row?.requireAdminTwoFactor;
-    if (turningOn) {
+    const wasRequired = row?.requireAdminTwoFactor ?? false;
+    const required = input.requireAdminTwoFactor ?? wasRequired;
+    const graceDays = input.adminTwoFactorGraceDays ?? row?.adminTwoFactorGraceDays ?? 7;
+    const changesPolicy =
+      required !== wasRequired || (wasRequired && graceDays !== row?.adminTwoFactorGraceDays);
+    if (changesPolicy) {
       const actor = await this.admin.superAdmin.findUniqueOrThrow({
         where: { id: actorId },
         select: { twoFactorEnabled: true },
@@ -46,14 +69,14 @@ export class PlatformSecurityService {
       }
     }
     const data = {
-      requireAdminTwoFactor: input.requireAdminTwoFactor,
-      adminTwoFactorGraceDays: input.adminTwoFactorGraceDays,
+      requireAdminTwoFactor: required,
+      adminTwoFactorGraceDays: graceDays,
       ...(input.alertCooldownMinutes !== undefined
         ? { alertCooldownMinutes: input.alertCooldownMinutes }
         : {}),
-      adminTwoFactorRequiredSince: !input.requireAdminTwoFactor
+      adminTwoFactorRequiredSince: !required
         ? null
-        : turningOn
+        : !wasRequired
           ? new Date()
           : (row?.adminTwoFactorRequiredSince ?? new Date()),
     };

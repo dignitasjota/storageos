@@ -198,6 +198,15 @@ class PortalEmailChangeDto extends createZodDto(PortalEmailChangeSchema) {}
 class PortalPreferencesBodyDto extends createZodDto(PortalPreferencesSchema) {}
 class PortalEmailChangeConfirmDto extends createZodDto(PortalEmailChangeConfirmSchema) {}
 
+/** IP y navegador de quien llama, para los bloqueos y los eventos de seguridad. */
+function requestMeta(req: Request): { ipAddress?: string; userAgent?: string } {
+  const userAgent = req.headers['user-agent'];
+  return {
+    ...(req.ip ? { ipAddress: req.ip } : {}),
+    ...(userAgent ? { userAgent } : {}),
+  };
+}
+
 @Controller('portal')
 export class PortalController {
   private readonly logger = new Logger(PortalController.name);
@@ -244,16 +253,22 @@ export class PortalController {
   @ThrottleRegister()
   @Post('login/request')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async requestLink(@Body() input: PortalRequestMagicLinkDto): Promise<void> {
-    respondThenRun(this.logger, 'portal-magic-link', () => this.portal.requestMagicLink(input));
+  async requestLink(@Body() input: PortalRequestMagicLinkDto, @Req() req: Request): Promise<void> {
+    const meta = requestMeta(req);
+    respondThenRun(this.logger, 'portal-magic-link', () =>
+      this.portal.requestMagicLink(input, meta),
+    );
   }
 
   @Public()
   @ThrottleLogin()
   @Post('login/consume')
   @HttpCode(HttpStatus.OK)
-  async consume(@Body() input: PortalConsumeMagicLinkDto): Promise<PortalSessionDto> {
-    return this.portal.consumeMagicLink(input.token, input.installedApp ?? false);
+  async consume(
+    @Body() input: PortalConsumeMagicLinkDto,
+    @Req() req: Request,
+  ): Promise<PortalSessionDto> {
+    return this.portal.consumeMagicLink(input.token, input.installedApp ?? false, requestMeta(req));
   }
 
   /** Login por email + contraseña (opt-in; el inquilino la fija desde el portal). */
@@ -261,8 +276,11 @@ export class PortalController {
   @ThrottleLogin()
   @Post('login/password')
   @HttpCode(HttpStatus.OK)
-  async loginPassword(@Body() input: PortalLoginPasswordDto): Promise<PortalSessionDto> {
-    return this.portal.loginWithPassword(input);
+  async loginPassword(
+    @Body() input: PortalLoginPasswordDto,
+    @Req() req: Request,
+  ): Promise<PortalSessionDto> {
+    return this.portal.loginWithPassword(input, requestMeta(req));
   }
 
   /** El inquilino fija/cambia su contraseña de portal (requiere sesión activa). */
@@ -349,9 +367,13 @@ export class PortalController {
   @ThrottleRegister()
   @Post('login/forgot')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async forgotPassword(@Body() input: PortalRequestMagicLinkDto): Promise<void> {
+  async forgotPassword(
+    @Body() input: PortalRequestMagicLinkDto,
+    @Req() req: Request,
+  ): Promise<void> {
+    const meta = requestMeta(req);
     respondThenRun(this.logger, 'portal-password-forgot', () =>
-      this.portal.requestPasswordReset(input),
+      this.portal.requestPasswordReset(input, meta),
     );
   }
 
@@ -360,8 +382,16 @@ export class PortalController {
   @ThrottleLogin()
   @Post('login/reset')
   @HttpCode(HttpStatus.OK)
-  async resetPassword(@Body() input: PortalResetPasswordDto): Promise<PortalSessionDto> {
-    return this.portal.resetPassword(input.token, input.password, input.installedApp ?? false);
+  async resetPassword(
+    @Body() input: PortalResetPasswordDto,
+    @Req() req: Request,
+  ): Promise<PortalSessionDto> {
+    return this.portal.resetPassword(
+      input.token,
+      input.password,
+      input.installedApp ?? false,
+      requestMeta(req),
+    );
   }
 
   /** Avisos que el negocio le ha enviado por correo. */

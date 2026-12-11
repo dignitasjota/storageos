@@ -16,6 +16,8 @@ import type { PaymentMethodsService } from '../../payments/payment-methods.servi
 import type { PaymentsService } from '../../payments/payments.service';
 import type { ProductSalesService } from '../../products/product-sales.service';
 import type { ProductsService } from '../../products/products.service';
+import type { SecurityBlocksService } from '../../security-events/security-blocks.service';
+import type { SecurityEventsService } from '../../security-events/security-events.service';
 import type { ConfigService } from '@nestjs/config';
 import type { Queue } from 'bullmq';
 
@@ -127,6 +129,11 @@ function buildService(opts: { portalSecret?: string | undefined } = {}) {
     { client: Promise.resolve(redis) } as unknown as Queue,
     {} as GeneralTermsService,
     {} as InvoicePdfService,
+    { record: jest.fn() } as unknown as SecurityEventsService,
+    {
+      isBlocked: jest.fn().mockResolvedValue(false),
+      assertAllowed: jest.fn().mockResolvedValue(undefined),
+    } as unknown as SecurityBlocksService,
   );
   return { service, redis, admin, audit, emailSend, jwt };
 }

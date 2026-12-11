@@ -39,6 +39,7 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.security_alerts.scan': { label: 'Escaneo de alertas lanzado' },
     'admin.security_block.created': { label: 'Bloqueo creado', tone: 'destructive' },
     'admin.security_block.removed': { label: 'Bloqueo quitado' },
+    'admin.security_block.expired': { label: 'Bloqueo caducado', tone: 'outline' },
     'admin.super_admin.session_closed': { label: 'Sesión cerrada', tone: 'outline' },
     'admin.super_admin.sessions_closed': { label: 'Sesiones cerradas', tone: 'destructive' },
     'admin.tenant.impersonate': { label: 'Impersonación', tone: 'destructive' },

@@ -46,7 +46,13 @@ describe('Fase 9A: super admin 2FA + refresh cookie (e2e)', () => {
     return { accessToken: login.body.accessToken as string, refreshCookie: cookie };
   }
 
-  async function enableTwoFactor(accessToken: string): Promise<{
+  async function enableTwoFactor({
+    accessToken,
+    refreshCookie,
+  }: {
+    accessToken: string;
+    refreshCookie: string;
+  }): Promise<{
     secret: string;
     recoveryCodes: string[];
   }> {
@@ -63,6 +69,8 @@ describe('Fase 9A: super admin 2FA + refresh cookie (e2e)', () => {
     const verify = await request(app.getHttpServer())
       .post('/admin/auth/2fa/verify')
       .set('Authorization', `Bearer ${accessToken}`)
+      // Con la cookie, como el navegador: activar la 2FA cierra las DEMÁS.
+      .set('Cookie', refreshCookie)
       .send({ code: generateTotpCode(secret) });
     expect(verify.status).toBe(200);
     const recoveryCodes = verify.body.recoveryCodes as string[];
@@ -133,7 +141,7 @@ describe('Fase 9A: super admin 2FA + refresh cookie (e2e)', () => {
     it('flujo completo: setup -> verify -> status -> login requiere 2FA -> challenge OK', async () => {
       const admin = await seedSuperAdmin('2fa-full');
       const session = await loginNoTwoFactor(admin);
-      const { secret } = await enableTwoFactor(session.accessToken);
+      const { secret } = await enableTwoFactor(session);
 
       const status = await request(app.getHttpServer())
         .get('/admin/auth/2fa/status')
@@ -172,7 +180,7 @@ describe('Fase 9A: super admin 2FA + refresh cookie (e2e)', () => {
     it('challenge con codigo TOTP invalido -> 403, pendingToken sigue siendo reutilizable', async () => {
       const admin = await seedSuperAdmin('2fa-bad-code');
       const session = await loginNoTwoFactor(admin);
-      const { secret } = await enableTwoFactor(session.accessToken);
+      const { secret } = await enableTwoFactor(session);
 
       const login = await request(app.getHttpServer())
         .post('/admin/auth/login')
@@ -204,7 +212,7 @@ describe('Fase 9A: super admin 2FA + refresh cookie (e2e)', () => {
     it('un recovery code funciona una vez y luego es rechazado', async () => {
       const admin = await seedSuperAdmin('2fa-recovery');
       const session = await loginNoTwoFactor(admin);
-      const { recoveryCodes } = await enableTwoFactor(session.accessToken);
+      const { recoveryCodes } = await enableTwoFactor(session);
       const code = recoveryCodes[0]!;
 
       // Login + challenge usando recovery code.
@@ -282,7 +290,7 @@ describe('Fase 9A: super admin 2FA + refresh cookie (e2e)', () => {
     it('tras disable login vuelve a ser directo y las sesiones previas se revocan', async () => {
       const admin = await seedSuperAdmin('2fa-disable');
       const session = await loginNoTwoFactor(admin);
-      await enableTwoFactor(session.accessToken);
+      await enableTwoFactor(session);
       // session.accessToken sigue valido (es JWT), pero su refresh sigue activo.
 
       const disable = await request(app.getHttpServer())
@@ -309,7 +317,7 @@ describe('Fase 9A: super admin 2FA + refresh cookie (e2e)', () => {
     it('disable con password incorrecto -> 403', async () => {
       const admin = await seedSuperAdmin('2fa-disable-bad');
       const session = await loginNoTwoFactor(admin);
-      await enableTwoFactor(session.accessToken);
+      await enableTwoFactor(session);
 
       const res = await request(app.getHttpServer())
         .post('/admin/auth/2fa/disable')
@@ -328,12 +336,13 @@ describe('Fase 9A: super admin 2FA + refresh cookie (e2e)', () => {
     it('genera 10 nuevos codigos y los anteriores dejan de funcionar', async () => {
       const admin = await seedSuperAdmin('2fa-regen');
       const session = await loginNoTwoFactor(admin);
-      const { recoveryCodes: original } = await enableTwoFactor(session.accessToken);
+      const { recoveryCodes: original } = await enableTwoFactor(session);
       const oldCode = original[0]!;
 
       const regen = await request(app.getHttpServer())
         .post('/admin/auth/2fa/recovery-codes/regenerate')
-        .set('Authorization', `Bearer ${session.accessToken}`);
+        .set('Authorization', `Bearer ${session.accessToken}`)
+        .send({ password: admin.password });
       expect(regen.status).toBe(200);
       const fresh = regen.body.recoveryCodes as string[];
       expect(fresh).toHaveLength(10);

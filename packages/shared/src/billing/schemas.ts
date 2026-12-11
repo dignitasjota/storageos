@@ -810,7 +810,7 @@ export type UpdateDataSubjectRequestInput = z.infer<typeof UpdateDataSubjectRequ
 
 export const PortalRequestMagicLinkSchema = z.object({
   tenantSlug: z.string().trim().toLowerCase().min(3).max(63),
-  email: z.string().trim().toLowerCase().email(),
+  email: z.string().trim().toLowerCase().email().max(320),
 });
 export type PortalRequestMagicLinkInput = z.infer<typeof PortalRequestMagicLinkSchema>;
 
@@ -833,7 +833,7 @@ export type PortalConsumeMagicLinkInput = z.infer<typeof PortalConsumeMagicLinkS
  */
 export const PortalLoginPasswordSchema = z.object({
   tenantSlug: z.string().trim().toLowerCase().min(3).max(63),
-  email: z.string().trim().toLowerCase().email(),
+  email: z.string().trim().toLowerCase().email().max(320),
   password: z.string().min(1).max(200),
   installedApp,
 });

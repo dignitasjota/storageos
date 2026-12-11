@@ -38,7 +38,7 @@ export class SecurityBlocksController {
   }
 
   @RequireSuperadmin()
-  @AdminAudit('admin.security_block.created')
+  @AdminAudit('admin.security_block.created', undefined, { values: true })
   @Post()
   @HttpCode(HttpStatus.NO_CONTENT)
   async create(
@@ -50,10 +50,12 @@ export class SecurityBlocksController {
   }
 
   @RequireSuperadmin()
-  @AdminAudit('admin.security_block.removed')
+  // Se devuelve lo quitado para que el registro diga qué era (la respuesta 204
+  // sale vacía igualmente).
+  @AdminAudit('admin.security_block.removed', undefined, { result: true })
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async remove(@Param('id', new ParseUUIDPipe()) id: string): Promise<void> {
-    await this.blocks.remove(id);
+  remove(@Param('id', new ParseUUIDPipe()) id: string): Promise<SecurityBlockDto> {
+    return this.blocks.remove(id);
   }
 }

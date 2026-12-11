@@ -224,6 +224,7 @@ import type {
   SuperAdminSetup2faResponse,
   SuperAdminTwoFactorChallengeInput,
   SuperAdminTwoFactorDisableInput,
+  SuperAdminTwoFactorRegenerateInput,
   SuperAdminTwoFactorStatusResponse,
   SuperAdminTwoFactorVerifyInput,
   SupportTicketDto,
@@ -395,10 +396,10 @@ export function useAdmin2faDisable() {
 export function useAdmin2faRegenerateRecoveryCodes() {
   const qc = useQueryClient();
   return useMutation({
-    // El backend no pide body en este endpoint.
-    mutationFn: () =>
+    mutationFn: (input: SuperAdminTwoFactorRegenerateInput) =>
       adminApiFetch<SuperAdminRecoveryCodesResponse>('/admin/auth/2fa/recovery-codes/regenerate', {
         method: 'POST',
+        json: input,
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: admin2faStatusKey });
@@ -1260,7 +1261,12 @@ export interface SecurityEventStatsResponse {
   }>;
   topIps: Array<{ ip: string; count: number; exceedsThreshold: boolean }>;
   timeseries: Array<{ bucket: string; count: number }>;
-  activeAlerts: Array<{ kind: 'email' | 'ip'; identifier: string; count: number }>;
+  activeAlerts: Array<{
+    kind: 'email' | 'ip' | 'reuse' | 'recovered';
+    identifier: string;
+    count: number;
+    blocked: boolean;
+  }>;
 }
 
 export const adminSecurityStatsKey = (window: '24h' | '7d' | '30d') =>
@@ -2091,6 +2097,16 @@ export function useCloseAdminSession() {
   return useMutation({
     mutationFn: (id: string) =>
       adminApiFetch<void>(`/admin/auth/sessions/${id}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'own-sessions'] }),
+  });
+}
+
+/** Cierra todas las sesiones propias menos la de este navegador. */
+export function useRevokeOtherAdminSessions() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      adminApiFetch<{ revoked: number }>('/admin/auth/sessions/revoke-others', { method: 'POST' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'own-sessions'] }),
   });
 }

@@ -205,6 +205,8 @@ describe('Fase 12A.3: super admin audit logs (e2e)', () => {
       const verify = await request(app.getHttpServer())
         .post('/admin/auth/2fa/verify')
         .set('Authorization', `Bearer ${token}`)
+        // Con la cookie, como el navegador: activar la 2FA cierra las DEMÁS.
+        .set('Cookie', (login.headers['set-cookie'] as unknown as string[])[0]!)
         .send({ code: generateTotpCode(secret) });
       expect(verify.status).toBe(200);
 

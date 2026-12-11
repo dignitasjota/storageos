@@ -30,7 +30,7 @@ export class PlatformSecurityController {
   }
 
   @RequireSuperadmin()
-  @AdminAudit('admin.security_settings.updated')
+  @AdminAudit('admin.security_settings.updated', undefined, { values: true })
   @Put()
   update(
     @CurrentSuperAdmin() actor: AuthenticatedSuperAdmin,

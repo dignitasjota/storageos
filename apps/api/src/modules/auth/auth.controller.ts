@@ -148,9 +148,13 @@ export class AuthController {
   @ThrottleRegister()
   @Post('resend-verification')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async resendVerification(@Body() input: ResendVerificationDto): Promise<void> {
+  async resendVerification(
+    @Body() input: ResendVerificationDto,
+    @Req() req: Request,
+  ): Promise<void> {
+    const meta = this.extractMeta(req);
     respondThenRun(this.logger, 'resend-verification', () =>
-      this.authService.resendVerification(input),
+      this.authService.resendVerification(input, meta),
     );
   }
 
@@ -158,8 +162,11 @@ export class AuthController {
   @ThrottleRegister()
   @Post('forgot-tenant')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async forgotTenant(@Body() input: ForgotTenantDto): Promise<void> {
-    respondThenRun(this.logger, 'forgot-tenant', () => this.authService.sendTenantReminder(input));
+  async forgotTenant(@Body() input: ForgotTenantDto, @Req() req: Request): Promise<void> {
+    const meta = this.extractMeta(req);
+    respondThenRun(this.logger, 'forgot-tenant', () =>
+      this.authService.sendTenantReminder(input, meta),
+    );
   }
 
   @Public()
