@@ -3016,9 +3016,18 @@ export class AdminTenantsService {
         where: { tenantId, revokedAt: null },
         data: { revokedAt: now },
       });
+      // La dirección puede llevar un token o un dominio personal.
       await tx.webhook.updateMany({
         where: { tenantId },
-        data: { isActive: false, revokedAt: now, secret: '' },
+        data: {
+          isActive: false,
+          revokedAt: now,
+          name: ANON,
+          url: '',
+          secret: '',
+          previousSecret: null,
+          previousSecretExpiresAt: null,
+        },
       });
       // Propietarios: se conservan nombre y NIF (emiten facturas que hay que
       // guardar) sin su contacto ni su cuenta.

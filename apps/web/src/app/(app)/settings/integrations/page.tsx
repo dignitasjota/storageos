@@ -424,7 +424,7 @@ function WebhooksSection() {
     const ok = await ask({
       title: '¿Renovar el secreto?',
       description:
-        'El secreto actual deja de valer al momento: tendrás que poner el nuevo en tu sistema para que siga comprobando la firma.',
+        'Desde ahora los avisos se firman con el secreto nuevo: ponlo en tu sistema. Durante 24 horas llevan además la firma con el anterior en la cabecera X-Storageos-Signature-Previous.',
       confirmLabel: 'Renovar',
       destructive: true,
     });
@@ -444,7 +444,8 @@ function WebhooksSection() {
           <CardDescription>
             Avisamos a tu dirección cada vez que pasa algo (una factura cobrada, un contrato
             firmado…), con una firma HMAC SHA-256 para que compruebes que somos nosotros. Si tu
-            servidor no responde, se reintenta dos veces más: al minuto y dos minutos después.
+            servidor no responde, se reintenta cuatro veces más durante unos 15 minutos. Los envíos
+            se guardan un tiempo limitado.
           </CardDescription>
         </div>
         <Button onClick={() => setCreating(true)}>Nuevo webhook</Button>

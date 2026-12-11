@@ -87,6 +87,7 @@ export default function WebhookDetailPage() {
   const retry = useRetryWebhookDelivery(webhookId);
 
   const items = data?.pages.flatMap((p) => p.items) ?? [];
+  const retentionDays = data?.pages[0]?.retentionDays;
 
   const onRetry = async (deliveryId: string) => {
     try {
@@ -172,6 +173,7 @@ export default function WebhookDetailPage() {
           <CardTitle>Envíos</CardTitle>
           <CardDescription>
             Los más recientes primero. Los que han fallado se pueden reintentar desde su detalle.
+            {retentionDays ? ` Se guardan ${retentionDays} días y después se borran.` : ''}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

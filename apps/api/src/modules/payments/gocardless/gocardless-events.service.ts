@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@storageos/database';
 
+import { EVENT_PROCESSING_MS } from '../../../common/webhook-dedup';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
 
 const RETENTION_DAYS = 30;
@@ -13,7 +14,9 @@ const RETENTION_DAYS = 30;
  * evento, y puede entregar desordenado: sin dedup, un `confirmed` repetido
  * sumaba dos veces al `amountPaid`. `markProcessed` inserta el `event.id` ANTES
  * de procesar; la PK convierte el duplicado en P2002 → `false` (descartar).
- * `release` borra la fila si el procesamiento falla, para que el reintento entre.
+ * `release` borra la fila si el procesamiento falla, para que el reintento entre,
+ * y `markCompleted` la da por hecha; una fila sin terminar (proceso apagado a
+ * medias) deja pasar el reintento pasado un rato.
  *
  * Tabla global (sin tenant, sin RLS): se accede via `PrismaAdminService`.
  */
@@ -30,10 +33,41 @@ export class GoCardlessEventsService {
       return true;
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-        return false;
+        return this.retake(eventId);
       }
       throw err;
     }
+  }
+
+  /** Un repetido: ¿ya está hecho, se está haciendo o se quedó a medias? */
+  private async retake(eventId: string): Promise<boolean> {
+    const staleBefore = new Date(Date.now() - EVENT_PROCESSING_MS);
+    const { count } = await this.admin.processedGoCardlessEvent.updateMany({
+      where: { id: eventId, completedAt: null, receivedAt: { lt: staleBefore } },
+      data: { receivedAt: new Date() },
+    });
+    if (count > 0) {
+      this.logger.warn(`Evento GoCardless ${eventId} se quedó a medias: se procesa otra vez`);
+      return true;
+    }
+    const row = await this.admin.processedGoCardlessEvent.findUnique({
+      where: { id: eventId },
+      select: { completedAt: true },
+    });
+    if (row && !row.completedAt) {
+      throw new ConflictException({
+        code: 'event_in_progress',
+        message: 'Este aviso se está procesando.',
+      });
+    }
+    return false;
+  }
+
+  async markCompleted(eventId: string): Promise<void> {
+    await this.admin.processedGoCardlessEvent.updateMany({
+      where: { id: eventId },
+      data: { completedAt: new Date() },
+    });
   }
 
   /** Libera el evento tras un fallo para que el reintento no se descarte. */

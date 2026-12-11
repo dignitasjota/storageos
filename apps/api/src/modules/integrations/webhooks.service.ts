@@ -1,7 +1,13 @@
 import { createHmac, randomBytes } from 'node:crypto';
 
 import { InjectQueue } from '@nestjs/bullmq';
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { Queue } from 'bullmq';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
@@ -13,6 +19,13 @@ import { PrismaService } from '../database/prisma.service';
 import { JOB_WEBHOOK_DELIVER, QUEUE_WEBHOOKS } from '../queues/queues.module';
 
 import { sampleWebhookData } from './webhook-events';
+import {
+  MAX_WEBHOOKS_PER_TENANT,
+  PREVIOUS_SECRET_GRACE_MS,
+  STUCK_AFTER_MS,
+  STUCK_EXPIRES_AFTER_MS,
+  WEBHOOK_JOB_OPTIONS,
+} from './webhook-limits';
 
 import type { RequestMeta } from '../auth/auth.service';
 import type { Prisma, Webhook, WebhookDelivery } from '@storageos/database';
@@ -33,6 +46,11 @@ interface DeliverJobData {
 }
 
 const SECRET_PREFIX = 'whsec_';
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CLEANUP_BATCH = 5_000;
+const JOB_PAGE = 1_000;
+/** Tope de envíos atascados que se tratan en cada repaso. */
+const STUCK_PER_RUN = 2_000;
 
 function generateSecret(): string {
   return `${SECRET_PREFIX}${randomBytes(32).toString('base64url')}`;
@@ -52,6 +70,11 @@ export function buildWebhookSignature(args: {
   const body = JSON.stringify(args.payload);
   const v1 = createHmac('sha256', args.secret).update(`${timestamp}.${body}`).digest('hex');
   return { header: `t=${timestamp},v1=${v1}`, timestamp, body, v1 };
+}
+
+/** Un envío cuyo contenido se borró (la persona pidió el borrado de sus datos). */
+export function isErasedPayload(payload: unknown): boolean {
+  return !!payload && typeof payload === 'object' && Object.keys(payload).length === 0;
 }
 
 @Injectable()
@@ -85,6 +108,17 @@ export class WebhooksService {
     meta: RequestMeta;
   }): Promise<WebhookWithSecretDto> {
     assertWebhookUrlAllowed(args.input.url);
+    assertHttps(args.input.url);
+    const active = await this.prisma.withTenant(
+      (tx) => tx.webhook.count({ where: { isActive: true, revokedAt: null } }),
+      args.tenantId,
+    );
+    if (active >= MAX_WEBHOOKS_PER_TENANT) {
+      throw new BadRequestException({
+        code: 'webhook_limit_reached',
+        message: `Puedes tener como mucho ${MAX_WEBHOOKS_PER_TENANT} webhooks activos. Revoca alguno que no uses.`,
+      });
+    }
     const secret = generateSecret();
     const encryptedSecret = this.crypto.encryptString(secret, args.tenantId);
     const data: Prisma.WebhookUncheckedCreateInput = {
@@ -120,6 +154,8 @@ export class WebhooksService {
     if (args.input.name !== undefined) data.name = args.input.name;
     if (args.input.url !== undefined) {
       assertWebhookUrlAllowed(args.input.url);
+      // Una dirección `http://` antigua se puede seguir guardando tal cual.
+      if (args.input.url !== current.url) assertHttps(args.input.url);
       data.url = args.input.url;
     }
     if (args.input.events !== undefined) data.events = args.input.events;
@@ -161,14 +197,18 @@ export class WebhooksService {
     id: string;
     meta: RequestMeta;
   }): Promise<WebhookWithSecretDto> {
-    await this.findOrThrow(args.tenantId, args.id);
+    const current = await this.findOrThrow(args.tenantId, args.id);
     const secret = generateSecret();
     const encryptedSecret = this.crypto.encryptString(secret, args.tenantId);
     const updated = await this.prisma.withTenant(
       (tx) =>
         tx.webhook.update({
           where: { id: args.id },
-          data: { secret: encryptedSecret },
+          data: {
+            secret: encryptedSecret,
+            previousSecret: current.secret,
+            previousSecretExpiresAt: new Date(Date.now() + PREVIOUS_SECRET_GRACE_MS),
+          },
         }),
       args.tenantId,
     );
@@ -196,6 +236,12 @@ export class WebhooksService {
     } = {},
   ): Promise<{ items: WebhookDeliveryDto[]; nextCursor: string | null }> {
     await this.findOrThrow(tenantId, webhookId);
+    if (args.cursor && !UUID_REGEX.test(args.cursor)) {
+      throw new BadRequestException({
+        code: 'invalid_cursor',
+        message: 'La página pedida no es válida. Vuelve a cargar la lista.',
+      });
+    }
     const limit = Math.min(Math.max(args.limit ?? 50, 1), 200);
     const where: Prisma.WebhookDeliveryWhereInput = { webhookId };
     if (args.status) where.status = args.status;
@@ -222,7 +268,7 @@ export class WebhooksService {
       (tx) =>
         tx.webhookDelivery.findMany({
           where,
-          orderBy: [{ createdAt: 'desc' }],
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: limit + 1,
           ...(args.cursor ? { cursor: { id: args.cursor }, skip: 1 } : {}),
         }),
@@ -238,9 +284,9 @@ export class WebhooksService {
   }
 
   /**
-   * Reintento manual de un delivery que quedo en `failed` (3 intentos
+   * Reintento manual de un delivery que quedo en `failed` (intentos
    * agotados). Resetea contador, vuelve a pending y encola un nuevo job
-   * BullMQ con la misma politica de retry (3 intentos exponenciales).
+   * BullMQ con la misma politica de retry.
    *
    * Solo es valido para deliveries `failed`: si esta `pending` ya hay un
    * job en cola y reintentar lo duplicaria; si esta `success` no hay nada
@@ -272,6 +318,12 @@ export class WebhooksService {
         message: 'El webhook está desactivado: actívalo antes de reintentar.',
       });
     }
+    if (isErasedPayload(delivery.payload)) {
+      throw new BadRequestException({
+        code: 'delivery_data_erased',
+        message: 'Este envío ya no se puede repetir: sus datos se borraron.',
+      });
+    }
     // Reserva atómica: solo pasa de `failed` a `pending` una vez (dos clics o
     // dos pestañas no encolan el envío dos veces).
     const { count } = await this.prisma.withTenant(
@@ -295,14 +347,20 @@ export class WebhooksService {
         message: 'Solo se pueden reintentar los envíos que han fallado.',
       });
     }
-    await this.queue.add(
-      JOB_WEBHOOK_DELIVER,
-      { deliveryId: args.deliveryId, tenantId: args.tenantId } satisfies DeliverJobData,
-      {
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 60_000 },
-      },
-    );
+    try {
+      await this.addJob(args.deliveryId, args.tenantId);
+    } catch (err) {
+      this.logger.error(`Reintento sin encolar ${args.deliveryId}: ${(err as Error).message}`);
+      // Vuelve a «fallido» para que se pueda pedir otra vez.
+      await this.admin.webhookDelivery.updateMany({
+        where: { id: args.deliveryId, status: 'pending' },
+        data: { status: 'failed', errorMessage: 'No se pudo poner en cola el reintento.' },
+      });
+      throw new ServiceUnavailableException({
+        code: 'queue_unavailable',
+        message: 'No se ha podido poner en cola. Inténtalo en unos minutos.',
+      });
+    }
     return { queued: true };
   }
 
@@ -325,6 +383,8 @@ export class WebhooksService {
       const hooks = await this.admin.webhook.findMany({
         where: {
           tenantId,
+          // Un negocio dado de baja ya no avisa a nadie.
+          tenant: { deletedAt: null, status: { not: 'cancelled' } },
           isActive: true,
           revokedAt: null,
           events: { has: eventType },
@@ -333,7 +393,14 @@ export class WebhooksService {
       });
       if (hooks.length === 0) return;
       for (const hook of hooks) {
-        await this.enqueueDelivery(hook, eventType, { ...payload, type: eventType });
+        // Cada webhook por separado: que uno falle no deja sin aviso a los demás.
+        try {
+          await this.enqueueDelivery(hook, eventType, { ...payload, type: eventType });
+        } catch (err) {
+          this.logger.error(
+            `dispatch webhook fallo webhook=${hook.id} event=${eventType}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
       }
     } catch (err) {
       this.logger.error(
@@ -406,29 +473,101 @@ export class WebhooksService {
         scheduledFor: new Date(),
       },
     });
+    try {
+      await this.addJob(delivery.id, hook.tenantId);
+    } catch (err) {
+      // La fila queda `pending` y el repaso de envíos atascados la recoge.
+      this.logger.error(`Envío sin encolar ${delivery.id}: ${(err as Error).message}`);
+    }
+    return delivery.id;
+  }
+
+  private async addJob(deliveryId: string, tenantId: string): Promise<void> {
     await this.queue.add(
       JOB_WEBHOOK_DELIVER,
-      { deliveryId: delivery.id, tenantId: hook.tenantId } satisfies DeliverJobData,
-      {
-        // 3 intentos en total: al minuto y dos minutos después. Tras el
-        // tercero el envío queda `failed` y solo se reintenta a mano.
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 60_000 },
-      },
+      { deliveryId, tenantId } satisfies DeliverJobData,
+      WEBHOOK_JOB_OPTIONS,
     );
-    return delivery.id;
+  }
+
+  /**
+   * Envíos que siguen `pending` tras una hora sin ningún trabajo vivo en la
+   * cola (Redis caído al encolar, trabajo descartado…). Los de las últimas 24 h
+   * se vuelven a encolar; los más antiguos quedan fallidos, y el negocio puede
+   * reintentarlos a mano.
+   */
+  async requeueStuck(now = new Date()): Promise<{ requeued: number; expired: number }> {
+    const stuckBefore = new Date(now.getTime() - STUCK_AFTER_MS);
+    // Primero las filas y después la cola: un trabajo que acaba entre medias ya
+    // no deja su fila pendiente.
+    const rows = await this.admin.webhookDelivery.findMany({
+      where: {
+        status: 'pending',
+        createdAt: { lt: stuckBefore },
+        scheduledFor: { lt: stuckBefore },
+      },
+      select: { id: true, tenantId: true, scheduledFor: true },
+      orderBy: { scheduledFor: 'asc' },
+    });
+    if (rows.length === 0) return { requeued: 0, expired: 0 };
+    const alive = await this.liveDeliveryIds();
+    const stuck = rows.filter((r) => !alive.has(r.id)).slice(0, STUCK_PER_RUN);
+
+    const expiredBefore = now.getTime() - STUCK_EXPIRES_AFTER_MS;
+    const old = stuck.filter((r) => r.scheduledFor.getTime() < expiredBefore);
+    const { count: expired } = await this.admin.webhookDelivery.updateMany({
+      where: { id: { in: old.map((r) => r.id) }, status: 'pending' },
+      data: {
+        status: 'failed',
+        errorMessage: 'No llegó a enviarse y ha pasado más de un día. Puedes reintentarlo.',
+      },
+    });
+
+    let requeued = 0;
+    for (const r of stuck) {
+      if (r.scheduledFor.getTime() < expiredBefore) continue;
+      const { count } = await this.admin.webhookDelivery.updateMany({
+        where: { id: r.id, status: 'pending', scheduledFor: r.scheduledFor },
+        data: { scheduledFor: now },
+      });
+      if (count === 0) continue;
+      await this.addJob(r.id, r.tenantId);
+      requeued += 1;
+    }
+    return { requeued, expired };
+  }
+
+  /** Envíos que tienen un trabajo esperando, aplazado o en marcha. */
+  private async liveDeliveryIds(): Promise<Set<string>> {
+    const ids = new Set<string>();
+    for (let start = 0; ; start += JOB_PAGE) {
+      const jobs = await this.queue.getJobs(
+        ['active', 'waiting', 'delayed', 'paused', 'prioritized', 'waiting-children'],
+        start,
+        start + JOB_PAGE - 1,
+      );
+      for (const job of jobs) {
+        const id = (job?.data as DeliverJobData | undefined)?.deliveryId;
+        if (id) ids.add(id);
+      }
+      // `getJobs` pagina cada estado por separado: se sigue mientras alguno devuelva.
+      if (jobs.length === 0) return ids;
+    }
   }
 
   // ---------------------------------------------------------------
   // Helpers (publicos para el processor)
   // ---------------------------------------------------------------
 
-  async findDeliveryForProcessing(
-    deliveryId: string,
-  ): Promise<(WebhookDelivery & { webhook: Webhook }) | null> {
+  async findDeliveryForProcessing(deliveryId: string): Promise<
+    | (WebhookDelivery & {
+        webhook: Webhook & { tenant: { status: string; deletedAt: Date | null } };
+      })
+    | null
+  > {
     return this.admin.webhookDelivery.findUnique({
       where: { id: deliveryId },
-      include: { webhook: true },
+      include: { webhook: { include: { tenant: { select: { status: true, deletedAt: true } } } } },
     });
   }
 
@@ -544,66 +683,109 @@ export class WebhooksService {
   // Cleanup (Fase 16A.1)
 
   /**
-   * Borra `webhook_deliveries` con `created_at` anterior al cutoff. La tabla
-   * crece sin tope porque cada `dispatch` genera una fila, y un tenant
-   * activo puede generar miles al mes. Mantenemos los últimos N días para
-   * dashboard + retry manual; el resto se purga. NO se borran los
-   * `webhooks` ni los `api_keys` — esos son configuración del tenant.
+   * Borra los envíos anteriores al corte, de cualquier estado (un `pending` de
+   * hace semanas ya no está en la cola). La tabla crece sin tope porque cada
+   * `dispatch` genera una fila. NO se borran los `webhooks` ni los `api_keys`:
+   * son configuración del tenant.
    *
-   * Devuelve el número de filas borradas. No throwea: si falla, el cron
-   * lo loggea pero el sistema sigue funcionando (la cola sigue procesando
-   * deliveries nuevos).
+   * Va por tandas para no bloquear la tabla. Con `budgetMs` para al pasar ese
+   * tiempo y devuelve `remaining: true` (la purga a mano no puede tardar más de
+   * lo que aguanta la petición).
    */
-  async cleanupDeliveries(olderThanDays = 30): Promise<{ deleted: number }> {
-    const cutoff = new Date(Date.now() - olderThanDays * 24 * 60 * 60 * 1000);
-    // Un envío `pending` puede seguir en la cola con reintentos: no se toca.
-    const result = await this.admin.webhookDelivery.deleteMany({
-      where: { createdAt: { lt: cutoff }, status: { not: 'pending' } },
-    });
-    return { deleted: result.count };
+  async cleanupDeliveries(
+    olderThanDays = 30,
+    opts: { budgetMs?: number; batchSize?: number } = {},
+  ): Promise<{ deleted: number; remaining: boolean }> {
+    const startedAt = Date.now();
+    const cutoff = new Date(startedAt - olderThanDays * 24 * 60 * 60 * 1000);
+    const batch = opts.batchSize ?? CLEANUP_BATCH;
+    let deleted = 0;
+    for (;;) {
+      const count = await this.admin.$executeRaw`
+        DELETE FROM webhook_deliveries
+        WHERE id IN (
+          SELECT id FROM webhook_deliveries
+          WHERE created_at < ${cutoff}
+          ORDER BY created_at
+          LIMIT ${batch}::int
+        )`;
+      deleted += count;
+      if (count < batch) return { deleted, remaining: false };
+      if (opts.budgetMs !== undefined && Date.now() - startedAt >= opts.budgetMs) {
+        return { deleted, remaining: true };
+      }
+    }
+  }
+
+  /** Limpieza que deja constancia de cuándo fue, cuánto borró y si falló. */
+  async runCleanup(
+    olderThanDays: number,
+    opts: { automatic: boolean; budgetMs?: number },
+  ): Promise<{ deleted: number; remaining: boolean }> {
+    const startedAt = Date.now();
+    const record = (deleted: number, errorMessage: string | null) =>
+      this.admin.platformWebhookCleanupRun.create({
+        data: {
+          automatic: opts.automatic,
+          retentionDays: olderThanDays,
+          deleted,
+          durationMs: Date.now() - startedAt,
+          errorMessage,
+        },
+      });
+    let result: { deleted: number; remaining: boolean };
+    try {
+      result = await this.cleanupDeliveries(
+        olderThanDays,
+        opts.budgetMs !== undefined ? { budgetMs: opts.budgetMs } : {},
+      );
+    } catch (err) {
+      await record(0, (err as Error).message.slice(0, 500)).catch(() => undefined);
+      throw err;
+    }
+    await record(result.deleted, null);
+    return result;
   }
 
   /**
    * Stats agregadas del estado actual de `webhook_deliveries` (global,
-   * cross-tenant) para el dashboard admin del cleanup. Devuelve totales,
-   * cuántos son elegibles para purga con el cutoff indicado, edad de la
-   * entrada más vieja y más nueva, y breakdown por status.
+   * cross-tenant) para el panel admin, en una sola pasada por la tabla.
    */
   async getCleanupStats(olderThanDays = 30): Promise<WebhookCleanupStats> {
     const cutoff = new Date(Date.now() - olderThanDays * 24 * 60 * 60 * 1000);
-
-    const total = await this.admin.webhookDelivery.count();
-    const eligibleForCleanup = await this.admin.webhookDelivery.count({
-      where: { createdAt: { lt: cutoff }, status: { not: 'pending' } },
-    });
-
-    const oldest = await this.admin.webhookDelivery.findFirst({
-      orderBy: { createdAt: 'asc' },
-      select: { createdAt: true },
-    });
-    const newest = await this.admin.webhookDelivery.findFirst({
+    const rows = await this.admin.$queryRaw<
+      { status: string; count: number; eligible: number; oldest: Date; newest: Date }[]
+    >`
+      SELECT status,
+             count(*)::int AS count,
+             (count(*) FILTER (WHERE created_at < ${cutoff}))::int AS eligible,
+             min(created_at) AS oldest,
+             max(created_at) AS newest
+      FROM webhook_deliveries
+      GROUP BY status
+      ORDER BY count(*) DESC`;
+    const lastRun = await this.admin.platformWebhookCleanupRun.findFirst({
+      where: { automatic: true },
       orderBy: { createdAt: 'desc' },
-      select: { createdAt: true },
     });
-
-    const byStatusRaw = await this.admin.webhookDelivery.groupBy({
-      by: ['status'],
-      _count: { _all: true },
-      orderBy: { _count: { status: 'desc' } },
-    });
-    const byStatus = byStatusRaw.map((g) => ({
-      status: g.status,
-      count: g._count._all,
-    }));
-
+    const times = (pick: 'oldest' | 'newest') => rows.map((r) => new Date(r[pick]).getTime());
     return {
-      total,
-      eligibleForCleanup,
+      total: rows.reduce((sum, r) => sum + r.count, 0),
+      eligibleForCleanup: rows.reduce((sum, r) => sum + r.eligible, 0),
       olderThanDays,
       cutoff: cutoff.toISOString(),
-      oldestAt: oldest?.createdAt.toISOString() ?? null,
-      newestAt: newest?.createdAt.toISOString() ?? null,
-      byStatus,
+      oldestAt: rows.length ? new Date(Math.min(...times('oldest'))).toISOString() : null,
+      newestAt: rows.length ? new Date(Math.max(...times('newest'))).toISOString() : null,
+      byStatus: rows.map((r) => ({ status: r.status, count: r.count })),
+      lastAutomaticRun: lastRun
+        ? {
+            at: lastRun.createdAt.toISOString(),
+            retentionDays: lastRun.retentionDays,
+            deleted: lastRun.deleted,
+            durationMs: lastRun.durationMs,
+            error: lastRun.errorMessage,
+          }
+        : null,
     };
   }
 }
@@ -616,6 +798,13 @@ export interface WebhookCleanupStats {
   oldestAt: string | null;
   newestAt: string | null;
   byStatus: Array<{ status: string; count: number }>;
+  lastAutomaticRun: {
+    at: string;
+    retentionDays: number;
+    deleted: number;
+    durationMs: number;
+    error: string | null;
+  } | null;
 }
 
 export type { DeliverJobData };
@@ -633,6 +822,16 @@ function assertWebhookUrlAllowed(url: string): void {
       code: 'webhook_url_not_allowed',
       message: 'La URL del webhook debe apuntar a un servidor público de internet',
       details: { reason: check.reason },
+    });
+  }
+}
+
+/** Los avisos llevan nombres, emails e importes: no pueden viajar sin cifrar. */
+function assertHttps(url: string): void {
+  if (!url.toLowerCase().startsWith('https://')) {
+    throw new BadRequestException({
+      code: 'webhook_url_insecure',
+      message: 'La dirección del webhook tiene que empezar por https://',
     });
   }
 }
