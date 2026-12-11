@@ -5191,3 +5191,45 @@ Va después de §272.
 **Qué comprobar**: encender lo que se quiera; entrar al panel desde otro navegador (llega el aviso); entrar en solo lectura en un tenant y verlo en su Configuración → Accesos del soporte.
 
 **Pendiente**: las pantallas no se han probado en un navegador. No hay cierre de la sesión de soporte por inactividad (caduca a la hora y se puede cortar).
+
+## 274. Arreglos de Super admins, Sistema y colas, Estado del servicio y Limpieza de webhooks
+
+Va después de §273.
+
+**Migraciones** (se aplican solas): `20270525100000_super_admin_invitations`, `20270525110000_cron_run_results`, `20270525120000_service_status_one_open`, `20270525130000_webhooks_review`. La última crea índices en `webhook_deliveries` sin `CONCURRENTLY`: con una tabla muy grande, la escritura de envíos espera unos segundos. Api, worker y web **juntos**. Sin variables nuevas (`WEBHOOK_DELIVERIES_RETENTION_DAYS` por debajo de 7 se sube a 7).
+
+**Antes de desplegar** (opcional): la migración de invitaciones deja «pendientes» las cuentas invitadas que nunca han entrado (siempre queda otro superadmin activo). Para ver las que nunca han entrado:
+
+```sql
+SELECT email, role, created_at FROM super_admins WHERE is_active AND last_login_at IS NULL;
+```
+
+**Compose**: el API gana healthcheck (`docker-compose.portainer.yml` y `.prod.yml`; se aplica al actualizar el stack). En producción, el worker se cierra solo si su proceso lleva 5 minutos colgado y Docker lo levanta.
+
+### Comando de rescate de super admin
+
+Si nadie puede entrar al panel. Solo en el servidor: Portainer → contenedor `api` → Console.
+
+```
+node dist/scripts/rescue-superadmin.js --list
+node dist/scripts/rescue-superadmin.js --email tu@correo.com --reactivate --make-superadmin --reset-2fa --reset-password
+```
+
+- `--reactivate`: activa la cuenta (también una invitación sin aceptar).
+- `--make-superadmin`: le devuelve el rol (no vale para comerciales).
+- `--reset-2fa`: quita la verificación en dos pasos.
+- `--reset-password`: escribe en pantalla un enlace de un uso (1 hora) para elegir contraseña.
+
+Se usan solo las que hagan falta. Cierra las sesiones de la cuenta, queda en el Registro de acciones y avisa en el panel.
+
+### Lo que se notará
+
+- **Super admins**: una cuenta invitada (también de comercial) no está activa hasta que elige su contraseña; el enlace dura 7 días y se puede reenviar o cancelar. Otro superadmin puede restablecerle la verificación en dos pasos. Al desactivar una cuenta se pregunta a quién pasar su trabajo pendiente y se ofrece quitar su email de Alertas al admin; al reactivarla, su contraseña anterior ya no vale. `bootstrap` no crea la cuenta inicial con una `BOOTSTRAP_SUPERADMIN_PASSWORD` de menos de 8 caracteres.
+- **Reintentar en bloque**: pide confirmación y solo relanza lo fallado en las últimas 24 horas. Los correos, mensajes a inquilinos, automatizaciones, acciones de impago y cobros automáticos **caducan a las 48 horas**: si el worker pasa más de dos días parado, o una de esas colas se deja pausada, lo acumulado se descarta (queda anotado) en vez de salir de golpe. Facturación, PDF, Veri\*Factu, webhooks e informes no caducan.
+- **Avisos nuevos**: tarea programada que falla o se pierde, cola pausada o atascada, Redis al 80 %, MinIO sin respuesta y worker reiniciándose. Pueden salir los primeros días por tareas que ya fallaban sin que nadie lo viera. Si el despliegue pisa la hora de una tarea diaria, saldrá como perdida.
+- **Estado del servicio**: confirmación antes de publicar, «Resuelto» visible 12 horas en Soporte, una sola incidencia abierta y el banner de la incidencia en curso no se puede borrar.
+- **Webhooks**: 5 intentos en unos 15 minutos; una redirección o un 410 no se reintentan (un receptor que respondiera así fallará al primer intento); lo atascado en «Pendiente» se reenvía y a las 24 horas queda fallido. Máximo 20 activos por negocio y direcciones nuevas solo `https://`. Al renovar el secreto, durante 24 horas va además `X-Storageos-Signature-Previous`. La limpieza nocturna pasa a las 04:30 UTC y avisa si falla. Anonimizar borra el contenido de sus envíos.
+
+**Qué comprobar**: Panel admin → Sistema y colas (las cuatro tarjetas en verde y las tareas sin fallos); invitar una cuenta de prueba y cancelarla; tener a mano el comando de rescate.
+
+**Pendiente**: las pantallas no se han probado en un navegador. No se vigila el disco.

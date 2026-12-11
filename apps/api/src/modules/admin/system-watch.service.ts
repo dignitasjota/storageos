@@ -36,6 +36,9 @@ const REDIS_TIMEOUT_MS = 5_000;
 const BOOT_WINDOW_MS = 15 * 60_000;
 const BOOT_LIMIT = 4;
 
+/** Tareas que ya avisan por su cuenta cuando fallan: aquí no se repite. */
+const OWN_FAILURE_NOTICE = new Set(['webhooks.deliveries.cleanup']);
+
 /** Lo que no se puede comprobar con Redis caído: no se da por resuelto. */
 const NEEDS_REDIS = /^system:(worker$|worker-restarts$|redis-memory$|queue-)/;
 /** Los problemas de tareas se resuelven en un solo mensaje. */
@@ -105,6 +108,7 @@ export class SystemWatchService {
       const frequent = (cron.periodSeconds ?? FREQUENT_PERIOD_SECONDS) < FREQUENT_PERIOD_SECONDS;
       if (
         cron.status === 'failed' &&
+        !OWN_FAILURE_NOTICE.has(cron.name) &&
         cron.consecutiveFailures >= (frequent ? FREQUENT_FAILURES : 1)
       ) {
         crons.push({

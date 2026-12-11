@@ -16,6 +16,7 @@ import { checkOutboundUrlShape } from '../../common/security/safe-http-post';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
+import { failedJobsSince } from '../queues/failed-jobs';
 import { JOB_WEBHOOK_DELIVER, QUEUE_WEBHOOKS } from '../queues/queues.module';
 
 import { sampleWebhookData } from './webhook-events';
@@ -512,6 +513,8 @@ export class WebhooksService {
     if (rows.length === 0) return { requeued: 0, expired: 0 };
     const alive = await this.liveDeliveryIds();
     const stuck = rows.filter((r) => !alive.has(r.id)).slice(0, STUCK_PER_RUN);
+    if (stuck.length === 0) return { requeued: 0, expired: 0 };
+    await this.dropFailedJobs(new Set(stuck.map((r) => r.id)));
 
     const expiredBefore = now.getTime() - STUCK_EXPIRES_AFTER_MS;
     const old = stuck.filter((r) => r.scheduledFor.getTime() < expiredBefore);
@@ -535,6 +538,20 @@ export class WebhooksService {
       requeued += 1;
     }
     return { requeued, expired };
+  }
+
+  /**
+   * Quita los trabajos fallidos de unos envíos que el repaso se queda a su cargo:
+   * si siguieran en la cola, «Reintentar» de «Sistema y colas» podría relanzar el
+   * antiguo a la vez que el nuevo y el destino lo recibiría dos veces.
+   */
+  private async dropFailedJobs(deliveryIds: Set<string>): Promise<void> {
+    for (const job of await failedJobsSince(this.queue, 0)) {
+      const id = (job.data as DeliverJobData | undefined)?.deliveryId;
+      if (!id || !deliveryIds.has(id)) continue;
+      // Si otra persona lo acaba de mover o borrar, no hay nada que quitar.
+      await job.remove().catch(() => undefined);
+    }
   }
 
   /** Envíos que tienen un trabajo esperando, aplazado o en marcha. */

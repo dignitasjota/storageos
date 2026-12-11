@@ -4313,3 +4313,37 @@ Rutas de `/admin` con `AdminGuard`; las de lectura admiten soporte y las que cam
 - Durante una impersonación, una ruta de escritura que no esté en la lista cerrada (`support-write-routes.ts`) responde 403.
 - Fuera de la cuenta demo, 403 `not_allowed_while_impersonating` (también con cambios) en: `POST /contracts/:id/sign`; `PUT /sepa/settings`, `/settings/redsys`, `/settings/gocardless`; `DELETE /settings/stripe-connect` y `PUT …/card-provider`; `PATCH /settings/tenant/billing` con `transferIban`; `POST|PATCH /owners` con `iban`; escrituras de `/billing/aeat-credentials` y `/owners/:id/aeat-credential`; `POST /settings/data-export`; `GET /rgpd/customers/:id/export`; `POST /rgpd/customers/:id/anonymize` y `POST /customers/:id/merge`.
 - Sesión del rol soporte (fuera de la demo): los documentos de identidad de los inquilinos salen enmascarados (`***1234`) en todas las respuestas, los enlaces a sus ficheros salen vacíos y responden 403 `GET /customers/:id/documents/:id/download`, `/contracts/:id/signed-pdf`, `/contracts/:id/annexes/:id/pdf`, `/invoices/:id/signed-pdf`, `/sepa/mandates/:id/document` y `/contracts/:id/deposit-registry/receipt`.
+
+## Super admins, Sistema y colas, Estado del servicio y Webhooks: arreglos (2026-12-11)
+
+| Método | Ruta                                            | Cambio                                                                                                              |
+| ------ | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/admin/super-admins/:id/handover`              | Nuevo (superadmin): trabajo pendiente a nombre de la cuenta                                                         |
+| PATCH  | `/admin/super-admins/:id`                       | Nuevo: `fullName?`, `email?`                                                                                        |
+| DELETE | `/admin/super-admins/:id`                       | Nuevo: solo una cuenta que nunca ha entrado; 400 `account_has_history`, `account_has_portfolio`                     |
+| PATCH  | `/admin/super-admins/:id/active`                | Admite `handoverToId` y `removeFromAlerts` (400 `invalid_successor`); devuelve `emailSent`/`emailError`             |
+| POST   | `/admin/super-admins/:id/resend-invitation`     | Nuevo; 400 `invitation_not_pending`                                                                                 |
+| POST   | `/admin/super-admins/:id/reset-two-factor`      | Nuevo: `{password}`                                                                                                 |
+| DELETE | `/admin/super-admins/:id/sessions/:sessionId`   | Nuevo: cierra una sesión                                                                                            |
+| POST   | `/admin/super-admins`, `/admin/sales-team/reps` | Devuelven `emailSent`/`emailError`; email repetido: 409 (antes 403)                                                 |
+| GET    | `/admin/queues`                                 | Añade `label`, `pausedAt`, `pausedBy`, `keepsFailed` y `recentFailed[].failedAt`/`expired`; 503 `redis_unavailable` |
+| GET    | `/admin/queues/:name/retry-preview`             | Nuevo: qué relanzaría «Reintentar»                                                                                  |
+| POST   | `/admin/queues/:name/retry-failed`              | Solo las últimas 24 h y sin caducados → `{retried, older, expired}`                                                 |
+| POST   | `/admin/queues/:name/jobs/:id/retry`            | → `{ok, job, expired}`; 409 `job_changed`                                                                           |
+| GET    | `/admin/queues/:name/failed`                    | Datos personales tapados; queda anotado                                                                             |
+| GET    | `/admin/queues/:name/jobs/:id/data`             | Nuevo (superadmin, anotado): datos sin tapar                                                                        |
+| GET    | `/admin/crons`                                  | Añade el resultado (`status`, `lastError`, `missedAt`, `processes`, `timeZone`)                                     |
+| POST   | `/admin/crons/:name/acknowledge`                | Nuevo (superadmin): «Dar por visto»                                                                                 |
+| GET    | `/admin/system-health`                          | Añade `warning` y `heartbeatAt`                                                                                     |
+| GET    | `/admin/service-status`                         | Añade `incidentsNextCursor` y `banner.shadowedBy`                                                                   |
+| PUT    | `/admin/service-status`                         | Admite `expectedUpdatedAt`; 409 `service_status_changed`                                                            |
+| GET    | `/admin/service-status/incidents?cursor=`       | Nuevo: incidencias anteriores                                                                                       |
+| GET    | `/support/service-status`                       | Añade `resolvedAt`                                                                                                  |
+| DELETE | `/admin/platform/banners/:id`                   | 400 `banner_managed_by_service_status` con el de la incidencia en curso                                             |
+| GET    | `/admin/webhooks-cleanup/stats`                 | Añade `retentionDays`, `minDays`, `maxDays`, `lastAutomaticRun`; `olderThanDays` de 7 a 3650                        |
+| POST   | `/admin/webhooks-cleanup/run`                   | Añade `remaining`                                                                                                   |
+| GET    | `/settings/webhooks/:id/deliveries`             | Añade `retentionDays`; 400 `invalid_cursor`                                                                         |
+
+- Asignar un ticket a un comercial: 400 `invalid_assignee`. Operar sobre una invitación sin aceptar: 400 `invitation_pending`.
+- Webhooks: 400 `webhook_url_insecure`, `webhook_limit_reached`, `delivery_data_erased`; 503 `queue_unavailable`.
+- `/webhooks/stripe`, `/webhooks/stripe-connect` y GoCardless: 409 `event_in_progress` si el mismo aviso se está procesando.

@@ -302,6 +302,16 @@ describe('Sistema y colas: arreglos de la revisión (e2e)', () => {
     expect((await find()).lastSuccessAt).toBeTruthy();
   });
 
+  it('la limpieza de webhooks avisa por su cuenta: la vigilancia no lo repite', async () => {
+    const name = 'webhooks.deliveries.cleanup';
+    cronNames.push(name);
+    await app.get(CronMonitorService).track(name, fakeCron(), async () => {
+      new Logger('Prueba').error('disco lleno');
+    });
+    const { problems } = await app.get(SystemWatchService).check();
+    expect(problems.some((p) => p.includes(name))).toBe(false);
+  });
+
   it('una tarea real que se dispara anota que terminó, y la que revienta, su error', async () => {
     const job = app.get(SchedulerRegistry).getCronJob('workers.heartbeat');
     const since = new Date();
