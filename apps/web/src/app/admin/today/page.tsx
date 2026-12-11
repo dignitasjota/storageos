@@ -81,6 +81,7 @@ import type {
 import { AdminError } from '@/components/admin/admin-error';
 import { FollowupControls } from '@/components/admin/followup-controls';
 import { GoalBar } from '@/components/admin/goal-bar';
+import { TodayIncidentCard } from '@/components/admin/service-status/today-incident-card';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -411,6 +412,7 @@ export default function AdminTodayPage() {
           </div>
         )}
 
+        <TodayIncidentCard />
         <TodayVisitCard />
         <TodayKpis kpis={today.data.kpis} moneyAtRisk={today.data.moneyAtRisk} />
         {today.data.businessGoals && <TodayGoals goals={today.data.businessGoals} />}

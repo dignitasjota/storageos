@@ -1494,6 +1494,7 @@ export const PLATFORM_EMAIL_KINDS = [
   'card_notice',
   'plan_cancelled',
   'plan_notice',
+  'service_status',
 ] as const;
 export type PlatformEmailKind = (typeof PLATFORM_EMAIL_KINDS)[number];
 
@@ -1618,6 +1619,11 @@ export const PLATFORM_EMAIL_KIND_INFO: Record<
     category: 'subscription',
     label: 'Plan gratuito y prueba de una función',
     defaultTipo: 'Tu plan',
+  },
+  service_status: {
+    category: 'admin_messages',
+    label: 'Aviso de una incidencia del servicio',
+    defaultTipo: 'Estado del servicio',
   },
 };
 

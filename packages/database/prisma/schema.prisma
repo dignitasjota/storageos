@@ -5808,11 +5808,52 @@ model PlatformServiceIncident {
   startedAt     DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
   resolvedAt    DateTime? @map("resolved_at") @db.Timestamptz(6)
   createdByName String?   @map("created_by_name")
+  /// Sale en la página pública de estado.
+  isPublic           Boolean   @default(true) @map("is_public")
+  openedEmailAt      DateTime? @map("opened_email_at") @db.Timestamptz(6)
+  openedEmailCount   Int?      @map("opened_email_count")
+  resolvedEmailAt    DateTime? @map("resolved_email_at") @db.Timestamptz(6)
+  resolvedEmailCount Int?      @map("resolved_email_count")
 
-  banner PlatformBanner?
+  banner  PlatformBanner?
+  updates PlatformServiceIncidentUpdate[]
 
   @@index([startedAt(sort: Desc)], map: "platform_service_incidents_started_idx")
   @@map("platform_service_incidents")
+}
+
+/// Cada publicación dentro de una incidencia (`ok` es la de «resuelto»). Global.
+model PlatformServiceIncidentUpdate {
+  id            String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  incidentId    String   @map("incident_id") @db.Uuid
+  /// ok | degraded | incident
+  status        String
+  message       String?
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdByName String?  @map("created_by_name")
+
+  incident PlatformServiceIncident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@index([incidentId, createdAt], map: "platform_service_incident_updates_incident_idx")
+  @@map("platform_service_incident_updates")
+}
+
+/// Mantenimiento programado: se anuncia antes, mientras dura y desaparece solo. Global.
+model PlatformMaintenance {
+  id            String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  message       String
+  announceFrom  DateTime  @map("announce_from") @db.Timestamptz(6)
+  startsAt      DateTime  @map("starts_at") @db.Timestamptz(6)
+  endsAt        DateTime  @map("ends_at") @db.Timestamptz(6)
+  cancelledAt   DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  banners PlatformBanner[]
+
+  @@index([endsAt], map: "platform_maintenances_ends_idx")
+  @@map("platform_maintenances")
 }
 
 /// Mensaje en un ticket. `authorUserId` o `authorAdminId`, no ambos.
@@ -8404,8 +8445,11 @@ model PlatformBanner {
   priority    Int       @default(0)
   /// Último cambio de lo que se lee (texto, nivel, enlace) o «volver a enseñarlo».
   contentUpdatedAt DateTime @default(now()) @map("content_updated_at") @db.Timestamptz(6)
-  /// manual (lo crea el super admin) | service_status (aviso automático de una incidencia)
+  /// manual (lo crea el super admin) | service_status (aviso automático de una incidencia) | maintenance
   source      String    @default("manual")
+  /// Mantenimiento que lo creó, y si es el de antes (`before`) o el de mientras dura (`during`).
+  maintenanceId    String? @map("maintenance_id") @db.Uuid
+  maintenancePhase String? @map("maintenance_phase")
   /// Incidencia de «Estado del servicio» que lo creó (uno por incidencia).
   serviceIncidentId String? @unique(map: "platform_banners_service_incident_key") @map("service_incident_id") @db.Uuid
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -8414,7 +8458,9 @@ model PlatformBanner {
   dismissals      PlatformBannerDismissal[]
   views           PlatformBannerView[]
   serviceIncident PlatformServiceIncident?  @relation(fields: [serviceIncidentId], references: [id], onDelete: SetNull)
+  maintenance     PlatformMaintenance?      @relation(fields: [maintenanceId], references: [id], onDelete: Cascade)
 
+  @@unique([maintenanceId, maintenancePhase], map: "platform_banners_maintenance_key")
   @@map("platform_banners")
 }
 

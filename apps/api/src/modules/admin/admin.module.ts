@@ -127,6 +127,7 @@ import { PlatformLeadToolsService } from './leads/platform-lead-tools.service';
 import { PlatformLeadsWatchService } from './leads/platform-leads-watch.service';
 import { PlatformLeadsController } from './leads/platform-leads.controller';
 import { PlatformLeadsService } from './leads/platform-leads.service';
+import { MaintenanceWindowsService } from './maintenance.service';
 import { MrrModule } from './mrr.module';
 import { PlatformAlertLogService } from './platform-alert-log.service';
 import { PlatformAlertsController } from './platform-alerts.controller';
@@ -145,6 +146,7 @@ import { PlatformNpsCron } from './platform-nps.cron';
 import { PlatformNpsService } from './platform-nps.service';
 import { PlatformSecurityController } from './platform-security.controller';
 import { PlatformSecurityService } from './platform-security.service';
+import { PlatformStatusController } from './platform-status.controller';
 import { QueueInspectorService } from './queue-inspector.service';
 import { QuoteOfferWatchCron } from './quote-offer-watch.cron';
 import { QuoteOfferWatchService } from './quote-offer-watch.service';
@@ -175,6 +177,7 @@ import { SecurityAutoBlockService } from './security-auto-block.service';
 import { SecurityBlocksController } from './security-blocks.controller';
 import { SecurityEventInsightsService } from './security-event-insights.service';
 import { SecurityEventsController } from './security-events.controller';
+import { ServiceStatusEmailService } from './service-status-email.service';
 import { SuperAdminAuditController } from './super-admin-audit.controller';
 import { SuperAdminAuditService } from './super-admin-audit.service';
 import { SuperAdminAuthController } from './super-admin-auth.controller';
@@ -309,6 +312,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminDomainsOpsController,
     SupportAgilityController,
     SupportServiceStatusAdminController,
+    PlatformStatusController,
     SupportExtrasTenantController,
     TenantDataExportController,
   ],
@@ -426,6 +430,8 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminUsageService,
     SupportAgilityService,
     SupportServiceStatusService,
+    MaintenanceWindowsService,
+    ServiceStatusEmailService,
     AdminTenantLifecycleService,
     AdminTenantScheduleCron,
     AdminTenantResetService,

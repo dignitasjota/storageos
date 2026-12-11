@@ -41,6 +41,7 @@ export const WEB_NOINDEX_PREFIXES = [
   '/reservar',
   '/widget',
   '/impersonation-ended',
+  '/estado',
   '/dashboard',
   '/settings',
   '/admin',
