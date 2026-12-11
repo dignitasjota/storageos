@@ -11,6 +11,7 @@ import {
   EditWebhookDialog,
   SendWebhookTestDialog,
 } from '@/components/integrations/webhook-dialogs';
+import { RetryFailedButton, WebhookHealthNotice } from '@/components/integrations/webhook-health';
 import { DateSelect } from '@/components/month-year-select';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -131,6 +132,8 @@ export default function WebhookDetailPage() {
         </Button>
       </div>
 
+      <WebhookHealthNotice webhook={webhook} />
+
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
           <div>
@@ -155,7 +158,13 @@ export default function WebhookDetailPage() {
           </div>
           <div className="flex items-center gap-2">
             <span className="text-muted-foreground">Estado: </span>
-            {webhook.isActive ? <Badge>Activo</Badge> : <Badge variant="outline">Revocado</Badge>}
+            {!webhook.isActive ? (
+              <Badge variant="outline">Revocado</Badge>
+            ) : webhook.pausedAt ? (
+              <Badge variant="destructive">En pausa</Badge>
+            ) : (
+              <Badge>Activo</Badge>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-1">
             <span className="text-muted-foreground">Eventos suscritos: </span>
@@ -177,6 +186,7 @@ export default function WebhookDetailPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          <RetryFailedButton webhook={webhook} />
           <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
             <div className="w-full space-y-1 sm:w-44">
               <Label htmlFor="filter-status">Estado</Label>
@@ -339,6 +349,9 @@ function DeliveryDetailDialog({
               <Field label="Código de respuesta" value={String(delivery.statusCode ?? '—')} />
               <Field label="Intentos" value={String(delivery.attempts)} />
               <Field label="Creado" value={formatDateTime(delivery.createdAt)} />
+              {delivery.status === 'pending' && delivery.attempts > 0 ? (
+                <Field label="Próximo intento" value={formatDateTime(delivery.scheduledFor)} />
+              ) : null}
               <Field
                 label="Entregado"
                 value={delivery.deliveredAt ? formatDateTime(delivery.deliveredAt) : '—'}

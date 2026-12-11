@@ -100,6 +100,8 @@ import { AdminTrialsOpsService } from './admin-trials-ops.service';
 import { AdminUsageService } from './admin-usage.service';
 import { AdminWebIndexingController } from './admin-web-indexing.controller';
 import { AdminWebIndexingService } from './admin-web-indexing.service';
+import { AdminWebhooksController } from './admin-webhooks.controller';
+import { AdminWebhooksService } from './admin-webhooks.service';
 import { AdminGuard } from './admin.guard';
 import { AeatCertExpiryCron } from './aeat-cert-expiry.cron';
 import { AeatCertExpiryService } from './aeat-cert-expiry.service';
@@ -295,6 +297,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     SupportTicketsTenantController,
     PlatformMessagesTenantController,
     WebhooksCleanupController,
+    AdminWebhooksController,
     AdminFollowupsController,
     AdminSubdomainsController,
     AdminFollowupsInboxController,
@@ -313,6 +316,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     TenantDataExportController,
   ],
   providers: [
+    AdminWebhooksService,
     AdminPlanImpactService,
     SalesNotifyService,
     AdminWebIndexingService,

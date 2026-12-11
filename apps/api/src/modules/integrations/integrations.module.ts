@@ -3,12 +3,14 @@ import { Module } from '@nestjs/common';
 import { ApiKeyGuard } from '../../common/guards/api-key.guard';
 import { WORKERS_ENABLED_IN_API } from '../../config/workers-enabled';
 import { AuthModule } from '../auth/auth.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 import { ApiKeyRateLimitService } from './api-key-rate-limit.service';
 import { ApiKeysService } from './api-keys.service';
 import { IntegrationsApiController } from './integrations-api.controller';
 import { IntegrationsReadService } from './integrations-read.service';
 import { IntegrationsController } from './integrations.controller';
+import { WebhookHealthService } from './webhook-health.service';
 import { WebhooksCleanupService } from './webhooks-cleanup.service';
 import { WebhooksDispatcherService } from './webhooks-dispatcher.service';
 import { WebhooksProcessor } from './webhooks.processor';
@@ -27,13 +29,14 @@ import { WebhooksService } from './webhooks.service';
  * crea filas + encola.
  */
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, NotificationsModule],
   controllers: [IntegrationsController, IntegrationsApiController],
   providers: [
     ApiKeysService,
     ApiKeyRateLimitService,
     ApiKeyGuard,
     IntegrationsReadService,
+    WebhookHealthService,
     WebhooksService,
     WebhooksDispatcherService,
     ...(WORKERS_ENABLED_IN_API ? [WebhooksProcessor, WebhooksCleanupService] : []),

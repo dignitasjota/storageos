@@ -20,12 +20,16 @@ import { failedJobsSince } from '../queues/failed-jobs';
 import { JOB_WEBHOOK_DELIVER, QUEUE_WEBHOOKS } from '../queues/queues.module';
 
 import { sampleWebhookData } from './webhook-events';
+import { WebhookHealthService } from './webhook-health.service';
 import {
+  MAX_JOB_PRIORITY,
   MAX_WEBHOOKS_PER_TENANT,
   PREVIOUS_SECRET_GRACE_MS,
+  RETRY_ALL_BATCH,
   STUCK_AFTER_MS,
   STUCK_EXPIRES_AFTER_MS,
   WEBHOOK_JOB_OPTIONS,
+  webhookRetryDelay,
 } from './webhook-limits';
 
 import type { RequestMeta } from '../auth/auth.service';
@@ -36,6 +40,7 @@ import type {
   WebhookDeliveryDto,
   WebhookDto,
   WebhookEventType,
+  WebhookRetryAllResultDto,
   WebhookTestEvent,
   WebhookTestResultDto,
   WebhookWithSecretDto,
@@ -52,6 +57,8 @@ const CLEANUP_BATCH = 5_000;
 const JOB_PAGE = 1_000;
 /** Tope de envíos atascados que se tratan en cada repaso. */
 const STUCK_PER_RUN = 2_000;
+const PAUSED_MESSAGE =
+  'No se ha enviado: el webhook está en pausa porque fallaba siempre. Reintenta cuando lo reactives.';
 
 function generateSecret(): string {
   return `${SECRET_PREFIX}${randomBytes(32).toString('base64url')}`;
@@ -73,6 +80,10 @@ export function buildWebhookSignature(args: {
   return { header: `t=${timestamp},v1=${v1}`, timestamp, body, v1 };
 }
 
+function isTestPayload(payload: unknown): boolean {
+  return !!payload && typeof payload === 'object' && (payload as { test?: unknown }).test === true;
+}
+
 /** Un envío cuyo contenido se borró (la persona pidió el borrado de sus datos). */
 export function isErasedPayload(payload: unknown): boolean {
   return !!payload && typeof payload === 'object' && Object.keys(payload).length === 0;
@@ -88,6 +99,7 @@ export class WebhooksService {
     private readonly audit: AuditService,
     private readonly crypto: CryptoService,
     @InjectQueue(QUEUE_WEBHOOKS) private readonly queue: Queue,
+    private readonly health: WebhookHealthService,
   ) {}
 
   // ---------------------------------------------------------------
@@ -99,7 +111,20 @@ export class WebhooksService {
       (tx) => tx.webhook.findMany({ orderBy: [{ createdAt: 'desc' }] }),
       tenantId,
     );
-    return rows.map((r) => this.toDto(r));
+    if (rows.length === 0) return [];
+    const failed = await this.prisma.withTenant(
+      (tx) => tx.$queryRaw<{ webhook_id: string; count: number }[]>`
+        SELECT webhook_id, count(*)::int AS count
+        FROM webhook_deliveries
+        WHERE tenant_id = ${tenantId}::uuid
+          AND status = 'failed'
+          AND payload <> '{}'::jsonb
+          AND COALESCE(payload->>'test', '') <> 'true'
+        GROUP BY webhook_id`,
+      tenantId,
+    );
+    const byHook = new Map(failed.map((f) => [f.webhook_id, f.count]));
+    return rows.map((r) => this.toDto(r, byHook.get(r.id) ?? 0));
   }
 
   async create(args: {
@@ -158,6 +183,11 @@ export class WebhooksService {
       // Una dirección `http://` antigua se puede seguir guardando tal cual.
       if (args.input.url !== current.url) assertHttps(args.input.url);
       data.url = args.input.url;
+      // Otra dirección empieza de cero (si estaba en pausa, falta probarla).
+      if (args.input.url !== current.url) {
+        data.failingSince = null;
+        data.consecutiveFailures = 0;
+      }
     }
     if (args.input.events !== undefined) data.events = args.input.events;
     if (args.input.isActive !== undefined) data.isActive = args.input.isActive;
@@ -313,12 +343,7 @@ export class WebhooksService {
         message: 'Envío no encontrado.',
       });
     }
-    if (!hook.isActive || hook.revokedAt) {
-      throw new BadRequestException({
-        code: 'webhook_inactive',
-        message: 'El webhook está desactivado: actívalo antes de reintentar.',
-      });
-    }
+    assertCanRetry(hook);
     if (isErasedPayload(delivery.payload)) {
       throw new BadRequestException({
         code: 'delivery_data_erased',
@@ -357,12 +382,68 @@ export class WebhooksService {
         where: { id: args.deliveryId, status: 'pending' },
         data: { status: 'failed', errorMessage: 'No se pudo poner en cola el reintento.' },
       });
-      throw new ServiceUnavailableException({
-        code: 'queue_unavailable',
-        message: 'No se ha podido poner en cola. Inténtalo en unos minutos.',
-      });
+      throw queueUnavailable();
     }
     return { queued: true };
+  }
+
+  /**
+   * «Reintentar todos los fallidos» de un webhook: por tandas, del más antiguo
+   * al más reciente. Las pruebas y los envíos con los datos borrados no entran.
+   */
+  async retryAllFailed(args: {
+    tenantId: string;
+    userId: string;
+    id: string;
+    meta: RequestMeta;
+  }): Promise<WebhookRetryAllResultDto> {
+    assertCanRetry(await this.findOrThrow(args.tenantId, args.id));
+    // Reserva atómica: dos clics a la vez no encolan lo mismo dos veces.
+    const reserved = await this.admin.$queryRaw<{ id: string }[]>`
+      UPDATE webhook_deliveries
+      SET status = 'pending', attempts = 0, error_message = NULL, status_code = NULL,
+          delivered_at = NULL, scheduled_for = now()
+      WHERE id IN (
+        SELECT id FROM webhook_deliveries
+        WHERE webhook_id = ${args.id}::uuid
+          AND tenant_id = ${args.tenantId}::uuid
+          AND status = 'failed'
+          AND payload <> '{}'::jsonb
+          AND COALESCE(payload->>'test', '') <> 'true'
+        ORDER BY created_at
+        LIMIT ${RETRY_ALL_BATCH}::int
+        FOR UPDATE SKIP LOCKED
+      )
+      RETURNING id`;
+    const ids = reserved.map((r) => r.id).sort();
+    if (ids.length > 0) {
+      try {
+        await this.dropFailedJobs(new Set(ids));
+        const first = Math.max((await this.waitingOf(args.tenantId)) - ids.length, 0);
+        await this.queue.addBulk(
+          ids.map((deliveryId, i) => ({
+            name: JOB_WEBHOOK_DELIVER,
+            data: { deliveryId, tenantId: args.tenantId } satisfies DeliverJobData,
+            opts: { ...WEBHOOK_JOB_OPTIONS, priority: Math.min(first + i + 1, MAX_JOB_PRIORITY) },
+          })),
+        );
+      } catch (err) {
+        this.logger.error(`Reintento en bloque sin encolar: ${(err as Error).message}`);
+        await this.admin.webhookDelivery.updateMany({
+          where: { id: { in: ids }, status: 'pending' },
+          data: { status: 'failed', errorMessage: 'No se pudo poner en cola el reintento.' },
+        });
+        throw queueUnavailable();
+      }
+      await this.writeAudit('integration.webhook_retried_all', args, args.id, {
+        queued: ids.length,
+      });
+    }
+    const [left] = await this.admin.$queryRaw<{ count: number }[]>`
+      SELECT count(*)::int AS count FROM webhook_deliveries
+      WHERE webhook_id = ${args.id}::uuid AND status = 'failed'
+        AND payload <> '{}'::jsonb AND COALESCE(payload->>'test', '') <> 'true'`;
+    return { queued: ids.length, remaining: left?.count ?? 0 };
   }
 
   /**
@@ -442,7 +523,13 @@ export class WebhooksService {
       test: true,
       type: args.event,
     };
-    const deliveryId = await this.enqueueDelivery(hook, args.event, payload);
+    // En pausa, la prueba es de un solo intento: se pide para saber ya si funciona.
+    const deliveryId = await this.enqueueDelivery(
+      hook,
+      args.event,
+      payload,
+      hook.pausedAt ? { attempts: 1 } : {},
+    );
     await this.audit.write({
       action: 'integration.webhook_test_sent',
       tenantId: args.tenantId,
@@ -461,9 +548,13 @@ export class WebhooksService {
     hook: Webhook,
     eventType: string,
     payload: Record<string, unknown>,
+    jobOptions: { attempts?: number } = {},
   ): Promise<string> {
     const secret = this.crypto.decryptString(hook.secret, hook.tenantId);
     const { header } = buildWebhookSignature({ secret, payload });
+    // En pausa no se llama al destino, pero el aviso queda guardado para
+    // reintentarlo después.
+    const held = !!hook.pausedAt && !isTestPayload(payload);
     const delivery = await this.admin.webhookDelivery.create({
       data: {
         tenantId: hook.tenantId,
@@ -472,10 +563,12 @@ export class WebhooksService {
         payload: payload as Prisma.InputJsonValue,
         signature: header,
         scheduledFor: new Date(),
+        ...(held ? { status: 'failed', errorMessage: PAUSED_MESSAGE } : {}),
       },
     });
+    if (held) return delivery.id;
     try {
-      await this.addJob(delivery.id, hook.tenantId);
+      await this.addJob(delivery.id, hook.tenantId, jobOptions);
     } catch (err) {
       // La fila queda `pending` y el repaso de envíos atascados la recoge.
       this.logger.error(`Envío sin encolar ${delivery.id}: ${(err as Error).message}`);
@@ -483,12 +576,35 @@ export class WebhooksService {
     return delivery.id;
   }
 
-  private async addJob(deliveryId: string, tenantId: string): Promise<void> {
-    await this.queue.add(
-      JOB_WEBHOOK_DELIVER,
-      { deliveryId, tenantId } satisfies DeliverJobData,
-      WEBHOOK_JOB_OPTIONS,
-    );
+  /**
+   * Reparto justo entre negocios: la prioridad es el turno dentro de lo que ese
+   * negocio ya tiene esperando (menor sale antes). El primer aviso de cualquiera
+   * pasa por delante del número 500 de quien ha soltado una avalancha.
+   */
+  private async addJob(
+    deliveryId: string,
+    tenantId: string,
+    options: { attempts?: number } = {},
+  ): Promise<void> {
+    const waiting = await this.waitingOf(tenantId);
+    await this.queue.add(JOB_WEBHOOK_DELIVER, { deliveryId, tenantId } satisfies DeliverJobData, {
+      ...WEBHOOK_JOB_OPTIONS,
+      ...options,
+      priority: Math.min(Math.max(waiting, 1), MAX_JOB_PRIORITY),
+    });
+  }
+
+  /** Envíos de un negocio que ya deberían estar saliendo (sin contar reintentos futuros). */
+  private async waitingOf(tenantId: string): Promise<number> {
+    try {
+      return await this.admin.webhookDelivery.count({
+        where: { tenantId, status: 'pending', scheduledFor: { lte: new Date() } },
+      });
+    } catch (err) {
+      // Sin el dato sale con turno normal: no es motivo para no enviar.
+      this.logger.warn(`Turno del envío sin calcular: ${(err as Error).message}`);
+      return 1;
+    }
   }
 
   /**
@@ -599,7 +715,7 @@ export class WebhooksService {
     attempts: number;
     signature?: string;
   }): Promise<void> {
-    await this.admin.webhookDelivery.update({
+    const delivery = await this.admin.webhookDelivery.update({
       where: { id: args.deliveryId },
       data: {
         status: 'success',
@@ -610,7 +726,9 @@ export class WebhooksService {
         errorMessage: null,
         ...(args.signature ? { signature: args.signature } : {}),
       },
+      select: { webhookId: true },
     });
+    await this.health.recordSuccess(delivery.webhookId);
   }
 
   async markDeliveryAttempt(args: {
@@ -620,17 +738,27 @@ export class WebhooksService {
     attempts: number;
     isFinal: boolean;
     signature?: string;
+    /** Se llamó al destino y no respondió bien: cuenta para la pausa automática. */
+    destinationFailed?: boolean;
   }): Promise<void> {
-    await this.admin.webhookDelivery.update({
+    const delivery = await this.admin.webhookDelivery.update({
       where: { id: args.deliveryId },
       data: {
         status: args.isFinal ? 'failed' : 'pending',
         statusCode: args.statusCode,
         errorMessage: args.errorMessage.slice(0, 2000),
         attempts: args.attempts,
+        // Cuándo toca el siguiente intento (lo mira el repaso de atascados).
+        ...(args.isFinal
+          ? {}
+          : { scheduledFor: new Date(Date.now() + webhookRetryDelay(args.attempts)) }),
         ...(args.signature ? { signature: args.signature } : {}),
       },
+      select: { webhookId: true, payload: true },
     });
+    if (args.destinationFailed && !isTestPayload(delivery.payload)) {
+      await this.health.recordFailure(delivery.webhookId);
+    }
   }
 
   // ---------------------------------------------------------------
@@ -666,7 +794,7 @@ export class WebhooksService {
     });
   }
 
-  private toDto(w: Webhook): WebhookDto {
+  private toDto(w: Webhook, failedDeliveries = 0): WebhookDto {
     return {
       id: w.id,
       name: w.name,
@@ -675,6 +803,9 @@ export class WebhooksService {
       isActive: w.isActive,
       createdAt: w.createdAt.toISOString(),
       revokedAt: w.revokedAt?.toISOString() ?? null,
+      pausedAt: w.pausedAt?.toISOString() ?? null,
+      failingSince: w.failingSince?.toISOString() ?? null,
+      failedDeliveries,
     };
   }
 
@@ -698,6 +829,23 @@ export class WebhooksService {
 
   // ---------------------------------------------------------------
   // Cleanup (Fase 16A.1)
+
+  /** Días que se guardan los envíos: lo elegido en el panel o, si no, lo del servidor. */
+  async retention(
+    serverDays: number,
+  ): Promise<{ retentionDays: number; customDays: number | null }> {
+    const row = await this.admin.platformWebhookSettings.findUnique({ where: { id: 1 } });
+    const customDays = row?.retentionDays ?? null;
+    return { retentionDays: customDays ?? serverDays, customDays };
+  }
+
+  async setRetention(retentionDays: number | null): Promise<void> {
+    await this.admin.platformWebhookSettings.upsert({
+      where: { id: 1 },
+      create: { id: 1, retentionDays },
+      update: { retentionDays },
+    });
+  }
 
   /**
    * Borra los envíos anteriores al corte, de cualquier estado (un `pending` de
@@ -825,6 +973,30 @@ export interface WebhookCleanupStats {
 }
 
 export type { DeliverJobData };
+
+/** Revocado o en pausa no se reintenta nada: se diría que sí y no saldría. */
+function assertCanRetry(hook: Webhook): void {
+  if (!hook.isActive || hook.revokedAt) {
+    throw new BadRequestException({
+      code: 'webhook_inactive',
+      message: 'El webhook está desactivado: actívalo antes de reintentar.',
+    });
+  }
+  if (hook.pausedAt) {
+    throw new BadRequestException({
+      code: 'webhook_paused',
+      message:
+        'El webhook está en pausa. Envía una prueba: si sale bien se reactiva y podrás reintentar.',
+    });
+  }
+}
+
+function queueUnavailable(): ServiceUnavailableException {
+  return new ServiceUnavailableException({
+    code: 'queue_unavailable',
+    message: 'No se ha podido poner en cola. Inténtalo en unos minutos.',
+  });
+}
 
 /**
  * Rechaza al guardar una URL de webhook que apunte a infraestructura interna

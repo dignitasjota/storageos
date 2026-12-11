@@ -33,6 +33,7 @@ describe('WebhooksService.requeueStuck con trabajos fallidos en la cola', () => 
       {} as never,
       {} as never,
       queue as never,
+      {} as never,
     );
     return { service, queue, failed };
   }

@@ -19,7 +19,7 @@ export const SUPERADMIN_ONLY_PATHS = [
   '/admin/platform-banner',
   '/admin/legal',
   '/admin/platform-alerts',
-  '/admin/webhooks-cleanup',
+  '/admin/webhooks',
   '/admin/plans',
   '/admin/addons',
   '/admin/coupons',
