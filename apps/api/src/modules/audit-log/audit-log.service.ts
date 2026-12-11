@@ -17,8 +17,11 @@ type Row = Prisma.AuditLogGetPayload<{ include: typeof include }>;
  * el super admin sobre la cuenta (`admin.*`), las notas internas de soporte y
  * a quién del equipo de TrasterOS se asigna un ticket.
  */
-const HIDDEN_PREFIX = 'admin.';
-const HIDDEN_ACTIONS = ['support_ticket.internal_note_added', 'support_ticket.assigned'];
+export const TENANT_HIDDEN_PREFIX = 'admin.';
+export const TENANT_HIDDEN_ACTIONS = [
+  'support_ticket.internal_note_added',
+  'support_ticket.assigned',
+];
 /**
  * Ruido: inicios, cierres y renovaciones de sesión. Se ocultan salvo que se
  * pidan (`includeSessions`) o se filtre por «auth». Los intentos fallidos se
@@ -70,13 +73,13 @@ export class AuditLogService {
               ?.timezone ?? 'Europe/Madrid')
           : 'Europe/Madrid';
       const hidden = [
-        ...HIDDEN_ACTIONS,
+        ...TENANT_HIDDEN_ACTIONS,
         ...(filters.includeSessions || filters.action?.startsWith('auth') ? [] : SESSION_ACTIONS),
       ];
       const where: Prisma.AuditLogWhereInput = {
         ...(filters.userId ? { userId: filters.userId } : {}),
         AND: [
-          { NOT: { action: { startsWith: HIDDEN_PREFIX } } },
+          { NOT: { action: { startsWith: TENANT_HIDDEN_PREFIX } } },
           { action: { notIn: hidden } },
           ...(filters.action ? [{ action: literalStartsWith(filters.action) }] : []),
         ],
