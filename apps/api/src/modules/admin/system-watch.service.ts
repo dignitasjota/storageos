@@ -307,7 +307,9 @@ export class SystemWatchService {
     await this.push.sendPending().catch((err: unknown) => {
       this.logger.warn(`Aviso del sistema por push: ${(err as Error).message}`);
     });
-    const text = `⚠️ ${title}\n${body}\n${this.chat.panelUrl('/admin/queues')}`;
+    const statusUrl = this.chat.panelUrl('/admin/service-status');
+    const publishHint = '¿Afecta a los clientes? Publícalo en Estado del servicio';
+    const text = `⚠️ ${title}\n${body}\n${this.chat.panelUrl('/admin/queues')}\n${publishHint}: ${statusUrl}`;
     await this.chat.send(text, 'system').catch((err: unknown) => {
       this.logger.warn(`Aviso del sistema por chat: ${(err as Error).message}`);
     });
@@ -315,8 +317,8 @@ export class SystemWatchService {
       .emailAdmins({
         kind: 'system',
         subject: `[TrasterOS] ${title}`,
-        html: `<p>${problems.map(escapeHtml).join('<br>')}</p><p><a href="${escapeHtml(this.chat.panelUrl('/admin/queues'))}">Ver Sistema y colas</a></p>`,
-        text: `${body}\n\n${this.chat.panelUrl('/admin/queues')}`,
+        html: `<p>${problems.map(escapeHtml).join('<br>')}</p><p><a href="${escapeHtml(this.chat.panelUrl('/admin/queues'))}">Ver Sistema y colas</a></p><p><a href="${escapeHtml(statusUrl)}">${publishHint}</a></p>`,
+        text: `${body}\n\n${this.chat.panelUrl('/admin/queues')}\n\n${publishHint}: ${statusUrl}`,
         fallbackToSuperadmins: true,
       })
       .catch((err: unknown) => {

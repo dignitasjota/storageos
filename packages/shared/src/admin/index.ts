@@ -12,6 +12,8 @@ export * from './email-format';
 export * from './comms';
 export * from './banners';
 export * from './service-status';
+export * from './maintenance';
+export * from './service-status-public';
 export * from './audit-format';
 export * from './audit-labels';
 export * from './account-notices';

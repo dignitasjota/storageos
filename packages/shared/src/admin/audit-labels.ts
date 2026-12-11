@@ -365,6 +365,11 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.metric_annotation.updated': { label: 'Anotación de métricas editada' },
     'admin.metric_annotation.deleted': { label: 'Anotación de métricas borrada' },
     'admin.service_status.updated': { label: 'Estado del servicio cambiado' },
+    'admin.service_status.incident_corrected': { label: 'Horas de una incidencia corregidas' },
+    'admin.maintenance.created': { label: 'Mantenimiento programado' },
+    'admin.maintenance.updated': { label: 'Mantenimiento cambiado' },
+    'admin.maintenance.finished': { label: 'Mantenimiento dado por terminado' },
+    'admin.maintenance.cancelled': { label: 'Mantenimiento cancelado' },
   },
   Contenido: {
     'admin.platform.blog_post_created': { label: 'Entrada del blog creada' },
