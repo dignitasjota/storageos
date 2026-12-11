@@ -20,6 +20,8 @@ import { TwoFactorModule } from '../two-factor/two-factor.module';
 import { UsersModule } from '../users/users.module';
 import { WhatsappAiLimitsService } from '../whatsapp-business/whatsapp-ai-limits.service';
 
+import { AccountNoticesController } from './account-notices.controller';
+import { AccountNoticesService } from './account-notices.service';
 import { AdminActivityService } from './admin-activity.service';
 import { AdminApprovalsController } from './admin-approvals.controller';
 import { AdminApprovalsService } from './admin-approvals.service';
@@ -240,6 +242,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     TenantDataExportModule,
   ],
   controllers: [
+    AccountNoticesController,
     PlatformLegalAcceptancesController,
     AdminHealthInsightsController,
     SalesController,
@@ -400,6 +403,8 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminFinanceInsightsService,
     ImpersonationService,
     SuperAdminAuditService,
+    // Avisos sobre la cuenta de cada super admin (escucha lo que se anota).
+    AccountNoticesService,
     SupportTicketsService,
     AdminOpsHealthService,
     AdminCustomDomainsService,

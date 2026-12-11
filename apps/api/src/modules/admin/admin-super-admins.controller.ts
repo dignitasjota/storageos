@@ -140,6 +140,7 @@ export class AdminSuperAdminsController {
     @Body() input: SetSuperAdminRoleDto,
     @Req() req: Request,
   ): Promise<SuperAdminDto> {
+    const previousRole = (await this.admins.list()).find((a) => a.id === id)?.role ?? null;
     const updated = await this.admins.setRole({
       actorId: actor.sub,
       targetId: id,
@@ -152,7 +153,7 @@ export class AdminSuperAdminsController {
       targetId: id,
       ipAddress: req.ip ?? null,
       userAgent: req.header('user-agent') ?? null,
-      changes: { role: input.role },
+      changes: { role: input.role, previousRole },
     });
     return updated;
   }

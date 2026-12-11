@@ -13,6 +13,7 @@ import {
 } from '@storageos/shared';
 
 import { PrismaAdminService } from '../../database/prisma-admin.service';
+import { settingsDiff } from '../admin-audit-snapshots';
 import { SuperAdminAuditService } from '../super-admin-audit.service';
 
 import { DAY, profileDto } from './sales-common';
@@ -144,7 +145,10 @@ export class SalesAssignmentService {
       action: 'admin.sales.settings_updated',
       targetType: 'platform',
       targetId: null,
-      changes: { fields: Object.keys(input) },
+      changes: {
+        fields: Object.keys(input),
+        changed: settingsDiff(s, await this.settings()),
+      },
     });
     return this.settingsDto();
   }

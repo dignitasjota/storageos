@@ -13,6 +13,7 @@ export * from './comms';
 export * from './banners';
 export * from './audit-format';
 export * from './audit-labels';
+export * from './account-notices';
 export * from './leads';
 export * from './leads-insights';
 export * from './profitability';
