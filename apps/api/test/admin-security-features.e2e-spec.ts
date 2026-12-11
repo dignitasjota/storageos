@@ -139,6 +139,11 @@ describe('Mejoras de seguridad y sistema del panel admin (e2e)', () => {
   it('una sesión reutilizada avisa sin esperar al umbral', async () => {
     const alerts = app.get(SecurityAlertsService);
     await alerts.resetDedup();
+    // Con más de una alerta pendiente salen agrupadas en un solo aviso: se
+    // quitan los eventos recientes que hayan dejado otras suites.
+    await db.securityEvent.deleteMany({
+      where: { occurredAt: { gte: new Date(Date.now() - 24 * 3600_000) } },
+    });
     const email = `reuse-${Date.now()}@e2e.local`;
     await db.securityEvent.create({
       data: { eventType: 'refresh_token_reuse', emailAttempted: email },
