@@ -25,6 +25,11 @@ export interface AuthenticatedUser {
     expiresAt: Date;
     /** Es la cuenta de demostración de los comerciales (datos inventados). */
     demo?: boolean;
+    /**
+     * Quien entra no es superadmin: no ve los documentos de identidad de los
+     * inquilinos, como en el panel admin.
+     */
+    maskIdentity?: boolean;
   };
 }
 

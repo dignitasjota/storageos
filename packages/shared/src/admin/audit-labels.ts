@@ -33,6 +33,18 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
   },
   'Super admins y seguridad': {
     'admin.super_admin.created': { label: 'Super admin creado' },
+    'admin.super_admin.invitation_sent': { label: 'Invitación de super admin reenviada' },
+    'admin.super_admin.invitation_accepted': { label: 'Invitación de super admin aceptada' },
+    'admin.super_admin.updated': { label: 'Datos de un super admin cambiados' },
+    'admin.super_admin.deleted': { label: 'Super admin borrado', tone: 'destructive' },
+    'admin.super_admin.two_factor_reset': {
+      label: '2FA de otra cuenta restablecida',
+      tone: 'destructive',
+    },
+    'admin.super_admin.rescued': {
+      label: 'Cuenta rescatada desde el servidor',
+      tone: 'destructive',
+    },
     'admin.super_admin.deactivated': { label: 'Super admin desactivado', tone: 'destructive' },
     'admin.super_admin.reactivated': { label: 'Super admin reactivado' },
     'admin.super_admin.role_changed': { label: 'Rol de super admin cambiado', tone: 'destructive' },
@@ -44,7 +56,9 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.security_block.created': { label: 'Bloqueo creado', tone: 'destructive' },
     'admin.security_block.removed': { label: 'Bloqueo quitado' },
     'admin.security_block.expired': { label: 'Bloqueo caducado', tone: 'outline' },
+    'admin.security_block.auto_created': { label: 'IP bloqueada sola', tone: 'destructive' },
     'admin.super_admin.session_closed': { label: 'Sesión cerrada', tone: 'outline' },
+    'admin.super_admin.notice_prefs_updated': { label: 'Avisos de acciones delicadas cambiados' },
     'admin.super_admin.sessions_closed': { label: 'Sesiones cerradas', tone: 'destructive' },
     'admin.tenant.impersonate': { label: 'Impersonación', tone: 'destructive' },
     // Solo se escribe en el historial del tenant: no se ofrece en el filtro.
@@ -594,6 +608,9 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.queue.paused': { label: 'Cola pausada', tone: 'destructive' },
     'admin.queue.resumed': { label: 'Cola reanudada' },
     'admin.cron.removed': { label: 'Tarea retirada de la lista' },
+    'admin.cron.acknowledged': { label: 'Fallo de una tarea dado por visto' },
+    'admin.queue.failed_viewed': { label: 'Trabajos fallidos consultados' },
+    'admin.queue.job_data_viewed': { label: 'Datos de un trabajo vistos sin tapar' },
     'admin.today.snoozed': { label: 'Aviso de «Hoy» apartado' },
     'admin.today.unsnoozed': { label: 'Aviso de «Hoy» recuperado' },
     'admin.webhooks_cleanup.run': { label: 'Limpieza de webhooks' },

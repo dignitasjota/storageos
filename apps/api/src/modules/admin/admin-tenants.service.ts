@@ -23,6 +23,7 @@ import {
   platformNewsOptOutsFor,
   toPlatformNewsOptOutDto,
 } from '../../common/marketing/platform-news-opt-out';
+import { maskDocumentNumber } from '../../common/mask-document';
 import { attachmentKeysOf } from '../../common/message-attachments';
 import {
   anonymizePlatformEmails,
@@ -1386,7 +1387,7 @@ export class AdminTenantsService {
         documentType: c.documentType,
         documentNumber:
           opts.maskDocuments && c.documentNumber
-            ? `***${c.documentNumber.slice(-4)}`
+            ? maskDocumentNumber(c.documentNumber)
             : c.documentNumber,
         kycVerified: c.kycVerified,
         contractCount: c._count.contracts,
@@ -1525,7 +1526,7 @@ export class AdminTenantsService {
           documentType: c.documentType,
           documentNumber:
             opts.maskDocuments && c.documentNumber
-              ? `***${c.documentNumber.slice(-4)}`
+              ? maskDocumentNumber(c.documentNumber)
               : c.documentNumber,
           kycVerified: c.kycVerified,
           contractCount: c._count.contracts,
@@ -2276,6 +2277,11 @@ export class AdminTenantsService {
     const effectiveOverrides = args.overrides.filter(
       (o) => o.enabled !== planFeatures.has(o.feature) && !managedSet.has(o.feature),
     );
+    const previousOverrides = await this.admin.tenantFeatureOverride.findMany({
+      where: { tenantId, source: 'manual' },
+      select: { feature: true, enabled: true },
+      orderBy: { feature: 'asc' },
+    });
     // Solo gestiona los overrides de cortesía (`source='manual'`); NO toca los
     // activados por add-ons (`source='addon'`), que gestiona el motor de add-ons.
     await this.admin.$transaction([
@@ -2333,7 +2339,7 @@ export class AdminTenantsService {
       targetTenantId: tenantId,
       ipAddress: args.ipAddress ?? null,
       userAgent: args.userAgent ?? null,
-      changes: { overrides: effectiveOverrides },
+      changes: { overrides: effectiveOverrides, previousOverrides },
     });
     await reconcileCustomDomainPause(this.admin, tenantId);
     return this.getFeatures(tenantId);
@@ -3010,9 +3016,18 @@ export class AdminTenantsService {
         where: { tenantId, revokedAt: null },
         data: { revokedAt: now },
       });
+      // La dirección puede llevar un token o un dominio personal.
       await tx.webhook.updateMany({
         where: { tenantId },
-        data: { isActive: false, revokedAt: now, secret: '' },
+        data: {
+          isActive: false,
+          revokedAt: now,
+          name: ANON,
+          url: '',
+          secret: '',
+          previousSecret: null,
+          previousSecretExpiresAt: null,
+        },
       });
       // Propietarios: se conservan nombre y NIF (emiten facturas que hay que
       // guardar) sin su contacto ni su cuenta.

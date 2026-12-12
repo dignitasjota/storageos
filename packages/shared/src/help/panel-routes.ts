@@ -121,6 +121,7 @@ export const PANEL_ROUTES: readonly string[] = [
   '/settings/roles',
   '/settings/saas-billing',
   '/settings/security',
+  '/settings/support-access',
   '/settings/telegram',
   '/settings/users',
   '/settings/web',

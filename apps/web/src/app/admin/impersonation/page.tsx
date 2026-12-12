@@ -21,8 +21,10 @@ import {
   useAdminImpersonationActivity,
   useAdminImpersonationLogs,
   useAdminSuperAdmins,
+  useRevokeAllImpersonations,
   useRevokeImpersonation,
 } from '@/lib/admin/hooks';
+import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
 
 /** Desde entonces cada acción lleva apuntada su sesión de soporte. */
@@ -91,7 +93,35 @@ export default function ImpersonationPage() {
   const { isLoading } = logs;
   const sessions = logs.data?.pages.flatMap((p) => p.items) ?? [];
   const revoke = useRevokeImpersonation();
+  const revokeAll = useRevokeAllImpersonations();
+  const isSuperadmin = useIsSuperadmin();
   const [open, setOpen] = useState<string | null>(null);
+
+  async function onRevokeAll() {
+    if (
+      !(await confirm({
+        title: isSuperadmin
+          ? '¿Cortar todas las sesiones abiertas?'
+          : '¿Cortar todas tus sesiones abiertas?',
+        description:
+          'Quien esté dentro de la cuenta de un negocio sale al momento. Las de la cuenta de demostración de los comerciales no se tocan.',
+        confirmLabel: 'Cortar todas',
+        destructive: true,
+      }))
+    )
+      return;
+    revokeAll.mutate(undefined, {
+      onSuccess: ({ closed }) =>
+        toast.success(
+          closed === 0
+            ? 'No había ninguna sesión que cortar.'
+            : closed === 1
+              ? '1 sesión cortada.'
+              : `${closed} sesiones cortadas.`,
+        ),
+      onError: (err) => toast.error(err instanceof ApiError ? err.body.message : 'Error'),
+    });
+  }
 
   async function onRevoke(id: string, tenantName: string) {
     if (
@@ -130,6 +160,15 @@ export default function ImpersonationPage() {
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
           <CardTitle className="text-base">Sesiones</CardTitle>
+          <Button
+            variant="outline"
+            size="sm"
+            className="sm:ml-auto"
+            disabled={revokeAll.isPending}
+            onClick={() => void onRevokeAll()}
+          >
+            <ShieldOff className="mr-1.5 size-4" /> Cortar todas
+          </Button>
           <Select
             value={superAdminId ?? 'all'}
             onValueChange={(v) => setSuperAdminId(v === 'all' ? undefined : v)}

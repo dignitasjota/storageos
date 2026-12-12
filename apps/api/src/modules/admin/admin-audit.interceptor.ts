@@ -60,7 +60,7 @@ export class AdminAuditInterceptor implements NestInterceptor {
 
     const params = { ...((req.params ?? {}) as Record<string, string>) };
     const hook = snapshotHookFor(meta.action, params);
-    const snapshotContext = { db: this.db, params };
+    const snapshotContext = { db: this.db, params, body: plainObject(req.body) };
     const readBefore = async (): Promise<unknown> =>
       hook?.before ? hook.before(snapshotContext).catch(() => null) : null;
 

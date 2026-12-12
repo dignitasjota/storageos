@@ -25,10 +25,43 @@ export class AlertResolvedService {
   async resolve(key: string, link: string, now = new Date()): Promise<boolean> {
     const incident = await closeIncident(this.admin, key);
     if (!incident) return false;
+    await this.announce(
+      `Resuelto: ${incident.title}`,
+      `Ha estado así ${durationText(now.getTime() - incident.openedAt.getTime())}.`,
+      incident.alertType,
+      link,
+    );
+    return true;
+  }
+
+  /** Varios problemas que se arreglan a la vez: un solo mensaje. */
+  async resolveTogether(keys: string[], link: string, now = new Date()): Promise<number> {
+    const closed = [];
+    for (const key of keys) {
+      const incident = await closeIncident(this.admin, key);
+      if (incident) closed.push(incident);
+    }
+    if (closed.length === 0) return 0;
+    const lines = closed.map(
+      (i) => `${i.title} (${durationText(now.getTime() - i.openedAt.getTime())})`,
+    );
+    await this.announce(
+      `Resuelto: ${closed.length} problemas`,
+      lines.join('\n'),
+      closed[0]!.alertType,
+      link,
+    );
+    return closed.length;
+  }
+
+  private async announce(
+    title: string,
+    body: string,
+    alertType: string,
+    link: string,
+  ): Promise<void> {
     const { resolvedNotices } = await loadDeliveryPrefs(this.admin);
-    if (!resolvedNotices) return true;
-    const title = `Resuelto: ${incident.title}`;
-    const body = `Ha estado así ${durationText(now.getTime() - incident.openedAt.getTime())}.`;
+    if (!resolvedNotices) return;
     const url = this.chat.panelUrl(link);
     const warn = (what: string) => (err: unknown) => {
       this.logger.warn(`Aviso de resuelto ${what}: ${(err as Error).message}`);
@@ -36,17 +69,14 @@ export class AlertResolvedService {
     await this.admin.superAdminNotification
       .create({ data: { type: 'alerts.resolved', title, body, link } })
       .catch(warn('en el panel'));
-    await this.chat
-      .send(`✅ ${title}\n${body}\n${url}`, incident.alertType)
-      .catch(warn('por chat'));
+    await this.chat.send(`✅ ${title}\n${body}\n${url}`, alertType).catch(warn('por chat'));
     await this.platformAlerts
       .emailAdmins({
-        kind: incident.alertType,
+        kind: alertType,
         subject: `[TrasterOS] ${title}`,
-        html: `<p>${escapeHtml(body)}</p><p><a href="${escapeHtml(url)}">Ver en el panel</a></p>`,
+        html: `<p>${escapeHtml(body).replace(/\n/g, '<br>')}</p><p><a href="${escapeHtml(url)}">Ver en el panel</a></p>`,
         text: `${body}\n\n${url}`,
       })
       .catch(warn('por correo'));
-    return true;
   }
 }

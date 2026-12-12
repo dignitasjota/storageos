@@ -49,6 +49,25 @@ export class AdminImpersonationAuditController {
   }
 
   /**
+   * Corta a la vez todas las sesiones abiertas (un superadmin) o las propias
+   * (el resto). Las de la cuenta de demostración no se tocan: son de los
+   * comerciales enseñando datos inventados.
+   */
+  @Post('revoke-all')
+  @HttpCode(HttpStatus.OK)
+  async revokeAll(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Req() req: Request,
+  ): Promise<{ closed: number }> {
+    return this.audit.revokeAll({
+      superAdminId: admin.sub,
+      role: admin.role,
+      ipAddress: req.ip ?? null,
+      userAgent: req.header('user-agent') ?? null,
+    });
+  }
+
+  /**
    * Kill switch: corta una sesión de impersonación en curso (el JWT ya
    * emitido deja de ser válido en la siguiente request, ver `JwtStrategy`).
    * Un superadmin corta cualquiera; el resto, solo las que abrió él.

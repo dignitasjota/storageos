@@ -20,6 +20,8 @@ import { TwoFactorModule } from '../two-factor/two-factor.module';
 import { UsersModule } from '../users/users.module';
 import { WhatsappAiLimitsService } from '../whatsapp-business/whatsapp-ai-limits.service';
 
+import { AccountNoticesController } from './account-notices.controller';
+import { AccountNoticesService } from './account-notices.service';
 import { AdminActivityService } from './admin-activity.service';
 import { AdminApprovalsController } from './admin-approvals.controller';
 import { AdminApprovalsService } from './admin-approvals.service';
@@ -143,6 +145,7 @@ import { PlatformNpsCron } from './platform-nps.cron';
 import { PlatformNpsService } from './platform-nps.service';
 import { PlatformSecurityController } from './platform-security.controller';
 import { PlatformSecurityService } from './platform-security.service';
+import { QueueInspectorService } from './queue-inspector.service';
 import { QuoteOfferWatchCron } from './quote-offer-watch.cron';
 import { QuoteOfferWatchService } from './quote-offer-watch.service';
 import { SalesAccountsService } from './sales/sales-accounts.service';
@@ -168,11 +171,14 @@ import { TenantSalesRepController } from './sales/tenant-sales-rep.controller';
 import { SecurityAlertsController } from './security-alerts.controller';
 import { SecurityAlertsCron } from './security-alerts.cron';
 import { SecurityAlertsService } from './security-alerts.service';
+import { SecurityAutoBlockService } from './security-auto-block.service';
 import { SecurityBlocksController } from './security-blocks.controller';
+import { SecurityEventInsightsService } from './security-event-insights.service';
 import { SecurityEventsController } from './security-events.controller';
 import { SuperAdminAuditController } from './super-admin-audit.controller';
 import { SuperAdminAuditService } from './super-admin-audit.service';
 import { SuperAdminAuthController } from './super-admin-auth.controller';
+import { SuperAdminHandoverService } from './super-admin-handover.service';
 import { SuperAdminSessionsService } from './super-admin-sessions.service';
 import { SuperAdminTwoFactorService } from './super-admin-two-factor.service';
 import { SuperAdminService } from './super-admin.service';
@@ -240,6 +246,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     TenantDataExportModule,
   ],
   controllers: [
+    AccountNoticesController,
     PlatformLegalAcceptancesController,
     AdminHealthInsightsController,
     SalesController,
@@ -358,7 +365,10 @@ import { WeeklyDigestService } from './weekly-digest.service';
     PlatformSecurityService,
     // Corre en el API: el aviso se reserva en BD, así que no se repite entre réplicas.
     SecurityAlertsService,
+    SecurityAutoBlockService,
+    SecurityEventInsightsService,
     SecurityAlertsCron,
+    QueueInspectorService,
     SystemWatchService,
     SystemWatchCron,
     EmailWatchService,
@@ -383,6 +393,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     TenantLifecycleEmailsCron,
     AdminImpersonationAuditService,
     SuperAdminService,
+    SuperAdminHandoverService,
     SuperAdminSessionsService,
     SuperAdminTwoFactorService,
     AdminTenantsService,
@@ -400,6 +411,8 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminFinanceInsightsService,
     ImpersonationService,
     SuperAdminAuditService,
+    // Avisos sobre la cuenta de cada super admin (escucha lo que se anota).
+    AccountNoticesService,
     SupportTicketsService,
     AdminOpsHealthService,
     AdminCustomDomainsService,

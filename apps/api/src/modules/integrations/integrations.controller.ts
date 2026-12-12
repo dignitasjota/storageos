@@ -13,6 +13,7 @@ import {
   Query,
   Req,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Throttle } from '@nestjs/throttler';
 import {
   type ApiKeyDto,
@@ -37,6 +38,7 @@ import { RequirePermission } from '../../common/decorators/require-permission.de
 import { ApiKeysService } from './api-keys.service';
 import { WebhooksService } from './webhooks.service';
 
+import type { Env } from '../../config/env.schema';
 import type { RequestMeta } from '../auth/auth.service';
 import type { Request } from 'express';
 
@@ -63,6 +65,7 @@ export class IntegrationsController {
   constructor(
     private readonly apiKeys: ApiKeysService,
     private readonly webhooks: WebhooksService,
+    private readonly config: ConfigService<Env, true>,
   ) {}
 
   // ---------------------- API keys ----------------------
@@ -214,7 +217,7 @@ export class IntegrationsController {
     @Query('status') status?: string,
     @Query('fromDate') fromDate?: string,
     @Query('toDate') toDate?: string,
-  ): Promise<{ items: WebhookDeliveryDto[]; nextCursor: string | null }> {
+  ): Promise<{ items: WebhookDeliveryDto[]; nextCursor: string | null; retentionDays: number }> {
     const limit = limitRaw ? Math.max(1, Math.min(200, Number(limitRaw) || 50)) : 50;
     const normalizedStatus =
       status === 'pending' || status === 'success' || status === 'failed' ? status : undefined;
@@ -223,7 +226,7 @@ export class IntegrationsController {
     const day = /^\d{4}-\d{2}-\d{2}$/;
     const parsedFrom = fromDate && !day.test(fromDate) ? new Date(fromDate) : undefined;
     const parsedTo = toDate && !day.test(toDate) ? new Date(toDate) : undefined;
-    return this.webhooks.listDeliveries(user.tenantId, id, {
+    const page = await this.webhooks.listDeliveries(user.tenantId, id, {
       limit,
       ...(cursor ? { cursor } : {}),
       ...(normalizedStatus ? { status: normalizedStatus } : {}),
@@ -232,6 +235,11 @@ export class IntegrationsController {
       ...(parsedFrom && !Number.isNaN(parsedFrom.getTime()) ? { fromDate: parsedFrom } : {}),
       ...(parsedTo && !Number.isNaN(parsedTo.getTime()) ? { toDate: parsedTo } : {}),
     });
+    // Cuánto se guardan: lo enseña la pantalla del negocio.
+    return {
+      ...page,
+      retentionDays: this.config.get('WEBHOOK_DELIVERIES_RETENTION_DAYS', { infer: true }),
+    };
   }
 
   @Post('webhooks/:webhookId/deliveries/:deliveryId/retry')

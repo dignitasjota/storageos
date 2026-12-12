@@ -100,6 +100,12 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
         permission: 'settings:manage',
       },
       {
+        href: '/settings/support-access',
+        label: 'Accesos del soporte',
+        description: 'Cuándo ha entrado el soporte de TrasterOS en tu cuenta y qué ha cambiado.',
+        permission: 'settings:manage',
+      },
+      {
         href: '/settings/rgpd',
         label: 'Protección de datos',
         description:

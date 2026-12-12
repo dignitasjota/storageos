@@ -103,6 +103,8 @@ export function createSafeLookup(resolve: Resolver = defaultResolver) {
 export interface SafePostResult {
   status: number;
   text: string;
+  /** Solo en una redirección: a dónde apunta (no se sigue). */
+  location?: string;
 }
 
 /**
@@ -163,11 +165,15 @@ export function safePostJson(args: {
           size += chunk.length;
           if (size >= maxBytes) res.destroy();
         });
-        const done = () =>
+        const done = () => {
+          const status = res.statusCode ?? 0;
+          const location = status >= 300 && status < 400 ? res.headers.location : undefined;
           resolve({
-            status: res.statusCode ?? 0,
+            status,
             text: Buffer.concat(chunks).subarray(0, maxBytes).toString('utf8'),
+            ...(location ? { location } : {}),
           });
+        };
         res.on('end', done);
         res.on('close', done); // tras `destroy()` por tamaño no llega `end`
         res.on('error', done);

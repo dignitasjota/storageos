@@ -2,7 +2,7 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 
 import { apiFetch } from '../auth/api';
 
-import type { AuditLogFilters, AuditLogListDto } from '@storageos/shared';
+import type { AuditLogFilters, AuditLogListDto, SupportAccessListDto } from '@storageos/shared';
 
 export function auditQuery(filters: AuditLogFilters, cursor?: string, limit?: number): string {
   const p = new URLSearchParams();
@@ -23,6 +23,19 @@ export function useAuditLog(filters: AuditLogFilters = {}) {
     queryKey: ['audit-logs', filters] as const,
     queryFn: ({ pageParam }) =>
       apiFetch<AuditLogListDto>(auditQuery(filters, pageParam || undefined)),
+    initialPageParam: '' as string,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  });
+}
+
+/** Accesos del soporte de TrasterOS a la cuenta (Configuración). */
+export function useSupportAccess() {
+  return useInfiniteQuery({
+    queryKey: ['support-access'] as const,
+    queryFn: ({ pageParam }) =>
+      apiFetch<SupportAccessListDto>(
+        `/settings/support-access${pageParam ? `?cursor=${pageParam}` : ''}`,
+      ),
     initialPageParam: '' as string,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   });

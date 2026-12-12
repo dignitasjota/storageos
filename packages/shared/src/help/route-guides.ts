@@ -108,6 +108,7 @@ export const ROUTE_GUIDES: ReadonlyArray<{ prefix: string; guide: string }> = [
   { prefix: '/settings/users', guide: 'equipo' },
   { prefix: '/settings/roles', guide: 'equipo' },
   { prefix: '/settings/audit', guide: 'equipo' },
+  { prefix: '/settings/support-access', guide: 'equipo' },
   { prefix: '/settings/profile', guide: 'seguridad-cuenta' },
   { prefix: '/settings/security', guide: 'seguridad-cuenta' },
   { prefix: '/settings/rgpd', guide: 'rgpd' },

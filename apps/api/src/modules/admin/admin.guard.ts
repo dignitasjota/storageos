@@ -96,11 +96,10 @@ export class AdminGuard implements CanActivate {
       });
     }
     // Cerrar sesión, cambiar la contraseña…: el access JWT dura horas y sin esto
-    // seguía valiendo. La fecha se compara en segundos, como el `iat` del token.
-    if (
-      record.tokensValidAfter &&
-      (payload.iat ?? 0) < Math.floor(record.tokensValidAfter.getTime() / 1000)
-    ) {
+    // seguía valiendo. Se compara al milisegundo (`iatMs`): con el `iat` en
+    // segundos, un token emitido en el mismo segundo del cierre seguía valiendo.
+    const issuedAtMs = payload.iatMs ?? (payload.iat ?? 0) * 1000;
+    if (record.tokensValidAfter && issuedAtMs < record.tokensValidAfter.getTime()) {
       throw new UnauthorizedException({
         code: 'unauthorized',
         message: 'La sesión se ha cerrado',

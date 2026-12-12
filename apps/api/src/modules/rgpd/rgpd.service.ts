@@ -22,6 +22,7 @@ import { subtractAmounts } from '../../common/money';
 import { readOpsFiles } from '../../common/ops-files';
 import { anonymizePlatformEmailsAbout } from '../../common/platform-email-anonymize';
 import { releaseReservedUnit } from '../../common/unit-holds';
+import { anonymizeWebhookDeliveriesTx } from '../../common/webhook-anonymize';
 import {
   anonymizeWhatsappConversations,
   customerWhatsappWhere,
@@ -660,14 +661,26 @@ export class RgpdService {
               SELECT id FROM leads
                WHERE right(regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g'), 9) = ${key}`
           : [];
+        const theirLeads = {
+          OR: [
+            { convertedCustomerId: customerId },
+            ...(customer.email ? [{ email: insensitiveEquals(customer.email) }] : []),
+            ...(byPhone.length > 0 ? [{ id: { in: byPhone.map((r) => r.id) } }] : []),
+          ],
+        };
+        // Lo enviado por webhook sobre esta persona (también de las fichas que
+        // se fusionaron con la suya), antes de quitarle el email al contacto.
+        const leads = await tx.lead.findMany({ where: theirLeads, select: { id: true } });
+        const merged = await tx.customer.findMany({
+          where: { mergedIntoCustomerId: customerId },
+          select: { id: true },
+        });
+        await anonymizeWebhookDeliveriesTx(tx, {
+          customerIds: [customerId, ...merged.map((c) => c.id)],
+          leadIds: leads.map((l) => l.id),
+        });
         await tx.lead.updateMany({
-          where: {
-            OR: [
-              { convertedCustomerId: customerId },
-              ...(customer.email ? [{ email: insensitiveEquals(customer.email) }] : []),
-              ...(byPhone.length > 0 ? [{ id: { in: byPhone.map((r) => r.id) } }] : []),
-            ],
-          },
+          where: theirLeads,
           data: {
             firstName: ANON,
             lastName: null,

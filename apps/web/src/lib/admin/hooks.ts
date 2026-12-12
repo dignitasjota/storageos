@@ -1,4 +1,5 @@
 import {
+  keepPreviousData,
   type QueryClient,
   useInfiniteQuery,
   useMutation,
@@ -217,7 +218,11 @@ import type {
   SuperAdminAuditLogsListResponseDto,
   SuperAdminAuditTenantOptionDto,
   CreateSuperAdminInput,
+  SetSuperAdminActiveInput,
   SuperAdminDto,
+  SuperAdminEmailResultDto,
+  SuperAdminHandoverDto,
+  UpdateSuperAdminInput,
   SuperAdminLoginInput,
   SuperAdminLoginRequires2faResponse,
   SuperAdminRecoveryCodesResponse,
@@ -253,6 +258,9 @@ import type {
   AdminTenantWebIndexingDto,
   AdminWebIndexingPreviewDto,
   WebIndexingMode,
+  AdminQueueStatusDto,
+  AdminRetryPreviewDto,
+  AdminRetryResultDto,
 } from '@storageos/shared';
 
 // ============================================================================
@@ -283,6 +291,9 @@ export function useAdminMe() {
     queryFn: () => adminApiFetch<SuperAdminDto>('/admin/auth/me'),
     enabled: Boolean(token),
     staleTime: 60_000,
+    // Si le cambian el rol, el panel lo nota al volver a la pestaña o en unos minutos.
+    refetchOnWindowFocus: true,
+    refetchInterval: 5 * 60_000,
     retry: false,
   });
 }
@@ -1362,6 +1373,17 @@ export interface WebhookCleanupStatsResponse {
   oldestAt: string | null;
   newestAt: string | null;
   byStatus: Array<{ status: string; count: number }>;
+  /** Plazo de la limpieza nocturna. */
+  retentionDays: number;
+  minDays: number;
+  maxDays: number;
+  lastAutomaticRun: {
+    at: string;
+    retentionDays: number;
+    deleted: number;
+    durationMs: number;
+    error: string | null;
+  } | null;
 }
 
 export const adminWebhooksCleanupStatsKey = (olderThanDays?: number) =>
@@ -1373,6 +1395,8 @@ export function useAdminWebhooksCleanupStats(olderThanDays?: number) {
     queryKey: adminWebhooksCleanupStatsKey(olderThanDays),
     queryFn: () => adminApiFetch<WebhookCleanupStatsResponse>(`/admin/webhooks-cleanup/stats${qs}`),
     staleTime: 30_000,
+    // Al cambiar el plazo se mantienen las cifras mientras llegan las nuevas.
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -1380,10 +1404,10 @@ export function useAdminWebhooksCleanupRun() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (args: { olderThanDays?: number }) =>
-      adminApiFetch<{ deleted: number; olderThanDays: number }>('/admin/webhooks-cleanup/run', {
-        method: 'POST',
-        json: args,
-      }),
+      adminApiFetch<{ deleted: number; olderThanDays: number; remaining: boolean }>(
+        '/admin/webhooks-cleanup/run',
+        { method: 'POST', json: args },
+      ),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin', 'webhooks-cleanup'] });
     },
@@ -1394,29 +1418,10 @@ export function useAdminWebhooksCleanupRun() {
 // Colas BullMQ
 // ============================================================================
 
-export interface AdminQueueStatus {
-  name: string;
-  paused: boolean;
-  counts: {
-    waiting: number;
-    active: number;
-    delayed: number;
-    failed: number;
-    completed: number;
-  };
-  recentFailed: Array<{
-    id: string;
-    name: string;
-    failedReason: string | null;
-    attemptsMade: number;
-    timestamp: string | null;
-  }>;
-}
-
 export function useAdminQueues() {
   return useQuery({
     queryKey: ['admin', 'queues'],
-    queryFn: () => adminApiFetch<AdminQueueStatus[]>('/admin/queues'),
+    queryFn: () => adminApiFetch<AdminQueueStatusDto[]>('/admin/queues'),
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
   });
@@ -1771,15 +1776,31 @@ export function useAdminSystemHealth() {
   });
 }
 
-/** Reintentar / limpiar los jobs fallidos de una cola. */
-export function useQueueFailedAction(action: 'retry-failed' | 'clean-failed') {
+/** Qué relanzaría «Reintentar» en una cola, para confirmarlo antes. */
+export function fetchRetryPreview(queueName: string) {
+  return adminApiFetch<AdminRetryPreviewDto>(`/admin/queues/${queueName}/retry-preview`);
+}
+
+/** Reintenta los fallidos recientes de una cola. */
+export function useQueueRetryFailed() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (queueName: string) =>
-      adminApiFetch<{ retried?: number; cleaned?: number }>(
-        `/admin/queues/${queueName}/${action}`,
-        { method: 'POST' },
-      ),
+      adminApiFetch<AdminRetryResultDto>(`/admin/queues/${queueName}/retry-failed`, {
+        method: 'POST',
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'queues'] }),
+  });
+}
+
+/** Elimina los jobs fallidos de una cola. */
+export function useQueueCleanFailed() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (queueName: string) =>
+      adminApiFetch<{ cleaned: number }>(`/admin/queues/${queueName}/clean-failed`, {
+        method: 'POST',
+      }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'queues'] }),
   });
 }
@@ -1788,11 +1809,23 @@ export function useQueueFailedAction(action: 'retry-failed' | 'clean-failed') {
 export function useQueueJobAction() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: { queue: string; id: string; action: 'retry' | 'remove' }) =>
-      args.action === 'retry'
-        ? adminApiFetch(`/admin/queues/${args.queue}/jobs/${args.id}/retry`, { method: 'POST' })
-        : adminApiFetch(`/admin/queues/${args.queue}/jobs/${args.id}`, { method: 'DELETE' }),
+    mutationFn: (args: { queue: string; id: string; action: 'retry' | 'remove' }) => {
+      const url = `/admin/queues/${args.queue}/jobs/${encodeURIComponent(args.id)}`;
+      return args.action === 'retry'
+        ? adminApiFetch<{ expired?: boolean }>(`${url}/retry`, { method: 'POST' })
+        : adminApiFetch<{ expired?: boolean }>(url, { method: 'DELETE' });
+    },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'queues'] }),
+  });
+}
+
+/** Los datos de un job sin tapar (queda anotado en el registro). */
+export function useQueueJobData() {
+  return useMutation({
+    mutationFn: (args: { queue: string; id: string }) =>
+      adminApiFetch<{ data: string }>(
+        `/admin/queues/${args.queue}/jobs/${encodeURIComponent(args.id)}/data`,
+      ),
   });
 }
 
@@ -2042,32 +2075,95 @@ export function useCreateSuperAdmin() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: CreateSuperAdminInput) =>
-      adminApiFetch<SuperAdminDto>('/admin/super-admins', { method: 'POST', json: input }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'super-admins'] }),
+      adminApiFetch<SuperAdminDto & SuperAdminEmailResultDto>('/admin/super-admins', {
+        method: 'POST',
+        json: input,
+      }),
+    // También si falla: la cuenta puede haber quedado creada.
+    onSettled: () => qc.invalidateQueries({ queryKey: ['admin', 'super-admins'] }),
+  });
+}
+
+/** Cualquier cambio en una cuenta refresca la lista y el equipo comercial. */
+function useSuperAdminMutation<TArgs, TResult>(mutationFn: (args: TArgs) => Promise<TResult>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'super-admins'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'sales-team'] });
+    },
   });
 }
 
 export function useSetSuperAdminActive() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (args: { id: string; isActive: boolean }) =>
-      adminApiFetch<SuperAdminDto>(`/admin/super-admins/${args.id}/active`, {
-        method: 'PATCH',
-        json: { isActive: args.isActive },
-      }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'super-admins'] }),
-  });
+  return useSuperAdminMutation(({ id, ...json }: { id: string } & SetSuperAdminActiveInput) =>
+    adminApiFetch<SuperAdminDto & SuperAdminEmailResultDto>(`/admin/super-admins/${id}/active`, {
+      method: 'PATCH',
+      json,
+    }),
+  );
 }
 
 export function useSetSuperAdminRole() {
+  return useSuperAdminMutation((args: { id: string; role: SuperAdminRoleValue }) =>
+    adminApiFetch<SuperAdminDto>(`/admin/super-admins/${args.id}/role`, {
+      method: 'PATCH',
+      json: { role: args.role },
+    }),
+  );
+}
+
+export function useUpdateSuperAdmin() {
+  return useSuperAdminMutation(({ id, ...json }: { id: string } & UpdateSuperAdminInput) =>
+    adminApiFetch<SuperAdminDto & SuperAdminEmailResultDto>(`/admin/super-admins/${id}`, {
+      method: 'PATCH',
+      json,
+    }),
+  );
+}
+
+export function useDeleteSuperAdmin() {
+  return useSuperAdminMutation((id: string) =>
+    adminApiFetch<void>(`/admin/super-admins/${id}`, { method: 'DELETE' }),
+  );
+}
+
+export function useResendSuperAdminInvitation() {
+  return useSuperAdminMutation((id: string) =>
+    adminApiFetch<SuperAdminEmailResultDto>(`/admin/super-admins/${id}/resend-invitation`, {
+      method: 'POST',
+    }),
+  );
+}
+
+export function useResetSuperAdminTwoFactor() {
+  return useSuperAdminMutation((args: { id: string; password: string }) =>
+    adminApiFetch<SuperAdminDto>(`/admin/super-admins/${args.id}/reset-two-factor`, {
+      method: 'POST',
+      json: { password: args.password },
+    }),
+  );
+}
+
+/** Lo que una cuenta tiene a su nombre (antes de desactivarla). */
+export function useSuperAdminHandover(id: string) {
+  return useQuery({
+    queryKey: ['admin', 'super-admins', id, 'handover'] as const,
+    queryFn: () => adminApiFetch<SuperAdminHandoverDto>(`/admin/super-admins/${id}/handover`),
+    staleTime: 0,
+  });
+}
+
+export function useCloseSuperAdminSession() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: { id: string; role: SuperAdminRoleValue }) =>
-      adminApiFetch<SuperAdminDto>(`/admin/super-admins/${args.id}/role`, {
-        method: 'PATCH',
-        json: { role: args.role },
+    mutationFn: (args: { id: string; sessionId: string }) =>
+      adminApiFetch<void>(`/admin/super-admins/${args.id}/sessions/${args.sessionId}`, {
+        method: 'DELETE',
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'super-admins'] }),
+    onSettled: (_data, _err, args) =>
+      qc.invalidateQueries({ queryKey: ['admin', 'super-admins', args.id] }),
   });
 }
 
@@ -2449,6 +2545,18 @@ export function useRevokeImpersonation() {
         method: 'POST',
       }),
     // También si falla: «ya había caducado» deja la lista desfasada.
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['admin', 'impersonation-logs'] });
+    },
+  });
+}
+
+/** «Cortar todas»: las abiertas (las propias si no es superadmin); la demo, no. */
+export function useRevokeAllImpersonations() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      adminApiFetch<{ closed: number }>('/admin/impersonation-logs/revoke-all', { method: 'POST' }),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['admin', 'impersonation-logs'] });
     },
@@ -3435,7 +3543,15 @@ export function useAdminBillingHealth() {
   });
 }
 
-/** Tareas programadas: última ejecución y si van con retraso. */
+export function useAcknowledgeAdminCron() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) =>
+      adminApiFetch(`/admin/crons/${encodeURIComponent(name)}/acknowledge`, { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'crons'] }),
+  });
+}
+
 export function useRemoveAdminCron() {
   const qc = useQueryClient();
   return useMutation({

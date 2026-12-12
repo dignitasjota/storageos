@@ -2,11 +2,17 @@ import { ImpersonationGuard } from '../impersonation.guard';
 
 import type { ExecutionContext } from '@nestjs/common';
 
-const request = (method: string, originalUrl: string) =>
+const request = (method: string, handler: string) =>
   ({
     getType: () => 'http',
+    getClass: () => ({ name: 'TelegramSettingsController' }),
+    getHandler: () => ({ name: handler }),
     switchToHttp: () => ({
-      getRequest: () => ({ method, originalUrl, user: { impersonation: { readOnly: false } } }),
+      getRequest: () => ({
+        method,
+        originalUrl: '/v1/settings/telegram',
+        user: { impersonation: { readOnly: false } },
+      }),
     }),
   }) as unknown as ExecutionContext;
 
@@ -14,16 +20,17 @@ describe('sesión de soporte y Telegram', () => {
   const guard = new ImpersonationGuard();
 
   it('no puede conectar un grupo ni cambiar los ajustes de Telegram', () => {
-    for (const [method, path] of [
-      ['POST', '/v1/settings/telegram/group-link'],
-      ['PUT', '/v1/settings/telegram'],
-      ['DELETE', '/v1/settings/telegram/group'],
+    for (const [method, handler] of [
+      ['POST', 'groupLink'],
+      ['PUT', 'update'],
+      ['PATCH', 'groupPrefs'],
+      ['DELETE', 'unlinkGroup'],
     ] as const) {
-      expect(() => guard.canActivate(request(method, path))).toThrow();
+      expect(() => guard.canActivate(request(method, handler))).toThrow();
     }
   });
 
   it('sí puede verlos', () => {
-    expect(guard.canActivate(request('GET', '/v1/settings/telegram'))).toBe(true);
+    expect(guard.canActivate(request('GET', 'get'))).toBe(true);
   });
 });

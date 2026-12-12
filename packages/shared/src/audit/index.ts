@@ -31,3 +31,4 @@ export interface AuditLogListDto {
 }
 export * from './labels';
 export * from './links';
+export * from './support-access';

@@ -3,7 +3,7 @@
 import { SECURITY_EVENT_LABELS, type SecurityEventTypeValue } from '@storageos/shared';
 import { AlertTriangle, Loader2, TrendingUp } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -16,6 +16,7 @@ import {
 } from 'recharts';
 
 import { AdminError } from '@/components/admin/admin-error';
+import { AutoBlockCard } from '@/components/admin/security/auto-block-card';
 import { BlockButton } from '@/components/admin/security/block-button';
 import { BlocksCard } from '@/components/admin/security/blocks-card';
 import { TwoFactorPolicyCard } from '@/components/admin/security/two-factor-policy-card';
@@ -61,6 +62,14 @@ export default function SecurityDashboardPage() {
   const [windowSel, setWindowSel] = useState<Window>('24h');
   const stats = useAdminSecurityStats(windowSel);
   const data = stats.data;
+  const loaded = Boolean(data);
+
+  // El aviso de un bloqueo automático lleva a `#bloqueos`, que baja al cargar.
+  useEffect(() => {
+    if (loaded && window.location.hash === '#bloqueos') {
+      document.getElementById('bloqueos')?.scrollIntoView();
+    }
+  }, [loaded]);
 
   return (
     <div className="space-y-6 p-4 sm:p-6">
@@ -147,7 +156,7 @@ export default function SecurityDashboardPage() {
                             <Badge variant={a.blocked ? 'secondary' : 'destructive'}>
                               {a.count} fallos
                             </Badge>
-                            <BlockButton kind={a.kind} value={a.identifier} />
+                            <BlockButton kind={a.kind} value={a.identifier} label="Bloquear" />
                           </>
                         ) : (
                           <Badge variant="destructive">
@@ -251,6 +260,7 @@ export default function SecurityDashboardPage() {
       )}
 
       <BlocksCard />
+      <AutoBlockCard />
 
       {data && (
         <>

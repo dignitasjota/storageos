@@ -27,6 +27,9 @@ export class SecurityEventsCleanupService {
     try {
       const days = this.config.get('RETENTION_SECURITY_EVENTS_DAYS', { infer: true });
       await this.blocks.removeExpired();
+      await this.blocks.pruneHistory(
+        this.config.get('RETENTION_SUPER_ADMIN_AUDIT_DAYS', { infer: true }),
+      );
       const { deleted } = await this.service.cleanup(days);
       if (deleted > 0) {
         this.logger.log(`security_events cleanup: borrados ${deleted} eventos > ${days} dias`);

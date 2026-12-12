@@ -1,8 +1,17 @@
 'use client';
 
 import {
+  formatSpainDateTime,
+  loadServiceStatusForm,
+  PLATFORM_BANNER_AUDIENCE_STATES,
   SERVICE_STATUS_LABELS,
+  serviceStatusBanner,
   ServiceStatusEnum,
+  syncServiceStatusForm,
+  type AdminServiceStatusDto,
+  type ServiceIncidentDto,
+  type ServiceStatusForm,
+  type ServiceStatusFormState,
   type ServiceStatusValue,
 } from '@storageos/shared';
 import { Loader2 } from 'lucide-react';
@@ -10,16 +19,22 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { useConfirm } from '@/components/confirm-provider';
 import { SectionError } from '@/components/dashboard/section-state';
+import { PlatformBannerPreview } from '@/components/layout/platform-banner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { useAdminServiceStatus, useUpdateServiceStatus } from '@/lib/admin/service-status';
+import { useBannerReach } from '@/lib/admin/banner-reach';
+import {
+  useAdminServiceStatus,
+  useOlderServiceIncidents,
+  useUpdateServiceStatus,
+} from '@/lib/admin/service-status';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
-import { formatDateTime } from '@/lib/format';
 
 const STATUS_TONE: Record<ServiceStatusValue, string> = {
   ok: 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950 dark:text-emerald-200',
@@ -45,25 +60,24 @@ export default function ServiceStatusPage() {
   const status = useAdminServiceStatus();
   const update = useUpdateServiceStatus();
   const isSuperadmin = useIsSuperadmin();
-  const [value, setValue] = useState<ServiceStatusValue>('ok');
-  const [message, setMessage] = useState('');
-  const [showBanner, setShowBanner] = useState(true);
+  const confirm = useConfirm();
+  const reach = useBannerReach({ plans: [], statuses: [...PLATFORM_BANNER_AUDIENCE_STATES] });
+  const [draft, setDraft] = useState<ServiceStatusFormState | null>(null);
 
+  // La pantalla se vuelve a pedir sola: lo que se está escribiendo no se pisa.
   useEffect(() => {
-    if (!status.data) return;
-    setValue(status.data.status);
-    setMessage(status.data.message ?? '');
-    setShowBanner(status.data.showBanner);
+    const data = status.data;
+    if (data) setDraft((d) => syncServiceStatusForm(d, data));
   }, [status.data]);
 
-  if (status.isLoading) {
+  if (status.isLoading || (status.data && !draft)) {
     return (
       <div className="flex h-[40vh] items-center justify-center">
         <Loader2 className="size-6 animate-spin text-muted-foreground" />
       </div>
     );
   }
-  if (!status.data) {
+  if (!status.data || !draft) {
     return (
       <div className="px-4 py-4 sm:px-6 sm:py-6">
         <div className="rounded-md border bg-card">
@@ -72,19 +86,47 @@ export default function ServiceStatusPage() {
       </div>
     );
   }
-  const s = status.data;
+  const s: AdminServiceStatusDto = status.data;
+  const { status: value, message, showBanner } = draft.form;
+  const edit = (patch: Partial<ServiceStatusForm>) =>
+    setDraft((d) => d && { ...d, form: { ...d.form, ...patch } });
+  /** Se ha publicado otra cosa mientras se escribía. */
+  const stale = draft.version !== s.updatedAt;
   const changed =
     value !== s.status ||
     (value !== 'ok' && message.trim() !== (s.message ?? '')) ||
     (value !== 'ok' && showBanner !== s.showBanner);
+  const preview = value === 'ok' ? null : serviceStatusBanner(value, message);
+  const audience = reach.data
+    ? reach.data.tenants === 1
+      ? '1 tenant'
+      : `${reach.data.tenants} tenants`
+    : 'todos los tenants';
 
   async function save() {
+    if (!draft) return;
+    const accepted = await confirm({
+      title:
+        value === 'ok'
+          ? '¿Publicar que todo funciona?'
+          : `¿Publicar «${SERVICE_STATUS_LABELS[value]}»?`,
+      description:
+        value === 'ok'
+          ? 'La incidencia se da por resuelta y el banner se retira. Durante unas horas verán en Soporte que está resuelta.'
+          : showBanner
+            ? `Lo verán al momento ${audience} en un banner${value === 'incident' ? ' que no se puede cerrar' : ''}, además de en Soporte.`
+            : 'Se verá solo en Soporte, sin banner.',
+      confirmLabel: 'Publicar',
+    });
+    if (!accepted) return;
     try {
-      await update.mutateAsync({
+      const saved = await update.mutateAsync({
         status: value,
         message: value === 'ok' ? '' : message.trim(),
         showBanner,
+        expectedUpdatedAt: draft.version,
       });
+      setDraft(loadServiceStatusForm(saved));
       toast.success(
         value === 'ok'
           ? s.banner
@@ -113,12 +155,12 @@ export default function ServiceStatusPage() {
 
       <div className={`rounded-md border px-4 py-3 text-sm ${STATUS_TONE[s.status]}`}>
         <p className="font-medium">
-          {SERVICE_STATUS_LABELS[s.status]} · desde el {formatDateTime(s.since)}
+          {SERVICE_STATUS_LABELS[s.status]} · desde el {formatSpainDateTime(s.since)}
         </p>
         {s.message && <p className="mt-1 whitespace-pre-wrap">{s.message}</p>}
         {s.updatedByName && (
           <p className="mt-1 text-xs opacity-80">
-            Lo publicó {s.updatedByName} el {formatDateTime(s.updatedAt)}
+            Lo publicó {s.updatedByName} el {formatSpainDateTime(s.updatedAt)}
           </p>
         )}
       </div>
@@ -130,10 +172,20 @@ export default function ServiceStatusPage() {
           </CardHeader>
           <CardContent className="space-y-1 text-sm">
             <p>
-              {s.banner.live ? 'Se ve ahora' : 'Ya no se ve'} en el panel de{' '}
-              {s.banner.reach === 1 ? '1 tenant' : `${s.banner.reach} tenants`} como{' '}
+              Publicado para {s.banner.reach === 1 ? '1 tenant' : `${s.banner.reach} tenants`} como{' '}
               {s.banner.level === 'critical' ? 'aviso crítico' : 'aviso'}.
             </p>
+            {s.banner.shadowedBy && (
+              <p className="text-amber-700 dark:text-amber-300">
+                Tapado por «{s.banner.shadowedBy.message}» en{' '}
+                {s.banner.shadowedBy.tenants === 1
+                  ? '1 tenant'
+                  : `${s.banner.shadowedBy.tenants} tenants`}
+                {s.banner.shadowedBy.dismissible
+                  ? ': cada usuario verá el de la incidencia cuando cierre ese.'
+                  : ': no verán el de la incidencia mientras ese siga activo.'}
+              </p>
+            )}
             <p className="text-muted-foreground">
               Visto por {s.banner.seenUsers === 1 ? '1 usuario' : `${s.banner.seenUsers} usuarios`}{' '}
               de {s.banner.seenTenants === 1 ? '1 tenant' : `${s.banner.seenTenants} tenants`}
@@ -158,6 +210,33 @@ export default function ServiceStatusPage() {
               Solo un super admin puede cambiarlo. Tú puedes consultarlo.
             </p>
           )}
+          {stale && (
+            <div
+              role="alert"
+              className="space-y-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950 dark:text-amber-200"
+            >
+              <p>
+                {s.updatedByName ?? 'Otra persona'} ha publicado un cambio mientras escribías. Lo
+                tuyo sigue aquí.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setDraft(loadServiceStatusForm(s))}
+                >
+                  Descartar lo mío
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setDraft({ ...loadServiceStatusForm(s), form: draft.form })}
+                >
+                  Seguir con mi texto
+                </Button>
+              </div>
+            </div>
+          )}
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Estado">
             {ServiceStatusEnum.options.map((o) => (
               <Button
@@ -168,7 +247,7 @@ export default function ServiceStatusPage() {
                 aria-checked={value === o}
                 variant={value === o ? 'default' : 'outline'}
                 disabled={!isSuperadmin}
-                onClick={() => setValue(o)}
+                onClick={() => edit({ status: o })}
               >
                 {SERVICE_STATUS_LABELS[o]}
               </Button>
@@ -183,7 +262,7 @@ export default function ServiceStatusPage() {
                 maxLength={500}
                 value={message}
                 disabled={!isSuperadmin}
-                onChange={(e) => setMessage(e.target.value)}
+                onChange={(e) => edit({ message: e.target.value })}
                 placeholder="Los cobros con tarjeta están fallando. Estamos en ello con el banco."
               />
               <p className="text-xs text-muted-foreground">
@@ -195,7 +274,7 @@ export default function ServiceStatusPage() {
                   className="mt-1"
                   checked={showBanner}
                   disabled={!isSuperadmin}
-                  onChange={(e) => setShowBanner(e.target.checked)}
+                  onChange={(e) => edit({ showBanner: e.target.checked })}
                 />
                 <span>
                   Avisar también con un banner en el panel de todos los tenants
@@ -207,44 +286,108 @@ export default function ServiceStatusPage() {
                   </span>
                 </span>
               </label>
+              {showBanner && preview && (
+                <div className="space-y-1 pt-1">
+                  <p className="text-xs text-muted-foreground">
+                    Así se verá el banner ({audience}):
+                  </p>
+                  <div className="overflow-hidden rounded-md border">
+                    <PlatformBannerPreview
+                      banner={{
+                        ...preview,
+                        id: 'preview',
+                        enabled: true,
+                        endsAt: null,
+                        updatedAt: s.updatedAt,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           )}
           <div className="flex justify-end">
-            <Button onClick={save} disabled={!isSuperadmin || !changed || update.isPending}>
+            <Button
+              onClick={() => void save()}
+              disabled={!isSuperadmin || !changed || stale || update.isPending}
+            >
               {value === 'ok' ? 'Publicar que todo funciona' : 'Publicar el aviso'}
             </Button>
           </div>
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Últimas incidencias</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {s.incidents.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No ha habido ninguna.</p>
-          ) : (
-            <ul className="divide-y text-sm">
-              {s.incidents.map((i) => (
-                <li key={i.id} className="space-y-1 py-2.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant={i.status === 'incident' ? 'destructive' : 'secondary'}>
-                      {SERVICE_STATUS_LABELS[i.status]}
-                    </Badge>
-                    {!i.resolvedAt && <Badge variant="outline">En curso</Badge>}
-                    <span className="text-muted-foreground">
-                      {formatDateTime(i.startedAt)} · {duration(i.startedAt, i.resolvedAt)}
-                      {i.createdByName ? ` · ${i.createdByName}` : ''}
-                    </span>
-                  </div>
-                  {i.message && <p className="whitespace-pre-wrap">{i.message}</p>}
-                </li>
-              ))}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
+      <IncidentHistory status={s} />
     </div>
+  );
+}
+
+function IncidentHistory({ status }: { status: AdminServiceStatusDto }) {
+  const older = useOlderServiceIncidents(status.incidentsNextCursor);
+  const incidents = [...status.incidents, ...(older.data?.pages.flatMap((p) => p.items) ?? [])];
+  const hasMore = older.data ? older.hasNextPage : !!status.incidentsNextCursor;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Incidencias</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {incidents.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No ha habido ninguna.</p>
+        ) : (
+          <ul className="divide-y text-sm">
+            {incidents.map((i) => (
+              <IncidentRow key={i.id} incident={i} current={status.status} />
+            ))}
+          </ul>
+        )}
+        {older.isError && (
+          <p className="mt-2 text-sm text-destructive">No se han podido cargar las anteriores.</p>
+        )}
+        {hasMore && (
+          <div className="mt-3 flex justify-center">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={older.isFetching}
+              onClick={() => void (older.data ? older.fetchNextPage() : older.refetch())}
+            >
+              {older.isFetching ? 'Cargando…' : 'Ver anteriores'}
+            </Button>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function IncidentRow({
+  incident: i,
+  current,
+}: {
+  incident: ServiceIncidentDto;
+  current: ServiceStatusValue;
+}) {
+  const open = !i.resolvedAt;
+  return (
+    <li className="space-y-1 py-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant={i.status === 'incident' ? 'destructive' : 'secondary'}>
+          {SERVICE_STATUS_LABELS[i.status]}
+        </Badge>
+        {open && (
+          <Badge variant="outline">
+            {current !== 'ok' && current !== i.status
+              ? `En curso · ahora ${SERVICE_STATUS_LABELS[current].toLowerCase()}`
+              : 'En curso'}
+          </Badge>
+        )}
+        <span className="text-muted-foreground">
+          {formatSpainDateTime(i.startedAt)} · {duration(i.startedAt, i.resolvedAt)}
+          {i.createdByName ? ` · ${i.createdByName}` : ''}
+        </span>
+      </div>
+      {i.message && <p className="whitespace-pre-wrap">{i.message}</p>}
+    </li>
   );
 }

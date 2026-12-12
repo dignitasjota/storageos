@@ -137,6 +137,7 @@ export class GoCardlessWebhookController {
         if (ev.id) await this.events.release(ev.id);
         throw err;
       }
+      if (ev.id) await this.events.markCompleted(ev.id);
     }
     return { received: true };
   }

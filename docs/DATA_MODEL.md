@@ -1702,3 +1702,15 @@ Migraciones `20270519100000_push_device_user_agent`, `20270519110000_email_provi
 - `20270523100000_security_events_coverage`: `security_event_type` += `portal_login_failed`, `two_factor_failed`, `session_recovered`, `api_key_invalid`; índice `security_events (ip_address, occurred_at DESC)`; las IP de `security_blocks` pasan a su forma canónica.
 - `20270523110000_super_admin_audit_fixes`: `super_admin_audit_logs` += `actor_name`, `actor_email` (copia del autor). `tenants` += `cancel_scheduled_billing_mode`, `retention_playbook_at` (ninguna regla lee ya del registro). `super_admins` += `two_factor_failed_count`, `two_factor_failed_since`. Borra los textos personales del registro de los tenants ya anonimizados.
 - `20270523120000_impersonation_owner_notice`: `impersonation_logs` += `owner_notice_status` (`pending`|`sent`|`failed`|`recent`; nulo = no tocaba avisar) y `owner_notice_at`.
+
+## Seguridad y avisos de cuenta: mejoras (2026-12-11)
+
+- `20270524100000_security_block_history`: `security_blocks.source` (`manual`|`auto`); `platform_security_settings` += `auto_block_enabled` (false), `auto_block_threshold` (30), `auto_block_hours` (24). Tabla global **`security_block_history`** (REVOKE): cada bloqueo con motivo, autor y cómo terminó (`removed`|`expired`|`replaced`); se rellena con los que ya había, se borra pasados `RETENTION_SUPER_ADMIN_AUDIT_DAYS` desde que termina y anonimizar un negocio borra sus emails.
+- `20270524110000_account_notices`: tabla global **`super_admin_known_devices`** (REVOKE): IP (en IPv6, la red /64) y navegador y sistema desde los que ha entrado cada super admin. `super_admins.delicate_action_notices` (false).
+
+## Super admins, Sistema y colas, Estado del servicio y Webhooks (2026-12-11)
+
+- `20270525100000_super_admin_invitations`: `super_admins.invited_at` (no nulo = invitación sin aceptar, con `is_active` false). Pasa a pendientes las cuentas invitadas que nunca se han usado.
+- `20270525110000_cron_run_results`: `cron_heartbeats` += `processes`, `time_zone`, `period_seconds`, `last_finished_at`, `last_success_at`, `last_error_at`, `last_error`, `last_duration_ms`, `consecutive_failures`, `missed_at`.
+- `20270525120000_service_status_one_open`: una sola fila en `platform_service_status` y una sola incidencia abierta (índices únicos solo en SQL: `platform_service_status_single_row`, `platform_service_incidents_one_open`).
+- `20270525130000_webhooks_review`: índices en `webhook_deliveries` (`created_at`; `status, created_at`; y el parcial de entregas correctas, solo en SQL); `webhooks` += `previous_secret`, `previous_secret_expires_at`; `processed_stripe_events` y `processed_gocardless_events` += `completed_at` (nulo = a medias, el reintento vuelve a entrar). Tabla global **`platform_webhook_cleanup_runs`** (REVOKE): cada limpieza de envíos, cuánto borró y si falló.

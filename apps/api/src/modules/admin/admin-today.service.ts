@@ -21,12 +21,14 @@ import { Job, Queue } from 'bullmq';
 
 import { TtlCache } from '../../common/cache/ttl-cache';
 import { todayInTimezone } from '../../common/format';
+import { withTimeout } from '../../common/with-timeout';
 import { BillingSaasService } from '../billing-saas/billing-saas.service';
 import { PlatformDunningService } from '../billing-saas/platform-dunning.service';
 import { amountToCharge, platformPricing } from '../billing-saas/platform-pricing';
 import { SaasAddonsService } from '../billing-saas/saas-addons.service';
 import { computeDues, DUE_SUBSCRIPTION_INCLUDE } from '../billing-saas/subscription-due.loader';
 import { PrismaAdminService } from '../database/prisma-admin.service';
+import { failedJobsSince, jobFailedAt } from '../queues/failed-jobs';
 import {
   QUEUE_AUTOMATIONS,
   QUEUE_BILLING,
@@ -41,6 +43,7 @@ import {
   QUEUE_SEO_SISTRIX,
   QUEUE_SEO_CRAWL,
   QUEUE_SEO_PAGESPEED,
+  QUEUE_TELEGRAM,
 } from '../queues/queue-names';
 
 import { AdminActivityService } from './admin-activity.service';
@@ -54,6 +57,7 @@ import { AdminTenantsService } from './admin-tenants.service';
 import { AdminTodayExtrasService } from './admin-today-extras.service';
 import { loadAiState } from './ai-down';
 import { FeatureExpiryService } from './feature-expiry.service';
+import { maskReason } from './job-data-mask';
 import { PlatformLeadsService } from './leads/platform-leads.service';
 import { SuperAdminAuditService } from './super-admin-audit.service';
 import { SupportAgilityService } from './support-agility.service';
@@ -152,13 +156,9 @@ const trialEnd = (t: AdminAtRiskTenantDto): number =>
 const trialUsageScore = (t: AdminAtRiskTenantDto): number =>
   t.usage ? t.usage.contracts * 1000 + t.usage.units * 10 + t.usage.facilities : 0;
 
-/** Cuándo falló un trabajo de una cola (ms). */
-const jobFailedAt = (job: Job): number =>
-  job?.finishedOn ?? job?.processedOn ?? job?.timestamp ?? 0;
-
 /** Primera línea del motivo del fallo, recortada. */
 function shortReason(reason: string | undefined | null): string | null {
-  const line = (reason ?? '').split('\n')[0]?.trim() ?? '';
+  const line = maskReason((reason ?? '').split('\n')[0]?.trim() ?? '');
   if (!line) return null;
   return line.length > 160 ? `${line.slice(0, 157)}…` : line;
 }
@@ -208,6 +208,7 @@ export class AdminTodayService {
     @InjectQueue(QUEUE_SEO_SISTRIX) seoSistrixQueue: Queue,
     @InjectQueue(QUEUE_SEO_CRAWL) seoCrawlQueue: Queue,
     @InjectQueue(QUEUE_SEO_PAGESPEED) seoPagespeedQueue: Queue,
+    @InjectQueue(QUEUE_TELEGRAM) telegramQueue: Queue,
   ) {
     this.queues = [
       billingQueue,
@@ -223,6 +224,7 @@ export class AdminTodayService {
       seoSistrixQueue,
       seoCrawlQueue,
       seoPagespeedQueue,
+      telegramQueue,
     ];
   }
 
@@ -885,46 +887,46 @@ export class AdminTodayService {
    * Tenants con entregas de webhook salientes en `failed` en los últimos 7 días
    * (agotaron los reintentos) que siguen rotas: cada webhook cuenta solo los
    * fallos posteriores a su última entrega correcta. Si la integración ya
-   * vuelve a funcionar, el tenant no sale.
+   * vuelve a funcionar, el tenant no sale. Tampoco cuentan los webhooks
+   * revocados ni los envíos de prueba.
    */
   private async failedWebhooks(now: Date): Promise<AdminFailedWebhooksDto[]> {
     const since = new Date(now.getTime() - 7 * MS_PER_DAY);
     const groups = await this.admin.$queryRaw<
-      { tenant_id: string; failed: number; last_failed_at: Date }[]
+      {
+        tenant_id: string;
+        failed: number;
+        last_failed_at: Date;
+        last_error: string | null;
+      }[]
     >`
-      SELECT d.tenant_id, count(*)::int AS failed, max(d.created_at) AS last_failed_at
+      SELECT d.tenant_id,
+             count(*)::int AS failed,
+             max(d.created_at) AS last_failed_at,
+             (array_agg(COALESCE(d.error_message, 'HTTP ' || d.status_code)
+                        ORDER BY d.created_at DESC))[1] AS last_error
       FROM webhook_deliveries d
-      LEFT JOIN (
-        SELECT webhook_id, max(created_at) AS last_ok
-        FROM webhook_deliveries
-        WHERE status = 'success'
-        GROUP BY webhook_id
-      ) ok ON ok.webhook_id = d.webhook_id
+      JOIN webhooks w ON w.id = d.webhook_id AND w.is_active AND w.revoked_at IS NULL
       WHERE d.status = 'failed'
         AND d.created_at >= ${since}
-        AND (ok.last_ok IS NULL OR d.created_at > ok.last_ok)
+        AND COALESCE(d.payload->>'test', '') <> 'true'
+        AND NOT EXISTS (
+          SELECT 1 FROM webhook_deliveries ok
+          WHERE ok.webhook_id = d.webhook_id
+            AND ok.status = 'success'
+            AND ok.created_at >= d.created_at
+        )
       GROUP BY d.tenant_id`;
     if (groups.length === 0) return [];
-    const tenantIds = groups.map((g) => g.tenant_id);
-    const [tenants, lastErrors] = await Promise.all([
-      this.admin.tenant.findMany({
-        where: { id: { in: tenantIds }, deletedAt: null, status: { not: 'cancelled' } },
-        select: { id: true, name: true },
-      }),
-      this.admin.webhookDelivery.findMany({
-        where: { tenantId: { in: tenantIds }, status: 'failed', createdAt: { gte: since } },
-        orderBy: { createdAt: 'desc' },
-        distinct: ['tenantId'],
-        select: { tenantId: true, errorMessage: true, statusCode: true },
-      }),
-    ]);
+    const tenants = await this.admin.tenant.findMany({
+      where: {
+        id: { in: groups.map((g) => g.tenant_id) },
+        deletedAt: null,
+        status: { not: 'cancelled' },
+      },
+      select: { id: true, name: true },
+    });
     const names = new Map(tenants.map((t) => [t.id, t.name]));
-    const errors = new Map(
-      lastErrors.map((e) => [
-        e.tenantId,
-        e.errorMessage ?? (e.statusCode != null ? `HTTP ${e.statusCode}` : null),
-      ]),
-    );
     return groups
       .filter((g) => names.has(g.tenant_id))
       .map((g) => ({
@@ -932,7 +934,7 @@ export class AdminTodayService {
         tenantName: names.get(g.tenant_id) ?? '—',
         failedCount: g.failed,
         lastFailedAt: new Date(g.last_failed_at).toISOString(),
-        lastError: errors.get(g.tenant_id) ?? null,
+        lastError: g.last_error,
       }))
       .sort((a, b) => b.failedCount - a.failedCount);
   }
@@ -944,20 +946,22 @@ export class AdminTodayService {
    */
   private async recentFailedJobs(now: Date): Promise<AdminTodayFailedJobDto[]> {
     const since = now.getTime() - FAILED_JOBS_WINDOW_MS;
-    const perQueue = await Promise.all(
-      this.queues.map(async (q) => {
-        const jobs = await q.getFailed(0, FAILED_JOBS_SCAN - 1);
-        return jobs
-          .filter((job) => jobFailedAt(job) >= since)
-          .map((job) => ({
+    // Con Redis caído se da la sección por fallida en vez de esperar minutos.
+    const perQueue = await withTimeout(
+      Promise.all(
+        this.queues.map(async (q) => {
+          const jobs = await failedJobsSince(q, since, FAILED_JOBS_SCAN);
+          return jobs.map((job) => ({
             queue: q.name,
-            id: String(job?.id ?? ''),
-            name: job?.name ?? '—',
-            reason: shortReason(job?.failedReason),
+            id: String(job.id ?? ''),
+            name: job.name ?? '—',
+            reason: shortReason(job.failedReason),
             failedAtMs: jobFailedAt(job),
-            attempts: job?.attemptsMade ?? 0,
+            attempts: job.attemptsMade ?? 0,
           }));
-      }),
+        }),
+      ),
+      5_000,
     );
     const all = perQueue.flat();
     if (all.length === 0) return [];

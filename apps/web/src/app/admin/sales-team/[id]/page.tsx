@@ -17,7 +17,7 @@ import {
   Upload,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -34,6 +34,11 @@ import {
 } from '@/components/admin/sales/common';
 import { DistributeDialog } from '@/components/admin/sales/distribute-dialog';
 import { PortfoliosView } from '@/components/admin/sales/portfolios-view';
+import {
+  ResetTwoFactorDialog,
+  useAccountActions,
+} from '@/components/admin/super-admins/account-actions';
+import { DeactivateAccountDialog } from '@/components/admin/super-admins/deactivate-account-dialog';
 import { useConfirm } from '@/components/confirm-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -77,7 +82,6 @@ import {
   useSaveSalesConcept,
   useSaveSalesPlan,
   useSaveSalesTarget,
-  useSetSalesRepActive,
   useSettlementPaid,
   useTeamCommissions,
   useTeamSettlements,
@@ -1013,7 +1017,11 @@ function PortfolioTab({ rep }: { rep: SalesRepDetailDto }) {
 export default function SalesRepPage() {
   const params = useParams<{ id: string }>();
   const rep = useSalesRep(params.id);
-  const setActive = useSetSalesRepActive(params.id);
+  const router = useRouter();
+  const accountActions = useAccountActions(() => void rep.refetch());
+  // Al cancelar la invitación la ficha deja de existir.
+  const removal = useAccountActions(() => router.push('/admin/sales-team'));
+  const [accountDialog, setAccountDialog] = useState<'deactivate' | 'twoFactor' | null>(null);
   const update = useUpdateSalesRep(params.id);
   const confirm = useConfirm();
   const [editOpen, setEditOpen] = useState(false);
@@ -1058,24 +1066,6 @@ export default function SalesRepPage() {
     }
   }
 
-  async function toggleActive() {
-    const ok = await confirm({
-      title: r.isActive ? `Desactivar a ${r.fullName}` : `Reactivar a ${r.fullName}`,
-      description: r.isActive
-        ? 'No podrá entrar y su enlace deja de asignar cuentas. Su cartera queda pendiente de pasar a otro.'
-        : 'Podrá volver a entrar con su cuenta.',
-      confirmLabel: r.isActive ? 'Desactivar' : 'Reactivar',
-      destructive: r.isActive,
-    });
-    if (!ok) return;
-    try {
-      await setActive.mutateAsync(!r.isActive);
-      await rep.refetch();
-    } catch (err) {
-      toast.error(errorText(err));
-    }
-  }
-
   return (
     <SalesPage>
       <Link
@@ -1093,7 +1083,13 @@ export default function SalesRepPage() {
             {r.phone && ` · ${r.phone}`}
           </p>
           <div className="mt-1 flex flex-wrap gap-1.5">
-            {!r.isActive && <Badge variant="secondary">Desactivado</Badge>}
+            {r.invitation === 'pending' ? (
+              <Badge variant="outline">Invitación pendiente</Badge>
+            ) : r.invitation === 'expired' ? (
+              <Badge variant="destructive">Invitación caducada</Badge>
+            ) : (
+              !r.isActive && <Badge variant="secondary">Desactivado</Badge>
+            )}
             {!r.twoFactorRequired ? (
               <Badge variant="outline">Verificación en dos pasos no obligatoria</Badge>
             ) : (
@@ -1128,14 +1124,43 @@ export default function SalesRepPage() {
               ? 'Quitar verificación en dos pasos'
               : 'Exigir verificación en dos pasos'}
           </Button>
-          <Button
-            size="sm"
-            variant={r.isActive ? 'destructive' : 'outline'}
-            disabled={setActive.isPending}
-            onClick={() => void toggleActive()}
-          >
-            {r.isActive ? 'Desactivar' : 'Reactivar'}
-          </Button>
+          {r.twoFactorEnabled && (
+            <Button size="sm" variant="outline" onClick={() => setAccountDialog('twoFactor')}>
+              Restablecer verificación en dos pasos
+            </Button>
+          )}
+          {r.invitation ? (
+            <>
+              <Button
+                size="sm"
+                disabled={accountActions.pending}
+                onClick={() => void accountActions.resendInvitation(r)}
+              >
+                Reenviar invitación
+              </Button>
+              <Button
+                size="sm"
+                variant="destructive"
+                disabled={removal.pending}
+                onClick={() => void removal.remove(r, true)}
+              >
+                Cancelar invitación
+              </Button>
+            </>
+          ) : r.isActive ? (
+            <Button size="sm" variant="destructive" onClick={() => setAccountDialog('deactivate')}>
+              Desactivar
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={accountActions.pending}
+              onClick={() => void accountActions.reactivate(r)}
+            >
+              Reactivar
+            </Button>
+          )}
         </div>
       </div>
       {editOpen && <EditRepDialog rep={r} onClose={() => setEditOpen(false)} />}
@@ -1144,6 +1169,20 @@ export default function SalesRepPage() {
           source={{ kind: 'file' }}
           defaultRepId={r.id}
           onClose={() => setImportOpen(false)}
+          onDone={() => void rep.refetch()}
+        />
+      )}
+      {accountDialog === 'deactivate' && (
+        <DeactivateAccountDialog
+          account={r}
+          onClose={() => setAccountDialog(null)}
+          onDone={() => void rep.refetch()}
+        />
+      )}
+      {accountDialog === 'twoFactor' && (
+        <ResetTwoFactorDialog
+          account={r}
+          onClose={() => setAccountDialog(null)}
           onDone={() => void rep.refetch()}
         />
       )}

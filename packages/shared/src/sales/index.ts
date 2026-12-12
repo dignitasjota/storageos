@@ -788,6 +788,8 @@ export interface SalesRepSummaryDto {
   fullName: string;
   email: string;
   isActive: boolean;
+  /** Invitación sin aceptar (aún no puede entrar). */
+  invitation?: 'pending' | 'expired' | null;
   twoFactorEnabled: boolean;
   /** false = la dirección le ha quitado la verificación en dos pasos obligatoria. */
   twoFactorRequired: boolean;

@@ -171,13 +171,17 @@ export class AdminEmailSettingsController {
     @Req() req: Request,
   ): Promise<PlatformSendersDto> {
     if (!body.confirmUnauthenticated) await this.assertSenderDomains(body);
+    const before = await this.settings.getSenders();
     const result = await this.settings.updateSenders(body);
     this.providerCache.clear();
     await this.audit.record({
       superAdminId: admin.sub,
       action: 'admin.email_senders.updated',
       targetType: 'platform_email_settings',
-      changes: { senders: body },
+      changes: {
+        senders: body,
+        previous: { default: before.default, categories: before.categories },
+      },
       ipAddress: req.ip ?? null,
       userAgent: req.header('user-agent') ?? null,
     });
@@ -307,12 +311,17 @@ export class AdminEmailSettingsController {
     @Body() body: UpdatePlatformEmailSettingsDto,
     @Req() req: Request,
   ): Promise<PlatformEmailSettingsDto> {
+    const before = await this.settings.get();
     const result = await this.settings.update(body);
     await this.audit.record({
       superAdminId: admin.sub,
       action: 'admin.email_settings.updated',
       targetType: 'platform_email_settings',
-      changes: { provider: body.provider, fallbackEnabled: body.fallbackEnabled },
+      changes: {
+        provider: body.provider,
+        fallbackEnabled: body.fallbackEnabled,
+        previous: { provider: before.provider, fallbackEnabled: before.fallbackEnabled },
+      },
       ipAddress: req.ip ?? null,
       userAgent: req.header('user-agent') ?? null,
     });

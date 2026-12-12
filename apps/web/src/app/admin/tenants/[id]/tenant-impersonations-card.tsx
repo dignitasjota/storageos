@@ -16,8 +16,8 @@ const when = (iso: string) => new Date(iso).toLocaleString('es-ES');
 
 /**
  * Sesiones de impersonación de este tenant: quién, en qué modo, desde y hasta
- * cuándo, el motivo y si sigue abierta, con «Cortar» en las vivas (solo un
- * superadmin).
+ * cuándo, el motivo y si sigue abierta, con «Cortar» en las vivas (un
+ * superadmin, cualquiera; el rol soporte, las suyas).
  */
 export function TenantImpersonationsCard({ tenantId }: { tenantId: string }) {
   const logs = useAdminImpersonationLogs({ tenantId });

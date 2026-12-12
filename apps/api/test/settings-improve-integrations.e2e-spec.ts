@@ -124,6 +124,7 @@ describe('Integraciones: mejoras (e2e)', () => {
     expect(m![2]).toBe(expected);
 
     // Sin cuerpo: un ping.
+    nock('https://probe.example.test').post('/in').reply(200, 'ok');
     const ping = await http()
       .post(`/settings/webhooks/${hook.id}/test`)
       .set('Authorization', `Bearer ${owner.accessToken}`);

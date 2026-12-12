@@ -56,6 +56,42 @@ export interface SuperAdminDto {
   createdAt: string;
   /** Solo comerciales: su código. */
   salesCode?: string | null;
+  /** Invitación sin aceptar (la cuenta no está activa): pendiente o caducada. */
+  invitation?: SuperAdminInvitationState | null;
+  invitationExpiresAt?: string | null;
+  /** Último uso del panel (entrada o renovación de la sesión). Solo en la lista. */
+  lastActiveAt?: string | null;
+}
+
+export type SuperAdminInvitationState = 'pending' | 'expired';
+
+/** Si el correo que acompaña a una acción sobre una cuenta ha salido. */
+export interface SuperAdminEmailResultDto {
+  emailSent: boolean;
+  emailError: string | null;
+}
+
+/** Lo que una cuenta tiene a su nombre, para decidir antes de desactivarla. */
+export interface SuperAdminHandoverDto {
+  tickets: number;
+  tenantFollowups: number;
+  leads: number;
+  leadFollowups: number;
+  contactMessages: number;
+  seoTasks: number;
+  /** Comerciales: citas por celebrar y cartera. */
+  appointments: number;
+  salesProspects: number;
+  salesClients: number;
+  /** Lo que no se traspasa: sigue su curso. */
+  pendingApprovals: number;
+  scheduledAnnouncements: number;
+  scheduledTenantActions: number;
+  openSessions: number;
+  supportSessions: number;
+  inAlertEmails: boolean;
+  /** A quién se le puede pasar. */
+  candidates: { id: string; fullName: string; role: SuperAdminRoleValue }[];
 }
 
 export interface SuperAdminSessionDto {
@@ -121,6 +157,8 @@ export interface SecurityBlockDto {
   expiresAt: string | null;
   createdByName: string | null;
   createdAt: string;
+  /** `auto`: lo ha puesto el bloqueo temporal automático. */
+  source: 'manual' | 'auto';
 }
 
 /** Un job fallido con sus datos, para la lista paginada de una cola. */
@@ -129,8 +167,11 @@ export interface AdminFailedJobDto {
   name: string;
   failedReason: string | null;
   attemptsMade: number;
-  timestamp: string | null;
-  /** Datos del job en JSON, recortados. */
+  /** Cuándo falló. */
+  failedAt: string | null;
+  /** Si se reintenta, se descarta sin ejecutarse. */
+  expired: boolean;
+  /** Datos del job en JSON, recortados y con lo personal tapado. */
   data: string;
 }
 
@@ -146,6 +187,9 @@ export interface PlatformSecuritySettingsDto {
   adminTwoFactorGraceDays: number;
   adminTwoFactorRequiredSince: string | null;
   alertCooldownMinutes: number;
+  autoBlockEnabled: boolean;
+  autoBlockThreshold: number;
+  autoBlockHours: number;
   /** Super admins activos sin 2FA (sin los comerciales exentos). */
   adminsWithoutTwoFactor: number;
   adminsWithoutTwoFactorList: Array<{ id: string; fullName: string; email: string }>;
@@ -769,9 +813,13 @@ export interface AdminSystemServiceDto {
   key: string;
   label: string;
   status: 'up' | 'down';
-  /** Info extra: último latido del worker, mensaje de error, etc. */
+  /** Info extra: memoria de Redis, mensaje de error, etc. */
   detail: string | null;
   latencyMs: number | null;
+  /** Funciona, pero hay que mirarlo (p. ej. Redis casi lleno). */
+  warning?: boolean;
+  /** Último latido del worker. */
+  heartbeatAt?: string | null;
 }
 
 export interface AdminSystemHealthDto {
@@ -2217,7 +2265,34 @@ export interface AdminCronStatusDto {
   nextRunAt: string | null;
   /** La ejecución prevista ya pasó (con margen) y no se ha hecho. */
   overdue: boolean;
+  /** Procesos que la ejecutan (`api`, `worker`). */
+  processes: string[];
+  /** Segundos entre dos ejecuciones. */
+  periodSeconds: number | null;
+  /** Zona horaria de la programación (null = la del servidor, UTC). */
+  timeZone: string | null;
+  running: boolean;
+  lastSuccessAt: string | null;
+  lastErrorAt: string | null;
+  lastError: string | null;
+  lastDurationMs: number | null;
+  /** Ejecuciones seguidas con error. */
+  consecutiveFailures: number;
+  /** Tocaba a esa hora y el proceso estaba parado. */
+  missedAt: string | null;
+  status: AdminCronState;
 }
+
+export type AdminCronState = 'ok' | 'running' | 'failed' | 'missed' | 'overdue';
+
+/** Orden de la tabla: lo que hay que mirar, primero. */
+export const ADMIN_CRON_STATE_ORDER: Record<AdminCronState, number> = {
+  failed: 0,
+  overdue: 1,
+  missed: 2,
+  running: 3,
+  ok: 4,
+};
 
 /** Certificado de la AEAT de un propietario (plan Administrador). */
 export interface AdminOwnerCertificateDto {

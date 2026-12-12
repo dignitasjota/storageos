@@ -186,6 +186,13 @@ export interface StaffPushStatusDto {
  * ordenador: los que piden actuar. El resto se quedan en la campana.
  */
 export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
+  // Seguridad de tu cuenta: personales, no se pueden silenciar.
+  'account.new_login': 'Entrada a tu cuenta desde un dispositivo o una IP nuevos',
+  'account.password_changed': 'Ha cambiado la contraseña de tu cuenta',
+  'account.two_factor_changed': 'Ha cambiado la verificación en dos pasos de tu cuenta',
+  'account.recovery_code_used': 'Se ha usado un código de recuperación de tu cuenta',
+  'account.access_changed': 'Otra persona ha cambiado el acceso de tu cuenta',
+  'team.delicate_action': 'Otra persona del panel ha hecho una acción delicada',
   support_ticket: 'Ticket de soporte nuevo o con respuesta',
   'support_ticket.assigned': 'Te han asignado un ticket de soporte',
   'approval.requested': 'Soporte pide aprobar una acción',
@@ -225,8 +232,9 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'business.alert': 'Algo importante del negocio',
   'nps.low_score': 'Un propietario ha puesto una nota baja en la encuesta NPS',
   feature_interest: 'Un tenant insiste en una función de pago',
-  'security.brute_force': 'Posible ataque de fuerza bruta',
+  'security.brute_force': 'Posible ataque de fuerza bruta o IP bloqueada sola',
   'system.attention': 'Una tarea programada o el worker no responden',
+  'webhooks.cleanup_failed': 'La limpieza nocturna de webhooks ha fallado',
   'today.attention': 'Algo urgente nuevo en «Hoy»',
   'platform_lead.unattended': 'Un lead nuevo lleva horas sin atender',
   'platform_lead.signed_up': 'Un lead se ha registrado',

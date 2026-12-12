@@ -15,6 +15,8 @@ export interface AuthenticatedSuperAdmin {
   role: SuperAdminRoleValue;
   purpose: 'superadmin';
   iat?: number;
+  /** Emisión en milisegundos, para invalidar al instante. */
+  iatMs?: number;
   exp?: number;
 }
 

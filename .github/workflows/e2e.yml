@@ -143,14 +143,14 @@ jobs:
       - name: Build API
         run: pnpm -F api build
         env:
-          NODE_OPTIONS: --max-old-space-size=4096
+          NODE_OPTIONS: --max-old-space-size=6144
 
       - name: Build web (standalone)
         run: pnpm -F web build
         # La compilación del web ya pasa del límite de memoria por defecto de
         # Node: sin subirlo aborta («JavaScript heap out of memory»).
         env:
-          NODE_OPTIONS: --max-old-space-size=4096
+          NODE_OPTIONS: --max-old-space-size=6144
 
       # Arrancamos API + web en background con logs a fichero. Las esperas
       # FALLAN (exit 1) si el servicio no responde a tiempo: como gate

@@ -4,6 +4,7 @@ import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { MAX_RETENTION_DAYS, MIN_RETENTION_DAYS } from '../integrations/webhook-limits';
 import { WebhooksService, type WebhookCleanupStats } from '../integrations/webhooks.service';
 
 import { AdminAudit } from './admin-audit.decorator';
@@ -12,20 +13,24 @@ import { RequireSuperadmin } from './require-superadmin.decorator';
 
 import type { Env } from '../../config/env.schema';
 
-/** Lo más reciente que se puede borrar a mano: el tenant aún puede estar mirándolo. */
-const MIN_MANUAL_RETENTION_DAYS = 7;
+/** La purga a mano para antes de que el proxy corte la petición. */
+const MANUAL_BUDGET_MS = 40_000;
+
+const Days = z.coerce
+  .number()
+  .int('El número de días tiene que ser entero')
+  .min(MIN_RETENTION_DAYS, `El mínimo son ${MIN_RETENTION_DAYS} días`)
+  .max(MAX_RETENTION_DAYS, `El máximo son ${MAX_RETENTION_DAYS} días`);
 
 const RunCleanupSchema = z.object({
   /** Override del retention configurado por env. Útil para purga manual
    *  más agresiva tras un incidente. Si se omite usa el default del env. */
-  olderThanDays: z.coerce.number().int().min(MIN_MANUAL_RETENTION_DAYS).optional(),
+  olderThanDays: Days.optional(),
 });
 
 class RunCleanupDto extends createZodDto(RunCleanupSchema) {}
 
-const StatsQuerySchema = z.object({
-  olderThanDays: z.coerce.number().int().positive().optional(),
-});
+const StatsQuerySchema = z.object({ olderThanDays: Days.optional() });
 class StatsQueryDto extends createZodDto(StatsQuerySchema) {}
 
 /**
@@ -45,20 +50,32 @@ export class WebhooksCleanupController {
   ) {}
 
   @Get('stats')
-  async stats(@Query() query: StatsQueryDto): Promise<WebhookCleanupStats> {
-    const defaultRetention = this.config.get('WEBHOOK_DELIVERIES_RETENTION_DAYS', { infer: true });
-    const olderThanDays: number = query.olderThanDays ?? defaultRetention;
-    return this.webhooks.getCleanupStats(olderThanDays);
+  async stats(
+    @Query() query: StatsQueryDto,
+  ): Promise<WebhookCleanupStats & { retentionDays: number; minDays: number; maxDays: number }> {
+    const retentionDays = this.config.get('WEBHOOK_DELIVERIES_RETENTION_DAYS', { infer: true });
+    const olderThanDays: number = query.olderThanDays ?? retentionDays;
+    return {
+      ...(await this.webhooks.getCleanupStats(olderThanDays)),
+      retentionDays,
+      minDays: MIN_RETENTION_DAYS,
+      maxDays: MAX_RETENTION_DAYS,
+    };
   }
 
   @RequireSuperadmin()
-  @AdminAudit('admin.webhooks_cleanup.run')
+  @AdminAudit('admin.webhooks_cleanup.run', undefined, { values: true, result: true })
   @Post('run')
   @HttpCode(200)
-  async run(@Body() body: RunCleanupDto): Promise<{ deleted: number; olderThanDays: number }> {
+  async run(
+    @Body() body: RunCleanupDto,
+  ): Promise<{ deleted: number; olderThanDays: number; remaining: boolean }> {
     const defaultRetention = this.config.get('WEBHOOK_DELIVERIES_RETENTION_DAYS', { infer: true });
     const olderThanDays: number = body.olderThanDays ?? defaultRetention;
-    const result = await this.webhooks.cleanupDeliveries(olderThanDays);
+    const result = await this.webhooks.runCleanup(olderThanDays, {
+      automatic: false,
+      budgetMs: MANUAL_BUDGET_MS,
+    });
     return { ...result, olderThanDays };
   }
 }

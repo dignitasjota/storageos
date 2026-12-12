@@ -159,7 +159,8 @@ export default function AdminTenantDetailPage() {
     router.replace(`/admin/tenants/${id}${query ? `?${query}` : ''}`, { scroll: false });
   };
   const tenant = useAdminTenant(id);
-  // El rol `support` no edita, suspende, impersona ni toca la suscripción (403 en el API).
+  // El rol `support` no edita, suspende ni toca la suscripción (403 en el API);
+  // solo puede entrar en la cuenta en solo lectura.
   const canEdit = useIsSuperadmin();
   const [approvalOpen, setApprovalOpen] = useState(false);
 
@@ -251,9 +252,14 @@ export default function AdminTenantDetailPage() {
             <Mail className="size-4" />
           </Button>
           {!canEdit && (
-            <Button variant="outline" onClick={() => setApprovalOpen(true)}>
-              Pedir aprobación
-            </Button>
+            <>
+              <Button variant="outline" onClick={() => setDialog('impersonate')}>
+                Entrar en solo lectura
+              </Button>
+              <Button variant="outline" onClick={() => setApprovalOpen(true)}>
+                Pedir aprobación
+              </Button>
+            </>
           )}
           {canEdit && t.status !== 'suspended' && (
             <Button variant="destructive" onClick={() => setDialog('suspend')}>
@@ -1044,6 +1050,9 @@ function ImpersonateDialog({
   onClose: () => void;
 }) {
   const impersonate = useImpersonateTenant();
+  // Con el rol soporte solo se entra en solo lectura.
+  const isSuperadmin = useIsSuperadmin();
+  const onlyRead = cancelled || !isSuperadmin;
   const users = useAdminTenantUsers(tenantId, open);
   const [asUser, setAsUser] = useState<string>('owner');
   // El navegador bloquea las ventanas que no se abren al pulsar: si no se pudo
@@ -1064,7 +1073,7 @@ function ImpersonateDialog({
         id: tenantId,
         input: {
           ...values,
-          ...(cancelled ? { readOnly: true } : {}),
+          ...(onlyRead ? { readOnly: true } : {}),
           ...(asUser !== 'owner' ? { userId: asUser } : {}),
         },
       });
@@ -1138,8 +1147,8 @@ function ImpersonateDialog({
                   <FormItem className="flex items-start gap-2 space-y-0">
                     <FormControl>
                       <Checkbox
-                        checked={cancelled || field.value}
-                        disabled={cancelled}
+                        checked={onlyRead || field.value}
+                        disabled={onlyRead}
                         onCheckedChange={(v) => field.onChange(v === true)}
                       />
                     </FormControl>
@@ -1148,7 +1157,9 @@ function ImpersonateDialog({
                       <p className="text-xs text-muted-foreground">
                         {cancelled
                           ? 'El negocio está dado de baja: solo se puede mirar.'
-                          : 'Ves lo mismo que el propietario pero no puedes cambiar nada. Desmárcalo solo si necesitas hacer un cambio por él; aun así no podrás ver códigos de acceso, crear accesos ni claves, abrir puertas, mandar enlaces de firma o de pago, invitar usuarios, crear claves de API o webhooks, ni pagar o contratar en su nombre.'}
+                          : !isSuperadmin
+                            ? 'Con el rol soporte solo se puede mirar: no verás códigos de acceso ni podrás cambiar nada.'
+                            : 'Ves lo mismo que el propietario pero no puedes cambiar nada. Desmárcalo solo si necesitas hacer un cambio por él; aun así no podrás ver códigos de acceso, crear accesos ni claves, abrir puertas, mandar enlaces de firma o de pago, invitar usuarios, crear claves de API o webhooks, ni pagar o contratar en su nombre.'}
                       </p>
                     </div>
                   </FormItem>
@@ -1170,7 +1181,7 @@ function ImpersonateDialog({
                   </FormItem>
                 )}
               />
-              {!cancelled && !readOnly && (
+              {!onlyRead && !readOnly && (
                 <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
                   Al entrar con cambios, sus propietarios reciben un correo y un aviso en el panel:
                   que el soporte de TrasterOS ha entrado con permiso para hacer cambios, como quién

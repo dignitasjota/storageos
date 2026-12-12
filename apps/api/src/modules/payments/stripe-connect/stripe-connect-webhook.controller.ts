@@ -83,6 +83,7 @@ export class StripeConnectWebhookController {
       await this.events.release(event.id);
       throw err;
     }
+    await this.events.markCompleted(event.id);
     return { received: true };
   }
 

@@ -10,13 +10,13 @@ import type {
   PageDto,
   SupportTicketDto,
   MessageAttachmentUploadDto,
-  ServiceStatusDto,
   SupportResponseTimesDto,
   SupportTeammateDto,
   SupportTicketListFilter,
   SupportTicketPriorityValue,
   SupportTicketWatcherDto,
   TenantPlatformMessagesPageDto,
+  TenantServiceStatusDto,
 } from '@storageos/shared';
 
 /**
@@ -61,7 +61,7 @@ export function useSupportTicketsPage(filters: SupportTicketFilters = {}) {
 export function useServiceStatus() {
   return useQuery({
     queryKey: ['support', 'service-status'] as const,
-    queryFn: () => apiFetch<ServiceStatusDto>('/support/service-status'),
+    queryFn: () => apiFetch<TenantServiceStatusDto>('/support/service-status'),
     refetchInterval: 120_000,
   });
 }

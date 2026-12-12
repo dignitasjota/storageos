@@ -82,12 +82,13 @@ describe('Admin: separación de roles superadmin/support + revocación (e2e)', (
       .send({ reason: 'x' });
     expect(susp.status).toBe(403);
 
-    // support → impersonate = 403.
+    // support → entrar con cambios = 403 (solo lectura sí: impersonation-improvements).
     const imp = await request(app.getHttpServer())
       .post(`/admin/tenants/${owner.tenantId}/impersonate`)
       .set('Authorization', `Bearer ${supportToken}`)
-      .send({ reason: 'x' });
+      .send({ reason: 'intento con cambios', readOnly: false });
     expect(imp.status).toBe(403);
+    expect(imp.body.code).toBe('insufficient_super_admin_role');
 
     // support → activar features de pago (palanca de plan) = 403.
     const feats = await request(app.getHttpServer())

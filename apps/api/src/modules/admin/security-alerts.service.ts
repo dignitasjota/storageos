@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import {
   ADMIN_FAILURE_EVENT_TYPES,
+  EMAIL_FAILURE_EVENT_TYPES,
   SecurityEventsService,
   type SecuritySignal,
 } from '../security-events/security-events.service';
@@ -11,6 +12,7 @@ import {
 import { claimAlert } from './alert-state';
 import { ChatAlertsService } from './chat-alerts.service';
 import { PlatformAlertsService } from './platform-alerts.service';
+import { type AutoBlockedIp, SecurityAutoBlockService } from './security-auto-block.service';
 
 import type { Env } from '../../config/env.schema';
 
@@ -57,6 +59,7 @@ export class SecurityAlertsService {
     private readonly chat: ChatAlertsService,
     private readonly config: ConfigService<Env, true>,
     private readonly events: SecurityEventsService,
+    private readonly autoBlock: SecurityAutoBlockService,
   ) {}
 
   /**
@@ -66,6 +69,13 @@ export class SecurityAlertsService {
   async scanAndAlert(): Promise<{ alertsSent: number }> {
     const threshold = this.config.get('SECURITY_BRUTE_FORCE_THRESHOLD', { infer: true });
     const windowMin = this.config.get('SECURITY_BRUTE_FORCE_WINDOW_MINUTES', { infer: true });
+    // Antes que las alertas: lo que se bloquea solo ya no se avisa como ataque
+    // en marcha, sino como bloqueado (con cómo deshacerlo).
+    const blockedNow = await this.autoBlock.run().catch((err: unknown) => {
+      this.logger.error(`Bloqueo automático: ${(err as Error).message}`);
+      return [];
+    });
+    if (blockedNow.length > 0) await this.alertAutoBlocked(blockedNow);
     const signals = await this.events.activeSignals(threshold, windowMin);
 
     const settings = await this.admin.platformSecuritySettings.findFirst();
@@ -80,6 +90,10 @@ export class SecurityAlertsService {
         this.logger.debug(`Alerta ya enviada en esta ventana: ${kind}=${identifier}`);
         continue;
       }
+      // Mismo ataque que la IP recién bloqueada: ya va en ese aviso.
+      if (kind === 'email' && (await this.coveredByAutoBlock(args, blockedNow, threshold))) {
+        continue;
+      }
       alerts.push({ ...args, againstPanel: await this.touchesAdminPanel(args) });
       this.logger.warn(`Alerta de seguridad: ${kind}=${identifier} count=${count}`);
     }
@@ -89,6 +103,24 @@ export class SecurityAlertsService {
       await (alerts.length === 1 ? this.alertOne(first) : this.alertMany(alerts));
     }
     return { alertsSent: alerts.length };
+  }
+
+  /** Sin los fallos de las IP que se acaban de bloquear, el email no llega al umbral. */
+  private async coveredByAutoBlock(
+    args: AlertArgs,
+    blocked: AutoBlockedIp[],
+    threshold: number,
+  ): Promise<boolean> {
+    if (blocked.length === 0) return false;
+    const elsewhere = await this.admin.securityEvent.count({
+      where: {
+        occurredAt: { gte: new Date(Date.now() - args.windowMin * 60_000) },
+        eventType: { in: [...EMAIL_FAILURE_EVENT_TYPES] },
+        emailAttempted: args.identifier,
+        OR: [{ ipAddress: null }, { ipAddress: { notIn: blocked.map((b) => b.ip) } }],
+      },
+    });
+    return elsewhere < threshold;
   }
 
   /** Reserva el aviso de este email/IP para la ventana: solo lo gana una réplica. */
@@ -122,9 +154,27 @@ export class SecurityAlertsService {
     // Lo de las sesiones primero: es lo que no puede quedarse en «… y 3 más».
     const lines = alerts.slice(0, LISTED).map(describeAlert);
     if (alerts.length > LISTED) lines.push(`… y ${alerts.length - LISTED} más`);
-    const path = '/admin/security-events';
+    // Agrupados: cada email o IP en una fila, con su botón de bloquear.
+    const by = alerts.every((a) => a.kind === 'email') ? 'email' : 'ip';
+    const path = `/admin/security-events?vista=${by}`;
     await this.notifyPanel(title, lines.join('\n'), path);
     await this.sendEmail(title, lines, path, `${title} en ${alerts[0]!.windowMin} min`);
+    await this.sendChat(title, lines.join('\n'), path);
+  }
+
+  private async alertAutoBlocked(blocked: AutoBlockedIp[]): Promise<void> {
+    const title =
+      blocked.length === 1
+        ? `IP bloqueada automáticamente: ${blocked[0]!.ip}`
+        : `${blocked.length} IP bloqueadas automáticamente`;
+    const lines = blocked
+      .slice(0, LISTED)
+      .map((b) => `${b.ip}: ${b.count} fallos. Bloqueada ${b.hours} h.`);
+    if (blocked.length > LISTED) lines.push(`… y ${blocked.length - LISTED} más`);
+    lines.push('Si era alguien de confianza, pulsa «Deshacer» en Seguridad → Bloqueos.');
+    const path = '/admin/security-dashboard#bloqueos';
+    await this.notifyPanel(title, lines.join('\n'), path);
+    await this.sendEmail(title, lines, path, title);
     await this.sendChat(title, lines.join('\n'), path);
   }
 
@@ -176,7 +226,7 @@ export class SecurityAlertsService {
           '<html><body style="font-family:Arial,Helvetica,sans-serif;color:#111;">',
           `<h2 style="color:#b91c1c;">${escapeHtml(title)}</h2>`,
           `<ul>${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>`,
-          `<p>Revisa los eventos de seguridad: <a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p>`,
+          `<p>Revísalo en el panel: <a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p>`,
           '<p style="color:#6b7280;font-size:12px;">Correo automático. El mismo email o IP se avisa una vez por ventana.</p>',
           '</body></html>',
         ].join('\n'),

@@ -5579,6 +5579,8 @@ model SuperAdmin {
   passwordResetExpiresAt          DateTime?      @map("password_reset_expires_at") @db.Timestamptz(6)
   /// Los access tokens emitidos antes de esta fecha ya no valen.
   tokensValidAfter                DateTime?      @map("tokens_valid_after") @db.Timestamptz(6)
+  /// Invitación sin aceptar: la cuenta no está activa hasta que elija su contraseña.
+  invitedAt                       DateTime?      @map("invited_at") @db.Timestamptz(6)
   /// Comercial: código de su enlace y su QR, y cómo contactarle.
   salesCode                       String?        @unique @map("sales_code")
   phone                           String?
@@ -5586,6 +5588,8 @@ model SuperAdmin {
   bookingUrl                      String?        @map("booking_url")
   /// La dirección le quita la verificación en dos pasos obligatoria.
   salesTwoFactorExempt            Boolean        @default(false) @map("sales_two_factor_exempt")
+  /// Quiere saber cuándo otra persona del panel hace una acción delicada.
+  delicateActionNotices           Boolean        @default(false) @map("delicate_action_notices")
   createdAt                       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -5614,6 +5618,7 @@ model SuperAdmin {
   messagesAuthored   SupportTicketMessage[]   @relation("MessageAuthorAdmin")
   impersonationLogs  ImpersonationLog[]       @relation("ImpersonationAdmin")
   recoveryCodes      SuperAdminRecoveryCode[]
+  knownDevices       SuperAdminKnownDevice[]
   refreshSessions    SuperAdminSession[]
   auditLogs          SuperAdminAuditLog[]
   tenantInteractions TenantInteraction[]      @relation("TenantInteractionAuthor")
@@ -5653,6 +5658,21 @@ model SuperAdminPushSubscription {
 
   @@index([superAdminId])
   @@map("super_admin_push_subscriptions")
+}
+
+/// IP (`ip`) y dispositivos (`device`) desde los que ya ha entrado cada super
+/// admin: una entrada desde otro avisa. Global, REVOKE.
+model SuperAdminKnownDevice {
+  superAdminId String   @map("super_admin_id") @db.Uuid
+  kind         String
+  value        String
+  firstSeenAt  DateTime @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  lastSeenAt   DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+
+  superAdmin SuperAdmin @relation(fields: [superAdminId], references: [id], onDelete: Cascade)
+
+  @@id([superAdminId, kind, value])
+  @@map("super_admin_known_devices")
 }
 
 /// Codigos de recuperacion 2FA para super admin. 10 codigos `XXXX-XXXX`
@@ -6339,6 +6359,8 @@ model ProcessedStripeEvent {
   id         String   @id
   eventType  String   @map("event_type")
   receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+  /// Null mientras se está procesando (o si se cortó a medias).
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
 
   @@index([receivedAt])
   @@map("processed_stripe_events")
@@ -6350,6 +6372,8 @@ model ProcessedGoCardlessEvent {
   id         String   @id
   eventType  String   @map("event_type")
   receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+  /// Null mientras se está procesando (o si se cortó a medias).
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
 
   @@index([receivedAt])
   @@map("processed_gocardless_events")
@@ -6401,6 +6425,9 @@ model Webhook {
   isActive  Boolean   @default(true) @map("is_active")
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  /// Secreto anterior (cifrado): firma una cabecera aparte hasta que caduca.
+  previousSecret          String?   @map("previous_secret")
+  previousSecretExpiresAt DateTime? @map("previous_secret_expires_at") @db.Timestamptz(6)
 
   tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   deliveries WebhookDelivery[]
@@ -6411,8 +6438,8 @@ model Webhook {
 
 /// Cada intento de entrega de un evento a un webhook. Sirve como audit
 /// trail y permite reintento manual desde la UI. Retry exponencial via
-/// BullMQ (60s, 5min, 30min). Tras `attempts >= 3`, el delivery se marca
-/// como `failed` y no se reintenta automaticamente.
+/// BullMQ: 5 intentos (1, 2, 4 y 8 minutos de espera). Tras el último, el
+/// envío queda `failed` y solo se reintenta a mano.
 model WebhookDelivery {
   id           String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   tenantId     String    @map("tenant_id") @db.Uuid
@@ -6434,7 +6461,23 @@ model WebhookDelivery {
 
   @@index([tenantId, status])
   @@index([webhookId, createdAt(sort: Desc)])
+  @@index([createdAt])
+  @@index([status, createdAt])
   @@map("webhook_deliveries")
+}
+
+/// Cada ejecución de la limpieza de envíos de webhooks. Tabla global (REVOKE).
+model PlatformWebhookCleanupRun {
+  id            String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  automatic     Boolean
+  retentionDays Int      @map("retention_days")
+  deleted       Int      @default(0)
+  durationMs    Int      @default(0) @map("duration_ms")
+  errorMessage  String?  @map("error_message")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([automatic, createdAt])
+  @@map("platform_webhook_cleanup_runs")
 }
 
 /// Interaccion manual con un inquilino (llamada, visita, nota de lo hablado).
@@ -8697,11 +8740,36 @@ model SecurityBlock {
   expiresAt   DateTime? @map("expires_at") @db.Timestamptz(6)
   createdById String?   @map("created_by_id") @db.Uuid
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// manual | auto (bloqueo temporal de una IP reincidente)
+  source      String    @default("manual")
 
   createdBy SuperAdmin? @relation("SecurityBlockAuthor", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@unique([kind, value])
   @@map("security_blocks")
+}
+
+/// Cada bloqueo que ha existido: quién lo puso, por qué y cómo terminó. El
+/// nombre se copia: borrar al autor no cambia el pasado. Tabla global.
+model SecurityBlockHistory {
+  id            String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  kind          String
+  value         String
+  reason        String?
+  source        String    @default("manual")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt     DateTime? @map("expires_at") @db.Timestamptz(6)
+  createdById   String?   @map("created_by_id") @db.Uuid
+  createdByName String?   @map("created_by_name")
+  endedAt       DateTime? @map("ended_at") @db.Timestamptz(6)
+  /// removed | expired | replaced
+  endedHow      String?   @map("ended_how")
+  endedById     String?   @map("ended_by_id") @db.Uuid
+  endedByName   String?   @map("ended_by_name")
+
+  @@index([kind, value, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@map("security_block_history")
 }
 
 /// Política de acceso al panel admin (un registro).
@@ -8711,6 +8779,11 @@ model PlatformSecuritySettings {
   adminTwoFactorGraceDays     Int       @default(7) @map("admin_two_factor_grace_days")
   adminTwoFactorRequiredSince DateTime? @map("admin_two_factor_required_since") @db.Timestamptz(6)
   alertCooldownMinutes        Int       @default(60) @map("alert_cooldown_minutes")
+  /// Bloqueo temporal automático de IP reincidentes. Apagado por defecto.
+  autoBlockEnabled            Boolean   @default(false) @map("auto_block_enabled")
+  /// Fallos en una hora desde la misma IP.
+  autoBlockThreshold          Int       @default(30) @map("auto_block_threshold")
+  autoBlockHours              Int       @default(24) @map("auto_block_hours")
   updatedAt                   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("platform_security_settings")
@@ -9141,6 +9214,20 @@ model CronHeartbeat {
   lastRunAt  DateTime? @map("last_run_at") @db.Timestamptz(6)
   nextRunAt  DateTime? @map("next_run_at") @db.Timestamptz(6)
   updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  /// Procesos que la tienen programada (algunas corren en los dos).
+  processes           String[]  @default([])
+  /// Zona horaria de la expresión (null = la del servidor).
+  timeZone            String?   @map("time_zone")
+  /// Segundos entre dos ejecuciones.
+  periodSeconds       Int?      @map("period_seconds")
+  lastFinishedAt      DateTime? @map("last_finished_at") @db.Timestamptz(6)
+  lastSuccessAt       DateTime? @map("last_success_at") @db.Timestamptz(6)
+  lastErrorAt         DateTime? @map("last_error_at") @db.Timestamptz(6)
+  lastError           String?   @map("last_error")
+  lastDurationMs      Int?      @map("last_duration_ms")
+  consecutiveFailures Int       @default(0) @map("consecutive_failures")
+  /// Tocaba a esa hora y el proceso estaba parado.
+  missedAt            DateTime? @map("missed_at") @db.Timestamptz(6)
 
   @@map("cron_heartbeats")
 }

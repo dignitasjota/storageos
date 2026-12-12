@@ -253,7 +253,23 @@ export class SuperAdminSessionsService {
       },
       orderBy: { createdAt: 'desc' },
     });
-    return rows.map((r) => ({
+    // Las sesiones «hermanas» del margen de renovación que el navegador no se
+    // quedó: otra del mismo origen ya ha seguido adelante.
+    const parents = rows.map((r) => r.rotatedFromId).filter((id): id is string => !!id);
+    const movedOn = new Set(
+      parents.length === 0
+        ? []
+        : (
+            await this.admin.superAdminSession.findMany({
+              where: { rotatedFromId: { in: parents }, rotatedAt: { not: null } },
+              select: { rotatedFromId: true },
+            })
+          ).map((s) => s.rotatedFromId),
+    );
+    const real = rows.filter(
+      (r) => r.id === currentSessionId || !r.rotatedFromId || !movedOn.has(r.rotatedFromId),
+    );
+    return real.map((r) => ({
       id: r.id,
       userAgent: r.userAgent,
       ipAddress: r.ipAddress,

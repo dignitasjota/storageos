@@ -45,6 +45,7 @@ const EXACT: Record<string, string> = {
   'contract.anniversary_settings_changed': 'Actualización anual de la renta · ajustes cambiados',
   'invoice.cancelled_with_rectification': 'Factura · anulada con abono',
   'invoice.paid': 'Factura · cobrada',
+  'invoice.auto_charge_expired': 'Factura · cobro automático caducado sin hacerse',
   'invoice.partial_payment': 'Factura · cobro parcial registrado',
   'invoice.payment_succeeded': 'Factura · cobro hecho',
   'invoice.payment_failed': 'Factura · cobro rechazado',

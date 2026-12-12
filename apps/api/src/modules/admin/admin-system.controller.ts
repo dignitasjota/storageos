@@ -1,107 +1,122 @@
 import { InjectQueue } from '@nestjs/bullmq';
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Controller, Get, Logger, UseGuards } from '@nestjs/common';
 import { Queue } from 'bullmq';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { withTimeout } from '../../common/with-timeout';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
 import { QUEUE_BILLING } from '../queues/queue-names';
 import { WORKERS_HEARTBEAT_KEY } from '../queues/workers-heartbeat.cron';
 
 import { AdminGuard } from './admin.guard';
+import { type AuthenticatedSuperAdmin, CurrentSuperAdmin } from './current-super-admin.decorator';
+import { QueueInspectorService, REDIS_WARN_PCT, type RedisMemory } from './queue-inspector.service';
 
 import type { AdminSystemHealthDto, AdminSystemServiceDto } from '@storageos/shared';
 
+/** Lo que se espera como mucho a cada comprobación. */
+const CHECK_TIMEOUT_MS = 4_000;
+
+const mb = (bytes: number) => Math.round(bytes / 1_048_576);
+
 /**
- * Status page del super admin: estado en vivo de las dependencias de
- * infraestructura (Postgres, Redis, MinIO y el worker de jobs). Reutiliza la
- * conexión ioredis de BullMQ para el PING + heartbeat, `PrismaAdminService`
- * para Postgres y `FilesService.ping()` para MinIO.
+ * Estado en vivo de las dependencias (Postgres, Redis, MinIO y el worker). Cada
+ * una tiene su tiempo máximo: una caída no deja la pantalla esperando.
  */
 @Public()
 @UseGuards(AdminGuard)
 @Controller('admin/system-health')
 export class AdminSystemController {
+  private readonly logger = new Logger(AdminSystemController.name);
+
   constructor(
     private readonly admin: PrismaAdminService,
     @InjectQueue(QUEUE_BILLING) private readonly queue: Queue,
     private readonly files: FilesService,
+    private readonly inspector: QueueInspectorService,
   ) {}
 
   @Get()
-  async health(): Promise<AdminSystemHealthDto> {
-    const [database, redis, minio, worker] = await Promise.all([
-      this.timed('database', 'Base de datos (Postgres)', async () => {
+  async health(@CurrentSuperAdmin() who: AuthenticatedSuperAdmin): Promise<AdminSystemHealthDto> {
+    // El error en crudo lleva nombres y puertos internos: solo el superadmin.
+    const detailed = who.role === 'superadmin';
+    let memory: RedisMemory | null = null;
+    const [database, redis, minio] = await Promise.all([
+      this.check('database', 'Base de datos (Postgres)', detailed, async () => {
         await this.admin.$queryRaw`SELECT 1`;
-        return null;
+        return {};
       }),
-      this.timed('redis', 'Redis', async () => {
+      this.check('redis', 'Redis', detailed, async () => {
         const client = await this.queue.client;
-        const pong = await client.ping();
-        if (pong !== 'PONG') throw new Error('Sin respuesta PONG');
-        return null;
+        if ((await client.ping()) !== 'PONG') throw new Error('Sin respuesta PONG');
+        memory = await this.inspector.memory().catch(() => null);
+        if (!memory) return {};
+        return {
+          detail: `Memoria: ${mb(memory.usedBytes)} de ${mb(memory.maxBytes)} MB (${memory.pct} %)`,
+          warning: memory.pct >= REDIS_WARN_PCT,
+        };
       }),
-      this.timed('minio', 'Almacenamiento (MinIO)', async () => {
+      this.check('minio', 'Almacenamiento (MinIO)', detailed, async () => {
         await this.files.ping();
-        return null;
+        return {};
       }),
-      this.checkWorker(),
     ]);
     return {
       checkedAt: new Date().toISOString(),
-      services: [database, redis, minio, worker],
+      services: [database, redis, minio, await this.checkWorker(detailed, memory)],
     };
   }
 
-  private async timed(
+  private async check(
     key: string,
     label: string,
-    fn: () => Promise<string | null>,
+    detailed: boolean,
+    fn: () => Promise<{ detail?: string; warning?: boolean }>,
   ): Promise<AdminSystemServiceDto> {
     const start = Date.now();
     try {
-      const detail = await fn();
-      return { key, label, status: 'up', detail, latencyMs: Date.now() - start };
+      const { detail = null, warning = false } = await withTimeout(fn(), CHECK_TIMEOUT_MS);
+      return { key, label, status: 'up', detail, warning, latencyMs: Date.now() - start };
     } catch (err) {
       return {
         key,
         label,
         status: 'down',
-        detail: (err as Error).message,
+        detail: this.errorDetail(key, err, detailed),
         latencyMs: Date.now() - start,
       };
     }
   }
 
-  private async checkWorker(): Promise<AdminSystemServiceDto> {
-    const start = Date.now();
+  private async checkWorker(
+    detailed: boolean,
+    memory: RedisMemory | null,
+  ): Promise<AdminSystemServiceDto> {
+    const base = { key: 'worker', label: 'Worker (tareas en segundo plano)', latencyMs: null };
     try {
-      const client = await this.queue.client;
-      const heartbeat = await client.get(WORKERS_HEARTBEAT_KEY);
-      if (!heartbeat) {
-        return {
-          key: 'worker',
-          label: 'Worker (jobs)',
-          status: 'down',
-          detail: 'Sin heartbeat en los últimos 3 minutos',
-          latencyMs: Date.now() - start,
-        };
-      }
+      const heartbeat = await withTimeout(
+        (async () => (await this.queue.client).get(WORKERS_HEARTBEAT_KEY))(),
+        CHECK_TIMEOUT_MS,
+      );
+      if (heartbeat) return { ...base, status: 'up', detail: null, heartbeatAt: heartbeat };
       return {
-        key: 'worker',
-        label: 'Worker (jobs)',
-        status: 'up',
-        detail: `Último latido: ${heartbeat}`,
-        latencyMs: Date.now() - start,
+        ...base,
+        status: 'down',
+        // Con Redis lleno el worker no puede escribir su señal aunque funcione.
+        detail:
+          memory && memory.pct >= 95
+            ? 'Redis está lleno: el worker no puede escribir su señal.'
+            : 'Sin señal en los últimos 3 minutos',
       };
     } catch (err) {
-      return {
-        key: 'worker',
-        label: 'Worker (jobs)',
-        status: 'down',
-        detail: (err as Error).message,
-        latencyMs: Date.now() - start,
-      };
+      return { ...base, status: 'down', detail: this.errorDetail('worker', err, detailed) };
     }
+  }
+
+  private errorDetail(key: string, err: unknown, detailed: boolean): string {
+    const message = (err as Error).message;
+    this.logger.warn(`Comprobación de ${key}: ${message}`);
+    return detailed ? message : 'No responde';
   }
 }

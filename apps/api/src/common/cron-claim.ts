@@ -1,3 +1,4 @@
+import { markCronRunSkipped } from './cron-run-context';
 import { isUniqueViolation } from './prisma-errors';
 
 import type { PrismaAdminService } from '../modules/database/prisma-admin.service';
@@ -25,7 +26,10 @@ export async function claimDailyCronRun(
     await admin.cronRun.create({ data: { name, runOn: day } });
     return true;
   } catch (err) {
-    if (isUniqueViolation(err)) return false;
+    if (isUniqueViolation(err)) {
+      markCronRunSkipped();
+      return false;
+    }
     throw err;
   }
 }

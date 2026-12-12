@@ -5161,3 +5161,75 @@ Va después de §271.
 **Qué comprobar**: entrar al panel admin con la verificación en dos pasos y recargar la página (la sesión se renueva); «Seguridad» → la gráfica de entradas la cuenta; «Eventos» y «Registro de acciones» filtrando «Desde» y «Hasta» el día de hoy; impersonar en solo lectura y abrir Accesos (los códigos salen ocultos).
 
 **Pendiente**: las pantallas no se han probado en un navegador. La lista de lo prohibido durante una impersonación es por rutas: una ruta nueva que cree accesos hay que añadirla en `common/guards/impersonation.guard.ts`.
+
+## 273. Mejoras de Seguridad, Registro de acciones e Impersonaciones
+
+Va después de §272.
+
+**Migraciones** (se aplican solas): `20270524100000_security_block_history`, `20270524110000_account_notices`. Solo tablas y columnas nuevas. Api, worker y web juntos. Sin variables nuevas.
+
+**Nace apagado** (nada corta el acceso ni avisa de más hasta encenderlo):
+
+- **Bloqueo automático de IP reincidentes**: Panel admin → Seguridad → «Bloqueo automático». De serie, 30 fallos en una hora y 24 horas de bloqueo. No bloquea redes internas, una IP desde la que haya entrado un super admin en los últimos 30 días, una compartida por 3 o más usuarios en 7 días ni una desbloqueada a mano en los últimos 7 días. Un super admin que falle muchas veces desde una red desde la que nunca ha entrado puede quedar bloqueado: se deshace desde otra red.
+- **Aviso de acciones delicadas de otras personas** (anonimizar, vaciar, cambiar roles, quitar la verificación en dos pasos, descargas de datos): cada superadmin lo enciende en su menú de usuario → Seguridad (2FA) → «Avisos de tu cuenta».
+
+**Lo que se notará**:
+
+- **Avisos de tu cuenta**, siempre encendidos (campana, móvil y correo): entrada desde un dispositivo o una IP nuevos, contraseña o verificación en dos pasos cambiadas, código de recuperación usado y cambios que otra persona haga en tu acceso. Con IP dinámica (red móvil) habrá avisos al cambiar de red. La primera entrada tras desplegar compara con las sesiones de los últimos 30 días.
+- El **rol soporte** ya puede impersonar, solo en solo lectura y con motivo. En solo lectura ve lo mismo que el propietario salvo códigos, tarjetas, enlaces secretos y los **documentos de identidad de los inquilinos**: salen enmascarados (`***` y los 4 últimos, como en el panel admin), también dentro de textos y exportaciones, y no puede descargar los documentos subidos ni los PDF que los llevan (contrato, anexo, factura, mandato SEPA y depósito de la fianza).
+- El propietario tiene **Configuración → Accesos del soporte**, también con las sesiones anteriores (sin motivo, IP ni nombre de quien entró). El correo y la campana de «ha entrado el soporte» llevan ahí.
+- **Cortar todas** las sesiones de soporte en Panel admin → Impersonaciones.
+- El Registro de acciones enseña **antes y después** en los ajustes y el nombre de lo afectado.
+- Eventos de seguridad: vistas «Por IP» y «Por email», y **historial de bloqueos** en Seguridad.
+
+**Para quien programa** (sustituye lo que decía §272): lo que el soporte puede cambiar es una lista cerrada, `apps/api/src/common/impersonation/support-write-routes.ts`. Una ruta de escritura nueva sin clasificar se rechaza y hace fallar `support-write-routes.spec.ts`. Una acción delicada nueva se añade en `account-notices.rules.ts`.
+
+**Tampoco con cambios** una sesión de soporte puede: firmar un contrato, cambiar a dónde va el dinero (IBAN de transferencia y de propietarios, acreedor SEPA, Redsys, GoCardless, Stripe Connect y proveedor de tarjeta), subir, cambiar o revocar el certificado de la AEAT, descargar todos los datos (exportación del negocio y exportación RGPD de un inquilino, esta tampoco en solo lectura) ni anonimizar o fusionar inquilinos (la fusión no se puede deshacer). La cuenta demo de los comerciales, abierta con cambios, queda fuera. Los envíos programados a correos externos siguen permitidos.
+
+**Límites del enmascarado**: oculta los documentos guardados (fichas, personas autorizadas y facturas) y cualquier DNI o NIE válido. Un pasaporte o CIF que ya no esté guardado y solo siga escrito en un texto antiguo se ve. No se mira dentro de imágenes ni de ficheros que no se bloquean (fotos de incidencias o de inspección, informes generados).
+
+**Qué comprobar**: encender lo que se quiera; entrar al panel desde otro navegador (llega el aviso); entrar en solo lectura en un tenant y verlo en su Configuración → Accesos del soporte.
+
+**Pendiente**: las pantallas no se han probado en un navegador. No hay cierre de la sesión de soporte por inactividad (caduca a la hora y se puede cortar).
+
+## 274. Arreglos de Super admins, Sistema y colas, Estado del servicio y Limpieza de webhooks
+
+Va después de §273.
+
+**Migraciones** (se aplican solas): `20270525100000_super_admin_invitations`, `20270525110000_cron_run_results`, `20270525120000_service_status_one_open`, `20270525130000_webhooks_review`. La última crea índices en `webhook_deliveries` sin `CONCURRENTLY`: con una tabla muy grande, la escritura de envíos espera unos segundos. Api, worker y web **juntos**. Sin variables nuevas (`WEBHOOK_DELIVERIES_RETENTION_DAYS` por debajo de 7 se sube a 7).
+
+**Antes de desplegar** (opcional): la migración de invitaciones deja «pendientes» las cuentas invitadas que nunca han entrado (siempre queda otro superadmin activo). Para ver las que nunca han entrado:
+
+```sql
+SELECT email, role, created_at FROM super_admins WHERE is_active AND last_login_at IS NULL;
+```
+
+**Compose**: el API gana healthcheck (`docker-compose.portainer.yml` y `.prod.yml`; se aplica al actualizar el stack). En producción, el worker se cierra solo si su proceso lleva 5 minutos colgado y Docker lo levanta.
+
+### Comando de rescate de super admin
+
+Si nadie puede entrar al panel. Solo en el servidor: Portainer → contenedor `api` → Console.
+
+```
+node dist/scripts/rescue-superadmin.js --list
+node dist/scripts/rescue-superadmin.js --email tu@correo.com --reactivate --make-superadmin --reset-2fa --reset-password
+```
+
+- `--reactivate`: activa la cuenta (también una invitación sin aceptar).
+- `--make-superadmin`: le devuelve el rol (no vale para comerciales).
+- `--reset-2fa`: quita la verificación en dos pasos.
+- `--reset-password`: escribe en pantalla un enlace de un uso (1 hora) para elegir contraseña.
+
+Se usan solo las que hagan falta. Cierra las sesiones de la cuenta, queda en el Registro de acciones y avisa en el panel.
+
+### Lo que se notará
+
+- **Super admins**: una cuenta invitada (también de comercial) no está activa hasta que elige su contraseña; el enlace dura 7 días y se puede reenviar o cancelar. Otro superadmin puede restablecerle la verificación en dos pasos. Al desactivar una cuenta se pregunta a quién pasar su trabajo pendiente y se ofrece quitar su email de Alertas al admin; al reactivarla, su contraseña anterior ya no vale. `bootstrap` no crea la cuenta inicial con una `BOOTSTRAP_SUPERADMIN_PASSWORD` de menos de 8 caracteres.
+- **Reintentar en bloque**: pide confirmación y solo relanza lo fallado en las últimas 24 horas. Los correos, mensajes a inquilinos, automatizaciones, acciones de impago y cobros automáticos **caducan a las 48 horas**: si el worker pasa más de dos días parado, o una de esas colas se deja pausada, lo acumulado se descarta (queda anotado) en vez de salir de golpe. Facturación, PDF, Veri\*Factu, webhooks e informes no caducan.
+- **Avisos nuevos**: tarea programada que falla o se pierde, cola pausada o atascada, Redis al 80 %, MinIO sin respuesta y worker reiniciándose. Pueden salir los primeros días por tareas que ya fallaban sin que nadie lo viera. Si el despliegue pisa la hora de una tarea diaria, saldrá como perdida.
+- **Estado del servicio**: confirmación antes de publicar, «Resuelto» visible 12 horas en Soporte, una sola incidencia abierta y el banner de la incidencia en curso no se puede borrar.
+- **Webhooks**: 5 intentos en unos 15 minutos; una redirección o un 410 no se reintentan (un receptor que respondiera así fallará al primer intento); lo atascado en «Pendiente» se reenvía y a las 24 horas queda fallido. Máximo 20 activos por negocio y direcciones nuevas solo `https://`. Al renovar el secreto, durante 24 horas va además `X-Storageos-Signature-Previous`. La limpieza nocturna pasa a las 04:30 UTC y avisa si falla. Anonimizar borra el contenido de sus envíos.
+
+**Qué comprobar**: Panel admin → Sistema y colas (las cuatro tarjetas en verde y las tareas sin fallos); invitar una cuenta de prueba y cancelarla; tener a mano el comando de rescate.
+
+**Pendiente**: las pantallas no se han probado en un navegador. No se vigila el disco.

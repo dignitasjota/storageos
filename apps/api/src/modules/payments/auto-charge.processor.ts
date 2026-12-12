@@ -2,6 +2,7 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 
+import { jobExpired } from '../queues/job-expiry';
 import { JOB_PAYMENTS_AUTO_CHARGE, QUEUE_PAYMENTS } from '../queues/queues.module';
 
 import { AutoChargeService, type AutoChargeJobData } from './auto-charge.service';
@@ -26,6 +27,7 @@ export class AutoChargeProcessor extends WorkerHost {
       this.logger.warn(`Job desconocido en ${QUEUE_PAYMENTS}: ${job.name}`);
       return { charged: false, reason: 'unknown_job' };
     }
+    if (jobExpired(QUEUE_PAYMENTS, job)) return this.autoCharge.expire(job.data);
     return this.autoCharge.processAutoCharge(job.data);
   }
 }

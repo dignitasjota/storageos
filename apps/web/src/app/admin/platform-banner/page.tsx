@@ -4,6 +4,7 @@ import {
   PLATFORM_BANNER_AUDIENCE_LABELS,
   PLATFORM_BANNER_AUDIENCE_STATES,
   formatSpainDateTime,
+  isOldServiceStatusBanner,
   type AdminPlatformBannerDto,
   type PlatformBannerAudienceState,
   type UpsertPlatformBannerInput,
@@ -118,6 +119,10 @@ export default function AdminPlatformBannerPage() {
   const confirm = useConfirm();
   const canEdit = useIsSuperadmin();
   const [editing, setEditing] = useState<AdminPlatformBannerDto | 'new' | null>(null);
+  const [showOld, setShowOld] = useState(false);
+  // Los avisos de incidencias ya pasadas no se acumulan arriba de la lista.
+  const oldCount = (banners.data ?? []).filter((b) => isOldServiceStatusBanner(b)).length;
+  const listed = (banners.data ?? []).filter((b) => showOld || !isOldServiceStatusBanner(b));
   const planName = (slug: string) => plans.data?.find((p) => p.slug === slug)?.name ?? slug;
 
   return (
@@ -147,15 +152,17 @@ export default function AdminPlatformBannerPage() {
             Reintentar
           </Button>
         </div>
-      ) : (banners.data ?? []).length === 0 ? (
+      ) : listed.length === 0 ? (
         <p className="rounded-md border bg-card px-4 py-12 text-center text-sm text-muted-foreground">
           No hay banners.
         </p>
       ) : (
         <ul className="divide-y rounded-md border bg-card">
-          {(banners.data ?? []).map((b) => {
+          {listed.map((b) => {
             const badge = stateBadge(b);
             const auto = b.source === 'service_status';
+            // El de la incidencia en curso solo se quita desde Estado del servicio.
+            const inUse = auto && b.state === 'live';
             const stats = statsLine(b);
             return (
               <li key={b.id} className="space-y-2 px-4 py-3">
@@ -182,8 +189,8 @@ export default function AdminPlatformBannerPage() {
                       size="icon"
                       variant="ghost"
                       aria-label="Borrar"
-                      title="Borrar"
-                      disabled={!canEdit || del.isPending}
+                      title={inUse ? 'Se quita desde Estado del servicio' : 'Borrar'}
+                      disabled={!canEdit || del.isPending || inUse}
                       onClick={async () => {
                         if (!(await confirm({ title: '¿Borrar este banner?', destructive: true })))
                           return;
@@ -254,6 +261,16 @@ export default function AdminPlatformBannerPage() {
             );
           })}
         </ul>
+      )}
+
+      {oldCount > 0 && (
+        <Button variant="ghost" size="sm" onClick={() => setShowOld((v) => !v)}>
+          {showOld
+            ? 'Ocultar los avisos de incidencias pasadas'
+            : oldCount === 1
+              ? 'Ver 1 aviso de una incidencia pasada'
+              : `Ver ${oldCount} avisos de incidencias pasadas`}
+        </Button>
       )}
 
       {editing && (

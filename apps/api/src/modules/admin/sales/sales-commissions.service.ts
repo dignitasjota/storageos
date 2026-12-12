@@ -32,6 +32,7 @@ import {
 
 import { loadPuppeteer } from '../../../common/puppeteer';
 import { PrismaAdminService } from '../../database/prisma-admin.service';
+import { settingsDiff } from '../admin-audit-snapshots';
 import { SuperAdminAuditService } from '../super-admin-audit.service';
 
 import {
@@ -137,6 +138,7 @@ export class SalesCommissionsService {
     byId: string,
   ): Promise<SalesCommissionPlanDto> {
     await this.assertRep(repId);
+    const previous = await this.admin.salesCommissionPlan.findUnique({ where: { repId } });
     const data = {
       revenuePct: input.revenuePct,
       revenueMonths: input.revenueMonths,
@@ -164,7 +166,13 @@ export class SalesCommissionsService {
       action: 'admin.sales.commission_plan_updated',
       targetType: 'super_admin',
       targetId: repId,
-      changes: { ...input },
+      changes: {
+        ...input,
+        changed: settingsDiff(
+          planFields(previous),
+          planFields(await this.admin.salesCommissionPlan.findUnique({ where: { repId } })),
+        ),
+      },
     });
     return this.getPlan(repId);
   }
@@ -176,6 +184,12 @@ export class SalesCommissionsService {
     byId: string,
   ): Promise<SalesCommissionPlanDto> {
     await this.assertRep(repId);
+    const previous = conceptId
+      ? await this.admin.salesCommissionConcept.findFirst({
+          where: { id: conceptId, repId },
+          select: { name: true, amount: true, isActive: true },
+        })
+      : null;
     if (conceptId) {
       const { count } = await this.admin.salesCommissionConcept.updateMany({
         where: { id: conceptId, repId },
@@ -197,7 +211,12 @@ export class SalesCommissionsService {
       action: 'admin.sales.commission_concept_saved',
       targetType: 'super_admin',
       targetId: repId,
-      changes: { name: input.name, amount: input.amount, isActive: input.isActive },
+      changes: {
+        name: input.name,
+        amount: input.amount,
+        isActive: input.isActive,
+        ...(previous ? { previous: { ...previous, amount: Number(previous.amount) } } : {}),
+      },
     });
     return this.getPlan(repId);
   }
@@ -1816,6 +1835,10 @@ export class SalesCommissionsService {
     byId: string,
   ): Promise<SalesTargetDto[]> {
     await this.assertRep(repId);
+    const previous = await this.admin.salesTarget.findUnique({
+      where: { repId_month: { repId, month: input.month } },
+      select: { newClients: true, newMrr: true },
+    });
     await this.admin.salesTarget.upsert({
       where: { repId_month: { repId, month: input.month } },
       create: { repId, month: input.month, newClients: input.newClients, newMrr: input.newMrr },
@@ -1826,8 +1849,27 @@ export class SalesCommissionsService {
       action: 'admin.sales.target_saved',
       targetType: 'super_admin',
       targetId: repId,
-      changes: { ...input },
+      changes: {
+        ...input,
+        ...(previous ? { previous: { ...previous, newMrr: Number(previous.newMrr) } } : {}),
+      },
     });
     return this.targets(repId);
   }
+}
+
+/** Las condiciones de un comercial, para comparar antes y después en el registro. */
+function planFields(plan: Record<string, unknown> | null): Record<string, unknown> {
+  if (!plan) return {};
+  const money = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+  return {
+    revenuePct: money(plan.revenuePct),
+    revenueMonths: plan.revenueMonths,
+    perSaleAmount: money(plan.perSaleAmount),
+    perAddonAmount: money(plan.perAddonAmount),
+    guaranteeMonths: plan.guaranteeMonths,
+    saleTiers: plan.saleTiers,
+    targetBonus: money(plan.targetBonus),
+    notes: plan.notes,
+  };
 }

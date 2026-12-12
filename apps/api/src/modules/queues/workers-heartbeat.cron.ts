@@ -6,6 +6,8 @@ import { Queue } from 'bullmq';
 import { QUEUE_BILLING } from './queue-names';
 
 export const WORKERS_HEARTBEAT_KEY = 'workers:heartbeat';
+/** Horas de los últimos arranques del worker (para ver si se reinicia en bucle). */
+export const WORKERS_BOOTS_KEY = 'workers:boots';
 /** TTL 3 minutos: si faltan 3 ticks seguidos del cron, el worker esta caido. */
 export const WORKERS_HEARTBEAT_TTL_SECONDS = 180;
 
@@ -32,7 +34,19 @@ export class WorkersHeartbeatCron implements OnApplicationBootstrap {
 
   /** Primer latido al arrancar: el monitor ve el proceso vivo sin esperar al cron. */
   async onApplicationBootstrap(): Promise<void> {
+    if (process.env.APP_PROCESS === 'worker') await this.recordBoot();
     await this.beat();
+  }
+
+  private async recordBoot(): Promise<void> {
+    try {
+      const client = await this.queue.client;
+      await client.lpush(WORKERS_BOOTS_KEY, new Date().toISOString());
+      await client.ltrim(WORKERS_BOOTS_KEY, 0, 9);
+      await client.expire(WORKERS_BOOTS_KEY, 3600);
+    } catch (err) {
+      this.logger.error(`no se pudo anotar el arranque: ${(err as Error).message}`);
+    }
   }
 
   @Cron('* * * * *', { name: 'workers.heartbeat' })

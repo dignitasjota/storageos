@@ -241,10 +241,16 @@ const envSchemaBase = z.object({
   SECURITY_ALERT_EMAIL: z.string().email().optional(),
 
   // --- Webhooks (Fase 16A.1) ---
-  /** Retencion de `webhook_deliveries` en dias. Cron diario a las 04:00
+  /** Retencion de `webhook_deliveries` en dias. Cron diario a las 04:30
    *  borra entradas anteriores. Default 30. La tabla crece sin tope; con
-   *  un tenant que dispara 1000 events/dia, 30d = 30k filas. */
-  WEBHOOK_DELIVERIES_RETENTION_DAYS: z.coerce.number().int().positive().default(30),
+   *  un tenant que dispara 1000 events/dia, 30d = 30k filas. Un valor por
+   *  debajo de 7 (el mínimo) se sube a 7. */
+  WEBHOOK_DELIVERIES_RETENTION_DAYS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(30)
+    .transform((days) => Math.min(Math.max(days, 7), 3650)),
 
   // --- Retención de datos (cron diario 04:00; borra filas antiguas de las
   //     tablas de crecimiento ilimitado para no llenar el disco del VPS) ---

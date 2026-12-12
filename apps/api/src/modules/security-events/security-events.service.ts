@@ -206,7 +206,7 @@ export class SecurityEventsService {
   }
 
   /** A qué negocio se refiere cada evento (por su identificador o por el detalle). */
-  private async withTenants(rows: SecurityEvent[]): Promise<SecurityEventWithTenant[]> {
+  async withTenants(rows: SecurityEvent[]): Promise<SecurityEventWithTenant[]> {
     const slugs = new Set<string>();
     const ids = new Set<string>();
     for (const row of rows) {
@@ -241,6 +241,21 @@ export class SecurityEventsService {
       where: { occurredAt: { lt: cutoff } },
     });
     return { deleted: result.count };
+  }
+
+  /** Las IP con al menos `threshold` fallos desde `since`. */
+  async failingIps(since: Date, threshold: number): Promise<Array<{ ip: string; count: number }>> {
+    const rows = await this.admin.securityEvent.groupBy({
+      by: ['ipAddress'],
+      where: {
+        occurredAt: { gte: since },
+        ipAddress: { not: null },
+        ...failuresWhere(IP_FAILURE_EVENT_TYPES),
+      },
+      _count: { _all: true },
+      having: { ipAddress: { _count: { gte: threshold } } },
+    });
+    return rows.map((r) => ({ ip: r.ipAddress!, count: r._count._all }));
   }
 
   /**
