@@ -320,8 +320,8 @@ jobs:
         env:
           NODE_OPTIONS: '--experimental-vm-modules --max-old-space-size=6144'
         run: |
-          for shard in $(seq 1 20); do
-            echo "::group::E2E shard ${shard}/20"
-            pnpm -F api exec jest --config test/jest-e2e.config.js --runInBand --shard=${shard}/20
+          for shard in $(seq 1 30); do
+            echo "::group::E2E shard ${shard}/30"
+            pnpm -F api exec jest --config test/jest-e2e.config.js --runInBand --shard=${shard}/30
             echo "::endgroup::"
           done
