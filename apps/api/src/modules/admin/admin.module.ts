@@ -100,6 +100,8 @@ import { AdminTrialsOpsService } from './admin-trials-ops.service';
 import { AdminUsageService } from './admin-usage.service';
 import { AdminWebIndexingController } from './admin-web-indexing.controller';
 import { AdminWebIndexingService } from './admin-web-indexing.service';
+import { AdminWebhooksController } from './admin-webhooks.controller';
+import { AdminWebhooksService } from './admin-webhooks.service';
 import { AdminGuard } from './admin.guard';
 import { AeatCertExpiryCron } from './aeat-cert-expiry.cron';
 import { AeatCertExpiryService } from './aeat-cert-expiry.service';
@@ -127,6 +129,7 @@ import { PlatformLeadToolsService } from './leads/platform-lead-tools.service';
 import { PlatformLeadsWatchService } from './leads/platform-leads-watch.service';
 import { PlatformLeadsController } from './leads/platform-leads.controller';
 import { PlatformLeadsService } from './leads/platform-leads.service';
+import { MaintenanceWindowsService } from './maintenance.service';
 import { MrrModule } from './mrr.module';
 import { PlatformAlertLogService } from './platform-alert-log.service';
 import { PlatformAlertsController } from './platform-alerts.controller';
@@ -145,6 +148,7 @@ import { PlatformNpsCron } from './platform-nps.cron';
 import { PlatformNpsService } from './platform-nps.service';
 import { PlatformSecurityController } from './platform-security.controller';
 import { PlatformSecurityService } from './platform-security.service';
+import { PlatformStatusController } from './platform-status.controller';
 import { QueueInspectorService } from './queue-inspector.service';
 import { QuoteOfferWatchCron } from './quote-offer-watch.cron';
 import { QuoteOfferWatchService } from './quote-offer-watch.service';
@@ -175,6 +179,8 @@ import { SecurityAutoBlockService } from './security-auto-block.service';
 import { SecurityBlocksController } from './security-blocks.controller';
 import { SecurityEventInsightsService } from './security-event-insights.service';
 import { SecurityEventsController } from './security-events.controller';
+import { ServiceStatusEmailService } from './service-status-email.service';
+import { SuperAdminAccountService } from './super-admin-account.service';
 import { SuperAdminAuditController } from './super-admin-audit.controller';
 import { SuperAdminAuditService } from './super-admin-audit.service';
 import { SuperAdminAuthController } from './super-admin-auth.controller';
@@ -191,6 +197,8 @@ import { SupportServiceStatusService } from './support-service-status.service';
 import { SupportTicketsAdminController } from './support-tickets-admin.controller';
 import { SupportTicketsTenantController } from './support-tickets-tenant.controller';
 import { SupportTicketsService } from './support-tickets.service';
+import { SystemMaintenanceController } from './system-maintenance.controller';
+import { SystemMaintenanceService } from './system-maintenance.service';
 import { SystemWatchCron } from './system-watch.cron';
 import { SystemWatchService } from './system-watch.service';
 import { TenantDataExportController } from './tenant-data-export.controller';
@@ -275,6 +283,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminTenantsController,
     AdminMetricsController,
     AdminQueuesController,
+    SystemMaintenanceController,
     AdminSystemController,
     SecurityEventsController,
     SecurityAlertsController,
@@ -295,6 +304,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     SupportTicketsTenantController,
     PlatformMessagesTenantController,
     WebhooksCleanupController,
+    AdminWebhooksController,
     AdminFollowupsController,
     AdminSubdomainsController,
     AdminFollowupsInboxController,
@@ -309,10 +319,12 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminDomainsOpsController,
     SupportAgilityController,
     SupportServiceStatusAdminController,
+    PlatformStatusController,
     SupportExtrasTenantController,
     TenantDataExportController,
   ],
   providers: [
+    AdminWebhooksService,
     AdminPlanImpactService,
     SalesNotifyService,
     AdminWebIndexingService,
@@ -369,6 +381,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     SecurityEventInsightsService,
     SecurityAlertsCron,
     QueueInspectorService,
+    SystemMaintenanceService,
     SystemWatchService,
     SystemWatchCron,
     EmailWatchService,
@@ -394,6 +407,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminImpersonationAuditService,
     SuperAdminService,
     SuperAdminHandoverService,
+    SuperAdminAccountService,
     SuperAdminSessionsService,
     SuperAdminTwoFactorService,
     AdminTenantsService,
@@ -426,6 +440,8 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminUsageService,
     SupportAgilityService,
     SupportServiceStatusService,
+    MaintenanceWindowsService,
+    ServiceStatusEmailService,
     AdminTenantLifecycleService,
     AdminTenantScheduleCron,
     AdminTenantResetService,

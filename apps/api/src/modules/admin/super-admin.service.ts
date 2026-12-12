@@ -39,6 +39,14 @@ import type {
 /** El enlace de recuperar la contraseña caduca pronto; el de la invitación, a los días. */
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
 export const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** Plazo para confirmar un email nuevo desde esa dirección. */
+const EMAIL_CHANGE_TTL_MS = 24 * 60 * 60 * 1000;
+
+const NO_EMAIL_CHANGE = {
+  pendingEmail: null,
+  emailChangeTokenHash: null,
+  emailChangeExpiresAt: null,
+} as const;
 
 /** Invitación sin aceptar: la cuenta aún no está activa. */
 export function invitationState(
@@ -336,10 +344,7 @@ export class SuperAdminService {
    * rastro.
    */
   async create(input: CreateSuperAdminInput): Promise<SuperAdminDto> {
-    const exists = new ConflictException({
-      code: 'super_admin_exists',
-      message: 'Ya existe un super admin con ese email',
-    });
+    const exists = emailTaken();
     if (await this.admin.superAdmin.findUnique({ where: { email: input.email } })) throw exists;
     const passwordHash = await argonHash(input.password ?? randomBytes(32).toString('base64url'));
     const now = new Date();
@@ -501,6 +506,8 @@ export class SuperAdminService {
         passwordHash: await argonHash(password),
         passwordResetTokenHash: null,
         passwordResetExpiresAt: null,
+        // Quien recupera su cuenta no deja en el aire un email pedido por otro.
+        ...NO_EMAIL_CHANGE,
       },
     });
     await this.sessions.revokeAll({ superAdminId: adminId, reason: 'password_changed' });
@@ -569,13 +576,14 @@ export class SuperAdminService {
   // ============================ gestión ====================================
 
   /**
-   * Un cambio sobre la cuenta de otra persona. Van en fila (candado) y se vuelve
+   * Un cambio sobre la cuenta de otra persona. La cuenta propietaria está vetada
+   * salvo que se diga (`allowOwner`). Van en fila (candado) y se vuelve
    * a comprobar dentro que quien actúa sigue siendo superadmin activo: así dos
    * superadmins que se desactivan el uno al otro a la vez no dejan la plataforma
    * sin ninguno. Como nadie se toca a sí mismo, siempre queda quien actúa.
    */
   private manage<T>(
-    args: { actorId: string; targetId: string; selfMessage?: string },
+    args: { actorId: string; targetId: string; selfMessage?: string; allowOwner?: boolean },
     run: (tx: Prisma.TransactionClient, target: SuperAdmin) => Promise<T>,
   ): Promise<T> {
     return this.admin.$transaction(async (tx) => {
@@ -598,6 +606,8 @@ export class SuperAdminService {
           message: 'Tu cuenta ya no puede hacer este cambio',
         });
       }
+      // La cuenta propietaria solo la toca ella misma (o el comando del servidor).
+      if (target.isOwner && !args.allowOwner) throw ownerProtected();
       return run(tx, target);
     });
   }
@@ -637,6 +647,7 @@ export class SuperAdminService {
           isActive: args.isActive,
           passwordResetTokenHash: null,
           passwordResetExpiresAt: null,
+          ...NO_EMAIL_CHANGE,
           // Si se reactiva antes de que caduquen, sus access tokens no reviven.
           tokensValidAfter: now,
           ...(unusable ? { passwordHash: unusable } : {}),
@@ -711,8 +722,10 @@ export class SuperAdminService {
   }
 
   /**
-   * Corrige el nombre o el email. El nombre propio sí se puede cambiar; el email
-   * propio, no. Cambiar el email anula los enlaces enviados al anterior.
+   * Corrige el nombre o el email. El email de una cuenta en uso no cambia hasta
+   * que lo confirman desde la dirección nueva (`sendEmailConfirmation`); el de
+   * una invitación sin aceptar cambia ya, porque aceptarla es la confirmación.
+   * A la cuenta propietaria, otra persona solo le puede corregir el nombre.
    */
   async updateDetails(args: {
     actorId: string;
@@ -723,49 +736,53 @@ export class SuperAdminService {
     admin: SuperAdminDto;
     changes: {
       fullName?: { before: string; after: string };
+      /** Cambiado ya (invitación sin aceptar). */
       email?: { before: string; after: string };
+      /** Pendiente de que lo confirmen desde la dirección nueva. */
+      pendingEmail?: { before: string; after: string };
     };
   }> {
-    const exists = new ConflictException({
-      code: 'super_admin_exists',
-      message: 'Ya existe un super admin con ese email',
-    });
     const apply = async (tx: Prisma.TransactionClient, target: SuperAdmin) => {
       const fullName =
         args.fullName && args.fullName !== target.fullName ? args.fullName : undefined;
       const email = args.email && args.email !== target.email ? args.email : undefined;
+      if (email && target.isOwner && args.actorId !== target.id) throw ownerProtected();
       if (email && (await tx.superAdmin.findUnique({ where: { email }, select: { id: true } }))) {
-        throw exists;
+        throw emailTaken();
       }
+      const invited = !target.isActive && !!target.invitedAt;
       const updated = await tx.superAdmin.update({
         where: { id: target.id },
         data: {
           ...(fullName ? { fullName } : {}),
-          ...(email ? { email, passwordResetTokenHash: null } : {}),
+          ...(email
+            ? invited
+              ? { email, passwordResetTokenHash: null }
+              : {
+                  pendingEmail: email,
+                  emailChangeTokenHash: null,
+                  emailChangeExpiresAt: new Date(Date.now() + EMAIL_CHANGE_TTL_MS),
+                }
+            : {}),
         },
       });
+      const change = email ? { before: target.email, after: email } : null;
       return {
         admin: this.toDto(updated),
         changes: {
           ...(fullName ? { fullName: { before: target.fullName, after: fullName } } : {}),
-          ...(email ? { email: { before: target.email, after: email } } : {}),
+          ...(change ? (invited ? { email: change } : { pendingEmail: change }) : {}),
         },
       };
     };
     try {
       if (args.actorId === args.targetId) {
         const target = await this.findOrThrow(args.targetId);
-        if (args.email && args.email !== target.email) {
-          throw new BadRequestException({
-            code: 'cannot_modify_self',
-            message: 'No puedes cambiar tu propio email',
-          });
-        }
         return await this.admin.$transaction((tx) => apply(tx, target));
       }
-      return await this.manage(args, apply);
+      return await this.manage({ ...args, allowOwner: true }, apply);
     } catch (err) {
-      if (isUniqueViolation(err)) throw exists;
+      if (isUniqueViolation(err)) throw emailTaken();
       throw err;
     }
   }
@@ -777,6 +794,174 @@ export class SuperAdminService {
       `Tu cuenta del panel de administración de TrasterOS ha pasado a la dirección ${newEmail}.`,
       'Si no lo esperabas, háblalo con quien administra la plataforma.',
     ]);
+  }
+
+  // ========================== cambio de email ==============================
+
+  /**
+   * Envía a la dirección nueva el enlace para confirmar y avisa a la actual.
+   * Devuelve si el del enlace ha salido.
+   */
+  async sendEmailConfirmation(id: string): Promise<SuperAdminEmailResultDto> {
+    const record = await this.findOrThrow(id);
+    const email = record.pendingEmail;
+    if (!email) return { emailSent: false, emailError: null };
+    const secret = randomBytes(32).toString('base64url');
+    await this.admin.superAdmin.update({
+      where: { id },
+      data: {
+        emailChangeTokenHash: await argonHash(secret),
+        emailChangeExpiresAt: new Date(Date.now() + EMAIL_CHANGE_TTL_MS),
+      },
+    });
+    const url = `${this.config.get('WEB_BASE_URL', { infer: true })}/admin/confirm-email/${id}.${secret}`;
+    await this.deliver(
+      record.email,
+      'Han pedido cambiar el email de tu cuenta del panel de TrasterOS',
+      [
+        'Hola:',
+        `Han pedido que tu cuenta del panel de administración de TrasterOS pase a la dirección ${email}.`,
+        'No cambia nada hasta que se confirme desde esa dirección. Si no lo esperabas, háblalo con quien administra la plataforma.',
+      ],
+    );
+    return this.deliver(email, 'Confirma tu email del panel de TrasterOS', [
+      `Hola, ${record.fullName}:`,
+      'Confirma que esta dirección es tuya para usarla en el panel de administración de TrasterOS.',
+      `[[boton: Confirmar este email | ${url}]]`,
+      'El enlace caduca en 24 horas. Hasta entonces sigues entrando con el email anterior.',
+    ]);
+  }
+
+  /** El enlace de la dirección nueva: vale una vez. */
+  async confirmEmailChange(token: string, meta: SuperAdminLoginMeta = {}): Promise<void> {
+    const invalid = new BadRequestException({
+      code: 'invalid_token',
+      message: 'El enlace no es válido o ha caducado',
+    });
+    await this.blocks.assertAllowed({ ...meta, error: invalid });
+    const [adminId, secret] = token.split('.');
+    if (!adminId || !secret || !/^[0-9a-f-]{36}$/i.test(adminId)) throw invalid;
+    const record = await this.admin.superAdmin.findUnique({ where: { id: adminId } });
+    if (
+      !record?.pendingEmail ||
+      !record.emailChangeTokenHash ||
+      !record.emailChangeExpiresAt ||
+      record.emailChangeExpiresAt.getTime() < Date.now() ||
+      !(await argonVerify(record.emailChangeTokenHash, secret))
+    ) {
+      throw invalid;
+    }
+    try {
+      const claimed = await this.admin.superAdmin.updateMany({
+        where: { id: adminId, emailChangeTokenHash: record.emailChangeTokenHash },
+        data: {
+          email: record.pendingEmail,
+          ...NO_EMAIL_CHANGE,
+          // Los enlaces de contraseña enviados al anterior dejan de valer.
+          passwordResetTokenHash: null,
+          passwordResetExpiresAt: null,
+        },
+      });
+      if (claimed.count !== 1) throw invalid;
+    } catch (err) {
+      if (isUniqueViolation(err)) throw emailTaken();
+      throw err;
+    }
+    await this.audit.record({
+      superAdminId: adminId,
+      action: 'admin.super_admin.email_changed',
+      targetType: 'super_admin',
+      targetId: adminId,
+      ipAddress: meta.ipAddress ?? null,
+      userAgent: meta.userAgent ?? null,
+      changes: { email: { before: record.email, after: record.pendingEmail } },
+    });
+    await this.notifyEmailChanged(record.email, record.pendingEmail);
+  }
+
+  /** Anula un cambio de email sin confirmar. Devuelve la dirección anulada. */
+  async cancelEmailChange(args: { actorId: string; targetId: string }): Promise<string> {
+    const target = await this.findOrThrow(args.targetId);
+    if (target.isOwner && args.actorId !== target.id) throw ownerProtected();
+    if (!target.pendingEmail) {
+      throw new BadRequestException({
+        code: 'no_email_change',
+        message: 'Esa cuenta no tiene ningún cambio de email pendiente',
+      });
+    }
+    await this.admin.superAdmin.update({ where: { id: target.id }, data: NO_EMAIL_CHANGE });
+    return target.pendingEmail;
+  }
+
+  // ============================ propietaria ================================
+
+  /**
+   * Fija la cuenta propietaria. Si no hay ninguna, un superadmin puede marcar la
+   * suya; si ya la hay, solo ella puede pasarla a otro superadmin activo. Para
+   * cualquier otro caso (se ha perdido el acceso) está el comando del servidor.
+   */
+  async setOwner(args: { actorId: string; targetId: string; password: string }): Promise<{
+    admin: SuperAdminDto;
+    changed: boolean;
+    previousOwnerId: string | null;
+  }> {
+    await this.assertActorPassword(args.actorId, args.password);
+    return this.admin.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('super-admin-team'))`;
+      const [actor, target, owner] = await Promise.all([
+        tx.superAdmin.findUnique({ where: { id: args.actorId } }),
+        tx.superAdmin.findUnique({ where: { id: args.targetId } }),
+        tx.superAdmin.findFirst({ where: { isOwner: true } }),
+      ]);
+      if (!target) throw notFound();
+      if (!actor?.isActive || actor.role !== 'superadmin') {
+        throw new ForbiddenException({
+          code: 'insufficient_super_admin_role',
+          message: 'Tu cuenta ya no puede hacer este cambio',
+        });
+      }
+      if (owner && owner.id !== actor.id) throw ownerProtected();
+      if (!owner && target.id !== actor.id) {
+        throw new BadRequestException({
+          code: 'owner_claim_self',
+          message: 'Todavía no hay cuenta propietaria: solo puedes marcar la tuya',
+        });
+      }
+      if (!target.isActive || target.role !== 'superadmin') {
+        throw new BadRequestException({
+          code: 'owner_must_be_superadmin',
+          message: 'La cuenta propietaria tiene que ser un superadmin activo',
+        });
+      }
+      if (owner?.id === target.id) {
+        return { admin: this.toDto(target), changed: false, previousOwnerId: owner.id };
+      }
+      if (owner) {
+        await tx.superAdmin.update({ where: { id: owner.id }, data: { isOwner: false } });
+      }
+      const updated = await tx.superAdmin.update({
+        where: { id: target.id },
+        data: { isOwner: true },
+      });
+      return { admin: this.toDto(updated), changed: true, previousOwnerId: owner?.id ?? null };
+    });
+  }
+
+  /** El paso extra de lo delicado: la contraseña de quien lo hace. */
+  async assertActorPassword(actorId: string, password: string | undefined): Promise<void> {
+    if (!password) {
+      throw new ForbiddenException({
+        code: 'password_required',
+        message: 'Escribe tu contraseña para confirmarlo',
+      });
+    }
+    const actor = await this.findOrThrow(actorId);
+    if (!(await argonVerify(actor.passwordHash, password))) {
+      throw new ForbiddenException({
+        code: 'wrong_password',
+        message: 'Tu contraseña no es correcta',
+      });
+    }
   }
 
   /**
@@ -820,13 +1005,7 @@ export class SuperAdminService {
     targetId: string;
     password: string;
   }): Promise<SuperAdminDto> {
-    const actor = await this.findOrThrow(args.actorId);
-    if (!(await argonVerify(actor.passwordHash, args.password))) {
-      throw new ForbiddenException({
-        code: 'wrong_password',
-        message: 'Tu contraseña no es correcta',
-      });
-    }
+    await this.assertActorPassword(args.actorId, args.password);
     const updated = await this.manage(
       { ...args, selfMessage: 'La tuya se desactiva desde «Seguridad»' },
       async (tx, target) => {
@@ -878,6 +1057,13 @@ export class SuperAdminService {
         !record.isActive && record.invitedAt
           ? (record.passwordResetExpiresAt?.toISOString() ?? null)
           : null,
+      isOwner: record.isOwner,
+      pendingEmail:
+        record.pendingEmail &&
+        record.emailChangeExpiresAt &&
+        record.emailChangeExpiresAt.getTime() > Date.now()
+          ? record.pendingEmail
+          : null,
       ...(record.role === 'sales' ? { salesCode: record.salesCode ?? null } : {}),
     };
   }
@@ -887,6 +1073,20 @@ function notFound() {
   return new NotFoundException({
     code: 'super_admin_not_found',
     message: 'Super admin no encontrado',
+  });
+}
+
+function emailTaken() {
+  return new ConflictException({
+    code: 'super_admin_exists',
+    message: 'Ya existe un super admin con ese email',
+  });
+}
+
+function ownerProtected() {
+  return new ForbiddenException({
+    code: 'owner_protected',
+    message: 'Es la cuenta propietaria: solo ella puede cambiar eso',
   });
 }
 

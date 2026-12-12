@@ -160,9 +160,11 @@ export default function AdminPlatformBannerPage() {
         <ul className="divide-y rounded-md border bg-card">
           {listed.map((b) => {
             const badge = stateBadge(b);
-            const auto = b.source === 'service_status';
-            // El de la incidencia en curso solo se quita desde Estado del servicio.
-            const inUse = auto && b.state === 'live';
+            const auto = b.source !== 'manual';
+            const maintenance = b.source === 'maintenance';
+            // El de la incidencia en curso (o el de un mantenimiento pendiente)
+            // solo se quita desde Estado del servicio.
+            const inUse = auto && (b.state === 'live' || (maintenance && b.state === 'scheduled'));
             const stats = statsLine(b);
             return (
               <li key={b.id} className="space-y-2 px-4 py-3">
@@ -240,7 +242,9 @@ export default function AdminPlatformBannerPage() {
                 {stats && <p className="text-xs text-muted-foreground">{stats}</p>}
                 {auto && (
                   <p className="text-xs text-muted-foreground">
-                    Sale solo al publicar una incidencia y se retira al volver a «todo funciona».{' '}
+                    {maintenance
+                      ? 'Sale de un mantenimiento programado y se retira solo cuando termina.'
+                      : 'Sale solo al publicar una incidencia y se retira al volver a «todo funciona».'}{' '}
                     <Link href="/admin/service-status" className="underline underline-offset-2">
                       Ir a Estado del servicio
                     </Link>

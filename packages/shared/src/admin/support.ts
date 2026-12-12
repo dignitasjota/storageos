@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import type { AdminMaintenanceDto, PublicMaintenanceDto } from './maintenance';
+
 /**
  * Mejoras del soporte del panel del tenant: categorías fijas, filtros de la
  * lista, estado del servicio y plazos de respuesta orientativos.
@@ -104,6 +106,11 @@ export const UpdateServiceStatusSchema = z
      * ha publicado entretanto, no se pisa (409 `service_status_changed`).
      */
     expectedUpdatedAt: z.string().datetime().optional(),
+    /**
+     * Avisar también por correo a los propietarios. Solo vale al abrir una
+     * incidencia y al resolverla, y hay que marcarlo cada vez.
+     */
+    emailOwners: z.boolean().default(false),
   })
   .refine((v) => v.status === 'ok' || (v.message ?? '').length >= 5, {
     message: 'Cuenta qué pasa (al menos 5 caracteres)',
@@ -122,10 +129,22 @@ export interface ServiceStatusDto {
 /** Cuánto tiempo se sigue diciendo «Resuelto» tras cerrar una incidencia. */
 export const SERVICE_RESOLVED_NOTICE_HOURS = 12;
 
+/** Una publicación dentro de una incidencia. `ok` es la de «resuelto». */
+export interface ServiceIncidentUpdateDto {
+  status: ServiceStatusValue;
+  /** Con `ok`, la nota de cierre. */
+  message: string | null;
+  at: string;
+}
+
 /** Lo que consulta el negocio en Soporte. */
 export interface TenantServiceStatusDto extends ServiceStatusDto {
   /** Con todo en orden, cuándo se resolvió la última incidencia reciente. */
   resolvedAt: string | null;
+  /** Cronología de la incidencia en curso, o de la recién resuelta. */
+  updates: ServiceIncidentUpdateDto[];
+  /** Mantenimientos anunciados o en marcha. */
+  maintenances: PublicMaintenanceDto[];
 }
 
 /** El banner que sale solo con la incidencia en curso, con sus cifras. */
@@ -159,7 +178,23 @@ export interface ServiceIncidentDto {
   startedAt: string;
   resolvedAt: string | null;
   createdByName: string | null;
+  updates: (ServiceIncidentUpdateDto & { createdByName: string | null })[];
+  /** Correos enviados a los propietarios al abrir (null = no se pidió). */
+  openedEmailCount: number | null;
+  resolvedEmailCount: number | null;
 }
+
+/** Corregir las horas de una incidencia. */
+export const CorrectServiceIncidentSchema = z
+  .object({
+    startedAt: z.string().datetime().optional(),
+    resolvedAt: z.string().datetime().optional(),
+  })
+  .refine((v) => v.startedAt || v.resolvedAt, {
+    message: 'Indica la hora que quieres corregir',
+    path: ['startedAt'],
+  });
+export type CorrectServiceIncidentInput = z.infer<typeof CorrectServiceIncidentSchema>;
 
 export interface AdminServiceStatusDto extends ServiceStatusDto {
   updatedByName: string | null;
@@ -171,6 +206,12 @@ export interface AdminServiceStatusDto extends ServiceStatusDto {
   incidents: ServiceIncidentDto[];
   /** Para pedir las anteriores (null si no hay más). */
   incidentsNextCursor: string | null;
+  /** Propietarios a los que llegaría el correo opcional. */
+  ownerEmailCount: number;
+  /** Mantenimientos sin terminar y los últimos terminados o cancelados. */
+  maintenances: AdminMaintenanceDto[];
+  /** Solo tras publicar pidiendo el correo: cuántos se han puesto en cola, o el fallo. */
+  ownersEmail?: { recipients: number } | { error: string };
 }
 
 export interface ServiceIncidentPageDto {

@@ -38,7 +38,7 @@ import {
   UserCog,
   ShieldCheck,
   Ticket,
-  Trash2,
+  Webhook,
   TrendingUp,
   SearchCheck,
   Plug,
@@ -219,7 +219,7 @@ const ADMIN_NAV: AdminNavGroup[] = [
       { href: '/admin/super-admins', label: 'Super admins', icon: UserCog },
       { href: '/admin/queues', label: 'Sistema y colas', icon: Layers },
       { href: '/admin/service-status', label: 'Estado del servicio', icon: HeartPulse },
-      { href: '/admin/webhooks-cleanup', label: 'Limpieza de webhooks', icon: Trash2 },
+      { href: '/admin/webhooks', label: 'Webhooks de los tenants', icon: Webhook },
     ],
   },
 ];
@@ -249,7 +249,9 @@ export function AdminLayoutClient({ children }: { children: ReactNode }) {
       storageKey="storageos-admin-theme"
     >
       <ConfirmProvider>
-        {pathname === '/admin/login' || pathname.startsWith('/admin/reset-password/') ? (
+        {pathname === '/admin/login' ||
+        pathname.startsWith('/admin/reset-password/') ||
+        pathname.startsWith('/admin/confirm-email/') ? (
           <div className="min-h-screen bg-background">{children}</div>
         ) : (
           <AdminGuard>

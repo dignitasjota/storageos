@@ -18,6 +18,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { ApiTags } from '@nestjs/swagger';
 import {
+  ConfirmSuperAdminEmailSchema,
   SuperAdminChangePasswordSchema,
   SuperAdminForgotPasswordSchema,
   SuperAdminLoginSchema,
@@ -62,6 +63,7 @@ import { SuperAdminService, type SuperAdminLoginMeta } from './super-admin.servi
 import type { Env } from '../../config/env.schema';
 import type { Request, Response } from 'express';
 
+class ConfirmSuperAdminEmailDto extends createZodDto(ConfirmSuperAdminEmailSchema) {}
 class SuperAdminLoginDto extends createZodDto(SuperAdminLoginSchema) {}
 class SuperAdminChangePasswordDto extends createZodDto(SuperAdminChangePasswordSchema) {}
 class SuperAdminForgotPasswordDto extends createZodDto(SuperAdminForgotPasswordSchema) {}
@@ -268,6 +270,18 @@ export class SuperAdminAuthController {
     @Req() req: Request,
   ): Promise<void> {
     await this.admins.resetPassword(input, this.extractMeta(req));
+  }
+
+  /** El enlace que llega a la dirección nueva al cambiar el email de una cuenta. */
+  @Public()
+  @ThrottleLogin()
+  @Post('email-change/confirm')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async confirmEmailChange(
+    @Body() input: ConfirmSuperAdminEmailDto,
+    @Req() req: Request,
+  ): Promise<void> {
+    await this.admins.confirmEmailChange(input.token, this.extractMeta(req));
   }
 
   // ============================== me =======================================

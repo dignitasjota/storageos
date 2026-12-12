@@ -4,7 +4,6 @@ import {
   CreateSuperAdminSchema,
   SUPER_ADMIN_ROLE_HELP,
   SUPER_ADMIN_ROLE_LABELS,
-  UpdateSuperAdminSchema,
   type SuperAdminDto,
   type SuperAdminRoleValue,
 } from '@storageos/shared';
@@ -19,8 +18,9 @@ import {
   toastEmailResult,
   useAccountActions,
 } from '@/components/admin/super-admins/account-actions';
+import { StateBadge } from '@/components/admin/super-admins/account-badges';
 import { DeactivateAccountDialog } from '@/components/admin/super-admins/deactivate-account-dialog';
-import { useConfirm } from '@/components/confirm-provider';
+import { EditAccountDialog } from '@/components/admin/super-admins/edit-account-dialog';
 import { EmailTypoHint } from '@/components/email-typo-hint';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -42,120 +42,12 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  useAdminMe,
-  useAdminSuperAdmins,
-  useCloseSuperAdminSession,
-  useCreateSuperAdmin,
-  useRevokeSuperAdminSessions,
-  useSetSuperAdminRole,
-  useSuperAdminSessions,
-  useUpdateSuperAdmin,
-} from '@/lib/admin/hooks';
+import { useAdminMe, useAdminSuperAdmins, useCreateSuperAdmin } from '@/lib/admin/hooks';
 import { ApiError } from '@/lib/auth/api';
-import { formatDate, formatDateTime } from '@/lib/format';
+import { formatDateTime } from '@/lib/format';
 
 const errorMessage = (err: unknown) => (err instanceof ApiError ? err.body.message : 'Error');
 const ROLE_OPTIONS = ['support', 'superadmin'] as const;
-
-/** Sesiones abiertas de una cuenta, para cerrar una o todas. */
-function SessionsDialog({
-  admin,
-  isMe,
-  onClose,
-}: {
-  admin: SuperAdminDto;
-  isMe: boolean;
-  onClose: () => void;
-}) {
-  const confirm = useConfirm();
-  const sessions = useSuperAdminSessions(admin.id);
-  const revoke = useRevokeSuperAdminSessions();
-  const closeOne = useCloseSuperAdminSession();
-
-  async function closeAll() {
-    const ok = await confirm({
-      title: isMe ? 'Cerrar todas tus sesiones' : `Cerrar las sesiones de ${admin.fullName}`,
-      description: isMe
-        ? 'También la de este navegador: tendrás que volver a entrar.'
-        : 'Tendrá que volver a entrar en todos sus dispositivos.',
-      confirmLabel: 'Cerrar todas',
-      destructive: true,
-    });
-    if (!ok) return;
-    try {
-      const { revoked } = await revoke.mutateAsync(admin.id);
-      toast.success(revoked === 1 ? 'Sesión cerrada.' : `${revoked} sesiones cerradas.`);
-      onClose();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    }
-  }
-
-  async function close(sessionId: string) {
-    try {
-      await closeOne.mutateAsync({ id: admin.id, sessionId });
-      toast.success('Sesión cerrada.');
-    } catch (err) {
-      toast.error(errorMessage(err));
-    }
-  }
-
-  const rows = sessions.data ?? [];
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Sesiones de {admin.fullName}</DialogTitle>
-          <DialogDescription>Dispositivos con la sesión abierta ahora.</DialogDescription>
-        </DialogHeader>
-        {sessions.isError ? (
-          <AdminError
-            message="No se pudieron cargar sus sesiones."
-            onRetry={() => void sessions.refetch()}
-          />
-        ) : sessions.isLoading ? (
-          <Skeleton className="h-16" />
-        ) : rows.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No tiene sesiones abiertas.</p>
-        ) : (
-          <ul className="space-y-2 text-sm">
-            {rows.map((s) => (
-              <li key={s.id} className="flex items-center gap-2 rounded-md border p-2">
-                <div className="min-w-0 flex-1">
-                  <div className="truncate">{s.userAgent ?? 'Dispositivo desconocido'}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {s.ipAddress ?? 'IP desconocida'} · última renovación{' '}
-                    {formatDateTime(s.createdAt)}
-                  </div>
-                </div>
-                {s.current ? (
-                  <Badge variant="outline">Esta</Badge>
-                ) : (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={closeOne.isPending}
-                    onClick={() => void close(s.id)}
-                  >
-                    Cerrar
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-        <DialogFooter>
-          {/* Siempre disponible: sin sesiones abiertas puede quedar un acceso vivo
-              unas horas, y esto también lo corta. */}
-          <Button variant="destructive" disabled={revoke.isPending} onClick={() => void closeAll()}>
-            Cerrar todas
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
 
 /** Se monta al abrir: al cerrar no queda nada escrito. */
 function NewAccountDialog({ onClose }: { onClose: () => void }) {
@@ -164,6 +56,7 @@ function NewAccountDialog({ onClose }: { onClose: () => void }) {
     email: '',
     fullName: '',
     password: '',
+    actorPassword: '',
     role: 'support' as SuperAdminRoleValue,
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -175,6 +68,7 @@ function NewAccountDialog({ onClose }: { onClose: () => void }) {
       fullName: form.fullName,
       ...(form.password ? { password: form.password } : {}),
       role: form.role,
+      actorPassword: form.actorPassword,
     });
     if (!parsed.success) {
       const text: Record<string, string> = {
@@ -187,6 +81,10 @@ function NewAccountDialog({ onClose }: { onClose: () => void }) {
           parsed.error.issues.map((i) => [String(i.path[0]), text[String(i.path[0])] ?? i.message]),
         ),
       );
+      return;
+    }
+    if (!form.actorPassword) {
+      setErrors({ actorPassword: 'Escribe tu contraseña para confirmarlo.' });
       return;
     }
     setErrors({});
@@ -272,6 +170,17 @@ function NewAccountDialog({ onClose }: { onClose: () => void }) {
             </select>
             <p className="text-xs text-muted-foreground">{SUPER_ADMIN_ROLE_HELP[form.role]}</p>
           </div>
+          <div className="space-y-1 border-t pt-3">
+            <Label htmlFor="new-actor-password">Tu contraseña, para confirmarlo</Label>
+            <Input
+              id="new-actor-password"
+              type="password"
+              autoComplete="current-password"
+              value={form.actorPassword}
+              onChange={(e) => setForm((f) => ({ ...f, actorPassword: e.target.value }))}
+            />
+            {fieldError('actorPassword')}
+          </div>
           <DialogFooter>
             <Button type="submit" disabled={create.isPending}>
               Crear
@@ -283,128 +192,23 @@ function NewAccountDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function EditAccountDialog({
-  admin,
-  isMe,
-  onClose,
-}: {
-  admin: SuperAdminDto;
-  isMe: boolean;
-  onClose: () => void;
-}) {
-  const update = useUpdateSuperAdmin();
-  const [fullName, setFullName] = useState(admin.fullName);
-  const [email, setEmail] = useState(admin.email);
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    const parsed = UpdateSuperAdminSchema.safeParse({ fullName, ...(isMe ? {} : { email }) });
-    if (!parsed.success) {
-      toast.error('Revisa el nombre (mínimo 2 letras) y el email.');
-      return;
-    }
-    try {
-      const result = await update.mutateAsync({ id: admin.id, ...parsed.data });
-      if (result.invitation && result.email !== admin.email) {
-        toastEmailResult('Datos guardados.', result);
-      } else toast.success('Datos guardados.');
-      onClose();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    }
-  }
-
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>Editar la cuenta</DialogTitle>
-          <DialogDescription>
-            {isMe
-              ? 'Tu email no se puede cambiar desde aquí.'
-              : 'Al cambiar el email, entrará con el nuevo. Avisamos a la dirección anterior.'}
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={submit} noValidate className="space-y-3">
-          <div className="space-y-1">
-            <Label htmlFor="edit-name">Nombre completo</Label>
-            <Input id="edit-name" value={fullName} onChange={(e) => setFullName(e.target.value)} />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="edit-email">Email</Label>
-            <Input
-              id="edit-email"
-              type="email"
-              value={email}
-              disabled={isMe}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-            {!isMe && <EmailTypoHint value={email} onAccept={setEmail} />}
-          </div>
-          <DialogFooter>
-            <Button type="submit" disabled={update.isPending}>
-              Guardar
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function StateBadge({ admin }: { admin: SuperAdminDto }) {
-  if (admin.isActive) {
-    return (
-      <Badge variant="outline" className="text-emerald-600 dark:text-emerald-400">
-        Activa
-      </Badge>
-    );
-  }
-  if (admin.invitation === 'pending') {
-    return (
-      <Badge variant="outline" className="text-amber-700 dark:text-amber-400">
-        Invitación pendiente
-        {admin.invitationExpiresAt ? ` · caduca el ${formatDate(admin.invitationExpiresAt)}` : ''}
-      </Badge>
-    );
-  }
-  if (admin.invitation === 'expired') {
-    return <Badge variant="destructive">Invitación caducada</Badge>;
-  }
-  return <Badge variant="secondary">Desactivada</Badge>;
-}
-
 type DialogState =
   | { kind: 'new' }
-  | { kind: 'edit' | 'sessions' | 'deactivate' | 'twoFactor'; admin: SuperAdminDto }
+  | { kind: 'edit' | 'deactivate' | 'twoFactor'; admin: SuperAdminDto }
   | null;
 
 export default function SuperAdminsPage() {
   const me = useAdminMe();
   const list = useAdminSuperAdmins();
-  const setRole = useSetSuperAdminRole();
-  const confirm = useConfirm();
   const actions = useAccountActions();
   const [dialog, setDialog] = useState<DialogState>(null);
   const close = () => setDialog(null);
 
   const canManage = me.data?.role === 'superadmin';
 
-  async function changeRole(admin: SuperAdminDto, role: SuperAdminRoleValue) {
-    const ok = await confirm({
-      title: `${admin.fullName} pasa a ${SUPER_ADMIN_ROLE_LABELS[role]}`,
-      description: `${SUPER_ADMIN_ROLE_HELP[role]} Se cierran las sesiones de soporte que tenga abiertas.`,
-      confirmLabel: role === 'superadmin' ? 'Dar acceso total' : 'Cambiar el rol',
-      destructive: true,
-    });
-    if (!ok) return;
-    try {
-      await setRole.mutateAsync({ id: admin.id, role });
-      toast.success('Rol cambiado.');
-    } catch (err) {
-      toast.error(errorMessage(err));
-    }
-  }
+  // Quien es propietario lo ve en su fila; sin propietaria, cualquiera puede marcarla.
+  const owner = (list.data ?? []).find((a) => a.isOwner);
+  const iAmOwner = !!owner && owner.id === me.data?.id;
 
   return (
     <div className="space-y-4 px-4 py-4 sm:px-6 sm:py-6">
@@ -425,6 +229,23 @@ export default function SuperAdminsPage() {
         />
       )}
 
+      {canManage && list.data && !owner && (
+        <div className="flex flex-col gap-2 rounded-md border border-amber-500/50 p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+          <p>
+            No hay ninguna cuenta propietaria. Márcala para que nadie más pueda desactivarla ni
+            cambiarle el acceso.
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={actions.pending}
+            onClick={() => me.data && void actions.makeOwner(me.data, true)}
+          >
+            Hacer la mía propietaria
+          </Button>
+        </div>
+      )}
+
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-base">Cuentas</CardTitle>
@@ -442,6 +263,8 @@ export default function SuperAdminsPage() {
               {(list.data ?? []).map((a) => {
                 const isMe = a.id === me.data?.id;
                 const invited = !!a.invitation;
+                // La cuenta propietaria solo la toca ella misma.
+                const locked = !!a.isOwner && !isMe;
                 return (
                   <li
                     key={a.id}
@@ -449,10 +272,21 @@ export default function SuperAdminsPage() {
                   >
                     <div className="min-w-0 flex-1">
                       <div className="font-medium">
-                        {a.fullName}
+                        {canManage ? (
+                          <Link href={`/admin/super-admins/${a.id}`} className="hover:underline">
+                            {a.fullName}
+                          </Link>
+                        ) : (
+                          a.fullName
+                        )}
                         {isMe && <span className="text-muted-foreground"> (tú)</span>}
                       </div>
                       <div className="break-all text-sm text-muted-foreground">{a.email}</div>
+                      {a.pendingEmail && (
+                        <div className="break-all text-xs text-amber-700 dark:text-amber-400">
+                          Pendiente de confirmar: {a.pendingEmail}
+                        </div>
+                      )}
                       <div className="text-xs text-muted-foreground">
                         {a.lastActiveAt
                           ? `Último uso: ${formatDateTime(a.lastActiveAt)}`
@@ -461,19 +295,20 @@ export default function SuperAdminsPage() {
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <StateBadge admin={a} />
+                      {a.isOwner && <Badge>Propietaria</Badge>}
                       <Badge variant="outline">{a.twoFactorEnabled ? 'Con 2FA' : 'Sin 2FA'}</Badge>
                       {a.role === 'sales' ? (
                         <Link href={`/admin/sales-team/${a.id}`}>
                           <Badge variant="outline">{SUPER_ADMIN_ROLE_LABELS.sales}</Badge>
                         </Link>
-                      ) : canManage && !isMe ? (
+                      ) : canManage && !isMe && !a.isOwner ? (
                         <select
                           aria-label={`Rol de ${a.fullName}`}
                           className="h-8 rounded-md border bg-background px-2 text-sm"
                           value={a.role}
-                          disabled={setRole.isPending}
+                          disabled={actions.pending}
                           onChange={(e) =>
-                            void changeRole(a, e.target.value as SuperAdminRoleValue)
+                            void actions.changeRole(a, e.target.value as SuperAdminRoleValue)
                           }
                           // La rueda del ratón no cambia el rol sin querer.
                           onWheel={(e) => e.currentTarget.blur()}
@@ -501,7 +336,7 @@ export default function SuperAdminsPage() {
                           >
                             Reenviar invitación
                           </Button>
-                        ) : isMe ? null : a.isActive ? (
+                        ) : isMe || locked ? null : a.isActive ? (
                           <Button
                             variant="outline"
                             size="sm"
@@ -530,26 +365,34 @@ export default function SuperAdminsPage() {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
+                            <DropdownMenuItem asChild>
+                              <Link href={`/admin/super-admins/${a.id}`}>
+                                Ver la ficha y sus sesiones
+                              </Link>
+                            </DropdownMenuItem>
                             <DropdownMenuItem
                               onSelect={() => setDialog({ kind: 'edit', admin: a })}
                             >
-                              Editar nombre y email
+                              {locked ? 'Editar el nombre' : 'Editar nombre y email'}
                             </DropdownMenuItem>
-                            {!invited && (
-                              <DropdownMenuItem
-                                onSelect={() => setDialog({ kind: 'sessions', admin: a })}
-                              >
-                                Sesiones
+                            {a.pendingEmail && !locked && (
+                              <DropdownMenuItem onSelect={() => void actions.cancelEmailChange(a)}>
+                                Anular el cambio de email
                               </DropdownMenuItem>
                             )}
-                            {!isMe && a.twoFactorEnabled && (
+                            {iAmOwner && !isMe && a.isActive && a.role === 'superadmin' && (
+                              <DropdownMenuItem onSelect={() => void actions.makeOwner(a, false)}>
+                                Pasarle la cuenta propietaria
+                              </DropdownMenuItem>
+                            )}
+                            {!isMe && !locked && a.twoFactorEnabled && (
                               <DropdownMenuItem
                                 onSelect={() => setDialog({ kind: 'twoFactor', admin: a })}
                               >
                                 Restablecer verificación en dos pasos
                               </DropdownMenuItem>
                             )}
-                            {!isMe && !a.lastLoginAt && (
+                            {!isMe && !locked && !a.lastLoginAt && (
                               <DropdownMenuItem
                                 className="text-destructive"
                                 onSelect={() => void actions.remove(a, invited)}
@@ -573,14 +416,7 @@ export default function SuperAdminsPage() {
       {dialog?.kind === 'edit' && (
         <EditAccountDialog
           admin={dialog.admin}
-          isMe={dialog.admin.id === me.data?.id}
-          onClose={close}
-        />
-      )}
-      {dialog?.kind === 'sessions' && (
-        <SessionsDialog
-          admin={dialog.admin}
-          isMe={dialog.admin.id === me.data?.id}
+          emailLocked={!!dialog.admin.isOwner && dialog.admin.id !== me.data?.id}
           onClose={close}
         />
       )}

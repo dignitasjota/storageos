@@ -21,6 +21,7 @@ import {
   SendWebhookTestDialog,
   WebhookEventsPicker,
 } from '@/components/integrations/webhook-dialogs';
+import { RetryFailedButton, WebhookHealthNotice } from '@/components/integrations/webhook-health';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -444,8 +445,9 @@ function WebhooksSection() {
           <CardDescription>
             Avisamos a tu dirección cada vez que pasa algo (una factura cobrada, un contrato
             firmado…), con una firma HMAC SHA-256 para que compruebes que somos nosotros. Si tu
-            servidor no responde, se reintenta cuatro veces más durante unos 15 minutos. Los envíos
-            se guardan un tiempo limitado.
+            servidor no responde, se reintenta seis veces más a lo largo de un día. Si lleva un día
+            fallando siempre, pausamos el webhook y te avisamos en la campana. Los envíos se guardan
+            un tiempo limitado.
           </CardDescription>
         </div>
         <Button onClick={() => setCreating(true)}>Nuevo webhook</Button>
@@ -504,9 +506,16 @@ function WebhookRow({
       <div className="flex min-w-0 flex-col gap-1">
         <div className="flex items-center gap-2">
           <span className="font-medium">{item.name}</span>
-          {item.isActive ? <Badge>Activo</Badge> : <Badge variant="outline">Revocado</Badge>}
+          {!item.isActive ? (
+            <Badge variant="outline">Revocado</Badge>
+          ) : item.pausedAt ? (
+            <Badge variant="destructive">En pausa</Badge>
+          ) : (
+            <Badge>Activo</Badge>
+          )}
         </div>
         <code className="break-all text-xs text-muted-foreground">{item.url}</code>
+        <WebhookHealthNotice webhook={item} />
         <div className="flex flex-wrap gap-1 pt-1">
           {item.events.map((e) => (
             <Badge key={e} variant="outline" className="text-[10px]" title={e}>
@@ -519,6 +528,7 @@ function WebhookRow({
         <Button variant="outline" size="sm" asChild>
           <Link href={`/settings/webhooks/${item.id}`}>Ver envíos</Link>
         </Button>
+        <RetryFailedButton webhook={item} />
         {item.isActive ? (
           <>
             <Button variant="outline" size="sm" onClick={onTest}>
