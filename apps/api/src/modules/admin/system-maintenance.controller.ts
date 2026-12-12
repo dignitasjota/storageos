@@ -19,7 +19,7 @@ import { CurrentSuperAdmin } from './current-super-admin.decorator';
 import { RequireSuperadmin } from './require-superadmin.decorator';
 import { SystemMaintenanceService } from './system-maintenance.service';
 
-import type { AdminMaintenanceDto } from '@storageos/shared';
+import type { AdminSystemMaintenanceDto } from '@storageos/shared';
 
 class StartMaintenanceDto extends createZodDto(StartMaintenanceSchema) {}
 
@@ -31,7 +31,7 @@ export class SystemMaintenanceController {
   constructor(private readonly maintenance: SystemMaintenanceService) {}
 
   @Get()
-  state(): Promise<AdminMaintenanceDto> {
+  state(): Promise<AdminSystemMaintenanceDto> {
     return this.maintenance.state();
   }
 
@@ -42,7 +42,7 @@ export class SystemMaintenanceController {
   start(
     @CurrentSuperAdmin('sub') superAdminId: string,
     @Body() body: StartMaintenanceDto,
-  ): Promise<AdminMaintenanceDto> {
+  ): Promise<AdminSystemMaintenanceDto> {
     return this.maintenance.start(superAdminId, body.minutes, body.note);
   }
 
@@ -50,7 +50,7 @@ export class SystemMaintenanceController {
   @AdminAudit('admin.system.maintenance_ended')
   @Delete()
   @HttpCode(HttpStatus.OK)
-  end(): Promise<AdminMaintenanceDto> {
+  end(): Promise<AdminSystemMaintenanceDto> {
     return this.maintenance.end();
   }
 }

@@ -29,7 +29,7 @@ export const StartMaintenanceSchema = z.object({
 export type StartMaintenanceInput = z.infer<typeof StartMaintenanceSchema>;
 
 /** Los avisos del sistema callados mientras se despliega. */
-export interface AdminMaintenanceDto {
+export interface AdminSystemMaintenanceDto {
   active: boolean;
   startedAt: string | null;
   until: string | null;

@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
-import type { AdminMaintenanceDto } from '@storageos/shared';
+import type { AdminSystemMaintenanceDto } from '@storageos/shared';
 
 /**
  * Modo mantenimiento: mientras dura, la vigilancia del sistema no avisa. Caduca
@@ -13,7 +13,7 @@ import type { AdminMaintenanceDto } from '@storageos/shared';
 export class SystemMaintenanceService {
   constructor(private readonly admin: PrismaAdminService) {}
 
-  async state(now = new Date()): Promise<AdminMaintenanceDto> {
+  async state(now = new Date()): Promise<AdminSystemMaintenanceDto> {
     const row = await this.admin.systemMaintenance.findUnique({ where: { id: 1 } });
     const active = !!row && row.until.getTime() > now.getTime();
     return {
@@ -26,7 +26,11 @@ export class SystemMaintenanceService {
   }
 
   /** Empieza (o alarga) el mantenimiento desde ahora. */
-  async start(superAdminId: string, minutes: number, note?: string): Promise<AdminMaintenanceDto> {
+  async start(
+    superAdminId: string,
+    minutes: number,
+    note?: string,
+  ): Promise<AdminSystemMaintenanceDto> {
     const who = await this.admin.superAdmin.findUnique({
       where: { id: superAdminId },
       select: { fullName: true, email: true },
@@ -46,7 +50,7 @@ export class SystemMaintenanceService {
     return this.state(now);
   }
 
-  async end(): Promise<AdminMaintenanceDto> {
+  async end(): Promise<AdminSystemMaintenanceDto> {
     const now = new Date();
     await this.admin.systemMaintenance.updateMany({
       where: { id: 1, until: { gt: now } },
