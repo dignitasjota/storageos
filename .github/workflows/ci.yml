@@ -32,7 +32,7 @@ jobs:
   lint-typecheck-build:
     name: Lint, typecheck & build
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
@@ -83,7 +83,7 @@ jobs:
         run: pnpm -F api test
 
       - name: Build
-        run: pnpm build
+        run: pnpm build --concurrency=1
         env:
           # Compilar el worker (que incluye los módulos del API) pasa del límite
           # por defecto de Node (exit 134), como la comprobación de tipos.
@@ -320,8 +320,8 @@ jobs:
         env:
           NODE_OPTIONS: '--experimental-vm-modules --max-old-space-size=6144'
         run: |
-          for shard in $(seq 1 20); do
-            echo "::group::E2E shard ${shard}/20"
-            pnpm -F api exec jest --config test/jest-e2e.config.js --runInBand --shard=${shard}/20
+          for shard in $(seq 1 30); do
+            echo "::group::E2E shard ${shard}/30"
+            pnpm -F api exec jest --config test/jest-e2e.config.js --runInBand --shard=${shard}/30
             echo "::endgroup::"
           done

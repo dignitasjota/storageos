@@ -5,12 +5,19 @@
  *   docker exec <api> node dist/scripts/rescue-superadmin.js --list
  *   docker exec <api> node dist/scripts/rescue-superadmin.js --email ana@ejemplo.com \
  *     [--reactivate] [--make-superadmin] [--reset-2fa] [--reset-password]
+ *     [--set-owner] [--remove-owner]
  *
  *   --reactivate       Activa la cuenta (también una invitación sin aceptar).
  *   --make-superadmin  Le devuelve el rol superadmin.
  *   --reset-2fa        Quita la verificación en dos pasos y sus códigos.
  *   --reset-password   Escribe en pantalla un enlace de un solo uso (1 hora)
  *                      para elegir una contraseña nueva.
+ *   --set-owner        La hace cuenta propietaria (la anterior deja de serlo).
+ *                      Tiene que quedar como superadmin activo.
+ *   --remove-owner     Le quita la protección de cuenta propietaria.
+ *
+ * La cuenta propietaria no se puede tocar desde el panel por otra persona; este
+ * comando sí puede con ella.
  *
  * Cualquier acción cierra las sesiones de la cuenta, queda en el registro de
  * acciones y avisa en el panel.
@@ -28,6 +35,8 @@ export interface RescueOptions {
   makeSuperadmin?: boolean;
   resetTwoFactor?: boolean;
   resetPassword?: boolean;
+  setOwner?: boolean;
+  removeOwner?: boolean;
   /** Dirección de la web, para el enlace de contraseña. */
   webBaseUrl: string;
 }
@@ -45,14 +54,31 @@ export async function rescueSuperAdmin(
   const email = options.email.trim().toLowerCase();
   const account = await prisma.superAdmin.findUnique({ where: { email } });
   if (!account) throw new Error(`No hay ninguna cuenta del panel con el email ${email}`);
-  const { reactivate, makeSuperadmin, resetTwoFactor, resetPassword } = options;
-  if (!reactivate && !makeSuperadmin && !resetTwoFactor && !resetPassword) {
+  const { reactivate, makeSuperadmin, resetTwoFactor, resetPassword, setOwner, removeOwner } =
+    options;
+  if (
+    !reactivate &&
+    !makeSuperadmin &&
+    !resetTwoFactor &&
+    !resetPassword &&
+    !setOwner &&
+    !removeOwner
+  ) {
     throw new Error(
-      'Indica qué hacer: --reactivate, --make-superadmin, --reset-2fa o --reset-password',
+      'Indica qué hacer: --reactivate, --make-superadmin, --reset-2fa, --reset-password, --set-owner o --remove-owner',
     );
   }
+  if (setOwner && removeOwner) throw new Error('--set-owner y --remove-owner se contradicen');
   if (makeSuperadmin && account.role === 'sales') {
     throw new Error('Es una cuenta de comercial: no se convierte en superadmin');
+  }
+  if (
+    setOwner &&
+    !((reactivate || account.isActive) && (makeSuperadmin || account.role === 'superadmin'))
+  ) {
+    throw new Error(
+      'La cuenta propietaria tiene que ser un superadmin activo: añade --reactivate o --make-superadmin',
+    );
   }
 
   const done: string[] = [];
@@ -64,15 +90,26 @@ export async function rescueSuperAdmin(
   if (makeSuperadmin) done.push('Rol superadmin');
   if (resetTwoFactor) done.push('Verificación en dos pasos quitada');
   if (resetPassword) done.push('Enlace de contraseña nueva');
+  if (setOwner) done.push('Cuenta propietaria');
+  if (removeOwner) done.push('Ya no es la cuenta propietaria');
 
   await prisma.$transaction(async (tx) => {
     if (resetTwoFactor) {
       await tx.superAdminRecoveryCode.deleteMany({ where: { superAdminId: account.id } });
     }
+    if (setOwner) {
+      await tx.superAdmin.updateMany({ where: { isOwner: true }, data: { isOwner: false } });
+    }
     await tx.superAdmin.update({
       where: { id: account.id },
       data: {
         tokensValidAfter: now,
+        // Un cambio de email pedido antes del rescate no sigue en pie.
+        pendingEmail: null,
+        emailChangeTokenHash: null,
+        emailChangeExpiresAt: null,
+        ...(setOwner ? { isOwner: true } : {}),
+        ...(removeOwner ? { isOwner: false } : {}),
         ...(reactivate ? { isActive: true, invitedAt: null } : {}),
         ...(makeSuperadmin ? { role: 'superadmin' } : {}),
         ...(resetTwoFactor
@@ -153,13 +190,15 @@ async function main(): Promise<void> {
           : r.invitedAt
             ? 'invitación sin aceptar'
             : 'desactivada';
-        console.info(`${r.email}  ${r.role}  ${state}${r.twoFactorEnabled ? '  con 2FA' : ''}`);
+        console.info(
+          `${r.email}  ${r.role}  ${state}${r.twoFactorEnabled ? '  con 2FA' : ''}${r.isOwner ? '  PROPIETARIA' : ''}`,
+        );
       }
       return;
     }
     if (!email) {
       console.error(
-        'Uso: node dist/scripts/rescue-superadmin.js --list | --email <email> [--reactivate] [--make-superadmin] [--reset-2fa] [--reset-password]',
+        'Uso: node dist/scripts/rescue-superadmin.js --list | --email <email> [--reactivate] [--make-superadmin] [--reset-2fa] [--reset-password] [--set-owner] [--remove-owner]',
       );
       process.exitCode = 1;
       return;
@@ -170,6 +209,8 @@ async function main(): Promise<void> {
       makeSuperadmin: flag('--make-superadmin'),
       resetTwoFactor: flag('--reset-2fa'),
       resetPassword: flag('--reset-password'),
+      setOwner: flag('--set-owner'),
+      removeOwner: flag('--remove-owner'),
       webBaseUrl: process.env.WEB_BASE_URL ?? 'http://localhost:3000',
     });
     for (const line of result.done) console.info(`[rescate] ${line}`);

@@ -127,7 +127,7 @@ describe('Avisos de cuenta y registro con antes y después (e2e)', () => {
       http()
         .patch(`/admin/super-admins/${target.id}/role`)
         .set(bearer(actorToken))
-        .send({ role })
+        .send({ role, actorPassword: actor.password })
         .expect(200);
 
     // Apagado de serie: solo se entera quien ha sufrido el cambio.

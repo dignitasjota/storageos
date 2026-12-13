@@ -480,6 +480,13 @@ export class PlatformService {
     if (!before) {
       throw new NotFoundException({ code: 'banner_not_found', message: 'Banner no encontrado' });
     }
+    if (before.source === 'maintenance') {
+      throw new BadRequestException({
+        code: 'banner_managed_by_maintenance',
+        message:
+          'Este banner sale de un mantenimiento programado: cámbialo en «Estado del servicio».',
+      });
+    }
     if (before.source === 'service_status') {
       throw new BadRequestException({
         code: 'banner_managed_by_service_status',
@@ -511,6 +518,13 @@ export class PlatformService {
         code: 'banner_managed_by_service_status',
         message:
           'Es el banner de la incidencia en curso: quítalo en «Estado del servicio» desmarcando la casilla del banner.',
+      });
+    }
+    if (dto.source === 'maintenance' && (dto.state === 'live' || dto.state === 'scheduled')) {
+      throw new BadRequestException({
+        code: 'banner_managed_by_maintenance',
+        message:
+          'Es el banner de un mantenimiento pendiente: cancélalo o dalo por terminado en «Estado del servicio».',
       });
     }
     await this.admin.platformBanner.delete({ where: { id } });
@@ -1323,7 +1337,7 @@ function toAdminBannerDto(
     live: state === 'live',
     state,
     ...extra,
-    source: row.source === 'service_status' ? 'service_status' : 'manual',
+    source: row.source === 'service_status' || row.source === 'maintenance' ? row.source : 'manual',
     serviceIncidentId: row.serviceIncidentId,
     updatedAt: row.updatedAt.toISOString(),
     contentUpdatedAt: row.contentUpdatedAt.toISOString(),

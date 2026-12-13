@@ -110,7 +110,7 @@ describe('Avisos al administrador: arreglos de la revisión (e2e)', () => {
 
     const { problems } = await app.get(SystemWatchService).check();
 
-    expect(problems).toContain('El worker no da señales de vida.');
+    expect(problems.some((p) => p.startsWith('El worker no da señales de vida.'))).toBe(true);
     const mine = sendOne.mock.calls.filter(([sub]) => sub.endpoint === ENDPOINT);
     expect(mine.map(([, p]) => p.title)).toContain('Hay que revisar el sistema');
     const mail = await db.platformEmailLog.findFirst({

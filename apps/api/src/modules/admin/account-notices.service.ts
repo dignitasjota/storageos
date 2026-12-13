@@ -44,6 +44,7 @@ const CHANGES_TO_AN_ACCOUNT = new Set([
   'admin.super_admin.reactivated',
   'admin.super_admin.two_factor_reset',
   'admin.super_admin.updated',
+  'admin.super_admin.owner_changed',
   'admin.sales.rep_two_factor_changed',
 ]);
 
@@ -159,6 +160,7 @@ export class AccountNoticesService {
       case 'admin.super_admin.two_factor_reset':
       case 'admin.super_admin.sessions_closed':
       case 'admin.super_admin.updated':
+      case 'admin.super_admin.owner_changed':
       case 'admin.sales.rep_two_factor_changed': {
         const targetId = args.targetId;
         if (!targetId || targetId === actorId) return;
@@ -174,9 +176,12 @@ export class AccountNoticesService {
             args.changes?.sessionId !== undefined
               ? 'ha cerrado una de tus sesiones'
               : 'ha cerrado tus sesiones',
-          'admin.super_admin.updated': args.changes?.email
-            ? 'ha cambiado el email de tu cuenta'
-            : 'ha cambiado los datos de tu cuenta',
+          'admin.super_admin.updated': args.changes?.pendingEmail
+            ? 'ha pedido cambiar el email de tu cuenta'
+            : args.changes?.email
+              ? 'ha cambiado el email de tu cuenta'
+              : 'ha cambiado los datos de tu cuenta',
+          'admin.super_admin.owner_changed': 'ha hecho de tu cuenta la cuenta propietaria',
           'admin.sales.rep_two_factor_changed':
             args.changes?.required === false
               ? 'ha quitado la verificación en dos pasos obligatoria de tu cuenta'

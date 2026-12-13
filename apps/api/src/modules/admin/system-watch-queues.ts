@@ -2,7 +2,7 @@ import { adminQueueLabel } from '@storageos/shared';
 
 import { jobFailedAt } from '../queues/failed-jobs';
 
-import type { QueueInspectorService } from './queue-inspector.service';
+import type { QueueInspectorService, WaitingSample } from './queue-inspector.service';
 import type { Queue } from 'bullmq';
 
 export interface SystemProblem {
@@ -12,6 +12,10 @@ export interface SystemProblem {
   message: string;
   /** Cada cuánto repetirlo (si no, el ritmo general). */
   repeatMinutes?: number;
+  /** Los de un mismo grupo se cuentan en una sola frase (`id` sigue siendo suyo). */
+  missedTask?: string;
+  /** Redis está tan lleno que explica que el worker no dé señales. */
+  redisFull?: boolean;
 }
 
 const MINUTE = 60_000;
@@ -19,6 +23,20 @@ const MINUTE = 60_000;
 const PAUSED_MAX_MS = 60 * MINUTE;
 /** Fallidos en una hora a partir de los cuales hay que mirar. */
 const FAILED_PER_HOUR = 20;
+/** «Crece» si ha subido en las últimas muestras seguidas y ya hay bastante esperando. */
+const GROWING_SAMPLES = 4;
+const GROWING_MIN_WAITING = 100;
+const GROWING_MAX_AGE_MS = 30 * MINUTE;
+
+/** Muestras de la más nueva a la más antigua. */
+export function isQueueGrowing(samples: WaitingSample[], now: number): boolean {
+  const last = samples.slice(0, GROWING_SAMPLES);
+  if (last.length < GROWING_SAMPLES) return false;
+  const newest = last[0]!;
+  if (newest.waiting < GROWING_MIN_WAITING || now - newest.at > GROWING_MAX_AGE_MS) return false;
+  return last.every((s, i) => i === 0 || last[i - 1]!.waiting > s.waiting);
+}
+
 /** Las colas de SEO hacen trabajos largos y de uno en uno. */
 const SLOW_QUEUE = /^seo/;
 
@@ -74,7 +92,9 @@ export async function queueProblems(
 
   if (options.workerDown || paused) return found;
 
-  const waiting = await queue.getWaitingCount();
+  // Los webhooks esperan con turno (prioridad): BullMQ los cuenta aparte.
+  const prioritized = (await queue.getPrioritizedCount?.()) ?? 0;
+  const waiting = (await queue.getWaitingCount()) + prioritized;
   if (waiting > 0) {
     if ((await queue.getWorkersCount().catch(() => 1)) === 0) {
       found.push({
@@ -83,9 +103,24 @@ export async function queueProblems(
         message: `La cola ${label} tiene ${waiting} en espera y ningún proceso la está atendiendo.`,
       });
     }
-    const [oldest] = await queue.getJobs(['waiting'], 0, 0, true);
+    if (isQueueGrowing(await inspector.waitingSamples(name), now)) {
+      found.push({
+        id: `queue-growing:${name}`,
+        title: `La cola ${label} no para de crecer`,
+        message: `La cola ${label} tiene ${waiting} en espera y lleva un rato creciendo: entra más de lo que se procesa.`,
+      });
+    }
+    const candidates = await queue.getJobs(['waiting'], 0, 0, true);
+    if (prioritized > 0) {
+      // Van ordenados por turno, no por antigüedad: se miran los dos extremos.
+      candidates.push(...(await queue.getJobs(['prioritized'], 0, 0, true)));
+      candidates.push(...(await queue.getJobs(['prioritized'], 0, 0, false)));
+    }
     // Los reintentados conservan su fecha original: no cuentan.
-    if (oldest && oldest.attemptsMade === 0) {
+    const [oldest] = candidates
+      .filter((j) => j && j.attemptsMade === 0)
+      .sort((a, b) => a.timestamp - b.timestamp);
+    if (oldest) {
       const age = now - (oldest.timestamp + (oldest.opts?.delay ?? 0));
       if (age > waitingLimit(name)) {
         found.push({

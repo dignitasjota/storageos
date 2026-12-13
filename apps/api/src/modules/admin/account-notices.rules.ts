@@ -76,7 +76,8 @@ const DELICATE: Record<string, { download?: boolean; when?: (changes: Changes) =
   'admin.super_admin.deactivated': {},
   'admin.super_admin.reactivated': {},
   'admin.super_admin.deleted': {},
-  'admin.super_admin.updated': { when: (c) => !!at(c, 'email') },
+  'admin.super_admin.updated': { when: (c) => !!at(c, 'email') || !!at(c, 'pendingEmail') },
+  'admin.super_admin.owner_changed': {},
   // Quitar la verificación en dos pasos.
   'admin.super_admin.two_factor_reset': {},
   'admin.user.2fa_disabled': {},
@@ -115,6 +116,7 @@ const FULL_ACCESS = new Set([
   'admin.super_admin.reactivated',
   'admin.super_admin.two_factor_reset',
   'admin.super_admin.updated',
+  'admin.super_admin.owner_changed',
 ]);
 
 /**

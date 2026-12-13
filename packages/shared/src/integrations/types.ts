@@ -37,6 +37,19 @@ export interface WebhookDto {
   isActive: boolean;
   createdAt: string;
   revokedAt: string | null;
+  /** En pausa automática porque fallaba siempre: no se le envía nada. */
+  pausedAt: string | null;
+  /** Primer fallo desde la última entrega correcta (null = va bien). */
+  failingSince: string | null;
+  /** Envíos fallidos que se pueden reintentar. */
+  failedDeliveries: number;
+}
+
+/** Resultado de «Reintentar todos los fallidos». */
+export interface WebhookRetryAllResultDto {
+  queued: number;
+  /** Fallidos que quedan para otra tanda. */
+  remaining: number;
 }
 
 /**

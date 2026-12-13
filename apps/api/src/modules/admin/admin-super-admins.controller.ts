@@ -10,6 +10,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -17,8 +18,10 @@ import {
   CreateSuperAdminSchema,
   ResetSuperAdminTwoFactorSchema,
   SetSuperAdminActiveSchema,
+  SetSuperAdminOwnerSchema,
   SetSuperAdminRoleSchema,
   UpdateSuperAdminSchema,
+  type SuperAdminAccountDetailDto,
   type SuperAdminDto,
   type SuperAdminEmailResultDto,
   type SuperAdminHandoverDto,
@@ -34,6 +37,7 @@ import { AdminAuditRead } from './admin-audit.decorator';
 import { AdminGuard } from './admin.guard';
 import { type AuthenticatedSuperAdmin, CurrentSuperAdmin } from './current-super-admin.decorator';
 import { RequireSuperadmin } from './require-superadmin.decorator';
+import { SuperAdminAccountService } from './super-admin-account.service';
 import { SuperAdminAuditService } from './super-admin-audit.service';
 import { type HandoverResult, SuperAdminHandoverService } from './super-admin-handover.service';
 import { SuperAdminSessionsService } from './super-admin-sessions.service';
@@ -46,6 +50,7 @@ class UpdateSuperAdminDto extends createZodDto(UpdateSuperAdminSchema) {}
 class SetSuperAdminActiveDto extends createZodDto(SetSuperAdminActiveSchema) {}
 class SetSuperAdminRoleDto extends createZodDto(SetSuperAdminRoleSchema) {}
 class ResetSuperAdminTwoFactorDto extends createZodDto(ResetSuperAdminTwoFactorSchema) {}
+class SetSuperAdminOwnerDto extends createZodDto(SetSuperAdminOwnerSchema) {}
 
 /**
  * Gestión de super admins. Solo el rol `superadmin` puede cambiar algo (el rol
@@ -60,6 +65,7 @@ export class AdminSuperAdminsController {
     private readonly audit: SuperAdminAuditService,
     private readonly sessionsService: SuperAdminSessionsService,
     private readonly handover: SuperAdminHandoverService,
+    private readonly accounts: SuperAdminAccountService,
   ) {}
 
   @Get()
@@ -67,7 +73,20 @@ export class AdminSuperAdminsController {
     return this.admins.list();
   }
 
+  /** La ficha de una cuenta: actividad, dispositivos, 2FA y sus últimas acciones. */
+  @AdminAuditRead('admin.super_admin.viewed', 'super_admin', { once: true })
   @RequireSuperadmin()
+  @Get(':id')
+  detail(
+    @CurrentSuperAdmin() actor: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() req: Request,
+  ): Promise<SuperAdminAccountDetailDto> {
+    return this.accounts.detail(id, actor.sub === id ? this.currentSessionId(req) : null);
+  }
+
+  @RequireSuperadmin()
+  @Throttle2fa()
   @Post()
   async create(
     @CurrentSuperAdmin() actor: AuthenticatedSuperAdmin,
@@ -80,6 +99,7 @@ export class AdminSuperAdminsController {
         message: 'Los comerciales se dan de alta en «Equipo comercial»',
       });
     }
+    await this.admins.assertActorPassword(actor.sub, input.actorPassword);
     const created = await this.admins.create({
       email: input.email,
       fullName: input.fullName,
@@ -103,6 +123,7 @@ export class AdminSuperAdminsController {
   }
 
   @RequireSuperadmin()
+  @Throttle2fa()
   @Patch(':id')
   @HttpCode(HttpStatus.OK)
   async update(
@@ -111,6 +132,9 @@ export class AdminSuperAdminsController {
     @Body() input: UpdateSuperAdminDto,
     @Req() req: Request,
   ): Promise<SuperAdminDto & SuperAdminEmailResultDto> {
+    if (input.email && input.email !== (await this.admins.findOrThrow(id)).email) {
+      await this.admins.assertActorPassword(actor.sub, input.actorPassword);
+    }
     const { admin, changes } = await this.admins.updateDetails({
       actorId: actor.sub,
       targetId: id,
@@ -128,8 +152,47 @@ export class AdminSuperAdminsController {
         // La invitación se envió a la dirección antigua: se manda a la nueva.
         if (admin.invitation) mail = await this.admins.resendInvitation(id);
       }
+      if (changes.pendingEmail) mail = await this.admins.sendEmailConfirmation(id);
     }
     return { ...admin, ...mail };
+  }
+
+  /** Anula un cambio de email que aún no se ha confirmado. */
+  @RequireSuperadmin()
+  @Delete(':id/email-change')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async cancelEmailChange(
+    @CurrentSuperAdmin() actor: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() req: Request,
+  ): Promise<void> {
+    const email = await this.admins.cancelEmailChange({ actorId: actor.sub, targetId: id });
+    await this.record(actor, req, 'admin.super_admin.email_change_cancelled', id, { email });
+  }
+
+  /** Marca la cuenta propietaria (o la pasa a otra, si la tienes tú). */
+  @RequireSuperadmin()
+  @Throttle2fa()
+  @Put(':id/owner')
+  @HttpCode(HttpStatus.OK)
+  async setOwner(
+    @CurrentSuperAdmin() actor: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: SetSuperAdminOwnerDto,
+    @Req() req: Request,
+  ): Promise<SuperAdminDto> {
+    const result = await this.admins.setOwner({
+      actorId: actor.sub,
+      targetId: id,
+      password: input.password,
+    });
+    if (result.changed) {
+      await this.record(actor, req, 'admin.super_admin.owner_changed', id, {
+        role: 'superadmin',
+        previousOwnerId: result.previousOwnerId,
+      });
+    }
+    return result.admin;
   }
 
   /** Cancela una invitación o borra una cuenta que nunca se ha usado. */
@@ -165,6 +228,7 @@ export class AdminSuperAdminsController {
   }
 
   @RequireSuperadmin()
+  @Throttle2fa()
   @Patch(':id/active')
   @HttpCode(HttpStatus.OK)
   async setActive(
@@ -174,6 +238,7 @@ export class AdminSuperAdminsController {
     @Req() req: Request,
   ): Promise<SuperAdminDto & SuperAdminEmailResultDto> {
     const handoverToId = input.handoverToId ?? null;
+    if (input.isActive) await this.admins.assertActorPassword(actor.sub, input.actorPassword);
     if (!input.isActive) await this.handover.assertSuccessor(id, handoverToId);
     const result = await this.admins.setActive({
       actorId: actor.sub,
@@ -287,6 +352,7 @@ export class AdminSuperAdminsController {
   }
 
   @RequireSuperadmin()
+  @Throttle2fa()
   @Patch(':id/role')
   @HttpCode(HttpStatus.OK)
   async setRole(
@@ -295,6 +361,9 @@ export class AdminSuperAdminsController {
     @Body() input: SetSuperAdminRoleDto,
     @Req() req: Request,
   ): Promise<SuperAdminDto> {
+    if (input.role === 'superadmin') {
+      await this.admins.assertActorPassword(actor.sub, input.actorPassword);
+    }
     const result = await this.admins.setRole({
       actorId: actor.sub,
       targetId: id,

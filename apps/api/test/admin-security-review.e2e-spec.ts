@@ -197,7 +197,7 @@ describe('Revisión de seguridad y sistema del panel admin (e2e)', () => {
     const created = await request(app.getHttpServer())
       .post('/admin/super-admins')
       .set(auth)
-      .send({ email, fullName: 'Persona Invitada', role: 'support' })
+      .send({ email, fullName: 'Persona Invitada', role: 'support', actorPassword: admin.password })
       .expect(201);
     const mail = await waitForEmail(email, { subjectIncludes: 'acceso' });
     expect(extractToken(mail.Text, '/admin/reset-password')).toContain(created.body.id);
@@ -205,7 +205,7 @@ describe('Revisión de seguridad y sistema del panel admin (e2e)', () => {
     const up = await request(app.getHttpServer())
       .patch(`/admin/super-admins/${created.body.id}/role`)
       .set(auth)
-      .send({ role: 'superadmin' })
+      .send({ role: 'superadmin', actorPassword: admin.password })
       .expect(200);
     expect(up.body.role).toBe('superadmin');
 

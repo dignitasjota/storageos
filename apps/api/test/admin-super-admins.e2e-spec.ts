@@ -40,6 +40,7 @@ describe('Admin: gestión de super admins (e2e)', () => {
       fullName: 'Nuevo Soporte',
       password: 'NuevoSoporte!23',
       role: 'support',
+      actorPassword: admin.password,
     });
     expect(created.status).toBe(201);
     expect(created.body.role).toBe('support');
@@ -62,10 +63,13 @@ describe('Admin: gestión de super admins (e2e)', () => {
     expect(self.body.code).toBe('cannot_modify_self');
 
     // Email duplicado → rechazado.
-    const dup = await request(app.getHttpServer())
-      .post('/admin/super-admins')
-      .set(auth)
-      .send({ email: newEmail, fullName: 'Dup', password: 'NuevoSoporte!23', role: 'support' });
+    const dup = await request(app.getHttpServer()).post('/admin/super-admins').set(auth).send({
+      email: newEmail,
+      fullName: 'Dup',
+      password: 'NuevoSoporte!23',
+      role: 'support',
+      actorPassword: admin.password,
+    });
     expect(dup.status).toBeGreaterThanOrEqual(400);
   });
 });

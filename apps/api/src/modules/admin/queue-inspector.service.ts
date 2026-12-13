@@ -18,8 +18,13 @@ import {
   QUEUE_VERIFACTU,
   QUEUE_WEBHOOKS,
 } from '../queues/queue-names';
+import { WORKERS_HEARTBEAT_KEY } from '../queues/workers-heartbeat.cron';
 
 const PAUSE_KEY = 'admin:queue-paused:';
+const SAMPLES_KEY = 'admin:queue-waiting:';
+/** Entre dos muestras de lo que espera en una cola pasa al menos esto. */
+const SAMPLE_SPACING_MS = 5 * 60_000;
+const SAMPLES_KEPT = 6;
 /** A partir de aquí Redis se enseña como aviso. */
 export const REDIS_WARN_PCT = 80;
 
@@ -27,6 +32,12 @@ export interface QueuePauseInfo {
   at: string;
   /** Null si se pausó sin pasar por el panel. */
   by: string | null;
+}
+
+/** Cuánto esperaba en una cola en un momento dado. */
+export interface WaitingSample {
+  at: number;
+  waiting: number;
 }
 
 export interface RedisMemory {
@@ -82,6 +93,10 @@ export class QueueInspectorService {
     return queue;
   }
 
+  async workerDown(): Promise<boolean> {
+    return !(await (await this.billing.client).get(WORKERS_HEARTBEAT_KEY));
+  }
+
   async pauseInfo(name: string): Promise<QueuePauseInfo | null> {
     const raw = await (await this.billing.client).get(PAUSE_KEY + name);
     if (!raw) return null;
@@ -98,6 +113,21 @@ export class QueueInspectorService {
 
   async clearPauseInfo(name: string): Promise<void> {
     await (await this.billing.client).del(PAUSE_KEY + name);
+  }
+
+  /** Las últimas muestras, la más nueva primero. */
+  async waitingSamples(name: string): Promise<WaitingSample[]> {
+    const raw = await (await this.billing.client).lrange(SAMPLES_KEY + name, 0, SAMPLES_KEPT - 1);
+    return raw.map((r) => JSON.parse(r) as WaitingSample);
+  }
+
+  async addWaitingSample(name: string, sample: WaitingSample): Promise<void> {
+    const client = await this.billing.client;
+    const [last] = await this.waitingSamples(name);
+    if (last && sample.at - last.at < SAMPLE_SPACING_MS) return;
+    await client.lpush(SAMPLES_KEY + name, JSON.stringify(sample));
+    await client.ltrim(SAMPLES_KEY + name, 0, SAMPLES_KEPT - 1);
+    await client.expire(SAMPLES_KEY + name, 3600);
   }
 
   /** Memoria usada frente al máximo; null si Redis no tiene tope (desarrollo). */

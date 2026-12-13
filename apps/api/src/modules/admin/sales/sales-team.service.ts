@@ -209,6 +209,7 @@ export class SalesTeamService {
     input: CreateSalesRepInput,
     byId: string,
   ): Promise<SalesRepDetailDto & SuperAdminEmailResultDto> {
+    await this.superAdmins.assertActorPassword(byId, input.actorPassword);
     const wanted = input.salesCode ? normalizeSalesCode(input.salesCode) : null;
     if (input.salesCode && !wanted) {
       throw new ConflictException({

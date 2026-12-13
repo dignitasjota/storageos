@@ -10,7 +10,7 @@ import {
 import { JOB_WEBHOOK_DELIVER, QUEUE_WEBHOOKS } from '../queues/queues.module';
 
 import { SlowDestinationGate } from './slow-destination-gate';
-import { WEBHOOK_MAX_ATTEMPTS } from './webhook-limits';
+import { WEBHOOK_CONCURRENCY, WEBHOOK_MAX_ATTEMPTS, webhookRetryDelay } from './webhook-limits';
 import {
   buildWebhookSignature,
   isErasedPayload,
@@ -26,12 +26,16 @@ const SLOW_RETRY_MS = 30_000;
  * Worker BullMQ que entrega un `WebhookDelivery` haciendo POST a la URL
  * configurada por el tenant. Si el endpoint responde 2xx, marca el
  * delivery como `success`. Si responde 4xx/5xx, timeout o error de red,
- * incrementa `attempts` y deja que BullMQ programe el reintento
- * exponencial. Tras el último intento marca `failed` y no vuelve a reintentar.
+ * incrementa `attempts` y deja que BullMQ programe el siguiente intento
+ * (repartidos en 24 h). Tras el último intento marca `failed` y no reintenta.
+ * Un webhook en pausa solo recibe las pruebas.
  * Una redirección o un 410 son definitivos: reintentar no los arregla.
  * Un webhook desactivado o borrado no recibe nada: el envío queda `failed`.
  */
-@Processor(QUEUE_WEBHOOKS, { concurrency: 5 })
+@Processor(QUEUE_WEBHOOKS, {
+  concurrency: WEBHOOK_CONCURRENCY,
+  settings: { backoffStrategy: (attemptsMade: number) => webhookRetryDelay(attemptsMade) },
+})
 export class WebhooksProcessor extends WorkerHost {
   private readonly logger = new Logger(WebhooksProcessor.name);
   private readonly gate = new SlowDestinationGate();
@@ -69,7 +73,9 @@ export class WebhooksProcessor extends WorkerHost {
           ? 'No se ha enviado: la cuenta está dada de baja.'
           : isErasedPayload(row.payload)
             ? 'No se ha enviado: sus datos se borraron a petición de la persona.'
-            : null;
+            : row.webhook.pausedAt && (row.payload as { test?: unknown } | null)?.test !== true
+              ? 'No se ha enviado: el webhook está en pausa porque fallaba siempre. Reintenta cuando lo reactives.'
+              : null;
     if (notSent) {
       await this.service.markDeliveryAttempt({
         deliveryId,
@@ -81,7 +87,7 @@ export class WebhooksProcessor extends WorkerHost {
       return;
     }
 
-    const release = this.gate.enter(row.webhookId);
+    const release = this.gate.enter(row.webhookId, Date.now(), row.webhook.tenantId);
     if (!release) {
       // El destino va lento y ya ocupa su parte: este envío espera sin gastar intento.
       const jitter = Math.floor(Math.random() * 10_000);
@@ -174,6 +180,7 @@ export class WebhooksProcessor extends WorkerHost {
         attempts: attemptNumber,
         isFinal,
         signature: signatureHeader,
+        destinationFailed: true,
       });
       if (!isFinal) throw err;
       return;
@@ -201,10 +208,10 @@ export class WebhooksProcessor extends WorkerHost {
       attempts: attemptNumber,
       isFinal,
       signature: signatureHeader,
+      destinationFailed: true,
     });
     if (!isFinal) {
-      // Throw para que BullMQ programe el siguiente intento con backoff
-      // exponencial. La fila ya quedo persistida con status='pending' y
+      // Throw para que BullMQ programe el siguiente intento. La fila ya quedo persistida con status='pending' y
       // el attemptNumber actual.
       throw new Error(`HTTP ${res.status}`);
     }

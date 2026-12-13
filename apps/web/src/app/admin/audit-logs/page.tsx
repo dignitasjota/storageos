@@ -112,8 +112,11 @@ export default function AdminAuditLogsPage() {
   const cursor = cursorStack[cursorStack.length - 1];
 
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get('tenant');
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get('tenant');
     if (id) setTenantId(id);
+    const author = params.get('admin');
+    if (author) setSuperAdminId(author);
   }, []);
 
   const invertedRange = !!fromDate && !!toDate && fromDate > toDate;

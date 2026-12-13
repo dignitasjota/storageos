@@ -27,7 +27,8 @@ export interface ConfirmOptions {
     required?: boolean;
     /** Texto ya escrito al abrir (se puede cambiar). */
     defaultValue?: string;
-    type?: 'text' | 'email';
+    /** Con `password` el texto se devuelve tal cual, sin recortar espacios. */
+    type?: 'text' | 'email' | 'password';
   };
 }
 
@@ -76,6 +77,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               <Input
                 id="confirm-input"
                 type={options.input.type ?? 'text'}
+                autoComplete={options.input.type === 'password' ? 'current-password' : undefined}
                 value={value}
                 placeholder={options.input.placeholder}
                 onChange={(e) => setValue(e.target.value)}
@@ -89,7 +91,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             <Button
               variant={options?.destructive ? 'destructive' : 'default'}
               disabled={!!options?.input?.required && !value.trim()}
-              onClick={() => close({ value: value.trim() })}
+              onClick={() =>
+                close({ value: options?.input?.type === 'password' ? value : value.trim() })
+              }
             >
               {options?.confirmLabel ?? 'Confirmar'}
             </Button>

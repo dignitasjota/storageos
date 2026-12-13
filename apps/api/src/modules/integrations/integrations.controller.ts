@@ -24,6 +24,7 @@ import {
   UpdateWebhookSchema,
   type WebhookDeliveryDto,
   type WebhookDto,
+  type WebhookRetryAllResultDto,
   type WebhookTestResultDto,
   type WebhookWithSecretDto,
 } from '@storageos/shared';
@@ -236,10 +237,27 @@ export class IntegrationsController {
       ...(parsedTo && !Number.isNaN(parsedTo.getTime()) ? { toDate: parsedTo } : {}),
     });
     // Cuánto se guardan: lo enseña la pantalla del negocio.
-    return {
-      ...page,
-      retentionDays: this.config.get('WEBHOOK_DELIVERIES_RETENTION_DAYS', { infer: true }),
-    };
+    const { retentionDays } = await this.webhooks.retention(
+      this.config.get('WEBHOOK_DELIVERIES_RETENTION_DAYS', { infer: true }),
+    );
+    return { ...page, retentionDays };
+  }
+
+  @Post('webhooks/:id/deliveries/retry-failed')
+  @RequirePermission('integrations:manage')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  retryFailedWebhookDeliveries(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() req: Request,
+  ): Promise<WebhookRetryAllResultDto> {
+    return this.webhooks.retryAllFailed({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      id,
+      meta: extractMeta(req),
+    });
   }
 
   @Post('webhooks/:webhookId/deliveries/:deliveryId/retry')

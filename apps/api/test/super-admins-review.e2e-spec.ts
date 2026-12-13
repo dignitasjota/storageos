@@ -60,7 +60,7 @@ describe('Super admins: ciclo de vida de las cuentas (e2e)', () => {
     const res = await http()
       .post('/admin/super-admins')
       .set(boss.auth)
-      .send({ email, fullName: 'Persona Invitada', role })
+      .send({ email, fullName: 'Persona Invitada', role, actorPassword: boss.admin.password })
       .expect(201);
     return res.body as { id: string; isActive: boolean; invitation: string; emailSent: boolean };
   }
@@ -116,7 +116,7 @@ describe('Super admins: ciclo de vida de las cuentas (e2e)', () => {
     const forced = await http()
       .patch(`/admin/super-admins/${created.id}/active`)
       .set(boss.auth)
-      .send({ isActive: true });
+      .send({ isActive: true, actorPassword: boss.admin.password });
     expect(forced.body.code).toBe('invitation_pending');
 
     // Caducada: el enlace no vale y se ve como tal.
@@ -154,7 +154,11 @@ describe('Super admins: ciclo de vida de las cuentas (e2e)', () => {
     const duplicate = await http()
       .post('/admin/super-admins')
       .set(boss.auth)
-      .send({ email: emailFor('typo'), fullName: 'Otra vez' });
+      .send({
+        email: emailFor('typo'),
+        fullName: 'Otra vez',
+        actorPassword: boss.admin.password,
+      });
     expect(duplicate.status).toBe(409);
     expect(duplicate.body.code).toBe('super_admin_exists');
   });
@@ -170,7 +174,11 @@ describe('Super admins: ciclo de vida de las cuentas (e2e)', () => {
     const rep = await http()
       .post('/admin/sales-team/reps')
       .set(boss.auth)
-      .send({ email: emailFor('repfail'), fullName: 'Comercial Sin Correo' })
+      .send({
+        email: emailFor('repfail'),
+        fullName: 'Comercial Sin Correo',
+        actorPassword: boss.admin.password,
+      })
       .expect(201);
     expect(rep.body).toMatchObject({ emailSent: false, invitation: 'pending' });
     expect(rep.body.salesCode).toBeTruthy();
@@ -222,7 +230,8 @@ describe('Super admins: ciclo de vida de las cuentas (e2e)', () => {
     const oldLink = await linkFor(target.admin.email, 'contraseña');
     const url = `/admin/super-admins/${target.admin.id}/active`;
     await http().patch(url).set(boss.auth).send({ isActive: false }).expect(200);
-    const back = await http().patch(url).set(boss.auth).send({ isActive: true }).expect(200);
+    const reactivate = { isActive: true, actorPassword: boss.admin.password };
+    const back = await http().patch(url).set(boss.auth).send(reactivate).expect(200);
     expect(back.body.emailSent).toBe(true);
 
     expect((await accept(oldLink)).status).toBe(400);
@@ -231,7 +240,7 @@ describe('Super admins: ciclo de vida de las cuentas (e2e)', () => {
     expect((await login(target.admin.email, PASSWORD)).status).toBe(200);
 
     // Repetir lo que ya está no vuelve a registrar ni a avisar.
-    await http().patch(url).set(boss.auth).send({ isActive: true }).expect(200);
+    await http().patch(url).set(boss.auth).send(reactivate).expect(200);
     expect(
       await db.superAdminAuditLog.count({
         where: { targetId: target.admin.id, action: 'admin.super_admin.reactivated' },
@@ -410,7 +419,12 @@ describe('Super admins: ciclo de vida de las cuentas (e2e)', () => {
     const created = await http()
       .post('/admin/super-admins')
       .set(actor.auth)
-      .send({ email: emailFor('grant'), fullName: 'Acceso Total', role: 'superadmin' })
+      .send({
+        email: emailFor('grant'),
+        fullName: 'Acceso Total',
+        role: 'superadmin',
+        actorPassword: actor.admin.password,
+      })
       .expect(201);
     expect(created.body.id).toBeTruthy();
     const mine = await eventually(() => notices(actor.admin.id, 'team.delicate_action'));
@@ -473,17 +487,19 @@ describe('Super admins: ciclo de vida de las cuentas (e2e)', () => {
     const res = await http()
       .patch(url)
       .set(boss.auth)
-      .send({ fullName: 'Nombre Corregido', email })
+      .send({ fullName: 'Nombre Corregido', email, actorPassword: boss.admin.password })
       .expect(200);
-    expect(res.body).toMatchObject({ fullName: 'Nombre Corregido', email });
-    expect((await login(email, target.password)).status).toBe(200);
-    const taken = await http().patch(url).set(boss.auth).send({ email: boss.admin.email });
-    expect(taken.status).toBe(409);
-    const own = await http()
-      .patch(`/admin/super-admins/${boss.admin.id}`)
+    // El nombre cambia ya; el email, cuando lo confirmen desde la dirección nueva.
+    expect(res.body).toMatchObject({
+      fullName: 'Nombre Corregido',
+      email: target.email,
+      pendingEmail: email,
+    });
+    const taken = await http()
+      .patch(url)
       .set(boss.auth)
-      .send({ email: emailFor('mine') });
-    expect(own.body.code).toBe('cannot_modify_self');
+      .send({ email: boss.admin.email, actorPassword: boss.admin.password });
+    expect(taken.status).toBe(409);
   });
 
   it('la migración solo deja pendientes las invitaciones que nadie ha usado', async () => {

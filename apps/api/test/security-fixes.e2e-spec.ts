@@ -400,7 +400,7 @@ describe('Arreglos de Seguridad y Eventos de seguridad (e2e)', () => {
       await http()
         .patch(`/admin/super-admins/${target.admin.id}/active`)
         .set(auth)
-        .send({ isActive })
+        .send({ isActive, actorPassword: boss.admin.password })
         .expect(200);
     }
     await http().get('/admin/auth/me').set(target.auth).expect(401);

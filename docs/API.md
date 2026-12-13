@@ -4347,3 +4347,10 @@ Rutas de `/admin` con `AdminGuard`; las de lectura admiten soporte y las que cam
 - Asignar un ticket a un comercial: 400 `invalid_assignee`. Operar sobre una invitación sin aceptar: 400 `invitation_pending`.
 - Webhooks: 400 `webhook_url_insecure`, `webhook_limit_reached`, `delivery_data_erased`; 503 `queue_unavailable`.
 - `/webhooks/stripe`, `/webhooks/stripe-connect` y GoCardless: 409 `event_in_progress` si el mismo aviso se está procesando.
+
+## Mejoras de Super admins, Sistema y colas, Estado del servicio y Webhooks (2026-12-12)
+
+- **Super admins**: `GET /admin/super-admins/:id` (ficha), `PUT …/:id/owner {password}` (fijar la cuenta propietaria), `DELETE …/:id/email-change` (anular un cambio pendiente), `POST /admin/auth/email-change/confirm {token}` (público, con límite). `actorPassword` obligatorio en crear, reactivar, ascender a superadmin y cambiar email. Errores 403 `password_required`, `wrong_password`, `owner_protected`; 400 `owner_claim_self`, `owner_must_be_superadmin`, `no_email_change`. `SuperAdminDto` gana `isOwner` y `pendingEmail`.
+- **Sistema y colas**: `GET/POST/DELETE /admin/system-maintenance` (modo mantenimiento, `{minutes 5–240, note?}`; escribir = superadmin); `GET /admin/crons` gana `history[]`, `GET /admin/queues` gana `issues[]`, `GET /admin/system-health` gana `usagePct` en Redis.
+- **Estado del servicio**: `GET /platform-status` (público), `PUT /admin/service-status` con `emailOwners`, `PATCH /admin/service-status/incidents/:id`, `POST /admin/service-status/maintenances`, `PUT …/:id`, `POST …/:id/finish|cancel`; `GET /support/service-status` añade `updates` y `maintenances`.
+- **Webhooks**: `GET /admin/webhooks/health`, `GET /admin/webhooks-cleanup/storage`, `PUT /admin/webhooks-cleanup/retention`, `POST /settings/webhooks/:id/deliveries/retry-failed` → `{queued, remaining}` (400 `webhook_paused` en pausa). `WebhookDto` gana `pausedAt`, `failingSince`, `failedDeliveries`.

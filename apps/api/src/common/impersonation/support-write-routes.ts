@@ -505,7 +505,7 @@ export const SUPPORT_WRITE_ROUTES: Record<
     allow: ['create', 'remove', 'update'],
   },
   IntegrationsController: {
-    allow: ['retryWebhookDelivery', 'testWebhook'],
+    allow: ['retryFailedWebhookDeliveries', 'retryWebhookDelivery', 'testWebhook'],
     account: [
       'createApiKey',
       'createWebhook',

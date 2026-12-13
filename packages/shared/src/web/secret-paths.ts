@@ -5,7 +5,7 @@
  * ni a los informes. Se cambia el enlace por `enlace`.
  */
 export const SECRET_PATH_SOURCE =
-  '/(sign/annex|sign|sepa-mandate|review|waitlist-confirm|unsubscribe|baja-novedades|nps|invite|reset-password|verify-email/change|verify-email|security/enrolment|admin/reset-password)/[^/?#]+';
+  '/(sign/annex|sign|sepa-mandate|review|waitlist-confirm|unsubscribe|baja-novedades|nps|invite|reset-password|verify-email/change|verify-email|security/enrolment|admin/reset-password|admin/confirm-email)/[^/?#]+';
 
 /**
  * Parámetros de la dirección que llevan un secreto: `?token=` del área de

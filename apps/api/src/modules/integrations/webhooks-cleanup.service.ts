@@ -17,7 +17,7 @@ const FAILURE_NOTICE_MINUTES = 20 * 60;
  * mantener `WebhooksService` sin dependencias de `@nestjs/schedule` y poder
  * condicionar su registro con `WORKERS_ENABLED_IN_API`:
  *  - limpieza nocturna (04:30 UTC, tras las demás limpiezas para no coincidir),
- *    con retención `WEBHOOK_DELIVERIES_RETENTION_DAYS` (30 por defecto);
+ *    con el plazo elegido en el panel o, si no, `WEBHOOK_DELIVERIES_RETENTION_DAYS`;
  *  - repaso de envíos que se quedaron «pendientes» sin trabajo en la cola.
  */
 @Injectable()
@@ -32,8 +32,9 @@ export class WebhooksCleanupService {
 
   @Cron('30 4 * * *', { name: 'webhooks.deliveries.cleanup' })
   async dailyCleanup(): Promise<void> {
-    const retentionDays = this.config.get('WEBHOOK_DELIVERIES_RETENTION_DAYS', { infer: true });
+    const serverDays = this.config.get('WEBHOOK_DELIVERIES_RETENTION_DAYS', { infer: true });
     try {
+      const { retentionDays } = await this.service.retention(serverDays);
       const { deleted } = await this.service.runCleanup(retentionDays, { automatic: true });
       if (deleted > 0) {
         this.logger.log(
@@ -74,7 +75,7 @@ export class WebhooksCleanupService {
         type: 'webhooks.cleanup_failed',
         title: 'La limpieza nocturna de webhooks ha fallado',
         body: reason.slice(0, 300),
-        link: '/admin/webhooks-cleanup',
+        link: '/admin/webhooks?tab=cleanup',
       },
     });
   }

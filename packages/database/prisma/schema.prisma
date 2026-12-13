@@ -5581,6 +5581,13 @@ model SuperAdmin {
   tokensValidAfter                DateTime?      @map("tokens_valid_after") @db.Timestamptz(6)
   /// Invitación sin aceptar: la cuenta no está activa hasta que elija su contraseña.
   invitedAt                       DateTime?      @map("invited_at") @db.Timestamptz(6)
+  /// Cuenta propietaria: nadie más puede desactivarla, degradarla ni cambiarle el
+  /// email o la verificación en dos pasos. Como mucho una (índice parcial).
+  isOwner                         Boolean        @default(false) @map("is_owner")
+  /// Cambio de email pendiente de confirmar desde la dirección nueva.
+  pendingEmail                    String?        @map("pending_email")
+  emailChangeTokenHash            String?        @map("email_change_token_hash")
+  emailChangeExpiresAt            DateTime?      @map("email_change_expires_at") @db.Timestamptz(6)
   /// Comercial: código de su enlace y su QR, y cómo contactarle.
   salesCode                       String?        @unique @map("sales_code")
   phone                           String?
@@ -5808,11 +5815,52 @@ model PlatformServiceIncident {
   startedAt     DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
   resolvedAt    DateTime? @map("resolved_at") @db.Timestamptz(6)
   createdByName String?   @map("created_by_name")
+  /// Sale en la página pública de estado.
+  isPublic           Boolean   @default(true) @map("is_public")
+  openedEmailAt      DateTime? @map("opened_email_at") @db.Timestamptz(6)
+  openedEmailCount   Int?      @map("opened_email_count")
+  resolvedEmailAt    DateTime? @map("resolved_email_at") @db.Timestamptz(6)
+  resolvedEmailCount Int?      @map("resolved_email_count")
 
-  banner PlatformBanner?
+  banner  PlatformBanner?
+  updates PlatformServiceIncidentUpdate[]
 
   @@index([startedAt(sort: Desc)], map: "platform_service_incidents_started_idx")
   @@map("platform_service_incidents")
+}
+
+/// Cada publicación dentro de una incidencia (`ok` es la de «resuelto»). Global.
+model PlatformServiceIncidentUpdate {
+  id            String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  incidentId    String   @map("incident_id") @db.Uuid
+  /// ok | degraded | incident
+  status        String
+  message       String?
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdByName String?  @map("created_by_name")
+
+  incident PlatformServiceIncident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@index([incidentId, createdAt], map: "platform_service_incident_updates_incident_idx")
+  @@map("platform_service_incident_updates")
+}
+
+/// Mantenimiento programado: se anuncia antes, mientras dura y desaparece solo. Global.
+model PlatformMaintenance {
+  id            String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  message       String
+  announceFrom  DateTime  @map("announce_from") @db.Timestamptz(6)
+  startsAt      DateTime  @map("starts_at") @db.Timestamptz(6)
+  endsAt        DateTime  @map("ends_at") @db.Timestamptz(6)
+  cancelledAt   DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  banners PlatformBanner[]
+
+  @@index([endsAt], map: "platform_maintenances_ends_idx")
+  @@map("platform_maintenances")
 }
 
 /// Mensaje en un ticket. `authorUserId` o `authorAdminId`, no ambos.
@@ -6428,6 +6476,11 @@ model Webhook {
   /// Secreto anterior (cifrado): firma una cabecera aparte hasta que caduca.
   previousSecret          String?   @map("previous_secret")
   previousSecretExpiresAt DateTime? @map("previous_secret_expires_at") @db.Timestamptz(6)
+  /// Primer fallo desde la última entrega correcta.
+  failingSince            DateTime? @map("failing_since") @db.Timestamptz(6)
+  consecutiveFailures     Int       @default(0) @map("consecutive_failures")
+  /// En pausa automática: no se le envía nada hasta que una prueba sale bien.
+  pausedAt                DateTime? @map("paused_at") @db.Timestamptz(6)
 
   tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   deliveries WebhookDelivery[]
@@ -6438,8 +6491,8 @@ model Webhook {
 
 /// Cada intento de entrega de un evento a un webhook. Sirve como audit
 /// trail y permite reintento manual desde la UI. Retry exponencial via
-/// BullMQ: 5 intentos (1, 2, 4 y 8 minutos de espera). Tras el último, el
-/// envío queda `failed` y solo se reintenta a mano.
+/// BullMQ: 7 intentos repartidos en unas 24 h. Tras el último, el envío queda
+/// `failed` y solo se reintenta a mano.
 model WebhookDelivery {
   id           String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
   tenantId     String    @map("tenant_id") @db.Uuid
@@ -6478,6 +6531,16 @@ model PlatformWebhookCleanupRun {
 
   @@index([automatic, createdAt])
   @@map("platform_webhook_cleanup_runs")
+}
+
+/// Ajustes de los webhooks de la plataforma. Tabla global de una fila (REVOKE).
+model PlatformWebhookSettings {
+  id            Int      @id @default(1)
+  /// Días que se guardan los envíos; null = la variable de entorno.
+  retentionDays Int?     @map("retention_days")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("platform_webhook_settings")
 }
 
 /// Interaccion manual con un inquilino (llamada, visita, nota de lo hablado).
@@ -8404,8 +8467,11 @@ model PlatformBanner {
   priority    Int       @default(0)
   /// Último cambio de lo que se lee (texto, nivel, enlace) o «volver a enseñarlo».
   contentUpdatedAt DateTime @default(now()) @map("content_updated_at") @db.Timestamptz(6)
-  /// manual (lo crea el super admin) | service_status (aviso automático de una incidencia)
+  /// manual (lo crea el super admin) | service_status (aviso automático de una incidencia) | maintenance
   source      String    @default("manual")
+  /// Mantenimiento que lo creó, y si es el de antes (`before`) o el de mientras dura (`during`).
+  maintenanceId    String? @map("maintenance_id") @db.Uuid
+  maintenancePhase String? @map("maintenance_phase")
   /// Incidencia de «Estado del servicio» que lo creó (uno por incidencia).
   serviceIncidentId String? @unique(map: "platform_banners_service_incident_key") @map("service_incident_id") @db.Uuid
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -8414,7 +8480,9 @@ model PlatformBanner {
   dismissals      PlatformBannerDismissal[]
   views           PlatformBannerView[]
   serviceIncident PlatformServiceIncident?  @relation(fields: [serviceIncidentId], references: [id], onDelete: SetNull)
+  maintenance     PlatformMaintenance?      @relation(fields: [maintenanceId], references: [id], onDelete: Cascade)
 
+  @@unique([maintenanceId, maintenancePhase], map: "platform_banners_maintenance_key")
   @@map("platform_banners")
 }
 
@@ -9228,8 +9296,21 @@ model CronHeartbeat {
   consecutiveFailures Int       @default(0) @map("consecutive_failures")
   /// Tocaba a esa hora y el proceso estaba parado.
   missedAt            DateTime? @map("missed_at") @db.Timestamptz(6)
+  /// Últimas ejecuciones, la más nueva primero.
+  history             Json      @default("[]")
 
   @@map("cron_heartbeats")
+}
+
+/// Modo mantenimiento (una sola fila): hasta `until` no salen avisos del sistema.
+model SystemMaintenance {
+  id        Int      @id @default(1) @db.SmallInt
+  startedAt DateTime @map("started_at") @db.Timestamptz(6)
+  until     DateTime @db.Timestamptz(6)
+  startedBy String?  @map("started_by")
+  note      String?
+
+  @@map("system_maintenance")
 }
 
 model CronRun {

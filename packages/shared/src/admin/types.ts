@@ -61,6 +61,41 @@ export interface SuperAdminDto {
   invitationExpiresAt?: string | null;
   /** Último uso del panel (entrada o renovación de la sesión). Solo en la lista. */
   lastActiveAt?: string | null;
+  /** Cuenta propietaria: solo ella (o el comando del servidor) puede tocarla. */
+  isOwner?: boolean;
+  /** Email nuevo pendiente de que lo confirmen desde esa dirección. */
+  pendingEmail?: string | null;
+}
+
+/** La ficha de una cuenta del panel. */
+export interface SuperAdminAccountDetailDto {
+  account: SuperAdminDto;
+  activity: {
+    lastLoginAt: string | null;
+    lastActiveAt: string | null;
+    /** Cosas anotadas en el registro a su nombre en los últimos 30 días. */
+    actionsLast30Days: number;
+    /** Días distintos (hora de España) con algo anotado en los últimos 30. */
+    activeDaysLast30: number;
+  };
+  twoFactor: {
+    enabled: boolean;
+    enrolledAt: string | null;
+    required: boolean;
+    /** Si es obligatoria y no la tiene: hasta cuándo puede usar el panel sin ella. */
+    deadline: string | null;
+    recoveryCodesLeft: number;
+  };
+  sessions: SuperAdminOpenSessionDto[];
+  /** Navegadores e IP desde los que ha entrado alguna vez. */
+  devices: { kind: 'device' | 'ip'; value: string; firstSeenAt: string; lastSeenAt: string }[];
+  recentActions: {
+    id: string;
+    action: string;
+    occurredAt: string;
+    ipAddress: string | null;
+    tenantName: string | null;
+  }[];
 }
 
 export type SuperAdminInvitationState = 'pending' | 'expired';
@@ -820,6 +855,8 @@ export interface AdminSystemServiceDto {
   warning?: boolean;
   /** Último latido del worker. */
   heartbeatAt?: string | null;
+  /** Memoria usada, en % del máximo (solo Redis con tope). */
+  usagePct?: number | null;
 }
 
 export interface AdminSystemHealthDto {
@@ -2281,6 +2318,19 @@ export interface AdminCronStatusDto {
   /** Tocaba a esa hora y el proceso estaba parado. */
   missedAt: string | null;
   status: AdminCronState;
+  /** Las últimas ejecuciones, de la más nueva a la más antigua. */
+  history: AdminCronRunDto[];
+}
+
+/** Cuántas ejecuciones se recuerdan de cada tarea. */
+export const CRON_HISTORY_SIZE = 15;
+
+export interface AdminCronRunDto {
+  at: string;
+  /** `missed`: tocaba con el proceso parado. */
+  status: 'ok' | 'error' | 'missed';
+  durationMs: number | null;
+  error: string | null;
 }
 
 export type AdminCronState = 'ok' | 'running' | 'failed' | 'missed' | 'overdue';

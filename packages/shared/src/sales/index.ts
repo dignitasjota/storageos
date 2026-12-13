@@ -828,6 +828,8 @@ export const CreateSalesRepSchema = z.object({
   whatsapp: z.string().trim().max(30).optional(),
   bookingUrl: z.string().trim().url().max(500).optional().or(z.literal('')),
   salesCode: z.string().trim().max(12).optional(),
+  /** La contraseña de quien crea la cuenta (obligatoria). */
+  actorPassword: z.string().max(200).optional(),
 });
 export type CreateSalesRepInput = z.infer<typeof CreateSalesRepSchema>;
 

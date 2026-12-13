@@ -5233,3 +5233,44 @@ Se usan solo las que hagan falta. Cierra las sesiones de la cuenta, queda en el 
 **Qué comprobar**: Panel admin → Sistema y colas (las cuatro tarjetas en verde y las tareas sin fallos); invitar una cuenta de prueba y cancelarla; tener a mano el comando de rescate.
 
 **Pendiente**: las pantallas no se han probado en un navegador. No se vigila el disco.
+
+## 275. Mejoras de Super admins, Sistema y colas, Estado del servicio y Webhooks
+
+Cuatro ramas de mejoras (sobre los arreglos de §274) integradas en una sola PR. Cuatro migraciones aditivas, en este orden: `20270526100000_super_admin_owner_email_change`, `20270526110000_system_maintenance_cron_history`, `20270526120000_service_status_features` y `20270526130000_webhooks_improvements`. Se aplican solas. **Api, worker y web juntos**: la web anterior no manda la contraseña que ahora piden las altas y reactivaciones de super admins, y el worker lleva la vigilancia y los reintentos de webhooks nuevos. Sin variables nuevas.
+
+### Super admins
+
+- Ficha de cada cuenta (último uso, 2FA, sesiones, IP y últimas acciones). Cambiar un email envía un enlace a la dirección nueva (24 h, un uso) y un aviso a la actual; hasta confirmarlo se entra con el de siempre.
+- Hace falta tu contraseña para crear una cuenta (también comerciales), reactivar, ascender a superadmin, cambiar un email y fijar la cuenta propietaria.
+- **Cuenta propietaria**: nadie más puede desactivarla, cambiarle rol, email o 2FA. Al desplegar queda marcada sola si solo hay un superadmin activo; con varios, aviso en «Super admins» y botón «Hacer la mía propietaria». **Tras desplegar, comprobar en Super admins que la propietaria es la correcta.**
+- Comandos de rescate nuevos (Portainer → contenedor `api` → Console):
+
+```
+node dist/scripts/rescue-superadmin.js --list                       # dice cuál es PROPIETARIA
+node dist/scripts/rescue-superadmin.js --email tu@correo.com --set-owner
+node dist/scripts/rescue-superadmin.js --email otro@correo.com --remove-owner
+```
+
+`--set-owner` exige que la cuenta quede como superadmin activo (se combina con `--reactivate --make-superadmin --reset-2fa --reset-password`). La propietaria nunca se puede desactivar desde el panel; el comando sí puede con ella.
+
+### Sistema y colas
+
+- Las últimas 15 ejecuciones de cada tarea, colas con su problema a la vista, aviso de «no para de crecer», barra de memoria de Redis, un solo aviso por causa (Redis lleno, tareas perdidas por un proceso parado) y las 14 colas y 132 tareas con nombre en español (`ADMIN_CRON_INFO`: toda `@Cron` nueva debe añadirse allí; una prueba falla si no).
+- **Modo mantenimiento** (superadmin, 5–240 minutos): mientras dura, la vigilancia no avisa ni abre ni cierra problemas. Úsalo antes de un despliegue. Al terminar, la primera pasada avisa de lo que siga mal («Tras el mantenimiento, hay que revisar el sistema»), incluidas las tareas que no llegaron a ejecutarse.
+
+### Estado del servicio
+
+- **`/estado` es una página pública** (sin indexar) con estado, cronología, mantenimientos y 90 días; lo que se escriba en Estado del servicio pasa a ser público (sin nombres de negocios). Aviso en `/login` si hay incidencia o mantenimiento. Las incidencias resueltas antes de este cambio no se publican.
+- Cronología con notas, «Corregir las horas», casilla «Avisar también por correo a N propietarios» (solo al abrir y resolver, desmarcada cada vez), tarjeta en «Hoy» y confirmación con vista previa del banner.
+- **Mantenimientos programados**: banner antes y durante, aviso en Soporte y en `/estado`; desaparecen solos. No envían correos.
+
+### Webhooks
+
+- Panel admin → «Webhooks de los tenants» (`/admin/webhooks`; la ruta vieja redirige) con pestañas Salud y Limpieza (plazo editable 7–3650 días, solo superadmin).
+- **Pausa automática**: un webhook con 5 o más fallos y 23 h sin entregas correctas se pausa y avisa en la campana; se reactiva solo cuando una prueba sale bien. Los avisos que le llegan pausado quedan guardados como fallidos.
+- **Reintentos repartidos en 24 h** (7 intentos: 1 min, 5 min, 30 min, 2 h, 6 h, 15 h). **Los envíos ya encolados al desplegar conservan la política antigua.** «Reintentar todos los fallidos» por tandas de 500.
+- Reparto justo entre negocios (turno según lo que cada uno ya tiene esperando); concurrencia 10. La vigilancia de Sistema cuenta también los trabajos con turno (`system-watch-queues.ts`).
+
+**Qué comprobar**: Sistema y colas con todo en verde, un mantenimiento de prueba de 15 minutos y terminarlo, `/estado` sin sesión, Webhooks → Salud, y la cuenta propietaria.
+
+**Pendiente**: las pantallas no se han probado en un navegador. No se vigila el disco. La página `/estado` vive en el mismo servidor: si cae entero, tampoco carga.

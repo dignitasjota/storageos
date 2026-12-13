@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  adminCronLabel,
   adminTodaySectionLabel,
   adminTodayUrgentCounts,
   emailHealthAlertText,
@@ -81,6 +82,7 @@ import type {
 import { AdminError } from '@/components/admin/admin-error';
 import { FollowupControls } from '@/components/admin/followup-controls';
 import { GoalBar } from '@/components/admin/goal-bar';
+import { TodayIncidentCard } from '@/components/admin/service-status/today-incident-card';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -411,6 +413,7 @@ export default function AdminTodayPage() {
           </div>
         )}
 
+        <TodayIncidentCard />
         <TodayVisitCard />
         <TodayKpis kpis={today.data.kpis} moneyAtRisk={today.data.moneyAtRisk} />
         {today.data.businessGoals && <TodayGoals goals={today.data.businessGoals} />}
@@ -993,9 +996,9 @@ export default function AdminTodayPage() {
                   <Row
                     key={c.name}
                     urgent
-                    title={<span className="font-mono text-xs">{c.name}</span>}
-                    detail={`${c.process} · tocaba ${c.nextRunAt ? fmtDateTime(c.nextRunAt) : '—'}`}
-                    snooze={{ kind: 'cron', ref: c.name, label: c.name }}
+                    title={adminCronLabel(c.name)}
+                    detail={`${c.process === 'worker' ? 'Worker' : 'API'} · tocaba ${c.nextRunAt ? fmtDateTime(c.nextRunAt) : '—'}`}
+                    snooze={{ kind: 'cron', ref: c.name, label: adminCronLabel(c.name) }}
                   />
                 ))}
               </SimpleCard>

@@ -115,8 +115,11 @@ export function bannerContentChanged(
 
 // ── Banner automático de «Estado del servicio» ───────────────────────────────
 
-/** Quién crea el banner: el super admin o «Estado del servicio» (una incidencia). */
-export const PLATFORM_BANNER_SOURCES = ['manual', 'service_status'] as const;
+/**
+ * Quién crea el banner: el super admin, «Estado del servicio» (una incidencia)
+ * o un mantenimiento programado.
+ */
+export const PLATFORM_BANNER_SOURCES = ['manual', 'service_status', 'maintenance'] as const;
 export type PlatformBannerSource = (typeof PLATFORM_BANNER_SOURCES)[number];
 
 /** Dónde ve el negocio el estado del servicio (su página de Soporte). */

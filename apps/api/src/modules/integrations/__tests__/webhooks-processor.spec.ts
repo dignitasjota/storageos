@@ -3,6 +3,7 @@ import { DelayedError } from 'bullmq';
 import { safePostJson } from '../../../common/security/safe-http-post';
 import { JOB_WEBHOOK_DELIVER } from '../../queues/queues.module';
 import { SlowDestinationGate } from '../slow-destination-gate';
+import { WEBHOOK_MAX_ATTEMPTS, webhookRetryDelay } from '../webhook-limits';
 import { WebhooksProcessor } from '../webhooks.processor';
 
 import type { WebhooksService } from '../webhooks.service';
@@ -127,16 +128,37 @@ describe('WebhooksProcessor', () => {
 });
 
 describe('SlowDestinationGate', () => {
-  it('los destinos lentos dejan huecos libres y vuelven a la normalidad si responden bien', () => {
+  it('los destinos lentos de un negocio ocupan dos huecos, tengan los webhooks que tengan', () => {
     const gate = new SlowDestinationGate();
-    for (const id of ['a', 'b']) gate.report(id, 9_000, 0);
-    const taken = [gate.enter('a', 1), gate.enter('a', 1), gate.enter('b', 1)];
+    for (const id of ['a', 'b', 'c']) gate.report(id, 9_000, 0);
+    const taken = [gate.enter('a', 1, 'uno'), gate.enter('b', 1, 'uno')];
     expect(taken.every(Boolean)).toBe(true);
-    expect(gate.enter('b', 1)).toBeNull();
-    expect(gate.enter('sano', 1)).not.toBeNull();
+    expect(gate.enter('c', 1, 'uno')).toBeNull();
+    expect(gate.enter('sano', 1, 'uno')).not.toBeNull();
     taken[0]!();
-    expect(gate.enter('b', 1)).not.toBeNull();
+    expect(gate.enter('c', 1, 'uno')).not.toBeNull();
     gate.report('a', 100, 2);
-    expect(gate.enter('a', 3)).not.toBeNull();
+    expect(gate.enter('a', 3, 'uno')).not.toBeNull();
+  });
+
+  it('entre todos los lentos dejan cuatro huecos libres', () => {
+    const gate = new SlowDestinationGate();
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    for (const id of ids) gate.report(id, 9_000, 0);
+    const taken = ids.map((id) => gate.enter(id, 1, `negocio-${id}`));
+    expect(taken.filter(Boolean)).toHaveLength(6);
+  });
+});
+
+describe('Reintentos', () => {
+  it('se reparten en unas 24 horas', () => {
+    const waits = Array.from({ length: WEBHOOK_MAX_ATTEMPTS - 1 }, (_, i) =>
+      webhookRetryDelay(i + 1),
+    );
+    expect(waits[0]).toBe(60_000);
+    expect([...waits].sort((a, b) => a - b)).toEqual(waits);
+    const hours = waits.reduce((a, b) => a + b, 0) / 3_600_000;
+    expect(hours).toBeGreaterThanOrEqual(23);
+    expect(hours).toBeLessThanOrEqual(24);
   });
 });

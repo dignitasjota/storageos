@@ -11,6 +11,7 @@ import type {
   UpdateWebhookInput,
   WebhookDeliveryDto,
   WebhookDto,
+  WebhookRetryAllResultDto,
   WebhookTestResultDto,
   WebhookWithSecretDto,
 } from '@storageos/shared';
@@ -52,6 +53,8 @@ export function useWebhooks() {
   return useQuery({
     queryKey: webhooksKey,
     queryFn: () => apiFetch<WebhookDto[]>('/settings/webhooks'),
+    // Con uno en pausa se está pendiente de que la prueba lo reactive.
+    refetchInterval: (query) => (query.state.data?.some((w) => w.pausedAt) ? 10_000 : false),
   });
 }
 
@@ -166,5 +169,18 @@ export function useRetryWebhookDelivery(webhookId: string) {
       }),
     onSuccess: () =>
       qc.invalidateQueries({ queryKey: ['settings', 'webhooks', webhookId, 'deliveries'] }),
+  });
+}
+
+export function useRetryFailedWebhookDeliveries(webhookId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<WebhookRetryAllResultDto>(
+        `/settings/webhooks/${webhookId}/deliveries/retry-failed`,
+        { method: 'POST' },
+      ),
+    // La lista (cuántos fallidos quedan) y sus envíos.
+    onSuccess: () => qc.invalidateQueries({ queryKey: webhooksKey }),
   });
 }

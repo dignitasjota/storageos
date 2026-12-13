@@ -24,6 +24,8 @@ export async function ensureBootstrapSuperAdmin(
     );
     return 'invalid_password';
   }
+  // En una instalación nueva, esta es la cuenta propietaria.
+  const isOwner = (await prisma.superAdmin.count()) === 0;
   // @node-rs/argon2 usa Argon2id por defecto (igual que AuthService).
   const created = await prisma.superAdmin.create({
     data: {
@@ -31,6 +33,7 @@ export async function ensureBootstrapSuperAdmin(
       passwordHash: await argonHash(input.password),
       fullName: input.fullName,
       role: 'superadmin',
+      isOwner,
     },
   });
   await prisma.superAdminAuditLog.create({

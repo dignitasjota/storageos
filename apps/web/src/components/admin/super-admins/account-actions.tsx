@@ -1,9 +1,13 @@
 'use client';
 
+import {
+  SUPER_ADMIN_ROLE_HELP,
+  SUPER_ADMIN_ROLE_LABELS,
+  type SuperAdminEmailResultDto,
+  type SuperAdminRoleValue,
+} from '@storageos/shared';
 import { type FormEvent, useState } from 'react';
 import { toast } from 'sonner';
-
-import type { SuperAdminEmailResultDto } from '@storageos/shared';
 
 import { useConfirm } from '@/components/confirm-provider';
 import { Button } from '@/components/ui/button';
@@ -18,10 +22,13 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
+  useCancelSuperAdminEmailChange,
   useDeleteSuperAdmin,
   useResendSuperAdminInvitation,
   useResetSuperAdminTwoFactor,
   useSetSuperAdminActive,
+  useSetSuperAdminOwner,
+  useSetSuperAdminRole,
 } from '@/lib/admin/hooks';
 import { ApiError } from '@/lib/auth/api';
 
@@ -44,26 +51,101 @@ export function toastEmailResult(done: string, result: SuperAdminEmailResultDto)
   }
 }
 
-/** Reactivar, reenviar la invitación y cancelarla o borrar, con su confirmación. */
+const OWN_PASSWORD = { label: 'Tu contraseña', type: 'password', required: true } as const;
+
+/**
+ * Reactivar, cambiar el rol, reenviar la invitación, cancelarla o borrar y la
+ * cuenta propietaria, con su confirmación.
+ */
 export function useAccountActions(onDone?: () => void) {
   const confirm = useConfirm();
   const setActive = useSetSuperAdminActive();
+  const setRole = useSetSuperAdminRole();
+  const setOwner = useSetSuperAdminOwner();
+  const cancelEmail = useCancelSuperAdminEmailChange();
   const resend = useResendSuperAdminInvitation();
   const remove = useDeleteSuperAdmin();
 
   return {
-    pending: setActive.isPending || resend.isPending || remove.isPending,
+    pending:
+      setActive.isPending ||
+      setRole.isPending ||
+      setOwner.isPending ||
+      cancelEmail.isPending ||
+      resend.isPending ||
+      remove.isPending,
 
     async reactivate(account: Account) {
       const ok = await confirm({
         title: `Reactivar a ${account.fullName}`,
         description: `Volverá a tener acceso. Su contraseña anterior deja de valer: le enviamos a ${account.email} un enlace para elegir otra.`,
         confirmLabel: 'Reactivar',
+        input: OWN_PASSWORD,
       });
       if (!ok) return;
       try {
-        const result = await setActive.mutateAsync({ id: account.id, isActive: true });
+        const result = await setActive.mutateAsync({
+          id: account.id,
+          isActive: true,
+          actorPassword: ok.value,
+        });
         toastEmailResult('Cuenta reactivada.', result);
+        onDone?.();
+      } catch (err) {
+        toast.error(errorMessage(err));
+      }
+    },
+
+    async changeRole(account: Account, role: SuperAdminRoleValue) {
+      const full = role === 'superadmin';
+      const ok = await confirm({
+        title: `${account.fullName} pasa a ${SUPER_ADMIN_ROLE_LABELS[role]}`,
+        description: `${SUPER_ADMIN_ROLE_HELP[role]} Se cierran las sesiones de soporte que tenga abiertas.`,
+        confirmLabel: full ? 'Dar acceso total' : 'Cambiar el rol',
+        destructive: true,
+        ...(full ? { input: OWN_PASSWORD } : {}),
+      });
+      if (!ok) return;
+      try {
+        await setRole.mutateAsync({
+          id: account.id,
+          role,
+          ...(full ? { actorPassword: ok.value } : {}),
+        });
+        toast.success('Rol cambiado.');
+        onDone?.();
+      } catch (err) {
+        toast.error(errorMessage(err));
+      }
+    },
+
+    /** Marcar la propia como propietaria, o pasársela a otra persona. */
+    async makeOwner(account: Account, isMe: boolean) {
+      const ok = await confirm({
+        title: isMe
+          ? 'Hacer tuya la cuenta propietaria'
+          : `Pasar la cuenta propietaria a ${account.fullName}`,
+        description: isMe
+          ? 'Nadie más podrá desactivarte, cambiarte el rol ni el email, ni quitarte la verificación en dos pasos. Si pierdes el acceso, se recupera con el comando de rescate en el servidor.'
+          : 'Dejas de ser la cuenta protegida: lo será la suya, y solo esa persona podrá devolvértela.',
+        confirmLabel: isMe ? 'Hacerla propietaria' : 'Pasarla',
+        destructive: !isMe,
+        input: OWN_PASSWORD,
+      });
+      if (!ok) return;
+      try {
+        await setOwner.mutateAsync({ id: account.id, password: ok.value });
+        toast.success('Cuenta propietaria cambiada.');
+        onDone?.();
+      } catch (err) {
+        toast.error(errorMessage(err));
+      }
+    },
+
+    async cancelEmailChange(account: Account) {
+      try {
+        await cancelEmail.mutateAsync(account.id);
+        toast.success('Cambio de email anulado.');
         onDone?.();
       } catch (err) {
         toast.error(errorMessage(err));

@@ -158,11 +158,8 @@ describe('Webhooks: revisión (e2e)', () => {
       .set(asOwner(owner));
     expect(res.status).toBe(503);
     expect((await row(failed.id)).status).toBe('failed');
-    // Cinco intentos, repartidos en unos 15 minutos.
-    expect(add.mock.calls[0]![2]).toMatchObject({
-      attempts: 5,
-      backoff: { type: 'exponential', delay: 60_000 },
-    });
+    // Siete intentos, repartidos en un día.
+    expect(add.mock.calls[0]![2]).toMatchObject({ attempts: 7, backoff: { type: 'custom' } });
   });
 
   it('un webhook roto no deja sin aviso a los demás, y un negocio de baja no envía nada', async () => {

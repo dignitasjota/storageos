@@ -2,6 +2,8 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
+  maintenanceWindowText,
+  pendingMaintenances,
   adminMessageHtml,
   CreateSupportTicketSchema,
   type CreateSupportTicketInput,
@@ -26,6 +28,7 @@ import { SectionError } from '@/components/dashboard/section-state';
 import { RelatedGuides } from '@/components/help/related-guides';
 import { AttachmentPicker, uploadMessageAttachments } from '@/components/messages/attachments';
 import { MessageText } from '@/components/messages/message-text';
+import { ServiceTimeline } from '@/components/status/service-timeline';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -401,20 +404,45 @@ function ServiceStatusNotice() {
       </p>
     );
   }
+  const maintenances = pendingMaintenances(s.maintenances).map((m) => (
+    <div
+      key={m.startsAt}
+      role="status"
+      className="rounded-md border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900 dark:border-sky-900/60 dark:bg-sky-950 dark:text-sky-200"
+    >
+      <p className="font-medium">
+        Mantenimiento {m.inProgress ? 'en marcha' : 'programado'}{' '}
+        {maintenanceWindowText(m.startsAt, m.endsAt)} (hora de España)
+      </p>
+      <p className="whitespace-pre-wrap">{m.message}</p>
+    </div>
+  ));
   if (s.status === 'ok') {
-    if (!s.resolvedAt) return null;
+    // La nota de cierre, si se escribió.
+    const note = s.updates.find((u) => u.status === 'ok')?.message;
+    if (!s.resolvedAt && maintenances.length === 0) return null;
     return (
-      <div
-        role="status"
-        className="flex items-start gap-3 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950 dark:text-emerald-200"
-      >
-        <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
-        <p>Resuelto el {spainMoment(s.resolvedAt)}: todo vuelve a funcionar con normalidad.</p>
-      </div>
+      <>
+        {maintenances}
+        {s.resolvedAt && (
+          <div
+            role="status"
+            className="flex items-start gap-3 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950 dark:text-emerald-200"
+          >
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+            <div className="space-y-1">
+              <p>
+                Resuelto el {spainMoment(s.resolvedAt)}: todo vuelve a funcionar con normalidad.
+              </p>
+              {note && <p className="whitespace-pre-wrap">{note}</p>}
+            </div>
+          </div>
+        )}
+      </>
     );
   }
   const incident = s.status === 'incident';
-  return (
+  const notice = (
     <div
       role="status"
       className={`flex items-start gap-3 rounded-md border px-4 py-3 text-sm ${
@@ -432,10 +460,20 @@ function ServiceStatusNotice() {
           {' · desde el '}
           {spainMoment(s.since)}
         </p>
-        {s.message && <p className="whitespace-pre-wrap">{s.message}</p>}
+        {s.updates.length > 1 ? (
+          <ServiceTimeline updates={s.updates} />
+        ) : (
+          s.message && <p className="whitespace-pre-wrap">{s.message}</p>
+        )}
         <p>Ya lo sabemos y estamos en ello: no hace falta que abras un ticket por esto.</p>
       </div>
     </div>
+  );
+  return (
+    <>
+      {notice}
+      {maintenances}
+    </>
   );
 }
 

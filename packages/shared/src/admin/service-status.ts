@@ -99,8 +99,17 @@ export function isOldServiceStatusBanner(
   banner: { source: string; state: string; endsAt: string | null },
   now = new Date(),
 ): boolean {
-  if (banner.source !== 'service_status' || banner.state !== 'ended' || !banner.endsAt) {
+  if (banner.source === 'manual' || banner.state !== 'ended' || !banner.endsAt) {
     return false;
   }
   return now.getTime() - Date.parse(banner.endsAt) > SERVICE_STATUS_BANNER_KEEP_DAYS * 86_400_000;
+}
+
+/** A partir de cuántas horas sin publicar nada «Hoy» lo recuerda en tono de alerta. */
+export const SERVICE_INCIDENT_STALE_HOURS = 4;
+
+/** Horas completas sin actualizar una incidencia abierta (null si es reciente). */
+export function staleIncidentHours(updatedAt: string, now = new Date()): number | null {
+  const hours = Math.floor((now.getTime() - Date.parse(updatedAt)) / 3_600_000);
+  return hours >= SERVICE_INCIDENT_STALE_HOURS ? hours : null;
 }

@@ -19,9 +19,12 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
-import { useConfirm } from '@/components/confirm-provider';
+import { CorrectIncidentDialog } from '@/components/admin/service-status/correct-incident-dialog';
+import { MaintenanceCard } from '@/components/admin/service-status/maintenance-card';
+import { PublishDialog } from '@/components/admin/service-status/publish-dialog';
 import { SectionError } from '@/components/dashboard/section-state';
 import { PlatformBannerPreview } from '@/components/layout/platform-banner';
+import { ServiceTimeline } from '@/components/status/service-timeline';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -60,7 +63,7 @@ export default function ServiceStatusPage() {
   const status = useAdminServiceStatus();
   const update = useUpdateServiceStatus();
   const isSuperadmin = useIsSuperadmin();
-  const confirm = useConfirm();
+  const [publishing, setPublishing] = useState(false);
   const reach = useBannerReach({ plans: [], statuses: [...PLATFORM_BANNER_AUDIENCE_STATES] });
   const [draft, setDraft] = useState<ServiceStatusFormState | null>(null);
 
@@ -103,29 +106,21 @@ export default function ServiceStatusPage() {
       : `${reach.data.tenants} tenants`
     : 'todos los tenants';
 
-  async function save() {
+  /** El correo solo se ofrece al abrir una incidencia y al resolverla. */
+  const offerEmail = (value === 'ok') !== (s.status === 'ok');
+
+  async function save(emailOwners: boolean) {
     if (!draft) return;
-    const accepted = await confirm({
-      title:
-        value === 'ok'
-          ? '¿Publicar que todo funciona?'
-          : `¿Publicar «${SERVICE_STATUS_LABELS[value]}»?`,
-      description:
-        value === 'ok'
-          ? 'La incidencia se da por resuelta y el banner se retira. Durante unas horas verán en Soporte que está resuelta.'
-          : showBanner
-            ? `Lo verán al momento ${audience} en un banner${value === 'incident' ? ' que no se puede cerrar' : ''}, además de en Soporte.`
-            : 'Se verá solo en Soporte, sin banner.',
-      confirmLabel: 'Publicar',
-    });
-    if (!accepted) return;
     try {
       const saved = await update.mutateAsync({
         status: value,
-        message: value === 'ok' ? '' : message.trim(),
+        // Con «todo funciona», el texto es la nota de cierre (opcional).
+        message: message.trim(),
         showBanner,
+        emailOwners,
         expectedUpdatedAt: draft.version,
       });
+      setPublishing(false);
       setDraft(loadServiceStatusForm(saved));
       toast.success(
         value === 'ok'
@@ -136,7 +131,12 @@ export default function ServiceStatusPage() {
             ? 'Aviso publicado en Soporte y en un banner del panel de los tenants.'
             : 'Aviso publicado en Soporte.',
       );
+      if (saved.ownersEmail) {
+        if ('error' in saved.ownersEmail) toast.error(saved.ownersEmail.error);
+        else toast.success(`Correo en cola para ${saved.ownersEmail.recipients} propietarios.`);
+      }
     } catch (err) {
+      setPublishing(false);
       toast.error(err instanceof ApiError ? err.body.message : 'No se ha podido guardar.');
     }
   }
@@ -149,7 +149,16 @@ export default function ServiceStatusPage() {
           Lo que ven los negocios en Soporte. Con una incidencia publicada se les avisa arriba de
           que ya lo sabemos, para que no abran tickets por lo mismo, y sale además un banner en la
           parte superior de su panel (a todos, al momento) que se retira al volver a «todo
-          funciona».
+          funciona». Lo que escribas es público: también sale en la{' '}
+          <a
+            href="/estado"
+            target="_blank"
+            rel="noreferrer"
+            className="underline underline-offset-2"
+          >
+            página de estado
+          </a>
+          .
         </p>
       </div>
 
@@ -247,12 +256,36 @@ export default function ServiceStatusPage() {
                 aria-checked={value === o}
                 variant={value === o ? 'default' : 'outline'}
                 disabled={!isSuperadmin}
-                onClick={() => edit({ status: o })}
+                onClick={() =>
+                  edit({
+                    status: o,
+                    // Al pasar a «todo funciona» la nota empieza vacía; al volver, el mensaje.
+                    ...(o === 'ok'
+                      ? { message: '' }
+                      : value === 'ok' && !message
+                        ? { message: s.message ?? '' }
+                        : {}),
+                  })
+                }
               >
                 {SERVICE_STATUS_LABELS[o]}
               </Button>
             ))}
           </div>
+          {value === 'ok' && s.status !== 'ok' && (
+            <div className="space-y-1.5">
+              <Label htmlFor="service-status-note">Nota de cierre (opcional)</Label>
+              <Textarea
+                id="service-status-note"
+                rows={2}
+                maxLength={500}
+                value={message}
+                disabled={!isSuperadmin}
+                onChange={(e) => edit({ message: e.target.value })}
+                placeholder="El banco ha resuelto el problema. Los cobros pendientes se reintentan solos."
+              />
+            </div>
+          )}
           {value !== 'ok' && (
             <div className="space-y-1.5">
               <Label htmlFor="service-status-message">Qué pasa</Label>
@@ -308,7 +341,7 @@ export default function ServiceStatusPage() {
           )}
           <div className="flex justify-end">
             <Button
-              onClick={() => void save()}
+              onClick={() => setPublishing(true)}
               disabled={!isSuperadmin || !changed || stale || update.isPending}
             >
               {value === 'ok' ? 'Publicar que todo funciona' : 'Publicar el aviso'}
@@ -317,12 +350,27 @@ export default function ServiceStatusPage() {
         </CardContent>
       </Card>
 
-      <IncidentHistory status={s} />
+      <MaintenanceCard maintenances={s.maintenances} canEdit={isSuperadmin} audience={audience} />
+
+      <IncidentHistory status={s} canEdit={isSuperadmin} />
+
+      {publishing && (
+        <PublishDialog
+          form={draft.form}
+          audience={audience}
+          ownerEmailCount={s.ownerEmailCount}
+          offerEmail={offerEmail}
+          pending={update.isPending}
+          onCancel={() => setPublishing(false)}
+          onConfirm={(emailOwners) => void save(emailOwners)}
+        />
+      )}
     </div>
   );
 }
 
-function IncidentHistory({ status }: { status: AdminServiceStatusDto }) {
+function IncidentHistory({ status, canEdit }: { status: AdminServiceStatusDto; canEdit: boolean }) {
+  const [correcting, setCorrecting] = useState<ServiceIncidentDto | null>(null);
   const older = useOlderServiceIncidents(status.incidentsNextCursor);
   const incidents = [...status.incidents, ...(older.data?.pages.flatMap((p) => p.items) ?? [])];
   const hasMore = older.data ? older.hasNextPage : !!status.incidentsNextCursor;
@@ -337,7 +385,12 @@ function IncidentHistory({ status }: { status: AdminServiceStatusDto }) {
         ) : (
           <ul className="divide-y text-sm">
             {incidents.map((i) => (
-              <IncidentRow key={i.id} incident={i} current={status.status} />
+              <IncidentRow
+                key={i.id}
+                incident={i}
+                current={status.status}
+                onCorrect={canEdit ? () => setCorrecting(i) : null}
+              />
             ))}
           </ul>
         )}
@@ -357,6 +410,9 @@ function IncidentHistory({ status }: { status: AdminServiceStatusDto }) {
           </div>
         )}
       </CardContent>
+      {correcting && (
+        <CorrectIncidentDialog incident={correcting} onClose={() => setCorrecting(null)} />
+      )}
     </Card>
   );
 }
@@ -364,9 +420,11 @@ function IncidentHistory({ status }: { status: AdminServiceStatusDto }) {
 function IncidentRow({
   incident: i,
   current,
+  onCorrect,
 }: {
   incident: ServiceIncidentDto;
   current: ServiceStatusValue;
+  onCorrect: (() => void) | null;
 }) {
   const open = !i.resolvedAt;
   return (
@@ -387,7 +445,24 @@ function IncidentRow({
           {i.createdByName ? ` · ${i.createdByName}` : ''}
         </span>
       </div>
-      {i.message && <p className="whitespace-pre-wrap">{i.message}</p>}
+      <ServiceTimeline updates={i.updates} />
+      {(i.openedEmailCount !== null || i.resolvedEmailCount !== null) && (
+        <p className="text-xs text-muted-foreground">
+          Correo a los propietarios:
+          {i.openedEmailCount !== null ? ` al abrirla (${i.openedEmailCount})` : ''}
+          {i.openedEmailCount !== null && i.resolvedEmailCount !== null ? ' y' : ''}
+          {i.resolvedEmailCount !== null ? ` al resolverla (${i.resolvedEmailCount})` : ''}.
+        </p>
+      )}
+      {onCorrect && (
+        <button
+          type="button"
+          className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+          onClick={onCorrect}
+        >
+          Corregir las horas
+        </button>
+      )}
     </li>
   );
 }
