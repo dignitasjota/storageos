@@ -87,7 +87,7 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
 # luego database (genera Prisma client + dist), finalmente la API.
 # La compilación de TypeScript pasa de 2,5 GB de memoria; sin subir el límite de Node
 # el build aborta («exit code: 134») en el VPS.
-ENV NODE_OPTIONS=--max-old-space-size=4096
+ENV NODE_OPTIONS=--max-old-space-size=6144
 RUN pnpm --filter @storageos/shared build \
  && pnpm --filter @storageos/database build \
  && pnpm --filter api build
