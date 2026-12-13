@@ -12,7 +12,7 @@ import {
   StreamableHTTPError,
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
-import { type FetchLike, stripRedirectUriOnCodeExchange } from './mcp-fetch';
+import { type FetchLike, codeExchangeWithRedirectUriFallback } from './mcp-fetch';
 import {
   SistrixDataError,
   SistrixInvalidClientError,
@@ -234,8 +234,8 @@ export class SdkSistrixMcpGateway extends SistrixMcpGateway {
       codeVerifier,
       redirectUri: client.redirectUri,
       ...(server.resource ? { resource: new URL(server.resource) } : {}),
-      // SISTRIX no acepta `redirect_uri` en el canje (ver `mcp-fetch.ts`).
-      fetchFn: stripRedirectUriOnCodeExchange(this.fetchFn),
+      // `redirect_uri` como en la autorización; sin él si SISTRIX lo rechaza (ver `mcp-fetch.ts`).
+      fetchFn: codeExchangeWithRedirectUriFallback(this.fetchFn),
     });
     return toTokenSet(tokens);
   }
