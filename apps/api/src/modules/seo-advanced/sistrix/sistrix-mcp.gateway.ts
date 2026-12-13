@@ -112,8 +112,23 @@ const toTokenSet = (t: OAuthTokens, previousRefresh: string | null = null): McpT
   scope: t.scope ?? null,
 });
 
-const metadataOf = (server: McpOAuthServer): { metadata?: AuthorizationServerMetadata } =>
-  server.metadata ? { metadata: server.metadata as unknown as AuthorizationServerMetadata } : {};
+/**
+ * SISTRIX anuncia `client_secret_post` y `client_secret_basic`, pero la
+ * aplicación se registra con `client_secret_post` y el servidor exige el
+ * `client_id` en el cuerpo del canje y de la renovación. El SDK, si ve las dos
+ * en los metadatos, elige `client_secret_basic` (credenciales solo en la
+ * cabecera) y SISTRIX contesta «missing client_id». Se le deja solo la que se
+ * registró.
+ */
+export const metadataOf = (server: McpOAuthServer): { metadata?: AuthorizationServerMetadata } =>
+  server.metadata
+    ? {
+        metadata: {
+          ...server.metadata,
+          token_endpoint_auth_methods_supported: ['client_secret_post'],
+        } as unknown as AuthorizationServerMetadata,
+      }
+    : {};
 
 const clientInformation = (c: McpClientInfo): OAuthClientInformationMixed => ({
   client_id: c.clientId,
