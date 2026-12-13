@@ -3,6 +3,8 @@ import { DEMO_TENANT_TAG } from '@storageos/shared';
 import request from 'supertest';
 
 import { SystemWatchService } from '../src/modules/admin/system-watch.service';
+import { QUEUE_BILLING } from '../src/modules/queues/queue-names';
+import { WORKERS_HEARTBEAT_KEY } from '../src/modules/queues/workers-heartbeat.cron';
 
 import { registerVerifiedUser, type VerifiedUser } from './helpers/auth-flow';
 import { waitForEmail } from './helpers/mailpit';
@@ -294,7 +296,11 @@ describe('Estado del servicio: mejoras (e2e)', () => {
       await db.securityAlertState.deleteMany({ where: { kind: 'system' } });
       await db.platformAlertSettings.updateMany({ data: { alertEmail: adminEmail } });
     });
-    // En las pruebas no hay worker latiendo o hay algo que avisar.
+    // Sin señal del worker (otra suite, o el arranque de esta app, la deja en Redis).
+    const client = await app.get<{ client: Promise<{ del(k: string): Promise<number> }> }>(
+      getQueueToken(QUEUE_BILLING),
+    ).client;
+    await client.del(WORKERS_HEARTBEAT_KEY);
     const { problems } = await app.get(SystemWatchService).check();
     expect(problems.length).toBeGreaterThan(0);
     const mail = await waitForEmail(adminEmail, { subjectIncludes: 'revisar el sistema' });
