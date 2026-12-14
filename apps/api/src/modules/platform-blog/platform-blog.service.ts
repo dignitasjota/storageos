@@ -16,6 +16,7 @@ import {
   blogReadingMinutes,
   normalizeBlogCategories,
   parsePlatformBlogSettings,
+  blogSlugify,
 } from '@storageos/shared';
 
 import { insensitiveEquals } from '../../common/insensitive-match';
@@ -49,16 +50,8 @@ import type {
   UpdatePlatformBlogPostInput,
 } from '@storageos/shared';
 
-/** Slug URL-safe a partir de un texto (sin acentos, minúsculas, guiones). */
-function slugify(s: string): string {
-  return s
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 100);
-}
+/** Dirección de una entrada (común con el importador: `blogSlugify`). */
+const slugify = blogSlugify;
 
 /** No se publica (ni se programa) algo que dejaría la página rota. */
 function assertPublishable(input: BlogPublishCheckInput): void {
