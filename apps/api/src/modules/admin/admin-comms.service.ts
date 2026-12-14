@@ -204,8 +204,8 @@ export class AdminCommsService {
         ...(replyToken ? { replyToken } : {}),
         subject: input.subject,
         priority: 'normal',
-        category: 'trasteros',
         status: 'waiting_user',
+        waitingSince: new Date(),
         openedByAdmin: true,
         messages: {
           create: { authorAdminId: superAdminId, body: input.body, isInternal: false },

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  UpdateServiceStatusSchema,
+  fillCannedText,
   medianHours,
   supportCategoryLabel,
   supportResponseTimeText,
-  UpdateServiceStatusSchema,
 } from './support';
 
 describe('soporte del tenant', () => {
@@ -38,5 +39,20 @@ describe('soporte del tenant', () => {
     expect(
       UpdateServiceStatusSchema.safeParse({ status: 'degraded', message: 'Va lento' }).success,
     ).toBe(true);
+  });
+});
+
+describe('fillCannedText', () => {
+  it('pone el nombre de pila y la empresa', () => {
+    expect(
+      fillCannedText('Hola, {nombre}: {empresa}', { empresa: 'Sol', nombre: 'Ana Ruiz' }),
+    ).toBe('Hola, Ana: Sol');
+  });
+
+  it('sin nombre no deja la coma suelta', () => {
+    expect(fillCannedText('Hola, {nombre}:', { empresa: 'Sol', nombre: null })).toBe('Hola:');
+    expect(fillCannedText('{nombre}, gracias', { empresa: 'Sol', nombre: '' })).toBe(
+      ' gracias'.trimStart(),
+    );
   });
 });

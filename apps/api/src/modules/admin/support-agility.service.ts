@@ -141,6 +141,8 @@ export class SupportAgilityService {
           firstResponseAt: null,
           openedByAdmin: false,
           status: { notIn: ['resolved', 'closed'] },
+          // Los de negocios de baja no esperan a nadie (igual que el menú y «Hoy»).
+          tenant: { deletedAt: null, status: { not: 'cancelled' } },
         },
         select: { createdAt: true },
         orderBy: { createdAt: 'asc' },

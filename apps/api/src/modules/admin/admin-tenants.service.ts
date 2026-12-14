@@ -160,6 +160,7 @@ const ANONYMIZE_FILE_PREFIXES = [
   'collections',
   'incidents',
   'support',
+  'platform-messages',
   'tasks',
   'reminders',
   'expenses',
@@ -2935,9 +2936,31 @@ export class AdminTenantsService {
         where: { tenantId },
         data: { ipAddress: null },
       });
+      // Los tickets y sus mensajes pueden llevar datos de sus inquilinos.
       await tx.supportTicket.updateMany({
         where: { tenantId },
-        data: { userAgent: null, pageUrl: null, ratingComment: null },
+        data: {
+          subject: ANON,
+          userAgent: null,
+          pageUrl: null,
+          ratingComment: null,
+          aiAnswer: null,
+          replyToken: null,
+        },
+      });
+      await tx.supportTicketMessage.updateMany({
+        where: { ticket: { tenantId } },
+        data: {
+          body: ANON,
+          attachmentKey: null,
+          attachmentMime: null,
+          attachmentName: null,
+          extraAttachments: [],
+        },
+      });
+      await tx.tenantPlatformMessage.updateMany({
+        where: { tenantId },
+        data: { subject: ANON, body: ANON, attachments: [] },
       });
       // Enlaces de un solo uso que ya no se van a usar.
       await tx.passwordResetToken.deleteMany({ where: { tenantId } });

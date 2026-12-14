@@ -21,6 +21,7 @@ import { Job, Queue } from 'bullmq';
 
 import { TtlCache } from '../../common/cache/ttl-cache';
 import { todayInTimezone } from '../../common/format';
+import { ticketActivity, waitingSinceOf } from '../../common/support-waiting';
 import { withTimeout } from '../../common/with-timeout';
 import { BillingSaasService } from '../billing-saas/billing-saas.service';
 import { PlatformDunningService } from '../billing-saas/platform-dunning.service';
@@ -841,19 +842,17 @@ export class AdminTodayService {
         tenant: { select: { name: true } },
         assignedAdminId: true,
         assignedAdmin: { select: { fullName: true } },
-        // Lo que espera el admin cuenta desde el último mensaje del tenant
-        // (`updatedAt` cambia también con un cambio de prioridad o una nota).
-        messages: {
-          where: { authorUserId: { not: null } },
-          orderBy: { createdAt: 'desc' },
-          take: 1,
-          select: { createdAt: true },
-        },
       },
     });
+    // Lo que espera el admin cuenta desde el primer mensaje del negocio sin
+    // contestar, igual que en la bandeja de Soporte.
+    const activity = await ticketActivity(
+      this.admin,
+      rows.map((r) => r.id),
+    );
     return rows
       .map((r) => {
-        const since = r.messages[0]?.createdAt ?? r.createdAt;
+        const since = waitingSinceOf(r.createdAt, activity.get(r.id));
         const targetHours = targets[r.priority] ?? DEFAULT_SUPPORT_RESPONSE_HOURS[r.priority];
         const dueAt = new Date(since.getTime() + targetHours * 3_600_000);
         return {
@@ -866,7 +865,10 @@ export class AdminTodayService {
             subject: r.subject,
             priority: r.priority,
             waitingDays: Math.floor((now.getTime() - since.getTime()) / MS_PER_DAY),
-            lastTenantMessageAt: since.toISOString(),
+            // El último, para saber si ha vuelto a escribir (avisos apartados).
+            lastTenantMessageAt: (
+              activity.get(r.id)?.lastTenantMessage ?? r.createdAt
+            ).toISOString(),
             assignedAdminId: r.assignedAdminId,
             assignedAdminName: r.assignedAdmin?.fullName ?? null,
             responseTargetHours: Math.round(targetHours * 10) / 10,

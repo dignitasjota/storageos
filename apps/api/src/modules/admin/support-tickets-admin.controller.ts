@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   Req,
@@ -26,6 +27,7 @@ import {
   SupportTicketStatusEnum,
   type SupportTicketStatusValue,
   TransitionTicketSchema,
+  UpdateAdminTicketSchema,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
@@ -35,7 +37,7 @@ import { realtimeChannels, RealtimeService } from '../realtime/realtime.service'
 import { AdminAudit } from './admin-audit.decorator';
 import { AdminGuard } from './admin.guard';
 import { type AuthenticatedSuperAdmin, CurrentSuperAdmin } from './current-super-admin.decorator';
-import { SupportTicketsService } from './support-tickets.service';
+import { ADMIN_TICKETS_CURSOR, SupportTicketsService } from './support-tickets.service';
 
 import type { Request, Response } from 'express';
 
@@ -45,6 +47,7 @@ class AddTicketMessageDto extends createZodDto(AddTicketMessageSchema) {}
 class AttachmentUploadDto extends createZodDto(MessageAttachmentUploadSchema) {}
 class TransitionTicketDto extends createZodDto(TransitionTicketSchema) {}
 class AssignTicketDto extends createZodDto(AssignTicketSchema) {}
+class UpdateTicketDto extends createZodDto(UpdateAdminTicketSchema) {}
 
 interface ReqMetaInfo {
   ipAddress: string | null;
@@ -95,8 +98,12 @@ export class SupportTicketsAdminController {
       priority && SupportTicketPriorityEnum.safeParse(priority).success
         ? (priority as SupportTicketPriorityValue)
         : undefined;
-    for (const id of [tenantId, cursor]) {
+    // `assignedAdminId=none` son los que no tiene nadie.
+    for (const id of [tenantId, assignedAdminId === 'none' ? undefined : assignedAdminId]) {
       if (id && !UUID_RE.test(id)) throw new BadRequestException({ code: 'invalid_id' });
+    }
+    if (cursor && !ADMIN_TICKETS_CURSOR.test(cursor)) {
+      throw new BadRequestException({ code: 'invalid_cursor' });
     }
     const parsedLimit = limit ? Number.parseInt(limit, 10) : undefined;
     return this.tickets.listForAdmin(
@@ -105,7 +112,9 @@ export class SupportTicketsAdminController {
         ...(parsedStatus ? { status: parsedStatus } : {}),
         ...(parsedPriority ? { priority: parsedPriority } : {}),
         ...(tenantId ? { tenantId } : {}),
-        ...(assignedAdminId !== undefined ? { assignedAdminId } : {}),
+        ...(assignedAdminId
+          ? { assignedAdminId: assignedAdminId === 'none' ? null : assignedAdminId }
+          : {}),
       },
       {
         ...(cursor ? { cursor } : {}),
@@ -123,6 +132,22 @@ export class SupportTicketsAdminController {
   @Get(':id')
   async detail(@Param('id', new ParseUUIDPipe()) id: string): Promise<SupportTicketDto> {
     return this.tickets.detailForAdmin(id);
+  }
+
+  @AdminAudit('admin.support.ticket_updated', 'support_ticket', { values: true })
+  @Patch(':id')
+  update(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: UpdateTicketDto,
+    @Req() req: Request,
+  ): Promise<SupportTicketDto> {
+    return this.tickets.updateAsAdmin({
+      superAdminId: admin.sub,
+      ticketId: id,
+      input,
+      meta: extractMeta(req),
+    });
   }
 
   /** URL firmada para adjuntar una imagen o PDF a la respuesta. */

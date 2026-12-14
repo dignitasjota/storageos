@@ -80,6 +80,7 @@ import type {
   TenantDataExportDto,
   AdminSupportStatsDto,
   SupportCannedResponseDto,
+  UpdateAdminTicketInput,
   UpsertSupportCannedResponseInput,
   AdminProductUpdateDto,
   UpsertProductUpdateInput,
@@ -1345,6 +1346,22 @@ export function useAdminAuditTenants(args: { search: string; id?: string | null 
       adminApiFetch<SuperAdminAuditTenantOptionDto[]>(`/admin/audit-logs/tenants?${qs}`),
     enabled: !!args.id || args.search.trim().length >= 2,
     staleTime: 30_000,
+  });
+}
+
+export function useUpdateAdminTicket() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: string; input: UpdateAdminTicketInput }) =>
+      adminApiFetch<SupportTicketDto>(`/admin/support/tickets/${args.id}`, {
+        method: 'PATCH',
+        json: args.input,
+      }),
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: ['admin', 'support', 'tickets', vars.id] });
+      qc.invalidateQueries({ queryKey: ['admin', 'support', 'tickets'] });
+      qc.invalidateQueries({ queryKey: ['admin', 'today'] });
+    },
   });
 }
 

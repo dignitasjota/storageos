@@ -972,9 +972,17 @@ export interface SupportTicketDto {
   watchers?: SupportTicketWatcherDto[];
   /** Hasta cuándo el negocio puede reabrirlo (solo en cerrados; null si ya no). */
   reopenableUntil?: string | null;
+  /** Lo abrió el super admin al escribir al negocio. Solo en el panel admin. */
+  openedByAdmin?: boolean;
+  /** El negocio ha contestado alguna vez. Solo en el panel admin. */
+  tenantReplied?: boolean;
+  /** Desde cuándo espera respuesta el negocio (abiertos y en curso). Solo en el panel admin. */
+  waitingSince?: string | null;
+  /** El negocio está dado de baja: nadie recibirá la respuesta. Solo en el panel admin. */
+  tenantGone?: boolean;
 }
 
-export type SupportTicketClosedReason = 'tenant' | 'admin' | 'inactivity';
+export type SupportTicketClosedReason = 'tenant' | 'admin' | 'inactivity' | 'resolved';
 
 export interface SupportTicketMessageDto {
   id: string;

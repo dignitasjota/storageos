@@ -30,6 +30,8 @@ export class SupportAutoCloseCron {
       if (!(await claimDailyCronRun(this.admin, 'support.admin-messages-autoclose'))) return;
       const closed = await this.run();
       if (closed > 0) this.logger.log(`[support] mensajes del admin cerrados: ${closed}`);
+      const resolved = await this.tickets.closeResolved();
+      if (resolved > 0) this.logger.log(`[support] resueltos cerrados: ${resolved}`);
       const waiting = await this.tickets.remindWaiting();
       if (waiting.reminded + waiting.closed > 0) {
         this.logger.log(

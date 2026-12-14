@@ -1,12 +1,16 @@
 'use client';
 
 import {
+  fillCannedText,
+  SUPPORT_TICKET_CATEGORIES,
+  SUPPORT_TICKET_TRANSITIONS,
   type AddTicketMessageInput,
+  type SupportTicketCategory,
+  type SupportTicketClosedReason,
   type SupportTicketDto,
   type SupportTicketMessageDto,
   type SupportTicketPriorityValue,
   type SupportTicketStatusValue,
-  SupportTicketStatusEnum,
   supportCategoryLabel,
 } from '@storageos/shared';
 import { Loader2 } from 'lucide-react';
@@ -16,7 +20,9 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 
+import { AdminError } from '@/components/admin/admin-error';
 import { ResponseTime } from '@/components/admin/support-ticket-list';
+import { useConfirm } from '@/components/confirm-provider';
 import {
   AttachmentPicker,
   AttachmentList,
@@ -47,10 +53,12 @@ import { useAdminAuthStore } from '@/lib/admin/auth-store';
 import {
   presignAdminTicketAttachment,
   useAddAdminTicketMessage,
+  useAdminSuperAdmins,
   useAdminSupportTicket,
   useSupportCannedResponses,
   useAssignTicket,
   useTransitionTicket,
+  useUpdateAdminTicket,
 } from '@/lib/admin/hooks';
 import { ApiError } from '@/lib/auth/api';
 
@@ -69,14 +77,24 @@ const PRIORITY_LABELS: Record<SupportTicketPriorityValue, string> = {
   urgent: 'Urgente',
 };
 
+const CLOSED_REASON_LABELS: Record<SupportTicketClosedReason, string> = {
+  tenant: 'lo cerró el negocio',
+  admin: 'lo cerró el soporte',
+  inactivity: 'cerrado sin respuesta del negocio',
+  resolved: 'cerrado solo tras resolverlo',
+};
+
 export default function AdminSupportTicketPage() {
   const params = useParams<{ id: string }>();
   const id = params.id;
   const ticket = useAdminSupportTicket(id);
   const admin = useAdminAuthStore((s) => s.superAdmin);
+  const admins = useAdminSuperAdmins();
+  const confirm = useConfirm();
 
   const transition = useTransitionTicket();
   const assign = useAssignTicket();
+  const update = useUpdateAdminTicket();
 
   if (ticket.isLoading) {
     return (
@@ -87,44 +105,65 @@ export default function AdminSupportTicketPage() {
   }
 
   if (!ticket.data) {
+    const missing = ticket.error instanceof ApiError && ticket.error.statusCode === 404;
     return (
-      <div className="px-4 py-4 sm:px-6 sm:py-6 text-sm text-muted-foreground">
-        No hemos podido cargar el ticket.
+      <div className="space-y-3 px-4 py-4 sm:px-6 sm:py-6">
+        <Link href="/admin/support" className="text-xs text-muted-foreground hover:underline">
+          ← Volver a soporte
+        </Link>
+        {missing ? (
+          <p className="text-sm text-muted-foreground">Este ticket no existe.</p>
+        ) : (
+          <AdminError
+            message="No se pudo cargar el ticket."
+            onRetry={() => void ticket.refetch()}
+          />
+        )}
       </div>
     );
   }
 
   const t = ticket.data;
+  const lastUserName = [...(t.messages ?? [])]
+    .reverse()
+    .find((m) => m.authorUserName)?.authorUserName;
+  const assignable = (admins.data ?? []).filter((a) => a.isActive && a.role !== 'sales');
+
+  async function run(action: () => Promise<unknown>, ok: string) {
+    try {
+      await action();
+      toast.success(ok);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo cambiar.');
+    }
+  }
 
   async function onTransition(status: SupportTicketStatusValue) {
-    if (!t) return;
-    try {
-      await transition.mutateAsync({ id: t.id, input: { status } });
-      toast.success(`Ticket movido a ${STATUS_LABELS[status]}.`);
-    } catch (err) {
-      if (err instanceof ApiError) toast.error(err.body.message);
+    if (status === t.status) return;
+    if (status === 'resolved' || status === 'closed') {
+      const ok = await confirm({
+        title: `¿Marcar el ticket como ${STATUS_LABELS[status].toLowerCase()}?`,
+        description: 'Se avisa al negocio por correo y en su panel.',
+        confirmLabel: STATUS_LABELS[status] === 'Resuelto' ? 'Resolver' : 'Cerrar',
+      });
+      if (!ok) return;
     }
+    await run(
+      () => transition.mutateAsync({ id: t.id, input: { status } }),
+      `Ticket movido a ${STATUS_LABELS[status]}.`,
+    );
   }
 
-  async function onAssignSelf() {
-    if (!admin || !t) return;
-    try {
-      await assign.mutateAsync({ id: t.id, input: { superAdminId: admin.id } });
-      toast.success('Ticket asignado a ti.');
-    } catch (err) {
-      if (err instanceof ApiError) toast.error(err.body.message);
-    }
-  }
+  const assignTo = (superAdminId: string | null) =>
+    run(
+      () => assign.mutateAsync({ id: t.id, input: { superAdminId } }),
+      superAdminId ? 'Ticket asignado.' : 'Asignación retirada.',
+    );
 
-  async function onUnassign() {
-    if (!t) return;
-    try {
-      await assign.mutateAsync({ id: t.id, input: { superAdminId: null } });
-      toast.success('Asignación retirada.');
-    } catch (err) {
-      if (err instanceof ApiError) toast.error(err.body.message);
-    }
-  }
+  const statusOptions = [t.status, ...SUPPORT_TICKET_TRANSITIONS[t.status]];
+  const category = t.category ?? 'none';
+  const legacyCategory =
+    t.category && !(SUPPORT_TICKET_CATEGORIES as readonly string[]).includes(t.category);
 
   return (
     <div className="space-y-4 px-4 py-4 sm:px-6 sm:py-6">
@@ -137,8 +176,12 @@ export default function AdminSupportTicketPage() {
           <Link href={`/admin/tenants/${t.tenantId}`} className="hover:underline">
             {t.tenantName}
           </Link>{' '}
-          · {t.tenantSlug} · {new Date(t.createdAt).toLocaleString('es-ES')} ·{' '}
-          <ResponseTime ticket={t} />
+          · {t.tenantSlug} ·{' '}
+          {t.openedByAdmin ? 'lo abrió el soporte' : `abierto por ${t.createdByName ?? 'alguien'}`}{' '}
+          el {new Date(t.createdAt).toLocaleString('es-ES')} · <ResponseTime ticket={t} />
+          {t.status === 'closed' && t.closedReason
+            ? ` · ${CLOSED_REASON_LABELS[t.closedReason]}`
+            : ''}
           {t.rating ? ` · Valoración: ${t.rating} de 5` : ''}
         </p>
         {t.ratingComment && (
@@ -146,39 +189,76 @@ export default function AdminSupportTicketPage() {
         )}
       </div>
 
+      {t.tenantGone && (
+        <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
+          El negocio está de baja: no recibirá la respuesta.
+        </p>
+      )}
+
       <div className="flex flex-wrap items-center gap-3 rounded-md border bg-card px-3 py-2">
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">Estado:</span>
-          <Select
-            value={t.status}
-            onValueChange={(v) => onTransition(v as SupportTicketStatusValue)}
-          >
-            <SelectTrigger className="h-8 w-[180px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {SupportTicketStatusEnum.options.map((s) => (
-                <SelectItem key={s} value={s}>
-                  {STATUS_LABELS[s]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <Badge variant="outline">Prioridad: {PRIORITY_LABELS[t.priority] ?? t.priority}</Badge>
-        {t.category && <Badge variant="secondary">{supportCategoryLabel(t.category)}</Badge>}
-
-        <div className="ml-auto flex items-center gap-2 text-xs">
-          {t.assignedAdminName ? (
-            <>
-              <span className="text-muted-foreground">Asignado a {t.assignedAdminName}</span>
-              <Button size="sm" variant="ghost" onClick={onUnassign}>
-                Quitar
-              </Button>
-            </>
-          ) : (
-            <Button size="sm" variant="outline" onClick={onAssignSelf}>
+        <LabeledSelect
+          label="Estado"
+          value={t.status}
+          onChange={(v) => void onTransition(v as SupportTicketStatusValue)}
+          options={statusOptions.map((s) => ({ value: s, label: STATUS_LABELS[s] }))}
+        />
+        <LabeledSelect
+          label="Prioridad"
+          value={t.priority}
+          onChange={(v) =>
+            void run(
+              () =>
+                update.mutateAsync({
+                  id: t.id,
+                  input: { priority: v as SupportTicketPriorityValue },
+                }),
+              'Prioridad cambiada.',
+            )
+          }
+          options={(Object.keys(PRIORITY_LABELS) as SupportTicketPriorityValue[]).map((p) => ({
+            value: p,
+            label: PRIORITY_LABELS[p],
+          }))}
+        />
+        <LabeledSelect
+          label="Tema"
+          value={category}
+          onChange={(v) =>
+            void run(
+              () =>
+                update.mutateAsync({
+                  id: t.id,
+                  input: { category: v === 'none' ? null : (v as SupportTicketCategory) },
+                }),
+              'Tema cambiado.',
+            )
+          }
+          options={[
+            { value: 'none', label: 'Sin tema' },
+            ...(legacyCategory
+              ? [{ value: t.category!, label: supportCategoryLabel(t.category) ?? t.category! }]
+              : []),
+            ...SUPPORT_TICKET_CATEGORIES.map((c) => ({
+              value: c,
+              label: supportCategoryLabel(c) ?? c,
+            })),
+          ]}
+        />
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <LabeledSelect
+            label="Lo lleva"
+            value={t.assignedAdminId ?? 'none'}
+            onChange={(v) => void assignTo(v === 'none' ? null : v)}
+            options={[
+              { value: 'none', label: 'Nadie' },
+              ...assignable.map((a) => ({ value: a.id, label: a.fullName })),
+              ...(t.assignedAdminId && !assignable.some((a) => a.id === t.assignedAdminId)
+                ? [{ value: t.assignedAdminId, label: t.assignedAdminName ?? 'Otra cuenta' }]
+                : []),
+            ]}
+          />
+          {admin && t.assignedAdminId !== admin.id && (
+            <Button size="sm" variant="outline" onClick={() => void assignTo(admin.id)}>
               Asignármelo
             </Button>
           )}
@@ -209,9 +289,39 @@ export default function AdminSupportTicketPage() {
       <ReplyForm
         ticketId={t.id}
         tenantName={t.tenantName}
-        contactName={t.createdByName}
+        contactName={t.createdByName ?? lastUserName ?? null}
         closed={t.status === 'closed'}
       />
+    </div>
+  );
+}
+
+function LabeledSelect({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="text-xs text-muted-foreground">{label}:</span>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger className="h-8 w-auto min-w-[130px] gap-1 text-xs" aria-label={label}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((o) => (
+            <SelectItem key={o.value} value={o.value}>
+              {o.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </div>
   );
 }
@@ -264,7 +374,10 @@ function TicketContext({ ticket }: { ticket: SupportTicketDto }) {
 
 function MessageBubble({ message }: { message: SupportTicketMessageDto }) {
   const isAdmin = message.authorAdminId !== null;
-  const authorName = message.authorAdminName ?? message.authorUserName ?? 'Sistema';
+  const authorName =
+    message.authorAdminName ??
+    message.authorUserName ??
+    (message.isInternal ? 'Aviso automático' : 'Usuario eliminado');
 
   return (
     <div
@@ -278,7 +391,7 @@ function MessageBubble({ message }: { message: SupportTicketMessageDto }) {
     >
       <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
         <span className="font-medium text-foreground">
-          {authorName} {isAdmin ? '(staff)' : ''}
+          {authorName} {isAdmin ? '(soporte)' : ''}
         </span>
         <span>
           {new Date(message.createdAt).toLocaleString('es-ES')}
@@ -356,9 +469,10 @@ function ReplyForm({
                 onValueChange={(id) => {
                   const r = canned.data?.find((c) => c.id === id);
                   if (!r) return;
-                  const text = r.body
-                    .replaceAll('{empresa}', tenantName)
-                    .replaceAll('{nombre}', contactName?.split(' ')[0] ?? '');
+                  const text = fillCannedText(r.body, {
+                    empresa: tenantName,
+                    nombre: contactName,
+                  });
                   const current = form.getValues('body');
                   form.setValue('body', current ? `${current}\n\n${text}` : text, {
                     shouldValidate: true,
@@ -438,6 +552,3 @@ function ReplyForm({
     </Card>
   );
 }
-
-// Mantener tipos referenciados aunque no se usen como valor en runtime.
-export type { SupportTicketDto };

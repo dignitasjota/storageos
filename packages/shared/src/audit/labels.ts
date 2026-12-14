@@ -123,6 +123,8 @@ const EXACT: Record<string, string> = {
   'marketing.summary_sent': 'Resumen de marketing enviado',
   'support_ticket.created': 'Ticket de soporte · abierto',
   'support_ticket.admin_replied': 'Ticket de soporte · respuesta de TrasterOS',
+  'support_ticket.priority_changed': 'Ticket de soporte · prioridad cambiada',
+  'support_ticket.category_changed': 'Ticket de soporte · tema cambiado',
   'settings.redsys_changed': 'Ajustes de Redsys cambiados',
   'settings.gocardless_changed': 'Ajustes de GoCardless cambiados',
   'settings.sepa_creditor_changed': 'Acreedor de las remesas SEPA cambiado',

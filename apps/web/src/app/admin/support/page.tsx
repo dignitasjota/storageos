@@ -3,7 +3,8 @@
 import { type SupportTicketPriorityValue, type SupportTicketStatusValue } from '@storageos/shared';
 import { MessageSquareText } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
 
 import {
   formatDuration,
@@ -21,19 +22,50 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { useAdminAuthStore } from '@/lib/admin/auth-store';
 import { useAdminSupportStats } from '@/lib/admin/hooks';
 
+/** Filtro por quién lo lleva. */
+type Assignee = 'all' | 'mine' | 'none';
+
 export default function AdminSupportPage() {
-  const [status, setStatus] = useState<SupportTicketStatusValue | undefined>();
-  const [priority, setPriority] = useState<SupportTicketPriorityValue | undefined>();
-  const [search, setSearch] = useState('');
-  const [debounced, setDebounced] = useState('');
+  // Los filtros van en la URL (no se pierden al volver de un ticket).
+  return (
+    <Suspense fallback={null}>
+      <SupportInbox />
+    </Suspense>
+  );
+}
+
+function SupportInbox() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const adminId = useAdminAuthStore((s) => s.superAdmin?.id);
+  const status = (params.get('estado') ?? undefined) as SupportTicketStatusValue | undefined;
+  const priority = (params.get('prioridad') ?? undefined) as SupportTicketPriorityValue | undefined;
+  const assignee = (params.get('de') ?? 'all') as Assignee;
+  const q = params.get('q') ?? '';
+  const [search, setSearch] = useState(q);
+
+  function setParam(key: string, value: string | undefined) {
+    const next = new URLSearchParams(params.toString());
+    if (value) next.set(key, value);
+    else next.delete(key);
+    const qs = next.toString();
+    router.replace(`${pathname}${qs ? `?${qs}` : ''}`, { scroll: false });
+  }
 
   // La búsqueda va al servidor (la lista está paginada): debounce de 300 ms.
   useEffect(() => {
-    const t = setTimeout(() => setDebounced(search.trim()), 300);
+    const t = setTimeout(() => {
+      if (search.trim() !== q) setParam('q', search.trim() || undefined);
+    }, 300);
     return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search]);
+
+  const assignedAdminId = assignee === 'mine' ? adminId : assignee === 'none' ? 'none' : undefined;
 
   return (
     <div className="space-y-4 px-4 py-4 sm:px-6 sm:py-6">
@@ -41,7 +73,7 @@ export default function AdminSupportPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Soporte</h1>
           <p className="text-sm text-muted-foreground">
-            Tickets de todos los tenants. Asígnatelos o transiciónalos según corresponda.
+            Tickets de todos los tenants. Primero los que toca contestar, por fecha límite.
           </p>
         </div>
         <Button asChild variant="outline" size="sm">
@@ -59,15 +91,14 @@ export default function AdminSupportPage() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Buscar por asunto o tenant..."
+          aria-label="Buscar tickets"
           className="max-w-sm"
         />
         <Select
           value={status ?? 'all'}
-          onValueChange={(v) =>
-            setStatus(v === 'all' ? undefined : (v as SupportTicketStatusValue))
-          }
+          onValueChange={(v) => setParam('estado', v === 'all' ? undefined : v)}
         >
-          <SelectTrigger className="w-[200px]">
+          <SelectTrigger className="w-[200px]" aria-label="Estado">
             <SelectValue placeholder="Estado" />
           </SelectTrigger>
           <SelectContent>
@@ -81,11 +112,9 @@ export default function AdminSupportPage() {
         </Select>
         <Select
           value={priority ?? 'all'}
-          onValueChange={(v) =>
-            setPriority(v === 'all' ? undefined : (v as SupportTicketPriorityValue))
-          }
+          onValueChange={(v) => setParam('prioridad', v === 'all' ? undefined : v)}
         >
-          <SelectTrigger className="w-[160px]">
+          <SelectTrigger className="w-[160px]" aria-label="Prioridad">
             <SelectValue placeholder="Prioridad" />
           </SelectTrigger>
           <SelectContent>
@@ -97,13 +126,24 @@ export default function AdminSupportPage() {
             ))}
           </SelectContent>
         </Select>
+        <Select value={assignee} onValueChange={(v) => setParam('de', v === 'all' ? undefined : v)}>
+          <SelectTrigger className="w-[180px]" aria-label="Asignado">
+            <SelectValue placeholder="Asignado" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">De cualquiera</SelectItem>
+            <SelectItem value="mine">Míos</SelectItem>
+            <SelectItem value="none">Sin asignar</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
 
       <SupportTicketList
         filters={{
           ...(status ? { status } : {}),
           ...(priority ? { priority } : {}),
-          ...(debounced ? { search: debounced } : {}),
+          ...(assignedAdminId ? { assignedAdminId } : {}),
+          ...(q ? { search: q } : {}),
         }}
       />
     </div>

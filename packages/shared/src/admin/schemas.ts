@@ -1734,8 +1734,16 @@ export const SendTestEmailSchema = z.object({
 export type SendTestEmailInput = z.infer<typeof SendTestEmailSchema>;
 
 export const UpsertSupportCannedResponseSchema = z.object({
-  title: z.string().trim().min(2).max(100),
-  body: z.string().trim().min(2).max(5000),
+  title: z
+    .string()
+    .trim()
+    .min(2, 'Pon un título de al menos 2 caracteres')
+    .max(100, 'El título no puede pasar de 100 caracteres'),
+  body: z
+    .string()
+    .trim()
+    .min(2, 'Escribe el texto de la respuesta')
+    .max(5000, 'La respuesta no puede pasar de 5.000 caracteres'),
 });
 export type UpsertSupportCannedResponseInput = z.infer<typeof UpsertSupportCannedResponseSchema>;
 

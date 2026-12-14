@@ -5285,3 +5285,12 @@ Sin migración. Con terminales que validan sin conexión (Dahua), si al terminar
 - **Sin cambios** para los terminales que validan en la nube (HTTP): sin conexión no abren, así que no hay nada pendiente.
 
 **Tras desplegar**: nada que hacer. Si había accesos atascados de antes, el primer repaso los intentará quitar; los que sigan sin poder quitarse saldrán en la ficha de su trastero.
+
+## 279. Soporte del panel admin: arreglos
+
+Migración `20270528100000_support_admin_fixes` (`support_tickets.waiting_since` y el motivo de cierre `resolved`). Se aplica sola.
+
+- **Correos**: la respuesta del soporte llega entera (antes, 140 caracteres); en los correos directos las respuestas siguientes llegan a quien contestó (o a los propietarios); los correos de cierre no invitan a responder.
+- **Respuestas por correo**: un remitente que no es usuario del negocio, o una respuesta a un ticket cerrado hace demasiado, queda como nota interna con aviso al soporte. Una respuesta a un ticket cerrado reciente lo reabre.
+- **Resueltos**: se cierran solos a los 7 días sin movimiento. **La primera pasada cierra los resueltos antiguos.**
+- **Anonimizar un negocio** vacía ahora los asuntos y mensajes de sus tickets y sus «Mensajes de TrasterOS». No es retroactivo con los ya anonimizados.

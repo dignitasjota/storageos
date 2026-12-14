@@ -127,9 +127,9 @@ describe('Soporte del tenant: revisión (e2e)', () => {
 
     const tickets = app.get(SupportTicketsService);
     const old = (days: number) => new Date(Date.now() - days * 86_400_000);
-    await prisma.$executeRaw`UPDATE support_tickets SET updated_at = ${old(6)} WHERE id = ${waiting}::uuid`;
+    await prisma.$executeRaw`UPDATE support_tickets SET waiting_since = ${old(6)} WHERE id = ${waiting}::uuid`;
     await tickets.remindWaiting();
-    await prisma.$executeRaw`UPDATE support_tickets SET updated_at = ${old(11)} WHERE id = ${waiting}::uuid`;
+    await prisma.$executeRaw`UPDATE support_tickets SET waiting_since = ${old(11)}, waiting_reminded_at = ${old(6)} WHERE id = ${waiting}::uuid`;
     await tickets.remindWaiting();
     const after = await api().get(`/support/tickets/${waiting}`).set(auth).expect(200);
     expect(after.body.status).toBe('closed');
