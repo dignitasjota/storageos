@@ -20,6 +20,7 @@ import type {
   AccessLogCameraDto,
   AccessLogDto,
   AccessSyncDeviceDto,
+  PendingAccessRevocationDto,
   CreateTemporaryAccessInput,
   CustomerAccessSummaryDto,
   TestDeviceConnectionInput,
@@ -225,6 +226,40 @@ export function useAccessSyncStatus(facilityId: string | undefined) {
   return useQuery({
     queryKey: ['access', 'devices', 'sync', flat] as const,
     queryFn: () => apiFetch<AccessSyncDeviceDto[]>(`/access/sync-status${toQuery(flat)}`),
+  });
+}
+
+/** Accesos que no se pudieron quitar de un terminal y bloquean el realquiler. */
+export function usePendingRevocations(unitId: string | undefined, enabled = true) {
+  const flat = { unitId };
+  return useQuery({
+    queryKey: ['access', 'pending-revocations', flat] as const,
+    queryFn: () =>
+      apiFetch<PendingAccessRevocationDto[]>(`/access/pending-revocations${toQuery(flat)}`),
+    enabled: !!unitId && enabled,
+  });
+}
+
+export function useRetryRevocation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (syncId: string) =>
+      apiFetch<{ removed: boolean }>(`/access/pending-revocations/${syncId}/retry`, {
+        method: 'POST',
+      }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['access', 'pending-revocations'] }),
+  });
+}
+
+export function useResolveRevocation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { syncId: string; reason: string }) =>
+      apiFetch<void>(`/access/pending-revocations/${args.syncId}/resolve`, {
+        method: 'POST',
+        json: { reason: args.reason },
+      }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['access', 'pending-revocations'] }),
   });
 }
 

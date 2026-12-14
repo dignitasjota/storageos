@@ -18,6 +18,7 @@ import {
   withLeadChannel,
 } from '../../common/marketing/lead-channel';
 import { BOOKING_HOLD_HOURS } from '../../common/online-booking';
+import { unitsWithPendingAccessRevocation } from '../../common/pending-access-revocation';
 import { tenantSubdomainReady } from '../../common/platform-subdomains';
 import { tenantHasFeature } from '../../common/tenant-features';
 import { bookingReady, tenantReadiness } from '../../common/tenant-readiness';
@@ -290,6 +291,13 @@ export class BookingService {
     const hold = input.holdToken ? await this.findHold(tenantId, input.holdToken) : null;
     const held =
       hold?.facilityId === input.facilityId && hold.unitTypeId === input.unitTypeId ? hold : null;
+    // Un trastero con el acceso de su inquilino anterior aún en un terminal no se ofrece.
+    const blocked = held
+      ? []
+      : await unitsWithPendingAccessRevocation(this.admin, {
+          tenantId,
+          facilityId: input.facilityId,
+        });
     const unit = await this.admin.unit.findFirst({
       where: {
         tenantId,
@@ -297,7 +305,11 @@ export class BookingService {
         unitTypeId: input.unitTypeId,
         ...(held
           ? { id: held.heldUnitId! }
-          : { status: 'available' as const, ...noLiveReservationWhere() }),
+          : {
+              status: 'available' as const,
+              ...noLiveReservationWhere(),
+              ...(blocked.length > 0 ? { id: { notIn: blocked } } : {}),
+            }),
         // Un local o un tipo desactivado no se reserva (la web ya no lo enseña).
         facility: { deletedAt: null, isActive: true },
         unitType: { isActive: true },
@@ -509,13 +521,21 @@ export class BookingService {
             message: 'No quedan trasteros disponibles de ese tipo',
           });
         }
+        // Un trastero con el acceso de su inquilino anterior aún en un terminal no se alquila.
+        const blocked = hold
+          ? []
+          : await unitsWithPendingAccessRevocation(tx, { tenantId, facilityId: input.facilityId });
         const unit = await tx.unit.findFirst({
           where: {
             facilityId: input.facilityId,
             unitTypeId: input.unitTypeId,
             ...(hold
               ? { id: hold.heldUnitId!, status: 'reserved' as const }
-              : { status: 'available' as const, ...noLiveReservationWhere() }),
+              : {
+                  status: 'available' as const,
+                  ...noLiveReservationWhere(),
+                  ...(blocked.length > 0 ? { id: { notIn: blocked } } : {}),
+                }),
           },
           // El más barato disponible (el precio que anuncia la web y el resumen).
           orderBy: [{ basePriceMonthly: 'asc' }, { code: 'asc' }],

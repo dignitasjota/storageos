@@ -254,3 +254,23 @@ export function accessReasonLabel(reason: string | null | undefined): string | n
 export function isStaffAccessLog(reason: string | null | undefined): boolean {
   return reason === 'remote_open_by_staff' || reason === 'remote_close_by_staff';
 }
+
+/**
+ * Acceso que debería haberse quitado de un terminal y sigue en él (el terminal
+ * no respondía al revocarlo). Mientras exista, el trastero no se vuelve a
+ * alquilar: el inquilino anterior podría seguir abriéndolo sin conexión.
+ */
+export interface PendingAccessRevocationDto {
+  /** Fila de sincronización (credencial × terminal). */
+  syncId: string;
+  unitId: string;
+  unitCode: string;
+  deviceId: string;
+  deviceName: string;
+  credentialId: string;
+  holderName: string;
+  /** Último error del terminal al intentar quitarlo. */
+  lastError: string | null;
+  /** Desde cuándo está en el terminal (último envío o intento). */
+  since: string;
+}

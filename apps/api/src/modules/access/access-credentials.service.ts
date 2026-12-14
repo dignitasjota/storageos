@@ -1337,7 +1337,7 @@ export class AccessCredentialsService {
    * Repaso periódico: marca lo caducado o gastado (y lo saca de los terminales)
    * y revoca lo que le quede a quien ya no tiene ningún contrato.
    */
-  async sweep(now = new Date()): Promise<{ expired: number; revoked: number }> {
+  async sweep(now = new Date()): Promise<{ expired: number; revoked: number; retried: number }> {
     const due = await this.admin.accessCredential.findMany({
       where: {
         OR: [
@@ -1378,7 +1378,10 @@ export class AccessCredentialsService {
     let revoked = 0;
     for (const c of gone) revoked += await this.revokeAllForCustomer(c.tenantId, c.id);
     revoked += await this.revokeOrphanCessionCredentials(now);
-    return { expired: due.length, revoked };
+    // Lo que no se pudo quitar de un terminal (sin conexión) se reintenta aquí:
+    // hasta que se quita, el trastero no se vuelve a alquilar.
+    const retried = await this.sync.retryPendingRemovals();
+    return { expired: due.length, revoked, retried };
   }
 
   /**

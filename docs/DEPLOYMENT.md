@@ -5274,3 +5274,14 @@ node dist/scripts/rescue-superadmin.js --email otro@correo.com --remove-owner
 **Qué comprobar**: Sistema y colas con todo en verde, un mantenimiento de prueba de 15 minutos y terminarlo, `/estado` sin sesión, Webhooks → Salud, y la cuenta propietaria.
 
 **Pendiente**: las pantallas no se han probado en un navegador. No se vigila el disco. La página `/estado` vive en el mismo servidor: si cae entero, tampoco carga.
+
+## 276. No se vuelve a alquilar un trastero con el acceso anterior aún en un terminal
+
+Sin migración. Con terminales que validan sin conexión (Dahua), si al terminar un contrato el terminal no responde, el PIN o la tarjeta del inquilino anterior se quedaba en él. Además, esos accesos **no se reintentaban nunca**: el repaso de cada 15 minutos solo volvía a quitar los caducados, no los revocados.
+
+- **Reintento**: `access.sweep` (cada 15 min) vuelve a intentar quitar todo lo que no debería estar en un terminal (revocado, caducado o fuera del alcance de la credencial). Solo terminales activos y lo que llegó de verdad al terminal.
+- **Bloqueo**: mientras en un terminal siga el acceso de quien tuvo el trastero (en su cerradura o en una puerta del local), no se crea ni se firma un contrato de ese trastero ni se traslada a él otro inquilino (409 `unit_access_revocation_pending`). Lo que quede del propio inquilino no bloquea. La reserva online salta esos trasteros y coge otro libre del mismo tamaño.
+- **Panel**: la ficha del trastero lo avisa con «Reintentar» y «Marcar como quitado» (con motivo, queda en el registro de actividad). Si el terminal se ha sustituido o el acceso se borró desde su pantalla, se marca a mano.
+- **Sin cambios** para los terminales que validan en la nube (HTTP): sin conexión no abren, así que no hay nada pendiente.
+
+**Tras desplegar**: nada que hacer. Si había accesos atascados de antes, el primer repaso los intentará quitar; los que sigan sin poder quitarse saldrán en la ficha de su trastero.

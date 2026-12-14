@@ -32,6 +32,18 @@ export class StubSyncProvider extends CredentialSyncProvider {
   /** deviceId → eventos pendientes de reconciliar. */
   private readonly pending = new Map<string, SyncAccessEvent[]>();
   private counter = 0;
+  /** Terminales «sin conexión» (pruebas): cualquier llamada falla. */
+  private readonly offline = new Set<string>();
+
+  /** Pruebas: simula un terminal que no responde. */
+  setOffline(deviceId: string, offline: boolean): void {
+    if (offline) this.offline.add(deviceId);
+    else this.offline.delete(deviceId);
+  }
+
+  private assertOnline(device: SyncDevice): void {
+    if (this.offline.has(device.id)) throw new Error('El terminal no responde (sin conexión)');
+  }
 
   get name(): string {
     return 'stub-sync';
@@ -47,6 +59,7 @@ export class StubSyncProvider extends CredentialSyncProvider {
   }
 
   async pushCredential(device: SyncDevice, cred: SyncCredentialSpec): Promise<{ ref: string }> {
+    this.assertOnline(device);
     const m = this.deviceMap(device.id);
     const existing = m.get(cred.credentialId);
     const ref = existing?.ref ?? `stub-${(this.counter += 1)}`;
@@ -63,12 +76,14 @@ export class StubSyncProvider extends CredentialSyncProvider {
   }
 
   async setState(device: SyncDevice, ref: string, state: SyncState): Promise<void> {
+    this.assertOnline(device);
     for (const entry of this.deviceMap(device.id).values()) {
       if (entry.ref === ref) entry.state = state;
     }
   }
 
   async remove(device: SyncDevice, ref: string): Promise<void> {
+    this.assertOnline(device);
     const m = this.deviceMap(device.id);
     for (const [key, entry] of m) {
       if (entry.ref === ref) m.delete(key);

@@ -31,6 +31,7 @@ import { endDateAfterCancellingMoveOut } from '../../common/move-out';
 import { lastBilledPeriodWhere, nextContractCharge } from '../../common/next-charge';
 import { CUSTOMER_CONTRACT_WHERE } from '../../common/online-booking';
 import { pageArgs, type PageRequest } from '../../common/pagination';
+import { assertNoPendingAccessRevocation } from '../../common/pending-access-revocation';
 import { isPendingPreOpening, preOpeningDto } from '../../common/pre-opening';
 import { nextPriceChange, pendingPriceChanges } from '../../common/price-changes';
 import { termMonths } from '../../common/term-months';
@@ -890,6 +891,13 @@ export class ContractsService {
         throw new NotFoundException({ code: 'unit_not_found', message: 'Trastero no encontrado' });
       }
       assertFacilityAllowed(args.facilityScope, unit.facilityId);
+      // Sin conexión, un terminal valida solo: si sigue en él el acceso de quien
+      // tuvo el trastero, no se alquila hasta quitarlo.
+      await assertNoPendingAccessRevocation(tx, {
+        tenantId: args.tenantId,
+        unitId: unit.id,
+        customerId: input.customerId,
+      });
       // Reserva que se convierte: el contrato sale de su trastero y su inquilino.
       const reservation = input.reservationId
         ? await tx.reservation.findFirst({
@@ -1542,6 +1550,11 @@ export class ContractsService {
             message: `No se puede firmar: este trastero está ${UNIT_STATUS_TEXT[unit.status]}`,
           });
         }
+        await assertNoPendingAccessRevocation(tx, {
+          tenantId: args.tenantId,
+          unitId: existing.unitId,
+          customerId: existing.customerId,
+        });
         // Una reserva viva del trastero para OTRO inquilino lo bloquea; la del
         // mismo inquilino queda convertida en este contrato.
         const liveReservations = await tx.reservation.findMany({
@@ -4219,6 +4232,11 @@ export class ContractsService {
         }
         // El scope aplica también al trastero de DESTINO.
         assertFacilityAllowed(args.facilityScope, newUnit.facilityId);
+        await assertNoPendingAccessRevocation(tx, {
+          tenantId: args.tenantId,
+          unitId: newUnit.id,
+          customerId: existing.customerId,
+        });
         if (newUnit.status !== 'available' && !(fromSchedule && newUnit.status === 'reserved')) {
           throw new BadRequestException({
             code: 'unit_not_available',
@@ -4457,6 +4475,11 @@ export class ContractsService {
           message: 'El trastero de destino no está disponible',
         });
       }
+      await assertNoPendingAccessRevocation(tx, {
+        tenantId: args.tenantId,
+        unitId: unit.id,
+        customerId: existing.customerId,
+      });
       if (
         await unitHeldByOther(tx, {
           unitId: unit.id,

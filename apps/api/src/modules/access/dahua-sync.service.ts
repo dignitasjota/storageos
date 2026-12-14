@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { syncRowShouldExist } from '../../common/pending-access-revocation';
 import { isSafeOutboundUrl } from '../../common/security/safe-outbound-url';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
@@ -220,7 +221,19 @@ export class DahuaSyncService {
       this.logger.warn(
         `[sync] quitar de ${row.device.id}: ${err instanceof Error ? err.message : String(err)}`,
       );
+      // Queda constancia: el acceso sigue en el terminal hasta que se quite.
+      await this.recordErrorById(tenantId, row.id, err);
     }
+  }
+
+  private async recordErrorById(tenantId: string, syncId: string, err: unknown): Promise<void> {
+    const lastError = (err instanceof Error ? err.message : String(err)).slice(0, 300);
+    await this.prisma
+      .withTenant(
+        (tx) => tx.accessCredentialSync.updateMany({ where: { id: syncId }, data: { lastError } }),
+        tenantId,
+      )
+      .catch((e) => this.logger.warn(`[sync] no se pudo anotar el fallo: ${String(e)}`));
   }
 
   /** Deja constancia del fallo: se ve en el estado de la sincronización. */
@@ -375,6 +388,65 @@ export class DahuaSyncService {
         `[sync] applyState ${credentialId} falló: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
+  }
+
+  /**
+   * Vuelve a intentar quitar lo que debería haberse quitado de un terminal y
+   * sigue en él (el terminal no respondía al revocar, caducar o cambiar el
+   * alcance). Credencial viva → se vuelve a sincronizar (quita los terminales
+   * que ya no le tocan); revocada o caducada → se quita de todos.
+   */
+  async retryCredentialRemoval(
+    tenantId: string,
+    credentialId: string,
+    status: string,
+  ): Promise<void> {
+    if (status === 'active' || status === 'suspended') {
+      await this.syncCredential(tenantId, credentialId);
+    } else {
+      await this.applyState(tenantId, credentialId, 'revoked');
+    }
+  }
+
+  /** Repaso cross-tenant de lo pendiente de quitar (lo llama `access.sweep`). */
+  async retryPendingRemovals(): Promise<number> {
+    const rows = await this.admin.accessCredentialSync.findMany({
+      where: { hardwareRef: { not: '' }, device: { isActive: true } },
+      select: {
+        tenantId: true,
+        credentialId: true,
+        device: { select: { facilityId: true, unitId: true } },
+        credential: {
+          select: { status: true, allowedFacilityIds: true, allowedUnitIds: true },
+        },
+      },
+      take: 5000,
+    });
+    const due = new Map<string, { tenantId: string; status: string }>();
+    for (const r of rows) {
+      if (!syncRowShouldExist(r.credential, r.device)) {
+        due.set(r.credentialId, { tenantId: r.tenantId, status: r.credential.status });
+      }
+    }
+    for (const [credentialId, c] of due) {
+      try {
+        await this.retryCredentialRemoval(c.tenantId, credentialId, c.status);
+      } catch (err) {
+        this.logger.warn(
+          `[sync] reintento ${credentialId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    return due.size;
+  }
+
+  /** ¿Sigue en el terminal esta fila de sincronización? */
+  async syncRowExists(tenantId: string, syncId: string): Promise<boolean> {
+    const row = await this.prisma.withTenant(
+      (tx) => tx.accessCredentialSync.findFirst({ where: { id: syncId }, select: { id: true } }),
+      tenantId,
+    );
+    return !!row;
   }
 
   /** Reconcilia los registros de acceso de un terminal → `access_logs`. */
