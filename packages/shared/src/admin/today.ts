@@ -641,3 +641,62 @@ export function adminTodayVisitSummary(
     worseItems: worse.slice(0, VISIT_LIST_MAX).map(strip),
   };
 }
+
+/** Lo de un tenant junto, aunque salga en apartados distintos. */
+export interface AdminTodayTenantGroup {
+  tenantId: string;
+  tenantName: string;
+  items: AdminTodayVisitItemDto[];
+}
+
+/** La bandeja agrupada por tenant: los que más cosas tienen, primero. */
+export function adminTodayByTenant(d: AdminTodayDto): AdminTodayTenantGroup[] {
+  const owner = new Map<string, { tenantId: string; tenantName: string }>();
+  const set = (key: string, tenantId: string, tenantName: string) =>
+    owner.set(key, { tenantId, tenantName });
+  d.pendingApprovals.forEach((a) => set(`approval:${a.id}`, a.tenantId, a.tenantName));
+  d.addonCharges.forEach((c) => set(`addon_charge:${c.tenantAddonId}`, c.tenantId, c.tenantName));
+  d.pastDue.forEach((t) => set(`past_due:${t.id}`, t.id, t.name));
+  d.trialsExpiring.forEach((t) => set(`trial:${t.id}`, t.id, t.name));
+  d.trialsExpired.forEach((t) => set(`trial_expired:${t.tenantId}`, t.tenantId, t.tenantName));
+  d.paymentFailures.forEach((t) => set(`payment_failure:${t.tenantId}`, t.tenantId, t.tenantName));
+  d.redsysUnanswered.forEach((r) => set(`redsys_unanswered:${r.order}`, r.tenantId, r.tenantName));
+  d.manualRenewalsDue.forEach((r) => set(`renewal:${r.tenantId}`, r.tenantId, r.tenantName));
+  d.followupsDue.forEach((f) => set(`followup:${f.id}`, f.tenantId, f.tenantName ?? '—'));
+  d.openTickets.forEach((t) => set(`ticket:${t.id}`, t.tenantId, t.tenantName));
+  d.domainsReady.forEach((x) => set(`domain:${x.tenantId}`, x.tenantId, x.tenantName));
+  d.subdomainsPending.forEach((x) => set(`subdomain:${x.tenantId}`, x.tenantId, x.tenantName));
+  const issues = [
+    ['rgpd', d.rgpdOverdue],
+    ['invoice_data', d.incompleteInvoices],
+    ['aeat', d.aeatIssues],
+    ['holded', d.holdedReview],
+    ['device', d.devicesOffline],
+  ] as const;
+  for (const [kind, list] of issues) {
+    list.forEach((t) => set(`${kind}:${t.tenantId}`, t.tenantId, t.tenantName));
+  }
+  d.certificatesExpiring.forEach((c) => set(`certificate:${c.id}`, c.tenantId, c.tenantName));
+  d.failedWebhooks.forEach((w) => set(`webhook:${w.tenantId}`, w.tenantId, w.tenantName));
+  d.inactivePaying.forEach((t) => set(`inactive:${t.tenantId}`, t.tenantId, t.tenantName));
+  d.activationStalled.forEach((a) => set(`activation:${a.tenantId}`, a.tenantId, a.tenantName));
+  d.npsNegative.forEach((n) => set(`nps:${n.id}`, n.tenantId, n.tenantName));
+  d.expiringOverrides.forEach((o) =>
+    set(`override:${o.tenantId}-${o.feature}`, o.tenantId, o.tenantName),
+  );
+  d.staleSuspendedAddons.forEach((a) =>
+    set(`stale_addon:${a.tenantAddonId}`, a.tenantId, a.tenantName),
+  );
+
+  const groups = new Map<string, AdminTodayTenantGroup>();
+  for (const { key, section, label, href } of adminTodayVisitItems(d)) {
+    const who = owner.get(key);
+    if (!who) continue;
+    const group = groups.get(who.tenantId) ?? { ...who, items: [] };
+    group.items.push({ key, section, label, href });
+    groups.set(who.tenantId, group);
+  }
+  return [...groups.values()].sort(
+    (a, b) => b.items.length - a.items.length || a.tenantName.localeCompare(b.tenantName),
+  );
+}

@@ -2203,11 +2203,51 @@ export interface AdminTodaySnoozeDto {
   ref: string;
   label: string | null;
   until: string;
+  reason: string | null;
   /** Quién lo apartó. */
   createdByName: string | null;
 }
 
 /** Lo que el equipo ha cerrado hoy. */
+export interface AdminTodayAssignmentDto {
+  kind: string;
+  ref: string;
+  superAdminId: string;
+  name: string;
+}
+
+/** Fallidos de las colas agrupados por cola y motivo. */
+export interface AdminTodayFailedJobGroupDto {
+  queue: string;
+  name: string;
+  reason: string | null;
+  count: number;
+  lastFailedAt: string;
+  /** Hasta 100, para reintentar o revisar el grupo. */
+  ids: string[];
+}
+
+/** Prospectos repartidos a comerciales que aún nadie ha contactado. */
+export interface AdminTodaySalesUntouchedDto {
+  count: number;
+  reps: number;
+}
+
+export interface AdminTodaySummarySettingsDto {
+  /** Hora de España (0-23); null = apagado. */
+  hour: number | null;
+  email: boolean;
+  push: boolean;
+}
+
+export interface AdminTodayTrendDayDto {
+  day: string;
+  /** Urgentes al final del día. */
+  urgent: number;
+  opened: number;
+  closed: number;
+}
+
 export interface AdminTodayDoneDto {
   ticketsAnswered: number;
   followupsDone: number;
@@ -2216,6 +2256,9 @@ export interface AdminTodayDoneDto {
 
 export interface AdminTodayDto {
   date: string;
+  assignments: AdminTodayAssignmentDto[];
+  failedJobGroups: AdminTodayFailedJobGroupDto[];
+  salesUntouched: AdminTodaySalesUntouchedDto;
   /** Progreso de los objetivos del negocio (null si no hay ninguno). */
   businessGoals: AdminBusinessGoalsDto | null;
   addonCharges: AdminAddonChargeDueDto[];

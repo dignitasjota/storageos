@@ -21,8 +21,9 @@ interface WatchCandidate {
 }
 
 /**
- * Avisa al momento de lo urgente que aparece en «Hoy»: un ticket urgente, un
- * pago pendiente nuevo o un dispositivo de acceso sin conexión. Lo demás espera
+ * Avisa al momento de lo urgente que aparece en «Hoy»: un ticket urgente o
+ * fuera de plazo, un impago o un cobro rechazado, un dispositivo de acceso sin
+ * conexión, la IA caída o el último día de una remesa SEPA. Lo demás espera
  * al aviso diario. Solo avisa cuando hay novedad (el cliente vuelve a escribir,
  * sube la deuda, caen más dispositivos) y, como mucho, una vez al día por asunto.
  */
@@ -53,9 +54,34 @@ export class TodayWatchService {
           state: k.lastTenantMessageAt,
           line: `Ticket de ${oneLine(k.tenantName)}: ${oneLine(k.subject)}`,
         })),
+      // Un ticket que se sale de plazo, sea de la prioridad que sea.
+      ...t.openTickets
+        .filter((k) => k.dueInHours < 0)
+        .map((k) => ({
+          subject: `ticket_late:${k.id}`,
+          state: k.dueAt,
+          line: `Fuera de plazo: ${oneLine(k.tenantName)}: ${oneLine(k.subject)}`,
+        })),
+      ...t.paymentFailures.map((p) => ({
+        subject: `payment_failure:${p.tenantId}`,
+        state: p.failedAt,
+        line: `Cobro rechazado de ${oneLine(p.tenantName)}`,
+      })),
+      ...t.aiDown.map((a) => ({
+        subject: `ai:${a.key}`,
+        state: a.since,
+        line: `IA con fallos: ${oneLine(a.label)}`,
+      })),
+      ...t.sepaRemittances
+        .filter((r) => r.state === 'upload')
+        .map((r) => ({
+          subject: `sepa:${r.id}`,
+          state: r.uploadDeadline,
+          line: `Hoy es el último día para subir al banco la remesa ${oneLine(r.name)}`,
+        })),
       ...t.pastDue.map((p) => ({
         subject: `past_due:${p.id}`,
-        state: `${p.since ?? ''}|${p.owedPeriods ?? 0}|${p.owedAmount ?? 0}`,
+        state: `${p.since ?? ''}|${p.owedPeriods ?? 0}|${p.owedAmount ?? 0}|${p.lastFailure?.failedAt ?? ''}`,
         line: `${oneLine(p.name)} tiene un pago pendiente`,
       })),
       ...t.devicesOffline.map((d) => ({

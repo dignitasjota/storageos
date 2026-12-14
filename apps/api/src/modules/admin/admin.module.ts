@@ -95,6 +95,7 @@ import { AdminTenantsOverviewService } from './admin-tenants-overview.service';
 import { AdminTenantsController } from './admin-tenants.controller';
 import { AdminTenantsService } from './admin-tenants.service';
 import { AdminTodayExtrasService } from './admin-today-extras.service';
+import { AdminTodayToolsService } from './admin-today-tools.service';
 import { AdminTodayController } from './admin-today.controller';
 import { AdminTodayService } from './admin-today.service';
 import { AdminTrialsOpsService } from './admin-trials-ops.service';
@@ -210,6 +211,7 @@ import { TenantHealthModule } from './tenant-health.module';
 import { TenantLifecycleEmailsController } from './tenant-lifecycle-emails.controller';
 import { TenantLifecycleEmailsCron } from './tenant-lifecycle-emails.cron';
 import { TenantLifecycleEmailsService } from './tenant-lifecycle-emails.service';
+import { TodayToolsCron } from './today-tools.cron';
 import { TodayWatchCron } from './today-watch.cron';
 import { TodayWatchService } from './today-watch.service';
 import { UsageModule } from './usage.module';
@@ -402,6 +404,8 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminTodayExtrasService,
     TodayWatchService,
     TodayWatchCron,
+    AdminTodayToolsService,
+    TodayToolsCron,
     ChatAlertsService,
     AdminApprovalsService,
     ChatAlertsCron,

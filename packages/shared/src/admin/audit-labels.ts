@@ -634,6 +634,7 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.queue.job_data_viewed': { label: 'Datos de un trabajo vistos sin tapar' },
     'admin.today.snoozed': { label: 'Aviso de «Hoy» apartado' },
     'admin.today.unsnoozed': { label: 'Aviso de «Hoy» recuperado' },
+    'admin.today.assigned': { label: 'Aviso de «Hoy» encargado a alguien' },
     'admin.webhooks_cleanup.run': { label: 'Limpieza de webhooks' },
     'admin.webhooks_cleanup.retention_updated': { label: 'Plazo de la limpieza de webhooks' },
     'admin.queue.job_reviewed': { label: 'Fallo marcado como revisado' },

@@ -1,13 +1,14 @@
 'use client';
 
 import {
+  fillCannedText,
   PLATFORM_LEAD_SOURCE_LABELS,
   pluralEs,
   TICKET_URGENT_HOURS,
   isTicketUrgent,
   type AdminOpenTicketDto,
+  type AdminTodayFailedJobGroupDto,
   type AdminTodayBatchResultDto,
-  type AdminTodayFailedJobDto,
   type AdminTodayInactiveDto,
   type AdminTodayLeadDto,
   type AdminTodayPaymentFailureDto,
@@ -24,6 +25,7 @@ import { TenantEmailDialog } from '../tenants/[id]/tenant-email-dialog';
 import { reportBatch } from './today-batch-bar';
 import { ReappearedBadge, Row, RowShell, SimpleCard, SnoozeMenu, TenantRow } from './today-rows';
 
+import { CannedPicker } from '@/components/admin/support/ticket-tools';
 import { useConfirm } from '@/components/confirm-provider';
 import { Button } from '@/components/ui/button';
 import {
@@ -39,6 +41,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useAdminAuthStore } from '@/lib/admin/auth-store';
 import {
+  markCannedResponseUsed,
   useAddAdminTicketMessage,
   useAssignTicket,
   useCreateFollowup,
@@ -116,13 +119,14 @@ export function TicketRow({ ticket: t }: { ticket: AdminOpenTicketDto }) {
   const reply = useAddAdminTicketMessage();
   const [open, setOpen] = useState(false);
   const [body, setBody] = useState('');
+  const myName = useAdminAuthStore((s) => s.superAdmin?.fullName);
 
-  function send() {
+  function send(resolve = false) {
     reply.mutate(
-      { id: t.id, input: { body: body.trim(), isInternal: false } },
+      { id: t.id, input: { body: body.trim(), isInternal: false, ...(resolve && { resolve }) } },
       {
         onSuccess: () => {
-          toast.success('Respuesta enviada.');
+          toast.success(resolve ? 'Respondido y resuelto.' : 'Respuesta enviada.');
           setBody('');
           setOpen(false);
         },
@@ -192,15 +196,36 @@ export function TicketRow({ ticket: t }: { ticket: AdminOpenTicketDto }) {
       </div>
       {open && (
         <div className="space-y-2">
+          <CannedPicker
+            onPick={(r) => {
+              const text = fillCannedText(r.body, {
+                empresa: t.tenantName,
+                nombre: null,
+                soporte: myName,
+              });
+              setBody((current) => (current ? `${current}\n\n${text}` : text));
+              void markCannedResponseUsed(r.id).catch(() => undefined);
+            }}
+          />
           <Textarea
             aria-label="Respuesta"
             rows={3}
             value={body}
             onChange={(e) => setBody(e.target.value)}
           />
-          <Button size="sm" disabled={reply.isPending || !body.trim()} onClick={send}>
-            Enviar
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" disabled={reply.isPending || !body.trim()} onClick={() => send()}>
+              Enviar
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={reply.isPending || !body.trim()}
+              onClick={() => send(true)}
+            >
+              Responder y resolver
+            </Button>
+          </div>
         </div>
       )}
     </RowShell>
@@ -507,14 +532,19 @@ export function InactiveRow({ tenant: t }: { tenant: AdminTodayInactiveDto }) {
   );
 }
 
-/** Fallidos de las colas de las últimas 24 h, con reintentar y marcar revisado. */
-export function FailedJobsCard({ total, jobs }: { total: number; jobs: AdminTodayFailedJobDto[] }) {
+/** Fallidos de las colas de las últimas 24 h, juntos por motivo. */
+export function FailedJobsCard({
+  total,
+  groups,
+}: {
+  total: number;
+  groups: AdminTodayFailedJobGroupDto[];
+}) {
   const canAct = useIsSuperadmin();
   const retry = useTodayFailedJobs('retry');
   const review = useTodayFailedJobs('review');
   const confirm = useConfirm();
   const busy = retry.isPending || review.isPending;
-  const ref = (j: AdminTodayFailedJobDto) => ({ queue: j.queue, id: j.id });
 
   function done(kind: 'retry' | 'review') {
     return {
@@ -523,12 +553,21 @@ export function FailedJobsCard({ total, jobs }: { total: number; jobs: AdminToda
       onError: (err: unknown) => toast.error(errorText(err)),
     };
   }
+  const run = (kind: 'retry' | 'review') => (kind === 'retry' ? retry : review);
 
-  function act(kind: 'retry' | 'review', list: AdminTodayFailedJobDto[]) {
-    (kind === 'retry' ? retry : review).mutate({ jobs: list.map(ref) }, done(kind));
+  async function actGroup(kind: 'retry' | 'review', g: AdminTodayFailedJobGroupDto) {
+    if (kind === 'retry' && g.count > 1) {
+      const ok = await confirm({
+        title: `¿Reintentar ${g.count} trabajos de ${g.queue}?`,
+        description: 'Puede enviar correos o hacer cobros.',
+        confirmLabel: 'Reintentar',
+      });
+      if (!ok) return;
+    }
+    run(kind).mutate({ jobs: g.ids.map((id) => ({ queue: g.queue, id })) }, done(kind));
   }
 
-  /** Todos los de las últimas 24 h, también los que no se ven. */
+  /** Todos los de las últimas 24 h. */
   async function actAll(kind: 'retry' | 'review') {
     const ok = await confirm({
       title:
@@ -541,7 +580,7 @@ export function FailedJobsCard({ total, jobs }: { total: number; jobs: AdminToda
           : 'Dejan de contar en «Hoy»; siguen en Sistema y colas.',
       confirmLabel: kind === 'retry' ? 'Reintentar' : 'Marcar revisados',
     });
-    if (ok) (kind === 'retry' ? retry : review).mutate({ all: true }, done(kind));
+    if (ok) run(kind).mutate({ all: true }, done(kind));
   }
 
   return (
@@ -552,8 +591,8 @@ export function FailedJobsCard({ total, jobs }: { total: number; jobs: AdminToda
       description={
         <span className="flex flex-wrap items-center justify-between gap-2">
           <span>
-            {pluralEs(total, 'trabajo fallido', 'trabajos fallidos')} en las últimas 24 h
-            {total > jobs.length ? ` (se ven los ${jobs.length} más recientes)` : ''}.
+            {pluralEs(total, 'trabajo fallido', 'trabajos fallidos')} en las últimas 24 h, juntos
+            por motivo.
           </span>
           {canAct && total > 1 && (
             <span className="flex flex-wrap gap-2">
@@ -568,23 +607,24 @@ export function FailedJobsCard({ total, jobs }: { total: number; jobs: AdminToda
         </span>
       }
     >
-      {jobs.map((j) => (
+      {groups.map((g) => (
         <Row
-          key={`${j.queue}:${j.id}`}
+          key={`${g.queue}:${g.ids[0]}`}
           urgent
           title={
             <span className="min-w-0">
-              <span className="font-mono text-xs">{j.queue}</span>
+              <span className="font-mono text-xs">{g.queue}</span>
               <span className="text-muted-foreground"> · </span>
-              <span className="font-medium">{j.name}</span>
-              {j.reason && (
+              <span className="font-medium">{g.name}</span>
+              {g.count > 1 && <span className="font-medium"> × {g.count}</span>}
+              {g.reason && (
                 <span className="block max-w-xl truncate text-xs text-muted-foreground">
-                  {j.reason}
+                  {g.reason}
                 </span>
               )}
             </span>
           }
-          detail={`${ago(j.failedAt)}${j.attempts > 1 ? ` · ${j.attempts} intentos` : ''}`}
+          detail={ago(g.lastFailedAt)}
           actions={
             canAct && (
               <>
@@ -592,7 +632,7 @@ export function FailedJobsCard({ total, jobs }: { total: number; jobs: AdminToda
                   size="sm"
                   variant="outline"
                   disabled={busy}
-                  onClick={() => act('retry', [j])}
+                  onClick={() => actGroup('retry', g)}
                 >
                   Reintentar
                 </Button>
@@ -600,7 +640,7 @@ export function FailedJobsCard({ total, jobs }: { total: number; jobs: AdminToda
                   size="sm"
                   variant="ghost"
                   disabled={busy}
-                  onClick={() => act('review', [j])}
+                  onClick={() => actGroup('review', g)}
                 >
                   Marcar revisado
                 </Button>

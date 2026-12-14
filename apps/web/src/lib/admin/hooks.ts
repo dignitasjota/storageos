@@ -32,6 +32,10 @@ import type {
   TodayBatchInput,
   TodayFailedJobsInput,
   UndoTodaySnoozeInput,
+  AssignTodayInput,
+  TodaySummarySettingsInput,
+  AdminTodaySummarySettingsDto,
+  AdminTodayTrendDayDto,
   AdminFailedJobsPageDto,
   CreateSecurityBlockInput,
   SecurityBlockDto,
@@ -3390,6 +3394,48 @@ export function useTodaySnooze() {
     mutationFn: (input: CreateTodaySnoozeInput) =>
       adminApiFetch<void>('/admin/today/snoozes', { method: 'POST', json: input }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'today'] }),
+  });
+}
+
+/** Encargar un aviso a alguien (o a nadie). */
+export function useAssignToday() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: AssignTodayInput) =>
+      adminApiFetch<void>('/admin/today/assign', { method: 'POST', json: input }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'today'] }),
+  });
+}
+
+export function useTodaySummary() {
+  return useQuery({
+    queryKey: ['admin', 'today-summary'],
+    queryFn: () => adminApiFetch<AdminTodaySummarySettingsDto>('/admin/today/summary-settings'),
+  });
+}
+
+export function useSaveTodaySummary() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: TodaySummarySettingsInput) =>
+      adminApiFetch<AdminTodaySummarySettingsDto>('/admin/today/summary-settings', {
+        method: 'PUT',
+        json: input,
+      }),
+    onSuccess: (data) => qc.setQueryData(['admin', 'today-summary'], data),
+  });
+}
+
+export function useTestTodaySummary() {
+  return useMutation({
+    mutationFn: () => adminApiFetch<void>('/admin/today/summary-settings/test', { method: 'POST' }),
+  });
+}
+
+export function useTodayTrend() {
+  return useQuery({
+    queryKey: ['admin', 'today-trend'],
+    queryFn: () => adminApiFetch<AdminTodayTrendDayDto[]>('/admin/today/trend'),
   });
 }
 
