@@ -3,6 +3,7 @@
 import {
   BLOG_MAX_CATEGORIES,
   BLOG_TOC_MIN_H2,
+  PLATFORM_BLOG_MAX_RELATED,
   blogHeadingsByBlock,
   blogImageFileName,
   blogReadingMinutes,
@@ -103,6 +104,8 @@ interface FormState {
   /** Categorías separadas por comas (máximo 3). */
   categoriesText: string;
   showToc: boolean;
+  /** Entradas relacionadas elegidas a mano (vacío = las 3 últimas publicadas). */
+  relatedPostIds: string[];
   mode: BlogPublishMode;
   scheduleDate: string;
   scheduleTime: string;
@@ -121,6 +124,7 @@ const EMPTY: FormState = {
   authorName: '',
   categoriesText: '',
   showToc: true,
+  relatedPostIds: [],
   mode: 'draft',
   scheduleDate: '',
   scheduleTime: '09:00',
@@ -140,6 +144,7 @@ function toForm(p: PlatformBlogPostDto): FormState {
     authorName: p.authorName ?? '',
     categoriesText: p.categories.join(', '),
     showToc: p.showToc,
+    relatedPostIds: p.relatedPostIds ?? [],
     mode: p.isPublished ? 'now' : p.publishAt ? 'schedule' : 'draft',
     scheduleDate: schedule.date,
     scheduleTime: schedule.time || '09:00',
@@ -486,6 +491,7 @@ function PostDialog({
   const uploadImage = useUploadPlatformBlogImage();
   const removeCover = useRemovePlatformBlogCover();
   const settings = usePlatformBlogSettings();
+  const allPosts = useAdminPlatformBlogPosts();
   const initial = post ? toForm(post) : EMPTY;
   const [form, setForm] = useState<FormState>(initial);
   // El texto va aparte: el editor lo cambia con funciones (imágenes que se suben…).
@@ -497,6 +503,16 @@ function PostDialog({
   const [history, setHistory] = useState(false);
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) =>
     setForm((f) => ({ ...f, [k]: v }));
+  const otherPosts = (allPosts.data ?? []).filter((p) => p.id !== current?.id);
+  const toggleRelated = (id: string) =>
+    setForm((f) => ({
+      ...f,
+      relatedPostIds: f.relatedPostIds.includes(id)
+        ? f.relatedPostIds.filter((x) => x !== id)
+        : f.relatedPostIds.length >= PLATFORM_BLOG_MAX_RELATED
+          ? f.relatedPostIds
+          : [...f.relatedPostIds, id],
+    }));
   const categoryList = parseBlogCategoriesText(form.categoriesText);
   const categoriesTooMany = categoryList.length > BLOG_MAX_CATEGORIES;
   const scheduledIso =
@@ -517,6 +533,7 @@ function PostDialog({
     canEdit &&
     (JSON.stringify(fields) !== JSON.stringify(savedFields) ||
       form.mode !== savedForm.mode ||
+      JSON.stringify(form.relatedPostIds) !== JSON.stringify(savedForm.relatedPostIds) ||
       form.publishedDate !== savedForm.publishedDate ||
       (form.mode === 'schedule' && scheduledIso !== (current?.publishAt ?? null)));
   const draftKey = blogDraftKey(current?.id, 'platform');
@@ -583,6 +600,7 @@ function PostDialog({
       authorName: form.authorName.trim(),
       categories: categoryList,
       showToc: form.showToc,
+      relatedPostIds: form.relatedPostIds,
       isPublished: form.mode === 'now',
       // Programada: borrador hasta la fecha; en otro caso, sin programar.
       publishAt: form.mode === 'schedule' ? scheduledIso : null,
@@ -820,6 +838,48 @@ function PostDialog({
                   </span>
                 </span>
               </label>
+            </div>
+
+            <div className="space-y-2 rounded-lg border p-4">
+              <p className="text-sm font-medium">Entradas relacionadas</p>
+              <p className="text-xs text-muted-foreground">
+                Salen al final de la entrada (hasta {PLATFORM_BLOG_MAX_RELATED}), en el orden en que
+                las marcas. Enlazar entradas del mismo tema ayuda a Google y al lector. Si no eliges
+                ninguna, salen las {PLATFORM_BLOG_MAX_RELATED} últimas publicadas.
+              </p>
+              {otherPosts.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No hay otras entradas todavía.</p>
+              ) : (
+                <ul className="max-h-48 space-y-1 overflow-y-auto">
+                  {otherPosts.map((p) => {
+                    const checked = form.relatedPostIds.includes(p.id);
+                    const order = form.relatedPostIds.indexOf(p.id) + 1;
+                    return (
+                      <li key={p.id}>
+                        <label className="flex items-center gap-2 text-sm">
+                          <Checkbox
+                            checked={checked}
+                            disabled={
+                              !canEdit ||
+                              (!checked && form.relatedPostIds.length >= PLATFORM_BLOG_MAX_RELATED)
+                            }
+                            onCheckedChange={() => toggleRelated(p.id)}
+                          />
+                          <span className="truncate">{p.title}</span>
+                          {checked && (
+                            <span className="text-xs text-muted-foreground">({order}.º)</span>
+                          )}
+                          {!p.isPublished && (
+                            <span className="text-xs text-muted-foreground">
+                              (sin publicar: no sale hasta que se publique)
+                            </span>
+                          )}
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
 
             <div className="space-y-3 rounded-lg border p-4">

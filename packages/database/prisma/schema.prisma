@@ -10287,6 +10287,8 @@ model PlatformBlogPost {
   publishAt       DateTime? @map("publish_at") @db.Timestamptz(6)
   /// Índice «En este artículo» al principio (si la entrada tiene 3 subtítulos o más).
   showToc         Boolean   @default(true) @map("show_toc")
+  /// Entradas relacionadas elegidas a mano (hasta 3); vacío = las 3 últimas.
+  relatedPostIds  String[]  @default([]) @map("related_post_ids") @db.Uuid
   /// Último cambio de lo que se lee (título, entradilla, texto o portada): es la
   /// fecha «Actualizada el». `updatedAt` cambia con cualquier guardado.
   contentUpdatedAt DateTime? @map("content_updated_at") @db.Timestamptz(6)

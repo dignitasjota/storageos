@@ -5285,3 +5285,9 @@ Sin migración. Con terminales que validan sin conexión (Dahua), si al terminar
 - **Sin cambios** para los terminales que validan en la nube (HTTP): sin conexión no abren, así que no hay nada pendiente.
 
 **Tras desplegar**: nada que hacer. Si había accesos atascados de antes, el primer repaso los intentará quitar; los que sigan sin poder quitarse saldrán en la ficha de su trastero.
+
+## 277. Entradas relacionadas elegidas a mano en el blog de TrasterOS
+
+Migración `20270527100000_platform_blog_related` (`platform_blog_posts.related_post_ids`, vacío por defecto). En el editor (Panel admin → Plataforma → Blog de TrasterOS) se eligen hasta 3 entradas relacionadas, en orden; salen al final de la entrada. Solo se enseñan las publicadas. Si no se elige ninguna (o ninguna de las elegidas está publicada), salen las 3 últimas publicadas, como hasta ahora. Una entrada no puede ser relacionada de sí misma (400 `related_post_self`) y, al borrar una entrada, desaparece de las que la tenían como relacionada.
+
+**Tras desplegar**: nada; las entradas actuales siguen enseñando las 3 últimas hasta que se elijan.
