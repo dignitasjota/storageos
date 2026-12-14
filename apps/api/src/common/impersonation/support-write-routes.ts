@@ -61,6 +61,11 @@ export const SUPPORT_WRITE_ROUTES: Record<
   AccessDoorController: {
     access: ['visitorPin'],
   },
+  AccessRevocationsController: {
+    allow: ['retry'],
+    // Deja volver a alquilar aunque el acceso pudiera seguir en el terminal.
+    access: ['resolve'],
+  },
   AccessToolsController: {
     allow: [
       'debtCut',
