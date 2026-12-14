@@ -12,6 +12,7 @@ import {
   normalizeBlogCategories,
   parseBlogPostDraft,
   parseBlogSettings,
+  blogSlugify,
 } from '@storageos/shared';
 
 import { forgetOldSlug, forgetRedirectsTo, rememberOldSlug } from '../../common/web-slug-redirects';
@@ -62,16 +63,8 @@ function scheduledDate(iso: string): Date {
   return at;
 }
 
-/** Slug URL-safe a partir de un texto (sin acentos, minúsculas, guiones). */
-function slugify(s: string): string {
-  return s
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/gu, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 100);
-}
+/** Dirección de una entrada (común con el importador: `blogSlugify`). */
+const slugify = blogSlugify;
 
 /**
  * Blog del tenant (SEO de contenido, feature `web_premium`). El staff lo

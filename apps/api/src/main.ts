@@ -18,6 +18,7 @@ import { AppModule } from './app.module';
 import { createCorsOrigin, createTenantHostCheck } from './common/cors-origin';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { bankFileJsonParser } from './common/http/bank-file-body';
+import { importFileJsonParser } from './common/http/import-file-body';
 import { signatureJsonParser } from './common/http/signature-body';
 import { configureTrustProxy } from './common/http/trust-proxy';
 import { legacyRedirectHandler } from './common/middleware/legacy-redirect.middleware';
@@ -58,6 +59,8 @@ async function bootstrap() {
   app.use(signatureJsonParser());
   // Respuesta del banco a una remesa SEPA (pain.002): hasta 6 MB.
   app.use(bankFileJsonParser());
+  // Ficheros de importación (CSV o Excel) y entradas de blog: hasta 8 MB.
+  app.use(importFileJsonParser());
   app.use('/webhooks/stripe', raw({ type: 'application/json' }));
   app.use('/webhooks/stripe-connect', raw({ type: 'application/json' }));
   // GoCardless firma el raw body; la URL lleva el :tenantId.

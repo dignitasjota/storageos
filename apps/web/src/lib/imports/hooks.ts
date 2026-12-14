@@ -19,7 +19,8 @@ export type ImportEntity =
   | 'expenses'
   | 'leads'
   | 'legacy-balances'
-  | 'legacy-invoices';
+  | 'legacy-invoices'
+  | 'blog-posts';
 
 /** Query keys a invalidar tras importar cada entidad. */
 const INVALIDATE_KEYS: Record<ImportEntity, string[]> = {
@@ -31,9 +32,32 @@ const INVALIDATE_KEYS: Record<ImportEntity, string[]> = {
   leads: ['leads'],
   'legacy-balances': ['invoices'],
   'legacy-invoices': ['legacy-invoices'],
+  'blog-posts': ['blog-posts'],
 };
 
-export function useImportPreview(entity: ImportEntity) {
+/**
+ * A dónde manda el asistente sus peticiones. Por defecto, `/imports/<entidad>`
+ * con la sesión del negocio; el panel admin pasa su ruta y su `fetch`.
+ */
+export interface ImportApi {
+  basePath: string;
+  fetch: <T>(path: string, options?: { method?: string; json?: unknown }) => Promise<T>;
+  /** Query keys a refrescar tras importar. */
+  invalidate?: readonly (readonly unknown[])[];
+}
+
+function apiOf(entity: ImportEntity, api?: ImportApi): ImportApi {
+  return (
+    api ?? {
+      basePath: `/imports/${entity}`,
+      fetch: (path, options) => apiFetch(path, options),
+      invalidate: [INVALIDATE_KEYS[entity]],
+    }
+  );
+}
+
+export function useImportPreview(entity: ImportEntity, custom?: ImportApi) {
+  const api = apiOf(entity, custom);
   return useMutation({
     mutationFn: (args: {
       csv: string;
@@ -42,15 +66,16 @@ export function useImportPreview(entity: ImportEntity) {
       /** «Programa de origen» (importadores de la migración). */
       source?: string;
     }) =>
-      apiFetch<ImportPreviewDto>(`/imports/${entity}/preview`, {
+      api.fetch<ImportPreviewDto>(`${api.basePath}/preview`, {
         method: 'POST',
         json: args,
       }),
   });
 }
 
-export function useImportCommit(entity: ImportEntity) {
+export function useImportCommit(entity: ImportEntity, custom?: ImportApi) {
   const qc = useQueryClient();
+  const api = apiOf(entity, custom);
   return useMutation({
     mutationFn: (args: {
       csv: string;
@@ -61,12 +86,12 @@ export function useImportCommit(entity: ImportEntity) {
       /** Opciones propias del importador (p. ej. crear los saldos del histórico). */
       [extra: string]: unknown;
     }) =>
-      apiFetch<ImportCommitDto>(`/imports/${entity}/commit`, {
+      api.fetch<ImportCommitDto>(`${api.basePath}/commit`, {
         method: 'POST',
         json: args,
       }),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: INVALIDATE_KEYS[entity] });
+      for (const queryKey of api.invalidate ?? []) void qc.invalidateQueries({ queryKey });
     },
   });
 }
@@ -79,9 +104,11 @@ export async function downloadImportTemplate(
   entity: ImportEntity,
   filename: string,
   format: ImportFormat = 'csv',
+  custom?: ImportApi,
 ): Promise<void> {
-  const tpl = await apiFetch<ImportTemplateDto>(
-    `/imports/${entity}/template${format === 'xlsx' ? '?format=xlsx' : ''}`,
+  const api = apiOf(entity, custom);
+  const tpl = await api.fetch<ImportTemplateDto>(
+    `${api.basePath}/template${format === 'xlsx' ? '?format=xlsx' : ''}`,
   );
   let blob: Blob;
   let name = filename;

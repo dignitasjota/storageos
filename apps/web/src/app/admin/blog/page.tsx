@@ -15,7 +15,17 @@ import {
   type PlatformBlogPostStatsDto,
   type PlatformBlogSearchStatsDto,
 } from '@storageos/shared';
-import { Eye, ExternalLink, History, ImagePlus, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import {
+  Eye,
+  ExternalLink,
+  History,
+  ImagePlus,
+  Loader2,
+  Pencil,
+  Plus,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -235,10 +245,20 @@ export default function AdminPlatformBlogPage() {
             la sección para pedir una demo.
           </p>
         </div>
-        <Button size="sm" onClick={() => setEditing('new')} disabled={!canEdit}>
-          <Plus className="mr-1 size-4" />
-          Nueva entrada
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {canEdit && (
+            <Button asChild size="sm" variant="outline">
+              <Link href="/admin/blog/import">
+                <Upload className="mr-1 size-4" />
+                Importar
+              </Link>
+            </Button>
+          )}
+          <Button size="sm" onClick={() => setEditing('new')} disabled={!canEdit}>
+            <Plus className="mr-1 size-4" />
+            Nueva entrada
+          </Button>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
