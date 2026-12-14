@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  supportDueLabel,
   type SupportTicketDto,
   type SupportTicketPriorityValue,
   type SupportTicketStatusValue,
@@ -87,6 +88,12 @@ export function SupportTicketList({
                       <Badge variant={s.variant}>{s.label}</Badge>
                       <Badge variant="outline">{TICKET_PRIORITY_LABELS[t.priority]}</Badge>
                       {t.tenantGone && <Badge variant="secondary">Negocio de baja</Badge>}
+                      {t.snoozedUntil && new Date(t.snoozedUntil) > new Date() && (
+                        <Badge variant="secondary">
+                          Pospuesto al {new Date(t.snoozedUntil).toLocaleDateString('es-ES')}
+                        </Badge>
+                      )}
+                      {t.dueAt && <DueBadge dueAt={t.dueAt} />}
                     </div>
                     <div className="mt-1 text-xs text-muted-foreground">
                       {showTenant ? `${t.tenantName} · ${t.tenantSlug} · ` : ''}
@@ -130,6 +137,12 @@ export function formatDuration(minutes: number): string {
   if (minutes < 60) return `${Math.max(1, Math.round(minutes))} min`;
   if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h`;
   return `${Math.round(minutes / (24 * 60))} d`;
+}
+
+/** Cuánto queda (o cuánto se ha pasado) del plazo de respuesta. */
+export function DueBadge({ dueAt }: { dueAt: string }) {
+  const due = supportDueLabel(dueAt);
+  return <Badge variant={due.late ? 'destructive' : 'outline'}>{due.text}</Badge>;
 }
 
 /** Lo que espera el negocio o, contestado, cuánto tardamos la primera vez. */

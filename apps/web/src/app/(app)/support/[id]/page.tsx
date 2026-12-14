@@ -270,6 +270,8 @@ function ClosedNote({
     text = 'Lo diste por terminado. Si necesitas algo más, abre otro.';
   } else if (ticket.closedReason === 'resolved') {
     text = 'Se cerró solo tras darlo por resuelto. Si necesitas algo más, abre otro.';
+  } else if (ticket.closedReason === 'merged') {
+    text = 'Lo unimos a otro ticket tuyo y seguimos allí.';
   } else if (ticket.closedReason === 'admin') {
     text = 'El soporte de TrasterOS lo dio por terminado. Si necesitas algo más, abre otro.';
   } else {
@@ -285,6 +287,11 @@ function ClosedNote({
       </span>
       <div className="flex flex-wrap gap-2">
         {until && <ReopenButton ticketId={ticket.id} />}
+        {ticket.mergedIntoId && (
+          <Button asChild size="sm" variant="outline">
+            <Link href={`/support/${ticket.mergedIntoId}`}>Ver el ticket</Link>
+          </Button>
+        )}
         <Button asChild size="sm" variant="outline">
           <Link href="/support">{until ? 'Ir a Soporte' : 'Abrir uno nuevo'}</Link>
         </Button>

@@ -5294,3 +5294,13 @@ Migración `20270528100000_support_admin_fixes` (`support_tickets.waiting_since`
 - **Respuestas por correo**: un remitente que no es usuario del negocio, o una respuesta a un ticket cerrado hace demasiado, queda como nota interna con aviso al soporte. Una respuesta a un ticket cerrado reciente lo reabre.
 - **Resueltos**: se cierran solos a los 7 días sin movimiento. **La primera pasada cierra los resueltos antiguos.**
 - **Anonimizar un negocio** vacía ahora los asuntos y mensajes de sus tickets y sus «Mensajes de TrasterOS». No es retroactivo con los ya anonimizados.
+
+## 280. Soporte del panel admin: mejoras
+
+Migración `20270529100000_support_admin_improvements`. Va después de §279.
+
+- **Bandeja por vistas** (Me toca, Míos, Sin asignar, Esperando al cliente, Pospuestos, Terminados) con plazo a la vista. Los plazos, también en «Hoy», son **horas laborables** (lunes a viernes de 9 a 18, hora de España): urgente 2 h, alta 4 h, normal 9 h, baja 18 h. No se descuentan festivos.
+- **Ficha**: responder y resolver, borrador guardado, aviso de quién más responde (en Redis), datos del negocio, borrador con IA (usa la clave de la plataforma; manda la conversación del ticket al proveedor de IA), respuestas guardadas con temas, posponer, unir duplicados y enlazar con una incidencia para responder a todos.
+- **Valoración desde el correo**: los correos de resuelto y cerrado llevan un enlace firmado a `/support-rating/<token>` (firmado con una clave derivada de `MASTER_ENCRYPTION_KEY`).
+
+**Tras desplegar**: nada que configurar. La IA necesita la clave de la plataforma ya puesta en Panel admin → Asistente IA.

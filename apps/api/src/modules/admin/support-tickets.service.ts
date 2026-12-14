@@ -15,12 +15,17 @@ import {
   attachmentLabel,
   messageAttachmentsOf,
   replyAddressOf,
+  ADMIN_TICKET_VIEWS,
   SUPPORT_RESOLVED_CLOSE_DAYS,
   SUPPORT_TICKET_REOPEN_DAYS,
   SUPPORT_TICKET_TRANSITIONS,
   supportResponseTimeText,
   TICKET_WAITING_CLOSE_DAYS,
   TICKET_WAITING_REMINDER_DAYS,
+  type AdminTicketView,
+  type AdminTicketViewCounts,
+  type RateByLinkContextDto,
+  type RateByLinkInput,
   type MessageAttachmentDto,
   type MessageAttachmentInput,
   type MessageAttachmentUploadDto,
@@ -39,6 +44,12 @@ import {
   requestAttachmentUpload,
 } from '../../common/message-attachments';
 import { pageArgs, toPage, type PageRequest } from '../../common/pagination';
+import { supportDueAt } from '../../common/support/due';
+import {
+  buildRatingToken,
+  parseRatingToken,
+  supportRatingKey,
+} from '../../common/support/rating-token';
 import { UNANSWERED_ADMIN_MESSAGE } from '../../common/support-ticket-filters';
 import { ticketActivity, waitingSinceOf, type TicketActivity } from '../../common/support-waiting';
 import { AuditService } from '../auth/audit.service';
@@ -94,6 +105,9 @@ interface ListAdminFilters {
   priority?: SupportTicketPriorityValue;
   assignedAdminId?: string | null;
   tenantId?: string;
+  view?: AdminTicketView;
+  /** Quien mira (para la vista «Míos»). */
+  viewerId?: string;
 }
 
 type TicketWithRelations = {
@@ -118,6 +132,9 @@ type TicketWithRelations = {
   aiAnswer?: string | null;
   openedByAdmin: boolean;
   waitingSince: Date | null;
+  snoozedUntil: Date | null;
+  mergedIntoId: string | null;
+  incidentId: string | null;
   createdAt: Date;
   updatedAt: Date;
   tenant: { name: string; slug: string; deletedAt: Date | null; status: string };
@@ -199,6 +216,41 @@ const STATUS_LABEL: Record<SupportTicketStatusValue, string> = {
 /** Tickets que se ordenan de una vez para paginar la bandeja. */
 const INBOX_MAX = 5000;
 
+/** Lo que sigue pendiente de alguien (ni resuelto ni cerrado). */
+const UNFINISHED: SupportTicketStatusValue[] = ['open', 'in_progress', 'waiting_user'];
+
+/** Los pospuestos no cuentan hasta su fecha. */
+function awake(now = new Date()) {
+  return { OR: [{ snoozedUntil: null }, { snoozedUntil: { lte: now } }] };
+}
+
+/** El filtro de cada vista de la bandeja. */
+export function ticketViewWhere(view: AdminTicketView, viewerId: string | undefined) {
+  switch (view) {
+    case 'todo':
+      return { status: { in: ['open', 'in_progress'] as SupportTicketStatusValue[] }, ...awake() };
+    case 'mine':
+      return {
+        status: { in: UNFINISHED },
+        assignedAdminId: viewerId ?? '00000000-0000-0000-0000-000000000000',
+        ...awake(),
+      };
+    case 'unassigned':
+      return { status: { in: UNFINISHED }, assignedAdminId: null, ...awake() };
+    case 'waiting':
+      return { status: 'waiting_user' as SupportTicketStatusValue, ...awake() };
+    case 'snoozed':
+      return {
+        status: { not: 'closed' as SupportTicketStatusValue },
+        snoozedUntil: { gt: new Date() },
+      };
+    case 'done':
+      return { status: { in: ['resolved', 'closed'] as SupportTicketStatusValue[] } };
+    default:
+      return {};
+  }
+}
+
 /** Un negocio de baja ya no recibe respuestas. */
 function tenantGone(t: { deletedAt: Date | null; status: string }): boolean {
   return Boolean(t.deletedAt) || t.status === 'cancelled';
@@ -227,6 +279,7 @@ export class SupportTicketsService {
   private readonly logger = new Logger(SupportTicketsService.name);
   private readonly webBaseUrl: string;
   private readonly inboundDomain: string | undefined;
+  private readonly ratingKey: Buffer;
 
   constructor(
     private readonly admin: PrismaAdminService,
@@ -242,6 +295,7 @@ export class SupportTicketsService {
   ) {
     this.webBaseUrl = config.get('WEB_BASE_URL', { infer: true });
     this.inboundDomain = config.get('INBOUND_EMAIL_DOMAIN', { infer: true });
+    this.ratingKey = supportRatingKey(config.get('MASTER_ENCRYPTION_KEY', { infer: true }));
   }
 
   /** Avisa en vivo al panel del negocio y al del admin de que algo ha cambiado. */
@@ -550,6 +604,8 @@ export class SupportTicketsService {
         resolvedAt: null,
         waitingRemindedAt: null,
         waitingSince: null,
+        snoozedUntil: null,
+        reopenCount: { increment: 1 },
       },
     });
     if (done.count === 0)
@@ -756,13 +812,20 @@ export class SupportTicketsService {
     ) {
       await this.admin.supportTicket.update({
         where: { id: args.ticketId },
-        data: { status: 'open', resolvedAt: null, waitingSince: null, waitingRemindedAt: null },
+        data: {
+          status: 'open',
+          resolvedAt: null,
+          waitingSince: null,
+          waitingRemindedAt: null,
+          snoozedUntil: null,
+          ...(ticket.status === 'resolved' ? { reopenCount: { increment: 1 } } : {}),
+        },
       });
     } else {
       // touch updatedAt para que aparezca arriba en la lista.
       await this.admin.supportTicket.update({
         where: { id: args.ticketId },
-        data: { updatedAt: new Date() },
+        data: { updatedAt: new Date(), snoozedUntil: null },
       });
     }
     await this.audit.write({
@@ -863,6 +926,60 @@ export class SupportTicketsService {
     return this.tenantDto(updated as TicketWithRelations);
   }
 
+  // ------------------------- valorar desde el correo ------------------------
+
+  private async findByRatingToken(token: string): Promise<TicketWithRelations> {
+    const id = parseRatingToken(this.ratingKey, token);
+    if (!id) throw new NotFoundException({ code: 'ticket_not_found', message: 'Enlace no válido' });
+    return this.findForAdmin(id);
+  }
+
+  private canRate(ticket: TicketWithRelations): boolean {
+    return (
+      (ticket.status === 'resolved' || ticket.status === 'closed') &&
+      ticket.rating === null &&
+      ticket.firstResponseAt !== null
+    );
+  }
+
+  async ratingContext(token: string): Promise<RateByLinkContextDto> {
+    const ticket = await this.findByRatingToken(token);
+    return {
+      subject: ticket.subject,
+      alreadyRated: ticket.rating !== null,
+      canRate: this.canRate(ticket),
+    };
+  }
+
+  async rateByLink(token: string, input: RateByLinkInput): Promise<RateByLinkContextDto> {
+    const ticket = await this.findByRatingToken(token);
+    if (!this.canRate(ticket)) {
+      throw new ConflictException({
+        code: 'ticket_not_ratable',
+        message: ticket.rating !== null ? 'Ya lo has valorado' : 'Este ticket no se puede valorar',
+      });
+    }
+    await this.admin.supportTicket.update({
+      where: { id: ticket.id },
+      data: {
+        rating: input.score,
+        ratingComment: input.comment || null,
+        ratedAt: new Date(),
+        updatedAt: ticket.updatedAt,
+      },
+    });
+    if (input.score <= 2) {
+      await this.platform.notify({
+        type: 'support_ticket.low_rating',
+        title: `${ticket.tenant.name} ha valorado un ticket con ${input.score} de 5`,
+        body: input.comment?.slice(0, 200) ?? ticket.subject,
+        link: `/admin/support/${ticket.id}`,
+      });
+    }
+    await this.publishAdmin(ticket.id);
+    return { subject: ticket.subject, alreadyRated: true, canRate: false };
+  }
+
   /**
    * Tickets que esperan al tenant: a los días se le recuerda y, si sigue sin
    * contestar, se cierran. Cuenta desde nuestra última respuesta (una nota
@@ -938,8 +1055,21 @@ export class SupportTicketsService {
   /** Nº de tickets esperando respuesta del admin (cross-tenant) — badge del panel admin. */
   async countOpenForAdmin(): Promise<number> {
     return this.admin.supportTicket.count({
-      where: { status: 'open', tenant: { deletedAt: null, status: { not: 'cancelled' } } },
+      where: {
+        status: 'open',
+        tenant: { deletedAt: null, status: { not: 'cancelled' } },
+        ...awake(),
+      },
     });
+  }
+
+  /** Cuántos hay en cada vista (las pestañas de la bandeja). */
+  async viewCounts(viewerId: string): Promise<AdminTicketViewCounts> {
+    const views = ADMIN_TICKET_VIEWS;
+    const counts = await Promise.all(
+      views.map((v) => this.admin.supportTicket.count({ where: ticketViewWhere(v, viewerId) })),
+    );
+    return Object.fromEntries(views.map((v, i) => [v, counts[i]])) as AdminTicketViewCounts;
   }
 
   /**
@@ -954,6 +1084,7 @@ export class SupportTicketsService {
   ): Promise<AdminSupportTicketsPageDto> {
     const limit = Math.min(Math.max(page.limit ?? 50, 1), 100);
     const where = {
+      AND: [ticketViewWhere(filters.view ?? 'all', filters.viewerId)],
       ...(filters.tenantId ? { tenantId: filters.tenantId } : {}),
       ...(filters.status ? { status: filters.status } : {}),
       ...(filters.priority ? { priority: filters.priority } : {}),
@@ -966,6 +1097,9 @@ export class SupportTicketsService {
               { subject: insensitiveContains(filters.search) },
               { tenant: { name: insensitiveContains(filters.search) } },
               { tenant: { slug: insensitiveContains(filters.search) } },
+              { messages: { some: { body: insensitiveContains(filters.search) } } },
+              { createdBy: { fullName: insensitiveContains(filters.search) } },
+              { createdBy: { email: insensitiveContains(filters.search) } },
             ],
           }
         : {}),
@@ -984,21 +1118,17 @@ export class SupportTicketsService {
       take: INBOX_MAX,
     });
     const needsUs = light.filter((t) => t.status === 'open' || t.status === 'in_progress');
-    const [activity, times] = await Promise.all([
-      ticketActivity(
-        this.admin,
-        needsUs.map((t) => t.id),
-      ),
-      this.agility.responseTimes(),
-    ]);
+    const activity = await ticketActivity(
+      this.admin,
+      needsUs.map((t) => t.id),
+    );
     const keyed: { id: string; key: InboxKey }[] = light.map((t) => {
       const ours = t.status === 'open' || t.status === 'in_progress';
       let group = ours ? 0 : t.status === 'waiting_user' ? 1 : t.status === 'resolved' ? 3 : 4;
       if (ours && tenantGone(t.tenant)) group = 2;
       const key =
         group === 0
-          ? waitingSinceOf(t.createdAt, activity.get(t.id)).getTime() +
-            Math.round(times.byPriority[t.priority].hours * 3_600_000)
+          ? supportDueAt(waitingSinceOf(t.createdAt, activity.get(t.id)), t.priority).getTime()
           : -t.updatedAt.getTime();
       return { id: t.id, key: [group, key, t.id] };
     });
@@ -1048,7 +1178,12 @@ export class SupportTicketsService {
       openedByAdmin: row.openedByAdmin,
       tenantReplied: Boolean(mine?.lastTenantMessage),
       waitingSince: ours ? waitingSinceOf(row.createdAt, mine).toISOString() : null,
+      dueAt: ours
+        ? supportDueAt(waitingSinceOf(row.createdAt, mine), row.priority).toISOString()
+        : null,
       tenantGone: tenantGone(row.tenant),
+      snoozedUntil: row.snoozedUntil?.toISOString() ?? null,
+      incidentId: row.incidentId,
     };
   }
 
@@ -1088,6 +1223,8 @@ export class SupportTicketsService {
       firstResponseAt?: Date;
       waitingRemindedAt?: null;
       waitingSince?: Date;
+      resolvedAt?: Date;
+      snoozedUntil?: null;
     } = {
       updatedAt: new Date(),
       // Una respuesta nueva vuelve a contar los días de espera.
@@ -1098,6 +1235,17 @@ export class SupportTicketsService {
     if (!args.input.isInternal && (ticket.status === 'open' || ticket.status === 'in_progress')) {
       updates.status = 'waiting_user';
     }
+    const resolve =
+      !args.input.isInternal &&
+      args.input.resolve === true &&
+      SUPPORT_TICKET_TRANSITIONS[ticket.status].includes('resolved');
+    if (resolve) {
+      updates.status = 'resolved';
+      updates.resolvedAt = message.createdAt;
+      delete updates.waitingSince;
+    }
+    // Contestar deja de posponerlo.
+    if (!args.input.isInternal) updates.snoozedUntil = null;
     // La primera respuesta visible para el cliente marca el tiempo de respuesta.
     if (!args.input.isInternal && !ticket.firstResponseAt) {
       updates.firstResponseAt = message.createdAt;
@@ -1122,10 +1270,19 @@ export class SupportTicketsService {
       // El correo lleva la respuesta entera (el aviso del panel, el principio).
       const files = messageAttachmentsOf(args.input).map((a) => a.filename);
       await this.noticeTenant(ticket, {
-        title: 'Soporte de TrasterOS te ha respondido',
-        body: [args.input.body, files.length ? `Adjuntos: ${files.join(', ')}` : '']
+        title: resolve
+          ? 'Hemos respondido y dado por resuelto tu ticket'
+          : 'Soporte de TrasterOS te ha respondido',
+        body: [
+          args.input.body,
+          files.length ? `Adjuntos: ${files.join(', ')}` : '',
+          resolve
+            ? `Si el problema sigue, responde y lo reabriremos. Si no, se cerrará solo en ${SUPPORT_RESOLVED_CLOSE_DAYS} días.`
+            : '',
+        ]
           .filter(Boolean)
           .join('\n\n'),
+        rate: resolve,
       });
       await this.publish(ticket.tenantId, args.ticketId);
     } else {
@@ -1160,6 +1317,10 @@ export class SupportTicketsService {
         closedReason: next === 'closed' ? 'admin' : null,
         waitingSince: next === 'waiting_user' ? now : null,
         waitingRemindedAt: null,
+        snoozedUntil: null,
+        ...((ticket.status === 'resolved' || ticket.status === 'closed') && next === 'open'
+          ? { reopenCount: { increment: 1 } }
+          : {}),
       },
     });
     if (done.count === 0) {
@@ -1194,6 +1355,7 @@ export class SupportTicketsService {
             ? `Si el problema sigue, responde y lo reabriremos. Si no, se cerrará solo en ${SUPPORT_RESOLVED_CLOSE_DAYS} días.`
             : 'Si necesitas algo más, abre un ticket nuevo desde Soporte.',
         noReply: args.input.status === 'closed',
+        rate: true,
       });
     }
     await this.publish(ticket.tenantId, args.ticketId);
@@ -1340,7 +1502,7 @@ export class SupportTicketsService {
    */
   private async noticeTenant(
     ticket: TicketWithRelations,
-    msg: { title: string; body: string; noReply?: boolean },
+    msg: { title: string; body: string; noReply?: boolean; rate?: boolean },
   ): Promise<void> {
     const link = `/support/${ticket.id}`;
     try {
@@ -1367,6 +1529,7 @@ export class SupportTicketsService {
         title: `${msg.title} (ticket «${ticket.subject}»)`,
         body: msg.body,
         ...(msg.noReply ? { noReply: true } : {}),
+        ...(msg.rate && ticket.rating === null ? { rate: true } : {}),
       }).catch((err) => this.logger.warn(`[support] correo: ${(err as Error).message}`));
     }
   }
@@ -1409,10 +1572,13 @@ export class SupportTicketsService {
   private async sendTicketMail(
     ticket: TicketWithRelations,
     to: { email: string; fullName: string },
-    msg: { subject: string; title: string; body: string; noReply?: boolean },
+    msg: { subject: string; title: string; body: string; noReply?: boolean; rate?: boolean },
   ): Promise<void> {
     const url = `${this.webBaseUrl}/support/${ticket.id}`;
     const replyTo = msg.noReply ? null : await this.replyAddress(ticket);
+    const rateUrl = msg.rate
+      ? `${this.webBaseUrl}/support-rating/${buildRatingToken(this.ratingKey, ticket.id)}`
+      : null;
     const escape = (v: string) =>
       v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const text = [
@@ -1425,13 +1591,23 @@ export class SupportTicketsService {
       replyTo
         ? `Puedes responder a este correo o entrar al ticket: ${url}`
         : `Ver el ticket y responder: ${url}`,
+      ...(rateUrl ? ['', `¿Cómo te hemos atendido? Valóralo en un clic: ${rateUrl}`] : []),
     ].join('\n');
     const html =
       `<div style="font-family:system-ui,-apple-system,sans-serif;font-size:14px;color:#111;line-height:1.6">` +
       `<p>Hola ${escape(to.fullName)},</p>` +
       `<p>${escape(msg.title)}:</p>` +
       `<blockquote style="margin:0;padding:8px 12px;border-left:3px solid #2563eb;background:#f8fafc">${escape(msg.body).replace(/\n/g, '<br>')}</blockquote>` +
-      `<p>${replyTo ? 'Puedes responder a este correo o ' : ''}<a href="${url}" style="color:#2563eb">${replyTo ? 'entrar al ticket' : 'Ver el ticket y responder'}</a></p></div>`;
+      `<p>${replyTo ? 'Puedes responder a este correo o ' : ''}<a href="${url}" style="color:#2563eb">${replyTo ? 'entrar al ticket' : 'Ver el ticket y responder'}</a></p>` +
+      (rateUrl
+        ? `<p>¿Cómo te hemos atendido?<br>${[1, 2, 3, 4, 5]
+            .map(
+              (n) =>
+                `<a href="${rateUrl}?score=${n}" style="display:inline-block;margin:2px;padding:6px 12px;border:1px solid #cbd5e1;border-radius:6px;color:#111;text-decoration:none">${n} ★</a>`,
+            )
+            .join('')}</p>`
+        : '') +
+      `</div>`;
     await this.email.sendRendered({
       to: to.email,
       kind: 'admin_message',
@@ -1475,7 +1651,9 @@ export class SupportTicketsService {
       select: { id: true },
     });
     if (!found) return false;
-    const ticket = await this.findForAdmin(found.id);
+    const first = await this.findForAdmin(found.id);
+    // Unido a otro: la respuesta va al que sigue abierto.
+    const ticket = first.mergedIntoId ? await this.findForAdmin(first.mergedIntoId) : first;
     // Sin distinguir mayúsculas, nunca un patrón con lo que diga el remitente.
     const user = await this.admin.user.findFirst({
       where: {
@@ -1619,6 +1797,7 @@ export class SupportTicketsService {
       userAgent: row.userAgent ?? null,
       screenSize: row.screenSize ?? null,
       aiAnswer: row.aiAnswer ?? null,
+      mergedIntoId: row.mergedIntoId,
       reopenableUntil: this.reopenableUntil(row)?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
@@ -1627,10 +1806,11 @@ export class SupportTicketsService {
 
   /** Un ticket cerrado se puede reabrir durante unos días (null si no está cerrado o ya pasaron). */
   private reopenableUntil(
-    row: Pick<TicketWithRelations, 'status' | 'closedAt' | 'updatedAt'>,
+    row: Pick<TicketWithRelations, 'status' | 'closedAt' | 'updatedAt' | 'mergedIntoId'>,
     now = new Date(),
   ): Date | null {
-    if (row.status !== 'closed') return null;
+    // Uno unido a otro no se reabre: se sigue en el otro.
+    if (row.status !== 'closed' || row.mergedIntoId) return null;
     const until = new Date(
       (row.closedAt ?? row.updatedAt).getTime() + SUPPORT_TICKET_REOPEN_DAYS * DAY_MS,
     );

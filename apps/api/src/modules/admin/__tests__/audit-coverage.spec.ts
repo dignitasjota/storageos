@@ -367,6 +367,10 @@ const PREVIEWS = [
   'AdminSeoMasterImportController.preview',
   'PlatformBlogAdminController.preview',
   'PlatformSuccessStoriesAdminController.preview',
+  // Soporte: presencia, borrador de IA y contador de uso no cambian nada del cliente.
+  'SupportTicketsAdminController.presence',
+  'SupportTicketsAdminController.suggest',
+  'SupportAgilityController.used',
 ];
 
 /** Piden permiso para subir un fichero: lo que se guarda después sí se anota. */

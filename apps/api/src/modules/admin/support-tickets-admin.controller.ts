@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   Res,
@@ -20,6 +21,15 @@ import {
   type MessageAttachmentUploadDto,
   type AdminSupportTicketsPageDto,
   AssignTicketSchema,
+  AdminTicketViewEnum,
+  IncidentReplySchema,
+  MergeTicketSchema,
+  SetTicketIncidentSchema,
+  SnoozeTicketSchema,
+  TicketPresenceSchema,
+  type AdminSupportIncidentDto,
+  type AdminTicketContextDto,
+  type AdminTicketViewCounts,
   type SupportTicketDto,
   type SupportTicketMessageDto,
   SupportTicketPriorityEnum,
@@ -37,6 +47,7 @@ import { realtimeChannels, RealtimeService } from '../realtime/realtime.service'
 import { AdminAudit } from './admin-audit.decorator';
 import { AdminGuard } from './admin.guard';
 import { type AuthenticatedSuperAdmin, CurrentSuperAdmin } from './current-super-admin.decorator';
+import { SupportInboxToolsService } from './support-inbox-tools.service';
 import { ADMIN_TICKETS_CURSOR, SupportTicketsService } from './support-tickets.service';
 
 import type { Request, Response } from 'express';
@@ -48,6 +59,11 @@ class AttachmentUploadDto extends createZodDto(MessageAttachmentUploadSchema) {}
 class TransitionTicketDto extends createZodDto(TransitionTicketSchema) {}
 class AssignTicketDto extends createZodDto(AssignTicketSchema) {}
 class UpdateTicketDto extends createZodDto(UpdateAdminTicketSchema) {}
+class PresenceDto extends createZodDto(TicketPresenceSchema) {}
+class SnoozeDto extends createZodDto(SnoozeTicketSchema) {}
+class MergeDto extends createZodDto(MergeTicketSchema) {}
+class IncidentLinkDto extends createZodDto(SetTicketIncidentSchema) {}
+class IncidentReplyDto extends createZodDto(IncidentReplySchema) {}
 
 interface ReqMetaInfo {
   ipAddress: string | null;
@@ -72,6 +88,7 @@ export class SupportTicketsAdminController {
   constructor(
     private readonly tickets: SupportTicketsService,
     private readonly realtime: RealtimeService,
+    private readonly tools: SupportInboxToolsService,
   ) {}
 
   /** Avisos en vivo del panel admin: un ticket ha cambiado. */
@@ -80,8 +97,35 @@ export class SupportTicketsAdminController {
     await this.realtime.stream(res, [realtimeChannels.admin]);
   }
 
+  @Get('view-counts')
+  viewCounts(@CurrentSuperAdmin() admin: AuthenticatedSuperAdmin): Promise<AdminTicketViewCounts> {
+    return this.tickets.viewCounts(admin.sub);
+  }
+
+  @Get('incidents')
+  incidents(): Promise<AdminSupportIncidentDto[]> {
+    return this.tools.incidents();
+  }
+
+  @AdminAudit('admin.support.incident_replied', 'service_incident')
+  @Post('incidents/:id/reply')
+  @HttpCode(HttpStatus.OK)
+  replyToIncident(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: IncidentReplyDto,
+    @Req() req: Request,
+  ): Promise<{ sent: number; failed: number }> {
+    return this.tools.replyToIncident(
+      id,
+      { superAdminId: admin.sub, meta: extractMeta(req) },
+      input,
+    );
+  }
+
   @Get()
   async list(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
     @Query('search') search?: string,
     @Query('status') status?: string,
     @Query('tenantId') tenantId?: string,
@@ -89,7 +133,9 @@ export class SupportTicketsAdminController {
     @Query('priority') priority?: string,
     @Query('cursor') cursor?: string,
     @Query('limit') limit?: string,
+    @Query('view') view?: string,
   ): Promise<AdminSupportTicketsPageDto> {
+    const parsedView = AdminTicketViewEnum.safeParse(view);
     const parsedStatus =
       status && SupportTicketStatusEnum.safeParse(status).success
         ? (status as SupportTicketStatusValue)
@@ -112,6 +158,8 @@ export class SupportTicketsAdminController {
         ...(parsedStatus ? { status: parsedStatus } : {}),
         ...(parsedPriority ? { priority: parsedPriority } : {}),
         ...(tenantId ? { tenantId } : {}),
+        ...(parsedView.success ? { view: parsedView.data } : {}),
+        viewerId: admin.sub,
         ...(assignedAdminId
           ? { assignedAdminId: assignedAdminId === 'none' ? null : assignedAdminId }
           : {}),
@@ -148,6 +196,70 @@ export class SupportTicketsAdminController {
       input,
       meta: extractMeta(req),
     });
+  }
+
+  @Get(':id/context')
+  context(@Param('id', new ParseUUIDPipe()) id: string): Promise<AdminTicketContextDto> {
+    return this.tools.context(id);
+  }
+
+  @Post(':id/presence')
+  @HttpCode(HttpStatus.OK)
+  presence(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: PresenceDto,
+  ): Promise<{ others: string[] }> {
+    return this.tools.presence(id, { superAdminId: admin.sub }, input.typing);
+  }
+
+  @Post(':id/suggest-reply')
+  @HttpCode(HttpStatus.OK)
+  suggest(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<{ text: string }> {
+    return this.tools.suggestReply(id, { superAdminId: admin.sub });
+  }
+
+  @AdminAudit('admin.support.ticket_snoozed', 'support_ticket', { values: true })
+  @Post(':id/snooze')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  snooze(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: SnoozeDto,
+    @Req() req: Request,
+  ): Promise<void> {
+    return this.tools.snooze(id, { superAdminId: admin.sub, meta: extractMeta(req) }, input.until);
+  }
+
+  @AdminAudit('admin.support.ticket_merged', 'support_ticket', { values: true })
+  @Post(':id/merge')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  merge(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: MergeDto,
+    @Req() req: Request,
+  ): Promise<void> {
+    return this.tools.merge(id, { superAdminId: admin.sub, meta: extractMeta(req) }, input.intoId);
+  }
+
+  @AdminAudit('admin.support.ticket_incident_linked', 'support_ticket', { values: true })
+  @Put(':id/incident')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  setIncident(
+    @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: IncidentLinkDto,
+    @Req() req: Request,
+  ): Promise<void> {
+    return this.tools.setIncident(
+      id,
+      { superAdminId: admin.sub, meta: extractMeta(req) },
+      input.incidentId,
+    );
   }
 
   /** URL firmada para adjuntar una imagen o PDF a la respuesta. */

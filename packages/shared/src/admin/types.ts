@@ -980,9 +980,15 @@ export interface SupportTicketDto {
   waitingSince?: string | null;
   /** El negocio está dado de baja: nadie recibirá la respuesta. Solo en el panel admin. */
   tenantGone?: boolean;
+  /** Fecha límite (horas laborables) de los que toca contestar. Solo en el panel admin. */
+  dueAt?: string | null;
+  snoozedUntil?: string | null;
+  /** Ticket al que se unió (queda cerrado). */
+  mergedIntoId?: string | null;
+  incidentId?: string | null;
 }
 
-export type SupportTicketClosedReason = 'tenant' | 'admin' | 'inactivity' | 'resolved';
+export type SupportTicketClosedReason = 'tenant' | 'admin' | 'inactivity' | 'resolved' | 'merged';
 
 export interface SupportTicketMessageDto {
   id: string;
@@ -3093,6 +3099,8 @@ export interface SupportCannedResponseDto {
   body: string;
   authorName: string | null;
   updatedAt: string;
+  theme: string | null;
+  useCount: number;
 }
 
 /** Tiempos de respuesta del soporte en un periodo. */
@@ -3112,6 +3120,20 @@ export interface AdminSupportStatsDto {
   awaitingFirstResponse: number;
   /** Horas que lleva esperando el más antiguo sin respuesta. */
   oldestAwaitingHours: number | null;
+  /** Mediana desde que se abre hasta que se resuelve, en minutos. */
+  medianResolutionMinutes: number | null;
+  reopenedTickets: number;
+  byCategory: {
+    category: string | null;
+    opened: number;
+    medianFirstResponseMinutes: number | null;
+  }[];
+  byAdmin: {
+    adminName: string;
+    answered: number;
+    medianFirstResponseMinutes: number | null;
+    avgRating: number | null;
+  }[];
 }
 
 /** Exportación completa de los datos de un tenant (Excel, enlace temporal). */

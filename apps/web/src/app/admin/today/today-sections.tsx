@@ -85,7 +85,7 @@ export function ResponseTargets({
   const order: SupportTicketPriorityValue[] = ['urgent', 'high', 'normal', 'low'];
   return (
     <>
-      Plazo de respuesta:{' '}
+      Plazo de respuesta (horas laborables, lunes a viernes de 9 a 18):{' '}
       {order.map((p) => `${PRIORITY_LABELS[p]} ${hoursText(targets[p])}`).join(' · ')}. Son urgentes
       los de prioridad urgente y los que vencen en menos de {TICKET_URGENT_HOURS} h o ya están fuera
       de plazo.
@@ -100,7 +100,7 @@ function DueLabel({ ticket }: { ticket: AdminOpenTicketDto }) {
   return (
     <span
       className={`text-xs ${late ? 'font-medium text-red-600 dark:text-red-400' : soon ? 'font-medium text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}`}
-      title={`Plazo de ${hoursText(ticket.responseTargetHours)} desde el último mensaje del cliente (${fmtDateTime(ticket.lastTenantMessageAt)})`}
+      title={`Plazo de ${hoursText(ticket.responseTargetHours)} laborables desde que espera (último mensaje del cliente: ${fmtDateTime(ticket.lastTenantMessageAt)})`}
     >
       {late
         ? `Fuera de plazo hace ${hoursText(ticket.dueInHours)}`

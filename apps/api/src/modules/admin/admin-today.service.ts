@@ -15,12 +15,13 @@ import {
   adminTodayUrgentCounts,
   adminTodayVisitItems,
   adminTodayVisitSummary,
-  DEFAULT_SUPPORT_RESPONSE_HOURS,
+  SUPPORT_SLA_HOURS,
 } from '@storageos/shared';
 import { Job, Queue } from 'bullmq';
 
 import { TtlCache } from '../../common/cache/ttl-cache';
 import { todayInTimezone } from '../../common/format';
+import { supportDueAt } from '../../common/support/due';
 import { ticketActivity, waitingSinceOf } from '../../common/support-waiting';
 import { withTimeout } from '../../common/with-timeout';
 import { BillingSaasService } from '../billing-saas/billing-saas.service';
@@ -61,7 +62,6 @@ import { FeatureExpiryService } from './feature-expiry.service';
 import { maskReason } from './job-data-mask';
 import { PlatformLeadsService } from './leads/platform-leads.service';
 import { SuperAdminAuditService } from './super-admin-audit.service';
-import { SupportAgilityService } from './support-agility.service';
 import { SupportTicketsService } from './support-tickets.service';
 import {
   type TodayFingerprint,
@@ -86,7 +86,6 @@ import type {
   AdminTodayStaleLeadDto,
   AdminTodayVisitDto,
   CreateTodaySnoozeInput,
-  SupportTicketPriorityValue,
   TodayBatchInput,
   TodayFailedJobsInput,
   TodaySnoozeKind,
@@ -125,8 +124,6 @@ const TRIAL_AT_RISK_DAYS = 3;
 const REVIEWED_JOBS_KEEP_DAYS = 30;
 /** Cuántas claves se guardan en la foto de la última visita. */
 const VISIT_SNAPSHOT_MAX = 1000;
-
-type ResponseTargets = Record<SupportTicketPriorityValue, number>;
 
 /** Quién hace una acción de «Hoy». */
 export interface TodayActor {
@@ -190,7 +187,6 @@ export class AdminTodayService {
     private readonly audit: SuperAdminAuditService,
     private readonly extras: AdminTodayExtrasService,
     private readonly leads: PlatformLeadsService,
-    private readonly agility: SupportAgilityService,
     private readonly tickets: SupportTicketsService,
     private readonly dunning: PlatformDunningService,
     private readonly subdomains: AdminSubdomainsService,
@@ -281,10 +277,6 @@ export class AdminTodayService {
       suspended: 0,
       newThisMonth: 0,
     };
-    // El plazo de respuesta de cada prioridad (sin datos, el de por defecto).
-    const targetsP = safe('responseTargets', () => this.responseTargets(now), {
-      ...DEFAULT_SUPPORT_RESPONSE_HOURS,
-    } as ResponseTargets);
     const [
       addonCharges,
       manualRenewalsDue,
@@ -329,7 +321,7 @@ export class AdminTodayService {
       // «Hoy» no respeta el «ignorar» de En riesgo: tiene su propio «apartar».
       safe('atRisk', () => this.tenants.getAtRisk({ applySnooze: false }), emptyAtRisk),
       safe('followups', () => this.followups.listPending(), []),
-      safe('openTickets', async () => this.openTickets(now, await targetsP), []),
+      safe('openTickets', async () => this.openTickets(now), []),
       safe('failedJobs', () => this.recentFailedJobs(now), [] as AdminTodayFailedJobDto[]),
       safe('failedWebhooks', () => this.failedWebhooks(now), []),
       safe('aeatIssues', () => this.ops.aeatIssues(now), []),
@@ -369,7 +361,6 @@ export class AdminTodayService {
       safe('emailHealth', () => this.emailHealth.alerts(now), []),
       safe('aiDown', async () => (await loadAiState(this.admin)).down, []),
     ]);
-    const responseTargets = await targetsP;
     // Lo apartado por el equipo no sale hasta que venza, salvo que empeore:
     // entonces vuelve con el motivo.
     const snoozedBy = new Map(snoozeRows.map((s) => [`${s.kind}:${s.ref}`, s]));
@@ -534,7 +525,7 @@ export class AdminTodayService {
       failedJobs,
       failedJobsList,
       moneyAtRisk,
-      responseTargets,
+      responseTargets: SUPPORT_SLA_HOURS,
       pendingApprovals,
       workload,
       snoozes,
@@ -813,26 +804,17 @@ export class AdminTodayService {
     }));
   }
 
-  private async responseTargets(now: Date): Promise<ResponseTargets> {
-    const times = await this.agility.responseTimes(now);
-    return {
-      urgent: times.byPriority.urgent.hours,
-      high: times.byPriority.high.hours,
-      normal: times.byPriority.normal.hours,
-      low: times.byPriority.low.hours,
-    };
-  }
-
   /**
    * Tickets de soporte esperando respuesta del admin (status open), con su
    * plazo de respuesta. Lo que vence antes (o lleva más fuera de plazo), primero.
    */
-  private async openTickets(
-    now: Date,
-    targets: ResponseTargets = DEFAULT_SUPPORT_RESPONSE_HOURS,
-  ): Promise<AdminOpenTicketDto[]> {
+  private async openTickets(now: Date): Promise<AdminOpenTicketDto[]> {
     const rows = await this.admin.supportTicket.findMany({
-      where: { status: 'open', tenant: LIVE_TENANT_FOR_TICKETS },
+      where: {
+        status: 'open',
+        tenant: LIVE_TENANT_FOR_TICKETS,
+        OR: [{ snoozedUntil: null }, { snoozedUntil: { lte: now } }],
+      },
       select: {
         id: true,
         tenantId: true,
@@ -853,8 +835,9 @@ export class AdminTodayService {
     return rows
       .map((r) => {
         const since = waitingSinceOf(r.createdAt, activity.get(r.id));
-        const targetHours = targets[r.priority] ?? DEFAULT_SUPPORT_RESPONSE_HOURS[r.priority];
-        const dueAt = new Date(since.getTime() + targetHours * 3_600_000);
+        // Plazo en horas laborables, el mismo que enseña la bandeja.
+        const targetHours = SUPPORT_SLA_HOURS[r.priority];
+        const dueAt = supportDueAt(since, r.priority);
         return {
           since,
           dueAt,

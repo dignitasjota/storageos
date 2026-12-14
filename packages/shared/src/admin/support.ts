@@ -316,10 +316,18 @@ export const SUPPORT_RESOLVED_CLOSE_DAYS = 7;
  */
 export function fillCannedText(
   body: string,
-  vars: { empresa: string; nombre: string | null | undefined },
+  vars: {
+    empresa: string;
+    nombre: string | null | undefined;
+    soporte?: string | null | undefined;
+    plan?: string | null | undefined;
+  },
 ): string {
   const name = vars.nombre?.trim().split(/\s+/)[0] ?? '';
-  const text = body.replaceAll('{empresa}', vars.empresa);
+  const text = body
+    .replaceAll('{empresa}', vars.empresa)
+    .replaceAll('{soporte}', vars.soporte?.trim().split(/\s+/)[0] || 'el equipo de TrasterOS')
+    .replaceAll('{plan}', vars.plan ?? 'tu plan');
   if (name) return text.replaceAll('{nombre}', name);
   return text.replace(/[ \t]*,?[ \t]*\{nombre\}/g, '').replace(/^[ \t]*[,:][ \t]*/gm, '');
 }
@@ -334,3 +342,131 @@ export const UpdateAdminTicketSchema = z
     path: ['priority'],
   });
 export type UpdateAdminTicketInput = z.infer<typeof UpdateAdminTicketSchema>;
+
+/** Variables que admiten las respuestas guardadas. */
+export const SUPPORT_CANNED_VARIABLES = ['{empresa}', '{nombre}', '{soporte}', '{plan}'] as const;
+
+// ---------------------------------------------------------------------------
+// Bandeja: vistas, plazos en horas laborables
+// ---------------------------------------------------------------------------
+
+export const ADMIN_TICKET_VIEWS = [
+  'todo',
+  'mine',
+  'unassigned',
+  'waiting',
+  'snoozed',
+  'done',
+  'all',
+] as const;
+export const AdminTicketViewEnum = z.enum(ADMIN_TICKET_VIEWS);
+export type AdminTicketView = z.infer<typeof AdminTicketViewEnum>;
+
+export const ADMIN_TICKET_VIEW_LABELS: Record<AdminTicketView, string> = {
+  todo: 'Me toca',
+  mine: 'Míos',
+  unassigned: 'Sin asignar',
+  waiting: 'Esperando al cliente',
+  snoozed: 'Pospuestos',
+  done: 'Terminados',
+  all: 'Todos',
+};
+
+export type AdminTicketViewCounts = Record<AdminTicketView, number>;
+
+/** Horario de atención del soporte (hora de España), para los plazos. */
+export const SUPPORT_SCHEDULE = {
+  mon: { open: '09:00', close: '18:00' },
+  tue: { open: '09:00', close: '18:00' },
+  wed: { open: '09:00', close: '18:00' },
+  thu: { open: '09:00', close: '18:00' },
+  fri: { open: '09:00', close: '18:00' },
+  sat: null,
+  sun: null,
+};
+
+/** Horas laborables para la primera respuesta, según la prioridad. */
+export const SUPPORT_SLA_HOURS: Record<'low' | 'normal' | 'high' | 'urgent', number> = {
+  urgent: 2,
+  high: 4,
+  normal: 9,
+  low: 18,
+};
+
+/** «vence en 3 h», «fuera de plazo (2 d)». */
+export function supportDueLabel(dueAt: string, now = Date.now()): { text: string; late: boolean } {
+  const minutes = (new Date(dueAt).getTime() - now) / 60_000;
+  const abs = Math.abs(minutes);
+  const human =
+    abs < 60
+      ? `${Math.max(1, Math.round(abs))} min`
+      : abs < 48 * 60
+        ? `${Math.round(abs / 60)} h`
+        : `${Math.round(abs / (24 * 60))} d`;
+  return minutes >= 0
+    ? { text: `vence en ${human}`, late: false }
+    : { text: `fuera de plazo (${human})`, late: true };
+}
+
+export const TicketPresenceSchema = z.object({ typing: z.boolean().default(true) });
+export type TicketPresenceInput = z.infer<typeof TicketPresenceSchema>;
+
+export const SnoozeTicketSchema = z.object({ until: z.string().datetime().nullable() });
+export type SnoozeTicketInput = z.infer<typeof SnoozeTicketSchema>;
+
+export const MergeTicketSchema = z.object({ intoId: z.string().uuid() });
+export type MergeTicketInput = z.infer<typeof MergeTicketSchema>;
+
+export const SetTicketIncidentSchema = z.object({ incidentId: z.string().uuid().nullable() });
+export type SetTicketIncidentInput = z.infer<typeof SetTicketIncidentSchema>;
+
+export const IncidentReplySchema = z.object({
+  body: z
+    .string()
+    .trim()
+    .min(2, 'Escribe el mensaje')
+    .max(10_000, 'El mensaje no puede pasar de 10.000 caracteres'),
+  resolve: z.boolean().default(false),
+});
+export type IncidentReplyInput = z.infer<typeof IncidentReplySchema>;
+
+export const RateByLinkSchema = z.object({
+  score: z.number().int().min(1).max(5),
+  comment: z.string().trim().max(1000).optional(),
+});
+export type RateByLinkInput = z.infer<typeof RateByLinkSchema>;
+
+export interface RateByLinkContextDto {
+  subject: string;
+  alreadyRated: boolean;
+  canRate: boolean;
+}
+
+export interface AdminTicketContextDto {
+  tenant: {
+    id: string;
+    name: string;
+    state: string;
+    planName: string | null;
+    mrr: number | null;
+    healthScore: number | null;
+    createdAt: string;
+  };
+  requester: {
+    name: string;
+    email: string;
+    role: string;
+    lastLoginAt: string | null;
+  } | null;
+  previous: { id: string; subject: string; status: string; createdAt: string }[];
+}
+
+export interface AdminSupportIncidentDto {
+  id: string;
+  status: string;
+  message: string | null;
+  startedAt: string;
+  resolvedAt: string | null;
+  /** Tickets enlazados que siguen sin cerrar. */
+  openTickets: number;
+}
