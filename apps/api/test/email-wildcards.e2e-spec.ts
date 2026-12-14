@@ -374,7 +374,14 @@ describe('Emails con comodines: nunca resuelven a otra persona (e2e)', () => {
     // El email del propietario lleva guiones: se cambia uno por un guion bajo.
     const lookalike = owner.email.replace('-', '_');
     expect(lookalike).not.toBe(owner.email);
-    expect((await reply(lookalike)).body.received).toBe(false);
+    // La dirección parecida no escribe como el usuario: queda solo en una nota
+    // interna, que el negocio no ve (la cuenta de abajo lo comprueba).
+    expect((await reply(lookalike)).body.received).toBe(true);
+    expect(
+      await prisma.supportTicketMessage.count({
+        where: { ticketId: id, authorUserId: { not: null }, body: 'Soy yo' },
+      }),
+    ).toBe(0);
     expect((await reply(owner.email.toUpperCase())).body.received).toBe(true);
     const detail = await api().get(`/support/tickets/${id}`).set(auth).expect(200);
     const bodies = (detail.body.messages as { body: string }[]).map((m) => m.body);
