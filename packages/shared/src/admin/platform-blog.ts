@@ -27,6 +27,8 @@ export interface PlatformBlogPostDto {
   categories: string[];
   /** Índice «En este artículo» al principio (si tiene 3 subtítulos o más). */
   showToc: boolean;
+  /** Entradas relacionadas elegidas a mano (hasta 3); vacío = las 3 últimas. */
+  relatedPostIds: string[];
   isPublished: boolean;
   publishedAt: string | null;
   /** Publicación programada (fecha y hora futuras), o null. */
@@ -83,6 +85,9 @@ export interface PublicPlatformBlogPostDto extends PublicPlatformBlogPostSummary
 
 const optionalText = (max: number) => z.string().trim().max(max).optional().or(z.literal(''));
 
+/** Entradas relacionadas al final de cada entrada. */
+export const PLATFORM_BLOG_MAX_RELATED = 3;
+
 export const CreatePlatformBlogPostSchema = z.object({
   /** Dirección pública; si se omite, se genera del título. */
   slug: optionalText(120),
@@ -106,6 +111,11 @@ export const CreatePlatformBlogPostSchema = z.object({
     .optional(),
   /** Enseñar el índice de subtítulos (por defecto, sí). */
   showToc: z.boolean().optional(),
+  /** Hasta 3 entradas relacionadas, en orden; vacío = las 3 últimas publicadas. */
+  relatedPostIds: z
+    .array(z.string().uuid())
+    .max(PLATFORM_BLOG_MAX_RELATED, `Máximo ${PLATFORM_BLOG_MAX_RELATED} entradas`)
+    .optional(),
   isPublished: z.boolean().optional(),
   /**
    * Programar la publicación (instante futuro, con zona). La entrada queda en

@@ -35,6 +35,7 @@ import {
   downloadImportTemplate,
   useImportCommit,
   useImportPreview,
+  type ImportApi,
   type ImportEntity,
 } from '@/lib/imports/hooks';
 
@@ -80,6 +81,13 @@ interface ImportWizardProps {
   extraCommitBody?: Record<string, unknown>;
   /** Manda también el nombre del fichero al importar (`fileName`). */
   sendFileName?: boolean;
+  /** Otra ruta y otra sesión (p. ej. el panel admin); por defecto, la del negocio. */
+  api?: ImportApi;
+  /**
+   * Las filas repetidas se saltan siempre (no se ofrece «Crear igualmente»);
+   * el texto explica por qué.
+   */
+  skipDuplicatesNote?: string;
 }
 
 const BACK_LABELS: Record<string, string> = {
@@ -104,6 +112,8 @@ export function ImportWizard({
   commitOptions,
   extraCommitBody,
   sendFileName,
+  api,
+  skipDuplicatesNote,
 }: ImportWizardProps) {
   const [csv, setCsv] = useState('');
   const [source, setSource] = useState(sourceProgram?.defaultValue ?? '');
@@ -117,8 +127,8 @@ export function ImportWizard({
   const [appliedMap, setAppliedMap] = useState<ImportColumnMap | null>(null);
   const [mappingOpen, setMappingOpen] = useState(false);
 
-  const previewMutation = useImportPreview(entity);
-  const commitMutation = useImportCommit(entity);
+  const previewMutation = useImportPreview(entity, api);
+  const commitMutation = useImportCommit(entity, api);
 
   function handleFile(file: File) {
     const isXlsx = /\.xlsx?$/i.test(file.name);
@@ -230,7 +240,7 @@ export function ImportWizard({
               variant="ghost"
               size="sm"
               onClick={() => {
-                void downloadImportTemplate(entity, templateFilename, 'xlsx');
+                void downloadImportTemplate(entity, templateFilename, 'xlsx', api);
               }}
             >
               <Download className="mr-1 h-4 w-4" /> Plantilla Excel
@@ -239,7 +249,7 @@ export function ImportWizard({
               variant="ghost"
               size="sm"
               onClick={() => {
-                void downloadImportTemplate(entity, templateFilename);
+                void downloadImportTemplate(entity, templateFilename, 'csv', api);
               }}
             >
               <Download className="mr-1 h-4 w-4" /> Plantilla CSV
@@ -340,7 +350,10 @@ export function ImportWizard({
               </span>
             </div>
 
-            {preview.summary.duplicates > 0 && (
+            {preview.summary.duplicates > 0 && skipDuplicatesNote && (
+              <p className="text-sm text-muted-foreground">{skipDuplicatesNote}</p>
+            )}
+            {preview.summary.duplicates > 0 && !skipDuplicatesNote && (
               <div className="flex flex-wrap items-center gap-4 text-sm">
                 <span className="text-muted-foreground">Duplicados:</span>
                 <label className="flex items-center gap-1">

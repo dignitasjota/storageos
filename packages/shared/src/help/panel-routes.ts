@@ -101,6 +101,7 @@ export const PANEL_ROUTES: readonly string[] = [
   '/settings/billing',
   '/settings/billing/verifactu',
   '/settings/blog',
+  '/settings/blog/import',
   '/settings/branding',
   '/settings/company',
   '/settings/contract-template',

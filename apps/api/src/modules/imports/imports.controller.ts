@@ -37,6 +37,7 @@ import { RequirePermission } from '../../common/decorators/require-permission.de
 import { assertAllFacilities } from '../../common/facility-scope';
 import { InvoicesService } from '../billing/invoices.service';
 
+import { BlogPostsImportService } from './blog-posts-import.service';
 import { ContractsImportService } from './contracts-import.service';
 import { ExpensesImportService } from './expenses-import.service';
 import { ImportColumnMappingsService } from './import-column-mappings.service';
@@ -89,6 +90,7 @@ export class ImportsController {
     private readonly columnMappings: ImportColumnMappingsService,
     private readonly legacyBalancesImport: LegacyBalancesImportService,
     private readonly invoices: InvoicesService,
+    private readonly blogImport: BlogPostsImportService,
   ) {}
 
   // ------------------------ Relaciones de columnas --------------------------
@@ -337,6 +339,46 @@ export class ImportsController {
       tenantId: user.tenantId,
       csv,
       onDuplicate: body.onDuplicate,
+      columnMap: body.columnMap ?? null,
+    });
+  }
+
+  // -------------------------- Entradas del blog -----------------------------
+  // Web Premium. Entran en borrador y sin portada; las repetidas se saltan.
+
+  @RequireFeature('web_premium')
+  @Get('blog-posts/template')
+  blogPostsTemplate(@Query('format') format?: string): Promise<ImportTemplateDto> {
+    return template(
+      format,
+      () => this.blogImport.template(),
+      () => this.blogImport.templateXlsx(),
+    );
+  }
+
+  @RequireFeature('web_premium')
+  @RequirePermission('imports:manage', 'settings:manage')
+  @Post('blog-posts/preview')
+  async previewBlogPosts(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: ImportPreviewBody,
+  ): Promise<ImportPreviewDto> {
+    const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
+    return this.blogImport.preview(user.tenantId, csv, body.columnMap ?? null);
+  }
+
+  @RequireFeature('web_premium')
+  @RequirePermission('imports:manage', 'settings:manage')
+  @Post('blog-posts/commit')
+  async commitBlogPosts(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: ImportCommitBody,
+  ): Promise<ImportCommitDto> {
+    const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
+    return this.blogImport.commit({
+      tenantId: user.tenantId,
+      userId: user.sub,
+      csv,
       columnMap: body.columnMap ?? null,
     });
   }

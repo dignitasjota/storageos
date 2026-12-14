@@ -18,6 +18,13 @@ import { Throttle } from '@nestjs/throttler';
 import {
   ConfirmBlogImageSchema,
   CreatePlatformBlogPostSchema,
+  ImportCommitSchema,
+  ImportPreviewSchema,
+  ImportTemplateQuerySchema,
+  type ImportCommitDto,
+  type ImportFormat,
+  type ImportPreviewDto,
+  type ImportTemplateDto,
   PlatformBlogSettingsSchema,
   RequestBlogImageUploadSchema,
   RequestPlatformBlogCoverSchema,
@@ -45,12 +52,16 @@ import { Public } from '../../common/decorators/public.decorator';
 import { AdminAudit } from '../admin/admin-audit.decorator';
 import { AdminGuard } from '../admin/admin.guard';
 import { RequireSuperadmin } from '../admin/require-superadmin.decorator';
+import { resolveImportCsv } from '../imports/import-engine';
 
+import { PlatformBlogImportService } from './platform-blog-import.service';
 import { PlatformBlogSearchService } from './platform-blog-search.service';
 import { PlatformBlogService } from './platform-blog.service';
 
 import type { Request } from 'express';
 
+class ImportPreviewBody extends createZodDto(ImportPreviewSchema) {}
+class ImportCommitBody extends createZodDto(ImportCommitSchema) {}
 class CreatePostDto extends createZodDto(CreatePlatformBlogPostSchema) {}
 class UpdatePostDto extends createZodDto(UpdatePlatformBlogPostSchema) {}
 class CoverUploadDto extends createZodDto(RequestPlatformBlogCoverSchema) {}
@@ -111,11 +122,41 @@ export class PlatformBlogAdminController {
   constructor(
     private readonly service: PlatformBlogService,
     private readonly search: PlatformBlogSearchService,
+    private readonly importer: PlatformBlogImportService,
   ) {}
 
   @Get()
   list(): Promise<PlatformBlogPostListItemDto[]> {
     return this.service.list();
+  }
+
+  // Importar entradas desde CSV o Excel (en borrador; las repetidas se saltan).
+  // Antes que las rutas con `:id`.
+
+  @Get('import/template')
+  async importTemplate(@Query('format') format?: string): Promise<ImportTemplateDto> {
+    const parsed = ImportTemplateQuerySchema.safeParse({ format: format ?? undefined });
+    const csv = this.importer.template();
+    return parsed.success && parsed.data.format === 'xlsx'
+      ? { csv, xlsx: await this.importer.templateXlsx() }
+      : { csv };
+  }
+
+  @RequireSuperadmin()
+  @Post('import/preview')
+  @HttpCode(HttpStatus.OK)
+  async importPreview(@Body() body: ImportPreviewBody): Promise<ImportPreviewDto> {
+    const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
+    return this.importer.preview(csv, body.columnMap ?? null);
+  }
+
+  @RequireSuperadmin()
+  @AdminAudit('admin.platform.blog_posts_imported')
+  @Post('import/commit')
+  @HttpCode(HttpStatus.OK)
+  async importCommit(@Body() body: ImportCommitBody): Promise<ImportCommitDto> {
+    const csv = await resolveImportCsv(body.csv, body.format as ImportFormat);
+    return this.importer.commit(csv, body.columnMap ?? null);
   }
 
   /** Tarjeta del final de las entradas y barra fija del móvil. */
