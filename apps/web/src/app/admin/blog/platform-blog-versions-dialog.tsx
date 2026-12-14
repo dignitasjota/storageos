@@ -176,7 +176,7 @@ function asText(p: {
 }): string {
   return [
     `Título: ${p.title}`,
-    `Entradilla: ${p.excerpt ?? '—'}`,
+    `Resumen: ${p.excerpt ?? '—'}`,
     `Título para Google: ${p.seoTitle ?? '—'}`,
     `Descripción para Google: ${p.seoDescription ?? '—'}`,
     `Texto de la portada: ${p.coverImageAlt ?? '—'}`,

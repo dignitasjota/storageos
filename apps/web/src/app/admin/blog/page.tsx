@@ -4,6 +4,7 @@ import {
   BLOG_MAX_CATEGORIES,
   BLOG_TOC_MIN_H2,
   blogHeadingsByBlock,
+  blogImageFileName,
   blogReadingMinutes,
   parseBlogCategoriesText,
   type CreatePlatformBlogPostInput,
@@ -491,6 +492,7 @@ function PostDialog({
   const [contentMarkdown, setContentMarkdown] = useState(initial.contentMarkdown);
   const [current, setCurrent] = useState<PlatformBlogPostDto | null>(post);
   const [uploading, setUploading] = useState(0);
+  const [coverFileName, setCoverFileName] = useState('');
   const webPreview = usePreview();
   const [history, setHistory] = useState(false);
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) =>
@@ -665,8 +667,14 @@ function PostDialog({
 
   async function onCover(file: File | undefined) {
     if (!file || !current) return;
+    // Sin nombre escrito, el del fichero (o el título): Google también lee el nombre.
+    const fileName =
+      blogImageFileName(coverFileName) ||
+      blogImageFileName(file.name) ||
+      blogImageFileName(form.title);
+    setCoverFileName(fileName);
     try {
-      setCurrent(await upload.mutateAsync({ id: current.id, file }));
+      setCurrent(await upload.mutateAsync({ id: current.id, file, fileName }));
       toast.success('Portada subida.');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo subir la imagen.');
@@ -734,7 +742,7 @@ function PostDialog({
                 </p>
               </div>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-4">
               <div className="space-y-1.5">
                 <Label htmlFor="pb-slug">Dirección</Label>
                 <Input
@@ -748,27 +756,21 @@ function PostDialog({
                   trasteros.pro/blog/{form.slug || '…'}
                 </p>
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="pb-alt">Texto alternativo de la portada</Label>
-                <Input
-                  id="pb-alt"
-                  value={form.coverImageAlt}
-                  maxLength={200}
-                  onChange={(e) => set('coverImageAlt', e.target.value)}
-                  placeholder="Si no, el título"
-                />
-              </div>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="pb-excerpt">Entradilla</Label>
+              <Label htmlFor="pb-excerpt">Resumen</Label>
               <Textarea
                 id="pb-excerpt"
-                rows={2}
+                rows={3}
                 value={form.excerpt}
                 maxLength={500}
                 onChange={(e) => set('excerpt', e.target.value)}
-                placeholder="Una o dos frases: salen bajo el título y en el listado"
+                placeholder="Dos o tres frases sobre lo que cuenta la entrada"
               />
+              <p className="text-xs text-muted-foreground">
+                Sale en el listado del blog y bajo el título, y es la descripción para Google y al
+                compartir si no escribes una propia en «Google».
+              </p>
             </div>
 
             <div className="space-y-1.5">
@@ -845,7 +847,7 @@ function PostDialog({
                   value={form.seoDescription}
                   maxLength={300}
                   onChange={(e) => set('seoDescription', e.target.value)}
-                  placeholder="Si no, la entradilla"
+                  placeholder="Si no, el resumen"
                 />
                 <p
                   className={`text-xs ${seoDescLength > 160 ? 'text-amber-600' : 'text-muted-foreground'}`}
@@ -855,8 +857,37 @@ function PostDialog({
               </div>
             </div>
 
-            <div className="space-y-2 rounded-lg border p-4">
+            <div className="space-y-3 rounded-lg border p-4">
               <p className="text-sm font-medium">Portada</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="pb-cover-file">Nombre del archivo al subir</Label>
+                  <Input
+                    id="pb-cover-file"
+                    value={coverFileName}
+                    maxLength={80}
+                    onChange={(e) => setCoverFileName(e.target.value)}
+                    placeholder={blogImageFileName(form.title) || 'trasteros-en-alquiler'}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Palabras que describan la foto, separadas por guiones. Si lo dejas vacío, el del
+                    fichero que subas.
+                  </p>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="pb-alt">Texto alternativo (lo lee Google)</Label>
+                  <Input
+                    id="pb-alt"
+                    value={form.coverImageAlt}
+                    maxLength={200}
+                    onChange={(e) => set('coverImageAlt', e.target.value)}
+                    placeholder="Qué se ve en la foto. Si no, el título"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Describe la foto en una frase; también lo leen los lectores de pantalla.
+                  </p>
+                </div>
+              </div>
               {!current ? (
                 <p className="text-xs text-muted-foreground">
                   Guarda la entrada para subir la portada.
