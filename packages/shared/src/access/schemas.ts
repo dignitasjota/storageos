@@ -290,3 +290,13 @@ export const SuspendCustomerAccessSchema = z.object({
   reason: z.string().trim().min(1).max(200),
 });
 export type SuspendCustomerAccessInput = z.infer<typeof SuspendCustomerAccessSchema>;
+
+/** Marcar como quitado a mano del terminal un acceso que no se pudo revocar. */
+export const ResolvePendingRevocationSchema = z.object({
+  reason: z
+    .string()
+    .trim()
+    .min(3, 'Explica cómo se ha quitado del terminal')
+    .max(300, 'Como mucho 300 caracteres'),
+});
+export type ResolvePendingRevocationInput = z.infer<typeof ResolvePendingRevocationSchema>;

@@ -1317,30 +1317,33 @@ Modulo `apps/api/src/modules/access/`.
 
 ### Endpoints — Access devices
 
-| Metodo | Ruta                                     | Auth             | Roles          | Descripcion                                                                                    |
-| ------ | ---------------------------------------- | ---------------- | -------------- | ---------------------------------------------------------------------------------------------- |
-| GET    | `/access/devices`                        | SI               | cualquiera     | Lista con facility + unitos vinculados                                                         |
-| POST   | `/access/devices`                        | SI               | owner, manager | Crea. Devuelve `apiKey` plaintext (una sola vez)                                               |
-| POST   | `/access/devices/:id/regenerate-api-key` | SI               | owner, manager | Rota apiKey. Devuelve plaintext nuevo                                                          |
-| PATCH  | `/access/devices/:id`                    | SI               | owner, manager | Edita nombre/unidades vinculadas                                                               |
-| DELETE | `/access/devices/:id`                    | SI               | owner, manager | Soft delete                                                                                    |
-| POST   | `/access/devices/:id/ping`               | SI               | owner, manager | Comprueba la conexión sin abrir: `{supported, online}`                                         |
-| POST   | `/access/heartbeat`                      | Clave del equipo | —              | Latido de un equipo que no se puede consultar desde fuera. `{deviceId}` + `X-Device-Key` → 204 |
-| POST   | `/access/devices/test-connection`        | SI               | owner, manager | Prueba un equipo sin guardarlo ni abrir. `{provider, controlUrl, controlSecret?}`              |
-| POST   | `/access/devices/:id/resync`             | SI               | owner, manager | Reenvía al terminal las credenciales que le tocan. `{sent}`                                    |
-| GET    | `/access/sync-status`                    | SI               | cualquiera     | Por terminal: `expected`, `synced`, `failed` y `errors`                                        |
-| GET    | `/access/customers/:id`                  | SI               | cualquiera     | Todo el acceso de un inquilino (`CustomerAccessSummaryDto`)                                    |
-| POST   | `/access/customers/:id/suspend`          | SI               | owner, manager | Corta todo. `{reason}` → `{changed}`                                                           |
-| POST   | `/access/customers/:id/resume`           | SI               | owner, manager | Reactiva todo, también lo cortado por impago → `{changed}`                                     |
-| POST   | `/access/customers/:id/resend`           | SI               | owner, manager | Reenvía su PIN por correo → `{sentTo}`. 400 `customer_without_email`, `no_code_to_resend`      |
-| GET    | `/access/debt-cuts?facilityId=`          | SI               | owner, manager | Deudores a los que el corte no llegó a aplicarse (`AccessCutPendingDto`)                       |
-| POST   | `/access/debt-cuts/:customerId/cut`      | SI               | owner, manager | Corta su acceso → `{suspended}`. 404 `nothing_to_cut`, 409 `access_cut_disabled`               |
-| POST   | `/access/debt-cuts/:customerId/skip`     | SI               | owner, manager | No se le corta: sale de la lista (204)                                                         |
-| POST   | `/access/debt-cuts/cut-all?facilityId=`  | SI               | owner, manager | Corta a todos los de la lista → `{customers, suspended}`                                       |
-| GET    | `/access/temporary`                      | SI               | cualquiera     | Accesos temporales (sin inquilino)                                                             |
-| POST   | `/access/temporary`                      | SI               | owner, manager | Crea uno: titular, locales, `validFrom?`, `expiresAt` obligatorio                              |
-| GET    | `/access/logs/:id/camera`                | SI               | cualquiera     | Foto de cámara más cercana (±2 min), o null. Solo con la función `cameras`                     |
-| POST   | `/access/devices/:id/open`               | SI               | owner, manager | Apertura remota (server→controlador). Registra `access_logs`. `{dispatched, message?}`         |
+| Metodo | Ruta                                              | Auth             | Roles          | Descripcion                                                                                                                      |
+| ------ | ------------------------------------------------- | ---------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/access/devices`                                 | SI               | cualquiera     | Lista con facility + unitos vinculados                                                                                           |
+| POST   | `/access/devices`                                 | SI               | owner, manager | Crea. Devuelve `apiKey` plaintext (una sola vez)                                                                                 |
+| POST   | `/access/devices/:id/regenerate-api-key`          | SI               | owner, manager | Rota apiKey. Devuelve plaintext nuevo                                                                                            |
+| PATCH  | `/access/devices/:id`                             | SI               | owner, manager | Edita nombre/unidades vinculadas                                                                                                 |
+| DELETE | `/access/devices/:id`                             | SI               | owner, manager | Soft delete                                                                                                                      |
+| POST   | `/access/devices/:id/ping`                        | SI               | owner, manager | Comprueba la conexión sin abrir: `{supported, online}`                                                                           |
+| POST   | `/access/heartbeat`                               | Clave del equipo | —              | Latido de un equipo que no se puede consultar desde fuera. `{deviceId}` + `X-Device-Key` → 204                                   |
+| POST   | `/access/devices/test-connection`                 | SI               | owner, manager | Prueba un equipo sin guardarlo ni abrir. `{provider, controlUrl, controlSecret?}`                                                |
+| POST   | `/access/devices/:id/resync`                      | SI               | owner, manager | Reenvía al terminal las credenciales que le tocan. `{sent}`                                                                      |
+| GET    | `/access/sync-status`                             | SI               | cualquiera     | Por terminal: `expected`, `synced`, `failed` y `errors`                                                                          |
+| GET    | `/access/pending-revocations?unitId=&facilityId=` | SI               | cualquiera     | Accesos que un terminal no ha confirmado quitar y bloquean el realquiler (`PendingAccessRevocationDto[]`). Sin `@RequireFeature` |
+| POST   | `/access/pending-revocations/:syncId/retry`       | SI               | owner, manager | Reintenta quitarlo ya → `{removed}`. 404 `revocation_not_found`, 400 `revocation_not_pending`                                    |
+| POST   | `/access/pending-revocations/:syncId/resolve`     | SI               | owner, manager | Quitado a mano `{reason}` → 204; auditado `access.revocation_marked_removed`                                                     |
+| GET    | `/access/customers/:id`                           | SI               | cualquiera     | Todo el acceso de un inquilino (`CustomerAccessSummaryDto`)                                                                      |
+| POST   | `/access/customers/:id/suspend`                   | SI               | owner, manager | Corta todo. `{reason}` → `{changed}`                                                                                             |
+| POST   | `/access/customers/:id/resume`                    | SI               | owner, manager | Reactiva todo, también lo cortado por impago → `{changed}`                                                                       |
+| POST   | `/access/customers/:id/resend`                    | SI               | owner, manager | Reenvía su PIN por correo → `{sentTo}`. 400 `customer_without_email`, `no_code_to_resend`                                        |
+| GET    | `/access/debt-cuts?facilityId=`                   | SI               | owner, manager | Deudores a los que el corte no llegó a aplicarse (`AccessCutPendingDto`)                                                         |
+| POST   | `/access/debt-cuts/:customerId/cut`               | SI               | owner, manager | Corta su acceso → `{suspended}`. 404 `nothing_to_cut`, 409 `access_cut_disabled`                                                 |
+| POST   | `/access/debt-cuts/:customerId/skip`              | SI               | owner, manager | No se le corta: sale de la lista (204)                                                                                           |
+| POST   | `/access/debt-cuts/cut-all?facilityId=`           | SI               | owner, manager | Corta a todos los de la lista → `{customers, suspended}`                                                                         |
+| GET    | `/access/temporary`                               | SI               | cualquiera     | Accesos temporales (sin inquilino)                                                                                               |
+| POST   | `/access/temporary`                               | SI               | owner, manager | Crea uno: titular, locales, `validFrom?`, `expiresAt` obligatorio                                                                |
+| GET    | `/access/logs/:id/camera`                         | SI               | cualquiera     | Foto de cámara más cercana (±2 min), o null. Solo con la función `cameras`                                                       |
+| POST   | `/access/devices/:id/open`                        | SI               | owner, manager | Apertura remota (server→controlador). Registra `access_logs`. `{dispatched, message?}`                                           |
 
 > Crear/editar device acepta `controlUrl` + `controlSecret` (HMAC) para el provider `LOCK_PROVIDER=http`; el secreto se guarda cifrado y el DTO solo expone `controlUrl` + `hasControlSecret`.
 
@@ -4354,3 +4357,4 @@ Rutas de `/admin` con `AdminGuard`; las de lectura admiten soporte y las que cam
 - **Sistema y colas**: `GET/POST/DELETE /admin/system-maintenance` (modo mantenimiento, `{minutes 5–240, note?}`; escribir = superadmin); `GET /admin/crons` gana `history[]`, `GET /admin/queues` gana `issues[]`, `GET /admin/system-health` gana `usagePct` en Redis.
 - **Estado del servicio**: `GET /platform-status` (público), `PUT /admin/service-status` con `emailOwners`, `PATCH /admin/service-status/incidents/:id`, `POST /admin/service-status/maintenances`, `PUT …/:id`, `POST …/:id/finish|cancel`; `GET /support/service-status` añade `updates` y `maintenances`.
 - **Webhooks**: `GET /admin/webhooks/health`, `GET /admin/webhooks-cleanup/storage`, `PUT /admin/webhooks-cleanup/retention`, `POST /settings/webhooks/:id/deliveries/retry-failed` → `{queued, remaining}` (400 `webhook_paused` en pausa). `WebhookDto` gana `pausedAt`, `failingSince`, `failedDeliveries`.
+- **Realquiler con la revocación pendiente**: `POST /contracts`, `POST /contracts/:id/sign`, el traslado (inmediato y programado) a un trastero → 409 `unit_access_revocation_pending` (`details.pending[]`) si en un terminal sigue el acceso de quien lo tuvo. La reserva online (`/public/move-in/book/:slug` y su resumen) salta esos trasteros.

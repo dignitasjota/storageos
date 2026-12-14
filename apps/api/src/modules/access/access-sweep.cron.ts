@@ -19,9 +19,11 @@ export class AccessSweepCron {
 
   @Cron('*/15 * * * *', { name: 'access.sweep' })
   async run(): Promise<void> {
-    const { expired, revoked } = await this.credentials.sweep();
-    if (expired + revoked > 0) {
-      this.logger.log(`[access] ${expired} caducadas, ${revoked} revocadas de ex-inquilinos`);
+    const { expired, revoked, retried } = await this.credentials.sweep();
+    if (expired + revoked + retried > 0) {
+      this.logger.log(
+        `[access] ${expired} caducadas, ${revoked} revocadas de ex-inquilinos, ${retried} reintentos de quitar de los terminales`,
+      );
     }
   }
 

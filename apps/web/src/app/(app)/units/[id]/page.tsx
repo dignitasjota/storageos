@@ -21,6 +21,7 @@ import { toast } from 'sonner';
 import { CedeUnitButton, UnitCessionSection } from './unit-cession-card';
 import { UnitDetailsCard } from './unit-details-card';
 import { UnitInsightsCard } from './unit-insights-card';
+import { UnitPendingRevocations } from './unit-pending-revocations';
 import { UnitPriceCard } from './unit-price-card';
 import { UnitReservationCard } from './unit-reservation-card';
 
@@ -269,6 +270,7 @@ export default function UnitDetailPage() {
           ) : (
             <p className="text-sm text-muted-foreground">Sin inquilino asignado actualmente.</p>
           )}
+          {!activeContract && <UnitPendingRevocations unitId={u.id} />}
         </CardContent>
       </Card>
 

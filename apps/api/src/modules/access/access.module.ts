@@ -16,6 +16,8 @@ import { AccessDoorController } from './access-door.controller';
 import { AccessIntegrationsService } from './access-integrations.service';
 import { AccessLogsController } from './access-logs.controller';
 import { AccessRateLimitService } from './access-rate-limit.service';
+import { AccessRevocationsController } from './access-revocations.controller';
+import { AccessRevocationsService } from './access-revocations.service';
 import { AccessSweepCron } from './access-sweep.cron';
 import { AccessToolsController } from './access-tools.controller';
 import { AccessVerifyController } from './access-verify.controller';
@@ -42,6 +44,7 @@ import { SyncProviderRegistry } from './providers/sync-provider.registry';
     AccessLogsController,
     AccessDoorController,
     AccessToolsController,
+    AccessRevocationsController,
   ],
   providers: [
     AccessCredentialsService,
@@ -51,6 +54,7 @@ import { SyncProviderRegistry } from './providers/sync-provider.registry';
     AccessAlertsService,
     AccessIntegrationsService,
     AccessDebtCutsService,
+    AccessRevocationsService,
     // Todos los adapters de cerradura; el registry elige por-device (o por env).
     StubLockProvider,
     MqttLockProvider,
