@@ -78,7 +78,11 @@ import type {
   PlatformContactSettingsDto,
   UpdatePlatformContactSettingsInput,
   TenantDataExportDto,
+  AdminSupportIncidentDto,
   AdminSupportStatsDto,
+  AdminTicketContextDto,
+  AdminTicketView,
+  AdminTicketViewCounts,
   SupportCannedResponseDto,
   UpdateAdminTicketInput,
   UpsertSupportCannedResponseInput,
@@ -1143,6 +1147,7 @@ export interface AdminSupportFilters {
   assignedAdminId?: string | undefined;
   tenantId?: string | undefined;
   search?: string | undefined;
+  view?: AdminTicketView | undefined;
 }
 
 export const adminSupportTicketsKey = (filters?: AdminSupportFilters) =>
@@ -1159,6 +1164,7 @@ export function useAdminSupportTickets(filters?: AdminSupportFilters) {
       if (filters?.assignedAdminId) qs.set('assignedAdminId', filters.assignedAdminId);
       if (filters?.tenantId) qs.set('tenantId', filters.tenantId);
       if (filters?.search) qs.set('search', filters.search);
+      if (filters?.view) qs.set('view', filters.view);
       if (pageParam) qs.set('cursor', pageParam);
       return adminApiFetch<AdminSupportTicketsPageDto>(
         `/admin/support/tickets${qs.toString() ? `?${qs}` : ''}`,
@@ -1363,6 +1369,67 @@ export function useUpdateAdminTicket() {
       qc.invalidateQueries({ queryKey: ['admin', 'today'] });
     },
   });
+}
+
+export function useAdminTicketViewCounts() {
+  return useQuery({
+    // Cuelga de `support` para refrescarse con los avisos en vivo.
+    queryKey: ['admin', 'support', 'view-counts'],
+    queryFn: () => adminApiFetch<AdminTicketViewCounts>('/admin/support/tickets/view-counts'),
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+  });
+}
+
+export function useAdminTicketContext(id: string) {
+  return useQuery({
+    queryKey: ['admin', 'support', 'context', id],
+    queryFn: () => adminApiFetch<AdminTicketContextDto>(`/admin/support/tickets/${id}/context`),
+  });
+}
+
+/** Avisa de que se está respondiendo y devuelve quién más lo hace. */
+export function sendTicketPresence(id: string, typing: boolean) {
+  return adminApiFetch<{ others: string[] }>(`/admin/support/tickets/${id}/presence`, {
+    method: 'POST',
+    json: { typing },
+  });
+}
+
+export function useSuggestTicketReply(id: string) {
+  return useMutation({
+    mutationFn: () =>
+      adminApiFetch<{ text: string }>(`/admin/support/tickets/${id}/suggest-reply`, {
+        method: 'POST',
+      }),
+  });
+}
+
+export function useSupportIncidents() {
+  return useQuery({
+    queryKey: ['admin', 'support', 'incidents'],
+    queryFn: () => adminApiFetch<AdminSupportIncidentDto[]>('/admin/support/tickets/incidents'),
+  });
+}
+
+/** Posponer, unir, enlazar con incidencia y responder a una incidencia. */
+export function useTicketTool() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { path: string; method: 'POST' | 'PUT'; json: unknown }) =>
+      adminApiFetch<{ sent: number; failed: number } | undefined>(
+        `/admin/support/tickets/${args.path}`,
+        { method: args.method, json: args.json },
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['admin', 'support'] });
+      qc.invalidateQueries({ queryKey: ['admin', 'today'] });
+    },
+  });
+}
+
+export function markCannedResponseUsed(id: string) {
+  return adminApiFetch<void>(`/admin/support/canned-responses/${id}/used`, { method: 'POST' });
 }
 
 export function useAssignTicket() {

@@ -30,6 +30,7 @@ export const WEB_NOINDEX_PREFIXES = [
   '/review',
   '/unsubscribe',
   '/baja-novedades',
+  '/support-rating',
   '/waitlist-confirm',
   '/nps',
   '/legal/version',

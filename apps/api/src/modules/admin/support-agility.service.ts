@@ -30,13 +30,15 @@ export class SupportAgilityService {
 
   async listCanned(): Promise<SupportCannedResponseDto[]> {
     const rows = await this.admin.supportCannedResponse.findMany({
-      orderBy: { title: 'asc' },
+      orderBy: [{ useCount: 'desc' }, { title: 'asc' }],
       include: { createdBy: { select: { fullName: true } } },
     });
     return rows.map((r) => ({
       id: r.id,
       title: r.title,
       body: r.body,
+      theme: r.theme,
+      useCount: r.useCount,
       authorName: r.createdBy?.fullName ?? null,
       updatedAt: r.updatedAt.toISOString(),
     }));
@@ -47,7 +49,12 @@ export class SupportAgilityService {
     superAdminId: string,
   ): Promise<SupportCannedResponseDto> {
     const row = await this.admin.supportCannedResponse.create({
-      data: { title: input.title, body: input.body, createdById: superAdminId },
+      data: {
+        title: input.title,
+        body: input.body,
+        theme: input.theme || null,
+        createdById: superAdminId,
+      },
     });
     return (await this.listCanned()).find((r) => r.id === row.id)!;
   }
@@ -58,10 +65,18 @@ export class SupportAgilityService {
   ): Promise<SupportCannedResponseDto> {
     const updated = await this.admin.supportCannedResponse.updateMany({
       where: { id },
-      data: { title: input.title, body: input.body },
+      data: { title: input.title, body: input.body, theme: input.theme || null },
     });
     if (updated.count === 0) throw new NotFoundException({ code: 'canned_response_not_found' });
     return (await this.listCanned()).find((r) => r.id === id)!;
+  }
+
+  /** Cuenta cada vez que se inserta, para ofrecer primero las que más se usan. */
+  async markUsed(id: string): Promise<void> {
+    await this.admin.supportCannedResponse.updateMany({
+      where: { id },
+      data: { useCount: { increment: 1 }, lastUsedAt: new Date() },
+    });
   }
 
   async removeCanned(id: string): Promise<void> {
@@ -134,7 +149,15 @@ export class SupportAgilityService {
       this.admin.supportTicket.findMany({
         // Los mensajes que abre el admin no son consultas: no cuentan.
         where: { createdAt: { gte: since }, openedByAdmin: false },
-        select: { createdAt: true, firstResponseAt: true },
+        select: {
+          createdAt: true,
+          firstResponseAt: true,
+          resolvedAt: true,
+          category: true,
+          rating: true,
+          reopenCount: true,
+          assignedAdmin: { select: { fullName: true } },
+        },
       }),
       this.admin.supportTicket.findMany({
         where: {
@@ -164,6 +187,46 @@ export class SupportAgilityService {
         : (minutes[minutes.length / 2 - 1]! + minutes[minutes.length / 2]!) / 2
       : null;
     const withinDay = minutes.filter((m) => m <= 24 * 60).length;
+    const firstMinutes = (t: { createdAt: Date; firstResponseAt: Date | null }) =>
+      t.firstResponseAt ? (t.firstResponseAt.getTime() - t.createdAt.getTime()) / 60_000 : null;
+    const medianOf = (values: number[]) => {
+      const hours = medianHours(values);
+      return hours === null ? null : Math.round(hours * 60);
+    };
+    const group = (keyOf: (t: (typeof opened)[number]) => string | null) => {
+      const map = new Map<string | null, (typeof opened)[number][]>();
+      for (const t of opened) map.set(keyOf(t), [...(map.get(keyOf(t)) ?? []), t]);
+      return [...map.entries()];
+    };
+    const byCategory = group((t) => t.category)
+      .map(([category, list]) => ({
+        category,
+        opened: list.length,
+        medianFirstResponseMinutes: medianOf(
+          list.map(firstMinutes).filter((m): m is number => m !== null),
+        ),
+      }))
+      .sort((a, b) => b.opened - a.opened);
+    const byAdmin = group((t) => t.assignedAdmin?.fullName ?? null)
+      .filter(([name]) => name !== null)
+      .map(([name, list]) => {
+        const rated = list.filter((t) => t.rating !== null);
+        const responded = list.map(firstMinutes).filter((m): m is number => m !== null);
+        return {
+          adminName: name!,
+          answered: responded.length,
+          medianFirstResponseMinutes: medianOf(responded),
+          avgRating: rated.length
+            ? Math.round((rated.reduce((a, t) => a + t.rating!, 0) / rated.length) * 10) / 10
+            : null,
+        };
+      })
+      .sort((a, b) => b.answered - a.answered);
+    const resolution = medianOf(
+      opened
+        .filter((t) => t.resolvedAt)
+        .map((t) => (t.resolvedAt!.getTime() - t.createdAt.getTime()) / 60_000),
+    );
     const oldest = awaiting[0];
     return {
       days: period,
@@ -174,6 +237,10 @@ export class SupportAgilityService {
       avgRating: ratings._avg.rating === null ? null : Math.round(ratings._avg.rating * 10) / 10,
       ratedTickets: ratings._count.rating,
       answeredWithinDayPct: minutes.length ? Math.round((withinDay / minutes.length) * 100) : null,
+      medianResolutionMinutes: resolution,
+      reopenedTickets: opened.filter((t) => t.reopenCount > 0).length,
+      byCategory,
+      byAdmin,
       awaitingFirstResponse: awaiting.length,
       oldestAwaitingHours: oldest
         ? Math.round((now.getTime() - oldest.createdAt.getTime()) / 3_600_000)

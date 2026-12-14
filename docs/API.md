@@ -4367,6 +4367,13 @@ Rutas de `/admin` con `AdminGuard`; las de lectura admiten soporte y las que cam
 - El aviso de asignación llega solo a quien recibe el ticket (y no si se lo asigna a sí mismo).
 - `closedReason` admite `resolved`.
 
+## Soporte del panel admin: mejoras (2026-12-14)
+
+- `GET /admin/support/tickets?view=todo|mine|unassigned|waiting|snoozed|done|all` (busca también en mensajes y persona) y `GET …/view-counts`. Cada ticket lleva `dueAt`, `snoozedUntil`, `incidentId` y `mergedIntoId`.
+- `POST …/:id/messages` admite `resolve: true`. `GET …/:id/context`, `POST …/:id/presence {typing}`, `POST …/:id/suggest-reply`, `POST …/:id/snooze {until|null}`, `POST …/:id/merge {intoId}`, `PUT …/:id/incident {incidentId|null}`, `GET …/incidents`, `POST …/incidents/:id/reply {body, resolve}`.
+- Respuestas guardadas: `theme`, `useCount` y `POST …/:id/used`. `GET /admin/support/stats` añade `medianResolutionMinutes`, `reopenedTickets`, `byCategory` y `byAdmin`.
+- Público: `GET|POST /public/support-rating/:token`.
+
 ## Importar entradas de blog (2026-12-14)
 
 - **Blog de un negocio** (`@RequireFeature('web_premium')`): `GET /imports/blog-posts/template[?format=xlsx]`; `POST /imports/blog-posts/preview` y `POST /imports/blog-posts/commit` (201; `imports:manage` + `settings:manage`). Cuerpo como el resto de importadores (`csv`, `format`, `columnMap`); `onDuplicate` se ignora: las filas repetidas se saltan siempre. Guarda la relación de columnas por negocio.

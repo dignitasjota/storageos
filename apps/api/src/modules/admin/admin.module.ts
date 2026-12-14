@@ -10,6 +10,7 @@ import { BillingModule } from '../billing/billing.module';
 import { BillingSaasModule } from '../billing-saas/billing-saas.module';
 import { EmailModule } from '../email/email.module';
 import { EmailDomainsModule } from '../email-domains/email-domains.module';
+import { HelpTopicsModule } from '../help-topics/help-topics.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { StripeConnectModule } from '../payments/stripe-connect/stripe-connect.module';
@@ -192,6 +193,8 @@ import { SupportAgilityController } from './support-agility.controller';
 import { SupportAgilityService } from './support-agility.service';
 import { SupportAutoCloseCron } from './support-autoclose.cron';
 import { SupportExtrasTenantController } from './support-extras-tenant.controller';
+import { SupportInboxToolsService } from './support-inbox-tools.service';
+import { PublicSupportRatingController } from './support-rating-public.controller';
 import { SupportServiceStatusAdminController } from './support-service-status.controller';
 import { SupportServiceStatusService } from './support-service-status.service';
 import { SupportTicketsAdminController } from './support-tickets-admin.controller';
@@ -250,6 +253,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     BillingModule,
     UsersModule,
     AiModule,
+    HelpTopicsModule,
     PlatformLeadsCoreModule,
     TenantDataExportModule,
   ],
@@ -318,6 +322,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminBillingOpsHealthController,
     AdminDomainsOpsController,
     SupportAgilityController,
+    PublicSupportRatingController,
     SupportServiceStatusAdminController,
     PlatformStatusController,
     SupportExtrasTenantController,
@@ -439,6 +444,7 @@ import { WeeklyDigestService } from './weekly-digest.service';
     AdminTenantConfigService,
     AdminUsageService,
     SupportAgilityService,
+    SupportInboxToolsService,
     SupportServiceStatusService,
     MaintenanceWindowsService,
     ServiceStatusEmailService,

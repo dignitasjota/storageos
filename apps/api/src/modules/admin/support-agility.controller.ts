@@ -66,6 +66,12 @@ export class SupportAgilityController {
     return this.service.updateCanned(id, body);
   }
 
+  @Post('canned-responses/:id/used')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  used(@Param('id', new ParseUUIDPipe()) id: string): Promise<void> {
+    return this.service.markUsed(id);
+  }
+
   @AdminAudit('admin.support.canned_response_deleted', 'canned_response')
   @Delete('canned-responses/:id')
   @HttpCode(HttpStatus.NO_CONTENT)

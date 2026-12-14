@@ -1,16 +1,22 @@
 'use client';
 
-import { type SupportTicketPriorityValue, type SupportTicketStatusValue } from '@storageos/shared';
+import {
+  ADMIN_TICKET_VIEWS,
+  ADMIN_TICKET_VIEW_LABELS,
+  AdminTicketViewEnum,
+  supportCategoryLabel,
+  type SupportTicketPriorityValue,
+} from '@storageos/shared';
 import { MessageSquareText } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 
+import { SupportIncidents } from '@/components/admin/support/incidents';
 import {
   formatDuration,
   SupportTicketList,
   TICKET_PRIORITY_LABELS,
-  TICKET_STATUS_LABELS,
 } from '@/components/admin/support-ticket-list';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -22,11 +28,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useAdminAuthStore } from '@/lib/admin/auth-store';
-import { useAdminSupportStats } from '@/lib/admin/hooks';
-
-/** Filtro por quién lo lleva. */
-type Assignee = 'all' | 'mine' | 'none';
+import { useAdminSupportStats, useAdminTicketViewCounts } from '@/lib/admin/hooks';
 
 export default function AdminSupportPage() {
   // Los filtros van en la URL (no se pierden al volver de un ticket).
@@ -41,10 +43,9 @@ function SupportInbox() {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
-  const adminId = useAdminAuthStore((s) => s.superAdmin?.id);
-  const status = (params.get('estado') ?? undefined) as SupportTicketStatusValue | undefined;
+  const counts = useAdminTicketViewCounts();
+  const view = AdminTicketViewEnum.safeParse(params.get('vista')).data ?? 'todo';
   const priority = (params.get('prioridad') ?? undefined) as SupportTicketPriorityValue | undefined;
-  const assignee = (params.get('de') ?? 'all') as Assignee;
   const q = params.get('q') ?? '';
   const [search, setSearch] = useState(q);
 
@@ -65,15 +66,13 @@ function SupportInbox() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search]);
 
-  const assignedAdminId = assignee === 'mine' ? adminId : assignee === 'none' ? 'none' : undefined;
-
   return (
     <div className="space-y-4 px-4 py-4 sm:px-6 sm:py-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Soporte</h1>
           <p className="text-sm text-muted-foreground">
-            Tickets de todos los tenants. Primero los que toca contestar, por fecha límite.
+            Plazos de respuesta en horas laborables (lunes a viernes, de 9 a 18).
           </p>
         </div>
         <Button asChild variant="outline" size="sm">
@@ -85,31 +84,32 @@ function SupportInbox() {
       </div>
 
       <SupportStats />
+      <SupportIncidents />
+
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Vistas">
+        {ADMIN_TICKET_VIEWS.map((v) => (
+          <Button
+            key={v}
+            role="tab"
+            aria-selected={view === v}
+            size="sm"
+            variant={view === v ? 'default' : 'outline'}
+            onClick={() => setParam('vista', v === 'todo' ? undefined : v)}
+          >
+            {ADMIN_TICKET_VIEW_LABELS[v]}
+            {counts.data && <span className="ml-1.5 opacity-70">{counts.data[v]}</span>}
+          </Button>
+        ))}
+      </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <Input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Buscar por asunto o tenant..."
+          placeholder="Buscar en asunto, mensajes, negocio o persona..."
           aria-label="Buscar tickets"
           className="max-w-sm"
         />
-        <Select
-          value={status ?? 'all'}
-          onValueChange={(v) => setParam('estado', v === 'all' ? undefined : v)}
-        >
-          <SelectTrigger className="w-[200px]" aria-label="Estado">
-            <SelectValue placeholder="Estado" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Todos los estados</SelectItem>
-            {(Object.keys(TICKET_STATUS_LABELS) as SupportTicketStatusValue[]).map((s) => (
-              <SelectItem key={s} value={s}>
-                {TICKET_STATUS_LABELS[s].label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
         <Select
           value={priority ?? 'all'}
           onValueChange={(v) => setParam('prioridad', v === 'all' ? undefined : v)}
@@ -126,23 +126,12 @@ function SupportInbox() {
             ))}
           </SelectContent>
         </Select>
-        <Select value={assignee} onValueChange={(v) => setParam('de', v === 'all' ? undefined : v)}>
-          <SelectTrigger className="w-[180px]" aria-label="Asignado">
-            <SelectValue placeholder="Asignado" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">De cualquiera</SelectItem>
-            <SelectItem value="mine">Míos</SelectItem>
-            <SelectItem value="none">Sin asignar</SelectItem>
-          </SelectContent>
-        </Select>
       </div>
 
       <SupportTicketList
         filters={{
-          ...(status ? { status } : {}),
+          view,
           ...(priority ? { priority } : {}),
-          ...(assignedAdminId ? { assignedAdminId } : {}),
           ...(q ? { search: q } : {}),
         }}
       />
@@ -156,6 +145,11 @@ function SupportStats() {
   const d = stats.data;
   if (!d) return null;
   const items = [
+    {
+      label: 'Mediana hasta resolver',
+      value: d.medianResolutionMinutes === null ? '—' : formatDuration(d.medianResolutionMinutes),
+    },
+    { label: 'Reabiertos (30 días)', value: String(d.reopenedTickets) },
     {
       label: 'Mediana de 1.ª respuesta (30 días)',
       value:
@@ -180,21 +174,55 @@ function SupportStats() {
     },
   ];
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      {items.map((i) => (
-        <Card key={i.label}>
-          <CardContent className="p-4">
-            <p className="text-xs text-muted-foreground">{i.label}</p>
-            <p
-              className={`mt-1 text-lg font-semibold ${
-                i.warn ? 'text-amber-600 dark:text-amber-400' : ''
-              }`}
-            >
-              {i.value}
-            </p>
-          </CardContent>
-        </Card>
-      ))}
-    </div>
+    <>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {items.map((i) => (
+          <Card key={i.label}>
+            <CardContent className="p-4">
+              <p className="text-xs text-muted-foreground">{i.label}</p>
+              <p
+                className={`mt-1 text-lg font-semibold ${
+                  i.warn ? 'text-amber-600 dark:text-amber-400' : ''
+                }`}
+              >
+                {i.value}
+              </p>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+      {(d.byAdmin.length > 0 || d.byCategory.length > 0) && (
+        <details className="rounded-md border bg-card p-3 text-sm">
+          <summary className="cursor-pointer font-medium">Por persona y por tema</summary>
+          <div className="mt-3 grid gap-4 md:grid-cols-2">
+            <ul className="space-y-1">
+              {d.byAdmin.map((a) => (
+                <li key={a.adminName} className="flex justify-between gap-2">
+                  <span>{a.adminName}</span>
+                  <span className="text-muted-foreground">
+                    {a.answered} respondidos
+                    {a.medianFirstResponseMinutes !== null &&
+                      ` · ${formatDuration(a.medianFirstResponseMinutes)}`}
+                    {a.avgRating !== null && ` · ${a.avgRating} ★`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <ul className="space-y-1">
+              {d.byCategory.map((c) => (
+                <li key={c.category ?? 'none'} className="flex justify-between gap-2">
+                  <span>{supportCategoryLabel(c.category) ?? 'Sin tema'}</span>
+                  <span className="text-muted-foreground">
+                    {c.opened}
+                    {c.medianFirstResponseMinutes !== null &&
+                      ` · ${formatDuration(c.medianFirstResponseMinutes)}`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </details>
+      )}
+    </>
   );
 }

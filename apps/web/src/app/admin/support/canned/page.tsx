@@ -62,7 +62,8 @@ export default function SupportCannedPage() {
           <h1 className="text-2xl font-semibold tracking-tight">Respuestas guardadas</h1>
           <p className="text-sm text-muted-foreground">
             Se insertan desde cualquier ticket. Puedes usar <code>{'{empresa}'}</code> (nombre del
-            tenant) y <code>{'{nombre}'}</code> (nombre de quien abrió el ticket).
+            tenant), <code>{'{nombre}'}</code> (quien abrió el ticket), <code>{'{soporte}'}</code>{' '}
+            (tu nombre) y <code>{'{plan}'}</code> (su plan). Las más usadas salen primero.
           </p>
         </div>
         <Button size="sm" onClick={() => setEditing('new')}>
@@ -87,7 +88,13 @@ export default function SupportCannedPage() {
             <Card key={r.id}>
               <CardContent className="flex items-start justify-between gap-3 p-4">
                 <div className="min-w-0">
-                  <p className="font-medium">{r.title}</p>
+                  <p className="font-medium">
+                    {r.title}
+                    <span className="ml-2 text-xs font-normal text-muted-foreground">
+                      {r.theme ? `${r.theme} · ` : ''}
+                      {r.useCount === 1 ? '1 uso' : `${r.useCount} usos`}
+                    </span>
+                  </p>
                   <p className="line-clamp-2 whitespace-pre-wrap text-sm text-muted-foreground">
                     {r.body}
                   </p>
@@ -138,10 +145,14 @@ function CannedDialog({
   const save = useSaveCannedResponse();
   const [title, setTitle] = useState(initial?.title ?? '');
   const [body, setBody] = useState(initial?.body ?? '');
+  const [theme, setTheme] = useState(initial?.theme ?? '');
 
   async function submit() {
     try {
-      await save.mutateAsync({ ...(initial ? { id: initial.id } : {}), input: { title, body } });
+      await save.mutateAsync({
+        ...(initial ? { id: initial.id } : {}),
+        input: { title, body, theme },
+      });
       toast.success('Respuesta guardada.');
       onClose();
     } catch (err) {
@@ -163,6 +174,16 @@ function CannedDialog({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Cómo configurar las remesas SEPA"
+              className="text-base sm:text-sm"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="cr-theme">Tema (opcional)</Label>
+            <Input
+              id="cr-theme"
+              value={theme}
+              onChange={(e) => setTheme(e.target.value)}
+              placeholder="Cobros"
               className="text-base sm:text-sm"
             />
           </div>

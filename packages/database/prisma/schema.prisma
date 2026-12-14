@@ -5753,6 +5753,13 @@ model SupportTicket {
   waitingRemindedAt DateTime?           @map("waiting_reminded_at") @db.Timestamptz(6)
   /// Desde cuándo esperamos al negocio (última respuesta nuestra o paso a «esperando»).
   waitingSince      DateTime?           @map("waiting_since") @db.Timestamptz(6)
+  /// Pospuesto hasta: no sale en «Me toca» ni en los contadores.
+  snoozedUntil      DateTime?           @map("snoozed_until") @db.Timestamptz(6)
+  /// Ticket al que se unió (queda cerrado).
+  mergedIntoId      String?             @map("merged_into_id") @db.Uuid
+  /// Incidencia del estado del servicio a la que pertenece.
+  incidentId        String?             @map("incident_id") @db.Uuid
+  reopenCount       Int                 @default(0) @map("reopen_count")
   /// Pantalla del panel desde la que se escribió.
   pageUrl         String?               @map("page_url")
   /// Navegador y tamaño de la ventana de quien lo abrió.
@@ -8954,6 +8961,9 @@ model SupportCannedResponse {
   title       String
   body        String
   createdById String?  @map("created_by_id") @db.Uuid
+  theme       String?
+  useCount    Int      @default(0) @map("use_count")
+  lastUsedAt  DateTime? @map("last_used_at") @db.Timestamptz(6)
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 

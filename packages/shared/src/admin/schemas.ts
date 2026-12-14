@@ -450,6 +450,8 @@ export const AddTicketMessageSchema = z
       .max(10_000, 'El mensaje no puede pasar de 10.000 caracteres')
       .default(''),
     isInternal: z.boolean().default(false),
+    /** Solo el soporte: responder y darlo por resuelto a la vez. */
+    resolve: z.boolean().optional(),
     attachment: MessageAttachmentSchema.optional(),
     attachments: z.array(MessageAttachmentSchema).max(MESSAGE_MAX_ATTACHMENTS).optional(),
   })
@@ -1744,6 +1746,7 @@ export const UpsertSupportCannedResponseSchema = z.object({
     .trim()
     .min(2, 'Escribe el texto de la respuesta')
     .max(5000, 'La respuesta no puede pasar de 5.000 caracteres'),
+  theme: z.string().trim().max(60, 'El tema no puede pasar de 60 caracteres').optional(),
 });
 export type UpsertSupportCannedResponseInput = z.infer<typeof UpsertSupportCannedResponseSchema>;
 

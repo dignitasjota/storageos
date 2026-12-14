@@ -16,11 +16,17 @@ import {
 import { Loader2 } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 
 import { AdminError } from '@/components/admin/admin-error';
+import {
+  CannedPicker,
+  TicketActions,
+  TicketTenantContext,
+  useTicketPresence,
+} from '@/components/admin/support/ticket-tools';
 import { ResponseTime } from '@/components/admin/support-ticket-list';
 import { useConfirm } from '@/components/confirm-provider';
 import {
@@ -51,11 +57,13 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { useAdminAuthStore } from '@/lib/admin/auth-store';
 import {
+  markCannedResponseUsed,
   presignAdminTicketAttachment,
   useAddAdminTicketMessage,
   useAdminSuperAdmins,
   useAdminSupportTicket,
-  useSupportCannedResponses,
+  useAdminTicketContext,
+  useSuggestTicketReply,
   useAssignTicket,
   useTransitionTicket,
   useUpdateAdminTicket,
@@ -82,6 +90,7 @@ const CLOSED_REASON_LABELS: Record<SupportTicketClosedReason, string> = {
   admin: 'lo cerró el soporte',
   inactivity: 'cerrado sin respuesta del negocio',
   resolved: 'cerrado solo tras resolverlo',
+  merged: 'unido a otro ticket',
 };
 
 export default function AdminSupportTicketPage() {
@@ -265,6 +274,19 @@ export default function AdminSupportTicketPage() {
         </div>
       </div>
 
+      <TicketActions ticket={t} />
+
+      {t.mergedIntoId && (
+        <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
+          Este ticket se unió a{' '}
+          <Link href={`/admin/support/${t.mergedIntoId}`} className="underline">
+            otro
+          </Link>
+          .
+        </p>
+      )}
+
+      <TicketTenantContext ticketId={t.id} />
       <TicketContext ticket={t} />
 
       <Card>
@@ -408,6 +430,8 @@ function MessageBubble({ message }: { message: SupportTicketMessageDto }) {
   );
 }
 
+const draftKey = (ticketId: string) => `storageos.admin.draft.${ticketId}`;
+
 function ReplyForm({
   ticketId,
   tenantName,
@@ -420,16 +444,46 @@ function ReplyForm({
   closed: boolean;
 }) {
   const add = useAddAdminTicketMessage();
-  const canned = useSupportCannedResponses();
+  const suggest = useSuggestTicketReply(ticketId);
+  const context = useAdminTicketContext(ticketId);
+  const admin = useAdminAuthStore((s) => s.superAdmin);
   const [files, setFiles] = useState<File[]>([]);
   // Sin resolver: la respuesta puede ir solo con el adjunto.
   const form = useForm<AddTicketMessageInput>({
     defaultValues: { body: '', isInternal: false },
   });
+  const body = form.watch('body');
+  const others = useTicketPresence(ticketId, body.trim().length > 0);
 
-  async function onSubmit(values: AddTicketMessageInput) {
-    const body = values.body.trim();
-    if (!body && files.length === 0) {
+  // El borrador no se pierde al cambiar de página.
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(draftKey(ticketId));
+      if (saved) form.setValue('body', saved);
+    } catch {
+      // Sin almacenamiento del navegador no hay borrador.
+    }
+  }, [ticketId, form]);
+  useEffect(() => {
+    const sub = form.watch((values) => {
+      try {
+        if (values.body?.trim()) localStorage.setItem(draftKey(ticketId), values.body);
+        else localStorage.removeItem(draftKey(ticketId));
+      } catch {
+        // Igual: sin borrador.
+      }
+    });
+    return () => sub.unsubscribe();
+  }, [ticketId, form]);
+
+  function append(text: string) {
+    const current = form.getValues('body');
+    form.setValue('body', current ? `${current}\n\n${text}` : text, { shouldValidate: true });
+  }
+
+  async function send(values: AddTicketMessageInput, resolve: boolean) {
+    const text = values.body.trim();
+    if (!text && files.length === 0) {
       form.setError('body', { message: 'Escribe un mensaje o adjunta un archivo' });
       return;
     }
@@ -442,18 +496,30 @@ function ReplyForm({
         input: {
           ...values,
           isInternal: closed || values.isInternal,
-          body,
+          body: text,
           attachments,
+          ...(resolve ? { resolve: true } : {}),
         },
       });
       form.reset({ body: '', isInternal: false });
       setFiles([]);
-      toast.success('Mensaje añadido.');
+      toast.success(resolve ? 'Respondido y resuelto.' : 'Mensaje añadido.');
     } catch (err) {
       if (err instanceof ApiError) toast.error(err.body.message);
       else toast.error('Error de red.');
     }
   }
+
+  async function onSuggest() {
+    try {
+      const result = await suggest.mutateAsync();
+      append(result.text);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'No se pudo sugerir.');
+    }
+  }
+
+  const internal = closed || form.watch('isInternal');
 
   return (
     <Card>
@@ -461,47 +527,43 @@ function ReplyForm({
         <CardTitle className="text-base">Responder</CardTitle>
       </CardHeader>
       <CardContent>
+        {others.length > 0 && (
+          <p className="mb-2 text-sm font-medium text-amber-600" role="status">
+            {others.join(' y ')} {others.length === 1 ? 'está' : 'están'} respondiendo este ticket.
+          </p>
+        )}
         <Form {...form}>
-          <form className="space-y-3" onSubmit={form.handleSubmit(onSubmit)} noValidate>
+          <form
+            className="space-y-3"
+            onSubmit={form.handleSubmit((v) => send(v, false))}
+            noValidate
+          >
             <div className="flex flex-wrap items-center gap-2">
-              <Select
-                value=""
-                onValueChange={(id) => {
-                  const r = canned.data?.find((c) => c.id === id);
-                  if (!r) return;
-                  const text = fillCannedText(r.body, {
-                    empresa: tenantName,
-                    nombre: contactName,
-                  });
-                  const current = form.getValues('body');
-                  form.setValue('body', current ? `${current}\n\n${text}` : text, {
-                    shouldValidate: true,
-                  });
+              <CannedPicker
+                onPick={(r) => {
+                  append(
+                    fillCannedText(r.body, {
+                      empresa: tenantName,
+                      nombre: contactName,
+                      soporte: admin?.fullName,
+                      plan: context.data?.tenant.planName,
+                    }),
+                  );
+                  void markCannedResponseUsed(r.id).catch(() => undefined);
                 }}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={suggest.isPending}
+                onClick={() => void onSuggest()}
               >
-                <SelectTrigger className="h-8 w-full text-xs sm:w-64">
-                  <SelectValue
-                    placeholder={
-                      canned.data && canned.data.length > 0
-                        ? 'Insertar respuesta guardada…'
-                        : 'Sin respuestas guardadas'
-                    }
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  {(canned.data ?? []).map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.title}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Link
-                href="/admin/support/canned"
-                className="text-xs text-muted-foreground hover:underline"
-              >
-                Gestionar respuestas
-              </Link>
+                {suggest.isPending ? 'Pensando…' : 'Sugerir con IA'}
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                El borrador de la IA se revisa antes de enviarlo.
+              </span>
             </div>
             <FormField
               control={form.control}
@@ -510,7 +572,7 @@ function ReplyForm({
                 <FormItem>
                   <FormLabel className="sr-only">Mensaje</FormLabel>
                   <FormControl>
-                    <Textarea {...field} rows={5} placeholder="Escribe tu respuesta..." />
+                    <Textarea {...field} rows={6} placeholder="Escribe tu respuesta..." />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -535,12 +597,22 @@ function ReplyForm({
                   </FormItem>
                 )}
               />
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <AttachmentPicker
                   files={files}
                   onChange={setFiles}
                   disabled={form.formState.isSubmitting}
                 />
+                {!internal && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={form.formState.isSubmitting}
+                    onClick={() => void form.handleSubmit((v) => send(v, true))()}
+                  >
+                    Responder y resolver
+                  </Button>
+                )}
                 <Button type="submit" disabled={form.formState.isSubmitting}>
                   Enviar
                 </Button>
