@@ -411,6 +411,58 @@ export const LEGACY_INVOICE_IMPORT_FIELDS = [
   { key: 'sourceSystem', label: 'Programa de origen', required: false, example: '' },
 ] as const satisfies readonly ImportFieldDef[];
 
+/**
+ * Entradas de blog (las de cada negocio y las de trasteros.pro). Entran siempre
+ * en borrador y sin portada: la foto se sube después en el editor. Una entrada
+ * cuya dirección ya existe se salta.
+ */
+export const BLOG_POST_IMPORT_FIELDS = [
+  {
+    key: 'title',
+    label: 'Título',
+    required: true,
+    example: '¿Qué tamaño de trastero necesito?',
+  },
+  {
+    key: 'content',
+    label: 'Contenido',
+    required: true,
+    example:
+      '## Cómo calcularlo\n\nMide lo que vas a guardar y suma un poco de margen para moverte dentro.',
+    hint: 'en Markdown, como en el editor: ## para los subtítulos, **negrita**, listas y enlaces',
+  },
+  {
+    key: 'excerpt',
+    label: 'Resumen',
+    required: false,
+    example: 'Una guía rápida para elegir el tamaño de trastero sin pagar de más.',
+  },
+  {
+    key: 'slug',
+    label: 'Dirección',
+    required: false,
+    example: '',
+    hint: 'vacía: sale del título',
+  },
+  {
+    key: 'categories',
+    label: 'Categorías',
+    required: false,
+    example: 'Consejos, Tamaños',
+    hint: 'separadas por comas, como mucho 3',
+  },
+  { key: 'authorName', label: 'Autor', required: false, example: '' },
+  { key: 'seoTitle', label: 'Título para Google', required: false, example: '' },
+  { key: 'seoDescription', label: 'Descripción para Google', required: false, example: '' },
+  {
+    key: 'coverImageAlt',
+    label: 'Texto alternativo de la portada',
+    required: false,
+    example: '',
+    hint: 'la foto se sube después en el editor',
+  },
+] as const satisfies readonly ImportFieldDef[];
+
 export const IMPORTERS = [
   'customers',
   'units',
@@ -420,6 +472,7 @@ export const IMPORTERS = [
   'leads',
   'legacy-balances',
   'legacy-invoices',
+  'blog-posts',
 ] as const;
 export type Importer = (typeof IMPORTERS)[number];
 
@@ -433,6 +486,7 @@ export const IMPORT_FIELDS_BY_IMPORTER: Record<Importer, readonly ImportFieldDef
   leads: LEAD_IMPORT_FIELDS,
   'legacy-balances': LEGACY_BALANCES_IMPORT_FIELDS,
   'legacy-invoices': LEGACY_INVOICE_IMPORT_FIELDS,
+  'blog-posts': BLOG_POST_IMPORT_FIELDS,
 };
 
 /** Clave de campo de un catálogo. */

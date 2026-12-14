@@ -366,6 +366,8 @@ const PREVIEWS = [
   'AdminSeoImprovementsController.previewImport',
   'AdminSeoMasterImportController.preview',
   'PlatformBlogAdminController.preview',
+  // Vista previa de la importación: lee el fichero, no cambia nada.
+  'PlatformBlogAdminController.importPreview',
   'PlatformSuccessStoriesAdminController.preview',
 ];
 

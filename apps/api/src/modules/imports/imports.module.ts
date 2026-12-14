@@ -2,12 +2,14 @@ import { Module } from '@nestjs/common';
 
 import { AuthModule } from '../auth/auth.module';
 import { BillingModule } from '../billing/billing.module';
+import { BlogModule } from '../blog/blog.module';
 import { ContractsModule } from '../contracts/contracts.module';
 import { CustomersModule } from '../customers/customers.module';
 import { ExpensesModule } from '../expenses/expenses.module';
 import { FacilitiesModule } from '../facilities/facilities.module';
 import { SepaModule } from '../sepa/sepa.module';
 
+import { BlogPostsImportService } from './blog-posts-import.service';
 import { ContractsImportService } from './contracts-import.service';
 import { ExpensesImportService } from './expenses-import.service';
 import { ImportColumnMappingsService } from './import-column-mappings.service';
@@ -27,9 +29,11 @@ import { UnitsImportService } from './units-import.service';
     ContractsModule,
     SepaModule,
     ExpensesModule,
+    BlogModule,
   ],
   controllers: [ImportsController],
   providers: [
+    BlogPostsImportService,
     ImportColumnMappingsService,
     ImportsService,
     UnitsImportService,

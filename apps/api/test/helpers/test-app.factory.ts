@@ -8,6 +8,7 @@ import { json, raw } from 'express';
 import { AppModule } from '../../src/app.module';
 import { HttpExceptionFilter } from '../../src/common/filters/http-exception.filter';
 import { bankFileJsonParser } from '../../src/common/http/bank-file-body';
+import { importFileJsonParser } from '../../src/common/http/import-file-body';
 import { signatureJsonParser } from '../../src/common/http/signature-body';
 import { configureTrustProxy } from '../../src/common/http/trust-proxy';
 import { legacyRedirectHandler } from '../../src/common/middleware/legacy-redirect.middleware';
@@ -70,6 +71,8 @@ export async function createTestApp(options: CreateTestAppOptions = {}): Promise
   app.use(signatureJsonParser());
   // Respuesta del banco a una remesa SEPA (pain.002): hasta 6 MB.
   app.use(bankFileJsonParser());
+  // Ficheros de importación (CSV o Excel) y entradas de blog: hasta 8 MB.
+  app.use(importFileJsonParser());
   app.use('/webhooks/stripe', raw({ type: 'application/json' }));
   app.use('/webhooks/stripe-connect', raw({ type: 'application/json' }));
   app.use('/webhooks/gocardless', raw({ type: 'application/json' }));
