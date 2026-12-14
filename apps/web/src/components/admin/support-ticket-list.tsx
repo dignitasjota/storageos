@@ -56,7 +56,10 @@ export function SupportTicketList({
   }
 
   if (tickets.isError) return <AdminError onRetry={() => void tickets.refetch()} />;
-  const rows = tickets.data?.pages.flatMap((p) => p.items) ?? [];
+  // Un ticket que ha cambiado de sitio entre dos páginas no se repite.
+  const rows = [
+    ...new Map((tickets.data?.pages.flatMap((p) => p.items) ?? []).map((t) => [t.id, t])).values(),
+  ];
   if (rows.length === 0) {
     return (
       <div className="rounded-md border bg-card px-4 py-12 text-center text-sm text-muted-foreground">
@@ -83,6 +86,7 @@ export function SupportTicketList({
                       <span className="truncate font-medium">{t.subject}</span>
                       <Badge variant={s.variant}>{s.label}</Badge>
                       <Badge variant="outline">{TICKET_PRIORITY_LABELS[t.priority]}</Badge>
+                      {t.tenantGone && <Badge variant="secondary">Negocio de baja</Badge>}
                     </div>
                     <div className="mt-1 text-xs text-muted-foreground">
                       {showTenant ? `${t.tenantName} · ${t.tenantSlug} · ` : ''}
@@ -128,18 +132,23 @@ export function formatDuration(minutes: number): string {
   return `${Math.round(minutes / (24 * 60))} d`;
 }
 
-/** Tiempo hasta la primera respuesta, o lo que lleva esperando. */
+/** Lo que espera el negocio o, contestado, cuánto tardamos la primera vez. */
 export function ResponseTime({ ticket }: { ticket: SupportTicketDto }) {
+  if (ticket.openedByAdmin && !ticket.tenantReplied) {
+    return <span>mensaje tuyo, el negocio no ha contestado</span>;
+  }
+  const late = (minutes: number) =>
+    minutes > 24 * 60 ? 'font-medium text-red-600' : 'font-medium text-amber-600';
+  if (ticket.waitingSince) {
+    const minutes = (Date.now() - new Date(ticket.waitingSince).getTime()) / 60_000;
+    return (
+      <span className={late(minutes)}>el cliente espera desde hace {formatDuration(minutes)}</span>
+    );
+  }
   const created = new Date(ticket.createdAt).getTime();
   if (ticket.firstResponseAt) {
     const minutes = (new Date(ticket.firstResponseAt).getTime() - created) / 60_000;
     return <span>respondido en {formatDuration(minutes)}</span>;
   }
-  if (ticket.status === 'resolved' || ticket.status === 'closed') return <span>sin respuesta</span>;
-  const waiting = (Date.now() - created) / 60_000;
-  return (
-    <span className={waiting > 24 * 60 ? 'font-medium text-red-600' : 'font-medium text-amber-600'}>
-      sin responder desde hace {formatDuration(waiting)}
-    </span>
-  );
+  return <span>sin respuesta</span>;
 }

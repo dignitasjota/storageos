@@ -386,7 +386,10 @@ describe('Mejoras de la mensajería (e2e)', () => {
         text: 'Hola',
       })
       .expect(200);
-    expect(stranger.body.received).toBe(false);
+    // Se recibe, pero solo como nota interna: el negocio no la ve.
+    expect(stranger.body.received).toBe(true);
+    const after = await api().get(`/support/tickets/${id}`).set(auth).expect(200);
+    expect(after.body.messages).toHaveLength(detail.body.messages.length);
   });
 
   it('tickets: cerrar, valorar, recordar y cerrar los que esperan', async () => {
@@ -430,12 +433,12 @@ describe('Mejoras de la mensajería (e2e)', () => {
     const tickets = app.get(SupportTicketsService);
     const day = 86_400_000;
     const old = (days: number) => new Date(Date.now() - days * day);
-    await prisma.$executeRaw`UPDATE support_tickets SET updated_at = ${old(6)} WHERE id = ${waiting}::uuid`;
+    await prisma.$executeRaw`UPDATE support_tickets SET waiting_since = ${old(6)} WHERE id = ${waiting}::uuid`;
     expect((await tickets.remindWaiting()).reminded).toBeGreaterThanOrEqual(1);
     const again = await prisma.supportTicket.findUniqueOrThrow({ where: { id: waiting } });
     expect(again.status).toBe('waiting_user');
     expect(again.waitingRemindedAt).not.toBeNull();
-    await prisma.$executeRaw`UPDATE support_tickets SET updated_at = ${old(11)} WHERE id = ${waiting}::uuid`;
+    await prisma.$executeRaw`UPDATE support_tickets SET waiting_since = ${old(11)}, waiting_reminded_at = ${old(6)} WHERE id = ${waiting}::uuid`;
     await tickets.remindWaiting();
     const closed = await prisma.supportTicket.findUniqueOrThrow({ where: { id: waiting } });
     expect(closed.status).toBe('closed');

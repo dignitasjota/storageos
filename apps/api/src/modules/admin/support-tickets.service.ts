@@ -15,7 +15,9 @@ import {
   attachmentLabel,
   messageAttachmentsOf,
   replyAddressOf,
+  SUPPORT_RESOLVED_CLOSE_DAYS,
   SUPPORT_TICKET_REOPEN_DAYS,
+  SUPPORT_TICKET_TRANSITIONS,
   supportResponseTimeText,
   TICKET_WAITING_CLOSE_DAYS,
   TICKET_WAITING_REMINDER_DAYS,
@@ -26,6 +28,7 @@ import {
   type SupportTeammateDto,
   type SupportTicketListFilter,
   type SupportTicketWatcherDto,
+  type UpdateAdminTicketInput,
   type UpdateSupportTicketInput,
 } from '@storageos/shared';
 
@@ -37,6 +40,7 @@ import {
 } from '../../common/message-attachments';
 import { pageArgs, toPage, type PageRequest } from '../../common/pagination';
 import { UNANSWERED_ADMIN_MESSAGE } from '../../common/support-ticket-filters';
+import { ticketActivity, waitingSinceOf, type TicketActivity } from '../../common/support-waiting';
 import { AuditService } from '../auth/audit.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { EmailService } from '../email/email.service';
@@ -112,9 +116,11 @@ type TicketWithRelations = {
   userAgent?: string | null;
   screenSize?: string | null;
   aiAnswer?: string | null;
+  openedByAdmin: boolean;
+  waitingSince: Date | null;
   createdAt: Date;
   updatedAt: Date;
-  tenant: { name: string; slug: string };
+  tenant: { name: string; slug: string; deletedAt: Date | null; status: string };
   createdBy: { fullName: string } | null;
   assignedAdmin: { fullName: string } | null;
 };
@@ -171,7 +177,7 @@ export const SUPPORT_TICKETS_PER_HOUR = 5;
 export const SUPPORT_TICKETS_PER_DAY = 20;
 
 const TICKET_INCLUDE = {
-  tenant: { select: { name: true, slug: true } },
+  tenant: { select: { name: true, slug: true, deletedAt: true, status: true } },
   createdBy: { select: { fullName: true } },
   assignedAdmin: { select: { fullName: true } },
 } as const;
@@ -182,13 +188,30 @@ export function supportSignature(fullName: string | null | undefined): string {
   return first ? `${first} · Soporte de TrasterOS` : 'Soporte de TrasterOS';
 }
 
-const VALID_TRANSITIONS: Record<SupportTicketStatusValue, SupportTicketStatusValue[]> = {
-  open: ['in_progress', 'waiting_user', 'resolved', 'closed'],
-  in_progress: ['waiting_user', 'resolved', 'closed', 'open'],
-  waiting_user: ['in_progress', 'resolved', 'closed', 'open'],
-  resolved: ['closed', 'open'],
-  closed: ['open'],
+const STATUS_LABEL: Record<SupportTicketStatusValue, string> = {
+  open: 'Abierto',
+  in_progress: 'En curso',
+  waiting_user: 'Esperando cliente',
+  resolved: 'Resuelto',
+  closed: 'Cerrado',
 };
+
+/** Tickets que se ordenan de una vez para paginar la bandeja. */
+const INBOX_MAX = 5000;
+
+/** Un negocio de baja ya no recibe respuestas. */
+function tenantGone(t: { deletedAt: Date | null; status: string }): boolean {
+  return Boolean(t.deletedAt) || t.status === 'cancelled';
+}
+
+/** Orden de la bandeja: grupo, clave y desempate. */
+type InboxKey = [group: number, key: number, id: string];
+
+function compareInbox(a: InboxKey, b: InboxKey): number {
+  return a[0] - b[0] || a[1] - b[1] || (a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0);
+}
+
+export const ADMIN_TICKETS_CURSOR = /^([0-9]):(-?[0-9]+):([0-9a-f-]{36})$/i;
 
 /**
  * Tickets de soporte: doble cara.
@@ -228,6 +251,11 @@ export class SupportTicketsService {
       this.realtime.publish(realtimeChannels.tenant(tenantId), event),
       this.realtime.publish(realtimeChannels.admin, event),
     ]);
+  }
+
+  /** Solo el panel del admin: notas internas, asignación, valoración. */
+  private async publishAdmin(ticketId: string): Promise<void> {
+    await this.realtime.publish(realtimeChannels.admin, { type: 'ticket', ticketId });
   }
 
   // =========================== tenant facade ===============================
@@ -421,11 +449,7 @@ export class SupportTicketsService {
           },
         },
       },
-      include: {
-        tenant: { select: { name: true, slug: true } },
-        createdBy: { select: { fullName: true } },
-        assignedAdmin: { select: { fullName: true } },
-      },
+      include: TICKET_INCLUDE,
     });
     await this.audit.write({
       tenantId: args.tenantId,
@@ -525,6 +549,7 @@ export class SupportTicketsService {
         closedReason: null,
         resolvedAt: null,
         waitingRemindedAt: null,
+        waitingSince: null,
       },
     });
     if (done.count === 0)
@@ -731,7 +756,7 @@ export class SupportTicketsService {
     ) {
       await this.admin.supportTicket.update({
         where: { id: args.ticketId },
-        data: { status: 'open' },
+        data: { status: 'open', resolvedAt: null, waitingSince: null, waitingRemindedAt: null },
       });
     } else {
       // touch updatedAt para que aparezca arriba en la lista.
@@ -771,11 +796,7 @@ export class SupportTicketsService {
     const updated = await this.admin.supportTicket.update({
       where: { id: args.ticketId },
       data: { status: 'closed', closedAt: new Date(), closedReason: 'tenant' },
-      include: {
-        tenant: { select: { name: true, slug: true } },
-        createdBy: { select: { fullName: true } },
-        assignedAdmin: { select: { fullName: true } },
-      },
+      include: TICKET_INCLUDE,
     });
     await this.audit.write({
       tenantId: args.tenantId,
@@ -828,11 +849,7 @@ export class SupportTicketsService {
         ratingComment: args.input.comment?.trim() || null,
         ratedAt: new Date(),
       },
-      include: {
-        tenant: { select: { name: true, slug: true } },
-        createdBy: { select: { fullName: true } },
-        assignedAdmin: { select: { fullName: true } },
-      },
+      include: TICKET_INCLUDE,
     });
     if (args.input.score <= 2) {
       await this.platform.notify({
@@ -842,27 +859,26 @@ export class SupportTicketsService {
         link: `/admin/support/${args.ticketId}`,
       });
     }
+    await this.publishAdmin(args.ticketId);
     return this.tenantDto(updated as TicketWithRelations);
   }
 
   /**
    * Tickets que esperan al tenant: a los días se le recuerda y, si sigue sin
-   * contestar, se cierran. Los avisos del admin sin contestar van por su lado.
+   * contestar, se cierran. Cuenta desde nuestra última respuesta (una nota
+   * interna o una asignación no alargan la espera). Los avisos del admin sin
+   * contestar van por su lado.
    */
   async remindWaiting(now = new Date()): Promise<{ reminded: number; closed: number }> {
-    const include = {
-      tenant: { select: { name: true, slug: true } },
-      createdBy: { select: { fullName: true } },
-      assignedAdmin: { select: { fullName: true } },
-    };
-    const day = 86_400_000;
+    const day = DAY_MS;
+    const before = new Date(now.getTime() - TICKET_WAITING_REMINDER_DAYS * day);
     const stale = await this.admin.supportTicket.findMany({
       where: {
         status: 'waiting_user',
         NOT: UNANSWERED_ADMIN_MESSAGE,
-        updatedAt: { lt: new Date(now.getTime() - TICKET_WAITING_REMINDER_DAYS * day) },
+        OR: [{ waitingSince: { lt: before } }, { waitingSince: null, updatedAt: { lt: before } }],
       },
-      include,
+      include: TICKET_INCLUDE,
       take: 500,
     });
     let reminded = 0;
@@ -883,7 +899,11 @@ export class SupportTicketsService {
         reminded += 1;
         continue;
       }
-      if (ticket.updatedAt.getTime() > now.getTime() - TICKET_WAITING_CLOSE_DAYS * day) continue;
+      const since = ticket.waitingSince ?? ticket.updatedAt;
+      if (since.getTime() > now.getTime() - TICKET_WAITING_CLOSE_DAYS * day) continue;
+      // Tras el recordatorio se dan los días prometidos en él.
+      const grace = (TICKET_WAITING_CLOSE_DAYS - TICKET_WAITING_REMINDER_DAYS) * day;
+      if (ticket.waitingRemindedAt.getTime() > now.getTime() - grace) continue;
       const done = await this.admin.supportTicket.updateMany({
         where: { id: ticket.id, status: 'waiting_user' },
         data: { status: 'closed', closedAt: now, closedReason: 'inactivity' },
@@ -892,10 +912,25 @@ export class SupportTicketsService {
       await this.noticeTenant(ticket, {
         title: 'Hemos cerrado tu ticket de soporte',
         body: 'Como no hemos tenido respuesta, lo damos por terminado. Si lo necesitas, abre uno nuevo desde Soporte.',
+        noReply: true,
       });
       closed += 1;
     }
     return { reminded, closed };
+  }
+
+  /** Los resueltos sin movimiento se cierran solos (el negocio aún puede reabrirlos). */
+  async closeResolved(now = new Date()): Promise<number> {
+    const before = new Date(now.getTime() - SUPPORT_RESOLVED_CLOSE_DAYS * DAY_MS);
+    const res = await this.admin.supportTicket.updateMany({
+      where: {
+        status: 'resolved',
+        OR: [{ resolvedAt: { lt: before } }, { resolvedAt: null, updatedAt: { lt: before } }],
+        messages: { none: { createdAt: { gte: before } } },
+      },
+      data: { status: 'closed', closedAt: now, closedReason: 'resolved' },
+    });
+    return res.count;
   }
 
   // ============================ admin facade ===============================
@@ -908,56 +943,113 @@ export class SupportTicketsService {
   }
 
   /**
-   * Lista paginada por cursor (id del último ticket de la página). El orden es
-   * estable gracias al desempate por `id`.
+   * Bandeja paginada. Primero lo que toca contestar, por fecha límite (lo
+   * urgente sube); después lo que espera al negocio, los resueltos y los
+   * cerrados, por último cambio. El cursor es la clave de orden del último
+   * ticket: si entran o salen tickets, la página siguiente no se desplaza.
    */
   async listForAdmin(
     filters: ListAdminFilters,
     page: { cursor?: string; limit?: number } = {},
   ): Promise<AdminSupportTicketsPageDto> {
     const limit = Math.min(Math.max(page.limit ?? 50, 1), 100);
-    const rows = await this.admin.supportTicket.findMany({
-      where: {
-        ...(filters.tenantId ? { tenantId: filters.tenantId } : {}),
-        ...(filters.status ? { status: filters.status } : {}),
-        ...(filters.priority ? { priority: filters.priority } : {}),
-        ...(filters.assignedAdminId !== undefined
-          ? { assignedAdminId: filters.assignedAdminId }
-          : {}),
-        ...(filters.search
-          ? {
-              OR: [
-                { subject: insensitiveContains(filters.search) },
-                { tenant: { name: insensitiveContains(filters.search) } },
-                { tenant: { slug: insensitiveContains(filters.search) } },
-              ],
-            }
-          : {}),
+    const where = {
+      ...(filters.tenantId ? { tenantId: filters.tenantId } : {}),
+      ...(filters.status ? { status: filters.status } : {}),
+      ...(filters.priority ? { priority: filters.priority } : {}),
+      ...(filters.assignedAdminId !== undefined
+        ? { assignedAdminId: filters.assignedAdminId }
+        : {}),
+      ...(filters.search
+        ? {
+            OR: [
+              { subject: insensitiveContains(filters.search) },
+              { tenant: { name: insensitiveContains(filters.search) } },
+              { tenant: { slug: insensitiveContains(filters.search) } },
+            ],
+          }
+        : {}),
+    };
+    const light = await this.admin.supportTicket.findMany({
+      where,
+      select: {
+        id: true,
+        status: true,
+        priority: true,
+        createdAt: true,
+        updatedAt: true,
+        tenant: { select: { deletedAt: true, status: true } },
       },
-      include: {
-        tenant: { select: { name: true, slug: true } },
-        createdBy: { select: { fullName: true } },
-        assignedAdmin: { select: { fullName: true } },
-      },
-      orderBy: [{ status: 'asc' }, { updatedAt: 'desc' }, { id: 'desc' }],
-      take: limit + 1,
-      ...(page.cursor ? { cursor: { id: page.cursor }, skip: 1 } : {}),
+      orderBy: [{ status: 'asc' }, { updatedAt: 'desc' }],
+      take: INBOX_MAX,
     });
-    const hasMore = rows.length > limit;
-    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const needsUs = light.filter((t) => t.status === 'open' || t.status === 'in_progress');
+    const [activity, times] = await Promise.all([
+      ticketActivity(
+        this.admin,
+        needsUs.map((t) => t.id),
+      ),
+      this.agility.responseTimes(),
+    ]);
+    const keyed: { id: string; key: InboxKey }[] = light.map((t) => {
+      const ours = t.status === 'open' || t.status === 'in_progress';
+      let group = ours ? 0 : t.status === 'waiting_user' ? 1 : t.status === 'resolved' ? 3 : 4;
+      if (ours && tenantGone(t.tenant)) group = 2;
+      const key =
+        group === 0
+          ? waitingSinceOf(t.createdAt, activity.get(t.id)).getTime() +
+            Math.round(times.byPriority[t.priority].hours * 3_600_000)
+          : -t.updatedAt.getTime();
+      return { id: t.id, key: [group, key, t.id] };
+    });
+    keyed.sort((a, b) => compareInbox(a.key, b.key));
+    const match = page.cursor ? ADMIN_TICKETS_CURSOR.exec(page.cursor) : null;
+    const after: InboxKey | null = match ? [Number(match[1]), Number(match[2]), match[3]!] : null;
+    const rest = after ? keyed.filter((t) => compareInbox(t.key, after) > 0) : keyed;
+    const slice = rest.slice(0, limit);
+    const rows = await this.admin.supportTicket.findMany({
+      where: { id: { in: slice.map((t) => t.id) } },
+      include: TICKET_INCLUDE,
+    });
+    const byId = new Map(rows.map((r) => [r.id, r as TicketWithRelations]));
+    const pageActivity = await ticketActivity(
+      this.admin,
+      slice.map((t) => t.id),
+    );
+    const last = slice[slice.length - 1];
     return {
-      items: pageRows.map((r) => this.toDto(r)),
-      nextCursor: hasMore ? (pageRows[pageRows.length - 1]?.id ?? null) : null,
+      items: slice.flatMap((t) => {
+        const row = byId.get(t.id);
+        return row ? [this.adminDto(row, pageActivity)] : [];
+      }),
+      nextCursor: rest.length > limit && last ? last.key.join(':') : null,
     };
   }
 
   async detailForAdmin(ticketId: string): Promise<SupportTicketDto> {
     const ticket = await this.findForAdmin(ticketId);
-    const [messages, watchers] = await Promise.all([
+    const [messages, watchers, activity] = await Promise.all([
       this.loadMessages(ticketId, { includeInternal: true }),
       this.loadWatchers(ticketId),
+      ticketActivity(this.admin, [ticketId]),
     ]);
-    return { ...this.toDto(ticket), messages, watchers };
+    return { ...this.adminDto(ticket, activity), messages, watchers };
+  }
+
+  /** Lo que el panel admin necesita además del ticket. */
+  private adminDto(
+    row: TicketWithRelations,
+    activity: Map<string, TicketActivity>,
+  ): SupportTicketDto {
+    const mine = activity.get(row.id);
+    const ours = row.status === 'open' || row.status === 'in_progress';
+    return {
+      ...this.toDto(row),
+      openedByAdmin: row.openedByAdmin,
+      tenantReplied: Boolean(mine?.lastTenantMessage),
+      waitingSince: ours ? waitingSinceOf(row.createdAt, mine).toISOString() : null,
+      tenantGone: tenantGone(row.tenant),
+    };
   }
 
   async addMessageAsAdmin(
@@ -995,10 +1087,13 @@ export class SupportTicketsService {
       updatedAt?: Date;
       firstResponseAt?: Date;
       waitingRemindedAt?: null;
+      waitingSince?: Date;
     } = {
       updatedAt: new Date(),
       // Una respuesta nueva vuelve a contar los días de espera.
-      ...(args.input.isInternal ? {} : { waitingRemindedAt: null }),
+      ...(args.input.isInternal
+        ? {}
+        : { waitingRemindedAt: null, waitingSince: message.createdAt }),
     };
     if (!args.input.isInternal && (ticket.status === 'open' || ticket.status === 'in_progress')) {
       updates.status = 'waiting_user';
@@ -1024,11 +1119,17 @@ export class SupportTicketsService {
       userAgent: args.meta?.userAgent ?? null,
     });
     if (!args.input.isInternal) {
+      // El correo lleva la respuesta entera (el aviso del panel, el principio).
+      const files = messageAttachmentsOf(args.input).map((a) => a.filename);
       await this.noticeTenant(ticket, {
         title: 'Soporte de TrasterOS te ha respondido',
-        body: this.preview(args.input),
+        body: [args.input.body, files.length ? `Adjuntos: ${files.join(', ')}` : '']
+          .filter(Boolean)
+          .join('\n\n'),
       });
       await this.publish(ticket.tenantId, args.ticketId);
+    } else {
+      await this.publishAdmin(args.ticketId);
     }
     return await this.toMessageDto(message);
   }
@@ -1040,29 +1141,34 @@ export class SupportTicketsService {
     },
   ): Promise<SupportTicketDto> {
     const ticket = await this.findForAdmin(args.ticketId);
-    const allowed = VALID_TRANSITIONS[ticket.status];
-    if (!allowed.includes(args.input.status)) {
+    const next = args.input.status;
+    if (!SUPPORT_TICKET_TRANSITIONS[ticket.status].includes(next)) {
       throw new BadRequestException({
         code: 'invalid_transition',
-        message: `Transicion ${ticket.status} -> ${args.input.status} no permitida`,
+        message: `No se puede pasar de «${STATUS_LABEL[ticket.status]}» a «${STATUS_LABEL[next]}»`,
       });
     }
     const now = new Date();
-    const updated = await this.admin.supportTicket.update({
-      where: { id: args.ticketId },
+    // Solo si sigue como se estaba viendo: el negocio puede haber contestado.
+    const done = await this.admin.supportTicket.updateMany({
+      where: { id: args.ticketId, status: ticket.status },
       data: {
-        status: args.input.status,
-        resolvedAt: args.input.status === 'resolved' ? now : ticket.resolvedAt,
-        closedAt: args.input.status === 'closed' ? now : ticket.closedAt,
+        status: next,
+        resolvedAt: next === 'resolved' ? now : next === 'closed' ? ticket.resolvedAt : null,
+        closedAt: next === 'closed' ? now : null,
         // Al reabrirlo deja de estar cerrado por nadie.
-        closedReason: args.input.status === 'closed' ? 'admin' : null,
-      },
-      include: {
-        tenant: { select: { name: true, slug: true } },
-        createdBy: { select: { fullName: true } },
-        assignedAdmin: { select: { fullName: true } },
+        closedReason: next === 'closed' ? 'admin' : null,
+        waitingSince: next === 'waiting_user' ? now : null,
+        waitingRemindedAt: null,
       },
     });
+    if (done.count === 0) {
+      throw new ConflictException({
+        code: 'ticket_changed',
+        message: 'El ticket ha cambiado mientras lo mirabas. Recárgalo.',
+      });
+    }
+    const updated = await this.findForAdmin(args.ticketId);
     await this.audit.write({
       tenantId: ticket.tenantId,
       userId: null,
@@ -1085,12 +1191,46 @@ export class SupportTicketsService {
             : 'Hemos cerrado tu ticket de soporte',
         body:
           args.input.status === 'resolved'
-            ? 'Si el problema sigue, responde en el ticket y lo reabriremos.'
+            ? `Si el problema sigue, responde y lo reabriremos. Si no, se cerrará solo en ${SUPPORT_RESOLVED_CLOSE_DAYS} días.`
             : 'Si necesitas algo más, abre un ticket nuevo desde Soporte.',
+        noReply: args.input.status === 'closed',
       });
     }
     await this.publish(ticket.tenantId, args.ticketId);
     return this.toDto(updated);
+  }
+
+  /** El equipo corrige la prioridad o el tema de un ticket. */
+  async updateAsAdmin(
+    args: AdminContext & { ticketId: string; input: UpdateAdminTicketInput },
+  ): Promise<SupportTicketDto> {
+    const ticket = await this.findForAdmin(args.ticketId);
+    const priority = args.input.priority ?? ticket.priority;
+    const category = args.input.category !== undefined ? args.input.category : ticket.category;
+    if (priority === ticket.priority && category === ticket.category) return this.toDto(ticket);
+    await this.admin.supportTicket.update({
+      where: { id: args.ticketId },
+      data: { priority, category, updatedAt: ticket.updatedAt },
+    });
+    await this.audit.write({
+      tenantId: ticket.tenantId,
+      userId: null,
+      action:
+        priority !== ticket.priority
+          ? 'support_ticket.priority_changed'
+          : 'support_ticket.category_changed',
+      entityType: 'SupportTicket',
+      entityId: args.ticketId,
+      changes: {
+        priority: { from: ticket.priority, to: priority },
+        category: { from: ticket.category, to: category },
+        superAdminId: args.superAdminId,
+      },
+      ipAddress: args.meta?.ipAddress ?? null,
+      userAgent: args.meta?.userAgent ?? null,
+    });
+    await this.publish(ticket.tenantId, args.ticketId);
+    return this.toDto(await this.findForAdmin(args.ticketId));
   }
 
   async assign(
@@ -1120,11 +1260,7 @@ export class SupportTicketsService {
     const updated = await this.admin.supportTicket.update({
       where: { id: args.ticketId },
       data: { assignedAdminId: args.input.superAdminId },
-      include: {
-        tenant: { select: { name: true, slug: true } },
-        createdBy: { select: { fullName: true } },
-        assignedAdmin: { select: { fullName: true } },
-      },
+      include: TICKET_INCLUDE,
     });
     await this.audit.write({
       tenantId: ticket.tenantId,
@@ -1140,14 +1276,21 @@ export class SupportTicketsService {
       ipAddress: args.meta?.ipAddress ?? null,
       userAgent: args.meta?.userAgent ?? null,
     });
-    if (args.input.superAdminId && args.input.superAdminId !== ticket.assignedAdminId) {
+    // Solo a quien lo recibe (y no si se lo asigna él mismo).
+    if (
+      args.input.superAdminId &&
+      args.input.superAdminId !== ticket.assignedAdminId &&
+      args.input.superAdminId !== args.superAdminId
+    ) {
       await this.platform.notify({
         type: 'support_ticket.assigned',
-        title: `Ticket asignado a ${updated.assignedAdmin?.fullName ?? 'un admin'}`,
+        title: 'Te han asignado un ticket de soporte',
         body: `${ticket.tenant.name}: ${ticket.subject}`,
         link: `/admin/support/${args.ticketId}`,
+        recipientId: args.input.superAdminId,
       });
     }
+    await this.publishAdmin(args.ticketId);
     return this.toDto(updated);
   }
 
@@ -1192,12 +1335,12 @@ export class SupportTicketsService {
 
   /**
    * Avisa al tenant de una respuesta o cambio del admin: notificación del panel
-   * (y push) a todo el equipo, y correo a quien abrió el ticket. Best-effort:
-   * un fallo del aviso no deshace la respuesta.
+   * (y push) a todo el equipo, y correo a quien participa en el ticket.
+   * Best-effort: un fallo del aviso no deshace la respuesta.
    */
   private async noticeTenant(
     ticket: TicketWithRelations,
-    msg: { title: string; body: string },
+    msg: { title: string; body: string; noReply?: boolean },
   ): Promise<void> {
     const link = `/support/${ticket.id}`;
     try {
@@ -1210,23 +1353,10 @@ export class SupportTicketsService {
     } catch (err) {
       this.logger.warn(`[support] aviso in-app: ${(err as Error).message}`);
     }
-    // Correo a quien lo abrió y a los compañeros en copia (una vez por dirección).
-    const ids = [
-      ...(ticket.createdByUserId ? [ticket.createdByUserId] : []),
-      ...(
-        await this.admin.supportTicketWatcher.findMany({
-          where: { ticketId: ticket.id },
-          select: { userId: true },
-        })
-      ).map((w) => w.userId),
-    ];
-    if (ids.length === 0) return;
-    const people = await this.admin.user.findMany({
-      where: { id: { in: ids }, isActive: true },
-      select: { id: true, email: true, fullName: true },
-    });
+    const people = await this.ticketPeople(ticket);
+    if (people.length === 0) return;
     // La dirección de respuesta se fija antes de enviar en paralelo.
-    await this.replyAddress(ticket).catch(() => null);
+    if (!msg.noReply) await this.replyAddress(ticket).catch(() => null);
     const seen = new Set<string>();
     for (const person of people) {
       const key = person.email.toLowerCase();
@@ -1236,18 +1366,53 @@ export class SupportTicketsService {
         subject: `${msg.title}: ${ticket.subject}`,
         title: `${msg.title} (ticket «${ticket.subject}»)`,
         body: msg.body,
+        ...(msg.noReply ? { noReply: true } : {}),
       }).catch((err) => this.logger.warn(`[support] correo: ${(err as Error).message}`));
     }
+  }
+
+  /**
+   * Quien recibe el correo: el que lo abrió, los que están en copia y quien
+   * haya escrito. En un correo directo del admin sin contestar no hay ninguno:
+   * van a los propietarios.
+   */
+  private async ticketPeople(
+    ticket: TicketWithRelations,
+  ): Promise<{ email: string; fullName: string }[]> {
+    const [watchers, authors] = await Promise.all([
+      this.admin.supportTicketWatcher.findMany({
+        where: { ticketId: ticket.id },
+        select: { userId: true },
+      }),
+      this.admin.supportTicketMessage.findMany({
+        where: { ticketId: ticket.id, authorUserId: { not: null } },
+        select: { authorUserId: true },
+        distinct: ['authorUserId'],
+      }),
+    ]);
+    const ids = [
+      ...(ticket.createdByUserId ? [ticket.createdByUserId] : []),
+      ...watchers.map((w) => w.userId),
+      ...authors.map((a) => a.authorUserId!),
+    ];
+    return this.admin.user.findMany({
+      where: {
+        tenantId: ticket.tenantId,
+        isActive: true,
+        ...(ids.length > 0 ? { id: { in: ids } } : { role: 'owner' }),
+      },
+      select: { email: true, fullName: true },
+    });
   }
 
   /** Correo de un ticket con el enlace para verlo (y la dirección para responder, si hay). */
   private async sendTicketMail(
     ticket: TicketWithRelations,
     to: { email: string; fullName: string },
-    msg: { subject: string; title: string; body: string },
+    msg: { subject: string; title: string; body: string; noReply?: boolean },
   ): Promise<void> {
     const url = `${this.webBaseUrl}/support/${ticket.id}`;
-    const replyTo = await this.replyAddress(ticket);
+    const replyTo = msg.noReply ? null : await this.replyAddress(ticket);
     const escape = (v: string) =>
       v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const text = [
@@ -1294,29 +1459,61 @@ export class SupportTicketsService {
     return replyAddressOf('t', token, this.inboundDomain);
   }
 
-  /** Quien contesta por correo: un usuario activo del negocio con ese email. */
+  /**
+   * Quien contesta por correo. Entra lo que escribe un usuario activo del
+   * negocio con esa dirección exacta. Lo demás no se pierde: queda como nota
+   * interna para que el soporte lo vea y decida.
+   */
   async addEmailReply(args: {
     token: string;
     from: string;
     body: string;
     attachments: MessageAttachmentInput[];
   }): Promise<boolean> {
-    const ticket = await this.admin.supportTicket.findUnique({
+    const found = await this.admin.supportTicket.findUnique({
       where: { replyToken: args.token },
-      select: { id: true, tenantId: true },
+      select: { id: true },
     });
-    if (!ticket) return false;
-    // Solo entra lo que escribe un usuario del negocio: su dirección exacta
-    // (sin distinguir mayúsculas), nunca un patrón con lo que diga el remitente.
+    if (!found) return false;
+    const ticket = await this.findForAdmin(found.id);
+    // Sin distinguir mayúsculas, nunca un patrón con lo que diga el remitente.
     const user = await this.admin.user.findFirst({
       where: {
         tenantId: ticket.tenantId,
         isActive: true,
         email: emailEquals(args.from),
       },
-      select: { id: true, email: true },
+      select: { id: true, email: true, fullName: true },
     });
-    if (!user || !sameEmail(user.email, args.from)) return false;
+    if (!user || !sameEmail(user.email, args.from)) {
+      await this.keepUndelivered(
+        ticket,
+        args,
+        `No reconocemos la dirección ${args.from} como usuario del negocio`,
+      );
+      return true;
+    }
+    if (ticket.status === 'closed') {
+      if (!this.reopenableUntil(ticket)) {
+        await this.keepUndelivered(
+          ticket,
+          args,
+          `Respuesta de ${args.from} a un ticket cerrado hace demasiado para reabrirlo`,
+        );
+        void this.sendTicketMail(ticket, user, {
+          subject: `No hemos podido añadir tu respuesta: ${ticket.subject}`,
+          title: 'El ticket está cerrado y tu respuesta no se ha añadido',
+          body: 'Abre un ticket nuevo desde Soporte y cuéntanos lo que necesitas.',
+          noReply: true,
+        }).catch((err) => this.logger.warn(`[support] correo: ${(err as Error).message}`));
+        return true;
+      }
+      await this.reopenAsTenant({
+        tenantId: ticket.tenantId,
+        userId: user.id,
+        ticketId: ticket.id,
+      });
+    }
     await this.addMessageAsTenant({
       tenantId: ticket.tenantId,
       userId: user.id,
@@ -1326,14 +1523,36 @@ export class SupportTicketsService {
     return true;
   }
 
+  /** Un correo que no entra en la conversación: nota interna y aviso. */
+  private async keepUndelivered(
+    ticket: TicketWithRelations,
+    args: { body: string; attachments: MessageAttachmentInput[] },
+    why: string,
+  ): Promise<void> {
+    const attachment = await this.attachmentFields(ticket.tenantId, {
+      attachments: args.attachments,
+    });
+    await this.admin.supportTicketMessage.create({
+      data: {
+        ticketId: ticket.id,
+        body: `Correo no entregado al ticket. ${why}:\n\n${args.body}`.slice(0, 10_000),
+        isInternal: true,
+        ...attachment,
+      },
+    });
+    await this.platform.notify({
+      type: 'support_ticket',
+      title: `Respuesta por correo sin entregar de ${ticket.tenant.name}`,
+      body: `${ticket.subject}: ${why}`,
+      link: `/admin/support/${ticket.id}`,
+    });
+    await this.publishAdmin(ticket.id);
+  }
+
   private async findForTenant(tenantId: string, ticketId: string): Promise<TicketWithRelations> {
     const row = await this.admin.supportTicket.findFirst({
       where: { id: ticketId, tenantId },
-      include: {
-        tenant: { select: { name: true, slug: true } },
-        createdBy: { select: { fullName: true } },
-        assignedAdmin: { select: { fullName: true } },
-      },
+      include: TICKET_INCLUDE,
     });
     if (!row) {
       throw new NotFoundException({
@@ -1347,11 +1566,7 @@ export class SupportTicketsService {
   private async findForAdmin(ticketId: string): Promise<TicketWithRelations> {
     const row = await this.admin.supportTicket.findUnique({
       where: { id: ticketId },
-      include: {
-        tenant: { select: { name: true, slug: true } },
-        createdBy: { select: { fullName: true } },
-        assignedAdmin: { select: { fullName: true } },
-      },
+      include: TICKET_INCLUDE,
     });
     if (!row) {
       throw new NotFoundException({

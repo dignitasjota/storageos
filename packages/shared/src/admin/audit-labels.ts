@@ -395,6 +395,7 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.support.message_sent': { label: 'Respuesta en un ticket' },
     'admin.support.ticket_transitioned': { label: 'Estado de un ticket cambiado' },
     'admin.support.ticket_assigned': { label: 'Ticket asignado' },
+    'admin.support.ticket_updated': { label: 'Prioridad o tema de un ticket cambiados' },
     'admin.support.canned_response_created': { label: 'Respuesta guardada creada' },
     'admin.support.canned_response_updated': { label: 'Respuesta guardada editada' },
     'admin.support.canned_response_deleted': { label: 'Respuesta guardada borrada' },

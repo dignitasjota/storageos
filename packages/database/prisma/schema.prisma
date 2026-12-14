@@ -5751,6 +5751,8 @@ model SupportTicket {
   replyToken      String?               @unique @map("reply_token")
   /// Ya se recordó que esperamos su respuesta.
   waitingRemindedAt DateTime?           @map("waiting_reminded_at") @db.Timestamptz(6)
+  /// Desde cuándo esperamos al negocio (última respuesta nuestra o paso a «esperando»).
+  waitingSince      DateTime?           @map("waiting_since") @db.Timestamptz(6)
   /// Pantalla del panel desde la que se escribió.
   pageUrl         String?               @map("page_url")
   /// Navegador y tamaño de la ventana de quien lo abrió.

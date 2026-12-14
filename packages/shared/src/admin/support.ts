@@ -291,3 +291,46 @@ export function medianHours(minutes: readonly number[]): number | null {
     sorted.length % 2 ? sorted[Math.floor(mid)]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
   return Math.round((median / 60) * 10) / 10;
 }
+
+// ---------------------------------------------------------------------------
+// Bandeja del panel admin
+// ---------------------------------------------------------------------------
+
+type TicketStatus = 'open' | 'in_progress' | 'waiting_user' | 'resolved' | 'closed';
+
+/** Cambios de estado que puede hacer el equipo de TrasterOS. */
+export const SUPPORT_TICKET_TRANSITIONS: Record<TicketStatus, TicketStatus[]> = {
+  open: ['in_progress', 'waiting_user', 'resolved', 'closed'],
+  in_progress: ['waiting_user', 'resolved', 'closed', 'open'],
+  waiting_user: ['in_progress', 'resolved', 'closed', 'open'],
+  resolved: ['closed', 'open'],
+  closed: ['open'],
+};
+
+/** Días que un ticket resuelto espera una respuesta antes de cerrarse solo. */
+export const SUPPORT_RESOLVED_CLOSE_DAYS = 7;
+
+/**
+ * Rellena las variables de una respuesta guardada. Sin nombre, el saludo queda
+ * bien («Hola:» en vez de «Hola, :»).
+ */
+export function fillCannedText(
+  body: string,
+  vars: { empresa: string; nombre: string | null | undefined },
+): string {
+  const name = vars.nombre?.trim().split(/\s+/)[0] ?? '';
+  const text = body.replaceAll('{empresa}', vars.empresa);
+  if (name) return text.replaceAll('{nombre}', name);
+  return text.replace(/[ \t]*,?[ \t]*\{nombre\}/g, '').replace(/^[ \t]*[,:][ \t]*/gm, '');
+}
+
+export const UpdateAdminTicketSchema = z
+  .object({
+    priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
+    category: SupportTicketCategoryEnum.nullable().optional(),
+  })
+  .refine((v) => v.priority !== undefined || v.category !== undefined, {
+    message: 'No hay nada que cambiar',
+    path: ['priority'],
+  });
+export type UpdateAdminTicketInput = z.infer<typeof UpdateAdminTicketSchema>;

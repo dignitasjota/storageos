@@ -268,6 +268,8 @@ function ClosedNote({
     }. Si sigue pasando, abre otro.`;
   } else if (ticket.closedReason === 'tenant') {
     text = 'Lo diste por terminado. Si necesitas algo más, abre otro.';
+  } else if (ticket.closedReason === 'resolved') {
+    text = 'Se cerró solo tras darlo por resuelto. Si necesitas algo más, abre otro.';
   } else if (ticket.closedReason === 'admin') {
     text = 'El soporte de TrasterOS lo dio por terminado. Si necesitas algo más, abre otro.';
   } else {

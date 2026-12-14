@@ -4359,6 +4359,14 @@ Rutas de `/admin` con `AdminGuard`; las de lectura admiten soporte y las que cam
 - **Webhooks**: `GET /admin/webhooks/health`, `GET /admin/webhooks-cleanup/storage`, `PUT /admin/webhooks-cleanup/retention`, `POST /settings/webhooks/:id/deliveries/retry-failed` → `{queued, remaining}` (400 `webhook_paused` en pausa). `WebhookDto` gana `pausedAt`, `failingSince`, `failedDeliveries`.
 - **Realquiler con la revocación pendiente**: `POST /contracts`, `POST /contracts/:id/sign`, el traslado (inmediato y programado) a un trastero → 409 `unit_access_revocation_pending` (`details.pending[]`) si en un terminal sigue el acceso de quien lo tuvo. La reserva online (`/public/move-in/book/:slug` y su resumen) salta esos trasteros.
 
+## Soporte del panel admin: arreglos (2026-12-14)
+
+- `GET /admin/support/tickets`: primero lo que toca contestar por fecha límite; `cursor` es ahora una clave de orden (400 `invalid_cursor`); `assignedAdminId=none` para los sin asignar. Cada ticket lleva `waitingSince`, `openedByAdmin`, `tenantReplied` y `tenantGone`.
+- `PATCH /admin/support/tickets/:id {priority?, category?}`.
+- `POST …/transition`: 400 `invalid_transition` en español y 409 `ticket_changed` si el ticket cambió mientras se veía.
+- El aviso de asignación llega solo a quien recibe el ticket (y no si se lo asigna a sí mismo).
+- `closedReason` admite `resolved`.
+
 ## Importar entradas de blog (2026-12-14)
 
 - **Blog de un negocio** (`@RequireFeature('web_premium')`): `GET /imports/blog-posts/template[?format=xlsx]`; `POST /imports/blog-posts/preview` y `POST /imports/blog-posts/commit` (201; `imports:manage` + `settings:manage`). Cuerpo como el resto de importadores (`csv`, `format`, `columnMap`); `onDuplicate` se ignora: las filas repetidas se saltan siempre. Guarda la relación de columnas por negocio.

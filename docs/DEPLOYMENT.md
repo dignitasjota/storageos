@@ -5302,3 +5302,12 @@ Sin migración. Un importador nuevo, igual para el blog de cada negocio (Web Pre
 - **Ficheros más grandes en todas las importaciones**: las rutas de importación aceptaban como mucho 100 KB y un fichero algo mayor daba error 413; ahora hasta 8 MB (`common/http/import-file-body.ts`). Vale también para inquilinos, trasteros, contratos y el resto.
 
 **Tras desplegar**: si el proxy (NPM) del API tiene un límite de tamaño propio menor de 8 MB, súbelo (con 6 MB ya configurados por los extractos bancarios, §246, los ficheros de importación de más de 6 MB se cortarían ahí).
+
+## 279. Soporte del panel admin: arreglos
+
+Migración `20270528100000_support_admin_fixes` (`support_tickets.waiting_since` y el motivo de cierre `resolved`). Se aplica sola.
+
+- **Correos**: la respuesta del soporte llega entera (antes, 140 caracteres); en los correos directos las respuestas siguientes llegan a quien contestó (o a los propietarios); los correos de cierre no invitan a responder.
+- **Respuestas por correo**: un remitente que no es usuario del negocio, o una respuesta a un ticket cerrado hace demasiado, queda como nota interna con aviso al soporte. Una respuesta a un ticket cerrado reciente lo reabre.
+- **Resueltos**: se cierran solos a los 7 días sin movimiento. **La primera pasada cierra los resueltos antiguos.**
+- **Anonimizar un negocio** vacía ahora los asuntos y mensajes de sus tickets y sus «Mensajes de TrasterOS». No es retroactivo con los ya anonimizados.
