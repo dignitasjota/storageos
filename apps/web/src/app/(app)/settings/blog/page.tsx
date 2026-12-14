@@ -1,6 +1,7 @@
 'use client';
 
-import { CalendarClock, CalendarX, Eye, EyeOff, Loader2, Plus, Trash2 } from 'lucide-react';
+import { CalendarClock, CalendarX, Eye, EyeOff, Loader2, Plus, Trash2, Upload } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -98,10 +99,18 @@ export default function BlogSettingsPage() {
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0">
           <CardTitle>Blog ({posts.data?.length ?? 0})</CardTitle>
-          <Button onClick={openCreate}>
-            <Plus className="mr-1 h-4 w-4" />
-            Nueva entrada
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline">
+              <Link href="/settings/blog/import">
+                <Upload className="mr-1 h-4 w-4" />
+                Importar
+              </Link>
+            </Button>
+            <Button onClick={openCreate}>
+              <Plus className="mr-1 h-4 w-4" />
+              Nueva entrada
+            </Button>
+          </div>
         </CardHeader>
         <CardContent>
           <p className="mb-4 text-sm text-muted-foreground">

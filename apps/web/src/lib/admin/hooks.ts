@@ -4399,7 +4399,7 @@ export function useDeletePlatformBlogPost() {
 export function useUploadPlatformBlogCover() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, file }: { id: string; file: File }) => {
+    mutationFn: async ({ id, file, fileName }: { id: string; file: File; fileName?: string }) => {
       const up = await adminApiFetch<BlogCoverUploadResponseDto>(
         `/admin/platform/blog/${id}/cover-upload-url`,
         {
@@ -4407,7 +4407,7 @@ export function useUploadPlatformBlogCover() {
           json: {
             mimeType: file.type,
             sizeBytes: file.size,
-            fileName: file.name.replace(/\.[^.]+$/, ''),
+            fileName: fileName || file.name.replace(/\.[^.]+$/, ''),
           },
         },
       );

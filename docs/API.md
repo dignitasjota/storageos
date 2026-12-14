@@ -4385,3 +4385,10 @@ Rutas de `/admin` con `AdminGuard`; las de lectura admiten soporte y las que cam
 - `GET /admin/today`: `assignments`, `failedJobGroups`, `salesUntouched`; `snoozes[].reason`.
 - `POST /admin/today/snoozes` admite `reason`. `POST /admin/today/assign {kind, ref, label?, superAdminId|null}` (no tickets ni leads).
 - `GET|PUT /admin/today/summary-settings {hour|null, email, push}` y `POST …/test`. `GET /admin/today/trend`.
+
+## Importar entradas de blog (2026-12-14)
+
+- **Blog de un negocio** (`@RequireFeature('web_premium')`): `GET /imports/blog-posts/template[?format=xlsx]`; `POST /imports/blog-posts/preview` y `POST /imports/blog-posts/commit` (201; `imports:manage` + `settings:manage`). Cuerpo como el resto de importadores (`csv`, `format`, `columnMap`); `onDuplicate` se ignora: las filas repetidas se saltan siempre. Guarda la relación de columnas por negocio.
+- **Blog de TrasterOS** (`AdminGuard`): `GET /admin/platform/blog/import/template`; `POST /admin/platform/blog/import/preview` y `…/commit` (200, superadmin; el commit se audita `admin.platform.blog_posts_imported`).
+- Columnas: Título y Contenido (obligatorios), Resumen, Dirección, Categorías, Autor, Título para Google, Descripción para Google, Texto alternativo de la portada (`BLOG_POST_IMPORT_FIELDS`). Todas las entradas se crean en borrador y sin portada; se validan con el esquema de su blog (`CreateBlogPostSchema` o `CreatePlatformBlogPostSchema`). Repetida = dirección (o la del título) ya existente o repetida en el fichero (`blogSlugify`, común a los dos blogs).
+- Las rutas `POST /imports/*/preview|commit` y las de importación del blog de TrasterOS aceptan cuerpos de hasta 8 MB (antes 100 KB).

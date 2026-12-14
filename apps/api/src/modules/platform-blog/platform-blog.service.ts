@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  PLATFORM_BLOG_MAX_RELATED,
   PLATFORM_BLOG_MAX_VERSIONS,
   blogCampaign,
   blogCouponCodes,
@@ -15,6 +16,7 @@ import {
   blogReadingMinutes,
   normalizeBlogCategories,
   parsePlatformBlogSettings,
+  blogSlugify,
 } from '@storageos/shared';
 
 import { insensitiveEquals } from '../../common/insensitive-match';
@@ -48,16 +50,8 @@ import type {
   UpdatePlatformBlogPostInput,
 } from '@storageos/shared';
 
-/** Slug URL-safe a partir de un texto (sin acentos, minúsculas, guiones). */
-function slugify(s: string): string {
-  return s
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 100);
-}
+/** Dirección de una entrada (común con el importador: `blogSlugify`). */
+const slugify = blogSlugify;
 
 /** No se publica (ni se programa) algo que dejaría la página rota. */
 function assertPublishable(input: BlogPublishCheckInput): void {
@@ -210,6 +204,7 @@ export class PlatformBlogService {
           authorName: input.authorName?.trim() || null,
           categories: normalizeBlogCategories(input.categories ?? []),
           showToc: input.showToc ?? true,
+          relatedPostIds: await this.checkRelated(tx, input.relatedPostIds),
           isPublished: publish,
           publishedAt: publish ? new Date() : null,
           publishAt,
@@ -255,6 +250,9 @@ export class PlatformBlogService {
       data.categories = normalizeBlogCategories(input.categories);
     }
     if (input.showToc !== undefined) data.showToc = input.showToc;
+    if (input.relatedPostIds !== undefined) {
+      data.relatedPostIds = await this.checkRelated(this.admin, input.relatedPostIds, id);
+    }
     if (input.isPublished !== undefined) {
       data.isPublished = input.isPublished;
       // La fecha de publicación se fija la primera vez y no se mueve al
@@ -502,7 +500,20 @@ export class PlatformBlogService {
 
   async remove(id: string): Promise<void> {
     const existing = await this.findOrThrow(id);
-    await this.admin.platformBlogPost.delete({ where: { id } });
+    await this.admin.$transaction(async (tx) => {
+      await tx.platformBlogPost.delete({ where: { id } });
+      // Las entradas que la tenían como relacionada dejan de apuntar a ella.
+      const others = await tx.platformBlogPost.findMany({
+        where: { relatedPostIds: { has: id } },
+        select: { id: true, relatedPostIds: true },
+      });
+      for (const p of others) {
+        await tx.platformBlogPost.update({
+          where: { id: p.id },
+          data: { relatedPostIds: p.relatedPostIds.filter((x) => x !== id) },
+        });
+      }
+    });
     if (existing.coverImageKey) {
       await this.files
         .deleteObjects('public', [existing.coverImageKey])
@@ -755,11 +766,7 @@ export class PlatformBlogService {
 
   private async toPublic(row: PlatformBlogPost): Promise<PublicPlatformBlogPostDto> {
     const [related, coupons, blogSettings] = await Promise.all([
-      this.admin.platformBlogPost.findMany({
-        where: { isPublished: true, id: { not: row.id } },
-        orderBy: { publishedAt: 'desc' },
-        take: 3,
-      }),
+      this.relatedFor(row),
       this.publicCoupons(row.contentMarkdown),
       this.getSettings(),
     ]);
@@ -830,6 +837,55 @@ export class PlatformBlogService {
     return row.coverImageKey ? this.files.buildPublicUrl('public', row.coverImageKey) : null;
   }
 
+  /**
+   * Relacionadas que se guardan: sin repetir, sin la propia entrada (400
+   * `related_post_self`) y solo las que existen.
+   */
+  private async checkRelated(
+    tx: Prisma.TransactionClient,
+    ids: string[] | undefined,
+    selfId?: string,
+  ): Promise<string[]> {
+    const unique = [...new Set(ids ?? [])];
+    if (unique.length === 0) return [];
+    if (selfId && unique.includes(selfId)) {
+      throw new BadRequestException({
+        code: 'related_post_self',
+        message: 'Una entrada no puede ser relacionada de sí misma',
+      });
+    }
+    const found = await tx.platformBlogPost.findMany({
+      where: { id: { in: unique } },
+      select: { id: true },
+    });
+    const existing = new Set(found.map((p) => p.id));
+    return unique.filter((id) => existing.has(id));
+  }
+
+  /**
+   * Las relacionadas que se enseñan: las elegidas que estén publicadas, en su
+   * orden; si no hay ninguna, las 3 últimas publicadas.
+   */
+  private async relatedFor(row: PlatformBlogPost): Promise<PlatformBlogPost[]> {
+    const chosen = row.relatedPostIds.filter((id) => id !== row.id);
+    if (chosen.length > 0) {
+      const rows = await this.admin.platformBlogPost.findMany({
+        where: { id: { in: chosen }, isPublished: true },
+      });
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      const ordered = chosen
+        .map((id) => byId.get(id))
+        .filter((r): r is PlatformBlogPost => !!r)
+        .slice(0, PLATFORM_BLOG_MAX_RELATED);
+      if (ordered.length > 0) return ordered;
+    }
+    return this.admin.platformBlogPost.findMany({
+      where: { isPublished: true, id: { not: row.id } },
+      orderBy: { publishedAt: 'desc' },
+      take: PLATFORM_BLOG_MAX_RELATED,
+    });
+  }
+
   private toDto(row: PlatformBlogPost): PlatformBlogPostDto {
     return { ...this.toListItem(row), contentMarkdown: row.contentMarkdown };
   }
@@ -847,6 +903,7 @@ export class PlatformBlogService {
       authorName: row.authorName,
       categories: row.categories,
       showToc: row.showToc,
+      relatedPostIds: row.relatedPostIds,
       isPublished: row.isPublished,
       publishedAt: row.publishedAt?.toISOString() ?? null,
       publishAt: row.publishAt?.toISOString() ?? null,
