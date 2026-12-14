@@ -425,7 +425,13 @@ describe('Mejoras de «Hoy» del panel admin (e2e)', () => {
     });
     await db.tenant.update({
       where: { id: owner.tenantId },
-      data: { status: 'active', billingExempt: false, trialEndsAt: null },
+      data: {
+        status: 'active',
+        billingExempt: false,
+        trialEndsAt: null,
+        // Las altas de menos de 14 días no cuentan como «han dejado de entrar».
+        createdAt: new Date(Date.now() - 60 * DAY),
+      },
     });
     await db.tenantSubscription.update({
       where: { tenantId: owner.tenantId },

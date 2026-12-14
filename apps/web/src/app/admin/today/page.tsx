@@ -4,6 +4,10 @@ import {
   adminCronLabel,
   adminTodaySectionLabel,
   adminTodayUrgentCounts,
+  adminTodayVisitItems,
+  EXPIRED_TRIAL_URGENT_DAYS,
+  spainDaysUntil,
+  TODAY_SNOOZE_KIND_LABELS,
   emailHealthAlertText,
   FEATURE_LABELS,
   PLATFORM_LEAD_STAGE_LABELS,
@@ -39,10 +43,16 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { AddManualPaymentDialog } from '../tenants/[id]/saas-payments-card';
+import { TenantEmailDialog } from '../tenants/[id]/tenant-email-dialog';
 
 import { ApprovalsSection } from './approvals-section';
 import { reportBatch, TodayBatchBar } from './today-batch-bar';
-import { focusNextUrgent, ShortcutsHelp, useTodayShortcuts } from './today-keyboard';
+import {
+  focusNextUrgent,
+  hasUrgentAhead,
+  ShortcutsHelp,
+  useTodayShortcuts,
+} from './today-keyboard';
 import {
   ReappearedBadge,
   Row,
@@ -52,6 +62,8 @@ import {
   TenantRow,
   TodaySelectionProvider,
   useTodaySelectionState,
+  EXPAND_LISTS_EVENT,
+  useSnoozedToast,
 } from './today-rows';
 import {
   FailedJobsCard,
@@ -69,6 +81,7 @@ import type {
   AdminActivityItemDto,
   AdminAddonChargeDueDto,
   AdminAtRiskTenantDto,
+  AdminTodayActivationDto,
   AdminBusinessGoalsDto,
   AdminTodayDoneDto,
   AdminTodayDto,
@@ -83,6 +96,7 @@ import { AdminError } from '@/components/admin/admin-error';
 import { FollowupControls } from '@/components/admin/followup-controls';
 import { GoalBar } from '@/components/admin/goal-bar';
 import { TodayIncidentCard } from '@/components/admin/service-status/today-incident-card';
+import { useConfirm } from '@/components/confirm-provider';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -108,6 +122,7 @@ import {
 } from '@/lib/admin/hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
 import { ApiError } from '@/lib/auth/api';
+import { formatDate } from '@/lib/format';
 
 const eur = (n: number, c = 'EUR') =>
   n.toLocaleString('es-ES', { style: 'currency', currency: c || 'EUR' });
@@ -135,6 +150,7 @@ function onlyMine(data: AdminTodayDto, me: string | undefined): AdminTodayDto {
     addonCharges: [],
     manualRenewalsDue: [],
     trialsExpiring: [],
+    trialsExpired: [],
     pastDue: [],
     staleSuspendedAddons: [],
     failedWebhooks: [],
@@ -167,8 +183,7 @@ function onlyMine(data: AdminTodayDto, me: string | undefined): AdminTodayDto {
   };
 }
 
-const trialDaysLeft = (t: AdminAtRiskTenantDto) =>
-  t.since ? Math.ceil((new Date(t.since).getTime() - Date.now()) / 86_400_000) : 99;
+const trialDaysLeft = (t: AdminAtRiskTenantDto) => (t.since ? spainDaysUntil(t.since) : 99);
 
 type TodayTab = 'business' | 'week' | 'ops' | 'activity';
 
@@ -180,6 +195,7 @@ export default function AdminTodayPage() {
   const [help, setHelp] = useState(false);
   const selection = useTodaySelectionState();
   const snooze = useTodaySnooze();
+  const snoozedToast = useSnoozedToast();
   const batch = useTodayBatch();
 
   useEffect(() => {
@@ -196,7 +212,7 @@ export default function AdminTodayPage() {
       snooze.mutate(
         { ...target, days: 7 },
         {
-          onSuccess: () => toast.success(`Apartado 7 días: ${target.label}.`),
+          onSuccess: () => snoozedToast(`Apartado 7 días: ${target.label}.`, target),
           onError: (err) => toast.error(err instanceof ApiError ? err.body.message : 'Error'),
         },
       ),
@@ -255,8 +271,12 @@ export default function AdminTodayPage() {
     data.emailHealth.length +
     data.aiDown.length +
     (data.failedJobs > 0 ? 1 : 0);
+  // Lo elegido que ya no sale (se resolvió) no cuenta en la barra.
+  const visibleKeys = new Set(adminTodayVisitItems(today.data).map((i) => i.key));
   const businessCount =
     data.pendingApprovals.length +
+    data.trialsExpired.length +
+    data.subdomainsPending.length +
     data.addonCharges.length +
     data.pastDue.length +
     data.paymentFailures.length +
@@ -281,6 +301,12 @@ export default function AdminTodayPage() {
 
   /** «Siguiente»: el siguiente aviso urgente; si en esta pestaña no hay, salta a la otra. */
   function nextUrgent() {
+    // Sin más urgentes a la vista, se despliegan las listas antes de dar la vuelta.
+    if (!hasUrgentAhead()) window.dispatchEvent(new Event(EXPAND_LISTS_EVENT));
+    window.setTimeout(goToNextUrgent, 30);
+  }
+
+  function goToNextUrgent() {
     if (focusNextUrgent()) return;
     const other: TodayTab | null =
       tab !== 'business' && urgent.business > 0
@@ -294,7 +320,10 @@ export default function AdminTodayPage() {
     }
     setTab(other);
     // Tras pintar la otra pestaña.
-    window.setTimeout(() => focusNextUrgent(), 50);
+    window.setTimeout(() => {
+      window.dispatchEvent(new Event(EXPAND_LISTS_EVENT));
+      window.setTimeout(() => focusNextUrgent(), 30);
+    }, 50);
   }
 
   const ovr = (o: (typeof data.expiringOverrides)[number], isUrgent: boolean) => (
@@ -345,7 +374,10 @@ export default function AdminTodayPage() {
             {today.data.workload.length > 0 && (
               <p className="mt-1 text-xs text-muted-foreground">
                 {today.data.workload
-                  .map((w) => `${w.name}: ${w.tickets} tickets, ${w.followups} seguimientos`)
+                  .map(
+                    (w) =>
+                      `${w.name}: ${w.tickets} tickets, ${w.followups} seguimientos, ${w.leads} leads`,
+                  )
                   .join(' · ')}
               </p>
             )}
@@ -521,6 +553,34 @@ export default function AdminTodayPage() {
               </SimpleCard>
             )}
 
+            {data.trialsExpired.length > 0 && (
+              <SimpleCard
+                title={`Pruebas terminadas sin pagar (${data.trialsExpired.length})`}
+                icon={<Hourglass className="size-4 text-red-500" />}
+                description="Están en solo lectura y se suspenden a los 30 días: aún se pueden recuperar."
+              >
+                {data.trialsExpired.map((t) => (
+                  <TenantRow
+                    key={t.tenantId}
+                    id={t.tenantId}
+                    name={t.tenantName}
+                    detail={[
+                      `Terminó el ${fmtDate(t.endedAt)}`,
+                      t.daysLeft === 0
+                        ? 'se suspende hoy'
+                        : `se suspende en ${pluralEs(t.daysLeft, 'día', 'días')}`,
+                      t.monthly ? `${eur(t.monthly)}/mes sin IVA` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    urgent={t.daysLeft <= EXPIRED_TRIAL_URGENT_DAYS}
+                    snooze={{ kind: 'trial_expired', ref: t.tenantId, label: t.tenantName }}
+                    notice={t.reappearedReason}
+                  />
+                ))}
+              </SimpleCard>
+            )}
+
             {data.followupsDue.length > 0 && (
               <SimpleCard
                 title={`Seguimientos vencidos (${data.followupsDue.length})`}
@@ -588,7 +648,7 @@ export default function AdminTodayPage() {
                         <span className="font-medium">{f.leadName}</span> · {f.title}
                       </Link>
                     }
-                    detail={`${f.dueDate}${f.assignedToName ? ` · ${f.assignedToName}` : ''}`}
+                    detail={`${formatDate(f.dueDate)}${f.assignedToName ? ` · ${f.assignedToName}` : ''}`}
                     snooze={{
                       kind: 'lead_followup',
                       ref: f.id,
@@ -660,6 +720,7 @@ export default function AdminTodayPage() {
                     id={d.tenantId}
                     name={d.tenantName}
                     detail={d.domain}
+                    urgent
                   />
                 ))}
               </SimpleCard>
@@ -751,20 +812,7 @@ export default function AdminTodayPage() {
                 icon={<Rocket className="size-4 text-amber-500" />}
               >
                 {data.activationStalled.map((a) => (
-                  <TenantRow
-                    key={a.tenantId}
-                    id={a.tenantId}
-                    name={a.tenantName}
-                    detail={`${a.daysSinceSignup} d · ${MISSING[a.missing]}`}
-                    snooze={{ kind: 'activation', ref: a.tenantId, label: a.tenantName }}
-                    actions={
-                      a.ownerEmail && (
-                        <Button asChild size="sm" variant="outline">
-                          <a href={`mailto:${a.ownerEmail}`}>Escribir</a>
-                        </Button>
-                      )
-                    }
-                  />
+                  <ActivationRow key={a.tenantId} item={a} />
                 ))}
               </SimpleCard>
             )}
@@ -988,7 +1036,7 @@ export default function AdminTodayPage() {
 
             {data.overdueCrons.length > 0 && (
               <SimpleCard
-                title={`Tareas programadas sin ejecutarse (${data.overdueCrons.length})`}
+                title={`Tareas programadas con problemas (${data.overdueCrons.length})`}
                 icon={<Clock className="size-4 text-red-500" />}
                 action={{ href: '/admin/queues', label: 'Ver tareas →' }}
               >
@@ -997,7 +1045,11 @@ export default function AdminTodayPage() {
                     key={c.name}
                     urgent
                     title={adminCronLabel(c.name)}
-                    detail={`${c.process === 'worker' ? 'Worker' : 'API'} · tocaba ${c.nextRunAt ? fmtDateTime(c.nextRunAt) : '—'}`}
+                    detail={`${c.process === 'worker' ? 'Worker' : 'API'} · ${
+                      c.overdue
+                        ? `sin ejecutarse, tocaba ${c.nextRunAt ? fmtDateTime(c.nextRunAt) : '—'}`
+                        : `falla${c.lastError ? `: ${c.lastError.slice(0, 120)}` : ''}`
+                    }`}
                     snooze={{ kind: 'cron', ref: c.name, label: adminCronLabel(c.name) }}
                   />
                 ))}
@@ -1053,7 +1105,12 @@ export default function AdminTodayPage() {
           </TabsContent>
         </Tabs>
 
-        <TodayBatchBar selected={[...selection.selected.values()]} onClear={selection.clear} />
+        <TodayBatchBar
+          selected={[...selection.selected.values()].filter((t) =>
+            visibleKeys.has(`${t.kind}:${t.ref}`),
+          )}
+          onClear={selection.clear}
+        />
         <ShortcutsHelp open={help} onClose={() => setHelp(false)} />
       </div>
     </TodaySelectionProvider>
@@ -1065,6 +1122,28 @@ const MISSING: Record<'facility' | 'units' | 'contract', string> = {
   units: 'sin trasteros',
   contract: 'sin contratos',
 };
+
+function ActivationRow({ item: a }: { item: AdminTodayActivationDto }) {
+  const [writing, setWriting] = useState(false);
+  return (
+    <>
+      <TenantRow
+        id={a.tenantId}
+        name={a.tenantName}
+        detail={`${a.daysSinceSignup} d · ${MISSING[a.missing]}`}
+        snooze={{ kind: 'activation', ref: a.tenantId, label: a.tenantName }}
+        actions={
+          <Button size="sm" variant="outline" onClick={() => setWriting(true)}>
+            Escribir
+          </Button>
+        }
+      />
+      {writing && (
+        <TenantEmailDialog tenantId={a.tenantId} open={writing} onClose={() => setWriting(false)} />
+      )}
+    </>
+  );
+}
 
 function SnoozedList({ items }: { items: AdminTodaySnoozeDto[] }) {
   const remove = useRemoveTodaySnooze();
@@ -1078,7 +1157,11 @@ function SnoozedList({ items }: { items: AdminTodaySnoozeDto[] }) {
         {items.map((s) => (
           <li key={s.id} className="flex items-center justify-between gap-2 rounded-md border p-2">
             <span className="min-w-0 truncate">
+              <span className="text-muted-foreground">
+                {TODAY_SNOOZE_KIND_LABELS[s.kind] ?? s.kind}:
+              </span>{' '}
               {s.label ?? s.ref} · hasta {fmtDate(s.until)}
+              {s.createdByName && ` · ${s.createdByName}`}
             </span>
             <Button
               size="sm"
@@ -1104,6 +1187,9 @@ function PastDueRow({ tenant }: { tenant: AdminAtRiskTenantDto }) {
     tenant.owedAmount ? eur(tenant.owedAmount) : tenant.detail,
     periods > 1 ? `${periods} cuotas` : null,
     tenant.since ? `desde ${fmtDate(tenant.since)}` : null,
+    tenant.lastFailure
+      ? `${tenant.lastFailure.reason} el ${fmtDate(tenant.lastFailure.failedAt)}`
+      : null,
   ].filter(Boolean);
   return (
     <>
@@ -1153,6 +1239,7 @@ function PastDueRow({ tenant }: { tenant: AdminAtRiskTenantDto }) {
 function TrialRow({ tenant, urgent = false }: { tenant: AdminAtRiskTenantDto; urgent?: boolean }) {
   const extend = useExtendTrialsBatch();
   const canAct = useIsSuperadmin();
+  const confirm = useConfirm();
   const u = tenant.usage;
   const usage = u
     ? `${u.facilities} locales, ${u.units} trasteros, ${u.contracts} contratos · ${
@@ -1182,7 +1269,12 @@ function TrialRow({ tenant, urgent = false }: { tenant: AdminAtRiskTenantDto; ur
             size="sm"
             variant="outline"
             disabled={extend.isPending}
-            onClick={() =>
+            onClick={async () => {
+              const ok = await confirm({
+                title: `¿Ampliar 7 días la prueba de ${tenant.name}?`,
+                confirmLabel: 'Ampliar',
+              });
+              if (!ok) return;
               extend.mutate(
                 { tenantIds: [tenant.id], days: 7 },
                 {
@@ -1190,8 +1282,8 @@ function TrialRow({ tenant, urgent = false }: { tenant: AdminAtRiskTenantDto; ur
                   onError: (err) =>
                     toast.error(err instanceof ApiError ? err.body.message : 'Error'),
                 },
-              )
-            }
+              );
+            }}
           >
             +7 días
           </Button>
@@ -1273,8 +1365,16 @@ function AddonChargeRow({ charge }: { charge: AdminAddonChargeDueDto }) {
   const suspend = useAddonSuspension(charge.tenantId, 'suspend');
   const [provider, setProvider] = useState<SaasPaymentProviderValue>('cash');
   const canCharge = useIsSuperadmin();
+  const confirm = useConfirm();
 
   async function onCharge() {
+    const label = PROVIDERS.find((p) => p.value === provider)?.label ?? provider;
+    const ok = await confirm({
+      title: `¿Registrar el cobro de ${eur(charge.amount, charge.currency)}?`,
+      description: `${charge.tenantName} · ${charge.addonName} · ${label}. Se anota como cobrado y se emite su factura.`,
+      confirmLabel: 'Registrar cobro',
+    });
+    if (!ok) return;
     try {
       await chargeAddon.mutateAsync({
         tenantAddonId: charge.tenantAddonId,
@@ -1287,6 +1387,13 @@ function AddonChargeRow({ charge }: { charge: AdminAddonChargeDueDto }) {
     }
   }
   async function onSuspend() {
+    const ok = await confirm({
+      title: `¿Suspender ${charge.addonName} de ${charge.tenantName}?`,
+      description: 'Deja de poder usarlo hasta que pague y se reactive.',
+      confirmLabel: 'Suspender',
+      destructive: true,
+    });
+    if (!ok) return;
     try {
       await suspend.mutateAsync(charge.tenantAddonId);
       toast.success('Add-on suspendido por impago.');
@@ -1486,13 +1593,13 @@ function TodayKpis({
     {
       label: 'Suspendidos',
       value: String(kpis.suspended),
-      href: '/admin/tenants',
+      href: '/admin/tenants?status=suspended',
       warn: kpis.suspended > 0,
     },
     {
       label: 'Altas del mes',
       value: String(kpis.newThisMonth),
-      href: '/admin/tenants',
+      href: '/admin/tenants?sort=created',
       change: {
         value: delta(kpis.newThisMonth, kpis.newPrevMonthToDate),
         against: 'mismo punto del mes pasado',

@@ -4373,3 +4373,9 @@ Rutas de `/admin` con `AdminGuard`; las de lectura admiten soporte y las que cam
 - `POST …/:id/messages` admite `resolve: true`. `GET …/:id/context`, `POST …/:id/presence {typing}`, `POST …/:id/suggest-reply`, `POST …/:id/snooze {until|null}`, `POST …/:id/merge {intoId}`, `PUT …/:id/incident {incidentId|null}`, `GET …/incidents`, `POST …/incidents/:id/reply {body, resolve}`.
 - Respuestas guardadas: `theme`, `useCount` y `POST …/:id/used`. `GET /admin/support/stats` añade `medianResolutionMinutes`, `reopenedTickets`, `byCategory` y `byAdmin`.
 - Público: `GET|POST /public/support-rating/:token`.
+
+## «Hoy» del panel admin: arreglos (2026-12-14)
+
+- `GET /admin/today`: nueva lista `trialsExpired`; `openTickets[].dueSoon`; `pastDue[].lastFailure`; `workload[].leads`; `snoozes[].createdByName`.
+- `POST /admin/today/snoozes/undo {kind, ref}`. Tipo de aviso nuevo `trial_expired`.
+- `POST /admin/today/failed-jobs/retry|review` admite `{all: true}`.

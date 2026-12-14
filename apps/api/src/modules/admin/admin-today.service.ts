@@ -15,10 +15,14 @@ import {
   adminTodayUrgentCounts,
   adminTodayVisitItems,
   adminTodayVisitSummary,
+  spainDaysUntil,
+  SUPPORT_SCHEDULE,
   SUPPORT_SLA_HOURS,
+  TICKET_URGENT_HOURS,
 } from '@storageos/shared';
 import { Job, Queue } from 'bullmq';
 
+import { addBusinessHours } from '../../common/business-hours';
 import { TtlCache } from '../../common/cache/ttl-cache';
 import { todayInTimezone } from '../../common/format';
 import { supportDueAt } from '../../common/support/due';
@@ -124,6 +128,10 @@ const TRIAL_AT_RISK_DAYS = 3;
 const REVIEWED_JOBS_KEEP_DAYS = 30;
 /** Cuántas claves se guardan en la foto de la última visita. */
 const VISIT_SNAPSHOT_MAX = 1000;
+/** Por debajo de este rato no se renueva la foto (si no, se perdería lo nuevo). */
+const VISIT_REFRESH_MS = 60 * 60 * 1000;
+/** Los leads parados se calculan sobre miles de fichas: no en cada refresco. */
+const STALE_LEADS_CACHE_MS = process.env.NODE_ENV === 'test' ? 0 : 5 * 60_000;
 
 /** Quién hace una acción de «Hoy». */
 export interface TodayActor {
@@ -173,6 +181,7 @@ export class AdminTodayService {
   private readonly logger = new Logger(AdminTodayService.name);
   private readonly queues: Queue[];
   private readonly cache = new TtlCache<AdminTodayDto>(TODAY_CACHE_MS);
+  private readonly staleCache = new TtlCache<AdminTodayStaleLeadDto[]>(STALE_LEADS_CACHE_MS);
 
   constructor(
     private readonly approvals: AdminApprovalsService,
@@ -306,7 +315,7 @@ export class AdminTodayService {
       rgpdAll,
       npsAll,
       activationAll,
-      workload,
+      expiredTrialsAll,
       done,
       paymentFailuresAll,
       inactiveAll,
@@ -341,14 +350,18 @@ export class AdminTodayService {
       safe('snoozes', () => this.extras.snoozeRecords(now), []),
       safe('newLeads', () => this.extras.newLeads(now), []),
       safe('leadFollowupsDue', () => this.leads.followupsDue(now), []),
-      safe('staleLeads', () => this.staleLeads(now), [] as AdminTodayStaleLeadDto[]),
+      safe(
+        'staleLeads',
+        () => this.staleCache.get('all', () => this.staleLeads(now)),
+        [] as AdminTodayStaleLeadDto[],
+      ),
       safe('domainsReady', () => this.extras.domainsReady(), []),
       safe('subdomainsPending', () => this.subdomains.pendingForToday(), []),
       safe('incompleteInvoices', () => this.extras.incompleteInvoices(now), []),
       safe('rgpdOverdue', () => this.extras.rgpdOverdue(now), []),
       safe('npsNegative', () => this.extras.npsNegative(now), []),
       safe('activationStalled', () => this.extras.activationStalled(now), []),
-      safe('workload', () => this.extras.workload(), []),
+      safe('trialsExpired', () => this.extras.expiredTrials(now), []),
       safe('done', () => this.extras.done(now), {
         ticketsAnswered: 0,
         followupsDone: 0,
@@ -387,7 +400,13 @@ export class AdminTodayService {
       goals && (goals.progress.mrr || goals.progress.signups || goals.progress.trialConversion)
         ? goals
         : null;
-    const overdueCrons = crons.filter((c) => c.overdue);
+    // Las que no se han ejecutado y las que se ejecutan pero fallan (una al día
+    // o menos a la primera; las frecuentes, a la tercera seguida).
+    const overdueCrons = crons.filter(
+      (c) =>
+        c.overdue ||
+        (c.status === 'failed' && ((c.periodSeconds ?? 0) >= 3600 || c.consecutiveFailures >= 3)),
+    );
     // Solo los que tocan hoy o ya pasaron (antes salían todos los pendientes,
     // también los de dentro de semanas, como «vencidos» y urgentes).
     const todayIso = todayInTimezone('Europe/Madrid', now).toISOString().slice(0, 10);
@@ -403,6 +422,47 @@ export class AdminTodayService {
     // dinero mueve, primero).
     const byCount = <T extends { count: number; tenantName: string }>(a: T, b: T) =>
       b.count - a.count || a.tenantName.localeCompare(b.tenantName);
+    // Un mismo impago sale una sola vez: en «Pagos pendientes», con su último
+    // rechazo; ni otra vez en «Cobros rechazados» ni como renovación vencida.
+    const owing = new Set(atRisk.pastDue.map((t) => t.id));
+    const lastFailure = new Map(
+      paymentFailuresAll.map((f) => [f.tenantId, { reason: f.reason, failedAt: f.failedAt }]),
+    );
+    const pastDueAll = atRisk.pastDue.map((t) => {
+      const failure = lastFailure.get(t.id);
+      return failure ? { ...t, lastFailure: failure } : t;
+    });
+    const failuresAll = paymentFailuresAll.filter((f) => !owing.has(f.tenantId));
+    const renewalsAll = manualRenewalsDue.filter((r) => !owing.has(r.tenantId));
+    // Los leads parados de un comercial son cosa suya (como sus seguimientos).
+    const teamStaleLeads = staleLeadsAll.filter((l) => !l.salesRepName);
+    // Lo apartado que ya se ha resuelto se quita solo: si vuelve a pasar, sale.
+    const stale = await this.resolvedSnoozes(snoozeRows, failedSections, {
+      addon_charge: ['addonCharges', addonCharges.map((c) => c.tenantAddonId)],
+      renewal: ['manualRenewalsDue', renewalsAll.map((r) => r.tenantId)],
+      stale_addon: ['staleSuspendedAddons', staleSuspendedAddons.map((s) => s.tenantAddonId)],
+      trial: ['atRisk', atRisk.trialExpiring.map((t) => t.id)],
+      past_due: ['atRisk', pastDueAll.map((t) => t.id)],
+      trial_expired: ['trialsExpired', expiredTrialsAll.map((t) => t.tenantId)],
+      webhook: ['failedWebhooks', failedWebhooks.map((w) => w.tenantId)],
+      aeat: ['aeatIssues', aeatIssues.map((t) => t.tenantId)],
+      certificate: ['certificatesExpiring', certificatesExpiring.map((c) => c.id)],
+      holded: ['holdedReview', holdedReview.map((t) => t.tenantId)],
+      device: ['devicesOffline', devicesOffline.map((t) => t.tenantId)],
+      cron: ['crons', overdueCrons.map((c) => c.name)],
+      override: ['expiringOverrides', expiringOverrides.map((o) => `${o.tenantId}-${o.feature}`)],
+      contact: ['newLeads', leadsAll.map((l) => l.id)],
+      lead_followup: ['leadFollowupsDue', leadFollowupsAll.map((f) => f.id)],
+      stale_lead: ['staleLeads', teamStaleLeads.map((l) => l.id)],
+      domain: ['domainsReady', domainsAll.map((d) => d.tenantId)],
+      invoice_data: ['incompleteInvoices', invoicesAll.map((t) => t.tenantId)],
+      rgpd: ['rgpdOverdue', rgpdAll.map((t) => t.tenantId)],
+      nps: ['npsNegative', npsAll.map((n) => n.id)],
+      activation: ['activationStalled', activationAll.map((a) => a.tenantId)],
+      payment_failure: ['paymentFailures', failuresAll.map((f) => f.tenantId)],
+      inactive: ['inactivePaying', inactiveAll.map((t) => t.tenantId)],
+      email_health: ['emailHealth', emailHealthAll.map((h) => h.key)],
+    });
     const trialsKept = keep(atRisk.trialExpiring, 'trial', (t) => t.id);
     const leadsKept = keep(leadsAll, 'contact', (c) => c.id);
     const lists = {
@@ -411,7 +471,7 @@ export class AdminTodayService {
         (a, b) => b.overdueDays - a.overdueDays || b.amount - a.amount,
       ),
       // Lo que vence antes (o ya venció), primero.
-      manualRenewalsDue: keep(manualRenewalsDue, 'renewal', (r) => r.tenantId).sort(
+      manualRenewalsDue: keep(renewalsAll, 'renewal', (r) => r.tenantId).sort(
         (a, b) => a.daysLeft - b.daysLeft,
       ),
       // Lo que termina antes y, a igualdad, la que más se usa (más que ganar).
@@ -419,7 +479,8 @@ export class AdminTodayService {
         await safe('trialUsage', () => this.extras.withTrialUsage(trialsKept), trialsKept)
       ).sort((a, b) => trialEnd(a) - trialEnd(b) || trialUsageScore(b) - trialUsageScore(a)),
       // Quien más debe, primero.
-      pastDue: keep(atRisk.pastDue, 'past_due', (t) => t.id).sort(
+      trialsExpired: keep(expiredTrialsAll, 'trial_expired', (t) => t.tenantId),
+      pastDue: keep(pastDueAll, 'past_due', (t) => t.id).sort(
         (a, b) => (b.owedAmount ?? 0) - (a.owedAmount ?? 0),
       ),
       staleSuspendedAddons: keep(staleSuspendedAddons, 'stale_addon', (s) => s.tenantAddonId).sort(
@@ -454,7 +515,7 @@ export class AdminTodayService {
         a.dueDate.localeCompare(b.dueDate),
       ),
       // Ya vienen ordenados: los de alto valor y los que más días llevan, primero.
-      staleLeads: keep(staleLeadsAll, 'stale_lead', (l) => l.id),
+      staleLeads: keep(teamStaleLeads, 'stale_lead', (l) => l.id).slice(0, 30),
       domainsReady: keep(domainsAll, 'domain', (d) => d.tenantId),
       // Subdominios por crear en el proxy: sin acción de «Apartar» (es infraestructura).
       subdomainsPending: subdomainsAll,
@@ -469,7 +530,7 @@ export class AdminTodayService {
         (a, b) => a.daysSinceSignup - b.daysSinceSignup,
       ),
       // Ya vienen de más dinero a menos.
-      paymentFailures: keep(paymentFailuresAll, 'payment_failure', (p) => p.tenantId),
+      paymentFailures: keep(failuresAll, 'payment_failure', (p) => p.tenantId),
       inactivePaying: keep(inactiveAll, 'inactive', (t) => t.tenantId),
       // Sin «Apartar»: hay dinero que puede estar cobrado; se resuelve aquí.
       redsysUnanswered,
@@ -488,6 +549,7 @@ export class AdminTodayService {
           ...lists.trialsExpiring.map((t) => t.id),
           ...lists.manualRenewalsDue.map((r) => r.tenantId),
           ...lists.openTickets.map((t) => t.tenantId),
+          ...lists.trialsExpired.map((t) => t.tenantId),
         ]),
       new Map<string, number>(),
     );
@@ -499,12 +561,42 @@ export class AdminTodayService {
     lists.trialsExpiring = withMonthly(lists.trialsExpiring, (t) => t.id);
     lists.manualRenewalsDue = withMonthly(lists.manualRenewalsDue, (r) => r.tenantId);
     lists.openTickets = withMonthly(lists.openTickets, (t) => t.tenantId);
+    lists.trialsExpired = withMonthly(lists.trialsExpired, (t) => t.tenantId);
 
     // Lo que no se revisó de las colas; se enseñan los más recientes.
     const failedJobs = failedJobsAll.length;
     const failedJobsList = failedJobsAll.slice(0, FAILED_JOBS_SHOWN);
 
     const moneyAtRisk = this.moneyAtRisk(lists, now);
+
+    // Lo que lleva cada uno, sobre lo que sale en la bandeja (como «Lo mío»).
+    const load = new Map<string, { tickets: number; followups: number; leads: number }>();
+    const count = (id: string | null | undefined, field: 'tickets' | 'followups' | 'leads') => {
+      if (!id) return;
+      const row = load.get(id) ?? { tickets: 0, followups: 0, leads: 0 };
+      row[field] += 1;
+      load.set(id, row);
+    };
+    lists.openTickets.forEach((t) => count(t.assignedAdminId, 'tickets'));
+    [...followupsDue, ...followupsUpcoming, ...lists.leadFollowupsDue].forEach((f) =>
+      count(f.assignedToId, 'followups'),
+    );
+    [...lists.assignedLeads, ...lists.staleLeads].forEach((l) => count(l.assignedToId, 'leads'));
+    const names = await safe(
+      'workload',
+      () => this.extras.adminNames([...load.keys()]),
+      new Map<string, string>(),
+    );
+    const workload = [...load]
+      .flatMap(([superAdminId, row]) => {
+        const name = names.get(superAdminId);
+        return name ? [{ superAdminId, name, ...row }] : [];
+      })
+      .sort(
+        (a, b) =>
+          b.tickets + b.followups + b.leads - (a.tickets + a.followups + a.leads) ||
+          a.name.localeCompare(b.name),
+      );
 
     // La misma cuenta que la web usa en las pestañas: siempre cuadran.
     const urgentCount = adminTodayUrgentCounts({
@@ -515,8 +607,15 @@ export class AdminTodayService {
     }).total;
     // Lo que ha vuelto a salir ya no está «apartado».
     const snoozes: AdminTodaySnoozeDto[] = snoozeRows
-      .filter((s) => !reappearedIds.has(s.id))
-      .map((s) => ({ id: s.id, kind: s.kind, ref: s.ref, label: s.label, until: s.until }));
+      .filter((s) => !reappearedIds.has(s.id) && !stale.has(s.id))
+      .map((s) => ({
+        id: s.id,
+        kind: s.kind,
+        ref: s.ref,
+        label: s.label,
+        until: s.until,
+        createdByName: s.createdByName,
+      }));
     return {
       date: now.toISOString(),
       ...lists,
@@ -543,6 +642,7 @@ export class AdminTodayService {
    * Si no se puede calcular la huella se aparta igual (sin volver antes).
    */
   async snooze(input: CreateTodaySnoozeInput, superAdminId: string): Promise<void> {
+    // La huella se calcula antes: un ticket pospuesto ya no sale en la bandeja.
     const fingerprint = await this.currentFingerprint(input.kind, input.ref).catch(
       (err: unknown) => {
         this.logger.warn(`«Hoy»: huella de ${input.kind}: ${(err as Error).message}`);
@@ -550,12 +650,69 @@ export class AdminTodayService {
       },
     );
     await this.extras.snooze(input, superAdminId, fingerprint);
+    await this.syncTicketSnooze(input.kind, input.ref, input.days);
     this.invalidate();
   }
 
+  /** Apartar un ticket en «Hoy» es posponerlo también en Soporte. */
+  private async syncTicketSnooze(
+    kind: TodaySnoozeKind,
+    ref: string,
+    days: number | null,
+  ): Promise<void> {
+    if (kind !== 'ticket') return;
+    await this.extras.snoozeTicket(
+      ref,
+      days === null ? null : new Date(Date.now() + days * MS_PER_DAY),
+    );
+  }
+
   async unsnooze(id: string): Promise<void> {
+    const row = (await this.extras.snoozeRecords()).find((s) => s.id === id);
     await this.extras.unsnooze(id);
+    if (row) await this.syncTicketSnooze(row.kind as TodaySnoozeKind, row.ref, null);
     this.invalidate();
+  }
+
+  /** «Deshacer» de un aviso recién apartado. */
+  async undoSnooze(kind: TodaySnoozeKind, ref: string): Promise<void> {
+    const rows = await this.extras.snoozeRecords();
+    await this.extras.removeSnoozes(
+      rows.filter((s) => s.kind === kind && s.ref === ref).map((s) => s.id),
+    );
+    await this.syncTicketSnooze(kind, ref, null);
+    this.invalidate();
+  }
+
+  /**
+   * Apartados de avisos que ya no existen (se resolvieron): se borran, para que
+   * si vuelve a pasar salga y para no acumularlos en la lista.
+   */
+  private async resolvedSnoozes(
+    rows: { id: string; kind: string; ref: string }[],
+    failedSections: string[],
+    current: Partial<Record<TodaySnoozeKind, [string, string[]]>>,
+  ): Promise<Set<string>> {
+    const tickets = rows.some((r) => r.kind === 'ticket')
+      ? new Set([
+          ...(await this.openTickets(new Date())).map((t) => t.id),
+          ...(await this.extras.snoozedTicketIds()),
+        ])
+      : new Set<string>();
+    const gone = rows.filter((r) => {
+      if (r.kind === 'ticket') {
+        return !failedSections.includes('openTickets') && !tickets.has(r.ref);
+      }
+      const source = current[r.kind as TodaySnoozeKind];
+      if (!source) return false;
+      const [section, refs] = source;
+      // Si la sección no se ha podido cargar, no se sabe: se deja como está.
+      return !failedSections.includes(section) && !refs.includes(r.ref);
+    });
+    await this.extras.removeSnoozes(gone.map((r) => r.id)).catch((err: unknown) => {
+      this.logger.warn(`«Hoy»: limpiar apartados: ${(err as Error).message}`);
+    });
+    return new Set(gone.map((r) => r.id));
   }
 
   /** Cómo está ahora el aviso que se va a apartar (solo los tipos con huella). */
@@ -571,11 +728,17 @@ export class AdminTodayService {
     switch (kind) {
       case 'ticket':
         return pick(await this.openTickets(now), (t) => t.id === ref);
-      case 'past_due':
+      case 'past_due': {
+        const failure = (await this.extras.paymentFailures(now)).find((f) => f.tenantId === ref);
         return pick(
-          (await this.tenants.getAtRisk({ applySnooze: false })).pastDue,
+          (await this.tenants.getAtRisk({ applySnooze: false })).pastDue.map((t) =>
+            failure
+              ? { ...t, lastFailure: { reason: failure.reason, failedAt: failure.failedAt } }
+              : t,
+          ),
           (t) => t.id === ref,
         );
+      }
       case 'webhook':
         return pick(await this.failedWebhooks(now), (w) => w.tenantId === ref);
       case 'device':
@@ -677,6 +840,7 @@ export class AdminTodayService {
             actor.superAdminId,
             fingerprint,
           );
+          await this.syncTicketSnooze(item.kind, item.ref, input.days ?? 7);
         } else if (input.action === 'assign') {
           if (item.kind === 'ticket') {
             await this.tickets.assign({
@@ -749,12 +913,15 @@ export class AdminTodayService {
       snoozedKeys,
       now,
     );
-    const snapshot = items as unknown as Prisma.InputJsonValue;
-    await this.admin.adminTodayVisit.upsert({
-      where: { superAdminId },
-      create: { superAdminId, seenAt: now, snapshot },
-      update: { seenAt: now, snapshot },
-    });
+    // Si acaba de entrar, la foto se queda: lo nuevo de este rato saldrá después.
+    if (!previous || now.getTime() - previous.seenAt.getTime() >= VISIT_REFRESH_MS) {
+      const snapshot = items as unknown as Prisma.InputJsonValue;
+      await this.admin.adminTodayVisit.upsert({
+        where: { superAdminId },
+        create: { superAdminId, seenAt: now, snapshot },
+        update: { seenAt: now, snapshot },
+      });
+    }
     return summary;
   }
 
@@ -792,7 +959,7 @@ export class AdminTodayService {
   /** Leads parados (los 30 primeros: alto valor y más días sin actividad). */
   private async staleLeads(now: Date): Promise<AdminTodayStaleLeadDto[]> {
     const items = await this.leads.staleLeads(now);
-    return items.slice(0, 30).map((l) => ({
+    return items.map((l) => ({
       id: l.id,
       name: l.displayName,
       status: l.status,
@@ -801,6 +968,7 @@ export class AdminTodayService {
       assignedToName: l.assignedToName,
       estimatedMonthly: l.estimatedMonthly,
       highValue: l.highValue,
+      salesRepName: l.salesRepName ?? null,
     }));
   }
 
@@ -811,7 +979,7 @@ export class AdminTodayService {
   private async openTickets(now: Date): Promise<AdminOpenTicketDto[]> {
     const rows = await this.admin.supportTicket.findMany({
       where: {
-        status: 'open',
+        status: { in: ['open', 'in_progress'] },
         tenant: LIVE_TENANT_FOR_TICKETS,
         OR: [{ snoozedUntil: null }, { snoozedUntil: { lte: now } }],
       },
@@ -820,6 +988,7 @@ export class AdminTodayService {
         tenantId: true,
         subject: true,
         priority: true,
+        status: true,
         createdAt: true,
         tenant: { select: { name: true } },
         assignedAdminId: true,
@@ -832,7 +1001,13 @@ export class AdminTodayService {
       this.admin,
       rows.map((r) => r.id),
     );
+    // Quedan menos de 2 horas laborables si el plazo cae antes de ese momento.
+    const soon = addBusinessHours(now, TICKET_URGENT_HOURS, SUPPORT_SCHEDULE, 'Europe/Madrid');
     return rows
+      .filter(
+        // «En curso» solo si hay algo suyo sin contestar.
+        (r) => r.status === 'open' || !!activity.get(r.id)?.firstUnanswered,
+      )
       .map((r) => {
         const since = waitingSinceOf(r.createdAt, activity.get(r.id));
         // Plazo en horas laborables, el mismo que enseña la bandeja.
@@ -856,6 +1031,7 @@ export class AdminTodayService {
             assignedAdminName: r.assignedAdmin?.fullName ?? null,
             responseTargetHours: Math.round(targetHours * 10) / 10,
             dueAt: dueAt.toISOString(),
+            dueSoon: dueAt.getTime() <= soon.getTime(),
             dueInHours: Math.round(((dueAt.getTime() - now.getTime()) / 3_600_000) * 10) / 10,
           },
         };
@@ -985,13 +1161,22 @@ export class AdminTodayService {
     return job;
   }
 
+  /** Los trabajos elegidos, o todos los fallidos de «Hoy» (no solo los visibles). */
+  private async selectedJobs(
+    input: TodayFailedJobsInput,
+  ): Promise<{ queue: string; id: string }[]> {
+    if (!input.all) return input.jobs ?? [];
+    return (await this.recentFailedJobs(new Date())).map((j) => ({ queue: j.queue, id: j.id }));
+  }
+
   /** Reintenta trabajos fallidos de las colas (uno o «todos» los de «Hoy»). */
   async retryJobs(
     input: TodayFailedJobsInput,
     actor: TodayActor,
   ): Promise<AdminTodayBatchResultDto> {
     const result: AdminTodayBatchResultDto = { done: 0, failed: [] };
-    for (const j of input.jobs) {
+    const jobs = await this.selectedJobs(input);
+    for (const j of jobs) {
       try {
         const job = await this.failedJob(j.queue, j.id);
         await job.retry();
@@ -1007,7 +1192,7 @@ export class AdminTodayService {
       targetType: 'queue_jobs',
       ipAddress: actor.ipAddress,
       userAgent: actor.userAgent,
-      changes: { jobs: input.jobs, done: result.done, failed: result.failed.length },
+      changes: { jobs: jobs.slice(0, 100), done: result.done, failed: result.failed.length },
     });
     this.invalidate();
     return result;
@@ -1022,7 +1207,8 @@ export class AdminTodayService {
     actor: TodayActor,
   ): Promise<AdminTodayBatchResultDto> {
     const result: AdminTodayBatchResultDto = { done: 0, failed: [] };
-    for (const j of input.jobs) {
+    const jobs = await this.selectedJobs(input);
+    for (const j of jobs) {
       try {
         const job = await this.failedJob(j.queue, j.id);
         const failedAt = new Date(jobFailedAt(job));
@@ -1046,7 +1232,7 @@ export class AdminTodayService {
       targetType: 'queue_jobs',
       ipAddress: actor.ipAddress,
       userAgent: actor.userAgent,
-      changes: { jobs: input.jobs, done: result.done },
+      changes: { jobs: jobs.slice(0, 100), done: result.done },
     });
     this.invalidate();
     return result;
@@ -1085,7 +1271,7 @@ export class AdminTodayService {
       tenantId: r.tenantId,
       tenantName: r.tenant.name,
       currentPeriodEnd: r.currentPeriodEnd.toISOString(),
-      daysLeft: Math.ceil((r.currentPeriodEnd.getTime() - now.getTime()) / MS_PER_DAY),
+      daysLeft: spainDaysUntil(r.currentPeriodEnd, now),
     }));
   }
 
@@ -1093,7 +1279,10 @@ export class AdminTodayService {
   private async staleSuspendedAddons(now: Date): Promise<AdminStaleSuspendedAddonDto[]> {
     const cutoff = new Date(now.getTime() - 30 * MS_PER_DAY);
     const rows = await this.admin.tenantSubscriptionAddon.findMany({
-      where: { suspendedAt: { not: null, lt: cutoff }, tenant: { deletedAt: null } },
+      where: {
+        suspendedAt: { not: null, lt: cutoff },
+        tenant: { deletedAt: null, status: { not: 'cancelled' } },
+      },
       select: {
         id: true,
         tenantId: true,

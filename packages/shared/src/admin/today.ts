@@ -27,6 +27,7 @@ export const ADMIN_TODAY_SECTION_LABELS: Record<string, string> = {
   newLeads: 'leads nuevos',
   leadFollowupsDue: 'seguimientos de leads',
   staleLeads: 'leads parados',
+  trialsExpired: 'pruebas terminadas sin pagar',
   domainsReady: 'dominios propios',
   subdomainsPending: 'subdominios por crear',
   incompleteInvoices: 'facturas sin datos fiscales',
@@ -85,14 +86,75 @@ export type AdminTodayUrgencySource = Pick<
   | 'failedJobs'
   | 'emailHealth'
   | 'aiDown'
+  | 'trialsExpiring'
+  | 'trialsExpired'
 >;
+
+/** Cómo se llama cada tipo de aviso apartado. */
+export const TODAY_SNOOZE_KIND_LABELS: Record<string, string> = {
+  addon_charge: 'Cobro de extra',
+  past_due: 'Pago pendiente',
+  renewal: 'Renovación',
+  trial: 'Prueba',
+  trial_expired: 'Prueba sin pagar',
+  stale_addon: 'Extra suspendido',
+  ticket: 'Ticket',
+  webhook: 'Webhooks',
+  aeat: 'Veri*Factu',
+  certificate: 'Certificado',
+  holded: 'Holded',
+  device: 'Dispositivos',
+  cron: 'Tarea programada',
+  override: 'Cortesía',
+  contact: 'Lead',
+  domain: 'Dominio',
+  invoice_data: 'Factura sin datos',
+  rgpd: 'RGPD',
+  nps: 'NPS',
+  activation: 'Prueba sin arrancar',
+  lead_followup: 'Seguimiento de lead',
+  payment_failure: 'Cobro rechazado',
+  inactive: 'Cliente inactivo',
+  stale_lead: 'Lead parado',
+  email_health: 'Correo',
+};
+
+/** Fecha (AAAA-MM-DD) en España. */
+function spainDay(date: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Madrid',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+/**
+ * Días de calendario (hora de España) hasta una fecha: 0 = hoy, 1 = mañana,
+ * negativo = ya pasó. «Quedan 20 horas» no es «mañana» si vence hoy.
+ */
+export function spainDaysUntil(date: Date | string, now: Date = new Date()): number {
+  const at = typeof date === 'string' ? new Date(date) : date;
+  const ms = Date.parse(`${spainDay(at)}T00:00:00Z`) - Date.parse(`${spainDay(now)}T00:00:00Z`);
+  return Math.round(ms / 86_400_000);
+}
+
+/** Cuándo urge una prueba que termina (días) y una ya terminada (hasta la suspensión). */
+export const TRIAL_URGENT_DAYS = 1;
+export const EXPIRED_TRIAL_URGENT_DAYS = 3;
 
 /** Un ticket es urgente si su plazo de respuesta vence en menos de estas horas (o ya venció). */
 export const TICKET_URGENT_HOURS = 2;
 
 /** Un ticket con prioridad «urgente» lo es siempre; el resto, por su plazo. */
-export function isTicketUrgent(t: { priority: string; dueInHours: number }): boolean {
-  return t.priority === 'urgent' || t.dueInHours < TICKET_URGENT_HOURS;
+export function isTicketUrgent(t: {
+  priority: string;
+  dueInHours: number;
+  /** Quedan menos de 2 horas LABORABLES (lo calcula el servidor). */
+  dueSoon?: boolean | undefined;
+}): boolean {
+  if (t.priority === 'urgent' || t.dueInHours < 0) return true;
+  return t.dueSoon ?? t.dueInHours < TICKET_URGENT_HOURS;
 }
 
 /** Un apartado de «Hoy» con cosas urgentes: cuántas y cómo se llaman. */
@@ -167,6 +229,21 @@ export function adminTodayUrgentBreakdown(
       d.staleLeads.filter((l) => l.highValue).length,
       'lead de alto valor parado',
       'leads de alto valor parados',
+    ),
+    line(
+      'business',
+      'trialsExpiring',
+      d.trialsExpiring.filter((t) => t.since && spainDaysUntil(t.since) <= TRIAL_URGENT_DAYS)
+        .length,
+      'prueba que termina',
+      'pruebas que terminan',
+    ),
+    line(
+      'business',
+      'trialsExpired',
+      d.trialsExpired.filter((t) => t.daysLeft <= EXPIRED_TRIAL_URGENT_DAYS).length,
+      'prueba sin pagar a punto de suspenderse',
+      'pruebas sin pagar a punto de suspenderse',
     ),
     line(
       'business',
@@ -270,8 +347,8 @@ export function adminTodayUrgentBreakdown(
       'ops',
       'overdueCrons',
       d.overdueCrons.length,
-      'tarea programada atrasada',
-      'tareas programadas atrasadas',
+      'tarea programada con problemas',
+      'tareas programadas con problemas',
     ),
     line(
       'ops',
@@ -289,7 +366,7 @@ export function adminTodayUrgentBreakdown(
       `avisos de las colas: ${jobs}`,
     ),
     line(
-      'ops',
+      'business',
       'subdomainsPending',
       d.subdomainsPending.length,
       'subdominio por crear',
@@ -405,6 +482,15 @@ export function adminTodayVisitItems(d: AdminTodayDto): AdminTodayVisitSnapshotI
   );
   d.trialsExpiring.forEach((t) =>
     add('trialsExpiring', `trial:${t.id}`, t.name, tenant(t.id), t.reappeared),
+  );
+  d.trialsExpired.forEach((t) =>
+    add(
+      'trialsExpired',
+      `trial_expired:${t.tenantId}`,
+      t.tenantName,
+      tenant(t.tenantId),
+      t.reappeared,
+    ),
   );
   d.followupsDue.forEach((f) =>
     add('followupsDue', `followup:${f.id}`, `${f.tenantName}: ${f.title}`, tenant(f.tenantId)),

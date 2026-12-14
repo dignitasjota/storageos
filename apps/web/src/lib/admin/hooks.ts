@@ -31,6 +31,7 @@ import type {
   CreateTodaySnoozeInput,
   TodayBatchInput,
   TodayFailedJobsInput,
+  UndoTodaySnoozeInput,
   AdminFailedJobsPageDto,
   CreateSecurityBlockInput,
   SecurityBlockDto,
@@ -3367,7 +3368,8 @@ export function useAdminToday() {
   return useQuery({
     queryKey: ['admin', 'today'],
     queryFn: () => adminApiFetch<AdminTodayDto>('/admin/today?fresh=1'),
-    refetchInterval: 60_000,
+    // Calcularla cuesta: cada 2 minutos (las acciones de la página la refrescan).
+    refetchInterval: 120_000,
     refetchIntervalInBackground: false,
   });
 }
@@ -3387,6 +3389,16 @@ export function useTodaySnooze() {
   return useMutation({
     mutationFn: (input: CreateTodaySnoozeInput) =>
       adminApiFetch<void>('/admin/today/snoozes', { method: 'POST', json: input }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'today'] }),
+  });
+}
+
+/** «Deshacer» de un aviso recién apartado. */
+export function useUndoTodaySnooze() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UndoTodaySnoozeInput) =>
+      adminApiFetch<void>('/admin/today/snoozes/undo', { method: 'POST', json: input }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'today'] }),
   });
 }

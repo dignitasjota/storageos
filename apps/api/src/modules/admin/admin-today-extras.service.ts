@@ -1,6 +1,8 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@storageos/database';
 import {
+  EXPIRED_READ_ONLY_DAYS,
+  spainDaysUntil,
   platformLeadName,
   sepaUploadDeadline,
   SUPER_ADMIN_AUDIT_PASSIVE_ACTIONS,
@@ -20,12 +22,12 @@ import type {
   AdminTodayLeadDto,
   PlatformLeadSource,
   AdminTodayDomainDto,
+  AdminTodayExpiredTrialDto,
   AdminTodayDoneDto,
   AdminTodayInactiveDto,
   AdminTodayPaymentFailureDto,
   AdminTodayRedsysUnansweredDto,
   AdminTodayNpsDto,
-  AdminTodayWorkloadDto,
   CreateTodaySnoozeInput,
 } from '@storageos/shared';
 
@@ -49,6 +51,7 @@ export interface TodaySnoozeRecord {
   label: string | null;
   until: string;
   fingerprint: unknown;
+  createdByName: string | null;
 }
 
 /** Lo que «Hoy» añade a sus fuentes: avisos, activación, reparto y lo cerrado. */
@@ -62,6 +65,7 @@ export class AdminTodayExtrasService {
     const rows = await this.admin.adminTodaySnooze.findMany({
       where: { until: { gt: now } },
       orderBy: { until: 'asc' },
+      include: { createdBy: { select: { fullName: true } } },
     });
     return rows.map((r) => ({
       id: r.id,
@@ -70,6 +74,7 @@ export class AdminTodayExtrasService {
       label: r.label,
       until: r.until.toISOString(),
       fingerprint: r.fingerprint,
+      createdByName: r.createdBy?.fullName ?? null,
     }));
   }
 
@@ -91,6 +96,74 @@ export class AdminTodayExtrasService {
     });
   }
 
+  /** Quita apartados sin más (lo que ya se ha resuelto o se deshace). */
+  async removeSnoozes(ids: string[]): Promise<void> {
+    if (ids.length > 0) {
+      await this.admin.adminTodaySnooze.deleteMany({ where: { id: { in: ids } } });
+    }
+  }
+
+  /** Pospone (o recupera) un ticket en Soporte: un solo «posponer» para las dos pantallas. */
+  async snoozeTicket(ticketId: string, until: Date | null): Promise<void> {
+    // Sin tocar `updated_at`: posponer no es actividad del ticket.
+    await this.admin.$executeRaw`
+      UPDATE support_tickets SET snoozed_until = ${until}::timestamptz
+      WHERE id = ${ticketId}::uuid`;
+  }
+
+  /** Tickets pospuestos ahora mismo (desde «Hoy» o desde Soporte). */
+  async snoozedTicketIds(now = new Date()): Promise<string[]> {
+    const rows = await this.admin.supportTicket.findMany({
+      where: { snoozedUntil: { gt: now } },
+      select: { id: true },
+    });
+    return rows.map((r) => r.id);
+  }
+
+  /** Pruebas terminadas sin pagar: en solo lectura hasta que se suspenden. */
+  async expiredTrials(now = new Date()): Promise<AdminTodayExpiredTrialDto[]> {
+    const rows = await this.admin.tenantSubscription.findMany({
+      where: {
+        status: 'expired',
+        tenant: {
+          status: 'active',
+          deletedAt: null,
+          billingExempt: false,
+          cancelScheduledAt: null,
+          // Una cuenta que nunca se activó no es un cliente que recuperar.
+          users: { some: { role: 'owner', emailVerifiedAt: { not: null } } },
+        },
+      },
+      select: {
+        tenantId: true,
+        currentPeriodEnd: true,
+        tenant: {
+          select: {
+            name: true,
+            users: {
+              where: { role: 'owner', isActive: true },
+              take: 1,
+              select: { email: true },
+            },
+          },
+        },
+      },
+      orderBy: { currentPeriodEnd: 'asc' },
+      take: 200,
+    });
+    return rows.map((r) => {
+      const suspendsAt = new Date(r.currentPeriodEnd.getTime() + EXPIRED_READ_ONLY_DAYS * DAY);
+      return {
+        tenantId: r.tenantId,
+        tenantName: r.tenant.name,
+        ownerEmail: r.tenant.users[0]?.email ?? null,
+        endedAt: r.currentPeriodEnd.toISOString(),
+        suspendsAt: suspendsAt.toISOString(),
+        daysLeft: Math.max(0, spainDaysUntil(suspendsAt, now)),
+      };
+    });
+  }
+
   async unsnooze(id: string): Promise<void> {
     const { count } = await this.admin.adminTodaySnooze.deleteMany({ where: { id } });
     if (count === 0) {
@@ -103,9 +176,17 @@ export class AdminTodayExtrasService {
   /** Leads nuevos (aún nadie les ha respondido), del más antiguo al más nuevo. */
   async newLeads(now = new Date()): Promise<AdminTodayLeadDto[]> {
     const rows = await this.admin.platformLead.findMany({
-      where: { status: 'new', discardedAt: null },
-      orderBy: [{ awaitingReplySince: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }],
-      take: 100,
+      where: {
+        status: 'new',
+        discardedAt: null,
+        // Un prospecto que lleva un comercial y nunca ha escrito no está «sin
+        // atender»: se ve en Carteras. Los que llegan solos (o vuelven a
+        // escribir) sí, también con comercial.
+        OR: [{ salesRepId: null }, { createdById: null }, { awaitingReplySince: { not: null } }],
+      },
+      // Los más recientes primero: el límite nunca deja fuera al que acaba de entrar.
+      orderBy: { createdAt: 'desc' },
+      take: 300,
       select: {
         id: true,
         companyName: true,
@@ -153,7 +234,7 @@ export class AdminTodayExtrasService {
   /** Facturas de suscripción sin NIF o domicilio: hay que rectificarlas. */
   async incompleteInvoices(now = new Date()): Promise<AdminTenantIssueCountDto[]> {
     const rows = await this.admin.platformInvoice.groupBy({
-      by: ['tenantId', 'tenantName'],
+      by: ['tenantId'],
       where: {
         status: 'issued',
         issuedAt: { gte: new Date(now.getTime() - 90 * DAY) },
@@ -166,9 +247,23 @@ export class AdminTodayExtrasService {
       },
       _count: { _all: true },
     });
+    const names = await this.tenantNames(rows.map((r) => r.tenantId));
     return rows
-      .map((r) => ({ tenantId: r.tenantId, tenantName: r.tenantName, count: r._count._all }))
+      .map((r) => ({
+        tenantId: r.tenantId,
+        tenantName: names.get(r.tenantId) ?? '—',
+        count: r._count._all,
+      }))
       .sort((a, b) => b.count - a.count);
+  }
+
+  private async tenantNames(ids: string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    const tenants = await this.admin.tenant.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, name: true },
+    });
+    return new Map(tenants.map((t) => [t.id, t.name]));
   }
 
   /** Solicitudes RGPD de inquilinos fuera de plazo: el tenant las tiene sin atender. */
@@ -238,10 +333,12 @@ export class AdminTodayExtrasService {
         status: 'trial',
         createdAt: { lte: new Date(now.getTime() - ACTIVATION_DAYS * DAY) },
         contracts: { none: { signedAt: { not: null } } },
+        // Sin activar la cuenta no pueden hacer nada: ya reciben «activa tu cuenta».
+        users: { some: { role: 'owner', emailVerifiedAt: { not: null } } },
       },
       // Los más recientes primero: son los que aún se pueden recuperar.
       orderBy: { createdAt: 'desc' },
-      take: 30,
+      take: 100,
       select: {
         id: true,
         name: true,
@@ -523,7 +620,16 @@ export class AdminTodayExtrasService {
         deletedAt: null,
         billingExempt: false,
         status: 'active',
-        subscription: { status: 'active', plan: { priceMonthly: { gt: 0 } } },
+        // Una cuenta de menos de 14 días aún no ha tenido tiempo de «dejar de entrar».
+        createdAt: { lt: cutoff },
+        cancelScheduledAt: null,
+        subscription: {
+          status: 'active',
+          plan: { priceMonthly: { gt: 0 } },
+          // Quien ya ha pedido la baja no es un «riesgo de baja».
+          cancelRequestedAt: null,
+          cancelAtPeriodEnd: false,
+        },
       },
       select: {
         id: true,
@@ -560,48 +666,20 @@ export class AdminTodayExtrasService {
 
   // ----------------------------------------------------- reparto y lo cerrado
 
-  async workload(): Promise<AdminTodayWorkloadDto[]> {
-    const [tickets, followups] = await Promise.all([
-      this.admin.supportTicket.groupBy({
-        by: ['assignedAdminId'],
-        where: {
-          status: { in: ['open', 'in_progress'] },
-          assignedAdminId: { not: null },
-          tenant: LIVE_TENANT,
-        },
-        _count: { _all: true },
-      }),
-      this.admin.tenantFollowup.groupBy({
-        by: ['assignedToId'],
-        where: { status: 'pending', assignedToId: { not: null }, tenant: LIVE_TENANT },
-        _count: { _all: true },
-      }),
-    ]);
-    const ids = [
-      ...new Set([
-        ...tickets.map((t) => t.assignedAdminId as string),
-        ...followups.map((f) => f.assignedToId as string),
-      ]),
-    ];
-    if (ids.length === 0) return [];
+  /** Nombres de quienes llevan algo de la bandeja. */
+  async adminNames(ids: string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
     const admins = await this.admin.superAdmin.findMany({
       where: { id: { in: ids } },
       select: { id: true, fullName: true },
     });
-    return admins
-      .map((a) => ({
-        superAdminId: a.id,
-        name: a.fullName,
-        tickets: tickets.find((t) => t.assignedAdminId === a.id)?._count._all ?? 0,
-        followups: followups.find((f) => f.assignedToId === a.id)?._count._all ?? 0,
-      }))
-      .sort((a, b) => b.tickets + b.followups - (a.tickets + a.followups));
+    return new Map(admins.map((a) => [a.id, a.fullName]));
   }
 
   /** Lo cerrado hoy (día de España). */
   async done(now = new Date()): Promise<AdminTodayDoneDto> {
     const start = zonedDayStart(todayInTimezone('Europe/Madrid', now).toISOString().slice(0, 10));
-    const [answered, followupsDone, actions] = await Promise.all([
+    const [answered, tenantFollowups, leadFollowups, actions] = await Promise.all([
       // Tickets distintos respondidos hoy (no mensajes: tres respuestas al mismo
       // ticket son un ticket).
       this.admin.supportTicketMessage.findMany({
@@ -612,10 +690,15 @@ export class AdminTodayExtrasService {
       this.admin.tenantFollowup.count({
         where: { status: 'done', completedAt: { gte: start } },
       }),
+      this.admin.platformLeadFollowup.count({
+        where: { status: 'done', completedAt: { gte: start } },
+      }),
       this.admin.superAdminAuditLog.findMany({
         where: {
           occurredAt: { gte: start },
           superAdminId: { not: null },
+          // Lo de los comerciales se ve en su apartado.
+          superAdmin: { role: { not: 'sales' } },
           action: { notIn: [...SUPER_ADMIN_AUDIT_PASSIVE_ACTIONS] },
           NOT: [{ action: { startsWith: 'admin.login' } }, { action: { startsWith: 'admin.2fa' } }],
         },
@@ -631,7 +714,7 @@ export class AdminTodayExtrasService {
     ]);
     return {
       ticketsAnswered: answered.length,
-      followupsDone,
+      followupsDone: tenantFollowups + leadFollowups,
       actions: actions.map((a) => ({
         id: a.id,
         at: a.occurredAt.toISOString(),

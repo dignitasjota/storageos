@@ -8,6 +8,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
 } from 'react';
@@ -24,7 +25,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { useTodaySnooze } from '@/lib/admin/hooks';
+import { useTodaySnooze, useUndoTodaySnooze } from '@/lib/admin/hooks';
 import { ApiError } from '@/lib/auth/api';
 import { cn } from '@/lib/utils';
 
@@ -78,6 +79,19 @@ export function TodaySelectionProvider({
   return <SelectionContext.Provider value={value}>{children}</SelectionContext.Provider>;
 }
 
+/** Aviso de «apartado» con su «Deshacer». */
+export function useSnoozedToast() {
+  const undo = useUndoTodaySnooze();
+  return (message: string, target: { kind: TodaySnoozeKind; ref: string }) =>
+    toast.success(message, {
+      duration: 8000,
+      action: {
+        label: 'Deshacer',
+        onClick: () => undo.mutate({ kind: target.kind, ref: target.ref }),
+      },
+    });
+}
+
 /** Aparta un aviso unos días: vuelve solo si sigue pasando. */
 export function SnoozeMenu({
   kind,
@@ -89,11 +103,12 @@ export function SnoozeMenu({
   label: string;
 }) {
   const snooze = useTodaySnooze();
+  const snoozedToast = useSnoozedToast();
   function apart(days: number) {
     snooze.mutate(
       { kind, ref: refId, label, days },
       {
-        onSuccess: () => toast.success(`Apartado ${days} días.`),
+        onSuccess: () => snoozedToast(`Apartado ${days} días.`, { kind, ref: refId }),
         onError: (err) => toast.error(err instanceof ApiError ? err.body.message : 'Error'),
       },
     );
@@ -258,9 +273,17 @@ export function TenantRow({
 /** Cuántas filas se ven de cada lista antes de «Ver todo». */
 const LIST_PREVIEW = 5;
 
+/** Evento para desplegar todas las listas (lo usa «Siguiente»). */
+export const EXPAND_LISTS_EVENT = 'storageos:today-expand';
+
 /** Las listas largas enseñan las 5 primeras y se despliegan con un botón. */
 export function ExpandableList({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const expand = () => setOpen(true);
+    window.addEventListener(EXPAND_LISTS_EVENT, expand);
+    return () => window.removeEventListener(EXPAND_LISTS_EVENT, expand);
+  }, []);
   const items = Children.toArray(children);
   if (items.length <= LIST_PREVIEW) return <>{items}</>;
   return (

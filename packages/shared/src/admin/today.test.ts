@@ -7,6 +7,7 @@ import {
   adminTodayUrgentCounts,
   adminTodayVisitSummary,
   pluralEs,
+  spainDaysUntil,
 } from './today';
 
 import type { AdminTodayUrgencySource, AdminTodayVisitSnapshotItem } from './today';
@@ -38,6 +39,8 @@ const empty: AdminTodayUrgencySource = {
   failedJobs: 0,
   emailHealth: [],
   aiDown: [],
+  trialsExpiring: [],
+  trialsExpired: [],
 };
 
 const lead = (assignedToId: string | null) =>
@@ -189,5 +192,22 @@ describe('líneas del aviso diario', () => {
     ]);
     expect(lines[1]!.singular).toBe('aviso de las colas: 4 jobs fallidos');
     expect(lines.reduce((n, l) => n + l.count, 0)).toBe(adminTodayUrgentCounts(d).total);
+  });
+});
+
+describe('días de calendario en España', () => {
+  it('lo que vence esta tarde es hoy, y mañana de madrugada es mañana', () => {
+    const now = new Date('2026-12-14T07:00:00Z');
+    expect(spainDaysUntil('2026-12-14T17:00:00Z', now)).toBe(0);
+    // 23:30 UTC ya es el día 15 en España.
+    expect(spainDaysUntil('2026-12-14T23:30:00Z', now)).toBe(1);
+    expect(spainDaysUntil('2026-12-13T10:00:00Z', now)).toBe(-1);
+  });
+});
+
+describe('ticket urgente por horas laborables', () => {
+  it('manda el margen laborable si el servidor lo da', () => {
+    expect(isTicketUrgent({ priority: 'normal', dueInHours: 60, dueSoon: true })).toBe(true);
+    expect(isTicketUrgent({ priority: 'normal', dueInHours: 1, dueSoon: false })).toBe(false);
   });
 });

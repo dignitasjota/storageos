@@ -124,6 +124,19 @@ export function useTodayShortcuts(handlers: {
   }, []);
 }
 
+/**
+ * ¿Hay una fila urgente visible después de la actual? Si no, puede haber más
+ * plegadas tras «Ver todo».
+ */
+export function hasUrgentAhead(): boolean {
+  const rows = visibleRows('[data-today-row][data-urgent="true"]');
+  const active = document.activeElement as HTMLElement | null;
+  const current =
+    active?.closest<HTMLElement>(ROW) ?? (lastRow && lastRow.isConnected ? lastRow : null);
+  if (!current) return rows.length > 0;
+  return rows.some((r) => current.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING);
+}
+
 /** Enfoca el siguiente aviso urgente de la pestaña abierta (vuelve al primero al final). */
 export function focusNextUrgent(): boolean {
   const rows = visibleRows('[data-today-row][data-urgent="true"]');

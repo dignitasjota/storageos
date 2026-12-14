@@ -6,6 +6,7 @@ import {
   TICKET_URGENT_HOURS,
   isTicketUrgent,
   type AdminOpenTicketDto,
+  type AdminTodayBatchResultDto,
   type AdminTodayFailedJobDto,
   type AdminTodayInactiveDto,
   type AdminTodayLeadDto,
@@ -87,8 +88,8 @@ export function ResponseTargets({
     <>
       Plazo de respuesta (horas laborables, lunes a viernes de 9 a 18):{' '}
       {order.map((p) => `${PRIORITY_LABELS[p]} ${hoursText(targets[p])}`).join(' · ')}. Son urgentes
-      los de prioridad urgente y los que vencen en menos de {TICKET_URGENT_HOURS} h o ya están fuera
-      de plazo.
+      los de prioridad urgente, los que tienen menos de {TICKET_URGENT_HOURS} h laborables de margen
+      y los que ya están fuera de plazo.
     </>
   );
 }
@@ -96,7 +97,7 @@ export function ResponseTargets({
 /** «Vence en 3 h» / «Fuera de plazo hace 2 h». */
 function DueLabel({ ticket }: { ticket: AdminOpenTicketDto }) {
   const late = ticket.dueInHours < 0;
-  const soon = !late && ticket.dueInHours < TICKET_URGENT_HOURS;
+  const soon = !late && (ticket.dueSoon ?? ticket.dueInHours < TICKET_URGENT_HOURS);
   return (
     <span
       className={`text-xs ${late ? 'font-medium text-red-600 dark:text-red-400' : soon ? 'font-medium text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}`}
@@ -515,26 +516,32 @@ export function FailedJobsCard({ total, jobs }: { total: number; jobs: AdminToda
   const busy = retry.isPending || review.isPending;
   const ref = (j: AdminTodayFailedJobDto) => ({ queue: j.queue, id: j.id });
 
-  async function retryAll() {
-    const times = jobs.map((j) => j.failedAt).sort();
-    const ok = await confirm({
-      title: `¿Reintentar ${jobs.length} trabajos fallidos?`,
-      description: `Fallaron entre el ${fmtDateTime(times[0]!)} y el ${fmtDateTime(times.at(-1)!)}. Puede enviar correos o hacer cobros.`,
-      confirmLabel: 'Reintentar',
-    });
-    if (ok) act('retry', jobs);
+  function done(kind: 'retry' | 'review') {
+    return {
+      onSuccess: (result: AdminTodayBatchResultDto) =>
+        reportBatch(kind === 'retry' ? 'Reintentados' : 'Marcados como revisados', result),
+      onError: (err: unknown) => toast.error(errorText(err)),
+    };
   }
 
   function act(kind: 'retry' | 'review', list: AdminTodayFailedJobDto[]) {
-    const mutation = kind === 'retry' ? retry : review;
-    mutation.mutate(
-      { jobs: list.map(ref) },
-      {
-        onSuccess: (result) =>
-          reportBatch(kind === 'retry' ? 'Reintentados' : 'Marcados como revisados', result),
-        onError: (err) => toast.error(errorText(err)),
-      },
-    );
+    (kind === 'retry' ? retry : review).mutate({ jobs: list.map(ref) }, done(kind));
+  }
+
+  /** Todos los de las últimas 24 h, también los que no se ven. */
+  async function actAll(kind: 'retry' | 'review') {
+    const ok = await confirm({
+      title:
+        kind === 'retry'
+          ? `¿Reintentar los ${total} trabajos fallidos?`
+          : `¿Marcar como revisados los ${total} trabajos fallidos?`,
+      description:
+        kind === 'retry'
+          ? 'Todos los de las últimas 24 h. Puede enviar correos o hacer cobros.'
+          : 'Dejan de contar en «Hoy»; siguen en Sistema y colas.',
+      confirmLabel: kind === 'retry' ? 'Reintentar' : 'Marcar revisados',
+    });
+    if (ok) (kind === 'retry' ? retry : review).mutate({ all: true }, done(kind));
   }
 
   return (
@@ -548,10 +555,15 @@ export function FailedJobsCard({ total, jobs }: { total: number; jobs: AdminToda
             {pluralEs(total, 'trabajo fallido', 'trabajos fallidos')} en las últimas 24 h
             {total > jobs.length ? ` (se ven los ${jobs.length} más recientes)` : ''}.
           </span>
-          {canAct && jobs.length > 1 && (
-            <Button size="sm" variant="outline" disabled={busy} onClick={retryAll}>
-              Reintentar todos
-            </Button>
+          {canAct && total > 1 && (
+            <span className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => actAll('retry')}>
+                Reintentar todos
+              </Button>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => actAll('review')}>
+                Revisar todos
+              </Button>
+            </span>
           )}
         </span>
       }
