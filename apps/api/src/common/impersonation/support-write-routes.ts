@@ -471,6 +471,7 @@ export const SUPPORT_WRITE_ROUTES: Record<
   },
   ImportsController: {
     allow: [
+      'commitBlogPosts',
       'commitContracts',
       'commitCustomers',
       'commitExpenses',
@@ -478,6 +479,7 @@ export const SUPPORT_WRITE_ROUTES: Record<
       'commitLegacyBalances',
       'commitSepaMandates',
       'commitUnits',
+      'previewBlogPosts',
       'previewContracts',
       'previewCustomers',
       'previewExpenses',

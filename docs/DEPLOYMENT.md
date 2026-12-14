@@ -5286,6 +5286,23 @@ Sin migración. Con terminales que validan sin conexión (Dahua), si al terminar
 
 **Tras desplegar**: nada que hacer. Si había accesos atascados de antes, el primer repaso los intentará quitar; los que sigan sin poder quitarse saldrán en la ficha de su trastero.
 
+## 277. Entradas relacionadas elegidas a mano en el blog de TrasterOS
+
+Migración `20270527100000_platform_blog_related` (`platform_blog_posts.related_post_ids`, vacío por defecto). En el editor (Panel admin → Plataforma → Blog de TrasterOS) se eligen hasta 3 entradas relacionadas, en orden; salen al final de la entrada. Solo se enseñan las publicadas. Si no se elige ninguna (o ninguna de las elegidas está publicada), salen las 3 últimas publicadas, como hasta ahora. Una entrada no puede ser relacionada de sí misma (400 `related_post_self`) y, al borrar una entrada, desaparece de las que la tenían como relacionada.
+
+**Tras desplegar**: nada; las entradas actuales siguen enseñando las 3 últimas hasta que se elijan.
+
+## 278. Importar entradas de blog por CSV o Excel
+
+Sin migración. Un importador nuevo, igual para el blog de cada negocio (Web Premium, Configuración → Blog → «Importar») y para el de trasteros.pro (Panel admin → Plataforma → Blog de TrasterOS → «Importar», solo superadmin).
+
+- **Columnas**: título y contenido obligatorios (el contenido en Markdown, como en el editor); opcionales resumen, dirección, categorías (separadas por comas, como mucho 3), autor, título y descripción para Google y texto alternativo de la portada. Plantilla en CSV y Excel desde la misma pantalla.
+- **Todo entra en borrador y sin portada**: la foto se sube después en el editor de cada entrada, antes de publicarla. No hay columna de estado ni de fecha.
+- **Las repetidas se saltan siempre**: una fila cuya dirección (o, si no la lleva, su título) ya es de otra entrada, o se repite en el mismo fichero. No se ofrece «Crear igualmente».
+- **Ficheros más grandes en todas las importaciones**: las rutas de importación aceptaban como mucho 100 KB y un fichero algo mayor daba error 413; ahora hasta 8 MB (`common/http/import-file-body.ts`). Vale también para inquilinos, trasteros, contratos y el resto.
+
+**Tras desplegar**: si el proxy (NPM) del API tiene un límite de tamaño propio menor de 8 MB, súbelo (con 6 MB ya configurados por los extractos bancarios, §246, los ficheros de importación de más de 6 MB se cortarían ahí).
+
 ## 279. Soporte del panel admin: arreglos
 
 Migración `20270528100000_support_admin_fixes` (`support_tickets.waiting_since` y el motivo de cierre `resolved`). Se aplica sola.

@@ -567,6 +567,20 @@ export function blogFaqItems(markdown: string, opts: BlogContentOptions = {}): B
 }
 
 /** Nombre de fichero para Google: sin tildes, minúsculas y guiones, sin extensión. */
+/**
+ * Dirección de una entrada a partir de un texto (sin acentos, minúsculas y
+ * guiones). La misma en el blog de los negocios y en el de TrasterOS.
+ */
+export function blogSlugify(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 100);
+}
+
 export function blogImageFileName(name: string): string {
   return name
     .replace(/\.[a-z0-9]{2,5}$/i, '')

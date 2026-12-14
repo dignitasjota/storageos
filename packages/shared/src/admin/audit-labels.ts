@@ -373,6 +373,7 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
   },
   Contenido: {
     'admin.platform.blog_post_created': { label: 'Entrada del blog creada' },
+    'admin.platform.blog_posts_imported': { label: 'Entradas del blog importadas' },
     'admin.platform.blog_post_updated': { label: 'Entrada del blog editada' },
     'admin.platform.blog_post_deleted': { label: 'Entrada del blog borrada', tone: 'destructive' },
     'admin.platform.blog_post_restored': { label: 'Entrada del blog restaurada' },

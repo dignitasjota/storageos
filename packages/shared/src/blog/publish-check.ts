@@ -203,8 +203,7 @@ export function platformBlogPublishCheck(
   else if (!input.coverImageAlt?.trim()) {
     warn('no_cover_alt', 'La portada no tiene texto alternativo (se usará el título).');
   }
-  if (!input.excerpt?.trim())
-    warn('no_excerpt', 'Sin entradilla: en el listado solo sale el título.');
+  if (!input.excerpt?.trim()) warn('no_excerpt', 'Sin resumen: en el listado solo sale el título.');
 
   const seoTitle = input.seoTitle?.trim() || `${title} | TrasterOS`;
   if (title && seoTitle.length > SEO_TITLE_MAX) {

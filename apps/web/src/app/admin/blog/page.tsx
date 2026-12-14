@@ -3,7 +3,9 @@
 import {
   BLOG_MAX_CATEGORIES,
   BLOG_TOC_MIN_H2,
+  PLATFORM_BLOG_MAX_RELATED,
   blogHeadingsByBlock,
+  blogImageFileName,
   blogReadingMinutes,
   parseBlogCategoriesText,
   type CreatePlatformBlogPostInput,
@@ -13,7 +15,17 @@ import {
   type PlatformBlogPostStatsDto,
   type PlatformBlogSearchStatsDto,
 } from '@storageos/shared';
-import { Eye, ExternalLink, History, ImagePlus, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import {
+  Eye,
+  ExternalLink,
+  History,
+  ImagePlus,
+  Loader2,
+  Pencil,
+  Plus,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -102,6 +114,8 @@ interface FormState {
   /** Categorías separadas por comas (máximo 3). */
   categoriesText: string;
   showToc: boolean;
+  /** Entradas relacionadas elegidas a mano (vacío = las 3 últimas publicadas). */
+  relatedPostIds: string[];
   mode: BlogPublishMode;
   scheduleDate: string;
   scheduleTime: string;
@@ -120,6 +134,7 @@ const EMPTY: FormState = {
   authorName: '',
   categoriesText: '',
   showToc: true,
+  relatedPostIds: [],
   mode: 'draft',
   scheduleDate: '',
   scheduleTime: '09:00',
@@ -139,6 +154,7 @@ function toForm(p: PlatformBlogPostDto): FormState {
     authorName: p.authorName ?? '',
     categoriesText: p.categories.join(', '),
     showToc: p.showToc,
+    relatedPostIds: p.relatedPostIds ?? [],
     mode: p.isPublished ? 'now' : p.publishAt ? 'schedule' : 'draft',
     scheduleDate: schedule.date,
     scheduleTime: schedule.time || '09:00',
@@ -229,10 +245,20 @@ export default function AdminPlatformBlogPage() {
             la sección para pedir una demo.
           </p>
         </div>
-        <Button size="sm" onClick={() => setEditing('new')} disabled={!canEdit}>
-          <Plus className="mr-1 size-4" />
-          Nueva entrada
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {canEdit && (
+            <Button asChild size="sm" variant="outline">
+              <Link href="/admin/blog/import">
+                <Upload className="mr-1 size-4" />
+                Importar
+              </Link>
+            </Button>
+          )}
+          <Button size="sm" onClick={() => setEditing('new')} disabled={!canEdit}>
+            <Plus className="mr-1 size-4" />
+            Nueva entrada
+          </Button>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -485,16 +511,28 @@ function PostDialog({
   const uploadImage = useUploadPlatformBlogImage();
   const removeCover = useRemovePlatformBlogCover();
   const settings = usePlatformBlogSettings();
+  const allPosts = useAdminPlatformBlogPosts();
   const initial = post ? toForm(post) : EMPTY;
   const [form, setForm] = useState<FormState>(initial);
   // El texto va aparte: el editor lo cambia con funciones (imágenes que se suben…).
   const [contentMarkdown, setContentMarkdown] = useState(initial.contentMarkdown);
   const [current, setCurrent] = useState<PlatformBlogPostDto | null>(post);
   const [uploading, setUploading] = useState(0);
+  const [coverFileName, setCoverFileName] = useState('');
   const webPreview = usePreview();
   const [history, setHistory] = useState(false);
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) =>
     setForm((f) => ({ ...f, [k]: v }));
+  const otherPosts = (allPosts.data ?? []).filter((p) => p.id !== current?.id);
+  const toggleRelated = (id: string) =>
+    setForm((f) => ({
+      ...f,
+      relatedPostIds: f.relatedPostIds.includes(id)
+        ? f.relatedPostIds.filter((x) => x !== id)
+        : f.relatedPostIds.length >= PLATFORM_BLOG_MAX_RELATED
+          ? f.relatedPostIds
+          : [...f.relatedPostIds, id],
+    }));
   const categoryList = parseBlogCategoriesText(form.categoriesText);
   const categoriesTooMany = categoryList.length > BLOG_MAX_CATEGORIES;
   const scheduledIso =
@@ -515,6 +553,7 @@ function PostDialog({
     canEdit &&
     (JSON.stringify(fields) !== JSON.stringify(savedFields) ||
       form.mode !== savedForm.mode ||
+      JSON.stringify(form.relatedPostIds) !== JSON.stringify(savedForm.relatedPostIds) ||
       form.publishedDate !== savedForm.publishedDate ||
       (form.mode === 'schedule' && scheduledIso !== (current?.publishAt ?? null)));
   const draftKey = blogDraftKey(current?.id, 'platform');
@@ -581,6 +620,7 @@ function PostDialog({
       authorName: form.authorName.trim(),
       categories: categoryList,
       showToc: form.showToc,
+      relatedPostIds: form.relatedPostIds,
       isPublished: form.mode === 'now',
       // Programada: borrador hasta la fecha; en otro caso, sin programar.
       publishAt: form.mode === 'schedule' ? scheduledIso : null,
@@ -665,8 +705,14 @@ function PostDialog({
 
   async function onCover(file: File | undefined) {
     if (!file || !current) return;
+    // Sin nombre escrito, el del fichero (o el título): Google también lee el nombre.
+    const fileName =
+      blogImageFileName(coverFileName) ||
+      blogImageFileName(file.name) ||
+      blogImageFileName(form.title);
+    setCoverFileName(fileName);
     try {
-      setCurrent(await upload.mutateAsync({ id: current.id, file }));
+      setCurrent(await upload.mutateAsync({ id: current.id, file, fileName }));
       toast.success('Portada subida.');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'No se pudo subir la imagen.');
@@ -734,7 +780,7 @@ function PostDialog({
                 </p>
               </div>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-4">
               <div className="space-y-1.5">
                 <Label htmlFor="pb-slug">Dirección</Label>
                 <Input
@@ -748,27 +794,21 @@ function PostDialog({
                   trasteros.pro/blog/{form.slug || '…'}
                 </p>
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="pb-alt">Texto alternativo de la portada</Label>
-                <Input
-                  id="pb-alt"
-                  value={form.coverImageAlt}
-                  maxLength={200}
-                  onChange={(e) => set('coverImageAlt', e.target.value)}
-                  placeholder="Si no, el título"
-                />
-              </div>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="pb-excerpt">Entradilla</Label>
+              <Label htmlFor="pb-excerpt">Resumen</Label>
               <Textarea
                 id="pb-excerpt"
-                rows={2}
+                rows={3}
                 value={form.excerpt}
                 maxLength={500}
                 onChange={(e) => set('excerpt', e.target.value)}
-                placeholder="Una o dos frases: salen bajo el título y en el listado"
+                placeholder="Dos o tres frases sobre lo que cuenta la entrada"
               />
+              <p className="text-xs text-muted-foreground">
+                Sale en el listado del blog y bajo el título, y es la descripción para Google y al
+                compartir si no escribes una propia en «Google».
+              </p>
             </div>
 
             <div className="space-y-1.5">
@@ -820,6 +860,48 @@ function PostDialog({
               </label>
             </div>
 
+            <div className="space-y-2 rounded-lg border p-4">
+              <p className="text-sm font-medium">Entradas relacionadas</p>
+              <p className="text-xs text-muted-foreground">
+                Salen al final de la entrada (hasta {PLATFORM_BLOG_MAX_RELATED}), en el orden en que
+                las marcas. Enlazar entradas del mismo tema ayuda a Google y al lector. Si no eliges
+                ninguna, salen las {PLATFORM_BLOG_MAX_RELATED} últimas publicadas.
+              </p>
+              {otherPosts.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No hay otras entradas todavía.</p>
+              ) : (
+                <ul className="max-h-48 space-y-1 overflow-y-auto">
+                  {otherPosts.map((p) => {
+                    const checked = form.relatedPostIds.includes(p.id);
+                    const order = form.relatedPostIds.indexOf(p.id) + 1;
+                    return (
+                      <li key={p.id}>
+                        <label className="flex items-center gap-2 text-sm">
+                          <Checkbox
+                            checked={checked}
+                            disabled={
+                              !canEdit ||
+                              (!checked && form.relatedPostIds.length >= PLATFORM_BLOG_MAX_RELATED)
+                            }
+                            onCheckedChange={() => toggleRelated(p.id)}
+                          />
+                          <span className="truncate">{p.title}</span>
+                          {checked && (
+                            <span className="text-xs text-muted-foreground">({order}.º)</span>
+                          )}
+                          {!p.isPublished && (
+                            <span className="text-xs text-muted-foreground">
+                              (sin publicar: no sale hasta que se publique)
+                            </span>
+                          )}
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+
             <div className="space-y-3 rounded-lg border p-4">
               <p className="text-sm font-medium">Google</p>
               <div className="space-y-1.5">
@@ -845,7 +927,7 @@ function PostDialog({
                   value={form.seoDescription}
                   maxLength={300}
                   onChange={(e) => set('seoDescription', e.target.value)}
-                  placeholder="Si no, la entradilla"
+                  placeholder="Si no, el resumen"
                 />
                 <p
                   className={`text-xs ${seoDescLength > 160 ? 'text-amber-600' : 'text-muted-foreground'}`}
@@ -855,8 +937,37 @@ function PostDialog({
               </div>
             </div>
 
-            <div className="space-y-2 rounded-lg border p-4">
+            <div className="space-y-3 rounded-lg border p-4">
               <p className="text-sm font-medium">Portada</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="pb-cover-file">Nombre del archivo al subir</Label>
+                  <Input
+                    id="pb-cover-file"
+                    value={coverFileName}
+                    maxLength={80}
+                    onChange={(e) => setCoverFileName(e.target.value)}
+                    placeholder={blogImageFileName(form.title) || 'trasteros-en-alquiler'}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Palabras que describan la foto, separadas por guiones. Si lo dejas vacío, el del
+                    fichero que subas.
+                  </p>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="pb-alt">Texto alternativo (lo lee Google)</Label>
+                  <Input
+                    id="pb-alt"
+                    value={form.coverImageAlt}
+                    maxLength={200}
+                    onChange={(e) => set('coverImageAlt', e.target.value)}
+                    placeholder="Qué se ve en la foto. Si no, el título"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Describe la foto en una frase; también lo leen los lectores de pantalla.
+                  </p>
+                </div>
+              </div>
               {!current ? (
                 <p className="text-xs text-muted-foreground">
                   Guarda la entrada para subir la portada.

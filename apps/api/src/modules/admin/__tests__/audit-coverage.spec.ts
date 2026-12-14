@@ -366,6 +366,8 @@ const PREVIEWS = [
   'AdminSeoImprovementsController.previewImport',
   'AdminSeoMasterImportController.preview',
   'PlatformBlogAdminController.preview',
+  // Vista previa de la importación: lee el fichero, no cambia nada.
+  'PlatformBlogAdminController.importPreview',
   'PlatformSuccessStoriesAdminController.preview',
   // Soporte: presencia, borrador de IA y contador de uso no cambian nada del cliente.
   'SupportTicketsAdminController.presence',
