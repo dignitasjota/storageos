@@ -101,6 +101,8 @@ describe('Salud, Adopción y Uso del super admin: revisión (e2e)', () => {
   it('el último acceso cuenta las sesiones renovadas, no solo el inicio de sesión', async () => {
     const owner = await payingTenant('hrsession');
     const old = new Date(Date.now() - 60 * DAY);
+    // Las altas de menos de 14 días no cuentan como «han dejado de entrar».
+    await db.tenant.update({ where: { id: owner.tenantId }, data: { createdAt: old } });
     await db.user.update({ where: { id: owner.userId }, data: { lastLoginAt: old } });
     // La sesión del alta sola no cuenta: hace falta volver a abrir el panel
     // (renovar el token), que crea una sesión enlazada a la anterior.
