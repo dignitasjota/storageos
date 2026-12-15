@@ -29,7 +29,11 @@ export function todayFingerprintOf(kind: TodaySnoozeKind, item: object): TodayFi
         priority: PRIORITY_RANK[str(i.priority)] ?? 0,
       };
     case 'past_due':
-      return { owedAmount: num(i.owedAmount), owedPeriods: num(i.owedPeriods) };
+      return {
+        owedAmount: num(i.owedAmount),
+        owedPeriods: num(i.owedPeriods),
+        lastFailureAt: str((i.lastFailure as { failedAt?: string } | undefined)?.failedAt),
+      };
     case 'webhook':
       return { failedCount: num(i.failedCount), lastFailedAt: str(i.lastFailedAt) };
     case 'device':
@@ -83,6 +87,9 @@ export function todayReappearReason(
       }
       return num(current.priority) > num(old.priority) ? 'Ha subido de prioridad' : null;
     case 'past_due':
+      if ('lastFailureAt' in old && time(current.lastFailureAt) > time(old.lastFailureAt)) {
+        return 'Ha vuelto a fallar un cobro';
+      }
       return num(current.owedAmount) > num(old.owedAmount) + 0.005 ||
         num(current.owedPeriods) > num(old.owedPeriods)
         ? 'La deuda ha subido'

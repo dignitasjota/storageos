@@ -217,6 +217,8 @@ export class SupportInboxToolsService {
       where: { id: ticketId },
       data: { snoozedUntil: date, updatedAt: ticket.updatedAt },
     });
+    // Manda lo que se decide aquí: fuera el apartado que hubiera en «Hoy».
+    await this.admin.adminTodaySnooze.deleteMany({ where: { kind: 'ticket', ref: ticketId } });
     await this.log(me, ticket.tenantId, ticketId, 'support_ticket.snoozed', { until });
     await this.publishAdmin(ticketId);
   }

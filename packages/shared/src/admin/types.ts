@@ -364,6 +364,8 @@ export interface AdminAtRiskTenantDto {
   /** Impagos: lo que debe (una cuota por periodo vencido). */
   owedAmount?: number;
   owedPeriods?: number;
+  /** Impagos en «Hoy»: el último cobro rechazado (48 h). */
+  lastFailure?: { reason: string; failedAt: string };
   /** Pruebas: cuánto la está usando, para decidir si llamar. */
   usage?: AdminTrialUsageDto;
   /** Lo que paga (o pagaría) al mes: plan y extras sin suspender. */
@@ -1984,6 +1986,8 @@ export interface AdminOpenTicketDto {
   dueAt: string;
   /** Horas hasta que vence (negativo = fuera de plazo hace tantas horas). */
   dueInHours: number;
+  /** Quedan menos de 2 horas laborables de plazo. */
+  dueSoon?: boolean;
   /** Cuota mensual del tenant: lo que hay en juego. */
   monthly?: number;
   /** Estaba apartado y ha empeorado: vuelve a salir con el motivo. */
@@ -2127,6 +2131,7 @@ export interface AdminTodayLeadDto {
 
 /** Lead parado: lleva más días sin actividad de los que toca en su fase. */
 export interface AdminTodayStaleLeadDto {
+  salesRepName?: string | null;
   id: string;
   name: string;
   status: PlatformLeadStage;
@@ -2173,6 +2178,22 @@ export interface AdminTodayWorkloadDto {
   name: string;
   tickets: number;
   followups: number;
+  leads: number;
+}
+
+/** Prueba terminada sin pagar: en solo lectura hasta que se suspende. */
+export interface AdminTodayExpiredTrialDto {
+  tenantId: string;
+  tenantName: string;
+  ownerEmail: string | null;
+  endedAt: string;
+  suspendsAt: string;
+  /** Días de calendario hasta la suspensión. */
+  daysLeft: number;
+  /** Lo que pagaría al mes, sin IVA. */
+  monthly?: number;
+  reappeared?: boolean;
+  reappearedReason?: string | null;
 }
 
 /** Aviso apartado por el equipo. */
@@ -2182,6 +2203,8 @@ export interface AdminTodaySnoozeDto {
   ref: string;
   label: string | null;
   until: string;
+  /** Quién lo apartó. */
+  createdByName: string | null;
 }
 
 /** Lo que el equipo ha cerrado hoy. */
@@ -2199,6 +2222,8 @@ export interface AdminTodayDto {
   /** Renovaciones de pago manual que vencen en <=7 dias (Stripe renueva solo). */
   manualRenewalsDue: AdminManualRenewalDueDto[];
   trialsExpiring: AdminAtRiskTenantDto[];
+  /** Pruebas terminadas sin pagar (en solo lectura). */
+  trialsExpired: AdminTodayExpiredTrialDto[];
   pastDue: AdminAtRiskTenantDto[];
   followupsDue: TenantFollowupDto[];
   /** Add-ons suspendidos hace >30 dias, candidatos a quitar. */

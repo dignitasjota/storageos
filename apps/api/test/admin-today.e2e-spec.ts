@@ -376,10 +376,22 @@ describe('Admin «Hoy» (e2e)', () => {
         body: 'No me cuadra el total',
       });
     expect(created.status).toBe(201);
-    await admin.supportTicket.update({
-      where: { id: created.body.id },
-      data: { status: 'in_progress' },
-    });
+    const takeIt = () =>
+      admin.supportTicket.update({
+        where: { id: created.body.id },
+        data: { status: 'in_progress' },
+      });
+    // Cogido pero sin contestar: sigue saliendo.
+    await takeIt();
+    const taken = await request(app.getHttpServer()).get('/admin/today').set(auth).expect(200);
+    expect(taken.body.openTickets.some((t: { id: string }) => t.id === created.body.id)).toBe(true);
+    // Contestado y en curso: ya no.
+    await request(app.getHttpServer())
+      .post(`/admin/support/tickets/${created.body.id}/messages`)
+      .set(auth)
+      .send({ body: 'Lo estoy mirando' })
+      .expect(201);
+    await takeIt();
     const hidden = await request(app.getHttpServer()).get('/admin/today').set(auth).expect(200);
     expect(hidden.body.openTickets.some((t: { id: string }) => t.id === created.body.id)).toBe(
       false,

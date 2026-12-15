@@ -311,8 +311,12 @@ export default function AdminTenantsPage() {
   const [filters, setFilters] = useState<Filters>(EMPTY);
   // `?plan=<slug>` (desde Planes) abre la lista filtrada por ese plan.
   useEffect(() => {
-    const plan = new URLSearchParams(window.location.search).get('plan');
+    const query = new URLSearchParams(window.location.search);
+    const plan = query.get('plan');
+    const status = query.get('status');
     if (plan) setFilters((f) => ({ ...f, plan }));
+    if (status) setFilters((f) => ({ ...f, status }));
+    if (query.get('sort') === 'created') setSort({ key: 'created', dir: -1 });
   }, []);
   // Por defecto, los de peor salud primero (los que piden atención).
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'health', dir: 1 });

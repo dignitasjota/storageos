@@ -4,6 +4,7 @@ import {
   INCLUDED_FEATURES,
   resolvePlanFeatures,
   type TenantFeature,
+  spainDaysUntil,
 } from '@storageos/shared';
 
 import { reconcileCustomDomainPause } from '../../common/custom-domain-pause';
@@ -154,7 +155,7 @@ export class FeatureExpiryService {
       where: {
         source: { in: ['manual', 'trial'] },
         expiresAt: { gt: now, lte: new Date(now.getTime() + days * DAY) },
-        tenant: { deletedAt: null },
+        tenant: { deletedAt: null, status: { not: 'cancelled' } },
       },
       include: { tenant: { select: { name: true } }, trialAddon: { select: { name: true } } },
       orderBy: { expiresAt: 'asc' },
@@ -165,7 +166,8 @@ export class FeatureExpiryService {
       feature: r.feature as TenantFeature,
       source: r.source === 'trial' ? 'trial' : 'manual',
       expiresAt: r.expiresAt!.toISOString(),
-      daysLeft: Math.max(0, Math.ceil((r.expiresAt!.getTime() - now.getTime()) / DAY)),
+      // Días de calendario: lo que vence hoy es «hoy», no «mañana».
+      daysLeft: Math.max(0, spainDaysUntil(r.expiresAt!, now)),
       trialAddonName: r.trialAddon?.name ?? null,
     }));
   }

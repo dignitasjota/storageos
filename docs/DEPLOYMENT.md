@@ -5321,3 +5321,16 @@ Migración `20270529100000_support_admin_improvements`. Va después de §279.
 - **Valoración desde el correo**: los correos de resuelto y cerrado llevan un enlace firmado a `/support-rating/<token>` (firmado con una clave derivada de `MASTER_ENCRYPTION_KEY`).
 
 **Tras desplegar**: nada que configurar. La IA necesita la clave de la plataforma ya puesta en Panel admin → Asistente IA.
+
+## 281. «Hoy» del panel admin: arreglos
+
+Sin migración. Va después de §280.
+
+- **Tickets**: salen también los «En curso» sin contestar; urgen con menos de 2 h **laborables**; apartar uno en «Hoy» lo pospone también en Soporte.
+- **Leads**: los prospectos de los comerciales dejan de salir como «sin atender» (se ven en Carteras); un lead nuevo ya no puede quedarse fuera por el límite de la lista.
+- **Sin duplicados**: un impago sale una vez, en «Pagos pendientes», con su último rechazo.
+- **Nuevo apartado**: pruebas terminadas sin pagar, con los días hasta la suspensión.
+- **Apartados**: se quitan solos al resolverse el aviso (la primera vez desaparecerán los ya resueltos) y tienen «Deshacer».
+- Tareas programadas que fallan (no solo las que no se ejecutan), «hoy/mañana» por días de calendario, confirmaciones en cobrar, suspender, ampliar y recordar.
+
+**Tras desplegar**: nada que configurar.

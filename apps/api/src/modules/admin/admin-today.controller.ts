@@ -17,6 +17,7 @@ import {
   CreateTodaySnoozeSchema,
   TodayBatchSchema,
   TodayFailedJobsSchema,
+  UndoTodaySnoozeSchema,
 } from '@storageos/shared';
 import { createZodDto } from 'nestjs-zod';
 
@@ -38,6 +39,7 @@ import type { Request } from 'express';
 
 class ChargeAddonDto extends createZodDto(ChargeAddonSchema) {}
 class CreateTodaySnoozeDto extends createZodDto(CreateTodaySnoozeSchema) {}
+class UndoTodaySnoozeDto extends createZodDto(UndoTodaySnoozeSchema) {}
 class TodayBatchDto extends createZodDto(TodayBatchSchema) {}
 class TodayFailedJobsDto extends createZodDto(TodayFailedJobsSchema) {}
 
@@ -129,6 +131,14 @@ export class AdminTodayController {
     @CurrentSuperAdmin() admin: AuthenticatedSuperAdmin,
   ): Promise<void> {
     await this.service.snooze(input, admin.sub);
+  }
+
+  /** «Deshacer» justo después de apartar. */
+  @AdminAudit('admin.today.unsnoozed')
+  @Post('snoozes/undo')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async undoSnooze(@Body() input: UndoTodaySnoozeDto): Promise<void> {
+    await this.service.undoSnooze(input.kind, input.ref);
   }
 
   @AdminAudit('admin.today.unsnoozed')

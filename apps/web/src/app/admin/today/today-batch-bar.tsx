@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 
 import type { SnoozeTarget } from './today-rows';
 
+import { useConfirm } from '@/components/confirm-provider';
 import { Button } from '@/components/ui/button';
 import { useTodayBatch } from '@/lib/admin/hooks';
 import { useIsSuperadmin } from '@/lib/admin/use-is-superadmin';
@@ -39,6 +40,7 @@ export function TodayBatchBar({
 }) {
   const batch = useTodayBatch();
   const isSuperadmin = useIsSuperadmin();
+  const confirm = useConfirm();
   if (selected.length === 0) return null;
   const assignable = selected.filter((s) => ASSIGNABLE.has(s.kind));
   const remindable = selected.filter((s) => REMINDABLE.has(s.kind));
@@ -93,9 +95,14 @@ export function TodayBatchBar({
             variant="outline"
             disabled={batch.isPending || remindable.length === 0}
             title={remindable.length === 0 ? 'Solo se recuerdan los pagos pendientes' : undefined}
-            onClick={() =>
-              run({ action: 'remind', items: items(remindable) }, 'Recordatorios enviados')
-            }
+            onClick={async () => {
+              const ok = await confirm({
+                title: `¿Enviar ${pluralEs(remindable.length, 'recordatorio', 'recordatorios')} de pago?`,
+                description: 'Se envía un correo a cada tenant elegido.',
+                confirmLabel: 'Enviar',
+              });
+              if (ok) run({ action: 'remind', items: items(remindable) }, 'Recordatorios enviados');
+            }}
           >
             Recordar el pago{remindable.length > 0 ? ` (${remindable.length})` : ''}
           </Button>

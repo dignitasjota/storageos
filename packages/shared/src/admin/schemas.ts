@@ -926,6 +926,7 @@ export const TodaySnoozeKindEnum = z.enum([
   'inactive',
   'stale_lead',
   'email_health',
+  'trial_expired',
 ]);
 export type TodaySnoozeKind = z.infer<typeof TodaySnoozeKindEnum>;
 
@@ -962,18 +963,32 @@ export const TodayBatchSchema = z
 export type TodayBatchInput = z.infer<typeof TodayBatchSchema>;
 
 /** Trabajos fallidos de las colas sobre los que actuar desde «Hoy». */
-export const TodayFailedJobsSchema = z.object({
-  jobs: z
-    .array(
-      z.object({
-        queue: z.string().trim().min(1).max(60),
-        id: z.string().trim().min(1).max(200),
-      }),
-    )
-    .min(1)
-    .max(100),
+export const TodayFailedJobsSchema = z
+  .object({
+    jobs: z
+      .array(
+        z.object({
+          queue: z.string().trim().min(1).max(60),
+          id: z.string().trim().min(1).max(200),
+        }),
+      )
+      .max(100)
+      .default([]),
+    /** Todos los fallidos de «Hoy», no solo los que se ven. */
+    all: z.boolean().optional(),
+  })
+  .refine((v) => v.all || v.jobs.length > 0, {
+    message: 'Elige al menos un trabajo',
+    path: ['jobs'],
+  });
+export type TodayFailedJobsInput = z.input<typeof TodayFailedJobsSchema>;
+
+/** Deshacer un aviso recién apartado. */
+export const UndoTodaySnoozeSchema = z.object({
+  kind: TodaySnoozeKindEnum,
+  ref: z.string().trim().min(1).max(200),
 });
-export type TodayFailedJobsInput = z.infer<typeof TodayFailedJobsSchema>;
+export type UndoTodaySnoozeInput = z.infer<typeof UndoTodaySnoozeSchema>;
 
 /** Bloquear una IP o un email en las entradas. Sin horas, hasta quitarlo a mano. */
 export const CreateSecurityBlockSchema = z
