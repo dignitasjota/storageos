@@ -18,6 +18,19 @@ export const VERIFACTU_PRODUCER = {
   web: 'https://trasteros.pro',
 } as const;
 
+/**
+ * La misma dirección del productor, en campos (para los datos estructurados de
+ * trasteros.pro). Debe decir lo mismo que `VERIFACTU_PRODUCER.address`: lo
+ * comprueba una prueba.
+ */
+export const VERIFACTU_PRODUCER_ADDRESS = {
+  streetAddress: 'C/ Regatxo, 10',
+  postalCode: '46920',
+  addressLocality: 'Mislata',
+  addressRegion: 'Valencia',
+  addressCountry: 'ES',
+} as const;
+
 /** Cuándo y dónde se firmó la declaración de una versión del sistema. */
 export interface VerifactuDeclarationSignature {
   version: string;

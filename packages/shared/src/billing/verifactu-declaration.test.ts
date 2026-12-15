@@ -4,6 +4,8 @@ import { VERIFACTU_SYSTEM } from './verifactu';
 import {
   VERIFACTU_DECLARATIONS,
   VERIFACTU_DECLARATION_TITLE,
+  VERIFACTU_PRODUCER,
+  VERIFACTU_PRODUCER_ADDRESS,
   verifactuDeclaration,
   verifactuDeclarationDate,
   verifactuDeclarationVersions,
@@ -57,5 +59,15 @@ describe('declaración responsable (art. 15 de la Orden HAC/1177/2024)', () => {
   it('fecha en palabras sin depender de la configuración regional', () => {
     expect(verifactuDeclarationDate('2026-11-11')).toBe('11 de noviembre de 2026');
     expect(verifactuDeclarationDate('2027-01-01')).toBe('1 de enero de 2027');
+  });
+});
+
+describe('VERIFACTU_PRODUCER_ADDRESS', () => {
+  it('dice lo mismo que la dirección escrita del productor', () => {
+    const text = VERIFACTU_PRODUCER.address;
+    expect(text).toContain(VERIFACTU_PRODUCER_ADDRESS.streetAddress);
+    expect(text).toContain(VERIFACTU_PRODUCER_ADDRESS.postalCode);
+    expect(text).toContain(VERIFACTU_PRODUCER_ADDRESS.addressLocality);
+    expect(text).toContain(VERIFACTU_PRODUCER_ADDRESS.addressRegion);
   });
 });

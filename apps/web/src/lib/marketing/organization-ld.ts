@@ -1,4 +1,8 @@
-import type { PlatformWebsiteDto } from '@storageos/shared';
+import {
+  VERIFACTU_PRODUCER,
+  VERIFACTU_PRODUCER_ADDRESS,
+  type PlatformWebsiteDto,
+} from '@storageos/shared';
 
 import { ORGANIZATION_ID, SITE_URL, WEBSITE_ID } from '@/lib/marketing/site';
 import { fetchPlatformWebsite } from '@/lib/platform-website';
@@ -6,7 +10,9 @@ import { fetchPlatformWebsite } from '@/lib/platform-website';
 /**
  * Nodo `Organization` de TrasterOS (schema.org) con los datos del panel admin:
  * nombre, razón social y dirección (Facturación SaaS o pie de la web),
- * contacto y redes. Sin dato, sin campo.
+ * contacto y redes. Sin dato, sin campo; salvo la razón social, el NIF y la
+ * dirección, que si faltan en el panel son los de la empresa de la declaración
+ * responsable de Veri*Factu (públicos).
  *
  * Va en el grafo de CADA página que lo cita (`author`, `publisher`): Google no
  * resuelve referencias `@id` a nodos de otra página, así que una entrada del
@@ -27,12 +33,16 @@ export function platformOrganizationNode(
       }
     : footer.address
       ? { '@type': 'PostalAddress', streetAddress: footer.address, addressCountry: 'ES' }
-      : null;
+      : // Sin dirección en el panel, la de la empresa que ya publica la
+        // declaración responsable de Veri*Factu: es pública y es la real.
+        { '@type': 'PostalAddress', ...VERIFACTU_PRODUCER_ADDRESS };
   return {
     '@type': 'Organization',
     '@id': ORGANIZATION_ID,
     name: seo.organizationName || 'TrasterOS',
-    ...(legal?.legalName ? { legalName: legal.legalName } : {}),
+    legalName: legal?.legalName || VERIFACTU_PRODUCER.name,
+    // El NIF de la empresa, el mismo de la declaración responsable pública.
+    taxID: VERIFACTU_PRODUCER.taxId,
     url: SITE_URL,
     logo: `${SITE_URL}/icon-512.png`,
     description:
