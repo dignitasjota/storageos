@@ -37,6 +37,8 @@ export * from './web';
 export * from './web/calculator';
 export * from './web/embeds';
 export * from './web/schema-format';
+export * from './web/faq-language';
+export * from './web/area-similarity';
 export * from './web/attribution';
 export * from './web/web-analytics';
 export * from './web/ga4';

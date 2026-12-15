@@ -27,6 +27,7 @@ export function emptySeoForm(): SeoForm {
     pricesDescription: '',
     contactTitle: '',
     contactDescription: '',
+    profileUrls: '',
   };
 }
 
@@ -157,7 +158,27 @@ export function WebSeoCard({
             </div>
           );
         })}
-        <UnknownVariablesWarning texts={Object.values(values)} />
+        <div className="space-y-1.5 border-t pt-6">
+          <Label htmlFor="seo-profileUrls">Tus perfiles en Internet</Label>
+          <Textarea
+            id="seo-profileUrls"
+            value={values.profileUrls}
+            maxLength={1200}
+            rows={3}
+            onChange={(e) => set('profileUrls', e.target.value)}
+            placeholder={'https://www.google.com/maps/place/…\nhttps://www.instagram.com/…'}
+            className="text-base sm:text-sm"
+          />
+          <p className="text-xs text-muted-foreground">
+            Tu ficha de Google, Instagram, Facebook… Una dirección https por línea (hasta 8). Ayuda
+            a Google a reconocer que son el mismo negocio. Lo que no empiece por https se descarta.
+          </p>
+        </div>
+        <UnknownVariablesWarning
+          texts={Object.entries(values)
+            .filter(([k]) => k !== 'profileUrls')
+            .map(([, v]) => v)}
+        />
         <SeoVariablesHelp />
       </CardContent>
     </Card>

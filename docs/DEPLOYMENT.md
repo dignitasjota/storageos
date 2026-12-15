@@ -5351,3 +5351,9 @@ Migración `20270530100000_today_improvements`. Va después de §281.
 ## 283. SEO de las webs de los negocios: datos estructurados
 
 Sin migración ni variables nuevas. En el JSON-LD de las webs de los negocios: el teléfono va en formato internacional (`+34…`), `priceRange` con punto decimal (`€36.30-€102.85`) y las portadas de los artículos que salen en la portada llevan texto alternativo (el propio de la portada o el título). **Tras desplegar**: nada. Lo que sigue pendiente es de datos de cada negocio, no de código: guardar las coordenadas del local (sin ellas no sale `geo`), unificar precio, horario y estado del local en todas las páginas, y redirigir el `www` del dominio en Nginx Proxy Manager.
+
+## 284. SEO local: perfiles de la web y avisos en «Conviene revisar»
+
+Sin migración ni variables nuevas. **Perfiles**: en Configuración → Web → «SEO de la web», «Tus perfiles en Internet» (hasta 8 direcciones https: ficha de Google, Instagram, Facebook…); salen como `sameAs` en los datos estructurados de la organización de la portada. Se guardan dentro de los ajustes SEO que ya existían. **Avisos** nuevos en el inicio de Configuración → «Conviene revisar»: local sin coordenadas, sin horario o con la fecha de apertura vencida y aún en «próxima apertura»; preguntas frecuentes escritas en inglés (se ven así en la web en español); y páginas de zona con la presentación casi igual (se compara el texto propio, sin el nombre del lugar; umbral 50 % de grupos de tres palabras en común). **Tras desplegar**: nada. Los avisos aparecen solos a los propietarios y gestores que pueden abrir cada página.
+
+Lo que NO cambia a propósito: el sitemap sigue sin versión inglesa de las páginas de zona y del blog (el texto lo escribe el negocio en español), y las páginas de zona siguen indexándose solo con 120 palabras propias.
