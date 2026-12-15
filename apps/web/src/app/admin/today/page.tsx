@@ -47,6 +47,8 @@ import { TenantEmailDialog } from '../tenants/[id]/tenant-email-dialog';
 
 import { ApprovalsSection } from './approvals-section';
 import { reportBatch, TodayBatchBar } from './today-batch-bar';
+import { TodayAssignContext } from './today-context';
+import { ByTenantView, SummaryButton, TodayTrend } from './today-extras';
 import {
   focusNextUrgent,
   hasUrgentAhead,
@@ -82,6 +84,7 @@ import type {
   AdminAddonChargeDueDto,
   AdminAtRiskTenantDto,
   AdminTodayActivationDto,
+  AdminTodayExpiredTrialDto,
   AdminBusinessGoalsDto,
   AdminTodayDoneDto,
   AdminTodayDto,
@@ -111,8 +114,10 @@ import { useAdminAuthStore } from '@/lib/admin/auth-store';
 import { grossAndRefundedText } from '@/lib/admin/cash';
 import {
   useAddonSuspension,
+  useAdminSuperAdmins,
   useAdminToday,
   useChargeAddon,
+  useExtendTrial,
   useExtendTrialsBatch,
   useRemindReceivable,
   useRemoveTodaySnooze,
@@ -142,58 +147,69 @@ const MINE_KEY = 'storageos.admin.today.mine';
 /** Con «Lo mío» solo queda lo que se puede asignar: tickets, leads y seguimientos. */
 function onlyMine(data: AdminTodayDto, me: string | undefined): AdminTodayDto {
   const followup = (f: TenantFollowupDto) => f.assignedToId === me;
+  // Lo que me han encargado (`tipo:ref`).
+  const keys = new Set(
+    data.assignments.filter((a) => a.superAdminId === me).map((a) => `${a.kind}:${a.ref}`),
+  );
+  const given = <T,>(list: T[], key: (item: T) => string) =>
+    list.filter((item) => keys.has(key(item)));
   return {
     ...data,
     openTickets: data.openTickets.filter((t) => t.assignedAdminId === me),
     followupsDue: data.followupsDue.filter(followup),
+    salesUntouched: { count: 0, reps: 0 },
     followupsUpcoming: data.followupsUpcoming.filter(followup),
-    addonCharges: [],
-    manualRenewalsDue: [],
-    trialsExpiring: [],
-    trialsExpired: [],
-    pastDue: [],
-    staleSuspendedAddons: [],
-    failedWebhooks: [],
+    addonCharges: given(data.addonCharges, (c) => `addon_charge:${c.tenantAddonId}`),
+    manualRenewalsDue: given(data.manualRenewalsDue, (r) => `renewal:${r.tenantId}`),
+    trialsExpiring: given(data.trialsExpiring, (t) => `trial:${t.id}`),
+    trialsExpired: given(data.trialsExpired, (t) => `trial_expired:${t.tenantId}`),
+    pastDue: given(data.pastDue, (t) => `past_due:${t.id}`),
+    staleSuspendedAddons: given(data.staleSuspendedAddons, (a) => `stale_addon:${a.tenantAddonId}`),
+    failedWebhooks: given(data.failedWebhooks, (w) => `webhook:${w.tenantId}`),
     failedJobs: 0,
     failedJobsList: [],
-    aeatIssues: [],
-    certificatesExpiring: [],
-    holdedReview: [],
-    devicesOffline: [],
-    overdueCrons: [],
+    aeatIssues: given(data.aeatIssues, (t) => `aeat:${t.tenantId}`),
+    certificatesExpiring: given(data.certificatesExpiring, (c) => `certificate:${c.id}`),
+    holdedReview: given(data.holdedReview, (t) => `holded:${t.tenantId}`),
+    devicesOffline: given(data.devicesOffline, (t) => `device:${t.tenantId}`),
+    overdueCrons: given(data.overdueCrons, (c) => `cron:${c.name}`),
     pendingApprovals: [],
-    expiringOverrides: [],
+    expiringOverrides: given(data.expiringOverrides, (o) => `override:${o.tenantId}-${o.feature}`),
     // Los sin asignar son de todos; en «Lo mío», los que tengo yo sin atender.
     newLeads: [],
     assignedLeads: data.assignedLeads.filter((l) => l.assignedToId === me),
-    leadFollowupsDue: data.leadFollowupsDue.filter((f) => f.assignedToId === me),
+    leadFollowupsDue: data.leadFollowupsDue.filter(
+      (f) => f.assignedToId === me || keys.has(`lead_followup:${f.id}`),
+    ),
     staleLeads: data.staleLeads.filter((l) => l.assignedToId === me),
-    paymentFailures: [],
+    paymentFailures: given(data.paymentFailures, (f) => `payment_failure:${f.tenantId}`),
     redsysUnanswered: [],
     sepaRemittances: [],
-    inactivePaying: [],
-    domainsReady: [],
+    inactivePaying: given(data.inactivePaying, (t) => `inactive:${t.tenantId}`),
+    domainsReady: given(data.domainsReady, (d) => `domain:${d.tenantId}`),
     subdomainsPending: [],
-    incompleteInvoices: [],
-    rgpdOverdue: [],
-    npsNegative: [],
-    activationStalled: [],
-    emailHealth: [],
+    incompleteInvoices: given(data.incompleteInvoices, (t) => `invoice_data:${t.tenantId}`),
+    rgpdOverdue: given(data.rgpdOverdue, (t) => `rgpd:${t.tenantId}`),
+    npsNegative: given(data.npsNegative, (n) => `nps:${n.id}`),
+    activationStalled: given(data.activationStalled, (a) => `activation:${a.tenantId}`),
+    emailHealth: given(data.emailHealth, (h) => `email_health:${h.key}`),
     aiDown: [],
   };
 }
 
 const trialDaysLeft = (t: AdminAtRiskTenantDto) => (t.since ? spainDaysUntil(t.since) : 99);
 
-type TodayTab = 'business' | 'week' | 'ops' | 'activity';
+type TodayTab = 'business' | 'week' | 'ops' | 'tenants' | 'activity';
 
 export default function AdminTodayPage() {
   const today = useAdminToday();
   const me = useAdminAuthStore((s) => s.superAdmin?.id);
+  const canAct = useIsSuperadmin();
   const [mine, setMine] = useState(false);
   const [tab, setTab] = useState<TodayTab>('business');
   const [help, setHelp] = useState(false);
   const selection = useTodaySelectionState();
+  const admins = useAdminSuperAdmins();
   const snooze = useTodaySnooze();
   const snoozedToast = useSnoozedToast();
   const batch = useTodayBatch();
@@ -247,6 +263,12 @@ export default function AdminTodayPage() {
   }
 
   const data = mine ? onlyMine(today.data, me) : today.data;
+  const assignments = {
+    byKey: new Map(today.data.assignments.map((a) => [`${a.kind}:${a.ref}`, a])),
+    people: (admins.data ?? [])
+      .filter((a) => a.isActive && a.role !== 'sales')
+      .map((a) => ({ id: a.id, name: a.fullName })),
+  };
 
   // Lo que tiene días por delante va a «Esta semana».
   const renewalsNow = data.manualRenewalsDue.filter((r) => r.daysLeft <= 1);
@@ -360,760 +382,784 @@ export default function AdminTodayPage() {
   );
 
   return (
-    <TodaySelectionProvider value={selection}>
-      <div className="space-y-6 px-4 py-4 sm:px-6 sm:py-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight">Hoy</h1>
-            <p className="text-sm text-muted-foreground">
-              {new Date(data.date).toLocaleDateString('es-ES', { dateStyle: 'full' })}
-              {urgent.total > 0
-                ? ` · ${pluralEs(urgent.total, 'acción urgente', 'acciones urgentes')}`
-                : ''}
-            </p>
-            {today.data.workload.length > 0 && (
-              <p className="mt-1 text-xs text-muted-foreground">
-                {today.data.workload
-                  .map(
-                    (w) =>
-                      `${w.name}: ${w.tickets} tickets, ${w.followups} seguimientos, ${w.leads} leads`,
-                  )
-                  .join(' · ')}
+    <TodayAssignContext.Provider value={assignments}>
+      <TodaySelectionProvider value={selection}>
+        <div className="space-y-6 px-4 py-4 sm:px-6 sm:py-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h1 className="text-xl font-semibold tracking-tight">Hoy</h1>
+              <p className="text-sm text-muted-foreground">
+                {new Date(data.date).toLocaleDateString('es-ES', { dateStyle: 'full' })}
+                {urgent.total > 0
+                  ? ` · ${pluralEs(urgent.total, 'acción urgente', 'acciones urgentes')}`
+                  : ''}
               </p>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={nextUrgent}
-              disabled={urgent.total === 0}
-              title="Ir al siguiente aviso urgente"
-            >
-              <SkipForward className="size-4" />
-              Siguiente
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-8"
-              aria-label="Atajos de teclado"
-              aria-keyshortcuts="?"
-              title="Atajos de teclado (?)"
-              onClick={() => setHelp(true)}
-            >
-              <Keyboard className="size-4" />
-            </Button>
-            <div className="flex gap-1" role="group" aria-label="Qué ver">
+              {today.data.workload.length > 0 && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {today.data.workload
+                    .map(
+                      (w) =>
+                        `${w.name}: ${w.tickets} tickets, ${w.followups} seguimientos, ${w.leads} leads`,
+                    )
+                    .join(' · ')}
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
-                variant={mine ? 'outline' : 'default'}
-                aria-pressed={!mine}
-                onClick={() => toggleMine(false)}
+                variant="outline"
+                onClick={nextUrgent}
+                disabled={urgent.total === 0}
+                title="Ir al siguiente aviso urgente"
               >
-                Todo
+                <SkipForward className="size-4" />
+                Siguiente
               </Button>
               <Button
-                size="sm"
-                variant={mine ? 'default' : 'outline'}
-                aria-pressed={mine}
-                onClick={() => toggleMine(true)}
+                size="icon"
+                variant="ghost"
+                className="size-8"
+                aria-label="Atajos de teclado"
+                aria-keyshortcuts="?"
+                title="Atajos de teclado (?)"
+                onClick={() => setHelp(true)}
               >
-                Lo mío
+                <Keyboard className="size-4" />
               </Button>
+              <SummaryButton />
+              <div className="flex gap-1" role="group" aria-label="Qué ver">
+                <Button
+                  size="sm"
+                  variant={mine ? 'outline' : 'default'}
+                  aria-pressed={!mine}
+                  onClick={() => toggleMine(false)}
+                >
+                  Todo
+                </Button>
+                <Button
+                  size="sm"
+                  variant={mine ? 'default' : 'outline'}
+                  aria-pressed={mine}
+                  onClick={() => toggleMine(true)}
+                >
+                  Lo mío
+                </Button>
+              </div>
             </div>
           </div>
-        </div>
 
-        {today.data.failedSections.length > 0 && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"
-          >
-            <span>
-              No se pudo cargar: {today.data.failedSections.map(adminTodaySectionLabel).join(', ')}.
-              El resto de la bandeja está al día.
-            </span>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={today.isFetching}
-              onClick={() => void today.refetch()}
+          {today.data.failedSections.length > 0 && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"
             >
-              Reintentar
-            </Button>
-          </div>
-        )}
-
-        <TodayIncidentCard />
-        <TodayVisitCard />
-        <TodayKpis kpis={today.data.kpis} moneyAtRisk={today.data.moneyAtRisk} />
-        {today.data.businessGoals && <TodayGoals goals={today.data.businessGoals} />}
-
-        <Tabs value={tab} onValueChange={(v) => setTab(v as TodayTab)}>
-          <TabsList>
-            <TabsTrigger value="business">
-              <TabLabel label="Negocio" total={businessCount} urgent={urgent.business} />
-            </TabsTrigger>
-            <TabsTrigger value="week">
-              Esta semana{weekCount > 0 ? ` (${weekCount})` : ''}
-            </TabsTrigger>
-            <TabsTrigger value="ops">
-              <TabLabel label="Operación" total={opsCount} urgent={urgent.ops} />
-            </TabsTrigger>
-            <TabsTrigger value="activity">Actividad</TabsTrigger>
-          </TabsList>
-
-          <TabsContent value="business" className="mt-4 space-y-6">
-            <ApprovalsSection items={data.pendingApprovals} />
-
-            {data.redsysUnanswered.length > 0 && (
-              <SimpleCard
-                title={`Cobros con tarjeta sin respuesta del banco (${data.redsysUnanswered.length})`}
-                icon={<AlertTriangle className="size-4 text-amber-500" />}
-                action={{ href: '/admin/receivables', label: 'Cobros pendientes →' }}
-                description="Cobros automáticos con la tarjeta guardada que llevan más de 48 horas sin respuesta. Compruébalo en el panel del banco y márcalo: no se vuelven a cobrar hasta entonces y no cuentan como impago."
+              <span>
+                No se pudo cargar:{' '}
+                {today.data.failedSections.map(adminTodaySectionLabel).join(', ')}. El resto de la
+                bandeja está al día.
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={today.isFetching}
+                onClick={() => void today.refetch()}
               >
-                {data.redsysUnanswered.map((r) => (
-                  <RedsysUnansweredRow key={r.order} item={r} />
-                ))}
-              </SimpleCard>
-            )}
+                Reintentar
+              </Button>
+            </div>
+          )}
 
-            {data.sepaRemittances.length > 0 && (
-              <SimpleCard
-                title={`Remesas SEPA sin confirmar (${data.sepaRemittances.length})`}
-                icon={<AlertTriangle className="size-4 text-amber-500" />}
-                action={{ href: '/admin/platform-sepa/remittances', label: 'Remesas SEPA →' }}
-                description="Remesas preparadas que esperan a que subas el fichero al banco (como tarde el día hábil anterior al cargo) o, llegado el cargo, a que las confirmes."
-              >
-                {data.sepaRemittances.map((r) => (
-                  <SepaRemittanceRow key={r.id} item={r} onChanged={() => void today.refetch()} />
-                ))}
-              </SimpleCard>
-            )}
+          <TodayIncidentCard />
+          <TodayVisitCard />
+          <TodayKpis kpis={today.data.kpis} moneyAtRisk={today.data.moneyAtRisk} />
+          {today.data.businessGoals && <TodayGoals goals={today.data.businessGoals} />}
 
-            {data.paymentFailures.length > 0 && (
-              <SimpleCard
-                title={`Cobros de la suscripción rechazados (${data.paymentFailures.length})`}
-                icon={<XCircle className="size-4 text-red-500" />}
-                action={{ href: '/admin/receivables', label: 'Cobros pendientes →' }}
-                description="Cargos de Stripe, tarjeta de Redsys y adeudos SEPA rechazados en las últimas 48 horas."
-              >
-                {data.paymentFailures.map((f) => (
-                  <PaymentFailureRow key={f.tenantId} failure={f} />
-                ))}
-              </SimpleCard>
-            )}
+          <Tabs value={tab} onValueChange={(v) => setTab(v as TodayTab)}>
+            <TabsList>
+              <TabsTrigger value="business">
+                <TabLabel label="Negocio" total={businessCount} urgent={urgent.business} />
+              </TabsTrigger>
+              <TabsTrigger value="week">
+                Esta semana{weekCount > 0 ? ` (${weekCount})` : ''}
+              </TabsTrigger>
+              <TabsTrigger value="ops">
+                <TabLabel label="Operación" total={opsCount} urgent={urgent.ops} />
+              </TabsTrigger>
+              <TabsTrigger value="tenants">Por tenant</TabsTrigger>
+              <TabsTrigger value="activity">Actividad</TabsTrigger>
+            </TabsList>
 
-            {data.addonCharges.length > 0 && (
-              <SimpleCard
-                title={`Cobros de add-ons pendientes (${data.addonCharges.length})`}
-                icon={<CreditCard className="size-4 text-amber-500" />}
-                description="Extras que se cobran a mano. Registrar el cobro no toca el periodo del plan y programa el siguiente un mes después de la fecha que tocaba."
-              >
-                {data.addonCharges.map((c) => (
-                  <AddonChargeRow key={c.tenantAddonId} charge={c} />
-                ))}
-              </SimpleCard>
-            )}
+            <TabsContent value="business" className="mt-4 space-y-6">
+              <ApprovalsSection items={data.pendingApprovals} />
 
-            {data.pastDue.length > 0 && (
-              <SimpleCard
-                title={`Pagos pendientes (${data.pastDue.length})${
-                  data.pastDue.some((t) => t.owedAmount)
-                    ? ` · ${eur(data.pastDue.reduce((sum, t) => sum + (t.owedAmount ?? 0), 0))}`
-                    : ''
-                }`}
-                icon={<AlertTriangle className="size-4 text-red-500" />}
-              >
-                {data.pastDue.map((t) => (
-                  <PastDueRow key={t.id} tenant={t} />
-                ))}
-              </SimpleCard>
-            )}
+              {canAct && data.salesUntouched.count > 0 && (
+                <p className="rounded-md border bg-card px-3 py-2 text-sm">
+                  Los comerciales tienen{' '}
+                  {pluralEs(data.salesUntouched.count, 'prospecto', 'prospectos')} sin contactar
+                  {data.salesUntouched.reps > 1 ? ` (entre ${data.salesUntouched.reps})` : ''}.{' '}
+                  <Link
+                    href="/admin/sales-team/portfolios?never=1"
+                    className="font-medium text-primary hover:underline"
+                  >
+                    Ver en Carteras →
+                  </Link>
+                </p>
+              )}
 
-            {renewalsNow.length > 0 && (
-              <SimpleCard
-                title={`Renovaciones manuales (${renewalsNow.length})`}
-                icon={<CalendarClock className="size-4 text-amber-500" />}
-              >
-                {renewalsNow.map((r) => renewal(r, true))}
-              </SimpleCard>
-            )}
+              {data.redsysUnanswered.length > 0 && (
+                <SimpleCard
+                  title={`Cobros con tarjeta sin respuesta del banco (${data.redsysUnanswered.length})`}
+                  icon={<AlertTriangle className="size-4 text-amber-500" />}
+                  action={{ href: '/admin/receivables', label: 'Cobros pendientes →' }}
+                  description="Cobros automáticos con la tarjeta guardada que llevan más de 48 horas sin respuesta. Compruébalo en el panel del banco y márcalo: no se vuelven a cobrar hasta entonces y no cuentan como impago."
+                >
+                  {data.redsysUnanswered.map((r) => (
+                    <RedsysUnansweredRow key={r.order} item={r} />
+                  ))}
+                </SimpleCard>
+              )}
 
-            {trialsNow.length > 0 && (
-              <SimpleCard
-                title={`Pruebas que terminan ya (${trialsNow.length})`}
-                icon={<CalendarClock className="size-4 text-amber-500" />}
-              >
-                {trialsNow.map((t) => (
-                  <TrialRow key={t.id} tenant={t} urgent />
-                ))}
-              </SimpleCard>
-            )}
+              {data.sepaRemittances.length > 0 && (
+                <SimpleCard
+                  title={`Remesas SEPA sin confirmar (${data.sepaRemittances.length})`}
+                  icon={<AlertTriangle className="size-4 text-amber-500" />}
+                  action={{ href: '/admin/platform-sepa/remittances', label: 'Remesas SEPA →' }}
+                  description="Remesas preparadas que esperan a que subas el fichero al banco (como tarde el día hábil anterior al cargo) o, llegado el cargo, a que las confirmes."
+                >
+                  {data.sepaRemittances.map((r) => (
+                    <SepaRemittanceRow key={r.id} item={r} onChanged={() => void today.refetch()} />
+                  ))}
+                </SimpleCard>
+              )}
 
-            {data.trialsExpired.length > 0 && (
-              <SimpleCard
-                title={`Pruebas terminadas sin pagar (${data.trialsExpired.length})`}
-                icon={<Hourglass className="size-4 text-red-500" />}
-                description="Están en solo lectura y se suspenden a los 30 días: aún se pueden recuperar."
-              >
-                {data.trialsExpired.map((t) => (
-                  <TenantRow
-                    key={t.tenantId}
-                    id={t.tenantId}
-                    name={t.tenantName}
-                    detail={[
-                      `Terminó el ${fmtDate(t.endedAt)}`,
-                      t.daysLeft === 0
-                        ? 'se suspende hoy'
-                        : `se suspende en ${pluralEs(t.daysLeft, 'día', 'días')}`,
-                      t.monthly ? `${eur(t.monthly)}/mes sin IVA` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                    urgent={t.daysLeft <= EXPIRED_TRIAL_URGENT_DAYS}
-                    snooze={{ kind: 'trial_expired', ref: t.tenantId, label: t.tenantName }}
-                    notice={t.reappearedReason}
-                  />
-                ))}
-              </SimpleCard>
-            )}
+              {data.paymentFailures.length > 0 && (
+                <SimpleCard
+                  title={`Cobros de la suscripción rechazados (${data.paymentFailures.length})`}
+                  icon={<XCircle className="size-4 text-red-500" />}
+                  action={{ href: '/admin/receivables', label: 'Cobros pendientes →' }}
+                  description="Cargos de Stripe, tarjeta de Redsys y adeudos SEPA rechazados en las últimas 48 horas."
+                >
+                  {data.paymentFailures.map((f) => (
+                    <PaymentFailureRow key={f.tenantId} failure={f} />
+                  ))}
+                </SimpleCard>
+              )}
 
-            {data.followupsDue.length > 0 && (
-              <SimpleCard
-                title={`Seguimientos vencidos (${data.followupsDue.length})`}
-                icon={<CalendarClock className="size-4 text-amber-500" />}
-              >
-                {data.followupsDue.map((f) => (
-                  <FollowupRow key={f.id} followup={f} urgent />
-                ))}
-              </SimpleCard>
-            )}
+              {data.addonCharges.length > 0 && (
+                <SimpleCard
+                  title={`Cobros de add-ons pendientes (${data.addonCharges.length})`}
+                  icon={<CreditCard className="size-4 text-amber-500" />}
+                  description="Extras que se cobran a mano. Registrar el cobro no toca el periodo del plan y programa el siguiente un mes después de la fecha que tocaba."
+                >
+                  {data.addonCharges.map((c) => (
+                    <AddonChargeRow key={c.tenantAddonId} charge={c} />
+                  ))}
+                </SimpleCard>
+              )}
 
-            {data.openTickets.length > 0 && (
-              <SimpleCard
-                title={`Tickets sin responder (${data.openTickets.length})`}
-                icon={<LifeBuoy className="size-4 text-red-500" />}
-                description={<ResponseTargets targets={today.data.responseTargets} />}
-              >
-                {data.openTickets.map((t) => (
-                  <TicketRow key={t.id} ticket={t} />
-                ))}
-              </SimpleCard>
-            )}
+              {data.pastDue.length > 0 && (
+                <SimpleCard
+                  title={`Pagos pendientes (${data.pastDue.length})${
+                    data.pastDue.some((t) => t.owedAmount)
+                      ? ` · ${eur(data.pastDue.reduce((sum, t) => sum + (t.owedAmount ?? 0), 0))}`
+                      : ''
+                  }`}
+                  icon={<AlertTriangle className="size-4 text-red-500" />}
+                >
+                  {data.pastDue.map((t) => (
+                    <PastDueRow key={t.id} tenant={t} />
+                  ))}
+                </SimpleCard>
+              )}
 
-            {data.newLeads.length > 0 && (
-              <SimpleCard
-                title={`Leads sin asignar (${data.newLeads.length})`}
-                icon={<Mail className="size-4 text-amber-500" />}
-                action={{ href: '/admin/leads', label: 'Ver leads →' }}
-              >
-                {data.newLeads.map((c) => (
-                  <LeadRow key={c.id} lead={c} urgent />
-                ))}
-              </SimpleCard>
-            )}
+              {renewalsNow.length > 0 && (
+                <SimpleCard
+                  title={`Renovaciones manuales (${renewalsNow.length})`}
+                  icon={<CalendarClock className="size-4 text-amber-500" />}
+                >
+                  {renewalsNow.map((r) => renewal(r, true))}
+                </SimpleCard>
+              )}
 
-            {data.assignedLeads.length > 0 && (
-              <SimpleCard
-                title={`Leads asignados sin atender (${data.assignedLeads.length})`}
-                icon={<Mail className="size-4 text-muted-foreground" />}
-                action={{ href: '/admin/leads', label: 'Ver leads →' }}
-                description="Tienen a alguien que los lleva, pero nadie les ha respondido en más de 24 horas."
-              >
-                {data.assignedLeads.map((c) => (
-                  <LeadRow key={c.id} lead={c} urgent={mine} />
-                ))}
-              </SimpleCard>
-            )}
+              {trialsNow.length > 0 && (
+                <SimpleCard
+                  title={`Pruebas que terminan ya (${trialsNow.length})`}
+                  icon={<CalendarClock className="size-4 text-amber-500" />}
+                >
+                  {trialsNow.map((t) => (
+                    <TrialRow key={t.id} tenant={t} urgent />
+                  ))}
+                </SimpleCard>
+              )}
 
-            {data.leadFollowupsDue.length > 0 && (
-              <SimpleCard
-                title={`Seguimientos de leads (${data.leadFollowupsDue.length})`}
-                icon={<CalendarClock className="size-4 text-amber-500" />}
-                action={{ href: '/admin/followups', label: 'Ver seguimientos →' }}
-              >
-                {data.leadFollowupsDue.map((f) => (
-                  <Row
-                    key={f.id}
-                    urgent
-                    title={
-                      <Link
-                        href={`/admin/leads?lead=${f.leadId}`}
-                        data-row-link=""
-                        className="hover:underline"
-                      >
-                        <span className="font-medium">{f.leadName}</span> · {f.title}
-                      </Link>
-                    }
-                    detail={`${formatDate(f.dueDate)}${f.assignedToName ? ` · ${f.assignedToName}` : ''}`}
-                    snooze={{
-                      kind: 'lead_followup',
-                      ref: f.id,
-                      label: `${f.leadName}: ${f.title}`,
-                    }}
-                  />
-                ))}
-              </SimpleCard>
-            )}
+              {data.trialsExpired.length > 0 && (
+                <SimpleCard
+                  title={`Pruebas terminadas sin pagar (${data.trialsExpired.length})`}
+                  icon={<Hourglass className="size-4 text-red-500" />}
+                  description="Están en solo lectura y se suspenden a los 30 días: aún se pueden recuperar."
+                >
+                  {data.trialsExpired.map((t) => (
+                    <ExpiredTrialRow
+                      key={t.tenantId}
+                      item={t}
+                      detail={[
+                        `Terminó el ${fmtDate(t.endedAt)}`,
+                        t.daysLeft === 0
+                          ? 'se suspende hoy'
+                          : `se suspende en ${pluralEs(t.daysLeft, 'día', 'días')}`,
+                        t.monthly ? `${eur(t.monthly)}/mes sin IVA` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    />
+                  ))}
+                </SimpleCard>
+              )}
 
-            {data.staleLeads.length > 0 && (
-              <SimpleCard
-                title={`Leads parados (${data.staleLeads.length})`}
-                icon={<Hourglass className="size-4 text-amber-500" />}
-                action={{ href: '/admin/leads?view=list', label: 'Ver leads →' }}
-                description="Llevan más días sin actividad de los que toca en su fase. Los de alto valor cuentan como urgentes."
-              >
-                {data.staleLeads.map((l) => (
-                  <Row
-                    key={l.id}
-                    urgent={l.highValue}
-                    title={
-                      <Link
-                        href={`/admin/leads?lead=${l.id}`}
-                        data-row-link=""
-                        className="hover:underline"
-                      >
-                        <span className="font-medium">{l.name}</span> ·{' '}
-                        {PLATFORM_LEAD_STAGE_LABELS[l.status]}
-                      </Link>
-                    }
-                    detail={`${l.staleDays} días sin actividad${
-                      l.estimatedMonthly !== null ? ` · ≈ ${eur(l.estimatedMonthly)}/mes` : ''
-                    }${l.assignedToName ? ` · ${l.assignedToName}` : ' · sin responsable'}`}
-                    snooze={{ kind: 'stale_lead', ref: l.id, label: l.name }}
-                  />
-                ))}
-              </SimpleCard>
-            )}
+              {data.followupsDue.length > 0 && (
+                <SimpleCard
+                  title={`Seguimientos vencidos (${data.followupsDue.length})`}
+                  icon={<CalendarClock className="size-4 text-amber-500" />}
+                >
+                  {data.followupsDue.map((f) => (
+                    <FollowupRow key={f.id} followup={f} urgent />
+                  ))}
+                </SimpleCard>
+              )}
 
-            {data.domainsReady.length > 0 && (
-              <SimpleCard
-                title={`Dominios propios por activar (${data.domainsReady.length})`}
-                icon={<Globe className="size-4 text-amber-500" />}
-                action={{ href: '/admin/custom-domains', label: 'Activar →' }}
-              >
-                {data.domainsReady.map((d) => (
-                  <TenantRow
-                    key={d.tenantId}
-                    id={d.tenantId}
-                    name={d.tenantName}
-                    detail={d.domain}
-                    urgent
-                    snooze={{ kind: 'domain', ref: d.tenantId, label: d.tenantName }}
-                  />
-                ))}
-              </SimpleCard>
-            )}
+              {data.openTickets.length > 0 && (
+                <SimpleCard
+                  title={`Tickets sin responder (${data.openTickets.length})`}
+                  icon={<LifeBuoy className="size-4 text-red-500" />}
+                  description={<ResponseTargets targets={today.data.responseTargets} />}
+                >
+                  {data.openTickets.map((t) => (
+                    <TicketRow key={t.id} ticket={t} />
+                  ))}
+                </SimpleCard>
+              )}
 
-            {data.subdomainsPending.length > 0 && (
-              <SimpleCard
-                title={`Subdominios por crear en el proxy (${data.subdomainsPending.length})`}
-                icon={<Globe className="size-4 text-slate-500" />}
-                action={{ href: '/admin/custom-domains', label: 'Crear →' }}
-              >
-                {data.subdomainsPending.map((d) => (
-                  <TenantRow
-                    key={d.tenantId}
-                    id={d.tenantId}
-                    name={d.tenantName}
-                    detail={d.domain}
-                    urgent
-                  />
-                ))}
-              </SimpleCard>
-            )}
+              {data.newLeads.length > 0 && (
+                <SimpleCard
+                  title={`Leads sin asignar (${data.newLeads.length})`}
+                  icon={<Mail className="size-4 text-amber-500" />}
+                  action={{ href: '/admin/leads', label: 'Ver leads →' }}
+                >
+                  {data.newLeads.map((c) => (
+                    <LeadRow key={c.id} lead={c} urgent />
+                  ))}
+                </SimpleCard>
+              )}
 
-            {data.rgpdOverdue.length > 0 && (
-              <SimpleCard
-                title={`Solicitudes RGPD fuera de plazo (${data.rgpdOverdue.length})`}
-                icon={<ShieldAlert className="size-4 text-red-500" />}
-              >
-                {data.rgpdOverdue.map((t) => (
-                  <TenantRow
-                    key={t.tenantId}
-                    id={t.tenantId}
-                    name={t.tenantName}
-                    detail={`${t.count} sin atender`}
-                    urgent
-                    snooze={{ kind: 'rgpd', ref: t.tenantId, label: t.tenantName }}
-                    notice={t.reappearedReason}
-                  />
-                ))}
-              </SimpleCard>
-            )}
+              {data.assignedLeads.length > 0 && (
+                <SimpleCard
+                  title={`Leads asignados sin atender (${data.assignedLeads.length})`}
+                  icon={<Mail className="size-4 text-muted-foreground" />}
+                  action={{ href: '/admin/leads', label: 'Ver leads →' }}
+                  description="Tienen a alguien que los lleva, pero nadie les ha respondido en más de 24 horas."
+                >
+                  {data.assignedLeads.map((c) => (
+                    <LeadRow key={c.id} lead={c} urgent={mine} />
+                  ))}
+                </SimpleCard>
+              )}
 
-            {data.inactivePaying.length > 0 && (
-              <SimpleCard
-                title={`Clientes que han dejado de entrar (${data.inactivePaying.length})`}
-                icon={<UserX className="size-4 text-amber-500" />}
-                description="Pagan y nadie de su equipo entra desde hace 14 días o más: riesgo de baja."
-              >
-                {data.inactivePaying.map((t) => (
-                  <InactiveRow key={t.tenantId} tenant={t} />
-                ))}
-              </SimpleCard>
-            )}
-
-            {data.incompleteInvoices.length > 0 && (
-              <SimpleCard
-                title={`Facturas de suscripción sin NIF o domicilio (${data.incompleteInvoices.length})`}
-                icon={<FileWarning className="size-4 text-amber-500" />}
-              >
-                {data.incompleteInvoices.map((t) => (
-                  <TenantRow
-                    key={t.tenantId}
-                    id={t.tenantId}
-                    name={t.tenantName}
-                    detail={`${t.count} por rectificar`}
-                    snooze={{ kind: 'invoice_data', ref: t.tenantId, label: t.tenantName }}
-                    notice={t.reappearedReason}
-                  />
-                ))}
-              </SimpleCard>
-            )}
-
-            {data.npsNegative.length > 0 && (
-              <SimpleCard
-                title={`Respuestas NPS bajas (${data.npsNegative.length})`}
-                icon={<ThumbsDown className="size-4 text-amber-500" />}
-              >
-                {data.npsNegative.map((n) => (
-                  <TenantRow
-                    key={n.id}
-                    id={n.tenantId}
-                    name={n.tenantName}
-                    detail={
-                      <>
-                        Nota {n.score}
-                        {n.comment
-                          ? ` · ${n.comment.slice(0, 200)}${n.comment.length > 200 ? '…' : ''}`
-                          : ''}{' '}
+              {data.leadFollowupsDue.length > 0 && (
+                <SimpleCard
+                  title={`Seguimientos de leads (${data.leadFollowupsDue.length})`}
+                  icon={<CalendarClock className="size-4 text-amber-500" />}
+                  action={{ href: '/admin/followups', label: 'Ver seguimientos →' }}
+                >
+                  {data.leadFollowupsDue.map((f) => (
+                    <Row
+                      key={f.id}
+                      urgent
+                      title={
                         <Link
-                          href={`/admin/nps?survey=${n.surveyId}`}
-                          className="text-primary hover:underline"
+                          href={`/admin/leads?lead=${f.leadId}`}
+                          data-row-link=""
+                          className="hover:underline"
                         >
-                          Ver la encuesta
+                          <span className="font-medium">{f.leadName}</span> · {f.title}
                         </Link>
-                      </>
-                    }
-                    snooze={{ kind: 'nps', ref: n.id, label: n.tenantName }}
-                    notice={n.reappearedReason}
-                  />
-                ))}
-              </SimpleCard>
-            )}
+                      }
+                      detail={`${formatDate(f.dueDate)}${f.assignedToName ? ` · ${f.assignedToName}` : ''}`}
+                      snooze={{
+                        kind: 'lead_followup',
+                        ref: f.id,
+                        label: `${f.leadName}: ${f.title}`,
+                      }}
+                    />
+                  ))}
+                </SimpleCard>
+              )}
 
-            {data.activationStalled.length > 0 && (
-              <SimpleCard
-                title={`Pruebas sin arrancar (${data.activationStalled.length})`}
-                icon={<Rocket className="size-4 text-amber-500" />}
-              >
-                {data.activationStalled.map((a) => (
-                  <ActivationRow key={a.tenantId} item={a} />
-                ))}
-              </SimpleCard>
-            )}
-
-            {overridesNow.length > 0 && (
-              <SimpleCard
-                title={`Pruebas gratis y cortesías que vencen (${overridesNow.length})`}
-                icon={<Hourglass className="size-4 text-amber-500" />}
-              >
-                {overridesNow.map((o) => ovr(o, true))}
-              </SimpleCard>
-            )}
-
-            {data.staleSuspendedAddons.length > 0 && (
-              <SimpleCard
-                title={`Add-ons suspendidos hace tiempo (${data.staleSuspendedAddons.length})`}
-                icon={<Lock className="size-4 text-muted-foreground" />}
-              >
-                {data.staleSuspendedAddons.map((s) => (
-                  <TenantRow
-                    key={s.tenantAddonId}
-                    id={s.tenantId}
-                    name={`${s.tenantName} · ${s.addonName}`}
-                    detail={`Suspendido hace ${s.daysSuspended} d`}
-                    snooze={{ kind: 'stale_addon', ref: s.tenantAddonId, label: s.tenantName }}
-                  />
-                ))}
-              </SimpleCard>
-            )}
-            {businessCount === 0 && (
-              <p className="py-6 text-center text-sm text-muted-foreground">
-                {mine ? 'No tienes nada asignado para hoy.' : 'Nada de negocio pendiente. 🎉'}
-              </p>
-            )}
-            {!mine && <SnoozedList items={today.data.snoozes} />}
-          </TabsContent>
-
-          <TabsContent value="week" className="mt-4 space-y-6">
-            {renewalsWeek.length > 0 && (
-              <SimpleCard
-                title={`Renovaciones manuales (${renewalsWeek.length})`}
-                icon={<CalendarClock className="size-4 text-amber-500" />}
-              >
-                {renewalsWeek.map((r) => renewal(r, false))}
-              </SimpleCard>
-            )}
-            {trialsWeek.length > 0 && (
-              <SimpleCard
-                title={`Pruebas que terminan (${trialsWeek.length})`}
-                icon={<CalendarClock className="size-4 text-amber-500" />}
-              >
-                {trialsWeek.map((t) => (
-                  <TrialRow key={t.id} tenant={t} />
-                ))}
-              </SimpleCard>
-            )}
-            {data.followupsUpcoming.length > 0 && (
-              <SimpleCard
-                title={`Seguimientos (${data.followupsUpcoming.length})`}
-                icon={<CalendarClock className="size-4 text-muted-foreground" />}
-              >
-                {data.followupsUpcoming.map((f) => (
-                  <FollowupRow key={f.id} followup={f} />
-                ))}
-              </SimpleCard>
-            )}
-            {overridesWeek.length > 0 && (
-              <SimpleCard
-                title={`Pruebas gratis y cortesías (${overridesWeek.length})`}
-                icon={<Hourglass className="size-4 text-amber-500" />}
-              >
-                {overridesWeek.map((o) => ovr(o, false))}
-              </SimpleCard>
-            )}
-            {weekCount === 0 && (
-              <p className="py-6 text-center text-sm text-muted-foreground">
-                Nada previsto para esta semana.
-              </p>
-            )}
-          </TabsContent>
-
-          <TabsContent value="ops" className="mt-4 space-y-6">
-            {data.aiDown.length > 0 && (
-              <SimpleCard
-                title={
-                  data.aiDown.every((a) => a.onBackup)
-                    ? `IA con fallos (${data.aiDown.length})`
-                    : `IA que no responde (${data.aiDown.length})`
-                }
-                icon={<AlertTriangle className="size-4 text-red-500" />}
-                description="Se quitará sola en cuanto el proveedor vuelva a responder."
-              >
-                {data.aiDown.map((a) => (
-                  <Row
-                    key={a.key}
-                    urgent
-                    title={
-                      <Link href={a.href} data-row-link="" className="font-medium hover:underline">
-                        {a.label}
-                      </Link>
-                    }
-                    detail={`Desde el ${formatSpainDateTime(a.since)}${a.error ? ` · ${a.error}` : ''}`}
-                  />
-                ))}
-              </SimpleCard>
-            )}
-            {data.emailHealth.length > 0 && (
-              <SimpleCard
-                title={`Salud de los correos (${data.emailHealth.length})`}
-                icon={<Mail className="size-4 text-red-500" />}
-                action={{ href: '/admin/email-log?tab=health', label: 'Ver la salud →' }}
-                description="Rebotes, quejas de spam o fallos de los últimos 30 días por encima de su umbral. La cuenta de envío es la misma para todos los tenants."
-              >
-                {data.emailHealth.map((h) => (
-                  <Row
-                    key={h.key}
-                    urgent
-                    title={
-                      <Link
-                        href="/admin/email-log?tab=health"
-                        data-row-link=""
-                        className="font-medium hover:underline"
-                      >
-                        {h.label}
-                      </Link>
-                    }
-                    detail={emailHealthAlertText(h).slice(h.label.length + 2)}
-                    snooze={{ kind: 'email_health', ref: h.key, label: h.label }}
-                    notice={h.reappearedReason}
-                  />
-                ))}
-              </SimpleCard>
-            )}
-            {data.aeatIssues.length > 0 && (
-              <SimpleCard
-                title={`Facturas con problemas en Veri*Factu (${data.aeatIssues.length})`}
-                icon={<FileWarning className="size-4 text-red-500" />}
-                action={{ href: '/admin/billing-health', label: 'Ver detalle →' }}
-              >
-                {data.aeatIssues.map((t) => (
-                  <TenantRow
-                    key={t.tenantId}
-                    id={t.tenantId}
-                    name={t.tenantName}
-                    detail={pluralEs(
-                      t.count,
-                      'incidencia con la AEAT (rechazada, con errores, sin enviar o sin certificado)',
-                      'incidencias con la AEAT (rechazadas, con errores, sin enviar o sin certificado)',
-                    )}
-                    urgent
-                    snooze={{ kind: 'aeat', ref: t.tenantId, label: t.tenantName }}
-                    notice={t.reappearedReason}
-                  />
-                ))}
-              </SimpleCard>
-            )}
-
-            {data.certificatesExpiring.length > 0 && (
-              <SimpleCard
-                title={`Certificados de la AEAT que caducan (${data.certificatesExpiring.length})`}
-                icon={<KeyRound className="size-4 text-amber-500" />}
-              >
-                {data.certificatesExpiring.map((c) => (
-                  <TenantRow
-                    key={c.id}
-                    id={c.tenantId}
-                    name={
-                      c.ownerName ? `${c.tenantName} · propietario ${c.ownerName}` : c.tenantName
-                    }
-                    detail={
-                      c.daysLeft <= 0
-                        ? `Caducado el ${fmtDate(c.validTo)}`
-                        : `Caduca en ${c.daysLeft} d (${fmtDate(c.validTo)})`
-                    }
-                    urgent={c.daysLeft <= 15}
-                    snooze={{ kind: 'certificate', ref: c.id, label: c.tenantName }}
-                    notice={c.reappearedReason}
-                  />
-                ))}
-              </SimpleCard>
-            )}
-
-            {data.holdedReview.length > 0 && (
-              <SimpleCard
-                title={`Holded: envíos para revisar (${data.holdedReview.length})`}
-                icon={<FileWarning className="size-4 text-amber-500" />}
-                action={{ href: '/admin/billing-health', label: 'Ver detalle →' }}
-              >
-                {data.holdedReview.map((t) => (
-                  <TenantRow
-                    key={t.tenantId}
-                    id={t.tenantId}
-                    name={t.tenantName}
-                    detail={`${t.count} para revisar`}
-                    urgent
-                    snooze={{ kind: 'holded', ref: t.tenantId, label: t.tenantName }}
-                    notice={t.reappearedReason}
-                  />
-                ))}
-              </SimpleCard>
-            )}
-
-            {data.devicesOffline.length > 0 && (
-              <SimpleCard
-                title={`Dispositivos de acceso sin conexión (${data.devicesOffline.length})`}
-                icon={<WifiOff className="size-4 text-red-500" />}
-              >
-                {data.devicesOffline.map((t) => (
-                  <TenantRow
-                    key={t.tenantId}
-                    id={t.tenantId}
-                    name={t.tenantName}
-                    detail={`${t.count} sin señal desde hace más de 1 h`}
-                    urgent
-                    snooze={{ kind: 'device', ref: t.tenantId, label: t.tenantName }}
-                    notice={t.reappearedReason}
-                  />
-                ))}
-              </SimpleCard>
-            )}
-
-            {data.overdueCrons.length > 0 && (
-              <SimpleCard
-                title={`Tareas programadas con problemas (${data.overdueCrons.length})`}
-                icon={<Clock className="size-4 text-red-500" />}
-                action={{ href: '/admin/queues', label: 'Ver tareas →' }}
-              >
-                {data.overdueCrons.map((c) => (
-                  <Row
-                    key={c.name}
-                    urgent
-                    title={adminCronLabel(c.name)}
-                    detail={`${c.process === 'worker' ? 'Worker' : 'API'} · ${
-                      c.overdue
-                        ? `sin ejecutarse, tocaba ${c.nextRunAt ? fmtDateTime(c.nextRunAt) : '—'}`
-                        : `falla${c.lastError ? `: ${c.lastError.slice(0, 120)}` : ''}`
-                    }`}
-                    snooze={{ kind: 'cron', ref: c.name, label: adminCronLabel(c.name) }}
-                  />
-                ))}
-              </SimpleCard>
-            )}
-
-            {data.failedWebhooks.length > 0 && (
-              <SimpleCard
-                title={`Webhooks que siguen fallando (${data.failedWebhooks.length})`}
-                icon={<AlertTriangle className="size-4 text-amber-500" />}
-              >
-                {data.failedWebhooks.map((w) => (
-                  <Row
-                    key={w.tenantId}
-                    urgent
-                    title={
-                      <>
+              {data.staleLeads.length > 0 && (
+                <SimpleCard
+                  title={`Leads parados (${data.staleLeads.length})`}
+                  icon={<Hourglass className="size-4 text-amber-500" />}
+                  action={{ href: '/admin/leads?view=list', label: 'Ver leads →' }}
+                  description="Llevan más días sin actividad de los que toca en su fase. Los de alto valor cuentan como urgentes."
+                >
+                  {data.staleLeads.map((l) => (
+                    <Row
+                      key={l.id}
+                      urgent={l.highValue}
+                      title={
                         <Link
-                          href={`/admin/tenants/${w.tenantId}`}
+                          href={`/admin/leads?lead=${l.id}`}
+                          data-row-link=""
+                          className="hover:underline"
+                        >
+                          <span className="font-medium">{l.name}</span> ·{' '}
+                          {PLATFORM_LEAD_STAGE_LABELS[l.status]}
+                        </Link>
+                      }
+                      detail={`${l.staleDays} días sin actividad${
+                        l.estimatedMonthly !== null ? ` · ≈ ${eur(l.estimatedMonthly)}/mes` : ''
+                      }${l.assignedToName ? ` · ${l.assignedToName}` : ' · sin responsable'}`}
+                      snooze={{ kind: 'stale_lead', ref: l.id, label: l.name }}
+                    />
+                  ))}
+                </SimpleCard>
+              )}
+
+              {data.domainsReady.length > 0 && (
+                <SimpleCard
+                  title={`Dominios propios por activar (${data.domainsReady.length})`}
+                  icon={<Globe className="size-4 text-amber-500" />}
+                  action={{ href: '/admin/custom-domains', label: 'Activar →' }}
+                >
+                  {data.domainsReady.map((d) => (
+                    <TenantRow
+                      key={d.tenantId}
+                      id={d.tenantId}
+                      name={d.tenantName}
+                      detail={d.domain}
+                      urgent
+                      snooze={{ kind: 'domain', ref: d.tenantId, label: d.tenantName }}
+                    />
+                  ))}
+                </SimpleCard>
+              )}
+
+              {data.subdomainsPending.length > 0 && (
+                <SimpleCard
+                  title={`Subdominios por crear en el proxy (${data.subdomainsPending.length})`}
+                  icon={<Globe className="size-4 text-slate-500" />}
+                  action={{ href: '/admin/custom-domains', label: 'Crear →' }}
+                >
+                  {data.subdomainsPending.map((d) => (
+                    <TenantRow
+                      key={d.tenantId}
+                      id={d.tenantId}
+                      name={d.tenantName}
+                      detail={d.domain}
+                      urgent
+                    />
+                  ))}
+                </SimpleCard>
+              )}
+
+              {data.rgpdOverdue.length > 0 && (
+                <SimpleCard
+                  title={`Solicitudes RGPD fuera de plazo (${data.rgpdOverdue.length})`}
+                  icon={<ShieldAlert className="size-4 text-red-500" />}
+                >
+                  {data.rgpdOverdue.map((t) => (
+                    <TenantRow
+                      key={t.tenantId}
+                      id={t.tenantId}
+                      name={t.tenantName}
+                      detail={`${t.count} sin atender`}
+                      urgent
+                      snooze={{ kind: 'rgpd', ref: t.tenantId, label: t.tenantName }}
+                      notice={t.reappearedReason}
+                    />
+                  ))}
+                </SimpleCard>
+              )}
+
+              {data.inactivePaying.length > 0 && (
+                <SimpleCard
+                  title={`Clientes que han dejado de entrar (${data.inactivePaying.length})`}
+                  icon={<UserX className="size-4 text-amber-500" />}
+                  description="Pagan y nadie de su equipo entra desde hace 14 días o más: riesgo de baja."
+                >
+                  {data.inactivePaying.map((t) => (
+                    <InactiveRow key={t.tenantId} tenant={t} />
+                  ))}
+                </SimpleCard>
+              )}
+
+              {data.incompleteInvoices.length > 0 && (
+                <SimpleCard
+                  title={`Facturas de suscripción sin NIF o domicilio (${data.incompleteInvoices.length})`}
+                  icon={<FileWarning className="size-4 text-amber-500" />}
+                >
+                  {data.incompleteInvoices.map((t) => (
+                    <TenantRow
+                      key={t.tenantId}
+                      id={t.tenantId}
+                      name={t.tenantName}
+                      detail={`${t.count} por rectificar`}
+                      snooze={{ kind: 'invoice_data', ref: t.tenantId, label: t.tenantName }}
+                      notice={t.reappearedReason}
+                    />
+                  ))}
+                </SimpleCard>
+              )}
+
+              {data.npsNegative.length > 0 && (
+                <SimpleCard
+                  title={`Respuestas NPS bajas (${data.npsNegative.length})`}
+                  icon={<ThumbsDown className="size-4 text-amber-500" />}
+                >
+                  {data.npsNegative.map((n) => (
+                    <TenantRow
+                      key={n.id}
+                      id={n.tenantId}
+                      name={n.tenantName}
+                      detail={
+                        <>
+                          Nota {n.score}
+                          {n.comment
+                            ? ` · ${n.comment.slice(0, 200)}${n.comment.length > 200 ? '…' : ''}`
+                            : ''}{' '}
+                          <Link
+                            href={`/admin/nps?survey=${n.surveyId}`}
+                            className="text-primary hover:underline"
+                          >
+                            Ver la encuesta
+                          </Link>
+                        </>
+                      }
+                      snooze={{ kind: 'nps', ref: n.id, label: n.tenantName }}
+                      notice={n.reappearedReason}
+                    />
+                  ))}
+                </SimpleCard>
+              )}
+
+              {data.activationStalled.length > 0 && (
+                <SimpleCard
+                  title={`Pruebas sin arrancar (${data.activationStalled.length})`}
+                  icon={<Rocket className="size-4 text-amber-500" />}
+                >
+                  {data.activationStalled.map((a) => (
+                    <ActivationRow key={a.tenantId} item={a} />
+                  ))}
+                </SimpleCard>
+              )}
+
+              {overridesNow.length > 0 && (
+                <SimpleCard
+                  title={`Pruebas gratis y cortesías que vencen (${overridesNow.length})`}
+                  icon={<Hourglass className="size-4 text-amber-500" />}
+                >
+                  {overridesNow.map((o) => ovr(o, true))}
+                </SimpleCard>
+              )}
+
+              {data.staleSuspendedAddons.length > 0 && (
+                <SimpleCard
+                  title={`Add-ons suspendidos hace tiempo (${data.staleSuspendedAddons.length})`}
+                  icon={<Lock className="size-4 text-muted-foreground" />}
+                >
+                  {data.staleSuspendedAddons.map((s) => (
+                    <TenantRow
+                      key={s.tenantAddonId}
+                      id={s.tenantId}
+                      name={`${s.tenantName} · ${s.addonName}`}
+                      detail={`Suspendido hace ${s.daysSuspended} d`}
+                      snooze={{ kind: 'stale_addon', ref: s.tenantAddonId, label: s.tenantName }}
+                    />
+                  ))}
+                </SimpleCard>
+              )}
+              {businessCount === 0 && (
+                <p className="py-6 text-center text-sm text-muted-foreground">
+                  {mine ? 'No tienes nada asignado para hoy.' : 'Nada de negocio pendiente. 🎉'}
+                </p>
+              )}
+              {!mine && <SnoozedList items={today.data.snoozes} />}
+            </TabsContent>
+
+            <TabsContent value="week" className="mt-4 space-y-6">
+              {renewalsWeek.length > 0 && (
+                <SimpleCard
+                  title={`Renovaciones manuales (${renewalsWeek.length})`}
+                  icon={<CalendarClock className="size-4 text-amber-500" />}
+                >
+                  {renewalsWeek.map((r) => renewal(r, false))}
+                </SimpleCard>
+              )}
+              {trialsWeek.length > 0 && (
+                <SimpleCard
+                  title={`Pruebas que terminan (${trialsWeek.length})`}
+                  icon={<CalendarClock className="size-4 text-amber-500" />}
+                >
+                  {trialsWeek.map((t) => (
+                    <TrialRow key={t.id} tenant={t} />
+                  ))}
+                </SimpleCard>
+              )}
+              {data.followupsUpcoming.length > 0 && (
+                <SimpleCard
+                  title={`Seguimientos (${data.followupsUpcoming.length})`}
+                  icon={<CalendarClock className="size-4 text-muted-foreground" />}
+                >
+                  {data.followupsUpcoming.map((f) => (
+                    <FollowupRow key={f.id} followup={f} />
+                  ))}
+                </SimpleCard>
+              )}
+              {overridesWeek.length > 0 && (
+                <SimpleCard
+                  title={`Pruebas gratis y cortesías (${overridesWeek.length})`}
+                  icon={<Hourglass className="size-4 text-amber-500" />}
+                >
+                  {overridesWeek.map((o) => ovr(o, false))}
+                </SimpleCard>
+              )}
+              {weekCount === 0 && (
+                <p className="py-6 text-center text-sm text-muted-foreground">
+                  Nada previsto para esta semana.
+                </p>
+              )}
+            </TabsContent>
+
+            <TabsContent value="ops" className="mt-4 space-y-6">
+              {data.aiDown.length > 0 && (
+                <SimpleCard
+                  title={
+                    data.aiDown.every((a) => a.onBackup)
+                      ? `IA con fallos (${data.aiDown.length})`
+                      : `IA que no responde (${data.aiDown.length})`
+                  }
+                  icon={<AlertTriangle className="size-4 text-red-500" />}
+                  description="Se quitará sola en cuanto el proveedor vuelva a responder."
+                >
+                  {data.aiDown.map((a) => (
+                    <Row
+                      key={a.key}
+                      urgent
+                      title={
+                        <Link
+                          href={a.href}
                           data-row-link=""
                           className="font-medium hover:underline"
                         >
-                          {w.tenantName}
+                          {a.label}
                         </Link>
-                        {w.lastError && (
-                          <span className="block truncate text-xs text-muted-foreground">
-                            {w.lastError}
-                          </span>
-                        )}
-                      </>
-                    }
-                    detail={`${pluralEs(w.failedCount, 'fallo', 'fallos')} · ${fmtDate(w.lastFailedAt)}`}
-                    snooze={{ kind: 'webhook', ref: w.tenantId, label: w.tenantName }}
-                    notice={w.reappearedReason}
-                  />
-                ))}
-              </SimpleCard>
-            )}
+                      }
+                      detail={`Desde el ${formatSpainDateTime(a.since)}${a.error ? ` · ${a.error}` : ''}`}
+                    />
+                  ))}
+                </SimpleCard>
+              )}
+              {data.emailHealth.length > 0 && (
+                <SimpleCard
+                  title={`Salud de los correos (${data.emailHealth.length})`}
+                  icon={<Mail className="size-4 text-red-500" />}
+                  action={{ href: '/admin/email-log?tab=health', label: 'Ver la salud →' }}
+                  description="Rebotes, quejas de spam o fallos de los últimos 30 días por encima de su umbral. La cuenta de envío es la misma para todos los tenants."
+                >
+                  {data.emailHealth.map((h) => (
+                    <Row
+                      key={h.key}
+                      urgent
+                      title={
+                        <Link
+                          href="/admin/email-log?tab=health"
+                          data-row-link=""
+                          className="font-medium hover:underline"
+                        >
+                          {h.label}
+                        </Link>
+                      }
+                      detail={emailHealthAlertText(h).slice(h.label.length + 2)}
+                      snooze={{ kind: 'email_health', ref: h.key, label: h.label }}
+                      notice={h.reappearedReason}
+                    />
+                  ))}
+                </SimpleCard>
+              )}
+              {data.aeatIssues.length > 0 && (
+                <SimpleCard
+                  title={`Facturas con problemas en Veri*Factu (${data.aeatIssues.length})`}
+                  icon={<FileWarning className="size-4 text-red-500" />}
+                  action={{ href: '/admin/billing-health', label: 'Ver detalle →' }}
+                >
+                  {data.aeatIssues.map((t) => (
+                    <TenantRow
+                      key={t.tenantId}
+                      id={t.tenantId}
+                      name={t.tenantName}
+                      detail={pluralEs(
+                        t.count,
+                        'incidencia con la AEAT (rechazada, con errores, sin enviar o sin certificado)',
+                        'incidencias con la AEAT (rechazadas, con errores, sin enviar o sin certificado)',
+                      )}
+                      urgent
+                      snooze={{ kind: 'aeat', ref: t.tenantId, label: t.tenantName }}
+                      notice={t.reappearedReason}
+                    />
+                  ))}
+                </SimpleCard>
+              )}
 
-            {data.failedJobs > 0 && (
-              <FailedJobsCard total={data.failedJobs} jobs={data.failedJobsList} />
-            )}
-            {opsCount === 0 && (
-              <p className="py-6 text-center text-sm text-muted-foreground">
-                {mine ? 'Aquí no hay nada asignable.' : 'Todo funciona. 👌'}
-              </p>
-            )}
-          </TabsContent>
+              {data.certificatesExpiring.length > 0 && (
+                <SimpleCard
+                  title={`Certificados de la AEAT que caducan (${data.certificatesExpiring.length})`}
+                  icon={<KeyRound className="size-4 text-amber-500" />}
+                >
+                  {data.certificatesExpiring.map((c) => (
+                    <TenantRow
+                      key={c.id}
+                      id={c.tenantId}
+                      name={
+                        c.ownerName ? `${c.tenantName} · propietario ${c.ownerName}` : c.tenantName
+                      }
+                      detail={
+                        c.daysLeft <= 0
+                          ? `Caducado el ${fmtDate(c.validTo)}`
+                          : `Caduca en ${c.daysLeft} d (${fmtDate(c.validTo)})`
+                      }
+                      urgent={c.daysLeft <= 15}
+                      snooze={{ kind: 'certificate', ref: c.id, label: c.tenantName }}
+                      notice={c.reappearedReason}
+                    />
+                  ))}
+                </SimpleCard>
+              )}
 
-          <TabsContent value="activity" className="mt-4 space-y-6">
-            <DoneToday done={today.data.done} />
-            <ActivityFeed items={today.data.activity} />
-          </TabsContent>
-        </Tabs>
+              {data.holdedReview.length > 0 && (
+                <SimpleCard
+                  title={`Holded: envíos para revisar (${data.holdedReview.length})`}
+                  icon={<FileWarning className="size-4 text-amber-500" />}
+                  action={{ href: '/admin/billing-health', label: 'Ver detalle →' }}
+                >
+                  {data.holdedReview.map((t) => (
+                    <TenantRow
+                      key={t.tenantId}
+                      id={t.tenantId}
+                      name={t.tenantName}
+                      detail={`${t.count} para revisar`}
+                      urgent
+                      snooze={{ kind: 'holded', ref: t.tenantId, label: t.tenantName }}
+                      notice={t.reappearedReason}
+                    />
+                  ))}
+                </SimpleCard>
+              )}
 
-        <TodayBatchBar
-          selected={[...selection.selected.values()].filter((t) =>
-            visibleKeys.has(`${t.kind}:${t.ref}`),
-          )}
-          onClear={selection.clear}
-        />
-        <ShortcutsHelp open={help} onClose={() => setHelp(false)} />
-      </div>
-    </TodaySelectionProvider>
+              {data.devicesOffline.length > 0 && (
+                <SimpleCard
+                  title={`Dispositivos de acceso sin conexión (${data.devicesOffline.length})`}
+                  icon={<WifiOff className="size-4 text-red-500" />}
+                >
+                  {data.devicesOffline.map((t) => (
+                    <TenantRow
+                      key={t.tenantId}
+                      id={t.tenantId}
+                      name={t.tenantName}
+                      detail={`${t.count} sin señal desde hace más de 1 h`}
+                      urgent
+                      snooze={{ kind: 'device', ref: t.tenantId, label: t.tenantName }}
+                      notice={t.reappearedReason}
+                    />
+                  ))}
+                </SimpleCard>
+              )}
+
+              {data.overdueCrons.length > 0 && (
+                <SimpleCard
+                  title={`Tareas programadas con problemas (${data.overdueCrons.length})`}
+                  icon={<Clock className="size-4 text-red-500" />}
+                  action={{ href: '/admin/queues', label: 'Ver tareas →' }}
+                >
+                  {data.overdueCrons.map((c) => (
+                    <Row
+                      key={c.name}
+                      urgent
+                      title={adminCronLabel(c.name)}
+                      detail={`${c.process === 'worker' ? 'Worker' : 'API'} · ${
+                        c.overdue
+                          ? `sin ejecutarse, tocaba ${c.nextRunAt ? fmtDateTime(c.nextRunAt) : '—'}`
+                          : `falla${c.lastError ? `: ${c.lastError.slice(0, 120)}` : ''}`
+                      }`}
+                      snooze={{ kind: 'cron', ref: c.name, label: adminCronLabel(c.name) }}
+                    />
+                  ))}
+                </SimpleCard>
+              )}
+
+              {data.failedWebhooks.length > 0 && (
+                <SimpleCard
+                  title={`Webhooks que siguen fallando (${data.failedWebhooks.length})`}
+                  icon={<AlertTriangle className="size-4 text-amber-500" />}
+                >
+                  {data.failedWebhooks.map((w) => (
+                    <Row
+                      key={w.tenantId}
+                      urgent
+                      title={
+                        <>
+                          <Link
+                            href={`/admin/tenants/${w.tenantId}`}
+                            data-row-link=""
+                            className="font-medium hover:underline"
+                          >
+                            {w.tenantName}
+                          </Link>
+                          {w.lastError && (
+                            <span className="block truncate text-xs text-muted-foreground">
+                              {w.lastError}
+                            </span>
+                          )}
+                        </>
+                      }
+                      detail={`${pluralEs(w.failedCount, 'fallo', 'fallos')} · ${fmtDate(w.lastFailedAt)}`}
+                      snooze={{ kind: 'webhook', ref: w.tenantId, label: w.tenantName }}
+                      notice={w.reappearedReason}
+                    />
+                  ))}
+                </SimpleCard>
+              )}
+
+              {data.failedJobs > 0 && (
+                <FailedJobsCard total={data.failedJobs} groups={data.failedJobGroups} />
+              )}
+              {opsCount === 0 && (
+                <p className="py-6 text-center text-sm text-muted-foreground">
+                  {mine ? 'Aquí no hay nada asignable.' : 'Todo funciona. 👌'}
+                </p>
+              )}
+            </TabsContent>
+
+            <TabsContent value="tenants" className="mt-4">
+              <ByTenantView data={data} />
+            </TabsContent>
+
+            <TabsContent value="activity" className="mt-4 space-y-6">
+              <TodayTrend />
+              <DoneToday done={today.data.done} />
+              <ActivityFeed items={today.data.activity} />
+            </TabsContent>
+          </Tabs>
+
+          <TodayBatchBar
+            selected={[...selection.selected.values()].filter((t) =>
+              visibleKeys.has(`${t.kind}:${t.ref}`),
+            )}
+            onClear={selection.clear}
+          />
+          <ShortcutsHelp open={help} onClose={() => setHelp(false)} />
+        </div>
+      </TodaySelectionProvider>
+    </TodayAssignContext.Provider>
   );
 }
 
@@ -1122,6 +1168,55 @@ const MISSING: Record<'facility' | 'units' | 'contract', string> = {
   units: 'sin trasteros',
   contract: 'sin contratos',
 };
+
+function ExpiredTrialRow({ item: t, detail }: { item: AdminTodayExpiredTrialDto; detail: string }) {
+  const extend = useExtendTrial();
+  const canAct = useIsSuperadmin();
+  const confirm = useConfirm();
+  const [writing, setWriting] = useState(false);
+  async function reopen() {
+    const ok = await confirm({
+      title: `¿Reabrir la prueba de ${t.tenantName}?`,
+      description: 'Vuelve a tener el panel completo 14 días.',
+      confirmLabel: 'Reabrir 14 días',
+    });
+    if (!ok) return;
+    extend.mutate(
+      { id: t.tenantId, input: { days: 14, reason: 'Reabierta desde «Hoy»' } },
+      {
+        onSuccess: () => toast.success('Prueba reabierta.'),
+        onError: (err) => toast.error(err instanceof ApiError ? err.body.message : 'Error'),
+      },
+    );
+  }
+  return (
+    <>
+      <TenantRow
+        id={t.tenantId}
+        name={t.tenantName}
+        detail={detail}
+        urgent={t.daysLeft <= EXPIRED_TRIAL_URGENT_DAYS}
+        snooze={{ kind: 'trial_expired', ref: t.tenantId, label: t.tenantName }}
+        notice={t.reappearedReason}
+        actions={
+          <>
+            <Button size="sm" variant="outline" onClick={() => setWriting(true)}>
+              Escribir
+            </Button>
+            {canAct && (
+              <Button size="sm" variant="ghost" disabled={extend.isPending} onClick={reopen}>
+                Reabrir la prueba
+              </Button>
+            )}
+          </>
+        }
+      />
+      {writing && (
+        <TenantEmailDialog tenantId={t.tenantId} open={writing} onClose={() => setWriting(false)} />
+      )}
+    </>
+  );
+}
 
 function ActivationRow({ item: a }: { item: AdminTodayActivationDto }) {
   const [writing, setWriting] = useState(false);
@@ -1162,6 +1257,7 @@ function SnoozedList({ items }: { items: AdminTodaySnoozeDto[] }) {
               </span>{' '}
               {s.label ?? s.ref} · hasta {fmtDate(s.until)}
               {s.createdByName && ` · ${s.createdByName}`}
+              {s.reason && ` · «${s.reason}»`}
             </span>
             <Button
               size="sm"

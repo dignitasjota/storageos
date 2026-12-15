@@ -5619,6 +5619,13 @@ model SuperAdmin {
 
   securityBlocks SecurityBlock[] @relation("SecurityBlockAuthor")
   todaySnoozes   AdminTodaySnooze[] @relation("TodaySnoozeAuthor")
+  todayAssigned         AdminTodayAssignment[]       @relation("TodayAssignee")
+  todayAssignedByMe     AdminTodayAssignment[]       @relation("TodayAssigner")
+  /// Resumen personal de «Hoy»: a qué hora (Madrid; null = apagado) y por dónde.
+  todaySummaryHour      Int?                         @map("today_summary_hour")
+  todaySummaryEmail     Boolean                      @default(true) @map("today_summary_email")
+  todaySummaryPush      Boolean                      @default(false) @map("today_summary_push")
+  todaySummaryLastDate  DateTime?                    @map("today_summary_last_date") @db.Date
   reviewedJobs   AdminReviewedJob[] @relation("ReviewedJobAuthor")
   todayVisit     AdminTodayVisit?
   ticketsAssigned    SupportTicket[]          @relation("TicketAssignedAdmin")
@@ -8769,6 +8776,8 @@ model AdminTodaySnooze {
   ref         String
   /// Qué se apartó, para poder enseñarlo.
   label       String?
+  /// Por qué se aparta (opcional).
+  reason      String?
   until       DateTime @db.Timestamptz(6)
   /// Cómo estaba el aviso al apartarlo; si empeora, vuelve a salir.
   fingerprint Json?
@@ -8779,6 +8788,36 @@ model AdminTodaySnooze {
 
   @@unique([kind, ref])
   @@map("admin_today_snoozes")
+}
+
+/// Quién se encarga de un aviso de «Hoy» que no es un ticket ni un lead.
+model AdminTodayAssignment {
+  id           String   @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  kind         String
+  ref          String
+  superAdminId String   @map("super_admin_id") @db.Uuid
+  label        String?
+  assignedById String?  @map("assigned_by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  superAdmin SuperAdmin  @relation("TodayAssignee", fields: [superAdminId], references: [id], onDelete: Cascade)
+  assignedBy SuperAdmin? @relation("TodayAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  @@unique([kind, ref])
+  @@index([superAdminId])
+  @@map("admin_today_assignments")
+}
+
+/// Foto diaria de «Hoy» para la tendencia.
+model AdminTodayDaily {
+  day       DateTime @id @db.Date
+  urgent    Int      @default(0)
+  /// Avisos vistos durante el día y los que seguían al final.
+  seen      Json     @default("[]")
+  current   Json     @default("[]")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("admin_today_daily")
 }
 
 /// Trabajo fallido de una cola marcado como revisado desde «Hoy» (deja de contar).

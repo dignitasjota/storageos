@@ -84,6 +84,7 @@ import type {
   AdminTodayBatchResultDto,
   AdminTodayDto,
   AdminTodayFailedJobDto,
+  AdminTodayFailedJobGroupDto,
   AdminTodayKpisDto,
   AdminTodayMoneyAtRiskDto,
   AdminTodaySnoozeDto,
@@ -161,6 +162,27 @@ const trialEnd = (t: AdminAtRiskTenantDto): number =>
 /** Cuánto se usa una prueba: contratos, trasteros y locales (en ese orden de peso). */
 const trialUsageScore = (t: AdminAtRiskTenantDto): number =>
   t.usage ? t.usage.contracts * 1000 + t.usage.units * 10 + t.usage.facilities : 0;
+
+/** Los fallidos iguales (misma cola, trabajo y motivo) juntos, los más recientes primero. */
+function groupFailedJobs(jobs: AdminTodayFailedJobDto[]): AdminTodayFailedJobGroupDto[] {
+  const groups = new Map<string, AdminTodayFailedJobGroupDto>();
+  for (const j of jobs) {
+    const key = JSON.stringify([j.queue, j.name, j.reason]);
+    const group = groups.get(key) ?? {
+      queue: j.queue,
+      name: j.name,
+      reason: j.reason,
+      count: 0,
+      lastFailedAt: j.failedAt,
+      ids: [],
+    };
+    group.count += 1;
+    if (group.ids.length < 100) group.ids.push(j.id);
+    if (j.failedAt > group.lastFailedAt) group.lastFailedAt = j.failedAt;
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => b.lastFailedAt.localeCompare(a.lastFailedAt));
+}
 
 /** Primera línea del motivo del fallo, recortada. */
 function shortReason(reason: string | undefined | null): string | null {
@@ -316,6 +338,8 @@ export class AdminTodayService {
       npsAll,
       activationAll,
       expiredTrialsAll,
+      assignmentRows,
+      salesUntouched,
       done,
       paymentFailuresAll,
       inactiveAll,
@@ -362,6 +386,8 @@ export class AdminTodayService {
       safe('npsNegative', () => this.extras.npsNegative(now), []),
       safe('activationStalled', () => this.extras.activationStalled(now), []),
       safe('trialsExpired', () => this.extras.expiredTrials(now), []),
+      safe('assignments', () => this.extras.assignments(), []),
+      safe('salesUntouched', () => this.extras.salesUntouched(), { count: 0, reps: 0 }),
       safe('done', () => this.extras.done(now), {
         ticketsAnswered: 0,
         followupsDone: 0,
@@ -437,32 +463,36 @@ export class AdminTodayService {
     // Los leads parados de un comercial son cosa suya (como sus seguimientos).
     const teamStaleLeads = staleLeadsAll.filter((l) => !l.salesRepName);
     // Lo apartado que ya se ha resuelto se quita solo: si vuelve a pasar, sale.
-    const stale = await this.resolvedSnoozes(snoozeRows, failedSections, {
-      addon_charge: ['addonCharges', addonCharges.map((c) => c.tenantAddonId)],
-      renewal: ['manualRenewalsDue', renewalsAll.map((r) => r.tenantId)],
-      stale_addon: ['staleSuspendedAddons', staleSuspendedAddons.map((s) => s.tenantAddonId)],
-      trial: ['atRisk', atRisk.trialExpiring.map((t) => t.id)],
-      past_due: ['atRisk', pastDueAll.map((t) => t.id)],
-      trial_expired: ['trialsExpired', expiredTrialsAll.map((t) => t.tenantId)],
-      webhook: ['failedWebhooks', failedWebhooks.map((w) => w.tenantId)],
-      aeat: ['aeatIssues', aeatIssues.map((t) => t.tenantId)],
-      certificate: ['certificatesExpiring', certificatesExpiring.map((c) => c.id)],
-      holded: ['holdedReview', holdedReview.map((t) => t.tenantId)],
-      device: ['devicesOffline', devicesOffline.map((t) => t.tenantId)],
-      cron: ['crons', overdueCrons.map((c) => c.name)],
-      override: ['expiringOverrides', expiringOverrides.map((o) => `${o.tenantId}-${o.feature}`)],
-      contact: ['newLeads', leadsAll.map((l) => l.id)],
-      lead_followup: ['leadFollowupsDue', leadFollowupsAll.map((f) => f.id)],
-      stale_lead: ['staleLeads', teamStaleLeads.map((l) => l.id)],
-      domain: ['domainsReady', domainsAll.map((d) => d.tenantId)],
-      invoice_data: ['incompleteInvoices', invoicesAll.map((t) => t.tenantId)],
-      rgpd: ['rgpdOverdue', rgpdAll.map((t) => t.tenantId)],
-      nps: ['npsNegative', npsAll.map((n) => n.id)],
-      activation: ['activationStalled', activationAll.map((a) => a.tenantId)],
-      payment_failure: ['paymentFailures', failuresAll.map((f) => f.tenantId)],
-      inactive: ['inactivePaying', inactiveAll.map((t) => t.tenantId)],
-      email_health: ['emailHealth', emailHealthAll.map((h) => h.key)],
-    });
+    const { stale, staleAssignments } = await this.resolvedMarks(
+      { snoozes: snoozeRows, assignments: assignmentRows },
+      failedSections,
+      {
+        addon_charge: ['addonCharges', addonCharges.map((c) => c.tenantAddonId)],
+        renewal: ['manualRenewalsDue', renewalsAll.map((r) => r.tenantId)],
+        stale_addon: ['staleSuspendedAddons', staleSuspendedAddons.map((s) => s.tenantAddonId)],
+        trial: ['atRisk', atRisk.trialExpiring.map((t) => t.id)],
+        past_due: ['atRisk', pastDueAll.map((t) => t.id)],
+        trial_expired: ['trialsExpired', expiredTrialsAll.map((t) => t.tenantId)],
+        webhook: ['failedWebhooks', failedWebhooks.map((w) => w.tenantId)],
+        aeat: ['aeatIssues', aeatIssues.map((t) => t.tenantId)],
+        certificate: ['certificatesExpiring', certificatesExpiring.map((c) => c.id)],
+        holded: ['holdedReview', holdedReview.map((t) => t.tenantId)],
+        device: ['devicesOffline', devicesOffline.map((t) => t.tenantId)],
+        cron: ['crons', overdueCrons.map((c) => c.name)],
+        override: ['expiringOverrides', expiringOverrides.map((o) => `${o.tenantId}-${o.feature}`)],
+        contact: ['newLeads', leadsAll.map((l) => l.id)],
+        lead_followup: ['leadFollowupsDue', leadFollowupsAll.map((f) => f.id)],
+        stale_lead: ['staleLeads', teamStaleLeads.map((l) => l.id)],
+        domain: ['domainsReady', domainsAll.map((d) => d.tenantId)],
+        invoice_data: ['incompleteInvoices', invoicesAll.map((t) => t.tenantId)],
+        rgpd: ['rgpdOverdue', rgpdAll.map((t) => t.tenantId)],
+        nps: ['npsNegative', npsAll.map((n) => n.id)],
+        activation: ['activationStalled', activationAll.map((a) => a.tenantId)],
+        payment_failure: ['paymentFailures', failuresAll.map((f) => f.tenantId)],
+        inactive: ['inactivePaying', inactiveAll.map((t) => t.tenantId)],
+        email_health: ['emailHealth', emailHealthAll.map((h) => h.key)],
+      },
+    );
     const trialsKept = keep(atRisk.trialExpiring, 'trial', (t) => t.id);
     const leadsKept = keep(leadsAll, 'contact', (c) => c.id);
     const lists = {
@@ -614,10 +644,16 @@ export class AdminTodayService {
         ref: s.ref,
         label: s.label,
         until: s.until,
+        reason: s.reason,
         createdByName: s.createdByName,
       }));
     return {
       date: now.toISOString(),
+      assignments: assignmentRows
+        .filter((a) => !staleAssignments.has(a.id))
+        .map(({ kind, ref, superAdminId, name }) => ({ kind, ref, superAdminId, name })),
+      failedJobGroups: groupFailedJobs(failedJobsAll),
+      salesUntouched,
       ...lists,
       followupsDue,
       followupsUpcoming,
@@ -685,21 +721,24 @@ export class AdminTodayService {
   }
 
   /**
-   * Apartados de avisos que ya no existen (se resolvieron): se borran, para que
-   * si vuelve a pasar salga y para no acumularlos en la lista.
+   * Apartados y encargos de avisos que ya no existen (se resolvieron): se
+   * borran, para que si vuelve a pasar salga y para no acumularlos.
    */
-  private async resolvedSnoozes(
-    rows: { id: string; kind: string; ref: string }[],
+  private async resolvedMarks(
+    marks: {
+      snoozes: { id: string; kind: string; ref: string }[];
+      assignments: { id: string; kind: string; ref: string }[];
+    },
     failedSections: string[],
     current: Partial<Record<TodaySnoozeKind, [string, string[]]>>,
-  ): Promise<Set<string>> {
-    const tickets = rows.some((r) => r.kind === 'ticket')
+  ): Promise<{ stale: Set<string>; staleAssignments: Set<string> }> {
+    const tickets = marks.snoozes.some((r) => r.kind === 'ticket')
       ? new Set([
           ...(await this.openTickets(new Date())).map((t) => t.id),
           ...(await this.extras.snoozedTicketIds()),
         ])
       : new Set<string>();
-    const gone = rows.filter((r) => {
+    const resolved = (r: { kind: string; ref: string }): boolean => {
       if (r.kind === 'ticket') {
         return !failedSections.includes('openTickets') && !tickets.has(r.ref);
       }
@@ -708,11 +747,16 @@ export class AdminTodayService {
       const [section, refs] = source;
       // Si la sección no se ha podido cargar, no se sabe: se deja como está.
       return !failedSections.includes(section) && !refs.includes(r.ref);
-    });
-    await this.extras.removeSnoozes(gone.map((r) => r.id)).catch((err: unknown) => {
+    };
+    const snoozes = marks.snoozes.filter(resolved).map((r) => r.id);
+    const assignments = marks.assignments.filter(resolved).map((r) => r.id);
+    await Promise.all([
+      this.extras.removeSnoozes(snoozes),
+      this.extras.removeAssignments(assignments),
+    ]).catch((err: unknown) => {
       this.logger.warn(`«Hoy»: limpiar apartados: ${(err as Error).message}`);
     });
-    return new Set(gone.map((r) => r.id));
+    return { stale: new Set(snoozes), staleAssignments: new Set(assignments) };
   }
 
   /** Cómo está ahora el aviso que se va a apartar (solo los tipos con huella). */

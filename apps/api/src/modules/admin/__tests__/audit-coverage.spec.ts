@@ -373,6 +373,9 @@ const PREVIEWS = [
   'SupportTicketsAdminController.presence',
   'SupportTicketsAdminController.suggest',
   'SupportAgilityController.used',
+  // El resumen de «Hoy» de cada uno: solo le afecta a él.
+  'AdminTodayController.saveSummarySettings',
+  'AdminTodayController.testSummary',
 ];
 
 /** Piden permiso para subir un fichero: lo que se guarda después sí se anota. */

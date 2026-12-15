@@ -14,18 +14,31 @@ import {
 } from 'react';
 import { toast } from 'sonner';
 
+import { useTodayAssignments } from './today-context';
+
 import type { TodaySnoozeKind } from '@storageos/shared';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { useTodaySnooze, useUndoTodaySnooze } from '@/lib/admin/hooks';
+import { Input } from '@/components/ui/input';
+import { useAssignToday, useTodaySnooze, useUndoTodaySnooze } from '@/lib/admin/hooks';
 import { ApiError } from '@/lib/auth/api';
 import { cn } from '@/lib/utils';
 
@@ -92,7 +105,7 @@ export function useSnoozedToast() {
     });
 }
 
-/** Aparta un aviso unos días: vuelve solo si sigue pasando. */
+/** Aparta un aviso unos días (con motivo si se quiere) o se lo encarga a alguien. */
 export function SnoozeMenu({
   kind,
   refId,
@@ -103,37 +116,140 @@ export function SnoozeMenu({
   label: string;
 }) {
   const snooze = useTodaySnooze();
+  const assign = useAssignToday();
   const snoozedToast = useSnoozedToast();
-  function apart(days: number) {
+  const { byKey, people } = useTodayAssignments();
+  const [withReason, setWithReason] = useState(false);
+  const assigned = byKey.get(`${kind}:${refId}`);
+  // Los tickets y los leads tienen su propio «Asignarme».
+  const assignable = kind !== 'ticket' && kind !== 'contact' && people.length > 0;
+
+  function apart(days: number, reason?: string) {
     snooze.mutate(
-      { kind, ref: refId, label, days },
+      { kind, ref: refId, label, days, ...(reason ? { reason } : {}) },
       {
         onSuccess: () => snoozedToast(`Apartado ${days} días.`, { kind, ref: refId }),
         onError: (err) => toast.error(err instanceof ApiError ? err.body.message : 'Error'),
       },
     );
   }
+  function give(superAdminId: string | null) {
+    assign.mutate(
+      { kind, ref: refId, label, superAdminId },
+      {
+        onSuccess: () => toast.success(superAdminId ? 'Encargado.' : 'Sin encargado.'),
+        onError: (err) => toast.error(err instanceof ApiError ? err.body.message : 'Error'),
+      },
+    );
+  }
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-7 shrink-0"
-          aria-label={`Apartar ${label}`}
-          title="Apartar unos días"
-        >
-          <BellOff className="size-3.5 text-muted-foreground" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {[7, 30].map((d) => (
-          <DropdownMenuItem key={d} onSelect={() => apart(d)}>
-            Apartar {d} días
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 shrink-0"
+            aria-label={`Apartar o encargar ${label}`}
+            title="Apartar o encargar"
+          >
+            <BellOff className="size-3.5 text-muted-foreground" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="max-h-80 overflow-y-auto">
+          {[7, 30].map((d) => (
+            <DropdownMenuItem key={d} onSelect={() => apart(d)}>
+              Apartar {d} días
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuItem onSelect={() => setWithReason(true)}>
+            Apartar con motivo…
           </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+          {assignable && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Encargar a</DropdownMenuLabel>
+              {people.map((p) => (
+                <DropdownMenuItem key={p.id} onSelect={() => give(p.id)}>
+                  {p.name}
+                  {assigned?.superAdminId === p.id && ' ✓'}
+                </DropdownMenuItem>
+              ))}
+              {assigned && <DropdownMenuItem onSelect={() => give(null)}>Nadie</DropdownMenuItem>}
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {withReason && (
+        <SnoozeReasonDialog label={label} onClose={() => setWithReason(false)} onApart={apart} />
+      )}
+    </>
+  );
+}
+
+function SnoozeReasonDialog({
+  label,
+  onClose,
+  onApart,
+}: {
+  label: string;
+  onClose: () => void;
+  onApart: (days: number, reason?: string) => void;
+}) {
+  const [reason, setReason] = useState('');
+  const [days, setDays] = useState('7');
+  return (
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Apartar {label}</DialogTitle>
+          <DialogDescription>El motivo lo verá el equipo en «avisos apartados».</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <Input
+            value={reason}
+            maxLength={300}
+            aria-label="Motivo"
+            placeholder="Ej.: me ha dicho que paga el viernes"
+            onChange={(e) => setReason(e.target.value)}
+          />
+          <Input
+            type="number"
+            min={1}
+            max={90}
+            value={days}
+            aria-label="Días"
+            onChange={(e) => setDays(e.target.value)}
+          />
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button
+            disabled={!(Number(days) >= 1 && Number(days) <= 90)}
+            onClick={() => {
+              onApart(Math.round(Number(days)), reason.trim() || undefined);
+              onClose();
+            }}
+          >
+            Apartar
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** «Lo lleva Ana». */
+export function AssigneeBadge({ target }: { target?: SnoozeTarget | undefined }) {
+  const { byKey } = useTodayAssignments();
+  const assigned = target ? byKey.get(`${target.kind}:${target.ref}`) : undefined;
+  if (!assigned) return null;
+  return (
+    <span className="ml-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+      Lo lleva {assigned.name}
+    </span>
   );
 }
 
@@ -222,6 +338,7 @@ export function Row({
         <div className="min-w-0">
           {title}
           <ReappearedBadge reason={notice} />
+          <AssigneeBadge target={snooze} />
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="min-w-0 text-xs text-muted-foreground">{detail}</span>

@@ -127,9 +127,14 @@ describe('Avisos al administrador: arreglos de la revisión (e2e)', () => {
     const tenantId = '00000000-0000-4000-8000-000000000001';
     const down = [{ tenantId, tenantName: 'Lector Intermitente', count: 1 }];
     const show = (devices: typeof down) => {
-      jest
-        .spyOn(today, 'getToday')
-        .mockResolvedValue({ openTickets: [], pastDue: [], devicesOffline: devices } as never);
+      jest.spyOn(today, 'getToday').mockResolvedValue({
+        openTickets: [],
+        pastDue: [],
+        paymentFailures: [],
+        aiDown: [],
+        sepaRemittances: [],
+        devicesOffline: devices,
+      } as never);
       jest.spyOn(ops, 'devicesOffline').mockResolvedValue(devices as never);
     };
     const dayLater = () =>

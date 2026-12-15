@@ -4380,6 +4380,12 @@ Rutas de `/admin` con `AdminGuard`; las de lectura admiten soporte y las que cam
 - `POST /admin/today/snoozes/undo {kind, ref}`. Tipo de aviso nuevo `trial_expired`.
 - `POST /admin/today/failed-jobs/retry|review` admite `{all: true}`.
 
+## «Hoy» del panel admin: mejoras (2026-12-14)
+
+- `GET /admin/today`: `assignments`, `failedJobGroups`, `salesUntouched`; `snoozes[].reason`.
+- `POST /admin/today/snoozes` admite `reason`. `POST /admin/today/assign {kind, ref, label?, superAdminId|null}` (no tickets ni leads).
+- `GET|PUT /admin/today/summary-settings {hour|null, email, push}` y `POST …/test`. `GET /admin/today/trend`.
+
 ## Importar entradas de blog (2026-12-14)
 
 - **Blog de un negocio** (`@RequireFeature('web_premium')`): `GET /imports/blog-posts/template[?format=xlsx]`; `POST /imports/blog-posts/preview` y `POST /imports/blog-posts/commit` (201; `imports:manage` + `settings:manage`). Cuerpo como el resto de importadores (`csv`, `format`, `columnMap`); `onDuplicate` se ignora: las filas repetidas se saltan siempre. Guarda la relación de columnas por negocio.

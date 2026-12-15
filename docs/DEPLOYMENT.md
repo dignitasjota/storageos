@@ -5334,3 +5334,16 @@ Sin migración. Va después de §280.
 - Tareas programadas que fallan (no solo las que no se ejecutan), «hoy/mañana» por días de calendario, confirmaciones en cobrar, suspender, ampliar y recordar.
 
 **Tras desplegar**: nada que configurar.
+
+## 282. «Hoy» del panel admin: mejoras
+
+Migración `20270530100000_today_improvements`. Va después de §281.
+
+- **Pruebas sin pagar** con «Escribir» y «Reabrir la prueba»; prospectos de los comerciales resumidos en una línea.
+- **Apartar con motivo** y **encargar** cualquier aviso a una persona.
+- **Tickets**: responder y resolver, y respuestas guardadas, sin salir de «Hoy».
+- **Avisos inmediatos** también de tickets fuera de plazo, cobros rechazados, IA con fallos y último día de una remesa SEPA.
+- **Pestaña «Por tenant»**, colas agrupadas por motivo y **tendencia** diaria en Actividad (empieza a dibujarse a los dos días).
+- **Resumen diario** personal por correo o campana/móvil, a la hora que elija cada uno (apagado hasta que se active). No hay Telegram personal.
+
+**Tras desplegar**: nada obligatorio. El worker o el API ejecutan `today-tools.hourly` cada hora.

@@ -333,6 +333,11 @@ export const ADMIN_CRON_INFO: Record<string, AdminCronInfo> = {
     'Avisos urgentes de «Hoy»',
     'Avisa al momento de tickets urgentes, impagos nuevos y puertas caídas.',
   ),
+  'today-tools.hourly': cron(
+    'messages',
+    'Resumen y tendencia de «Hoy»',
+    'Anota la tendencia del día y envía los resúmenes personales a su hora.',
+  ),
   'platform-alerts.daily': cron(
     'messages',
     'Aviso diario del panel',

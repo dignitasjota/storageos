@@ -195,6 +195,8 @@ export const SUPER_ADMIN_PUSH_TYPES: Record<string, string> = {
   'team.delicate_action': 'Otra persona del panel ha hecho una acción delicada',
   support_ticket: 'Ticket de soporte nuevo o con respuesta',
   'support_ticket.assigned': 'Te han asignado un ticket de soporte',
+  'today.assigned': 'Te han encargado un aviso de «Hoy»',
+  'today.summary': 'Tu resumen diario de «Hoy»',
   'approval.requested': 'Soporte pide aprobar una acción',
   'platform_contact.received': 'Mensaje desde el formulario de la web',
   'email.spam_complaint': 'Alguien marcó un correo de TrasterOS como spam',

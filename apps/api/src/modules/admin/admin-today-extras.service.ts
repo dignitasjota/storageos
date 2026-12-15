@@ -23,6 +23,8 @@ import type {
   PlatformLeadSource,
   AdminTodayDomainDto,
   AdminTodayExpiredTrialDto,
+  AdminTodayAssignmentDto,
+  AdminTodaySalesUntouchedDto,
   AdminTodayDoneDto,
   AdminTodayInactiveDto,
   AdminTodayPaymentFailureDto,
@@ -51,6 +53,7 @@ export interface TodaySnoozeRecord {
   label: string | null;
   until: string;
   fingerprint: unknown;
+  reason: string | null;
   createdByName: string | null;
 }
 
@@ -74,6 +77,7 @@ export class AdminTodayExtrasService {
       label: r.label,
       until: r.until.toISOString(),
       fingerprint: r.fingerprint,
+      reason: r.reason,
       createdByName: r.createdBy?.fullName ?? null,
     }));
   }
@@ -85,6 +89,7 @@ export class AdminTodayExtrasService {
   ): Promise<void> {
     const data = {
       label: input.label ?? null,
+      reason: input.reason || null,
       until: new Date(Date.now() + input.days * DAY),
       createdById: superAdminId,
       fingerprint: fingerprint ?? Prisma.DbNull,
@@ -162,6 +167,44 @@ export class AdminTodayExtrasService {
         daysLeft: Math.max(0, spainDaysUntil(suspendsAt, now)),
       };
     });
+  }
+
+  // ------------------------------------------------------------- encargos
+
+  async assignments(): Promise<(AdminTodayAssignmentDto & { id: string })[]> {
+    const rows = await this.admin.adminTodayAssignment.findMany({
+      where: { superAdmin: { isActive: true } },
+      include: { superAdmin: { select: { fullName: true } } },
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      ref: r.ref,
+      superAdminId: r.superAdminId,
+      name: r.superAdmin.fullName,
+    }));
+  }
+
+  async removeAssignments(ids: string[]): Promise<void> {
+    if (ids.length > 0) {
+      await this.admin.adminTodayAssignment.deleteMany({ where: { id: { in: ids } } });
+    }
+  }
+
+  /** Prospectos de comerciales sin contactar (en «Hoy», una sola línea). */
+  async salesUntouched(): Promise<AdminTodaySalesUntouchedDto> {
+    const rows = await this.admin.platformLead.groupBy({
+      by: ['salesRepId'],
+      where: {
+        salesRepId: { not: null },
+        status: 'new',
+        discardedAt: null,
+        firstResponseAt: null,
+        salesRep: { isActive: true },
+      },
+      _count: { _all: true },
+    });
+    return { count: rows.reduce((n, r) => n + r._count._all, 0), reps: rows.length };
   }
 
   async unsnooze(id: string): Promise<void> {

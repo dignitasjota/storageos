@@ -935,6 +935,7 @@ export const CreateTodaySnoozeSchema = z.object({
   ref: z.string().trim().min(1).max(200),
   label: z.string().trim().max(200).optional(),
   days: z.number().int().min(1).max(90),
+  reason: z.string().trim().max(300).optional(),
 });
 export type CreateTodaySnoozeInput = z.infer<typeof CreateTodaySnoozeSchema>;
 
@@ -982,6 +983,23 @@ export const TodayFailedJobsSchema = z
     path: ['jobs'],
   });
 export type TodayFailedJobsInput = z.input<typeof TodayFailedJobsSchema>;
+
+/** Encargar un aviso a alguien del equipo (null = a nadie). */
+export const AssignTodaySchema = z.object({
+  kind: TodaySnoozeKindEnum,
+  ref: z.string().trim().min(1).max(200),
+  label: z.string().trim().max(200).optional(),
+  superAdminId: z.string().uuid().nullable(),
+});
+export type AssignTodayInput = z.infer<typeof AssignTodaySchema>;
+
+/** Resumen personal de «Hoy». */
+export const TodaySummarySettingsSchema = z.object({
+  hour: z.number().int().min(0).max(23).nullable(),
+  email: z.boolean(),
+  push: z.boolean(),
+});
+export type TodaySummarySettingsInput = z.infer<typeof TodaySummarySettingsSchema>;
 
 /** Deshacer un aviso recién apartado. */
 export const UndoTodaySnoozeSchema = z.object({
