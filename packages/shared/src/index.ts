@@ -36,6 +36,7 @@ export * from './landing';
 export * from './web';
 export * from './web/calculator';
 export * from './web/embeds';
+export * from './web/schema-format';
 export * from './web/attribution';
 export * from './web/web-analytics';
 export * from './web/ga4';

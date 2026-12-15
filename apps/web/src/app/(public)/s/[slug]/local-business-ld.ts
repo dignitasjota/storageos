@@ -1,4 +1,4 @@
-import { upcomingExceptions } from '@storageos/shared';
+import { phoneForSchema, upcomingExceptions } from '@storageos/shared';
 
 import { type PublicWebLocale } from './i18n/messages';
 import { grossPrice, pricedTypes } from './price-format';
@@ -85,7 +85,7 @@ export function localBusinessFields(
     ...(hours.length > 0 ? { openingHoursSpecification: hours } : {}),
     ...(specialHours.length > 0 ? { specialOpeningHoursSpecification: specialHours } : {}),
     ...(areas.length > 0 ? { areaServed: areas.map((name) => ({ '@type': 'City', name })) } : {}),
-    ...(f.contactPhone ? { telephone: f.contactPhone } : {}),
+    ...(phoneForSchema(f.contactPhone) ? { telephone: phoneForSchema(f.contactPhone) } : {}),
     ...(f.contactEmail ? { email: f.contactEmail } : {}),
   };
 }

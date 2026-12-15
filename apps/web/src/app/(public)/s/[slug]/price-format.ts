@@ -1,3 +1,5 @@
+import { priceRangeForSchema } from '@storageos/shared';
+
 import { intlLocaleFor, type PublicWebLocale } from './i18n/messages';
 
 /**
@@ -63,7 +65,7 @@ export function formatPrice(n: number, locale: PublicWebLocale): string {
  */
 export function priceRangeString(
   unitTypes: { priceMonthly: number; taxRate?: number; available?: number }[],
-  locale: PublicWebLocale,
+  _locale: PublicWebLocale,
   /** Solo los que quedan (los que enseñan su precio en la página). */
   opts: { onlyAvailable?: boolean } = {},
 ): string | null {
@@ -72,7 +74,6 @@ export function priceRangeString(
   const prices = priced.map(grossPrice);
   const min = Math.min(...prices);
   const max = Math.max(...prices);
-  return min === max
-    ? formatPrice(min, locale)
-    : `${formatPrice(min, locale)}–${formatPrice(max, locale)}`;
+  // schema.org pide números con punto decimal: el idioma no cambia el valor.
+  return priceRangeForSchema(min, max);
 }
