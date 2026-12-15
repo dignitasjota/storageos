@@ -36,6 +36,7 @@ import {
   parseWebSections,
   rentTax,
   resolvePlanFeatures,
+  roundAreaM2,
   waMeNumber,
 } from '@storageos/shared';
 
@@ -401,42 +402,62 @@ export class LandingService {
         },
       }),
       this.admin.unit.groupBy({
-        by: ['facilityId', 'unitTypeId'],
+        by: ['facilityId', 'unitTypeId', 'areaM2'],
         where: { tenantId: tenant.id, status: 'available' },
         _count: { _all: true },
-        _avg: { areaM2: true },
         _min: { basePriceMonthly: true },
       }),
       // Todos los trasteros (cualquier estado): qué tamaños tiene cada local.
       this.admin.unit.groupBy({
-        by: ['facilityId', 'unitTypeId'],
+        by: ['facilityId', 'unitTypeId', 'areaM2'],
         where: { tenantId: tenant.id },
-        _avg: { areaM2: true },
         _min: { basePriceMonthly: true },
       }),
     ]);
 
-    const round1 = (v: unknown) => (v != null ? Math.round(Number(v) * 10) / 10 : null);
-    const availByFacilityType = new Map<string, number>();
-    const areaByFacilityType = new Map<string, number | null>();
-    const minPriceByFacilityType = new Map<string, number>();
+    // Un tipo puede tener trasteros de distintos m²: cada m² es un tamaño propio
+    // (lo que se ve es lo que se asigna al reservar).
+    const sizeKeyOf = (facilityId: string, unitTypeId: string, area: number | null) =>
+      `${facilityId}:${unitTypeId}:${area ?? ''}`;
+    const sizesByFacilityType = new Map<
+      string,
+      Map<string, { areaM2: number | null; available: number; price: number | null }>
+    >();
+    const addSize = (
+      facilityId: string,
+      unitTypeId: string,
+      areaRaw: unknown,
+      available: number,
+      minPrice: unknown,
+    ) => {
+      const area = roundAreaM2(areaRaw);
+      const typeKey = `${facilityId}:${unitTypeId}`;
+      const sizes =
+        sizesByFacilityType.get(typeKey) ??
+        new Map<string, { areaM2: number | null; available: number; price: number | null }>();
+      sizesByFacilityType.set(typeKey, sizes);
+      const key = sizeKeyOf(facilityId, unitTypeId, area);
+      const cur = sizes.get(key) ?? { areaM2: area, available: 0, price: null };
+      cur.available += available;
+      if (minPrice != null) {
+        const p = Number(minPrice);
+        cur.price = cur.price == null ? p : Math.min(cur.price, p);
+      }
+      sizes.set(key, cur);
+    };
+    // Los agotados salen de todos sus trasteros (con 0 disponibles) y los
+    // disponibles pisan el precio con el del más barato que se puede reservar.
+    const availableKeys = new Set<string>();
     for (const g of grouped) {
-      const key = `${g.facilityId}:${g.unitTypeId}`;
-      availByFacilityType.set(key, g._count._all);
-      areaByFacilityType.set(key, round1(g._avg.areaM2));
-      if (g._min.basePriceMonthly != null) {
-        minPriceByFacilityType.set(key, Number(g._min.basePriceMonthly));
-      }
+      availableKeys.add(sizeKeyOf(g.facilityId, g.unitTypeId, roundAreaM2(g.areaM2)));
     }
-    // Tamaños agotados: el m² y el precio salen de todos sus trasteros.
-    const existingFacilityType = new Set<string>();
     for (const g of allGrouped) {
-      const key = `${g.facilityId}:${g.unitTypeId}`;
-      existingFacilityType.add(key);
-      if (!areaByFacilityType.get(key)) areaByFacilityType.set(key, round1(g._avg.areaM2));
-      if (!minPriceByFacilityType.has(key) && g._min.basePriceMonthly != null) {
-        minPriceByFacilityType.set(key, Number(g._min.basePriceMonthly));
-      }
+      const key = sizeKeyOf(g.facilityId, g.unitTypeId, roundAreaM2(g.areaM2));
+      if (!availableKeys.has(key))
+        addSize(g.facilityId, g.unitTypeId, g.areaM2, 0, g._min.basePriceMonthly);
+    }
+    for (const g of grouped) {
+      addSize(g.facilityId, g.unitTypeId, g.areaM2, g._count._all, g._min.basePriceMonthly);
     }
 
     // Web Premium: solo si el tenant tiene la feature se aplica la plantilla y los
@@ -559,19 +580,20 @@ export class LandingService {
         // llenos salen con available:0 ("Agotado", con lista de espera).
         // Precio = el del trastero más barato disponible de ese tamaño (es el
         // que se asigna al reservar); agotado, el más barato que tenga.
-        unitTypes: unitTypes
-          .filter((t) => existingFacilityType.has(`${f.id}:${t.id}`))
-          .map((t) => ({
-            id: t.id,
-            name: t.name,
-            available: availByFacilityType.get(`${f.id}:${t.id}`) ?? 0,
-            priceMonthly:
-              minPriceByFacilityType.get(`${f.id}:${t.id}`) ?? Number(t.defaultPriceMonthly),
-            taxRate: rentTax(t.propertyKind).taxRate,
-            areaM2: areaByFacilityType.get(`${f.id}:${t.id}`) ?? null,
-            // La fianza que pide la reserva online (`/precios` la enseña).
-            depositAmount: Number(t.defaultDepositAmount),
-          })),
+        unitTypes: unitTypes.flatMap((t) =>
+          [...(sizesByFacilityType.get(`${f.id}:${t.id}`)?.values() ?? [])]
+            .sort((x, y) => (x.areaM2 ?? 0) - (y.areaM2 ?? 0))
+            .map((size) => ({
+              id: t.id,
+              name: t.name,
+              available: size.available,
+              priceMonthly: size.price ?? Number(t.defaultPriceMonthly),
+              taxRate: rentTax(t.propertyKind).taxRate,
+              areaM2: size.areaM2,
+              // La fianza que pide la reserva online (`/precios` la enseña).
+              depositAmount: Number(t.defaultDepositAmount),
+            })),
+        ),
       })),
       // Las mismas que dicen sus condiciones generales (`/precios`).
       rentalConditions: {

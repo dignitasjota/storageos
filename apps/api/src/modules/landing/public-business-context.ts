@@ -64,7 +64,7 @@ export function publicBusinessContextLines(args: {
       for (const [ti, t] of f.unitTypes.entries()) {
         const price = (t.priceMonthly * (1 + t.taxRate / 100)).toFixed(2).replace('.', ',');
         lines.push(
-          `  · ${code(`L${fi + 1}-T${ti + 1}`)}${t.name}${t.areaM2 ? ` (unos ${t.areaM2} m²)` : ''}: ${price} €/mes · ${
+          `  · ${code(`L${fi + 1}-T${ti + 1}`)}${t.name}${t.areaM2 ? ` (${t.areaM2} m²)` : ''}: ${price} €/mes · ${
             t.available > 0
               ? `${t.available} libres`
               : 'agotado (se puede apuntar a la lista de espera en la web)'
@@ -101,13 +101,15 @@ export function publicBusinessContextLines(args: {
 
 /**
  * Códigos de los tamaños en el contexto del asistente: `L<n>-T<m>` (local n,
- * tipo m, en el orden de la web). Así el modelo no maneja ids.
+ * tamaño m —un tipo con trasteros de distintos m² sale una vez por m²—, en el orden de la web). Así el modelo no maneja ids.
  */
 export interface BookingCodeTarget {
   facilityId: string;
   facilityName: string;
   unitTypeId: string;
   unitTypeName: string;
+  /** m² del tamaño (un tipo puede tener trasteros de distintos m²), o null. */
+  areaM2: number | null;
   /** Trasteros libres de ese tamaño en ese local. */
   available: number;
 }
@@ -121,6 +123,7 @@ export function bookingCodes(landing: PublicLandingDto): Map<string, BookingCode
         facilityName: f.name,
         unitTypeId: t.id,
         unitTypeName: t.name,
+        areaM2: t.areaM2,
         available: t.available,
       });
     });

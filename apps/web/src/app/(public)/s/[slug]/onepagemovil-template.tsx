@@ -1,6 +1,6 @@
 'use client';
 
-import { tenantSizeParams } from '@storageos/shared';
+import { tenantSizeParams, unitSizeKey } from '@storageos/shared';
 import {
   CalendarCheck,
   Cctv,
@@ -155,7 +155,7 @@ export function OnePageMovilTemplate({
   const units: UnitCard[] = data.facilities
     .flatMap((f) =>
       f.unitTypes.map((u) => ({
-        key: `${f.id}:${u.id}`,
+        key: `${f.id}:${unitSizeKey(u)}`,
         facilityId: f.id,
         facilityName: f.name,
         city: f.city,
@@ -829,6 +829,7 @@ function UnitCardView({
   const href = buildBookHrefFor(site, locale, {
     facilityId: unit.facilityId,
     unitTypeId: unit.unitTypeId,
+    areaM2: unit.areaM2,
     ...(soldOut ? { waitlist: true } : {}),
   });
   return (

@@ -7,6 +7,7 @@ import {
   type PromoCtaAction,
   type PromoSectionKey,
   type PublicPromoPageDto,
+  unitSizeKey,
 } from '@storageos/shared';
 import { Check, Clock, MapPin, Warehouse } from 'lucide-react';
 import Image from 'next/image';
@@ -152,10 +153,11 @@ export function PromoBody({ data, locale }: { data: PublicPromoPageDto; locale: 
   const coupon = promo.coupon;
   const months = coupon ? monthsFor(coupon.minMonths) : undefined;
   const utm = useTracking(site.tenantSlug, promo.slug, promo.id, promo.preview);
-  const bookParams = (facilityId?: string, unitTypeId?: string) => ({
+  const bookParams = (facilityId?: string, unitTypeId?: string, areaM2?: number | null) => ({
     utm,
     ...(facilityId ? { facilityId } : {}),
     ...(unitTypeId ? { unitTypeId } : {}),
+    ...(unitTypeId && areaM2 ? { areaM2 } : {}),
     ...(coupon ? { coupon: coupon.code } : {}),
     ...(months ? { months } : {}),
   });
@@ -304,13 +306,13 @@ export function PromoBody({ data, locale }: { data: PublicPromoPageDto; locale: 
                   {f.unitTypes.map((ut) => {
                     const soldOut = ut.available === 0;
                     const href = bookHrefFor(site, locale, {
-                      ...bookParams(f.id, ut.id),
+                      ...bookParams(f.id, ut.id, ut.areaM2),
                       ...(soldOut ? { waitlist: true } : {}),
                     });
                     const text = c.sizes.descriptions[ut.id];
                     return (
                       <div
-                        key={ut.id}
+                        key={unitSizeKey(ut)}
                         className={`flex flex-col border p-5 ${theme.radius} ${surface}`}
                       >
                         <p className={`text-lg font-bold ${upper}`}>{ut.name}</p>

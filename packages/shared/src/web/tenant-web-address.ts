@@ -82,6 +82,8 @@ export type TenantWebPage =
       /** Slug público del local (`/reservar/<local>` en el dominio propio). */
       facilitySlug?: string | null | undefined;
       unitTypeId?: string | undefined;
+      /** m² del tamaño elegido (un tipo puede tener trasteros de distintos m²). */
+      areaM2?: number | undefined;
       /** Tamaño agotado: abre la lista de espera de la reserva. */
       waitlist?: boolean | undefined;
       coupon?: string | undefined;
@@ -228,6 +230,9 @@ function bookAddress(
     if (page.facilityId) params.push(['facilityId', page.facilityId]);
   }
   if (page.facilityId && page.unitTypeId) params.push(['unitTypeId', page.unitTypeId]);
+  if (page.facilityId && page.unitTypeId && page.areaM2) {
+    params.push(['areaM2', String(page.areaM2)]);
+  }
   if (page.facilityId && page.waitlist) {
     params.push(['waitlist', '1']);
     return { path: `${base}${query(params)}`, hash: '#waitlist' };

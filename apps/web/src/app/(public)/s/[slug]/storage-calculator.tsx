@@ -122,7 +122,7 @@ export function StorageCalculator({
   const nf = (n: number) =>
     n.toLocaleString(intlLocaleFor(locale), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
-  // Tipos disponibles con área, deduplicados por nombre (el menor precio/área).
+  // Tamaños con área, deduplicados por nombre y m² (el más barato con plazas).
   // `unitTypeId`/`facilityId` viajan con la recomendación para preseleccionar
   // la elección en el formulario de reserva (evita que el visitante la repita).
   const unitTypes = useMemo(() => {
@@ -139,18 +139,29 @@ export function StorageCalculator({
     >();
     for (const f of data.facilities) {
       for (const ut of f.unitTypes) {
-        const prev = map.get(ut.name);
-        if (!prev || (ut.areaM2 ?? Infinity) < (prev.areaM2 ?? Infinity)) {
-          map.set(ut.name, {
+        // Cada m² de un tipo es un tamaño propio (lo que se ve es lo que se reserva).
+        const key = `${ut.name}@${ut.areaM2 ?? ''}`;
+        const prev = map.get(key);
+        if (!prev) {
+          map.set(key, {
             name: ut.name,
             areaM2: ut.areaM2,
             priceMonthly: ut.priceMonthly,
-            available: (prev?.available ?? 0) + ut.available,
+            available: ut.available,
             unitTypeId: ut.id,
             facilityId: f.id,
           });
         } else {
           prev.available += ut.available;
+          // En varios locales, la reserva va al más barato con disponibilidad.
+          if (
+            ut.available > 0 &&
+            (prev.available === ut.available || ut.priceMonthly < prev.priceMonthly)
+          ) {
+            prev.priceMonthly = ut.priceMonthly;
+            prev.unitTypeId = ut.id;
+            prev.facilityId = f.id;
+          }
         }
       }
     }
@@ -281,6 +292,7 @@ export function StorageCalculator({
             href={bookHrefFor(data, locale, {
               facilityId: recommendation.facilityId,
               unitTypeId: recommendation.unitTypeId,
+              areaM2: recommendation.areaM2,
             })}
             onClick={() =>
               trackEvent('cta_reservar_click', {

@@ -1,6 +1,6 @@
 'use client';
 
-import { isOpenNow, mapEmbedUrl, WEEKDAYS, tenantSizeParams } from '@storageos/shared';
+import { isOpenNow, mapEmbedUrl, WEEKDAYS, tenantSizeParams, unitSizeKey } from '@storageos/shared';
 import {
   ArrowRight,
   Bell,
@@ -538,7 +538,7 @@ export function CabeTemplate({
                         .sort((a, b) => (a.areaM2 ?? a.priceMonthly) - (b.areaM2 ?? b.priceMonthly))
                         .map((u) => (
                           <UnitTypeCard
-                            key={u.id}
+                            key={unitSizeKey(u)}
                             unit={u}
                             facilityId={f.id}
                             brand={brand}
@@ -1144,6 +1144,7 @@ function UnitTypeCard({
   const href = buildBookHrefFor(site, locale, {
     facilityId,
     unitTypeId: unit.id,
+    areaM2: unit.areaM2,
     ...(soldOut ? { waitlist: true } : {}),
   });
   const m2 = unit.areaM2 != null ? String(unit.areaM2).replace('.', ',') : null;

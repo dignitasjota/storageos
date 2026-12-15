@@ -1,6 +1,8 @@
 'use client';
 
 import {
+  parseUnitSizeKey,
+  unitSizeKey,
   type BookingAvailabilityDto,
   type PublicWebChatBookingInput,
   type PublicWebChatResultDto,
@@ -65,6 +67,7 @@ export function WebChatBookingForm({
   const [data, setData] = useState<BookingAvailabilityDto | null>(null);
   const [failed, setFailed] = useState(false);
   const [facilityId, setFacilityId] = useState('');
+  // Clave del tamaño elegido (tipo + m²): `parseUnitSizeKey` la separa al enviar.
   const [unitTypeId, setUnitTypeId] = useState('');
   const [startDate, setStartDate] = useState(todayInSpain());
   const [form, setForm] = useState({
@@ -114,7 +117,10 @@ export function WebChatBookingForm({
       visitorId: visitorId(),
       locale,
       facilityId,
-      unitTypeId,
+      unitTypeId: parseUnitSizeKey(unitTypeId).unitTypeId,
+      ...(parseUnitSizeKey(unitTypeId).areaM2
+        ? { areaM2: parseUnitSizeKey(unitTypeId).areaM2! }
+        : {}),
       startDate,
       customer: {
         firstName: form.firstName.trim(),
@@ -201,8 +207,9 @@ export function WebChatBookingForm({
         >
           <option value="" />
           {(facility?.unitTypes ?? []).map((u) => (
-            <option key={u.id} value={u.id} disabled={u.available === 0}>
+            <option key={unitSizeKey(u)} value={unitSizeKey(u)} disabled={u.available === 0}>
               {u.name}
+              {u.areaM2 ? ` · ${u.areaM2} m²` : ''}
               {u.available === 0 ? ` (${t('soldOut')})` : ''}
             </option>
           ))}

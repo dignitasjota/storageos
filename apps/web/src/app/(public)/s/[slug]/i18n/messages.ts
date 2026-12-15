@@ -102,6 +102,8 @@ export function bookHref(
     facilityId?: string;
     facilitySlug?: string | null;
     unitTypeId?: string;
+    /** m² del tamaño elegido (un tipo puede tener trasteros de distintos m²). */
+    areaM2?: number | null;
     waitlist?: boolean;
     /** Cupón ya aplicado y meses del primer pago (landings de promoción). */
     coupon?: string;
@@ -111,7 +113,13 @@ export function bookHref(
   },
   customDomain?: string | null,
 ): string {
-  return webUrl(tenantSlug, customDomain, { kind: 'book', ...params }, locale).href;
+  const { areaM2, ...rest } = params ?? {};
+  return webUrl(
+    tenantSlug,
+    customDomain,
+    { kind: 'book', ...rest, ...(areaM2 ? { areaM2 } : {}) },
+    locale,
+  ).href;
 }
 
 /** Lo mínimo de la web del tenant que necesita `bookHrefFor`. */
@@ -131,6 +139,7 @@ export function bookHrefFor(
   params?: {
     facilityId?: string;
     unitTypeId?: string;
+    areaM2?: number | null;
     waitlist?: boolean;
     coupon?: string;
     months?: number;
