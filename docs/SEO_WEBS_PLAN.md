@@ -661,3 +661,22 @@ Una página «trasteros en Valencia» sin local allí debe ser una guía o landi
 | 4. Pago medido en el servidor (Measurement Protocol) | hecho; falta poner las claves en GA4 y en los paneles (§240)                                                                                         |
 | 5. Nota de valoraciones visible                      | hecho (sigue el interruptor de la sección de opiniones)                                                                                              |
 | 6. SEO Avanzado conectado con las webs               | hecho; falta apuntar la carga inicial en los proyectos de trasteros.pro y GUÁRDALO (§240)                                                            |
+
+## Auditorías del 2026-12-15 (guardalobox.es y trasteros.pro)
+
+Auditoría técnica de solo lectura de las dos webs. Código en #1120, #1121 y #1122 (`docs/DEPLOYMENT.md §283`–`§285`). Las canibalizaciones se confirmaron por estructura (SISTRIX sin clave válida y PageSpeed sin cuota): hay que comprobarlas en Search Console.
+
+**Hecho en código**: teléfono internacional y `priceRange` con punto decimal en los datos estructurados; texto alternativo en las portadas de los artículos; perfiles de Internet (`sameAs`) en «SEO de la web»; avisos en «Conviene revisar» (local sin coordenadas, sin horario o con apertura vencida, preguntas en inglés, páginas de zona casi iguales); `Organization` de trasteros.pro con razón social, NIF y dirección.
+
+**Descartado a propósito**: caché de las páginas (la cabecera de la petición las vuelve dinámicas; exigiría rehacer cómo se reparten las webs de negocios), `noindex` en las páginas legales (conviene que se indexen), versión inglesa de zonas y blog (el texto lo escribe el negocio en español).
+
+**Pendiente, de guardalobox.es (lo hace el dueño en el panel)**
+- Guardar las coordenadas del local y unificar precio «desde», horario y estado (hoy se dice «abierto» junto a «próxima apertura»).
+- Quitar la pregunta en inglés de la FAQ y corregir «1 a 10 m²» (el mayor es de 7 m²).
+- Reescribir con información propia las cuatro páginas «cerca de» o dejarlas sin indexar, y repartir las intenciones entre portada, ficha del local, precios y artículos.
+- Pedir en Search Console qué URL sale para «trasteros Mislata», «precio trasteros Mislata» y «trastero cerca de Valencia». El `www` ya redirige bien a `https://guardalobox.es` conservando la ruta.
+
+**Pendiente, de trasteros.pro**
+- Ampliar el blog (los dos artículos de fianzas por comunidad están publicados; falta el resto de la serie y la revisión jurídica de lo publicado), diferenciar los títulos de las tres páginas que se solapan y publicar el primer caso de éxito.
+- Rellenar las redes del pie para que salgan en `sameAs`, y crear la ficha de Google de la empresa.
+- Renovar la clave de SISTRIX para medir demanda y posiciones.
