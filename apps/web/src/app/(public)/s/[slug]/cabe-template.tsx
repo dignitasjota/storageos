@@ -724,7 +724,7 @@ export function CabeTemplate({
                           {p.coverImageUrl ? (
                             <Image
                               src={p.coverImageUrl}
-                              alt=""
+                              alt={p.coverImageAlt || p.title}
                               fill
                               loading="lazy"
                               sizes="(min-width: 768px) 33vw, 100vw"

@@ -5347,3 +5347,7 @@ Migración `20270530100000_today_improvements`. Va después de §281.
 - **Resumen diario** personal por correo o campana/móvil, a la hora que elija cada uno (apagado hasta que se active). No hay Telegram personal.
 
 **Tras desplegar**: nada obligatorio. El worker o el API ejecutan `today-tools.hourly` cada hora.
+
+## 283. SEO de las webs de los negocios: datos estructurados
+
+Sin migración ni variables nuevas. En el JSON-LD de las webs de los negocios: el teléfono va en formato internacional (`+34…`), `priceRange` con punto decimal (`€36.30-€102.85`) y las portadas de los artículos que salen en la portada llevan texto alternativo (el propio de la portada o el título). **Tras desplegar**: nada. Lo que sigue pendiente es de datos de cada negocio, no de código: guardar las coordenadas del local (sin ellas no sale `geo`), unificar precio, horario y estado del local en todas las páginas, y redirigir el `www` del dominio en Nginx Proxy Manager.

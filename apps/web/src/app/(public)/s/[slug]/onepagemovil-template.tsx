@@ -517,7 +517,7 @@ export function OnePageMovilTemplate({
                           {p.coverImageUrl ? (
                             <Image
                               src={p.coverImageUrl}
-                              alt=""
+                              alt={p.coverImageAlt || p.title}
                               fill
                               loading="lazy"
                               sizes="(min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"
