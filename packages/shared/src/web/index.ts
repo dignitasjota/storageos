@@ -138,8 +138,28 @@ export const WebSeoSchema = z.object({
   pricesDescription: optionalWebText(200),
   contactTitle: optionalWebText(70),
   contactDescription: optionalWebText(200),
+  /** Perfiles del negocio en Internet (Google, redes…): una dirección https por línea. */
+  profileUrls: optionalWebText(1200),
 });
 export type WebSeo = z.infer<typeof WebSeoSchema>;
+
+/** Cuántos perfiles se admiten (más no aportan y alargan el JSON-LD). */
+export const WEB_PROFILE_URLS_MAX = 8;
+
+/**
+ * Las direcciones https de un texto (una por línea, o separadas por espacios o
+ * comas), sin repetir ni datos de acceso. Lo que no es https se descarta.
+ */
+export function webProfileUrls(raw: string | null | undefined): string[] {
+  const out: string[] = [];
+  for (const part of (raw ?? '').split(/[\s,]+/)) {
+    const value = part.trim();
+    if (!/^https:\/\/[^\s/@]+(\/\S*)?$/i.test(value)) continue;
+    if (!out.includes(value)) out.push(value);
+    if (out.length >= WEB_PROFILE_URLS_MAX) break;
+  }
+  return out;
+}
 
 /** Parseo defensivo del jsonb `web_seo`; los campos vacíos se quitan. */
 export function parseWebSeo(raw: unknown): WebSeo {
@@ -148,6 +168,12 @@ export function parseWebSeo(raw: unknown): WebSeo {
   const out: WebSeo = {};
   for (const [k, v] of Object.entries(parsed.data)) {
     if (typeof v === 'string' && v.trim()) out[k as keyof WebSeo] = v.trim();
+  }
+  // Solo direcciones https válidas, una por línea.
+  if (out.profileUrls) {
+    const urls = webProfileUrls(out.profileUrls);
+    if (urls.length > 0) out.profileUrls = urls.join('\n');
+    else delete out.profileUrls;
   }
   return out;
 }

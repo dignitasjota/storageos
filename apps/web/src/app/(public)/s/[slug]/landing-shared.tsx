@@ -2,11 +2,12 @@ import {
   aggregateRatingLd,
   englishHomeTitle,
   faqInLanguage,
-  type LandingSection,
-  type PublicLandingDto,
   fillLandingTexts,
   tenantWebLanguages,
+  type LandingSection,
+  type PublicLandingDto,
   type TenantWebPage,
+  webProfileUrls,
 } from '@storageos/shared';
 import { notFound, redirect } from 'next/navigation';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
@@ -180,6 +181,10 @@ export function buildLandingJsonLd(
     name: data.tenantName,
     url: base,
     ...(data.logoUrl ? { logo: data.logoUrl } : {}),
+    // Sus perfiles (Google, redes): ayudan a Google a reconocer el negocio.
+    ...(webProfileUrls(data.webSeo?.profileUrls).length > 0
+      ? { sameAs: webProfileUrls(data.webSeo?.profileUrls) }
+      : {}),
     // La nota media se ve en la portada de todas las plantillas (`RatingSummary`).
     ...aggregateRatingLd(data.aggregateRating),
     ...(rated.length > 0
