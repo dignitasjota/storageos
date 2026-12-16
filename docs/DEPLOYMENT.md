@@ -5411,6 +5411,8 @@ Va después de §289. Migración `20270606100000_tenant_web_analytics` (seis col
 
 Nada cambia hasta que un negocio escribe su contenedor. El ID de medición y la clave de Measurement Protocol pasan de Marca y SEO a **Configuración → Integraciones → Analítica y publicidad**, con sus valores.
 
+El soporte, entrando en una cuenta con cambios, no puede poner un contenedor (ejecuta código en la web del negocio); quitarlo y los demás ajustes, sí.
+
 La CSP de la web admite además el modo de vista previa de GTM (`tagmanager.google.com`, fuentes de Google).
 
 Pasos para conectar un contenedor: `docs/ANALITICA.md` → «Instalar el contenedor».

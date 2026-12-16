@@ -20,6 +20,9 @@
  *   - `payout`: cambia a dónde va el dinero (cuentas y pasarelas de cobro).
  *     No en cuentas reales.
  *   - `payoutIban`: como `payout` solo si la petición trae un IBAN.
+ *   - `tagManager`: no pone un contenedor de Google Tag Manager, que ejecuta
+ *     código en la web del negocio también después de la sesión. Quitarlo y el
+ *     resto de la pantalla, sí. No en cuentas reales.
  *   - `certificate`: sube, cambia o revoca un certificado de la AEAT. No en
  *     cuentas reales.
  *   - `dataExport`: descarga todos los datos. No en cuentas reales.
@@ -42,6 +45,7 @@ export type SupportRouteRule =
   | 'signature'
   | 'payout'
   | 'payoutIban'
+  | 'tagManager'
   | 'certificate'
   | 'dataExport'
   | 'erase';
@@ -940,6 +944,7 @@ export const SUPPORT_WRITE_ROUTES: Record<
       'updateWeb',
     ],
     payoutIban: ['updateBilling'],
+    tagManager: ['updateWebAnalytics'],
   },
   TwoFactorController: {
     account: ['disable', 'regenerate', 'setup', 'verify'],
