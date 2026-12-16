@@ -85,7 +85,9 @@ describe('Portal — seguro self-service (e2e)', () => {
       .set(pAuth)
       .send({ planId: null });
     const without = unset.body.find((c: { id: string }) => c.id === contractId);
-    expect(without.insurancePlanId).toBeNull();
+    // Ya empezado, sigue cubierto hasta fin de mes (o lo ya facturado).
+    expect(without.insurancePlanId).toBe(planId);
+    expect(without.insuranceEndsOn).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
   it('no puede tocar el seguro de un contrato ajeno', async () => {

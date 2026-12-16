@@ -100,10 +100,23 @@ export async function closeInsurancePeriods(
   contractId: string,
   lastDay: Date,
 ): Promise<void> {
+  // También los que ya tenían fin más allá (seguro dado de baja a fin de mes).
   const open = await tx.contractInsurancePeriod.findMany({
-    where: { contractId, endsOn: null },
+    where: { contractId, OR: [{ endsOn: null }, { endsOn: { gt: lastDay } }] },
   });
   for (const p of open) await closePeriod(tx, p, lastDay, false);
+}
+
+/** Deshace una baja del seguro que aún no se ha cumplido: el periodo sigue abierto. */
+export async function reopenInsurancePeriod(
+  tx: Prisma.TransactionClient,
+  contractId: string,
+  endsOn: Date,
+): Promise<void> {
+  await tx.contractInsurancePeriod.updateMany({
+    where: { contractId, endsOn },
+    data: { endsOn: null },
+  });
 }
 
 async function closePeriod(

@@ -71,6 +71,7 @@ export class PortalAccountService {
           endDate: true,
           billingStartsOn: true,
           freeMonthsRemaining: true,
+          insuranceEndsOn: true,
           prepayDiscountPct: true,
           preOpening: true,
           preOpeningStartedAt: true,
@@ -140,7 +141,7 @@ export class PortalAccountService {
     const today = todayInTimezone('Europe/Madrid', now);
     const charges = contracts
       .map((c, i) => ({ c, line: lines[i]! }))
-      .filter(({ c }) => c.status === 'active' && !isPendingPreOpening(c))
+      .filter(({ c }) => !isPendingPreOpening(c))
       .map(({ c, line }) =>
         nextContractCharge(
           { ...c, coveredUntil: c.invoices[0]?.periodEnd ?? null },

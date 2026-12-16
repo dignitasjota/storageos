@@ -12,6 +12,7 @@ import type { PortalRetentionOfferDto, PortalSessionDto } from '@storageos/share
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { ApiError } from '@/lib/auth/api';
 import { portalApiFetch } from '@/lib/portal/portal-fetch';
 
 /**
@@ -58,8 +59,9 @@ export function RetentionOfferCard({
       toast.success(action === 'accept' ? t('acceptSuccess') : t('declineSuccess'));
       load();
       if (action === 'accept') onChanged?.();
-    } catch {
-      toast.error(t('respondError'));
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : t('respondError'));
+      load();
     } finally {
       setBusy(false);
     }
@@ -95,7 +97,7 @@ export function RetentionOfferCard({
               <strong className="text-foreground">
                 {t('perMonth', { price: money(o.discountedPriceMonthly) })}
               </strong>
-              .
+              . {t('vatIncluded')}
             </p>
             {o.message && <p className="text-sm italic text-muted-foreground">«{o.message}»</p>}
             <div className="flex gap-2">

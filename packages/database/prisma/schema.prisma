@@ -2252,6 +2252,8 @@ model Contract {
   discountAmount         Decimal               @default(0) @map("discount_amount") @db.Decimal(10, 2)
   discountReason         String?               @map("discount_reason")
   discountExpiresAt      DateTime?             @map("discount_expires_at") @db.Timestamptz(6)
+  /// Descuento anterior a una oferta de retención (`{amount, reason, expiresAt}`).
+  discountBeforeRetention Json?              @map("discount_before_retention") @db.JsonB
   /// Promoción aplicada al alta (si la hubo) + meses gratis pendientes de
   /// consumir (promociones `free_months`); la facturación recurrente emite las
   /// primeras N facturas con el alquiler a 0 y decrementa el contador.
@@ -2338,6 +2340,8 @@ model Contract {
   /// Seguro/protección opcional: plan asignado + prima mensual congelada al asignar.
   insurancePlanId        String?               @map("insurance_plan_id") @db.Uuid
   insurancePrice         Decimal?              @map("insurance_price") @db.Decimal(10, 2)
+  /// Seguro dado de baja por el inquilino: último día cubierto.
+  insuranceEndsOn        DateTime?             @map("insurance_ends_on") @db.Date
   notes                  String?
   /// Condiciones propias de este contrato (texto libre que va en lo que se firma).
   specificConditions     String?               @map("specific_conditions")

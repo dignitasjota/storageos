@@ -6,6 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ModuleRef } from '@nestjs/core';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 
@@ -37,6 +38,7 @@ import { PaymentMethodsService } from './payment-methods.service';
 import { REDSYS_UNCERTAIN_REASONS, RedsysChargeService } from './redsys/redsys-charge.service';
 import { applicationFeeCents } from './stripe-connect/stripe-connect.service';
 
+import type { Env } from '../../config/env.schema';
 import type { RequestMeta } from '../auth/auth.service';
 import type { Payment, PaymentStatus, Prisma } from '@storageos/database';
 import type {
@@ -44,6 +46,7 @@ import type {
   ChargeInvoiceInput,
   PaymentDto,
   PaymentStatusValue,
+  PortalChargeResultDto,
 } from '@storageos/shared';
 
 @Injectable()
@@ -61,6 +64,7 @@ export class PaymentsService {
     // `InvoicesService` se resuelve en tiempo de ejecución: Billing importa
     // Payments, así que importarlo aquí crearía un ciclo de módulos.
     private readonly moduleRef: ModuleRef,
+    private readonly config: ConfigService<Env, true>,
   ) {}
 
   /**
@@ -174,8 +178,13 @@ export class PaymentsService {
      * al inquilino por email. En el portal o desde el panel ya ve el resultado.
      */
     notifyCustomerOnFailure?: boolean;
+    /**
+     * El pagador está delante (área de clientes): si el banco pide confirmar el
+     * pago, se le deja hacerlo en vez de darlo por fallido.
+     */
+    allowAuthentication?: boolean;
     meta: RequestMeta;
-  }): Promise<PaymentDto> {
+  }): Promise<PaymentDto & { authentication?: PortalChargeResultDto['authentication'] }> {
     const invoice = await this.prisma.withTenant(
       (tx) =>
         tx.invoice.findFirst({
@@ -512,7 +521,7 @@ export class PaymentsService {
                       }
                     : {}),
                 },
-                offSession: true,
+                offSession: !args.allowAuthentication,
                 idempotencyKey: `charge-${reserved.paymentId}`,
                 ...(reserved.stripeAccount
                   ? {
@@ -538,10 +547,23 @@ export class PaymentsService {
       throw err;
     }
 
+    // El pagador está delante y el banco pide confirmar: el cargo queda
+    // pendiente (si no vuelve, lo cancela el repaso de cobros sin resolver).
+    const authentication: PortalChargeResultDto['authentication'] =
+      chargeResult.status === 'requires_action' &&
+      args.allowAuthentication &&
+      chargeResult.clientSecret
+        ? {
+            clientSecret: chargeResult.clientSecret,
+            publishableKey: this.config.get('STRIPE_PUBLISHABLE_KEY', { infer: true }),
+            stripeAccount: reserved.stripeAccount,
+          }
+        : null;
+
     // Cobro pendiente de autenticación (3D Secure) en un cobro sin el cliente
     // delante: nadie lo va a completar. Se cancela en la pasarela y cuenta como
     // fallido (si no, la factura quedaría bloqueada con un pago «en curso»).
-    if (chargeResult.status === 'requires_action') {
+    if (chargeResult.status === 'requires_action' && !authentication) {
       const intentId = chargeResult.gatewayPaymentId;
       if (intentId) {
         await this.gateway
@@ -575,8 +597,9 @@ export class PaymentsService {
     // succeeded (el estado final también llega por el webhook). Un resultado
     // `unknown` (la pasarela no respondió) deja el pago en curso: lo aclara el
     // webhook, la notificación de Redsys o el repaso de cobros sin resolver.
-    const status: PaymentStatus =
-      chargeResult.status === 'succeeded'
+    const status: PaymentStatus = authentication
+      ? 'pending'
+      : chargeResult.status === 'succeeded'
         ? 'succeeded'
         : chargeResult.status === 'processing' || chargeResult.status === 'unknown'
           ? 'processing'
@@ -700,7 +723,53 @@ export class PaymentsService {
       ipAddress: args.meta.ipAddress ?? null,
       userAgent: args.meta.userAgent ?? null,
     });
-    return this.toDto(paymentRow);
+    return { ...this.toDto(paymentRow), ...(authentication ? { authentication } : {}) };
+  }
+
+  /**
+   * Tras confirmar (o abandonar) el pagador un cobro que pedía autenticación:
+   * consulta la pasarela y aplica el resultado. Si sigue sin confirmar, se
+   * cancela para que pueda volver a intentarlo.
+   */
+  async settleAuthentication(args: {
+    tenantId: string;
+    customerId: string;
+    paymentId: string;
+  }): Promise<PaymentStatus> {
+    const find = () =>
+      this.prisma.withTenant(
+        (tx) =>
+          tx.payment.findFirst({
+            where: { id: args.paymentId, customerId: args.customerId, gateway: 'stripe' },
+          }),
+        args.tenantId,
+      );
+    const payment = await find();
+    if (!payment) {
+      throw new NotFoundException({ code: 'payment_not_found', message: 'Pago no encontrado' });
+    }
+    if (payment.status !== 'pending' || !payment.gatewayPaymentId) return payment.status;
+    const account = payment.stripeAccountId ? { stripeAccount: payment.stripeAccountId } : {};
+    const found = await this.gateway.findCharge({
+      paymentId: payment.id,
+      gatewayPaymentId: payment.gatewayPaymentId,
+      ...account,
+    });
+    if (!found) return payment.status;
+    const unfinished = found.status === 'requires_action' || found.status === 'failed';
+    if (found.status === 'requires_action') {
+      await this.gateway
+        .cancelCharge({ gatewayPaymentId: found.gatewayPaymentId, ...account })
+        .catch(() => undefined);
+    }
+    await this.syncFromWebhook({
+      tenantId: args.tenantId,
+      gatewayPaymentId: found.gatewayPaymentId,
+      newStatus: unfinished ? 'failed' : (found.status as PaymentStatusValue),
+      ...(found.status === 'succeeded' ? { paidAt: new Date() } : {}),
+      ...(unfinished ? { failureReason: found.failureReason ?? 'authentication_required' } : {}),
+    });
+    return (await find())?.status ?? payment.status;
   }
 
   /**

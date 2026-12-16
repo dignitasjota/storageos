@@ -5365,3 +5365,13 @@ Sin migración ni variables nuevas. El nodo `Organization` de trasteros.pro sale
 ## 286. Web de los negocios: tamaños reales de los trasteros
 
 Sin migración ni variables nuevas. Un tipo de trastero («Pequeño») puede tener trasteros de distintos m²: antes la web enseñaba una sola fila con los m² medios y el precio del más barato, y la reserva asignaba ese trastero, así que el visitante podía recibir uno de otro tamaño. Ahora la portada, las fichas, `/precios`, el blog, las landings de promoción, la calculadora y la reserva sacan **una fila por cada m² del tipo** (con su precio «desde» y sus plazas), y reservar un tamaño asigna el trastero más barato **de esos m²**. Los enlaces de reserva llevan `areaM2` además de `unitTypeId`; los enlaces antiguos (solo el tipo) siguen funcionando y asignan el más barato del tipo. El asistente de WhatsApp y el chat de la web numeran cada tamaño (`L1-T2`, …) y reservan ese tamaño. La lista de espera sigue siendo por tipo. **Tras desplegar**: nada obligatorio; un negocio con un solo tamaño por tipo ve la web igual que antes.
+
+## 287. Área de clientes: revisión de Contratos y Facturas
+
+Migración `20270601100000_portal_contracts_fixes` (se aplica sola). Sin variables nuevas.
+
+Arreglos: una factura anulada ya no sale como pendiente; las ofertas para quedarse nunca suben la cuota, devuelven el descuento anterior al caducar y solo se aceptan con la baja en curso; la baja desde el área de clientes se pide como mucho a **6 meses vista**, se puede alargar sin nuevo preaviso y, al cancelarla, vuelven las subidas anunciadas que se habían saltado; la fianza sin cobrar ya no sale como retenida; contratos anteriores visibles; confirmación de la tarjeta (3-D Secure) al pagar con Stripe; poder pagar con otra tarjeta teniendo una guardada en Redsys; PDF en iPhone; abonos, retención y devoluciones explicados.
+
+**Cambia cómo se cobra el seguro que pone o quita el inquilino** (decisión del dueño): se cobra desde el día en que lo pone (si el periodo ya está facturado sale una factura por los días que quedan) y al quitarlo sigue cubierto hasta el final de lo facturado o del mes. El equipo recibe un aviso de cada cambio. Lo que cambia el equipo desde el panel se comporta como antes.
+
+**Tras desplegar**: nada obligatorio. Si hay ofertas de retención pendientes creadas antes, las que no mejoren el descuento actual se enseñan con la cuota de ahora.

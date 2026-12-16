@@ -168,7 +168,8 @@
         "changeMoveOutDate": "Change date",
         "moveOutDateChanged": "Move-out date changed.",
         "upcomingPrice": "Your fee changes to €{price} (VAT incl.) on {date}.",
-        "upcomingPriceLeave": "If you do not agree, you can cancel before that date without notice or penalty."
+        "upcomingPriceLeave": "If you do not agree, you can cancel before that date without notice or penalty.",
+        "noActive": "You have no storage unit rented right now."
       },
       "unitChange": {
         "title": "Change your unit",
@@ -290,7 +291,20 @@
         "planInstallmentLate": "Payment plan: the {amount} instalment due {date} is overdue. Please pay it soon so the plan stays in place.",
         "payInstallment": "Pay the instalment ({amount})",
         "payInstallmentCard": "Pay the instalment by card",
-        "payInstallmentBizum": "Pay the instalment with Bizum"
+        "payInstallmentBizum": "Pay the instalment with Bizum",
+        "conceptCredit": "Credit note for invoice {number}",
+        "statusCredit": "Credit",
+        "withholding": "Income tax withholding (not paid here)",
+        "payWithOtherCard": "Pay with another card",
+        "payAllOtherCard": "Pay all with another card ({amount})",
+        "refundedAmount": "refunded {amount}",
+        "failure": {
+          "insufficient_funds": "insufficient funds",
+          "expired_card": "card expired",
+          "authentication": "the payment was not confirmed with your bank",
+          "declined": "your bank declined the charge",
+          "returned": "the charge was returned"
+        }
       },
       "access": {
         "title": "Your access",
@@ -610,7 +624,16 @@
         "planOption": "{name} (€{price} VAT incl.)",
         "protectedSuccess": "Protection hired.",
         "cancelledSuccess": "Protection cancelled.",
-        "updateError": "Couldn't update it."
+        "updateError": "Couldn't update it.",
+        "confirmTitle": "Confirm insurance change",
+        "confirmAdd": "You are adding “{name}” for €{price}/month (VAT incl.). It is charged from today: if this month is already invoiced, you will get an invoice for the remaining days.",
+        "confirmRemove": "You stay covered until {date} and are not charged after that.",
+        "confirmRemoveNow": "The insurance will be removed now.",
+        "confirmKeep": "You are keeping “{name}” as before, at no extra cost.",
+        "endsOn": "Cancelled: covers you until {date}.",
+        "keep": "Keep it",
+        "cancel": "Cancel",
+        "confirm": "Confirm"
       },
       "nightAccess": {
         "scheduleTitle": "Access hours",
@@ -635,7 +658,8 @@
         "acceptSuccess": "Great! You're keeping your unit.",
         "declineSuccess": "Offer declined.",
         "respondError": "Couldn't process the offer.",
-        "perMonth": "{price}/month"
+        "perMonth": "{price}/month",
+        "vatIncluded": "VAT included."
       },
       "shop": {
         "title": "Shop",
@@ -857,6 +881,16 @@
         "rejected": "We could not give you {date}: {reason}",
         "done": "You collected your belongings on {date}.",
         "cancelled": "The appointment for {date} was cancelled."
+      },
+      "loadPartialError": "We could not load your data. Check your connection and try again.",
+      "reload": "Try again",
+      "pastContracts": {
+        "title": "Past contracts",
+        "cancelled": "cancelled",
+        "depositPending": "Deposit of {amount}: not settled yet.",
+        "depositSettled": "Deposit of {amount}: {returned} returned.",
+        "download": "Download signed contract",
+        "error": "Download failed."
       }
     },
     "gocardless": {

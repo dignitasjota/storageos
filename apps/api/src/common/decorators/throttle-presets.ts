@@ -17,6 +17,10 @@ const HOUR = 60 * MINUTE;
 export const ThrottleLogin = () =>
   applyDecorators(Throttle({ default: { limit: 5, ttl: MINUTE } }));
 
+/** Cobros desde el área de clientes: «Pagar todo» hace uno por factura. */
+export const ThrottlePayment = () =>
+  applyDecorators(Throttle({ default: { limit: 30, ttl: MINUTE } }));
+
 /** Mensajes del área de clientes: una conversación normal no llega aquí. */
 export const ThrottleChat = () =>
   applyDecorators(Throttle({ default: { limit: 20, ttl: MINUTE } }));

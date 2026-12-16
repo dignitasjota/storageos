@@ -315,3 +315,4 @@ export interface ApplyAnniversaryUpdatesResultDto {
 export * from './pre-opening';
 export * from './withdrawal';
 export * from './annexes';
+export * from './portal-rules';

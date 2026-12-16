@@ -32,6 +32,7 @@ export interface RetentionOfferDto {
 /** Vista del inquilino en el portal (incluye la cuota estimada tras el descuento). */
 export interface PortalRetentionOfferDto extends RetentionOfferDto {
   unitCode: string;
+  /** Cuota de ahora y con la oferta, las dos con IVA. */
   currentPriceMonthly: number;
   discountedPriceMonthly: number;
 }
