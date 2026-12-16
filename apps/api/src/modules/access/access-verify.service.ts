@@ -1,7 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { verify as argonVerify } from '@node-rs/argon2';
 import { accessWindowsFrom, isValidTimeZone, isWithinAccessWindows } from '@storageos/shared';
 
+import { isPassSpent, passVisitStart, withinPassVisit } from '../../common/access-pass';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { insensitiveEquals, sameText } from '../../common/insensitive-match';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
@@ -12,6 +14,7 @@ import { AccessAlertsService } from './access-alerts.service';
 import { AccessRateLimitService } from './access-rate-limit.service';
 import { LockProviderRegistry } from './providers/lock-provider.registry';
 
+import type { Env } from '../../config/env.schema';
 import type {
   AccessCredential,
   AccessCredentialStatus,
@@ -167,7 +170,55 @@ export class AccessVerifyService {
     private readonly locks: LockProviderRegistry,
     private readonly rateLimit: AccessRateLimitService,
     private readonly alerts: AccessAlertsService,
+    private readonly config: ConfigService<Env, true>,
   ) {}
+
+  /**
+   * En producción, una puerta sin cerradura conectada (la simulada por
+   * defecto) no abre nada: no se le ofrece al inquilino.
+   */
+  private isUnconnected(device: { provider: string | null }): boolean {
+    return (
+      !device.provider &&
+      this.config.get('LOCK_PROVIDER', { infer: true }) === 'stub' &&
+      this.config.get('NODE_ENV', { infer: true }) === 'production'
+    );
+  }
+
+  /**
+   * Gasta un uso del pase al empezar una visita; dentro de la visita en curso
+   * no gasta nada. `claimed` dice si este intento ha gastado el uso.
+   */
+  private async claimPassUse(
+    id: string,
+    maxUses: number,
+  ): Promise<{ ok: boolean; claimed: boolean }> {
+    const now = new Date();
+    const claim = await this.admin.accessCredential.updateMany({
+      where: {
+        id,
+        usesCount: { lt: maxUses },
+        OR: [{ firstUsedAt: null }, { firstUsedAt: { lte: passVisitStart(now) } }],
+      },
+      data: { usesCount: { increment: 1 }, firstUsedAt: now },
+    });
+    if (claim.count > 0) return { ok: true, claimed: true };
+    const current = await this.admin.accessCredential.findUnique({
+      where: { id },
+      select: { maxUses: true, usesCount: true, firstUsedAt: true },
+    });
+    return { ok: !!current && withinPassVisit(current, now), claimed: false };
+  }
+
+  /** La cerradura no abrió: el uso que se gastó en este intento se devuelve. */
+  private async returnPassUse(id: string): Promise<void> {
+    await this.admin.accessCredential
+      .updateMany({
+        where: { id, usesCount: { gt: 0 } },
+        data: { usesCount: { decrement: 1 }, firstUsedAt: null },
+      })
+      .catch((err) => this.logger.warn(`No se pudo devolver el uso del pase: ${String(err)}`));
+  }
 
   /**
    * Aviso in-app al staff cuando el teclado de una puerta se bloquea por PIN
@@ -364,17 +415,13 @@ export class AccessVerifyService {
       };
     }
 
-    // OK (pasó todas las validaciones). Para credenciales single-use (pase
-    // nocturno) RESERVA el uso de forma ATÓMICA **antes** de abrir: un
-    // `updateMany` condicionado a `usesCount < maxUses` serializa dos verify
-    // concurrentes con el mismo PIN → solo el primero incrementa; el segundo ve
-    // `count===0` y se deniega (evita que un pase de 1 uso se gaste dos veces).
+    // OK (pasó todas las validaciones). Los pases de usos limitados gastan el
+    // uso ANTES de abrir, de forma atómica (dos a la vez = una sola visita).
+    let passClaimed = false;
     if (credentialRow.maxUses != null) {
-      const claim = await this.admin.accessCredential.updateMany({
-        where: { id: credentialRow.id, usesCount: { lt: credentialRow.maxUses } },
-        data: { usesCount: { increment: 1 } },
-      });
-      if (claim.count === 0) {
+      const claim = await this.claimPassUse(credentialRow.id, credentialRow.maxUses);
+      passClaimed = claim.claimed;
+      if (!claim.ok) {
         await this.log({
           tenantId,
           deviceId: device.id,
@@ -410,17 +457,9 @@ export class AccessVerifyService {
       : { dispatched: false, message: controlUrlSafety.message };
 
     if (!openResult.dispatched) {
-      // La cerradura NO abrió (device offline / timeout). Si era single-use,
-      // DEVOLVEMOS el uso reservado: el inquilino no debe perder el pase (que
-      // pagó) por un fallo del hardware.
-      if (credentialRow.maxUses != null) {
-        await this.admin.accessCredential
-          .updateMany({
-            where: { id: credentialRow.id, usesCount: { gt: 0 } },
-            data: { usesCount: { decrement: 1 } },
-          })
-          .catch((err) => this.logger.warn(`No se pudo devolver el uso del pase: ${String(err)}`));
-      }
+      // La cerradura NO abrió (device offline / timeout): el inquilino no debe
+      // perder el pase (que pagó) por un fallo del hardware.
+      if (passClaimed) await this.returnPassUse(credentialRow.id);
       await this.log({
         tenantId,
         deviceId: device.id,
@@ -440,17 +479,9 @@ export class AccessVerifyService {
       };
     }
 
-    // Abrió: registra el uso y, si el single-use quedó agotado, márcalo expired.
-    const spent =
-      credentialRow.maxUses != null && credentialRow.usesCount + 1 >= credentialRow.maxUses;
+    // Un pase agotado se marca caducado al acabar la visita (repaso periódico).
     await this.admin.accessCredential
-      .update({
-        where: { id: credentialRow.id },
-        data: {
-          lastUsedAt: new Date(),
-          ...(spent ? { status: 'expired' as AccessCredentialStatus } : {}),
-        },
-      })
+      .update({ where: { id: credentialRow.id }, data: { lastUsedAt: new Date() } })
       .catch((err) => this.logger.warn(`No se pudo actualizar lastUsedAt: ${String(err)}`));
 
     // Acceso permitido → limpia los contadores/bloqueos del device y la credencial.
@@ -504,10 +535,12 @@ export class AccessVerifyService {
         // La cerradura de un trastero solo es una puerta para quien lo alquila.
         OR: [{ unitId: null }, { unitId: { in: contracts.map((c) => c.unitId) } }],
       },
-      select: { id: true, name: true, facility: { select: { name: true } } },
+      select: { id: true, name: true, provider: true, facility: { select: { name: true } } },
       orderBy: [{ name: 'asc' }],
     });
-    return devices.map((d) => ({ id: d.id, name: d.name, facilityName: d.facility.name }));
+    return devices
+      .filter((d) => !this.isUnconnected(d))
+      .map((d) => ({ id: d.id, name: d.name, facilityName: d.facility.name }));
   }
 
   /** El inquilino abre una puerta desde el portal (con sus credenciales activas). */
@@ -521,7 +554,7 @@ export class AccessVerifyService {
     const device = await this.admin.accessDevice.findFirst({
       where: { id: deviceId, tenantId },
     });
-    if (!device || !device.isActive) {
+    if (!device || !device.isActive || this.isUnconnected(device)) {
       return { opened: false, message: 'Puerta no disponible.' };
     }
     // El inquilino solo puede abrir puertas de los locales donde tiene contrato vivo.
@@ -622,15 +655,11 @@ export class AccessVerifyService {
       return { opened: false, message: d.reason };
     }
 
-    // Single-use (pase nocturno): reserva el uso ATÓMICAMENTE antes de abrir.
+    let passClaimed = false;
     if (chosen.maxUses != null) {
-      const claim = await this.admin.accessCredential.updateMany({
-        where: { id: chosen.id, usesCount: { lt: chosen.maxUses } },
-        data: { usesCount: { increment: 1 } },
-      });
-      if (claim.count === 0) {
-        return { opened: false, message: 'Ese pase ya se ha utilizado.' };
-      }
+      const claim = await this.claimPassUse(chosen.id, chosen.maxUses);
+      passClaimed = claim.claimed;
+      if (!claim.ok) return { opened: false, message: 'Ese pase ya se ha utilizado.' };
     }
 
     const controlUrlSafety = await this.assertControlUrlSafe(device);
@@ -646,13 +675,7 @@ export class AccessVerifyService {
           customerId,
         })
       : { dispatched: false, message: controlUrlSafety.message };
-    // Si la cerradura NO abrió y era single-use, devuelve el uso reservado.
-    if (!openResult.dispatched && chosen.maxUses != null) {
-      await this.admin.accessCredential.updateMany({
-        where: { id: chosen.id, usesCount: { gt: 0 } },
-        data: { usesCount: { decrement: 1 } },
-      });
-    }
+    if (!openResult.dispatched && passClaimed) await this.returnPassUse(chosen.id);
     await this.log({
       tenantId,
       deviceId: device.id,
@@ -668,15 +691,8 @@ export class AccessVerifyService {
     });
     if (openResult.dispatched) {
       await this.rateLimit.reset(device.id, chosen.id);
-      const spent = chosen.maxUses != null && chosen.usesCount + 1 >= chosen.maxUses;
       await this.admin.accessCredential
-        .update({
-          where: { id: chosen.id },
-          data: {
-            lastUsedAt: new Date(),
-            ...(spent ? { status: 'expired' as AccessCredentialStatus } : {}),
-          },
-        })
+        .update({ where: { id: chosen.id }, data: { lastUsedAt: new Date() } })
         .catch((err) => this.logger.warn(`No se pudo actualizar lastUsedAt: ${String(err)}`));
       await this.admin.accessDevice
         .update({
@@ -882,8 +898,8 @@ export class AccessVerifyService {
         reason: 'Credencial caducada',
       };
     }
-    // Single-use ya gastado (pase nocturno).
-    if (credential.maxUses != null && credential.usesCount >= credential.maxUses) {
+    // Pase ya gastado (fuera de la visita en curso).
+    if (isPassSpent(credential)) {
       return {
         result: 'denied_inactive_credential',
         reason: 'Pase ya utilizado',

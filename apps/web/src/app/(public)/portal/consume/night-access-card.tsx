@@ -26,11 +26,12 @@ function passStatus(
 function scheduleText(
   f: PortalFacilityDto,
   t: ReturnType<typeof useTranslations<'portal.consume.nightAccess'>>,
+  canBuy: boolean,
 ): string {
   if (!f.accessCurfewEnabled || !f.accessCurfewStart || !f.accessCurfewEnd) {
     return t('freeAccess');
   }
-  return t('scheduleWindow', {
+  return t(canBuy ? 'scheduleWindow' : 'scheduleWindowClosed', {
     openFrom: f.accessCurfewEnd,
     openTo: f.accessCurfewStart,
   });
@@ -45,7 +46,10 @@ export function NightAccessCard({
   session,
   facilities,
   refreshKey,
+  canBuy,
 }: {
+  /** El negocio vende pases nocturnos para alguno de sus locales. */
+  canBuy: boolean;
   session: PortalSessionDto;
   facilities: PortalFacilityDto[];
   /** Cambia para forzar recarga del historial tras comprar un pase. */
@@ -90,12 +94,13 @@ export function NightAccessCard({
           <ul className="mt-1 space-y-1 text-xs text-muted-foreground">
             {facilities.map((f) => (
               <li key={f.id}>
-                <span className="font-medium text-foreground">{f.name}:</span> {scheduleText(f, t)}
+                <span className="font-medium text-foreground">{f.name}:</span>{' '}
+                {scheduleText(f, t, canBuy)}
               </li>
             ))}
           </ul>
         )}
-        {curfewFacilities.length > 0 && (
+        {canBuy && curfewFacilities.length > 0 && (
           <p className="mt-2 flex items-center gap-1.5 text-xs text-amber-600">
             <Moon className="size-3.5" /> {t('needPassHint')}
           </p>

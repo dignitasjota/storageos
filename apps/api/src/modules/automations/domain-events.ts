@@ -286,6 +286,10 @@ export interface CustomerNotifyPayload {
   title: string;
   body: string;
   url?: string;
+  /** El mismo aviso en inglés, para quien usa su área en inglés. */
+  en?: { title: string; body: string };
+  /** De qué incidencia se trata (para el correo). */
+  incident?: { title: string; outcome: 'resolved' | 'dismissed'; resolution: string | null };
 }
 
 /**

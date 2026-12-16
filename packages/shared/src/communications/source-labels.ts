@@ -101,6 +101,7 @@ export const COMMUNICATION_SOURCE_GROUPS = {
       'customer_email.reservation_',
       'customer_email.booking_',
       'customer_email.unit_request',
+      'customer_email.incident',
     ],
   },
   sales: {

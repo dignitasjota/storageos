@@ -21,6 +21,13 @@ export const ThrottleLogin = () =>
 export const ThrottlePayment = () =>
   applyDecorators(Throttle({ default: { limit: 30, ttl: MINUTE } }));
 
+/**
+ * Acciones del inquilino ya identificado (abrir una puerta, subir las fotos de
+ * una incidencia): varios pueden compartir la misma wifi.
+ */
+export const ThrottlePortalAction = () =>
+  applyDecorators(Throttle({ default: { limit: 30, ttl: MINUTE } }));
+
 /** Mensajes del área de clientes: una conversación normal no llega aquí. */
 export const ThrottleChat = () =>
   applyDecorators(Throttle({ default: { limit: 20, ttl: MINUTE } }));

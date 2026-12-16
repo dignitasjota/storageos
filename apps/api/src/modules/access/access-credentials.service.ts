@@ -11,6 +11,7 @@ import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
 import { accessWindowsFrom } from '@storageos/shared';
 
 import { ACCESS_CUT_APPLIED_WHERE } from '../../common/access-cut';
+import { isPassSpent, passVisitStart } from '../../common/access-pass';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
 import { todayInTimezone, zonedDayStart, zonedNextDayStart } from '../../common/format';
@@ -128,6 +129,43 @@ function nextMorningIso(timeZone: string, hour = 8): string {
   return new Date(now.getTime() + deltaMin * 60_000).toISOString();
 }
 
+/**
+ * Hasta cuándo vale un pase nocturno: el final del toque de queda en curso o,
+ * comprado de día, el del siguiente.
+ */
+export function nightPassExpiry(
+  timeZone: string,
+  curfew: { start: string; end: string },
+  now = new Date(),
+): Date {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+  const current =
+    (Number(parts.find((p) => p.type === 'hour')?.value ?? '0') % 24) * 60 +
+    Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+  const toMinutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+  const start = toMinutes(curfew.start);
+  const end = toMinutes(curfew.end);
+  const inCurfew =
+    start < end ? current >= start && current < end : current >= start || current < end;
+  const until = (from: number, to: number) => (to - from + 1440) % 1440 || 1440;
+  const minutes = inCurfew ? until(current, end) : until(current, start) + until(start, end);
+  return new Date(now.getTime() + minutes * 60_000);
+}
+
+/** Lo que un inquilino puede quitar desde su área de clientes. */
+const REMOVABLE_SOURCES = ['portal_self_service', 'portal_visitor'];
+
+const sourceOf = (metadata: unknown): string | null =>
+  (metadata as { source?: string } | null)?.source ?? null;
+
+const metadataFacility = (metadata: unknown): string | null =>
+  (metadata as { facilityId?: string } | null)?.facilityId ?? null;
+
 /** Pases nocturnos que se listan; las cifras de la página cuentan todos. */
 const NIGHT_PASS_LIST_LIMIT = 500;
 
@@ -153,6 +191,19 @@ export class AccessCredentialsService {
     private readonly files: FilesService,
     private readonly admin: PrismaAdminService,
   ) {}
+
+  /** Cola por inquilino: los topes (adicionales, visitas) se cuentan de uno en uno. */
+  private readonly queues = new Map<string, Promise<unknown>>();
+
+  private serialized<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const next = (this.queues.get(key) ?? Promise.resolve()).then(fn, fn);
+    const tail = next.catch(() => undefined);
+    this.queues.set(key, tail);
+    void tail.then(() => {
+      if (this.queues.get(key) === tail) this.queues.delete(key);
+    });
+    return next;
+  }
 
   /** ¿Tiene el inquilino el acceso cortado por una factura sin pagar? */
   async isCutForDebt(tenantId: string, customerId: string): Promise<boolean> {
@@ -1358,6 +1409,24 @@ export class AccessCredentialsService {
       await this.sync.applyState(c.tenantId, c.id, 'revoked');
     }
 
+    // Pases de usos limitados cuya última visita ya acabó.
+    const visited = await this.admin.accessCredential.findMany({
+      where: {
+        status: 'active' as AccessCredentialStatus,
+        maxUses: { not: null },
+        firstUsedAt: { lte: passVisitStart(now) },
+      },
+      select: { id: true, tenantId: true, maxUses: true, usesCount: true, firstUsedAt: true },
+      take: 2000,
+    });
+    for (const pass of visited.filter((c) => isPassSpent(c, now))) {
+      await this.admin.accessCredential.updateMany({
+        where: { id: pass.id, status: 'active' as AccessCredentialStatus },
+        data: { status: 'expired' as AccessCredentialStatus },
+      });
+      await this.sync.applyState(pass.tenantId, pass.id, 'revoked');
+    }
+
     // Quien tuvo contrato y ya no tiene ninguno. Sin contrato nunca (equipo,
     // proveedores) no se toca: no se ha ido de ningún sitio.
     const gone = await this.admin.customer.findMany({
@@ -1439,7 +1508,7 @@ export class AccessCredentialsService {
   async listForCustomer(
     tenantId: string,
     customerId: string,
-  ): Promise<PortalAccessCredentialDto[]> {
+  ): Promise<(PortalAccessCredentialDto & { method: 'pin' | 'qr' })[]> {
     const rows = await this.prisma.withTenant(
       (tx) =>
         tx.accessCredential.findMany({
@@ -1465,8 +1534,9 @@ export class AccessCredentialsService {
 
   /**
    * Accesos del inquilino para su portal: los activos con su código y los
-   * suspendidos con el motivo (si es un impago, la factura y lo pendiente),
-   * para que sepa por qué no entra y cómo recuperarlo.
+   * suspendidos con el motivo (si es un impago, las facturas y lo pendiente),
+   * para que sepa por qué no entra y cómo recuperarlo. Las tarjetas y caras
+   * salen sin valor: se presentan en el lector.
    */
   async listForPortal(tenantId: string, customerId: string): Promise<PortalAccessCredentialDto[]> {
     return this.prisma.withTenant(async (tx) => {
@@ -1474,56 +1544,114 @@ export class AccessCredentialsService {
         where: {
           customerId,
           status: { in: ['active', 'suspended'] as AccessCredentialStatus[] },
-          method: { in: ['pin', 'qr'] as AccessMethod[] },
           // Un pase caducado sin usar no se marca solo: no se enseña.
           OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
         },
         orderBy: { createdAt: 'desc' },
       });
-      const live = rows.filter((r) => r.maxUses == null || r.usesCount < r.maxUses);
-      const invoiceIds = live
-        .map((r) => /^dunning:invoice-([0-9a-f-]{36})$/.exec(r.suspendReason ?? '')?.[1])
-        .filter((id): id is string => !!id);
-      const invoices = invoiceIds.length
-        ? await tx.invoice.findMany({
-            where: { id: { in: invoiceIds } },
-            select: { id: true, invoiceNumber: true, total: true, amountPaid: true, status: true },
-          })
+      const live = rows.filter((r) => !isPassSpent(r));
+      const debt = live.some((r) => r.suspendReason?.startsWith('dunning:'))
+        ? await this.cutInvoices(tx, customerId, live)
         : [];
-      const byId = new Map(invoices.map((i) => [i.id, i]));
-      return live.map((r) => {
-        const suspended = r.status === 'suspended';
-        const invoiceId =
-          /^dunning:invoice-([0-9a-f-]{36})$/.exec(r.suspendReason ?? '')?.[1] ?? null;
-        const inv = invoiceId ? byId.get(invoiceId) : undefined;
-        return {
-          id: r.id,
-          method: r.method as 'pin' | 'qr',
-          label: r.label,
-          status: r.status,
-          // Un acceso suspendido no abre: no se enseña el código.
-          value:
-            !suspended && r.secretEncrypted
-              ? this.crypto.decryptString(r.secretEncrypted, tenantId)
-              : null,
-          expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
-          lastUsedAt: r.lastUsedAt ? r.lastUsedAt.toISOString() : null,
-          extra: (r.metadata as { source?: string } | null)?.source === 'portal_self_service',
-          suspension: suspended
-            ? {
-                unpaid: !!invoiceId,
-                invoiceId: inv?.id ?? null,
-                invoiceNumber: inv?.invoiceNumber ?? null,
-                pending:
-                  inv && ['issued', 'overdue'].includes(inv.status)
-                    ? Math.round(Math.max(0, Number(inv.total) - Number(inv.amountPaid)) * 100) /
-                      100
-                    : null,
-              }
-            : null,
-        };
-      });
+      return live.map((r) => this.portalDto(tenantId, r, debt));
     }, tenantId);
+  }
+
+  /** Las facturas sin pagar por las que tiene el acceso cortado. */
+  private async cutInvoices(
+    tx: Prisma.TransactionClient,
+    customerId: string,
+    credentials: { suspendReason: string | null }[],
+  ): Promise<{ id: string; invoiceNumber: string; pending: number }[]> {
+    const reasonIds = credentials
+      .map((r) => /^dunning:invoice-([0-9a-f-]{36})$/.exec(r.suspendReason ?? '')?.[1])
+      .filter((id): id is string => !!id);
+    const actions = await tx.dunningAction.findMany({
+      where: {
+        ...ACCESS_CUT_APPLIED_WHERE,
+        invoice: { customerId, status: { in: ['issued', 'overdue'] }, deletedAt: null },
+      },
+      select: { invoiceId: true },
+    });
+    const ids = [...new Set([...reasonIds, ...actions.map((a) => a.invoiceId)])];
+    if (ids.length === 0) return [];
+    const invoices = await tx.invoice.findMany({
+      where: { id: { in: ids }, customerId, status: { in: ['issued', 'overdue'] } },
+      select: { id: true, invoiceNumber: true, total: true, amountPaid: true },
+      orderBy: { dueDate: 'asc' },
+    });
+    return invoices.map((i) => ({
+      id: i.id,
+      invoiceNumber: i.invoiceNumber,
+      pending: Math.round(Math.max(0, Number(i.total) - Number(i.amountPaid)) * 100) / 100,
+    }));
+  }
+
+  private portalDto(
+    tenantId: string,
+    r: AccessCredential,
+    debt: { id: string; invoiceNumber: string; pending: number }[] = [],
+  ): PortalAccessCredentialDto {
+    const suspended = r.status === 'suspended';
+    const unpaid = !!r.suspendReason?.startsWith('dunning:');
+    const first = debt[0];
+    const source = sourceOf(r.metadata);
+    const readable = r.method === 'pin' || r.method === 'qr';
+    return {
+      id: r.id,
+      method: r.method as PortalAccessCredentialDto['method'],
+      label: r.label,
+      status: r.status,
+      // Un acceso suspendido no abre: no se enseña el código.
+      value:
+        readable && !suspended && r.secretEncrypted
+          ? this.crypto.decryptString(r.secretEncrypted, tenantId)
+          : null,
+      validFrom: r.validFrom && r.validFrom > new Date() ? r.validFrom.toISOString() : null,
+      expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
+      lastUsedAt: r.lastUsedAt ? r.lastUsedAt.toISOString() : null,
+      extra: source === 'portal_self_service',
+      removable: !!source && REMOVABLE_SOURCES.includes(source),
+      suspension: suspended
+        ? {
+            unpaid,
+            invoiceId: unpaid ? (first?.id ?? null) : null,
+            invoiceNumber: unpaid ? (first?.invoiceNumber ?? null) : null,
+            invoiceCount: unpaid ? debt.length : 0,
+            pending:
+              unpaid && debt.length
+                ? Math.round(debt.reduce((sum, i) => sum + i.pending, 0) * 100) / 100
+                : null,
+          }
+        : null,
+    };
+  }
+
+  /** El inquilino quita un acceso adicional o anula un pase de visita suyo. */
+  async removeForCustomer(
+    tenantId: string,
+    customerId: string,
+    credentialId: string,
+  ): Promise<void> {
+    const existing = await this.prisma.withTenant(
+      (tx) =>
+        tx.accessCredential.findFirst({
+          where: {
+            id: credentialId,
+            customerId,
+            status: { in: ['active', 'suspended', 'pending'] as AccessCredentialStatus[] },
+          },
+          select: { metadata: true },
+        }),
+      tenantId,
+    );
+    if (!existing || !REMOVABLE_SOURCES.includes(sourceOf(existing.metadata) ?? '')) {
+      throw new NotFoundException({
+        code: 'credential_not_found',
+        message: 'Acceso no encontrado',
+      });
+    }
+    await this.revoke({ tenantId, userId: null, id: credentialId, meta: {} });
   }
 
   /**
@@ -1600,17 +1728,12 @@ export class AccessCredentialsService {
       tenantId,
     );
     await this.sync.syncCredential(tenantId, credentialId);
-    return {
-      id: updated.id,
-      method: updated.method as 'pin' | 'qr',
-      label: updated.label,
-      status: updated.status,
-      value: updated.secretEncrypted
-        ? this.crypto.decryptString(updated.secretEncrypted, tenantId)
-        : null,
-      expiresAt: updated.expiresAt ? updated.expiresAt.toISOString() : null,
-      lastUsedAt: updated.lastUsedAt ? updated.lastUsedAt.toISOString() : null,
-    };
+    await this.writeAudit(
+      'access.credential_regenerated_by_customer',
+      { tenantId, userId: null, meta: {} },
+      credentialId,
+    );
+    return this.portalDto(tenantId, updated);
   }
 
   /**
@@ -1670,7 +1793,15 @@ export class AccessCredentialsService {
    * desde el portal, hasta el máximo configurado por el tenant
    * (`tenants.extra_access_limit`). Solo PIN (con etiqueta).
    */
-  async createExtraForCustomer(
+  createExtraForCustomer(
+    tenantId: string,
+    customerId: string,
+    label: string,
+  ): Promise<PortalAccessCredentialDto> {
+    return this.serialized(customerId, () => this.addExtra(tenantId, customerId, label));
+  }
+
+  private async addExtra(
     tenantId: string,
     customerId: string,
     label: string,
@@ -1722,6 +1853,8 @@ export class AccessCredentialsService {
       value: created.revealedSecret,
       expiresAt: created.expiresAt,
       lastUsedAt: null,
+      extra: true,
+      removable: true,
     };
   }
 
@@ -1731,7 +1864,15 @@ export class AccessCredentialsService {
    * hora del local y solo en ese local. Como mucho `VISITOR_PASSES_PER_DAY`
    * al día.
    */
-  async createVisitorPassForCustomer(
+  createVisitorPassForCustomer(
+    tenantId: string,
+    customerId: string,
+    args: { label: string; facilityId?: string | undefined; authorizedPersonId?: string | null },
+  ): Promise<PortalAccessCredentialDto & { facilityId: string }> {
+    return this.serialized(customerId, () => this.addVisitorPass(tenantId, customerId, args));
+  }
+
+  private async addVisitorPass(
     tenantId: string,
     customerId: string,
     args: { label: string; facilityId?: string | undefined; authorizedPersonId?: string | null },
@@ -1812,6 +1953,7 @@ export class AccessCredentialsService {
       value: created.revealedSecret,
       expiresAt: created.expiresAt,
       lastUsedAt: null,
+      removable: true,
       facilityId,
     };
   }
@@ -1834,9 +1976,26 @@ export class AccessCredentialsService {
     const scope = await this.requireCustomerScope(tenantId, customerId, facilityId);
     const passFacilityId = facilityId ?? (scope.allowedFacilityIds[0] as string);
     const facility = await this.prisma.withTenant(
-      (tx) => tx.facility.findFirst({ where: { id: passFacilityId }, select: { timezone: true } }),
+      (tx) =>
+        tx.facility.findFirst({
+          where: { id: passFacilityId },
+          select: {
+            timezone: true,
+            accessCurfewEnabled: true,
+            accessCurfewStart: true,
+            accessCurfewEnd: true,
+          },
+        }),
       tenantId,
     );
+    const timezone = facility?.timezone ?? 'Europe/Madrid';
+    const expiresAt =
+      facility?.accessCurfewEnabled && facility.accessCurfewStart && facility.accessCurfewEnd
+        ? nightPassExpiry(timezone, {
+            start: facility.accessCurfewStart,
+            end: facility.accessCurfewEnd,
+          }).toISOString()
+        : nextMorningIso(timezone);
     const created = await this.create({
       tenantId,
       userId: null,
@@ -1849,7 +2008,7 @@ export class AccessCredentialsService {
         allowedHours: { windows: [] },
         bypassCurfew: true,
         maxUses: 1,
-        expiresAt: nextMorningIso(facility?.timezone ?? 'Europe/Madrid'),
+        expiresAt,
         metadata: { source: 'night_pass', ...(facilityId ? { facilityId } : {}) },
       } as CreateCredentialInput,
       meta: {},
@@ -1952,45 +2111,167 @@ export class AccessCredentialsService {
    * Rehace el alcance de las credenciales del inquilino con sus contratos vivos
    * (tras un traslado de trastero). Solo toca las que ya estaban acotadas a sus
    * trasteros o locales (las emitidas solas al firmar/pagar); una sin alcance
-   * (abre todo) o un pase nocturno de un local concreto se quedan como estaban.
+   * (abre todo) se queda como está. Un pase de un local sigue siendo de ese
+   * local, y se revoca si ya no tiene trastero en él.
    */
   async rescopeForCustomer(tenantId: string, customerId: string): Promise<number> {
     const scope = await this.customerScope(tenantId, customerId);
     if (scope.allowedFacilityIds.length === 0) return 0;
-    const creds = await this.prisma.withTenant(
+    const creds = await this.scopedCredentials(tenantId, customerId);
+    let changed = 0;
+    for (const c of creds) {
+      let target = scope;
+      const source = sourceOf(c.metadata);
+      if (source === 'night_pass' || source === 'portal_visitor' || source === 'visitor') {
+        const facilityId = metadataFacility(c.metadata);
+        // Un pase nocturno sin local elegido ya abría todos los suyos.
+        if (!facilityId) continue;
+        target = await this.customerScope(tenantId, customerId, facilityId);
+        if (target.allowedFacilityIds.length === 0) {
+          await this.revoke({ tenantId, userId: null, id: c.id, meta: {} });
+          changed += 1;
+          continue;
+        }
+      }
+      const done = await this.setScope(tenantId, c, {
+        allowedFacilityIds: target.allowedFacilityIds,
+        // Una credencial de local (sin trasteros) sigue siéndolo.
+        allowedUnitIds: c.allowedUnitIds.length > 0 ? target.allowedUnitIds : [],
+      });
+      if (done) changed += 1;
+    }
+    return changed;
+  }
+
+  /**
+   * Terminó un contrato y le quedan otros: sus códigos dejan de abrir ese
+   * trastero y, si no le queda nada en el local, también las puertas del local.
+   * Lo que se le dio a mano en otros sitios se respeta.
+   */
+  async removeUnitFromScope(
+    tenantId: string,
+    customerId: string,
+    unit: { id: string; facilityId: string },
+  ): Promise<number> {
+    const own = await this.customerScope(tenantId, customerId);
+    if (own.allowedUnitIds.includes(unit.id)) return 0;
+    const facilityStillUsed = own.allowedFacilityIds.includes(unit.facilityId);
+    const creds = await this.scopedCredentials(tenantId, customerId);
+    let changed = 0;
+    for (const c of creds) {
+      const allowedUnitIds = c.allowedUnitIds.filter((id) => id !== unit.id);
+      let allowedFacilityIds = facilityStillUsed
+        ? c.allowedFacilityIds
+        : c.allowedFacilityIds.filter((id) => id !== unit.facilityId);
+      // Sin locales pero con trasteros: los locales son los de esos trasteros
+      // (una lista vacía abriría las puertas de todos).
+      if (c.allowedFacilityIds.length > 0 && allowedFacilityIds.length === 0) {
+        const units = allowedUnitIds.length
+          ? await this.prisma.withTenant(
+              (tx) =>
+                tx.unit.findMany({
+                  where: { id: { in: allowedUnitIds } },
+                  select: { facilityId: true },
+                }),
+              tenantId,
+            )
+          : [];
+        allowedFacilityIds = [...new Set(units.map((u) => u.facilityId))];
+      }
+      if (allowedFacilityIds.length === 0 && allowedUnitIds.length === 0) {
+        await this.revoke({ tenantId, userId: null, id: c.id, meta: {} });
+        changed += 1;
+        continue;
+      }
+      if (await this.setScope(tenantId, c, { allowedFacilityIds, allowedUnitIds })) changed += 1;
+    }
+    return changed;
+  }
+
+  /**
+   * Un contrato nuevo de quien ya tiene acceso: los códigos que abrían todo lo
+   * suyo abren también el trastero nuevo. No toca pases ni accesos recortados
+   * a mano.
+   */
+  async extendScopeForContract(
+    tenantId: string,
+    customerId: string,
+    contractId: string,
+  ): Promise<number> {
+    const contracts = await this.prisma.withTenant(
       (tx) =>
-        tx.accessCredential.findMany({
-          where: { customerId, status: { in: ['active', 'suspended', 'pending'] } },
-          select: { id: true, allowedFacilityIds: true, allowedUnitIds: true, metadata: true },
+        tx.contract.findMany({
+          where: {
+            customerId,
+            status: { in: ['active', 'ending'] },
+            deletedAt: null,
+            ...STARTED_CONTRACT_WHERE,
+          },
+          select: { id: true, unitId: true, unit: { select: { facilityId: true } } },
         }),
       tenantId,
     );
+    const added = contracts.find((c) => c.id === contractId);
+    if (!added) return 0;
+    const others = contracts.filter((c) => c.id !== contractId);
     let changed = 0;
-    for (const c of creds) {
-      const source = (c.metadata as { source?: string } | null)?.source;
-      if (source === 'night_pass') continue;
-      if (c.allowedFacilityIds.length === 0 && c.allowedUnitIds.length === 0) continue;
-      const sameFacilities =
-        [...c.allowedFacilityIds].sort().join() === [...scope.allowedFacilityIds].sort().join();
-      const sameUnits =
-        [...c.allowedUnitIds].sort().join() === [...scope.allowedUnitIds].sort().join();
-      if (sameFacilities && sameUnits) continue;
-      await this.prisma.withTenant(
-        (tx) =>
-          tx.accessCredential.update({
-            where: { id: c.id },
-            data: {
-              allowedFacilityIds: scope.allowedFacilityIds,
-              // Una credencial de local (sin trasteros) sigue siéndolo.
-              allowedUnitIds: c.allowedUnitIds.length > 0 ? scope.allowedUnitIds : [],
-            },
-          }),
-        tenantId,
+    for (const c of await this.scopedCredentials(tenantId, customerId)) {
+      if (c.maxUses != null) continue;
+      const source = sourceOf(c.metadata);
+      if (source === 'visitor' || source === 'portal_visitor' || source === 'night_pass') continue;
+      const byUnit = c.allowedUnitIds.length > 0;
+      const coversAll = others.every((o) =>
+        byUnit
+          ? c.allowedUnitIds.includes(o.unitId) || o.unitId === added.unitId
+          : c.allowedFacilityIds.includes(o.unit.facilityId),
       );
-      await this.sync.syncCredential(tenantId, c.id).catch(() => undefined);
-      changed += 1;
+      if (!coversAll) continue;
+      const done = await this.setScope(tenantId, c, {
+        allowedFacilityIds: [...new Set([...c.allowedFacilityIds, added.unit.facilityId])],
+        allowedUnitIds: byUnit ? [...new Set([...c.allowedUnitIds, added.unitId])] : [],
+      });
+      if (done) changed += 1;
     }
     return changed;
+  }
+
+  /** Las credenciales vivas del inquilino que están acotadas a algo. */
+  private async scopedCredentials(tenantId: string, customerId: string) {
+    const rows = await this.prisma.withTenant(
+      (tx) =>
+        tx.accessCredential.findMany({
+          where: { customerId, status: { in: ['active', 'suspended', 'pending'] } },
+          select: {
+            id: true,
+            maxUses: true,
+            allowedFacilityIds: true,
+            allowedUnitIds: true,
+            metadata: true,
+          },
+        }),
+      tenantId,
+    );
+    return rows.filter((c) => c.allowedFacilityIds.length > 0 || c.allowedUnitIds.length > 0);
+  }
+
+  private async setScope(
+    tenantId: string,
+    c: { id: string; allowedFacilityIds: string[]; allowedUnitIds: string[] },
+    next: { allowedFacilityIds: string[]; allowedUnitIds: string[] },
+  ): Promise<boolean> {
+    const same = (a: string[], b: string[]) => [...a].sort().join() === [...b].sort().join();
+    if (
+      same(c.allowedFacilityIds, next.allowedFacilityIds) &&
+      same(c.allowedUnitIds, next.allowedUnitIds)
+    ) {
+      return false;
+    }
+    await this.prisma.withTenant(
+      (tx) => tx.accessCredential.update({ where: { id: c.id }, data: next }),
+      tenantId,
+    );
+    await this.sync.syncCredential(tenantId, c.id).catch(() => undefined);
+    return true;
   }
 
   /**

@@ -5416,3 +5416,32 @@ El soporte, entrando en una cuenta con cambios, no puede poner un contenedor (ej
 La CSP de la web admite además el modo de vista previa de GTM (`tagmanager.google.com`, fuentes de Google).
 
 Pasos para conectar un contenedor: `docs/ANALITICA.md` → «Instalar el contenedor».
+
+## §291. Área de clientes: arreglos de Accesos, Mensajes e Incidencias (2026-12-16)
+
+Va después de §290. Migración `20270607100000_access_pass_window` (`access_credentials.first_used_at`). Api, worker y web juntos.
+
+Cambios que se notan:
+
+- Un pase de un solo uso (visita, nocturno) vale en todas sus puertas durante 30 minutos desde el primer uso.
+- Al terminar uno de varios contratos, los códigos dejan de abrir ese trastero. Al firmar o pagar otro, los que abrían todo lo suyo lo abren también.
+- El pase nocturno solo se vende en locales con horario de cierre, y caduca al terminar ese horario.
+- Correo nuevo «Novedades de sus incidencias», activado por defecto (Configuración → Correo).
+- En producción, una puerta sin cerradura conectada deja de ofrecerse en el área de clientes.
+
+Los códigos que ya abrían un trastero que se dejó antes de este despliegue no cambian solos. Para verlos:
+
+```sql
+SELECT DISTINCT c.tenant_id, c.id, c.customer_id
+FROM access_credentials c
+JOIN contracts k ON k.customer_id = c.customer_id AND k.status IN ('ended','cancelled')
+  AND k.unit_id = ANY(c.allowed_unit_ids)
+WHERE c.status IN ('active','suspended')
+  AND NOT EXISTS (
+    SELECT 1 FROM contracts v
+    WHERE v.customer_id = c.customer_id AND v.unit_id = k.unit_id
+      AND v.status IN ('active','ending') AND v.deleted_at IS NULL
+  );
+```
+
+Se arreglan revocando ese acceso desde la ficha del inquilino y creando otro.

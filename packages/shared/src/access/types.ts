@@ -163,7 +163,8 @@ export interface VerifyAccessResultDto {
  */
 export interface PortalAccessCredentialDto {
   id: string;
-  method: 'pin' | 'qr';
+  /** `rfid` y `face` van sin `value`: se presentan en el lector. */
+  method: 'pin' | 'qr' | 'rfid' | 'face';
   label: string | null;
   status: AccessCredentialStatusValue;
   value: string | null;
@@ -171,6 +172,10 @@ export interface PortalAccessCredentialDto {
   lastUsedAt: string | null;
   /** Acceso adicional que se creó el propio inquilino (familiar, empleado…). */
   extra?: boolean;
+  /** El inquilino puede quitarlo (adicional o pase de visita suyo). */
+  removable?: boolean;
+  /** Solo si aún no vale (contrato que empieza más adelante). */
+  validFrom?: string | null;
   /**
    * Acceso suspendido: por un impago (con la factura y lo que falta por pagar)
    * u otro motivo del operador. `value` va a null mientras esté suspendido.
@@ -179,6 +184,8 @@ export interface PortalAccessCredentialDto {
     unpaid: boolean;
     invoiceId: string | null;
     invoiceNumber: string | null;
+    /** Facturas sin pagar por las que está cortado; `pending` es la suma. */
+    invoiceCount?: number;
     pending: number | null;
   } | null;
 }

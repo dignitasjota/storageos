@@ -3,7 +3,7 @@ import request from 'supertest';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { createDraftInvoice, ensureDefaultSeries } from './helpers/billing-fixtures';
-import { signedContractFor } from './helpers/contract-fixtures';
+import { closeAtNight, signedContractFor } from './helpers/contract-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -42,7 +42,10 @@ describe('Portal: historial de pases nocturnos (e2e)', () => {
       .send({ customerType: 'individual', ...customer });
     const customerId = created.body.id as string;
     // Los pases exigen un trastero en uso.
-    if (withContract) await signedContractFor(app, ownerToken, { id: customerId });
+    if (withContract) {
+      await signedContractFor(app, ownerToken, { id: customerId });
+      await closeAtNight(app, ownerToken);
+    }
     const link = await request(app.getHttpServer())
       .post(`/customers/${customerId}/portal-link`)
       .set(auth);
@@ -158,6 +161,7 @@ describe('Portal: historial de pases nocturnos (e2e)', () => {
         .send({})
         .expect(200);
     }
+    await closeAtNight(app, owner.accessToken);
 
     const info = await request(app.getHttpServer())
       .get('/portal/me/access/night-pass')

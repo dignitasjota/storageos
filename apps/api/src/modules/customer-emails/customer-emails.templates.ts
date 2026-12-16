@@ -225,6 +225,12 @@ export type CustomerEmailData =
       outcome: 'moved' | 'handled' | 'rejected';
       note: string | null;
     }
+  | {
+      kind: 'incident_update';
+      title: string;
+      outcome: 'resolved' | 'dismissed';
+      resolution: string | null;
+    }
   | { kind: 'staff_message'; tenantName: string; body: string; viaEmail?: boolean };
 
 export interface RenderedEmail {
@@ -853,6 +859,21 @@ function content(data: CustomerEmailData, l: Locale, base?: CustomerEmailBase): 
       return {
         subject: en ? `About your ${what} request` : `Sobre tu solicitud de ${what}`,
         paragraphs: [lead, data.note ?? ''],
+        cta: en ? 'Go to my customer area' : 'Ir a mi área de clientes',
+      };
+    }
+    case 'incident_update': {
+      const resolved = data.outcome === 'resolved';
+      return {
+        subject: en
+          ? `Your issue has been ${resolved ? 'resolved' : 'closed'}`
+          : `Tu incidencia se ha ${resolved ? 'resuelto' : 'cerrado'}`,
+        paragraphs: [
+          en
+            ? `We have ${resolved ? 'resolved' : 'closed'} your issue “${data.title}”.`
+            : `Hemos ${resolved ? 'resuelto' : 'cerrado'} tu incidencia «${data.title}».`,
+          data.resolution ?? '',
+        ],
         cta: en ? 'Go to my customer area' : 'Ir a mi área de clientes',
       };
     }

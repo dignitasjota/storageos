@@ -1,8 +1,10 @@
 import request from 'supertest';
 
+import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
+
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
-import { signedContractFor } from './helpers/contract-fixtures';
+import { closeAtNight, signedContractFor } from './helpers/contract-fixtures';
 import { deleteAllMessages, waitForEmail } from './helpers/mailpit';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
@@ -63,6 +65,8 @@ describe('Pase nocturno (single-use de pago) (e2e)', () => {
     // Los pases exigen un trastero en uso en ese local.
     await signedContractFor(app, owner.accessToken, { email }, facility.body.id);
 
+    await closeAtNight(app, owner.accessToken);
+
     // El tenant activa el pase nocturno GRATUITO (precio 0). Un pase de pago
     // exige método de cobro (se cobra en el acto, ver portal-night-passes),
     // que no es ejercitable sin pasarela en test; el gratuito valida el
@@ -87,12 +91,18 @@ describe('Pase nocturno (single-use de pago) (e2e)', () => {
     expect(pass.body.value).toMatch(/^\d{6}$/);
     const pin = pass.body.value as string;
 
-    // Single-use: el primer uso entra, el segundo se rechaza (gastado).
+    // Un solo uso: entra y, pasada la visita de 30 minutos, ya no vale.
     const first = await request(app.getHttpServer())
       .post('/access/verify')
       .set('X-Device-Key', apiKey)
       .send({ method: 'pin', credential: pin, deviceId: 'np-dev-1' });
     expect(first.body.allowed).toBe(true);
+
+    const db = app.get(PrismaAdminService);
+    await db.accessCredential.update({
+      where: { id: pass.body.id },
+      data: { firstUsedAt: new Date(Date.now() - 31 * 60_000) },
+    });
 
     const second = await request(app.getHttpServer())
       .post('/access/verify')

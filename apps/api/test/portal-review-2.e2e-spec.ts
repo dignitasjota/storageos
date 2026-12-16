@@ -4,6 +4,7 @@ import request from 'supertest';
 
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
+import { closeAtNight } from './helpers/contract-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { cleanupTestTenants } from './helpers/tenant-fixtures';
@@ -96,6 +97,7 @@ describe('Portal del inquilino: segunda revisión (e2e)', () => {
     expect(cred.allowedFacilityIds).toEqual([fac.facilityId]);
 
     // Un pase nocturno caducado sin usar ya no sale como acceso.
+    await closeAtNight(app, owner.accessToken);
     const night = await http().post('/portal/me/access/night-pass').set(portal).send({});
     expect(night.status).toBe(201);
     await admin.accessCredential.update({

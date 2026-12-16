@@ -126,6 +126,7 @@ import { Public } from '../../common/decorators/public.decorator';
 import {
   ThrottleChat,
   ThrottleLogin,
+  ThrottlePortalAction,
   ThrottlePayment,
   ThrottleRegister,
 } from '../../common/decorators/throttle-presets';
@@ -602,7 +603,7 @@ export class PortalController {
 
   /** El inquilino abre una puerta desde el portal. */
   @Public()
-  @ThrottleLogin()
+  @ThrottlePortalAction()
   @Post('me/doors/:deviceId/open')
   async openDoor(
     @Headers('authorization') auth: string | undefined,
@@ -1156,7 +1157,7 @@ export class PortalController {
 
   /** Subida de una foto para la incidencia que va a reportar (hasta 4). */
   @Public()
-  @ThrottleLogin()
+  @ThrottlePortalAction()
   @Post('me/incidents/photo-upload-url')
   @HttpCode(HttpStatus.OK)
   async incidentPhotoUploadUrl(
@@ -1168,7 +1169,7 @@ export class PortalController {
   }
 
   @Public()
-  @ThrottleLogin()
+  @ThrottlePortalAction()
   @Post('me/incidents')
   async reportIncident(
     @Headers('authorization') auth: string | undefined,
@@ -1360,6 +1361,19 @@ export class PortalController {
   ): Promise<PortalAccessCredentialDto> {
     const { customerId, tenantId } = await this.requirePortalSession(auth);
     return this.access.regenerateForCustomer(tenantId, customerId, id);
+  }
+
+  /** Quita un acceso adicional o anula un pase de visita propio. */
+  @Public()
+  @ThrottleLogin()
+  @Delete('me/access/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async removeAccess(
+    @Headers('authorization') auth: string | undefined,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<void> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    await this.access.removeForCustomer(tenantId, customerId, id);
   }
 
   /** Personas a las que el inquilino autoriza (entrar, recoger, gestionar). */

@@ -165,10 +165,10 @@ export function AttachmentView({ attachment }: { attachment: MessageAttachmentDt
       href={attachment.url}
       target="_blank"
       rel="noopener noreferrer"
-      className="mt-1 inline-flex items-center gap-1.5 rounded-md border bg-background/60 px-2 py-1 text-xs text-foreground underline-offset-2 hover:underline"
+      className="mt-1 flex w-fit max-w-full items-center gap-1.5 rounded-md border bg-background/60 px-2 py-1 text-xs text-foreground underline-offset-2 hover:underline"
     >
       <FileText className="size-4 shrink-0" />
-      <span className="truncate">{attachment.filename}</span>
+      <span className="min-w-0 truncate">{attachment.filename}</span>
     </a>
   );
 }

@@ -370,6 +370,7 @@ export class CustomerMessagesService {
     await this.push.sendToCustomer(tenantId, customerId, {
       title: 'Nuevo mensaje de tu gestor',
       body: text.slice(0, 140),
+      en: { title: 'New message from your manager', body: text.slice(0, 140) },
       url: '/portal/consume?tab=mensajes',
     });
     // Copia por correo (el push no llega a quien no lo activó).

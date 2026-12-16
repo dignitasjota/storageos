@@ -46,14 +46,17 @@ export class NightPassService {
       this.customerFacilities(tenantId, customerId),
     ]);
     return {
-      // Sin un trastero en uso no hay local para el que comprarlo.
+      // Sin un trastero en uso, o sin horario de cierre, no hay nada que comprar.
       enabled: (tenant?.nightPassEnabled ?? false) && facilities.length > 0,
       price: Number(tenant?.nightPassPrice ?? 0),
       facilities,
     };
   }
 
-  /** Locales donde el inquilino tiene algún contrato vivo (active/ending). */
+  /**
+   * Locales donde el inquilino tiene algún contrato vivo y que cierran de noche
+   * (en los demás se entra a cualquier hora: no hay pase que vender).
+   */
   private async customerFacilities(
     tenantId: string,
     customerId: string,
@@ -62,6 +65,9 @@ export class NightPassService {
       where: {
         tenantId,
         deletedAt: null,
+        accessCurfewEnabled: true,
+        accessCurfewStart: { not: null },
+        accessCurfewEnd: { not: null },
         units: {
           some: {
             contracts: {
@@ -198,12 +204,19 @@ export class NightPassService {
         message: 'El pase nocturno no está disponible',
       });
     }
+    // Con el acceso cortado por un impago, ese es el motivo que hay que dar.
+    if (await this.credentials.isCutForDebt(tenantId, customerId)) {
+      throw new ConflictException({
+        code: 'access_cut_for_debt',
+        message: 'Tu acceso está cortado por un pago pendiente. Págalo para recuperarlo.',
+      });
+    }
     const price = Number(tenant.nightPassPrice);
     const facilityId = await this.resolveFacility(tenantId, customerId, requestedFacilityId);
     if (!facilityId) {
       throw new ConflictException({
         code: 'no_active_contract',
-        message: 'Necesitas un trastero en uso para comprar un pase nocturno',
+        message: 'No hay ningún local tuyo con horario de cierre para el que comprar un pase',
       });
     }
 

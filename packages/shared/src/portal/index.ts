@@ -269,6 +269,7 @@ export interface PortalIncidentDto {
   closedAt: string | null;
   category: string;
   unitCode: string | null;
+  photos: { id: string; filename: string; mimeType: string; url: string }[];
 }
 
 /** Acceso adicional que el inquilino se crea desde el portal (familiar, etc.). */

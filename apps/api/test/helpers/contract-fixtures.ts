@@ -63,3 +63,16 @@ export async function signedContractFor(
     unitId: unit.body.id as string,
   };
 }
+
+/** El pase nocturno solo se vende en locales con horario de cierre: lo pone en todos. */
+export async function closeAtNight(app: INestApplication, accessToken: string): Promise<void> {
+  const auth = { Authorization: `Bearer ${accessToken}` };
+  const list = await request(app.getHttpServer()).get('/facilities').set(auth).expect(200);
+  for (const facility of list.body as { id: string }[]) {
+    await request(app.getHttpServer())
+      .patch(`/facilities/${facility.id}`)
+      .set(auth)
+      .send({ accessCurfewEnabled: true, accessCurfewStart: '23:00', accessCurfewEnd: '07:00' })
+      .expect(200);
+  }
+}
