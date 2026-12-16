@@ -1,6 +1,6 @@
 'use client';
 
-import { tenantSizeParams } from '@storageos/shared';
+import { tenantSizeParams, unitSizeKey } from '@storageos/shared';
 import { Clock, CreditCard, Headset, KeyRound, Ruler, ShieldCheck } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -56,9 +56,10 @@ function distinctUnitTypes(data: PublicLandingDto) {
   >();
   for (const f of data.facilities) {
     for (const t of f.unitTypes) {
-      const prev = map.get(t.name);
+      const sizeName = `${t.name}@${t.areaM2 ?? ''}`;
+      const prev = map.get(sizeName);
       if (!prev) {
-        map.set(t.name, {
+        map.set(sizeName, {
           name: t.name,
           areaM2: t.areaM2,
           priceMonthly: t.priceMonthly,
@@ -115,7 +116,7 @@ function FacilityBlock({ f, locale }: { f: PublicLandingFacilityDto; locale: Pub
           <ul className="mt-3 grid gap-2 sm:grid-cols-2">
             {f.unitTypes.map((unitType) => (
               <li
-                key={unitType.id}
+                key={unitSizeKey(unitType)}
                 className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"
               >
                 <span className="font-medium">{unitType.name}</span>
@@ -296,7 +297,7 @@ export function OnePageTemplate({
                     const urgent = isUrgentStock(unitType.available);
                     return (
                       <div
-                        key={unitType.name}
+                        key={`${unitType.name}@${unitType.areaM2 ?? ''}`}
                         className={`rounded-lg border bg-card p-5 text-center shadow-sm ${soldOut ? 'opacity-60' : ''}`}
                       >
                         <p className="text-lg font-semibold">{unitType.name}</p>
@@ -325,6 +326,7 @@ export function OnePageTemplate({
                               href={buildBookHrefFor(data, locale, {
                                 facilityId: unitType.facilityId,
                                 unitTypeId: unitType.unitTypeId,
+                                areaM2: unitType.areaM2,
                                 waitlist: true,
                               })}
                               onClick={() =>
@@ -344,6 +346,7 @@ export function OnePageTemplate({
                             href={buildBookHrefFor(data, locale, {
                               facilityId: unitType.facilityId,
                               unitTypeId: unitType.unitTypeId,
+                              areaM2: unitType.areaM2,
                             })}
                             onClick={() =>
                               trackEvent('cta_reservar_click', {

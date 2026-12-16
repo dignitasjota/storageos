@@ -2,10 +2,15 @@
 
 import {
   FIRST_PAYMENT_MONTHS,
+  areaM2Label,
   bookCentroFromPath,
+  parseUnitSizeKey,
+  roundAreaM2,
+  sameAreaM2,
   tenantAvailabilityParams,
   tenantSizeParams,
   trafficSourceToUtm,
+  unitSizeKey,
   type FirstPaymentMonths,
 } from '@storageos/shared';
 import { Loader2, MailCheck } from 'lucide-react';
@@ -78,7 +83,9 @@ export function BookPageBody({
   const [data, setData] = useState<BookingAvailabilityDto | null>(initialData);
   const [loadError, setLoadError] = useState<string | null>(initialError);
   const [facilityId, setFacilityId] = useState('');
-  const [unitTypeId, setUnitTypeId] = useState('');
+  // Tamaño elegido: tipo + m² (un tipo puede tener trasteros de distintos m²).
+  const [sizeKey, setSizeKey] = useState('');
+  const { unitTypeId, areaM2 } = parseUnitSizeKey(sizeKey);
   const [startDate, setStartDate] = useState(todayInSpain());
   const [form, setForm] = useState({
     firstName: '',
@@ -147,7 +154,14 @@ export function BookPageBody({
     if (facility) {
       setFacilityId(facility.id);
       const utid = sp.get('unitTypeId');
-      if (utid && facility.unitTypes.some((t) => t.id === utid)) setUnitTypeId(utid);
+      const area = roundAreaM2(sp.get('areaM2'));
+      // Con los m² del enlace, ese tamaño; sin ellos, el primero del tipo con plazas.
+      const options = facility.unitTypes.filter((t) => t.id === utid);
+      const picked =
+        options.find((t) => area != null && sameAreaM2(t.areaM2, area)) ??
+        options.find((t) => t.available > 0) ??
+        options[0];
+      if (picked) setSizeKey(unitSizeKey(picked));
     }
   }, [data, holdReady]);
 
@@ -182,7 +196,7 @@ export function BookPageBody({
   }, [onlyFacility, facilityId]);
 
   const facility = data?.facilities.find((f) => f.id === facilityId);
-  const selectedType = facility?.unitTypes.find((ut) => ut.id === unitTypeId);
+  const selectedType = facility?.unitTypes.find((ut) => unitSizeKey(ut) === sizeKey);
   // Local por abrir: se reserva ya y el alquiler empieza el día de apertura
   // (sin meses por adelantado, cupón ni fecha de entrada).
   const preOpening = !!facility?.preOpening;
@@ -200,6 +214,7 @@ export function BookPageBody({
       json: {
         facilityId,
         unitTypeId,
+        ...(areaM2 ? { areaM2 } : {}),
         months: preOpening ? 1 : months,
         ...(couponCode ? { couponCode } : {}),
         ...(data?.referralEnabled && referralApplied ? { referralCode: referralApplied } : {}),
@@ -220,6 +235,7 @@ export function BookPageBody({
     slug,
     facilityId,
     unitTypeId,
+    areaM2,
     months,
     couponCode,
     startDate,
@@ -237,7 +253,7 @@ export function BookPageBody({
   const startedRef = useRef(new Set<string>());
   useEffect(() => {
     if (!facilityId || !unitTypeId) return;
-    const k = `${facilityId}|${unitTypeId}`;
+    const k = `${facilityId}|${sizeKey}`;
     if (startedRef.current.has(k)) return;
     startedRef.current.add(k);
     trackWebEvent(slug, 'booking_start', undefined, { facilityId, unitTypeId });
@@ -245,9 +261,9 @@ export function BookPageBody({
     // Si viene ya elegido en la dirección, se espera a que cargue GA4.
     const size = data?.facilities
       .find((f) => f.id === facilityId)
-      ?.unitTypes.find((ut) => ut.id === unitTypeId);
+      ?.unitTypes.find((ut) => unitSizeKey(ut) === sizeKey);
     trackEvent('size_selected', { place: 'booking', ...tenantSizeParams(size) }, { wait: true });
-  }, [slug, facilityId, unitTypeId, data]);
+  }, [slug, facilityId, unitTypeId, sizeKey, data]);
 
   // Tamaños y precios a la vista: una vez por página (espera a que cargue GA4).
   const availabilitySent = useRef(false);
@@ -294,6 +310,7 @@ export function BookPageBody({
         json: {
           facilityId,
           unitTypeId,
+          ...(areaM2 ? { areaM2 } : {}),
           startDate: preOpening ? todayInSpain() : startDate,
           customer: form,
           ...(data?.referralEnabled && referralCode.trim()
@@ -427,7 +444,7 @@ export function BookPageBody({
                     value={facilityId}
                     onChange={(e) => {
                       setFacilityId(e.target.value);
-                      setUnitTypeId('');
+                      setSizeKey('');
                     }}
                   >
                     <option value="">{t('facilityPlaceholder')}</option>
@@ -448,14 +465,16 @@ export function BookPageBody({
                     id="book-unit-type"
                     className={selectClass(err('unitType'))}
                     aria-invalid={!!err('unitType')}
-                    value={unitTypeId}
-                    onChange={(e) => setUnitTypeId(e.target.value)}
+                    value={sizeKey}
+                    onChange={(e) => setSizeKey(e.target.value)}
                   >
                     <option value="">{t('unitTypePlaceholder')}</option>
                     {facility.unitTypes.map((ut) => (
-                      <option key={ut.id} value={ut.id}>
+                      <option key={unitSizeKey(ut)} value={unitSizeKey(ut)}>
                         {t('unitTypeOption', {
-                          name: ut.name,
+                          name: ut.areaM2
+                            ? `${ut.name} · ${areaM2Label(ut.areaM2, intlLocaleFor(locale))}`
+                            : ut.name,
                           price: formatPrice(grossPrice(ut), locale),
                           count: ut.available,
                         })}

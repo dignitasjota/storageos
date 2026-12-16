@@ -63,7 +63,7 @@ function PriceRows({
         const area = areaM2Label(row.areaM2, intlLocaleFor(locale));
         return (
           <li
-            key={row.unitTypeId}
+            key={`${row.unitTypeId}@${row.areaM2 ?? ''}`}
             className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
           >
             <div className="min-w-0">
@@ -111,6 +111,7 @@ function PriceRows({
                   href={bookHrefFor(data, locale, {
                     facilityId: group.facilityId,
                     unitTypeId: row.unitTypeId,
+                    areaM2: row.areaM2,
                     waitlist: true,
                   })}
                   onClick={() =>
@@ -128,6 +129,7 @@ function PriceRows({
                   href={bookHrefFor(data, locale, {
                     facilityId: group.facilityId,
                     unitTypeId: row.unitTypeId,
+                    areaM2: row.areaM2,
                   })}
                   onClick={() =>
                     trackEvent('cta_reservar_click', {

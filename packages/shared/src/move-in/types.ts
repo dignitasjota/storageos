@@ -210,6 +210,8 @@ export interface BookingAvailabilityDto {
       priceMonthly: number;
       /** % de IVA del alquiler (21; 0 en viviendas, exentas). */
       taxRate: number;
+      /** m² reales de este tamaño (un tipo sale una vez por cada m² distinto). */
+      areaM2: number | null;
     }[];
   }[];
 }

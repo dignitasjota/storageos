@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { isValidSpanishTaxId, normalizeTaxId, rentTax } from '@storageos/shared';
+import { isValidSpanishTaxId, normalizeTaxId, rentTax, roundAreaM2 } from '@storageos/shared';
 
 import { todayInTimezone } from '../../common/format';
 import { emailEquals, sameEmail } from '../../common/insensitive-match';
@@ -56,6 +56,17 @@ export function maskEmail(email: string): string {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Plazo (horas) para firmar+pagar antes de que el hold de la unidad expire. */
+
+/**
+ * Filtro por los m² del tamaño elegido (la base guarda cuatro decimales y la web
+ * dos): `{}` sin tamaño, para que siga valiendo la reserva solo por tipo.
+ */
+function areaFilter(areaM2: number | undefined): {
+  areaM2?: { gte: number; lt: number };
+} {
+  const area = roundAreaM2(areaM2);
+  return area == null ? {} : { areaM2: { gte: area - 0.005, lt: area + 0.005 } };
+}
 
 @Injectable()
 export class BookingService {
@@ -165,32 +176,53 @@ export class BookingService {
         select: { id: true, name: true, defaultPriceMonthly: true, propertyKind: true },
       }),
       this.admin.unit.groupBy({
-        by: ['facilityId', 'unitTypeId'],
+        by: ['facilityId', 'unitTypeId', 'areaM2'],
         where: { tenantId: tenant.id, status: 'available' },
         _count: { _all: true },
         _min: { basePriceMonthly: true },
       }),
     ]);
 
-    const availByFacilityType = new Map<string, number>();
-    const minPriceByFacilityType = new Map<string, number>();
-    for (const g of grouped) {
-      availByFacilityType.set(`${g.facilityId}:${g.unitTypeId}`, g._count._all);
-      if (g._min.basePriceMonthly != null) {
-        minPriceByFacilityType.set(
-          `${g.facilityId}:${g.unitTypeId}`,
-          Number(g._min.basePriceMonthly),
-        );
+    // Un tipo puede tener trasteros de distintos m²: cada m² es un tamaño propio
+    // (lo que se ve es lo que se asigna: el más barato de ese tamaño).
+    const sizesByFacilityType = new Map<
+      string,
+      Map<string, { areaM2: number | null; available: number; price: number | null }>
+    >();
+    const addSize = (
+      facilityId: string,
+      unitTypeId: string,
+      areaRaw: unknown,
+      available: number,
+      minPrice: unknown,
+    ) => {
+      const area = roundAreaM2(areaRaw);
+      const typeKey = `${facilityId}:${unitTypeId}`;
+      const sizes = sizesByFacilityType.get(typeKey) ?? new Map();
+      sizesByFacilityType.set(typeKey, sizes);
+      const key = String(area ?? '');
+      const cur = sizes.get(key) ?? { areaM2: area, available: 0, price: null };
+      cur.available += available;
+      if (minPrice != null) {
+        const p = Number(minPrice);
+        cur.price = cur.price == null ? p : Math.min(cur.price, p);
       }
+      sizes.set(key, cur);
+    };
+    for (const g of grouped) {
+      addSize(g.facilityId, g.unitTypeId, g.areaM2, g._count._all, g._min.basePriceMonthly);
     }
 
     // El enlace de la lista de espera cuenta el trastero guardado para esa persona.
     const hold = holdToken ? await this.findHold(tenant.id, holdToken) : null;
     if (hold?.heldUnit) {
-      const key = `${hold.facilityId}:${hold.unitTypeId}`;
-      availByFacilityType.set(key, (availByFacilityType.get(key) ?? 0) + 1);
-      const price = Number(hold.heldUnit.basePriceMonthly);
-      minPriceByFacilityType.set(key, Math.min(minPriceByFacilityType.get(key) ?? price, price));
+      addSize(
+        hold.facilityId,
+        hold.unitTypeId,
+        hold.heldUnit.areaM2,
+        1,
+        hold.heldUnit.basePriceMonthly,
+      );
     }
 
     return {
@@ -216,18 +248,25 @@ export class BookingService {
           preOpening: f.preOpening,
           openingDate: f.openingDate ? f.openingDate.toISOString().slice(0, 10) : null,
           unitTypes: unitTypes
-            .map((t) => ({
-              id: t.id,
-              name: t.name,
-              available: availByFacilityType.get(`${f.id}:${t.id}`) ?? 0,
-              // El del trastero más barato disponible: es el que se asigna.
-              priceMonthly:
-                minPriceByFacilityType.get(`${f.id}:${t.id}`) ?? Number(t.defaultPriceMonthly),
-              taxRate: rentTax(t.propertyKind).taxRate,
-            }))
+            .flatMap((t) =>
+              [...(sizesByFacilityType.get(`${f.id}:${t.id}`)?.values() ?? [])].map((size) => ({
+                id: t.id,
+                name: t.name,
+                available: size.available,
+                // El del trastero más barato disponible de ese tamaño: es el que se asigna.
+                priceMonthly: size.price ?? Number(t.defaultPriceMonthly),
+                taxRate: rentTax(t.propertyKind).taxRate,
+                areaM2: size.areaM2,
+              })),
+            )
             .filter((t) => t.available > 0)
             // Del más barato al más caro (a igual precio, por nombre).
-            .sort((a, b) => a.priceMonthly - b.priceMonthly || a.name.localeCompare(b.name, 'es')),
+            .sort(
+              (a, b) =>
+                (a.areaM2 ?? 0) - (b.areaM2 ?? 0) ||
+                a.priceMonthly - b.priceMonthly ||
+                a.name.localeCompare(b.name, 'es'),
+            ),
         }))
         .filter((f) => f.unitTypes.length > 0),
     };
@@ -247,7 +286,7 @@ export class BookingService {
         facilityId: true,
         unitTypeId: true,
         heldUnitId: true,
-        heldUnit: { select: { basePriceMonthly: true } },
+        heldUnit: { select: { basePriceMonthly: true, areaM2: true } },
       },
     });
   }
@@ -265,6 +304,7 @@ export class BookingService {
     return this.quoteFor(tenant.id, {
       facilityId: input.facilityId,
       unitTypeId: input.unitTypeId,
+      ...(input.areaM2 ? { areaM2: input.areaM2 } : {}),
       months: input.months,
       ...(input.couponCode ? { couponCode: input.couponCode } : {}),
       ...(input.referralCode ? { referralCode: input.referralCode } : {}),
@@ -278,6 +318,8 @@ export class BookingService {
     input: {
       facilityId: string;
       unitTypeId: string;
+      /** m² del tamaño elegido (el trastero asignado es el más barato con esos m²). */
+      areaM2?: number | undefined;
       months: number;
       couponCode?: string | undefined;
       /** Código de quien le recomienda: puede traer un descuento para el recomendado. */
@@ -303,6 +345,7 @@ export class BookingService {
         tenantId,
         facilityId: input.facilityId,
         unitTypeId: input.unitTypeId,
+        ...areaFilter(input.areaM2),
         ...(held
           ? { id: held.heldUnitId! }
           : {
@@ -464,6 +507,7 @@ export class BookingService {
       const quote = await this.quoteFor(tenantId, {
         facilityId: input.facilityId,
         unitTypeId: input.unitTypeId,
+        areaM2: input.areaM2,
         months: input.months,
         couponCode,
         referralCode: input.referralCode?.trim() || undefined,
@@ -529,6 +573,7 @@ export class BookingService {
           where: {
             facilityId: input.facilityId,
             unitTypeId: input.unitTypeId,
+            ...areaFilter(input.areaM2),
             ...(hold
               ? { id: hold.heldUnitId!, status: 'reserved' as const }
               : {

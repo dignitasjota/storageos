@@ -307,6 +307,8 @@ export interface FirstPaymentQuoteDto {
 export const BookingQuoteSchema = z.object({
   facilityId: z.string().uuid(),
   unitTypeId: z.string().uuid(),
+  /** m² del tamaño elegido: el trastero asignado es el más barato con esos m². */
+  areaM2: z.number().positive().max(1000).optional(),
   /** Enlace de la lista de espera: el trastero guardado para esta persona. */
   holdToken: z.string().max(100).optional(),
   months: FirstPaymentMonthsSchema.default(1),

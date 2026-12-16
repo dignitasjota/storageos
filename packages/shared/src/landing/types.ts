@@ -19,7 +19,11 @@ export interface PublicLandingUnitTypeDto {
   priceMonthly: number;
   /** % de IVA del alquiler (21; 0 en viviendas, exentas). */
   taxRate: number;
-  /** Área representativa del tipo (m²), media de los trasteros disponibles. */
+  /**
+   * m² reales de este tamaño. Un tipo con trasteros de distintos m² sale como
+   * varias entradas (una por m²), con el mismo `id` de tipo: la clave única es
+   * `unitSizeKey`.
+   */
   areaM2: number | null;
   /**
    * Fianza por defecto del tamaño (sin IVA; 0 = sin fianza). Solo la manda la

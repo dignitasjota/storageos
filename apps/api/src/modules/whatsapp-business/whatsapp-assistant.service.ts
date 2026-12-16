@@ -1580,6 +1580,7 @@ export class WhatsappAssistantService {
     const parsed = PublicBookingSchema.safeParse({
       facilityId: target.facilityId,
       unitTypeId: target.unitTypeId,
+      ...(target.areaM2 ? { areaM2: target.areaM2 } : {}),
       startDate: str('fecha'),
       customer: {
         firstName: str('nombre'),

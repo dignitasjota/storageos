@@ -926,7 +926,10 @@ export class WebChatService {
     });
     if (await this.bookingAlive(conversation.contractId)) return result(t.alreadyBooked);
     const code = [...bookingCodes(landing).entries()].find(
-      ([, v]) => v.facilityId === input.facilityId && v.unitTypeId === input.unitTypeId,
+      ([, v]) =>
+        v.facilityId === input.facilityId &&
+        v.unitTypeId === input.unitTypeId &&
+        (input.areaM2 == null || v.areaM2 === input.areaM2),
     );
     if (!code) return result(t.bookingFail(t.reasons.size));
     await this.saveMessage(
@@ -1331,6 +1334,7 @@ export class WebChatService {
     const parsed = PublicBookingSchema.safeParse({
       facilityId: target.facilityId,
       unitTypeId: target.unitTypeId,
+      ...(target.areaM2 ? { areaM2: target.areaM2 } : {}),
       startDate: str('fecha'),
       customer: {
         firstName: str('nombre'),
@@ -1422,6 +1426,7 @@ export class WebChatService {
       .quoteBooking(args.tenant.slug, {
         facilityId: target.facilityId,
         unitTypeId: target.unitTypeId,
+        ...(target.areaM2 ? { areaM2: target.areaM2 } : {}),
         months: 1,
         startDate: parsed.data.startDate,
         ...(applied ? { couponCode: applied } : {}),
@@ -1557,6 +1562,7 @@ export class WebChatService {
       .quoteBooking(args.tenant.slug, {
         facilityId: target.facilityId,
         unitTypeId: target.unitTypeId,
+        ...(target.areaM2 ? { areaM2: target.areaM2 } : {}),
         months: 1,
         ...(promo ? { couponCode: promo } : {}),
       })
@@ -1565,6 +1571,7 @@ export class WebChatService {
           .quoteBooking(args.tenant.slug, {
             facilityId: target.facilityId,
             unitTypeId: target.unitTypeId,
+            ...(target.areaM2 ? { areaM2: target.areaM2 } : {}),
             months: 1,
           })
           .catch(() => null),
@@ -1598,6 +1605,7 @@ export class WebChatService {
       facilityId: target.facilityId,
       facilitySlug: facility?.publicSlug ?? null,
       unitTypeId: target.unitTypeId,
+      ...(target.areaM2 ? { areaM2: target.areaM2 } : {}),
       ...(quote.coupon?.valid ? { coupon: quote.coupon.code } : {}),
     }).url;
     try {

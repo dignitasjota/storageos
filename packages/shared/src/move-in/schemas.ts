@@ -62,6 +62,8 @@ export type AcceptGeneralTermsInput = z.infer<typeof AcceptGeneralTermsSchema>;
 export const PublicBookingSchema = z.object({
   facilityId: z.string().uuid(),
   unitTypeId: z.string().uuid(),
+  /** m² del tamaño elegido: se asigna el más barato de ese tipo con esos m². */
+  areaM2: z.number().positive().max(1000).optional(),
   /** Enlace de la lista de espera: reserva el trastero guardado para esta persona. */
   holdToken: z.string().max(100).optional(),
   startDate: dateOnly,

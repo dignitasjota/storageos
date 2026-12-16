@@ -10,6 +10,7 @@ import {
   type PublicBlogCouponDto,
   type BlogWidget,
   tenantSizeParams,
+  unitSizeKey,
 } from '@storageos/shared';
 import { ArrowRight, MapPin } from 'lucide-react';
 import Link from 'next/link';
@@ -290,7 +291,7 @@ function BlogUnitTypes({
         const soldOut = unitType.available === 0;
         return (
           <li
-            key={unitType.id}
+            key={unitSizeKey(unitType)}
             className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm"
           >
             <span className="min-w-0">
@@ -311,6 +312,7 @@ function BlogUnitTypes({
                 href={bookHrefFor(site, locale, {
                   facilityId: f.id,
                   unitTypeId: unitType.id,
+                  areaM2: unitType.areaM2,
                   waitlist: true,
                 })}
                 onClick={() =>
@@ -325,7 +327,11 @@ function BlogUnitTypes({
               </Link>
             ) : (
               <Link
-                href={bookHrefFor(site, locale, { facilityId: f.id, unitTypeId: unitType.id })}
+                href={bookHrefFor(site, locale, {
+                  facilityId: f.id,
+                  unitTypeId: unitType.id,
+                  areaM2: unitType.areaM2,
+                })}
                 onClick={() =>
                   trackEvent('cta_reservar_click', {
                     location: 'blog_sizes',

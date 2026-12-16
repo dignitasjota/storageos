@@ -223,10 +223,7 @@ function BlogBookSize({
   }
   const candidates = c.landing.facilities
     .filter((f) => !block.facilitySlug || f.publicSlug === block.facilitySlug)
-    .flatMap((f) => {
-      const u = f.unitTypes.find((x) => x.id === block.unitTypeId);
-      return u ? [{ f, u }] : [];
-    });
+    .flatMap((f) => f.unitTypes.filter((x) => x.id === block.unitTypeId).map((u) => ({ f, u })));
   // El tamaño ya no existe (o el local): no se pinta nada.
   if (candidates.length === 0) return null;
   const found = candidates.find((x) => x.u.available > 0) ?? candidates[0]!;
@@ -234,6 +231,7 @@ function BlogBookSize({
   const href = bookHrefFor(c.landing, locale, {
     facilityId: found.f.id,
     unitTypeId: found.u.id,
+    areaM2: found.u.areaM2,
     ...(soldOut ? { waitlist: true } : {}),
   });
   const price = pricedTypes([found.u]).length > 0 ? grossPrice(found.u) : null;

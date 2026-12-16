@@ -9,6 +9,7 @@ import {
   upcomingExceptions,
   WEEKDAYS,
   tenantSizeParams,
+  unitSizeKey,
 } from '@storageos/shared';
 import { Clock, MapPin, MessageCircle, Navigation, Phone, Mail, Star, Quote } from 'lucide-react';
 import Image from 'next/image';
@@ -328,7 +329,7 @@ export function UnitTypeList({
         const area = areaM2Label(unitType.areaM2, intlLocaleFor(locale));
         return (
           <li
-            key={unitType.id}
+            key={unitSizeKey(unitType)}
             className={`flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm ${
               soldOut ? 'opacity-60' : ''
             }`}
@@ -359,6 +360,7 @@ export function UnitTypeList({
                 href={bookHrefFor(site, locale, {
                   facilityId: f.id,
                   unitTypeId: unitType.id,
+                  areaM2: unitType.areaM2,
                   waitlist: true,
                 })}
                 onClick={() =>
@@ -383,6 +385,7 @@ export function UnitTypeList({
                   href={bookHrefFor(site, locale, {
                     facilityId: f.id,
                     unitTypeId: unitType.id,
+                    areaM2: unitType.areaM2,
                   })}
                   onClick={() =>
                     trackEvent('cta_reservar_click', {

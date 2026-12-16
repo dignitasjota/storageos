@@ -151,6 +151,8 @@ export const PublicWebChatBookingSchema = z.object({
   locale: z.enum(['es', 'en']).default('es'),
   facilityId: z.string().uuid(),
   unitTypeId: z.string().uuid(),
+  /** m² del tamaño elegido (un tipo puede tener trasteros de distintos m²). */
+  areaM2: z.number().positive().max(1000).optional(),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   customer: z.object({
     firstName: z.string().trim().min(1).max(100),
