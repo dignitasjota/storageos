@@ -1,8 +1,11 @@
 import {
+  type BrowserPurchaseDto,
   cleanPageUrl,
+  type Ga4Item,
   tenantContactEvent,
-  tenantEventParams,
-  type TenantEventParams,
+  type TenantEventName,
+  type TenantEventPayload,
+  tenantEventPayload,
 } from '@storageos/shared';
 
 type Gtag = (...args: unknown[]) => void;
@@ -49,8 +52,9 @@ const WAIT_STEPS = 20;
 /**
  * Evento de GA4 de la web del negocio (`gtag('event', …)`). No hace nada si el
  * negocio no tiene GA4 o el visitante no aceptó la analítica: llamarlo sin
- * comprobar nada antes es seguro. Los parámetros se limpian (sin emails ni
- * teléfonos) y la página va sin enlaces secretos ni datos personales.
+ * comprobar nada antes es seguro. Solo salen los parámetros que el catálogo
+ * (`TENANT_EVENTS`) permite a cada evento, limpios (sin emails ni teléfonos), y
+ * la página va sin enlaces secretos ni datos personales.
  *
  * `wait`: para los eventos que salen al cargar (disponibilidad vista, pago
  * completado), espera unos segundos a que cargue GA4. Si el visitante aún no
@@ -58,22 +62,26 @@ const WAIT_STEPS = 20;
  * siga en la página); si elige «Solo necesarias», se descarta.
  */
 export function trackEvent(
-  name: string,
+  name: TenantEventName,
   params?: Record<string, string | number | boolean | null | undefined>,
-  opts: { wait?: boolean } = {},
+  opts: { wait?: boolean; items?: Ga4Item[] } = {},
 ): void {
   if (typeof window === 'undefined') return;
   const location = window.location.href;
   const clean = cleanPageUrl(location);
-  const payload: TenantEventParams = {
-    ...tenantEventParams(params),
+  const payload: TenantEventPayload = {
+    ...tenantEventPayload(name, params, opts.items),
     ...(clean !== location ? { page_location: clean } : {}),
   };
   let tries = 0;
   const send = () => {
     const gtag = gtagOf();
     if (gtag) {
-      gtag('event', name, payload);
+      try {
+        gtag('event', name, payload);
+      } catch {
+        // La medición nunca puede parar una reserva ni un pago.
+      }
       return;
     }
     if (!opts.wait) return;
@@ -93,11 +101,32 @@ export function trackEvent(
 }
 
 /**
- * Clic en un enlace de llamar o de WhatsApp: el mismo evento en todas las
+ * Clic en un enlace de llamar, de WhatsApp o de cómo llegar: el mismo evento en todas las
  * plantillas, la ficha del local, el blog y la reserva. Lo llama
  * `AttributionRecorder`, que mira los enlaces pulsados en toda la web.
  */
 export function trackContactClick(href: string): void {
   const event = tenantContactEvent(href);
   if (event) trackEvent(event.name, event.params);
+}
+
+/**
+ * Compra confirmada que cuenta el navegador (el negocio no tiene la clave para
+ * que la mande el servidor; nunca las dos). GA4 descarta la repetida por su
+ * `transaction_id`.
+ */
+export function trackPurchase(
+  purchase: BrowserPurchaseDto['purchase'],
+  payment: { method: string; provider: string },
+): void {
+  const { items, ...params } = purchase;
+  trackEvent(
+    'purchase',
+    {
+      ...(params as Record<string, string | number | boolean>),
+      payment_method: payment.method,
+      payment_provider: payment.provider,
+    },
+    { wait: true, ...(Array.isArray(items) ? { items } : {}) },
+  );
 }

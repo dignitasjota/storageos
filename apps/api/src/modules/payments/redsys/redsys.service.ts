@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { browserPurchase } from '../../../common/ga4-purchase';
 import { toCents } from '../../../common/money';
 import { wildcardSubdomainsActive } from '../../../common/platform-subdomains';
 import {
@@ -362,6 +363,17 @@ export class RedsysService {
       signatureVersion: REDSYS_SIGNATURE_VERSION,
       merchantParameters,
       signature,
+      // Primer pago de una reserva: lo que contará Google Analytics a la vuelta
+      // (null si lo manda el servidor o el negocio no lo usa).
+      ...(pendingDraft && opts?.returnTo !== 'staff'
+        ? {
+            purchase: await browserPurchase(
+              this.admin,
+              this.config.get('MASTER_ENCRYPTION_KEY', { infer: true }),
+              { tenantId, invoiceId },
+            ),
+          }
+        : {}),
     };
   }
 

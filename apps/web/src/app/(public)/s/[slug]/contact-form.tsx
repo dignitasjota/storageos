@@ -50,7 +50,7 @@ export function ContactForm({
         }),
       });
       if (!res.ok) throw new Error('fail');
-      trackEvent('contact_submitted');
+      trackEvent('generate_lead', { contact_method: 'form', lead_source: 'contact' });
       setSent(true);
     } catch {
       setError(t('error'));

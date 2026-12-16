@@ -82,7 +82,8 @@ export function Ga4SecretCard({ branding }: { branding: TenantBrandingResponse }
               <p className="text-xs text-muted-foreground">
                 En Google Analytics: Administrador → Flujos de datos → tu web → Secretos de la API
                 de Measurement Protocol → Crear. Hace falta también el ID de medición de arriba. El
-                evento se llama <code>payment_completed</code> (márcalo como evento clave).
+                evento se llama <code>purchase</code> (márcalo como evento clave) y lleva el importe
+                sin IVA ni fianza; las devoluciones se mandan como <code>refund</code>.
               </p>
             </div>
             {configured && !branding.ga4ServerConversion && (

@@ -12,8 +12,8 @@ import { TENANT_CONSENT_EVENT } from '@/lib/tenant-consent';
  * Anota de dónde viene el visitante al entrar en la web del tenant, cada
  * página que ve y los clics de contacto (llamar, WhatsApp, email, cómo llegar),
  * sin tocar las plantillas: se miran los enlaces pulsados. Es también el único
- * sitio que manda a Google Analytics los clics de llamar y de WhatsApp
- * (`phone_click`, `whatsapp_click`), con los mismos parámetros en todas las
+ * sitio que manda a Google Analytics los clics de llamar, de WhatsApp y
+ * de cómo llegar (`click_phone`, `click_whatsapp`, `click_directions`), con los mismos parámetros en todas las
  * plantillas, la ficha del local, el blog y la reserva.
  */
 export function AttributionRecorder({ slug }: { slug: string }) {

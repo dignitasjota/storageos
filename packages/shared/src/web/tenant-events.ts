@@ -9,33 +9,28 @@ import { contactKindFromHref } from './web-analytics';
  * de texto pasan por `safeEventLabel` (fuera emails y números largos, como un
  * teléfono o un documento) y la página va sin enlaces secretos.
  *
- * Nombres que el negocio puede marcar como conversión en GA4:
- * - `phone_click` y `whatsapp_click` (`contact_method`): llamar o escribir.
- * - `size_selected` (`unit_size`, `place`): tamaño elegido en la reserva.
- * - `availability_viewed` (`facility_count`, `size_count`, `sizes_available`):
- *   la reserva enseña los tamaños y precios.
- * - `payment_completed` (`payment_method`, `payment_provider`): primer pago de
- *   una contratación (reserva online, trastero nuevo desde el área de clientes
- *   o contrato enviado a firmar). No cuentan las cuotas ni los cobros del equipo.
+ * Los nombres y los parámetros de cada evento están en `TENANT_EVENTS`
+ * (`tenant-ecommerce.ts`).
  */
 export type TenantContactMethod = 'phone' | 'whatsapp';
 
-export type TenantContactEventName = 'phone_click' | 'whatsapp_click';
+export type TenantContactEventName = 'click_phone' | 'click_whatsapp' | 'click_directions';
 
 const CONTACT_EVENT_BY_METHOD: Record<TenantContactMethod, TenantContactEventName> = {
-  phone: 'phone_click',
-  whatsapp: 'whatsapp_click',
+  phone: 'click_phone',
+  whatsapp: 'click_whatsapp',
 };
 
 /**
- * Evento de GA4 de un enlace de contacto (`tel:` o WhatsApp), o null si el
- * enlace no es de llamar ni de WhatsApp. Es el único sitio que decide el
+ * Evento de GA4 de un enlace de contacto (`tel:`, WhatsApp o cómo llegar), o
+ * null si no es uno de ellos. Es el único sitio que decide el
  * nombre y los parámetros: todas las plantillas y la ficha mandan lo mismo.
  */
 export function tenantContactEvent(
   href: string,
-): { name: TenantContactEventName; params: { contact_method: TenantContactMethod } } | null {
+): { name: TenantContactEventName; params: { contact_method?: TenantContactMethod } } | null {
   const kind = contactKindFromHref(href);
+  if (kind === 'directions_click') return { name: 'click_directions', params: {} };
   const method: TenantContactMethod | null =
     kind === 'call_click' ? 'phone' : kind === 'whatsapp_click' ? 'whatsapp' : null;
   if (!method) return null;
@@ -121,20 +116,6 @@ export function tenantSizeParams(size: { name?: string | null } | null | undefin
 } {
   const name = safeEventLabel(size?.name);
   return name ? { unit_size: name } : {};
-}
-
-/** Lo que enseña la reserva al cargar: locales, tamaños y cuántos quedan libres. */
-export function tenantAvailabilityParams(facilities: { unitTypes: { available: number }[] }[]): {
-  facility_count: number;
-  size_count: number;
-  sizes_available: number;
-} {
-  const sizes = facilities.flatMap((f) => f.unitTypes);
-  return {
-    facility_count: facilities.length,
-    size_count: sizes.length,
-    sizes_available: sizes.filter((s) => s.available > 0).length,
-  };
 }
 
 // --- Límites de la medición -------------------------------------------------

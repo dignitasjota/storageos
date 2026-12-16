@@ -1,6 +1,8 @@
+import { ConfigService } from '@nestjs/config';
 import request from 'supertest';
 
 import { CryptoService } from '../src/common/crypto/crypto.service';
+import { browserPurchase } from '../src/common/ga4-purchase';
 import { PLATFORM_GA4_MP_AAD } from '../src/common/ga4-server-conversion';
 import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
 import { Ga4MeasurementService } from '../src/modules/ga4-measurement/ga4-measurement.service';
@@ -78,7 +80,11 @@ describe('GA4 Measurement Protocol (e2e)', () => {
     return { owner, auth, branding: res.body };
   }
 
-  async function bookAndSign(slug: string, ga4?: { clientId: string; sessionId?: string }) {
+  async function bookAndSign(
+    slug: string,
+    ga4?: { clientId: string; sessionId?: string },
+    extra: Record<string, unknown> = {},
+  ) {
     const avail = await http().get(`/public/move-in/book/${slug}/availability`).expect(200);
     const facility = avail.body.facilities[0];
     const booking = await http()
@@ -95,6 +101,7 @@ describe('GA4 Measurement Protocol (e2e)', () => {
           email: `ga4-${slug}-${Date.now()}@e2e.local`,
         },
         ...(ga4 ? { ga4 } : {}),
+        ...extra,
       })
       .expect(201);
     const token = booking.body.signingToken as string;
@@ -137,7 +144,7 @@ describe('GA4 Measurement Protocol (e2e)', () => {
     expect(row.ga4ApiSecretEncrypted).toBeTruthy();
     expect(row.ga4ApiSecretEncrypted).not.toContain('Abc123');
 
-    // La vuelta del pago y la firma lo saben (no mandan `payment_completed`).
+    // La vuelta del pago y la firma lo saben (no mandan `purchase`).
     const brand = await http().get(`/public/landing/brand/${owner.slug}`).expect(200);
     expect(brand.body.serverConversion).toBe(true);
 
@@ -171,7 +178,7 @@ describe('GA4 Measurement Protocol (e2e)', () => {
 
     const before = client.sent.length;
     const invoiceId = await payFirstInvoice(auth, contractId);
-    const row = await waitForEvent({ dedupeKey: contractId, eventName: 'payment_completed' });
+    const row = await waitForEvent({ dedupeKey: contractId, eventName: 'purchase' });
     expect(row).toMatchObject({ status: 'sent', destination: 'tenant', attempts: 1 });
 
     const sent = client.sent.slice(before).filter((s) => s.measurementId === 'G-TEST123');
@@ -180,7 +187,7 @@ describe('GA4 Measurement Protocol (e2e)', () => {
       client_id: '111222333.1700000000',
       events: [
         {
-          name: 'payment_completed',
+          name: 'purchase',
           params: expect.objectContaining({
             transaction_id: expect.stringMatching(/^[0-9a-f]{32}$/),
             payment_method: 'bank_transfer',
@@ -192,18 +199,139 @@ describe('GA4 Measurement Protocol (e2e)', () => {
       ],
     });
     const params = sent[0]!.body.events[0]!.params;
-    expect(Object.keys(params)).not.toContain('value');
+    // Importe sin IVA ni fianza, y los artículos lo suman.
+    const invoice = await admin.invoice.findUniqueOrThrow({
+      where: { id: invoiceId },
+      include: { items: true },
+    });
+    const net = invoice.items.reduce((n, i) => n + Number(i.total) - Number(i.taxAmount), 0);
+    expect(params.value).toBeCloseTo(net, 2);
+    expect(params).toMatchObject({ currency: 'EUR' });
+    const items = params.items as { price: number; quantity: number; item_category: string }[];
+    expect(items.reduce((n, i) => n + i.price * i.quantity, 0)).toBeCloseTo(net, 2);
+    expect(items[0]!.item_category).toBe('Trasteros');
     // El id interno del contrato no sale a GA4: va su huella (estable).
     expect(JSON.stringify(sent[0]!.body)).not.toContain(contractId);
     expect(JSON.stringify(params)).not.toMatch(/Lucía|Pardo|@e2e|12345678Z/);
 
     // Otra confirmación del mismo pago no lo repite (la fila es la reserva).
-    expect(await measurement.queuePaymentCompleted(owner.tenantId, invoiceId)).toBe(false);
+    expect(await measurement.queuePurchase(owner.tenantId, invoiceId)).toBe(false);
     expect(
       await admin.ga4MeasurementEvent.count({
-        where: { dedupeKey: contractId, eventName: 'payment_completed' },
+        where: { dedupeKey: contractId, eventName: 'purchase' },
       }),
     ).toBe(1);
+  });
+
+  it('paga 2 y disfruta 3: importe pagado, meses y cupón; la cuota siguiente no es otra venta', async () => {
+    const { owner, auth } = await tenantWithGa4('ga4promo');
+    await http()
+      .post('/coupons')
+      .set(auth)
+      .send({
+        code: 'APERTURA',
+        name: 'Apertura',
+        discountType: 'free_months',
+        discountValue: 1,
+        minMonths: 3,
+      })
+      .expect(201);
+    const contractId = await bookAndSign(
+      owner.slug,
+      { clientId: '12.34' },
+      { months: 3, couponCode: 'APERTURA' },
+    );
+    const contract = await admin.contract.findUniqueOrThrow({ where: { id: contractId } });
+    const price = Number(contract.priceMonthly);
+    const invoiceId = await payFirstInvoice(auth, contractId);
+    const row = await waitForEvent({ dedupeKey: contractId, eventName: 'purchase' });
+    expect(row!.params).toMatchObject({
+      value: price * 2,
+      coupon: 'APERTURA',
+      rental_period_months: 3,
+      prepaid_months: 2,
+      free_months: 1,
+      monthly_rental_price: price,
+      items: [expect.objectContaining({ price, quantity: 2 })],
+    });
+
+    // La cuota siguiente del mismo contrato se cobra, pero no es una venta nueva.
+    const first = await admin.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
+    const next = await http()
+      .post('/invoices')
+      .set(auth)
+      .send({
+        customerId: first.customerId,
+        contractId,
+        items: [{ description: 'Alquiler', quantity: 1, unitPrice: 50, taxRate: 21 }],
+      })
+      .expect(201);
+    await http().post(`/invoices/${next.body.id}/issue`).set(auth).expect(200);
+    await http()
+      .post(`/invoices/${next.body.id}/mark-paid`)
+      .set(auth)
+      .send({ amount: 60.5, methodType: 'bank_transfer' })
+      .expect(200);
+    expect(await measurement.queuePurchase(owner.tenantId, next.body.id)).toBe(false);
+
+    // Dos devoluciones parciales: dos `refund` de la misma compra, sin IVA.
+    for (const amount of [12.1, 24.2]) {
+      await http()
+        .post(`/invoices/${invoiceId}/refund`)
+        .set(auth)
+        .send({ amount, reason: 'prueba' })
+        .expect(200);
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    const refunds = await admin.ga4MeasurementEvent.findMany({
+      where: { tenantId: owner.tenantId, eventName: 'refund' },
+      orderBy: { createdAt: 'asc' },
+    });
+    const tx = (row!.params as { transaction_id: string }).transaction_id;
+    expect(refunds.map((r) => r.params)).toEqual([
+      { transaction_id: tx, value: 10, currency: 'EUR' },
+      { transaction_id: tx, value: 20, currency: 'EUR' },
+    ]);
+    // Devolver la otra factura no toca la compra.
+    await http()
+      .post(`/invoices/${next.body.id}/refund`)
+      .set(auth)
+      .send({ amount: 12.1, reason: 'prueba' })
+      .expect(200);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(
+      await admin.ga4MeasurementEvent.count({
+        where: { tenantId: owner.tenantId, eventName: 'refund' },
+      }),
+    ).toBe(2);
+  });
+
+  it('sin clave, la compra la cuenta el navegador; con clave, solo el servidor', async () => {
+    const key = app.get(ConfigService).get<string>('MASTER_ENCRYPTION_KEY')!;
+    const noKey = await tenantWithGa4('ga4brow', { secret: false });
+    const contractId = await bookAndSign(noKey.owner.slug, { clientId: '9.9' });
+    const draft = await admin.invoice.findFirstOrThrow({ where: { contractId, kind: 'invoice' } });
+    const args = { tenantId: noKey.owner.tenantId, invoiceId: draft.id };
+    const found = await browserPurchase(admin, key, args);
+    expect(found).toMatchObject({
+      tenantSlug: noKey.owner.slug,
+      purchase: { transaction_id: expect.stringMatching(/^[0-9a-f]{32}$/), currency: 'EUR' },
+    });
+    // Nunca la compra de otro negocio.
+    const other = await tenantWithGa4('ga4other');
+    expect(
+      await browserPurchase(admin, key, { ...args, tenantId: other.owner.tenantId }),
+    ).toBeNull();
+    const withKey = await bookAndSign(other.owner.slug, { clientId: '8.8' });
+    const draft2 = await admin.invoice.findFirstOrThrow({
+      where: { contractId: withKey, kind: 'invoice' },
+    });
+    expect(
+      await browserPurchase(admin, key, {
+        tenantId: other.owner.tenantId,
+        invoiceId: draft2.id,
+      }),
+    ).toBeNull();
   });
 
   it('sin consentimiento (sin identificador) o sin clave, nada', async () => {
@@ -230,7 +358,7 @@ describe('GA4 Measurement Protocol (e2e)', () => {
     const contractId = await bookAndSign(owner.slug, { clientId: '77.88' });
     client.failNext = 1;
     await payFirstInvoice(auth, contractId);
-    const failed = await waitForEvent({ dedupeKey: contractId, eventName: 'payment_completed' });
+    const failed = await waitForEvent({ dedupeKey: contractId, eventName: 'purchase' });
     expect(failed).toMatchObject({ status: 'pending', attempts: 1 });
     expect(failed!.lastError).toContain('503');
     expect(failed!.lastError).not.toContain('Abc123');
@@ -241,7 +369,7 @@ describe('GA4 Measurement Protocol (e2e)', () => {
     const later = new Date(Date.now() + 6 * 60_000);
     expect(await measurement.retryDue(later)).toBeGreaterThanOrEqual(1);
     const sent = await admin.ga4MeasurementEvent.findFirstOrThrow({
-      where: { dedupeKey: contractId, eventName: 'payment_completed' },
+      where: { dedupeKey: contractId, eventName: 'purchase' },
     });
     expect(sent).toMatchObject({ status: 'sent', attempts: 2, lastError: null });
     // Y no vuelve a salir.

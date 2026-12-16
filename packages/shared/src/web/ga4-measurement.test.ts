@@ -5,7 +5,6 @@ import {
   Ga4ClientContextSchema,
   ga4MpBody,
   ga4MpUrl,
-  ga4PaymentCompletedParams,
   parseGaClientId,
   parseGaSessionId,
   readGa4ClientContext,
@@ -68,7 +67,7 @@ describe('readGa4ClientContext', () => {
   });
 });
 
-describe('payment_completed del servidor', () => {
+describe('compra desde el servidor', () => {
   it('forma de pago conocida o «other»', () => {
     expect(serverPaymentMethod('card')).toBe('card');
     expect(serverPaymentMethod('sepa_debit')).toBe('sepa_debit');
@@ -76,43 +75,18 @@ describe('payment_completed del servidor', () => {
     expect(serverPaymentMethod(null)).toBe('none');
   });
 
-  it('transaction_id, forma de pago y tamaño, sin datos personales', () => {
-    expect(
-      ga4PaymentCompletedParams({
-        transactionId: '0190a1b2-0000-7000-8000-123456789012',
-        method: 'bizum',
-        provider: 'redsys',
-        unitSize: 'Mediano 4 m²',
-      }),
-    ).toEqual({
-      transaction_id: '0190a1b2-0000-7000-8000-123456789012',
-      payment_method: 'bizum',
-      payment_provider: 'redsys',
-      unit_size: 'Mediano 4 m²',
-    });
-    // Un nombre de tamaño con un teléfono no se manda.
-    expect(
-      ga4PaymentCompletedParams({
-        transactionId: 'c1',
-        method: 'card',
-        provider: 'stripe',
-        unitSize: 'Llamar 600111222',
-      }),
-    ).not.toHaveProperty('unit_size');
-  });
-
   it('cuerpo del Measurement Protocol con la sesión y tiempo de actividad', () => {
     expect(
       ga4MpBody({
         clientId: '1.2',
         sessionId: '1700000000',
-        event: { name: 'payment_completed', params: { transaction_id: 'c1' } },
+        event: { name: 'purchase', params: { transaction_id: 'c1' } },
       }),
     ).toEqual({
       client_id: '1.2',
       events: [
         {
-          name: 'payment_completed',
+          name: 'purchase',
           params: { transaction_id: 'c1', engagement_time_msec: 1, session_id: '1700000000' },
         },
       ],

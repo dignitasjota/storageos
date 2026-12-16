@@ -5389,3 +5389,18 @@ Cómo se comporta:
 - El **IBAN del negocio** se ve en pantalla en el área de clientes cuando el inquilino elige transferencia (antes solo iba por correo).
 
 **Tras desplegar**: nada obligatorio.
+
+## §289. Analítica de las webs de los negocios: permiso por categorías y comercio electrónico (2026-12-16)
+
+Va después de §288. Sin migración. Api, worker y web juntos. Guía completa en `docs/ANALITICA.md`.
+
+Cambia el aviso de cookies (analítica y publicidad por separado), se añade Consent Mode v2 y los eventos de GA4 pasan a los nombres recomendados, con importes. `payment_completed` pasa a ser `purchase` y las devoluciones mandan `refund`.
+
+**Tras desplegar, en cada negocio con GA4**:
+
+1. Marcar `purchase` y `generate_lead` como eventos clave en GA4 y desmarcar `payment_completed`.
+2. Comprobar que está puesta la clave de Measurement Protocol (Configuración → Marca y SEO). Sin ella no hay `refund`, y `purchase` depende de que el cliente vuelva a la web.
+3. Si se van a importar conversiones a Google Ads, dejar vacía la acción de conversión en Marketing → Canales → Google Ads.
+4. Revisar con la asesoría los textos de cookies y privacidad; si el negocio los tiene escritos a mano, actualizarlos.
+
+Los visitantes que habían aceptado las cookies verán el aviso otra vez.

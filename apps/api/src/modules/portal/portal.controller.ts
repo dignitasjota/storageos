@@ -34,6 +34,7 @@ import {
   PortalGoCardlessMandateCompleteSchema,
   PortalGoCardlessMandateStartSchema,
   type PaymentMethodDto,
+  type BrowserPurchaseDto,
   type PortalChargeResultDto,
   type PortalAnnexDto,
   type PortalContractDto,
@@ -1609,7 +1610,7 @@ export class PortalController {
   async syncPayment(
     @Headers('authorization') auth: string | undefined,
     @Param('id', ParseUUIDPipe) paymentId: string,
-  ): Promise<{ status: string }> {
+  ): Promise<{ status: string; purchase?: BrowserPurchaseDto | null }> {
     const { customerId, tenantId } = await this.requirePortalSession(auth);
     return this.portal.syncMyPayment(tenantId, customerId, paymentId);
   }

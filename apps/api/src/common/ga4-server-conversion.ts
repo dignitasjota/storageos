@@ -8,7 +8,7 @@ export const PLATFORM_GA4_MP_AAD = 'platform-ga4-mp';
 /**
  * ¿Manda el servidor el primer pago de este negocio a su GA4? Hace falta el ID
  * de medición, la clave de Measurement Protocol y Web Premium. Con esto activo,
- * la vuelta del pago y la firma no mandan `payment_completed` desde el
+ * la vuelta del pago y la firma no mandan `purchase` desde el
  * navegador (no se cuenta dos veces); sin ello, todo sigue como antes.
  */
 export async function tenantServerConversionActive(

@@ -19,6 +19,8 @@ import { createTranslator, NextIntlClientProvider } from 'next-intl';
 import { FacilityBody } from '../[facility]/facility-body';
 import { facilityDescription, nameRedundant, type PublicWebT } from '../[facility]/facility-seo';
 import { getFacility } from '../[facility]/facility-shared';
+import { trackedFacilities } from '../commerce-data';
+import { CommerceTracker } from '../commerce-tracker';
 import {
   cityPageHref,
   getPublicWebMessages,
@@ -314,6 +316,7 @@ export async function CityPageBody({
             }}
           />
         </TenantSiteChrome>
+        <CommerceTracker list="city" facilities={trackedFacilities([sole.facility])} />
         <WhatsappFloatButton number={sole.whatsappNumber} facilityName={sole.facility.name} />
         <WebChatWidget
           slug={sole.tenantSlug}
@@ -384,6 +387,12 @@ export async function CityPageBody({
           locale={locale}
         />
       </TenantSiteChrome>
+      <CommerceTracker
+        list="city"
+        facilities={trackedFacilities(
+          data.facilities.filter((f) => page.facilities.some((x) => x.id === f.id)),
+        )}
+      />
       <WhatsappFloatButton number={data.whatsappNumber} />
       <WebChatWidget
         slug={data.tenantSlug}

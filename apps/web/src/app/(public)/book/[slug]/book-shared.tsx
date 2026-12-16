@@ -1,14 +1,15 @@
 'use client';
 
 import {
+  facilityItem,
+  facilityItems,
   FIRST_PAYMENT_MONTHS,
+  tenantFacilityId,
   areaM2Label,
   bookCentroFromPath,
   parseUnitSizeKey,
   roundAreaM2,
   sameAreaM2,
-  tenantAvailabilityParams,
-  tenantSizeParams,
   trafficSourceToUtm,
   unitSizeKey,
   type FirstPaymentMonths,
@@ -145,6 +146,8 @@ export function BookPageBody({
   // siendo una elección válida. Va aparte del fetch porque normalmente los
   // datos llegan precargados del servidor (`initialData`) y el fetch no corre.
   const preselected = useRef(false);
+  /** Local y tamaño con los que se llegó desde la web. */
+  const preselectedKey = useRef<string | null>(null);
   useEffect(() => {
     if (!data || !holdReady || preselected.current) return;
     preselected.current = true;
@@ -161,7 +164,10 @@ export function BookPageBody({
         options.find((t) => area != null && sameAreaM2(t.areaM2, area)) ??
         options.find((t) => t.available > 0) ??
         options[0];
-      if (picked) setSizeKey(unitSizeKey(picked));
+      if (picked) {
+        preselectedKey.current = `${facility.id}|${unitSizeKey(picked)}`;
+        setSizeKey(unitSizeKey(picked));
+      }
     }
   }, [data, holdReady]);
 
@@ -247,6 +253,7 @@ export function BookPageBody({
   const couponValid = !!(couponCode && quote?.coupon?.valid);
   const [showErrors, setShowErrors] = useState(false);
   const [leadCaptured, setLeadCaptured] = useState(false);
+  const checkoutSent = useRef(false);
 
   // Reserva empezada: local y tamaño elegidos (una vez por combinación), para
   // el embudo de la reserva y el interés por local y tamaño.
@@ -257,12 +264,22 @@ export function BookPageBody({
     if (startedRef.current.has(k)) return;
     startedRef.current.add(k);
     trackWebEvent(slug, 'booking_start', undefined, { facilityId, unitTypeId });
-    // En Google Analytics, con el nombre del tamaño (sin él no se sabe cuál fue).
-    // Si viene ya elegido en la dirección, se espera a que cargue GA4.
-    const size = data?.facilities
-      .find((f) => f.id === facilityId)
-      ?.unitTypes.find((ut) => unitSizeKey(ut) === sizeKey);
-    trackEvent('size_selected', { place: 'booking', ...tenantSizeParams(size) }, { wait: true });
+    // En Google Analytics: el tamaño con su precio y, la primera vez, la reserva
+    // empezada. Si viene ya elegido de la web (`preselectedKey`), elegirlo ya se
+    // contó allí. Se espera a que cargue GA4.
+    const at = data?.facilities.find((f) => f.id === facilityId);
+    const size = at?.unitTypes.find((ut) => unitSizeKey(ut) === sizeKey);
+    if (!at || !size) return;
+    const item = facilityItem(at, size);
+    const facilityParam = { facility_id: tenantFacilityId(at) };
+    const opts = { wait: true, items: [item] };
+    if (preselectedKey.current !== k) {
+      trackEvent('select_item', { item_list_id: 'booking', ...facilityParam }, opts);
+    }
+    trackEvent('view_item', { value: size.priceMonthly, currency: 'EUR', ...facilityParam }, opts);
+    if (startedRef.current.size === 1) {
+      trackEvent('reservation_started', facilityParam, { wait: true });
+    }
   }, [slug, facilityId, unitTypeId, sizeKey, data]);
 
   // Tamaños y precios a la vista: una vez por página (espera a que cargue GA4).
@@ -270,14 +287,53 @@ export function BookPageBody({
   useEffect(() => {
     if (!data || availabilitySent.current) return;
     availabilitySent.current = true;
-    trackEvent('availability_viewed', tenantAvailabilityParams(data.facilities), { wait: true });
+    trackEvent(
+      'view_item_list',
+      { item_list_id: 'booking' },
+      { wait: true, items: facilityItems(data.facilities) },
+    );
   }, [data]);
+
+  /** Tamaño, meses e importe (sin IVA ni fianza) de lo que se está reservando. */
+  function trackBooking(name: 'begin_checkout' | 'reservation_completed') {
+    if (!facility || !selectedType) return;
+    const free = quote?.freeMonths ?? 0;
+    const period = preOpening ? 1 : months;
+    // Prorrateado (un mes sin cupón): el importe exacto sale en la factura.
+    const exact = !!quote && !quote.prorated;
+    const paid = Math.max(1, period - free);
+    // Por meses solo si reparte exacto: precio × cantidad debe sumar el importe.
+    const cents = exact ? Math.round(quote.rentTotal * 100) : 0;
+    const quantity = exact && cents % paid === 0 ? paid : 1;
+    const item = facilityItem(facility, selectedType);
+    trackEvent(
+      name,
+      {
+        facility_id: tenantFacilityId(facility),
+        currency: 'EUR',
+        value: exact ? quote.rentTotal : selectedType.priceMonthly,
+        coupon: couponValid ? couponCode : null,
+        monthly_rental_price: selectedType.priceMonthly,
+        rental_period_months: period,
+        prepaid_months: paid,
+        free_months: free,
+      },
+      {
+        items: [exact ? { ...item, price: cents / quantity / 100, quantity } : item],
+      },
+    );
+  }
 
   // Email-first: en cuanto el visitante deja un email válido, guardamos un lead
   // (best-effort, sin bloquear) para no perderlo si abandona antes de completar.
   async function captureLead() {
     if (leadCaptured || !/.+@.+\..+/.test(form.email)) return;
     setLeadCaptured(true);
+    // Empieza a dar sus datos: inicio de la contratación (una vez).
+    if (!checkoutSent.current && selectedType) {
+      checkoutSent.current = true;
+      trackBooking('begin_checkout');
+    }
     try {
       await apiFetch(`/public/move-in/book/${slug}/lead`, {
         method: 'POST',
@@ -292,7 +348,6 @@ export function BookPageBody({
           ...(currentClickIds(slug) ? { clickIds: currentClickIds(slug) } : {}),
         },
       });
-      trackEvent('book_lead_captured');
     } catch {
       // best-effort: si falla, no molestamos al visitante.
       setLeadCaptured(false);
@@ -327,7 +382,8 @@ export function BookPageBody({
           ...(ga4 ? { ga4 } : {}),
         },
       });
-      trackEvent('book_submitted');
+      // La reserva existe y el trastero queda guardado.
+      trackBooking('reservation_completed');
       if (res.signingToken) {
         // Carga completa (no navegación dentro de la web): así el Google Analytics
         // de esta página no ve la dirección de la firma, que lleva el enlace secreto.

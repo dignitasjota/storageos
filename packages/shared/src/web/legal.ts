@@ -189,7 +189,7 @@ ${holderLines(h)}
 
 - La ejecución del contrato o de las medidas precontractuales que nos pidas (reserva y alquiler).
 - El cumplimiento de obligaciones legales (facturación y contabilidad).
-- Tu consentimiento, para las comunicaciones comerciales y la analítica de la web. Puedes retirarlo en cualquier momento.
+- Tu consentimiento, para las comunicaciones comerciales y para la analítica y la publicidad de la web. Puedes retirarlo en cualquier momento.
 - Nuestro interés legítimo en saber cómo se usa la web, para la medición propia y anónima de las visitas (sin datos personales). Puedes oponerte con «No medir mis visitas» en la política de cookies.
 - El interés público en la seguridad de las personas, los bienes y las instalaciones, para la videovigilancia (artículo 22 de la Ley Orgánica 3/2018, de protección de datos).
 
@@ -202,7 +202,7 @@ Mientras dure la relación y, después, el tiempo que exige la ley (por ejemplo,
 ## A quién se comunican
 
 No vendemos tus datos. Los tratan por cuenta nuestra los proveedores que necesitamos para dar el servicio: la plataforma de gestión TrasterOS (alojamiento y gestión de reservas, contratos y facturas), las entidades de pago y el banco para cobrar, el proveedor de correo electrónico${
-      ctx.analytics ? ' y Google (analítica de la web, solo si la aceptas)' : ''
+      ctx.analytics ? ' y Google (analítica y publicidad de la web, solo si las aceptas)' : ''
     }${ctx.whatsapp ? ' y Meta (WhatsApp)' : ''}${
       ctx.webChat
         ? ', y el proveedor de inteligencia artificial que responde en el chat de la web (Anthropic)'
@@ -221,19 +221,20 @@ Las cookies son pequeños archivos que la web guarda en tu navegador para funcio
 ## Cookies que usamos
 
 - **Necesarias:** permiten que la web funcione (por ejemplo, recordar tu sesión en el área de clientes o tu elección sobre las cookies). No necesitan tu consentimiento.
-- **Medición propia de visitas:** un identificador aleatorio que se guarda en tu navegador (almacenamiento local, no es de terceros) durante un máximo de 13 meses, y de dónde llegaste a la web (por ejemplo, un anuncio o una red social) durante 30 días. Sirve para contar las visitas y saber qué campañas funcionan, sin datos personales y sin compartirlo con nadie. Deja de usarse si eliges «Solo necesarias» en el aviso de cookies o pulsas «No medir mis visitas» al final de esta página.${
+- **Medición propia de visitas:** un identificador aleatorio que se guarda en tu navegador (almacenamiento local, no es de terceros) durante un máximo de 13 meses, y de dónde llegaste a la web (por ejemplo, un anuncio o una red social) durante 30 días. Sirve para contar las visitas y saber qué campañas funcionan, sin datos personales y sin compartirlo con nadie. Deja de usarse si no aceptas la analítica en el aviso de cookies o pulsas «No medir mis visitas» al final de esta página.${
     ctx.analytics
       ? `
-- **Analítica (Google Analytics):** nos dicen cuántas personas visitan la web, qué páginas ven y qué hacen en ella (por ejemplo, si pulsan para llamar o escribir, en qué paso de la reserva se quedan o si completan el pago), de forma agregada y sin tus datos de contacto. Solo se activan si las aceptas en el aviso de cookies. Proveedor: Google Ireland Ltd.${
+- **Analítica (Google Analytics):** nos dicen cuántas personas visitan la web, qué páginas ven y qué hacen en ella (por ejemplo, si pulsan para llamar o escribir, en qué paso de la reserva se quedan o si completan el pago), de forma agregada y sin tus datos de contacto. Si contratas, se envía también el tamaño del trastero, los meses, el importe del alquiler sin IVA y el cupón, con un código que no te identifica; nunca tu nombre, email, teléfono, documento ni datos de pago. Solo se activan si aceptas la categoría «Analítica». Cookies: \`_ga\` y \`_ga_*\` (hasta 2 años). Proveedor: Google Ireland Ltd.${
           ctx.serverConversion
-            ? ' Si las aceptas, guardamos también el identificador que Google Analytics asigna a tu navegador para comunicarle desde nuestro servidor, cuando se confirma, el pago de tu reserva. No se envían tu nombre, email, teléfono ni importes. Ese identificador se borra a los 90 días.'
+            ? ' Si la aceptas, guardamos el identificador que Google Analytics asigna a tu navegador para comunicarle desde nuestro servidor, cuando se confirman, el pago de tu reserva y su devolución, si la hay. Ese identificador se borra a los 90 días.'
             : ''
-        }`
+        }
+- **Publicidad (Google Ads):** permiten saber qué anuncios acaban en una visita o en una reserva, y a Google usar esos datos para medir y personalizar anuncios. Solo se activan si aceptas la categoría «Publicidad». Cookies: \`_gcl_*\` (hasta 90 días). Proveedor: Google Ireland Ltd.`
       : ''
   }${
     ctx.adConversions
       ? `
-- **Conversiones de anuncios:** si llegas por un anuncio de Google o de Meta (Facebook, Instagram) y aceptas todas las cookies, guardamos en tu navegador el identificador del clic durante 90 días. Si después contratas un trastero, se lo comunicamos a esa plataforma (junto con tu email y teléfono cifrados, en el caso de Meta) para saber qué anuncios funcionan. Proveedores: Google Ireland Ltd. y Meta Platforms Ireland Ltd.`
+- **Conversiones de anuncios:** si llegas por un anuncio de Google o de Meta (Facebook, Instagram) y aceptas la categoría «Publicidad», guardamos en tu navegador el identificador del clic durante 90 días. Si después contratas un trastero, se lo comunicamos a esa plataforma (junto con tu email y teléfono cifrados, en el caso de Meta) para saber qué anuncios funcionan. Proveedores: Google Ireland Ltd. y Meta Platforms Ireland Ltd.`
       : ''
   }
 

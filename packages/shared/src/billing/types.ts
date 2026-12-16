@@ -20,6 +20,7 @@ import type {
   VerifactuModeValue,
 } from './schemas';
 import type { GeneralTermsToAcceptDto } from '../move-in/types';
+import type { TenantPurchase } from '../web/tenant-ecommerce';
 
 export interface InvoiceSeriesDto {
   id: string;
@@ -513,6 +514,17 @@ export interface PortalChargeResultDto {
     publishableKey: string;
     stripeAccount: string | null;
   } | null;
+  /**
+   * Primer pago de una contratación ya cobrado que tiene que contar el
+   * navegador en Google Analytics (el servidor no lo manda). Sin datos personales.
+   */
+  purchase?: BrowserPurchaseDto | null;
+}
+
+/** Compra para GA4 y el negocio de cuyo permiso de cookies depende. */
+export interface BrowserPurchaseDto {
+  tenantSlug: string;
+  purchase: TenantPurchase;
 }
 
 export interface RedsysSettingsDto {
@@ -614,6 +626,8 @@ export interface RedsysRedirectDto {
    * registrado y no hay que ir al TPV (los demás campos van vacíos).
    */
   paidWithoutCharge?: boolean;
+  /** Primer pago de una contratación: lo que contará Google Analytics a la vuelta. */
+  purchase?: BrowserPurchaseDto | null;
 }
 
 /** Resultado de una acción en lote sobre facturas: cuáles fueron OK y cuáles no. */

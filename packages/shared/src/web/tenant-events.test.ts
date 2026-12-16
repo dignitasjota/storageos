@@ -7,7 +7,6 @@ import {
   safeEventLabel,
   staffCookieDomain,
   swapLocaleSuffix,
-  tenantAvailabilityParams,
   tenantContactEvent,
   tenantEventParams,
   tenantPaymentContext,
@@ -19,15 +18,15 @@ import {
 describe('eventos de GA4 de la web del negocio', () => {
   it('teléfono y WhatsApp mandan el mismo evento venga de donde venga', () => {
     expect(tenantContactEvent('tel:+34600000000')).toEqual({
-      name: 'phone_click',
+      name: 'click_phone',
       params: { contact_method: 'phone' },
     });
     expect(tenantContactEvent('https://wa.me/34600000000?text=Hola')).toEqual({
-      name: 'whatsapp_click',
+      name: 'click_whatsapp',
       params: { contact_method: 'whatsapp' },
     });
     expect(tenantContactEvent('https://api.whatsapp.com/send?phone=34600')?.name).toBe(
-      'whatsapp_click',
+      'click_whatsapp',
     );
     // El número no va en los parámetros.
     expect(JSON.stringify(tenantContactEvent('tel:600111222'))).not.toContain('600111222');
@@ -35,7 +34,10 @@ describe('eventos de GA4 de la web del negocio', () => {
 
   it('el resto de enlaces no son de contacto', () => {
     expect(tenantContactEvent('mailto:hola@garcia.es')).toBeNull();
-    expect(tenantContactEvent('https://maps.google.com/?q=1,2')).toBeNull();
+    expect(tenantContactEvent('https://maps.google.com/?q=1,2')).toEqual({
+      name: 'click_directions',
+      params: {},
+    });
     expect(tenantContactEvent('/reservar')).toBeNull();
   });
 
@@ -133,14 +135,5 @@ describe('eventos de GA4 de la web del negocio', () => {
         empty: null,
       }),
     ).toEqual({ unit_size: 'Grande', count: 3, ok: true });
-  });
-
-  it('disponibilidad vista: locales, tamaños y libres', () => {
-    expect(
-      tenantAvailabilityParams([
-        { unitTypes: [{ available: 2 }, { available: 0 }] },
-        { unitTypes: [{ available: 1 }] },
-      ]),
-    ).toEqual({ facility_count: 2, size_count: 3, sizes_available: 2 });
   });
 });

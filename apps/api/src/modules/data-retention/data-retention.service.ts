@@ -396,8 +396,8 @@ export class DataRetentionService {
   }
 
   /**
-   * GA4 por el servidor (Measurement Protocol): los envíos se guardan 180 días
-   * (para ver qué se mandó) y el identificador de GA4 de una reserva o un alta
+   * GA4 por el servidor (Measurement Protocol): los envíos se guardan 90 días
+   * (para ver qué se mandó y poder contar una devolución) y el identificador de GA4 de una reserva o un alta
    * solo hace falta hasta su primer pago o su verificación (90 días de sobra:
    * el plazo para pagar es de 30 como mucho y las altas sin verificar se borran
    * a los 30).
@@ -405,7 +405,7 @@ export class DataRetentionService {
   private async cleanupGa4Measurement(cutoff: (days: number) => Date): Promise<void> {
     try {
       const [events, contracts, tenants] = await Promise.all([
-        this.admin.ga4MeasurementEvent.deleteMany({ where: { createdAt: { lt: cutoff(180) } } }),
+        this.admin.ga4MeasurementEvent.deleteMany({ where: { createdAt: { lt: cutoff(90) } } }),
         this.admin.contract.updateMany({
           where: { ga4ClientId: { not: null }, createdAt: { lt: cutoff(90) } },
           data: { ga4ClientId: null, ga4SessionId: null },

@@ -3,7 +3,9 @@
 import { tenantPaymentContext, tenantPaymentMethod } from '@storageos/shared';
 import { useEffect } from 'react';
 
-import { GoogleAnalyticsScript, trackEvent } from '@/app/(public)/s/[slug]/google-analytics';
+import { GoogleAnalyticsScript } from '@/app/(public)/s/[slug]/google-analytics';
+import { takePurchase } from '@/lib/analytics/pending-purchase';
+import { trackPurchase } from '@/lib/analytics/tenant-track';
 
 /** La vuelta viene del TPV: su dirección no es una fuente de tráfico. */
 const GA_CONFIG = { ignore_referrer: 'true' };
@@ -26,8 +28,8 @@ function alreadyCounted(ref: string | undefined): boolean {
  * Vuelta del pago con Redsys o Bizum: carga el Google Analytics del negocio
  * (solo con el permiso del visitante; sin él se ve el aviso de cookies) y,
  * si es el primer pago de una contratación (`c=booking`, lo decide el API),
- * manda `payment_completed` con la forma de pago. Las cuotas y otras facturas
- * no cuentan. Sin importe, factura ni nada de la operación. Una recarga,
+ * manda `purchase` con lo que se guardó antes de ir al banco (importe sin IVA ni
+ * fianza, tamaño y meses). Las cuotas y otras facturas no cuentan. Una recarga,
  * volver atrás o volver a abrir la dirección no lo repiten (`r`, de un solo
  * uso). Si el visitante acepta las cookies estando en la página, se manda
  * entonces. El origen de la visita no se pierde: el TPV no cuenta como fuente
@@ -61,12 +63,11 @@ export function RedsysPaidTracker({
       | undefined;
     if (nav && nav.type !== 'navigate') return;
     if (alreadyCounted(returnRef)) return;
-    trackEvent(
-      'payment_completed',
-      { payment_method: tenantPaymentMethod(method), payment_provider: 'redsys' },
-      { wait: true },
-    );
-  }, [measurementId, method, context, returnRef, serverConversion]);
+    const purchase = takePurchase(tenantSlug);
+    if (purchase) {
+      trackPurchase(purchase, { method: tenantPaymentMethod(method), provider: 'redsys' });
+    }
+  }, [tenantSlug, measurementId, method, context, returnRef, serverConversion]);
 
   return (
     <GoogleAnalyticsScript

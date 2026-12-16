@@ -1,39 +1,52 @@
 import {
+  type ConsentCategories,
+  consentCategories,
+  migrateLegacyConsent,
+  parseTenantConsent,
   PLATFORM_ATTRIBUTION_KEY,
   STAFF_NO_TRACK_COOKIE,
   staffCookieDomain,
+  type TenantConsent,
   visitOriginAllowed,
 } from '@storageos/shared';
 
 import { readConsent } from '@/components/public/cookie-consent';
 
-/**
- * Elección del visitante sobre la medición en la web de un tenant (por negocio,
- * en el navegador). `all` = acepta la analítica (Google Analytics si el negocio
- * lo tiene); `necessary` = solo lo necesario: ni Google Analytics ni la medición
- * propia de visitas. Sin elección (null), la medición propia y anónima funciona
- * y Google Analytics espera a que acepte.
- */
-export type TenantConsent = 'all' | 'necessary';
+export type { TenantConsent } from '@storageos/shared';
 
+/**
+ * Elección del visitante en la web de un negocio (por negocio, en el
+ * navegador): analítica y publicidad por separado. Sin elección (null), la
+ * medición propia y anónima funciona y nada de Google se carga.
+ */
 export const TENANT_CONSENT_EVENT = 'storageos:tenant-cookie-consent';
 
-const consentKey = (slug: string) => `storageos.tenant-cookies.${slug}`;
+const consentKey = (slug: string) => `storageos.tenant-cookies.v2.${slug}`;
+/** La del aviso anterior, que solo hablaba de analítica. */
+const legacyConsentKey = (slug: string) => `storageos.tenant-cookies.${slug}`;
 
 export function readTenantConsent(slug: string): TenantConsent | null {
   if (typeof window === 'undefined') return null;
   try {
-    const v = window.localStorage.getItem(consentKey(slug));
-    return v === 'all' || v === 'necessary' ? v : null;
+    return (
+      parseTenantConsent(window.localStorage.getItem(consentKey(slug))) ??
+      migrateLegacyConsent(window.localStorage.getItem(legacyConsentKey(slug)))
+    );
   } catch {
     return null;
   }
+}
+
+/** Categorías aceptadas (ninguna si aún no ha elegido). */
+export function tenantConsentCategories(slug: string): ConsentCategories {
+  return consentCategories(readTenantConsent(slug));
 }
 
 export function writeTenantConsent(slug: string, value: TenantConsent | null): void {
   try {
     if (value) window.localStorage.setItem(consentKey(slug), value);
     else window.localStorage.removeItem(consentKey(slug));
+    window.localStorage.removeItem(legacyConsentKey(slug));
   } catch {
     // Sin almacenamiento (modo privado): se vuelve a preguntar en la próxima visita.
   }
@@ -121,7 +134,7 @@ export function withStaffNoTrack(url: string): string {
 }
 
 /**
- * ¿Se pueden medir sus visitas? No, si eligió «Solo necesarias» o si es el
+ * ¿Se pueden medir sus visitas? No, si eligió sin analítica o si es el
  * navegador de alguien del equipo.
  */
 export function measurementAllowed(slug: string): boolean {
@@ -129,5 +142,6 @@ export function measurementAllowed(slug: string): boolean {
   if (slug === PLATFORM_ATTRIBUTION_KEY) {
     return visitOriginAllowed(readConsent()) && !isStaffBrowser();
   }
-  return readTenantConsent(slug) !== 'necessary' && !isStaffBrowser();
+  const consent = readTenantConsent(slug);
+  return (consent === null || consentCategories(consent).analytics) && !isStaffBrowser();
 }

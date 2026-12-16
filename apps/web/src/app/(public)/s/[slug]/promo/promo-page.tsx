@@ -1,5 +1,7 @@
 import { NextIntlClientProvider } from 'next-intl';
 
+import { trackedFacilities } from '../commerce-data';
+import { CommerceTracker } from '../commerce-tracker';
 import { getPublicWebMessages, intlLocaleFor, publicWebClientMessages } from '../i18n/messages';
 import { shareImages } from '../landing-shared';
 import { webUrl } from '../site-url';
@@ -166,6 +168,22 @@ export async function PromoPageView({ data }: { data: PublicPromoPageDto }) {
       >
         <PromoBody data={data} locale={locale} />
       </TenantSiteChrome>
+      {!data.promo.preview && (
+        <CommerceTracker
+          list="promo"
+          facilities={trackedFacilities(
+            data.site.facilities.filter(
+              (f) => data.promo.facilityIds.length === 0 || data.promo.facilityIds.includes(f.id),
+            ),
+            data.promo.unitTypeIds,
+          )}
+          promotion={{
+            id: data.promo.slug,
+            name: data.promo.headline,
+            coupon: data.promo.coupon?.code ?? null,
+          }}
+        />
+      )}
       <WhatsappFloatButton number={data.site.whatsappNumber} />
       <WebChatWidget
         slug={data.site.tenantSlug}

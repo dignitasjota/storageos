@@ -1,13 +1,13 @@
 import { readGa4ClientContext, type Ga4ClientContext } from '@storageos/shared';
 
 import { readConsent } from '@/components/public/cookie-consent';
-import { isStaffBrowser, readTenantConsent } from '@/lib/tenant-consent';
+import { isStaffBrowser, tenantConsentCategories } from '@/lib/tenant-consent';
 
 /**
  * Identificador de Google Analytics de este navegador (cookie `_ga` y su
  * sesión) para que el servidor mande después la conversión (Measurement
  * Protocol): el primer pago de una reserva o el alta en trasteros.pro. Solo
- * con «Aceptar todas» y fuera del navegador del equipo; si no, nada.
+ * con la analítica aceptada y fuera del navegador del equipo; si no, nada.
  */
 function contextFromCookies(
   measurementId: string | null | undefined,
@@ -25,7 +25,7 @@ export function tenantGa4Context(
   tenantSlug: string,
   measurementId: string | null | undefined,
 ): Ga4ClientContext | undefined {
-  if (readTenantConsent(tenantSlug) !== 'all' || isStaffBrowser()) return undefined;
+  if (!tenantConsentCategories(tenantSlug).analytics || isStaffBrowser()) return undefined;
   return contextFromCookies(measurementId);
 }
 
