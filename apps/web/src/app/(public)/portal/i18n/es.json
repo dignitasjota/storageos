@@ -304,7 +304,29 @@
           "authentication": "faltó confirmar el pago con tu banco",
           "declined": "el banco rechazó el cobro",
           "returned": "el cobro se devolvió"
-        }
+        },
+        "checkingPayment": "Comprobando tu pago…",
+        "paymentConfirmed": "Pago recibido. ¡Gracias!",
+        "paymentStillPending": "Tu banco aún no nos ha confirmado el pago. No pagues otra vez: actualiza en unos minutos.",
+        "receipt": "Recibo",
+        "selectToPay": "Incluir en el pago: {concept}",
+        "paySelected": "Pagar lo marcado ({amount})",
+        "filterYear": "Año",
+        "allYears": "Todos los años",
+        "filterUnit": "Trastero",
+        "allUnits": "Todos los trasteros",
+        "search": "Buscar factura",
+        "noResults": "No hay facturas con ese filtro.",
+        "chosen": {
+          "bank_transfer": "Dijiste que pagarías por transferencia",
+          "cash": "Dijiste que pagarías en el local",
+          "sepa_debit": "Elegiste la domiciliación: se cobra cuando firmes el mandato"
+        },
+        "transferHolder": "Titular: {holder}",
+        "transferConcept": "Concepto: {concept}",
+        "issuedOnly": "Emitida {issueDate}",
+        "paySelectedCard": "Pagar lo marcado con tarjeta ({amount})",
+        "paySelectedBizum": "Pagar lo marcado con Bizum"
       },
       "access": {
         "title": "Tu acceso",
@@ -890,7 +912,59 @@
         "depositPending": "Fianza de {amount}: pendiente de liquidar.",
         "depositSettled": "Fianza de {amount}: devuelto {returned}.",
         "download": "Descargar contrato firmado",
-        "error": "No se pudo descargar."
+        "error": "No se pudo descargar.",
+        "settledOn": "Liquidada el {date}"
+      },
+      "contractDetail": {
+        "open": "Ficha",
+        "since": "Desde",
+        "until": "Hasta",
+        "monthly": "Cuota (IVA incl.)",
+        "billing": "Facturación",
+        "everyMonths": "cada {months} meses",
+        "notice": "Preaviso de baja",
+        "days": "{days} días",
+        "moveOutRule": "La baja surte efecto",
+        "endOfMonth": "a final de mes",
+        "deposit": "Fianza",
+        "insurance": "Seguro",
+        "priceHistory": "Cuotas que has tenido (IVA incl.)",
+        "invoices": "Facturas de este contrato",
+        "pendingInvoice": "Pendiente de pago",
+        "allInvoices": "Ver todas las facturas",
+        "renewTitle": "Renovar",
+        "renewHint": "Lo pedimos al negocio y te enviará la oferta para firmarla.",
+        "renewMonths": "Meses",
+        "monthsOption": "{months} meses",
+        "renew": "Pedir renovación",
+        "renewalPending": "Ya has pedido la renovación. Te avisarán con la oferta.",
+        "renewalSent": "Petición enviada.",
+        "error": "No se pudo cargar."
+      },
+      "moveOutPreview": {
+        "pending": "Tienes pendiente de pago: {amount}.",
+        "upcoming": "Hasta irte se te cobrarán aún {amount} (aprox., IVA incl.).",
+        "nothingMore": "No se te cobrarán más cuotas.",
+        "credit": "Se te abonarán {amount} de {months} meses pagados sin usar.",
+        "deposit": "La fianza de {amount} se devuelve en un máximo de {days} días, tras revisar el trastero.",
+        "checklistTitle": "El último día",
+        "checkEmpty": "Vacía el trastero.",
+        "checkClean": "Déjalo limpio y sin daños.",
+        "checkLock": "Retira tu candado."
+      },
+      "advance": {
+        "title": "Pagar por adelantado",
+        "subtitle": "Paga varios meses de una vez y olvídate.",
+        "unit": "Trastero {unit}",
+        "monthsLabel": "Meses",
+        "monthsOption": "{months} meses · {total}",
+        "covers": "Cubre del {from} al {to}.",
+        "error": "No se pudo iniciar el pago.",
+        "pay": {
+          "saved": "Pagar {total}",
+          "card": "Pagar {total} con tarjeta",
+          "bizum": "Pagar {total} con Bizum"
+        }
       }
     },
     "gocardless": {

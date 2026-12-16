@@ -304,7 +304,29 @@
           "authentication": "the payment was not confirmed with your bank",
           "declined": "your bank declined the charge",
           "returned": "the charge was returned"
-        }
+        },
+        "checkingPayment": "Checking your payment…",
+        "paymentConfirmed": "Payment received. Thank you!",
+        "paymentStillPending": "Your bank has not confirmed the payment yet. Do not pay again: refresh in a few minutes.",
+        "receipt": "Receipt",
+        "selectToPay": "Include in payment: {concept}",
+        "paySelected": "Pay selected ({amount})",
+        "filterYear": "Year",
+        "allYears": "All years",
+        "filterUnit": "Unit",
+        "allUnits": "All units",
+        "search": "Search invoices",
+        "noResults": "No invoices match.",
+        "chosen": {
+          "bank_transfer": "You said you would pay by bank transfer",
+          "cash": "You said you would pay on site",
+          "sepa_debit": "You chose direct debit: it is charged once you sign the mandate"
+        },
+        "transferHolder": "Account holder: {holder}",
+        "transferConcept": "Reference: {concept}",
+        "issuedOnly": "Issued {issueDate}",
+        "paySelectedCard": "Pay selected by card ({amount})",
+        "paySelectedBizum": "Pay selected with Bizum"
       },
       "access": {
         "title": "Your access",
@@ -890,7 +912,59 @@
         "depositPending": "Deposit of {amount}: not settled yet.",
         "depositSettled": "Deposit of {amount}: {returned} returned.",
         "download": "Download signed contract",
-        "error": "Download failed."
+        "error": "Download failed.",
+        "settledOn": "Settled on {date}"
+      },
+      "contractDetail": {
+        "open": "Details",
+        "since": "From",
+        "until": "Until",
+        "monthly": "Monthly fee (VAT incl.)",
+        "billing": "Billing",
+        "everyMonths": "every {months} months",
+        "notice": "Notice period",
+        "days": "{days} days",
+        "moveOutRule": "Move-out takes effect",
+        "endOfMonth": "at the end of the month",
+        "deposit": "Deposit",
+        "insurance": "Insurance",
+        "priceHistory": "Fees you have had (VAT incl.)",
+        "invoices": "Invoices for this contract",
+        "pendingInvoice": "Payment pending",
+        "allInvoices": "See all invoices",
+        "renewTitle": "Renew",
+        "renewHint": "We ask the business and they send you the offer to sign.",
+        "renewMonths": "Months",
+        "monthsOption": "{months} months",
+        "renew": "Request renewal",
+        "renewalPending": "You already requested a renewal. They will send you the offer.",
+        "renewalSent": "Request sent.",
+        "error": "Could not load."
+      },
+      "moveOutPreview": {
+        "pending": "You currently owe {amount}.",
+        "upcoming": "You will still be charged about {amount} until you leave (VAT incl.).",
+        "nothingMore": "No further fees will be charged.",
+        "credit": "You will be credited {amount} for {months} unused prepaid months.",
+        "deposit": "The deposit of {amount} is returned within {days} days, after the unit is checked.",
+        "checklistTitle": "On your last day",
+        "checkEmpty": "Empty the unit.",
+        "checkClean": "Leave it clean and undamaged.",
+        "checkLock": "Remove your padlock."
+      },
+      "advance": {
+        "title": "Pay in advance",
+        "subtitle": "Pay several months at once and forget about it.",
+        "unit": "Unit {unit}",
+        "monthsLabel": "Months",
+        "monthsOption": "{months} months · {total}",
+        "covers": "Covers {from} to {to}.",
+        "error": "Could not start the payment.",
+        "pay": {
+          "saved": "Pay {total}",
+          "card": "Pay {total} by card",
+          "bizum": "Pay {total} with Bizum"
+        }
       }
     },
     "gocardless": {

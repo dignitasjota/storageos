@@ -44,6 +44,7 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
       'whatsapp.booking',
       'unit_request.created',
       'unit_change.requested',
+      'contract.renewal_requested',
       'customer.offer_interested',
       'waitlist.match',
       'waitlist.no_reply',

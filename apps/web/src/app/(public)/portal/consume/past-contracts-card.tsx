@@ -105,6 +105,12 @@ export function PastContractsCard({ session }: { session: PortalSessionDto }) {
               {c.status === 'cancelled' ? ` · ${t('cancelled')}` : ''}
             </p>
             {deposit(c) && <p className="text-xs text-muted-foreground">{deposit(c)}</p>}
+            {c.depositSettledOn && (
+              <p className="text-xs text-muted-foreground">
+                {t('settledOn', { date: date(c.depositSettledOn) })}
+                {c.depositRetentionReason ? ` · ${c.depositRetentionReason}` : ''}
+              </p>
+            )}
             <div className="flex flex-wrap gap-1">
               <ContractTermsButton session={session} contractId={c.id} />
               {c.hasSignedPdf && (

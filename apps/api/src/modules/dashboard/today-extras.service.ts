@@ -591,7 +591,7 @@ export class TodayExtrasService {
               deletedAt: null,
               OR: [
                 { status: { in: ['issued', 'overdue'] } },
-                { status: 'draft', issueOnPayment: true },
+                { status: 'draft', issueOnPayment: true, advanceExpiresAt: null },
               ],
             },
             select: { kind: true },

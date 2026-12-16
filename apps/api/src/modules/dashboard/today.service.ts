@@ -793,6 +793,7 @@ export class TodayService {
           kind: 'invoice' as const,
           status: 'draft' as const,
           issueOnPayment: true,
+          advanceExpiresAt: null,
           deletedAt: null,
           contract: {
             is: {

@@ -422,7 +422,12 @@ export class InvoicesService {
     }
     if (filters.awaitingPayment) {
       // La fianza va dentro de su factura (`bundledDeposit`), no como otra fila.
-      and.push({ status: 'draft', issueOnPayment: true, kind: 'invoice' });
+      and.push({
+        status: 'draft',
+        issueOnPayment: true,
+        kind: 'invoice',
+        advanceExpiresAt: null,
+      });
     }
     if (filters.overdue) {
       // «Solo vencidas» se suma al estado elegido (antes lo pisaba).
@@ -504,6 +509,8 @@ export class InvoicesService {
      * reserva online). Hasta entonces no tiene número ni registro Veri*Factu.
      */
     issueOnPayment?: boolean;
+    /** Uso interno: pago por adelantado; sin cobrar a esa hora, se descarta. */
+    advanceExpiresAt?: Date;
   }): Promise<InvoiceDto> {
     const invoiceType: 'F1' | 'F2' = args.input.invoiceType ?? 'F1';
     const { subtotal, taxAmount, total } = this.computeTotals(args.input.items);
@@ -631,6 +638,7 @@ export class InvoicesService {
               ? { consumedBenefits: args.consumedBenefits as Prisma.InputJsonValue }
               : {}),
             ...(args.issueOnPayment ? { issueOnPayment: true } : {}),
+            ...(args.advanceExpiresAt ? { advanceExpiresAt: args.advanceExpiresAt } : {}),
             items: {
               create: args.input.items.map((item, idx) =>
                 this.toItemCreateData(item, args.tenantId, idx),

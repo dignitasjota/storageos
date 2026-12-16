@@ -464,6 +464,7 @@ export class CustomerOverviewService {
           deletedAt: null,
           status: 'draft',
           issueOnPayment: true,
+          advanceExpiresAt: null,
         },
         select: {
           id: true,

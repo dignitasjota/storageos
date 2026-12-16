@@ -189,6 +189,16 @@ export class OfflinePaymentsService {
       if (count > 0 && newDeadline) holdUntil = newDeadline;
     }
 
+    // La elección se recuerda en la factura, para enseñársela al volver.
+    await this.prisma.withTenant(
+      (tx) =>
+        tx.invoice.updateMany({
+          where: { id: invoice.id },
+          data: { offlinePaymentMethod: input.method },
+        }),
+      tenantId,
+    );
+
     const customer = invoice.customer;
     const locale = emailLocale(customer?.locale);
     // Concepto de la transferencia: los números de factura o, si es el primer
