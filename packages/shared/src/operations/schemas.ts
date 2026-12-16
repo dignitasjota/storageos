@@ -119,6 +119,13 @@ export const UpdateIncidentSchema = z
     assignedToUserId: z.string().uuid().nullable().optional(),
     visibleToCustomer: z.boolean().optional(),
     category: IncidentCategoryEnum.optional(),
+    expectedDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .nullable()
+      .optional(),
+    /** Texto que ven todos los inquilinos del local; `null` lo quita. */
+    facilityNotice: z.string().trim().max(500).nullable().optional(),
     /** Coste de la reparación (sin apuntarlo como gasto). */
     cost: z.number().min(0).finite().max(10_000_000).nullable().optional(),
     insuranceClaimStatus: InsuranceClaimStatusEnum.nullable().optional(),
@@ -134,11 +141,18 @@ export type UpdateIncidentInput = z.infer<typeof UpdateIncidentSchema>;
 export const TransitionIncidentSchema = z.object({
   status: IncidentStatusEnum,
   resolution: optionalText(2000),
+  /** Cuándo se espera resolverla; la ve el inquilino. */
+  expectedDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
 });
 export type TransitionIncidentInput = z.infer<typeof TransitionIncidentSchema>;
 
 export const IncidentCommentSchema = z.object({
   body: z.string().trim().min(1).max(5000),
+  /** El inquilino lo lee y recibe un aviso. */
+  visibleToCustomer: z.boolean().optional(),
 });
 export type IncidentCommentInput = z.infer<typeof IncidentCommentSchema>;
 

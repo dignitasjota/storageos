@@ -79,6 +79,10 @@ import {
   type PortalReferralDto,
   PortalRegisterPaymentMethodSchema,
   PortalReportIncidentSchema,
+  PortalIncidentReplySchema,
+  PortalAccessHelpSchema,
+  type PortalFacilityNoticeDto,
+  type PortalMessageHoursDto,
   PortalRequestMagicLinkSchema,
   type PortalSessionDto,
   type PortalUnitChangeRequestDto,
@@ -183,6 +187,8 @@ class PortalGoCardlessMandateCompleteDto extends createZodDto(
 ) {}
 class RequestMoveOutDto extends createZodDto(RequestMoveOutSchema) {}
 class PortalReportIncidentDto extends createZodDto(PortalReportIncidentSchema) {}
+class PortalIncidentReplyDto extends createZodDto(PortalIncidentReplySchema) {}
+class PortalAccessHelpDto extends createZodDto(PortalAccessHelpSchema) {}
 class PortalOpsFileUploadDto extends createZodDto(OpsFileUploadSchema) {}
 class PortalAiChatDto extends createZodDto(PortalAiChatSchema) {}
 class PortalUpdateProfileDto extends createZodDto(PortalUpdateProfileSchema) {}
@@ -590,7 +596,50 @@ export class PortalController {
     @Body() body: PortalAiChatDto,
   ): Promise<PortalAiChatResultDto> {
     const { customerId, tenantId } = await this.requirePortalSession(auth);
-    return this.ai.portalAnswer({ tenantId, customerId, input: body });
+    const context = await this.assistantContext(tenantId, customerId).catch(() => undefined);
+    return this.ai.portalAnswer({
+      tenantId,
+      customerId,
+      input: body,
+      ...(context ? { context } : {}),
+    });
+  }
+
+  /** Lo que el asistente necesita para contestar por el local, el cobro y el acceso. */
+  private async assistantContext(tenantId: string, customerId: string): Promise<string> {
+    const [facilities, account, cut] = await Promise.all([
+      this.portal.listMyFacilities(tenantId, customerId),
+      this.account.account(tenantId, customerId, false),
+      this.access.isCutForDebt(tenantId, customerId),
+    ]);
+    const days = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+    const keys = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+    const lines = facilities.map((f) => {
+      const hours = f.openingHours
+        ? keys
+            .map((k, i) => {
+              const d = f.openingHours![k];
+              return d
+                ? `${days[i]} ${d.open}-${d.close}${d.open2 ? ` y ${d.open2}-${d.close2}` : ''}`
+                : `${days[i]} cerrado`;
+            })
+            .join(', ')
+        : 'sin horario publicado';
+      const access = f.accessCurfewEnabled
+        ? `no se puede entrar de ${f.accessCurfewStart} a ${f.accessCurfewEnd}`
+        : 'se puede entrar a cualquier hora';
+      const where = [f.address, f.postalCode, f.city].filter(Boolean).join(', ');
+      return `- ${f.name}: ${where || 'sin dirección'}. Teléfono: ${f.contactPhone ?? 'no indicado'}. Atención: ${hours}. Acceso: ${access}.`;
+    });
+    const next = account.nextCharge
+      ? `${account.nextCharge.amount.toFixed(2)} € el ${account.nextCharge.date}`
+      : 'ninguno previsto';
+    return [
+      'Sus locales:',
+      ...lines,
+      `Próximo cargo: ${next}.`,
+      `Estado de su acceso: ${cut ? 'cortado por un pago pendiente' : 'activo'}.`,
+    ].join('\n');
   }
 
   /** Puertas que el inquilino puede abrir desde el portal («tu móvil es la llave»). */
@@ -649,6 +698,16 @@ export class PortalController {
   ): Promise<{ count: number }> {
     const { customerId, tenantId } = await this.requirePortalSession(auth);
     return { count: await this.messages.countUnreadForCustomer(tenantId, customerId) };
+  }
+
+  /** Horario en el que el equipo contesta. */
+  @Public()
+  @Get('me/messages/hours')
+  async messageHours(
+    @Headers('authorization') auth: string | undefined,
+  ): Promise<PortalMessageHoursDto> {
+    const { tenantId } = await this.requirePortalSession(auth);
+    return this.messages.portalHours(tenantId);
   }
 
   /** El inquilino envía un mensaje al staff. */
@@ -1155,6 +1214,63 @@ export class PortalController {
     return this.incidents.listForCustomer(tenantId, customerId);
   }
 
+  /** Problemas generales avisados en sus locales. */
+  @Public()
+  @Get('me/incidents/notices')
+  async facilityNotices(
+    @Headers('authorization') auth: string | undefined,
+  ): Promise<PortalFacilityNoticeDto[]> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    return this.incidents.facilityNotices(tenantId, customerId);
+  }
+
+  @Public()
+  @ThrottlePortalAction()
+  @Post('me/incidents/:id/comments')
+  async replyIncident(
+    @Headers('authorization') auth: string | undefined,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: PortalIncidentReplyDto,
+  ): Promise<PortalIncidentDto> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    return this.incidents.replyFromPortal({ tenantId, customerId, id, input });
+  }
+
+  @Public()
+  @ThrottlePortalAction()
+  @Post('me/incidents/:id/reopen')
+  @HttpCode(HttpStatus.OK)
+  async reopenIncident(
+    @Headers('authorization') auth: string | undefined,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: PortalIncidentReplyDto,
+  ): Promise<PortalIncidentDto> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    return this.incidents.reopenFromPortal({ tenantId, customerId, id, input });
+  }
+
+  /** «No puedo entrar»: avisa al equipo como urgente. */
+  @Public()
+  @ThrottlePortalAction()
+  @Post('me/access-help')
+  async accessHelp(
+    @Headers('authorization') auth: string | undefined,
+    @Body() input: PortalAccessHelpDto,
+  ): Promise<PortalIncidentDto> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    const doors = input.deviceId
+      ? await this.accessVerify.listDoorsForCustomer(tenantId, customerId)
+      : [];
+    const door = doors.find((d) => d.id === input.deviceId);
+    return this.incidents.accessHelp({
+      tenantId,
+      customerId,
+      problem: input.problem,
+      note: input.note,
+      ...(door ? { door: { name: door.name, facilityId: door.facilityId } } : {}),
+    });
+  }
+
   /** Subida de una foto para la incidencia que va a reportar (hasta 4). */
   @Public()
   @ThrottlePortalAction()
@@ -1435,13 +1551,19 @@ export class PortalController {
       label: name,
       facilityId: input.facilityId,
       authorizedPersonId: input.authorizedPersonId ?? null,
+      date: input.date,
+      from: input.from,
+      to: input.to,
     });
-    // El equipo sabe quién va a venir hoy.
+    // El equipo sabe quién va a venir.
+    const when = input.date ? `el ${input.date.split('-').reverse().join('/')}` : 'hoy';
     await this.notifications
       .create(tenantId, {
         type: 'access.visitor_pass_created',
-        title: `Pase de visita para hoy: ${name}`,
-        body: 'Creado por el inquilino desde su área de clientes. Vale una entrada hasta medianoche.',
+        title: `Pase de visita para ${when}: ${name}`,
+        body: `Creado por el inquilino desde su área de clientes. Vale una visita${
+          input.from || input.to ? ` de ${input.from ?? '00:00'} a ${input.to ?? '24:00'}` : ''
+        }.`,
         link: `/customers/${customerId}`,
         facilityId: pass.facilityId,
       })
@@ -1459,7 +1581,7 @@ export class PortalController {
     @Body() input: PortalCreateExtraAccessDto,
   ): Promise<PortalAccessCredentialDto> {
     const { customerId, tenantId } = await this.requirePortalSession(auth);
-    return this.access.createExtraForCustomer(tenantId, customerId, input.label);
+    return this.access.createExtraForCustomer(tenantId, customerId, input);
   }
 
   /** Disponibilidad + precio del pase nocturno (para la card del portal). */

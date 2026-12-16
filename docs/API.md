@@ -4396,3 +4396,14 @@ Rutas de `/admin` con `AdminGuard`; las de lectura admiten soporte y las que cam
 - **Blog de TrasterOS** (`AdminGuard`): `GET /admin/platform/blog/import/template`; `POST /admin/platform/blog/import/preview` y `…/commit` (200, superadmin; el commit se audita `admin.platform.blog_posts_imported`).
 - Columnas: Título y Contenido (obligatorios), Resumen, Dirección, Categorías, Autor, Título para Google, Descripción para Google, Texto alternativo de la portada (`BLOG_POST_IMPORT_FIELDS`). Todas las entradas se crean en borrador y sin portada; se validan con el esquema de su blog (`CreateBlogPostSchema` o `CreatePlatformBlogPostSchema`). Repetida = dirección (o la del título) ya existente o repetida en el fichero (`blogSlugify`, común a los dos blogs).
 - Las rutas `POST /imports/*/preview|commit` y las de importación del blog de TrasterOS aceptan cuerpos de hasta 8 MB (antes 100 KB).
+
+### Portal — mejoras de accesos, mensajes e incidencias (2026-12-16)
+
+- `POST /portal/me/access/visitor` admite `{date?, from?, to?}` (hasta 14 días; 400 `visit_date_not_allowed`, `visit_in_past`).
+- `POST /portal/me/access/extra` admite `{expiresOn?, window?}` (400 `expiry_in_past`).
+- `PATCH /portal/me/preferences` admite `accessUseAlerts`.
+- `POST /portal/me/access-help {problem, deviceId?, note?}`: incidencia urgente de acceso.
+- `GET /portal/me/incidents/notices`: problemas generales de sus locales.
+- `POST /portal/me/incidents/:id/comments {body, photos?}` (409 `incident_closed`) y `…/reopen` (409 `incident_not_reopenable`).
+- `GET /portal/me/messages/hours`: horario de atención.
+- Panel: `POST /incidents/:id/transition` admite `expectedDate`; `PATCH /incidents/:id`, `expectedDate` y `facilityNotice`; `POST /incidents/:id/comments`, `visibleToCustomer`.

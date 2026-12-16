@@ -9,7 +9,10 @@ import {
   INCIDENT_CATEGORY_LABELS,
   IncidentCategoryEnum,
   parseIncidentResponseHours,
+  PORTAL_INCIDENT_REOPEN_DAYS,
   type AddOpsFileInput,
+  type PortalFacilityNoticeDto,
+  type PortalIncidentReplyInput,
   type IncidentCategory,
   type IncidentReportDto,
   type IncidentReportRowDto,
@@ -121,6 +124,26 @@ const ALLOWED_TRANSITIONS: Record<IncidentStatusValue, IncidentStatusValue[]> = 
 };
 
 const HIGH_SEVERITY: ReadonlyArray<IncidentSeverityValue> = ['high', 'critical'];
+/** Lo que no puede esperar cuando lo avisa un inquilino. */
+const URGENT_PORTAL_CATEGORIES: ReadonlyArray<IncidentCategory> = ['water', 'lock', 'access'];
+/** Un segundo «No puedo entrar» en este rato se suma a la misma incidencia. */
+const ACCESS_HELP_WINDOW_MINUTES = 30;
+const ACCESS_HELP_PROBLEMS = {
+  code: 'El código no funciona',
+  door: 'La puerta no abre',
+  phone: 'No puedo abrir desde el móvil',
+  other: 'Otro problema',
+} as const;
+
+const isOpenStatus = (status: string) => status === 'reported' || status === 'investigating';
+
+function canReopen(status: string, closedAt: Date | null): boolean {
+  return (
+    !isOpenStatus(status) &&
+    !!closedAt &&
+    Date.now() - closedAt.getTime() <= PORTAL_INCIDENT_REOPEN_DAYS * 24 * HOUR
+  );
+}
 const HOUR = 3_600_000;
 const filePrefix = (tenantId: string, incidentId: string) => `${tenantId}/incidents/${incidentId}/`;
 /** Lo que el inquilino sube al reportar (antes de que exista la incidencia). */
@@ -642,6 +665,9 @@ export class IncidentsService {
     tenantId: string;
     customerId: string;
     input: PortalReportIncidentInput;
+    /** Local de la puerta, cuando se avisa desde «No puedo entrar». */
+    facilityId?: string;
+    metadata?: Record<string, unknown>;
   }): Promise<PortalIncidentDto> {
     const customer = await this.prisma.withTenant(
       (tx) =>
@@ -669,7 +695,9 @@ export class IncidentsService {
         photo,
       );
     }
-    const responseDueAt = await this.responseDueAt(args.tenantId, 'medium', new Date());
+    const category = args.input.category ?? 'other';
+    const severity = URGENT_PORTAL_CATEGORIES.includes(category) ? 'high' : 'medium';
+    const responseDueAt = await this.responseDueAt(args.tenantId, severity, new Date());
     const created = await this.prisma.withTenant(async (tx) => {
       // Con un solo trastero (o el que elija), la incidencia va a su local,
       // trastero y contrato; con varios en el mismo local, al menos al local.
@@ -696,18 +724,28 @@ export class IncidentsService {
       return tx.incident.create({
         data: {
           tenantId: args.tenantId,
-          severity: 'medium',
+          severity,
           title: args.input.title,
           description: args.input.description || null,
           customerId: args.customerId,
           facilityId:
-            chosen?.unit.facilityId ?? (facilities.size === 1 ? [...facilities][0]! : null),
-          unitId: chosen?.unitId ?? null,
-          contractId: chosen?.id ?? null,
+            args.facilityId ??
+            chosen?.unit.facilityId ??
+            (facilities.size === 1 ? [...facilities][0]! : null),
+          // Con un local indicado, el trastero solo si es de ese local.
+          unitId:
+            !args.facilityId || chosen?.unit.facilityId === args.facilityId
+              ? (chosen?.unitId ?? null)
+              : null,
+          contractId:
+            !args.facilityId || chosen?.unit.facilityId === args.facilityId
+              ? (chosen?.id ?? null)
+              : null,
+          ...(args.metadata ? { metadata: args.metadata as Prisma.InputJsonValue } : {}),
           reportedByUserId: null,
           reportedByExternal: `Portal: ${reporter}`,
           visibleToCustomer: true,
-          category: args.input.category ?? 'other',
+          category,
           photos: asJson(photos),
           responseDueAt,
         },
@@ -771,6 +809,18 @@ export class IncidentsService {
             category: true,
             unit: { select: { code: true } },
             photos: true,
+            expectedDate: true,
+            comments: {
+              where: { visibleToCustomer: true, deletedAt: null },
+              orderBy: { createdAt: 'asc' },
+              select: {
+                id: true,
+                body: true,
+                fromCustomer: true,
+                createdAt: true,
+                attachments: true,
+              },
+            },
           },
           take: 100,
         }),
@@ -781,12 +831,282 @@ export class IncidentsService {
 
   /** Con las fotos que se adjuntaron, con dirección firmada. */
   private async toPortalDtoWithFiles(
-    i: Parameters<IncidentsService['toPortalDto']>[0] & { photos?: unknown },
+    i: Parameters<IncidentsService['toPortalDto']>[0] & {
+      photos?: unknown;
+      comments?: {
+        id: string;
+        body: string;
+        fromCustomer: boolean;
+        createdAt: Date;
+        attachments: unknown;
+      }[];
+    },
   ): Promise<PortalIncidentDto> {
     return {
       ...this.toPortalDto(i),
       photos: await opsFilesDto(this.files, readOpsFiles(i.photos)),
+      comments: await Promise.all(
+        (i.comments ?? []).map(async (c) => ({
+          id: c.id,
+          body: c.body,
+          fromCustomer: c.fromCustomer,
+          createdAt: c.createdAt.toISOString(),
+          photos: await opsFilesDto(this.files, readOpsFiles(c.attachments)),
+        })),
+      ),
     };
+  }
+
+  private async findForCustomer(tenantId: string, customerId: string, id: string) {
+    const row = await this.prisma.withTenant(
+      (tx) =>
+        tx.incident.findFirst({
+          where: { id, customerId, deletedAt: null, visibleToCustomer: true },
+        }),
+      tenantId,
+    );
+    if (!row) {
+      throw new NotFoundException({
+        code: 'incident_not_found',
+        message: 'Incidencia no encontrada',
+      });
+    }
+    return row;
+  }
+
+  private async portalDetail(
+    tenantId: string,
+    customerId: string,
+    id: string,
+  ): Promise<PortalIncidentDto> {
+    const all = await this.listForCustomer(tenantId, customerId);
+    return all.find((i) => i.id === id)!;
+  }
+
+  private async addCustomerComment(
+    tenantId: string,
+    customerId: string,
+    incidentId: string,
+    body: string,
+    photos: AddOpsFileInput[] | undefined,
+  ): Promise<void> {
+    let files: StoredOpsFile[] = [];
+    for (const photo of photos ?? []) {
+      files = await addOpsFile(this.files, portalPrefix(tenantId, customerId), files, photo);
+    }
+    await this.prisma.withTenant(
+      (tx) =>
+        tx.incidentComment.create({
+          data: {
+            tenantId,
+            incidentId,
+            body,
+            fromCustomer: true,
+            visibleToCustomer: true,
+            attachments: asJson(files),
+          },
+        }),
+      tenantId,
+    );
+  }
+
+  private async notifyCustomerReply(
+    tenantId: string,
+    incident: { id: string; title: string; facilityId: string | null },
+    title: string,
+    body: string,
+  ): Promise<void> {
+    await this.notifications
+      .create(tenantId, {
+        type: 'incident.customer_reply',
+        title,
+        body: `${incident.title}: ${body}`.slice(0, 300),
+        link: `/incidents?incident=${incident.id}`,
+        facilityId: incident.facilityId,
+      })
+      .catch(() => undefined);
+  }
+
+  /** El inquilino escribe en una incidencia abierta. */
+  async replyFromPortal(args: {
+    tenantId: string;
+    customerId: string;
+    id: string;
+    input: PortalIncidentReplyInput;
+  }): Promise<PortalIncidentDto> {
+    const row = await this.findForCustomer(args.tenantId, args.customerId, args.id);
+    if (!isOpenStatus(row.status)) {
+      throw new ConflictException({
+        code: 'incident_closed',
+        message: 'La incidencia está cerrada. Reábrela si el problema sigue.',
+      });
+    }
+    await this.addCustomerComment(
+      args.tenantId,
+      args.customerId,
+      args.id,
+      args.input.body,
+      args.input.photos,
+    );
+    await this.notifyCustomerReply(
+      args.tenantId,
+      row,
+      'Respuesta en una incidencia',
+      args.input.body,
+    );
+    return this.portalDetail(args.tenantId, args.customerId, args.id);
+  }
+
+  /** «Sigue pasando»: reabre una incidencia cerrada hace poco. */
+  async reopenFromPortal(args: {
+    tenantId: string;
+    customerId: string;
+    id: string;
+    input: PortalIncidentReplyInput;
+  }): Promise<PortalIncidentDto> {
+    const row = await this.findForCustomer(args.tenantId, args.customerId, args.id);
+    if (!canReopen(row.status, row.resolvedAt ?? row.dismissedAt)) {
+      throw new ConflictException({
+        code: 'incident_not_reopenable',
+        message: 'Esta incidencia ya no se puede reabrir. Crea una nueva.',
+      });
+    }
+    const responseDueAt = await this.responseDueAt(args.tenantId, row.severity, new Date());
+    const moved = await this.prisma.withTenant(
+      (tx) =>
+        tx.incident.updateMany({
+          where: { id: args.id, status: row.status },
+          data: {
+            status: 'reported',
+            resolvedAt: null,
+            dismissedAt: null,
+            resolution: null,
+            expectedDate: null,
+            firstResponseAt: null,
+            responseDueAt,
+          },
+        }),
+      args.tenantId,
+    );
+    if (moved.count === 0) {
+      throw new ConflictException({
+        code: 'incident_changed',
+        message: 'La incidencia acaba de cambiar: vuelve a abrirla',
+      });
+    }
+    // Lo que se le contestó al cerrarla queda en la conversación.
+    if (row.resolution) {
+      await this.prisma.withTenant(
+        (tx) =>
+          tx.incidentComment.create({
+            data: {
+              tenantId: args.tenantId,
+              incidentId: args.id,
+              body: row.resolution!,
+              visibleToCustomer: true,
+              createdAt: row.resolvedAt ?? row.dismissedAt ?? new Date(),
+            },
+          }),
+        args.tenantId,
+      );
+    }
+    await this.addCustomerComment(
+      args.tenantId,
+      args.customerId,
+      args.id,
+      args.input.body,
+      args.input.photos,
+    );
+    await this.notifyCustomerReply(args.tenantId, row, 'Incidencia reabierta', args.input.body);
+    return this.portalDetail(args.tenantId, args.customerId, args.id);
+  }
+
+  /** «No puedo entrar»: una incidencia urgente con la puerta y lo que pasa. */
+  async accessHelp(args: {
+    tenantId: string;
+    customerId: string;
+    problem: keyof typeof ACCESS_HELP_PROBLEMS;
+    note?: string | undefined;
+    door?: { name: string; facilityId: string } | undefined;
+  }): Promise<PortalIncidentDto> {
+    const problem = ACCESS_HELP_PROBLEMS[args.problem];
+    const title = (args.door ? `No puedo entrar: ${args.door.name}` : 'No puedo entrar').slice(
+      0,
+      160,
+    );
+    const body = [problem, args.note].filter(Boolean).join('. ');
+    const since = new Date(Date.now() - ACCESS_HELP_WINDOW_MINUTES * 60_000);
+    const recent = await this.prisma.withTenant(
+      (tx) =>
+        tx.incident.findFirst({
+          where: {
+            customerId: args.customerId,
+            deletedAt: null,
+            status: { in: ['reported', 'investigating'] },
+            createdAt: { gte: since },
+            metadata: { path: ['source'], equals: 'access_help' },
+          },
+          orderBy: { createdAt: 'desc' },
+        }),
+      args.tenantId,
+    );
+    if (recent) {
+      await this.addCustomerComment(args.tenantId, args.customerId, recent.id, body, undefined);
+      await this.notifyCustomerReply(args.tenantId, recent, 'Sigue sin poder entrar', body);
+      return this.portalDetail(args.tenantId, args.customerId, recent.id);
+    }
+    return this.createFromPortal({
+      tenantId: args.tenantId,
+      customerId: args.customerId,
+      input: { title, description: body, category: 'access' },
+      ...(args.door ? { facilityId: args.door.facilityId } : {}),
+      metadata: { source: 'access_help', problem: args.problem },
+    });
+  }
+
+  /** Problemas generales avisados en los locales donde el inquilino tiene trastero. */
+  async facilityNotices(tenantId: string, customerId: string): Promise<PortalFacilityNoticeDto[]> {
+    const rows = await this.prisma.withTenant(
+      (tx) =>
+        tx.incident.findMany({
+          where: {
+            deletedAt: null,
+            status: { in: ['reported', 'investigating'] },
+            facilityNotice: { not: null },
+            facility: {
+              deletedAt: null,
+              units: {
+                some: {
+                  contracts: {
+                    some: {
+                      customerId,
+                      deletedAt: null,
+                      status: { in: ['active', 'ending'] },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            facilityNotice: true,
+            createdAt: true,
+            expectedDate: true,
+            facility: { select: { name: true } },
+          },
+          take: 10,
+        }),
+      tenantId,
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      facilityName: r.facility?.name ?? '',
+      text: r.facilityNotice!,
+      createdAt: r.createdAt.toISOString(),
+      expectedDate: r.expectedDate?.toISOString().slice(0, 10) ?? null,
+    }));
   }
 
   private toPortalDto(i: {
@@ -801,6 +1121,7 @@ export class IncidentsService {
     dismissedAt?: Date | null;
     category?: string;
     unit?: { code: string } | null;
+    expectedDate?: Date | null;
   }): PortalIncidentDto {
     const closed = i.status === 'resolved' || i.status === 'dismissed';
     return {
@@ -815,6 +1136,9 @@ export class IncidentsService {
       category: i.category ?? 'other',
       unitCode: i.unit?.code ?? null,
       photos: [],
+      comments: [],
+      expectedDate: closed ? null : (i.expectedDate?.toISOString().slice(0, 10) ?? null),
+      canReopen: canReopen(i.status, i.resolvedAt ?? i.dismissedAt ?? null),
     };
   }
 
@@ -857,6 +1181,20 @@ export class IncidentsService {
     if (args.input.metadata !== undefined)
       data.metadata = args.input.metadata as Prisma.InputJsonValue;
     if (args.input.category !== undefined) data.category = args.input.category;
+    if (args.input.expectedDate !== undefined)
+      data.expectedDate = args.input.expectedDate ? new Date(args.input.expectedDate) : null;
+    if (args.input.facilityNotice !== undefined) {
+      const notice = args.input.facilityNotice?.trim() || null;
+      const facilityId =
+        args.input.facilityId !== undefined ? args.input.facilityId : before.facilityId;
+      if (notice && !facilityId) {
+        throw new BadRequestException({
+          code: 'facility_required',
+          message: 'Elige el local para avisar a sus inquilinos',
+        });
+      }
+      data.facilityNotice = notice;
+    }
     if (args.input.cost !== undefined) data.cost = args.input.cost;
     if (args.input.insuranceClaimStatus !== undefined)
       data.insuranceClaimStatus = args.input.insuranceClaimStatus;
@@ -915,6 +1253,7 @@ export class IncidentsService {
       });
     }
     const data: Prisma.IncidentUncheckedUpdateInput = { status: args.input.status };
+    if (args.input.expectedDate) data.expectedDate = new Date(args.input.expectedDate);
     const now = new Date();
     // Moverla cuenta como la primera respuesta del equipo.
     if (args.input.status !== 'reported' && !existing.firstResponseAt) data.firstResponseAt = now;
@@ -932,6 +1271,8 @@ export class IncidentsService {
       data.dismissedAt = null;
       data.resolution = null;
     }
+    // Cerrada o devuelta a «recibida», la fecha prevista ya no dice nada.
+    if (closing || args.input.status === 'reported') data.expectedDate = null;
     const updated = await this.prisma.withTenant(async (tx) => {
       const moved = await tx.incident.updateMany({
         where: { id: args.id, status: existing.status },
@@ -946,6 +1287,22 @@ export class IncidentsService {
       return tx.incident.findUniqueOrThrow({ where: { id: args.id }, include: INCLUDE });
     }, args.tenantId);
     await this.writeAudit(`incident.${args.input.status}`, args, args.id);
+    if (args.input.status === 'investigating' && updated.customerId && updated.visibleToCustomer) {
+      const expectedDate = updated.expectedDate?.toISOString().slice(0, 10) ?? null;
+      const when = expectedDate ? expectedDate.split('-').reverse().join('/') : null;
+      this.events.emit(DOMAIN_EVENTS.incident_resolved, {
+        tenantId: args.tenantId,
+        customerId: updated.customerId,
+        title: 'Estamos con tu incidencia',
+        body: `«${updated.title}»${when ? `: prevista para el ${when}` : ''}`,
+        en: {
+          title: 'We are working on your issue',
+          body: `“${updated.title}”${when ? `: expected by ${when}` : ''}`,
+        },
+        url: '/portal/login',
+        incident: { title: updated.title, outcome: 'in_progress', resolution: null, expectedDate },
+      } satisfies CustomerNotifyPayload);
+    }
     // Cierra el loop: si la incidencia era de un inquilino, avísale por push de
     // la resolución (antes solo se enteraba entrando al portal).
     if (
@@ -1008,7 +1365,7 @@ export class IncidentsService {
         }),
       tenantId,
     );
-    return rows.map((c) => this.commentToDto(c));
+    return Promise.all(rows.map((c) => this.commentToDtoWithFiles(c)));
   }
 
   async addComment(args: {
@@ -1020,7 +1377,9 @@ export class IncidentsService {
     /** Locales del usuario (null = todos). */
     facilityScope?: string[] | null;
   }): Promise<IncidentCommentDto> {
-    await this.findOrThrow(args.tenantId, args.incidentId, args.facilityScope);
+    const incident = await this.findOrThrow(args.tenantId, args.incidentId, args.facilityScope);
+    const visible =
+      !!args.input.visibleToCustomer && !!incident.customerId && incident.visibleToCustomer;
     const created = await this.prisma.withTenant(
       (tx) =>
         tx.incidentComment.create({
@@ -1029,6 +1388,7 @@ export class IncidentsService {
             incidentId: args.incidentId,
             authorUserId: args.userId,
             body: args.input.body,
+            visibleToCustomer: visible,
           },
           include: { author: { select: { fullName: true } } },
         }),
@@ -1036,7 +1396,18 @@ export class IncidentsService {
     );
     await this.writeAudit('incident.comment_added', args, args.incidentId);
     await this.markResponded(args.tenantId, args.incidentId);
-    return this.commentToDto(created);
+    if (visible) {
+      this.events.emit(DOMAIN_EVENTS.incident_resolved, {
+        tenantId: args.tenantId,
+        customerId: incident.customerId!,
+        title: 'Te hemos contestado en tu incidencia',
+        body: `«${incident.title}»`,
+        en: { title: 'We replied to your issue', body: `“${incident.title}”` },
+        url: '/portal/login',
+        incident: { title: incident.title, outcome: 'reply', resolution: args.input.body },
+      } satisfies CustomerNotifyPayload);
+    }
+    return this.commentToDtoWithFiles(created);
   }
 
   /**
@@ -1217,6 +1588,8 @@ export class IncidentsService {
       reportedByName: i.reportedBy?.fullName ?? null,
       reportedByExternal: i.reportedByExternal,
       visibleToCustomer: i.visibleToCustomer,
+      expectedDate: i.expectedDate?.toISOString().slice(0, 10) ?? null,
+      facilityNotice: i.facilityNotice,
       category: (IncidentCategoryEnum.safeParse(i.category).success
         ? i.category
         : 'other') as IncidentCategory,
@@ -1249,10 +1622,13 @@ export class IncidentsService {
     };
   }
 
-  private commentToDto(
+  private async commentToDtoWithFiles(
     c: IncidentComment & { author?: { fullName: string } | null },
-  ): IncidentCommentDto {
+  ): Promise<IncidentCommentDto> {
     return {
+      visibleToCustomer: c.visibleToCustomer,
+      fromCustomer: c.fromCustomer,
+      photos: await opsFilesDto(this.files, readOpsFiles(c.attachments)),
       id: c.id,
       incidentId: c.incidentId,
       authorUserId: c.authorUserId,

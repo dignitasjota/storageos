@@ -2039,6 +2039,7 @@ model Customer {
   marketingOptOutAt     DateTime?    @map("marketing_opt_out_at") @db.Timestamptz(6)
   /// No quiere avisos por WhatsApp (los manda por correo).
   whatsappOptOutAt      DateTime?    @map("whatsapp_opt_out_at") @db.Timestamptz(6)
+  notifyAccessUse     Boolean   @default(false) @map("notify_access_use")
   /// Sin fianza: sus contratos nuevos salen con fianza 0.
   depositExempt         Boolean      @default(false) @map("deposit_exempt")
   kycVerified           Boolean      @default(false) @map("kyc_verified")
@@ -5016,6 +5017,8 @@ model Incident {
   resolvedAt         DateTime?        @map("resolved_at") @db.Timestamptz(6)
   dismissedAt        DateTime?        @map("dismissed_at") @db.Timestamptz(6)
   resolution         String?
+  expectedDate       DateTime?        @map("expected_date") @db.Date
+  facilityNotice     String?          @map("facility_notice")
   metadata           Json             @default("{}")
   deletedAt          DateTime?        @map("deleted_at") @db.Timestamptz(6)
   createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -5045,6 +5048,9 @@ model IncidentComment {
   incidentId   String    @map("incident_id") @db.Uuid
   authorUserId String?   @map("author_user_id") @db.Uuid
   body         String
+  visibleToCustomer Boolean  @default(false) @map("visible_to_customer")
+  fromCustomer      Boolean  @default(false) @map("from_customer")
+  attachments       Json     @default("[]")
   deletedAt    DateTime? @map("deleted_at") @db.Timestamptz(6)
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 

@@ -1,11 +1,13 @@
 import { z } from 'zod';
 
+import { AccessWindowSchema } from '../access/schemas';
 import { AddOpsFileSchema, IncidentCategoryEnum } from '../operations/daily-ops';
 import { SepaBicSchema, SepaIbanSchema } from '../sepa';
 
 import type { ContractPreOpeningDto } from '../contracts/pre-opening';
 import type { ContractDepositStatusValue, ContractStatusValue } from '../customers/schemas';
 import type { OpeningException, OpeningHours } from '../facilities/schemas';
+import type { OpsFileDto } from '../operations/daily-ops';
 
 /** Idiomas soportados por el portal del inquilino. */
 export const PortalLocaleEnum = z.enum(['es', 'en']);
@@ -257,7 +259,55 @@ export const PortalReportIncidentSchema = z.object({
 });
 export type PortalReportIncidentInput = z.infer<typeof PortalReportIncidentSchema>;
 
+/** Un mensaje de la conversación de una incidencia. */
+export interface PortalIncidentCommentDto {
+  id: string;
+  body: string;
+  fromCustomer: boolean;
+  createdAt: string;
+  photos: OpsFileDto[];
+}
+
+/** Lo que el inquilino escribe en una incidencia suya. */
+export const PortalIncidentReplySchema = z.object({
+  body: z.string().trim().min(1).max(2000),
+  photos: z.array(AddOpsFileSchema).max(4).optional(),
+});
+export type PortalIncidentReplyInput = z.infer<typeof PortalIncidentReplySchema>;
+
+/** Días que hay para reabrir una incidencia cerrada. */
+export const PORTAL_INCIDENT_REOPEN_DAYS = 15;
+
+/** Problema general de un local, avisado a sus inquilinos. */
+export interface PortalFacilityNoticeDto {
+  id: string;
+  facilityName: string;
+  text: string;
+  createdAt: string;
+  expectedDate: string | null;
+}
+
+/** «No puedo entrar». */
+export const PortalAccessHelpSchema = z.object({
+  problem: z.enum(['code', 'door', 'phone', 'other']),
+  deviceId: z.string().uuid().optional(),
+  note: z.string().trim().max(500).optional(),
+});
+export type PortalAccessHelpInput = z.infer<typeof PortalAccessHelpSchema>;
+
+/** Horario en el que el negocio contesta los mensajes. */
+export interface PortalMessageHoursDto {
+  /** Horario semanal; null si no hay ninguno configurado. */
+  hours: OpeningHours | null;
+  openNow: boolean;
+}
+
 export interface PortalIncidentDto {
+  /** Cuándo se espera resolverla (YYYY-MM-DD). */
+  expectedDate: string | null;
+  comments: PortalIncidentCommentDto[];
+  /** Cerrada hace poco: se puede reabrir. */
+  canReopen: boolean;
   id: string;
   title: string;
   description: string | null;
@@ -273,8 +323,15 @@ export interface PortalIncidentDto {
 }
 
 /** Acceso adicional que el inquilino se crea desde el portal (familiar, etc.). */
+const dayString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha no válida');
+const timeString = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Hora no válida');
+
 export const PortalCreateExtraAccessSchema = z.object({
   label: z.string().trim().min(1).max(60),
+  /** Último día que vale (sin él, no caduca). */
+  expiresOn: dayString.optional(),
+  /** Franja en la que puede entrar (sin ella, a cualquier hora). */
+  window: AccessWindowSchema.optional(),
 });
 export type PortalCreateExtraAccessInput = z.infer<typeof PortalCreateExtraAccessSchema>;
 
@@ -437,6 +494,16 @@ export const PortalVisitorPassSchema = z
     authorizedPersonId: z.string().uuid().optional(),
     /** Local de la visita (obligatorio si tiene trasteros en varios). */
     facilityId: z.string().uuid().optional(),
+    /** Día de la visita (por defecto, hoy). */
+    date: dayString.optional(),
+    /** Desde qué hora vale. */
+    from: timeString.optional(),
+    /** Hasta qué hora vale (por defecto, hasta medianoche). */
+    to: timeString.optional(),
+  })
+  .refine((v) => !v.from || !v.to || v.from < v.to, {
+    message: 'La hora de inicio debe ser anterior a la de fin',
+    path: ['to'],
   })
   .refine((v) => !!v.authorizedPersonId || (v.name?.length ?? 0) >= 2, {
     message: 'Indica quién va a venir',
@@ -472,6 +539,8 @@ export const PortalEmailChangeConfirmSchema = z.object({
 
 /** Preferencias de comunicación del inquilino. */
 export interface PortalPreferencesDto {
+  /** Aviso en el móvil cuando alguien use un código que ha dado él. */
+  accessUseAlerts: boolean;
   /** Recibe ofertas y campañas del negocio. */
   marketing: boolean;
   /** Recibe avisos por WhatsApp (si no, solo por correo). */
@@ -481,6 +550,7 @@ export interface PortalPreferencesDto {
 export const PortalPreferencesSchema = z.object({
   marketing: z.boolean().optional(),
   whatsapp: z.boolean().optional(),
+  accessUseAlerts: z.boolean().optional(),
 });
 export type PortalPreferencesInput = z.infer<typeof PortalPreferencesSchema>;
 

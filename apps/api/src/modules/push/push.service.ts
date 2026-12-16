@@ -497,6 +497,16 @@ export class PushService {
     });
   }
 
+  @OnEvent(DOMAIN_EVENTS.access_code_used, { async: true, promisify: true })
+  async onAccessCodeUsed(p: CustomerNotifyPayload): Promise<void> {
+    await this.sendToCustomer(p.tenantId, p.customerId, {
+      title: p.title,
+      body: p.body,
+      url: p.url ?? '/portal/login',
+      ...(p.en ? { en: p.en } : {}),
+    });
+  }
+
   @OnEvent(DOMAIN_EVENTS.unit_request_resolved, { async: true, promisify: true })
   async onUnitRequestResolved(p: UnitRequestResolvedPayload): Promise<void> {
     const what = p.request === 'change' ? 'cambio de trastero' : 'trastero';

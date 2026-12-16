@@ -10,6 +10,7 @@ import {
   type MessageAttachmentInput,
   type MessageAttachmentUploadDto,
   type TeamHours,
+  type PortalMessageHoursDto,
 } from '@storageos/shared';
 
 import { customerScopeSql, customerVisibilityFacilities } from '../../common/customer-scope';
@@ -446,6 +447,19 @@ export class CustomerMessagesService {
     await this.publish(tenantId, customerId, false);
     await this.maybeAutoReply(tenantId, customerId, channel);
     return this.dto(created);
+  }
+
+  /** Horario en el que el equipo contesta, para enseñarlo en el área de clientes. */
+  async portalHours(tenantId: string): Promise<PortalMessageHoursDto> {
+    const tenant = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { timezone: true, messageHours: true },
+    });
+    const hours = (tenant?.messageHours as TeamHours | null) ?? null;
+    return {
+      hours,
+      openNow: hours ? isWithinHours(hours, tenant!.timezone) : true,
+    };
   }
 
   /** Fuera del horario de atención, el inquilino sabe que se le ha leído. */

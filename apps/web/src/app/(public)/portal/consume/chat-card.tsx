@@ -12,6 +12,8 @@ import { usePortalLocale } from '../i18n/provider';
 import type {
   CustomerMessageDto,
   MessageAttachmentUploadDto,
+  OpeningHours,
+  PortalMessageHoursDto,
   PortalSessionDto,
 } from '@storageos/shared';
 
@@ -55,6 +57,31 @@ export function ChatCard({
   const setText = (value: string) => onDraftChange({ text: value, files });
   const setFiles = (value: File[]) => onDraftChange({ text, files: value });
   const listRef = useRef<HTMLDivElement>(null);
+  const [hours, setHours] = useState<PortalMessageHoursDto | null>(null);
+
+  useEffect(() => {
+    portalApiFetch<PortalMessageHoursDto>('/portal/me/messages/hours', {
+      headers: { Authorization: `Bearer ${session.accessToken}` },
+      requiresAuth: false,
+    })
+      .then(setHours)
+      .catch(() => undefined);
+  }, [session.accessToken]);
+
+  /** «Lun 9:00-18:00, Mar …» con los días que se atiende. */
+  function hoursText(value: OpeningHours): string {
+    const names = new Intl.DateTimeFormat(intlLocaleForPortal(locale), { weekday: 'short' });
+    // El 4 de enero de 2027 es lunes.
+    return (['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const)
+      .map((key, i) => {
+        const day = value[key];
+        if (!day) return null;
+        const second = day.open2 ? ` / ${day.open2}-${day.close2}` : '';
+        return `${names.format(new Date(2027, 0, 4 + i))} ${day.open}-${day.close}${second}`;
+      })
+      .filter(Boolean)
+      .join(', ');
+  }
 
   const load = useCallback(async () => {
     // En segundo plano no se pide: pedirlos los daría por leídos sin verlos.
@@ -166,12 +193,17 @@ export function ChatCard({
   }
 
   return (
-    <Card>
+    <Card id="portal-team-chat">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <MessageCircle className="h-5 w-5 text-muted-foreground" /> {t('title')}
         </CardTitle>
         <CardDescription>{t('subtitle')}</CardDescription>
+        {hours?.hours && (
+          <p className="text-xs text-muted-foreground">
+            {t(hours.openNow ? 'openNow' : 'closedNow')} {hoursText(hours.hours)}
+          </p>
+        )}
       </CardHeader>
       <CardContent className="space-y-3">
         {loadFailed && (
@@ -228,6 +260,7 @@ export function ChatCard({
                       hour: '2-digit',
                       minute: '2-digit',
                     })}
+                    {m.senderType === 'customer' && m.readAt ? ` · ${t('seen')}` : ''}
                   </p>
                 </div>
               </div>

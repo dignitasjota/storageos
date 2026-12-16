@@ -194,6 +194,7 @@ export interface PortalAccessCredentialDto {
 export interface PortalDoorDto {
   id: string;
   name: string;
+  facilityId: string;
   facilityName: string;
 }
 
@@ -211,6 +212,10 @@ export interface PortalAccessLogDto {
   method: AccessMethodValue;
   result: AccessResultValue;
   occurredAt: string;
+  /** Nombre del código que se usó (p. ej. «Visita: Ana»). */
+  credentialLabel: string | null;
+  /** Se abrió desde el área de clientes, no en el lector. */
+  fromPhone: boolean;
 }
 
 /** Un pase nocturno, visto por el staff (subpágina de accesos). */

@@ -179,13 +179,13 @@ describe('Portal del inquilino: mejoras (e2e)', () => {
 
     // Preferencias: baja de lo comercial y del WhatsApp.
     const prefs = await http().get('/portal/me/preferences').set(portal).expect(200);
-    expect(prefs.body).toEqual({ marketing: true, whatsapp: true });
+    expect(prefs.body).toEqual({ marketing: true, whatsapp: true, accessUseAlerts: false });
     const off = await http()
       .patch('/portal/me/preferences')
       .set(portal)
       .send({ marketing: false, whatsapp: false })
       .expect(200);
-    expect(off.body).toEqual({ marketing: false, whatsapp: false });
+    expect(off.body).toEqual({ marketing: false, whatsapp: false, accessUseAlerts: false });
     const c = await admin.customer.findUniqueOrThrow({ where: { id: customerId } });
     expect(c.marketingOptOutAt).not.toBeNull();
     expect(c.whatsappOptOutAt).not.toBeNull();

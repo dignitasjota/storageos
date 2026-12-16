@@ -44,6 +44,8 @@ export const DOMAIN_EVENTS = {
   review_submitted: 'domain.review_submitted',
   /** Una incidencia del inquilino se resolvió/cerró (push al inquilino). */
   incident_resolved: 'domain.incident_resolved',
+  /** Alguien ha usado un código que dio el inquilino (push, si lo pidió). */
+  access_code_used: 'domain.access_code_used',
   /** Una reserva confirmada está a punto de caducar (correo al inquilino). */
   reservation_expiring: 'domain.reservation_expiring',
   /** Una reserva online se canceló por no pagarse a tiempo (correo al inquilino). */
@@ -289,7 +291,14 @@ export interface CustomerNotifyPayload {
   /** El mismo aviso en inglés, para quien usa su área en inglés. */
   en?: { title: string; body: string };
   /** De qué incidencia se trata (para el correo). */
-  incident?: { title: string; outcome: 'resolved' | 'dismissed'; resolution: string | null };
+  incident?: {
+    title: string;
+    outcome: 'in_progress' | 'reply' | 'resolved' | 'dismissed';
+    /** La respuesta del equipo (al cerrar o al escribir). */
+    resolution: string | null;
+    /** Cuándo se espera resolverla (YYYY-MM-DD). */
+    expectedDate?: string | null;
+  };
 }
 
 /**
