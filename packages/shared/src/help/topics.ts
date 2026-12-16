@@ -792,11 +792,13 @@ export const HELP_TOPICS: HelpTopic[] = [
       'En Blog escribes entradas con botones, tamaños y comparativas; en Landings de promoción creas páginas para una campaña con su oferta y su enlace con QR.',
       'Las Páginas de zona (y el extra SEO local) aparecen en Google cuando alguien busca trasteros en tu ciudad o barrio.',
       'Preguntas frecuentes, Textos legales y el Widget para otra web se editan desde su página de Configuración.',
+      'En Analítica y publicidad conectas Google Analytics, Google Tag Manager y Google Ads para saber qué campañas acaban en una contratación.',
       'En Posiciones en Google y SEO Avanzado ves cómo te encuentran y qué mejorar.',
     ],
     links: [
       { label: 'Web', href: '/settings/web' },
       { label: 'Marca y SEO', href: '/settings/branding' },
+      { label: 'Analítica y publicidad', href: '/settings/analytics' },
       { label: 'Blog', href: '/settings/blog' },
       { label: 'Landings de promoción', href: '/settings/promo-landings' },
       { label: 'Páginas de zona', href: '/settings/area-pages' },

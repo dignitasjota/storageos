@@ -5404,3 +5404,13 @@ Cambia el aviso de cookies (analítica y publicidad por separado), se añade Con
 4. Revisar con la asesoría los textos de cookies y privacidad; si el negocio los tiene escritos a mano, actualizarlos.
 
 Los visitantes que habían aceptado las cookies verán el aviso otra vez.
+
+## §290. Google Tag Manager y pantalla «Analítica y publicidad» (2026-12-16)
+
+Va después de §289. Migración `20270606100000_tenant_web_analytics` (seis columnas en `tenants`, con los valores de ahora). Api, worker y web juntos.
+
+Nada cambia hasta que un negocio escribe su contenedor. El ID de medición y la clave de Measurement Protocol pasan de Marca y SEO a **Configuración → Integraciones → Analítica y publicidad**, con sus valores.
+
+La CSP de la web admite además el modo de vista previa de GTM (`tagmanager.google.com`, fuentes de Google).
+
+Pasos para conectar un contenedor: `docs/ANALITICA.md` → «Instalar el contenedor».

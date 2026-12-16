@@ -96,6 +96,7 @@ export const PANEL_ROUTES: readonly string[] = [
   '/settings/access',
   '/settings/accounting',
   '/settings/ai',
+  '/settings/analytics',
   '/settings/area-pages',
   '/settings/audit',
   '/settings/billing',

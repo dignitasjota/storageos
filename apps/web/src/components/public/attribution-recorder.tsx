@@ -5,7 +5,12 @@ import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';
 
 import { trackContactClick } from '@/lib/analytics/tenant-track';
-import { captureClickIds, recordVisit, trackWebEvent } from '@/lib/attribution';
+import {
+  captureClickIds,
+  recordVisit,
+  setAttributionEnabled,
+  trackWebEvent,
+} from '@/lib/attribution';
 import { TENANT_CONSENT_EVENT } from '@/lib/tenant-consent';
 
 /**
@@ -16,14 +21,22 @@ import { TENANT_CONSENT_EVENT } from '@/lib/tenant-consent';
  * de cómo llegar (`click_phone`, `click_whatsapp`, `click_directions`), con los mismos parámetros en todas las
  * plantillas, la ficha del local, el blog y la reserva.
  */
-export function AttributionRecorder({ slug }: { slug: string }) {
+export function AttributionRecorder({
+  slug,
+  attribution = true,
+}: {
+  slug: string;
+  /** Guardar de dónde llega el visitante (lo puede apagar el negocio). */
+  attribution?: boolean;
+}) {
   const pathname = usePathname();
 
   useEffect(() => {
+    setAttributionEnabled(slug, attribution);
     recordVisit(slug);
     captureClickIds(slug);
     trackWebEvent(slug, 'page_view');
-  }, [slug, pathname]);
+  }, [slug, pathname, attribution]);
 
   // Si acepta las cookies estando aún en la página del anuncio, se guarda el clic.
   useEffect(() => {

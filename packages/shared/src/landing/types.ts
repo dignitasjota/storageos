@@ -8,6 +8,7 @@ import type { OpeningException, OpeningHours } from '../facilities';
 import type { WebContent, WebSeo } from '../web';
 import type { PublicAggregateRatingDto } from '../web/aggregate-rating';
 import type { AreaPageLinkDto, PublicAreaPageContentDto } from '../web/area-pages';
+import type { PublicWebAnalyticsDto } from '../web/tag-manager';
 export interface PublicLandingUnitTypeDto {
   id: string;
   name: string;
@@ -459,4 +460,6 @@ export interface PublicTenantBrandDto {
    * o subdominios comodín): sin dominio propio, su web vive ahí (`tenantWebAddress`).
    */
   subdomainReady?: boolean;
+  /** Google Tag Manager y opciones de medición de su web. */
+  webAnalytics?: PublicWebAnalyticsDto;
 }

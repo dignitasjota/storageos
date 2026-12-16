@@ -187,7 +187,7 @@ export function SeoGa4ConnectionCard({ scope, canEdit }: { scope: Ga4AiScope; ca
               {scope.kind === 'tenant' && (
                 <li>
                   Si no es la de Marketing, ten puesto tu ID de medición (G-…) en Configuración →
-                  Marca y SEO: así se comprueba que la propiedad es de tu web.
+                  Analítica y publicidad: así se comprueba que la propiedad es de tu web.
                 </li>
               )}
             </ol>

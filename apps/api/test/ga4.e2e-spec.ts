@@ -25,7 +25,7 @@ describe('Google Analytics 4 de la web (e2e)', () => {
   });
 
   const http = () => request(app.getHttpServer());
-  /** ID de medición de la web del tenant (Configuración → Marca y SEO). */
+  /** ID de medición de la web del tenant (Configuración → Analítica y publicidad). */
   const setMeasurementId = (slug: string, id: string | null) =>
     withAdminDb((db) => db.tenant.update({ where: { slug }, data: { googleAnalyticsId: id } }));
 

@@ -266,6 +266,7 @@ export class AdminTenantConfigService {
     web.push(
       flag('Google Analytics', Boolean(tenant.googleAnalyticsId), tenant.googleAnalyticsId ?? ''),
     );
+    if (tenant.gtmContainerId) web.push(on('Google Tag Manager', tenant.gtmContainerId));
     if (!emailDomain) web.push(off('Dominio de correo propio', 'No'));
     else if (emailDomain.status === 'verified')
       web.push(on('Dominio de correo propio', emailDomain.domain));

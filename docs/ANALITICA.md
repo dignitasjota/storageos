@@ -8,7 +8,7 @@ Cómo se mide la web pública de un negocio (portada, locales, precios, landings
 | ----------------------------------------------------------------------------------------------- | ------------------------------------- |
 | Permiso por categorías y Consent Mode v2 (modo básico)                                          | Hecho                                 |
 | Eventos de GA4 con comercio electrónico, `purchase` y `refund` desde el servidor                | Hecho                                 |
-| Google Tag Manager, pantalla «Analítica y publicidad» y contenedor importable                   | Siguiente PR (fase 1)                 |
+| Google Tag Manager, pantalla «Analítica y publicidad» y contenedor importable                   | Hecho                                 |
 | Origen de la visita (origen, medio, campaña, página de entrada, `gclid`, `gbraid`, `wbraid`)    | Ya existía (`lib/attribution.ts`)     |
 | Coste por canal, coste de captación, primer y último origen                                     | Ya existía (Marketing → Rendimiento)  |
 | Gasto de Google Ads y Meta                                                                      | Ya existía (Marketing → Canales)      |
@@ -82,7 +82,7 @@ Nombres que cambian: `payment_completed` → `purchase`, `phone_click` → `clic
 
 ### `purchase`: una vez por contratación
 
-Con la **clave de Measurement Protocol** puesta (Configuración → Marca y SEO, Web Premium) lo manda el servidor al confirmarse el cobro, por cualquier vía: tarjeta, Bizum, Redsys, Stripe, GoCardless, SEPA, transferencia o efectivo. Sin ella lo manda el navegador al volver del banco. Nunca los dos.
+Con la **clave de Measurement Protocol** puesta (Configuración → Analítica y publicidad, Web Premium) lo manda el servidor al confirmarse el cobro, por cualquier vía: tarjeta, Bizum, Redsys, Stripe, GoCardless, SEPA, transferencia o efectivo. Sin ella lo manda el navegador al volver del banco. Nunca los dos.
 
 - Reserva atómica por contrato (`ga4_measurement_events`): ni recargas, ni avisos repetidos del banco, ni reintentos lo duplican.
 - `transaction_id` es una huella: no expone el número de contrato.
@@ -92,10 +92,69 @@ Con la **clave de Measurement Protocol** puesta (Configuración → Marca y SEO,
 
 **Límite de GA4**: solo hereda la campaña si el evento llega antes de 24 horas desde el inicio de la visita. Una transferencia o un adeudo confirmados días después pueden salir sin campaña en GA4. En TrasterOS el origen sí se conserva.
 
+## Ajustes de cada negocio
+
+Configuración → Integraciones → **Analítica y publicidad** (`GET`/`PATCH /settings/tenant/web-analytics`, permiso `settings:manage`, con registro de actividad):
+
+| Ajuste                      | Efecto                                                                                                  |
+| --------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Medir mi web con Google     | Apagado no se carga nada de Google ni se manda nada desde el servidor. Los identificadores se conservan |
+| ID de GA4 (`G-…`)           | El de siempre                                                                                           |
+| Contenedor (`GTM-…`)        | Se carga solo en el dominio propio activo                                                               |
+| GA4 va por GTM              | La web deja de cargar GA4 y lo hace el contenedor                                                       |
+| ID de Google Ads (`AW-…`)   | Llega al contenedor como `google_ads_id`. No activa ninguna etiqueta                                    |
+| Comercio electrónico        | Apagado: sin tamaños, importes, `purchase` ni `refund`                                                  |
+| De dónde llega cada cliente | Apagado: no se guarda el origen ni el clic del anuncio                                                  |
+
+El permiso de cookies (Consent Mode v2) no se puede apagar.
+
+Cada web recibe solo los identificadores de su negocio (`PublicTenantBrandDto.webAnalytics`). Dos negocios pueden escribir el mismo ID: no se bloquea para que nadie pueda reservar el de otro.
+
+## Google Tag Manager
+
+**Dónde se carga**: en la web y la reserva, en el dominio propio del negocio y con alguna categoría aceptada. **Nunca** en trasteros.pro ni en sus subdominios, en la firma, en la vuelta del pago, en el área de clientes ni en el panel. Un contenedor ejecuta código de quien lo administra, y ahí hay sesiones y enlaces secretos. En la firma y la vuelta del pago, GA4 va directo con el mismo ID.
+
+**Orden de carga**: permiso denegado → permiso elegido → `gtm.js` → `trasteros_ga4_ready` (solo si GA4 va por GTM). No lleva el `<noscript>` de Google: sin JavaScript no se puede dar permiso.
+
+**Cambiar el permiso** con el contenedor cargado recarga la página: un contenedor no se puede descargar.
+
+**Capa de datos** (`window.dataLayer`): cada evento vacía antes `ecommerce` y los parámetros que no lleva, para que GTM no mezcle los del anterior. `gtag` usa su propia capa (`trasterosGa4`) cuando convive con GTM.
+
+```js
+dataLayer.push({ ecommerce: null });
+dataLayer.push({
+  event: 'view_item',
+  ga4_measurement_id: 'G-XXXXXXXXXX', // solo si GA4 va por GTM
+  facility_id: 'mislata',
+  ecommerce: {
+    currency: 'EUR',
+    value: 50,
+    items: [{ item_id: '…', item_name: 'Mediano', price: 50, quantity: 1 }],
+  },
+});
+```
+
+### Instalar el contenedor
+
+1. Crear el contenedor en tagmanager.google.com (tipo Web). No hace falta pegar ningún código en la web.
+2. Escribir su `GTM-…` en Analítica y publicidad y guardar. GA4 sigue directo.
+3. En esa pantalla, **Descargar contenedor**. En GTM: Administrar → Importar contenedor → el archivo → espacio de trabajo nuevo → **Combinar** → Cambiar el nombre de lo que coincida.
+4. Revisar el resumen: 2 etiquetas, 2 activadores y 21 variables, todos con el prefijo «TrasterOS». En cada etiqueta, Configuración de consentimiento debe pedir `analytics_storage`.
+5. Si ya había una etiqueta de GA4 con el mismo `G-…`, quitarla.
+6. Vista previa con `https://<dominio>`: aceptar las cookies. Las etiquetas aún no se activan, porque la web no les pasa el ID.
+7. Publicar el contenedor.
+8. Marcar «Google Analytics va por Google Tag Manager». En un minuto, repetir la vista previa: se activan la etiqueta de Google y los eventos. En DebugView debe salir un solo `page_view` por página.
+
+El ID no está escrito en ninguna etiqueta: lo lee la variable «TrasterOS - ID de medición GA4» de la web. El mismo archivo sirve para todos los negocios.
+
+**No añadir** etiquetas para `purchase`, `refund`, `contract_signed` ni `add_payment_info`: salen del servidor o de páginas sin GTM.
+
+**Límites de seguridad de la web** (CSP): solo se cargan guiones de Google Tag Manager. Las variables de JavaScript personalizado y los píxeles de otros proveedores no funcionan.
+
 ## Poner en marcha un negocio
 
-1. **GA4**: Configuración → Marca y SEO → ID de medición (`G-…`). Se conserva el que ya tuviera y su histórico.
-2. **Clave de Measurement Protocol**: en GA4, Administrador → Flujos de datos → tu web → Secretos de la API de Measurement Protocol → Crear. Pegarla en Configuración → Marca y SEO.
+1. **GA4**: Configuración → Analítica y publicidad → ID de medición (`G-…`). Se conserva el que ya tuviera y su histórico.
+2. **Clave de Measurement Protocol**: en GA4, Administrador → Flujos de datos → tu web → Secretos de la API de Measurement Protocol → Crear. Pegarla en Configuración → Analítica y publicidad.
 3. En GA4, Administrador → Flujos de datos → Medición mejorada: dejar «Cambios de página basados en eventos del historial».
 4. En GA4, Administrador → Eventos clave: marcar `purchase` y `generate_lead`. Desmarcar `payment_completed` si estaba.
 5. Opcional, Administrador → Definiciones personalizadas (ámbito evento): `facility_id`, `contact_method`, `lead_source`, `rental_period_months`, `prepaid_months`, `free_months`.
@@ -129,12 +188,14 @@ Pruebas automáticas: `packages/shared` (`tenant-consent`, `tenant-ecommerce`), 
 
 ## Volver atrás
 
-- **Un negocio**: borrar el ID de medición en Configuración → Marca y SEO. No se carga nada más y la web sigue igual.
+- **Un negocio**: desmarcar «Medir mi web con Google». No se carga nada y la web sigue igual.
+- **Solo GTM**: desmarcar «Google Analytics va por Google Tag Manager» (GA4 vuelve a ir directo) o borrar el contenedor.
 - **Solo el envío del servidor**: borrar la clave. Pasa a mandarlo el navegador.
-- **Todo**: volver a la imagen anterior (`IMAGE_TAG`). No hay migración. Los eventos recuperan los nombres antiguos y habría que volver a marcar `payment_completed` en GA4.
+- **Todo**: volver a la imagen anterior (`IMAGE_TAG`). La migración solo añade columnas y la imagen anterior las ignora. Los eventos recuperan los nombres antiguos y habría que volver a marcar `payment_completed` en GA4.
 
 ## Riesgos y pendientes
 
+- El contenedor sigue el formato de exportaciones reales de GTM, pero **no se ha importado en una cuenta de verdad**. Revisarlo en el espacio de trabajo antes de publicar.
 - Los textos de cookies y privacidad cambian (importes, categoría de publicidad). Los debe validar la asesoría. Si el negocio tiene **su propio texto** guardado en Textos legales, hay que actualizarlo a mano.
 - Con consentimiento de verdad se mide menos gente: GA4 no verá a quien rechace.
 - Retirar el permiso para el navegador, pero no borra el identificador ya guardado con una reserva (se borra a los 90 días).

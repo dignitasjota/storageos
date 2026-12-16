@@ -164,9 +164,19 @@ export async function browserPurchase(
   try {
     const tenant = await admin.tenant.findUnique({
       where: { id: args.tenantId },
-      select: { id: true, slug: true, googleAnalyticsId: true, ga4ApiSecretEncrypted: true },
+      select: {
+        id: true,
+        slug: true,
+        googleAnalyticsId: true,
+        ga4ApiSecretEncrypted: true,
+        webAnalyticsEnabled: true,
+        webEcommerceEnabled: true,
+      },
     });
-    if (!tenant?.googleAnalyticsId || (await tenantServerConversionActive(admin, tenant))) {
+    if (!tenant?.googleAnalyticsId || !tenant.webAnalyticsEnabled || !tenant.webEcommerceEnabled) {
+      return null;
+    }
+    if (await tenantServerConversionActive(admin, tenant)) {
       return null;
     }
     const found = await contractPurchase(admin, ga4TransactionKey(masterKey), args);

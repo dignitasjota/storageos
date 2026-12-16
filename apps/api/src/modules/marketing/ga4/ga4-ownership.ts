@@ -27,7 +27,7 @@ export async function ga4OwnershipProblem(
     return {
       code: 'ga4_measurement_id_required',
       message:
-        'Antes, pon el ID de medición de Google Analytics de tu web (G-…) en Configuración → Marca y SEO: sirve para comprobar que la propiedad es tuya.',
+        'Antes, pon el ID de medición de Google Analytics de tu web (G-…) en Configuración → Analítica y publicidad: sirve para comprobar que la propiedad es tuya.',
     };
   }
   // El de la plataforma nunca prueba nada (quien lo guardó antes de que se
@@ -39,7 +39,7 @@ export async function ga4OwnershipProblem(
   if (platformId && measurementId === platformId) {
     return {
       code: 'ga4_measurement_id_shared',
-      message: `El ID de medición ${measurementId} es el de la web de TrasterOS, no el de tu web: pon el de tu propia propiedad en Configuración → Marca y SEO.`,
+      message: `El ID de medición ${measurementId} es el de la web de TrasterOS, no el de tu web: pon el de tu propia propiedad en Configuración → Analítica y publicidad.`,
     };
   }
   const shared = await admin.tenant.count({
@@ -67,7 +67,7 @@ export async function ga4OwnershipProblem(
   if (!ids.includes(measurementId)) {
     return {
       code: 'ga4_property_mismatch',
-      message: `La propiedad ${propertyId} no mide tu web: ninguno de sus flujos tiene el ID de medición ${measurementId}, el que tienes en Configuración → Marca y SEO.`,
+      message: `La propiedad ${propertyId} no mide tu web: ninguno de sus flujos tiene el ID de medición ${measurementId}, el que tienes en Configuración → Analítica y publicidad.`,
     };
   }
   return null;

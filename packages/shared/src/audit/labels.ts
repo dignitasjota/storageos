@@ -103,6 +103,7 @@ const EXACT: Record<string, string> = {
   'tenant.telegram_group_unlinked': 'Avisos por Telegram · grupo desconectado',
   'user.telegram_linked': 'Avisos por Telegram · chat personal conectado',
   'user.telegram_unlinked': 'Avisos por Telegram · chat personal desconectado',
+  'tenant.web_analytics_changed': 'Analítica y publicidad de la web cambiadas',
   'tenant.web_legal_changed': 'Textos legales de la web cambiados',
   'tenant.whatsapp.assistant_changed': 'WhatsApp · asistente cambiado',
   'portal.access_email_sent': 'Área de clientes · acceso enviado por correo',

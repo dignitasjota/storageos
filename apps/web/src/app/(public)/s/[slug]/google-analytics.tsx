@@ -1,6 +1,6 @@
 'use client';
 
-import { consentCategories } from '@storageos/shared';
+import { consentCategories, gtmAllowedOnHost } from '@storageos/shared';
 import Link from 'next/link';
 import Script from 'next/script';
 import { useLocale, useTranslations } from 'next-intl';
@@ -8,11 +8,12 @@ import { useEffect, useState } from 'react';
 
 import { CookieNotice } from './cookie-notice';
 import { facilityHref, legalHref } from './i18n/messages';
+import { useTenantAnalyticsConfig } from './tenant-analytics';
 
 import type { AreaPageLinkDto } from '@storageos/shared';
 
-import { useConsentUpdate, useGaGuard } from '@/lib/analytics/ga-guard';
-import { gaInitScript } from '@/lib/analytics/ga-init';
+import { useConsentUpdate, useGaGuard, useGtmGuard } from '@/lib/analytics/ga-guard';
+import { gaInitScript, gtmInitScript } from '@/lib/analytics/ga-init';
 import { discardPendingTenantEvents, setTenantAnalyticsActive } from '@/lib/analytics/tenant-track';
 import {
   isStaffBrowser,
@@ -35,6 +36,9 @@ export interface TenantSiteRef {
   adConversions?: boolean;
 }
 
+/** Capa de datos de GA4 cuando convive con Google Tag Manager. */
+const GA4_LAYER = 'trasterosGa4';
+
 type Consent = TenantConsent;
 const CONSENT_EVENT = TENANT_CONSENT_EVENT;
 const readConsent = readTenantConsent;
@@ -48,6 +52,9 @@ const writeConsent = writeTenantConsent;
  * Meta (el clic en el anuncio solo se guarda con la publicidad aceptada). Va en
  * modo básico de Consent Mode v2: sin permiso no se carga nada, y con él se
  * manda a Google el estado de cada categoría. Sin nada de eso no hay cookies que no sean necesarias: ni aviso ni script.
+ *
+ * Si el negocio usa Google Tag Manager, carga también su contenedor (solo en
+ * su dominio propio). GA4 va por un único camino: directo o por el contenedor.
  *
  * No se carga en el navegador del equipo del negocio ni en una vista previa
  * (`?preview=`): no son visitas. Al salir de la zona medida o retirar el
@@ -65,40 +72,66 @@ export function GoogleAnalyticsScript({
 }) {
   const [consent, setConsent] = useState<Consent | null | undefined>(undefined);
   const [skip, setSkip] = useState(false);
+  const [onOwnDomain, setOnOwnDomain] = useState(false);
+  const config = useTenantAnalyticsConfig();
 
   useEffect(() => {
+    setOnOwnDomain(gtmAllowedOnHost(window.location.hostname, config.customDomain));
     setConsent(readConsent(site.tenantSlug));
     setSkip(isStaffBrowser() || new URLSearchParams(window.location.search).has('preview'));
     const onChange = (e: Event) => setConsent((e as CustomEvent<Consent | null>).detail);
     window.addEventListener(CONSENT_EVENT, onChange);
     return () => window.removeEventListener(CONSENT_EVENT, onChange);
-  }, [site.tenantSlug]);
+  }, [site.tenantSlug, config.customDomain]);
 
   const categories = consentCategories(consent);
+  const gtmId = onOwnDomain ? config.gtmContainerId : null;
+  const gtmActive = !!gtmId && (categories.analytics || categories.ads) && !skip;
   const active = !!measurementId && categories.analytics && !skip;
+  const viaGtm = !!gtmId && config.ga4ViaGtm;
+  const { ecommerce } = config;
   useGaGuard(measurementId, active);
+  useGtmGuard(gtmActive, consent ? categories : null);
   useConsentUpdate(consent === undefined ? null : categories);
 
   // Los eventos del negocio solo salen con su GA4 cargado y con el permiso dado.
   // (Una copia sin ID, p. ej. solo por las conversiones de anuncios, no lo toca.)
   useEffect(() => {
-    if (!measurementId) return;
-    setTenantAnalyticsActive(active);
+    if (!measurementId && !gtmId) return;
+    const on = active || gtmActive;
+    setTenantAnalyticsActive(on, {
+      direct: active && !viaGtm,
+      gtm: gtmActive ? { ga4MeasurementId: active && viaGtm ? measurementId : null } : null,
+      ecommerce,
+    });
     // Eligió sin analítica: lo que esperaba su permiso no se manda.
-    if ((consent && !active) || skip) discardPendingTenantEvents();
-  }, [active, consent, skip, measurementId]);
+    if ((consent && !on) || skip) discardPendingTenantEvents();
+  }, [active, gtmActive, viaGtm, ecommerce, consent, skip, measurementId, gtmId]);
 
-  if ((!measurementId && !site.adConversions) || consent === undefined || skip) return null;
+  if ((!measurementId && !gtmId && !site.adConversions) || consent === undefined || skip) {
+    return null;
+  }
   if (consent === null) return <CookieNotice site={site} />;
-  if (!active) return null;
+  const gtm = gtmActive && (
+    <Script id="gtm-init" strategy="afterInteractive">
+      {gtmInitScript(gtmId, categories, {
+        ga4MeasurementId: active && viaGtm ? measurementId : null,
+        googleAdsId: config.googleAdsId,
+      })}
+    </Script>
+  );
+  if (!active || viaGtm) return gtm || null;
   return (
     <>
+      {gtm}
       <Script
-        src={`https://www.googletagmanager.com/gtag/js?id=${measurementId}`}
+        src={`https://www.googletagmanager.com/gtag/js?id=${measurementId}${
+          gtmId ? `&l=${GA4_LAYER}` : ''
+        }`}
         strategy="afterInteractive"
       />
       <Script id="ga4-init" strategy="afterInteractive">
-        {gaInitScript(measurementId, gaConfig, categories)}
+        {gaInitScript(measurementId, gaConfig, categories, gtmId ? GA4_LAYER : undefined)}
       </Script>
     </>
   );
@@ -119,6 +152,7 @@ export function TenantLegalLinks({
 }) {
   const t = useTranslations('publicWeb.legal');
   const tWeb = useTranslations('publicWeb');
+  const { gtmContainerId } = useTenantAnalyticsConfig();
   const locale = useLocale().startsWith('en') ? 'en' : 'es';
   const link = 'transition hover:underline';
   const legal = (
@@ -141,7 +175,7 @@ export function TenantLegalLinks({
       >
         {t('terms')}
       </Link>
-      {(analytics || site.adConversions) && (
+      {(analytics || gtmContainerId || site.adConversions) && (
         <button type="button" onClick={() => writeConsent(site.tenantSlug, null)} className={link}>
           {t('cookieSettings')}
         </button>

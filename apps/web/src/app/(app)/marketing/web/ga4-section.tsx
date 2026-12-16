@@ -63,8 +63,8 @@ function ConnectForm({ settings }: { settings: Ga4SettingsDto }) {
       <ol className="list-decimal space-y-3 pl-5 text-muted-foreground">
         <li>
           Pon el <strong>ID de medición</strong> de tu web («G-…») en{' '}
-          <Link href="/settings/branding" className="text-primary hover:underline">
-            Configuración → Marca y SEO
+          <Link href="/settings/analytics" className="text-primary hover:underline">
+            Configuración → Analítica y publicidad
           </Link>
           . Con él comprobamos que la propiedad es la de tu web.
         </li>

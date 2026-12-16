@@ -185,7 +185,7 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
       {
         href: '/settings/branding',
         label: 'Marca y SEO',
-        description: 'Logo y color (web, portal y correos) y conexión con Google.',
+        description: 'Logo y color (web, portal y correos) y Google Search Console.',
         permission: 'settings:manage',
       },
       {
@@ -284,6 +284,13 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
     label: 'Integraciones',
     icon: Plug,
     items: [
+      {
+        href: '/settings/analytics',
+        label: 'Analítica y publicidad',
+        description:
+          'Google Analytics, Google Tag Manager y Google Ads en tu web: qué se mide y cómo.',
+        permission: 'settings:manage',
+      },
       {
         href: '/settings/integrations',
         label: 'API keys y webhooks',
