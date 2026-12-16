@@ -26,8 +26,11 @@ export function PortalReturnLink({
   tenantSlug,
   className,
   style,
+  paid = false,
   children,
 }: {
+  /** Vuelve de un pago aceptado: el área de clientes comprueba que conste. */
+  paid?: boolean;
   tenantSlug: string;
   className?: string;
   style?: CSSProperties;
@@ -36,8 +39,8 @@ export function PortalReturnLink({
   const loginHref = `/portal/login?slug=${encodeURIComponent(tenantSlug)}`;
   const [href, setHref] = useState(loginHref);
   useEffect(() => {
-    if (hasPortalSession()) setHref('/portal/consume?tab=facturas');
-  }, []);
+    if (hasPortalSession()) setHref(`/portal/consume?tab=facturas${paid ? '&pago=ok' : ''}`);
+  }, [paid]);
   return (
     <a href={href} className={className} style={style}>
       {children}

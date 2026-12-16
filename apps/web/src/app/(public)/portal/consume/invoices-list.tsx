@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ApiError } from '@/lib/auth/api';
 import { fetchPortalRedsysRedirect, submitRedsysForm } from '@/lib/payments/redsys';
+import { rememberPaying } from '@/lib/portal/paying';
 import { portalApiFetch } from '@/lib/portal/portal-fetch';
 
 type InvoicesT = ReturnType<typeof useTranslations<'portal.consume.invoices'>>;
@@ -123,6 +124,11 @@ export function InvoicesList({
   const { locale } = usePortalLocale();
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [offlineOpen, setOfflineOpen] = useState<string | null>(null);
+  // Facturas pendientes que NO se quieren pagar ahora (por defecto, todas).
+  const [skipped, setSkipped] = useState<Set<string>>(new Set());
+  const [year, setYear] = useState('');
+  const [unit, setUnit] = useState('');
+  const [query, setQuery] = useState('');
   const hasOffline =
     offlineOptions.bankTransfer || offlineOptions.payAtFacility || offlineOptions.sepaDebit;
 
@@ -137,13 +143,29 @@ export function InvoicesList({
       invoices.filter(needsTerms).map((i) => [i.generalTerms!.contractId, i.generalTerms!]),
     ).values(),
   ];
-  const toPay = invoices.filter(payable);
+  const allPayable = invoices.filter(payable);
+  // La fianza que va con su factura sigue a la factura.
+  const toPay = allPayable.filter(
+    (i) => !skipped.has(i.id) && !(i.paidWithInvoiceId && skipped.has(i.paidWithInvoiceId)),
+  );
+  const selectable = allPayable.filter((i) => !i.paidWithInvoiceId);
   const totalToPay = toPay.reduce((s, i) => s + i.amountPending + i.bundledReceiptPending, 0);
 
   // Pendientes primero; el resto agrupado por año de emisión (más reciente arriba).
   const groups = useMemo(() => {
     const byYear = new Map<string, PortalInvoiceDto[]>();
+    const q = query.trim().toLowerCase();
     for (const i of invoices) {
+      if (year && !(i.issueDate ?? '').startsWith(year)) continue;
+      if (unit && i.unitCode !== unit) continue;
+      if (
+        q &&
+        ![i.invoiceNumber, ...i.lines.map((l) => l.description)].some((s) =>
+          s.toLowerCase().includes(q),
+        )
+      ) {
+        continue;
+      }
       // Pendiente (con o sin la casilla de las condiciones) o con un cobro en curso.
       if ((i.amountPending > 0 && !i.paidWithInvoiceId) || i.paymentInProgress) continue;
       // La fianza que se paga con su factura va dentro de ella, no como otra fila.
@@ -152,7 +174,12 @@ export function InvoicesList({
       byYear.set(y, [...(byYear.get(y) ?? []), i]);
     }
     return [...byYear.entries()].sort((a, b) => b[0].localeCompare(a[0]));
-  }, [invoices]);
+  }, [invoices, year, unit, query]);
+  const settled = invoices.filter((i) => i.amountPending === 0 && !i.paymentInProgress);
+  const years = [...new Set(settled.map((i) => (i.issueDate ?? '').slice(0, 4)).filter(Boolean))]
+    .sort()
+    .reverse();
+  const units = [...new Set(settled.map((i) => i.unitCode).filter((u): u is string => !!u))].sort();
   const pendingList = invoices.filter((i) => payable(i) || needsTerms(i) || i.paymentInProgress);
 
   async function redsys(
@@ -162,6 +189,7 @@ export function InvoicesList({
     installment = false,
   ) {
     try {
+      rememberPaying([i.id, ...extra.map((x) => x.id)]);
       submitRedsysForm(
         await fetchPortalRedsysRedirect(
           accessToken,
@@ -189,37 +217,56 @@ export function InvoicesList({
     return (
       <li key={i.id} className="space-y-2 px-3 py-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <button
-            type="button"
-            className="flex min-w-0 items-start gap-1.5 text-left"
-            onClick={() => setOpen((o) => ({ ...o, [i.id]: !expanded }))}
-            aria-expanded={expanded}
-          >
-            {expanded ? (
-              <ChevronDown className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-            ) : (
-              <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <div className="flex min-w-0 items-start gap-2">
+            {payable(i) && !i.paidWithInvoiceId && selectable.length > 1 && (
+              <Checkbox
+                className="mt-0.5"
+                checked={!skipped.has(i.id)}
+                onCheckedChange={(v) =>
+                  setSkipped((prev) => {
+                    const next = new Set(prev);
+                    if (v === true) next.delete(i.id);
+                    else next.add(i.id);
+                    return next;
+                  })
+                }
+                aria-label={t('selectToPay', { concept: concept(i, t, locale) })}
+              />
             )}
-            <span className="min-w-0">
-              <span className="block text-sm font-medium first-letter:uppercase">
-                {concept(i, t, locale)}
+            <button
+              type="button"
+              className="flex min-w-0 items-start gap-1.5 text-left"
+              onClick={() => setOpen((o) => ({ ...o, [i.id]: !expanded }))}
+              aria-expanded={expanded}
+            >
+              {expanded ? (
+                <ChevronDown className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+              ) : (
+                <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+              )}
+              <span className="min-w-0">
+                <span className="block text-sm font-medium first-letter:uppercase">
+                  {concept(i, t, locale)}
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  {i.status === 'draft' ? (
+                    // Primer pago de una reserva: aún sin número de factura.
+                    t('awaitingIssue')
+                  ) : (
+                    <>
+                      {i.invoiceNumber} ·{' '}
+                      {i.dueDate
+                        ? t('issuedDue', {
+                            issueDate: fmtDate(i.issueDate, locale),
+                            dueDate: fmtDate(i.dueDate, locale),
+                          })
+                        : t('issuedOnly', { issueDate: fmtDate(i.issueDate, locale) })}
+                    </>
+                  )}
+                </span>
               </span>
-              <span className="block text-xs text-muted-foreground">
-                {i.status === 'draft' ? (
-                  // Primer pago de una reserva: aún sin número de factura.
-                  t('awaitingIssue')
-                ) : (
-                  <>
-                    {i.invoiceNumber} ·{' '}
-                    {t('issuedDue', {
-                      issueDate: fmtDate(i.issueDate, locale),
-                      dueDate: fmtDate(i.dueDate, locale),
-                    })}
-                  </>
-                )}
-              </span>
-            </span>
-          </button>
+            </button>
+          </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
             <span className="text-sm font-medium tabular-nums">{eur(i.total, locale)}</span>
             <Badge
@@ -333,6 +380,19 @@ export function InvoicesList({
           </p>
         )}
 
+        {i.offlineChoice && payable(i) && (
+          <div className="ml-6 space-y-0.5 rounded-md border bg-muted/40 px-3 py-2 text-xs">
+            <p className="font-medium">{t(`chosen.${i.offlineChoice.method}`)}</p>
+            {i.offlineChoice.transfer && (
+              <>
+                <p>{t('transferHolder', { holder: i.offlineChoice.transfer.holder })}</p>
+                <p className="font-mono">{i.offlineChoice.transfer.iban}</p>
+                <p>{t('transferConcept', { concept: i.offlineChoice.transfer.concept })}</p>
+              </>
+            )}
+          </div>
+        )}
+
         <div className="ml-6 flex flex-wrap gap-2">
           {payable(i) && canChargeAutomatically && (
             <Button size="sm" onClick={() => onPay(i)} disabled={payingId !== null}>
@@ -407,11 +467,13 @@ export function InvoicesList({
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-medium">{t('pendingTitle')}</p>
-            {toPay.length > 1 && (
+            {selectable.length > 1 && toPay.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {canChargeAutomatically && (
                   <Button size="sm" onClick={() => onPayAll(toPay)} disabled={payingId !== null}>
-                    {t('payAll', { amount: eur(totalToPay, locale) })}
+                    {t(toPay.length < allPayable.length ? 'paySelected' : 'payAll', {
+                      amount: eur(totalToPay, locale),
+                    })}
                   </Button>
                 )}
                 {(!canChargeAutomatically || hasSavedRedsysCard) && redsysEnabled && (
@@ -421,9 +483,16 @@ export function InvoicesList({
                       void redsys(toPay[0]!, bizumEnabled ? 'card' : undefined, toPay.slice(1))
                     }
                   >
-                    {t(hasSavedRedsysCard ? 'payAllOtherCard' : 'payAllCard', {
-                      amount: eur(totalToPay, locale),
-                    })}
+                    {t(
+                      toPay.length < allPayable.length
+                        ? 'paySelectedCard'
+                        : hasSavedRedsysCard
+                          ? 'payAllOtherCard'
+                          : 'payAllCard',
+                      {
+                        amount: eur(totalToPay, locale),
+                      },
+                    )}
                   </Button>
                 )}
                 {bizumEnabled && (
@@ -432,7 +501,7 @@ export function InvoicesList({
                     variant="outline"
                     onClick={() => void redsys(toPay[0]!, 'bizum', toPay.slice(1))}
                   >
-                    {t('payAllBizum')}
+                    {t(toPay.length < allPayable.length ? 'paySelectedBizum' : 'payAllBizum')}
                   </Button>
                 )}
               </div>
@@ -448,6 +517,51 @@ export function InvoicesList({
           ))}
           <ul className="divide-y rounded-md border">{pendingList.map(row)}</ul>
         </div>
+      )}
+      {(years.length > 1 || units.length > 1 || settled.length > 6) && (
+        <div className="flex flex-wrap gap-2">
+          {years.length > 1 && (
+            <select
+              value={year}
+              onChange={(e) => setYear(e.target.value)}
+              aria-label={t('filterYear')}
+              className="h-9 rounded-md border border-input bg-background px-3 text-base sm:text-sm"
+            >
+              <option value="">{t('allYears')}</option>
+              {years.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
+          )}
+          {units.length > 1 && (
+            <select
+              value={unit}
+              onChange={(e) => setUnit(e.target.value)}
+              aria-label={t('filterUnit')}
+              className="h-9 rounded-md border border-input bg-background px-3 text-base sm:text-sm"
+            >
+              <option value="">{t('allUnits')}</option>
+              {units.map((u) => (
+                <option key={u} value={u}>
+                  {u}
+                </option>
+              ))}
+            </select>
+          )}
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t('search')}
+            aria-label={t('search')}
+            className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base sm:text-sm"
+          />
+        </div>
+      )}
+      {(year || unit || query) && groups.length === 0 && (
+        <p className="text-sm text-muted-foreground">{t('noResults')}</p>
       )}
       {groups.map(([year, list]) => (
         <details key={year} open={year === groups[0]?.[0]} className="group space-y-2">

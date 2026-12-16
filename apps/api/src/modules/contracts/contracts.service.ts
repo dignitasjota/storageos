@@ -625,7 +625,7 @@ export class ContractsService {
   }
 
   /** Lo que se abonaría al dar de baja el contrato en `endDate` (con IVA). */
-  private async prepaidCreditPreview(
+  async prepaidCreditPreview(
     tenantId: string,
     contractId: string,
     endDate: Date,
@@ -707,7 +707,7 @@ export class ContractsService {
                 // También la de una reserva online, que se emite al cobrarse.
                 OR: [
                   { status: { notIn: ['draft', 'cancelled'] } },
-                  { status: 'draft', issueOnPayment: true },
+                  { status: 'draft', issueOnPayment: true, advanceExpiresAt: null },
                 ],
               },
               orderBy: { createdAt: 'asc' },
@@ -2337,6 +2337,8 @@ export class ContractsService {
           depositCollected: Number(r.depositAmount) > 0 && (await depositWasCollected(tx, r.id)),
           depositReturnedAmount:
             r.depositReturnedAmount != null ? Number(r.depositReturnedAmount) : null,
+          depositRetentionReason: r.depositRetentionReason,
+          depositSettledOn: r.depositSettledAt?.toISOString().slice(0, 10) ?? null,
           hasSignedPdf: !!r.signedPdfUrl,
         });
       }

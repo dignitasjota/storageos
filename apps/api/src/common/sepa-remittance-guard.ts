@@ -41,7 +41,11 @@ export const NO_PAYMENT_IN_FLIGHT = {
  * si la consulta ya lleva otro, se combina dentro de un `AND`.
  */
 export const PAYABLE_INVOICE_WHERE = {
-  OR: [{ status: { in: ['issued', 'overdue'] } }, { status: 'draft', issueOnPayment: true }],
+  OR: [
+    { status: { in: ['issued', 'overdue'] } },
+    // Un pago por adelantado sin cobrar no es algo que se deba.
+    { status: 'draft', issueOnPayment: true, advanceExpiresAt: null },
+  ],
 } satisfies Prisma.InvoiceWhereInput;
 
 /** ¿Tiene la factura un cobro en marcha (pasarela en curso o remesa SEPA pendiente)? */

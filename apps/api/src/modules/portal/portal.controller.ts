@@ -38,6 +38,11 @@ import {
   type PortalAnnexDto,
   type PortalContractDto,
   PortalPastContractDto,
+  PortalAdvanceOptionDto,
+  PortalAdvanceSchema,
+  PortalContractDetailDto,
+  PortalMoveOutPreviewDto,
+  PortalRenewalRequestSchema,
   type PortalPendingSignatureDto,
   type PortalSignLinkDto,
   type PortalDownloadDto,
@@ -155,6 +160,7 @@ import { DemoCardPaymentService } from './demo-card-payment.service';
 import { NightPassService } from './night-pass.service';
 import { OfflinePaymentsService } from './offline-payments.service';
 import { PortalAccountService } from './portal-account.service';
+import { PortalContractToolsService } from './portal-contract-tools.service';
 import { PortalInvoiceExportService } from './portal-invoice-export.service';
 import { PortalService } from './portal.service';
 
@@ -209,6 +215,9 @@ function requestMeta(req: Request): { ipAddress?: string; userAgent?: string } {
   };
 }
 
+class PortalRenewalRequestDto extends createZodDto(PortalRenewalRequestSchema) {}
+class PortalAdvanceDto extends createZodDto(PortalAdvanceSchema) {}
+
 @Controller('portal')
 export class PortalController {
   private readonly logger = new Logger(PortalController.name);
@@ -246,6 +255,7 @@ export class PortalController {
     private readonly realtime: RealtimeService,
     private readonly collections: CollectionsExtrasService,
     private readonly demoCard: DemoCardPaymentService,
+    private readonly contractTools: PortalContractToolsService,
   ) {}
 
   // Envía un email (magic link) — mismo preset que el homólogo de staff
@@ -1700,6 +1710,76 @@ export class PortalController {
       ...(body.returnOrigin ? { returnOrigin: body.returnOrigin } : {}),
       ...(body.locale ? { locale: body.locale } : {}),
     });
+  }
+
+  // ----------------------- ficha del contrato y pagos -----------------------
+
+  @Public()
+  @Get('me/contracts/:id/detail')
+  async contractDetail(
+    @Headers('authorization') auth: string | undefined,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<PortalContractDetailDto> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    return this.contractTools.detail(tenantId, customerId, id);
+  }
+
+  @Public()
+  @ThrottleLogin()
+  @Post('me/contracts/:id/renewal-request')
+  @HttpCode(HttpStatus.OK)
+  async requestRenewal(
+    @Headers('authorization') auth: string | undefined,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: PortalRenewalRequestDto,
+  ): Promise<PortalContractDetailDto> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    return this.contractTools.requestRenewal(tenantId, customerId, id, input.months);
+  }
+
+  @Public()
+  @Get('me/contracts/:id/move-out-preview')
+  async moveOutPreview(
+    @Headers('authorization') auth: string | undefined,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('endDate') endDate: string,
+  ): Promise<PortalMoveOutPreviewDto> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    return this.contractTools.moveOutPreview(tenantId, customerId, id, endDate ?? '');
+  }
+
+  @Public()
+  @Get('me/advance-options')
+  async advanceOptions(
+    @Headers('authorization') auth: string | undefined,
+  ): Promise<PortalAdvanceOptionDto[]> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    return this.contractTools.advanceOptions(tenantId, customerId);
+  }
+
+  @Public()
+  @ThrottlePayment()
+  @Post('me/contracts/:id/advance')
+  @HttpCode(HttpStatus.OK)
+  async createAdvance(
+    @Headers('authorization') auth: string | undefined,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: PortalAdvanceDto,
+  ): Promise<{ invoiceId: string; total: number }> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    return this.contractTools.createAdvance(tenantId, customerId, id, input.months);
+  }
+
+  /** Recibo en PDF de un cobro. */
+  @Public()
+  @ThrottleLogin()
+  @Get('me/payments/:id/receipt')
+  async paymentReceipt(
+    @Headers('authorization') auth: string | undefined,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<PortalDownloadDto> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    return this.contractTools.receipt(tenantId, customerId, id);
   }
 
   /**

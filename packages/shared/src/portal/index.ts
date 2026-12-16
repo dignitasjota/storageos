@@ -101,6 +101,9 @@ export interface PortalPastContractDto {
   depositCollected: boolean;
   /** Lo que se devolvió de la fianza (null si no se ha liquidado). */
   depositReturnedAmount: number | null;
+  /** Por qué se retuvo una parte, y cuándo se liquidó. */
+  depositRetentionReason: string | null;
+  depositSettledOn: string | null;
   hasSignedPdf: boolean;
 }
 
@@ -479,3 +482,48 @@ export const PortalPreferencesSchema = z.object({
   whatsapp: z.boolean().optional(),
 });
 export type PortalPreferencesInput = z.infer<typeof PortalPreferencesSchema>;
+
+/** Ficha de un contrato en el área de clientes. */
+export interface PortalContractDetailDto {
+  contractId: string;
+  cancellationNoticeDays: number;
+  billingIntervalMonths: number;
+  /** Cuotas que ha tenido, con IVA y sin el descuento (la primera, al firmar). */
+  priceHistory: { date: string; monthlyWithVat: number }[];
+  /** Puede pedir que se le renueve (tiene fecha de fin y no se renueva solo). */
+  canRequestRenewal: boolean;
+  renewalRequested: boolean;
+}
+
+/** Lo que pasará si da de baja el contrato ese día. */
+export interface PortalMoveOutPreviewDto {
+  /** Último día del contrato (ya llevado a fin de mes si aplica). */
+  endDate: string;
+  /** Lo que debe hoy de este contrato. */
+  pendingAmount: number;
+  /** Cuotas que aún se le cobrarán hasta irse (estimación, con IVA). */
+  upcomingAmount: number;
+  /** Lo que se le abona de lo pagado por adelantado (null si nada). */
+  prepaidCredit: { months: number; amount: number } | null;
+  depositAmount: number;
+  depositCollected: boolean;
+  /** Días que tiene el negocio para devolver la fianza. */
+  depositReturnDays: number;
+}
+
+/** Meses que puede pagar por adelantado de un contrato. */
+export interface PortalAdvanceOptionDto {
+  contractId: string;
+  unitCode: string;
+  options: { months: number; periodStart: string; periodEnd: string; total: number }[];
+}
+
+export const PortalAdvanceSchema = z.object({
+  months: z.union([z.literal(3), z.literal(6), z.literal(12)]),
+});
+export type PortalAdvanceInput = z.infer<typeof PortalAdvanceSchema>;
+
+export const PortalRenewalRequestSchema = z.object({
+  months: z.number().int().min(1).max(60),
+});
+export type PortalRenewalRequestInput = z.infer<typeof PortalRenewalRequestSchema>;

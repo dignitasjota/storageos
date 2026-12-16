@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { rentTax } from '@storageos/shared';
 import { Queue } from 'bullmq';
 
+import { discardExpiredAdvances } from '../../common/advance-invoices';
 import { toCents } from '../../common/money';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
 import { pendingPriceChanges, priceOn } from '../../common/price-changes';
@@ -97,6 +98,9 @@ export class BillingJobsService {
       select: { autoIssueRecurring: true },
     });
     const autoIssue = tenant?.autoIssueRecurring ?? false;
+
+    // Pagos por adelantado que no se llegaron a cobrar: fuera antes de facturar.
+    await discardExpiredAdvances(this.admin, tenantId);
 
     // Contratos activos que NO tengan invoice issued/paid para este periodo.
     const contracts = await this.admin.contract.findMany({

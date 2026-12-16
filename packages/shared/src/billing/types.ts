@@ -445,6 +445,14 @@ export interface PortalInvoiceDto {
    * cliente; `reason` es el texto en claro (español) para lo que no lo tiene.
    */
   lastFailure: { at: string; reason: string | null; code: PaymentFailureCode | null } | null;
+  /** Contrato al que pertenece (null en ventas y otras sueltas). */
+  contractId: string | null;
+  /** Lo que el inquilino dijo que haría con este pago pendiente. */
+  offlineChoice: {
+    method: 'bank_transfer' | 'cash' | 'sepa_debit';
+    /** Solo con transferencia: a dónde y con qué concepto. */
+    transfer: { iban: string; holder: string; concept: string } | null;
+  } | null;
   /** Es un abono (rectificativa en negativo) de esta factura. */
   creditForNumber: string | null;
   /** Retención de IRPF que se descuenta de lo que paga (0 si no tiene). */

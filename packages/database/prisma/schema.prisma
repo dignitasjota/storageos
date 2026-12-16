@@ -3022,6 +3022,9 @@ model Invoice {
   kind               String                     @default("invoice")
   /// Borrador que se emite al cobrarse (primera factura de una reserva online).
   issueOnPayment     Boolean                    @default(false) @map("issue_on_payment")
+  /// Pago por adelantado sin cobrar: se descarta pasada esta hora.
+  advanceExpiresAt    DateTime?         @map("advance_expires_at") @db.Timestamptz(6)
+  offlinePaymentMethod String? @map("offline_payment_method")
   /// Datos del cliente al emitir (libros y exportaciones no cambian si se edita la ficha).
   customerNameSnapshot    String?               @map("customer_name_snapshot")
   customerTaxIdSnapshot   String?               @map("customer_tax_id_snapshot")

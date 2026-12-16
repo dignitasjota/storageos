@@ -78,6 +78,7 @@ export const STAFF_PUSH_TYPES: Record<string, string> = {
   'contract.move_out_requested': 'Un inquilino pide la baja',
   'unit_request.created': 'Un inquilino quiere otro trastero',
   'unit_change.requested': 'Un inquilino pide cambiar de trastero',
+  'contract.renewal_requested': 'Un inquilino quiere renovar',
   'customer.offer_interested': 'A un inquilino le interesa una oferta',
   'review.low_score': 'Un inquilino os ha puesto una nota baja',
   'payment_plan.broken': 'Un plan de pagos se ha incumplido',

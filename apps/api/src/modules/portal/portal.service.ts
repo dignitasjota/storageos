@@ -1276,12 +1276,18 @@ export class PortalService {
             },
           },
           // Primer pago de una reserva online: la factura se emite al pagarlo.
-          { status: 'draft', issueOnPayment: true },
+          { status: 'draft', issueOnPayment: true, advanceExpiresAt: null },
         ],
       },
       orderBy: [{ issueDate: { sort: 'desc', nulls: 'first' } }, { createdAt: 'desc' }],
       include: {
-        contract: { select: { unit: { select: { code: true } } } },
+        contract: {
+          select: {
+            unit: { select: { code: true } },
+            contractNumber: true,
+            offlinePaymentMethod: true,
+          },
+        },
         lateFeeForInvoice: { select: { invoiceNumber: true } },
         rectifiesInvoice: { select: { invoiceNumber: true } },
         items: { select: { description: true, total: true }, orderBy: { position: 'asc' } },
@@ -1357,6 +1363,29 @@ export class PortalService {
         if (due) installmentByInvoice.set(due.invoiceId, due);
       }
     }
+    // Con transferencia elegida: el IBAN y el concepto, a mano.
+    const transferTo = await this.admin.tenant.findUnique({
+      where: { id: tenantId },
+      select: { name: true, billingLegalName: true, transferIban: true },
+    });
+    const offlineChoiceOf = (r: (typeof rows)[number]): PortalInvoiceDto['offlineChoice'] => {
+      // En el primer pago de una reserva la elección puede venir de la firma.
+      const method =
+        r.offlinePaymentMethod ?? (r.status === 'draft' ? r.contract?.offlinePaymentMethod : null);
+      if (!pendingOf(r) || inFlightIds.has(r.id) || r.kind !== 'invoice') return null;
+      if (method !== 'bank_transfer' && method !== 'cash' && method !== 'sepa_debit') return null;
+      return {
+        method,
+        transfer:
+          method === 'bank_transfer' && transferTo?.transferIban
+            ? {
+                iban: transferTo.transferIban.replace(/(.{4})/g, '$1 ').trim(),
+                holder: transferTo.billingLegalName?.trim() || transferTo.name,
+                concept: r.status === 'draft' ? r.contract!.contractNumber : r.invoiceNumber,
+              }
+            : null,
+      };
+    };
     return rows.map((r) => {
       const total = Number(r.total);
       const installment = installmentByInvoice.get(r.id);
@@ -1408,6 +1437,8 @@ export class PortalService {
         periodEnd: r.periodEnd?.toISOString().slice(0, 10) ?? null,
         lateFeeForNumber: r.lateFeeForInvoice?.invoiceNumber ?? null,
         lines: r.items.map((i) => ({ description: i.description, total: Number(i.total) })),
+        contractId: r.contractId,
+        offlineChoice: offlineChoiceOf(r),
         creditForNumber: total < 0 ? (r.rectifiesInvoice?.invoiceNumber ?? null) : null,
         withholdingAmount: Number(r.withholdingAmount),
         // Solo mientras quede algo por pagar y no haya otro cobro en marcha.

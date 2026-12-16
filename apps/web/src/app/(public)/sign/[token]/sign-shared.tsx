@@ -33,6 +33,7 @@ import { Label } from '@/components/ui/label';
 import { tenantGa4Context } from '@/lib/analytics/ga4-context';
 import { ApiError, apiFetch } from '@/lib/auth/api';
 import { fetchPortalRedsysRedirect, submitRedsysForm } from '@/lib/payments/redsys';
+import { confirmCardPayment } from '@/lib/payments/stripe-confirm';
 
 /**
  * Página de firma de contrato (`/sign/[token]` y `/sign/[token]/l/[locale]`).
@@ -648,13 +649,23 @@ function BookingPayment({
       `/portal/me/invoices/${invoice.id}/charge`,
       { method: 'POST', requiresAuth: false, headers: auth },
     );
-    if (result.status === 'succeeded') {
+    let status = result.status;
+    if (result.authentication) {
+      // El banco pide confirmar (3-D Secure): se hace aquí y se mira cómo quedó.
+      await confirmCardPayment(result.authentication).catch(() => undefined);
+      const synced = await apiFetch<{ status: PortalChargeResultDto['status'] }>(
+        `/portal/me/payments/${result.paymentId}/sync`,
+        { method: 'POST', requiresAuth: false, headers: auth },
+      );
+      status = synced.status;
+    }
+    if (status === 'succeeded') {
       if (!serverConversion) {
         trackEvent('payment_completed', { payment_method: 'card', payment_provider: 'stripe' });
       }
       setPaid(true);
       toast.success(t('paymentSuccessToast'));
-    } else if (result.status === 'processing') {
+    } else if (status === 'processing') {
       setProcessing(true);
     } else {
       toast.error(t('paymentFailed'));

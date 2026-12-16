@@ -5375,3 +5375,17 @@ Arreglos: una factura anulada ya no sale como pendiente; las ofertas para quedar
 **Cambia cómo se cobra el seguro que pone o quita el inquilino** (decisión del dueño): se cobra desde el día en que lo pone (si el periodo ya está facturado sale una factura por los días que quedan) y al quitarlo sigue cubierto hasta el final de lo facturado o del mes. El equipo recibe un aviso de cada cambio. Lo que cambia el equipo desde el panel se comporta como antes.
 
 **Tras desplegar**: nada obligatorio. Si hay ofertas de retención pendientes creadas antes, las que no mejoren el descuento actual se enseñan con la cuota de ahora.
+
+## §288. Área de clientes: diez mejoras en Contratos y Facturas (2026-12-16)
+
+Va después de §287. Dos migraciones aditivas que se aplican solas: `20270601110000_advance_payments` (`invoices.advance_expires_at`) y `20270601120000_invoice_offline_choice` (`invoices.offline_payment_method`). Api, worker y web juntos.
+
+Qué gana el inquilino: ficha de cada contrato, lo que le va a pasar antes de confirmar la baja, liquidación de la fianza en los contratos anteriores, pagar 3, 6 o 12 meses por adelantado, elegir qué facturas paga, añadir la tarjeta y pagar en un paso, ver la forma de pago que dijo que usaría (con el IBAN), «Comprobando tu pago» al volver del banco, pedir la renovación, recibo en PDF de cada pago y filtros de facturas.
+
+Cómo se comporta:
+
+- **Pagar por adelantado** solo sale si el negocio cobra online. Crea un borrador que no cuenta como deuda ni se lista; se convierte en factura al cobrarse y, si no se paga en 2 horas, se descarta.
+- **Renovar** es una petición: el equipo recibe el aviso y envía la oferta.
+- El **IBAN del negocio** se ve en pantalla en el área de clientes cuando el inquilino elige transferencia (antes solo iba por correo).
+
+**Tras desplegar**: nada obligatorio.

@@ -32,6 +32,7 @@ import { DemoCardPaymentService } from './demo-card-payment.service';
 import { NightPassService } from './night-pass.service';
 import { OfflinePaymentsService } from './offline-payments.service';
 import { PortalAccountService } from './portal-account.service';
+import { PortalContractToolsService } from './portal-contract-tools.service';
 import { PortalInvoiceExportService } from './portal-invoice-export.service';
 import { PortalBulkController, PortalLinkController } from './portal-link.controller';
 import { PortalController } from './portal.controller';
@@ -91,6 +92,7 @@ import { PortalService } from './portal.service';
   providers: [
     PortalService,
     PortalAccountService,
+    PortalContractToolsService,
     NightPassService,
     DemoCardPaymentService,
     OfflinePaymentsService,

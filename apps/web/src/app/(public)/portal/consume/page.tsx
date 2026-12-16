@@ -59,11 +59,13 @@ import { usePortalLocale } from '../i18n/provider';
 import { AccessCredentialItem } from './access-credential';
 import { AccessLogsCard } from './access-logs-card';
 import { AdditionalUnitCard } from './additional-unit-card';
+import { AdvancePaymentCard, type AdvanceMethod } from './advance-payment-card';
 import { PortalAiChatCard } from './ai-chat-card';
 import { SignedAnnexesCard } from './annexes-card';
 import { AnnualInvoicesCard } from './annual-invoices-card';
 import { ChatCard } from './chat-card';
 import { CollectionsCard } from './collections-card';
+import { ContractDetailButton } from './contract-detail-button';
 import { ContractTermsButton } from './contract-terms-button';
 import { DocumentsCard } from './documents-card';
 import { DoorOpenCard } from './door-open-card';
@@ -73,6 +75,7 @@ import { FaqCard } from './faq-card';
 import { InsuranceCard } from './insurance-card';
 import { InvoicesList } from './invoices-list';
 import { LegacyInvoicesCard } from './legacy-invoices-card';
+import { MoveOutPreview } from './move-out-preview';
 import { NightAccessCard } from './night-access-card';
 import { NoticesCard } from './notices-card';
 import { OffersCard } from './offers-card';
@@ -110,8 +113,10 @@ import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { ApiError, apiFetch } from '@/lib/auth/api';
 import { openLater } from '@/lib/open-url';
 import { startGoCardlessMandatePortal } from '@/lib/payments/gocardless';
+import { fetchPortalRedsysRedirect, submitRedsysForm } from '@/lib/payments/redsys';
 import { confirmCardPayment } from '@/lib/payments/stripe-confirm';
 import { clearOfflineAccess, saveOfflineAccess } from '@/lib/portal/offline-access';
+import { rememberPaying, takePaying } from '@/lib/portal/paying';
 import { PORTAL_UNAUTHORIZED_EVENT } from '@/lib/portal/portal-fetch';
 import { iconVersion } from '@/lib/portal/tenant-app';
 import { urlBase64ToUint8Array } from '@/lib/push/vapid';
@@ -351,6 +356,47 @@ function PortalConsumeContent() {
     // `portalFetch` se crea en cada render; basta con la sesión.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, tab]);
+  // Al volver del banco (`?pago=ok`) se espera a que el pago conste.
+  const cameFromBank = useRef(false);
+  useEffect(() => {
+    cameFromBank.current = new URLSearchParams(window.location.search).get('pago') === 'ok';
+  }, []);
+  useEffect(() => {
+    if (!session || !cameFromBank.current) return;
+    cameFromBank.current = false;
+    const ids = takePaying();
+    if (ids.length === 0) return;
+    let tries = 0;
+    let stopped = false;
+    setChecking('yes');
+    async function check() {
+      if (stopped || !session) return;
+      tries += 1;
+      try {
+        const list = await portalFetch<PortalInvoiceDto[]>(session, '/portal/me/invoices');
+        // Un adelanto no sale en la lista hasta que se cobra.
+        const done = ids.every((id) => {
+          const found = list.find((i) => i.id === id);
+          return !!found && found.amountPending === 0;
+        });
+        if (done) {
+          setChecking('done');
+          await reloadInvoices();
+          return;
+        }
+      } catch {
+        /* se reintenta */
+      }
+      if (tries >= 10) setChecking('late');
+      else setTimeout(() => void check(), 3000);
+    }
+    void check();
+    return () => {
+      stopped = true;
+    };
+    // `portalFetch` y `reloadInvoices` se crean en cada render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
   // El push de un mensaje abre directamente la pestaña (`?tab=mensajes`).
   useEffect(() => {
     const wanted = new URLSearchParams(window.location.search).get('tab');
@@ -391,6 +437,10 @@ function PortalConsumeContent() {
   const [saveCard, setSaveCard] = useState(true);
   const [gcPending, setGcPending] = useState(false);
   const [payingId, setPayingId] = useState<string | null>(null);
+  // Factura que se quería pagar cuando se pidió añadir una tarjeta.
+  const payAfterAdd = useRef<string | null>(null);
+  // Vuelta del banco: comprobando que el pago conste.
+  const [checking, setChecking] = useState<'no' | 'yes' | 'done' | 'late'>('no');
   const [pmBusy, setPmBusy] = useState<string | null>(null);
   const [pmConfirm, setPmConfirm] = useState<string | null>(null);
 
@@ -860,6 +910,21 @@ function PortalConsumeContent() {
     }
   }
 
+  async function downloadReceipt(paymentId: string) {
+    if (!session) return;
+    try {
+      await openLater(async () => {
+        const res = await portalFetch<{ url: string }>(
+          session,
+          `/portal/me/payments/${paymentId}/receipt`,
+        );
+        return res.url;
+      });
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : tInvoices('pdfDownloadError'));
+    }
+  }
+
   async function downloadInvoicePdf(invoiceId: string) {
     if (!session) return;
     try {
@@ -944,6 +1009,10 @@ function PortalConsumeContent() {
       setAddOpen(false);
       setSetupIntent(null);
       toast.success(tInvoices('savedSuccess'));
+      // Venía de pagar una factura: se cobra ahora, sin volver a pulsar.
+      const pending = invoices?.find((i) => i.id === payAfterAdd.current);
+      payAfterAdd.current = null;
+      if (pending) await handlePay(pending);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : tInvoices('saveError'));
     }
@@ -1057,6 +1126,7 @@ function PortalConsumeContent() {
           toast.message(tInvoices('chargedBySepa', { last4: account.sepaMandate.ibanLast4 }));
         } else if (cardPaymentsEnabled) {
           toast.message(tInvoices('addPaymentMethodFirst'));
+          payAfterAdd.current = invoice.id;
           void openAddDialog();
         } else {
           toast.message(tInvoices('noAutomaticPayment'));
@@ -1107,6 +1177,31 @@ function PortalConsumeContent() {
     if (failed > 0) toast.error(tInvoices('payAllResult', { ok: ok + processing, failed }));
     else if (processing > 0) toast.info(tInvoices('chargeProcessing'));
     else if (ok > 0) toast.success(tInvoices('chargeSuccess'));
+  }
+
+  /** Cobra un adelanto recién creado con la forma elegida. */
+  async function payAdvance(invoiceId: string, method: AdvanceMethod) {
+    if (!session) return;
+    if (method !== 'saved') {
+      rememberPaying([invoiceId]);
+      submitRedsysForm(
+        await fetchPortalRedsysRedirect(
+          session.accessToken,
+          invoiceId,
+          method === 'bizum' ? 'bizum' : bizumEnabled ? 'card' : undefined,
+          method === 'card' && cardOnFileEnabled && saveCard,
+          [],
+          false,
+          locale,
+        ),
+      );
+      return;
+    }
+    const result = await chargeOnce(session, invoiceId);
+    if (result.status === 'succeeded') toast.success(tInvoices('chargeSuccess'));
+    else if (result.status === 'processing') toast.info(tInvoices('chargeProcessing'));
+    else toast.error(tInvoices('chargeFailed'));
+    await reloadInvoices();
   }
 
   if (loading) {
@@ -1457,6 +1552,12 @@ function PortalConsumeContent() {
                         )}
                       </div>
                       <div className="flex flex-wrap gap-1">
+                        <ContractDetailButton
+                          session={session}
+                          contract={c}
+                          invoices={invoices}
+                          onNavigate={handleNav}
+                        />
                         <ContractTermsButton session={session} contractId={c.id} />
                         {c.hasSignedPdf && (
                           <Button
@@ -1508,6 +1609,22 @@ function PortalConsumeContent() {
           </TabsContent>
 
           <TabsContent value="facturas" className="space-y-6">
+            {checking !== 'no' && (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-md border bg-muted/30 p-3 text-sm"
+              >
+                {checking === 'yes' && <Loader2 className="h-4 w-4 animate-spin" />}
+                {tInvoices(
+                  checking === 'yes'
+                    ? 'checkingPayment'
+                    : checking === 'done'
+                      ? 'paymentConfirmed'
+                      : 'paymentStillPending',
+                )}
+              </div>
+            )}
+
             <Card>
               <CardHeader>
                 <CardTitle>{tInvoices('title')}</CardTitle>
@@ -1549,6 +1666,19 @@ function PortalConsumeContent() {
               </CardContent>
             </Card>
 
+            <AdvancePaymentCard
+              session={session}
+              methods={[
+                ...(canChargeAutomatically && (paymentMethods ?? []).some((pm) => pm.isDefault)
+                  ? (['saved'] as const)
+                  : []),
+                ...(redsysEnabled ? (['card'] as const) : []),
+                ...(bizumEnabled ? (['bizum'] as const) : []),
+              ]}
+              refreshKey={invoices.map((i) => `${i.id}:${i.amountPending}`).join()}
+              onPay={payAdvance}
+            />
+
             {payments.length > 0 && (
               <Card>
                 <CardHeader>
@@ -1584,9 +1714,24 @@ function PortalConsumeContent() {
                               : ''}
                           </p>
                         </div>
-                        <Badge variant={p.status === 'succeeded' ? 'secondary' : 'outline'}>
-                          {paymentStatusLabel(p.status, tInvoices)}
-                        </Badge>
+                        <div className="flex items-center gap-2">
+                          <Badge variant={p.status === 'succeeded' ? 'secondary' : 'outline'}>
+                            {paymentStatusLabel(p.status, tInvoices)}
+                          </Badge>
+                          {p.status !== 'failed' &&
+                            p.status !== 'pending' &&
+                            p.status !== 'processing' && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => void downloadReceipt(p.id)}
+                                aria-label={tInvoices('receipt')}
+                              >
+                                <Download className="h-4 w-4 sm:mr-1" />
+                                <span className="hidden sm:inline">{tInvoices('receipt')}</span>
+                              </Button>
+                            )}
+                        </div>
                       </li>
                     ))}
                   </ul>
@@ -2187,6 +2332,7 @@ function PortalConsumeContent() {
 
       {moveOutId && (
         <MoveOutDialog
+          session={session}
           contract={contracts?.find((c) => c.id === moveOutId) ?? null}
           change={moveOutChange}
           onClose={() => {
@@ -2295,7 +2441,10 @@ function PortalConsumeContent() {
         open={addOpen}
         onOpenChange={(open) => {
           setAddOpen(open);
-          if (!open) setSetupIntent(null);
+          if (!open) {
+            setSetupIntent(null);
+            payAfterAdd.current = null;
+          }
         }}
       >
         <DialogContent className="sm:max-w-md">
@@ -2326,11 +2475,13 @@ export default function PortalConsumePage() {
 }
 
 function MoveOutDialog({
+  session,
   contract,
   change = false,
   onClose,
   onConfirm,
 }: {
+  session: PortalSessionDto;
   contract: PortalContractDto | null;
   /** Cambia la fecha de una baja ya pedida. */
   change?: boolean;
@@ -2424,6 +2575,9 @@ function MoveOutDialog({
             />
           )}
         </div>
+        {contract && endDate >= minDate && endDate <= maxDate && (
+          <MoveOutPreview session={session} contractId={contract.id} endDate={endDate} />
+        )}
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="outline" onClick={onClose}>
             {t('cancel')}
