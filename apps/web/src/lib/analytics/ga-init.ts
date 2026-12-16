@@ -1,5 +1,8 @@
 import {
+  type ConsentCategories,
+  consentModeState,
   EMAIL_QUERY_SOURCE,
+  NO_CONSENT,
   PERSONAL_QUERY_SOURCE,
   SECRET_PATH_SOURCE,
   SECRET_QUERY_SOURCE,
@@ -13,10 +16,22 @@ import {
  * los datos personales que traiga la dirección (el enlace de una propuesta
  * comercial lleva `/register?email=…&name=…`): se cambian por `x`.
  */
-export function gaInitScript(measurementId: string, extra: Record<string, unknown> = {}): string {
+export function gaInitScript(
+  measurementId: string,
+  extra: Record<string, unknown> = {},
+  consent?: ConsentCategories,
+): string {
+  // Consent Mode v2: todo denegado y, acto seguido, lo que eligió el visitante.
+  // Tiene que ir antes de `config`. En modo básico esto solo se carga con permiso.
+  const consentCommands = consent
+    ? `gtag('consent', 'default', ${JSON.stringify(consentModeState(NO_CONSENT))});
+gtag('consent', 'update', ${JSON.stringify(consentModeState(consent))});
+gtag('set', 'ads_data_redaction', ${!consent.ads});
+`
+    : '';
   return `window.dataLayer = window.dataLayer || [];
 function gtag(){dataLayer.push(arguments);}
-gtag('js', new Date());
+${consentCommands}gtag('js', new Date());
 (function () {
   var clean = function (u) {
     return String(u || '')

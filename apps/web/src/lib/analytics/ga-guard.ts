@@ -1,6 +1,13 @@
 'use client';
 
-import { gaCookieDomains, gaCookieNames, measurementNeedsFullLoad } from '@storageos/shared';
+import {
+  type ConsentCategories,
+  consentModeState,
+  gaCookieDomains,
+  gaCookieNames,
+  isAdCookieName,
+  measurementNeedsFullLoad,
+} from '@storageos/shared';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 
 /**
@@ -26,16 +33,52 @@ function setGaDisabled(measurementId: string, disabled: boolean): void {
   (window as unknown as GaWindow)[`ga-disable-${measurementId}`] = disabled;
 }
 
-/** Borra las cookies de GA4 de este ID en el host y en sus dominios padre. */
-export function clearGaCookies(measurementId: string): void {
+/** Borra unas cookies en el host y en sus dominios padre. */
+function expireCookies(names: string[]): void {
   if (typeof document === 'undefined') return;
   const expired = 'expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
-  for (const name of gaCookieNames(measurementId)) {
+  for (const name of names) {
     document.cookie = `${name}=; ${expired}`;
     for (const domain of gaCookieDomains(window.location.hostname)) {
       document.cookie = `${name}=; ${expired}; domain=.${domain}`;
     }
   }
+}
+
+/** Borra las cookies de GA4 de este ID. */
+export function clearGaCookies(measurementId: string): void {
+  expireCookies(gaCookieNames(measurementId));
+}
+
+/** Borra las cookies de publicidad de Google. */
+function clearAdCookies(): void {
+  if (typeof document === 'undefined') return;
+  expireCookies(
+    document.cookie
+      .split(';')
+      .map((c) => (c.split('=')[0] ?? '').trim())
+      .filter(isAdCookieName),
+  );
+}
+
+/**
+ * Avisa a Google de la elección del visitante cuando cambia con la etiqueta ya
+ * cargada (Consent Mode v2) y, sin publicidad, borra sus cookies.
+ */
+export function useConsentUpdate(consent: ConsentCategories | null): void {
+  const known = consent !== null;
+  const analytics = consent?.analytics ?? false;
+  const ads = consent?.ads ?? false;
+  useEffect(() => {
+    // Aún no se ha leído lo que eligió: no se toca nada.
+    if (!known) return;
+    const gtag = (window as unknown as { gtag?: (...args: unknown[]) => void }).gtag;
+    if (gtag) {
+      gtag('consent', 'update', consentModeState({ analytics, ads }));
+      gtag('set', 'ads_data_redaction', !ads);
+    }
+    if (!ads) clearAdCookies();
+  }, [known, analytics, ads]);
 }
 
 /**

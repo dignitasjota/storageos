@@ -2,6 +2,8 @@ import { faqInLanguage, type PublicLandingDto } from '@storageos/shared';
 import { notFound, redirect } from 'next/navigation';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
 
+import { trackedFacilities, trackedPromotion } from './commerce-data';
+import { CommerceTracker } from './commerce-tracker';
 import { HtmlLang } from './html-lang';
 import {
   getPublicWebMessages,
@@ -216,6 +218,11 @@ export async function PricesPageBody({ slug, locale }: { slug: string; locale: P
       messages={messages}
       jsonLd={jsonLd}
     >
+      <CommerceTracker
+        list="prices"
+        facilities={trackedFacilities(data.facilities)}
+        promotion={trackedPromotion(data.activePromotion)}
+      />
       <PricesPageContent
         data={data}
         locale={locale}

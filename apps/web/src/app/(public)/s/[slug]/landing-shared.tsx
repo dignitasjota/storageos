@@ -12,6 +12,8 @@ import {
 import { notFound, redirect } from 'next/navigation';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
 
+import { trackedFacilities, trackedPromotion } from './commerce-data';
+import { CommerceTracker } from './commerce-tracker';
 import { facilityLdRef, facilityPath } from './facility-links';
 import { isFramedTemplate } from './framed-template-names';
 import { FramedTemplate } from './framed-templates';
@@ -518,6 +520,11 @@ export async function LandingPageBody({ slug, locale }: { slug: string; locale: 
           <LandingTemplate data={data} locale={locale} />
         </TenantWebChrome>
       )}
+      <CommerceTracker
+        list="home"
+        facilities={trackedFacilities(data.facilities)}
+        promotion={trackedPromotion(data.activePromotion)}
+      />
       <WhatsappFloatButton number={data.whatsappNumber} />
       <WebChatWidget
         slug={data.tenantSlug}

@@ -33,6 +33,7 @@ import { Queue } from 'bullmq';
 import { customerScopeWhere } from '../../common/customer-scope';
 import { paymentHeadId } from '../../common/first-payment';
 import { emailLocale, todayInTimezone } from '../../common/format';
+import { browserPurchase } from '../../common/ga4-purchase';
 import { emailEquals, sameEmail, withSameEmail } from '../../common/insensitive-match';
 import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
 import { planInstallmentDue, type PlanInstallmentDue } from '../../common/payment-plan-guard';
@@ -63,6 +64,7 @@ import type {
   GoCardlessMandateStartDto,
   InsurancePlanDto,
   PaymentMethodDto,
+  BrowserPurchaseDto,
   PortalChargeResultDto,
   PortalContractDto,
   PortalContractTermsDto,
@@ -2147,7 +2149,18 @@ export class PortalService {
       status: payment.status,
       failureReason: payment.failureReason,
       authentication: payment.authentication ?? null,
+      ...(payment.status === 'succeeded'
+        ? { purchase: await this.purchaseOf(tenantId, invoiceId) }
+        : {}),
     };
+  }
+
+  /** Lo que cuenta Google Analytics desde el navegador, si es el primer pago. */
+  private purchaseOf(tenantId: string, invoiceId: string): Promise<BrowserPurchaseDto | null> {
+    return browserPurchase(this.admin, this.config.get('MASTER_ENCRYPTION_KEY', { infer: true }), {
+      tenantId,
+      invoiceId,
+    });
   }
 
   /** Resultado de un cobro que el inquilino acaba de confirmar con su banco. */
@@ -2155,10 +2168,17 @@ export class PortalService {
     tenantId: string,
     customerId: string,
     paymentId: string,
-  ): Promise<{ status: string }> {
+  ): Promise<{ status: string; purchase?: BrowserPurchaseDto | null }> {
     await this.requireCustomer(tenantId, customerId);
+    const status = await this.payments.settleAuthentication({ tenantId, customerId, paymentId });
+    if (status !== 'succeeded') return { status };
+    const payment = await this.admin.payment.findFirst({
+      where: { id: paymentId, tenantId, customerId },
+      select: { invoiceId: true },
+    });
     return {
-      status: await this.payments.settleAuthentication({ tenantId, customerId, paymentId }),
+      status,
+      purchase: payment?.invoiceId ? await this.purchaseOf(tenantId, payment.invoiceId) : null,
     };
   }
 

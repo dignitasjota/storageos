@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { tenantEventParams, tenantSizeParams } from './tenant-events';
+import type { Ga4Item } from './tenant-ecommerce';
 
 /**
  * Conversiones medidas en el servidor con el Measurement Protocol de GA4.
@@ -11,7 +11,7 @@ import { tenantEventParams, tenantSizeParams } from './tenant-events';
  * confirma el primer pago de la contratación (o el alta, o la verificación del
  * correo en trasteros.pro), el servidor manda el evento con ese identificador:
  * cuenta aunque el visitante cierre la página, pague por transferencia o
- * confirme el correo en otro navegador. Ningún dato personal ni importe.
+ * confirme el correo en otro navegador. Ningún dato personal.
  */
 
 /** Endpoint del Measurement Protocol de GA4. */
@@ -129,29 +129,7 @@ export type ServerPaymentProvider = 'stripe' | 'gocardless' | 'redsys' | 'manual
 /** Evento de GA4 tal como va en el cuerpo del Measurement Protocol. */
 export interface Ga4MpEvent {
   name: string;
-  params: Record<string, string | number>;
-}
-
-/**
- * `payment_completed` del primer pago de una contratación: el mismo nombre que
- * manda el navegador en la vuelta del pago, con `transaction_id` (huella de la
- * contratación) para que GA4 no lo cuente dos veces. Sin importe ni datos de la
- * persona; el tamaño pasa por el mismo filtro que en el navegador.
- */
-export function ga4PaymentCompletedParams(args: {
-  transactionId: string;
-  method: ServerPaymentMethod;
-  provider: ServerPaymentProvider;
-  unitSize?: string | null;
-}): Record<string, string> {
-  const safe = tenantEventParams({
-    payment_method: args.method,
-    payment_provider: args.provider,
-    ...tenantSizeParams({ name: args.unitSize ?? null }),
-  });
-  const out: Record<string, string> = { transaction_id: args.transactionId };
-  for (const [k, v] of Object.entries(safe)) if (typeof v === 'string') out[k] = v;
-  return out;
+  params: Record<string, string | number | boolean | Ga4Item[]>;
 }
 
 /**
@@ -164,7 +142,7 @@ export function ga4MpBody(args: {
   sessionId?: string | null;
   event: Ga4MpEvent;
 }): { client_id: string; events: Ga4MpEvent[] } {
-  const params: Record<string, string | number> = { ...args.event.params, engagement_time_msec: 1 };
+  const params: Ga4MpEvent['params'] = { ...args.event.params, engagement_time_msec: 1 };
   if (args.sessionId && SESSION_ID_RE.test(args.sessionId)) params.session_id = args.sessionId;
   return { client_id: args.clientId, events: [{ name: args.event.name, params }] };
 }

@@ -1,29 +1,37 @@
-import { createHash, createHmac } from 'node:crypto';
-
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
 import { Prisma } from '@storageos/database';
 import {
-  ga4PaymentCompletedParams,
   platformEventParams,
-  serverPaymentMethod,
+  refundValue,
+  tenantEventPayload,
   type Ga4MpEvent,
   type ServerPaymentProvider,
 } from '@storageos/shared';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
 import {
+  contractPurchase,
+  ga4TransactionKey,
+  isFirstContractPayment,
+} from '../../common/ga4-purchase';
+import {
   PLATFORM_GA4_MP_AAD,
   platformServerEventsActive,
   tenantServerConversionActive,
 } from '../../common/ga4-server-conversion';
+import { toCents } from '../../common/money';
 import {
   PLATFORM_TENANT_REGISTERED,
   type PlatformTenantRegisteredEvent,
 } from '../../common/platform-lead-events';
 import { TENANT_OWNER_VERIFIED } from '../auth/auth.service';
-import { DOMAIN_EVENTS, type DomainEventPayload } from '../automations/domain-events';
+import {
+  DOMAIN_EVENTS,
+  type DomainEventPayload,
+  type InvoiceRefundedPayload,
+} from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { GA4_MP_CLIENT, Ga4MpClient } from './ga4-mp.client';
@@ -50,11 +58,12 @@ const STALE_SENDING_MS = 10 * 60_000;
  * Conversiones medidas en el servidor (Measurement Protocol de GA4).
  *
  * - **Webs de los negocios**: el primer pago de una contratación hecha desde la
- *   web (reserva online o contrato firmado por enlace) con «Aceptar todas»
- *   manda `payment_completed` a su GA4, por cualquier vía de pago (tarjeta,
+ *   web (reserva online o contrato firmado por enlace) con la analítica
+ *   aceptada manda `purchase` a su GA4 (importe sin IVA ni fianza), por cualquier vía de pago (tarjeta,
  *   Bizum, Redsys, Stripe, GoCardless, transferencia o efectivo registrado),
  *   con `transaction_id` = huella HMAC de la contratación (no su id). Solo si el negocio tiene ID de
  *   medición, clave de Measurement Protocol y Web Premium.
+ *   La devolución confirmada de ese pago manda `refund`.
  * - **trasteros.pro**: `sign_up` al darse de alta y `email_verified` al
  *   confirmar el correo (aunque sea en otro navegador), si la plataforma tiene
  *   su clave.
@@ -62,7 +71,7 @@ const STALE_SENDING_MS = 10 * 60_000;
  * Cada evento es una fila de `ga4_measurement_events` (única por destino,
  * evento y clave): crearla es la reserva atómica, así que nunca se manda dos
  * veces. Se intenta en el momento y, si falla, el reintento periódico lo
- * vuelve a probar. Sin datos personales ni importes.
+ * vuelve a probar. Sin datos personales.
  */
 @Injectable()
 export class Ga4MeasurementService {
@@ -88,9 +97,19 @@ export class Ga4MeasurementService {
   async onInvoicePaid(payload: DomainEventPayload): Promise<void> {
     if (payload.entityType !== 'invoice') return;
     try {
-      await this.queuePaymentCompleted(payload.tenantId, payload.entityId);
+      await this.queuePurchase(payload.tenantId, payload.entityId);
     } catch (err) {
       this.logger.warn(`[ga4-mp] pago ${payload.entityId}: ${String(err)}`);
+    }
+  }
+
+  /** Devolución confirmada: `refund` de la compra que se mandó. */
+  @OnEvent(DOMAIN_EVENTS.invoice_refunded, { async: true, promisify: true })
+  async onInvoiceRefunded(payload: InvoiceRefundedPayload): Promise<void> {
+    try {
+      await this.queueRefund(payload);
+    } catch (err) {
+      this.logger.warn(`[ga4-mp] devolución ${payload.invoiceId}: ${String(err)}`);
     }
   }
 
@@ -154,10 +173,10 @@ export class Ga4MeasurementService {
   }
 
   /**
-   * `payment_completed` si la factura es el primer pago de una contratación con
-   * GA4 guardado (se reservó o firmó desde la web con «Aceptar todas»).
+   * `purchase` si la factura es el primer pago de una contratación con GA4
+   * guardado (se reservó o firmó desde la web con la analítica aceptada).
    */
-  async queuePaymentCompleted(tenantId: string, invoiceId: string): Promise<boolean> {
+  async queuePurchase(tenantId: string, invoiceId: string): Promise<boolean> {
     const invoice = await this.admin.invoice.findFirst({
       where: {
         id: invoiceId,
@@ -167,33 +186,10 @@ export class Ga4MeasurementService {
         deletedAt: null,
         contractId: { not: null },
       },
-      select: {
-        contractId: true,
-        paidAt: true,
-        contract: {
-          select: {
-            ga4ClientId: true,
-            ga4SessionId: true,
-            unit: { select: { unitType: { select: { name: true } } } },
-          },
-        },
-      },
+      select: { contract: { select: { ga4ClientId: true, ga4SessionId: true } } },
     });
     const contract = invoice?.contract;
-    if (!invoice?.contractId || !contract?.ga4ClientId) return false;
-    // Solo el primer pago: si otra factura del contrato ya estaba pagada antes, no.
-    const earlier = await this.admin.invoice.count({
-      where: {
-        tenantId,
-        contractId: invoice.contractId,
-        kind: 'invoice',
-        status: { in: ['paid', 'partially_refunded', 'refunded'] },
-        id: { not: invoiceId },
-        paidAt: { lt: invoice.paidAt ?? new Date() },
-        deletedAt: null,
-      },
-    });
-    if (earlier > 0) return false;
+    if (!contract?.ga4ClientId) return false;
     if (!(await this.tenantCredentials(tenantId))) return false;
 
     const payment = await this.admin.payment.findFirst({
@@ -207,20 +203,83 @@ export class Ga4MeasurementService {
       orderBy: { createdAt: 'desc' },
       select: { methodType: true, gateway: true },
     });
-    const provider = payment ? await this.providerOf(tenantId, invoiceId, payment) : 'none';
+    const found = await contractPurchase(this.admin, this.transactionKey, {
+      tenantId,
+      invoiceId,
+      payment: {
+        methodType: payment?.methodType ?? null,
+        provider: payment ? await this.providerOf(tenantId, invoiceId, payment) : 'none',
+      },
+    });
+    if (!found) return false;
+    // Contratación ya contada con el nombre anterior del evento.
+    const legacy = await this.admin.ga4MeasurementEvent.count({
+      where: { tenantId, eventName: 'payment_completed', dedupeKey: found.contractId },
+    });
+    if (legacy > 0) return false;
     return this.queue({
       destination: 'tenant',
       tenantId,
-      dedupeKey: invoice.contractId,
+      dedupeKey: found.contractId,
       clientId: contract.ga4ClientId,
       sessionId: contract.ga4SessionId,
+      event: { name: 'purchase', params: found.purchase },
+    });
+  }
+
+  /**
+   * `refund` de lo devuelto (sin IVA) si la factura es la de una compra ya
+   * mandada. La clave lleva lo devuelto en total: dos devoluciones parciales
+   * son dos eventos y el mismo aviso repetido, uno.
+   */
+  async queueRefund(args: InvoiceRefundedPayload): Promise<boolean> {
+    const invoice = await this.admin.invoice.findFirst({
+      where: {
+        id: args.invoiceId,
+        tenantId: args.tenantId,
+        kind: 'invoice',
+        contractId: { not: null },
+      },
+      select: { contractId: true, total: true, amountRefunded: true, paidAt: true },
+    });
+    if (!invoice?.contractId) return false;
+    const sent = await this.admin.ga4MeasurementEvent.findFirst({
+      where: {
+        tenantId: args.tenantId,
+        destination: 'tenant',
+        eventName: 'purchase',
+        dedupeKey: invoice.contractId,
+        status: { in: ['sent', 'sending', 'pending'] },
+      },
+      select: { clientId: true, sessionId: true, params: true },
+    });
+    if (!sent) return false;
+    const first = await isFirstContractPayment(this.admin, {
+      tenantId: args.tenantId,
+      contractId: invoice.contractId,
+      invoiceId: args.invoiceId,
+      paidAt: invoice.paidAt,
+    });
+    if (!first) return false;
+    const purchase = sent.params as { transaction_id?: string; value?: number; currency?: string };
+    const value = refundValue({
+      refunded: args.amount,
+      invoiceTotal: Number(invoice.total),
+      purchaseValue: purchase.value ?? 0,
+    });
+    if (!purchase.transaction_id || value <= 0) return false;
+    return this.queue({
+      destination: 'tenant',
+      tenantId: args.tenantId,
+      dedupeKey: `${invoice.contractId}:${toCents(invoice.amountRefunded)}`,
+      clientId: sent.clientId,
+      sessionId: sent.sessionId,
       event: {
-        name: 'payment_completed',
-        params: ga4PaymentCompletedParams({
-          transactionId: ga4TransactionId(this.transactionKey, invoice.contractId),
-          method: serverPaymentMethod(payment?.methodType),
-          provider,
-          unitSize: contract.unit?.unitType?.name ?? null,
+        name: 'refund',
+        params: tenantEventPayload('refund', {
+          transaction_id: purchase.transaction_id,
+          value,
+          currency: purchase.currency,
         }),
       },
     });
@@ -404,17 +463,4 @@ export class Ga4MeasurementService {
       return null;
     }
   }
-}
-
-/** Clave del `transaction_id` (HMAC), derivada de la maestra sin reutilizarla tal cual. */
-export function ga4TransactionKey(masterKey: string): Buffer {
-  return createHash('sha256').update(`ga4-transaction:v1:${masterKey}`).digest();
-}
-
-/**
- * `transaction_id` que se manda a GA4: estable para la misma contratación (GA4
- * deduplica por él) pero sin exponer el id interno del contrato.
- */
-export function ga4TransactionId(key: Buffer, contractId: string): string {
-  return createHmac('sha256', key).update(contractId).digest('hex').slice(0, 32);
 }

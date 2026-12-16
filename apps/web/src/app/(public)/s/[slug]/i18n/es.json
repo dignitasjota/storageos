@@ -1008,7 +1008,7 @@
       "cookies": "Cookies",
       "terms": "Condiciones de contratación",
       "cookieSettings": "Configurar cookies",
-      "bannerText": "Usamos cookies necesarias para que la web funcione y, si lo aceptas, de analítica (Google Analytics) para saber cómo se usa. Más información en la política de",
+      "bannerText": "Usamos cookies necesarias para que la web funcione y, si lo aceptas, de analítica (saber cómo se usa la web) y de publicidad (saber qué anuncios funcionan) de Google. Puedes cambiar tu elección cuando quieras. Más información en la política de",
       "necessaryOnly": "Solo necesarias",
       "acceptAll": "Aceptar todas",
       "privacyPolicy": "política de privacidad",
@@ -1020,7 +1020,15 @@
       "measurementOn": "Ahora contamos tus visitas de forma anónima (sin cookies de terceros ni datos personales) para saber cómo se usa la web.",
       "measurementOff": "No contamos tus visitas en este navegador.",
       "measurementStop": "No medir mis visitas",
-      "measurementResume": "Volver a medir mis visitas"
+      "measurementResume": "Volver a medir mis visitas",
+      "configure": "Configurar",
+      "saveChoice": "Guardar elección",
+      "categoryNecessary": "Necesarias.",
+      "categoryNecessaryText": "Hacen que la web, la reserva y el pago funcionen. Siempre activas.",
+      "categoryAnalytics": "Analítica.",
+      "categoryAnalyticsText": "Cuántas personas visitan la web y qué hacen en ella (Google Analytics).",
+      "categoryAds": "Publicidad.",
+      "categoryAdsText": "Qué anuncios acaban en una visita o en una reserva, y anuncios personalizados."
     },
     "city": {
       "heading": "Trasteros en {city}",

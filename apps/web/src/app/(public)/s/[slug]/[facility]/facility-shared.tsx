@@ -3,6 +3,8 @@ import { notFound, permanentRedirect, redirect } from 'next/navigation';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
 
 import { buildCityMetadata, CityPageBody } from '../city/city-shared';
+import { trackedFacilities } from '../commerce-data';
+import { CommerceTracker } from '../commerce-tracker';
 import {
   cityPageHref,
   facilityHref,
@@ -244,6 +246,7 @@ export async function FacilityPageBody({
       >
         <FacilityBody data={data} slug={slug} facilitySlug={facilitySlug} locale={locale} />
       </TenantSiteChrome>
+      <CommerceTracker list="facility" facilities={trackedFacilities([data.facility])} />
       <WhatsappFloatButton number={data.whatsappNumber} facilityName={data.facility.name} />
       <WebChatWidget
         slug={data.tenantSlug}

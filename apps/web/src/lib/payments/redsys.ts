@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { rememberPurchase } from '../analytics/pending-purchase';
 import { apiFetch } from '../auth/api';
 
 import type {
@@ -44,6 +45,7 @@ export function useTestRedsysSettings() {
 
 /** Redirige el navegador a la pasarela Redsys auto-enviando el formulario firmado. */
 export function submitRedsysForm(redirect: RedsysRedirectDto): void {
+  rememberPurchase(redirect.purchase);
   const form = document.createElement('form');
   form.method = 'POST';
   form.action = redirect.url;

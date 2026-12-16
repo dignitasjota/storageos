@@ -1,15 +1,17 @@
 'use client';
 
+import { consentCategories } from '@storageos/shared';
 import Link from 'next/link';
 import Script from 'next/script';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 
+import { CookieNotice } from './cookie-notice';
 import { facilityHref, legalHref } from './i18n/messages';
 
 import type { AreaPageLinkDto } from '@storageos/shared';
 
-import { useGaGuard } from '@/lib/analytics/ga-guard';
+import { useConsentUpdate, useGaGuard } from '@/lib/analytics/ga-guard';
 import { gaInitScript } from '@/lib/analytics/ga-init';
 import { discardPendingTenantEvents, setTenantAnalyticsActive } from '@/lib/analytics/tenant-track';
 import {
@@ -43,8 +45,9 @@ const writeConsent = writeTenantConsent;
  * SEO), **solo con el consentimiento del visitante**: hasta que elige, se
  * muestra el aviso de cookies y no se carga nada de Google (LSSI art. 22.2).
  * También se pregunta si el negocio devuelve los contratos a Google Ads o a
- * Meta (el clic en el anuncio solo se guarda con todas aceptadas). Sin nada de
- * eso no hay cookies que no sean necesarias: ni aviso ni script.
+ * Meta (el clic en el anuncio solo se guarda con la publicidad aceptada). Va en
+ * modo básico de Consent Mode v2: sin permiso no se carga nada, y con él se
+ * manda a Google el estado de cada categoría. Sin nada de eso no hay cookies que no sean necesarias: ni aviso ni script.
  *
  * No se carga en el navegador del equipo del negocio ni en una vista previa
  * (`?preview=`): no son visitas. Al salir de la zona medida o retirar el
@@ -60,7 +63,6 @@ export function GoogleAnalyticsScript({
   /** Parámetros extra del `config` de GA4 (p. ej. `ignore_referrer` en la vuelta del pago). */
   gaConfig?: Record<string, unknown>;
 }) {
-  const t = useTranslations('publicWeb.legal');
   const [consent, setConsent] = useState<Consent | null | undefined>(undefined);
   const [skip, setSkip] = useState(false);
 
@@ -72,64 +74,33 @@ export function GoogleAnalyticsScript({
     return () => window.removeEventListener(CONSENT_EVENT, onChange);
   }, [site.tenantSlug]);
 
-  const active = !!measurementId && consent === 'all' && !skip;
+  const categories = consentCategories(consent);
+  const active = !!measurementId && categories.analytics && !skip;
   useGaGuard(measurementId, active);
+  useConsentUpdate(consent === undefined ? null : categories);
 
   // Los eventos del negocio solo salen con su GA4 cargado y con el permiso dado.
   // (Una copia sin ID, p. ej. solo por las conversiones de anuncios, no lo toca.)
   useEffect(() => {
     if (!measurementId) return;
     setTenantAnalyticsActive(active);
-    if (consent === 'necessary' || skip) discardPendingTenantEvents();
+    // Eligió sin analítica: lo que esperaba su permiso no se manda.
+    if ((consent && !active) || skip) discardPendingTenantEvents();
   }, [active, consent, skip, measurementId]);
 
   if ((!measurementId && !site.adConversions) || consent === undefined || skip) return null;
-  if (consent === 'all') {
-    if (!measurementId) return null;
-    return (
-      <>
-        <Script
-          src={`https://www.googletagmanager.com/gtag/js?id=${measurementId}`}
-          strategy="afterInteractive"
-        />
-        <Script id="ga4-init" strategy="afterInteractive">
-          {gaInitScript(measurementId, gaConfig)}
-        </Script>
-      </>
-    );
-  }
-  if (consent === 'necessary') return null;
+  if (consent === null) return <CookieNotice site={site} />;
+  if (!active) return null;
   return (
-    <div className="fixed inset-x-0 bottom-0 z-[60] p-3 sm:p-4">
-      <div className="mx-auto flex max-w-3xl flex-col gap-3 rounded-xl border bg-background/95 p-4 text-foreground shadow-lg backdrop-blur sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-sm text-muted-foreground">
-          {t('bannerText')}{' '}
-          <Link
-            href={legalHref(site.tenantSlug, 'cookies', site.customDomain)}
-            className="font-medium text-foreground underline"
-          >
-            {t('cookies')}
-          </Link>
-          .
-        </p>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => writeConsent(site.tenantSlug, 'necessary')}
-            className="h-9 rounded-md border px-3 text-sm font-medium hover:bg-accent"
-          >
-            {t('necessaryOnly')}
-          </button>
-          <button
-            type="button"
-            onClick={() => writeConsent(site.tenantSlug, 'all')}
-            className="h-9 rounded-md bg-foreground px-3 text-sm font-medium text-background hover:opacity-90"
-          >
-            {t('acceptAll')}
-          </button>
-        </div>
-      </div>
-    </div>
+    <>
+      <Script
+        src={`https://www.googletagmanager.com/gtag/js?id=${measurementId}`}
+        strategy="afterInteractive"
+      />
+      <Script id="ga4-init" strategy="afterInteractive">
+        {gaInitScript(measurementId, gaConfig, categories)}
+      </Script>
+    </>
   );
 }
 

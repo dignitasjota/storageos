@@ -31,6 +31,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { tenantGa4Context } from '@/lib/analytics/ga4-context';
+import { trackPurchase } from '@/lib/analytics/tenant-track';
 import { ApiError, apiFetch } from '@/lib/auth/api';
 import { fetchPortalRedsysRedirect, submitRedsysForm } from '@/lib/payments/redsys';
 import { confirmCardPayment } from '@/lib/payments/stripe-confirm';
@@ -189,7 +190,7 @@ export function SignPageBody({
           ...(ga4 ? { ga4 } : {}),
         },
       });
-      trackEvent('sign_completed');
+      trackEvent('contract_signed');
       setResult(res);
       if (res.portalToken) await loadPending(res.portalToken);
     } catch (err) {
@@ -645,23 +646,25 @@ function BookingPayment({
       headers: auth,
       json: { gatewayToken, gatewayCustomerId: setupIntent?.customerId },
     });
+    trackEvent('add_payment_info', { payment_type: 'card', payment_provider: 'stripe' });
     const result = await apiFetch<PortalChargeResultDto>(
       `/portal/me/invoices/${invoice.id}/charge`,
       { method: 'POST', requiresAuth: false, headers: auth },
     );
-    let status = result.status;
+    let { status, purchase } = result;
     if (result.authentication) {
       // El banco pide confirmar (3-D Secure): se hace aquí y se mira cómo quedó.
       await confirmCardPayment(result.authentication).catch(() => undefined);
-      const synced = await apiFetch<{ status: PortalChargeResultDto['status'] }>(
+      const synced = await apiFetch<Pick<PortalChargeResultDto, 'status' | 'purchase'>>(
         `/portal/me/payments/${result.paymentId}/sync`,
         { method: 'POST', requiresAuth: false, headers: auth },
       );
       status = synced.status;
+      purchase = synced.purchase;
     }
     if (status === 'succeeded') {
-      if (!serverConversion) {
-        trackEvent('payment_completed', { payment_method: 'card', payment_provider: 'stripe' });
+      if (purchase && !serverConversion) {
+        trackPurchase(purchase.purchase, { method: 'card', provider: 'stripe' });
       }
       setPaid(true);
       toast.success(t('paymentSuccessToast'));

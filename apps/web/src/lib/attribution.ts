@@ -6,7 +6,7 @@ import {
   type WebEventKind,
 } from '@storageos/shared';
 
-import { measurementAllowed, readTenantConsent } from './tenant-consent';
+import { isStaffBrowser, measurementAllowed, tenantConsentCategories } from './tenant-consent';
 
 /**
  * Origen de la visita a la web de un tenant, guardado en el navegador
@@ -116,16 +116,21 @@ export function recordBlogOrigin(slug: string, campaign: string, source = 'blog'
 }
 
 const clickKey = (slug: string) => `storageos.adclick.${slug}`;
+
+/** El identificador del anuncio es publicidad: solo con esa categoría. */
+function adClicksAllowed(slug: string): boolean {
+  return tenantConsentCategories(slug).ads && !isStaffBrowser();
+}
+
 const CLICK_PARAMS = ['gclid', 'gbraid', 'wbraid', 'fbclid'] as const;
 
 /**
  * Guarda el identificador del clic en un anuncio que trae la dirección
- * (`gclid`, `fbclid`…), solo si el visitante aceptó todas las cookies: sirve
+ * (`gclid`, `fbclid`…), solo si el visitante aceptó la publicidad: sirve
  * para contarle a Google o a Meta que ese clic acabó en contrato.
  */
 export function captureClickIds(slug: string): void {
-  if (typeof window === 'undefined' || readTenantConsent(slug) !== 'all') return;
-  if (!measurementAllowed(slug)) return;
+  if (typeof window === 'undefined' || !adClicksAllowed(slug)) return;
   const params = new URLSearchParams(window.location.search);
   const found: AdClickIds = {};
   for (const k of CLICK_PARAMS) {
@@ -140,11 +145,11 @@ export function captureClickIds(slug: string): void {
   }
 }
 
-/** El clic guardado (90 días como mucho), solo con todas las cookies aceptadas. */
+/** El clic guardado (90 días como mucho), solo con la publicidad aceptada. */
 export function currentClickIds(slug: string): AdClickIds | undefined {
   if (typeof window === 'undefined') return undefined;
   try {
-    if (readTenantConsent(slug) !== 'all' || !measurementAllowed(slug)) {
+    if (!adClicksAllowed(slug)) {
       window.localStorage.removeItem(clickKey(slug));
       return undefined;
     }

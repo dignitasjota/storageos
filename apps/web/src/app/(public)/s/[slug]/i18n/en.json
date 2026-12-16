@@ -1008,7 +1008,7 @@
       "cookies": "Cookies",
       "terms": "Terms and conditions",
       "cookieSettings": "Cookie settings",
-      "bannerText": "We use necessary cookies to run the website and, if you agree, analytics cookies (Google Analytics) to understand how it is used. More information in our policy on",
+      "bannerText": "We use necessary cookies to run the website and, if you agree, Google analytics cookies (to understand how the site is used) and advertising cookies (to see which ads work). You can change your choice at any time. More information in our policy on",
       "necessaryOnly": "Necessary only",
       "acceptAll": "Accept all",
       "privacyPolicy": "privacy policy",
@@ -1020,7 +1020,15 @@
       "measurementOn": "We currently count your visits anonymously (no third-party cookies or personal data) to see how the website is used.",
       "measurementOff": "We do not count your visits in this browser.",
       "measurementStop": "Do not measure my visits",
-      "measurementResume": "Measure my visits again"
+      "measurementResume": "Measure my visits again",
+      "configure": "Customise",
+      "saveChoice": "Save choice",
+      "categoryNecessary": "Necessary.",
+      "categoryNecessaryText": "They make the website, bookings and payments work. Always on.",
+      "categoryAnalytics": "Analytics.",
+      "categoryAnalyticsText": "How many people visit the website and what they do on it (Google Analytics).",
+      "categoryAds": "Advertising.",
+      "categoryAdsText": "Which ads lead to a visit or a booking, and personalised ads."
     },
     "city": {
       "heading": "Storage units in {city}",

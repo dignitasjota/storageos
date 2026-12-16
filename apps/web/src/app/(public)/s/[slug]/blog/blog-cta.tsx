@@ -415,7 +415,11 @@ function BlogLeadForm({ title, c }: { title: string | null; c: BlogCtaContext })
         return;
       }
       trackBlogCta(c, 'lead_form', 'form');
-      trackEvent('generate_lead', { method: 'blog', post_slug: c.post.slug });
+      trackEvent('generate_lead', {
+        contact_method: 'form',
+        lead_source: 'blog',
+        post_slug: c.post.slug,
+      });
       setSent(true);
     } catch {
       setError(t('formError'));

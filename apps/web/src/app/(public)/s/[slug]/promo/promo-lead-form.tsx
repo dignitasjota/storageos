@@ -91,7 +91,11 @@ export function PromoLeadForm({
         setError(res.status === 429 ? t('tooMany') : t('error'));
         return;
       }
-      trackEvent('generate_lead', { method: 'promo_landing', promo: promoSlug });
+      trackEvent('generate_lead', {
+        contact_method: 'form',
+        lead_source: 'promo_landing',
+        promo: promoSlug,
+      });
       setSent(true);
     } catch {
       setError(t('error'));
