@@ -14,7 +14,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
-import { Prisma } from '@storageos/database';
+import { Prisma, type Customer } from '@storageos/database';
 import {
   isValidSpanishTaxId,
   mapEmbedUrl,
@@ -159,6 +159,44 @@ interface MagicLinkEntry {
  * El JWT del portal NO comparte secret con el access JWT del staff:
  * usa `JWT_2FA_PENDING_SECRET` con `purpose: 'portal'` (TTL 30 min).
  */
+/** Lo que sale en sus facturas: si cambia, el equipo debe enterarse. */
+const PROFILE_BILLING_FIELDS = [
+  ['firstName', 'nombre'],
+  ['lastName', 'apellidos'],
+  ['companyName', 'razón social'],
+  ['documentType', 'documento'],
+  ['documentNumber', 'documento'],
+  ['address', 'dirección'],
+  ['postalCode', 'dirección'],
+  ['city', 'dirección'],
+  ['country', 'país'],
+] as const;
+
+/** Un dato de facturación que ya estaba puesto no se puede dejar en blanco. */
+function assertRequiredNotCleared(current: Customer, input: PortalUpdateProfileInput): void {
+  const names: [keyof PortalUpdateProfileInput & keyof Customer, string][] =
+    current.customerType === 'business'
+      ? [['companyName', 'la razón social']]
+      : [
+          ['firstName', 'el nombre'],
+          ['lastName', 'los apellidos'],
+        ];
+  const required: typeof names = [
+    ...names,
+    ['documentNumber', 'el número de documento'],
+    ['address', 'la dirección'],
+    ['city', 'la ciudad'],
+    ['postalCode', 'el código postal'],
+  ];
+  const cleared = required.filter(([field]) => input[field] === '' && !!current[field]);
+  if (cleared.length > 0) {
+    throw new BadRequestException({
+      code: 'required_field',
+      message: `No puedes dejar en blanco ${cleared.map(([, label]) => label).join(', ')}: hace falta para tus facturas`,
+    });
+  }
+}
+
 @Injectable()
 export class PortalService {
   private readonly logger = new Logger(PortalService.name);
@@ -1574,7 +1612,11 @@ export class PortalService {
     });
     const facilityIds = [...new Set(contracts.map((c) => c.unit.facilityId))];
     if (facilityIds.length === 0) return [];
-    const [facilities, whatsappNumber] = await Promise.all([
+    const [business, facilities, whatsappNumber] = await Promise.all([
+      this.admin.tenant.findUnique({
+        where: { id: tenantId },
+        select: { contactPhone: true, contactEmail: true },
+      }),
       this.admin.facility.findMany({
         where: { id: { in: facilityIds }, deletedAt: null },
         orderBy: { name: 'asc' },
@@ -1640,8 +1682,9 @@ export class PortalService {
         address: f.address,
         city: f.city,
         postalCode: f.postalCode,
-        contactPhone: f.contactPhone,
-        contactEmail: f.contactEmail,
+        // Sin contacto propio, el del negocio (como en la web).
+        contactPhone: f.contactPhone ?? business?.contactPhone ?? null,
+        contactEmail: f.contactEmail ?? business?.contactEmail ?? null,
         accessCurfewEnabled: f.accessCurfewEnabled,
         accessCurfewStart: f.accessCurfewStart,
         accessCurfewEnd: f.accessCurfewEnd,
@@ -1992,22 +2035,27 @@ export class PortalService {
     input: PortalUpdateProfileInput,
   ): Promise<PortalProfileDto> {
     await this.requireCustomer(tenantId, customerId);
+    const before = await this.admin.customer.findUniqueOrThrow({ where: { id: customerId } });
+    assertRequiredNotCleared(before, input);
     // Un NIF mal puesto haría fallar sus facturas (Veri*Factu exige uno válido).
-    if (input.documentNumber) {
-      const current = await this.admin.customer.findUniqueOrThrow({
-        where: { id: customerId },
-        select: { documentType: true, country: true },
-      });
-      const type = (input.documentType ?? current.documentType ?? '').trim().toLowerCase();
-      const country = (input.country ?? current.country ?? 'ES').toUpperCase();
+    // También si solo cambia el tipo: un pasaporte que pasa a «DNI» debe valer como DNI.
+    const number = input.documentNumber ?? before.documentNumber ?? '';
+    const typeChanges =
+      input.documentType !== undefined && input.documentType !== (before.documentType ?? '');
+    if (number && (input.documentNumber || typeChanges)) {
+      const type = (input.documentType ?? before.documentType ?? '').trim().toLowerCase();
+      const country = (input.country ?? before.country ?? 'ES').toUpperCase();
       const spanish = ['dni', 'nie', 'nif', 'cif'].includes(type) || (!type && country === 'ES');
-      if (spanish && !isValidSpanishTaxId(input.documentNumber)) {
+      const changed = number !== (before.documentNumber ?? '') || typeChanges;
+      if (spanish && changed && !isValidSpanishTaxId(number)) {
         throw new BadRequestException({
           code: 'invalid_tax_id',
           message: 'El DNI, NIE o CIF no es válido. Revisa la letra y los números.',
         });
       }
-      if (spanish) input = { ...input, documentNumber: normalizeTaxId(input.documentNumber) };
+      if (spanish && input.documentNumber) {
+        input = { ...input, documentNumber: normalizeTaxId(input.documentNumber) };
+      }
     }
     // Solo se tocan los campos presentes; '' = borrar (null). undefined = no tocar.
     const data: Prisma.CustomerUpdateInput = {
@@ -2023,8 +2071,50 @@ export class PortalService {
       ...(input.country ? { country: input.country.toUpperCase() } : {}),
       ...(input.locale ? { locale: input.locale } : {}),
     };
-    const updated = await this.admin.customer.update({ where: { id: customerId }, data });
+    let updated = await this.admin.customer.update({ where: { id: customerId }, data });
+    updated = await this.recordProfileChange(tenantId, before, updated);
     return this.toProfileDto(updated);
+  }
+
+  /**
+   * Los cambios en los datos de facturación dejan rastro y avisan al equipo. Si
+   * cambia el documento, la identidad deja de estar verificada.
+   */
+  private async recordProfileChange(
+    tenantId: string,
+    before: Customer,
+    after: Customer,
+  ): Promise<Customer> {
+    const changed = PROFILE_BILLING_FIELDS.filter(
+      ([field]) => (before[field] ?? '') !== (after[field] ?? ''),
+    );
+    if (changed.length === 0) return after;
+    const documentChanged = changed.some(([field]) => field.startsWith('document'));
+    const unverify = documentChanged && before.kycVerified;
+    const result = unverify
+      ? await this.admin.customer.update({
+          where: { id: after.id },
+          data: { kycVerified: false, kycVerifiedAt: null },
+        })
+      : after;
+    await this.audit.write({
+      tenantId,
+      userId: null,
+      action: 'customer.profile_updated_by_customer',
+      entityType: 'Customer',
+      entityId: after.id,
+      // Solo qué campos: los valores están en la ficha (y se anonimizan con ella).
+      changes: { fields: changed.map(([field]) => field), ...(unverify && { unverified: true }) },
+    });
+    await this.notifications.create(tenantId, {
+      type: 'customer.profile_updated',
+      title: 'Un inquilino ha cambiado sus datos',
+      body:
+        `Ha cambiado: ${[...new Set(changed.map(([, label]) => label))].join(', ')}.` +
+        (unverify ? ' Su identidad deja de constar como verificada.' : ''),
+      link: `/customers/${after.id}`,
+    });
+    return result;
   }
 
   private toProfileDto(c: {

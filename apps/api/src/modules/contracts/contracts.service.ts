@@ -2199,6 +2199,7 @@ export class ContractsService {
       priceMonthly: base,
       effectivePrice,
       effectivePriceWithVat: round2(effectivePrice * (1 + rentVat / 100)),
+      propertyKind: row.unit.unitType?.propertyKind === 'housing' ? 'housing' : 'storage',
       cancellationNoticeDays: row.cancellationNoticeDays,
       moveOutEndOfMonth: row.moveOutEndOfMonth === true,
       withdrawalDeadline: portalWithdrawalDeadline(row),

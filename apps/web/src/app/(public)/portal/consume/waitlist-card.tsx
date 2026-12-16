@@ -109,6 +109,18 @@ export function WaitlistCard({ session }: { session: PortalSessionDto }) {
                   <div>
                     <p className="font-medium">{e.unitTypeName}</p>
                     <p className="text-muted-foreground">{e.facilityName}</p>
+                    {e.holdUntil && (
+                      <p className="text-xs text-amber-700 dark:text-amber-400">
+                        {t('holdHint', {
+                          date: new Date(e.holdUntil).toLocaleString(intlLocaleForPortal(locale), {
+                            day: 'numeric',
+                            month: 'long',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          }),
+                        })}
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge variant={e.status === 'notified' ? 'default' : 'secondary'}>

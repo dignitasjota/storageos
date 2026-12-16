@@ -193,10 +193,26 @@ export class CustomerDocumentsService {
         message: 'Este documento lo añadió el equipo: pídeles que lo cambien',
       });
     }
-    await this.prisma.withTenant(
-      (tx) => tx.customerDocument.delete({ where: { id: documentId } }),
-      tenantId,
-    );
+    if (row.type === 'id_front' || row.type === 'id_back') {
+      const verified = await this.prisma.withTenant(
+        (tx) => tx.customer.count({ where: { id: customerId, kycVerified: true } }),
+        tenantId,
+      );
+      if (verified > 0) {
+        throw new BadRequestException({
+          code: 'document_verified',
+          message: 'Con este documento verificaron tu identidad: pide al equipo que lo cambie',
+        });
+      }
+    }
+    await this.prisma.withTenant(async (tx) => {
+      // Lo que se le pidió y entregó con este documento vuelve a estar pendiente.
+      await tx.customerDocumentRequest.updateMany({
+        where: { customerId, documentId, status: 'fulfilled' },
+        data: { status: 'pending', documentId: null, fulfilledAt: null },
+      });
+      await tx.customerDocument.delete({ where: { id: documentId } });
+    }, tenantId);
     const key = this.files.keyFromPublicUrl('uploads', row.fileUrl);
     if (key) await this.files.deleteObjects('uploads', [key]).catch(() => undefined);
     await this.audit.write({

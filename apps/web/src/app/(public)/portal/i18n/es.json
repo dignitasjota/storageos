@@ -123,8 +123,10 @@
             "late_fee": "{date}: se aplicará el recargo por retraso.",
             "access_block": "{date}: se suspenderá tu acceso al local.",
             "legal_notice": "{date}: se iniciará la reclamación formal."
-          }
-        }
+          },
+          "manualOnly": "Pagas cada factura a mano."
+        },
+        "documentsPending": "{count, plural, one {Te hemos pedido un documento} other {Te hemos pedido # documentos}}"
       },
       "contracts": {
         "title": "Mis contratos",
@@ -191,7 +193,14 @@
         "dateLabel": "¿Desde cuándo?",
         "noteOptionalPlaceholder": "Algo más que debamos saber (opcional)",
         "submitWithUnit": "Pedir el cambio al {code}",
-        "requestedUnit": "Cambio al {code} desde el {date}"
+        "requestedUnit": "Cambio al {code} desde el {date}",
+        "alreadyPending": "Ya tienes una solicitud de este trastero sin responder. Anúlala si quieres pedir otra cosa.",
+        "loadError": "No se han podido cargar los trasteros libres. Vuelve a entrar en un momento.",
+        "noneFree": "Ahora mismo no hay ninguno libre. Cuéntanos qué necesitas y te avisamos.",
+        "invalidDate": "Elige una fecha entre hoy y tu baja (o dentro de un año).",
+        "cancel": "Anular",
+        "cancelled": "Solicitud anulada.",
+        "statusCancelled": "Anulada"
       },
       "invoices": {
         "title": "Tus facturas",
@@ -459,7 +468,10 @@
         },
         "allDay": "24 horas",
         "and": "y",
-        "specialDays": "Días especiales"
+        "specialDays": "Días especiales",
+        "none": "Ahora no tienes ningún trastero en nuestros locales.",
+        "loadError": "No se han podido cargar los datos del local.",
+        "retry": "Volver a intentarlo"
       },
       "referrals": {
         "title": "Recomienda y gana",
@@ -500,16 +512,16 @@
       },
       "profile": {
         "title": "Mis datos",
-        "subtitle": "Mantén tus datos de contacto y facturación al día. Para cambiar el email, contacta con tu gestor.",
+        "subtitle": "Mantén tus datos de contacto y facturación al día.",
         "companyLabel": "Razón social",
         "firstNameLabel": "Nombre",
         "lastNameLabel": "Apellidos",
-        "emailLabel": "Email (no editable)",
+        "emailLabel": "Email",
         "phoneLabel": "Teléfono",
         "addressLabel": "Dirección",
         "postalCodeLabel": "Código postal",
         "cityLabel": "Ciudad",
-        "countryLabel": "País (cód. ISO)",
+        "countryLabel": "País",
         "documentTypeLabel": "Tipo de documento",
         "documentTypePlaceholder": "Elige el tipo",
         "documentNumberLabel": "Nº de documento",
@@ -609,7 +621,11 @@
         "summaryPreOpeningRent": "Primera mensualidad (desde la apertura)",
         "summaryPreOpeningNote": "Cubre tu primer mes desde el día de apertura. Después, la cuota mensual. Puedes cancelar sin coste en los 14 días siguientes a la reserva.",
         "signNext": "Al continuar verás el contrato completo para leerlo, firmarlo y pagar.",
-        "holdHours": "Tienes {hours} horas para firmar y pagar; si no, el trastero vuelve a quedar libre."
+        "holdHours": "Tienes {hours} horas para firmar y pagar; si no, el trastero vuelve a quedar libre.",
+        "loadError": "No se han podido cargar los trasteros. Vuelve a entrar en un momento.",
+        "noContract": "Para contratar un trastero sin tener ya uno, hazlo desde la reserva online de nuestra web o escríbenos.",
+        "quoteError": "No se ha podido calcular el precio. Cierra y vuelve a intentarlo.",
+        "held": "Te lo guardamos hasta el {date}."
       },
       "waitlist": {
         "title": "Lista de espera",
@@ -624,7 +640,8 @@
         "statusNotified": "¡Hay uno libre!",
         "joined": "Te avisaremos por email en cuanto se libere uno.",
         "left": "Has salido de la lista de espera.",
-        "error": "No se pudo completar la acción."
+        "error": "No se pudo completar la acción.",
+        "holdHint": "Contrátalo arriba: te lo guardamos hasta el {date}."
       },
       "aiChat": {
         "title": "Asistente",
@@ -671,7 +688,9 @@
         "downloadError": "No se pudo descargar el documento.",
         "deleted": "Documento borrado.",
         "deleteError": "No se ha podido borrar.",
-        "deleteSr": "Borrar {fileName}"
+        "deleteSr": "Borrar {fileName}",
+        "typeLabel": "Tipo de documento que vas a subir",
+        "confirmDelete": "¿Borrar?"
       },
       "doorOpen": {
         "title": "Abrir puerta",
@@ -751,14 +770,20 @@
         "error": "No se ha podido descargar el PDF."
       },
       "pendingSignature": {
-        "title": "Pendiente de firmar",
+        "title": "Pendiente de ti",
         "details": "{number} · desde el {start} · {price} €/mes con IVA",
         "holdUntil": "Te guardamos el trastero hasta el {date}.",
         "annex": "Anexo {number} · {title}",
         "annexDetails": "Contrato {number} · {unit} · {facility}",
         "renewalOffer": "Oferta de renovación: al firmarla, tu contrato se renueva {months, plural, one {# mes} other {# meses}} más.",
         "sign": "Firmar",
-        "error": "No se ha podido abrir la firma. Inténtalo de nuevo."
+        "error": "No se ha podido abrir la firma. Inténtalo de nuevo.",
+        "signedUnpaid": "Firmado: falta el primer pago.",
+        "pay": "Pagar",
+        "cancelBooking": "Anular reserva",
+        "confirmCancel": "¿Anular? Pulsa otra vez",
+        "cancelled": "Reserva anulada. El trastero queda libre.",
+        "cancelError": "No se ha podido anular."
       },
       "offers": {
         "title": "Ofertas para ti",

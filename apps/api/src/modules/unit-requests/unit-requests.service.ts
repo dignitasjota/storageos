@@ -63,15 +63,32 @@ export class UnitRequestsService {
       });
       const facilityIds = [...new Set(contracts.map((c) => c.unit.facilityId))];
       if (facilityIds.length === 0) return [];
+      // El que se le guarda desde la lista de espera también lo puede contratar aquí.
+      const holds = await tx.waitlistEntry.findMany({
+        where: {
+          tenantId,
+          customerId,
+          status: 'notified',
+          heldUnitId: { not: null },
+          holdExpiresAt: { gt: new Date() },
+        },
+        select: { heldUnitId: true, holdExpiresAt: true },
+      });
+      const heldUntil = new Map(holds.map((h) => [h.heldUnitId!, h.holdExpiresAt!.toISOString()]));
       const [units, promos] = await Promise.all([
         tx.unit.findMany({
           where: {
             tenantId,
-            facilityId: { in: facilityIds },
-            status: 'available',
             facility: { deletedAt: null, isActive: true },
             unitType: { isActive: true },
-            ...noLiveReservationWhere(),
+            OR: [
+              {
+                facilityId: { in: facilityIds },
+                status: 'available',
+                ...noLiveReservationWhere(),
+              },
+              { id: { in: [...heldUntil.keys()] }, status: 'reserved' },
+            ],
           },
           orderBy: [{ facilityId: 'asc' }, { code: 'asc' }],
           include: {
@@ -89,7 +106,17 @@ export class UnitRequestsService {
           .filter((o): o is NonNullable<typeof o> => o !== null)
           .map((o) => [o.unitId, o]),
       );
+      // Primero el guardado; el resto, por local y código en orden natural (2 antes que 10).
+      units.sort(
+        (a, b) =>
+          Number(heldUntil.has(b.id)) - Number(heldUntil.has(a.id)) ||
+          a.facility.name.localeCompare(b.facility.name, 'es') ||
+          a.code.localeCompare(b.code, 'es', { numeric: true }),
+      );
       return units.map((u) => ({
+        propertyKind:
+          u.unitType?.propertyKind === 'housing' ? ('housing' as const) : ('storage' as const),
+        heldUntil: heldUntil.get(u.id) ?? null,
         id: u.id,
         code: u.code,
         facilityId: u.facilityId,

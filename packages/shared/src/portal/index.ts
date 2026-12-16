@@ -27,6 +27,10 @@ export interface PortalPendingSignatureDto {
   priceMonthlyWithVat: number;
   /** Hasta cuándo se le guarda el trastero (reserva online), o null. */
   holdUntil: string | null;
+  /** La reservó él y aún no la ha pagado: puede anularla. */
+  cancellable: boolean;
+  /** Ya firmada: solo le falta pagar. */
+  signed: boolean;
 }
 
 /** Enlace de firma nuevo para un contrato pendiente (el anterior deja de valer). */
@@ -48,6 +52,8 @@ export interface PortalContractDto {
   effectivePrice: number;
   /** Cuota con IVA (lo que paga cada mes por el trastero). */
   effectivePriceWithVat: number;
+  /** Trastero o vivienda. */
+  propertyKind: 'storage' | 'housing';
   cancellationNoticeDays: number;
   /** La baja surte efecto el último día del mes en que se cumple el preaviso. */
   moveOutEndOfMonth: boolean;
@@ -206,15 +212,39 @@ const optionalProfileText = (max: number) => z.string().trim().max(max).optional
  * presente con cadena vacía se interpreta como "borrar". El email NO se puede
  * cambiar aquí (identificador de login).
  */
+/** Países que se pueden elegir (ISO 3166-1 alfa-2). */
+export const COUNTRY_CODES: readonly string[] = (
+  'AD AE AF AG AI AL AM AO AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BW BY BZ ' +
+  'CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR ' +
+  'GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GT GU GW GY HK HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP ' +
+  'KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS ' +
+  'MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW ' +
+  'SA SB SC SD SE SG SH SI SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TG TH TJ TK TL TM TN TO TR TT TV TW TZ ' +
+  'UA UG US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW'
+).split(' ');
+
+/** Al menos 6 cifras y solo los signos de un teléfono. */
+export function isValidProfilePhone(value: string): boolean {
+  return /^\+?[\d\s()./-]+$/.test(value) && value.replace(/\D/g, '').length >= 6;
+}
+
 export const PortalUpdateProfileSchema = z.object({
   firstName: optionalProfileText(120),
   lastName: optionalProfileText(120),
   companyName: optionalProfileText(200),
-  phone: optionalProfileText(40),
+  phone: optionalProfileText(40).refine(
+    (v) => !v || isValidProfilePhone(v),
+    'El teléfono no es válido: usa solo números, con el prefijo si es de fuera',
+  ),
   address: optionalProfileText(200),
   city: optionalProfileText(120),
   postalCode: optionalProfileText(20),
-  country: z.string().trim().length(2).optional(),
+  country: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .refine((v) => COUNTRY_CODES.includes(v), 'Elige el país de la lista')
+    .optional(),
   documentType: optionalProfileText(30),
   documentNumber: optionalProfileText(60),
   locale: PortalLocaleEnum.optional(),
@@ -418,6 +448,11 @@ export interface PortalAccountDto {
   } | null;
   /** Emitido y aún no vencido (sin contar lo que se está cobrando). */
   pendingNotDue: number;
+  /**
+   * Planes de pago que va cumpliendo: sus facturas no se le reclaman enteras,
+   * solo la cuota que toca.
+   */
+  plan: { invoiceIds: string[]; installments: { amount: number; dueDate: string }[] } | null;
 }
 
 /** Un aviso que el negocio le envió por correo (recordatorio, subida de precio…). */

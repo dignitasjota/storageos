@@ -27,12 +27,19 @@ import { portalApiFetch } from '@/lib/portal/portal-fetch';
  * «Firmar» abre la firma con un enlace nuevo, aunque el del correo ya no
  * valga. Sin ninguno, no se pinta.
  */
-export function PendingSignatureCard({ session }: { session: PortalSessionDto }) {
+export function PendingSignatureCard({
+  session,
+  onNavigate,
+}: {
+  session: PortalSessionDto;
+  onNavigate: (tab: string) => void;
+}) {
   const t = useTranslations('portal.consume.pendingSignature');
   const { locale } = usePortalLocale();
   const [items, setItems] = useState<PortalPendingSignatureDto[]>([]);
   const [annexes, setAnnexes] = useState<PortalAnnexDto[]>([]);
   const [opening, setOpening] = useState<string | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
   const headers = { Authorization: `Bearer ${session.accessToken}` };
 
   useEffect(() => {
@@ -76,6 +83,28 @@ export function PendingSignatureCard({ session }: { session: PortalSessionDto })
       hour: '2-digit',
       minute: '2-digit',
     });
+
+  async function cancelBooking(id: string) {
+    if (confirmId !== id) {
+      setConfirmId(id);
+      return;
+    }
+    setConfirmId(null);
+    setOpening(id);
+    try {
+      await portalApiFetch(`/portal/me/contracts/${id}/booking`, {
+        method: 'DELETE',
+        headers,
+        requiresAuth: false,
+      });
+      setItems((list) => list.filter((c) => c.id !== id));
+      toast.success(t('cancelled'));
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : t('cancelError'));
+    } finally {
+      setOpening(null);
+    }
+  }
 
   async function sign(id: string, kind: 'contract' | 'annex' = 'contract') {
     setOpening(id);
@@ -121,16 +150,40 @@ export function PendingSignatureCard({ session }: { session: PortalSessionDto })
                   price: money(c.priceMonthlyWithVat),
                 })}
               </p>
+              {c.signed && (
+                <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                  {t('signedUnpaid')}
+                </p>
+              )}
               {c.holdUntil && (
                 <p className="text-xs text-amber-700 dark:text-amber-400">
                   {t('holdUntil', { date: time(c.holdUntil) })}
                 </p>
               )}
             </div>
-            <Button size="sm" onClick={() => void sign(c.id)} disabled={opening !== null}>
-              {opening === c.id && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {t('sign')}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {c.cancellable && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={opening !== null}
+                  onClick={() => void cancelBooking(c.id)}
+                  onBlur={() => setConfirmId(null)}
+                >
+                  {confirmId === c.id ? t('confirmCancel') : t('cancelBooking')}
+                </Button>
+              )}
+              {c.signed ? (
+                <Button size="sm" onClick={() => onNavigate('facturas')}>
+                  {t('pay')}
+                </Button>
+              ) : (
+                <Button size="sm" onClick={() => void sign(c.id)} disabled={opening !== null}>
+                  {opening === c.id && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                  {t('sign')}
+                </Button>
+              )}
+            </div>
           </div>
         ))}
         {annexes.map((a) => (

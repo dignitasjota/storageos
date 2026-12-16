@@ -31,7 +31,7 @@ export const ResolveUnitChangeRequestSchema = z
   });
 export type ResolveUnitChangeRequestInput = z.infer<typeof ResolveUnitChangeRequestSchema>;
 
-export type UnitChangeRequestStatus = 'pending' | 'handled' | 'rejected';
+export type UnitChangeRequestStatus = 'pending' | 'handled' | 'rejected' | 'cancelled';
 
 /** Vista del inquilino (portal). */
 export interface PortalUnitChangeRequestDto {

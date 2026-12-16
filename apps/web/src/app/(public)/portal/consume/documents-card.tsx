@@ -53,6 +53,9 @@ export function DocumentsCard({ session }: { session: PortalSessionDto }) {
   const [pending, setPending] = useState<PendingRequest[]>([]);
   const [type, setType] = useState<CustomerDocumentTypeValue>('id_front');
   const [busy, setBusy] = useState(false);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  // Si aún no ha elegido tipo, el que se le ha pedido.
+  const typeChosen = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   async function load() {
@@ -60,7 +63,10 @@ export function DocumentsCard({ session }: { session: PortalSessionDto }) {
       headers,
       requiresAuth: false,
     })
-      .then(setPending)
+      .then((list) => {
+        setPending(list);
+        if (!typeChosen.current && list[0]) setType(list[0].type);
+      })
       .catch(() => undefined);
     try {
       const list = await portalApiFetch<CustomerDocumentDto[]>('/portal/me/documents', {
@@ -101,6 +107,8 @@ export function DocumentsCard({ session }: { session: PortalSessionDto }) {
       });
       setDocs((d) => d.filter((x) => x.id !== id));
       toast.success(t('deleted'));
+      // Si era uno que se le había pedido, vuelve a estar pendiente.
+      await load();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : t('deleteError'));
     }
@@ -109,6 +117,8 @@ export function DocumentsCard({ session }: { session: PortalSessionDto }) {
   async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    // Se vacía siempre: tras un error se puede volver a elegir el mismo fichero.
+    e.target.value = '';
     if (!ALLOWED_MIME.includes(file.type)) {
       toast.error(t('invalidFormat'));
       return;
@@ -150,7 +160,7 @@ export function DocumentsCard({ session }: { session: PortalSessionDto }) {
         requiresAuth: false,
       });
       toast.success(t('uploaded'));
-      if (fileRef.current) fileRef.current.value = '';
+      typeChosen.current = false;
       await load();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : t('uploadError'));
@@ -183,8 +193,14 @@ export function DocumentsCard({ session }: { session: PortalSessionDto }) {
           </div>
         )}
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <Select value={type} onValueChange={(v) => setType(v as CustomerDocumentTypeValue)}>
-            <SelectTrigger className="sm:w-56">
+          <Select
+            value={type}
+            onValueChange={(v) => {
+              typeChosen.current = true;
+              setType(v as CustomerDocumentTypeValue);
+            }}
+          >
+            <SelectTrigger className="sm:w-56" aria-label={t('typeLabel')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -245,9 +261,18 @@ export function DocumentsCard({ session }: { session: PortalSessionDto }) {
                       variant="ghost"
                       size="sm"
                       className="h-7 px-2 text-destructive"
-                      onClick={() => void remove(d.id)}
+                      onClick={() => {
+                        if (confirmId !== d.id) {
+                          setConfirmId(d.id);
+                          return;
+                        }
+                        setConfirmId(null);
+                        void remove(d.id);
+                      }}
+                      onBlur={() => setConfirmId(null)}
                     >
                       <Trash2 className="h-4 w-4" />
+                      {confirmId === d.id && <span className="ml-1">{t('confirmDelete')}</span>}
                       <span className="sr-only">{t('deleteSr', { fileName: d.fileName })}</span>
                     </Button>
                   )}

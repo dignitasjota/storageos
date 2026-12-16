@@ -10,6 +10,7 @@ import { accessCutApplied, accessCutUndecided } from '../../common/access-cut';
 import { todayInTimezone } from '../../common/format';
 import { lastBilledPeriodWhere, nextContractCharge } from '../../common/next-charge';
 import { resolvePayVia } from '../../common/pay-via';
+import { planInstallmentDue } from '../../common/payment-plan-guard';
 import { isPendingPreOpening } from '../../common/pre-opening';
 import {
   CHARGEABLE_MANDATE_WHERE,
@@ -39,6 +40,29 @@ const STEP_TYPES = new Set<PortalDunningStepDto['type']>([
 @Injectable()
 export class PortalAccountService {
   constructor(private readonly admin: PrismaAdminService) {}
+
+  /** Planes de pago que va cumpliendo: qué facturas cubren y la cuota que toca. */
+  private async onTrackPlans(
+    tenantId: string,
+    customerId: string,
+    today: string,
+  ): Promise<{ invoiceIds: string[]; installments: { amount: number; dueDate: string }[] }> {
+    const active = await this.admin.paymentPlan.findMany({
+      where: { tenantId, customerId, status: 'active' },
+      select: { invoiceIds: true },
+    });
+    const invoiceIds: string[] = [];
+    const installments: { amount: number; dueDate: string }[] = [];
+    for (const plan of active) {
+      const first = plan.invoiceIds[0];
+      if (!first) continue;
+      const due = await planInstallmentDue(this.admin, first, today);
+      if (due?.late) continue;
+      invoiceIds.push(...plan.invoiceIds);
+      if (due) installments.push({ amount: due.cents / 100, dueDate: due.dueDate });
+    }
+    return { invoiceIds, installments };
+  }
 
   async account(
     tenantId: string,
@@ -164,7 +188,12 @@ export class PortalAccountService {
 
     const pend = (i: { total: unknown; amountPaid: unknown }) =>
       Math.max(0, Number(i.total) - Number(i.amountPaid));
-    const overdueRows = settled.filter((i) => i.status === 'overdue');
+    // Lo que está en un plan de pagos al día no se le reclama entero ni se le
+    // amenaza con el corte: el escalado está parado mientras cumpla.
+    const plans = await this.onTrackPlans(tenantId, customerId, today.toISOString().slice(0, 10));
+    const overdueRows = settled.filter(
+      (i) => i.status === 'overdue' && !plans.invoiceIds.includes(i.id),
+    );
     let overdue: PortalAccountDto['overdue'] = null;
     if (overdueRows.length) {
       const oldest = overdueRows[0]!;
@@ -227,8 +256,11 @@ export class PortalAccountService {
       inProgress: round2(inFlight.reduce((s, i) => s + pend(i), 0)),
       overdue,
       pendingNotDue: round2(
-        settled.filter((i) => i.status === 'issued').reduce((s, i) => s + pend(i), 0),
+        settled
+          .filter((i) => i.status === 'issued' && !plans.invoiceIds.includes(i.id))
+          .reduce((s, i) => s + pend(i), 0),
       ),
+      plan: plans.invoiceIds.length > 0 ? plans : null,
     };
   }
 }

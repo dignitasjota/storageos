@@ -1,14 +1,18 @@
 'use client';
 
+import {
+  COUNTRY_CODES,
+  type PortalLocaleValue,
+  type PortalProfileDto,
+  type PortalSessionDto,
+} from '@storageos/shared';
 import { KeyRound, Loader2, UserCog } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useEffect, useState } from 'react';
+import { cloneElement, isValidElement, useEffect, useId, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
-import { isPortalLocale, type PortalLocale } from '../i18n/messages';
+import { intlLocaleForPortal, isPortalLocale, type PortalLocale } from '../i18n/messages';
 import { usePortalLocale } from '../i18n/provider';
-
-import type { PortalLocaleValue, PortalProfileDto, PortalSessionDto } from '@storageos/shared';
 
 import { EmailTypoHint } from '@/components/email-typo-hint';
 import { Button } from '@/components/ui/button';
@@ -60,9 +64,12 @@ function toForm(p: PortalProfileDto): FormState {
 
 export function ProfileCard({
   session,
+  onNameChanged,
   onSessionRenewed,
 }: {
   session: PortalSessionDto;
+  /** El saludo de la cabecera usa el nombre nuevo sin volver a entrar. */
+  onNameChanged: (name: string) => void;
   /** Cambiar la contraseña cierra las demás sesiones y devuelve una nueva para este dispositivo. */
   onSessionRenewed: (s: PortalSessionDto) => void;
 }) {
@@ -147,12 +154,17 @@ export function ProfileCard({
     try {
       const updated = await portalApiFetch<PortalProfileDto>('/portal/me/profile', {
         method: 'PATCH',
-        json: form,
+        json: { ...form, ...(COUNTRY_CODES.includes(form.country) ? {} : { country: undefined }) },
         headers: { Authorization: `Bearer ${session.accessToken}` },
         requiresAuth: false,
       });
       setProfile(updated);
       setForm(toForm(updated));
+      const name =
+        updated.customerType === 'business'
+          ? (updated.companyName ?? '')
+          : [updated.firstName, updated.lastName].filter(Boolean).join(' ');
+      if (name && name !== session.customerName) onNameChanged(name);
       toast.success(t('saveSuccess'));
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : t('saveError'));
@@ -181,6 +193,14 @@ export function ProfileCard({
       setSavingLocale(false);
     }
   }
+
+  // Países por su nombre, en el idioma del portal.
+  const countries = useMemo(() => {
+    const names = new Intl.DisplayNames([intlLocaleForPortal(locale)], { type: 'region' });
+    return COUNTRY_CODES.map((code) => ({ code, name: names.of(code) ?? code })).sort((a, b) =>
+      a.name.localeCompare(b.name, intlLocaleForPortal(locale)),
+    );
+  }, [locale]);
 
   if (!profile || !form) return null;
   const isBusiness = profile.customerType === 'business';
@@ -212,11 +232,12 @@ export function ProfileCard({
               </Field>
             </>
           )}
-          <Field label={t('emailLabel')}>
+          <Field label={t('emailLabel')} htmlFor="profile-email">
             {changingEmail ? (
               <div className="space-y-1">
                 <div className="flex gap-2">
                   <Input
+                    id="profile-email"
                     type="email"
                     value={newEmail}
                     autoComplete="email"
@@ -238,7 +259,7 @@ export function ProfileCard({
               </div>
             ) : (
               <div className="flex gap-2">
-                <Input value={profile.email ?? ''} disabled />
+                <Input id="profile-email" value={profile.email ?? ''} disabled />
                 <Button size="sm" variant="ghost" onClick={() => setChangingEmail(true)}>
                   {t('changeEmail')}
                 </Button>
@@ -246,7 +267,7 @@ export function ProfileCard({
             )}
           </Field>
           <Field label={t('phoneLabel')}>
-            <Input value={form.phone} onChange={(e) => set('phone', e.target.value)} />
+            <Input type="tel" value={form.phone} onChange={(e) => set('phone', e.target.value)} />
           </Field>
           <Field label={t('addressLabel')} className="sm:col-span-2">
             <Input value={form.address} onChange={(e) => set('address', e.target.value)} />
@@ -258,18 +279,27 @@ export function ProfileCard({
             <Input value={form.city} onChange={(e) => set('city', e.target.value)} />
           </Field>
           <Field label={t('countryLabel')}>
-            <Input
+            <select
+              className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-base sm:text-sm"
               value={form.country}
-              maxLength={2}
-              onChange={(e) => set('country', e.target.value.toUpperCase())}
-            />
+              onChange={(e) => set('country', e.target.value)}
+            >
+              {!COUNTRY_CODES.includes(form.country) && (
+                <option value={form.country}>{form.country}</option>
+              )}
+              {countries.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
           </Field>
-          <Field label={t('documentTypeLabel')}>
+          <Field label={t('documentTypeLabel')} htmlFor="profile-document-type">
             <Select
               value={form.documentType || NO_DOC_TYPE}
               onValueChange={(v) => set('documentType', v === NO_DOC_TYPE ? '' : v)}
             >
-              <SelectTrigger>
+              <SelectTrigger id="profile-document-type">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -297,13 +327,13 @@ export function ProfileCard({
               onChange={(e) => set('documentNumber', e.target.value)}
             />
           </Field>
-          <Field label={t('languageLabel')}>
+          <Field label={t('languageLabel')} htmlFor="profile-language">
             <Select
               value={locale}
               disabled={savingLocale}
               onValueChange={(v) => void changeLocale(v)}
             >
-              <SelectTrigger>
+              <SelectTrigger id="profile-language">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -447,16 +477,26 @@ function PasswordSection({
 function Field({
   label,
   className,
+  htmlFor,
   children,
 }: {
   label: string;
   className?: string;
+  /** Id del control cuando no es el hijo directo. */
+  htmlFor?: string;
   children: React.ReactNode;
 }) {
+  // La etiqueta va asociada a su campo para que un lector de pantalla lo nombre.
+  const generated = useId();
+  const id = htmlFor ?? generated;
   return (
     <div className={`space-y-1 ${className ?? ''}`}>
-      <Label className="text-xs text-muted-foreground">{label}</Label>
-      {children}
+      <Label htmlFor={id} className="text-xs text-muted-foreground">
+        {label}
+      </Label>
+      {!htmlFor && isValidElement<{ id?: string }>(children)
+        ? cloneElement(children, { id })
+        : children}
     </div>
   );
 }

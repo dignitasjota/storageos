@@ -107,6 +107,8 @@ export interface PortalWaitlistEntryDto {
   unitTypeName: string;
   /** `waiting` = en cola · `notified` = ya se le avisó de un hueco libre. */
   status: 'waiting' | 'notified';
+  /** Hasta cuándo se le guarda el trastero que se ha liberado. */
+  holdUntil: string | null;
   createdAt: string;
 }
 

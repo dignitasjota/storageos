@@ -301,6 +301,7 @@ export class WaitlistService {
         unitTypeId: e.unitTypeId,
         unitTypeName: e.unitType.name,
         status: e.status as 'waiting' | 'notified',
+        holdUntil: e.status === 'notified' ? (e.holdExpiresAt?.toISOString() ?? null) : null,
         createdAt: e.createdAt.toISOString(),
       })),
     };

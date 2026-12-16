@@ -158,7 +158,7 @@ export class StaffEmailsService {
       const c = await this.contract(p.tenantId, p.contractId);
       if (!c) return;
       await this.notify(p.tenantId, 'new_booking', {
-        subject: `Reserva online: trastero ${c.unit.code} (${c.unit.facility.name})`,
+        subject: `${p.channel === 'portal' ? 'Contratación desde el área de clientes' : 'Reserva online'}: trastero ${c.unit.code} (${c.unit.facility.name})`,
         lines: [
           `Cliente: ${customerName(c.customer)}`,
           c.customer.email ? `Email: ${c.customer.email}` : '',
@@ -166,7 +166,7 @@ export class StaffEmailsService {
           c.preOpening && !c.preOpeningStartedAt
             ? `Reserva antes de la apertura: empieza el día que abra el local${c.preOpeningDateConfirmed ? ` (${day(c.startDate)})` : ' (sin fecha aún)'} · Cuota: ${eur(Number(c.priceMonthly))}/mes`
             : `Inicio: ${day(c.startDate)} · Cuota: ${eur(Number(c.priceMonthly))}/mes`,
-          'Queda pendiente de que firme y pague; si no lo hace en 72 h, el trastero se libera solo.',
+          `Queda pendiente de que firme y pague; si no lo hace en ${p.channel === 'portal' ? 'plazo' : '72 h'}, el trastero se libera solo.`,
         ],
         path: `/contracts/${c.id}`,
         cta: 'Ver el contrato',
