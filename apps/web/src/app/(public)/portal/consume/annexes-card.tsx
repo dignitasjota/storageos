@@ -13,6 +13,7 @@ import type { PortalAnnexDto, PortalSessionDto } from '@storageos/shared';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ApiError } from '@/lib/auth/api';
+import { openLater } from '@/lib/open-url';
 import { portalApiFetch } from '@/lib/portal/portal-fetch';
 
 /**
@@ -47,11 +48,13 @@ export function SignedAnnexesCard({ session }: { session: PortalSessionDto }) {
   async function download(id: string) {
     setDownloading(id);
     try {
-      const res = await portalApiFetch<{ url: string }>(`/portal/me/annexes/${id}/pdf`, {
-        headers,
-        requiresAuth: false,
+      await openLater(async () => {
+        const res = await portalApiFetch<{ url: string }>(`/portal/me/annexes/${id}/pdf`, {
+          headers,
+          requiresAuth: false,
+        });
+        return res.url;
       });
-      window.open(res.url, '_blank', 'noopener');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : t('error'));
     } finally {

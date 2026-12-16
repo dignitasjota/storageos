@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { ApiError } from '@/lib/auth/api';
+import { openLater } from '@/lib/open-url';
 import { portalApiFetch } from '@/lib/portal/portal-fetch';
 
 interface PendingRequest {
@@ -79,11 +80,13 @@ export function DocumentsCard({ session }: { session: PortalSessionDto }) {
 
   async function download(id: string) {
     try {
-      const { url } = await portalApiFetch<{ url: string }>(`/portal/me/documents/${id}/download`, {
-        headers,
-        requiresAuth: false,
+      await openLater(async () => {
+        const res = await portalApiFetch<{ url: string }>(`/portal/me/documents/${id}/download`, {
+          headers,
+          requiresAuth: false,
+        });
+        return res.url;
       });
-      window.open(url, '_blank', 'noopener');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : t('downloadError'));
     }

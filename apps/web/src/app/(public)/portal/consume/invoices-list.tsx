@@ -68,6 +68,7 @@ function concept(i: PortalInvoiceDto, t: InvoicesT, locale: PortalLocale): strin
     return t('conceptLegacy', { number: i.legacyNumber ?? i.invoiceNumber });
   }
   if (i.lateFeeForNumber) return t('conceptLateFee', { number: i.lateFeeForNumber });
+  if (i.creditForNumber) return t('conceptCredit', { number: i.creditForNumber });
   const period = periodLabel(i, locale);
   if (period) {
     return i.unitCode
@@ -86,6 +87,7 @@ export function InvoicesList({
   accessToken,
   canChargeAutomatically,
   redsysEnabled,
+  hasSavedRedsysCard,
   bizumEnabled,
   saveCard,
   payingId,
@@ -101,6 +103,8 @@ export function InvoicesList({
   accessToken: string;
   canChargeAutomatically: boolean;
   redsysEnabled: boolean;
+  /** Ya hay una tarjeta guardada en el banco: el otro botón es «con otra tarjeta». */
+  hasSavedRedsysCard: boolean;
   bizumEnabled: boolean;
   saveCard: boolean;
   payingId: string | null;
@@ -227,7 +231,7 @@ export function InvoicesList({
                     : 'secondary'
               }
             >
-              {statusLabel(i.status, t)}
+              {i.creditForNumber ? t('statusCredit') : statusLabel(i.status, t)}
             </Badge>
             {i.paymentInProgress && (
               <Badge variant="outline" className="gap-1">
@@ -245,6 +249,12 @@ export function InvoicesList({
                 <span className="tabular-nums">{eur(l.total, locale)}</span>
               </li>
             ))}
+            {i.withholdingAmount > 0 && (
+              <li className="flex justify-between gap-3 border-t pt-1">
+                <span className="text-muted-foreground">{t('withholding')}</span>
+                <span className="tabular-nums">−{eur(i.withholdingAmount, locale)}</span>
+              </li>
+            )}
             {i.amountPaid > 0 && i.amountPending > 0 && (
               <li className="flex justify-between gap-3 border-t pt-1">
                 <span className="text-muted-foreground">{t('alreadyPaid')}</span>
@@ -312,10 +322,12 @@ export function InvoicesList({
         {i.lastFailure && (
           <p className="ml-6 flex items-center gap-1.5 text-xs text-red-700 dark:text-red-400">
             <AlertCircle className="size-3.5 shrink-0" />
-            {i.lastFailure.reason
+            {i.lastFailure.code || i.lastFailure.reason
               ? t('lastFailureReason', {
                   date: fmtDate(i.lastFailure.at.slice(0, 10), locale),
-                  reason: i.lastFailure.reason,
+                  reason: i.lastFailure.code
+                    ? t(`failure.${i.lastFailure.code}`)
+                    : (i.lastFailure.reason ?? ''),
                 })
               : t('lastFailure', { date: fmtDate(i.lastFailure.at.slice(0, 10), locale) })}
           </p>
@@ -348,7 +360,7 @@ export function InvoicesList({
               variant="outline"
               onClick={() => void redsys(i, bizumEnabled ? 'card' : undefined)}
             >
-              {t('payWithCard')}
+              {t(hasSavedRedsysCard ? 'payWithOtherCard' : 'payWithCard')}
             </Button>
           )}
           {payable(i) && bizumEnabled && (
@@ -402,14 +414,16 @@ export function InvoicesList({
                     {t('payAll', { amount: eur(totalToPay, locale) })}
                   </Button>
                 )}
-                {!canChargeAutomatically && redsysEnabled && (
+                {(!canChargeAutomatically || hasSavedRedsysCard) && redsysEnabled && (
                   <Button
                     size="sm"
                     onClick={() =>
                       void redsys(toPay[0]!, bizumEnabled ? 'card' : undefined, toPay.slice(1))
                     }
                   >
-                    {t('payAllCard', { amount: eur(totalToPay, locale) })}
+                    {t(hasSavedRedsysCard ? 'payAllOtherCard' : 'payAllCard', {
+                      amount: eur(totalToPay, locale),
+                    })}
                   </Button>
                 )}
                 {bizumEnabled && (

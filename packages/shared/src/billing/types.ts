@@ -391,6 +391,14 @@ export interface BillingMetricsDto {
   }>;
 }
 
+/** Por qué se rechazó un cobro, en una clave que el cliente traduce. */
+export type PaymentFailureCode =
+  | 'insufficient_funds'
+  | 'expired_card'
+  | 'authentication'
+  | 'declined'
+  | 'returned';
+
 /** Respuesta del portal del cliente (lectura de sus facturas). */
 export interface PortalInvoiceDto {
   id: string;
@@ -432,8 +440,15 @@ export interface PortalInvoiceDto {
   lateFeeForNumber: string | null;
   /** Líneas de la factura (concepto e importe con IVA). */
   lines: { description: string; total: number }[];
-  /** Último cobro rechazado mientras siga pendiente (motivo legible). */
-  lastFailure: { at: string; reason: string | null } | null;
+  /**
+   * Último cobro rechazado mientras siga pendiente. `code` se traduce en el
+   * cliente; `reason` es el texto en claro (español) para lo que no lo tiene.
+   */
+  lastFailure: { at: string; reason: string | null; code: PaymentFailureCode | null } | null;
+  /** Es un abono (rectificativa en negativo) de esta factura. */
+  creditForNumber: string | null;
+  /** Retención de IRPF que se descuenta de lo que paga (0 si no tiene). */
+  withholdingAmount: number;
   /**
    * La factura está en un plan de pago: la cuota que toca pagar ahora (en la
    * factura más antigua del plan con algo pendiente; en las demás, null).
@@ -481,6 +496,15 @@ export interface PortalChargeResultDto {
   paymentId: string;
   status: PaymentStatusValue;
   failureReason: string | null;
+  /**
+   * El banco pide confirmar el pago (3-D Secure): se completa en el navegador
+   * con estos datos y después se llama a `POST /portal/me/payments/:id/sync`.
+   */
+  authentication: {
+    clientSecret: string;
+    publishableKey: string;
+    stripeAccount: string | null;
+  } | null;
 }
 
 export interface RedsysSettingsDto {

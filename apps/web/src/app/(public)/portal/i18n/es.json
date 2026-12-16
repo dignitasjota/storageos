@@ -168,7 +168,8 @@
         "changeMoveOutDate": "Cambiar fecha",
         "moveOutDateChanged": "Fecha de baja cambiada.",
         "upcomingPrice": "Tu cuota pasa a {price} € (IVA incl.) el {date}.",
-        "upcomingPriceLeave": "Si no estás de acuerdo, puedes darte de baja antes de esa fecha sin preaviso ni penalización."
+        "upcomingPriceLeave": "Si no estás de acuerdo, puedes darte de baja antes de esa fecha sin preaviso ni penalización.",
+        "noActive": "Ahora mismo no tienes ningún trastero contratado."
       },
       "unitChange": {
         "title": "Cambiar de trastero",
@@ -290,7 +291,20 @@
         "planInstallmentLate": "Plan de pago: la cuota de {amount} del {date} está vencida. Págala cuanto antes para que el plan siga en pie.",
         "payInstallment": "Pagar la cuota ({amount})",
         "payInstallmentCard": "Pagar la cuota con tarjeta",
-        "payInstallmentBizum": "Pagar la cuota con Bizum"
+        "payInstallmentBizum": "Pagar la cuota con Bizum",
+        "conceptCredit": "Abono de la factura {number}",
+        "statusCredit": "Abono",
+        "withholding": "Retención de IRPF (no la pagas aquí)",
+        "payWithOtherCard": "Pagar con otra tarjeta",
+        "payAllOtherCard": "Pagar todo con otra tarjeta ({amount})",
+        "refundedAmount": "devuelto {amount}",
+        "failure": {
+          "insufficient_funds": "fondos insuficientes",
+          "expired_card": "tarjeta caducada",
+          "authentication": "faltó confirmar el pago con tu banco",
+          "declined": "el banco rechazó el cobro",
+          "returned": "el cobro se devolvió"
+        }
       },
       "access": {
         "title": "Tu acceso",
@@ -610,7 +624,16 @@
         "planOption": "{name} ({price} € IVA incl.)",
         "protectedSuccess": "Protección contratada.",
         "cancelledSuccess": "Protección cancelada.",
-        "updateError": "No se pudo actualizar."
+        "updateError": "No se pudo actualizar.",
+        "confirmTitle": "Confirmar cambio de seguro",
+        "confirmAdd": "Vas a contratar «{name}» por {price} €/mes (IVA incl.). Se cobra desde hoy: si este mes ya está facturado, recibirás una factura por los días que quedan.",
+        "confirmRemove": "El seguro seguirá cubriendo hasta el {date} y después no se te cobrará más.",
+        "confirmRemoveNow": "El seguro se quitará ahora.",
+        "confirmKeep": "Vas a mantener «{name}» como estaba, sin coste adicional.",
+        "endsOn": "Dado de baja: cubre hasta el {date}.",
+        "keep": "Mantenerlo",
+        "cancel": "Cancelar",
+        "confirm": "Confirmar"
       },
       "nightAccess": {
         "scheduleTitle": "Horario de acceso",
@@ -635,7 +658,8 @@
         "acceptSuccess": "¡Genial! Mantienes tu trastero.",
         "declineSuccess": "Oferta rechazada.",
         "respondError": "No se pudo procesar la oferta.",
-        "perMonth": "{price}/mes"
+        "perMonth": "{price}/mes",
+        "vatIncluded": "IVA incluido."
       },
       "shop": {
         "title": "Tienda",
@@ -857,6 +881,16 @@
         "rejected": "No pudimos darte la cita del {date}: {reason}",
         "done": "Retiraste tus bienes el {date}.",
         "cancelled": "La cita del {date} se anuló."
+      },
+      "loadPartialError": "No se han podido cargar tus datos. Comprueba la conexión y vuelve a intentarlo.",
+      "reload": "Reintentar",
+      "pastContracts": {
+        "title": "Contratos anteriores",
+        "cancelled": "cancelado",
+        "depositPending": "Fianza de {amount}: pendiente de liquidar.",
+        "depositSettled": "Fianza de {amount}: devuelto {returned}.",
+        "download": "Descargar contrato firmado",
+        "error": "No se pudo descargar."
       }
     },
     "gocardless": {

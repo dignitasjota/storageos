@@ -37,6 +37,7 @@ import {
   type PortalChargeResultDto,
   type PortalAnnexDto,
   type PortalContractDto,
+  PortalPastContractDto,
   type PortalPendingSignatureDto,
   type PortalSignLinkDto,
   type PortalDownloadDto,
@@ -119,6 +120,7 @@ import { Public } from '../../common/decorators/public.decorator';
 import {
   ThrottleChat,
   ThrottleLogin,
+  ThrottlePayment,
   ThrottleRegister,
 } from '../../common/decorators/throttle-presets';
 import { respondThenRun } from '../../common/security/respond-then-run';
@@ -793,6 +795,16 @@ export class PortalController {
   ): Promise<PortalContractDto[]> {
     const { customerId, tenantId } = await this.requirePortalSession(auth);
     return this.contracts.listForCustomer(tenantId, customerId);
+  }
+
+  /** Contratos ya terminados, con su documento y la fianza. */
+  @Public()
+  @Get('me/contracts/past')
+  async myPastContracts(
+    @Headers('authorization') auth: string | undefined,
+  ): Promise<PortalPastContractDto[]> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    return this.contracts.listPastForCustomer(tenantId, customerId);
   }
 
   /** Contratos que esperan su firma (enlace enviado o reserva online sin firmar). */
@@ -1555,7 +1567,7 @@ export class PortalController {
   }
 
   @Public()
-  @ThrottleLogin()
+  @ThrottlePayment()
   @Post('me/invoices/:id/charge')
   @HttpCode(HttpStatus.OK)
   async chargeMyInvoice(
@@ -1577,6 +1589,19 @@ export class PortalController {
     return this.portal.chargeMyInvoice(tenantId, customerId, target, {
       ...(parsed.data.installment ? { installment: true } : {}),
     });
+  }
+
+  /** Tras confirmar con su banco un cobro que lo pedía: cómo ha quedado. */
+  @Public()
+  @ThrottlePayment()
+  @Post('me/payments/:id/sync')
+  @HttpCode(HttpStatus.OK)
+  async syncPayment(
+    @Headers('authorization') auth: string | undefined,
+    @Param('id', ParseUUIDPipe) paymentId: string,
+  ): Promise<{ status: string }> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    return this.portal.syncMyPayment(tenantId, customerId, paymentId);
   }
 
   /** Acepta las condiciones generales de un contrato antes de su primer pago. */

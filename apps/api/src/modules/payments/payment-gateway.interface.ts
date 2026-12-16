@@ -75,6 +75,8 @@ export interface ChargeResult {
    */
   status: 'succeeded' | 'processing' | 'failed' | 'requires_action' | 'unknown';
   failureReason?: string;
+  /** Con `requires_action`: el secreto para que el pagador lo confirme. */
+  clientSecret?: string;
 }
 
 /** Estado de un cobro consultado en la pasarela. */

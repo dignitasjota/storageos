@@ -11,6 +11,7 @@ import type { ContractsService } from '../../contracts/contracts.service';
 import type { PrismaAdminService } from '../../database/prisma-admin.service';
 import type { EmailService } from '../../email/email.service';
 import type { FilesService } from '../../files/files.service';
+import type { NotificationsService } from '../../notifications/notifications.service';
 import type { GoCardlessMandatesService } from '../../payments/gocardless/gocardless-mandates.service';
 import type { PaymentMethodsService } from '../../payments/payment-methods.service';
 import type { PaymentsService } from '../../payments/payments.service';
@@ -134,6 +135,7 @@ function buildService(opts: { portalSecret?: string | undefined } = {}) {
       isBlocked: jest.fn().mockResolvedValue(false),
       assertAllowed: jest.fn().mockResolvedValue(undefined),
     } as unknown as SecurityBlocksService,
+    {} as NotificationsService,
   );
   return { service, redis, admin, audit, emailSend, jwt };
 }

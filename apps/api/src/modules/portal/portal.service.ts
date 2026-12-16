@@ -47,6 +47,7 @@ import { PortalMagicLinkEmail, portalMagicLinkSubject } from '../email/templates
 import { PortalWelcomeEmail, portalWelcomeSubject } from '../email/templates/portal-welcome';
 import { FilesService } from '../files/files.service';
 import { GeneralTermsService } from '../landing/general-terms.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { GoCardlessMandatesService } from '../payments/gocardless/gocardless-mandates.service';
 import { PaymentMethodsService } from '../payments/payment-methods.service';
 import { PaymentsService } from '../payments/payments.service';
@@ -68,6 +69,7 @@ import type {
   PortalDownloadDto,
   PortalFacilityDto,
   PortalInvoiceDto,
+  PaymentFailureCode,
   PortalLoginPasswordInput,
   PortalLocaleValue,
   PortalMagicLinkDto,
@@ -178,6 +180,7 @@ export class PortalService {
     private readonly invoicePdf: InvoicePdfService,
     private readonly securityEvents: SecurityEventsService,
     private readonly blocks: SecurityBlocksService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** Formas de pago que ofrece el portal (la tarjeta por Stripe puede estar desactivada). */
@@ -1280,6 +1283,7 @@ export class PortalService {
       include: {
         contract: { select: { unit: { select: { code: true } } } },
         lateFeeForInvoice: { select: { invoiceNumber: true } },
+        rectifiesInvoice: { select: { invoiceNumber: true } },
         items: { select: { description: true, total: true }, orderBy: { position: 'asc' } },
       },
     });
@@ -1297,12 +1301,12 @@ export class PortalService {
       select: { invoiceId: true, failureReason: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
     });
-    const lastFailureOf = new Map<string, { at: string; reason: string | null }>();
+    const lastFailureOf = new Map<string, NonNullable<PortalInvoiceDto['lastFailure']>>();
     for (const f of failed) {
       if (f.invoiceId && !lastFailureOf.has(f.invoiceId)) {
         lastFailureOf.set(f.invoiceId, {
           at: f.createdAt.toISOString(),
-          reason: readableFailure(f.failureReason),
+          ...readableFailure(f.failureReason),
         });
       }
     }
@@ -1370,9 +1374,10 @@ export class PortalService {
         dueDate: r.dueDate ? r.dueDate.toISOString().slice(0, 10) : null,
         total,
         amountPaid: paid,
+        // Solo lo que se puede pagar: una anulada o reembolsada no debe nada.
         // `amountPaid` ya incluye la retención (pago no monetario): lo que queda
         // por pagar es el total menos todo lo aplicado, no menos solo lo cobrado.
-        amountPending: Math.max(0, Math.round((total - Number(r.amountPaid)) * 100) / 100),
+        amountPending: Math.round(pendingOf(r) * 100) / 100,
         status: r.status,
         // Si aún no tiene PDF, se genera al pedirlo.
         // El primer pago sin emitir tiene su detalle en PDF (sin número).
@@ -1403,6 +1408,8 @@ export class PortalService {
         periodEnd: r.periodEnd?.toISOString().slice(0, 10) ?? null,
         lateFeeForNumber: r.lateFeeForInvoice?.invoiceNumber ?? null,
         lines: r.items.map((i) => ({ description: i.description, total: Number(i.total) })),
+        creditForNumber: total < 0 ? (r.rectifiesInvoice?.invoiceNumber ?? null) : null,
+        withholdingAmount: Number(r.withholdingAmount),
         // Solo mientras quede algo por pagar y no haya otro cobro en marcha.
         lastFailure:
           pendingOf(r) > 0 && !inFlightIds.has(r.id) ? (lastFailureOf.get(r.id) ?? null) : null,
@@ -1515,6 +1522,7 @@ export class PortalService {
       currency: r.currency,
       status: r.status,
       methodType: r.methodType,
+      refundedAmount: Number(r.refundedAmount),
       paidAt: r.paidAt ? r.paidAt.toISOString() : null,
       invoiceNumber: r.invoice?.invoiceNumber ?? null,
       createdAt: r.createdAt.toISOString(),
@@ -1732,18 +1740,33 @@ export class PortalService {
     contractId: string,
     planId: string | null,
   ): Promise<PortalContractDto[]> {
-    const owns = await this.admin.contract.findFirst({
-      where: { id: contractId, customerId, tenantId, deletedAt: null },
-      select: { id: true },
+    await this.requireCustomer(tenantId, customerId);
+    const result = await this.contracts.setInsuranceByCustomer({
+      tenantId,
+      customerId,
+      contractId,
+      planId,
     });
-    if (!owns) {
-      throw new NotFoundException({
-        code: 'contract_not_found',
-        message: 'Contrato no encontrado',
-      });
+    const list = await this.contracts.listForCustomer(tenantId, customerId);
+    const contract = list.find((c) => c.id === contractId);
+    if (result.changed !== 'none' && contract) {
+      const until = result.endsOn?.toISOString().slice(0, 10).split('-').reverse().join('/');
+      const what = {
+        added: `ha contratado ${contract.insurancePlanName ?? 'el seguro'}`,
+        removed: until ? `ha quitado el seguro: cubre hasta el ${until}` : 'ha quitado el seguro',
+        kept: 'se queda con el seguro que había dado de baja',
+      }[result.changed];
+      await this.notifications
+        .create(tenantId, {
+          type: 'contract.insurance_changed',
+          title: `Seguro — ${contract.unitCode}`,
+          body: `El inquilino ${what}.`,
+          link: `/contracts/${contractId}`,
+          contractId,
+        })
+        .catch(() => undefined);
     }
-    await this.contracts.setInsurance({ tenantId, contractId, planId });
-    return this.contracts.listForCustomer(tenantId, customerId);
+    return list;
   }
 
   /** Accesorios a la venta (productos activos del tenant con stock disponible). */
@@ -2085,12 +2108,26 @@ export class PortalService {
       userId: null,
       invoiceId,
       input: cents ? { amount: cents / 100 } : {},
+      allowAuthentication: true,
       meta: {},
     });
     return {
       paymentId: payment.id,
       status: payment.status,
       failureReason: payment.failureReason,
+      authentication: payment.authentication ?? null,
+    };
+  }
+
+  /** Resultado de un cobro que el inquilino acaba de confirmar con su banco. */
+  async syncMyPayment(
+    tenantId: string,
+    customerId: string,
+    paymentId: string,
+  ): Promise<{ status: string }> {
+    await this.requireCustomer(tenantId, customerId);
+    return {
+      status: await this.payments.settleAuthentication({ tenantId, customerId, paymentId }),
     };
   }
 
@@ -2220,18 +2257,28 @@ function tenantUsable(t: { status: string; deletedAt: Date | null }): boolean {
 }
 
 /**
- * Motivo de un cobro rechazado en palabras del inquilino. Los códigos de las
- * pasarelas (Stripe, Redsys, GoCardless) no le dicen nada; los mensajes en
- * claro sí se muestran.
+ * Motivo de un cobro rechazado para el inquilino: una clave que el cliente
+ * traduce y el texto en claro. Los códigos de las pasarelas no le dicen nada.
  */
-function readableFailure(reason: string | null): string | null {
-  if (!reason) return null;
+function readableFailure(reason: string | null): {
+  reason: string | null;
+  code: PaymentFailureCode | null;
+} {
+  if (!reason) return { reason: null, code: null };
   const r = reason.toLowerCase();
-  if (r.includes('insufficient')) return 'Fondos insuficientes';
-  if (r.includes('expired')) return 'Tarjeta caducada';
-  if (r.includes('authentication') || r.includes('3ds')) return 'El banco pidió confirmar el pago';
-  if (r.includes('declined') || r.includes('denegad')) return 'El banco rechazó el cobro';
-  if (r.includes('disputed') || r.includes('charged_back')) return 'El cobro se devolvió';
-  if (/^[a-z_]+$/.test(r)) return null;
-  return reason.length > 140 ? `${reason.slice(0, 140)}…` : reason;
+  const known = (code: PaymentFailureCode, text: string) => ({ code, reason: text });
+  if (r.includes('insufficient')) return known('insufficient_funds', 'Fondos insuficientes');
+  if (r.includes('expired')) return known('expired_card', 'Tarjeta caducada');
+  if (r.includes('authentication') || r.includes('3ds')) {
+    return known('authentication', 'El banco pidió confirmar el pago');
+  }
+  if (r.includes('declined') || r.includes('denegad')) {
+    return known('declined', 'El banco rechazó el cobro');
+  }
+  if (r.includes('disputed') || r.includes('charged_back')) {
+    return known('returned', 'El cobro se devolvió');
+  }
+  // Códigos internos o de la pasarela: no se enseñan.
+  if (/^[a-z_]+$/.test(r) || r.startsWith('redsys ')) return { reason: null, code: null };
+  return { reason: reason.length > 140 ? `${reason.slice(0, 140)}…` : reason, code: null };
 }

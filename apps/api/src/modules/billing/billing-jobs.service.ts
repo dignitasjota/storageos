@@ -280,7 +280,11 @@ export class BillingJobsService {
               },
               // Línea de seguro/protección si el contrato tiene un plan asignado
               // (prepago = prima × N meses, sin descuento de prepago).
-              ...(c.insurancePlanId && c.insurancePrice && Number(c.insurancePrice) > 0
+              ...(c.insurancePlanId &&
+              c.insurancePrice &&
+              Number(c.insurancePrice) > 0 &&
+              // Seguro dado de baja por el inquilino: no se factura más allá.
+              (!c.insuranceEndsOn || c.insuranceEndsOn >= cStart)
                 ? [
                     {
                       description: `Protección de contenido${

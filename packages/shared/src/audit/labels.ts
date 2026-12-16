@@ -40,6 +40,7 @@ const EXACT: Record<string, string> = {
   'contract.renewal_offer_sent': 'Contrato · oferta de renovación enviada',
   'contract.rent_increase_exemption_changed': 'Contrato · «no subir hasta» cambiado',
   'contract.anniversary_pct_changed': 'Contrato · porcentaje de la actualización anual cambiado',
+  'contract.insurance_changed_by_customer': 'Contrato · seguro cambiado por el inquilino',
   'contract.price_scheduled': 'Contrato · cambio de cuota programado',
   'contract.scheduled_price_cancelled': 'Contrato · cambio de cuota anulado',
   'contract.anniversary_settings_changed': 'Actualización anual de la renta · ajustes cambiados',

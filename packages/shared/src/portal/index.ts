@@ -66,6 +66,12 @@ export interface PortalContractDto {
   insurancePriceWithVat: number | null;
   /** true si hay PDF del contrato firmado disponible para descargar. */
   hasSignedPdf: boolean;
+  /** La fianza se ha cobrado de verdad (`depositStatus: held` solo dice que la lleva). */
+  depositCollected: boolean;
+  /** El seguro está dado de baja y cubre hasta este día (YYYY-MM-DD), incluido. */
+  insuranceEndsOn: string | null;
+  /** Si quita ahora el seguro, seguirá cubierto hasta este día. */
+  insuranceRemovalDate: string | null;
   /** true si el trastero tiene el candado puesto por impago (expediente overlock). */
   overlocked: boolean;
   /** Reserva anticipada en un local por abrir (null si no lo es). */
@@ -81,6 +87,23 @@ export interface PortalContractDto {
   } | null;
 }
 
+/** Contrato ya terminado o cancelado, en solo lectura. */
+export interface PortalPastContractDto {
+  id: string;
+  contractNumber: string;
+  unitCode: string;
+  facilityName: string;
+  status: ContractStatusValue;
+  startDate: string;
+  endDate: string | null;
+  depositAmount: number;
+  depositStatus: ContractDepositStatusValue;
+  depositCollected: boolean;
+  /** Lo que se devolvió de la fianza (null si no se ha liquidado). */
+  depositReturnedAmount: number | null;
+  hasSignedPdf: boolean;
+}
+
 /** Un pago del inquilino, visto en su portal (historial de cobros). */
 export interface PortalPaymentDto {
   id: string;
@@ -88,6 +111,8 @@ export interface PortalPaymentDto {
   currency: string;
   status: string;
   methodType: string;
+  /** Lo devuelto de este cobro (0 si nada). */
+  refundedAmount: number;
   /** Cuándo se cobró (ISO); null si aún no liquidado. */
   paidAt: string | null;
   /** Nº de factura asociada (si la hay). */

@@ -16,6 +16,8 @@ import {
   moveOutDateFromNotice,
   noticeDateIssue,
   rentTax,
+  latestMoveOutDate,
+  proratedMonthly,
   resolvePlanFeatures,
   UNIT_STATUS_TEXT,
 } from '@storageos/shared';
@@ -49,11 +51,13 @@ import { PromotionsService } from '../promotions/promotions.service';
 import { composeContractTerms, termsHash } from './contract-terms';
 import {
   closeInsurancePeriods,
+  reopenInsurancePeriod,
   INSURANCE_PLAN_SNAPSHOT_SELECT,
   type InsurancePlanSnapshot,
   insuranceSnapshot,
   switchInsurancePeriod,
 } from './insurance-periods';
+import { billedUntil, insuranceRemovalDate } from './portal-insurance';
 import {
   creditForLine,
   prepaidPeriodMonths,
@@ -61,6 +65,7 @@ import {
   unusedPrepaidMonths,
 } from './prepay-credit';
 import { PricingService } from './pricing.service';
+import { restoreSkippedRentIncreases } from './restore-rent-increases';
 
 import type { RequestMeta } from '../auth/auth.service';
 import type {
@@ -90,6 +95,7 @@ import type {
   CreateContractInput,
   InvoiceTaxCategory,
   PortalContractDto,
+  PortalPastContractDto,
   SettleDepositInput,
   SignedDownloadDto,
   UpdateContractInput,
@@ -2052,6 +2058,8 @@ export class ContractsService {
       moveOutEndOfMonth: boolean | null;
     },
     requestedYmd: string,
+    /** Fecha de la baja ya pedida: alargarla no vuelve a exigir preaviso. */
+    currentEnd: Date | null = null,
   ): Promise<Date> {
     const today = await this.todayAtUnit(tenantId, contract.unitId);
     const endOfMonth = contract.moveOutEndOfMonth === true;
@@ -2072,12 +2080,28 @@ export class ContractsService {
       const wanted = effectiveMoveOutDate(requestedYmd, endOfMonth);
       return new Date(`${wanted < lastDay ? wanted : lastDay}T00:00:00Z`);
     }
+    const latest = latestMoveOutDate({
+      today: todayYmd,
+      noticeDays: contract.cancellationNoticeDays,
+      endOfMonth,
+    });
+    if (effectiveMoveOutDate(requestedYmd, endOfMonth) > latest) {
+      throw new BadRequestException({
+        code: 'move_out_too_far',
+        message: `La baja se puede pedir como mucho hasta el ${latest.split('-').reverse().join('/')}`,
+        details: { maxEndDate: latest },
+      });
+    }
     const minDate = earliestMoveOutDate({
       today: todayYmd,
       noticeDays: contract.cancellationNoticeDays,
       endOfMonth: false,
     });
-    if (requestedYmd.slice(0, 10) < minDate) {
+    const extends_ =
+      !!currentEnd &&
+      requestedYmd.slice(0, 10) >= currentEnd.toISOString().slice(0, 10) &&
+      requestedYmd.slice(0, 10) >= todayYmd;
+    if (!extends_ && requestedYmd.slice(0, 10) < minDate) {
       throw new BadRequestException({
         code: 'notice_period_not_met',
         message: `La baja requiere un preaviso de ${contract.cancellationNoticeDays} días`,
@@ -2147,11 +2171,17 @@ export class ContractsService {
       moveOutEndOfMonth: boolean | null;
       withdrawalDeadline: Date | null;
       withdrawnAt: Date | null;
+      insuranceEndsOn: Date | null;
     },
-    overlocked = false,
-    /** Próximo cambio de cuota ya decidido (programado o de una tanda). */
-    upcoming: { price: number; date: Date } | null = null,
+    extra: {
+      overlocked: boolean;
+      /** Próximo cambio de cuota ya decidido (programado o de una tanda). */
+      upcoming: { price: number; date: Date } | null;
+      depositCollected: boolean;
+      insuranceRemovalDate: Date | null;
+    },
   ): PortalContractDto {
+    const { overlocked, upcoming } = extra;
     const base = Number(row.priceMonthly);
     const discount = Number(row.discountAmount);
     const effectivePrice = this.pricing.computeEffectivePrice({ base, discount });
@@ -2185,6 +2215,9 @@ export class ContractsService {
           ? round2(insurance * (1 + Number(row.insurancePlan?.taxRate ?? 21) / 100))
           : null,
       hasSignedPdf: !!row.signedPdfUrl,
+      depositCollected: extra.depositCollected,
+      insuranceEndsOn: row.insuranceEndsOn?.toISOString().slice(0, 10) ?? null,
+      insuranceRemovalDate: extra.insuranceRemovalDate?.toISOString().slice(0, 10) ?? null,
       overlocked,
       preOpening: preOpeningDto(row),
       upcomingPrice: upcoming
@@ -2211,14 +2244,11 @@ export class ContractsService {
             select: {
               code: true,
               facilityId: true,
-              facility: { select: { name: true } },
+              facility: { select: { name: true, timezone: true } },
               unitType: { select: { propertyKind: true } },
             },
           },
           insurancePlan: { select: { name: true, taxRate: true } },
-          owner: { select: { legalName: true } },
-          invoices: DEPOSIT_RECEIPT_SELECT,
-          couponRedemptions: COUPON_SELECT,
         },
       });
       // Trasteros con candado por impago (expediente overlock no cerrado).
@@ -2235,15 +2265,227 @@ export class ContractsService {
       const changes = await pendingPriceChanges(tx, tenantId, {
         contractIds: rows.map((r) => r.id),
       });
-      return rows.map((r) => {
+      const billed = await billedUntil(tx, tenantId, rows);
+      const result: PortalContractDto[] = [];
+      for (const r of rows) {
         const next = nextPriceChange(Number(r.priceMonthly), changes.get(r.id) ?? []);
-        return this.toPortalDto(
+        const removal = insuranceRemovalDate(
           r,
-          overlockedSet.has(r.id),
-          next ? { price: next.price, date: next.date } : null,
+          billed.get(r.id) ?? null,
+          todayInTimezone(r.unit.facility.timezone),
         );
-      });
+        result.push(
+          this.toPortalDto(r, {
+            overlocked: overlockedSet.has(r.id),
+            upcoming: next ? { price: next.price, date: next.date } : null,
+            depositCollected: Number(r.depositAmount) > 0 && (await depositWasCollected(tx, r.id)),
+            insuranceRemovalDate: r.insurancePlanId ? removal : null,
+          }),
+        );
+      }
+      return result;
     }, tenantId);
+  }
+
+  private async portalContract(
+    tenantId: string,
+    customerId: string,
+    contractId: string,
+  ): Promise<PortalContractDto> {
+    const found = (await this.listForCustomer(tenantId, customerId)).find(
+      (c) => c.id === contractId,
+    );
+    if (!found) {
+      throw new NotFoundException({
+        code: 'contract_not_found',
+        message: 'Contrato no encontrado',
+      });
+    }
+    return found;
+  }
+
+  /** Contratos ya terminados o cancelados del inquilino (solo los que firmó). */
+  async listPastForCustomer(
+    tenantId: string,
+    customerId: string,
+  ): Promise<PortalPastContractDto[]> {
+    return this.prisma.withTenant(async (tx) => {
+      const rows = await tx.contract.findMany({
+        where: {
+          tenantId,
+          customerId,
+          deletedAt: null,
+          status: { in: ['ended', 'cancelled'] },
+          signedAt: { not: null },
+        },
+        orderBy: { startDate: 'desc' },
+        take: 50,
+        include: { unit: { select: { code: true, facility: { select: { name: true } } } } },
+      });
+      const result: PortalPastContractDto[] = [];
+      for (const r of rows) {
+        result.push({
+          id: r.id,
+          contractNumber: r.contractNumber,
+          unitCode: r.unit.code,
+          facilityName: r.unit.facility.name,
+          status: r.status as ContractStatusValue,
+          startDate: r.startDate.toISOString().slice(0, 10),
+          endDate: r.endDate?.toISOString().slice(0, 10) ?? null,
+          depositAmount: Number(r.depositAmount),
+          depositStatus: r.depositStatus as PortalPastContractDto['depositStatus'],
+          depositCollected: Number(r.depositAmount) > 0 && (await depositWasCollected(tx, r.id)),
+          depositReturnedAmount:
+            r.depositReturnedAmount != null ? Number(r.depositReturnedAmount) : null,
+          hasSignedPdf: !!r.signedPdfUrl,
+        });
+      }
+      return result;
+    }, tenantId);
+  }
+
+  /**
+   * El inquilino pone, cambia o quita su seguro. Se cobra desde el día en que
+   * lo pone (si ese periodo ya está facturado, con un cargo por los días que
+   * quedan) y al quitarlo sigue cubierto hasta el final de lo facturado o del
+   * mes.
+   */
+  async setInsuranceByCustomer(args: {
+    tenantId: string;
+    customerId: string;
+    contractId: string;
+    planId: string | null;
+  }): Promise<{ changed: 'added' | 'removed' | 'kept' | 'none'; endsOn: Date | null }> {
+    const { tenantId, contractId, planId } = args;
+    const contract = await this.admin.contract.findFirst({
+      where: { id: contractId, customerId: args.customerId, tenantId, deletedAt: null },
+    });
+    if (!contract) {
+      throw new NotFoundException({
+        code: 'contract_not_found',
+        message: 'Contrato no encontrado',
+      });
+    }
+    if (contract.status !== 'active' && contract.status !== 'ending') {
+      throw new BadRequestException({
+        code: 'contract_closed',
+        message: 'El contrato ya ha terminado: no se puede cambiar el seguro',
+      });
+    }
+    const today = await this.todayAtUnit(tenantId, contract.unitId);
+    const billed = (await billedUntil(this.admin, tenantId, [contract])).get(contractId) ?? null;
+    if (!planId) {
+      if (!contract.insurancePlanId || contract.insuranceEndsOn) {
+        return { changed: 'none', endsOn: contract.insuranceEndsOn };
+      }
+      const endsOn = insuranceRemovalDate(contract, billed, today);
+      if (!endsOn) {
+        await this.setInsurance({ tenantId, contractId, planId: null });
+        return { changed: 'removed', endsOn: null };
+      }
+      await this.prisma.withTenant(async (tx) => {
+        await closeInsurancePeriods(tx, contractId, endsOn);
+        await tx.contract.update({ where: { id: contractId }, data: { insuranceEndsOn: endsOn } });
+      }, tenantId);
+      await this.recordCustomerInsurance(tenantId, contractId, {
+        planId: null,
+        endsOn: endsOn.toISOString().slice(0, 10),
+      });
+      return { changed: 'removed', endsOn };
+    }
+    if (planId === contract.insurancePlanId) {
+      if (!contract.insuranceEndsOn) return { changed: 'none', endsOn: null };
+      // Se arrepiente antes de que acabe: sigue como estaba, sin cargo.
+      await this.prisma.withTenant(async (tx) => {
+        await reopenInsurancePeriod(tx, contractId, contract.insuranceEndsOn!);
+        await tx.contract.update({ where: { id: contractId }, data: { insuranceEndsOn: null } });
+      }, tenantId);
+      await this.recordCustomerInsurance(tenantId, contractId, { planId });
+      return { changed: 'kept', endsOn: null };
+    }
+    const previous = contract.insurancePlanId ? Number(contract.insurancePrice ?? 0) : 0;
+    const updated = await this.setInsurance({ tenantId, contractId, planId });
+    await this.recordCustomerInsurance(tenantId, contractId, { planId });
+    const difference = (updated.insurancePrice ?? 0) - previous;
+    const from = contract.startDate > today ? contract.startDate : today;
+    const to = billed && contract.endDate && contract.endDate < billed ? contract.endDate : billed;
+    if (difference > 0 && to && from <= to && !isPendingPreOpening(contract)) {
+      await this.chargeInsuranceDays(tenantId, contract, planId, difference, from, to);
+    }
+    return { changed: 'added', endsOn: null };
+  }
+
+  private async chargeInsuranceDays(
+    tenantId: string,
+    contract: { id: string; customerId: string },
+    planId: string,
+    monthlyDifference: number,
+    from: Date,
+    to: Date,
+  ): Promise<void> {
+    const fromYmd = from.toISOString().slice(0, 10);
+    const toYmd = to.toISOString().slice(0, 10);
+    const amount = proratedMonthly(monthlyDifference, fromYmd, toYmd);
+    if (amount <= 0) return;
+    const dmy = (ymd: string) => ymd.split('-').reverse().join('/');
+    try {
+      const plan = await this.admin.insurancePlan.findFirst({
+        where: { id: planId, tenantId },
+        select: { name: true, taxRate: true },
+      });
+      const draft = await this.invoices.create({
+        tenantId,
+        userId: null,
+        meta: {},
+        input: {
+          invoiceType: 'F1',
+          customerId: contract.customerId,
+          contractId: contract.id,
+          items: [
+            {
+              // Sin periodo en la factura: si no, la cuota de ese mes no saldría.
+              description: `Protección de contenido${plan ? ` — ${plan.name}` : ''} (del ${dmy(fromYmd)} al ${dmy(toYmd)})`,
+              quantity: 1,
+              unitPrice: amount,
+              taxRate: Number(plan?.taxRate ?? 21),
+              relatedContractId: contract.id,
+            },
+          ],
+          verifactuMode: 'verifactu',
+        },
+      });
+      await this.invoices.issue({ tenantId, userId: null, invoiceId: draft.id, meta: {} });
+    } catch (err) {
+      this.logger.warn(
+        `[seguro] contrato ${contract.id}: no se pudo emitir el cargo de los días: ${String(err)}`,
+      );
+      await this.admin.notification
+        .create({
+          data: {
+            tenantId,
+            type: 'contract.insurance_charge_failed',
+            title: 'No se pudo cobrar un seguro contratado desde el área de clientes',
+            body: `Faltan por facturar ${amount.toFixed(2).replace('.', ',')} € (sin IVA), del ${dmy(fromYmd)} al ${dmy(toYmd)}.`,
+            link: `/contracts/${contract.id}`,
+          },
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  private async recordCustomerInsurance(
+    tenantId: string,
+    contractId: string,
+    changes: { planId: string | null; endsOn?: string },
+  ): Promise<void> {
+    await this.audit.write({
+      tenantId,
+      userId: null,
+      action: 'contract.insurance_changed_by_customer',
+      entityType: 'Contract',
+      entityId: contractId,
+      changes,
+    });
   }
 
   /**
@@ -2365,7 +2607,7 @@ export class ContractsService {
     };
     this.eventBus.emit(DOMAIN_EVENTS.contract_move_out_requested, payload);
 
-    return this.toPortalDto(updated);
+    return this.portalContract(args.tenantId, args.customerId, args.contractId);
   }
 
   /**
@@ -2402,8 +2644,13 @@ export class ContractsService {
         message: 'Solo puedes cambiar la fecha de una baja que esté en curso',
       });
     }
-    const requested = await this.customerMoveOutDate(args.tenantId, existing, args.endDate);
-    const updated = await this.prisma.withTenant(async (tx) => {
+    const requested = await this.customerMoveOutDate(
+      args.tenantId,
+      existing,
+      args.endDate,
+      existing.endDate,
+    );
+    await this.prisma.withTenant(async (tx) => {
       const row = await tx.contract.update({
         where: { id: args.contractId },
         data: { endDate: requested },
@@ -2438,7 +2685,7 @@ export class ContractsService {
       });
       return row;
     }, args.tenantId);
-    return this.toPortalDto(updated);
+    return this.portalContract(args.tenantId, args.customerId, args.contractId);
   }
 
   /**
@@ -2517,6 +2764,8 @@ export class ContractsService {
           createdByUserId: null,
         },
       });
+      // Una subida ya anunciada que se saltó por la baja vuelve a aplicarse.
+      await restoreSkippedRentIncreases(tx, args.contractId, Number(row.priceMonthly));
       return row;
     }, args.tenantId);
 
@@ -2534,7 +2783,7 @@ export class ContractsService {
     };
     this.eventBus.emit(DOMAIN_EVENTS.contract_move_out_cancelled, cancelled);
 
-    return this.toPortalDto(updated);
+    return this.portalContract(args.tenantId, args.customerId, args.contractId);
   }
 
   async end(args: {
@@ -2699,6 +2948,11 @@ export class ContractsService {
         take: 500,
       }),
     ]);
+    // Seguros que el inquilino dio de baja y ya han dejado de cubrir.
+    await this.admin.contract.updateMany({
+      where: { insuranceEndsOn: { lt: today } },
+      data: { insurancePlanId: null, insurancePrice: null, insuranceEndsOn: null },
+    });
     let appliedPrices = 0;
     for (const c of prices) {
       try {
@@ -4634,6 +4888,10 @@ export class ContractsService {
     const today = draft ? null : await this.todayAtUnit(args.tenantId, existing.unitId);
     const effectiveOn = !today || today < existing.startDate ? existing.startDate : today;
     const updated = await this.prisma.withTenant(async (tx) => {
+      // Con una baja del seguro pendiente, el periodo vuelve a estar abierto.
+      if (existing.insuranceEndsOn) {
+        await reopenInsurancePeriod(tx, args.contractId, existing.insuranceEndsOn);
+      }
       await switchInsurancePeriod(tx, {
         tenantId: args.tenantId,
         contractId: args.contractId,
@@ -4643,7 +4901,7 @@ export class ContractsService {
       });
       return tx.contract.update({
         where: { id: args.contractId },
-        data: { insurancePlanId, insurancePrice },
+        data: { insurancePlanId, insurancePrice, insuranceEndsOn: null },
         include: {
           customer: {
             select: { firstName: true, lastName: true, companyName: true, customerType: true },

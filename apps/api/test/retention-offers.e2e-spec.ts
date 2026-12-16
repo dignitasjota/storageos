@@ -86,7 +86,7 @@ describe('Retención de bajas (e2e)', () => {
     const list = await request(app.getHttpServer()).get('/portal/me/retention-offers').set(pAuth);
     expect(list.status).toBe(200);
     expect(list.body).toHaveLength(1);
-    expect(list.body[0].discountedPriceMonthly).toBe(40); // 50 - 20%
+    expect(list.body[0].discountedPriceMonthly).toBe(48.4); // (50 - 20%) con IVA
 
     // La acepta → baja revertida + descuento aplicado.
     const accept = await request(app.getHttpServer())

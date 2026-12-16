@@ -18,6 +18,8 @@ export interface NextChargeContract {
   endDate?: Date | null;
   freeMonthsRemaining: number;
   prepayDiscountPct: unknown;
+  /** Seguro dado de baja: último día cubierto (los periodos siguientes, sin él). */
+  insuranceEndsOn?: Date | null;
   /**
    * Fin del último periodo ya facturado. Cuenta cualquier factura del contrato
    * con periodo, también un borrador o una anulada: la facturación mensual no
@@ -69,6 +71,8 @@ export function nextContractCharge(
   today: Date,
 ): NextCharge | null {
   const thisMonth = startOfMonth(today);
+  const insuranceFor = (periodStart: Date) =>
+    c.insuranceEndsOn && c.insuranceEndsOn < periodStart ? 0 : amounts.insurance;
   const issueDate = (periodStart: Date) => {
     const month = startOfMonth(periodStart);
     return month <= thisMonth ? today : month;
@@ -89,7 +93,7 @@ export function nextContractCharge(
     const pct = Number(c.prepayDiscountPct ?? 0) / 100;
     return {
       date: issueDate(periodStart),
-      amount: (amounts.rent * (1 - pct) + amounts.insurance) * n * factor,
+      amount: (amounts.rent * (1 - pct) + insuranceFor(periodStart)) * n * factor,
       periodStart,
       periodEnd,
     };
@@ -109,7 +113,7 @@ export function nextContractCharge(
       const rent = c.freeMonthsRemaining > 0 ? 0 : amounts.rent;
       return {
         date: issueDate(periodStart),
-        amount: (rent + amounts.insurance) * share,
+        amount: (rent + insuranceFor(periodStart)) * share,
         periodStart,
         periodEnd,
       };

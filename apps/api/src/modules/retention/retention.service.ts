@@ -1,17 +1,19 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { Prisma, type RetentionOffer } from '@storageos/database';
+import { rentTax } from '@storageos/shared';
 
 import { assertFacilityAllowed } from '../../common/facility-scope';
 import { endDateAfterCancellingMoveOut } from '../../common/move-out';
 import { AuditService } from '../auth/audit.service';
 import { DOMAIN_EVENTS } from '../automations/domain-events';
 import { CommunicationsService } from '../communications/communications.service';
+import { restoreSkippedRentIncreases } from '../contracts/restore-rent-increases';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 
 import type { RequestMeta } from '../auth/auth.service';
 import type { MoveOutCancelledPayload } from '../automations/domain-events';
-import type { RetentionOffer } from '@storageos/database';
 import type {
   CreateRetentionOfferInput,
   PortalRetentionOfferDto,
@@ -44,6 +46,18 @@ function addMonths(date: Date, months: number): Date {
   d.setMonth(d.getMonth() + months);
   if (d.getDate() < day) d.setDate(0); // p. ej. 31 ene + 1 mes → 28/29 feb
   return d;
+}
+
+/** El descuento guardado antes de la oferta, si sigue vigente. */
+function previousDiscount(
+  saved: unknown,
+  now: Date,
+): { amount: number; reason: string | null; expiresAt: Date | null } | null {
+  const s = saved as { amount?: number; reason?: string | null; expiresAt?: string | null } | null;
+  if (!s?.amount) return null;
+  const expiresAt = s.expiresAt ? new Date(s.expiresAt) : null;
+  if (expiresAt && expiresAt <= now) return null;
+  return { amount: s.amount, reason: s.reason ?? null, expiresAt };
 }
 
 @Injectable()
@@ -87,6 +101,14 @@ export class RetentionService {
         throw new BadRequestException({
           code: 'contract_not_ending',
           message: 'Solo puedes ofrecer retención sobre una baja en curso',
+        });
+      }
+      const price = Number(contract.priceMonthly);
+      const offered = discountAmountFor(input.discountType, input.discountValue, price);
+      if (offered <= Number(contract.discountAmount)) {
+        throw new BadRequestException({
+          code: 'offer_not_better',
+          message: `Ya tiene un descuento de ${Number(contract.discountAmount)} €: la oferta debe ser mayor`,
         });
       }
       const validUntil = new Date(Date.now() + (input.validDays ?? 7) * 86_400_000);
@@ -167,15 +189,22 @@ export class RetentionService {
     return rows.map((r) => this.toDto(r));
   }
 
-  /** Ofertas pendientes y vigentes del inquilino (portal). */
+  /** Ofertas pendientes y vigentes del inquilino (portal), con IVA. */
   async listForCustomer(tenantId: string, customerId: string): Promise<PortalRetentionOfferDto[]> {
     const rows = await this.prisma.withTenant(
       (tx) =>
         tx.retentionOffer.findMany({
-          where: { customerId, status: 'pending' },
+          // Solo mientras la baja siga en curso.
+          where: { customerId, status: 'pending', contract: { status: 'ending', deletedAt: null } },
           orderBy: { createdAt: 'desc' },
           include: {
-            contract: { select: { priceMonthly: true, unit: { select: { code: true } } } },
+            contract: {
+              select: {
+                priceMonthly: true,
+                discountAmount: true,
+                unit: { select: { code: true, unitType: { select: { propertyKind: true } } } },
+              },
+            },
           },
         }),
       tenantId,
@@ -185,12 +214,18 @@ export class RetentionService {
       .filter((r) => !r.validUntil || r.validUntil.getTime() >= now)
       .map((r) => {
         const price = Number(r.contract.priceMonthly);
-        const disc = discountAmountFor(r.discountType, Number(r.discountValue), price);
+        const current = Number(r.contract.discountAmount);
+        const disc = Math.max(
+          current,
+          discountAmountFor(r.discountType, Number(r.discountValue), price),
+        );
+        const vat = rentTax(r.contract.unit.unitType?.propertyKind).taxRate;
+        const withVat = (n: number) => Math.round(n * (100 + vat)) / 100;
         return {
           ...this.toDto(r),
           unitCode: r.contract.unit.code,
-          currentPriceMonthly: price,
-          discountedPriceMonthly: Math.round((price - disc) * 100) / 100,
+          currentPriceMonthly: withVat(price - current),
+          discountedPriceMonthly: withVat(price - disc),
         };
       });
   }
@@ -210,6 +245,9 @@ export class RetentionService {
               id: true,
               status: true,
               priceMonthly: true,
+              discountAmount: true,
+              discountReason: true,
+              discountExpiresAt: true,
               contractNumber: true,
               endDateBeforeEnding: true,
               customer: {
@@ -225,10 +263,22 @@ export class RetentionService {
       if (offer.validUntil && offer.validUntil.getTime() < Date.now()) {
         throw new BadRequestException({ code: 'offer_expired', message: 'La oferta ha caducado' });
       }
-      const disc = discountAmountFor(
-        offer.discountType,
-        Number(offer.discountValue),
-        Number(offer.contract.priceMonthly),
+      // Con la baja ya hecha no hay nada que retener.
+      if (offer.contract.status !== 'ending') {
+        throw new BadRequestException({
+          code: 'offer_not_applicable',
+          message: 'Esta oferta ya no se puede aceptar',
+        });
+      }
+      const previous = Number(offer.contract.discountAmount);
+      // La oferta nunca le deja con menos descuento del que ya tenía.
+      const disc = Math.max(
+        previous,
+        discountAmountFor(
+          offer.discountType,
+          Number(offer.discountValue),
+          Number(offer.contract.priceMonthly),
+        ),
       );
       // Revierte la baja (si seguía en curso) y aplica el descuento recurrente
       // durante `months` meses: `discountExpiresAt` marca cuándo revertirlo (lo
@@ -237,20 +287,27 @@ export class RetentionService {
       await tx.contract.update({
         where: { id: offer.contractId },
         data: {
-          ...(offer.contract.status === 'ending'
-            ? {
-                status: 'active',
-                endDate: endDateAfterCancellingMoveOut(offer.contract.endDateBeforeEnding),
-                endDateBeforeEnding: null,
-                endingRequestedAt: null,
-                noticeReceivedOn: null,
-              }
-            : {}),
+          status: 'active',
+          endDate: endDateAfterCancellingMoveOut(offer.contract.endDateBeforeEnding),
+          endDateBeforeEnding: null,
+          endingRequestedAt: null,
+          noticeReceivedOn: null,
           discountAmount: disc,
           discountReason: `Retención: oferta ${offer.id}`,
           discountExpiresAt: addMonths(new Date(), Math.max(1, offer.months)),
+          // Al caducar la oferta vuelve el descuento que tenía.
+          ...(previous > 0
+            ? {
+                discountBeforeRetention: {
+                  amount: previous,
+                  reason: offer.contract.discountReason,
+                  expiresAt: offer.contract.discountExpiresAt?.toISOString() ?? null,
+                },
+              }
+            : {}),
         },
       });
+      await restoreSkippedRentIncreases(tx, offer.contractId, Number(offer.contract.priceMonthly));
       await tx.contractEvent.create({
         data: {
           tenantId: args.tenantId,
@@ -264,7 +321,6 @@ export class RetentionService {
         where: { id: offer.id },
         data: { status: 'accepted', respondedAt: new Date() },
       });
-      if (offer.contract.status !== 'ending') return null;
       const c = offer.contract.customer;
       return {
         tenantId: args.tenantId,
@@ -278,9 +334,7 @@ export class RetentionService {
       } satisfies MoveOutCancelledPayload;
     }, args.tenantId);
     // La baja quedó anulada: el equipo tiene que saberlo (deja de preparar el check-out).
-    if (cancelledMoveOut) {
-      this.eventBus.emit(DOMAIN_EVENTS.contract_move_out_cancelled, cancelledMoveOut);
-    }
+    this.eventBus.emit(DOMAIN_EVENTS.contract_move_out_cancelled, cancelledMoveOut);
     return { accepted: true };
   }
 
@@ -299,7 +353,13 @@ export class RetentionService {
         discountExpiresAt: { not: null, lte: now },
         discountAmount: { gt: 0 },
       },
-      select: { id: true, tenantId: true, discountAmount: true, promotionId: true },
+      select: {
+        id: true,
+        tenantId: true,
+        discountAmount: true,
+        promotionId: true,
+        discountBeforeRetention: true,
+      },
     });
     let reverted = 0;
     for (const c of due) {
@@ -315,9 +375,15 @@ export class RetentionService {
           select: { id: true, discountAmount: true },
         });
         if (!fresh) return;
+        const before = previousDiscount(c.discountBeforeRetention, now);
         await tx.contract.update({
           where: { id: c.id },
-          data: { discountAmount: 0, discountReason: null, discountExpiresAt: null },
+          data: {
+            discountAmount: before?.amount ?? 0,
+            discountReason: before?.reason ?? null,
+            discountExpiresAt: before?.expiresAt ?? null,
+            discountBeforeRetention: Prisma.DbNull,
+          },
         });
         await tx.contractEvent.create({
           data: {

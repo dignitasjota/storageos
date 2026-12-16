@@ -116,6 +116,9 @@ export class StripeGateway extends PaymentGateway {
       return {
         gatewayPaymentId: intent.id,
         status: this.mapIntentStatus(intent.status),
+        ...(intent.status === 'requires_action' && intent.client_secret
+          ? { clientSecret: intent.client_secret }
+          : {}),
         ...(intent.last_payment_error?.message
           ? { failureReason: intent.last_payment_error.message }
           : {}),

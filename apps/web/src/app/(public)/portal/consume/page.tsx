@@ -19,6 +19,7 @@ import {
   type SetupIntentResponseDto,
   PORTAL_INCIDENT_CATEGORIES,
   earliestMoveOutDate,
+  latestMoveOutDate,
   monthEndOf,
   monthEndsFrom,
 } from '@storageos/shared';
@@ -76,6 +77,7 @@ import { NightAccessCard } from './night-access-card';
 import { NoticesCard } from './notices-card';
 import { OffersCard } from './offers-card';
 import { OverviewCard } from './overview-card';
+import { PastContractsCard } from './past-contracts-card';
 import { PendingSignatureCard } from './pending-signature-card';
 import { PreOpeningNotice } from './pre-opening-notice';
 import { PreferencesCard } from './preferences-card';
@@ -106,7 +108,9 @@ import { Input } from '@/components/ui/input';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { ApiError, apiFetch } from '@/lib/auth/api';
+import { openLater } from '@/lib/open-url';
 import { startGoCardlessMandatePortal } from '@/lib/payments/gocardless';
+import { confirmCardPayment } from '@/lib/payments/stripe-confirm';
 import { clearOfflineAccess, saveOfflineAccess } from '@/lib/portal/offline-access';
 import { PORTAL_UNAUTHORIZED_EVENT } from '@/lib/portal/portal-fetch';
 import { iconVersion } from '@/lib/portal/tenant-app';
@@ -365,6 +369,8 @@ function PortalConsumeContent() {
   const [nightPassFacility, setNightPassFacility] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  // Facturas o contratos que no se han podido cargar: no se da nada por vacío.
+  const [loadFailed, setLoadFailed] = useState(false);
   const [setupIntent, setSetupIntent] = useState<SetupIntentResponseDto | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [addPending, setAddPending] = useState(false);
@@ -483,12 +489,20 @@ function PortalConsumeContent() {
             if (err instanceof ApiError && err.statusCode === 401) throw err;
             return fallback;
           });
+        const essential = <U,>(p: Promise<U>, fallback: U): Promise<U> =>
+          safe(
+            p.catch((err: unknown) => {
+              if (!(err instanceof ApiError && err.statusCode === 401)) setLoadFailed(true);
+              throw err;
+            }),
+            fallback,
+          );
         const [inv, pms, acc, refs, ctr, inc, ucr, ucr2, acct] = await Promise.all([
-          safe(portalFetch<PortalInvoiceDto[]>(s, '/portal/me/invoices'), []),
+          essential(portalFetch<PortalInvoiceDto[]>(s, '/portal/me/invoices'), []),
           safe(portalFetch<PaymentMethodDto[]>(s, '/portal/me/payment-methods'), []),
           safe(portalFetch<PortalAccessCredentialDto[]>(s, '/portal/me/access'), []),
           safe(portalFetch<PortalReferralDto | null>(s, '/portal/me/referrals'), null),
-          safe(portalFetch<PortalContractDto[]>(s, '/portal/me/contracts'), []),
+          essential(portalFetch<PortalContractDto[]>(s, '/portal/me/contracts'), []),
           safe(portalFetch<PortalIncidentDto[]>(s, '/portal/me/incidents'), []),
           safe(portalFetch<PortalUnitChangeRequestDto[]>(s, '/portal/me/unit-change-requests'), []),
           safe(portalFetch<PortalNightPassInfoDto | null>(s, '/portal/me/access/night-pass'), null),
@@ -504,81 +518,102 @@ function PortalConsumeContent() {
         setContracts(ctr);
         setIncidents(inc);
         setUnitChanges(ucr);
-        // Clave pública de push (best-effort; null si no está configurado).
-        try {
-          const k = await portalFetch<{ publicKey: string | null }>(
-            s,
-            '/portal/me/push/public-key',
-          );
-          if (!cancelled) setPushKey(k.publicKey);
-          // ¿Ya las tiene activadas en este dispositivo?
-          if (k.publicKey && 'serviceWorker' in navigator && 'PushManager' in window) {
-            const reg = await navigator.serviceWorker.getRegistration();
-            const sub = await reg?.pushManager.getSubscription();
-            if (!cancelled && sub) setPushEnabled(true);
-          }
-        } catch {
-          /* push opcional */
-        }
-        // ¿Ofrece el negocio domiciliación GoCardless? (best-effort).
-        try {
-          const gc = await portalFetch<{ enabled: boolean }>(s, '/portal/me/gocardless/enabled');
-          if (!cancelled) setGoCardlessEnabled(gc.enabled);
-        } catch {
-          /* gocardless opcional */
-        }
-        // ¿Se puede registrar tarjeta/IBAN por Stripe? (best-effort).
-        try {
-          const o = await portalFetch<PortalPaymentOptionsDto>(s, '/portal/me/payments/options');
-          if (!cancelled) {
-            setCardPaymentsEnabled(o.cardPayments);
-            setDemoCard(!!o.demoCard);
-            setOfflineOptions({
-              bankTransfer: !!o.bankTransfer,
-              payAtFacility: !!o.payAtFacility,
-              sepaDebit: !!o.sepaDebit,
-            });
-          }
-        } catch {
-          /* opcional */
-        }
-        // ¿Ofrece el negocio pago con tarjeta (Redsys)? (best-effort).
-        try {
-          const r = await portalFetch<{
-            enabled: boolean;
-            bizumEnabled: boolean;
-            cardEnabled?: boolean;
-            cardOnFileEnabled?: boolean;
-          }>(s, '/portal/me/redsys/enabled');
-          if (!cancelled) {
-            // Con la tarjeta por Stripe, Redsys solo ofrece Bizum.
-            setRedsysEnabled(r.cardEnabled ?? r.enabled);
-            setBizumEnabled(r.bizumEnabled);
-            setCardOnFileEnabled(!!r.cardOnFileEnabled);
-          }
-        } catch {
-          /* redsys opcional */
-        }
-        // Historial de pagos + datos del local (best-effort).
-        try {
-          const [pays, facs] = await Promise.all([
-            portalFetch<PortalPaymentDto[]>(s, '/portal/me/payments'),
-            portalFetch<PortalFacilityDto[]>(s, '/portal/me/facilities'),
-          ]);
-          if (!cancelled) {
-            setPayments(pays);
-            setFacilities(facs);
-          }
-        } catch {
-          /* opcional */
-        }
-        // Mensajes del staff sin leer (badge de la pestaña «Mensajes»).
-        try {
-          const u = await portalFetch<{ count: number }>(s, '/portal/me/messages/unread-count');
-          if (!cancelled) setUnreadMessages(u.count);
-        } catch {
-          /* opcional */
-        }
+        // Lo demás es opcional y va a la vez: los botones de pago no esperan en cola.
+        await Promise.all([
+          // Clave pública de push (best-effort; null si no está configurado).
+          (async () => {
+            try {
+              const k = await portalFetch<{ publicKey: string | null }>(
+                s,
+                '/portal/me/push/public-key',
+              );
+              if (!cancelled) setPushKey(k.publicKey);
+              // ¿Ya las tiene activadas en este dispositivo?
+              if (k.publicKey && 'serviceWorker' in navigator && 'PushManager' in window) {
+                const reg = await navigator.serviceWorker.getRegistration();
+                const sub = await reg?.pushManager.getSubscription();
+                if (!cancelled && sub) setPushEnabled(true);
+              }
+            } catch {
+              /* push opcional */
+            }
+          })(),
+          // ¿Ofrece el negocio domiciliación GoCardless? (best-effort).
+          (async () => {
+            try {
+              const gc = await portalFetch<{ enabled: boolean }>(
+                s,
+                '/portal/me/gocardless/enabled',
+              );
+              if (!cancelled) setGoCardlessEnabled(gc.enabled);
+            } catch {
+              /* gocardless opcional */
+            }
+          })(),
+          // ¿Se puede registrar tarjeta/IBAN por Stripe? (best-effort).
+          (async () => {
+            try {
+              const o = await portalFetch<PortalPaymentOptionsDto>(
+                s,
+                '/portal/me/payments/options',
+              );
+              if (!cancelled) {
+                setCardPaymentsEnabled(o.cardPayments);
+                setDemoCard(!!o.demoCard);
+                setOfflineOptions({
+                  bankTransfer: !!o.bankTransfer,
+                  payAtFacility: !!o.payAtFacility,
+                  sepaDebit: !!o.sepaDebit,
+                });
+              }
+            } catch {
+              /* opcional */
+            }
+          })(),
+          // ¿Ofrece el negocio pago con tarjeta (Redsys)? (best-effort).
+          (async () => {
+            try {
+              const r = await portalFetch<{
+                enabled: boolean;
+                bizumEnabled: boolean;
+                cardEnabled?: boolean;
+                cardOnFileEnabled?: boolean;
+              }>(s, '/portal/me/redsys/enabled');
+              if (!cancelled) {
+                // Con la tarjeta por Stripe, Redsys solo ofrece Bizum.
+                setRedsysEnabled(r.cardEnabled ?? r.enabled);
+                setBizumEnabled(r.bizumEnabled);
+                setCardOnFileEnabled(!!r.cardOnFileEnabled);
+              }
+            } catch {
+              /* redsys opcional */
+            }
+          })(),
+          // Historial de pagos + datos del local (best-effort).
+          (async () => {
+            try {
+              const [pays, facs] = await Promise.all([
+                portalFetch<PortalPaymentDto[]>(s, '/portal/me/payments'),
+                portalFetch<PortalFacilityDto[]>(s, '/portal/me/facilities'),
+              ]);
+              if (!cancelled) {
+                setPayments(pays);
+                setFacilities(facs);
+              }
+            } catch {
+              /* opcional */
+            }
+          })(),
+          // Mensajes del staff sin leer (badge de la pestaña «Mensajes»).
+          (async () => {
+            try {
+              const u = await portalFetch<{ count: number }>(s, '/portal/me/messages/unread-count');
+              if (!cancelled) setUnreadMessages(u.count);
+            } catch {
+              /* opcional */
+            }
+          })(),
+        ]);
       } catch (err) {
         if (cancelled) return;
         // La sesión persistida pudo caducar en el server: la descartamos.
@@ -764,12 +799,14 @@ function PortalConsumeContent() {
   async function reloadInvoices() {
     if (!session) return;
     try {
-      const [inv, acct] = await Promise.all([
+      const [inv, acct, pays] = await Promise.all([
         portalFetch<PortalInvoiceDto[]>(session, '/portal/me/invoices'),
         portalFetch<PortalAccountDto>(session, '/portal/me/account'),
+        portalFetch<PortalPaymentDto[]>(session, '/portal/me/payments'),
       ]);
       setInvoices(inv);
       setAccount(acct);
+      setPayments(pays);
     } catch {
       /* opcional */
     }
@@ -811,11 +848,13 @@ function PortalConsumeContent() {
   async function downloadContract(contractId: string) {
     if (!session) return;
     try {
-      const { url } = await portalFetch<{ url: string }>(
-        session,
-        `/portal/me/contracts/${contractId}/signed-pdf`,
-      );
-      window.open(url, '_blank', 'noopener');
+      await openLater(async () => {
+        const res = await portalFetch<{ url: string }>(
+          session,
+          `/portal/me/contracts/${contractId}/signed-pdf`,
+        );
+        return res.url;
+      });
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : tContracts('downloadError'));
     }
@@ -824,11 +863,13 @@ function PortalConsumeContent() {
   async function downloadInvoicePdf(invoiceId: string) {
     if (!session) return;
     try {
-      const { url } = await portalFetch<{ url: string }>(
-        session,
-        `/portal/me/invoices/${invoiceId}/signed-pdf`,
-      );
-      window.open(url, '_blank', 'noopener');
+      await openLater(async () => {
+        const res = await portalFetch<{ url: string }>(
+          session,
+          `/portal/me/invoices/${invoiceId}/signed-pdf`,
+        );
+        return res.url;
+      });
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : tInvoices('pdfDownloadError'));
     }
@@ -970,15 +1011,32 @@ function PortalConsumeContent() {
     ? true
     : (paymentMethods ?? []).some((pm) => pm.isDefault && pm.gateway !== 'stripe');
 
+  /** Un cobro; si el banco pide confirmarlo, se confirma y se consulta cómo quedó. */
+  async function chargeOnce(
+    s: PortalSessionDto,
+    invoiceId: string,
+    installment = false,
+  ): Promise<PortalChargeResultDto> {
+    const result = await portalFetch<PortalChargeResultDto>(
+      s,
+      `/portal/me/invoices/${invoiceId}/charge`,
+      { method: 'POST', ...(installment ? { json: { installment: true } } : {}) },
+    );
+    if (!result.authentication) return result;
+    await confirmCardPayment(result.authentication).catch(() => undefined);
+    const synced = await portalFetch<{ status: PortalChargeResultDto['status'] }>(
+      s,
+      `/portal/me/payments/${result.paymentId}/sync`,
+      { method: 'POST' },
+    );
+    return { ...result, status: synced.status, failureReason: null, authentication: null };
+  }
+
   async function handlePay(invoice: PortalInvoiceDto, opts: { installment?: boolean } = {}) {
     if (!session) return;
     setPayingId(invoice.id);
     try {
-      const result = await portalFetch<PortalChargeResultDto>(
-        session,
-        `/portal/me/invoices/${invoice.id}/charge`,
-        { method: 'POST', ...(opts.installment ? { json: { installment: true } } : {}) },
-      );
+      const result = await chargeOnce(session, invoice.id, opts.installment);
       if (result.status === 'processing') {
         toast.info(tInvoices('chargeProcessing'));
         // Recargar para mostrar «Pago en curso» y desactivar los botones (evita
@@ -988,11 +1046,9 @@ function PortalConsumeContent() {
         toast.success(tInvoices('chargeSuccess'));
         await reloadInvoices();
       } else {
-        toast.error(
-          result.failureReason
-            ? tInvoices('chargeFailedWithReason', { reason: result.failureReason })
-            : tInvoices('chargeFailed'),
-        );
+        toast.error(tInvoices('chargeFailed'));
+        // El motivo (traducido) sale junto a la factura.
+        await reloadInvoices();
       }
     } catch (err) {
       if (err instanceof ApiError && err.body.code === 'no_payment_method') {
@@ -1022,14 +1078,14 @@ function PortalConsumeContent() {
     for (const invoice of list) {
       setPayingId(invoice.id);
       try {
-        const r = await portalFetch<PortalChargeResultDto>(
-          session,
-          `/portal/me/invoices/${invoice.id}/charge`,
-          { method: 'POST' },
-        );
+        const r = await chargeOnce(session, invoice.id);
         if (r.status === 'succeeded') ok += 1;
         else if (r.status === 'processing') processing += 1;
-        else failed += 1;
+        else {
+          // Con el método rechazado no se intenta con las demás.
+          failed += 1;
+          break;
+        }
       } catch (err) {
         if (err instanceof ApiError && err.body.code === 'no_payment_method') {
           toast.message(
@@ -1041,7 +1097,9 @@ function PortalConsumeContent() {
           );
           break;
         }
+        toast.error(err instanceof ApiError ? err.body.message : tInvoices('chargeError'));
         failed += 1;
+        break;
       }
     }
     setPayingId(null);
@@ -1055,6 +1113,22 @@ function PortalConsumeContent() {
     return (
       <div className="container flex justify-center py-12">
         <Loader2 className="size-6 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
+  if (!error && session && loadFailed) {
+    return (
+      <div className="container max-w-md py-12">
+        <Card className="border-border/60 text-center">
+          <CardHeader>
+            <CardTitle>{t('loadErrorTitle')}</CardTitle>
+            <CardDescription>{t('loadPartialError')}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button onClick={() => window.location.reload()}>{t('reload')}</Button>
+          </CardContent>
+        </Card>
       </div>
     );
   }
@@ -1347,7 +1421,12 @@ function PortalConsumeContent() {
                           <span>
                             {tContracts('depositLine', {
                               amount: money(c.depositAmount),
-                              status: depositLabel(c.depositStatus, tContracts),
+                              status: depositLabel(
+                                c.depositStatus === 'held' && !c.depositCollected
+                                  ? 'none'
+                                  : c.depositStatus,
+                                tContracts,
+                              ),
                             })}
                           </span>
                         )}
@@ -1395,6 +1474,16 @@ function PortalConsumeContent() {
               </Card>
             )}
 
+            {contracts && contracts.length === 0 && (
+              <Card>
+                <CardContent className="py-6 text-sm text-muted-foreground">
+                  {tContracts('noActive')}
+                </CardContent>
+              </Card>
+            )}
+
+            <PastContractsCard session={session} />
+
             {session && contracts && contracts.length > 0 && (
               <InsuranceCard
                 session={session}
@@ -1441,12 +1530,10 @@ function PortalConsumeContent() {
                   invoices={invoices}
                   accessToken={session.accessToken}
                   canChargeAutomatically={canChargeAutomatically}
-                  redsysEnabled={
-                    redsysEnabled &&
-                    !(
-                      canChargeAutomatically &&
-                      (paymentMethods ?? []).some((pm) => pm.isDefault && pm.gateway === 'redsys')
-                    )
+                  redsysEnabled={redsysEnabled}
+                  hasSavedRedsysCard={
+                    canChargeAutomatically &&
+                    (paymentMethods ?? []).some((pm) => pm.isDefault && pm.gateway === 'redsys')
                   }
                   bizumEnabled={bizumEnabled}
                   saveCard={cardOnFileEnabled && saveCard}
@@ -1492,6 +1579,9 @@ function PortalConsumeContent() {
                             {` · ${new Date(p.paidAt ?? p.createdAt).toLocaleDateString(
                               intlLocaleForPortal(locale),
                             )}`}
+                            {p.refundedAmount > 0
+                              ? ` · ${tInvoices('refundedAmount', { amount: money(p.refundedAmount) })}`
+                              : ''}
                           </p>
                         </div>
                         <Badge variant={p.status === 'succeeded' ? 'secondary' : 'outline'}>
@@ -2245,7 +2335,7 @@ function MoveOutDialog({
   /** Cambia la fecha de una baja ya pedida. */
   change?: boolean;
   onClose: () => void;
-  onConfirm: (endDate: string) => void;
+  onConfirm: (endDate: string) => Promise<void>;
 }) {
   const t = useTranslations('portal.consume.contracts.moveOutDialog');
   const { locale } = usePortalLocale();
@@ -2261,12 +2351,18 @@ function MoveOutDialog({
     ? contract.upcomingPrice.date
     : null;
   // A final de mes: el último día del mes en que se cumple el preaviso (o uno posterior).
-  const minDate = noNoticeUntil
+  const earliest = noNoticeUntil
     ? endOfMonth
       ? monthEndOf(today)
       : today
     : earliestMoveOutDate({ today, noticeDays: notice, endOfMonth });
-  const monthEnds = endOfMonth ? monthEndsFrom(minDate, 6) : [];
+  // Con la baja ya pedida puede alargarla desde su fecha, sin volver a avisar.
+  const current =
+    change && contract?.endDate && contract.endDate >= today ? contract.endDate : null;
+  const minDate = current && current < earliest ? current : earliest;
+  const maxDate = latestMoveOutDate({ today, noticeDays: notice, endOfMonth });
+  const monthEnds = endOfMonth ? monthEndsFrom(minDate, 9).filter((d) => d <= maxDate) : [];
+  const [sending, setSending] = useState(false);
   const initial =
     change && contract?.endDate && contract.endDate >= minDate ? contract.endDate : minDate;
   const [endDate, setEndDate] = useState(
@@ -2321,6 +2417,7 @@ function MoveOutDialog({
               id="moveout-date"
               type="date"
               min={minDate}
+              max={maxDate}
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
               className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-sm sm:text-sm"
@@ -2331,7 +2428,14 @@ function MoveOutDialog({
           <Button variant="outline" onClick={onClose}>
             {t('cancel')}
           </Button>
-          <Button onClick={() => onConfirm(endDate)} disabled={!endDate || endDate < minDate}>
+          <Button
+            onClick={() => {
+              setSending(true);
+              void onConfirm(endDate).finally(() => setSending(false));
+            }}
+            disabled={sending || !endDate || endDate < minDate || endDate > maxDate}
+          >
+            {sending && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
             {t('confirm')}
           </Button>
         </div>

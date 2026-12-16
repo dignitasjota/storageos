@@ -12,7 +12,16 @@ import { reportInterest } from './portal-interest';
 
 import type { InsurancePlanDto, PortalContractDto, PortalSessionDto } from '@storageos/shared';
 
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   Select,
   SelectContent,
@@ -43,6 +52,8 @@ export function InsuranceCard({
   const { locale } = usePortalLocale();
   const [plans, setPlans] = useState<InsurancePlanDto[] | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // El cambio se confirma: afecta a lo que paga.
+  const [asking, setAsking] = useState<{ contract: PortalContractDto; value: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -74,6 +85,26 @@ export function InsuranceCard({
     });
   }
 
+  const date = (ymd: string) =>
+    new Date(`${ymd}T12:00:00Z`).toLocaleDateString(intlLocaleForPortal(locale), {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+
+  function question(): string {
+    if (!asking) return '';
+    const plan = plans?.find((p) => p.id === asking.value);
+    if (!plan) {
+      return asking.contract.insuranceRemovalDate
+        ? t('confirmRemove', { date: date(asking.contract.insuranceRemovalDate) })
+        : t('confirmRemoveNow');
+    }
+    if (plan.id === asking.contract.insurancePlanId) return t('confirmKeep', { name: plan.name });
+    return t('confirmAdd', { name: plan.name, price: fmt(monthlyWithTax(plan)) });
+  }
+
   async function apply(contractId: string, value: string) {
     const planId = value === NONE ? null : value;
     setBusyId(contractId);
@@ -88,6 +119,7 @@ export function InsuranceCard({
         },
       );
       onContractsChange(updated);
+      setAsking(null);
       toast.success(planId ? t('protectedSuccess') : t('cancelledSuccess'));
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : t('updateError'));
@@ -140,12 +172,24 @@ export function InsuranceCard({
                     ? t('protectedWith', { plan: c.insurancePlanName })
                     : t('notProtected')}
                 </p>
+                {c.insuranceEndsOn && c.insurancePlanId && (
+                  <p className="text-xs text-amber-700 dark:text-amber-300">
+                    {t('endsOn', { date: date(c.insuranceEndsOn) })}{' '}
+                    <button
+                      type="button"
+                      className="font-medium underline"
+                      onClick={() => setAsking({ contract: c, value: c.insurancePlanId! })}
+                    >
+                      {t('keep')}
+                    </button>
+                  </p>
+                )}
               </div>
               <div className="flex items-center gap-2">
                 {busyId === c.id && <Loader2 className="h-4 w-4 animate-spin" />}
                 <Select
-                  value={c.insurancePlanId ?? NONE}
-                  onValueChange={(v) => apply(c.id, v)}
+                  value={c.insuranceEndsOn ? NONE : (c.insurancePlanId ?? NONE)}
+                  onValueChange={(v) => setAsking({ contract: c, value: v })}
                   disabled={busyId === c.id}
                 >
                   <SelectTrigger className="w-[180px]">
@@ -165,6 +209,26 @@ export function InsuranceCard({
           ))}
         </div>
       </CardContent>
+      <Dialog open={!!asking} onOpenChange={(o) => !o && setAsking(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t('confirmTitle')}</DialogTitle>
+            <DialogDescription>{question()}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAsking(null)}>
+              {t('cancel')}
+            </Button>
+            <Button
+              disabled={busyId !== null}
+              onClick={() => asking && void apply(asking.contract.id, asking.value)}
+            >
+              {busyId !== null && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
+              {t('confirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }

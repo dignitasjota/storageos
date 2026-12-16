@@ -120,6 +120,7 @@ function buildService(
         assertCanIssue: jest.fn().mockResolvedValue(undefined),
       }),
     } as unknown as ModuleRef,
+    { get: () => 'pk_test' } as never,
   );
 }
 
