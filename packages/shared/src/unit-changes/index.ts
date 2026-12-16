@@ -42,6 +42,8 @@ export interface PortalUnitChangeRequestDto {
   desiredDate: string | null;
   note: string;
   status: UnitChangeRequestStatus;
+  /** Cuota y fecha propuestas por el equipo, si las hay. */
+  proposal: UnitChangeProposalDto | null;
   /** Motivo/nota del staff al resolver (aprobar o rechazar). */
   resolutionNote: string | null;
   createdAt: string;
@@ -66,8 +68,32 @@ export interface UnitChangeRequestDto {
   desiredDate: string | null;
   note: string;
   status: UnitChangeRequestStatus;
+  /** Cuota y fecha propuestas por el equipo, si las hay. */
+  proposal: UnitChangeProposalDto | null;
   resolutionNote: string | null;
   assignedToUserId: string | null;
   createdAt: string;
   handledAt: string | null;
 }
+
+/** Lo que el equipo propone antes de hacer el traslado. */
+export interface UnitChangeProposalDto {
+  /** Cuota mensual sin IVA. */
+  price: number;
+  priceWithVat: number;
+  date: string | null;
+  acceptedAt: string | null;
+}
+
+export const ProposeUnitChangeSchema = z.object({
+  price: z.number().positive().max(100_000).multipleOf(0.01),
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .or(z.literal('')),
+});
+export type ProposeUnitChangeInput = z.infer<typeof ProposeUnitChangeSchema>;
+
+export const RespondUnitChangeSchema = z.object({ accept: z.boolean() });
+export type RespondUnitChangeInput = z.infer<typeof RespondUnitChangeSchema>;

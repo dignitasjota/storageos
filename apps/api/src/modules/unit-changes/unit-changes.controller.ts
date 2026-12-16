@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import {
   MoveFromUnitChangeSchema,
+  ProposeUnitChangeSchema,
   ResolveUnitChangeRequestSchema,
   type UnitAlternativeDto,
   type UnitChangeRequestDto,
@@ -32,6 +33,7 @@ import { UnitChangesService } from './unit-changes.service';
 import type { Request } from 'express';
 
 class ResolveUnitChangeRequestDto extends createZodDto(ResolveUnitChangeRequestSchema) {}
+class ProposeUnitChangeDto extends createZodDto(ProposeUnitChangeSchema) {}
 class MoveFromUnitChangeDto extends createZodDto(MoveFromUnitChangeSchema) {}
 
 @Controller('unit-change-requests')
@@ -82,6 +84,23 @@ export class UnitChangesController {
     return this.service.resolve({
       tenantId: user.tenantId,
       userId: user.sub,
+      id,
+      input: body,
+      facilityScope: user.facilityScope ?? null,
+    });
+  }
+
+  /** Propone al inquilino la cuota y la fecha antes de trasladarlo. */
+  @RequirePermission('contracts:manage')
+  @Post(':id/propose')
+  @HttpCode(HttpStatus.OK)
+  propose(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: ProposeUnitChangeDto,
+  ): Promise<UnitChangeRequestDto> {
+    return this.service.propose({
+      tenantId: user.tenantId,
       id,
       input: body,
       facilityScope: user.facilityScope ?? null,

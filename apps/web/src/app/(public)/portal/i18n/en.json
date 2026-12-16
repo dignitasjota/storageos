@@ -200,7 +200,21 @@
         "invalidDate": "Pick a date between today and your move-out (or within a year).",
         "cancel": "Cancel",
         "cancelled": "Request cancelled.",
-        "statusCancelled": "Cancelled"
+        "statusCancelled": "Cancelled",
+        "compareNow": "Now ({code})",
+        "compareSize": "Size",
+        "compareMonthly": "Monthly (VAT incl.)",
+        "restOfMonth": "If the difference for the rest of the month is charged, it would be about {amount}.",
+        "proposal": "We offer the change for {price} a month (VAT included).",
+        "proposalFrom": "From {date}.",
+        "accept": "Accept",
+        "decline": "Not interested",
+        "accepted": "Accepted. We will move you.",
+        "declined": "Understood, the request is cancelled.",
+        "proposalAccepted": "You accepted the price.",
+        "stepReview": "Received: we are looking at it.",
+        "stepAnswer": "Waiting for your answer.",
+        "stepMove": "Accepted: the move is pending."
       },
       "invoices": {
         "title": "Your invoices",
@@ -471,7 +485,14 @@
         "specialDays": "Special days",
         "none": "You have no storage unit with us right now.",
         "loadError": "We could not load your facility details.",
-        "retry": "Try again"
+        "retry": "Try again",
+        "openNow": "Open now",
+        "closedNow": "Closed now",
+        "yourUnitOnFloor": "Your unit {code} · {floor}",
+        "houseRules": "Facility rules",
+        "showPlan": "Show on the map",
+        "hidePlan": "Hide the map",
+        "noPlan": "There is no floor plan for this unit."
       },
       "referrals": {
         "title": "Refer and earn",
@@ -554,7 +575,13 @@
         "changeEmail": "Change",
         "newEmailPlaceholder": "Your new email",
         "sendConfirmation": "Send confirmation",
-        "emailChangeSent": "We've sent a link to {email}. Open it to confirm the change."
+        "emailChangeSent": "We've sent a link to {email}. Open it to confirm the change.",
+        "missing": "To invoice you properly we still need: {fields}.",
+        "billingEmailLabel": "Email for invoices",
+        "dataTitle": "Your data",
+        "dataDescription": "Download a copy of what we hold about you.",
+        "downloadData": "Download my data",
+        "downloadDataError": "We could not download it."
       },
       "accessLogs": {
         "title": "Access history",
@@ -625,7 +652,19 @@
         "loadError": "We could not load the units. Please try again shortly.",
         "noContract": "To rent a unit when you do not have one yet, use the online booking on our website or message us.",
         "quoteError": "We could not work out the price. Close and try again.",
-        "held": "Held for you until {date}."
+        "held": "Held for you until {date}.",
+        "startLabel": "From when?",
+        "filterSize": "Minimum size",
+        "anySize": "Any size",
+        "fromSize": "From {area} m²",
+        "sortBy": "Sort",
+        "sortArea": "By size",
+        "sortPrice": "By price",
+        "fromPrice": "from €{price}/month",
+        "remaining": "{count} left",
+        "showUnits": "Choose",
+        "hideUnits": "Hide",
+        "bookOnline": "Go to online booking"
       },
       "waitlist": {
         "title": "Waiting list",
@@ -690,7 +729,8 @@
         "deleteError": "Couldn't delete.",
         "deleteSr": "Delete {fileName}",
         "typeLabel": "Type of document you are uploading",
-        "confirmDelete": "Delete?"
+        "confirmDelete": "Delete?",
+        "takePhoto": "Take a photo"
       },
       "doorOpen": {
         "title": "Open door",

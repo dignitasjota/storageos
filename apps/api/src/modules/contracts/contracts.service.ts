@@ -2159,6 +2159,7 @@ export class ContractsService {
       signedPdfUrl: string | null;
       unit: {
         code: string;
+        areaM2: unknown;
         facilityId: string;
         facility: { name: string };
         unitType: { propertyKind: string } | null;
@@ -2200,6 +2201,7 @@ export class ContractsService {
       effectivePrice,
       effectivePriceWithVat: round2(effectivePrice * (1 + rentVat / 100)),
       propertyKind: row.unit.unitType?.propertyKind === 'housing' ? 'housing' : 'storage',
+      unitAreaM2: row.unit.areaM2 == null ? null : Number(row.unit.areaM2),
       cancellationNoticeDays: row.cancellationNoticeDays,
       moveOutEndOfMonth: row.moveOutEndOfMonth === true,
       withdrawalDeadline: portalWithdrawalDeadline(row),
@@ -2244,6 +2246,7 @@ export class ContractsService {
           unit: {
             select: {
               code: true,
+              areaM2: true,
               facilityId: true,
               facility: { select: { name: true, timezone: true } },
               unitType: { select: { propertyKind: true } },

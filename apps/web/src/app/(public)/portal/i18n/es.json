@@ -200,7 +200,21 @@
         "invalidDate": "Elige una fecha entre hoy y tu baja (o dentro de un año).",
         "cancel": "Anular",
         "cancelled": "Solicitud anulada.",
-        "statusCancelled": "Anulada"
+        "statusCancelled": "Anulada",
+        "compareNow": "Ahora ({code})",
+        "compareSize": "Tamaño",
+        "compareMonthly": "Al mes (IVA incl.)",
+        "restOfMonth": "Si se cobra la diferencia por los días que quedan de mes, serían unos {amount}.",
+        "proposal": "Te proponemos el cambio por {price} al mes (IVA incluido).",
+        "proposalFrom": "Desde el {date}.",
+        "accept": "Aceptar",
+        "decline": "No me interesa",
+        "accepted": "Aceptado. Haremos el traslado.",
+        "declined": "Entendido, anulamos la solicitud.",
+        "proposalAccepted": "Has aceptado la cuota.",
+        "stepReview": "Recibida: la estamos revisando.",
+        "stepAnswer": "Falta tu respuesta.",
+        "stepMove": "Aceptada: falta hacer el traslado."
       },
       "invoices": {
         "title": "Tus facturas",
@@ -471,7 +485,14 @@
         "specialDays": "Días especiales",
         "none": "Ahora no tienes ningún trastero en nuestros locales.",
         "loadError": "No se han podido cargar los datos del local.",
-        "retry": "Volver a intentarlo"
+        "retry": "Volver a intentarlo",
+        "openNow": "Abierto ahora",
+        "closedNow": "Cerrado ahora",
+        "yourUnitOnFloor": "Tu trastero {code} · {floor}",
+        "houseRules": "Normas del local",
+        "showPlan": "Ver en el plano",
+        "hidePlan": "Ocultar plano",
+        "noPlan": "No hay plano de este trastero."
       },
       "referrals": {
         "title": "Recomienda y gana",
@@ -554,7 +575,13 @@
         "changeEmail": "Cambiar",
         "newEmailPlaceholder": "Tu nuevo email",
         "sendConfirmation": "Enviar confirmación",
-        "emailChangeSent": "Te hemos enviado un enlace a {email}. Ábrelo para confirmar el cambio."
+        "emailChangeSent": "Te hemos enviado un enlace a {email}. Ábrelo para confirmar el cambio.",
+        "missing": "Para facturarte bien nos falta: {fields}.",
+        "billingEmailLabel": "Email para las facturas",
+        "dataTitle": "Tus datos",
+        "dataDescription": "Descarga una copia de lo que guardamos sobre ti.",
+        "downloadData": "Descargar mis datos",
+        "downloadDataError": "No se han podido descargar."
       },
       "accessLogs": {
         "title": "Historial de accesos",
@@ -625,7 +652,19 @@
         "loadError": "No se han podido cargar los trasteros. Vuelve a entrar en un momento.",
         "noContract": "Para contratar un trastero sin tener ya uno, hazlo desde la reserva online de nuestra web o escríbenos.",
         "quoteError": "No se ha podido calcular el precio. Cierra y vuelve a intentarlo.",
-        "held": "Te lo guardamos hasta el {date}."
+        "held": "Te lo guardamos hasta el {date}.",
+        "startLabel": "¿Desde cuándo?",
+        "filterSize": "Tamaño mínimo",
+        "anySize": "Cualquier tamaño",
+        "fromSize": "Desde {area} m²",
+        "sortBy": "Ordenar",
+        "sortArea": "Por tamaño",
+        "sortPrice": "Por precio",
+        "fromPrice": "desde {price} €/mes",
+        "remaining": "{count, plural, one {queda #} other {quedan #}}",
+        "showUnits": "Elegir",
+        "hideUnits": "Ocultar",
+        "bookOnline": "Ir a la reserva online"
       },
       "waitlist": {
         "title": "Lista de espera",
@@ -690,7 +729,8 @@
         "deleteError": "No se ha podido borrar.",
         "deleteSr": "Borrar {fileName}",
         "typeLabel": "Tipo de documento que vas a subir",
-        "confirmDelete": "¿Borrar?"
+        "confirmDelete": "¿Borrar?",
+        "takePhoto": "Hacer una foto"
       },
       "doorOpen": {
         "title": "Abrir puerta",

@@ -8,6 +8,8 @@ import { toast } from 'sonner';
 import { intlLocaleForPortal } from '../i18n/messages';
 import { usePortalLocale } from '../i18n/provider';
 
+import { UnitPlanButton } from './facility-plan';
+
 import type {
   AvailableUnitDto,
   PortalContractDto,
@@ -40,12 +42,14 @@ export function UnitChangeCard({
   requests,
   onCreated,
   onCancelled,
+  onUpdated,
 }: {
   session: PortalSessionDto;
   contracts: PortalContractDto[];
   requests: PortalUnitChangeRequestDto[];
   onCreated: (r: PortalUnitChangeRequestDto) => void;
   onCancelled: (id: string) => void;
+  onUpdated: (r: PortalUnitChangeRequestDto) => void;
 }) {
   const t = useTranslations('portal.consume.unitChange');
   const { locale } = usePortalLocale();
@@ -130,6 +134,34 @@ export function UnitChangeCard({
       setCancelling(null);
     }
   }
+
+  async function respond(id: string, accept: boolean) {
+    setCancelling(id);
+    try {
+      const updated = await portalApiFetch<PortalUnitChangeRequestDto>(
+        `/portal/me/unit-change-requests/${id}/respond`,
+        { method: 'POST', json: { accept }, headers, requiresAuth: false },
+      );
+      onUpdated(updated);
+      toast.success(accept ? t('accepted') : t('declined'));
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : t('error'));
+    } finally {
+      setCancelling(null);
+    }
+  }
+
+  // Lo que costarían los días que quedan de mes si se prorratea la diferencia.
+  const [year, month, day] = (date || todayLocal()).split('-').map(Number) as [
+    number,
+    number,
+    number,
+  ];
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const restOfMonth =
+    diff != null && diff > 0 ? (diff * (daysInMonth - day + 1)) / daysInMonth : null;
+  const area = (m2: number | null) =>
+    m2 == null ? '—' : `${m2.toLocaleString(intlLocaleForPortal(locale))} m²`;
 
   async function submit() {
     if (targetId && (!date || date < todayLocal() || date > maxDate)) {
@@ -238,6 +270,33 @@ export function UnitChangeCard({
             </ul>
             {target && (
               <div className="space-y-2 rounded-md border bg-muted/30 p-3 text-sm">
+                {contract && (
+                  <table className="w-full text-xs">
+                    <thead className="text-muted-foreground">
+                      <tr>
+                        <th className="text-left font-normal" />
+                        <th className="text-right font-normal">
+                          {t('compareNow', { code: contract.unitCode })}
+                        </th>
+                        <th className="text-right font-normal">{target.code}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="tabular-nums">
+                      <tr>
+                        <td className="text-muted-foreground">{t('compareSize')}</td>
+                        <td className="text-right">{area(contract.unitAreaM2)}</td>
+                        <td className="text-right">{area(target.areaM2)}</td>
+                      </tr>
+                      <tr>
+                        <td className="text-muted-foreground">{t('compareMonthly')}</td>
+                        <td className="text-right">{money(contract.effectivePriceWithVat)}</td>
+                        <td className="text-right">
+                          {diff != null ? money(contract.effectivePriceWithVat + diff) : '—'}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                )}
                 {diff != null && (
                   <p>
                     {Math.abs(diff) < 0.01
@@ -247,6 +306,12 @@ export function UnitChangeCard({
                         : t('diffLess', { amount: money(-diff) })}
                   </p>
                 )}
+                {restOfMonth != null && (
+                  <p className="text-xs text-muted-foreground">
+                    {t('restOfMonth', { amount: money(restOfMonth) })}
+                  </p>
+                )}
+                <UnitPlanButton session={session} unitId={target.id} />
                 <label className="block space-y-1">
                   <span className="text-xs text-muted-foreground">{t('dateLabel')}</span>
                   <input
@@ -328,6 +393,53 @@ export function UnitChangeCard({
                     )}
                   </span>
                 </div>
+                {r.status === 'pending' && r.proposal && (
+                  <div className="space-y-1 rounded-md border border-amber-300 p-2 text-xs dark:border-amber-800">
+                    <p>
+                      {t('proposal', { price: money(r.proposal.priceWithVat) })}
+                      {r.proposal.date
+                        ? ` ${t('proposalFrom', {
+                            date: new Date(`${r.proposal.date}T12:00:00Z`).toLocaleDateString(
+                              intlLocaleForPortal(locale),
+                              { day: 'numeric', month: 'long' },
+                            ),
+                          })}`
+                        : ''}
+                    </p>
+                    {r.proposal.acceptedAt ? (
+                      <p className="text-muted-foreground">{t('proposalAccepted')}</p>
+                    ) : (
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={cancelling === r.id}
+                          onClick={() => void respond(r.id, true)}
+                        >
+                          {t('accept')}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={cancelling === r.id}
+                          onClick={() => void respond(r.id, false)}
+                        >
+                          {t('decline')}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {r.status === 'pending' && (
+                  <p className="text-xs text-muted-foreground">
+                    {r.proposal?.acceptedAt
+                      ? t('stepMove')
+                      : r.proposal
+                        ? t('stepAnswer')
+                        : t('stepReview')}
+                  </p>
+                )}
                 {r.status !== 'pending' && r.resolutionNote && (
                   <p className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
                     {r.resolutionNote}

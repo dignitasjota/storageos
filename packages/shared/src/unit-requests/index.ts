@@ -86,8 +86,17 @@ export interface UnitRequestDto {
 }
 
 /** Self-service: contratar un trastero disponible desde el portal (con pago online). */
+/** Con cuánta antelación se puede fijar el inicio al contratar desde el área. */
+export const PORTAL_BOOKING_MAX_DAYS_AHEAD = 60;
+
 export const PortalBookUnitSchema = z.object({
   unitId: z.string().uuid(),
+  /** Desde cuándo lo quiere (hoy si no se dice). */
+  startDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .or(z.literal('')),
   /**
    * Obsoleto: la firma se hace después, en la página del contrato (`/sign`),
    * leyendo las condiciones. Se acepta para no romper clientes antiguos.

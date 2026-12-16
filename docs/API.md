@@ -4416,3 +4416,12 @@ Rutas de `/admin` con `AdminGuard`; las de lectura admiten soporte y las que cam
 - `DELETE /portal/me/unit-change-requests/:id` (204): anula la solicitud pendiente (estado `cancelled`).
 - `GET /portal/me/available-units`: `propertyKind` y `heldUntil`. `GET /portal/me/account`: `plan {invoiceIds, installments}`.
 - `PATCH /portal/me/profile`: 400 `required_field`, país de la lista `COUNTRY_CODES` y teléfono válido. `DELETE /portal/me/documents/:id`: 400 `document_verified`.
+
+### Área de clientes: mejoras de cambio, contratar, local y datos (2026-12-16)
+
+- `POST /unit-change-requests/:id/propose {price, date?}` (`contracts:manage`): propone cuota (sin IVA); 400 `request_without_unit`, `invalid_date`.
+- `POST /portal/me/unit-change-requests/:id/respond {accept}`: acepta, o rechaza y anula; 404 `proposal_not_found`.
+- `POST /portal/me/contracts` y `…/units/:unitId/quote`: `startDate?` (hoy a 60 días; 400 `invalid_start_date`).
+- `GET /portal/me/units/:unitId/plan` → `{plan}` (solo trasteros que puede pedir).
+- `GET /portal/me/data`: copia de sus datos (3/hora), sin notas internas.
+- `PATCH /portal/me/profile {billingEmail}` (solo empresas). `GET /portal/me/account` añade `bookingUrl`; `…/facilities`, `houseRules`, `timezone` y `myUnits`.

@@ -5,9 +5,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { rentTax } from '@storageos/shared';
 
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
-import { todayInTimezone } from '../../common/format';
+import { formatDateLong, formatEur, todayInTimezone } from '../../common/format';
 import { noLiveReservationWhere, unitHeldByOther } from '../../common/unit-holds';
 import { DOMAIN_EVENTS, type UnitRequestResolvedPayload } from '../automations/domain-events';
 import { PrismaService } from '../database/prisma.service';
@@ -16,6 +17,8 @@ import { NotificationsService } from '../notifications/notifications.service';
 import type { Prisma } from '@storageos/database';
 import type {
   PortalUnitChangeRequestInput,
+  ProposeUnitChangeInput,
+  UnitChangeProposalDto,
   PortalUnitChangeRequestDto,
   ResolveUnitChangeRequestInput,
   UnitAlternativeDto,
@@ -227,6 +230,97 @@ export class UnitChangesService {
     });
   }
 
+  /** El equipo propone la cuota (y la fecha) antes de trasladar. */
+  async propose(args: {
+    tenantId: string;
+    id: string;
+    input: ProposeUnitChangeInput;
+    facilityScope?: string[] | null;
+  }): Promise<UnitChangeRequestDto> {
+    const { tenantId, id, input } = args;
+    await this.pendingContractId(tenantId, id, args.facilityScope);
+    const date = input.date || null;
+    if (date && date < todayInTimezone().toISOString().slice(0, 10)) {
+      throw new BadRequestException({
+        code: 'invalid_date',
+        message: 'La fecha propuesta no puede ser anterior a hoy',
+      });
+    }
+    const updated = await this.prisma.withTenant(async (tx) => {
+      const { count } = await tx.unitChangeRequest.updateMany({
+        where: { id, tenantId, status: 'pending', targetUnitId: { not: null } },
+        data: {
+          proposedPrice: input.price,
+          proposedDate: date ? new Date(`${date}T00:00:00Z`) : null,
+          proposedAt: new Date(),
+          // Una propuesta nueva hay que volver a aceptarla.
+          acceptedAt: null,
+        },
+      });
+      if (count === 0) {
+        throw new BadRequestException({
+          code: 'request_without_unit',
+          message: 'La solicitud no indica a qué trastero quiere cambiar',
+        });
+      }
+      return tx.unitChangeRequest.findUniqueOrThrow({ where: { id }, include: STAFF_INCLUDE });
+    }, tenantId);
+    const dto = this.toDto(updated);
+    this.events.emit(DOMAIN_EVENTS.unit_request_resolved, {
+      tenantId,
+      customerId: updated.customerId,
+      request: 'change',
+      outcome: 'proposed',
+      note: `Trastero ${dto.targetUnitCode ?? ''}: ${formatEur(dto.proposal!.priceWithVat)} al mes (IVA incluido)${
+        date ? `, desde el ${formatDateLong(new Date(`${date}T12:00:00Z`))}` : ''
+      }.`,
+      contractId: updated.contractId,
+    } satisfies UnitRequestResolvedPayload);
+    return dto;
+  }
+
+  /** El inquilino acepta o rechaza la propuesta. */
+  async respondFromPortal(
+    tenantId: string,
+    customerId: string,
+    id: string,
+    accept: boolean,
+  ): Promise<PortalUnitChangeRequestDto> {
+    const updated = await this.prisma.withTenant(async (tx) => {
+      const { count } = await tx.unitChangeRequest.updateMany({
+        where: {
+          id,
+          tenantId,
+          customerId,
+          status: 'pending',
+          proposedAt: { not: null },
+          acceptedAt: null,
+        },
+        data: accept ? { acceptedAt: new Date() } : { status: 'cancelled', handledAt: new Date() },
+      });
+      if (count === 0) return null;
+      return tx.unitChangeRequest.findUniqueOrThrow({ where: { id }, include: PORTAL_INCLUDE });
+    }, tenantId);
+    if (!updated) {
+      throw new NotFoundException({
+        code: 'proposal_not_found',
+        message: 'No hay ninguna propuesta pendiente de tu respuesta',
+      });
+    }
+    await this.notifications.create(tenantId, {
+      type: 'unit_change.requested',
+      title: accept
+        ? 'El inquilino ha aceptado el cambio de trastero'
+        : 'El inquilino no acepta la propuesta de cambio',
+      body: accept
+        ? `Ya puedes trasladarlo al ${updated.targetUnit?.code ?? 'trastero elegido'}.`
+        : 'La solicitud queda anulada.',
+      link: '/unit-change-requests',
+      contractId: updated.contractId,
+    });
+    return this.toPortalDto(updated);
+  }
+
   async listForCustomer(
     tenantId: string,
     customerId: string,
@@ -282,19 +376,7 @@ export class UnitChangesService {
         tx.unitChangeRequest.findMany({
           where: { tenantId, ...(status ? { status } : {}), ...facility },
           orderBy: { createdAt: 'desc' },
-          include: {
-            customer: {
-              select: { customerType: true, firstName: true, lastName: true, companyName: true },
-            },
-            contract: {
-              select: {
-                contractNumber: true,
-                priceMonthly: true,
-                unit: { select: { code: true } },
-              },
-            },
-            targetUnit: { select: { id: true, code: true, basePriceMonthly: true, status: true } },
-          },
+          include: STAFF_INCLUDE,
         }),
       tenantId,
     );
@@ -441,22 +523,7 @@ export class UnitChangesService {
           message: 'La solicitud ya está resuelta',
         });
       }
-      return tx.unitChangeRequest.findUniqueOrThrow({
-        where: { id },
-        include: {
-          customer: {
-            select: { customerType: true, firstName: true, lastName: true, companyName: true },
-          },
-          contract: {
-            select: {
-              contractNumber: true,
-              priceMonthly: true,
-              unit: { select: { code: true } },
-            },
-          },
-          targetUnit: { select: { id: true, code: true, basePriceMonthly: true, status: true } },
-        },
-      });
+      return tx.unitChangeRequest.findUniqueOrThrow({ where: { id }, include: STAFF_INCLUDE });
     }, tenantId);
     this.events.emit(DOMAIN_EVENTS.unit_request_resolved, {
       tenantId,
@@ -478,8 +545,12 @@ export class UnitChangesService {
     resolutionNote: string | null;
     createdAt: Date;
     desiredDate: Date | null;
-    contract: { contractNumber: string } | null;
+    contract: ContractKind | null;
     targetUnit: { code: string } | null;
+    proposedPrice: unknown;
+    proposedDate: Date | null;
+    proposedAt: Date | null;
+    acceptedAt: Date | null;
   }): PortalUnitChangeRequestDto {
     return {
       id: r.id,
@@ -490,6 +561,7 @@ export class UnitChangesService {
       status: r.status as UnitChangeRequestStatus,
       resolutionNote: r.resolutionNote,
       createdAt: r.createdAt.toISOString(),
+      proposal: proposalOf(r),
     };
   }
 
@@ -515,8 +587,12 @@ export class UnitChangesService {
     contract: {
       contractNumber: string;
       priceMonthly: unknown;
-      unit: { code: string } | null;
+      unit: { code: string; unitType: { propertyKind: string } | null } | null;
     } | null;
+    proposedPrice: unknown;
+    proposedDate: Date | null;
+    proposedAt: Date | null;
+    acceptedAt: Date | null;
   }): UnitChangeRequestDto {
     return {
       id: r.id,
@@ -537,11 +613,51 @@ export class UnitChangesService {
       assignedToUserId: r.assignedToUserId,
       createdAt: r.createdAt.toISOString(),
       handledAt: r.handledAt?.toISOString() ?? null,
+      proposal: proposalOf(r),
     };
   }
 }
 
+const CONTRACT_KIND = {
+  select: {
+    contractNumber: true,
+    priceMonthly: true,
+    unit: { select: { code: true, unitType: { select: { propertyKind: true } } } },
+  },
+} as const;
+
 const PORTAL_INCLUDE = {
-  contract: { select: { contractNumber: true } },
+  contract: CONTRACT_KIND,
   targetUnit: { select: { code: true } },
 } as const;
+
+const STAFF_INCLUDE = {
+  customer: {
+    select: { customerType: true, firstName: true, lastName: true, companyName: true },
+  },
+  contract: CONTRACT_KIND,
+  targetUnit: { select: { id: true, code: true, basePriceMonthly: true, status: true } },
+} as const;
+
+interface ContractKind {
+  contractNumber: string;
+  unit: { unitType: { propertyKind: string } | null } | null;
+}
+
+function proposalOf(r: {
+  proposedPrice: unknown;
+  proposedDate: Date | null;
+  proposedAt: Date | null;
+  acceptedAt: Date | null;
+  contract: ContractKind | null;
+}): UnitChangeProposalDto | null {
+  if (!r.proposedAt || r.proposedPrice == null) return null;
+  const price = Number(r.proposedPrice);
+  const { taxRate } = rentTax(r.contract?.unit?.unitType?.propertyKind);
+  return {
+    price,
+    priceWithVat: Math.round(price * (100 + taxRate)) / 100,
+    date: r.proposedDate?.toISOString().slice(0, 10) ?? null,
+    acceptedAt: r.acceptedAt?.toISOString() ?? null,
+  };
+}

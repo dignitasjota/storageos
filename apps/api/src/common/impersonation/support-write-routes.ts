@@ -968,7 +968,7 @@ export const SUPPORT_WRITE_ROUTES: Record<
     access: ['create'],
   },
   UnitChangesController: {
-    allow: ['move', 'resolve'],
+    allow: ['move', 'propose', 'resolve'],
   },
   UnitInboxController: {
     allow: ['assign'],

@@ -1,6 +1,6 @@
 'use client';
 
-import { Download, FileText, Loader2, Trash2, Upload } from 'lucide-react';
+import { Camera, Download, FileText, Loader2, Trash2, Upload } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { ApiError } from '@/lib/auth/api';
+import { compressImage } from '@/lib/images/compress';
 import { openLater } from '@/lib/open-url';
 import { portalApiFetch } from '@/lib/portal/portal-fetch';
 
@@ -57,6 +58,7 @@ export function DocumentsCard({ session }: { session: PortalSessionDto }) {
   // Si aún no ha elegido tipo, el que se le ha pedido.
   const typeChosen = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
 
   async function load() {
     portalApiFetch<PendingRequest[]>('/portal/me/document-requests', {
@@ -115,7 +117,7 @@ export function DocumentsCard({ session }: { session: PortalSessionDto }) {
   }
 
   async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+    let file = e.target.files?.[0];
     if (!file) return;
     // Se vacía siempre: tras un error se puede volver a elegir el mismo fichero.
     e.target.value = '';
@@ -123,11 +125,14 @@ export function DocumentsCard({ session }: { session: PortalSessionDto }) {
       toast.error(t('invalidFormat'));
       return;
     }
+    setBusy(true);
+    // Las fotos del móvil pesan mucho: se reducen antes de subirlas.
+    if (file.type.startsWith('image/')) file = await compressImage(file).catch(() => file!);
     if (file.size > 10 * 1024 * 1024) {
+      setBusy(false);
       toast.error(t('tooLarge'));
       return;
     }
-    setBusy(true);
     try {
       // 1) URL firmada para subir a MinIO.
       const up = await portalApiFetch<CustomerDocumentUploadDto>(
@@ -218,6 +223,24 @@ export function DocumentsCard({ session }: { session: PortalSessionDto }) {
             className="hidden"
             onChange={onFile}
           />
+          <input
+            ref={cameraRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={onFile}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            className="sm:hidden"
+            onClick={() => cameraRef.current?.click()}
+          >
+            <Camera className="mr-1 h-4 w-4" />
+            {t('takePhoto')}
+          </Button>
           <Button
             type="button"
             variant="outline"

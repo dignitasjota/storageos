@@ -1,13 +1,15 @@
 'use client';
 
-import { dayHoursText } from '@storageos/shared';
+import { dayHoursText, isOpenNow } from '@storageos/shared';
 import { MapPin, MessageCircle, Navigation, Phone } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import { intlLocaleForPortal } from '../i18n/messages';
 import { usePortalLocale } from '../i18n/provider';
 
-import type { PortalFacilityDto, PortalFacilityPlanDto } from '@storageos/shared';
+import { FacilityPlan } from './facility-plan';
+
+import type { PortalFacilityDto } from '@storageos/shared';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -22,6 +24,7 @@ export function FacilityInfoCard({ facility: f }: { facility: PortalFacilityDto 
   const hasHours = DAYS.some((d) => hours[d]);
   const specialDays = f.openingExceptions ?? [];
   const labels = { closed: t('closed'), allDay: t('allDay'), and: t('and') };
+  const open = hasHours && f.timezone ? isOpenNow(hours, f.timezone, specialDays) : null;
 
   return (
     <Card>
@@ -36,6 +39,15 @@ export function FacilityInfoCard({ facility: f }: { facility: PortalFacilityDto 
         )}
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
+        {open !== null && (
+          <p
+            className={`font-medium ${
+              open ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'
+            }`}
+          >
+            {open ? t('openNow') : t('closedNow')}
+          </p>
+        )}
         {(f.imageUrls ?? []).length > 0 && (
           <div className="-mx-1 flex snap-x gap-2 overflow-x-auto px-1 pb-1">
             {(f.imageUrls ?? []).map((url) => (
@@ -90,6 +102,13 @@ export function FacilityInfoCard({ facility: f }: { facility: PortalFacilityDto 
           </div>
         )}
 
+        {f.houseRules && (
+          <div className="space-y-1">
+            <p className="font-medium">{t('houseRules')}</p>
+            <p className="whitespace-pre-line text-muted-foreground">{f.houseRules}</p>
+          </div>
+        )}
+
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1">
             <p className="font-medium">{t('accessTitle')}</p>
@@ -98,11 +117,13 @@ export function FacilityInfoCard({ facility: f }: { facility: PortalFacilityDto 
                 ? t('curfewClosed', { start: f.accessCurfewStart, end: f.accessCurfewEnd })
                 : t('curfew24h')}
             </p>
-            {(f.myUnitCodes ?? []).length > 0 && (
-              <p className="text-muted-foreground">
-                {t('yourUnits', { codes: (f.myUnitCodes ?? []).join(', ') })}
+            {(f.myUnits ?? []).map((u) => (
+              <p key={u.code} className="text-muted-foreground">
+                {u.floorName
+                  ? t('yourUnitOnFloor', { code: u.code, floor: u.floorName })
+                  : t('yourUnits', { codes: u.code })}
               </p>
-            )}
+            ))}
           </div>
           {hasHours && (
             <div className="space-y-1">
@@ -152,52 +173,5 @@ export function FacilityInfoCard({ facility: f }: { facility: PortalFacilityDto 
         )}
       </CardContent>
     </Card>
-  );
-}
-
-/** Plano de la planta con su trastero resaltado. */
-function FacilityPlan({ plan, label }: { plan: PortalFacilityPlanDto; label: string }) {
-  return (
-    <div className="space-y-1">
-      <p className="font-medium">{label}</p>
-      <svg
-        viewBox={`0 0 ${plan.width} ${plan.height}`}
-        className="h-auto w-full rounded-md border bg-muted/30"
-        role="img"
-        aria-label={label}
-      >
-        {plan.imageUrl && (
-          <image href={plan.imageUrl} x={0} y={0} width={plan.width} height={plan.height} />
-        )}
-        {plan.units.map((u) => (
-          <g key={u.code}>
-            <rect
-              x={u.x}
-              y={u.y}
-              width={u.width}
-              height={u.height}
-              rx={3}
-              className={
-                u.mine
-                  ? 'fill-primary stroke-primary'
-                  : 'fill-background/60 stroke-muted-foreground/40'
-              }
-              strokeWidth={u.mine ? 3 : 1}
-            />
-            {u.mine && (
-              <text
-                x={u.x + u.width / 2}
-                y={u.y + u.height / 2}
-                textAnchor="middle"
-                dominantBaseline="central"
-                className="fill-primary-foreground text-[14px] font-semibold"
-              >
-                {u.code}
-              </text>
-            )}
-          </g>
-        ))}
-      </svg>
-    </div>
   );
 }

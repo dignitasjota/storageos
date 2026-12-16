@@ -37,8 +37,10 @@ import { browserPurchase } from '../../common/ga4-purchase';
 import { emailEquals, sameEmail, withSameEmail } from '../../common/insensitive-match';
 import { applyMarketingOptOutByEmail } from '../../common/marketing/opt-out';
 import { planInstallmentDue, type PlanInstallmentDue } from '../../common/payment-plan-guard';
+import { withWildcardSubdomains } from '../../common/platform-subdomains';
 import { escapeHtml, tenantEmailShell } from '../../common/tenant-email-layout';
 import { tenantHasFeature } from '../../common/tenant-features';
+import { tenantPublicUrl } from '../../common/tenant-web-origin';
 import { AuditService } from '../auth/audit.service';
 import { InvoicePdfService } from '../billing/invoice-pdf.service';
 import { ContractsService } from '../contracts/contracts.service';
@@ -159,6 +161,21 @@ interface MagicLinkEntry {
  * El JWT del portal NO comparte secret con el access JWT del staff:
  * usa `JWT_2FA_PENDING_SECRET` con `purpose: 'portal'` (TTL 30 min).
  */
+/** Trasteros dibujados en una planta. */
+const PLAN_UNITS = {
+  where: { planX: { not: null }, planY: { not: null } },
+  select: {
+    id: true,
+    code: true,
+    planX: true,
+    planY: true,
+    planWidth: true,
+    planHeight: true,
+  },
+} as const;
+
+type PlanFloor = Prisma.FacilityFloorGetPayload<{ include: { units: typeof PLAN_UNITS } }>;
+
 /** Lo que sale en sus facturas: si cambia, el equipo debe enterarse. */
 const PROFILE_BILLING_FIELDS = [
   ['firstName', 'nombre'],
@@ -170,6 +187,7 @@ const PROFILE_BILLING_FIELDS = [
   ['postalCode', 'dirección'],
   ['city', 'dirección'],
   ['country', 'país'],
+  ['billingEmail', 'email de facturación'],
 ] as const;
 
 /** Un dato de facturación que ya estaba puesto no se puede dejar en blanco. */
@@ -1630,43 +1648,13 @@ export class PortalService {
     const floors = floorIds.length
       ? await this.admin.facilityFloor.findMany({
           where: { id: { in: floorIds } },
-          include: {
-            units: {
-              where: { planX: { not: null }, planY: { not: null } },
-              select: {
-                id: true,
-                code: true,
-                planX: true,
-                planY: true,
-                planWidth: true,
-                planHeight: true,
-              },
-            },
-          },
+          include: { units: PLAN_UNITS },
         })
       : [];
     const plansByFacility = new Map<string, PortalFacilityPlanDto[]>();
     for (const f of floors) {
-      const units = f.units.map((u) => ({
-        code: u.code,
-        x: Number(u.planX),
-        y: Number(u.planY),
-        width: Number(u.planWidth ?? 40),
-        height: Number(u.planHeight ?? 40),
-        mine: myUnitIds.has(u.id),
-      }));
-      if (!units.some((u) => u.mine)) continue;
-      const width = f.planWidthPx ?? Math.max(...units.map((u) => u.x + u.width)) + 20;
-      const height = f.planHeightPx ?? Math.max(...units.map((u) => u.y + u.height)) + 20;
-      const plan: PortalFacilityPlanDto = {
-        floorName: f.name,
-        imageUrl: f.planImageUrl
-          ? await this.files.presignFromPublicUrl('plans', f.planImageUrl, 600)
-          : null,
-        width,
-        height,
-        units,
-      };
+      const plan = await this.floorPlan(f, myUnitIds);
+      if (!plan) continue;
       plansByFacility.set(f.facilityId, [...(plansByFacility.get(f.facilityId) ?? []), plan]);
     }
     return facilities.map((f) => {
@@ -1695,6 +1683,14 @@ export class PortalService {
           f.timezone,
         ),
         directions: f.directions,
+        houseRules: f.houseRules,
+        timezone: f.timezone,
+        myUnits: contracts
+          .filter((c) => c.unit.facilityId === f.id)
+          .map((c) => ({
+            code: c.unit.code,
+            floorName: floors.find((x) => x.id === c.unit.floorId)?.name ?? null,
+          })),
         mapEmbedUrl: mapEmbedUrl({
           address: f.address,
           city: f.city,
@@ -1712,6 +1708,129 @@ export class PortalService {
         plans: plansByFacility.get(f.id) ?? [],
       };
     });
+  }
+
+  /** Plano de una planta con los trasteros marcados, o null si no están dibujados. */
+  private async floorPlan(
+    floor: PlanFloor,
+    marked: Set<string>,
+  ): Promise<PortalFacilityPlanDto | null> {
+    const units = floor.units.map((u) => ({
+      code: u.code,
+      x: Number(u.planX),
+      y: Number(u.planY),
+      width: Number(u.planWidth ?? 40),
+      height: Number(u.planHeight ?? 40),
+      mine: marked.has(u.id),
+    }));
+    if (!units.some((u) => u.mine)) return null;
+    return {
+      floorName: floor.name,
+      imageUrl: floor.planImageUrl
+        ? await this.files.presignFromPublicUrl('plans', floor.planImageUrl, 600)
+        : null,
+      width: floor.planWidthPx ?? Math.max(...units.map((u) => u.x + u.width)) + 20,
+      height: floor.planHeightPx ?? Math.max(...units.map((u) => u.y + u.height)) + 20,
+      units,
+    };
+  }
+
+  /** La planta de un trastero libre, con él marcado. */
+  async unitPlan(tenantId: string, unitId: string): Promise<PortalFacilityPlanDto | null> {
+    const unit = await this.admin.unit.findFirst({
+      where: { id: unitId, tenantId },
+      select: { floorId: true },
+    });
+    if (!unit?.floorId) return null;
+    const floor = await this.admin.facilityFloor.findFirst({
+      where: { id: unit.floorId },
+      include: { units: PLAN_UNITS },
+    });
+    return floor ? this.floorPlan(floor, new Set([unitId])) : null;
+  }
+
+  /** Dirección de la reserva online del negocio. */
+  async bookingUrl(tenantId: string): Promise<string> {
+    const tenant = await this.admin.tenant.findUniqueOrThrow({
+      where: { id: tenantId },
+      select: {
+        slug: true,
+        customDomain: true,
+        customDomainVerifiedAt: true,
+        subdomainReadyAt: true,
+      },
+    });
+    return tenantPublicUrl(
+      this.config.get('WEB_BASE_URL', { infer: true }),
+      await withWildcardSubdomains(this.admin, tenant),
+      { kind: 'book' },
+    );
+  }
+
+  /**
+   * Copia de los datos que el inquilino puede pedir. Solo lo suyo y lo que ya
+   * ve: nada de notas internas ni del historial de trabajo del equipo.
+   */
+  async exportMyData(tenantId: string, customerId: string): Promise<Record<string, unknown>> {
+    await this.requireCustomer(tenantId, customerId);
+    const where = { tenantId, customerId };
+    const [profile, contracts, invoices, documents, contacts, messages, incidents] =
+      await Promise.all([
+        this.getMyProfile(tenantId, customerId),
+        this.admin.contract.findMany({
+          where: { ...where, deletedAt: null },
+          select: {
+            contractNumber: true,
+            status: true,
+            startDate: true,
+            endDate: true,
+            signedAt: true,
+            priceMonthly: true,
+            discountAmount: true,
+            depositAmount: true,
+            unit: { select: { code: true, facility: { select: { name: true } } } },
+          },
+          orderBy: { startDate: 'asc' },
+        }),
+        this.admin.invoice.findMany({
+          where: { ...where, deletedAt: null, status: { not: 'draft' } },
+          select: {
+            invoiceNumber: true,
+            issueDate: true,
+            dueDate: true,
+            status: true,
+            total: true,
+            amountPaid: true,
+            items: { select: { description: true, total: true } },
+          },
+          orderBy: { issueDate: 'asc' },
+        }),
+        this.admin.customerDocument.findMany({
+          where,
+          select: { type: true, fileName: true, createdAt: true },
+        }),
+        this.admin.customerContact.findMany({ where }),
+        this.admin.customerMessage.findMany({
+          where: { ...where, isInternal: false },
+          select: { senderType: true, body: true, createdAt: true },
+          orderBy: { createdAt: 'asc' },
+        }),
+        this.admin.incident.findMany({
+          where: { ...where, OR: [{ visibleToCustomer: true }, { reportedByUserId: null }] },
+          select: { title: true, description: true, status: true, createdAt: true },
+          orderBy: { createdAt: 'asc' },
+        }),
+      ]);
+    return {
+      generatedAt: new Date().toISOString(),
+      profile,
+      contracts,
+      invoices,
+      documents,
+      contacts,
+      messages,
+      incidents,
+    };
   }
 
   /** WhatsApp Business del negocio (si lo tiene activo y con el extra). */
@@ -2068,6 +2187,8 @@ export class PortalService {
       ...(input.postalCode !== undefined && { postalCode: input.postalCode || null }),
       ...(input.documentType !== undefined && { documentType: input.documentType || null }),
       ...(input.documentNumber !== undefined && { documentNumber: input.documentNumber || null }),
+      ...(input.billingEmail !== undefined &&
+        before.customerType === 'business' && { billingEmail: input.billingEmail || null }),
       ...(input.country ? { country: input.country.toUpperCase() } : {}),
       ...(input.locale ? { locale: input.locale } : {}),
     };
@@ -2130,6 +2251,7 @@ export class PortalService {
     country: string;
     documentType: string | null;
     documentNumber: string | null;
+    billingEmail: string | null;
     portalPasswordHash?: string | null;
     locale: string;
   }): PortalProfileDto {
@@ -2146,6 +2268,7 @@ export class PortalService {
       country: c.country,
       documentType: c.documentType,
       documentNumber: c.documentNumber,
+      billingEmail: c.billingEmail,
       hasPortalPassword: c.portalPasswordHash != null,
       locale: normalizePortalLocale(c.locale),
     };
