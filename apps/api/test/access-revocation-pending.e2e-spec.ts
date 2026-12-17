@@ -127,9 +127,15 @@ describe('Bloqueo del realquiler con la revocación pendiente (e2e)', () => {
     ).toBe(true);
     expect(stub.stateOf(lockId, credId)).toBe('active');
 
-    const pending = await request(server)
-      .get(`/access/pending-revocations?unitId=${unitA}`)
-      .set(auth);
+    // La puerta sí responde: se espera a que termine de quitarse de ella, que va
+    // justo después de marcar la credencial como revocada.
+    const getPending = () =>
+      request(server).get(`/access/pending-revocations?unitId=${unitA}`).set(auth);
+    await eventually(async () => {
+      const rows = (await getPending()).body as { deviceName: string }[];
+      return rows.length > 0 && rows.every((p) => p.deviceName === 'Cerradura A');
+    });
+    const pending = await getPending();
     expect(pending.status).toBe(200);
     // El PIN que se emite al firmar y el creado aquí: los dos siguen en la cerradura.
     const items = pending.body as {
