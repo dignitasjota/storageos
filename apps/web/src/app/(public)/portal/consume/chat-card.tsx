@@ -28,7 +28,21 @@ import { ApiError, apiFetchResponse } from '@/lib/auth/api';
 import { portalApiFetch } from '@/lib/portal/portal-fetch';
 import { listenRealtime } from '@/lib/realtime/stream';
 
-export function ChatCard({ session }: { session: PortalSessionDto }) {
+/** Lo que se está escribiendo (vive en la página: cambiar de pestaña no lo pierde). */
+export interface ChatDraft {
+  text: string;
+  files: File[];
+}
+
+export function ChatCard({
+  session,
+  draft,
+  onDraftChange,
+}: {
+  session: PortalSessionDto;
+  draft: ChatDraft;
+  onDraftChange: (draft: ChatDraft) => void;
+}) {
   const t = useTranslations('portal.consume.chat');
   const { locale } = usePortalLocale();
   const [latest, setLatest] = useState<CustomerMessageDto[]>([]);
@@ -36,18 +50,30 @@ export function ChatCard({ session }: { session: PortalSessionDto }) {
   const [moreOlder, setMoreOlder] = useState(true);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
-  const [files, setFiles] = useState<File[]>([]);
-  const endRef = useRef<HTMLDivElement>(null);
+  const { text, files } = draft;
+  const setText = (value: string) => onDraftChange({ text: value, files });
+  const setFiles = (value: File[]) => onDraftChange({ text, files: value });
+  const listRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
+    // En segundo plano no se pide: pedirlos los daría por leídos sin verlos.
+    if (document.visibilityState === 'hidden') return;
     try {
       const list = await portalApiFetch<CustomerMessageDto[]>('/portal/me/messages', {
         headers: { Authorization: `Bearer ${session.accessToken}` },
         requiresAuth: false,
       });
-      setLatest(list);
+      // Se suman a los que ya había: si no, al llegar uno nuevo desaparecería
+      // el más antiguo de la última página y quedaría un hueco.
+      setLatest((prev) => {
+        const fresh = new Map(list.map((m) => [m.id, m]));
+        const overlaps = prev.some((m) => fresh.has(m.id));
+        if (!overlaps && list.length >= MESSAGE_THREAD_PAGE) return list;
+        return [...prev.filter((m) => !fresh.has(m.id)), ...list].sort((a, b) =>
+          a.createdAt.localeCompare(b.createdAt),
+        );
+      });
       setLoadFailed(false);
     } catch {
       setLoadFailed(true);
@@ -93,15 +119,22 @@ export function ChatCard({ session }: { session: PortalSessionDto }) {
       () => undefined,
       abort.signal,
     );
+    const onVisible = () => void load();
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
+      document.removeEventListener('visibilitychange', onVisible);
       clearInterval(id);
       abort.abort();
     };
   }, [load, session.accessToken]);
 
+  // Baja al final cuando llega uno nuevo (no al pedir los anteriores), sin
+  // mover la página.
+  const lastId = latest.at(-1)?.id;
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [latest.length]);
+    const list = listRef.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [lastId]);
 
   async function send() {
     const body = text.trim();
@@ -124,8 +157,7 @@ export function ChatCard({ session }: { session: PortalSessionDto }) {
         requiresAuth: false,
       });
       setLatest((m) => [...m, created]);
-      setText('');
-      setFiles([]);
+      onDraftChange({ text: '', files: [] });
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : t('sendError'));
     } finally {
@@ -150,7 +182,7 @@ export function ChatCard({ session }: { session: PortalSessionDto }) {
             </Button>
           </div>
         )}
-        <div className="max-h-72 space-y-2 overflow-y-auto rounded-md border p-3">
+        <div ref={listRef} className="max-h-72 space-y-2 overflow-y-auto rounded-md border p-3">
           {moreOlder && latest.length >= MESSAGE_THREAD_PAGE && (
             <div className="text-center">
               <Button
@@ -201,9 +233,9 @@ export function ChatCard({ session }: { session: PortalSessionDto }) {
               </div>
             ))
           )}
-          <div ref={endRef} />
         </div>
-        <div className="flex gap-2">
+        {/* El campo ocupa su línea: los adjuntos se reparten debajo. */}
+        <div className="flex flex-wrap items-center gap-2">
           <Textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -216,7 +248,7 @@ export function ChatCard({ session }: { session: PortalSessionDto }) {
             placeholder={t('inputPlaceholder')}
             maxLength={5000}
             rows={2}
-            className="min-h-10 resize-none"
+            className="min-h-10 basis-full resize-none"
           />
           <AttachmentPicker
             files={files}
@@ -229,6 +261,7 @@ export function ChatCard({ session }: { session: PortalSessionDto }) {
             onClick={send}
             disabled={sending || (!text.trim() && files.length === 0)}
             aria-label={t('send')}
+            className="ml-auto"
           >
             {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
           </Button>

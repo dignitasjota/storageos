@@ -63,7 +63,7 @@ import { AdvancePaymentCard, type AdvanceMethod } from './advance-payment-card';
 import { PortalAiChatCard } from './ai-chat-card';
 import { SignedAnnexesCard } from './annexes-card';
 import { AnnualInvoicesCard } from './annual-invoices-card';
-import { ChatCard } from './chat-card';
+import { ChatCard, type ChatDraft } from './chat-card';
 import { CollectionsCard } from './collections-card';
 import { ContractDetailButton } from './contract-detail-button';
 import { ContractTermsButton } from './contract-terms-button';
@@ -94,7 +94,11 @@ import { WithdrawalNotice } from './withdrawal-notice';
 
 import { StripeSetupForm } from '@/components/billing/stripe-setup-form';
 import { ThemeToggle } from '@/components/layout/theme-toggle';
-import { AttachmentPicker, uploadMessageAttachments } from '@/components/messages/attachments';
+import {
+  AttachmentList,
+  AttachmentPicker,
+  uploadMessageAttachments,
+} from '@/components/messages/attachments';
 import { InstallPwaButton } from '@/components/pwa/install-pwa-button';
 import { TenantAppHead } from '@/components/pwa/tenant-app-head';
 import { Badge } from '@/components/ui/badge';
@@ -342,6 +346,11 @@ function PortalConsumeContent() {
   const [pushEnabled, setPushEnabled] = useState(false);
   const [unitChanges, setUnitChanges] = useState<PortalUnitChangeRequestDto[] | null>(null);
   const [unreadMessages, setUnreadMessages] = useState(0);
+  const [chatDraft, setChatDraft] = useState<ChatDraft>({ text: '', files: [] });
+  const [accessFailed, setAccessFailed] = useState(false);
+  const [openIncident, setOpenIncident] = useState<string | null>(null);
+  /** Estado de cada incidencia la última vez que miró la pestaña. */
+  const [seenIncidents, setSeenIncidents] = useState<Record<string, string>>({});
   const [tab, setTab] = useState('inicio');
 
   // El contador de «Mensajes» se mantiene al día sin recargar la página.
@@ -356,6 +365,45 @@ function PortalConsumeContent() {
     // `portalFetch` se crea en cada render; basta con la sesión.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, tab]);
+  // Las incidencias se vuelven a pedir al entrar en la pestaña, al volver a la
+  // ventana y cada minuto: el equipo las mueve con la página abierta.
+  useEffect(() => {
+    if (!session) return;
+    const refresh = () => {
+      if (document.visibilityState === 'hidden') return;
+      portalFetch<PortalIncidentDto[]>(session, '/portal/me/incidents')
+        .then(setIncidents)
+        .catch(() => undefined);
+    };
+    if (tab === 'incidencias') refresh();
+    const id = setInterval(refresh, 60_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+    // `portalFetch` se crea en cada render; basta con la sesión y la pestaña.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, tab]);
+  const seenKey = session ? `storageos.portal.incidents-seen.${session.tenantSlug}` : null;
+  useEffect(() => {
+    if (!seenKey) return;
+    try {
+      setSeenIncidents(JSON.parse(localStorage.getItem(seenKey) ?? '{}'));
+    } catch {
+      /* sin almacenamiento */
+    }
+  }, [seenKey]);
+  useEffect(() => {
+    if (!seenKey || tab !== 'incidencias' || !incidents) return;
+    const next = Object.fromEntries(incidents.map((i) => [i.id, i.status]));
+    setSeenIncidents(next);
+    try {
+      localStorage.setItem(seenKey, JSON.stringify(next));
+    } catch {
+      /* sin almacenamiento */
+    }
+  }, [seenKey, tab, incidents]);
   // Al volver del banco (`?pago=ok`) se espera a que el pago conste.
   const cameFromBank = useRef(false);
   useEffect(() => {
@@ -550,7 +598,10 @@ function PortalConsumeContent() {
         const [inv, pms, acc, refs, ctr, inc, ucr, ucr2, acct] = await Promise.all([
           essential(portalFetch<PortalInvoiceDto[]>(s, '/portal/me/invoices'), []),
           safe(portalFetch<PaymentMethodDto[]>(s, '/portal/me/payment-methods'), []),
-          safe(portalFetch<PortalAccessCredentialDto[]>(s, '/portal/me/access'), []),
+          safe<PortalAccessCredentialDto[] | null>(
+            portalFetch<PortalAccessCredentialDto[]>(s, '/portal/me/access'),
+            null,
+          ),
           safe(portalFetch<PortalReferralDto | null>(s, '/portal/me/referrals'), null),
           essential(portalFetch<PortalContractDto[]>(s, '/portal/me/contracts'), []),
           safe(portalFetch<PortalIncidentDto[]>(s, '/portal/me/incidents'), []),
@@ -562,6 +613,7 @@ function PortalConsumeContent() {
         setInvoices(inv);
         setPaymentMethods(pms);
         setAccess(acc);
+        setAccessFailed(acc === null);
         setNightPass(ucr2);
         setAccount(acct);
         setReferrals(refs);
@@ -701,6 +753,27 @@ function PortalConsumeContent() {
     }
   }
 
+  async function reloadAccess() {
+    if (!session) return;
+    try {
+      setAccess(await portalFetch<PortalAccessCredentialDto[]>(session, '/portal/me/access'));
+      setAccessFailed(false);
+    } catch {
+      setAccessFailed(true);
+    }
+  }
+
+  async function removeAccess(id: string) {
+    if (!session) return;
+    try {
+      await portalFetch(session, `/portal/me/access/${id}`, { method: 'DELETE' });
+      setAccess((prev) => (prev ?? []).filter((c) => c.id !== id));
+      toast.success(tAccess('removed'));
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : tAccess('removeError'));
+    }
+  }
+
   async function submitExtraAccess() {
     if (!session) return;
     const label = extraAccessLabel.trim();
@@ -712,7 +785,8 @@ function PortalConsumeContent() {
         '/portal/me/access/extra',
         { method: 'POST', json: { label } },
       );
-      setAccess((prev) => [created, ...(prev ?? [])]);
+      // Sin la lista cargada no se inventa una de un solo acceso.
+      setAccess((prev) => (prev ? [created, ...prev] : prev));
       setExtraAccessOpen(false);
       setExtraAccessLabel('');
       toast.success(tAccess('extraAccessCreated'));
@@ -739,7 +813,7 @@ function PortalConsumeContent() {
         '/portal/me/access/night-pass',
         { method: 'POST', json: facilityId ? { facilityId } : {} },
       );
-      setAccess((prev) => [created, ...(prev ?? [])]);
+      setAccess((prev) => (prev ? [created, ...prev] : prev));
       const inv = await portalFetch<PortalInvoiceDto[]>(session, '/portal/me/invoices');
       setInvoices(inv);
       setPassRefresh((n) => n + 1);
@@ -1256,8 +1330,13 @@ function PortalConsumeContent() {
 
   // Contadores de las pestañas (novedades del inquilino).
   const pendingUnitChanges = (unitChanges ?? []).filter((r) => r.status === 'pending').length;
-  const openIncidents = (incidents ?? []).filter(
-    (i) => i.status === 'reported' || i.status === 'investigating',
+  // Solo novedades: cambios de estado que aún no ha visto (lo cerrado hace más
+  // de dos semanas no cuenta).
+  const incidentNews = (incidents ?? []).filter(
+    (i) =>
+      i.status !== 'reported' &&
+      seenIncidents[i.id] !== i.status &&
+      (!i.closedAt || Date.now() - new Date(i.closedAt).getTime() < 14 * 86_400_000),
   ).length;
 
   function navBadge(value: string): NavBadge {
@@ -1265,8 +1344,8 @@ function PortalConsumeContent() {
       return { count: pendingUnitChanges, color: 'bg-amber-500' };
     if (value === 'mensajes' && unreadMessages > 0)
       return { count: unreadMessages, color: 'bg-blue-500' };
-    if (value === 'incidencias' && openIncidents > 0)
-      return { count: openIncidents, color: 'bg-red-500' };
+    if (value === 'incidencias' && incidentNews > 0)
+      return { count: incidentNews, color: 'bg-red-500' };
     return null;
   }
   function handleNav(value: string) {
@@ -1871,7 +1950,14 @@ function PortalConsumeContent() {
                 <CardDescription>{tAccess('subtitle')}</CardDescription>
               </CardHeader>
               <CardContent>
-                {access === null ? (
+                {accessFailed && access === null ? (
+                  <div className="space-y-2 text-sm">
+                    <p className="text-muted-foreground">{tAccess('loadError')}</p>
+                    <Button size="sm" variant="outline" onClick={() => void reloadAccess()}>
+                      {tAccess('retry')}
+                    </Button>
+                  </div>
+                ) : access === null ? (
                   <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
                 ) : access.length === 0 ? (
                   <p className="text-sm text-muted-foreground">{tAccess('noCredentials')}</p>
@@ -1883,6 +1969,7 @@ function PortalConsumeContent() {
                         credential={c}
                         regenerating={regeneratingId === c.id}
                         onRegenerate={() => void regenerateAccess(c.id)}
+                        onRemove={() => void removeAccess(c.id)}
                         onPay={() => handleNav('facturas')}
                       />
                     ))}
@@ -1913,6 +2000,7 @@ function PortalConsumeContent() {
                     session={session}
                     facilities={facilities}
                     refreshKey={passRefresh}
+                    canBuy={!!nightPass?.enabled}
                   />
                 </div>
                 {nightPass?.enabled && (
@@ -1945,7 +2033,9 @@ function PortalConsumeContent() {
 
           <TabsContent value="mensajes" className="space-y-6">
             {session && <PortalAiChatCard session={session} />}
-            {session && <ChatCard session={session} />}
+            {session && (
+              <ChatCard session={session} draft={chatDraft} onDraftChange={setChatDraft} />
+            )}
             {session && <NoticesCard session={session} />}
           </TabsContent>
 
@@ -2041,6 +2131,43 @@ function PortalConsumeContent() {
                                   : tIncidents('statusDismissed')}
                           </Badge>
                         </div>
+                        <p className="text-xs text-muted-foreground">
+                          {tIncidents('sentOn', {
+                            date: new Date(i.createdAt).toLocaleDateString(
+                              intlLocaleForPortal(locale),
+                              { day: 'numeric', month: 'long' },
+                            ),
+                          })}
+                          {i.unitCode ? ` · ${tIncidents('unit', { code: i.unitCode })}` : ''}
+                          {` · ${tIncidents(`categories.${i.category}` as 'categories.other')}`}
+                        </p>
+                        {(i.description || i.photos.length > 0) && (
+                          <button
+                            type="button"
+                            className="text-xs font-medium text-primary underline-offset-2 hover:underline"
+                            aria-expanded={openIncident === i.id}
+                            onClick={() => setOpenIncident(openIncident === i.id ? null : i.id)}
+                          >
+                            {tIncidents(openIncident === i.id ? 'hideDetail' : 'detail')}
+                          </button>
+                        )}
+                        {openIncident === i.id && (
+                          <div className="space-y-1">
+                            {i.description && (
+                              <p className="whitespace-pre-wrap text-sm text-muted-foreground">
+                                {i.description}
+                              </p>
+                            )}
+                            {i.photos.length > 0 && (
+                              <div
+                                className="flex flex-wrap gap-2"
+                                aria-label={tIncidents('photos')}
+                              >
+                                <AttachmentList attachments={i.photos} />
+                              </div>
+                            )}
+                          </div>
+                        )}
                         {i.closedAt && (
                           <p className="text-xs text-muted-foreground">
                             {tIncidents('closedOn', {

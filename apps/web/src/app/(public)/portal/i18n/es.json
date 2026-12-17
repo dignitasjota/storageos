@@ -369,7 +369,21 @@
         "payToRestore": "Pagar y recuperar el acceso",
         "show": "Mostrar el código",
         "hide": "Ocultar el código",
-        "tapToShow": "Pulsa para ver tu código"
+        "tapToShow": "Pulsa para ver tu código",
+        "cardLabel": "Tarjeta",
+        "faceLabel": "Reconocimiento facial",
+        "cardHint": "Acércala al lector de la puerta.",
+        "faceHint": "Ponte delante del lector de la puerta.",
+        "suspendedUnpaidMany": "Tu acceso está suspendido porque tienes {count} facturas sin pagar ({amount} en total). Se reactiva solo en cuanto las pagues.",
+        "confirmRegenerate": "El código actual dejará de valer. ¿Generar uno nuevo?",
+        "confirmRemove": "Este código dejará de abrir. ¿Quitarlo?",
+        "remove": "Quitar",
+        "removed": "Acceso quitado",
+        "removeError": "No se pudo quitar.",
+        "validFrom": "Empieza a valer el {date}.",
+        "expiresAt": "Vale hasta el {date}.",
+        "loadError": "No se han podido cargar tus accesos.",
+        "retry": "Reintentar"
       },
       "incidents": {
         "title": "Incidencias",
@@ -400,7 +414,12 @@
           "cleaning": "Limpieza",
           "pests": "Plagas",
           "other": "Otro"
-        }
+        },
+        "sentOn": "Enviada el {date}",
+        "unit": "Trastero {code}",
+        "photos": "Fotos que adjuntaste",
+        "detail": "Ver detalle",
+        "hideDetail": "Ocultar detalle"
       },
       "facility": {
         "title": "Tu local",
@@ -666,7 +685,8 @@
         "yourPasses": "Tus pases nocturnos",
         "statusActive": "Sin usar",
         "statusUsed": "Utilizado",
-        "statusExpired": "Caducado"
+        "statusExpired": "Caducado",
+        "scheduleWindowClosed": "Puedes entrar de {openFrom} a {openTo}. De {openTo} a {openFrom} el local está cerrado."
       },
       "retention": {
         "title": "Una oferta para que te quedes",

@@ -242,6 +242,12 @@ export class AccessIntegrationsService {
       return;
     }
     try {
+      // Los códigos que ya tenía abren también el trastero nuevo.
+      await this.credentials.extendScopeForContract(
+        payload.tenantId,
+        payload.customerId,
+        payload.entityId,
+      );
       await this.issueCredential({
         tenantId: payload.tenantId,
         customerId: payload.customerId,
@@ -319,10 +325,11 @@ export class AccessIntegrationsService {
       // Serializado por inquilino: dos «pagada» casi a la vez (factura y su
       // justificante de fianza cobrados juntos) no emiten dos accesos.
       await this.serialized(customerId, async () => {
-        if (
-          (await this.bundleSettled(payload.tenantId, payload.entityId)) &&
-          !(await this.hasOwnCredential(payload.tenantId, customerId))
-        ) {
+        if (!(await this.bundleSettled(payload.tenantId, payload.entityId))) return;
+        if (await this.hasOwnCredential(payload.tenantId, customerId)) {
+          // Ya tenía acceso: el primer pago de otro trastero lo amplía.
+          await this.extendOnFirstPayment(payload.tenantId, customerId, payload.entityId);
+        } else {
           const customer = await this.prisma.withTenant(
             (tx) =>
               tx.customer.findFirst({
@@ -350,6 +357,31 @@ export class AccessIntegrationsService {
       this.logger.warn(
         `invoice.paid resume fallo tenant=${payload.tenantId}: ${err instanceof Error ? err.message : String(err)}`,
       );
+    }
+  }
+
+  /**
+   * Solo con el primer pago de un contrato: las cuotas siguientes no rehacen un
+   * alcance que el equipo haya recortado.
+   */
+  private async extendOnFirstPayment(
+    tenantId: string,
+    customerId: string,
+    invoiceId: string,
+  ): Promise<void> {
+    const contractId = await this.prisma.withTenant(async (tx) => {
+      const invoice = await tx.invoice.findFirst({
+        where: { id: invoiceId },
+        select: { contractId: true },
+      });
+      if (!invoice?.contractId) return null;
+      const paid = await tx.invoice.count({
+        where: { contractId: invoice.contractId, kind: 'invoice', status: 'paid' },
+      });
+      return paid <= 1 ? invoice.contractId : null;
+    }, tenantId);
+    if (contractId) {
+      await this.credentials.extendScopeForContract(tenantId, customerId, contractId);
     }
   }
 
@@ -613,9 +645,25 @@ export class AccessIntegrationsService {
       payload.tenantId,
     );
     if (liveContracts > 0) {
-      this.logger.log(
-        `contract_ended: customer=${customerId} conserva ${liveContracts} contrato(s) vivo(s); no se revoca el acceso`,
-      );
+      // Sigue siendo inquilino, pero ese trastero ya no es suyo.
+      try {
+        const ended = await this.prisma.withTenant(
+          (tx) =>
+            tx.contract.findFirst({
+              where: { id: payload.entityId },
+              select: { unitId: true, unit: { select: { facilityId: true } } },
+            }),
+          payload.tenantId,
+        );
+        if (ended) {
+          await this.credentials.removeUnitFromScope(payload.tenantId, customerId, {
+            id: ended.unitId,
+            facilityId: ended.unit.facilityId,
+          });
+        }
+      } catch (err) {
+        this.logger.warn(`contract_ended: no se pudo recortar el acceso: ${String(err)}`);
+      }
       return;
     }
     try {

@@ -5356,6 +5356,8 @@ model AccessCredential {
   /// Usos máximos (single-use = 1; pase nocturno). NULL = ilimitado.
   maxUses            Int?                   @map("max_uses")
   usesCount          Int                    @default(0) @map("uses_count")
+  /// Primer uso de la visita en curso de un pase de usos limitados.
+  firstUsedAt        DateTime?              @map("first_used_at") @db.Timestamptz(6)
   suspendReason      String?                @map("suspend_reason")
   expiresAt          DateTime?              @map("expires_at") @db.Timestamptz(6)
   activatedAt        DateTime?              @map("activated_at") @db.Timestamptz(6)

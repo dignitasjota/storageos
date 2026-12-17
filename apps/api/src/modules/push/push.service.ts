@@ -50,6 +50,9 @@ export interface PushPayload {
   url?: string;
 }
 
+/** Aviso al inquilino: si lleva `en`, se usa con quien tiene su área en inglés. */
+export type CustomerPushPayload = PushPayload & { en?: { title: string; body?: string } };
+
 export interface PushTarget {
   id: string;
   endpoint: string;
@@ -138,8 +141,22 @@ export class PushService {
   }
 
   /** Envía un push a todas las suscripciones del cliente; limpia las caducadas. */
-  async sendToCustomer(tenantId: string, customerId: string, payload: PushPayload): Promise<void> {
+  async sendToCustomer(
+    tenantId: string,
+    customerId: string,
+    message: CustomerPushPayload,
+  ): Promise<void> {
     if (!this.enabled) return;
+    const { en, ...base } = message;
+    const english =
+      !!en &&
+      (
+        await this.admin.customer.findFirst({
+          where: { id: customerId, tenantId },
+          select: { locale: true },
+        })
+      )?.locale === 'en';
+    const payload: PushPayload = english ? { ...base, ...en } : base;
     const subs = await this.prisma.withTenant(
       (tx) => tx.pushSubscription.findMany({ where: { tenantId, customerId } }),
       tenantId,
@@ -412,6 +429,10 @@ export class PushService {
     await this.sendToCustomer(p.tenantId, p.customerId, {
       title: num ? `Factura ${num} vencida` : 'Tienes una factura vencida',
       body: 'Entra en tu portal para regularizar el pago.',
+      en: {
+        title: num ? `Invoice ${num} overdue` : 'You have an overdue invoice',
+        body: 'Go to your customer area to settle it.',
+      },
       url: '/portal/login',
     });
   }
@@ -423,6 +444,10 @@ export class PushService {
     await this.sendToCustomer(p.tenantId, p.customerId, {
       title: num ? `Pago recibido — ${num}` : 'Pago recibido',
       body: 'Gracias, hemos registrado tu pago.',
+      en: {
+        title: num ? `Payment received — ${num}` : 'Payment received',
+        body: 'Thank you, your payment has been recorded.',
+      },
       url: '/portal/login',
     });
   }
@@ -468,6 +493,7 @@ export class PushService {
       title: p.title,
       body: p.body,
       url: p.url ?? '/portal/login',
+      ...(p.en ? { en: p.en } : {}),
     });
   }
 
@@ -481,7 +507,13 @@ export class PushService {
           ? `Hemos atendido tu solicitud de ${what}`
           : `Hemos revisado tu solicitud de ${what}`;
     const lead = p.outcome === 'rejected' ? 'No hemos podido atenderla.' : '';
+    const leadEn = p.outcome === 'rejected' ? 'We could not accept it.' : '';
     await this.sendToCustomer(p.tenantId, p.customerId, {
+      en: {
+        title: p.outcome === 'moved' ? 'Unit change done' : 'About your storage unit request',
+        body:
+          [leadEn, p.note].filter(Boolean).join(' ') || 'See the details in your customer area.',
+      },
       title,
       body:
         [lead, p.note].filter(Boolean).join(' ') || 'Tienes los detalles en tu área de clientes.',

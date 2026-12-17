@@ -747,7 +747,7 @@ export class IncidentsService {
     };
     this.events.emit(DOMAIN_EVENTS.incident_created, payload);
 
-    return this.toPortalDto(created);
+    return this.toPortalDtoWithFiles(created);
   }
 
   /** Incidencias reportadas por un inquilino (para su portal). */
@@ -770,11 +770,23 @@ export class IncidentsService {
             dismissedAt: true,
             category: true,
             unit: { select: { code: true } },
+            photos: true,
           },
+          take: 100,
         }),
       tenantId,
     );
-    return rows.map((r) => this.toPortalDto(r));
+    return Promise.all(rows.map((r) => this.toPortalDtoWithFiles(r)));
+  }
+
+  /** Con las fotos que se adjuntaron, con dirección firmada. */
+  private async toPortalDtoWithFiles(
+    i: Parameters<IncidentsService['toPortalDto']>[0] & { photos?: unknown },
+  ): Promise<PortalIncidentDto> {
+    return {
+      ...this.toPortalDto(i),
+      photos: await opsFilesDto(this.files, readOpsFiles(i.photos)),
+    };
   }
 
   private toPortalDto(i: {
@@ -802,6 +814,7 @@ export class IncidentsService {
       closedAt: closed ? ((i.resolvedAt ?? i.dismissedAt)?.toISOString() ?? null) : null,
       category: i.category ?? 'other',
       unitCode: i.unit?.code ?? null,
+      photos: [],
     };
   }
 
@@ -947,7 +960,18 @@ export class IncidentsService {
         body: `Tu incidencia «${updated.title}» se ha ${
           args.input.status === 'resolved' ? 'resuelto' : 'cerrado'
         }.`,
+        en: {
+          title: args.input.status === 'resolved' ? 'Issue resolved' : 'Issue closed',
+          body: `Your issue “${updated.title}” has been ${
+            args.input.status === 'resolved' ? 'resolved' : 'closed'
+          }.`,
+        },
         url: '/portal/login',
+        incident: {
+          title: updated.title,
+          outcome: args.input.status,
+          resolution: updated.resolution,
+        },
       } satisfies CustomerNotifyPayload);
     }
     return this.toDto(updated as IncidentWithIncludes);

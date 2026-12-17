@@ -137,6 +137,13 @@ export function sampleCustomerEmailData(
           ? 'We have a larger unit available from the 1st of next month.'
           : 'Tenemos uno más grande libre a partir del día 1 del mes que viene.',
       };
+    case 'incident_update':
+      return {
+        kind,
+        title: en ? 'Damp patch on the ceiling' : 'Humedad en el techo',
+        outcome: 'resolved',
+        resolution: en ? 'The leak has been repaired.' : 'La gotera está reparada.',
+      };
     case 'reservation_held':
     case 'reservation_expiring':
       return {

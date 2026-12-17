@@ -39,7 +39,7 @@ export function saveOfflineAccess(
       .filter((c) => c.value && c.status === 'active' && !c.suspension)
       .map((c) => ({
         label: c.label,
-        method: c.method,
+        method: c.method as 'pin' | 'qr',
         value: c.value!,
         qrSvg:
           c.method === 'qr'

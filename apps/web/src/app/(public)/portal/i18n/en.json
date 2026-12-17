@@ -369,7 +369,21 @@
         "payToRestore": "Pay and restore access",
         "show": "Show code",
         "hide": "Hide code",
-        "tapToShow": "Tap to see your code"
+        "tapToShow": "Tap to see your code",
+        "cardLabel": "Card",
+        "faceLabel": "Face recognition",
+        "cardHint": "Hold it to the door reader.",
+        "faceHint": "Stand in front of the door reader.",
+        "suspendedUnpaidMany": "Your access is suspended because you have {count} unpaid invoices ({amount} in total). It is restored as soon as you pay them.",
+        "confirmRegenerate": "The current code will stop working. Generate a new one?",
+        "confirmRemove": "This code will stop opening. Remove it?",
+        "remove": "Remove",
+        "removed": "Access removed",
+        "removeError": "It could not be removed.",
+        "validFrom": "Valid from {date}.",
+        "expiresAt": "Valid until {date}.",
+        "loadError": "Your access codes could not be loaded.",
+        "retry": "Try again"
       },
       "incidents": {
         "title": "Issues",
@@ -400,7 +414,12 @@
           "cleaning": "Cleaning",
           "pests": "Pests",
           "other": "Other"
-        }
+        },
+        "sentOn": "Sent on {date}",
+        "unit": "Unit {code}",
+        "photos": "Photos you attached",
+        "detail": "View details",
+        "hideDetail": "Hide details"
       },
       "facility": {
         "title": "Your facility",
@@ -666,7 +685,8 @@
         "yourPasses": "Your night passes",
         "statusActive": "Unused",
         "statusUsed": "Used",
-        "statusExpired": "Expired"
+        "statusExpired": "Expired",
+        "scheduleWindowClosed": "You can get in from {openFrom} to {openTo}. From {openTo} to {openFrom} the facility is closed."
       },
       "retention": {
         "title": "An offer to keep you",

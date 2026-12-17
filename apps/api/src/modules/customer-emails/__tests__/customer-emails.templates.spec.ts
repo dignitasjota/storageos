@@ -106,6 +106,7 @@ describe('resolveCustomerEmailSettings', () => {
       sepa_prenotification: true,
       staff_message: true,
       unit_request_resolved: true,
+      incident_update: true,
       reservation_held: true,
       reservation_expiring: true,
       booking_expired: true,

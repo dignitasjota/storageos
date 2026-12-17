@@ -19,6 +19,7 @@ export const CUSTOMER_EMAIL_KINDS = [
   'deposit_settled',
   'move_out_confirmed',
   'unit_request_resolved',
+  'incident_update',
   'reservation_held',
   'reservation_expiring',
   'booking_expired',
@@ -83,6 +84,10 @@ export const CUSTOMER_EMAIL_LABELS: Record<
   unit_request_resolved: {
     label: 'Respuesta a sus peticiones de trastero',
     description: 'Aviso cuando atiendes o rechazas un cambio de trastero o un trastero adicional.',
+  },
+  incident_update: {
+    label: 'Novedades de sus incidencias',
+    description: 'Aviso cuando resuelves o cierras una incidencia que puede ver, con tu respuesta.',
   },
   reservation_held: {
     label: 'Reserva confirmada',

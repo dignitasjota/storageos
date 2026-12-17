@@ -42,6 +42,7 @@ import {
   type ReservationExpiringPayload,
   type SepaRemittanceCreatedPayload,
   type UnitRequestResolvedPayload,
+  type CustomerNotifyPayload,
 } from '../automations/domain-events';
 import { CommunicationsService } from '../communications/communications.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
@@ -630,6 +631,17 @@ export class CustomerEmailsService {
         },
       },
     );
+  }
+
+  @OnEvent(DOMAIN_EVENTS.incident_resolved, { async: true, promisify: true })
+  async onIncidentResolved(p: CustomerNotifyPayload): Promise<void> {
+    const incident = p.incident;
+    if (!incident) return;
+    await this.safe('incident_update', p.tenantId, async () => {
+      await this.send(p.tenantId, 'incident_update', null, p.customerId, {
+        data: { kind: 'incident_update', ...incident },
+      });
+    });
   }
 
   @OnEvent(DOMAIN_EVENTS.unit_request_resolved, { async: true, promisify: true })

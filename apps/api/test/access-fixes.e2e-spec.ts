@@ -1,8 +1,10 @@
 import request from 'supertest';
 
+import { PrismaAdminService } from '../src/modules/database/prisma-admin.service';
+
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
-import { signedContractFor } from './helpers/contract-fixtures';
+import { closeAtNight, signedContractFor } from './helpers/contract-fixtures';
 import { createCustomer } from './helpers/customer-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
 import { waitForEmail } from './helpers/mailpit';
@@ -77,7 +79,7 @@ describe('Fixes de control de accesos (e2e)', () => {
     expect((cred as unknown as { allowedUnitIds: string[] }).allowedUnitIds).toEqual([unitIds[0]]);
   });
 
-  it('BUG-3: dos verify concurrentes de un pase single-use → solo uno abre', async () => {
+  it('BUG-3: dos verify a la vez de un pase de un uso gastan una sola visita', async () => {
     const owner = await registerVerifiedUser(app, 'acc-race');
     const auth = { Authorization: `Bearer ${owner.accessToken}` };
     await ensureDefaultSeries(app, owner.accessToken);
@@ -102,6 +104,7 @@ describe('Fixes de control de accesos (e2e)', () => {
     const apiKey = device.body.revealedApiKey as string;
     // Los pases exigen un trastero en uso en ese local.
     await signedContractFor(app, owner.accessToken, { email }, facility.body.id);
+    await closeAtNight(app, owner.accessToken);
     await request(app.getHttpServer())
       .patch('/settings/tenant/access')
       .set(auth)
@@ -128,7 +131,11 @@ describe('Fixes de control de accesos (e2e)', () => {
       request(app.getHttpServer()).post('/access/verify').set('X-Device-Key', apiKey).send(body),
       request(app.getHttpServer()).post('/access/verify').set('X-Device-Key', apiKey).send(body),
     ]);
-    const allowedCount = [a.body.allowed, b.body.allowed].filter((x) => x === true).length;
-    expect(allowedCount).toBe(1);
+    // Las dos son la misma visita: entran, pero el pase se gasta una vez.
+    expect([a.body.allowed, b.body.allowed]).toEqual([true, true]);
+    const row = await app
+      .get(PrismaAdminService)
+      .accessCredential.findUniqueOrThrow({ where: { id: pass.body.id } });
+    expect(row.usesCount).toBe(1);
   });
 });

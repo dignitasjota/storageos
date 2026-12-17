@@ -1,6 +1,6 @@
 'use client';
 
-import { Eye, EyeOff, Lock, RefreshCw } from 'lucide-react';
+import { CreditCard, Eye, EyeOff, Lock, RefreshCw, Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { QRCodeSVG } from 'qrcode.react';
 import { useState } from 'react';
@@ -21,17 +21,37 @@ export function AccessCredentialItem({
   credential: c,
   regenerating,
   onRegenerate,
+  onRemove,
   onPay,
 }: {
   credential: PortalAccessCredentialDto;
   regenerating: boolean;
   onRegenerate: () => void;
+  onRemove: () => void;
   onPay: () => void;
 }) {
   const t = useTranslations('portal.consume.access');
   const { locale } = usePortalLocale();
   const [shown, setShown] = useState(false);
-  const title = c.label ?? (c.method === 'qr' ? t('qrLabel') : t('pinLabel'));
+  // Cambiar el código deja sin valer el anterior: se pide confirmación.
+  const [confirming, setConfirming] = useState<'regenerate' | 'remove' | null>(null);
+  const physical = c.method === 'rfid' || c.method === 'face';
+  const title =
+    c.label ??
+    (c.method === 'qr'
+      ? t('qrLabel')
+      : c.method === 'rfid'
+        ? t('cardLabel')
+        : c.method === 'face'
+          ? t('faceLabel')
+          : t('pinLabel'));
+  const when = (iso: string) =>
+    new Date(iso).toLocaleString(intlLocaleForPortal(locale), {
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
 
   if (c.suspension) {
     const s = c.suspension;
@@ -42,15 +62,23 @@ export function AccessCredentialItem({
         </p>
         <p>
           {s.unpaid
-            ? s.invoiceNumber && s.pending
-              ? t('suspendedUnpaid', {
-                  number: s.invoiceNumber,
+            ? (s.invoiceCount ?? 0) > 1 && s.pending
+              ? t('suspendedUnpaidMany', {
+                  count: s.invoiceCount ?? 0,
                   amount: s.pending.toLocaleString(intlLocaleForPortal(locale), {
                     style: 'currency',
                     currency: 'EUR',
                   }),
                 })
-              : t('suspendedUnpaidGeneric')
+              : s.invoiceNumber && s.pending
+                ? t('suspendedUnpaid', {
+                    number: s.invoiceNumber,
+                    amount: s.pending.toLocaleString(intlLocaleForPortal(locale), {
+                      style: 'currency',
+                      currency: 'EUR',
+                    }),
+                  })
+                : t('suspendedUnpaidGeneric')
             : t('suspendedOther')}
         </p>
         {s.unpaid && (
@@ -58,6 +86,57 @@ export function AccessCredentialItem({
             {t('payToRestore')}
           </Button>
         )}
+      </li>
+    );
+  }
+
+  const confirmation = confirming && (
+    <div className="mt-2 space-y-2 rounded-md border bg-muted/40 p-2 text-xs">
+      <p>{confirming === 'regenerate' ? t('confirmRegenerate') : t('confirmRemove')}</p>
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          variant="destructive"
+          onClick={() => {
+            const action = confirming;
+            setConfirming(null);
+            if (action === 'regenerate') onRegenerate();
+            else onRemove();
+          }}
+        >
+          {confirming === 'regenerate' ? t('regenerate') : t('remove')}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
+          {t('cancel')}
+        </Button>
+      </div>
+    </div>
+  );
+  const validity = (
+    <>
+      {c.validFrom && (
+        <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">
+          {t('validFrom', { date: when(c.validFrom) })}
+        </p>
+      )}
+      {c.expiresAt && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          {t('expiresAt', { date: when(c.expiresAt) })}
+        </p>
+      )}
+    </>
+  );
+
+  if (physical) {
+    return (
+      <li className="space-y-2 rounded-md border p-4 text-sm">
+        <p className="flex items-center gap-2 font-medium">
+          <CreditCard className="size-4" /> {title}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          {c.method === 'face' ? t('faceHint') : t('cardHint')}
+        </p>
+        {validity}
       </li>
     );
   }
@@ -78,16 +157,29 @@ export function AccessCredentialItem({
               {shown ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </Button>
           )}
-          <Button
-            variant="ghost"
-            size="icon"
-            title={t('regenerate')}
-            disabled={regenerating}
-            onClick={onRegenerate}
-            aria-label={t('update')}
-          >
-            <RefreshCw className={`h-4 w-4 ${regenerating ? 'animate-spin' : ''}`} />
-          </Button>
+          {!c.expiresAt && (
+            <Button
+              variant="ghost"
+              size="icon"
+              title={t('regenerate')}
+              disabled={regenerating}
+              onClick={() => setConfirming('regenerate')}
+              aria-label={t('regenerate')}
+            >
+              <RefreshCw className={`h-4 w-4 ${regenerating ? 'animate-spin' : ''}`} />
+            </Button>
+          )}
+          {c.removable && (
+            <Button
+              variant="ghost"
+              size="icon"
+              title={t('remove')}
+              onClick={() => setConfirming('remove')}
+              aria-label={t('remove')}
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          )}
         </div>
       </div>
       {c.value === null ? (
@@ -117,6 +209,8 @@ export function AccessCredentialItem({
           <span className="font-mono text-3xl tracking-[0.3em]">{c.value}</span>
         </div>
       )}
+      {validity}
+      {confirmation}
     </li>
   );
 }

@@ -171,7 +171,7 @@ Reglas ESTRICTAS:
 - Responde SOLO con la información de las «Preguntas frecuentes» y los «Datos del inquilino» que se te dan. NUNCA inventes precios, fechas, importes ni políticas.
 - NUNCA reveles datos de otros clientes ni información interna del negocio.
 - Si la duda no se puede resolver con lo dado (p. ej. requiere una gestión o una decisión), dile amablemente que escriba a su gestor desde la pestaña «Mensajes» del portal.
-- Español, tono cercano y breve. Devuelve SOLO el texto de la respuesta.`;
+- Tono cercano y breve. Devuelve SOLO el texto de la respuesta.`;
 
 /** Herramientas que se ejecutan en una misma vuelta del modelo. */
 const MAX_TOOLS_PER_TURN = 6;
@@ -1449,7 +1449,13 @@ Redacta el borrador de campaña:`;
     const ctx = await this.prisma.withTenant(async (tx) => {
       const customer = await tx.customer.findFirst({
         where: { id: customerId, deletedAt: null },
-        select: { customerType: true, firstName: true, lastName: true, companyName: true },
+        select: {
+          customerType: true,
+          firstName: true,
+          lastName: true,
+          companyName: true,
+          locale: true,
+        },
       });
       if (!customer) {
         throw new NotFoundException({ code: 'customer_not_found', message: 'No encontrado' });
@@ -1466,7 +1472,15 @@ Redacta el borrador de campaña:`;
           where: { customerId, status: { in: ['active', 'ending'] } },
           select: {
             priceMonthly: true,
-            unit: { select: { code: true, facility: { select: { name: true } } } },
+            discountAmount: true,
+            insurancePrice: true,
+            unit: {
+              select: {
+                code: true,
+                facility: { select: { name: true } },
+                unitType: { select: { propertyKind: true } },
+              },
+            },
           },
         }),
         tx.invoice.findMany({
@@ -1490,12 +1504,25 @@ Redacta el borrador de campaña:`;
       '(sin preguntas frecuentes)';
     const contractsText =
       ctx.contracts
-        .map(
-          (c) =>
-            `Trastero ${c.unit?.code ?? '—'} en ${c.unit?.facility?.name ?? '—'}, ${Number(c.priceMonthly)} €/mes`,
-        )
+        .map((c) => {
+          const rent = Math.max(0, Number(c.priceMonthly) - Number(c.discountAmount));
+          const vat = rentTax(c.unit?.unitType?.propertyKind).taxRate;
+          const insurance = c.insurancePrice ? Number(c.insurancePrice) : 0;
+          return (
+            `Trastero ${c.unit?.code ?? '—'} en ${c.unit?.facility?.name ?? '—'}, ` +
+            `${(Math.round(rent * (100 + vat)) / 100).toFixed(2)} €/mes (IVA y descuento incluidos)` +
+            (insurance > 0
+              ? `, más protección de contenido ${insurance.toFixed(2)} €/mes sin IVA`
+              : '')
+          );
+        })
         .join('; ') || 'ninguno';
+    const language =
+      ctx.customer.locale === 'en'
+        ? 'El inquilino usa su área en inglés: responde SIEMPRE en inglés.'
+        : 'Responde en español, salvo que te escriba en otro idioma.';
     const system = `${PORTAL_ASSISTANT_SYSTEM_PROMPT}
+${language}
 
 Negocio: ${ctx.tenant?.name ?? 'el operador'}.
 
@@ -1523,7 +1550,9 @@ Datos del inquilino (${custName}):
     return {
       answer:
         answer ||
-        'No he podido resolver tu duda. Escríbenos desde la pestaña «Mensajes» y te ayudamos.',
+        (ctx.customer.locale === 'en'
+          ? 'I could not answer that. Write to us from the “Messages” tab and we will help you.'
+          : 'No he podido resolver tu duda. Escríbenos desde la pestaña «Mensajes» y te ayudamos.'),
     };
   }
 
