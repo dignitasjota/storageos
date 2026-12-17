@@ -13,7 +13,9 @@ module.exports = {
     ],
   },
   setupFiles: ['<rootDir>/test/helpers/env-setup.ts'],
-  testTimeout: 30000,
+  // Arrancar la aplicación en el `beforeAll` roza los 30 s en las máquinas de
+  // la CI cuando van cargadas, y la suite entera falla sin que haya un error.
+  testTimeout: 60000,
   clearMocks: true,
   // BullMQ/Stripe/Cron mantienen conexiones abiertas que pueden retrasar
   // el cierre del proceso tras `app.close()`. forceExit lo asegura.
