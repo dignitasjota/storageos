@@ -5455,3 +5455,15 @@ Migración `20270608100000_portal_improvements` (solo columnas nuevas; se aplica
 - **Incidencias**: conversación con fotos, reapertura durante 15 días, fecha prevista, aviso al pasar a «En curso» y al contestar, y aviso general a los inquilinos del local. Las de agua, cerradura y acceso que reporta el inquilino entran como de gravedad alta.
 
 Para el equipo: en la incidencia hay «Que lo lea el inquilino» al comentar, y en «Editar» la fecha prevista y el aviso a todo el local.
+
+## §293. Área de clientes: arreglos de Contratar, Cambio, Tu local, Mis datos e Inicio (2026-12-16)
+
+Sin migración. Api, worker y web juntos.
+
+Lo que cambia para el negocio:
+
+- **Contratar desde el área de clientes**: un solo trastero reservado sin pagar a la vez; no se puede con facturas vencidas (salvo plan de pagos al día); el equipo recibe el aviso de «reserva» y el inquilino puede anular la suya.
+- **Lista de espera**: el trastero guardado se contrata también desde el área.
+- **Mis datos**: no se pueden dejar en blanco los datos de facturación ya puestos; cada cambio queda en el registro y avisa al equipo; al cambiar el documento, la identidad deja de estar verificada; no se puede borrar el DNI con el que se verificó.
+- **Cambio de trastero**: solo entre iguales (trastero o vivienda), sin fecha posterior a la baja, y el inquilino puede anular su solicitud (estado «Anulada por el inquilino»).
+- **Tu local**: sin teléfono ni email propios, se enseñan los del negocio (Configuración → Tu negocio).

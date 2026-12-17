@@ -901,6 +901,19 @@ export class PortalController {
     return this.signatures.signLinkForCustomer(tenantId, customerId, id);
   }
 
+  /** Anula una reserva suya sin pagar y libera el trastero. */
+  @Public()
+  @ThrottlePortalAction()
+  @Delete('me/contracts/:id/booking')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async cancelMyBooking(
+    @Headers('authorization') auth: string | undefined,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<void> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    await this.signatures.cancelOwnBooking(tenantId, customerId, id);
+  }
+
   /** Anexos de sus contratos (pendientes de firmar y firmados). */
   @Public()
   @Get('me/annexes')
@@ -1352,6 +1365,18 @@ export class PortalController {
     return this.unitChanges.createFromPortal({ tenantId, customerId, input });
   }
 
+  @Public()
+  @ThrottlePortalAction()
+  @Delete('me/unit-change-requests/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async cancelUnitChange(
+    @Headers('authorization') auth: string | undefined,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<void> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    await this.unitChanges.cancelFromPortal(tenantId, customerId, id);
+  }
+
   // ------------------ contratar trastero adicional -------------------------
 
   /** Trasteros disponibles en los locales del inquilino. */
@@ -1438,7 +1463,7 @@ export class PortalController {
 
   /** Resumen del pago al contratar un trastero (meses, cupón, IVA y fianza). */
   @Public()
-  @ThrottleLogin()
+  @ThrottlePortalAction()
   @Post('me/units/:unitId/quote')
   @HttpCode(HttpStatus.OK)
   async quoteUnit(

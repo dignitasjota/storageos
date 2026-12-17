@@ -4407,3 +4407,12 @@ Rutas de `/admin` con `AdminGuard`; las de lectura admiten soporte y las que cam
 - `POST /portal/me/incidents/:id/comments {body, photos?}` (409 `incident_closed`) y `…/reopen` (409 `incident_not_reopenable`).
 - `GET /portal/me/messages/hours`: horario de atención.
 - Panel: `POST /incidents/:id/transition` admite `expectedDate`; `PATCH /incidents/:id`, `expectedDate` y `facilityNotice`; `POST /incidents/:id/comments`, `visibleToCustomer`.
+
+### Área de clientes: contratación y solicitudes (arreglos 2026-12-16)
+
+- `POST /portal/me/contracts`: 409 `booking_pending_payment` (ya tiene uno reservado sin pagar), `booking_with_debt` (facturas vencidas sin plan de pagos al día) o `booking_in_progress`. Admite el trastero que se le guarda desde la lista de espera.
+- `DELETE /portal/me/contracts/:id/booking` (204): anula una reserva suya sin pagar; 404 `booking_not_found`, 409 `payment_in_progress`.
+- `GET /portal/me/contracts/pending-signature`: incluye las reservas firmadas sin pagar (`signed`) y `cancellable`.
+- `DELETE /portal/me/unit-change-requests/:id` (204): anula la solicitud pendiente (estado `cancelled`).
+- `GET /portal/me/available-units`: `propertyKind` y `heldUntil`. `GET /portal/me/account`: `plan {invoiceIds, installments}`.
+- `PATCH /portal/me/profile`: 400 `required_field`, país de la lista `COUNTRY_CODES` y teléfono válido. `DELETE /portal/me/documents/:id`: 400 `document_verified`.

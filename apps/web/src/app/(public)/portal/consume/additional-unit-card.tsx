@@ -52,7 +52,14 @@ function priceWithIva(net: number, taxRate: number): number {
   return net * (1 + taxRate / 100);
 }
 
-export function AdditionalUnitCard({ session }: { session: PortalSessionDto }) {
+export function AdditionalUnitCard({
+  session,
+  hasUnit,
+}: {
+  session: PortalSessionDto;
+  /** Sin ningún trastero en marcha no se le puede ofrecer otro desde aquí. */
+  hasUnit: boolean;
+}) {
   const t = useTranslations('portal.consume.additionalUnit');
   const { locale } = usePortalLocale();
   const auth = { Authorization: `Bearer ${session.accessToken}` };
@@ -60,6 +67,8 @@ export function AdditionalUnitCard({ session }: { session: PortalSessionDto }) {
   const [requests, setRequests] = useState<PortalUnitRequestDto[]>([]);
   const [note, setNote] = useState('');
   const [genericBusy, setGenericBusy] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
 
   // Estado del diálogo «Contratar ahora».
   const [target, setTarget] = useState<AvailableUnitDto | null>(null);
@@ -77,10 +86,9 @@ export function AdditionalUnitCard({ session }: { session: PortalSessionDto }) {
   }, [session.accessToken]);
 
   useEffect(() => {
-    if (!target) {
-      setQuote(null);
-      return;
-    }
+    setQuote(null);
+    setQuoteError(null);
+    if (!target) return;
     let cancelled = false;
     portalApiFetch<FirstPaymentQuoteDto>(`/portal/me/units/${target.id}/quote`, {
       method: 'POST',
@@ -91,8 +99,8 @@ export function AdditionalUnitCard({ session }: { session: PortalSessionDto }) {
       .then((q) => {
         if (!cancelled) setQuote(q);
       })
-      .catch(() => {
-        if (!cancelled) setQuote(null);
+      .catch((err: unknown) => {
+        if (!cancelled) setQuoteError(err instanceof ApiError ? err.body.message : t('quoteError'));
       });
     return () => {
       cancelled = true;
@@ -119,7 +127,7 @@ export function AdditionalUnitCard({ session }: { session: PortalSessionDto }) {
         }
       })
       .catch(() => {
-        if (!cancelled) setUnits([]);
+        if (!cancelled) setLoadFailed(true);
       });
     return () => {
       cancelled = true;
@@ -177,10 +185,14 @@ export function AdditionalUnitCard({ session }: { session: PortalSessionDto }) {
         <CardDescription>{t('subtitle')}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {units === null ? (
+        {loadFailed ? (
+          <p className="text-sm text-destructive">{t('loadError')}</p>
+        ) : units === null ? (
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         ) : units.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t('noUnits')}</p>
+          <p className="text-sm text-muted-foreground">
+            {hasUnit ? t('noUnits') : t('noContract')}
+          </p>
         ) : (
           <div className="space-y-2">
             {units.map((u) => (
@@ -194,7 +206,11 @@ export function AdditionalUnitCard({ session }: { session: PortalSessionDto }) {
                   </div>
                   <div className="text-xs text-muted-foreground">
                     {u.facilityName}
-                    {u.areaM2 ? t('areaSuffix', { area: u.areaM2 }) : ''}
+                    {u.areaM2
+                      ? t('areaSuffix', {
+                          area: u.areaM2.toLocaleString(intlLocaleForPortal(locale)),
+                        })
+                      : ''}
                     {u.priceMonthly != null
                       ? t('priceSuffix', {
                           price: priceWithIva(u.priceMonthly, u.taxRate ?? 21).toLocaleString(
@@ -204,13 +220,34 @@ export function AdditionalUnitCard({ session }: { session: PortalSessionDto }) {
                         })
                       : ''}
                   </div>
+                  {u.heldUntil && (
+                    <div className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                      {t('held', {
+                        date: new Date(u.heldUntil).toLocaleString(intlLocaleForPortal(locale), {
+                          day: 'numeric',
+                          month: 'long',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        }),
+                      })}
+                    </div>
+                  )}
                   {u.offer && (
                     <div className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
                       {t('offer', { months: u.offer.freeMonths })}
                     </div>
                   )}
                 </div>
-                <Button size="sm" onClick={() => setTarget(u)}>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    // El cupón y los meses eran del trastero anterior.
+                    setCouponCode(null);
+                    setCouponInput('');
+                    setMonths(1);
+                    setTarget(u);
+                  }}
+                >
                   {t('bookNow')}
                 </Button>
               </div>
@@ -342,6 +379,10 @@ export function AdditionalUnitCard({ session }: { session: PortalSessionDto }) {
                 )}
               </div>
             )}
+            {!quote && !quoteError && (
+              <Loader2 className="size-5 animate-spin text-muted-foreground" />
+            )}
+            {quoteError && <p className="text-sm text-destructive">{quoteError}</p>}
             {quote && (
               <div className="space-y-1 rounded-md border bg-muted/30 p-3 text-sm">
                 {(() => {
@@ -435,7 +476,8 @@ export function AdditionalUnitCard({ session }: { session: PortalSessionDto }) {
             </p>
           </div>
           <DialogFooter>
-            <Button onClick={confirmBooking} disabled={booking}>
+            {/* Sin ver el importe no se contrata. */}
+            <Button onClick={confirmBooking} disabled={booking || !quote}>
               {booking ? <Loader2 className="mr-1 size-4 animate-spin" /> : null}
               {t('confirmButton')}
             </Button>

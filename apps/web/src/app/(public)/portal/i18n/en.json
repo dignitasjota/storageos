@@ -123,8 +123,10 @@
             "late_fee": "{date}: a late payment fee will be added.",
             "access_block": "{date}: your access to the facility will be suspended.",
             "legal_notice": "{date}: formal collection will begin."
-          }
-        }
+          },
+          "manualOnly": "You pay each invoice manually."
+        },
+        "documentsPending": "{count, plural, one {We have asked you for a document} other {We have asked you for # documents}}"
       },
       "contracts": {
         "title": "My contracts",
@@ -191,7 +193,14 @@
         "dateLabel": "From when?",
         "noteOptionalPlaceholder": "Anything else we should know (optional)",
         "submitWithUnit": "Request the move to {code}",
-        "requestedUnit": "Move to {code} from {date}"
+        "requestedUnit": "Move to {code} from {date}",
+        "alreadyPending": "You already have a request for this unit awaiting a reply. Cancel it if you want something else.",
+        "loadError": "We could not load the free units. Please try again shortly.",
+        "noneFree": "There is none free right now. Tell us what you need and we will let you know.",
+        "invalidDate": "Pick a date between today and your move-out (or within a year).",
+        "cancel": "Cancel",
+        "cancelled": "Request cancelled.",
+        "statusCancelled": "Cancelled"
       },
       "invoices": {
         "title": "Your invoices",
@@ -459,7 +468,10 @@
         },
         "allDay": "24 hours",
         "and": "and",
-        "specialDays": "Special days"
+        "specialDays": "Special days",
+        "none": "You have no storage unit with us right now.",
+        "loadError": "We could not load your facility details.",
+        "retry": "Try again"
       },
       "referrals": {
         "title": "Refer and earn",
@@ -500,16 +512,16 @@
       },
       "profile": {
         "title": "My details",
-        "subtitle": "Keep your contact and billing details up to date. To change your email, contact your manager.",
+        "subtitle": "Keep your contact and billing details up to date.",
         "companyLabel": "Company name",
         "firstNameLabel": "First name",
         "lastNameLabel": "Last name",
-        "emailLabel": "Email (not editable)",
+        "emailLabel": "Email",
         "phoneLabel": "Phone",
         "addressLabel": "Address",
         "postalCodeLabel": "Postal code",
         "cityLabel": "City",
-        "countryLabel": "Country (ISO code)",
+        "countryLabel": "Country",
         "documentTypeLabel": "Document type",
         "documentTypePlaceholder": "Choose a type",
         "documentNumberLabel": "Document number",
@@ -609,7 +621,11 @@
         "summaryPreOpeningRent": "First month (from opening day)",
         "summaryPreOpeningNote": "Covers your first month from opening day. After that, the monthly fee. You can cancel free of charge within 14 days of booking.",
         "signNext": "Next you will see the full contract to read, sign and pay.",
-        "holdHours": "You have {hours} hours to sign and pay; after that the unit becomes available again."
+        "holdHours": "You have {hours} hours to sign and pay; after that the unit becomes available again.",
+        "loadError": "We could not load the units. Please try again shortly.",
+        "noContract": "To rent a unit when you do not have one yet, use the online booking on our website or message us.",
+        "quoteError": "We could not work out the price. Close and try again.",
+        "held": "Held for you until {date}."
       },
       "waitlist": {
         "title": "Waiting list",
@@ -624,7 +640,8 @@
         "statusNotified": "One is available!",
         "joined": "We'll email you as soon as one becomes available.",
         "left": "You've left the waiting list.",
-        "error": "The action could not be completed."
+        "error": "The action could not be completed.",
+        "holdHint": "Rent it above: we are holding it until {date}."
       },
       "aiChat": {
         "title": "Assistant",
@@ -671,7 +688,9 @@
         "downloadError": "Couldn't download the document.",
         "deleted": "Document deleted.",
         "deleteError": "Couldn't delete.",
-        "deleteSr": "Delete {fileName}"
+        "deleteSr": "Delete {fileName}",
+        "typeLabel": "Type of document you are uploading",
+        "confirmDelete": "Delete?"
       },
       "doorOpen": {
         "title": "Open door",
@@ -751,14 +770,20 @@
         "error": "We couldn't download the PDF."
       },
       "pendingSignature": {
-        "title": "Waiting for your signature",
+        "title": "Waiting for you",
         "details": "{number} · from {start} · €{price}/month incl. VAT",
         "holdUntil": "We are holding the unit for you until {date}.",
         "annex": "Annex {number} · {title}",
         "annexDetails": "Contract {number} · {unit} · {facility}",
         "renewalOffer": "Renewal offer: once you sign it, your contract renews for {months, plural, one {# more month} other {# more months}}.",
         "sign": "Sign",
-        "error": "We couldn't open the signing page. Please try again."
+        "error": "We couldn't open the signing page. Please try again.",
+        "signedUnpaid": "Signed: the first payment is missing.",
+        "pay": "Pay",
+        "cancelBooking": "Cancel booking",
+        "confirmCancel": "Cancel it? Tap again",
+        "cancelled": "Booking cancelled. The unit is free again.",
+        "cancelError": "We could not cancel it."
       },
       "offers": {
         "title": "Offers for you",

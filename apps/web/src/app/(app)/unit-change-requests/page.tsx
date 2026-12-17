@@ -39,6 +39,7 @@ const STATUS: Record<
   pending: { label: 'Pendiente', variant: 'secondary' },
   handled: { label: 'Atendida', variant: 'default' },
   rejected: { label: 'Rechazada', variant: 'outline' },
+  cancelled: { label: 'Anulada por el inquilino', variant: 'outline' },
 };
 
 export default function UnitChangeRequestsPage() {

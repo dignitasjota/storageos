@@ -160,7 +160,7 @@ export interface BookingCreatedPayload {
   contractId: string;
   customerId: string;
   /** Desde dónde se ha reservado. */
-  channel?: 'web' | 'web_chat' | 'whatsapp';
+  channel?: 'web' | 'web_chat' | 'whatsapp' | 'portal';
 }
 
 /** Payload de `payment_failed` (no es trigger de automations). */

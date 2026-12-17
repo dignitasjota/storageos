@@ -45,6 +45,7 @@ export function OverviewCard({
   unreadMessages,
   account,
   brandColor,
+  documentsPending,
   onNavigate,
 }: {
   customerName: string;
@@ -53,23 +54,35 @@ export function OverviewCard({
   unreadMessages: number;
   account: PortalAccountDto | null;
   brandColor: string | null;
+  /** Documentos que le ha pedido el equipo y aún no ha subido. */
+  documentsPending: number;
   onNavigate: (tab: string) => void;
 }) {
   const t = useTranslations('portal.consume.overview');
   const { locale } = usePortalLocale();
   // Lo que ya se está cobrando (adeudo en curso o en remesa) no es algo que
   // tenga que pagar: no cuenta en el saldo ni en los avisos.
-  const pending = invoices.filter((i) => i.amountPending > 0 && !i.paymentInProgress);
-  const totalPending = pending.reduce((s, i) => s + i.amountPending, 0);
+  // Lo que va en un plan de pagos al día se paga por cuotas, no entero.
+  const inPlan = new Set(account?.plan?.invoiceIds ?? []);
+  const installments = account?.plan?.installments ?? [];
+  const pending = invoices.filter(
+    (i) => i.amountPending > 0 && !i.paymentInProgress && !inPlan.has(i.id),
+  );
+  const totalPending =
+    pending.reduce((s, i) => s + i.amountPending, 0) +
+    installments.reduce((s, i) => s + i.amount, 0);
   const inProgress = invoices
     .filter((i) => i.amountPending > 0 && i.paymentInProgress)
     .reduce((s, i) => s + i.amountPending, 0);
   // La fianza que se paga junto a su factura no cuenta como otra factura.
   const pendingCount = pending.filter((i) => !i.paidWithInvoiceId).length;
   const overdue = invoices.filter(
-    (i) => i.status === 'overdue' && !i.paymentInProgress && !i.paidWithInvoiceId,
+    (i) =>
+      i.status === 'overdue' && !i.paymentInProgress && !i.paidWithInvoiceId && !inPlan.has(i.id),
   );
-  const nextDue = [...pending].sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? ''))[0];
+  const nextDue = [...pending.map((i) => i.dueDate), ...installments.map((i) => i.dueDate)]
+    .filter((d): d is string => !!d)
+    .sort()[0];
   const activeContracts = contracts.filter((c) => c.status === 'active' || c.status === 'ending');
   const ending = contracts.filter((c) => c.status === 'ending');
 
@@ -80,6 +93,13 @@ export function OverviewCard({
       icon: AlertCircle,
       text: t('overdueInvoices', { count: overdue.length }),
       tab: 'facturas',
+    });
+  }
+  if (documentsPending > 0) {
+    alerts.push({
+      icon: AlertCircle,
+      text: t('documentsPending', { count: documentsPending }),
+      tab: 'datos',
     });
   }
   if (unreadMessages > 0) {
@@ -115,7 +135,7 @@ export function OverviewCard({
                 </p>
                 <p className="text-sm text-muted-foreground">
                   {t('pendingPayment')}
-                  {nextDue?.dueDate ? t('nextDue', { date: fmtDate(nextDue.dueDate, locale) }) : ''}
+                  {nextDue ? t('nextDue', { date: fmtDate(nextDue, locale) }) : ''}
                 </p>
               </>
             ) : (
@@ -373,7 +393,11 @@ function AccountCard({
           ) : (
             <>
               <span className="text-muted-foreground">
-                {payLabel ? t('savedNotAutomatic', { method: payLabel }) : t('manual')}
+                {payLabel
+                  ? t('savedNotAutomatic', { method: payLabel })
+                  : account.canSetupAutomatic
+                    ? t('manual')
+                    : t('manualOnly')}
               </span>
               {account.canSetupAutomatic && !payLabel && (
                 <Button size="sm" variant="outline" onClick={() => onNavigate('facturas')}>

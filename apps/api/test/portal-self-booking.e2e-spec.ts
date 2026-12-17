@@ -206,31 +206,29 @@ describe('Portal: self-service de contratación de trastero (e2e)', () => {
       .send({ token });
     const portalAuth = { Authorization: `Bearer ${consume.body.accessToken}` };
 
-    // Dos bookings self-service.
-    const bookUnpaid = await request(app.getHttpServer())
-      .post('/portal/me/contracts')
-      .set(portalAuth)
-      .send({ unitId: uUnpaid.body.id });
-    const bookPaid = await request(app.getHttpServer())
-      .post('/portal/me/contracts')
-      .set(portalAuth)
-      .send({ unitId: uPaid.body.id });
-    expect(bookUnpaid.status).toBe(201);
-    expect(bookPaid.status).toBe(201);
-    for (const b of [bookUnpaid, bookPaid]) {
-      await signPortalBooking(b.body.signingToken);
-      b.body.invoiceId = (
+    // Dos bookings self-service: de uno en uno (no admite dos sin pagar).
+    const book = async (unitId: string) => {
+      const res = await request(app.getHttpServer())
+        .post('/portal/me/contracts')
+        .set(portalAuth)
+        .send({ unitId });
+      expect(res.status).toBe(201);
+      await signPortalBooking(res.body.signingToken);
+      res.body.invoiceId = (
         await admin.invoice.findFirstOrThrow({
-          where: { contractId: b.body.contractId, kind: 'invoice' },
+          where: { contractId: res.body.contractId, kind: 'invoice' },
         })
       ).id;
-    }
-
+      return res;
+    };
     // El booking «pagado» se marca como cobrado.
+    const bookPaid = await book(uPaid.body.id);
     await admin.invoice.update({
       where: { id: bookPaid.body.invoiceId },
       data: { status: 'paid', paidAt: new Date() },
     });
+    const bookUnpaid = await book(uUnpaid.body.id);
+
     // Ambos deadlines caducan.
     await admin.contract.updateMany({
       where: { id: { in: [bookUnpaid.body.contractId, bookPaid.body.contractId] } },

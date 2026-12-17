@@ -28,14 +28,17 @@ import { todayInTimezone } from '../../common/format';
 import { tenantServerConversionActive } from '../../common/ga4-server-conversion';
 import { BOOKING_HOLD_HOURS } from '../../common/online-booking';
 import { paymentDeadlineMax } from '../../common/payment-deadline';
+import { invoiceInActivePlan, planInstallmentDue } from '../../common/payment-plan-guard';
 import { isPendingPreOpening, preOpeningDto } from '../../common/pre-opening';
 import { NO_PAYMENT_IN_FLIGHT, PAYABLE_INVOICE_WHERE } from '../../common/sepa-remittance-guard';
 import { issueSigningToken } from '../../common/signing-link';
+import { unitHeldByOther } from '../../common/unit-holds';
 import { publicGa4Id } from '../../common/web-analytics';
 import {
   DOMAIN_EVENTS,
   type BookingExpiredPayload,
   type FirstPaymentPendingPayload,
+  type BookingCreatedPayload,
 } from '../automations/domain-events';
 import { FirstInvoiceService } from '../billing/first-invoice.service';
 import { InvoicesService } from '../billing/invoices.service';
@@ -49,6 +52,7 @@ import { toActiveUnitOffer } from '../promotions/promotions.service';
 
 import type { Env } from '../../config/env.schema';
 import type { RequestMeta } from '../auth/auth.service';
+import type { Prisma } from '@storageos/database';
 import type {
   BulkSignatureResultDto,
   ContractSignViewDto,
@@ -162,15 +166,27 @@ export class SignaturesService {
   ): Promise<PortalPendingSignatureDto[]> {
     const rows = await this.admin.contract.findMany({
       where: {
-        tenantId,
-        customerId,
-        deletedAt: null,
-        status: 'draft',
-        signingTokenHash: { not: null },
+        OR: [
+          {
+            tenantId,
+            customerId,
+            deletedAt: null,
+            status: 'draft',
+            signingTokenHash: { not: null },
+          },
+          // Reservas suyas ya firmadas que aún no ha pagado.
+          { ...ownUnpaidBookingWhere(tenantId, customerId), status: 'active' },
+        ],
       },
       orderBy: { createdAt: 'desc' },
       select: {
         id: true,
+        status: true,
+        events: {
+          where: { eventType: 'created', createdByUserId: null },
+          select: { id: true },
+          take: 1,
+        },
         contractNumber: true,
         startDate: true,
         priceMonthly: true,
@@ -196,6 +212,8 @@ export class SignaturesService {
         startDate: r.startDate.toISOString().slice(0, 10),
         priceMonthlyWithVat: Math.round(net * (100 + taxRate)) / 100,
         holdUntil: r.firstPaymentDeadline?.toISOString() ?? null,
+        cancellable: r.firstPaymentDeadline !== null && r.events.length > 0,
+        signed: r.status !== 'draft',
       };
     });
   }
@@ -1030,7 +1048,15 @@ export class SignaturesService {
       where: {
         id: args.unitId,
         tenantId: args.tenantId,
-        status: 'available',
+        OR: [
+          { status: 'available' },
+          {
+            status: 'reserved',
+            waitlistHolds: {
+              some: heldEntryWhere(args.tenantId, args.customerId),
+            },
+          },
+        ],
         facility: { deletedAt: null, isActive: true },
         unitType: { isActive: true },
       },
@@ -1090,7 +1116,7 @@ export class SignaturesService {
     invoiceId: string | null;
     portalToken: string;
   }> {
-    const { tenantId, customerId, unitId } = args;
+    const { tenantId, customerId } = args;
     const couponCode = args.couponCode?.trim() || undefined;
     const customer = await this.admin.customer.findFirst({
       where: { id: customerId, tenantId, deletedAt: null },
@@ -1102,6 +1128,108 @@ export class SignaturesService {
         message: 'Inquilino no encontrado',
       });
     }
+    // De uno en uno: sin el candado, dos peticiones a la vez se saltarían el tope.
+    return this.admin.$transaction(
+      async (lock) => {
+        const [row] = await lock.$queryRaw<{ locked: boolean }[]>`
+          SELECT pg_try_advisory_xact_lock(hashtext(${tenantId}), hashtext(${`portal-booking:${customerId}`})) AS locked`;
+        if (!row?.locked) {
+          throw new ConflictException({
+            code: 'booking_in_progress',
+            message: 'Ya estamos preparando tu contrato: espera unos segundos',
+          });
+        }
+        await this.assertCanBookAnother(tenantId, customerId);
+        const booked = await this.reserveAndDraft(args, couponCode);
+        this.events.emit(DOMAIN_EVENTS.booking_created, {
+          tenantId,
+          contractId: booked.contractId,
+          customerId,
+          channel: 'portal',
+        } satisfies BookingCreatedPayload);
+        return booked;
+      },
+      { timeout: 60_000, maxWait: 10_000 },
+    );
+  }
+
+  /** Un solo trastero reservado sin pagar a la vez, y sin facturas vencidas. */
+  private async assertCanBookAnother(tenantId: string, customerId: string): Promise<void> {
+    const reason = await this.bookingBlock(tenantId, customerId);
+    if (reason === 'unpaid_reservation') {
+      throw new ConflictException({
+        code: 'booking_pending_payment',
+        message:
+          'Ya tienes un trastero reservado sin pagar: fírmalo y págalo, o anula la reserva para elegir otro',
+      });
+    }
+    if (reason === 'overdue_invoices') {
+      throw new ConflictException({
+        code: 'booking_with_debt',
+        message: 'Tienes facturas vencidas: págalas para poder contratar otro trastero',
+      });
+    }
+  }
+
+  /** Por qué no puede contratar ahora otro trastero, o null. */
+  async bookingBlock(
+    tenantId: string,
+    customerId: string,
+  ): Promise<'unpaid_reservation' | 'overdue_invoices' | null> {
+    const unpaid = await this.admin.contract.count({
+      where: {
+        tenantId,
+        customerId,
+        deletedAt: null,
+        status: { in: ['draft', 'active'] },
+        firstPaymentDeadline: { not: null },
+        invoices: { none: { kind: 'invoice', status: 'paid', deletedAt: null } },
+      },
+    });
+    if (unpaid > 0) return 'unpaid_reservation';
+
+    const today = todayInTimezone();
+    const overdue = await this.admin.invoice.findMany({
+      where: {
+        tenantId,
+        customerId,
+        deletedAt: null,
+        kind: 'invoice',
+        OR: [{ status: 'overdue' }, { status: 'issued', dueDate: { lt: today } }],
+        ...NO_PAYMENT_IN_FLIGHT,
+      },
+      select: { id: true },
+    });
+    for (const invoice of overdue) {
+      // Con un plan de pagos al día no cuenta como deuda.
+      const due = await planInstallmentDue(
+        this.admin,
+        invoice.id,
+        today.toISOString().slice(0, 10),
+      );
+      if (due && !due.late) continue;
+      if (!due && (await invoiceInActivePlan(this.admin, invoice.id))) continue;
+      return 'overdue_invoices';
+    }
+    return null;
+  }
+
+  private async reserveAndDraft(
+    args: {
+      tenantId: string;
+      customerId: string;
+      unitId: string;
+      months?: FirstPaymentMonths;
+      meta: RequestMeta;
+    },
+    couponCode: string | undefined,
+  ): Promise<{
+    contractId: string;
+    signingToken: string;
+    invoiceId: string | null;
+    portalToken: string;
+  }> {
+    const { tenantId, customerId, unitId } = args;
     // El trastero debe estar disponible y en un local donde el inquilino ya
     // tiene un contrato activo (mismo criterio que la disponibilidad del portal).
     // Se reserva en la misma transacción (con candado por trastero) para que
@@ -1117,7 +1245,20 @@ export class SignaturesService {
         },
         include: { unitType: { select: { defaultDepositAmount: true } } },
       });
-      if (!u || u.status !== 'available') {
+      // Guardado para él desde la lista de espera: está «reservado» a su nombre.
+      const held = await tx.waitlistEntry.findFirst({
+        where: heldEntryWhere(tenantId, customerId, unitId),
+        select: { id: true },
+      });
+      if (
+        !u ||
+        !(u.status === 'available' || (held && u.status === 'reserved')) ||
+        (await unitHeldByOther(tx, {
+          unitId,
+          customerId,
+          ...(held ? { waitlistEntryId: held.id } : {}),
+        }))
+      ) {
         throw new BadRequestException({
           code: 'unit_not_available',
           message: 'El trastero ya no está disponible',
@@ -1139,23 +1280,28 @@ export class SignaturesService {
           message: 'Solo puedes contratar trasteros de tu mismo local',
         });
       }
-      await tx.unit.update({ where: { id: u.id }, data: { status: 'reserved' } });
-      await tx.unitStatusHistory.create({
-        data: {
-          tenantId,
-          unitId: u.id,
-          previousStatus: 'available',
-          newStatus: 'reserved',
-          changedByUserId: null,
-          reason: 'Contratación desde el área de clientes',
-        },
-      });
-      return u;
+      if (!held) {
+        await tx.unit.update({ where: { id: u.id }, data: { status: 'reserved' } });
+        await tx.unitStatusHistory.create({
+          data: {
+            tenantId,
+            unitId: u.id,
+            previousStatus: 'available',
+            newStatus: 'reserved',
+            changedByUserId: null,
+            reason: 'Contratación desde el área de clientes',
+          },
+        });
+      }
+      return { ...u, waitlistEntryId: held?.id };
     });
-    const release = () =>
-      this.admin.unit
+    // Si algo falla, lo que estaba guardado para él sigue guardado.
+    const release = async () => {
+      if (unit.waitlistEntryId) return;
+      await this.admin.unit
         .updateMany({ where: { id: unitId, status: 'reserved' }, data: { status: 'available' } })
         .catch(() => undefined);
+    };
 
     // Si el staff creó una oferta para este trastero (y se le muestra al
     // inquilino en el portal), se aplica al contratarlo.
@@ -1186,6 +1332,7 @@ export class SignaturesService {
         userId: null,
         input: {
           ...(offer ? { promotionCode: offer.code } : {}),
+          ...(unit.waitlistEntryId ? { waitlistEntryId: unit.waitlistEntryId } : {}),
           customerId,
           unitId,
           startDate: today,
@@ -1294,36 +1441,7 @@ export class SignaturesService {
         if (mandate > 0) continue;
       }
       try {
-        await this.contracts.cancel({
-          tenantId: c.tenantId,
-          userId: null,
-          contractId: c.id,
-          input: { reason: 'Reserva sin pago en plazo' },
-          meta: {},
-        });
-        // Anula las facturas del booking que quedaron sin cobrar.
-        const unpaid = await this.admin.invoice.findMany({
-          where: {
-            tenantId: c.tenantId,
-            contractId: c.id,
-            status: { in: ['issued', 'overdue', 'draft'] },
-            deletedAt: null,
-          },
-          select: { id: true },
-        });
-        for (const inv of unpaid) {
-          await this.invoices
-            .cancel({
-              tenantId: c.tenantId,
-              userId: null,
-              invoiceId: inv.id,
-              input: { reason: 'Reserva sin pago en plazo' },
-              meta: {},
-            })
-            .catch((err) =>
-              this.logger.warn(`No se pudo anular la factura ${inv.id}: ${(err as Error).message}`),
-            );
-        }
+        await this.cancelUnpaidBooking(c.tenantId, c.id, 'Reserva sin pago en plazo');
         // Se le avisa de que la reserva se ha cancelado y de cómo volver a reservar.
         this.events.emit(DOMAIN_EVENTS.booking_expired, {
           tenantId: c.tenantId,
@@ -1340,6 +1458,101 @@ export class SignaturesService {
     if (cancelled > 0) this.logger.log(`Bookings impagados expirados: ${cancelled}`);
     return { cancelled };
   }
+
+  /** Cancela una reserva sin pagar: libera el trastero y anula sus facturas. */
+  private async cancelUnpaidBooking(
+    tenantId: string,
+    contractId: string,
+    reason: string,
+  ): Promise<void> {
+    await this.contracts.cancel({
+      tenantId,
+      userId: null,
+      contractId,
+      input: { reason },
+      meta: {},
+    });
+    const unpaid = await this.admin.invoice.findMany({
+      where: {
+        tenantId,
+        contractId,
+        status: { in: ['issued', 'overdue', 'draft'] },
+        deletedAt: null,
+      },
+      select: { id: true },
+    });
+    for (const inv of unpaid) {
+      await this.invoices
+        .cancel({ tenantId, userId: null, invoiceId: inv.id, input: { reason }, meta: {} })
+        .catch((err) =>
+          this.logger.warn(`No se pudo anular la factura ${inv.id}: ${(err as Error).message}`),
+        );
+    }
+  }
+
+  /**
+   * El inquilino anula una reserva suya que aún no ha pagado. Solo las que hizo
+   * él (web o área de clientes), nunca un contrato preparado por el equipo ni
+   * con un cobro en marcha.
+   */
+  async cancelOwnBooking(tenantId: string, customerId: string, contractId: string): Promise<void> {
+    const contract = await this.admin.contract.findFirst({
+      where: { id: contractId, ...ownUnpaidBookingWhere(tenantId, customerId) },
+      select: { id: true },
+    });
+    if (!contract) {
+      throw new NotFoundException({
+        code: 'booking_not_found',
+        message: 'No hay ninguna reserva tuya sin pagar que anular',
+      });
+    }
+    const inFlight = await this.admin.invoice.count({
+      where: {
+        tenantId,
+        contractId,
+        deletedAt: null,
+        ...PAYABLE_INVOICE_WHERE,
+        NOT: NO_PAYMENT_IN_FLIGHT,
+      },
+    });
+    if (inFlight > 0) {
+      throw new ConflictException({
+        code: 'payment_in_progress',
+        message: 'Hay un cobro en marcha de esta reserva: espera a que se resuelva',
+      });
+    }
+    await this.cancelUnpaidBooking(tenantId, contractId, 'Anulada por el inquilino');
+  }
+}
+
+/** Aviso de la lista de espera que aún le guarda un trastero. */
+function heldEntryWhere(
+  tenantId: string,
+  customerId: string,
+  unitId?: string,
+): Prisma.WaitlistEntryWhereInput {
+  return {
+    tenantId,
+    customerId,
+    status: 'notified',
+    holdExpiresAt: { gt: new Date() },
+    ...(unitId ? { heldUnitId: unitId } : {}),
+  };
+}
+
+/** Reservas que el inquilino hizo él mismo (sin usuario del equipo) y no ha pagado. */
+function ownUnpaidBookingWhere(tenantId: string, customerId: string): Prisma.ContractWhereInput {
+  return {
+    tenantId,
+    customerId,
+    deletedAt: null,
+    status: { in: ['draft', 'active'] },
+    firstPaymentDeadline: { not: null },
+    events: { some: { eventType: 'created', createdByUserId: null } },
+    invoices: { none: { kind: 'invoice', status: 'paid', deletedAt: null } },
+    // Una reserva antes de la apertura ya firmada tiene sus propias condiciones.
+    OR: [{ preOpening: false }, { status: 'draft' }],
+  };
 }
 
 /** Solo reservas online sin firmar, con fianza y fuera de la preapertura. */

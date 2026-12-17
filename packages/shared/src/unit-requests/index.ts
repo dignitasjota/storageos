@@ -46,6 +46,10 @@ export interface AvailableUnitDto {
   priceMonthly: number | null;
   /** IVA del alquiler (21 % trastero, 0 % vivienda). */
   taxRate: number;
+  /** Trastero o vivienda: un cambio solo es entre iguales. */
+  propertyKind: 'storage' | 'housing';
+  /** Se lo estamos guardando desde la lista de espera hasta esta hora. */
+  heldUntil: string | null;
   /** Oferta activa de este trastero (meses gratis), si la hay. */
   offer: { code: string; freeMonths: number; validUntil: string } | null;
 }

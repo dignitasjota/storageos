@@ -442,12 +442,50 @@ function PortalConsumeContent() {
     // `portalFetch` y `reloadInvoices` se crean en cada render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);
+  // Con la app abierta (o al volver a ella) Inicio no puede quedarse con lo de
+  // cuando se abrió: se pagan facturas por otra vía y se piden documentos.
+  useEffect(() => {
+    if (!session) return;
+    const refresh = () => {
+      if (document.visibilityState === 'hidden') return;
+      void reloadInvoices();
+      portalFetch<PortalContractDto[]>(session, '/portal/me/contracts')
+        .then(setContracts)
+        .catch(() => undefined);
+      portalFetch<unknown[]>(session, '/portal/me/document-requests')
+        .then((r) => setDocumentsPending(r.length))
+        .catch(() => undefined);
+    };
+    if (tab === 'inicio') refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => document.removeEventListener('visibilitychange', refresh);
+    // `portalFetch` y `reloadInvoices` se crean en cada render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, tab]);
+  // «Tu local» se vuelve a pedir al entrar: el plano va con una dirección que
+  // caduca y un fallo de la primera carga no debe dejar la pestaña vacía.
+  function loadFacilities() {
+    if (!session) return;
+    portalFetch<PortalFacilityDto[]>(session, '/portal/me/facilities')
+      .then((f) => {
+        setFacilities(f);
+        setFacilitiesState('ready');
+      })
+      .catch(() => setFacilitiesState((s) => (s === 'ready' ? s : 'failed')));
+  }
+  useEffect(() => {
+    if (tab === 'local') loadFacilities();
+    // `loadFacilities` se crea en cada render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, tab]);
   // El push de un mensaje abre directamente la pestaña (`?tab=mensajes`).
   useEffect(() => {
     const wanted = new URLSearchParams(window.location.search).get('tab');
     if (wanted) setTab(wanted);
   }, []);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [documentsPending, setDocumentsPending] = useState(0);
+  const [facilitiesState, setFacilitiesState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [moveOutId, setMoveOutId] = useState<string | null>(null);
   // Cambiar la fecha de una baja ya pedida (mismo diálogo).
   const [moveOutChange, setMoveOutChange] = useState(false);
@@ -691,19 +729,25 @@ function PortalConsumeContent() {
               /* redsys opcional */
             }
           })(),
-          // Historial de pagos + datos del local (best-effort).
+          // Historial de pagos (best-effort).
           (async () => {
             try {
-              const [pays, facs] = await Promise.all([
-                portalFetch<PortalPaymentDto[]>(s, '/portal/me/payments'),
-                portalFetch<PortalFacilityDto[]>(s, '/portal/me/facilities'),
-              ]);
-              if (!cancelled) {
-                setPayments(pays);
-                setFacilities(facs);
-              }
+              const pays = await portalFetch<PortalPaymentDto[]>(s, '/portal/me/payments');
+              if (!cancelled) setPayments(pays);
             } catch {
               /* opcional */
+            }
+          })(),
+          // Datos del local, aparte: un fallo en los pagos no los deja sin ver.
+          (async () => {
+            try {
+              const facs = await portalFetch<PortalFacilityDto[]>(s, '/portal/me/facilities');
+              if (!cancelled) {
+                setFacilities(facs);
+                setFacilitiesState('ready');
+              }
+            } catch {
+              if (!cancelled) setFacilitiesState((st) => (st === 'ready' ? st : 'failed'));
             }
           })(),
           // Mensajes del staff sin leer (badge de la pestaña «Mensajes»).
@@ -1456,7 +1500,7 @@ function PortalConsumeContent() {
           className="pb-app-nav min-w-0 flex-1 md:pb-0"
         >
           <TabsContent value="inicio" className="space-y-6">
-            <PendingSignatureCard session={session} />
+            <PendingSignatureCard session={session} onNavigate={handleNav} />
             <OverviewCard
               customerName={session.customerName}
               invoices={invoices}
@@ -1464,14 +1508,15 @@ function PortalConsumeContent() {
               unreadMessages={unreadMessages}
               account={account}
               brandColor={session.brandColor ?? null}
-              onNavigate={setTab}
+              documentsPending={documentsPending}
+              onNavigate={handleNav}
             />
             <CollectionsCard session={session} onNavigate={handleNav} />
             <OffersCard session={session} onNavigate={handleNav} />
           </TabsContent>
 
           <TabsContent value="contratos" className="space-y-6">
-            <PendingSignatureCard session={session} />
+            <PendingSignatureCard session={session} onNavigate={handleNav} />
             <SignedAnnexesCard session={session} />
             <ExtrasCard
               session={session}
@@ -1697,11 +1742,23 @@ function PortalConsumeContent() {
               contracts={contracts ?? []}
               requests={unitChanges ?? []}
               onCreated={(created) => setUnitChanges((prev) => [created, ...(prev ?? [])])}
+              onCancelled={(id) =>
+                setUnitChanges((list) =>
+                  (list ?? []).map((r) =>
+                    r.id === id ? { ...r, status: 'cancelled' as const } : r,
+                  ),
+                )
+              }
             />
           </TabsContent>
 
           <TabsContent value="nuevo" className="space-y-6">
-            <AdditionalUnitCard session={session} />
+            <AdditionalUnitCard
+              session={session}
+              hasUnit={(contracts ?? []).some(
+                (c) => c.status === 'active' || c.status === 'ending',
+              )}
+            />
             <WaitlistCard session={session} />
           </TabsContent>
 
@@ -2169,6 +2226,24 @@ function PortalConsumeContent() {
             {facilities.map((f) => (
               <FacilityInfoCard key={f.id} facility={f} />
             ))}
+            {facilities.length === 0 && (
+              <Card>
+                <CardContent className="space-y-3 pt-6 text-sm text-muted-foreground">
+                  {facilitiesState === 'loading' ? (
+                    <Loader2 className="size-5 animate-spin" />
+                  ) : facilitiesState === 'failed' ? (
+                    <>
+                      <p>{t('facility.loadError')}</p>
+                      <Button size="sm" variant="outline" onClick={loadFacilities}>
+                        {t('facility.retry')}
+                      </Button>
+                    </>
+                  ) : (
+                    <p>{t('facility.none')}</p>
+                  )}
+                </CardContent>
+              </Card>
+            )}
 
             {session && <FaqCard session={session} />}
           </TabsContent>
@@ -2176,6 +2251,11 @@ function PortalConsumeContent() {
           <TabsContent value="datos" className="space-y-6">
             <ProfileCard
               session={session}
+              onNameChanged={(customerName) => {
+                const renamed = { ...session, customerName };
+                storePortalSession(renamed);
+                setSession(renamed);
+              }}
               onSessionRenewed={(renewed) => {
                 storePortalSession(renewed);
                 setSession(renewed);

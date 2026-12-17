@@ -39,11 +39,13 @@ export function UnitChangeCard({
   contracts,
   requests,
   onCreated,
+  onCancelled,
 }: {
   session: PortalSessionDto;
   contracts: PortalContractDto[];
   requests: PortalUnitChangeRequestDto[];
   onCreated: (r: PortalUnitChangeRequestDto) => void;
+  onCancelled: (id: string) => void;
 }) {
   const t = useTranslations('portal.consume.unitChange');
   const { locale } = usePortalLocale();
@@ -59,6 +61,8 @@ export function UnitChangeCard({
   const [date, setDate] = useState(todayLocal());
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [cancelling, setCancelling] = useState<string | null>(null);
   const money = (n: number) =>
     n.toLocaleString(intlLocaleForPortal(locale), { style: 'currency', currency: 'EUR' });
 
@@ -72,7 +76,7 @@ export function UnitChangeCard({
         if (!cancelled) setUnits(u);
       })
       .catch(() => {
-        if (!cancelled) setUnits([]);
+        if (!cancelled) setLoadFailed(true);
       });
     return () => {
       cancelled = true;
@@ -84,19 +88,54 @@ export function UnitChangeCard({
   const options = useMemo(
     () =>
       (units ?? [])
-        .filter((u) => contract && u.facilityId === contract.facilityId)
+        .filter(
+          (u) =>
+            contract &&
+            u.facilityId === contract.facilityId &&
+            u.propertyKind === contract.propertyKind &&
+            !u.heldUntil,
+        )
         .sort((a, b) => (a.areaM2 ?? 0) - (b.areaM2 ?? 0)),
     [units, contract],
   );
   const target = options.find((u) => u.id === targetId) ?? null;
-  // Diferencia de cuota con IVA: lo que pagaría de más (o de menos) al mes.
+  // Ya hay una petición abierta de este contrato: no se ofrece otra.
+  const pendingRequest = contract
+    ? requests.find((r) => r.status === 'pending' && r.contractNumber === contract.contractNumber)
+    : undefined;
+  const maxDate =
+    contract?.endDate ?? `${Number(todayLocal().slice(0, 4)) + 1}${todayLocal().slice(4)}`;
+  // Diferencia de cuota con IVA: lo que pagaría de más (o de menos) al mes. Su
+  // descuento se mantiene al trasladarlo.
   const diff =
     target && contract && target.priceMonthly != null
-      ? target.priceMonthly * (1 + (target.taxRate ?? 21) / 100) -
+      ? Math.max(0, target.priceMonthly - contract.discountAmount) *
+          (1 + (target.taxRate ?? 21) / 100) -
         (contract.effectivePriceWithVat ?? contract.effectivePrice)
       : null;
 
+  async function cancel(id: string) {
+    setCancelling(id);
+    try {
+      await portalApiFetch(`/portal/me/unit-change-requests/${id}`, {
+        method: 'DELETE',
+        headers,
+        requiresAuth: false,
+      });
+      onCancelled(id);
+      toast.success(t('cancelled'));
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : t('error'));
+    } finally {
+      setCancelling(null);
+    }
+  }
+
   async function submit() {
+    if (targetId && (!date || date < todayLocal() || date > maxDate)) {
+      toast.error(t('invalidDate'));
+      return;
+    }
     if (!targetId && note.trim().length < 5) {
       toast.error(t('noteTooShort'));
       return;
@@ -153,10 +192,17 @@ export function UnitChangeCard({
           </select>
         )}
 
-        {contract && units === null && (
+        {pendingRequest && <p className="text-sm text-muted-foreground">{t('alreadyPending')}</p>}
+        {!pendingRequest && contract && units === null && !loadFailed && (
           <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
         )}
-        {contract && units !== null && options.length > 0 && (
+        {!pendingRequest && contract && loadFailed && (
+          <p className="text-sm text-destructive">{t('loadError')}</p>
+        )}
+        {!pendingRequest && contract && units !== null && options.length === 0 && (
+          <p className="text-sm text-muted-foreground">{t('noneFree')}</p>
+        )}
+        {!pendingRequest && contract && units !== null && options.length > 0 && (
           <div className="space-y-2">
             <p className="text-sm font-medium">{t('pickTitle')}</p>
             <ul className="space-y-2">
@@ -176,7 +222,9 @@ export function UnitChangeCard({
                       <span>
                         <span className="font-medium">{u.code}</span>
                         {u.unitTypeName ? ` · ${u.unitTypeName}` : ''}
-                        {u.areaM2 ? ` · ${u.areaM2} m²` : ''}
+                        {u.areaM2
+                          ? ` · ${u.areaM2.toLocaleString(intlLocaleForPortal(locale))} m²`
+                          : ''}
                       </span>
                       {price != null && (
                         <span className="tabular-nums text-muted-foreground">
@@ -204,6 +252,7 @@ export function UnitChangeCard({
                   <input
                     type="date"
                     min={todayLocal()}
+                    max={maxDate}
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
                     className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-base sm:text-sm"
@@ -214,25 +263,29 @@ export function UnitChangeCard({
           </div>
         )}
 
-        <textarea
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          placeholder={target ? t('noteOptionalPlaceholder') : t('notePlaceholder')}
-          maxLength={1000}
-          rows={3}
-          className="w-full rounded-md border bg-background px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:text-sm"
-        />
-        <Button
-          onClick={() => void submit()}
-          disabled={busy || (!targetId && note.trim().length < 5)}
-        >
-          {busy ? (
-            <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-          ) : (
-            <Plus className="mr-1 h-4 w-4" />
-          )}
-          {target ? t('submitWithUnit', { code: target.code }) : t('submit')}
-        </Button>
+        {!pendingRequest && (
+          <>
+            <textarea
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder={target ? t('noteOptionalPlaceholder') : t('notePlaceholder')}
+              maxLength={1000}
+              rows={3}
+              className="w-full rounded-md border bg-background px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-ring sm:text-sm"
+            />
+            <Button
+              onClick={() => void submit()}
+              disabled={busy || (!targetId && note.trim().length < 5)}
+            >
+              {busy ? (
+                <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+              ) : (
+                <Plus className="mr-1 h-4 w-4" />
+              )}
+              {target ? t('submitWithUnit', { code: target.code }) : t('submit')}
+            </Button>
+          </>
+        )}
 
         {requests.length > 0 && (
           <ul className="space-y-2 border-t pt-3">
@@ -252,13 +305,28 @@ export function UnitChangeCard({
                         })
                       : r.note}
                   </span>
-                  <Badge variant={r.status === 'handled' ? 'default' : 'secondary'}>
-                    {r.status === 'pending'
-                      ? t('statusPending')
-                      : r.status === 'handled'
-                        ? t('statusHandled')
-                        : t('statusRejected')}
-                  </Badge>
+                  <span className="flex shrink-0 items-center gap-1">
+                    <Badge variant={r.status === 'handled' ? 'default' : 'secondary'}>
+                      {r.status === 'pending'
+                        ? t('statusPending')
+                        : r.status === 'handled'
+                          ? t('statusHandled')
+                          : r.status === 'cancelled'
+                            ? t('statusCancelled')
+                            : t('statusRejected')}
+                    </Badge>
+                    {r.status === 'pending' && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={cancelling === r.id}
+                        onClick={() => void cancel(r.id)}
+                      >
+                        {t('cancel')}
+                      </Button>
+                    )}
+                  </span>
                 </div>
                 {r.status !== 'pending' && r.resolutionNote && (
                   <p className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">

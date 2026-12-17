@@ -58,6 +58,14 @@ export class UnitChangesService {
         message: 'La fecha del cambio no puede ser anterior a hoy',
       });
     }
+    const yearAhead = new Date(todayInTimezone());
+    yearAhead.setUTCFullYear(yearAhead.getUTCFullYear() + 1);
+    if (input.desiredDate && input.desiredDate > yearAhead.toISOString().slice(0, 10)) {
+      throw new BadRequestException({
+        code: 'invalid_date',
+        message: 'La fecha del cambio no puede pasar de un año',
+      });
+    }
     // Solo una petición abierta por contrato: la segunda sería el mismo trabajo.
     const repeated = await this.prisma.withTenant(
       (tx) =>
@@ -80,6 +88,7 @@ export class UnitChangesService {
     }
     // Si indica contrato, validamos que es suyo.
     let contractFacilityId: string | null = null;
+    let contractKind: string | null = null;
     if (input.contractId) {
       const contractId = input.contractId;
       const owned = await this.prisma.withTenant(
@@ -92,7 +101,13 @@ export class UnitChangesService {
               deletedAt: null,
               status: { in: ['active', 'ending'] },
             },
-            select: { id: true, unit: { select: { facilityId: true } } },
+            select: {
+              id: true,
+              endDate: true,
+              unit: {
+                select: { facilityId: true, unitType: { select: { propertyKind: true } } },
+              },
+            },
           }),
         tenantId,
       );
@@ -103,6 +118,18 @@ export class UnitChangesService {
         });
       }
       contractFacilityId = owned.unit.facilityId;
+      contractKind = owned.unit.unitType?.propertyKind ?? 'storage';
+      // Con la baja pedida, el cambio no puede ser para después de irse.
+      if (
+        input.desiredDate &&
+        owned.endDate &&
+        input.desiredDate > owned.endDate.toISOString().slice(0, 10)
+      ) {
+        throw new BadRequestException({
+          code: 'invalid_date',
+          message: 'La fecha del cambio es posterior a tu baja',
+        });
+      }
     }
     // Trastero elegido: libre y del mismo local que el suyo.
     if (input.targetUnitId) {
@@ -120,6 +147,7 @@ export class UnitChangesService {
             tenantId,
             facilityId: contractFacilityId!,
             status: 'available',
+            unitType: { propertyKind: contractKind === 'housing' ? 'housing' : 'storage' },
             ...noLiveReservationWhere(),
           },
           select: { id: true },
@@ -170,6 +198,33 @@ export class UnitChangesService {
       contractId: created.contractId,
     });
     return this.toPortalDto(created);
+  }
+
+  /** El inquilino anula su petición mientras nadie la haya respondido. */
+  async cancelFromPortal(tenantId: string, customerId: string, id: string): Promise<void> {
+    const request = await this.prisma.withTenant(async (tx) => {
+      const { count } = await tx.unitChangeRequest.updateMany({
+        where: { id, tenantId, customerId, status: 'pending' },
+        data: { status: 'cancelled', handledAt: new Date() },
+      });
+      if (count === 0) return null;
+      return tx.unitChangeRequest.findUnique({ where: { id }, include: PORTAL_INCLUDE });
+    }, tenantId);
+    if (!request) {
+      throw new NotFoundException({
+        code: 'request_not_found',
+        message: 'No hay ninguna solicitud pendiente que anular',
+      });
+    }
+    await this.notifications.create(tenantId, {
+      type: 'unit_change.requested',
+      title: 'Cambio de trastero anulado por el inquilino',
+      body: request.targetUnit
+        ? `Ya no quiere el trastero ${request.targetUnit.code}.`
+        : 'Ha anulado su solicitud de cambio.',
+      link: '/unit-change-requests',
+      contractId: request.contractId,
+    });
   }
 
   async listForCustomer(

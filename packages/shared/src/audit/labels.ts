@@ -113,6 +113,7 @@ const EXACT: Record<string, string> = {
   'customer.email_changed_by_customer': 'Inquilino · cambió su email',
   'customer.interaction_deleted': 'Inquilino · nota borrada',
   'customer.preferences_changed_by_customer': 'Inquilino · cambió sus preferencias',
+  'customer.profile_updated_by_customer': 'Inquilino · cambió sus datos',
   'rgpd.customer_anonymized': 'Protección de datos · inquilino anonimizado',
   'rgpd.customer_exported': 'Protección de datos · datos de un inquilino descargados',
   'fiscal.accountant_report_sent': 'Informe a la asesoría enviado',
