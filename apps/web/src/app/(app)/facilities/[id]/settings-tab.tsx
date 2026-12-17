@@ -487,16 +487,19 @@ function DirectionsCard({ facility }: { facility: FacilityDto }) {
   const update = useUpdateFacility();
   const [directions, setDirections] = useState(facility.directions ?? '');
   const [mapsUrl, setMapsUrl] = useState(facility.mapsUrl ?? '');
+  const [houseRules, setHouseRules] = useState(facility.houseRules ?? '');
   const link = mapsUrl.trim();
   const found = link ? coordinatesFromMapsUrl(link) : null;
   const changed =
-    directions.trim() !== (facility.directions ?? '') || link !== (facility.mapsUrl ?? '');
+    directions.trim() !== (facility.directions ?? '') ||
+    link !== (facility.mapsUrl ?? '') ||
+    houseRules.trim() !== (facility.houseRules ?? '');
 
   async function save() {
     try {
       await update.mutateAsync({
         id: facility.id,
-        input: { directions: directions.trim(), mapsUrl: link },
+        input: { directions: directions.trim(), mapsUrl: link, houseRules: houseRules.trim() },
       });
       toast.success('Cómo llegar actualizado.');
     } catch (err) {
@@ -541,6 +544,17 @@ function DirectionsCard({ facility }: { facility: FacilityDto }) {
                 : 'Este enlace no trae la ubicación (los cortos no la llevan): sirve de enlace, pero el mapa sigue con la dirección.'}
             </p>
           )}
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="house-rules">Normas del local (solo en el área de clientes)</Label>
+          <Textarea
+            id="house-rules"
+            value={houseRules}
+            rows={4}
+            maxLength={3000}
+            placeholder="No se puede guardar comida ni productos inflamables. Deja el pasillo libre…"
+            onChange={(e) => setHouseRules(e.target.value)}
+          />
         </div>
         <Button onClick={() => void save()} disabled={update.isPending || !changed}>
           {update.isPending ? 'Guardando...' : 'Guardar'}

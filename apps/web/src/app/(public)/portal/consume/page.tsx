@@ -474,7 +474,7 @@ function PortalConsumeContent() {
       .catch(() => setFacilitiesState((s) => (s === 'ready' ? s : 'failed')));
   }
   useEffect(() => {
-    if (tab === 'local') loadFacilities();
+    if (tab === 'local' || tab === 'nuevo') loadFacilities();
     // `loadFacilities` se crea en cada render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, tab]);
@@ -1742,6 +1742,11 @@ function PortalConsumeContent() {
               contracts={contracts ?? []}
               requests={unitChanges ?? []}
               onCreated={(created) => setUnitChanges((prev) => [created, ...(prev ?? [])])}
+              onUpdated={(updated) =>
+                setUnitChanges((list) =>
+                  (list ?? []).map((r) => (r.id === updated.id ? updated : r)),
+                )
+              }
               onCancelled={(id) =>
                 setUnitChanges((list) =>
                   (list ?? []).map((r) =>
@@ -1755,6 +1760,8 @@ function PortalConsumeContent() {
           <TabsContent value="nuevo" className="space-y-6">
             <AdditionalUnitCard
               session={session}
+              facilities={facilities}
+              bookingUrl={account?.bookingUrl ?? null}
               hasUnit={(contracts ?? []).some(
                 (c) => c.status === 'active' || c.status === 'ending',
               )}

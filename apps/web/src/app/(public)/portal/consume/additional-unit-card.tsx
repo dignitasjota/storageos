@@ -2,10 +2,12 @@
 
 import {
   FIRST_PAYMENT_MONTHS,
+  PORTAL_BOOKING_MAX_DAYS_AHEAD,
   type AvailableUnitDto,
   type FirstPaymentMonths,
   type FirstPaymentQuoteDto,
   type PortalBookUnitResultDto,
+  type PortalFacilityDto,
   type PortalSessionDto,
   type PortalUnitRequestDto,
 } from '@storageos/shared';
@@ -17,6 +19,7 @@ import { toast } from 'sonner';
 import { intlLocaleForPortal } from '../i18n/messages';
 import { usePortalLocale } from '../i18n/provider';
 
+import { UnitPlanButton } from './facility-plan';
 import { reportInterest } from './portal-interest';
 
 import { firstMonthLabels } from '@/app/(public)/s/[slug]/first-month-lines';
@@ -37,6 +40,15 @@ import { Textarea } from '@/components/ui/textarea';
 import { ApiError } from '@/lib/auth/api';
 import { portalApiFetch } from '@/lib/portal/portal-fetch';
 
+/** Fecha del móvil (YYYY-MM-DD), con los días que se le sumen. */
+function today(plus = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + plus);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate(),
+  ).padStart(2, '0')}`;
+}
+
 function statusLabel(
   status: string,
   t: ReturnType<typeof useTranslations<'portal.consume.additionalUnit'>>,
@@ -55,10 +67,16 @@ function priceWithIva(net: number, taxRate: number): number {
 export function AdditionalUnitCard({
   session,
   hasUnit,
+  facilities,
+  bookingUrl,
 }: {
   session: PortalSessionDto;
   /** Sin ningún trastero en marcha no se le puede ofrecer otro desde aquí. */
   hasUnit: boolean;
+  /** Sus locales, para las fotos. */
+  facilities: PortalFacilityDto[];
+  /** Reserva online del negocio, para quien ya no tiene ninguno. */
+  bookingUrl: string | null;
 }) {
   const t = useTranslations('portal.consume.additionalUnit');
   const { locale } = usePortalLocale();
@@ -69,6 +87,10 @@ export function AdditionalUnitCard({
   const [genericBusy, setGenericBusy] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [startDate, setStartDate] = useState(today());
+  const [minArea, setMinArea] = useState(0);
+  const [sort, setSort] = useState<'area' | 'price'>('area');
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
 
   // Estado del diálogo «Contratar ahora».
   const [target, setTarget] = useState<AvailableUnitDto | null>(null);
@@ -92,7 +114,7 @@ export function AdditionalUnitCard({
     let cancelled = false;
     portalApiFetch<FirstPaymentQuoteDto>(`/portal/me/units/${target.id}/quote`, {
       method: 'POST',
-      json: { months, ...(couponCode ? { couponCode } : {}) },
+      json: { months, startDate, ...(couponCode ? { couponCode } : {}) },
       headers: auth,
       requiresAuth: false,
     })
@@ -106,7 +128,7 @@ export function AdditionalUnitCard({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target?.id, months, couponCode]);
+  }, [target?.id, months, couponCode, startDate]);
 
   useEffect(() => {
     let cancelled = false;
@@ -135,6 +157,29 @@ export function AdditionalUnitCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.accessToken]);
 
+  // Iguales juntos (mismo local, tipo y medidas): una fila por tamaño, no treinta.
+  const all = units ?? [];
+  const areas = [...new Set(all.map((u) => u.areaM2).filter((a): a is number => a != null))].sort(
+    (a, b) => a - b,
+  );
+  const gross = (u: AvailableUnitDto) =>
+    u.priceMonthly == null ? null : priceWithIva(u.priceMonthly, u.taxRate ?? 21);
+  const grouped = new Map<string, AvailableUnitDto[]>();
+  for (const u of all.filter((x) => (x.areaM2 ?? 0) >= minArea || x.heldUntil)) {
+    const key = u.heldUntil ? u.id : `${u.facilityId}:${u.unitTypeId}:${u.areaM2}`;
+    grouped.set(key, [...(grouped.get(key) ?? []), u]);
+  }
+  const from = (list: AvailableUnitDto[]) => Math.min(...list.map((u) => gross(u) ?? Infinity));
+  const groups = [...grouped.entries()].sort(([, a], [, b]) => {
+    if (!!a[0]!.heldUntil !== !!b[0]!.heldUntil) return a[0]!.heldUntil ? -1 : 1;
+    return sort === 'price' ? from(a) - from(b) : (a[0]!.areaM2 ?? 0) - (b[0]!.areaM2 ?? 0);
+  });
+  const number = (n: number) =>
+    n.toLocaleString(intlLocaleForPortal(locale), {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+
   async function confirmBooking() {
     if (!target) return;
     setBooking(true);
@@ -144,6 +189,7 @@ export function AdditionalUnitCard({
         json: {
           unitId: target.id,
           months,
+          startDate,
           ...(couponCode && quote?.coupon?.valid ? { couponCode } : {}),
         },
         headers: auth,
@@ -190,68 +236,152 @@ export function AdditionalUnitCard({
         ) : units === null ? (
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         ) : units.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            {hasUnit ? t('noUnits') : t('noContract')}
-          </p>
-        ) : (
           <div className="space-y-2">
-            {units.map((u) => (
-              <div
-                key={u.id}
-                className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm"
-              >
-                <div>
-                  <div className="font-medium">
-                    {u.code} {u.unitTypeName ? `· ${u.unitTypeName}` : ''}
-                  </div>
-                  <div className="text-xs text-muted-foreground">
-                    {u.facilityName}
-                    {u.areaM2
-                      ? t('areaSuffix', {
-                          area: u.areaM2.toLocaleString(intlLocaleForPortal(locale)),
-                        })
-                      : ''}
-                    {u.priceMonthly != null
-                      ? t('priceSuffix', {
-                          price: priceWithIva(u.priceMonthly, u.taxRate ?? 21).toLocaleString(
-                            intlLocaleForPortal(locale),
-                            { minimumFractionDigits: 2, maximumFractionDigits: 2 },
-                          ),
-                        })
-                      : ''}
-                  </div>
-                  {u.heldUntil && (
-                    <div className="text-xs font-medium text-amber-700 dark:text-amber-400">
-                      {t('held', {
-                        date: new Date(u.heldUntil).toLocaleString(intlLocaleForPortal(locale), {
-                          day: 'numeric',
-                          month: 'long',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        }),
-                      })}
+            <p className="text-sm text-muted-foreground">
+              {hasUnit ? t('noUnits') : t('noContract')}
+            </p>
+            {!hasUnit && bookingUrl && (
+              <Button asChild size="sm">
+                <a href={bookingUrl}>{t('bookOnline')}</a>
+              </Button>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {all.length > 3 && (
+              <div className="flex flex-wrap gap-2">
+                <select
+                  aria-label={t('filterSize')}
+                  className="h-9 rounded-md border border-input bg-background px-2 text-base sm:text-sm"
+                  value={minArea}
+                  onChange={(e) => setMinArea(Number(e.target.value))}
+                >
+                  <option value={0}>{t('anySize')}</option>
+                  {areas.map((a) => (
+                    <option key={a} value={a}>
+                      {t('fromSize', { area: a.toLocaleString(intlLocaleForPortal(locale)) })}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label={t('sortBy')}
+                  className="h-9 rounded-md border border-input bg-background px-2 text-base sm:text-sm"
+                  value={sort}
+                  onChange={(e) => setSort(e.target.value as 'area' | 'price')}
+                >
+                  <option value="area">{t('sortArea')}</option>
+                  <option value="price">{t('sortPrice')}</option>
+                </select>
+              </div>
+            )}
+            {facilities.some((f) => (f.imageUrls ?? []).length > 0) && (
+              <div className="-mx-1 flex snap-x gap-2 overflow-x-auto px-1 pb-1">
+                {facilities.flatMap((f) =>
+                  (f.imageUrls ?? []).map((url) => (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      key={url}
+                      src={url}
+                      alt={f.name}
+                      className="h-28 w-44 shrink-0 snap-start rounded-md object-cover"
+                    />
+                  )),
+                )}
+              </div>
+            )}
+            {groups.map(([key, list]) => {
+              const first = list[0]!;
+              const single = list.length === 1;
+              const open = single || openGroup === key;
+              return (
+                <div key={key} className="space-y-2 rounded-md border p-3 text-sm">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="font-medium">
+                        {first.unitTypeName ?? first.code}
+                        {first.areaM2
+                          ? t('areaSuffix', {
+                              area: first.areaM2.toLocaleString(intlLocaleForPortal(locale)),
+                            })
+                          : ''}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {first.facilityName}
+                        {Number.isFinite(from(list))
+                          ? ` · ${t('fromPrice', { price: number(from(list)) })}`
+                          : ''}
+                        {single ? '' : ` · ${t('remaining', { count: list.length })}`}
+                      </div>
                     </div>
-                  )}
-                  {u.offer && (
-                    <div className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                      {t('offer', { months: u.offer.freeMonths })}
+                    {!single && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-expanded={open}
+                        onClick={() => setOpenGroup(open ? null : key)}
+                      >
+                        {open ? t('hideUnits') : t('showUnits')}
+                      </Button>
+                    )}
+                  </div>
+                  {open && (
+                    <div className="space-y-2">
+                      {list.map((u) => (
+                        <div key={u.id} className="space-y-1 border-t pt-2">
+                          <div className="flex items-center justify-between gap-3">
+                            <div>
+                              <div className="font-medium">{u.code}</div>
+                              <div className="text-xs text-muted-foreground">
+                                {gross(u) != null
+                                  ? t('priceSuffix', { price: number(gross(u)!) }).replace(
+                                      /^ · /,
+                                      '',
+                                    )
+                                  : ''}
+                              </div>
+                              {u.heldUntil && (
+                                <div className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                                  {t('held', {
+                                    date: new Date(u.heldUntil).toLocaleString(
+                                      intlLocaleForPortal(locale),
+                                      {
+                                        day: 'numeric',
+                                        month: 'long',
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                      },
+                                    ),
+                                  })}
+                                </div>
+                              )}
+                              {u.offer && (
+                                <div className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                                  {t('offer', { months: u.offer.freeMonths })}
+                                </div>
+                              )}
+                            </div>
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                // El cupón, los meses y la fecha eran del anterior.
+                                setCouponCode(null);
+                                setCouponInput('');
+                                setMonths(1);
+                                setStartDate(today());
+                                setTarget(u);
+                              }}
+                            >
+                              {t('bookNow')}
+                            </Button>
+                          </div>
+                          <UnitPlanButton session={session} unitId={u.id} />
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    // El cupón y los meses eran del trastero anterior.
-                    setCouponCode(null);
-                    setCouponInput('');
-                    setMonths(1);
-                    setTarget(u);
-                  }}
-                >
-                  {t('bookNow')}
-                </Button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -318,6 +448,19 @@ export function AdditionalUnitCard({
               <p className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
                 {t('preOpeningNotice')}
               </p>
+            )}
+            {!quote?.preOpening && (
+              <div className="space-y-1">
+                <Label htmlFor="extra-unit-start">{t('startLabel')}</Label>
+                <Input
+                  id="extra-unit-start"
+                  type="date"
+                  min={today()}
+                  max={today(PORTAL_BOOKING_MAX_DAYS_AHEAD)}
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value || today())}
+                />
+              </div>
             )}
             {!quote?.preOpening && (
               <div className="space-y-1">

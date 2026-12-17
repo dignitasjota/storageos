@@ -1610,6 +1610,8 @@ model Facility {
   openingExceptions   Json      @default("[]") @map("opening_exceptions")
   /// Cómo llegar: indicaciones y enlace de Google Maps.
   directions          String?
+  /// Normas del local, para el área de clientes.
+  houseRules String? @map("house_rules")
   mapsUrl             String?   @map("maps_url")
   /// Toque de queda de acceso: franja "HH:MM"-"HH:MM" (en `timezone`) en la que
   /// se bloquea el acceso, salvo credenciales con `bypassCurfew`.
@@ -4139,6 +4141,11 @@ model UnitChangeRequest {
   /// pending | handled | rejected
   status          String    @default("pending")
   resolutionNote  String?   @map("resolution_note")
+  /// Cuota (sin IVA) y fecha que el equipo propone antes del traslado.
+  proposedPrice   Decimal?  @map("proposed_price") @db.Decimal(10, 2)
+  proposedDate    DateTime? @map("proposed_date") @db.Date
+  proposedAt      DateTime? @map("proposed_at") @db.Timestamptz(6)
+  acceptedAt      DateTime? @map("accepted_at") @db.Timestamptz(6)
   handledByUserId String?   @map("handled_by_user_id") @db.Uuid
   assignedToUserId String?  @map("assigned_to_user_id") @db.Uuid
   handledAt       DateTime? @map("handled_at") @db.Timestamptz(6)

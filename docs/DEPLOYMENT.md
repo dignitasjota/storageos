@@ -5467,3 +5467,12 @@ Lo que cambia para el negocio:
 - **Mis datos**: no se pueden dejar en blanco los datos de facturación ya puestos; cada cambio queda en el registro y avisa al equipo; al cambiar el documento, la identidad deja de estar verificada; no se puede borrar el DNI con el que se verificó.
 - **Cambio de trastero**: solo entre iguales (trastero o vivienda), sin fecha posterior a la baja, y el inquilino puede anular su solicitud (estado «Anulada por el inquilino»).
 - **Tu local**: sin teléfono ni email propios, se enseñan los del negocio (Configuración → Tu negocio).
+
+## §294. Área de clientes: mejoras de Cambio, Contratar, Tu local y Mis datos (2026-12-16)
+
+Migración `20270609100000_portal_unit_improvements` (columnas nuevas; se aplica sola). Api, worker y web juntos.
+
+- **Cambio de trastero**: comparación con el actual, coste estimado de los días que quedan de mes, plano del trastero y **propuesta de cuota** desde Cambios de trastero («Proponer»): el inquilino la recibe por correo y la acepta o rechaza antes del traslado. El traslado lo sigue haciendo el equipo.
+- **Contratar**: trasteros agrupados por tamaño con precio «desde», filtros, fotos del local, plano, elección de la fecha de inicio (hasta 60 días) y enlace a la reserva online para quien ya no tiene ninguno. Las fotos de cada trastero siguen siendo solo del panel.
+- **Tu local**: «Abierto ahora», en qué planta está su trastero y **normas del local** (Locales → Ajustes → Cómo llegar).
+- **Mis datos**: aviso de lo que falta para facturar, email de facturación para empresas, foto de documentos con la cámara y descarga de sus datos.

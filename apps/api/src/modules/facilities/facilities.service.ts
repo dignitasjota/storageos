@@ -380,6 +380,7 @@ export class FacilitiesService {
           ? { openingExceptions: args.input.openingExceptions as Prisma.InputJsonValue }
           : {}),
         directions: args.input.directions?.trim() || null,
+        houseRules: args.input.houseRules?.trim() || null,
         mapsUrl: args.input.mapsUrl?.trim() || null,
         ...(args.input.accessCurfewEnabled !== undefined
           ? { accessCurfewEnabled: args.input.accessCurfewEnabled }
@@ -468,6 +469,7 @@ export class FacilitiesService {
       changes.openingExceptions = exceptions;
     }
     set('directions');
+    set('houseRules');
     set('mapsUrl');
     // Un enlace largo de Google Maps ya trae dónde está: sirve de ubicación del mapa.
     const fromLink = args.input.mapsUrl ? coordinatesFromMapsUrl(args.input.mapsUrl) : null;
@@ -1117,6 +1119,7 @@ export class FacilitiesService {
       openingHours: (f.openingHours as OpeningHours) ?? {},
       openingExceptions: (f.openingExceptions as OpeningException[]) ?? [],
       directions: f.directions,
+      houseRules: f.houseRules,
       mapsUrl: f.mapsUrl,
       accessCurfewEnabled: f.accessCurfewEnabled,
       accessCurfewStart: f.accessCurfewStart,

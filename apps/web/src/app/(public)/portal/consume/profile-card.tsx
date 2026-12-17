@@ -45,6 +45,7 @@ type FormState = {
   country: string;
   documentType: string;
   documentNumber: string;
+  billingEmail: string;
 };
 
 function toForm(p: PortalProfileDto): FormState {
@@ -59,6 +60,7 @@ function toForm(p: PortalProfileDto): FormState {
     country: p.country || 'ES',
     documentType: p.documentType ?? '',
     documentNumber: p.documentNumber ?? '',
+    billingEmail: p.billingEmail ?? '',
   };
 }
 
@@ -83,6 +85,7 @@ export function ProfileCard({
   const [changingEmail, setChangingEmail] = useState(false);
   const [newEmail, setNewEmail] = useState('');
   const [sendingEmail, setSendingEmail] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   async function requestEmailChange() {
     setSendingEmail(true);
@@ -173,6 +176,29 @@ export function ProfileCard({
     }
   }
 
+  /** Copia de sus datos en un fichero. */
+  async function downloadData() {
+    setDownloading(true);
+    try {
+      const data = await portalApiFetch<Record<string, unknown>>('/portal/me/data', {
+        headers: { Authorization: `Bearer ${session.accessToken}` },
+        requiresAuth: false,
+      });
+      const url = URL.createObjectURL(
+        new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
+      );
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'mis-datos.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : t('downloadDataError'));
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   async function changeLocale(next: string) {
     if (!isPortalLocale(next) || !profile) return;
     const previous = locale;
@@ -204,6 +230,16 @@ export function ProfileCard({
 
   if (!profile || !form) return null;
   const isBusiness = profile.customerType === 'business';
+  // Sin esto sus facturas salen incompletas.
+  const missing = [
+    ...(isBusiness
+      ? [!profile.companyName && t('companyLabel')]
+      : [!profile.firstName && t('firstNameLabel'), !profile.lastName && t('lastNameLabel')]),
+    !profile.documentNumber && t('documentNumberLabel'),
+    !profile.address && t('addressLabel'),
+    !profile.postalCode && t('postalCodeLabel'),
+    !profile.city && t('cityLabel'),
+  ].filter((x): x is string => !!x);
 
   return (
     <Card>
@@ -214,6 +250,11 @@ export function ProfileCard({
         <CardDescription>{t('subtitle')}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {missing.length > 0 && (
+          <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
+            {t('missing', { fields: missing.join(', ').toLocaleLowerCase() })}
+          </p>
+        )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {isBusiness ? (
             <Field label={t('companyLabel')} className="sm:col-span-2">
@@ -266,6 +307,16 @@ export function ProfileCard({
               </div>
             )}
           </Field>
+          {isBusiness && (
+            <Field label={t('billingEmailLabel')}>
+              <Input
+                type="email"
+                value={form.billingEmail}
+                placeholder={profile.email ?? ''}
+                onChange={(e) => set('billingEmail', e.target.value)}
+              />
+            </Field>
+          )}
           <Field label={t('phoneLabel')}>
             <Input type="tel" value={form.phone} onChange={(e) => set('phone', e.target.value)} />
           </Field>
@@ -356,6 +407,22 @@ export function ProfileCard({
             onSessionRenewed(renewed);
           }}
         />
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3">
+          <div className="text-sm">
+            <p className="font-medium">{t('dataTitle')}</p>
+            <p className="text-xs text-muted-foreground">{t('dataDescription')}</p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={downloading}
+            onClick={() => void downloadData()}
+          >
+            {downloading && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
+            {t('downloadData')}
+          </Button>
+        </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3">
           <div className="text-sm">

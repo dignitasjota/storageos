@@ -21,6 +21,7 @@ import {
   type FirstPaymentQuoteDto,
   needsImmediateStartRequest,
   withdrawalDeadline,
+  PORTAL_BOOKING_MAX_DAYS_AHEAD,
 } from '@storageos/shared';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
@@ -1043,6 +1044,7 @@ export class SignaturesService {
     unitId: string;
     months: number;
     couponCode?: string | undefined;
+    startDate?: string | undefined;
   }): Promise<FirstPaymentQuoteDto> {
     const unit = await this.admin.unit.findFirst({
       where: {
@@ -1094,10 +1096,12 @@ export class SignaturesService {
       customerId: args.customerId,
       preOpening: unit.facility.preOpening,
       ...(unit.facility.preOpening ? { months: 1 } : {}),
-      // El trastero adicional empieza hoy (en la hora del local).
-      startDate: todayInTimezone(facility?.timezone ?? undefined)
-        .toISOString()
-        .slice(0, 10),
+      // Desde el día que elija (hoy, en la hora del local, si no dice nada).
+      startDate: unit.facility.preOpening
+        ? todayInTimezone(facility?.timezone ?? undefined)
+            .toISOString()
+            .slice(0, 10)
+        : bookingStartDate(args.startDate, facility?.timezone),
     });
     // Plazo para firmar y pagar: lo elige el negocio y se enseña antes de contratar.
     return { ...quote, paymentHoldHours: await this.portalUnitPaymentHours(args.tenantId) };
@@ -1109,6 +1113,7 @@ export class SignaturesService {
     unitId: string;
     months?: FirstPaymentMonths;
     couponCode?: string | undefined;
+    startDate?: string | undefined;
     meta: RequestMeta;
   }): Promise<{
     contractId: string;
@@ -1220,6 +1225,7 @@ export class SignaturesService {
       customerId: string;
       unitId: string;
       months?: FirstPaymentMonths;
+      startDate?: string | undefined;
       meta: RequestMeta;
     },
     couponCode: string | undefined,
@@ -1322,9 +1328,13 @@ export class SignaturesService {
       where: { id: unit.facilityId },
       select: { timezone: true },
     });
-    const today = todayInTimezone(facility?.timezone ?? undefined)
-      .toISOString()
-      .slice(0, 10);
+    let startDate: string;
+    try {
+      startDate = bookingStartDate(args.startDate, facility?.timezone);
+    } catch (err) {
+      await release();
+      throw err;
+    }
     let contract: Awaited<ReturnType<ContractsService['create']>>;
     try {
       contract = await this.contracts.create({
@@ -1335,7 +1345,7 @@ export class SignaturesService {
           ...(unit.waitlistEntryId ? { waitlistEntryId: unit.waitlistEntryId } : {}),
           customerId,
           unitId,
-          startDate: today,
+          startDate,
           billingCycle: 'monthly',
           billingIntervalMonths: 1,
           firstPaymentMonths: args.months ?? 1,
@@ -1538,6 +1548,23 @@ function heldEntryWhere(
     holdExpiresAt: { gt: new Date() },
     ...(unitId ? { heldUnitId: unitId } : {}),
   };
+}
+
+/** Día de inicio pedido al contratar desde el área: entre hoy y el máximo. */
+function bookingStartDate(wanted: string | undefined, timezone: string | null | undefined): string {
+  const today = todayInTimezone(timezone ?? undefined);
+  const first = today.toISOString().slice(0, 10);
+  if (!wanted) return first;
+  const last = new Date(today.getTime() + PORTAL_BOOKING_MAX_DAYS_AHEAD * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  if (wanted < first || wanted > last || Number.isNaN(Date.parse(wanted))) {
+    throw new BadRequestException({
+      code: 'invalid_start_date',
+      message: `El inicio debe estar entre hoy y dentro de ${PORTAL_BOOKING_MAX_DAYS_AHEAD} días`,
+    });
+  }
+  return wanted;
 }
 
 /** Reservas que el inquilino hizo él mismo (sin usuario del equipo) y no ha pagado. */

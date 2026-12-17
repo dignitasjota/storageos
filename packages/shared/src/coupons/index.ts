@@ -326,6 +326,12 @@ export type BookingQuoteInput = z.infer<typeof BookingQuoteSchema>;
 /** Resumen del primer pago en el portal (trastero adicional). */
 export const PortalUnitQuoteSchema = z.object({
   months: FirstPaymentMonthsSchema.default(1),
+  /** Desde cuándo lo quiere (hoy si no se dice). */
+  startDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .or(z.literal('')),
   couponCode: z.string().trim().toUpperCase().max(40).optional().or(z.literal('')),
 });
 export type PortalUnitQuoteInput = z.infer<typeof PortalUnitQuoteSchema>;

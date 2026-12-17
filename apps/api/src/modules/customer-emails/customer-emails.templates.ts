@@ -222,7 +222,7 @@ export type CustomerEmailData =
   | {
       kind: 'unit_request_resolved';
       request: 'change' | 'additional';
-      outcome: 'moved' | 'handled' | 'rejected';
+      outcome: 'moved' | 'handled' | 'rejected' | 'proposed';
       note: string | null;
     }
   | {
@@ -845,6 +845,20 @@ function content(data: CustomerEmailData, l: Locale, base?: CustomerEmailBase): 
         : change
           ? 'cambio de trastero'
           : 'trastero';
+      if (data.outcome === 'proposed') {
+        return {
+          subject: en
+            ? 'Your storage unit change: confirm the price'
+            : 'Tu cambio de trastero: confirma la cuota',
+          paragraphs: [
+            en
+              ? 'We have a proposal for your storage unit change. Accept it or decline it in your customer area.'
+              : 'Tenemos una propuesta para tu cambio de trastero. Acéptala o recházala en tu área de clientes.',
+            data.note ?? '',
+          ],
+          cta: en ? 'Go to my customer area' : 'Ir a mi área de clientes',
+        };
+      }
       const lead =
         data.outcome === 'moved'
           ? en

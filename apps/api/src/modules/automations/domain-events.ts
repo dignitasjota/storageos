@@ -277,7 +277,8 @@ export interface UnitRequestResolvedPayload {
   customerId: string;
   request: 'change' | 'additional';
   /** `moved` = el traslado ya está hecho o programado. */
-  outcome: 'moved' | 'handled' | 'rejected';
+  /** `proposed` = se le propone cuota y fecha y falta que la acepte. */
+  outcome: 'moved' | 'handled' | 'rejected' | 'proposed';
   note: string | null;
   contractId?: string | null;
 }

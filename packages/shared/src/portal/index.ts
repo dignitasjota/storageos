@@ -54,6 +54,7 @@ export interface PortalContractDto {
   effectivePriceWithVat: number;
   /** Trastero o vivienda. */
   propertyKind: 'storage' | 'housing';
+  unitAreaM2: number | null;
   cancellationNoticeDays: number;
   /** La baja surte efecto el último día del mes en que se cumple el preaviso. */
   moveOutEndOfMonth: boolean;
@@ -152,6 +153,10 @@ export interface PortalFacilityDto {
   openingExceptions?: OpeningException[];
   /** Cómo llegar (indicaciones del negocio). */
   directions?: string | null;
+  houseRules?: string | null;
+  timezone?: string;
+  /** Sus trasteros en este local y en qué planta están. */
+  myUnits?: { code: string; floorName: string | null }[];
   /** Mapa para incrustar y enlace «Cómo llegar». */
   mapEmbedUrl?: string | null;
   directionsUrl?: string | null;
@@ -198,6 +203,7 @@ export interface PortalProfileDto {
   postalCode: string | null;
   country: string;
   documentType: string | null;
+  billingEmail: string | null;
   documentNumber: string | null;
   /** true si el inquilino ya tiene una contraseña de portal configurada. */
   hasPortalPassword: boolean;
@@ -247,6 +253,14 @@ export const PortalUpdateProfileSchema = z.object({
     .optional(),
   documentType: optionalProfileText(30),
   documentNumber: optionalProfileText(60),
+  /** Empresas: a dónde van las facturas si no es el email de acceso. */
+  billingEmail: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .email('Email no válido')
+    .optional()
+    .or(z.literal('')),
   locale: PortalLocaleEnum.optional(),
 });
 export type PortalUpdateProfileInput = z.infer<typeof PortalUpdateProfileSchema>;
@@ -453,6 +467,8 @@ export interface PortalAccountDto {
    * solo la cuota que toca.
    */
   plan: { invoiceIds: string[]; installments: { amount: number; dueDate: string }[] } | null;
+  /** La reserva online del negocio, para quien ya no tiene ningún trastero. */
+  bookingUrl?: string | null;
 }
 
 /** Un aviso que el negocio le envió por correo (recordatorio, subida de precio…). */

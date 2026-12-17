@@ -26,6 +26,8 @@ export interface FacilityDto {
   openingExceptions: OpeningException[];
   /** Indicaciones para llegar y enlace de Google Maps. */
   directions: string | null;
+  /** Normas del local (área de clientes). */
+  houseRules: string | null;
   mapsUrl: string | null;
   /** Toque de queda de acceso (franja bloqueada, en `timezone`). */
   accessCurfewEnabled: boolean;

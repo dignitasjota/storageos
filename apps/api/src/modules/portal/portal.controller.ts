@@ -17,6 +17,7 @@ import {
   Req,
   UnauthorizedException,
   Logger,
+  NotFoundException,
 } from '@nestjs/common';
 import {
   AcceptGeneralTermsSchema,
@@ -86,10 +87,12 @@ import {
   PortalRequestMagicLinkSchema,
   type PortalSessionDto,
   type PortalUnitChangeRequestDto,
+  type PortalFacilityPlanDto,
   PortalUnitChangeRequestSchema,
   PortalUnitRequestSchema,
   PortalBookUnitSchema,
   PortalUnitQuoteSchema,
+  RespondUnitChangeSchema,
   type FirstPaymentQuoteDto,
   type AvailableUnitDto,
   type PortalUnitRequestDto,
@@ -225,6 +228,8 @@ function requestMeta(req: Request): { ipAddress?: string; userAgent?: string } {
 
 class PortalRenewalRequestDto extends createZodDto(PortalRenewalRequestSchema) {}
 class PortalAdvanceDto extends createZodDto(PortalAdvanceSchema) {}
+
+class RespondUnitChangeDto extends createZodDto(RespondUnitChangeSchema) {}
 
 @Controller('portal')
 export class PortalController {
@@ -456,7 +461,11 @@ export class PortalController {
       this.portal.cardPaymentsAvailable(tenantId),
       this.portal.isGoCardlessEnabled(tenantId),
     ]);
-    return this.account.account(tenantId, customerId, card || gocardless);
+    const [account, bookingUrl] = await Promise.all([
+      this.account.account(tenantId, customerId, card || gocardless),
+      this.portal.bookingUrl(tenantId),
+    ]);
+    return { ...account, bookingUrl };
   }
 
   @Public()
@@ -1377,6 +1386,46 @@ export class PortalController {
     await this.unitChanges.cancelFromPortal(tenantId, customerId, id);
   }
 
+  /** Acepta o rechaza la cuota que le propone el equipo para el cambio. */
+  @Public()
+  @ThrottlePortalAction()
+  @Post('me/unit-change-requests/:id/respond')
+  @HttpCode(HttpStatus.OK)
+  async respondUnitChange(
+    @Headers('authorization') auth: string | undefined,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: RespondUnitChangeDto,
+  ): Promise<PortalUnitChangeRequestDto> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    return this.unitChanges.respondFromPortal(tenantId, customerId, id, input.accept);
+  }
+
+  /** Plano de la planta de un trastero libre, para verlo antes de pedirlo. */
+  @Public()
+  @Get('me/units/:unitId/plan')
+  async unitPlan(
+    @Headers('authorization') auth: string | undefined,
+    @Param('unitId', new ParseUUIDPipe()) unitId: string,
+  ): Promise<{ plan: PortalFacilityPlanDto | null }> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    const units = await this.unitRequests.availableForCustomer(tenantId, customerId);
+    if (!units.some((u) => u.id === unitId)) {
+      throw new NotFoundException({ code: 'unit_not_found', message: 'Trastero no encontrado' });
+    }
+    return { plan: await this.portal.unitPlan(tenantId, unitId) };
+  }
+
+  /** Copia de sus datos (acceso y portabilidad, RGPD). */
+  @Public()
+  @ThrottleRegister()
+  @Get('me/data')
+  async myData(
+    @Headers('authorization') auth: string | undefined,
+  ): Promise<Record<string, unknown>> {
+    const { customerId, tenantId } = await this.requirePortalSession(auth);
+    return this.portal.exportMyData(tenantId, customerId);
+  }
+
   // ------------------ contratar trastero adicional -------------------------
 
   /** Trasteros disponibles en los locales del inquilino. */
@@ -1457,6 +1506,7 @@ export class PortalController {
       unitId: input.unitId,
       months: input.months,
       couponCode: input.couponCode || undefined,
+      startDate: input.startDate || undefined,
       meta: { ipAddress: req.ip, userAgent: req.header('user-agent') },
     });
   }
@@ -1478,6 +1528,7 @@ export class PortalController {
       unitId,
       months: input.months,
       couponCode: input.couponCode || undefined,
+      startDate: input.startDate || undefined,
     });
   }
 

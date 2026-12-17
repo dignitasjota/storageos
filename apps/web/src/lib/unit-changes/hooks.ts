@@ -3,7 +3,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../auth/api';
 import { useHeaderFacilityId } from '../facilities/store';
 
-import type { ResolveUnitChangeRequestInput, UnitChangeRequestDto } from '@storageos/shared';
+import type {
+  ProposeUnitChangeInput,
+  ResolveUnitChangeRequestInput,
+  UnitChangeRequestDto,
+} from '@storageos/shared';
 
 const key = ['unit-change-requests'] as const;
 
@@ -35,6 +39,18 @@ export function useResolveUnitChangeRequest() {
     mutationFn: (args: { id: string; input: ResolveUnitChangeRequestInput }) =>
       apiFetch<UnitChangeRequestDto>(`/unit-change-requests/${args.id}`, {
         method: 'PATCH',
+        json: args.input,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: key }),
+  });
+}
+
+export function useProposeUnitChange() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: string; input: ProposeUnitChangeInput }) =>
+      apiFetch<UnitChangeRequestDto>(`/unit-change-requests/${args.id}/propose`, {
+        method: 'POST',
         json: args.input,
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: key }),

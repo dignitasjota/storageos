@@ -131,6 +131,8 @@ export const CreateFacilitySchema = z.object({
   openingExceptions: z.array(OpeningExceptionSchema).max(60, 'Máximo 60 días').optional(),
   /** Cómo llegar: indicaciones para la web, el área de clientes y el correo de bienvenida. */
   directions: z.string().trim().max(1000, 'Máximo 1.000 caracteres').optional().or(z.literal('')),
+  /** Normas del local: el inquilino las lee en su área de clientes. */
+  houseRules: z.string().trim().max(3000, 'Máximo 3.000 caracteres').optional().or(z.literal('')),
   /** Enlace de Google Maps para «Cómo llegar». */
   mapsUrl: z
     .string()

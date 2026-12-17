@@ -1,7 +1,7 @@
 'use client';
 
 import { type ColumnDef } from '@tanstack/react-table';
-import { ArrowRightLeft, Check, Download, X } from 'lucide-react';
+import { Euro, ArrowRightLeft, Check, Download, X } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -29,7 +29,11 @@ import { downloadCsv } from '@/lib/csv';
 import { useUnits } from '@/lib/facilities/hooks';
 import { formatDate, formatEur, formatNumber } from '@/lib/format';
 import { useMoveFromUnitChange } from '@/lib/operations/features-hooks';
-import { useResolveUnitChangeRequest, useUnitChangeRequests } from '@/lib/unit-changes/hooks';
+import {
+  useProposeUnitChange,
+  useResolveUnitChangeRequest,
+  useUnitChangeRequests,
+} from '@/lib/unit-changes/hooks';
 import { useUnitAlternatives } from '@/lib/unit-ops/hooks';
 
 const STATUS: Record<
@@ -50,6 +54,38 @@ export default function UnitChangeRequestsPage() {
   const canResolve = useHasPermission('contracts:write');
   const canMove = useHasPermission('contracts:manage');
   const [moving, setMoving] = useState<UnitChangeRequestDto | null>(null);
+
+  const propose = useProposeUnitChange();
+
+  async function doPropose(r: UnitChangeRequestDto) {
+    const res = await ask({
+      title: `Proponer cuota para el ${r.targetUnitCode}`,
+      description:
+        'Le llega por correo y la acepta o rechaza en su área de clientes. Sin IVA.' +
+        (r.desiredDate ? ` Fecha: ${formatDate(r.desiredDate)}.` : ''),
+      input: {
+        label: 'Cuota al mes sin IVA',
+        defaultValue: String(r.proposal?.price ?? r.targetUnitPrice ?? ''),
+        required: true,
+      },
+      confirmLabel: 'Enviar propuesta',
+    });
+    if (!res) return;
+    const price = Number(res.value.replace(',', '.'));
+    if (!(price > 0)) {
+      toast.error('Escribe una cuota válida.');
+      return;
+    }
+    try {
+      await propose.mutateAsync({
+        id: r.id,
+        input: { price, ...(r.desiredDate ? { date: r.desiredDate.slice(0, 10) } : {}) },
+      });
+      toast.success('Propuesta enviada.');
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.body.message : 'Error');
+    }
+  }
 
   async function doResolve(id: string, status: 'handled' | 'rejected') {
     const res = await ask(
@@ -152,6 +188,14 @@ export default function UnitChangeRequestsPage() {
                 : ''}
             </p>
           )}
+          {row.original.status === 'pending' && row.original.proposal && (
+            <p
+              className={`text-xs ${row.original.proposal.acceptedAt ? 'text-emerald-600' : 'text-muted-foreground'}`}
+            >
+              Propuesto {formatEur(row.original.proposal.price)} sin IVA ·{' '}
+              {row.original.proposal.acceptedAt ? 'aceptado' : 'esperando respuesta'}
+            </p>
+          )}
           {row.original.status === 'pending' && row.original.targetUnitFree === false && (
             <p className="text-xs text-amber-600">Ese trastero ya no está libre.</p>
           )}
@@ -180,6 +224,11 @@ export default function UnitChangeRequestsPage() {
             >
               <Check className="mr-1 h-4 w-4" /> Atendida
             </Button>
+            {row.original.targetUnitId && canMove && (
+              <Button variant="ghost" size="sm" onClick={() => void doPropose(row.original)}>
+                <Euro className="mr-1 h-4 w-4" /> Proponer
+              </Button>
+            )}
             {row.original.contractId && canMove && (
               <Button variant="ghost" size="sm" onClick={() => setMoving(row.original)}>
                 <ArrowRightLeft className="mr-1 h-4 w-4" /> Trasladar
@@ -255,7 +304,7 @@ function MoveDialog({ request, onClose }: { request: UnitChangeRequestDto; onClo
     request.targetUnitFree ? (request.targetUnitId ?? '') : '',
   );
   const [newPrice, setNewPrice] = useState(
-    request.targetUnitPrice != null ? String(request.targetUnitPrice) : '',
+    String(request.proposal?.price ?? request.targetUnitPrice ?? ''),
   );
   const [prorate, setProrate] = useState(false);
   const [date, setDate] = useState(request.desiredDate?.slice(0, 10) ?? '');
