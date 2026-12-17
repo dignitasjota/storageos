@@ -345,7 +345,9 @@ function ControllerItem({
           {c.ordersPending + c.ordersFailed > 0 && (
             <p className="text-xs text-amber-700 dark:text-amber-300">
               {[
-                c.ordersPending > 0 ? `${c.ordersPending} códigos en camino` : null,
+                c.ordersPending > 0
+                  ? `${c.ordersPending} ${c.ordersPending === 1 ? 'código' : 'códigos'} en camino`
+                  : null,
                 c.ordersFailed > 0 ? `${c.ordersFailed} con problemas` : null,
               ]
                 .filter(Boolean)
