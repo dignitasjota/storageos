@@ -83,7 +83,7 @@ Objetivo: 1 puerta peatonal con accesos + facial + 2 cámaras + alarma de 1–2 
 
 ### Infraestructura on-site (el «cerebro» del local)
 
-- [ ] **1× Agente on-site**: Raspberry Pi 5 (o mini-PC) + SSD + fuente — _aquí corre el agente Bridge (`apps/bridge`)_ · 80–150 €
+- [ ] **1× Gateway**: Raspberry Pi (o mini-PC) + fuente — _aquí corre el TrasterOS Gateway (repositorio `trasteros-gateway`)_ · 80–150 €
 - [ ] 1× Switch PoE 8 puertos (terminal ASI + cámaras) · 60–100 €
 - [ ] 1× SAI/UPS 600–1000 VA (router + switch + NVR + agente) · 80–150 €
 

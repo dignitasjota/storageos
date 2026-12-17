@@ -18,7 +18,7 @@ export interface SyncScopeDevice {
 
 /**
  * ¿Debe estar esta credencial en este terminal? La misma regla que usa
- * `DahuaSyncService.syncCredential` al enviarla: viva (activa o suspendida),
+ * el gateway al enviarla: viva (activa o suspendida),
  * del local del terminal (o de todos) y, si el terminal es la cerradura de un
  * trastero, de ese trastero (o sin restricción).
  */
@@ -31,7 +31,8 @@ export function syncRowShouldExist(cred: SyncScopeCredential, device: SyncScopeD
   return !device.unitId || unrestricted || cred.allowedUnitIds.includes(device.unitId);
 }
 
-function holderNameOf(cred: {
+/** Cómo se llama quien tiene un acceso. */
+export function holderNameOf(cred: {
   holderName: string | null;
   label: string | null;
   customer: {
@@ -54,8 +55,8 @@ function holderNameOf(cred: {
  * Accesos que deberían haberse quitado de un terminal y siguen en él, con el
  * trastero al que afectan. Un acceso afecta a un trastero si está en su
  * cerradura, o si está en una puerta del local y es de alguien que tuvo ese
- * trastero (contrato o cesión). Solo cuentan los terminales activos y lo que
- * llegó de verdad al terminal (`hardwareRef` no vacío).
+ * trastero (contrato o cesión). Solo cuentan las puertas activas (o de un
+ * gateway) y lo que llegó de verdad al terminal (`hardwareRef` no vacío).
  *
  * `ignoreCustomerId`: lo que quede del propio inquilino no bloquea (vuelve a
  * alquilar él). `facilityIds`: alcance por local de quien pregunta.
@@ -94,7 +95,8 @@ export async function pendingAccessRevocations(
       tenantId: args.tenantId,
       hardwareRef: { not: '' },
       device: {
-        isActive: true,
+        // Una puerta de gateway desactivada sigue abriendo hasta que se quitan sus códigos.
+        OR: [{ isActive: true }, { controllerId: { not: null } }],
         ...(allowedFacilities ? { facilityId: { in: allowedFacilities } } : {}),
       },
     },
@@ -237,7 +239,7 @@ export async function assertNoPendingAccessRevocation(
     message:
       `Aún no se puede alquilar el trastero ${first.unitCode}: el terminal «${first.deviceName}» ` +
       `no ha confirmado que ha quitado el acceso de ${first.holderName}${more}. ` +
-      'Se vuelve a intentar solo cada 15 minutos; en la ficha del trastero puedes ' +
+      'El gateway lo vuelve a intentar solo; en la ficha del trastero puedes ' +
       'reintentarlo ahora o marcarlo como quitado a mano.',
     details: {
       unitId: args.unitId,

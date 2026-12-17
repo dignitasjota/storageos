@@ -1,0 +1,407 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  type AccessCodeDoorDto,
+  type AccessGatewayDto,
+  GATEWAY_OFFLINE_SECONDS,
+} from '@storageos/shared';
+
+import { assertFacilityAllowed } from '../../../common/facility-scope';
+import { holderNameOf, syncRowShouldExist } from '../../../common/pending-access-revocation';
+import { PrismaService } from '../../database/prisma.service';
+
+import {
+  codeRef,
+  countPending,
+  desiredCodes,
+  isScheduled,
+  type PlanCredential,
+} from './gateway-plan';
+import { GatewaySignalService } from './gateway-signal.service';
+
+import type { Prisma } from '@storageos/database';
+
+interface LastOrder {
+  controllerId: string;
+  ref: string;
+  kind: string;
+  status: string;
+  fingerprint: string | null;
+  error: string | null;
+  finishedAt: Date | null;
+  credentialId: string | null;
+}
+
+/** Lo que espera quien pulsa «Reintentar» al quitar un acceso. */
+const RETRY_WAIT_MS = 8_000;
+const MAX_ISSUES = 20;
+const BAD = new Set(['failed', 'unconfirmed']);
+
+const HOLDER = {
+  holderName: true,
+  label: true,
+  customer: { select: { firstName: true, lastName: true, companyName: true } },
+} satisfies Prisma.AccessCredentialSelect;
+
+/** En qué puertas está de verdad cada código, y qué tal va el gateway de cada local. */
+@Injectable()
+export class GatewayCodesService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly signal: GatewaySignalService,
+  ) {}
+
+  private online(lastSeenAt: Date | null): boolean {
+    return !!lastSeenAt && Date.now() - lastSeenAt.getTime() < GATEWAY_OFFLINE_SECONDS * 1000;
+  }
+
+  /** La orden de código más nueva de cada referencia, sin contar las sustituidas. */
+  private lastOrders(
+    tx: Prisma.TransactionClient,
+    controllerIds: string[],
+    refs?: string[],
+  ): Promise<LastOrder[]> {
+    if (controllerIds.length === 0 || refs?.length === 0) return Promise.resolve([]);
+    return tx.$queryRaw<LastOrder[]>`
+      SELECT DISTINCT ON (controller_id, ref)
+             controller_id AS "controllerId", ref, kind, status, fingerprint, error,
+             finished_at AS "finishedAt", credential_id AS "credentialId"
+      FROM access_orders
+      WHERE controller_id = ANY(${controllerIds}::uuid[])
+        AND (${refs ?? null}::text[] IS NULL OR ref = ANY(${refs ?? null}::text[]))
+        AND kind <> 'open' AND status <> 'superseded'
+      ORDER BY controller_id, ref, created_at DESC, id DESC`;
+  }
+
+  private liveCredentials(tx: Prisma.TransactionClient) {
+    return tx.accessCredential.findMany({
+      where: { status: 'active', method: { in: ['pin', 'rfid'] } },
+    });
+  }
+
+  private pendingIn(
+    controllerId: string,
+    doors: {
+      isActive: boolean;
+      controllerDoor: number | null;
+      facilityId: string;
+      unitId: string | null;
+    }[],
+    credentials: PlanCredential[],
+    orders: LastOrder[],
+  ): number {
+    return countPending(
+      desiredCodes(
+        credentials,
+        doors.flatMap((d) =>
+          d.isActive && d.controllerDoor !== null ? [{ ...d, door: d.controllerDoor }] : [],
+        ),
+      ),
+      orders.filter((o) => o.controllerId === controllerId),
+    );
+  }
+
+  /** Códigos en camino y con problemas de cada controladora del negocio. */
+  counts(tenantId: string): Promise<Map<string, { pending: number; failed: number }>> {
+    return this.prisma.withTenant(async (tx) => {
+      const controllers = await tx.accessController.findMany({
+        select: {
+          id: true,
+          doors: {
+            select: { isActive: true, controllerDoor: true, facilityId: true, unitId: true },
+          },
+        },
+      });
+      const orders = await this.lastOrders(
+        tx,
+        controllers.map((c) => c.id),
+      );
+      const credentials = controllers.length > 0 ? await this.liveCredentials(tx) : [];
+      return new Map(
+        controllers.map((c) => [
+          c.id,
+          {
+            pending: this.pendingIn(c.id, c.doors, credentials, orders),
+            failed: orders.filter((o) => o.controllerId === c.id && BAD.has(o.status)).length,
+          },
+        ]),
+      );
+    }, tenantId);
+  }
+
+  /** Gateways de los locales que puede ver quien pregunta. */
+  list(tenantId: string, facilityIds: string[] | null): Promise<AccessGatewayDto[]> {
+    return this.prisma.withTenant(async (tx) => {
+      const gateways = await tx.gateway.findMany({
+        where: {
+          facility: { deletedAt: null },
+          ...(facilityIds ? { facilityId: { in: facilityIds } } : {}),
+        },
+        include: {
+          facility: { select: { name: true } },
+          controllers: {
+            orderBy: { createdAt: 'asc' },
+            include: {
+              doors: {
+                orderBy: { controllerDoor: 'asc' },
+                select: {
+                  name: true,
+                  isActive: true,
+                  controllerDoor: true,
+                  facilityId: true,
+                  unitId: true,
+                },
+              },
+            },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+      const orders = await this.lastOrders(
+        tx,
+        gateways.flatMap((g) => g.controllers.map((c) => c.id)),
+      );
+      const credentials = await this.liveCredentials(tx);
+      const bad = orders.filter((o) => BAD.has(o.status));
+      const holders = new Map(
+        (
+          await tx.accessCredential.findMany({
+            where: { id: { in: bad.flatMap((o) => (o.credentialId ? [o.credentialId] : [])) } },
+            select: { id: true, ...HOLDER },
+          })
+        ).map((c) => [c.id, holderNameOf(c)]),
+      );
+      return gateways.map((g) => {
+        const online = !!g.publicKey && this.online(g.lastSeenAt);
+        return {
+          id: g.id,
+          facilityId: g.facilityId,
+          facilityName: g.facility.name,
+          name: g.name,
+          state: !g.publicKey ? 'not_installed' : online ? 'online' : 'offline',
+          lastSeenAt: g.lastSeenAt?.toISOString() ?? null,
+          controllers: g.controllers.map((c) => {
+            const own = bad.filter((o) => o.controllerId === c.id);
+            return {
+              id: c.id,
+              name: c.name,
+              isOnline: online && c.isOnline,
+              lastError: c.lastError,
+              doors: c.doors.filter((d) => d.isActive).map((d) => d.name),
+              codesPending: this.pendingIn(c.id, c.doors, credentials, orders),
+              codesFailed: own.length,
+              issues: own.slice(0, MAX_ISSUES).map((o) => ({
+                credentialId: o.credentialId,
+                holderName: (o.credentialId && holders.get(o.credentialId)) || 'Acceso borrado',
+                error: o.error ?? 'La controladora no lo ha confirmado',
+              })),
+            };
+          }),
+        };
+      });
+    }, tenantId);
+  }
+
+  /** Vuelve a mandar ya lo que una controladora rechazó o no confirmó. */
+  async retry(
+    tenantId: string,
+    gatewayId: string,
+    facilityScope: string[] | null,
+  ): Promise<{ retried: number }> {
+    const retried = await this.prisma.withTenant(async (tx) => {
+      const gateway = await tx.gateway.findFirst({
+        where: { id: gatewayId },
+        select: { facilityId: true, controllers: { select: { id: true } } },
+      });
+      if (!gateway) {
+        throw new NotFoundException({
+          code: 'gateway_not_found',
+          message: 'Gateway no encontrado',
+        });
+      }
+      assertFacilityAllowed(facilityScope, gateway.facilityId);
+      return this.forget(
+        tx,
+        gateway.controllers.map((c) => c.id),
+      );
+    }, tenantId);
+    if (retried > 0) this.signal.wake(tenantId);
+    return { retried };
+  }
+
+  /** Lo fallido deja de contar: la siguiente vez que el gateway pregunte, se le pide otra vez. */
+  private async forget(
+    tx: Prisma.TransactionClient,
+    controllerIds: string[],
+    ref?: string,
+  ): Promise<number> {
+    const { count } = await tx.accessOrder.updateMany({
+      where: {
+        controllerId: { in: controllerIds },
+        kind: { not: 'open' },
+        status: { in: ['failed', 'unconfirmed'] },
+        ...(ref ? { ref } : {}),
+      },
+      data: { status: 'superseded' },
+    });
+    return count;
+  }
+
+  /**
+   * Quitar ya un acceso que sigue en una puerta, sin esperar al siguiente reintento.
+   * Devuelve si la controladora lo ha confirmado a tiempo.
+   */
+  async retryRemoval(tenantId: string, syncId: string): Promise<boolean> {
+    const controllerId = await this.prisma.withTenant(async (tx) => {
+      const row = await tx.accessCredentialSync.findFirst({
+        where: { id: syncId },
+        select: { hardwareRef: true, device: { select: { controllerId: true } } },
+      });
+      const id = row?.device.controllerId;
+      if (!row || !id) return null;
+      await this.forget(tx, [id], row.hardwareRef);
+      return id;
+    }, tenantId);
+    if (!controllerId) return false;
+    this.signal.wake(tenantId);
+    const gateway = await this.prisma.withTenant(
+      (tx) =>
+        tx.accessController.findFirst({
+          where: { id: controllerId },
+          select: { isOnline: true, gateway: { select: { lastSeenAt: true } } },
+        }),
+      tenantId,
+    );
+    // Sin conexión no hay nada que esperar: saldrá cuando vuelva.
+    if (!gateway?.isOnline || !this.online(gateway.gateway.lastSeenAt)) return false;
+    const deadline = Date.now() + RETRY_WAIT_MS;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const left = await this.prisma.withTenant(
+        (tx) => tx.accessCredentialSync.count({ where: { id: syncId } }),
+        tenantId,
+      );
+      if (left === 0) return true;
+    }
+    return false;
+  }
+
+  /** Puertas de un acceso, para el panel. */
+  async doorsOfCredential(
+    tenantId: string,
+    credentialId: string,
+    facilityScope: string[] | null,
+  ): Promise<AccessCodeDoorDto[]> {
+    return this.prisma.withTenant(async (tx) => {
+      const credential = await tx.accessCredential.findFirst({ where: { id: credentialId } });
+      if (!credential) {
+        throw new NotFoundException({
+          code: 'credential_not_found',
+          message: 'Credencial no encontrada',
+        });
+      }
+      return (await this.doorsOf(tx, [credential], facilityScope)).get(credentialId) ?? [];
+    }, tenantId);
+  }
+
+  /**
+   * Cómo está cada acceso en las puertas que llevan los gateways. Las demás puertas
+   * preguntan a TrasterOS en el momento, así que no hay nada que contar de ellas.
+   */
+  async doorsOf(
+    tx: Prisma.TransactionClient,
+    credentials: PlanCredential[],
+    facilityScope: string[] | null = null,
+    now = new Date(),
+  ): Promise<Map<string, AccessCodeDoorDto[]>> {
+    const out = new Map<string, AccessCodeDoorDto[]>();
+    if (credentials.length === 0) return out;
+    const controllers = await tx.accessController.findMany({
+      where: {
+        gateway: {
+          facility: { deletedAt: null },
+          ...(facilityScope ? { facilityId: { in: facilityScope } } : {}),
+        },
+      },
+      select: {
+        id: true,
+        isOnline: true,
+        gateway: { select: { lastSeenAt: true, facility: { select: { name: true } } } },
+        doors: {
+          where: { isActive: true, controllerDoor: { not: null } },
+          orderBy: { controllerDoor: 'asc' },
+          select: { id: true, name: true, controllerDoor: true, facilityId: true, unitId: true },
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (controllers.length === 0) return out;
+    const orders = await this.lastOrders(
+      tx,
+      controllers.map((c) => c.id),
+      credentials.flatMap((c) => codeRef(c) ?? []),
+    );
+    const synced = await tx.accessCredentialSync.findMany({
+      where: { credentialId: { in: credentials.map((c) => c.id) }, hardwareRef: { not: '' } },
+      select: { credentialId: true, deviceId: true, lastError: true },
+    });
+
+    for (const credential of credentials) {
+      const ref = codeRef(credential);
+      const list: AccessCodeDoorDto[] = [];
+      for (const controller of controllers) {
+        const doors = controller.doors.map((d) => ({ ...d, door: d.controllerDoor as number }));
+        const desired = ref ? desiredCodes([credential], doors, now).get(ref) : undefined;
+        const order = orders.find((o) => o.controllerId === controller.id && o.ref === ref);
+        const reason = !this.online(controller.gateway.lastSeenAt)
+          ? ('gateway_offline' as const)
+          : controller.isOnline
+            ? null
+            : ('controller_offline' as const);
+        for (const door of doors) {
+          const base = {
+            deviceId: door.id,
+            doorName: door.name,
+            facilityName: controller.gateway.facility.name,
+            since: null,
+            reason: null,
+            error: null,
+          };
+          const row = synced.find(
+            (s) => s.credentialId === credential.id && s.deviceId === door.id,
+          );
+          if (desired?.doors.includes(door.door)) {
+            const current = order?.kind === 'put' && order.fingerprint === desired.fingerprint;
+            if (current && order.status === 'applied') {
+              list.push({
+                ...base,
+                state: 'active',
+                since: order.finishedAt?.toISOString() ?? null,
+              });
+            } else if (current && order.status === 'failed') {
+              list.push({ ...base, state: 'failed', error: order.error });
+            } else if (current && order.status === 'delivered' && isScheduled(credential, now)) {
+              list.push({ ...base, state: 'scheduled' });
+            } else {
+              list.push({
+                ...base,
+                state: 'waiting',
+                reason,
+                error: current ? order.error : null,
+              });
+            }
+          } else if (row) {
+            list.push({ ...base, state: 'removing', reason, error: row.lastError });
+          } else if (
+            !ref &&
+            credential.status === 'active' &&
+            syncRowShouldExist(credential, door)
+          ) {
+            list.push({ ...base, state: 'unsupported' });
+          }
+        }
+      }
+      if (list.length > 0) out.set(credential.id, list);
+    }
+    return out;
+  }
+}

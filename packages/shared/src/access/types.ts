@@ -126,18 +126,6 @@ export interface AccessCutPendingDto {
   rows: AccessCutPendingRowDto[];
 }
 
-/** Cómo va la sincronización de un terminal. */
-export interface AccessSyncDeviceDto {
-  deviceId: string;
-  deviceName: string;
-  facilityName: string;
-  /** Credenciales que deberían estar en el terminal. */
-  expected: number;
-  synced: number;
-  failed: number;
-  errors: { credentialId: string; holderName: string; error: string }[];
-}
-
 /** Foto de cámara más cercana a un acceso. */
 export interface AccessLogCameraDto {
   url: string;
@@ -176,6 +164,8 @@ export interface PortalAccessCredentialDto {
   removable?: boolean;
   /** Solo si aún no vale (contrato que empieza más adelante). */
   validFrom?: string | null;
+  /** Aún no ha llegado a ninguna puerta (la controladora no lo ha confirmado). */
+  activating?: boolean;
   /**
    * Acceso suspendido: por un impago (con la factura y lo que falta por pagar)
    * u otro motivo del operador. `value` va a null mientras esté suspendido.

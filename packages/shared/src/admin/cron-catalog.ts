@@ -301,11 +301,6 @@ export const ADMIN_CRON_INFO: Record<string, AdminCronInfo> = {
     'Conexión de las puertas',
     'Comprueba qué dispositivos de acceso han dejado de responder.',
   ),
-  'access.dahua-reconcile': cron(
-    'access',
-    'Registros de los terminales',
-    'Descarga los accesos guardados en los terminales sin conexión.',
-  ),
   'inventory.reconciliation': cron(
     'access',
     'Descuadres de trasteros',

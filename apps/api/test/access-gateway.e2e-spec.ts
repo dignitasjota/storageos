@@ -443,6 +443,146 @@ describe('Gateway de accesos (e2e)', () => {
     expect((await s.detail()).controllers).toEqual([]);
   });
 
+  it('el negocio ve en qué puertas está cada código, y el inquilino si ya vale', async () => {
+    const s = await setup('gw-estados');
+    const { gateway } = s;
+    const get = (path: string) => http().get(path).set(s.auth);
+    const gateways = async () => (await get('/access/gateways').expect(200)).body;
+    const online = (controller = true) =>
+      gateway
+        .post('status', {
+          version: '1',
+          health: {},
+          controllers: [{ id: s.controllerId, online: controller }],
+        })
+        .expect(204);
+    await online();
+    const pin = await s.newPin();
+    const doors = async (id = pin.id) => (await get(`/access/credentials/${id}/doors`)).body;
+    expect(await doors()).toMatchObject([
+      { doorName: 'Puerta 1', state: 'waiting', reason: null, since: null },
+    ]);
+    // Aún no hay ninguna orden (el gateway no ha preguntado) y ya consta que falta.
+    expect((await gateways())[0].controllers[0].codesPending).toBe(1);
+    expect((await s.detail()).controllers[0]!.ordersPending).toBe(1);
+    const device = async () =>
+      (await get('/access/devices')).body.find((d: { id: string }) => d.id === s.deviceId);
+    expect(await device()).toMatchObject({ isOnline: true, lastSeenAt: expect.any(String) });
+    await online(false);
+    expect((await device()).isOnline).toBe(false);
+    expect((await doors())[0]).toMatchObject({ state: 'waiting', reason: 'controller_offline' });
+    await online();
+
+    // El inquilino: su código se está activando.
+    const link = await http()
+      .post(`/customers/${s.customerId}/portal-link`)
+      .set(s.auth)
+      .expect(201);
+    const session = await http()
+      .post('/portal/login/consume')
+      .send({ token: new URL(link.body.url as string).searchParams.get('token') });
+    const portal = async () =>
+      (
+        await http()
+          .get('/portal/me/access')
+          .set({ Authorization: `Bearer ${session.body.accessToken as string}` })
+      ).body[0] as { activating: boolean };
+    expect((await portal()).activating).toBe(true);
+
+    const [put] = (await gateway.orders()) as Put[];
+    await gateway.report([put!], 'failed', 'memoria llena');
+    expect((await doors())[0]).toMatchObject({ state: 'failed', error: 'memoria llena' });
+    expect(await gateways()).toMatchObject([
+      {
+        state: 'online',
+        controllers: [
+          {
+            name: 'Dahua',
+            isOnline: true,
+            doors: ['Puerta 1'],
+            codesFailed: 1,
+            issues: [{ credentialId: pin.id, holderName: 'Noa Ruiz', error: 'memoria llena' }],
+          },
+        ],
+      },
+    ]);
+    // Ni direcciones ni contraseñas.
+    expect(JSON.stringify(await gateways())).not.toMatch(/192\.168|Secreta123|admin/);
+
+    // Reintentar: se vuelve a pedir ya, sin esperar una hora.
+    expect(await gateway.orders()).toEqual([]);
+    const retry = await http().post(`/access/gateways/${gateway.id}/retry`).set(s.auth);
+    expect(retry.body).toEqual({ retried: 1 });
+    const again = await gateway.orders();
+    await gateway.report(again, 'applied');
+    expect((await doors())[0]).toMatchObject({ state: 'active', since: expect.any(String) });
+    expect((await portal()).activating).toBe(false);
+
+    // Uno que empieza mañana: lo tiene el gateway y lo pondrá a su hora.
+    const later = await s.newPin({
+      expiresAt: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+    });
+    await db.accessCredential.update({
+      where: { id: later.id },
+      data: { validFrom: new Date(Date.now() + 86_400_000) },
+    });
+    await gateway.report(await gateway.orders(), 'delivered');
+    expect((await doors(later.id))[0]).toMatchObject({ state: 'scheduled' });
+    expect((await gateways())[0].controllers[0].codesPending).toBe(0);
+
+    // Una cara no la lee esta controladora: se dice.
+    const face = await db.accessCredential.create({
+      data: { tenantId: s.tenantId, customerId: s.customerId, method: 'face', status: 'active' },
+    });
+    expect((await doors(face.id))[0]).toMatchObject({ state: 'unsupported' });
+
+    // Revocado: sigue en la puerta hasta que ella lo confirme.
+    await http().post(`/access/credentials/${pin.id}/revoke`).set(s.auth).send({});
+    expect((await doors())[0]).toMatchObject({ state: 'removing' });
+    await gateway.report(
+      (await gateway.orders()).filter((o) => o.kind === 'remove'),
+      'applied',
+    );
+    expect(await doors()).toEqual([]);
+
+    // Otro negocio no ve nada de este.
+    const other = await setup('gw-estados-b');
+    const foreign = await http().get(`/access/credentials/${later.id}/doors`).set(other.auth);
+    expect(foreign.status).toBe(404);
+    const foreignRetry = await http().post(`/access/gateways/${gateway.id}/retry`).set(other.auth);
+    expect(foreignRetry.status).toBe(404);
+  });
+
+  it('una puerta la quita el super admin, y solo sin códigos dentro', async () => {
+    const s = await setup('gw-puertas');
+    const { gateway } = s;
+    const managed = async (req: request.Test) => (await req.set(s.auth)).body.code;
+    expect(await managed(http().delete(`/access/devices/${s.deviceId}`))).toBe(
+      'device_managed_by_gateway',
+    );
+    expect(
+      await managed(http().post(`/access/devices/${s.deviceId}/regenerate-api-key`).send({})),
+    ).toBe('device_managed_by_gateway');
+
+    await s.newPin();
+    await gateway.report(await gateway.orders(), 'applied');
+    const url = `${s.base}/${gateway.id}/controllers/${s.controllerId}/doors/${s.deviceId}`;
+    expect((await http().delete(url).set(superadmin)).body.code).toBe('door_has_codes');
+    expect((await http().delete(url).set(s.auth)).status).toBe(401);
+    const off = await http()
+      .patch(url)
+      .set(superadmin)
+      .send({ name: 'Portón', isActive: false })
+      .expect(200);
+    expect((off.body as AdminGatewayDto).controllers[0]!.doors[0]).toMatchObject({
+      name: 'Portón',
+      isActive: false,
+    });
+    await gateway.report(await gateway.orders(), 'applied');
+    const gone = await http().delete(url).set(superadmin).expect(200);
+    expect((gone.body as AdminGatewayDto).controllers[0]!.doors).toEqual([]);
+  });
+
   it('aislamiento: un gateway no ve ni toca lo de otro', async () => {
     const a = await setup('gw-a');
     const b = await setup('gw-b');

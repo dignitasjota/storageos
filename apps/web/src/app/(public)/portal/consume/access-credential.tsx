@@ -114,6 +114,9 @@ export function AccessCredentialItem({
   );
   const validity = (
     <>
+      {c.activating && (
+        <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{t('activating')}</p>
+      )}
       {c.validFrom && (
         <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">
           {t('validFrom', { date: when(c.validFrom) })}

@@ -93,6 +93,11 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
     'admin.gateway.controller_updated': { label: 'Controladora modificada' },
     'admin.gateway.controller_removed': { label: 'Controladora borrada', tone: 'destructive' },
     'admin.gateway.door_added': { label: 'Puerta añadida a una controladora' },
+    'admin.gateway.door_updated': { label: 'Puerta de una controladora modificada' },
+    'admin.gateway.door_removed': {
+      label: 'Puerta de una controladora borrada',
+      tone: 'destructive',
+    },
   },
   Tenants: {
     'admin.tenant.suspended': { label: 'Tenant suspendido', tone: 'destructive' },

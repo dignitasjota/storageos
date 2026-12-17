@@ -5,8 +5,8 @@ import { AccessCredentialsService } from './access-credentials.service';
 import { AccessDevicesService } from './access-devices.service';
 
 /**
- * Repaso de las credenciales: marca lo caducado o gastado y lo saca de los
- * terminales, y retira lo que le quede a quien ya no tiene contratos.
+ * Repaso de las credenciales: marca lo caducado o gastado (el gateway lo
+ * saca de las puertas) y retira lo que le quede a quien ya no tiene contratos.
  */
 @Injectable()
 export class AccessSweepCron {
@@ -19,11 +19,9 @@ export class AccessSweepCron {
 
   @Cron('*/15 * * * *', { name: 'access.sweep' })
   async run(): Promise<void> {
-    const { expired, revoked, retried } = await this.credentials.sweep();
-    if (expired + revoked + retried > 0) {
-      this.logger.log(
-        `[access] ${expired} caducadas, ${revoked} revocadas de ex-inquilinos, ${retried} reintentos de quitar de los terminales`,
-      );
+    const { expired, revoked } = await this.credentials.sweep();
+    if (expired + revoked > 0) {
+      this.logger.log(`[access] ${expired} caducadas, ${revoked} revocadas de ex-inquilinos`);
     }
   }
 

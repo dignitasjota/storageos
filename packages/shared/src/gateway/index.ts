@@ -317,3 +317,76 @@ export interface GatewayEnrolCodeDto {
   code: string;
   expiresAt: string;
 }
+
+// ============================================================================
+// Panel del negocio
+// ============================================================================
+
+/** Problemas de un código en una controladora. */
+export interface AccessGatewayIssueDto {
+  credentialId: string | null;
+  holderName: string;
+  error: string;
+}
+
+/** El gateway de un local, como lo ve el negocio: sin direcciones ni contraseñas. */
+export interface AccessGatewayDto {
+  id: string;
+  facilityId: string;
+  facilityName: string;
+  name: string;
+  /** `not_installed`: aún no se ha dado de alta el equipo. */
+  state: 'not_installed' | 'online' | 'offline';
+  lastSeenAt: string | null;
+  controllers: {
+    id: string;
+    name: string;
+    isOnline: boolean;
+    lastError: string | null;
+    doors: string[];
+    /** Códigos en camino y rechazados. */
+    codesPending: number;
+    codesFailed: number;
+    issues: AccessGatewayIssueDto[];
+  }[];
+}
+
+/**
+ * Un código en una puerta:
+ * - `active`: la controladora lo tiene.
+ * - `waiting`: en camino (ver `reason`).
+ * - `scheduled`: el gateway lo pondrá a su hora.
+ * - `failed`: la controladora lo ha rechazado.
+ * - `removing`: ya no debería abrir y aún no se ha podido quitar.
+ * - `unsupported`: esa puerta no lee este tipo de acceso (QR o cara).
+ */
+export type AccessCodeDoorState =
+  | 'active'
+  | 'waiting'
+  | 'scheduled'
+  | 'failed'
+  | 'removing'
+  | 'unsupported';
+
+export interface AccessCodeDoorDto {
+  deviceId: string;
+  doorName: string;
+  facilityName: string;
+  state: AccessCodeDoorState;
+  /** Desde cuándo está en la puerta (`active`). */
+  since: string | null;
+  /** Por qué espera: sin él, está en camino. */
+  reason: 'gateway_offline' | 'controller_offline' | null;
+  error: string | null;
+}
+
+/** Cambios del super admin en una puerta. La conexión no se cambia: se quita y se añade. */
+export const UpdateControllerDoorSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    isActive: z.boolean().optional(),
+  })
+  .refine((v) => v.name !== undefined || v.isActive !== undefined, {
+    message: 'Debes enviar al menos un campo',
+  });
+export type UpdateControllerDoorInput = z.infer<typeof UpdateControllerDoorSchema>;

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import { CredentialDoors } from '@/components/access/credential-doors';
 import { SectionBody } from '@/components/dashboard/section-state';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -143,20 +144,25 @@ export function CustomerAccessTab({ customerId }: { customerId: string }) {
                   <p className="text-muted-foreground">No tiene ningún acceso.</p>
                 )}
                 {a.credentials.map((c) => (
-                  <div key={c.id} className="flex flex-wrap items-center justify-between gap-2">
-                    <span>
-                      {METHODS[c.method] ?? c.method}
-                      {c.label ? ` · ${c.label}` : ''}
-                      {c.secretPreview ? ` · ${c.secretPreview}` : ''}
-                    </span>
-                    <span className="flex items-center gap-2">
-                      {c.status === 'suspended' && c.suspendReason && (
-                        <span className="text-xs text-muted-foreground">
-                          {c.suspendReason.startsWith('dunning:') ? 'Por impago' : c.suspendReason}
-                        </span>
-                      )}
-                      <Badge variant="outline">{STATUS[c.status] ?? c.status}</Badge>
-                    </span>
+                  <div key={c.id} className="space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        {METHODS[c.method] ?? c.method}
+                        {c.label ? ` · ${c.label}` : ''}
+                        {c.secretPreview ? ` · ${c.secretPreview}` : ''}
+                      </span>
+                      <span className="flex items-center gap-2">
+                        {c.status === 'suspended' && c.suspendReason && (
+                          <span className="text-xs text-muted-foreground">
+                            {c.suspendReason.startsWith('dunning:')
+                              ? 'Por impago'
+                              : c.suspendReason}
+                          </span>
+                        )}
+                        <Badge variant="outline">{STATUS[c.status] ?? c.status}</Badge>
+                      </span>
+                    </div>
+                    <CredentialDoors id={c.id} />
                   </div>
                 ))}
               </CardContent>

@@ -29,6 +29,7 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 
+import { GatewayStatus } from '@/components/access/gateway-status';
 import { SectionError } from '@/components/dashboard/section-state';
 import { DataTable } from '@/components/data-table';
 import { Badge } from '@/components/ui/badge';
@@ -65,7 +66,6 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {
-  useAccessSyncStatus,
   useCreateDevice,
   useDeleteDevice,
   useCloseDevice,
@@ -73,7 +73,6 @@ import {
   useDevices,
   usePingDevice,
   useRegenerateApiKey,
-  useResyncDevice,
   useTestDeviceConnection,
   useUpdateDevice,
 } from '@/lib/access/hooks';
@@ -100,7 +99,6 @@ const TYPE_ICONS: Record<AccessDeviceTypeValue, React.ElementType> = {
 /** Cómo habla el sistema con cada equipo, en palabras. */
 const PROVIDER_LABELS: Record<LockProviderValue, string> = {
   http: 'Controlador por internet',
-  dahua: 'Terminal Dahua',
   mqtt: 'Cerradura conectada por MQTT',
   stub: 'Simulador (solo para pruebas)',
 };
@@ -108,11 +106,12 @@ const PROVIDER_LABELS: Record<LockProviderValue, string> = {
 /** Qué hace falta para cada equipo. */
 const PROVIDER_HINTS: Record<LockProviderValue, string> = {
   http: 'Un controlador que abre al recibir una orden firmada por internet (Shelly, ESP32, Home Assistant…).',
-  dahua:
-    'Terminal que guarda los accesos y sigue abriendo sin internet. Usa la dirección del terminal y su usuario y contraseña.',
   mqtt: 'Cerradura que escucha órdenes en un canal MQTT.',
   stub: 'No abre nada de verdad: sirve para probar.',
 };
+
+/** Conexión directa a un Dahua, anterior al gateway. Ya no funciona. */
+const RETIRED_PROVIDER = 'dahua';
 
 const PROVIDERS = (Object.keys(PROVIDER_LABELS) as LockProviderValue[]).filter(
   (p) => p !== 'stub' || process.env.NODE_ENV !== 'production',
@@ -224,7 +223,12 @@ export default function DevicesPage() {
     {
       accessorKey: 'hardwareId',
       header: 'Identificador',
-      cell: ({ row }) => <span className="font-mono text-xs">{row.original.hardwareId}</span>,
+      cell: ({ row }) =>
+        row.original.provider === 'gateway' ? (
+          <span className="text-xs text-muted-foreground">Por el gateway</span>
+        ) : (
+          <span className="font-mono text-xs">{row.original.hardwareId}</span>
+        ),
     },
     {
       accessorKey: 'lastSeenAt',
@@ -238,7 +242,9 @@ export default function DevicesPage() {
         row.original.isActive ? (
           <Badge variant="default">Activo</Badge>
         ) : (
-          <Badge variant="outline">Inactivo</Badge>
+          <Badge variant="outline">
+            {row.original.provider === RETIRED_PROVIDER ? 'Conexión retirada' : 'Inactivo'}
+          </Badge>
         ),
     },
     {
@@ -246,6 +252,8 @@ export default function DevicesPage() {
       header: '',
       cell: ({ row }) => {
         const device = row.original;
+        // La conexión de una puerta de gateway la lleva TrasterOS.
+        const viaGateway = device.provider === 'gateway';
         if (!canManage) return null;
         return (
           <DropdownMenu>
@@ -263,29 +271,35 @@ export default function DevicesPage() {
                 <DoorOpen className="mr-2 h-4 w-4" />
                 Abrir
               </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => handleClose(device)}
-                disabled={closeDevice.isPending}
-              >
-                <DoorClosed className="mr-2 h-4 w-4" />
-                Cerrar
-              </DropdownMenuItem>
+              {!viaGateway && (
+                <DropdownMenuItem
+                  onClick={() => handleClose(device)}
+                  disabled={closeDevice.isPending}
+                >
+                  <DoorClosed className="mr-2 h-4 w-4" />
+                  Cerrar
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={() => handlePing(device)} disabled={ping.isPending}>
                 <Signal className="mr-2 h-4 w-4" />
                 Comprobar conexión
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setRegenerateTarget(device)}>
-                <RotateCw className="mr-2 h-4 w-4" />
-                Nueva clave del dispositivo
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onClick={() => setDeleteTarget(device)}
-                className="text-red-600 focus:text-red-600"
-              >
-                <Trash2 className="mr-2 h-4 w-4" />
-                Eliminar
-              </DropdownMenuItem>
+              {!viaGateway && (
+                <>
+                  <DropdownMenuItem onClick={() => setRegenerateTarget(device)}>
+                    <RotateCw className="mr-2 h-4 w-4" />
+                    Nueva clave del dispositivo
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={() => setDeleteTarget(device)}
+                    className="text-red-600 focus:text-red-600"
+                  >
+                    <Trash2 className="mr-2 h-4 w-4" />
+                    Eliminar
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         );
@@ -336,7 +350,7 @@ export default function DevicesPage() {
         </Select>
       </div>
 
-      <SyncStatusCard facilityId={facilityId} canManage={canManage} />
+      <GatewayStatus facilityId={facilityId} canManage={canManage} />
 
       {devices.isError && !devices.data ? (
         <SectionError onRetry={() => void devices.refetch()} />
@@ -390,63 +404,6 @@ export default function DevicesPage() {
   );
 }
 
-/** Terminales que guardan los accesos: qué tienen y qué ha fallado. */
-function SyncStatusCard({
-  facilityId,
-  canManage,
-}: {
-  facilityId: string | undefined;
-  canManage: boolean;
-}) {
-  const status = useAccessSyncStatus(facilityId);
-  const resync = useResyncDevice();
-  if (!status.data?.length) return null;
-
-  async function send(id: string, name: string) {
-    try {
-      const res = await resync.mutateAsync(id);
-      toast.success(`${res.sent} accesos enviados a ${name}.`);
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.body.message : 'No se ha podido enviar.');
-    }
-  }
-
-  return (
-    <div className="space-y-2 rounded-md border p-3 text-sm">
-      <p className="font-medium">Accesos guardados en los terminales</p>
-      {status.data.map((d) => (
-        <div key={d.deviceId} className="space-y-1">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>
-              {d.deviceName} · <span className="text-muted-foreground">{d.facilityName}</span>
-            </span>
-            <span className="flex items-center gap-2">
-              <span className={d.synced < d.expected ? 'text-amber-600' : 'text-emerald-600'}>
-                {d.synced} de {d.expected}
-              </span>
-              {canManage && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={resync.isPending}
-                  onClick={() => void send(d.deviceId, d.deviceName)}
-                >
-                  Reenviar todo
-                </Button>
-              )}
-            </span>
-          </div>
-          {d.errors.map((e) => (
-            <p key={e.credentialId} className="text-xs text-destructive">
-              {e.holderName}: {e.error}
-            </p>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function FacilityFilter({
   value,
   onChange,
@@ -489,6 +446,8 @@ function DeviceDialog({
   const update = useUpdateDevice(device?.id);
   const facilities = useFacilities();
   const [isActive, setIsActive] = useState(device?.isActive ?? true);
+  const viaGateway = device?.provider === 'gateway';
+  const known = PROVIDERS.find((p) => p === device?.provider);
 
   const form = useForm<CreateDeviceInput>({
     resolver: zodResolver(CreateDeviceSchema),
@@ -499,7 +458,7 @@ function DeviceDialog({
       hardwareId: device?.hardwareId ?? '',
       metadata: {},
       ...(device?.unitId ? { unitId: device.unitId } : {}),
-      ...(device?.provider ? { provider: device.provider as LockProviderValue } : {}),
+      ...(known ? { provider: known } : {}),
       ...(device?.mqttTopic ? { mqttTopic: device.mqttTopic } : {}),
       ...(device?.controlUrl ? { controlUrl: device.controlUrl } : {}),
     },
@@ -534,14 +493,21 @@ function DeviceDialog({
     try {
       const unitId = values.type === 'unit_lock' ? values.unitId : undefined;
       if (device) {
+        const common = { type: values.type, name: values.name, isActive, unitId: unitId ?? null };
+        if (viaGateway) {
+          await update.mutateAsync(common);
+          toast.success('Puerta actualizada.');
+          onClose();
+          return;
+        }
         const input: UpdateDeviceInput = {
+          ...common,
           facilityId: values.facilityId,
-          type: values.type,
-          name: values.name,
           hardwareId: values.hardwareId,
-          isActive,
-          unitId: unitId ?? null,
-          provider: values.provider ?? null,
+          // Sin elegir otra, una conexión retirada se queda como estaba.
+          ...(values.provider || device.provider !== RETIRED_PROVIDER
+            ? { provider: values.provider ?? null }
+            : {}),
           mqttTopic: values.mqttTopic ?? '',
           controlUrl: values.controlUrl ?? null,
           ...(values.controlSecret ? { controlSecret: values.controlSecret } : {}),
@@ -578,30 +544,32 @@ function DeviceDialog({
         </DialogHeader>
         <Form {...form}>
           <form className="space-y-3" onSubmit={form.handleSubmit(onSubmit)} noValidate>
-            <FormField
-              control={form.control}
-              name="facilityId"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Local</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value ?? ''}>
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Selecciona local" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      {(facilities.data ?? []).map((f) => (
-                        <SelectItem key={f.id} value={f.id}>
-                          {f.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+            {!viaGateway && (
+              <FormField
+                control={form.control}
+                name="facilityId"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Local</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value ?? ''}>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Selecciona local" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {(facilities.data ?? []).map((f) => (
+                          <SelectItem key={f.id} value={f.id}>
+                            {f.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <FormField
                 control={form.control}
@@ -669,46 +637,54 @@ function DeviceDialog({
                 )}
               />
             )}
-            <FormField
-              control={form.control}
-              name="hardwareId"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Identificador del equipo</FormLabel>
-                  <FormControl>
-                    <Input {...field} value={field.value ?? ''} placeholder="Ej: ESP32-A1B2C3" />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="provider"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Tipo de equipo</FormLabel>
-                  <Select value={field.value ?? ''} onValueChange={field.onChange}>
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="El de por defecto de la instalación" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      {PROVIDERS.map((p) => (
-                        <SelectItem key={p} value={p}>
-                          {PROVIDER_LABELS[p]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  {provider && (
-                    <p className="text-xs text-muted-foreground">{PROVIDER_HINTS[provider]}</p>
+            {!viaGateway && (
+              <>
+                <FormField
+                  control={form.control}
+                  name="hardwareId"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Identificador del equipo</FormLabel>
+                      <FormControl>
+                        <Input
+                          {...field}
+                          value={field.value ?? ''}
+                          placeholder="Ej: ESP32-A1B2C3"
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
                   )}
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+                />
+                <FormField
+                  control={form.control}
+                  name="provider"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Tipo de equipo</FormLabel>
+                      <Select value={field.value ?? ''} onValueChange={field.onChange}>
+                        <FormControl>
+                          <SelectTrigger>
+                            <SelectValue placeholder="El de por defecto de la instalación" />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          {PROVIDERS.map((p) => (
+                            <SelectItem key={p} value={p}>
+                              {PROVIDER_LABELS[p]}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {provider && (
+                        <p className="text-xs text-muted-foreground">{PROVIDER_HINTS[provider]}</p>
+                      )}
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </>
+            )}
             {provider === 'mqtt' && (
               <FormField
                 control={form.control}
@@ -728,7 +704,7 @@ function DeviceDialog({
                 )}
               />
             )}
-            {(provider === 'http' || provider === 'dahua') && (
+            {provider === 'http' && (
               <>
                 <FormField
                   control={form.control}
@@ -740,11 +716,7 @@ function DeviceDialog({
                         <Input
                           value={field.value ?? ''}
                           onChange={(e) => field.onChange(e.target.value || undefined)}
-                          placeholder={
-                            provider === 'dahua'
-                              ? 'https://terminal.tudominio.com'
-                              : 'https://cerradura.tudominio.com/abrir'
-                          }
+                          placeholder="https://cerradura.tudominio.com/abrir"
                         />
                       </FormControl>
                       <p className="text-xs text-muted-foreground">
@@ -759,9 +731,7 @@ function DeviceDialog({
                   name="controlSecret"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>
-                        {provider === 'dahua' ? 'Usuario y contraseña' : 'Clave de firma'}
-                      </FormLabel>
+                      <FormLabel>Clave de firma</FormLabel>
                       <FormControl>
                         <Input
                           type="password"
@@ -771,9 +741,7 @@ function DeviceDialog({
                           placeholder={
                             device?.hasControlSecret
                               ? 'Déjalo vacío para conservar la actual'
-                              : provider === 'dahua'
-                                ? 'usuario:contraseña'
-                                : 'Mínimo 8 caracteres'
+                              : 'Mínimo 8 caracteres'
                           }
                         />
                       </FormControl>
@@ -797,6 +765,11 @@ function DeviceDialog({
                 <Checkbox checked={isActive} onCheckedChange={(v) => setIsActive(v === true)} />
                 Activo
               </label>
+            )}
+            {viaGateway && !isActive && (
+              <p className="text-xs text-muted-foreground">
+                El gateway quitará sus códigos: dejará de abrir con PIN y con tarjeta.
+              </p>
             )}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={onClose}>

@@ -403,6 +403,7 @@
         "remove": "Quitar",
         "removed": "Acceso quitado",
         "removeError": "No se pudo quitar.",
+        "activating": "Se está activando en la puerta: estará listo en unos minutos.",
         "validFrom": "Empieza a valer el {date}.",
         "expiresAt": "Vale hasta el {date}.",
         "loadError": "No se han podido cargar tus accesos.",

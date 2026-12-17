@@ -15,9 +15,9 @@ import { useHasPermission } from '@/lib/auth/hooks';
 import { formatDateTime } from '@/lib/format';
 
 /**
- * Acceso del inquilino anterior que sigue en un terminal (no respondía al
+ * Acceso del inquilino anterior que sigue en una puerta (no respondía al
  * quitarlo). Mientras esté, el trastero no se vuelve a alquilar: sin conexión,
- * el terminal valida solo y esa persona podría seguir abriendo.
+ * la controladora valida sola y esa persona podría seguir abriendo.
  */
 export function UnitPendingRevocations({ unitId }: { unitId: string }) {
   const canRead = useHasPermission('access:read');
@@ -33,8 +33,8 @@ export function UnitPendingRevocations({ unitId }: { unitId: string }) {
   const onRetry = async (syncId: string) => {
     try {
       const res = await retry.mutateAsync(syncId);
-      if (res.removed) toast.success('Acceso quitado del terminal');
-      else toast.error('El terminal sigue sin responder. Se volverá a intentar solo.');
+      if (res.removed) toast.success('Acceso quitado de la puerta');
+      else toast.error('La puerta sigue sin responder. Se volverá a intentar solo.');
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'No se pudo reintentar');
     }
@@ -43,11 +43,11 @@ export function UnitPendingRevocations({ unitId }: { unitId: string }) {
   const onResolve = async (syncId: string, deviceName: string, holderName: string) => {
     const res = await ask({
       title: `¿Lo has quitado a mano de «${deviceName}»?`,
-      description: `Solo si el acceso de ${holderName} ya no está en el terminal (borrado desde su propia pantalla o terminal sustituido). Quedará en el registro de actividad.`,
+      description: `Solo si el acceso de ${holderName} ya no está en la controladora (borrado desde su propia web o controladora sustituida). Quedará en el registro de actividad.`,
       confirmLabel: 'Marcar como quitado',
       input: {
         label: 'Cómo se ha quitado',
-        placeholder: 'p. ej. Borrado a mano desde la pantalla del terminal',
+        placeholder: 'p. ej. Borrado a mano en la web de la controladora',
         required: true,
       },
     });
@@ -67,9 +67,8 @@ export function UnitPendingRevocations({ unitId }: { unitId: string }) {
         No se puede volver a alquilar todavía
       </p>
       <p className="mt-1">
-        Un terminal no ha confirmado que ha quitado el acceso de quien tenía este trastero. Sin
-        conexión, el terminal valida solo y esa persona podría seguir abriendo. Se vuelve a intentar
-        solo cada 15 minutos.
+        Una puerta no ha confirmado que ha quitado el acceso de quien tenía este trastero, y esa
+        persona podría seguir abriendo. Se vuelve a intentar solo.
       </p>
       <ul className="mt-2 space-y-2">
         {items.map((p) => (

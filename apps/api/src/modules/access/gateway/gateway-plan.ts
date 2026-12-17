@@ -66,7 +66,8 @@ const RETRY_REJECTED_MS = 60 * 60_000;
 /** Quitar un código, o uno que no se sabe si entró, corre más prisa. */
 const RETRY_SOON_MS = 5 * 60_000;
 
-function refOf(c: PlanCredential): string | null {
+/** Con qué número está en la controladora. Null: no es de los que ella lee. */
+export function codeRef(c: PlanCredential): string | null {
   if (c.method === 'pin') return c.secretEncrypted ? String(c.hardwareNumber) : null;
   if (c.method === 'rfid') return c.rfidUid?.toUpperCase() ?? null;
   return null; // QR y cara: estas controladoras no los leen
@@ -83,7 +84,7 @@ export function desiredCodes(
     if (c.status !== 'active' || (c.expiresAt && c.expiresAt <= now) || isPassSpent(c, now)) {
       continue;
     }
-    const ref = refOf(c);
+    const ref = codeRef(c);
     if (!ref) continue;
     const own = doors
       .filter((d) => syncRowShouldExist(c, d))
@@ -107,6 +108,36 @@ export function desiredCodes(
     out.set(ref, { ref, credential: c, doors: own, fingerprint });
   }
   return out;
+}
+
+/** El gateway lo tiene, pero solo lo pone en la puerta a su hora o desde su día. */
+export function isScheduled(c: PlanCredential, now = new Date()): boolean {
+  return (!!c.validFrom && c.validFrom > now) || accessWindowsFrom(c.allowedHours).length > 0;
+}
+
+/**
+ * Cuántos códigos faltan por poner, cambiar o quitar. Se compara con lo que debería haber:
+ * con el gateway sin conexión aún no hay ninguna orden creada.
+ */
+export function countPending(
+  desired: Map<string, DesiredCode>,
+  last: Pick<PlanOrder, 'ref' | 'kind' | 'status' | 'fingerprint'>[],
+  now = new Date(),
+): number {
+  const byRef = new Map(last.map((o) => [o.ref, o]));
+  let pending = 0;
+  for (const code of desired.values()) {
+    const order = byRef.get(code.ref);
+    const current = order?.kind === 'put' && order.fingerprint === code.fingerprint;
+    if (!current || order.status === 'pending') pending += 1;
+    else if (order.status === 'delivered' && !isScheduled(code.credential, now)) pending += 1;
+  }
+  for (const order of last) {
+    if (desired.has(order.ref)) continue;
+    const live = order.status === 'pending' || order.status === 'delivered';
+    if (live || (order.kind === 'put' && order.status === 'applied')) pending += 1;
+  }
+  return pending;
 }
 
 const LIVE_OR_DONE = new Set(['pending', 'delivered', 'applied']);

@@ -1,13 +1,12 @@
 import { PrismaClient } from '@storageos/database';
 import request from 'supertest';
 
-import { AccessCredentialsService } from '../src/modules/access/access-credentials.service';
-import { StubSyncProvider } from '../src/modules/access/providers/stub-sync.provider';
-
 import { registerVerifiedUser } from './helpers/auth-flow';
 import { ensureDefaultSeries } from './helpers/billing-fixtures';
 import { createFacilityWithUnits } from './helpers/facility-fixtures';
+import { runGateway } from './helpers/fake-gateway';
 import { madridToday } from './helpers/madrid-date';
+import { cleanupSuperAdmins, seedSuperAdmin } from './helpers/super-admin';
 import { cleanupTestTenants, setTenantPlan } from './helpers/tenant-fixtures';
 import { createTestApp } from './helpers/test-app.factory';
 
@@ -17,9 +16,9 @@ const ADMIN_URL =
   process.env.DATABASE_ADMIN_URL ?? 'postgresql://storageos:storageos@localhost:5432/storageos';
 
 /**
- * Si el terminal no responde al quitar el acceso de quien deja un trastero, el
- * trastero no se vuelve a alquilar hasta que se quita (el terminal valida sin
- * conexión). El repaso lo reintenta; también se puede reintentar o marcar como
+ * Si la controladora no responde al quitar el acceso de quien deja un trastero, el
+ * trastero no se vuelve a alquilar hasta que se quita (ella valida sin
+ * conexión). El gateway lo reintenta; también se puede reintentar o marcar como
  * quitado a mano. La reserva online lo salta y coge otro trastero libre.
  */
 describe('Bloqueo del realquiler con la revocación pendiente (e2e)', () => {
@@ -36,6 +35,7 @@ describe('Bloqueo del realquiler con la revocación pendiente (e2e)', () => {
     await app.close();
     await adminClient.$disconnect();
     await cleanupTestTenants();
+    await cleanupSuperAdmins();
   });
 
   const eventually = async (check: () => Promise<boolean>, ms = 5000): Promise<boolean> => {
@@ -58,25 +58,31 @@ describe('Bloqueo del realquiler con la revocación pendiente (e2e)', () => {
     });
     const [unitA, unitB] = unitIds as [string, string];
 
-    // Cerradura del trastero A (Patrón B) y puerta del local.
-    const lock = await request(server).post('/access/devices').set(auth).send({
-      facilityId,
-      unitId: unitA,
-      type: 'unit_lock',
-      name: 'Cerradura A',
-      hardwareId: 'lock-a-001',
-      provider: 'stub',
-    });
-    expect(lock.status).toBe(201);
-    const lockId = lock.body.id as string;
-    const door = await request(server).post('/access/devices').set(auth).send({
-      facilityId,
-      type: 'door',
-      name: 'Puerta del local',
-      hardwareId: 'door-001',
-      provider: 'stub',
-    });
-    expect(door.status).toBe(201);
+    const sa = await seedSuperAdmin('realquiler');
+    const login = await request(server)
+      .post('/admin/auth/login')
+      .send({ email: sa.email, password: sa.password });
+    // La cerradura del trastero A y la puerta del local, cada una en su controladora.
+    const gw = await runGateway(
+      app,
+      { Authorization: `Bearer ${login.body.accessToken as string}` },
+      {
+        tenantId: owner.tenantId,
+        facilityId,
+        controllers: [
+          {
+            name: 'Pasillo',
+            doors: [{ door: 1, name: 'Cerradura A', type: 'unit_lock', unitId: unitA }],
+          },
+          { name: 'Entrada', doors: [{ door: 1, name: 'Puerta del local' }] },
+        ],
+      },
+    );
+    const lockId = gw.doorId('Cerradura A');
+    const inLock = (credentialId: string) =>
+      adminClient.accessCredentialSync
+        .count({ where: { credentialId, deviceId: lockId } })
+        .then((n) => n > 0);
 
     const newCustomer = async (firstName: string): Promise<string> => {
       const c = await request(server)
@@ -132,11 +138,18 @@ describe('Bloqueo del realquiler con la revocación pendiente (e2e)', () => {
       });
     expect(cred.status).toBe(201);
     const credId = cred.body.id as string;
-    const stub = app.get(StubSyncProvider);
-    expect(stub.stateOf(lockId, credId)).toBe('active');
+    expect(
+      await eventually(async () => {
+        const doors = await request(server).get(`/access/credentials/${credId}/doors`).set(auth);
+        return (
+          doors.body.length === 2 &&
+          doors.body.every((d: { state: string }) => d.state === 'active')
+        );
+      }),
+    ).toBe(true);
 
     // La cerradura se queda sin conexión y Ana se va: su acceso no se puede quitar de ella.
-    stub.setOffline(lockId, true);
+    await gw.setBroken('Pasillo', true);
     await request(server).post(`/contracts/${c1.body.id}/end`).set(auth).expect(200);
     expect(
       await eventually(async () => {
@@ -144,7 +157,7 @@ describe('Bloqueo del realquiler con la revocación pendiente (e2e)', () => {
         return row?.status === 'revoked';
       }),
     ).toBe(true);
-    expect(stub.stateOf(lockId, credId)).toBe('active');
+    expect(await inLock(credId)).toBe(true);
 
     expect(await settled(ana)).toBe(true);
     const pending = await request(server)
@@ -199,11 +212,22 @@ describe('Bloqueo del realquiler con la revocación pendiente (e2e)', () => {
     expect(retryOffline.status).toBe(200);
     expect(retryOffline.body.removed).toBe(false);
 
-    // Vuelve la conexión: el repaso lo quita y el A ya se puede alquilar.
-    stub.setOffline(lockId, false);
-    const sweep = await app.get(AccessCredentialsService).sweep();
-    expect(sweep.retried).toBeGreaterThanOrEqual(1);
-    expect(stub.stateOf(lockId, credId)).toBeUndefined();
+    // Vuelve la conexión: se quita en el momento y el A ya se puede alquilar.
+    await gw.setBroken('Pasillo', false);
+    const retry = await request(server)
+      .post(`/access/pending-revocations/${syncId}/retry`)
+      .set(auth);
+    expect(retry.status).toBe(200);
+    expect(retry.body.removed).toBe(true);
+    expect(await inLock(credId)).toBe(false);
+    // El otro PIN de Ana (el de la firma) lo quita el gateway en su siguiente intento.
+    await Promise.all(
+      items
+        .filter((p) => p.syncId !== syncId)
+        .map((p) =>
+          request(server).post(`/access/pending-revocations/${p.syncId}/retry`).set(auth),
+        ),
+    );
     const free = await request(server).get(`/access/pending-revocations?unitId=${unitA}`).set(auth);
     expect(free.body).toHaveLength(0);
     const ok = await contractFor(luis, unitA);
@@ -221,7 +245,8 @@ describe('Bloqueo del realquiler con la revocación pendiente (e2e)', () => {
         allowedUnitIds: [unitA],
       });
     expect(luisCred.status).toBe(201);
-    stub.setOffline(lockId, true);
+    expect(await eventually(() => inLock(luisCred.body.id as string))).toBe(true);
+    await gw.setBroken('Pasillo', true);
     await request(server).post(`/contracts/${ok.body.id}/end`).set(auth).expect(200);
     const again = await eventually(async () => {
       const r = await request(server).get(`/access/pending-revocations?unitId=${unitA}`).set(auth);
@@ -264,5 +289,6 @@ describe('Bloqueo del realquiler con la revocación pendiente (e2e)', () => {
     // Y el A se puede volver a alquilar.
     const third = await contractFor(await newCustomer('Marta'), unitA);
     expect(third.status).toBe(201);
+    await gw.stop();
   });
 });

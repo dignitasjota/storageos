@@ -1327,8 +1327,9 @@ Modulo `apps/api/src/modules/access/`.
 | POST   | `/access/devices/:id/ping`                        | SI               | owner, manager | Comprueba la conexión sin abrir: `{supported, online}`                                                                           |
 | POST   | `/access/heartbeat`                               | Clave del equipo | —              | Latido de un equipo que no se puede consultar desde fuera. `{deviceId}` + `X-Device-Key` → 204                                   |
 | POST   | `/access/devices/test-connection`                 | SI               | owner, manager | Prueba un equipo sin guardarlo ni abrir. `{provider, controlUrl, controlSecret?}`                                                |
-| POST   | `/access/devices/:id/resync`                      | SI               | owner, manager | Reenvía al terminal las credenciales que le tocan. `{sent}`                                                                      |
-| GET    | `/access/sync-status`                             | SI               | cualquiera     | Por terminal: `expected`, `synced`, `failed` y `errors`                                                                          |
+| GET    | `/access/gateways?facilityId=`                    | SI               | cualquiera     | Gateway de cada local (`state` not_installed/online/offline) y, por controladora, códigos en camino y con problemas              |
+| POST   | `/access/gateways/:id/retry`                      | SI               | owner, manager | Vuelve a mandar ya lo rechazado. `{retried}`                                                                                     |
+| GET    | `/access/credentials/:id/doors`                   | SI               | cualquiera     | En qué puertas de gateway está el código: active, waiting, scheduled, failed, removing o unsupported                             |
 | GET    | `/access/pending-revocations?unitId=&facilityId=` | SI               | cualquiera     | Accesos que un terminal no ha confirmado quitar y bloquean el realquiler (`PendingAccessRevocationDto[]`). Sin `@RequireFeature` |
 | POST   | `/access/pending-revocations/:syncId/retry`       | SI               | owner, manager | Reintenta quitarlo ya → `{removed}`. 404 `revocation_not_found`, 400 `revocation_not_pending`                                    |
 | POST   | `/access/pending-revocations/:syncId/resolve`     | SI               | owner, manager | Quitado a mano `{reason}` → 204; auditado `access.revocation_marked_removed`                                                     |
@@ -4451,14 +4452,15 @@ Cualquier otro fallo es 401 `gateway_unauthorized`, sin más detalle. El negocio
 
 Lo ve soporte; lo cambia el superadmin. Todo bajo `/admin/tenants/:tenantId/gateways` y con rastro en el registro.
 
-| Método              | Ruta                                   | Descripción                                                                                                          |
-| ------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| GET                 | `/`                                    | Gateways del negocio con controladoras, puertas y órdenes pendientes o rechazadas                                    |
-| POST                | `/`                                    | `{facilityId, name, connectionMode}` → con el código de alta, que solo se enseña esa vez. 409 `facility_has_gateway` |
-| PATCH               | `/:id`                                 | Nombre y forma de conexión                                                                                           |
-| POST                | `/:id/enrol-code`                      | Código nuevo, para cambiar el equipo. El anterior sigue hasta que el nuevo lo use                                    |
-| POST                | `/:id/disconnect`                      | Equipo perdido o robado: deja de entrar en el acto                                                                   |
-| POST, PATCH, DELETE | `/:id/controllers[/:controllerId]`     | Controladoras. No se borra con códigos dentro (409 `controller_has_codes`; `?force=1` si ya no existe)               |
-| POST                | `/:id/controllers/:controllerId/doors` | `{door, name, type, unitId?}`. 409 `door_already_added`                                                              |
+| Método              | Ruta                                             | Descripción                                                                                                          |
+| ------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| GET                 | `/`                                              | Gateways del negocio con controladoras, puertas y órdenes pendientes o rechazadas                                    |
+| POST                | `/`                                              | `{facilityId, name, connectionMode}` → con el código de alta, que solo se enseña esa vez. 409 `facility_has_gateway` |
+| PATCH               | `/:id`                                           | Nombre y forma de conexión                                                                                           |
+| POST                | `/:id/enrol-code`                                | Código nuevo, para cambiar el equipo. El anterior sigue hasta que el nuevo lo use                                    |
+| POST                | `/:id/disconnect`                                | Equipo perdido o robado: deja de entrar en el acto                                                                   |
+| POST, PATCH, DELETE | `/:id/controllers[/:controllerId]`               | Controladoras. No se borra con códigos dentro (409 `controller_has_codes`; `?force=1` si ya no existe)               |
+| POST                | `/:id/controllers/:controllerId/doors`           | `{door, name, type, unitId?}`. 409 `door_already_added`                                                              |
+| PATCH, DELETE       | `/:id/controllers/:controllerId/doors/:deviceId` | `{name?, isActive?}`; borrar, solo sin códigos dentro (409 `door_has_codes`: antes se desactiva)                     |
 
 `POST /access/devices/:id/open` en una puerta con gateway espera hasta 10 s a que la controladora conteste; si no, `dispatched: false` con el motivo, y la orden caduca para que la puerta no se abra más tarde. `PATCH /access/devices/:id` no deja cambiar su conexión (400 `device_managed_by_gateway`).

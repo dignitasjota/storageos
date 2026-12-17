@@ -15,12 +15,14 @@ import {
   type GatewayConnectionMode,
   type GatewayEnrolCodeDto,
   type GatewayHealth,
+  type UpdateControllerDoorInput,
   type UpdateControllerInput,
   type UpdateGatewayInput,
 } from '@storageos/shared';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { generateEnrolCode, hashEnrolCode } from '../access/gateway/gateway-code';
+import { GatewayCodesService } from '../access/gateway/gateway-codes.service';
 import { GatewaySignalService } from '../access/gateway/gateway-signal.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -51,6 +53,7 @@ export class AdminGatewaysService {
     private readonly admin: PrismaAdminService,
     private readonly crypto: CryptoService,
     private readonly signal: GatewaySignalService,
+    private readonly codes: GatewayCodesService,
   ) {}
 
   async list(tenantId: string): Promise<AdminGatewayDto[]> {
@@ -59,7 +62,7 @@ export class AdminGatewaysService {
       include: INCLUDE,
       orderBy: { createdAt: 'asc' },
     });
-    const counts = await this.orderCounts(rows.flatMap((g) => g.controllers.map((c) => c.id)));
+    const counts = await this.codes.counts(tenantId);
     return rows.map((g) => this.toDto(g, counts));
   }
 
@@ -248,7 +251,63 @@ export class AdminGatewaysService {
     return this.changed(tenantId, gatewayId);
   }
 
+  async updateDoor(
+    tenantId: string,
+    gatewayId: string,
+    controllerId: string,
+    deviceId: string,
+    input: UpdateControllerDoorInput,
+  ): Promise<AdminGatewayDto> {
+    await this.doorOrThrow(tenantId, gatewayId, controllerId, deviceId);
+    await this.admin.accessDevice.update({
+      where: { id: deviceId },
+      data: {
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+      },
+    });
+    return this.changed(tenantId, gatewayId);
+  }
+
+  /** Como la controladora: primero se desactiva y el gateway retira sus códigos. */
+  async removeDoor(
+    tenantId: string,
+    gatewayId: string,
+    controllerId: string,
+    deviceId: string,
+  ): Promise<AdminGatewayDto> {
+    await this.doorOrThrow(tenantId, gatewayId, controllerId, deviceId);
+    const codes = await this.admin.accessCredentialSync.count({
+      where: { tenantId, deviceId, hardwareRef: { not: '' } },
+    });
+    if (codes > 0) {
+      throw new ConflictException({
+        code: 'door_has_codes',
+        message:
+          'La puerta aún tiene códigos guardados. Desactívala antes y espera a que el gateway los quite',
+        details: { codes },
+      });
+    }
+    await this.admin.accessDevice.delete({ where: { id: deviceId } });
+    return this.changed(tenantId, gatewayId);
+  }
+
   // ---------------------------------------------------------------------------
+
+  private async doorOrThrow(
+    tenantId: string,
+    gatewayId: string,
+    controllerId: string,
+    deviceId: string,
+  ): Promise<void> {
+    const row = await this.admin.accessDevice.findFirst({
+      where: { id: deviceId, tenantId, controllerId, controller: { gatewayId } },
+      select: { id: true },
+    });
+    if (!row) {
+      throw new NotFoundException({ code: 'door_not_found', message: 'Puerta no encontrada' });
+    }
+  }
 
   private newCode() {
     const code = generateEnrolCode();
@@ -311,25 +370,7 @@ export class AdminGatewaysService {
       where: { id, tenantId },
       include: INCLUDE,
     });
-    return this.toDto(row, await this.orderCounts(row.controllers.map((c) => c.id)));
-  }
-
-  private async orderCounts(controllerIds: string[]) {
-    const rows = controllerIds.length
-      ? await this.admin.$queryRaw<{ controllerId: string; pending: number; failed: number }[]>`
-          SELECT controller_id AS "controllerId",
-                 COUNT(*) FILTER (WHERE status IN ('pending', 'delivered'))::int AS pending,
-                 COUNT(*) FILTER (WHERE status IN ('failed', 'unconfirmed'))::int AS failed
-          FROM (
-            SELECT DISTINCT ON (controller_id, ref) controller_id, status
-            FROM access_orders
-            WHERE controller_id = ANY(${controllerIds}::uuid[]) AND kind <> 'open'
-              AND status <> 'superseded'
-            ORDER BY controller_id, ref, created_at DESC, id DESC
-          ) last
-          GROUP BY controller_id`
-      : [];
-    return new Map(rows.map((r) => [r.controllerId, r]));
+    return this.toDto(row, await this.codes.counts(tenantId));
   }
 
   private toDto(

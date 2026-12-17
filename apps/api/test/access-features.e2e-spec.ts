@@ -149,25 +149,8 @@ describe('Mejoras de accesos', () => {
     expect(alerts).toHaveLength(1);
   });
 
-  it('un terminal enseña lo que tiene y se le puede reenviar', async () => {
-    const owner = await registerVerifiedUser(app, 'accfsync');
-    const c = await customerWithUnit(owner.accessToken);
-    await http()
-      .post('/access/credentials')
-      .set(auth(owner.accessToken))
-      .send({ customerId: c.id, method: 'pin' })
-      .expect(201);
-    const dev = await device(owner.accessToken, c.facilityId);
-    const again = await http()
-      .post(`/access/devices/${dev.id}/resync`)
-      .set(auth(owner.accessToken));
-    expect(again.status).toBe(200);
-    expect(again.body.sent).toBeGreaterThanOrEqual(1);
-    const status = await http().get('/access/sync-status').set(auth(owner.accessToken));
-    const row = status.body.find((d: { deviceId: string }) => d.deviceId === dev.id);
-    expect(row.failed).toBe(0);
-    expect(row.synced).toBe(row.expected);
-
+  it('probar un equipo antes de guardarlo no llega a la red interna', async () => {
+    const owner = await registerVerifiedUser(app, 'accftest');
     const test = await http()
       .post('/access/devices/test-connection')
       .set(auth(owner.accessToken))

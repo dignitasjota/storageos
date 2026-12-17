@@ -23,7 +23,8 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
 
-import { DahuaSyncService } from './dahua-sync.service';
+import { GatewayCodesService } from './gateway/gateway-codes.service';
+import { GatewaySignalService } from './gateway/gateway-signal.service';
 
 import type { RequestMeta } from '../auth/auth.service';
 import type {
@@ -197,7 +198,8 @@ export class AccessCredentialsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly crypto: CryptoService,
-    private readonly sync: DahuaSyncService,
+    private readonly gateways: GatewaySignalService,
+    private readonly codes: GatewayCodesService,
     private readonly files: FilesService,
     private readonly admin: PrismaAdminService,
   ) {}
@@ -619,7 +621,7 @@ export class AccessCredentialsService {
     );
     await this.writeAudit('access.credential_created', args, created.id);
     // Patrón B: propaga la credencial a los terminales autónomos del scope (best-effort).
-    await this.sync.syncCredential(args.tenantId, created.id);
+    this.gateways.wake(args.tenantId);
     return { ...this.toDto(created), revealedSecret };
   }
 
@@ -673,7 +675,7 @@ export class AccessCredentialsService {
       args.tenantId,
     );
     await this.writeAudit('access.credential_created', args, created.id);
-    await this.sync.syncCredential(args.tenantId, created.id);
+    this.gateways.wake(args.tenantId);
     return this.toDto(created);
   }
 
@@ -732,7 +734,7 @@ export class AccessCredentialsService {
       args.tenantId,
     );
     await this.writeAudit('access.credential_updated', args, args.id);
-    await this.sync.syncCredential(args.tenantId, args.id);
+    this.gateways.wake(args.tenantId);
     return this.toDto(updated);
   }
 
@@ -792,7 +794,7 @@ export class AccessCredentialsService {
       args.tenantId,
     );
     await this.writeAudit('access.credential_rotated', args, args.id);
-    await this.sync.syncCredential(args.tenantId, args.id);
+    this.gateways.wake(args.tenantId);
     return { ...this.toDto(updated), revealedSecret };
   }
 
@@ -861,7 +863,7 @@ export class AccessCredentialsService {
     }
     for (const r of rows) {
       await this.writeAudit('access.credential_suspended', args, r.id);
-      await this.sync.applyState(args.tenantId, r.id, 'suspended');
+      this.gateways.wake(args.tenantId);
     }
     return rows.map((r) => this.toDto(r));
   }
@@ -939,7 +941,7 @@ export class AccessCredentialsService {
     }
     for (const r of rows) {
       await this.writeAudit('access.credential_resumed', args, r.id);
-      await this.sync.applyState(args.tenantId, r.id, 'active');
+      this.gateways.wake(args.tenantId);
     }
     // Reactivado a mano: si no queda nada cortado por impago, el corte deja de
     // contar aunque la deuda siga (si no, se le seguiría dando por cortado).
@@ -1001,7 +1003,7 @@ export class AccessCredentialsService {
       args.tenantId,
     );
     await this.writeAudit('access.credential_revoked', args, args.id);
-    await this.sync.applyState(args.tenantId, args.id, 'revoked');
+    this.gateways.wake(args.tenantId);
     // La foto de una cara ya no hace falta: es un dato biométrico.
     if (existing.facePhotoKey) {
       await this.files.deleteObjects('uploads', [existing.facePhotoKey]).catch(() => undefined);
@@ -1285,7 +1287,7 @@ export class AccessCredentialsService {
       args.tenantId,
     );
     await this.writeAudit('access.credential_created', args, created.id);
-    await this.sync.syncCredential(args.tenantId, created.id);
+    this.gateways.wake(args.tenantId);
     return { ...this.toDto(created), revealedSecret: pin };
   }
 
@@ -1390,33 +1392,29 @@ export class AccessCredentialsService {
       args.tenantId,
     );
     await this.writeAudit('access.credential_created', args, created.id);
-    await this.sync.syncCredential(args.tenantId, created.id);
+    this.gateways.wake(args.tenantId);
     return { ...this.toDto(created), revealedSecret };
   }
 
   /**
-   * Repaso periódico: marca lo caducado o gastado (y lo saca de los terminales)
+   * Repaso periódico: marca lo caducado o gastado (el gateway lo saca de las puertas)
    * y revoca lo que le quede a quien ya no tiene ningún contrato.
    */
-  async sweep(now = new Date()): Promise<{ expired: number; revoked: number; retried: number }> {
+  async sweep(now = new Date()): Promise<{ expired: number; revoked: number }> {
     const due = await this.admin.accessCredential.findMany({
       where: {
-        OR: [
-          { status: 'active' as AccessCredentialStatus, expiresAt: { lte: now } },
-          { status: 'expired' as AccessCredentialStatus, syncEntries: { some: {} } },
-        ],
+        status: 'active' as AccessCredentialStatus,
+        expiresAt: { lte: now },
       },
-      select: { id: true, tenantId: true, status: true },
+      select: { id: true, tenantId: true },
       take: 2000,
     });
     for (const c of due) {
-      if (c.status === 'active') {
-        await this.admin.accessCredential.updateMany({
-          where: { id: c.id, status: 'active' as AccessCredentialStatus },
-          data: { status: 'expired' as AccessCredentialStatus },
-        });
-      }
-      await this.sync.applyState(c.tenantId, c.id, 'revoked');
+      await this.admin.accessCredential.updateMany({
+        where: { id: c.id, status: 'active' as AccessCredentialStatus },
+        data: { status: 'expired' as AccessCredentialStatus },
+      });
+      this.gateways.wake(c.tenantId);
     }
 
     // Pases de usos limitados cuya última visita ya acabó.
@@ -1434,7 +1432,7 @@ export class AccessCredentialsService {
         where: { id: pass.id, status: 'active' as AccessCredentialStatus },
         data: { status: 'expired' as AccessCredentialStatus },
       });
-      await this.sync.applyState(pass.tenantId, pass.id, 'revoked');
+      this.gateways.wake(pass.tenantId);
     }
 
     // Quien tuvo contrato y ya no tiene ninguno. Sin contrato nunca (equipo,
@@ -1457,10 +1455,7 @@ export class AccessCredentialsService {
     let revoked = 0;
     for (const c of gone) revoked += await this.revokeAllForCustomer(c.tenantId, c.id);
     revoked += await this.revokeOrphanCessionCredentials(now);
-    // Lo que no se pudo quitar de un terminal (sin conexión) se reintenta aquí:
-    // hasta que se quita, el trastero no se vuelve a alquilar.
-    const retried = await this.sync.retryPendingRemovals();
-    return { expired: due.length, revoked, retried };
+    return { expired: due.length, revoked };
   }
 
   /**
@@ -1503,7 +1498,7 @@ export class AccessCredentialsService {
         data: { status: 'revoked' as AccessCredentialStatus, revokedAt: now },
       });
       if (claimed.count === 0) continue;
-      await this.sync.applyState(r.tenantId, r.id, 'revoked');
+      this.gateways.wake(r.tenantId);
       revoked += 1;
     }
     return revoked;
@@ -1563,7 +1558,16 @@ export class AccessCredentialsService {
       const debt = live.some((r) => r.suspendReason?.startsWith('dunning:'))
         ? await this.cutInvoices(tx, customerId, live)
         : [];
-      return live.map((r) => this.portalDto(tenantId, r, debt));
+      const doors = await this.codes.doorsOf(tx, live);
+      return live.map((r) => {
+        const own = doors.get(r.id) ?? [];
+        return {
+          ...this.portalDto(tenantId, r, debt),
+          activating:
+            own.some((d) => d.state === 'waiting' || d.state === 'failed') &&
+            !own.some((d) => d.state === 'active' || d.state === 'scheduled'),
+        };
+      });
     }, tenantId);
   }
 
@@ -1742,7 +1746,7 @@ export class AccessCredentialsService {
       (tx) => tx.accessCredential.update({ where: { id: credentialId }, data }),
       tenantId,
     );
-    await this.sync.syncCredential(tenantId, credentialId);
+    this.gateways.wake(tenantId);
     await this.writeAudit(
       'access.credential_regenerated_by_customer',
       { tenantId, userId: null, meta: {} },
@@ -2335,7 +2339,7 @@ export class AccessCredentialsService {
       (tx) => tx.accessCredential.update({ where: { id: c.id }, data: next }),
       tenantId,
     );
-    await this.sync.syncCredential(tenantId, c.id).catch(() => undefined);
+    this.gateways.wake(tenantId);
     return true;
   }
 

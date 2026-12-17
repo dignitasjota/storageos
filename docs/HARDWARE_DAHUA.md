@@ -1,5 +1,11 @@
 # Integración con hardware Dahua (control de accesos + cámaras/NVR + alarma) — diseño técnico
 
+> **⚠️ Desde el 2026-12-17 los accesos Dahua van por el TrasterOS Gateway** (repositorio privado
+> `trasteros-gateway`; parte de la nube en `docs/DEPLOYMENT.md` §295 y §296). La conexión
+> directa desde la nube (`DahuaLockProvider`, `DahuaSyncProvider`, `DahuaSyncService`) y el
+> agente `apps/bridge` ya no existen. Lo que sigue se conserva por lo aprendido del equipo y
+> por las cámaras.
+
 > **Estado (2026-07-17): software implementado y en verde + API oficial CONSEGUIDA y
 > aplicada al adapter.** El andamiaje está construido y testeado **con stubs/servidores
 > simulados** (sin hardware) y los antiguos marcadores `VERIFY` del adapter se han

@@ -5418,7 +5418,7 @@ model AccessDevice {
   apiKeyHash             String?          @map("api_key_hash")
   apiKeyPreview          String?          @map("api_key_preview")
   mqttTopic              String?          @map("mqtt_topic")
-  /// Provider de cerradura de ESTE device: 'stub'|'mqtt'|'http'|'dahua'.
+  /// Provider de cerradura de ESTE device: 'stub'|'mqtt'|'http'|'gateway' ('dahua' = retirado).
   /// Null = usar el default global de la env `LOCK_PROVIDER` (retrocompat).
   provider               String?          @map("provider")
   /// Provider HTTP (LOCK_PROVIDER=http): URL del controlador a la que el

@@ -8,7 +8,7 @@ import {
 import { AuditService } from '../auth/audit.service';
 import { PrismaService } from '../database/prisma.service';
 
-import { DahuaSyncService } from './dahua-sync.service';
+import { GatewayCodesService } from './gateway/gateway-codes.service';
 
 import type { RequestMeta } from '../auth/auth.service';
 import type { PendingAccessRevocationDto } from '@storageos/shared';
@@ -22,7 +22,7 @@ import type { PendingAccessRevocationDto } from '@storageos/shared';
 export class AccessRevocationsService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly sync: DahuaSyncService,
+    private readonly codes: GatewayCodesService,
     private readonly audit: AuditService,
   ) {}
 
@@ -78,15 +78,14 @@ export class AccessRevocationsService {
     return row;
   }
 
-  /** Vuelve a intentar quitarlo ya, sin esperar al repaso de cada 15 minutos. */
+  /** Vuelve a intentar quitarlo ya, sin esperar al siguiente intento del gateway. */
   async retry(
     tenantId: string,
     syncId: string,
     facilityScope: string[] | null,
   ): Promise<{ removed: boolean }> {
-    const row = await this.pendingRow(tenantId, syncId, facilityScope);
-    await this.sync.retryCredentialRemoval(tenantId, row.credentialId, row.credential.status);
-    return { removed: !(await this.sync.syncRowExists(tenantId, syncId)) };
+    await this.pendingRow(tenantId, syncId, facilityScope);
+    return { removed: await this.codes.retryRemoval(tenantId, syncId) };
   }
 
   /**

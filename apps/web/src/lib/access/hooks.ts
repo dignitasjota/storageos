@@ -10,6 +10,8 @@ import { apiFetch } from '../auth/api';
 import { useHeaderFacilityId } from '../facilities/store';
 
 import type {
+  AccessCodeDoorDto,
+  AccessGatewayDto,
   NightPassListDto,
   AccessCredentialDto,
   AccessCredentialStatusValue,
@@ -19,7 +21,6 @@ import type {
   AccessDeviceWithKeyDto,
   AccessLogCameraDto,
   AccessLogDto,
-  AccessSyncDeviceDto,
   PendingAccessRevocationDto,
   CreateTemporaryAccessInput,
   CustomerAccessSummaryDto,
@@ -221,15 +222,38 @@ export function useCreateTemporaryAccess() {
   });
 }
 
-export function useAccessSyncStatus(facilityId: string | undefined) {
+/** El gateway de cada local. Se refresca solo: los códigos tardan unos segundos. */
+export function useAccessGateways(facilityId: string | undefined) {
   const flat = { facilityId };
   return useQuery({
-    queryKey: ['access', 'devices', 'sync', flat] as const,
-    queryFn: () => apiFetch<AccessSyncDeviceDto[]>(`/access/sync-status${toQuery(flat)}`),
+    queryKey: ['access', 'devices', 'gateways', flat] as const,
+    queryFn: () => apiFetch<AccessGatewayDto[]>(`/access/gateways${toQuery(flat)}`),
+    refetchInterval: 15_000,
   });
 }
 
-/** Accesos que no se pudieron quitar de un terminal y bloquean el realquiler. */
+export function useRetryGateway() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<{ retried: number }>(`/access/gateways/${id}/retry`, { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['access', 'devices'] }),
+  });
+}
+
+/** En qué puertas está ya un acceso. Mientras alguna espera, se vuelve a mirar. */
+export function useCredentialDoors(id: string) {
+  return useQuery({
+    queryKey: ['access', 'credentials', 'doors', id] as const,
+    queryFn: () => apiFetch<AccessCodeDoorDto[]>(`/access/credentials/${id}/doors`),
+    refetchInterval: (query) =>
+      query.state.data?.some((d) => d.state === 'waiting' || d.state === 'removing')
+        ? 5_000
+        : false,
+  });
+}
+
+/** Accesos que no se pudieron quitar de una puerta y bloquean el realquiler. */
 export function usePendingRevocations(unitId: string | undefined, enabled = true) {
   const flat = { unitId };
   return useQuery({
@@ -260,15 +284,6 @@ export function useResolveRevocation() {
         json: { reason: args.reason },
       }),
     onSettled: () => qc.invalidateQueries({ queryKey: ['access', 'pending-revocations'] }),
-  });
-}
-
-export function useResyncDevice() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<{ sent: number }>(`/access/devices/${id}/resync`, { method: 'POST' }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['access', 'devices'] }),
   });
 }
 
