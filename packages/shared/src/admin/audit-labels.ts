@@ -84,6 +84,16 @@ export const SUPER_ADMIN_AUDIT_GROUPS: Record<string, Record<string, AuditAction
       tone: 'destructive',
     },
   },
+  'Gateways de accesos': {
+    'admin.gateway.created': { label: 'Gateway creado' },
+    'admin.gateway.updated': { label: 'Gateway modificado' },
+    'admin.gateway.code_renewed': { label: 'Código de gateway nuevo' },
+    'admin.gateway.disconnected': { label: 'Gateway desconectado', tone: 'destructive' },
+    'admin.gateway.controller_added': { label: 'Controladora añadida' },
+    'admin.gateway.controller_updated': { label: 'Controladora modificada' },
+    'admin.gateway.controller_removed': { label: 'Controladora borrada', tone: 'destructive' },
+    'admin.gateway.door_added': { label: 'Puerta añadida a una controladora' },
+  },
   Tenants: {
     'admin.tenant.suspended': { label: 'Tenant suspendido', tone: 'destructive' },
     'admin.tenant.reactivated': { label: 'Tenant reactivado' },

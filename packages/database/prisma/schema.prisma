@@ -747,6 +747,9 @@ model Tenant {
   reportSchedules         ReportSchedule[]
   accessCredentials       AccessCredential[]
   accessDevices           AccessDevice[]
+  gateways Gateway[]
+  accessControllers AccessController[]
+  accessOrders AccessOrder[]
   accessLogs              AccessLog[]
   supportTickets          SupportTicket[]
   impersonationLogs       ImpersonationLog[]
@@ -1666,6 +1669,7 @@ model Facility {
   documents            FacilityDocument[]
   productSales         ProductSale[]        @relation("ProductSaleFacility")
   accessDevices        AccessDevice[]       @relation("DeviceFacility")
+  gateway Gateway?
   cameraDevices        CameraDevice[]
   userFacilities       UserFacility[]
   cashClosures         CashClosure[]
@@ -5377,6 +5381,8 @@ model AccessCredential {
   suspendedAt        DateTime?              @map("suspended_at") @db.Timestamptz(6)
   revokedAt          DateTime?              @map("revoked_at") @db.Timestamptz(6)
   lastUsedAt         DateTime?              @map("last_used_at") @db.Timestamptz(6)
+  /// Número con el que la controladora identifica el código.
+  hardwareNumber     Int                    @unique @default(autoincrement()) @map("hardware_number")
   contractId         String?                @map("contract_id") @db.Uuid
   metadata           Json                   @default("{}")
   createdAt          DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -5386,6 +5392,7 @@ model AccessCredential {
   customer    Customer?              @relation("CredentialCustomer", fields: [customerId], references: [id], onDelete: Cascade)
   contract    Contract?              @relation("CredentialContract", fields: [contractId], references: [id], onDelete: SetNull)
   logs        AccessLog[]
+  orders      AccessOrder[]
   syncEntries AccessCredentialSync[]
 
   delinquencyPickups DelinquencyPickupRequest[]
@@ -5426,6 +5433,9 @@ model AccessDevice {
   lastHeartbeatAt        DateTime?        @map("last_heartbeat_at") @db.Timestamptz(6)
   offlineNotifiedAt      DateTime?        @map("offline_notified_at") @db.Timestamptz(6)
   isActive               Boolean          @default(true) @map("is_active")
+  /// Puerta de una controladora que lleva un gateway (provider = 'gateway').
+  controllerId           String?          @map("controller_id") @db.Uuid
+  controllerDoor         Int?             @map("controller_door")
   metadata               Json             @default("{}")
   createdAt              DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt              DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -5433,14 +5443,103 @@ model AccessDevice {
   tenant      Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   facility    Facility               @relation("DeviceFacility", fields: [facilityId], references: [id], onDelete: Cascade)
   unit        Unit?                  @relation("DeviceUnit", fields: [unitId], references: [id], onDelete: SetNull)
+  controller  AccessController?      @relation(fields: [controllerId], references: [id], onDelete: SetNull)
   logs        AccessLog[]
   syncEntries AccessCredentialSync[]
 
   @@unique([tenantId, hardwareId])
+  @@unique([controllerId, controllerDoor])
   @@index([tenantId])
   @@index([tenantId, facilityId])
   @@index([tenantId, isOnline])
   @@map("access_devices")
+}
+
+/// TrasterOS Gateway: el equipo de un centro que habla con sus controladoras.
+model Gateway {
+  id                 String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId           String    @map("tenant_id") @db.Uuid
+  facilityId         String    @unique @map("facility_id") @db.Uuid
+  name               String
+  connectionMode     String    @default("raspberry") @map("connection_mode")
+  /// Clave pública Ed25519. Null = sin equipo dado de alta.
+  publicKey          String?   @map("public_key")
+  enrolledAt         DateTime? @map("enrolled_at") @db.Timestamptz(6)
+  enrolCodeHash      String?   @unique @map("enrol_code_hash")
+  enrolCodeExpiresAt DateTime? @map("enrol_code_expires_at") @db.Timestamptz(6)
+  enrolCodeUsedAt    DateTime? @map("enrol_code_used_at") @db.Timestamptz(6)
+  version            String?
+  health             Json      @default("{}")
+  lastSeenAt         DateTime? @map("last_seen_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  facility    Facility           @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  controllers AccessController[]
+
+  @@index([tenantId])
+  @@map("gateways")
+}
+
+/// Controladora de puertas que lleva un gateway. Sus puertas son `access_devices`.
+model AccessController {
+  id                String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId          String    @map("tenant_id") @db.Uuid
+  gatewayId         String    @map("gateway_id") @db.Uuid
+  vendor            String
+  name              String
+  address           String
+  username          String
+  passwordEncrypted String    @map("password_encrypted")
+  model             String?
+  serial            String?
+  firmware          String?
+  doorCount         Int?      @map("door_count")
+  isOnline          Boolean   @default(false) @map("is_online")
+  lastSeenAt        DateTime? @map("last_seen_at") @db.Timestamptz(6)
+  lastError         String?   @map("last_error")
+  eventCursor       String    @default("") @map("event_cursor")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  gateway Gateway        @relation(fields: [gatewayId], references: [id], onDelete: Cascade)
+  doors   AccessDevice[]
+  orders  AccessOrder[]
+
+  @@index([tenantId])
+  @@index([gatewayId])
+  @@map("access_controllers")
+}
+
+/// Lo que la nube le pide a una controladora, con su estado. Un índice parcial en SQL
+/// (`access_orders_one_live_per_code`) deja una sola orden viva por código.
+model AccessOrder {
+  id           String    @id @default(dbgenerated("uuid_generate_v7()")) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  controllerId String    @map("controller_id") @db.Uuid
+  kind         String
+  status       String    @default("pending")
+  ref          String?
+  credentialId String?   @map("credential_id") @db.Uuid
+  fingerprint  String?
+  doors        Int[]     @default([])
+  error        String?
+  expiresAt    DateTime? @map("expires_at") @db.Timestamptz(6)
+  sentAt       DateTime? @map("sent_at") @db.Timestamptz(6)
+  deliveredAt  DateTime? @map("delivered_at") @db.Timestamptz(6)
+  finishedAt   DateTime? @map("finished_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  controller AccessController  @relation(fields: [controllerId], references: [id], onDelete: Cascade)
+  credential AccessCredential? @relation(fields: [credentialId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([controllerId, ref, createdAt(sort: Desc)])
+  @@index([credentialId])
+  @@map("access_orders")
 }
 
 /// Patrón B: qué credencial está sincronizada en qué terminal + el ref del
@@ -5477,6 +5576,8 @@ model AccessLog {
   attemptedValue String?      @map("attempted_value")
   reason         String?
   ipAddress      String?      @map("ip_address")
+  /// Registro de la controladora del que sale: no se apunta dos veces.
+  hardwareEventRef String?    @unique @map("hardware_event_ref")
   metadata       Json         @default("{}")
   occurredAt     DateTime     @default(now()) @map("occurred_at") @db.Timestamptz(6)
 

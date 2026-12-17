@@ -4425,3 +4425,40 @@ Rutas de `/admin` con `AdminGuard`; las de lectura admiten soporte y las que cam
 - `GET /portal/me/units/:unitId/plan` → `{plan}` (solo trasteros que puede pedir).
 - `GET /portal/me/data`: copia de sus datos (3/hora), sin notas internas.
 - `PATCH /portal/me/profile {billingEmail}` (solo empresas). `GET /portal/me/account` añade `bookingUrl`; `…/facilities`, `houseRules`, `timezone` y `myUnits`.
+
+## Gateway de accesos (2026-12-17)
+
+### Rutas del programa del gateway
+
+Sin usuarios. Cada petición va firmada con la clave Ed25519 del equipo:
+
+- `X-Gateway-Id`: el que devolvió el alta (no se manda en `enrol`).
+- `X-Gateway-Time`: segundos desde 1970. Con más de un minuto de diferencia, 401 `gateway_clock_skew` con `details.serverTime` para que corrija.
+- `X-Gateway-Signature`: firma en base64 de estas cinco líneas unidas por `\n`: `TRASTEROS-GW1`, método, ruta con parámetros (`/v1/gateway/...`), hora y SHA-256 en hexadecimal del cuerpo (vacío en los GET).
+
+Cualquier otro fallo es 401 `gateway_unauthorized`, sin más detalle. El negocio y el centro salen siempre de la firma, nunca de lo que envía.
+
+| Método | Ruta                                          | Descripción                                                                                                                                  |
+| ------ | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/v1/gateway/enrol`                           | `{code, publicKey, version}` → `{gatewayId}`. El código vale una vez y 7 días (repetirlo con la misma clave, sí). 401 `gateway_code_invalid` |
+| GET    | `/v1/gateway/config`                          | Zona horaria, toque de queda, controladoras con su contraseña y puertas, y hasta dónde se leyó el historial                                  |
+| GET    | `/v1/gateway/orders?wait=25&config=<versión>` | Espera larga: responde en cuanto hay una orden o cambia la configuración. Las órdenes se repiten hasta que se confirma que las tiene         |
+| POST   | `/v1/gateway/results`                         | `{results: [{id, status, error?}]}`; `delivered` = guardada en disco, `applied` = comprobada en la controladora, `failed`, `unconfirmed`     |
+| POST   | `/v1/gateway/events`                          | `{controllerId, cursor, events}`. Repetir una tanda no duplica accesos                                                                       |
+| POST   | `/v1/gateway/status`                          | Versión, salud y qué controladoras contestan                                                                                                 |
+
+### Super admin
+
+Lo ve soporte; lo cambia el superadmin. Todo bajo `/admin/tenants/:tenantId/gateways` y con rastro en el registro.
+
+| Método              | Ruta                                   | Descripción                                                                                                          |
+| ------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| GET                 | `/`                                    | Gateways del negocio con controladoras, puertas y órdenes pendientes o rechazadas                                    |
+| POST                | `/`                                    | `{facilityId, name, connectionMode}` → con el código de alta, que solo se enseña esa vez. 409 `facility_has_gateway` |
+| PATCH               | `/:id`                                 | Nombre y forma de conexión                                                                                           |
+| POST                | `/:id/enrol-code`                      | Código nuevo, para cambiar el equipo. El anterior sigue hasta que el nuevo lo use                                    |
+| POST                | `/:id/disconnect`                      | Equipo perdido o robado: deja de entrar en el acto                                                                   |
+| POST, PATCH, DELETE | `/:id/controllers[/:controllerId]`     | Controladoras. No se borra con códigos dentro (409 `controller_has_codes`; `?force=1` si ya no existe)               |
+| POST                | `/:id/controllers/:controllerId/doors` | `{door, name, type, unitId?}`. 409 `door_already_added`                                                              |
+
+`POST /access/devices/:id/open` en una puerta con gateway espera hasta 10 s a que la controladora conteste; si no, `dispatched: false` con el motivo, y la orden caduca para que la puerta no se abra más tarde. `PATCH /access/devices/:id` no deja cambiar su conexión (400 `device_managed_by_gateway`).

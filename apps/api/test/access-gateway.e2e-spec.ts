@@ -1,0 +1,477 @@
+import { PrismaClient } from '@storageos/database';
+import request from 'supertest';
+
+import { AccessCredentialsService } from '../src/modules/access/access-credentials.service';
+
+import { registerVerifiedUser } from './helpers/auth-flow';
+import { signedContractFor } from './helpers/contract-fixtures';
+import { FakeGateway } from './helpers/fake-gateway';
+import { cleanupSuperAdmins, seedSuperAdmin } from './helpers/super-admin';
+import { cleanupTestTenants, setTenantPlan } from './helpers/tenant-fixtures';
+import { createTestApp } from './helpers/test-app.factory';
+
+import type { INestApplication } from '@nestjs/common';
+import type { AdminGatewayDto, GatewayConfigDto, GatewayOrderDto } from '@storageos/shared';
+
+const ADMIN_URL =
+  process.env.DATABASE_ADMIN_URL ?? 'postgresql://storageos:storageos@localhost:5432/storageos';
+
+type Put = Extract<GatewayOrderDto, { kind: 'put' }>;
+
+/**
+ * La parte de la nube del gateway de accesos, con uno de mentira que firma de verdad:
+ * alta, órdenes con su estado, apertura a distancia, historial y aislamiento.
+ */
+describe('Gateway de accesos (e2e)', () => {
+  let app: INestApplication;
+  let db: PrismaClient;
+  let superadmin: { Authorization: string };
+
+  const http = () => request(app.getHttpServer());
+
+  beforeAll(async () => {
+    await cleanupTestTenants();
+    db = new PrismaClient({ datasources: { db: { url: ADMIN_URL } } });
+    app = await createTestApp();
+    const sa = await seedSuperAdmin('gateway');
+    const login = await http()
+      .post('/admin/auth/login')
+      .send({ email: sa.email, password: sa.password });
+    superadmin = { Authorization: `Bearer ${login.body.accessToken as string}` };
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await db.$disconnect();
+    await cleanupTestTenants();
+    await cleanupSuperAdmins();
+  });
+
+  /** Negocio con un inquilino con contrato, un gateway de alta y una controladora. */
+  async function setup(name: string) {
+    const owner = await registerVerifiedUser(app, name);
+    await setTenantPlan(owner.slug, 'starter');
+    const auth = { Authorization: `Bearer ${owner.accessToken}` };
+    const me = await http().get('/auth/me').set(auth);
+    const tenantId = me.body.tenant.id as string;
+    const customer = await http()
+      .post('/customers')
+      .set(auth)
+      .send({ customerType: 'individual', firstName: 'Noa', lastName: 'Ruiz', country: 'ES' });
+    const customerId = customer.body.id as string;
+    const contract = await signedContractFor(app, owner.accessToken, { id: customerId });
+    // La firma crea su propio código en segundo plano: aquí solo cuentan los de la prueba.
+    const until = Date.now() + 15_000;
+    while ((await db.accessCredential.count({ where: { tenantId } })) === 0 && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await db.accessCredential.deleteMany({ where: { tenantId } });
+    const base = `/admin/tenants/${tenantId}/gateways`;
+    const created = await http()
+      .post(base)
+      .set(superadmin)
+      .send({ facilityId: contract.facilityId, name: 'Centro' })
+      .expect(201);
+    const gateway = new FakeGateway(app);
+    await gateway.enrol(created.body.code as string);
+    const withController = await http()
+      .post(`${base}/${gateway.id}/controllers`)
+      .set(superadmin)
+      .send({
+        name: 'Dahua',
+        address: 'https://192.168.1.50/',
+        username: 'admin',
+        password: 'Secreta123',
+      })
+      .expect(201);
+    const controllerId = (withController.body as AdminGatewayDto).controllers[0]!.id;
+    const addDoor = (door: number, extra: object = {}) =>
+      http()
+        .post(`${base}/${gateway.id}/controllers/${controllerId}/doors`)
+        .set(superadmin)
+        .send({ door, name: `Puerta ${door}`, ...extra });
+    const dto = (await addDoor(1).expect(201)).body as AdminGatewayDto;
+    return {
+      auth,
+      tenantId,
+      customerId,
+      ...contract,
+      base,
+      gateway,
+      controllerId,
+      addDoor,
+      deviceId: dto.controllers[0]!.doors[0]!.deviceId,
+      detail: async () => (await http().get(base).set(superadmin)).body[0] as AdminGatewayDto,
+      newPin: async (extra: object = {}) => {
+        const res = await http()
+          .post('/access/credentials')
+          .set(auth)
+          .send({ customerId, method: 'pin', allFacilities: true, ...extra })
+          .expect(201);
+        return { id: res.body.id as string, pin: res.body.revealedSecret as string };
+      },
+      syncRows: () =>
+        db.accessCredentialSync.findMany({
+          where: { tenantId },
+          select: { hardwareRef: true, lastError: true, deviceId: true },
+        }),
+    };
+  }
+
+  it('alta: un código, un equipo, y solo entra quien firma', async () => {
+    const s = await setup('gw-alta');
+    const { gateway } = s;
+    const config = (await gateway.get('config').expect(200)).body as GatewayConfigDto;
+    expect(config).toMatchObject({
+      name: 'Centro',
+      timezone: 'Europe/Madrid',
+      curfew: null,
+      controllers: [
+        {
+          id: s.controllerId,
+          address: 'https://192.168.1.50',
+          password: 'Secreta123',
+          doors: [{ door: 1, name: 'Puerta 1' }],
+          eventCursor: '',
+        },
+      ],
+    });
+    // Lo que ve el super admin no lleva la contraseña.
+    expect(JSON.stringify(await s.detail())).not.toContain('Secreta123');
+
+    // Otra clave con su identificador, sin firma, o con la hora mal.
+    const impostor = new FakeGateway(app);
+    impostor.id = gateway.id;
+    expect((await impostor.get('config')).status).toBe(401);
+    expect((await http().get('/v1/gateway/config')).status).toBe(401);
+    expect((await http().get('/v1/gateway/config').set(s.auth)).status).toBe(401);
+    gateway.clockSkew = -3600;
+    const late = await gateway.get('config');
+    expect(late.status).toBe(401);
+    expect(late.body.code).toBe('gateway_clock_skew');
+    expect(late.body.details.serverTime).toBeGreaterThan(1_700_000_000);
+    gateway.clockSkew = 0;
+
+    // Equipo de repuesto: el código vale una vez (o repetido con la misma clave).
+    const renewed = await http()
+      .post(`${s.base}/${gateway.id}/enrol-code`)
+      .set(superadmin)
+      .expect(200);
+    const code = renewed.body.code as string;
+    expect((await gateway.get('config')).status).toBe(200); // el viejo sigue hasta el cambio
+    const spare = new FakeGateway(app);
+    expect((await spare.enrol(code.toLowerCase())).status).toBe(200);
+    expect((await spare.enrol(code)).status).toBe(200);
+    expect((await gateway.get('config')).status).toBe(401);
+    const thief = new FakeGateway(app);
+    expect((await thief.enrol(code)).body.code).toBe('gateway_code_invalid');
+
+    // Robado: se desconecta en el acto.
+    await http().post(`${s.base}/${spare.id}/disconnect`).set(superadmin).expect(200);
+    expect((await spare.get('config')).status).toBe(401);
+    expect((await spare.enrol(code)).status).toBe(401);
+  });
+
+  it('un código pasa por sus estados, y solo está en la puerta cuando ella lo confirma', async () => {
+    const s = await setup('gw-codigos');
+    const { gateway } = s;
+    const credential = await s.newPin();
+    const [put] = (await gateway.orders()) as Put[];
+    expect(put).toMatchObject({
+      kind: 'put',
+      controllerId: s.controllerId,
+      code: { pin: credential.pin, doors: [1], validUntil: null, windows: [], usesLeft: null },
+    });
+    expect(put!.code.ref).toMatch(/^1\d{6}$/);
+    // Hasta que no confirme que la tiene, se le vuelve a mandar la misma.
+    expect((await gateway.orders()).map((o) => o.id)).toEqual([put!.id]);
+    expect((await s.syncRows())[0]).toMatchObject({ lastError: expect.any(String) });
+    expect(await gateway.report([put!], 'delivered')).toBe(1);
+    expect(await gateway.orders()).toEqual([]);
+    expect((await s.detail()).controllers[0]!.ordersPending).toBe(1);
+
+    expect(await gateway.report([put!], 'applied')).toBe(1);
+    expect(await gateway.report([put!], 'applied')).toBe(0); // repetido
+    expect(await s.syncRows()).toEqual([
+      { hardwareRef: put!.code.ref, lastError: null, deviceId: s.deviceId },
+    ]);
+    expect((await s.detail()).controllers[0]!.ordersPending).toBe(0);
+
+    // Una puerta más: la misma ficha, con las dos.
+    await s.addDoor(2).expect(201);
+    const [both] = (await gateway.orders()) as Put[];
+    expect(both!.code).toMatchObject({ ref: put!.code.ref, doors: [1, 2] });
+    await gateway.report([both!], 'applied');
+    expect(await s.syncRows()).toHaveLength(2);
+
+    // Impago: se quita. Hasta que lo confirma, consta que sigue dentro.
+    const access = app.get(AccessCredentialsService);
+    await access.suspend({
+      tenantId: s.tenantId,
+      userId: null,
+      id: credential.id,
+      input: { reason: 'dunning:x' },
+      meta: {},
+    });
+    const [remove] = await gateway.orders();
+    expect(remove).toMatchObject({ kind: 'remove', ref: put!.code.ref });
+    expect(await s.syncRows()).toHaveLength(2);
+    await gateway.report([remove!], 'failed', 'memoria llena');
+    expect((await s.detail()).controllers[0]!.ordersFailed).toBe(1);
+    expect((await s.syncRows()).map((r) => r.lastError)).toEqual([
+      'memoria llena',
+      'memoria llena',
+    ]);
+    expect(await gateway.orders()).toEqual([]); // se reintenta más tarde, no en bucle
+    await db.accessOrder.update({
+      where: { id: remove!.id },
+      data: { finishedAt: new Date(Date.now() - 6 * 60_000) },
+    });
+    const [again] = await gateway.orders();
+    await gateway.report([again!], 'applied');
+    expect(await s.syncRows()).toEqual([]);
+
+    // Paga y vuelve.
+    await access.resume({ tenantId: s.tenantId, userId: null, id: credential.id, meta: {} });
+    expect(await gateway.orders()).toMatchObject([{ kind: 'put', code: { pin: credential.pin } }]);
+  });
+
+  it('cambios con el gateway desconectado: al volver, solo el último', async () => {
+    const s = await setup('gw-offline');
+    const { gateway } = s;
+    const credential = await s.newPin();
+    const [first] = (await gateway.orders()) as Put[];
+    await gateway.report([first!], 'delivered');
+    const rotated = await http()
+      .post(`/access/credentials/${credential.id}/rotate`)
+      .set(s.auth)
+      .send({});
+    expect(rotated.status).toBeLessThan(300);
+    const orders = (await gateway.orders()) as Put[];
+    expect(orders).toHaveLength(1);
+    expect(orders[0]!.code.pin).toBe(rotated.body.revealedSecret);
+    // Lo que diga de la sustituida ya no cuenta.
+    expect(await gateway.report([first!], 'applied')).toBe(0);
+
+    // Se revoca antes de que el gateway lo coja del todo: pudo entrar, así que se quita.
+    await http().post(`/access/credentials/${credential.id}/revoke`).set(s.auth).send({});
+    expect(await gateway.orders()).toMatchObject([{ kind: 'remove', ref: first!.code.ref }]);
+
+    // Uno que nunca llegó a salir no deja rastro.
+    const never = await s.newPin();
+    await http().post(`/access/credentials/${never.id}/revoke`).set(s.auth).send({});
+    expect(await gateway.orders()).toHaveLength(1);
+
+    // Equipo nuevo: lo que el anterior tenía a medias se vuelve a mandar.
+    const [pending] = await gateway.orders();
+    await gateway.report([pending!], 'delivered');
+    expect(await gateway.orders()).toEqual([]);
+    const renewed = await http().post(`${s.base}/${gateway.id}/enrol-code`).set(superadmin);
+    const spare = new FakeGateway(app);
+    await spare.enrol(renewed.body.code as string);
+    expect((await spare.orders()).map((o) => o.id)).toEqual([pending!.id]);
+  });
+
+  it('abrir a distancia: despierta al gateway y espera su respuesta', async () => {
+    const s = await setup('gw-abrir');
+    const { gateway } = s;
+    const open = () => http().post(`/access/devices/${s.deviceId}/open`).set(s.auth).send({});
+
+    const waiting = gateway.orders(25);
+    await new Promise((r) => setTimeout(r, 400));
+    const started = Date.now();
+    const opening = open().then((r) => r);
+    const [order] = await waiting;
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(order).toMatchObject({ kind: 'open', door: 1, controllerId: s.controllerId });
+    expect((order as { expiresInMs: number }).expiresInMs).toBeGreaterThan(5000);
+    await gateway.report([order!], 'applied');
+    expect((await opening).body.dispatched).toBe(true);
+
+    // La controladora la rechaza.
+    const rejected = open().then((r) => r);
+    const [second] = await gateway.orders(25);
+    await gateway.report([second!], 'failed', 'La puerta está cerrada por horario');
+    expect((await rejected).body).toMatchObject({
+      dispatched: false,
+      message: 'La puerta está cerrada por horario',
+    });
+
+    // Sin gateway se dice enseguida y no queda nada que abra más tarde.
+    await db.gateway.update({
+      where: { id: gateway.id },
+      data: { lastSeenAt: new Date(Date.now() - 10 * 60_000) },
+    });
+    const offline = await open();
+    expect(offline.body).toMatchObject({
+      dispatched: false,
+      message: 'El gateway del local no tiene conexión',
+    });
+    expect(await gateway.orders()).toEqual([]);
+  });
+
+  it('una apertura que nadie recoge caduca y no abre después', async () => {
+    const s = await setup('gw-caduca');
+    await s.gateway.orders(); // está vivo, pero no vuelve a preguntar
+    const res = await http().post(`/access/devices/${s.deviceId}/open`).set(s.auth).send({});
+    expect(res.body.dispatched).toBe(false);
+    expect(await s.gateway.orders()).toEqual([]);
+    expect(
+      await db.accessOrder.findMany({ where: { controllerId: s.controllerId } }),
+    ).toMatchObject([{ kind: 'open', status: 'expired' }]);
+  }, 60_000);
+
+  it('historial: quién, sin repetir y sin lo de antes del alta', async () => {
+    const s = await setup('gw-historial');
+    const { gateway } = s;
+    const pass = await s.newPin({ maxUses: 1 });
+    const [put] = (await gateway.orders()) as Put[];
+    expect(put!.code.usesLeft).toBe(1);
+    await gateway.report([put!], 'applied');
+    const now = Date.now();
+    const at = (ms: number) => new Date(now + ms).toISOString();
+    const event = (id: string, extra: object) => ({
+      id,
+      at: at(1000),
+      ref: null,
+      door: 1,
+      allowed: true,
+      method: 'pin',
+      ...extra,
+    });
+    const batch = {
+      controllerId: s.controllerId,
+      cursor: '57',
+      events: [
+        event('50', { at: at(-86_400_000), ref: put!.code.ref }),
+        event('55', { ref: put!.code.ref }),
+        event('56', { ref: put!.code.ref, at: at(60_000) }), // la misma visita
+        event('57', { allowed: false, reason: '16' }),
+      ],
+    };
+    expect((await gateway.post('events', batch).expect(200)).body).toEqual({ imported: 3 });
+    expect((await gateway.post('events', batch).expect(200)).body).toEqual({ imported: 0 });
+    const logs = await db.accessLog.findMany({
+      where: { tenantId: s.tenantId },
+      orderBy: { occurredAt: 'asc' },
+    });
+    expect(logs).toHaveLength(3);
+    expect(
+      logs.filter((l) => l.customerId === s.customerId && l.result === 'allowed'),
+    ).toHaveLength(2);
+    expect(logs.filter((l) => l.result === 'denied_invalid_credential')).toHaveLength(1);
+    expect(logs.every((l) => l.deviceId === s.deviceId)).toBe(true);
+    const used = await db.accessCredential.findUniqueOrThrow({ where: { id: pass.id } });
+    expect(used).toMatchObject({ usesCount: 1 });
+    const config = (await gateway.get('config')).body as GatewayConfigDto;
+    expect(config.controllers[0]!.eventCursor).toBe('57');
+
+    // Acabada la visita, el pase se quita sin esperar a ningún repaso.
+    expect(await gateway.orders()).toEqual([]);
+    await db.accessCredential.update({
+      where: { id: pass.id },
+      data: { firstUsedAt: new Date(now - 31 * 60_000) },
+    });
+    expect(await gateway.orders()).toMatchObject([{ kind: 'remove', ref: put!.code.ref }]);
+  });
+
+  it('estado del equipo, cambios de configuración y puertas que no se tocan a mano', async () => {
+    const s = await setup('gw-estado');
+    const { gateway } = s;
+    const before = (await gateway.get('orders?wait=0')).body.configVersion as string;
+    await gateway
+      .post('status', {
+        version: '0.2.0',
+        health: { temperatureC: 48.5 },
+        controllers: [
+          { id: s.controllerId, online: true, model: 'ASC4202C-D', serial: 'X1', doors: 2 },
+        ],
+      })
+      .expect(204);
+    const detail = await s.detail();
+    expect(detail).toMatchObject({
+      isOnline: true,
+      version: '0.2.0',
+      health: { temperatureC: 48.5 },
+      controllers: [{ isOnline: true, model: 'ASC4202C-D', doorCount: 2 }],
+    });
+    const device = await db.accessDevice.findUniqueOrThrow({ where: { id: s.deviceId } });
+    expect(device.isOnline).toBe(true);
+    expect(device.lastHeartbeatAt).not.toBeNull();
+    const ping = await http().post(`/access/devices/${s.deviceId}/ping`).set(s.auth).send({});
+    expect(ping.body).toMatchObject({ supported: true, online: true });
+
+    // El estado no es un cambio de configuración; el toque de queda, sí.
+    const same = (await gateway.get('orders?wait=0')).body.configVersion as string;
+    expect(same).toBe(before);
+    await http()
+      .patch(`/facilities/${s.facilityId}`)
+      .set(s.auth)
+      .send({ accessCurfewEnabled: true, accessCurfewStart: '23:00', accessCurfewEnd: '06:00' })
+      .expect(200);
+    const started = Date.now();
+    const changed = await gateway.get(`orders?wait=25&config=${before}`).expect(200);
+    expect(changed.body.configVersion).not.toBe(before);
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect((await gateway.get('config')).body.curfew).toEqual({ start: '23:00', end: '06:00' });
+
+    // El negocio le cambia el nombre, pero no a qué está conectada.
+    const patch = (body: object) =>
+      http().patch(`/access/devices/${s.deviceId}`).set(s.auth).send(body);
+    expect((await patch({ name: 'Portón' })).status).toBe(200);
+    expect((await patch({ provider: 'http' })).body.code).toBe('device_managed_by_gateway');
+
+    // Con códigos dentro, la controladora no se borra; primero se vacían sus puertas.
+    await s.newPin();
+    await gateway.report(await gateway.orders(), 'applied');
+    const url = `${s.base}/${gateway.id}/controllers/${s.controllerId}`;
+    expect((await http().delete(url).set(superadmin)).body.code).toBe('controller_has_codes');
+    expect((await patch({ isActive: false })).status).toBe(200);
+    const removes = await gateway.orders();
+    expect(removes.map((o) => o.kind)).toEqual(['remove']);
+    await gateway.report(removes, 'applied');
+    await http().delete(url).set(superadmin).expect(200);
+    expect((await s.detail()).controllers).toEqual([]);
+  });
+
+  it('aislamiento: un gateway no ve ni toca lo de otro', async () => {
+    const a = await setup('gw-a');
+    const b = await setup('gw-b');
+    await a.newPin();
+    const ofA = await a.gateway.orders();
+    expect(ofA).toHaveLength(1);
+    expect(await b.gateway.orders()).toEqual([]);
+    expect(await b.gateway.report(ofA, 'applied')).toBe(0);
+    const events = { controllerId: a.controllerId, cursor: '9', events: [] };
+    expect((await b.gateway.post('events', events)).body.code).toBe('controller_not_found');
+    await b.gateway
+      .post('status', {
+        version: '1',
+        controllers: [{ id: a.controllerId, online: true, model: 'pirata' }],
+      })
+      .expect(204);
+    expect((await a.detail()).controllers[0]!.model).toBeNull();
+
+    // Otro centro del mismo negocio: tampoco ve los códigos que no son del suyo.
+    const other = await http()
+      .post('/facilities')
+      .set(a.auth)
+      .send({ name: 'Segundo', city: 'Madrid', postalCode: '28001' });
+    const second = await http()
+      .post(a.base)
+      .set(superadmin)
+      .send({ facilityId: other.body.id, name: 'Segundo' })
+      .expect(201);
+    const twin = new FakeGateway(app);
+    await twin.enrol(second.body.code as string);
+    expect(await twin.orders()).toEqual([]);
+    expect(await twin.report(ofA, 'applied')).toBe(0);
+    expect(
+      (await http().post(a.base).set(superadmin).send({ facilityId: other.body.id, name: 'Otro' }))
+        .body.code,
+    ).toBe('facility_has_gateway');
+
+    // Y el panel del negocio no llega a la parte del super admin.
+    expect((await http().get(a.base).set(a.auth)).status).toBe(401);
+  });
+});

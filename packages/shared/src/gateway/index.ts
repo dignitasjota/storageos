@@ -1,0 +1,319 @@
+/**
+ * TrasterOS Gateway: el equipo de cada centro que habla con las controladoras de las
+ * puertas. Aquí está el contrato entre el gateway y la nube, y lo que ve el super admin.
+ */
+import { z } from 'zod';
+
+import { AccessDeviceTypeEnum, type AccessWindow } from '../access/schemas';
+
+// ============================================================================
+// Alta y forma de conexión
+// ============================================================================
+
+/** Dónde corre el programa del gateway. Lo elige el super admin. */
+export const GatewayConnectionModeEnum = z.enum(['raspberry', 'vpn', 'public_ip']);
+export type GatewayConnectionMode = z.infer<typeof GatewayConnectionModeEnum>;
+export const GATEWAY_CONNECTION_MODE_LABELS: Record<GatewayConnectionMode, string> = {
+  raspberry: 'Equipo en el centro',
+  vpn: 'VPN con el router del centro',
+  public_ip: 'IP pública de la controladora',
+};
+
+export const ControllerVendorEnum = z.enum(['dahua']);
+export type ControllerVendor = z.infer<typeof ControllerVendorEnum>;
+
+/** Días que vale un código de alta sin usar. */
+export const GATEWAY_ENROL_CODE_DAYS = 7;
+/** Sin noticias en este tiempo, el gateway cuenta como desconectado. */
+export const GATEWAY_OFFLINE_SECONDS = 90;
+/** Una apertura que no llega a la puerta en este tiempo se descarta. */
+export const GATEWAY_OPEN_TTL_SECONDS = 15;
+
+export const CreateGatewaySchema = z.object({
+  facilityId: z.string().uuid(),
+  name: z.string().trim().min(1).max(80),
+  connectionMode: GatewayConnectionModeEnum.default('raspberry'),
+});
+export type CreateGatewayInput = z.infer<typeof CreateGatewaySchema>;
+
+export const UpdateGatewaySchema = z
+  .object({
+    name: z.string().trim().min(1).max(80).optional(),
+    connectionMode: GatewayConnectionModeEnum.optional(),
+  })
+  .refine((v) => v.name !== undefined || v.connectionMode !== undefined, {
+    message: 'Debes enviar al menos un campo',
+  });
+export type UpdateGatewayInput = z.infer<typeof UpdateGatewaySchema>;
+
+const controllerAddress = z
+  .string()
+  .trim()
+  .max(200)
+  .regex(
+    /^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?\/?$/,
+    'Escribe la dirección completa, por ejemplo https://192.168.1.50',
+  )
+  .transform((v) => v.replace(/\/$/, ''));
+
+export const CreateControllerSchema = z.object({
+  vendor: ControllerVendorEnum.default('dahua'),
+  name: z.string().trim().min(1).max(80),
+  address: controllerAddress,
+  username: z.string().trim().min(1).max(60),
+  password: z.string().min(1).max(120),
+});
+export type CreateControllerInput = z.infer<typeof CreateControllerSchema>;
+
+export const UpdateControllerSchema = CreateControllerSchema.omit({ vendor: true })
+  .partial()
+  .refine((v) => Object.values(v).some((f) => f !== undefined), {
+    message: 'Debes enviar al menos un campo',
+  });
+export type UpdateControllerInput = z.infer<typeof UpdateControllerSchema>;
+
+export const CreateControllerDoorSchema = z.object({
+  door: z.number().int().min(1).max(8),
+  name: z.string().trim().min(1).max(120),
+  type: AccessDeviceTypeEnum.default('door'),
+  /** Solo si es la cerradura de un trastero. */
+  unitId: z.string().uuid().optional(),
+});
+export type CreateControllerDoorInput = z.infer<typeof CreateControllerDoorSchema>;
+
+// ============================================================================
+// Órdenes
+// ============================================================================
+
+export const AccessOrderKindEnum = z.enum(['put', 'remove', 'open']);
+export type AccessOrderKind = z.infer<typeof AccessOrderKindEnum>;
+
+/**
+ * - `pending`: el gateway aún no la tiene.
+ * - `delivered`: la tiene guardada en disco. Nada más.
+ * - `applied`: en un código, la controladora lo tiene (se ha vuelto a leer). En una
+ *   apertura, la controladora aceptó la orden.
+ * - `failed`: la controladora la rechazó.
+ * - `unconfirmed`: se envió y no contestó.
+ * - `expired`: una apertura que no llegó a tiempo.
+ * - `superseded`: hay otra más nueva para el mismo código.
+ */
+export const AccessOrderStatusEnum = z.enum([
+  'pending',
+  'delivered',
+  'applied',
+  'failed',
+  'unconfirmed',
+  'expired',
+  'superseded',
+]);
+export type AccessOrderStatus = z.infer<typeof AccessOrderStatusEnum>;
+
+/** Un código completo, tal como tiene que quedar en la controladora. */
+export interface GatewayCodeDto {
+  /** Lo identifica en la controladora. En una tarjeta es su número. */
+  ref: string;
+  /** Null en las tarjetas. */
+  pin: string | null;
+  /** Puertas que abre, de menor a mayor. La primera es la 1. */
+  doors: number[];
+  validFrom: string | null;
+  validUntil: string | null;
+  /** Franjas propias, en la hora del centro. Sin franjas = a cualquier hora. */
+  windows: AccessWindow[];
+  /** No le afecta el toque de queda del centro. */
+  bypassCurfew: boolean;
+  /** Null = sin límite. Un uso es una visita de `visitMinutes` (ver configuración). */
+  usesLeft: number | null;
+}
+
+export type GatewayOrderDto =
+  | { id: string; kind: 'put'; controllerId: string; code: GatewayCodeDto }
+  | { id: string; kind: 'remove'; controllerId: string; ref: string }
+  | {
+      id: string;
+      kind: 'open';
+      controllerId: string;
+      door: number;
+      /** Tiempo que queda: la hora del equipo puede estar mal. */
+      expiresInMs: number;
+    };
+
+// ============================================================================
+// Mensajes del gateway
+// ============================================================================
+
+const base64Of = (bytes: number) =>
+  z
+    .string()
+    .max(200)
+    .refine(
+      (v) =>
+        /^[A-Za-z0-9+/]+={0,2}$/.test(v) &&
+        Math.floor((v.replace(/=+$/, '').length * 3) / 4) === bytes,
+      {
+        message: 'Formato no válido',
+      },
+    );
+
+export const GatewayEnrolSchema = z.object({
+  code: z.string().trim().min(8).max(40),
+  /** Clave pública Ed25519 (32 bytes) en base64. La privada no sale del equipo. */
+  publicKey: base64Of(32),
+  version: z.string().trim().max(40),
+});
+export type GatewayEnrolInput = z.infer<typeof GatewayEnrolSchema>;
+
+export interface GatewayEnrolResultDto {
+  gatewayId: string;
+}
+
+export interface GatewayControllerConfigDto {
+  id: string;
+  vendor: ControllerVendor;
+  name: string;
+  address: string;
+  username: string;
+  password: string;
+  doors: { door: number; name: string }[];
+  /** Hasta dónde se ha leído su historial. Vacío = desde el principio. */
+  eventCursor: string;
+}
+
+export interface GatewayConfigDto {
+  /** Cambia cuando hay que volver a pedir la configuración. */
+  version: string;
+  name: string;
+  timezone: string;
+  /** Horas en las que no se puede entrar, en la hora del centro. */
+  curfew: { start: string; end: string } | null;
+  /** Duración de una visita de un pase de usos limitados. */
+  visitMinutes: number;
+  controllers: GatewayControllerConfigDto[];
+}
+
+export interface GatewayOrdersDto {
+  orders: GatewayOrderDto[];
+  configVersion: string;
+}
+
+export const GATEWAY_MAX_WAIT_SECONDS = 25;
+export const GatewayOrdersQuerySchema = z.object({
+  wait: z.coerce.number().int().min(0).max(GATEWAY_MAX_WAIT_SECONDS).default(0),
+  config: z.string().max(80).optional(),
+});
+
+export const GatewayResultsSchema = z.object({
+  results: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        status: z.enum(['delivered', 'applied', 'failed', 'unconfirmed']),
+        error: z.string().trim().max(300).optional(),
+      }),
+    )
+    .min(1)
+    .max(500),
+});
+export type GatewayResultsInput = z.infer<typeof GatewayResultsSchema>;
+
+export const GatewayEventsSchema = z.object({
+  controllerId: z.string().uuid(),
+  /** Hasta dónde llega esta tanda: se devuelve en la configuración. */
+  cursor: z.string().max(200),
+  events: z
+    .array(
+      z.object({
+        /** Único en la controladora. */
+        id: z.string().min(1).max(80),
+        at: z.string().datetime({ offset: true }),
+        ref: z.string().max(40).nullable(),
+        door: z.number().int().min(1).max(8),
+        allowed: z.boolean(),
+        method: z.enum(['pin', 'card', 'remote', 'other']),
+        reason: z.string().max(120).optional(),
+      }),
+    )
+    .max(500),
+});
+export type GatewayEventsInput = z.infer<typeof GatewayEventsSchema>;
+
+export const GatewayHealthSchema = z.object({
+  temperatureC: z.number().min(-50).max(200).optional(),
+  diskFreeMb: z.number().int().min(0).optional(),
+  uptimeSeconds: z.number().int().min(0).optional(),
+});
+export type GatewayHealth = z.infer<typeof GatewayHealthSchema>;
+
+export const GatewayStatusSchema = z.object({
+  version: z.string().trim().max(40),
+  health: GatewayHealthSchema.default({}),
+  controllers: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        online: z.boolean(),
+        error: z.string().trim().max(300).optional(),
+        model: z.string().trim().max(80).optional(),
+        serial: z.string().trim().max(80).optional(),
+        firmware: z.string().trim().max(120).optional(),
+        doors: z.number().int().min(0).max(64).optional(),
+      }),
+    )
+    .max(50),
+});
+export type GatewayStatusInput = z.infer<typeof GatewayStatusSchema>;
+
+// ============================================================================
+// Panel del super admin
+// ============================================================================
+
+export interface AdminControllerDoorDto {
+  deviceId: string;
+  door: number;
+  name: string;
+  isActive: boolean;
+  unitCode: string | null;
+}
+
+export interface AdminControllerDto {
+  id: string;
+  vendor: ControllerVendor;
+  name: string;
+  address: string;
+  username: string;
+  isOnline: boolean;
+  lastSeenAt: string | null;
+  lastError: string | null;
+  model: string | null;
+  serial: string | null;
+  firmware: string | null;
+  doorCount: number | null;
+  doors: AdminControllerDoorDto[];
+  /** Órdenes de códigos que aún no están en la controladora, y las rechazadas. */
+  ordersPending: number;
+  ordersFailed: number;
+}
+
+export interface AdminGatewayDto {
+  id: string;
+  facilityId: string;
+  facilityName: string;
+  name: string;
+  connectionMode: GatewayConnectionMode;
+  /** ¿Tiene ya un equipo dado de alta? */
+  enrolledAt: string | null;
+  enrolCodeExpiresAt: string | null;
+  isOnline: boolean;
+  lastSeenAt: string | null;
+  version: string | null;
+  health: GatewayHealth;
+  controllers: AdminControllerDto[];
+}
+
+/** El código de alta solo se enseña una vez. */
+export interface GatewayEnrolCodeDto {
+  gateway: AdminGatewayDto;
+  code: string;
+  expiresAt: string;
+}

@@ -52,6 +52,21 @@ export class RealtimeService implements OnModuleDestroy {
     }
   }
 
+  /** Aviso entre procesos, sin contenido: quien escucha vuelve a mirar lo suyo. */
+  async signal(channel: string): Promise<void> {
+    try {
+      const redis = await this.queue.client;
+      await redis.publish(`${PREFIX}${channel}`, '{}');
+    } catch (err) {
+      this.logger.warn(`signal ${channel}: ${(err as Error).message}`);
+    }
+  }
+
+  /** Llama a `fn` con cada aviso del canal. Devuelve cómo dejar de escuchar. */
+  onSignal(channel: string, fn: () => void): Promise<() => void> {
+    return this.subscribe(channel, () => fn());
+  }
+
   private async subscribe(channel: string, listener: Listener): Promise<() => void> {
     if (!this.subscriber) {
       const client = (await this.queue.client) as unknown as Redis;

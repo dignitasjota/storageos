@@ -24,9 +24,12 @@ const DAY = 86_400_000;
 const TREATED_ON_ANONYMIZE = [
   'platform_announcement_recipients',
   'platform_success_stories',
+  // Gateway de accesos: se borra entero (contraseñas de las controladoras incluidas).
+  'access_controllers',
   'access_credentials',
   'access_devices',
   'access_logs',
+  'access_orders',
   'ai_conversations',
   'ai_messages',
   'ai_pending_actions',
@@ -63,6 +66,7 @@ const TREATED_ON_ANONYMIZE = [
   'ga4_measurement_events',
   'ga4_page_rows',
   'ga4_source_rows',
+  'gateways',
   'gocardless_settings',
   'google_ads_settings',
   'holded_settings',

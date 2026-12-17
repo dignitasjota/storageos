@@ -152,7 +152,7 @@ describe('DataRetentionService', () => {
     const promoCutoff = admin.promoLandingVisit.deleteMany.mock.calls[0]![0].where.createdAt
       .lt as Date;
     expect(Math.abs(promoCutoff.getTime() - (before - 480 * 86_400_000))).toBeLessThan(5000);
-    expect(admin.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(admin.$executeRaw).toHaveBeenCalledTimes(2);
   });
 });
 

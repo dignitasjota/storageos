@@ -2826,6 +2826,9 @@ export class AdminTenantsService {
           controlSecretEncrypted: null,
         },
       });
+      // El equipo del centro deja de poder conectarse y se borra la contraseña de sus
+      // controladoras (con sus órdenes, en cascada).
+      await tx.gateway.deleteMany({ where: { tenantId } });
       // El token de ingesta es único: se cambia por uno al azar que nadie conoce.
       const cameras = await tx.cameraDevice.findMany({ where: { tenantId }, select: { id: true } });
       for (const c of cameras) {

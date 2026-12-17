@@ -24,8 +24,13 @@ import { AccessVerifyController } from './access-verify.controller';
 import { AccessVerifyService } from './access-verify.service';
 import { DahuaReconcileCron } from './dahua-reconcile.cron';
 import { DahuaSyncService } from './dahua-sync.service';
+import { GatewayAgentController } from './gateway/gateway-agent.controller';
+import { GatewayAgentService } from './gateway/gateway-agent.service';
+import { GatewayOrdersService } from './gateway/gateway-orders.service';
+import { GatewaySignalService } from './gateway/gateway-signal.service';
 import { DahuaLockProvider } from './providers/dahua-lock.provider';
 import { DahuaSyncProvider } from './providers/dahua-sync.provider';
+import { GatewayLockProvider } from './providers/gateway-lock.provider';
 import { HttpLockProvider } from './providers/http-lock.provider';
 import { LockProviderRegistry } from './providers/lock-provider.registry';
 import { MqttLockProvider } from './providers/mqtt-lock.provider';
@@ -45,6 +50,7 @@ import { SyncProviderRegistry } from './providers/sync-provider.registry';
     AccessDoorController,
     AccessToolsController,
     AccessRevocationsController,
+    GatewayAgentController,
   ],
   providers: [
     AccessCredentialsService,
@@ -60,7 +66,12 @@ import { SyncProviderRegistry } from './providers/sync-provider.registry';
     MqttLockProvider,
     HttpLockProvider,
     DahuaLockProvider,
+    GatewayLockProvider,
     LockProviderRegistry,
+    // TrasterOS Gateway: órdenes y lo que pregunta el equipo de cada centro.
+    GatewaySignalService,
+    GatewayOrdersService,
+    GatewayAgentService,
     // Sincronización de credenciales (Patrón B) + reconciliación de logs.
     StubSyncProvider,
     DahuaSyncProvider,
@@ -73,6 +84,7 @@ import { SyncProviderRegistry } from './providers/sync-provider.registry';
     AccessIntegrationsService,
     AccessVerifyService,
     DahuaSyncService,
+    GatewaySignalService,
   ],
 })
 export class AccessModule {}

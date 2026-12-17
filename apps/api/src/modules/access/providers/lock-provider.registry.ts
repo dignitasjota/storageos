@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { DahuaLockProvider } from './dahua-lock.provider';
+import { GatewayLockProvider } from './gateway-lock.provider';
 import { HttpLockProvider } from './http-lock.provider';
 import { type LockProvider } from './lock-provider';
 import { MqttLockProvider } from './mqtt-lock.provider';
@@ -29,8 +30,9 @@ export class LockProviderRegistry {
     mqtt: MqttLockProvider,
     http: HttpLockProvider,
     dahua: DahuaLockProvider,
+    gateway: GatewayLockProvider,
   ) {
-    this.byName = { stub, mqtt, http, dahua };
+    this.byName = { stub, mqtt, http, dahua, gateway };
     this.defaultName = config.get('LOCK_PROVIDER', { infer: true });
   }
 

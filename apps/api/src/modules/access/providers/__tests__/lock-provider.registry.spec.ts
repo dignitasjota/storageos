@@ -1,6 +1,7 @@
 import { LockProviderRegistry } from '../lock-provider.registry';
 
 import type { DahuaLockProvider } from '../dahua-lock.provider';
+import type { GatewayLockProvider } from '../gateway-lock.provider';
 import type { HttpLockProvider } from '../http-lock.provider';
 import type { MqttLockProvider } from '../mqtt-lock.provider';
 import type { StubLockProvider } from '../stub-lock.provider';
@@ -17,6 +18,7 @@ function makeRegistry(envDefault: string): LockProviderRegistry {
     fake('mqtt') as MqttLockProvider,
     fake('http') as HttpLockProvider,
     fake('dahua') as DahuaLockProvider,
+    fake('gateway') as GatewayLockProvider,
   );
 }
 
@@ -26,6 +28,7 @@ describe('LockProviderRegistry', () => {
     expect(reg.resolve('dahua').name).toBe('dahua');
     expect(reg.resolve('http').name).toBe('http');
     expect(reg.resolve('mqtt').name).toBe('mqtt');
+    expect(reg.resolve('gateway').name).toBe('gateway');
   });
 
   it('sin provider en el device → cae al default global (env)', () => {

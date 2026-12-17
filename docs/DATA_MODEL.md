@@ -1714,3 +1714,15 @@ Migraciones `20270519100000_push_device_user_agent`, `20270519110000_email_provi
 - `20270525110000_cron_run_results`: `cron_heartbeats` += `processes`, `time_zone`, `period_seconds`, `last_finished_at`, `last_success_at`, `last_error_at`, `last_error`, `last_duration_ms`, `consecutive_failures`, `missed_at`.
 - `20270525120000_service_status_one_open`: una sola fila en `platform_service_status` y una sola incidencia abierta (índices únicos solo en SQL: `platform_service_status_single_row`, `platform_service_incidents_one_open`).
 - `20270525130000_webhooks_review`: índices en `webhook_deliveries` (`created_at`; `status, created_at`; y el parcial de entregas correctas, solo en SQL); `webhooks` += `previous_secret`, `previous_secret_expires_at`; `processed_stripe_events` y `processed_gocardless_events` += `completed_at` (nulo = a medias, el reintento vuelve a entrar). Tabla global **`platform_webhook_cleanup_runs`** (REVOKE): cada limpieza de envíos, cuánto borró y si falló.
+
+### Gateway de accesos (2026-12-17)
+
+El equipo de cada centro que habla con las controladoras de las puertas. Tres tablas con RLS:
+
+- `gateways`: uno por local (`facility_id` único). `connection_mode` (`raspberry`, `vpn`, `public_ip`; lo elige el super admin), `public_key` (Ed25519; null = sin equipo), código de alta (solo su hash, con caducidad y fecha de uso), `version`, `health` y `last_seen_at`.
+- `access_controllers`: controladora de un gateway. Fabricante, dirección en la red del local, usuario, contraseña cifrada, modelo, n.º de serie, si contesta y `event_cursor` (hasta dónde se ha leído su historial).
+- `access_orders`: lo que se le pide a una controladora. `kind` `put` | `remove` | `open` y `status` `pending` | `delivered` | `applied` | `failed` | `unconfirmed` | `expired` | `superseded`. Un índice parcial deja una sola orden viva por código. `fingerprint` resume cómo tiene que quedar (nunca lleva el PIN). Se guardan 90 días, menos la última de cada código.
+
+Además: `access_devices.controller_id/controller_door` (una puerta de una controladora, con `provider = 'gateway'`), `access_credentials.hardware_number` (el número con el que la controladora identifica el código, desde 1000001) y `access_logs.hardware_event_ref` (único: un acceso leído dos veces se apunta una).
+
+**De dónde salen las órdenes.** No se encolan al cambiar un código: cada vez que el gateway pregunta se compara lo que debería haber (`access_credentials`) con las últimas órdenes y se crean las que faltan. Así no se pierde ningún cambio. `access_credential_sync` guarda lo que de verdad puede haber en la puerta: la fila se crea cuando la orden sale y se borra cuando la controladora confirma que lo ha quitado.
