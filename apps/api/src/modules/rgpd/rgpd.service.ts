@@ -714,6 +714,11 @@ export class RgpdService {
           data: { photos: [] },
         });
       }
+      // Lo que escribió en la conversación de sus incidencias (y sus fotos).
+      await tx.incidentComment.updateMany({
+        where: { fromCustomer: true, incident: { customerId } },
+        data: { body: ANON, attachments: [] },
+      });
       // Las que reportó él desde el área de clientes llevan su nombre y su texto;
       // las del equipo conservan el texto (son del local), pero sin su nombre.
       await tx.incident.updateMany({

@@ -1922,9 +1922,13 @@ export class PortalService {
     await this.requireCustomer(tenantId, customerId);
     const c = await this.admin.customer.findUniqueOrThrow({
       where: { id: customerId },
-      select: { marketingOptOutAt: true, whatsappOptOutAt: true },
+      select: { marketingOptOutAt: true, whatsappOptOutAt: true, notifyAccessUse: true },
     });
-    return { marketing: !c.marketingOptOutAt, whatsapp: !c.whatsappOptOutAt };
+    return {
+      marketing: !c.marketingOptOutAt,
+      whatsapp: !c.whatsappOptOutAt,
+      accessUseAlerts: c.notifyAccessUse,
+    };
   }
 
   async updatePreferences(
@@ -1941,6 +1945,7 @@ export class PortalService {
     const updated = await this.admin.customer.update({
       where: { id: customerId },
       data: {
+        ...(input.accessUseAlerts !== undefined ? { notifyAccessUse: input.accessUseAlerts } : {}),
         ...(input.marketing !== undefined
           ? { marketingOptOutAt: input.marketing ? null : (current.marketingOptOutAt ?? now) }
           : {}),

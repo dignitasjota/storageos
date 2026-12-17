@@ -5445,3 +5445,13 @@ WHERE c.status IN ('active','suspended')
 ```
 
 Se arreglan revocando ese acceso desde la ficha del inquilino y creando otro.
+
+## §292. Área de clientes: mejoras de Accesos, Mensajes e Incidencias (2026-12-16)
+
+Migración `20270608100000_portal_improvements` (solo columnas nuevas; se aplica sola). Api, worker y web juntos.
+
+- **Accesos**: pases de visita para hoy o hasta 14 días, con franja; accesos adicionales con horario y caducidad; historial con el nombre del código, si se abrió desde el móvil y el motivo de la denegación; aviso opcional en el móvil al usarse un código suyo; botón «No puedo entrar» (incidencia urgente; en 30 minutos se suma a la misma).
+- **Mensajes**: horario de atención y «Visto»; «Preguntar esto a una persona» desde el asistente; el asistente conoce local, horarios, próximo cargo y estado del acceso.
+- **Incidencias**: conversación con fotos, reapertura durante 15 días, fecha prevista, aviso al pasar a «En curso» y al contestar, y aviso general a los inquilinos del local. Las de agua, cerradura y acceso que reporta el inquilino entran como de gravedad alta.
+
+Para el equipo: en la incidencia hay «Que lo lea el inquilino» al comentar, y en «Editar» la fecha prevista y el aviso a todo el local.

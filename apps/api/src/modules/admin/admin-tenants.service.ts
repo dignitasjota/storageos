@@ -2888,7 +2888,10 @@ export class AdminTenantsService {
       });
       await tx.taskComment.updateMany({ where: { tenantId }, data: { body: ANON } });
       await tx.businessReminderCompletion.updateMany({ where: { tenantId }, data: { note: null } });
-      await tx.incidentComment.updateMany({ where: { tenantId }, data: { body: ANON } });
+      await tx.incidentComment.updateMany({
+        where: { tenantId },
+        data: { body: ANON, attachments: [] },
+      });
       await tx.delinquencyCase.updateMany({
         where: { tenantId },
         data: { notes: null, custodyLocation: null, noticeTracking: null },

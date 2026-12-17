@@ -68,8 +68,15 @@ export function AccessLogsCard({ session }: { session: PortalSessionDto }) {
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate">{l.deviceName ?? t('fallbackDevice')}</span>
                   <span className="text-xs text-muted-foreground">
-                    {fmtDateTime(l.occurredAt)} · {methodLabel(l.method, t)}
+                    {fmtDateTime(l.occurredAt)} ·{' '}
+                    {l.fromPhone ? t('fromPhone') : methodLabel(l.method, t)}
+                    {l.credentialLabel ? ` · ${l.credentialLabel}` : ''}
                   </span>
+                  {!allowed && (
+                    <span className="text-xs text-destructive">
+                      {t(`reasons.${l.result}` as 'reasons.error')}
+                    </span>
+                  )}
                 </span>
                 <Badge variant={allowed ? 'default' : 'destructive'} className="shrink-0">
                   {allowed ? t('resultAllowed') : t('resultDenied')}

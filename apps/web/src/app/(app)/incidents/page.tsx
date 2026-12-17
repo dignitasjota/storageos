@@ -10,6 +10,7 @@ import {
   type IncidentCategory,
   type IncidentResponseHours,
   type InsuranceClaimStatus,
+  type MessageAttachmentDto,
   type IncidentDto,
   type IncidentSeverityValue,
   type IncidentStatusValue,
@@ -36,6 +37,7 @@ import { useConfirm } from '@/components/confirm-provider';
 import { CustomerSearchSelect } from '@/components/customer-search-select';
 import { SectionError } from '@/components/dashboard/section-state';
 import { DataTable } from '@/components/data-table';
+import { AttachmentList } from '@/components/messages/attachments';
 import { DateSelect } from '@/components/month-year-select';
 import { OpsExpenseDialog } from '@/components/operations/ops-expense-dialog';
 import { OpsFiles } from '@/components/operations/ops-files';
@@ -598,6 +600,7 @@ function IncidentDetailDialog({ id, onClose }: { id: string; onClose: () => void
   const createRepairTask = useCreateIncidentRepairTask(id);
   const reply = useReplyIncident(id);
   const [body, setBody] = useState('');
+  const [shared, setShared] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [editing, setEditing] = useState(false);
   const [expenseOpen, setExpenseOpen] = useState(false);
@@ -627,6 +630,18 @@ function IncidentDetailDialog({ id, onClose }: { id: string; onClose: () => void
 
   async function handleTransition(next: IncidentStatusValue) {
     let resolution: string | undefined;
+    let expectedDate: string | undefined;
+    if (next === 'investigating' && incident.data?.visibleToCustomer) {
+      const res = await ask({
+        title: 'Marcar como en investigación',
+        description:
+          'Se avisa al inquilino. Si sabes cuándo quedará resuelta, ponlo: lo verá en su área.',
+        input: { label: 'Fecha prevista (opcional)', type: 'date' },
+        confirmLabel: 'Marcar en investigación',
+      });
+      if (!res) return;
+      expectedDate = res.value || undefined;
+    }
     if (next === 'resolved' || next === 'dismissed') {
       const shown = incident.data?.visibleToCustomer;
       const res = await ask({
@@ -646,7 +661,11 @@ function IncidentDetailDialog({ id, onClose }: { id: string; onClose: () => void
     try {
       await transition.mutateAsync({
         id,
-        input: { status: next, ...(resolution ? { resolution } : {}) },
+        input: {
+          status: next,
+          ...(resolution ? { resolution } : {}),
+          ...(expectedDate ? { expectedDate } : {}),
+        },
       });
       toast.success('Estado actualizado.');
     } catch (err) {
@@ -657,8 +676,9 @@ function IncidentDetailDialog({ id, onClose }: { id: string; onClose: () => void
   async function handleAddComment() {
     if (!body.trim()) return;
     try {
-      await addComment.mutateAsync({ body });
+      await addComment.mutateAsync({ body, ...(shared ? { visibleToCustomer: true } : {}) });
       setBody('');
+      setShared(false);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : 'Error');
     }
@@ -776,6 +796,21 @@ function IncidentDetailDialog({ id, onClose }: { id: string; onClose: () => void
             {incident.data.description && (
               <div className="rounded-md border bg-muted/40 p-3 text-sm whitespace-pre-wrap">
                 {incident.data.description}
+              </div>
+            )}
+            {(incident.data.expectedDate || incident.data.facilityNotice) && (
+              <div className="rounded-md border p-3 text-sm">
+                {incident.data.expectedDate && (
+                  <p>Fecha prevista: {formatDate(incident.data.expectedDate)}</p>
+                )}
+                {incident.data.facilityNotice && (
+                  <p className="whitespace-pre-wrap">
+                    <span className="text-muted-foreground">
+                      Aviso a los inquilinos del local:{' '}
+                    </span>
+                    {incident.data.facilityNotice}
+                  </p>
+                )}
               </div>
             )}
             {incident.data.resolution &&
@@ -903,9 +938,18 @@ function IncidentDetailDialog({ id, onClose }: { id: string; onClose: () => void
                 {(comments.data ?? []).map((c) => (
                   <div key={c.id} className="rounded-md border p-2 text-sm">
                     <div className="text-xs text-muted-foreground">
-                      {c.authorName ?? 'Sistema'} · {new Date(c.createdAt).toLocaleString('es-ES')}
+                      {c.fromCustomer ? 'El inquilino' : (c.authorName ?? 'Sistema')} ·{' '}
+                      {new Date(c.createdAt).toLocaleString('es-ES')}
+                      {c.visibleToCustomer && !c.fromCustomer ? ' · la lee el inquilino' : ''}
                     </div>
                     <div className="whitespace-pre-wrap">{c.body}</div>
+                    <AttachmentList
+                      attachments={c.photos.map((f) => ({
+                        url: f.url,
+                        filename: f.filename,
+                        mimeType: f.mimeType as MessageAttachmentDto['mimeType'],
+                      }))}
+                    />
                   </div>
                 ))}
                 {(comments.data ?? []).length === 0 && (
@@ -917,7 +961,7 @@ function IncidentDetailDialog({ id, onClose }: { id: string; onClose: () => void
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
                   rows={2}
-                  placeholder="Añadir comentario..."
+                  placeholder={shared ? 'Escribe al inquilino…' : 'Añadir comentario interno…'}
                 />
                 <Button
                   size="sm"
@@ -927,6 +971,12 @@ function IncidentDetailDialog({ id, onClose }: { id: string; onClose: () => void
                   Enviar
                 </Button>
               </div>
+              {incident.data.customerId && incident.data.visibleToCustomer && (
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox checked={shared} onCheckedChange={(v) => setShared(v === true)} />
+                  Que lo lea el inquilino (se le avisa)
+                </label>
+              )}
             </div>
           </div>
         )}
@@ -1009,6 +1059,8 @@ function IncidentEditForm({ incident, onDone }: { incident: IncidentDto; onDone:
   const [unitId, setUnitId] = useState<string | undefined>(incident.unitId ?? undefined);
   const [assignee, setAssignee] = useState<string>(incident.assignedToUserId ?? 'none');
   const [visible, setVisible] = useState(incident.visibleToCustomer);
+  const [expectedDate, setExpectedDate] = useState(incident.expectedDate ?? '');
+  const [notice, setNotice] = useState(incident.facilityNotice ?? '');
   const [category, setCategory] = useState<IncidentCategory>(incident.category);
   const [cost, setCost] = useState(incident.cost !== null ? String(incident.cost) : '');
   const [claimStatus, setClaimStatus] = useState<string>(incident.insuranceClaimStatus ?? 'none');
@@ -1033,6 +1085,8 @@ function IncidentEditForm({ incident, onDone }: { incident: IncidentDto; onDone:
         assignedToUserId: assignee === 'none' ? null : assignee,
         ...(incident.customerId ? { visibleToCustomer: visible } : {}),
         category,
+        expectedDate: expectedDate || null,
+        facilityNotice: facilityId ? notice.trim() || null : null,
         cost: num(cost),
         insuranceClaimStatus: claimStatus === 'none' ? null : (claimStatus as InsuranceClaimStatus),
         insuranceClaimRef: claimStatus === 'none' ? null : claimRef.trim() || null,
@@ -1184,6 +1238,31 @@ function IncidentEditForm({ incident, onDone }: { incident: IncidentDto; onDone:
           onChange={(e) => setDescription(e.target.value)}
         />
       </div>
+      <div className="space-y-1">
+        <Label htmlFor="inc-expected">Fecha prevista de solución</Label>
+        <Input
+          id="inc-expected"
+          type="date"
+          value={expectedDate}
+          onChange={(e) => setExpectedDate(e.target.value)}
+        />
+      </div>
+      {facilityId && (
+        <div className="space-y-1">
+          <Label htmlFor="inc-notice">Aviso a todos los inquilinos del local</Label>
+          <Textarea
+            id="inc-notice"
+            rows={2}
+            maxLength={500}
+            value={notice}
+            onChange={(e) => setNotice(e.target.value)}
+            placeholder="La puerta del garaje está averiada. Entrad por la puerta principal."
+          />
+          <p className="text-xs text-muted-foreground">
+            Lo ven en su área mientras la incidencia siga abierta. Déjalo vacío para no avisar.
+          </p>
+        </div>
+      )}
       {incident.customerId && (
         <label className="flex items-start gap-2 text-sm">
           <Checkbox checked={visible} onCheckedChange={(v) => setVisible(v === true)} />

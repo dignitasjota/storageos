@@ -8,7 +8,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
-import { accessWindowsFrom } from '@storageos/shared';
+import { accessWindowsFrom, zonedWallTimeToIso, type AccessWindow } from '@storageos/shared';
 
 import { ACCESS_CUT_APPLIED_WHERE } from '../../common/access-cut';
 import { isPassSpent, passVisitStart } from '../../common/access-pass';
@@ -180,6 +180,16 @@ const MAX_TEMPORARY_LIST = 200;
 
 /** Pases de visita que puede crear un inquilino al día desde su área de clientes. */
 const VISITOR_PASSES_PER_DAY = 3;
+const VISITOR_PASS_MAX_DAYS_AHEAD = 14;
+
+interface VisitorPassArgs {
+  label: string;
+  facilityId?: string | undefined;
+  authorizedPersonId?: string | null;
+  date?: string | undefined;
+  from?: string | undefined;
+  to?: string | undefined;
+}
 
 @Injectable()
 export class AccessCredentialsService {
@@ -1665,13 +1675,18 @@ export class AccessCredentialsService {
           where: { customerId },
           orderBy: { occurredAt: 'desc' },
           take: 50,
-          include: { device: { select: { name: true } } },
+          include: {
+            device: { select: { name: true } },
+            credential: { select: { label: true } },
+          },
         }),
       tenantId,
     );
     return rows.map((r) => ({
       id: r.id,
       deviceName: r.device?.name ?? null,
+      credentialLabel: r.credential?.label ?? null,
+      fromPhone: r.reason === 'portal_open_by_customer',
       method: r.method as PortalAccessLogDto['method'],
       result: r.result as PortalAccessLogDto['result'],
       occurredAt: r.occurredAt.toISOString(),
@@ -1796,15 +1811,28 @@ export class AccessCredentialsService {
   createExtraForCustomer(
     tenantId: string,
     customerId: string,
-    label: string,
+    input: { label: string; expiresOn?: string | undefined; window?: AccessWindow | undefined },
   ): Promise<PortalAccessCredentialDto> {
-    return this.serialized(customerId, () => this.addExtra(tenantId, customerId, label));
+    return this.serialized(customerId, () => this.addExtra(tenantId, customerId, input));
+  }
+
+  /** Zona horaria del local (para las fechas y horas que elige el inquilino). */
+  private async facilityTimezone(tenantId: string, facilityId: string): Promise<string> {
+    const facility = await this.prisma.withTenant(
+      (tx) =>
+        tx.facility.findFirst({
+          where: { id: facilityId, deletedAt: null },
+          select: { timezone: true },
+        }),
+      tenantId,
+    );
+    return facility?.timezone ?? 'Europe/Madrid';
   }
 
   private async addExtra(
     tenantId: string,
     customerId: string,
-    label: string,
+    input: { label: string; expiresOn?: string | undefined; window?: AccessWindow | undefined },
   ): Promise<PortalAccessCredentialDto> {
     await this.assertNotCutForDebt(tenantId, customerId);
     const limit = await this.prisma.withTenant(
@@ -1830,16 +1858,29 @@ export class AccessCredentialsService {
       });
     }
     const scope = await this.requireCustomerScope(tenantId, customerId);
+    let expiresAt: string | undefined;
+    if (input.expiresOn) {
+      const tz = await this.facilityTimezone(tenantId, scope.allowedFacilityIds[0]!);
+      const end = zonedNextDayStart(input.expiresOn, tz);
+      if (!(end.getTime() > Date.now())) {
+        throw new BadRequestException({
+          code: 'expiry_in_past',
+          message: 'La fecha de caducidad no puede haber pasado',
+        });
+      }
+      expiresAt = end.toISOString();
+    }
     const created = await this.create({
       tenantId,
       userId: null,
       input: {
         customerId,
         method: 'pin',
-        label: label.trim() || 'Acceso adicional',
+        label: input.label.trim() || 'Acceso adicional',
         allowedFacilityIds: scope.allowedFacilityIds,
         allowedUnitIds: scope.allowedUnitIds,
-        allowedHours: { windows: [] },
+        allowedHours: { windows: input.window ? [input.window] : [] },
+        ...(expiresAt ? { expiresAt } : {}),
         bypassCurfew: false,
         metadata: { source: 'portal_self_service' },
       } as CreateCredentialInput,
@@ -1867,7 +1908,7 @@ export class AccessCredentialsService {
   createVisitorPassForCustomer(
     tenantId: string,
     customerId: string,
-    args: { label: string; facilityId?: string | undefined; authorizedPersonId?: string | null },
+    args: VisitorPassArgs,
   ): Promise<PortalAccessCredentialDto & { facilityId: string }> {
     return this.serialized(customerId, () => this.addVisitorPass(tenantId, customerId, args));
   }
@@ -1875,7 +1916,7 @@ export class AccessCredentialsService {
   private async addVisitorPass(
     tenantId: string,
     customerId: string,
-    args: { label: string; facilityId?: string | undefined; authorizedPersonId?: string | null },
+    args: VisitorPassArgs,
   ): Promise<PortalAccessCredentialDto & { facilityId: string }> {
     await this.assertNotCutForDebt(tenantId, customerId);
     const all = await this.requireCustomerScope(tenantId, customerId);
@@ -1923,8 +1964,32 @@ export class AccessCredentialsService {
         message: `Puedes crear como mucho ${VISITOR_PASSES_PER_DAY} pases de visita al día`,
       });
     }
+    const day = args.date ?? today;
+    const last = new Date(`${today}T00:00:00Z`);
+    last.setUTCDate(last.getUTCDate() + VISITOR_PASS_MAX_DAYS_AHEAD);
+    if (day < today || day > last.toISOString().slice(0, 10)) {
+      throw new BadRequestException({
+        code: 'visit_date_not_allowed',
+        message: `El pase puede ser para hoy o para los próximos ${VISITOR_PASS_MAX_DAYS_AHEAD} días`,
+      });
+    }
+    const validFrom = args.from
+      ? new Date(zonedWallTimeToIso(day, args.from, tz))
+      : day > today
+        ? zonedDayStart(day, tz)
+        : null;
+    const validUntil = args.to
+      ? new Date(zonedWallTimeToIso(day, args.to, tz))
+      : zonedNextDayStart(day, tz);
+    if (!(validUntil.getTime() > Date.now())) {
+      throw new BadRequestException({
+        code: 'visit_in_past',
+        message: 'Esa hora ya ha pasado',
+      });
+    }
     const scope = await this.requireCustomerScope(tenantId, customerId, facilityId);
     const created = await this.create({
+      ...(validFrom ? { validFrom } : {}),
       tenantId,
       userId: null,
       input: {
@@ -1936,7 +2001,7 @@ export class AccessCredentialsService {
         allowedHours: { windows: [] },
         bypassCurfew: false,
         maxUses: 1,
-        expiresAt: zonedNextDayStart(today, tz).toISOString(),
+        expiresAt: validUntil.toISOString(),
         metadata: {
           source: 'portal_visitor',
           facilityId,

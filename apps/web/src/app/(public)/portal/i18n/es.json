@@ -383,7 +383,10 @@
         "validFrom": "Empieza a valer el {date}.",
         "expiresAt": "Vale hasta el {date}.",
         "loadError": "No se han podido cargar tus accesos.",
-        "retry": "Reintentar"
+        "retry": "Reintentar",
+        "expiresField": "Vale hasta (opcional)",
+        "fromField": "Desde las (opcional)",
+        "toField": "Hasta las (opcional)"
       },
       "incidents": {
         "title": "Incidencias",
@@ -419,7 +422,18 @@
         "unit": "Trastero {code}",
         "photos": "Fotos que adjuntaste",
         "detail": "Ver detalle",
-        "hideDetail": "Ocultar detalle"
+        "hideDetail": "Ocultar detalle",
+        "knownProblem": "problema que ya estamos atendiendo",
+        "expectedOn": "Prevista para el {date}",
+        "reply": "Responder",
+        "replyPlaceholder": "Escribe aquí si quieres añadir algo",
+        "replySent": "Respuesta enviada",
+        "reopen": "Sigue pasando: reabrir",
+        "reopenPlaceholder": "Cuéntanos qué sigue pasando",
+        "reopenHint": "Puedes reabrirla durante {days} días desde que se cerró.",
+        "reopened": "Incidencia reabierta",
+        "you": "Tú",
+        "team": "El equipo"
       },
       "facility": {
         "title": "Tu local",
@@ -538,7 +552,17 @@
         "methodQr": "QR",
         "methodRfid": "Tarjeta",
         "resultAllowed": "Entrada",
-        "resultDenied": "Denegado"
+        "resultDenied": "Denegado",
+        "fromPhone": "Desde el móvil",
+        "reasons": {
+          "denied_invalid_credential": "Código no válido o caducado",
+          "denied_inactive_credential": "Código desactivado o ya usado",
+          "denied_outside_hours": "Fuera de horario",
+          "denied_wrong_facility": "No vale para esta puerta",
+          "denied_dunning": "Acceso cortado por un pago pendiente",
+          "denied_unknown": "Código no reconocido",
+          "error": "La puerta no respondió"
+        }
       },
       "additionalUnit": {
         "title": "Contratar otro trastero",
@@ -607,7 +631,8 @@
         "emptyHint": "Pregúntame sobre tu trastero, tus facturas o cómo funciona el servicio. Si no puedo resolverlo, te diré cómo contactar con tu gestor.",
         "fallbackAnswer": "No he podido responder ahora. Escríbenos desde la pestaña «Mensajes».",
         "inputPlaceholder": "Escribe tu pregunta…",
-        "send": "Enviar"
+        "send": "Enviar",
+        "askPerson": "Preguntar esto a una persona"
       },
       "chat": {
         "title": "Mensajes con tu gestor",
@@ -622,7 +647,10 @@
         "loadError": "No se han podido cargar los mensajes.",
         "retry": "Reintentar",
         "older": "Ver mensajes anteriores",
-        "auto": "Respuesta automática"
+        "auto": "Respuesta automática",
+        "seen": "Visto",
+        "openNow": "Ahora estamos atendiendo. Horario:",
+        "closedNow": "Ahora estamos fuera de horario. Atendemos:"
       },
       "documents": {
         "pendingTitle": "Te hemos pedido",
@@ -813,8 +841,8 @@
       },
       "visitors": {
         "title": "Visitas y personas autorizadas",
-        "subtitle": "Crea un código de un solo uso para quien venga hoy (mudanza, un familiar, un transportista) y guarda a quién autorizas.",
-        "newPass": "Pase de visita para hoy",
+        "subtitle": "Crea un código para quien venga (mudanza, un familiar, un transportista), para hoy o para otro día, y guarda a quién autorizas.",
+        "newPass": "Nuevo pase de visita",
         "peopleTitle": "Personas autorizadas",
         "peopleEmpty": "Aún no has añadido a nadie.",
         "addPerson": "Añadir persona",
@@ -827,17 +855,20 @@
         "added": "Persona añadida.",
         "error": "No se ha podido guardar.",
         "passTitle": "Pase de visita",
-        "passDescription": "Un código que abre una sola vez, hasta medianoche. El equipo del local sabrá quién viene.",
+        "passDescription": "Un código para una sola visita. El equipo del local sabrá quién viene.",
         "whoLabel": "¿Quién viene?",
         "someoneElse": "Otra persona",
         "visitorNamePlaceholder": "Nombre de quien viene",
         "facilityLabel": "Local",
         "createPass": "Crear el código",
-        "passValidToday": "Vale para una entrada hoy, hasta medianoche.",
+        "passValidToday": "Vale para una sola visita, el día y las horas que has elegido.",
         "share": "Enviar",
         "copy": "Copiar",
         "copied": "Copiado.",
-        "shareText": "Tu código para entrar hoy: {pin}. Vale para una sola entrada, hasta medianoche. {facility}"
+        "shareText": "Tu código para entrar: {pin}. Vale para una sola visita. {facility}",
+        "dateLabel": "Día (hoy si lo dejas vacío)",
+        "fromLabel": "Desde las",
+        "toLabel": "Hasta las"
       },
       "legacyInvoices": {
         "title": "Facturas anteriores",
@@ -870,7 +901,9 @@
         "whatsappHint": "Si lo desactivas, te avisaremos solo por correo.",
         "note": "Los avisos importantes (facturas, pagos, tu acceso) te llegan siempre por correo.",
         "saved": "Preferencias guardadas.",
-        "error": "No se ha podido guardar."
+        "error": "No se ha podido guardar.",
+        "accessUse": "Avisarme cuando usen un código que he dado",
+        "accessUseHint": "Accesos adicionales y pases de visita. Necesitas los avisos del móvil activados."
       },
       "withdrawal": {
         "deadline": "Puedes desistir de este contrato sin dar explicaciones hasta el {date}.",
@@ -985,6 +1018,24 @@
           "card": "Pagar {total} con tarjeta",
           "bizum": "Pagar {total} con Bizum"
         }
+      },
+      "accessHelp": {
+        "button": "No puedo entrar",
+        "title": "No puedo entrar",
+        "description": "Avisamos al equipo como urgente. Si hay peligro, llama a emergencias.",
+        "problem": "¿Qué pasa?",
+        "problems": {
+          "code": "El código no funciona",
+          "door": "La puerta no abre",
+          "phone": "No puedo abrir desde el móvil",
+          "other": "Otra cosa"
+        },
+        "door": "¿En qué puerta?",
+        "anyDoor": "No lo sé",
+        "note": "Algo más que debamos saber (opcional)",
+        "send": "Avisar al equipo",
+        "sent": "Aviso enviado. Lo verás en Incidencias.",
+        "error": "No se pudo enviar el aviso"
       }
     },
     "gocardless": {

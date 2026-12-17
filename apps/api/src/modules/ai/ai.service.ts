@@ -1438,8 +1438,10 @@ Redacta el borrador de campaña:`;
     tenantId: string;
     customerId: string;
     input: PortalAiChatInput;
+    /** Datos del local, del cobro y del acceso, ya redactados. */
+    context?: string;
   }): Promise<PortalAiChatResultDto> {
-    const { tenantId, customerId, input } = args;
+    const { tenantId, customerId, input, context } = args;
     if (!(await this.hasAiFeature(tenantId))) {
       throw new ForbiddenException({
         code: 'feature_not_in_plan',
@@ -1531,7 +1533,9 @@ ${faqText}
 
 Datos del inquilino (${custName}):
 - Trasteros activos: ${contractsText}
-- Facturas pendientes: ${ctx.invoices.length}${debt > 0 ? ` (importe pendiente ${Math.round(debt * 100) / 100} €)` : ''}`;
+- Facturas pendientes: ${ctx.invoices.length}${debt > 0 ? ` (importe pendiente ${Math.round(debt * 100) / 100} €)` : ''}${
+      context ? `\n${context}` : ''
+    }`;
 
     const history = (input.history ?? []).slice(-10).map((m) => ({
       role: m.role,

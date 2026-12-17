@@ -28,7 +28,7 @@ export interface ConfirmOptions {
     /** Texto ya escrito al abrir (se puede cambiar). */
     defaultValue?: string;
     /** Con `password` el texto se devuelve tal cual, sin recortar espacios. */
-    type?: 'text' | 'email' | 'password';
+    type?: 'text' | 'email' | 'password' | 'date';
   };
 }
 

@@ -66,6 +66,16 @@ export function PreferencesCard({ session }: { session: PortalSessionDto }) {
       <CardContent className="space-y-3 text-sm">
         <label className="flex items-start gap-3">
           <Checkbox
+            checked={prefs.accessUseAlerts}
+            onCheckedChange={(v) => void set('accessUseAlerts', v === true)}
+          />
+          <span>
+            <span className="block font-medium">{t('accessUse')}</span>
+            <span className="block text-xs text-muted-foreground">{t('accessUseHint')}</span>
+          </span>
+        </label>
+        <label className="flex items-start gap-3">
+          <Checkbox
             checked={prefs.marketing}
             onCheckedChange={(v) => void set('marketing', v === true)}
           />

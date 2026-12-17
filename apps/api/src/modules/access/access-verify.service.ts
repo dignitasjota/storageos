@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { verify as argonVerify } from '@node-rs/argon2';
 import { accessWindowsFrom, isValidTimeZone, isWithinAccessWindows } from '@storageos/shared';
 
@@ -8,6 +9,7 @@ import { CryptoService } from '../../common/crypto/crypto.service';
 import { insensitiveEquals, sameText } from '../../common/insensitive-match';
 import { STARTED_CONTRACT_WHERE } from '../../common/pre-opening';
 import { isSafeOutboundUrl } from '../../common/security/safe-outbound-url';
+import { DOMAIN_EVENTS, type CustomerNotifyPayload } from '../automations/domain-events';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
 import { AccessAlertsService } from './access-alerts.service';
@@ -171,7 +173,39 @@ export class AccessVerifyService {
     private readonly rateLimit: AccessRateLimitService,
     private readonly alerts: AccessAlertsService,
     private readonly config: ConfigService<Env, true>,
+    private readonly events: EventEmitter2,
   ) {}
+
+  /**
+   * Avisa al inquilino, si lo pidió, de que alguien ha usado un código que él
+   * dio (acceso adicional o pase de visita). No frena la apertura.
+   */
+  private async notifyCodeUse(
+    tenantId: string,
+    credential: { customerId: string | null; label: string | null; metadata: unknown },
+    deviceName: string,
+  ): Promise<void> {
+    const source = (credential.metadata as { source?: unknown } | null)?.source;
+    if (!credential.customerId) return;
+    if (source !== 'portal_self_service' && source !== 'portal_visitor') return;
+    try {
+      const customer = await this.admin.customer.findFirst({
+        where: { id: credential.customerId, tenantId, deletedAt: null, notifyAccessUse: true },
+        select: { id: true },
+      });
+      if (!customer) return;
+      const who = credential.label ?? 'un acceso tuyo';
+      this.events.emit(DOMAIN_EVENTS.access_code_used, {
+        tenantId,
+        customerId: customer.id,
+        title: 'Han usado un código tuyo',
+        body: `${who}: ${deviceName}`,
+        en: { title: 'One of your codes was used', body: `${who}: ${deviceName}` },
+      } satisfies CustomerNotifyPayload);
+    } catch (err) {
+      this.logger.warn(`No se pudo avisar del uso del código: ${String(err)}`);
+    }
+  }
 
   /**
    * En producción, una puerta sin cerradura conectada (la simulada por
@@ -486,6 +520,7 @@ export class AccessVerifyService {
 
     // Acceso permitido → limpia los contadores/bloqueos del device y la credencial.
     await this.rateLimit.reset(device.id, credentialRow.id);
+    await this.notifyCodeUse(tenantId, credentialRow, device.name);
 
     await this.log({
       tenantId,
@@ -535,12 +570,23 @@ export class AccessVerifyService {
         // La cerradura de un trastero solo es una puerta para quien lo alquila.
         OR: [{ unitId: null }, { unitId: { in: contracts.map((c) => c.unitId) } }],
       },
-      select: { id: true, name: true, provider: true, facility: { select: { name: true } } },
+      select: {
+        id: true,
+        name: true,
+        provider: true,
+        facilityId: true,
+        facility: { select: { name: true } },
+      },
       orderBy: [{ name: 'asc' }],
     });
     return devices
       .filter((d) => !this.isUnconnected(d))
-      .map((d) => ({ id: d.id, name: d.name, facilityName: d.facility.name }));
+      .map((d) => ({
+        id: d.id,
+        name: d.name,
+        facilityId: d.facilityId,
+        facilityName: d.facility.name,
+      }));
   }
 
   /** El inquilino abre una puerta desde el portal (con sus credenciales activas). */
@@ -691,6 +737,7 @@ export class AccessVerifyService {
     });
     if (openResult.dispatched) {
       await this.rateLimit.reset(device.id, chosen.id);
+      await this.notifyCodeUse(tenantId, chosen, device.name);
       await this.admin.accessCredential
         .update({ where: { id: chosen.id }, data: { lastUsedAt: new Date() } })
         .catch((err) => this.logger.warn(`No se pudo actualizar lastUsedAt: ${String(err)}`));

@@ -97,6 +97,25 @@ describe('Bloqueo del realquiler con la revocación pendiente (e2e)', () => {
         cancellationNoticeDays: 30,
       });
 
+    // Las revocaciones van en segundo plano y una a una: han terminado cuando todos
+    // los accesos constan revocados, la puerta (que responde) ya no los tiene y la
+    // cerradura (sin conexión) ha dejado constancia del fallo.
+    const settled = (customerId: string) =>
+      eventually(async () => {
+        const creds = await adminClient.accessCredential.findMany({
+          where: { customerId },
+          include: { syncEntries: true },
+        });
+        return (
+          creds.length > 0 &&
+          creds.every(
+            (c) =>
+              c.status === 'revoked' &&
+              c.syncEntries.every((e) => e.deviceId === lockId && e.lastError),
+          )
+        );
+      });
+
     // Ana alquila el A y tiene su PIN en la cerradura y en la puerta.
     const ana = await newCustomer('Ana');
     const c1 = await contractFor(ana, unitA);
@@ -127,6 +146,7 @@ describe('Bloqueo del realquiler con la revocación pendiente (e2e)', () => {
     ).toBe(true);
     expect(stub.stateOf(lockId, credId)).toBe('active');
 
+    expect(await settled(ana)).toBe(true);
     const pending = await request(server)
       .get(`/access/pending-revocations?unitId=${unitA}`)
       .set(auth);
@@ -211,6 +231,7 @@ describe('Bloqueo del realquiler con la revocación pendiente (e2e)', () => {
       );
     });
     expect(again).toBe(true);
+    expect(await settled(luis)).toBe(true);
     const second = (
       await request(server).get(`/access/pending-revocations?unitId=${unitA}`).set(auth)
     ).body as { syncId: string; credentialId: string }[];

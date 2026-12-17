@@ -13,7 +13,14 @@ import { portalApiFetch } from '@/lib/portal/portal-fetch';
 
 type Turn = { role: 'user' | 'assistant'; content: string };
 
-export function PortalAiChatCard({ session }: { session: PortalSessionDto }) {
+export function PortalAiChatCard({
+  session,
+  onHandoff,
+}: {
+  session: PortalSessionDto;
+  /** Lleva la última pregunta al chat con el equipo, para no repetirla. */
+  onHandoff: (question: string) => void;
+}) {
   const t = useTranslations('portal.consume.aiChat');
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -74,6 +81,8 @@ export function PortalAiChatCard({ session }: { session: PortalSessionDto }) {
 
   if (!enabled) return null;
 
+  const lastQuestion = [...turns].reverse().find((m) => m.role === 'user')?.content;
+
   return (
     <Card>
       <CardHeader>
@@ -128,6 +137,22 @@ export function PortalAiChatCard({ session }: { session: PortalSessionDto }) {
             <Send className="h-4 w-4" />
           </Button>
         </div>
+        {lastQuestion && (
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="h-auto p-0"
+            onClick={() => {
+              onHandoff(lastQuestion);
+              document
+                .getElementById('portal-team-chat')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+          >
+            {t('askPerson')}
+          </Button>
+        )}
       </CardContent>
     </Card>
   );

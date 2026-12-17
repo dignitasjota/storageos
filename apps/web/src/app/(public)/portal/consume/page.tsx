@@ -57,6 +57,7 @@ import { intlLocaleForPortal } from '../i18n/messages';
 import { usePortalLocale } from '../i18n/provider';
 
 import { AccessCredentialItem } from './access-credential';
+import { AccessHelp } from './access-help';
 import { AccessLogsCard } from './access-logs-card';
 import { AdditionalUnitCard } from './additional-unit-card';
 import { AdvancePaymentCard, type AdvanceMethod } from './advance-payment-card';
@@ -72,6 +73,7 @@ import { DoorOpenCard } from './door-open-card';
 import { ExtrasCard } from './extras-card';
 import { FacilityInfoCard } from './facility-info-card';
 import { FaqCard } from './faq-card';
+import { FacilityNotices, IncidentList } from './incident-list';
 import { InsuranceCard } from './insurance-card';
 import { InvoicesList } from './invoices-list';
 import { LegacyInvoicesCard } from './legacy-invoices-card';
@@ -94,11 +96,7 @@ import { WithdrawalNotice } from './withdrawal-notice';
 
 import { StripeSetupForm } from '@/components/billing/stripe-setup-form';
 import { ThemeToggle } from '@/components/layout/theme-toggle';
-import {
-  AttachmentList,
-  AttachmentPicker,
-  uploadMessageAttachments,
-} from '@/components/messages/attachments';
+import { AttachmentPicker, uploadMessageAttachments } from '@/components/messages/attachments';
 import { InstallPwaButton } from '@/components/pwa/install-pwa-button';
 import { TenantAppHead } from '@/components/pwa/tenant-app-head';
 import { Badge } from '@/components/ui/badge';
@@ -348,7 +346,6 @@ function PortalConsumeContent() {
   const [unreadMessages, setUnreadMessages] = useState(0);
   const [chatDraft, setChatDraft] = useState<ChatDraft>({ text: '', files: [] });
   const [accessFailed, setAccessFailed] = useState(false);
-  const [openIncident, setOpenIncident] = useState<string | null>(null);
   /** Estado de cada incidencia la última vez que miró la pestaña. */
   const [seenIncidents, setSeenIncidents] = useState<Record<string, string>>({});
   const [tab, setTab] = useState('inicio');
@@ -459,6 +456,9 @@ function PortalConsumeContent() {
   const [addingAccess, setAddingAccess] = useState(false);
   const [extraAccessOpen, setExtraAccessOpen] = useState(false);
   const [extraAccessLabel, setExtraAccessLabel] = useState('');
+  const [extraAccessExpires, setExtraAccessExpires] = useState('');
+  const [extraAccessFrom, setExtraAccessFrom] = useState('');
+  const [extraAccessTo, setExtraAccessTo] = useState('');
   const [nightPassConfirmOpen, setNightPassConfirmOpen] = useState(false);
   const [nightPassFacility, setNightPassFacility] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
@@ -783,12 +783,30 @@ function PortalConsumeContent() {
       const created = await portalFetch<PortalAccessCredentialDto>(
         session,
         '/portal/me/access/extra',
-        { method: 'POST', json: { label } },
+        {
+          method: 'POST',
+          json: {
+            label,
+            ...(extraAccessExpires ? { expiresOn: extraAccessExpires } : {}),
+            ...(extraAccessFrom && extraAccessTo
+              ? {
+                  window: {
+                    days: [0, 1, 2, 3, 4, 5, 6],
+                    start: extraAccessFrom,
+                    end: extraAccessTo,
+                  },
+                }
+              : {}),
+          },
+        },
       );
       // Sin la lista cargada no se inventa una de un solo acceso.
       setAccess((prev) => (prev ? [created, ...prev] : prev));
       setExtraAccessOpen(false);
       setExtraAccessLabel('');
+      setExtraAccessExpires('');
+      setExtraAccessFrom('');
+      setExtraAccessTo('');
       toast.success(tAccess('extraAccessCreated'));
     } catch (err) {
       toast.error(err instanceof ApiError ? err.body.message : tAccess('extraAccessError'));
@@ -2028,11 +2046,27 @@ function PortalConsumeContent() {
             </Card>
 
             {hasStartedContract && <VisitorsCard session={session} facilities={facilities} />}
+            {session && (
+              <AccessHelp
+                session={session}
+                onSent={(incident) =>
+                  setIncidents((prev) => [
+                    incident,
+                    ...(prev ?? []).filter((x) => x.id !== incident.id),
+                  ])
+                }
+              />
+            )}
             <AccessLogsCard session={session} />
           </TabsContent>
 
           <TabsContent value="mensajes" className="space-y-6">
-            {session && <PortalAiChatCard session={session} />}
+            {session && (
+              <PortalAiChatCard
+                session={session}
+                onHandoff={(question) => setChatDraft((d) => ({ ...d, text: question }))}
+              />
+            )}
             {session && (
               <ChatCard session={session} draft={chatDraft} onDraftChange={setChatDraft} />
             )}
@@ -2040,6 +2074,7 @@ function PortalConsumeContent() {
           </TabsContent>
 
           <TabsContent value="incidencias" className="space-y-6">
+            {session && <FacilityNotices session={session} />}
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
@@ -2115,78 +2150,16 @@ function PortalConsumeContent() {
                   {tIncidents('submit')}
                 </Button>
 
-                {(incidents ?? []).length > 0 && (
-                  <ul className="space-y-2 border-t pt-3">
-                    {(incidents ?? []).map((i) => (
-                      <li key={i.id} className="space-y-1 text-sm">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="line-clamp-1">{i.title}</span>
-                          <Badge variant={i.status === 'resolved' ? 'default' : 'secondary'}>
-                            {i.status === 'reported'
-                              ? tIncidents('statusReported')
-                              : i.status === 'investigating'
-                                ? tIncidents('statusInvestigating')
-                                : i.status === 'resolved'
-                                  ? tIncidents('statusResolved')
-                                  : tIncidents('statusDismissed')}
-                          </Badge>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          {tIncidents('sentOn', {
-                            date: new Date(i.createdAt).toLocaleDateString(
-                              intlLocaleForPortal(locale),
-                              { day: 'numeric', month: 'long' },
-                            ),
-                          })}
-                          {i.unitCode ? ` · ${tIncidents('unit', { code: i.unitCode })}` : ''}
-                          {` · ${tIncidents(`categories.${i.category}` as 'categories.other')}`}
-                        </p>
-                        {(i.description || i.photos.length > 0) && (
-                          <button
-                            type="button"
-                            className="text-xs font-medium text-primary underline-offset-2 hover:underline"
-                            aria-expanded={openIncident === i.id}
-                            onClick={() => setOpenIncident(openIncident === i.id ? null : i.id)}
-                          >
-                            {tIncidents(openIncident === i.id ? 'hideDetail' : 'detail')}
-                          </button>
-                        )}
-                        {openIncident === i.id && (
-                          <div className="space-y-1">
-                            {i.description && (
-                              <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-                                {i.description}
-                              </p>
-                            )}
-                            {i.photos.length > 0 && (
-                              <div
-                                className="flex flex-wrap gap-2"
-                                aria-label={tIncidents('photos')}
-                              >
-                                <AttachmentList attachments={i.photos} />
-                              </div>
-                            )}
-                          </div>
-                        )}
-                        {i.closedAt && (
-                          <p className="text-xs text-muted-foreground">
-                            {tIncidents('closedOn', {
-                              date: new Date(i.closedAt).toLocaleDateString(
-                                intlLocaleForPortal(locale),
-                                { day: 'numeric', month: 'long', year: 'numeric' },
-                              ),
-                            })}
-                          </p>
-                        )}
-                        {i.resolution && (
-                          <p className="whitespace-pre-wrap rounded-md bg-muted/50 p-2 text-xs">
-                            <span className="font-medium">{tIncidents('resolution')}: </span>
-                            {i.resolution}
-                          </p>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
+                {session && (
+                  <IncidentList
+                    session={session}
+                    incidents={incidents ?? []}
+                    onChange={(updated) =>
+                      setIncidents((prev) =>
+                        (prev ?? []).map((x) => (x.id === updated.id ? updated : x)),
+                      )
+                    }
+                  />
                 )}
               </CardContent>
             </Card>
@@ -2491,6 +2464,35 @@ function PortalConsumeContent() {
                 if (e.key === 'Enter' && extraAccessLabel.trim()) void submitExtraAccess();
               }}
             />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="col-span-2 space-y-1 text-sm">
+              <span className="font-medium">{tAccess('expiresField')}</span>
+              <Input
+                type="date"
+                value={extraAccessExpires}
+                onChange={(e) => setExtraAccessExpires(e.target.value)}
+                className="text-base sm:text-sm"
+              />
+            </label>
+            <label className="space-y-1 text-sm">
+              <span className="font-medium">{tAccess('fromField')}</span>
+              <Input
+                type="time"
+                value={extraAccessFrom}
+                onChange={(e) => setExtraAccessFrom(e.target.value)}
+                className="text-base sm:text-sm"
+              />
+            </label>
+            <label className="space-y-1 text-sm">
+              <span className="font-medium">{tAccess('toField')}</span>
+              <Input
+                type="time"
+                value={extraAccessTo}
+                onChange={(e) => setExtraAccessTo(e.target.value)}
+                className="text-base sm:text-sm"
+              />
+            </label>
           </div>
           <div className="mt-4 flex justify-end gap-2">
             <Button variant="outline" onClick={() => setExtraAccessOpen(false)}>

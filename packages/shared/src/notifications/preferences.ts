@@ -146,7 +146,7 @@ export const NOTICE_GROUP_INFO: Record<NoticeGroup, NoticeGroupInfo> = {
     label: 'Incidencias y tareas',
     description: 'Incidencias nuevas y las tareas o incidencias que te asignan.',
     defaultOn: true,
-    types: ['incident.created', 'incident.assigned', 'task.assigned'],
+    types: ['incident.created', 'incident.assigned', 'incident.customer_reply', 'task.assigned'],
   },
   access: {
     label: 'Accesos y cámaras',

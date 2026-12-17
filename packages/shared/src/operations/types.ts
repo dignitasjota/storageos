@@ -85,6 +85,10 @@ export interface IncidentDto {
   reportedByExternal: string | null;
   /** El inquilino la ve en su área de clientes. */
   visibleToCustomer: boolean;
+  /** Cuándo se espera resolverla (YYYY-MM-DD). */
+  expectedDate: string | null;
+  /** Texto avisado a todos los inquilinos del local. */
+  facilityNotice: string | null;
   category: IncidentCategory;
   /** Fotos y documentos (con URL firmada solo en la ficha). */
   photos: OpsFileDto[];
@@ -114,6 +118,9 @@ export interface IncidentCommentDto {
   authorName: string | null;
   body: string;
   createdAt: string;
+  visibleToCustomer: boolean;
+  fromCustomer: boolean;
+  photos: { id: string; filename: string; mimeType: string; url: string }[];
 }
 
 export interface ProductDto {

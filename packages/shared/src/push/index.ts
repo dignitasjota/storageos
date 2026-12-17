@@ -73,6 +73,7 @@ export const STAFF_PUSH_TYPES: Record<string, string> = {
   'web_chat.handoff': 'Un visitante de tu web quiere hablar con una persona',
   'web_chat.message': 'Mensaje en el chat de tu web',
   'incident.created': 'Incidencia nueva',
+  'incident.customer_reply': 'Respuesta en una incidencia',
   'incident.assigned': 'Te han asignado una incidencia',
   'task.assigned': 'Te han asignado una tarea',
   'contract.move_out_requested': 'Un inquilino pide la baja',

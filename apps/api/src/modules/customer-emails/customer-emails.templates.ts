@@ -228,8 +228,9 @@ export type CustomerEmailData =
   | {
       kind: 'incident_update';
       title: string;
-      outcome: 'resolved' | 'dismissed';
+      outcome: 'in_progress' | 'reply' | 'resolved' | 'dismissed';
       resolution: string | null;
+      expectedDate?: string | null;
     }
   | { kind: 'staff_message'; tenantName: string; body: string; viaEmail?: boolean };
 
@@ -863,6 +864,34 @@ function content(data: CustomerEmailData, l: Locale, base?: CustomerEmailBase): 
       };
     }
     case 'incident_update': {
+      const cta = en ? 'Go to my customer area' : 'Ir a mi área de clientes';
+      if (data.outcome === 'in_progress') {
+        const when = data.expectedDate ? day(new Date(`${data.expectedDate}T12:00:00Z`), l) : null;
+        return {
+          subject: en ? 'We are working on your issue' : 'Estamos con tu incidencia',
+          paragraphs: [
+            en
+              ? `We are working on your issue “${data.title}”.`
+              : `Estamos con tu incidencia «${data.title}».`,
+            when
+              ? en
+                ? `We expect to solve it by ${when}.`
+                : `La esperamos resolver el ${when}.`
+              : '',
+          ],
+          cta,
+        };
+      }
+      if (data.outcome === 'reply') {
+        return {
+          subject: en ? 'We replied to your issue' : 'Te hemos contestado en tu incidencia',
+          paragraphs: [
+            en ? `About your issue “${data.title}”:` : `Sobre tu incidencia «${data.title}»:`,
+            data.resolution ?? '',
+          ],
+          cta,
+        };
+      }
       const resolved = data.outcome === 'resolved';
       return {
         subject: en

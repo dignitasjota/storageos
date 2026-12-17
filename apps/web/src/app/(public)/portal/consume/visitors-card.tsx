@@ -52,6 +52,9 @@ export function VisitorsCard({
   const [otherName, setOtherName] = useState('');
   const [facilityId, setFacilityId] = useState(facilities[0]?.id ?? '');
   const [pass, setPass] = useState<PortalAccessCredentialDto | null>(null);
+  const [date, setDate] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -124,6 +127,9 @@ export function VisitorsCard({
         json: {
           ...(who === OTHER ? { name: otherName.trim() } : { authorizedPersonId: who }),
           ...(facilities.length > 1 && facilityId ? { facilityId } : {}),
+          ...(date ? { date } : {}),
+          ...(from ? { from } : {}),
+          ...(to ? { to } : {}),
         },
         headers,
         requiresAuth: false,
@@ -169,6 +175,9 @@ export function VisitorsCard({
           size="sm"
           onClick={() => {
             setPass(null);
+            setDate('');
+            setFrom('');
+            setTo('');
             setWho(people[0]?.id ?? OTHER);
             setPassOpen(true);
           }}
@@ -313,6 +322,38 @@ export function VisitorsCard({
                   </select>
                 </div>
               )}
+              <div className="grid grid-cols-2 gap-2">
+                <div className="col-span-2 space-y-1">
+                  <Label htmlFor="visitor-date">{t('dateLabel')}</Label>
+                  <Input
+                    id="visitor-date"
+                    type="date"
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="text-base sm:text-sm"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="visitor-from">{t('fromLabel')}</Label>
+                  <Input
+                    id="visitor-from"
+                    type="time"
+                    value={from}
+                    onChange={(e) => setFrom(e.target.value)}
+                    className="text-base sm:text-sm"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="visitor-to">{t('toLabel')}</Label>
+                  <Input
+                    id="visitor-to"
+                    type="time"
+                    value={to}
+                    onChange={(e) => setTo(e.target.value)}
+                    className="text-base sm:text-sm"
+                  />
+                </div>
+              </div>
               <Button
                 className="w-full"
                 disabled={busy || (who === OTHER && otherName.trim().length < 2)}

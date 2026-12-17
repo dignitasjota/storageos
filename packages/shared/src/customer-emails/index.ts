@@ -87,7 +87,8 @@ export const CUSTOMER_EMAIL_LABELS: Record<
   },
   incident_update: {
     label: 'Novedades de sus incidencias',
-    description: 'Aviso cuando resuelves o cierras una incidencia que puede ver, con tu respuesta.',
+    description:
+      'Aviso cuando empiezas, contestas, resuelves o cierras una incidencia que puede ver.',
   },
   reservation_held: {
     label: 'Reserva confirmada',
