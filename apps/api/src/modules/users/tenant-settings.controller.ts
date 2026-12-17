@@ -19,6 +19,8 @@ import {
   UpdateTenantAccessSettingsSchema,
   UpdateTenantBillingSettingsSchema,
   UpdateTenantBrandingSchema,
+  UpdateWebAnalyticsSchema,
+  type WebAnalyticsSettingsDto,
   UpdateTenantReferralSettingsSchema,
   UpdateTenantReviewsSettingsSchema,
   UpdateTenantProfileSchema,
@@ -45,6 +47,7 @@ import {
 import { ConfigHealthService } from './config-health.service';
 import { CustomDomainCheckService } from './custom-domain-check.service';
 import { TenantSettingsService } from './tenant-settings.service';
+import { WebAnalyticsSettingsService } from './web-analytics-settings.service';
 
 import type { RequestMeta } from '../auth/auth.service';
 import type {
@@ -61,6 +64,7 @@ class UpdateTenantReviewsSettingsDto extends createZodDto(UpdateTenantReviewsSet
 class UpdateTenantReferralSettingsDto extends createZodDto(UpdateTenantReferralSettingsSchema) {}
 class UpdateTenantAccessSettingsDto extends createZodDto(UpdateTenantAccessSettingsSchema) {}
 class UpdateTenantBrandingDto extends createZodDto(UpdateTenantBrandingSchema) {}
+class UpdateWebAnalyticsDto extends createZodDto(UpdateWebAnalyticsSchema) {}
 class UpdateContractTemplateDto extends createZodDto(UpdateContractTemplateSchema) {}
 class UpdateWebSettingsDto extends createZodDto(UpdateWebSettingsSchema) {}
 class RequestTenantFaviconUploadDto extends createZodDto(RequestTenantFaviconUploadSchema) {}
@@ -93,6 +97,7 @@ export class TenantSettingsController {
     private readonly settings: TenantSettingsService,
     private readonly health: ConfigHealthService,
     private readonly domainCheck: CustomDomainCheckService,
+    private readonly webAnalytics: WebAnalyticsSettingsService,
   ) {}
 
   /**
@@ -226,6 +231,28 @@ export class TenantSettingsController {
     @Req() req: Request,
   ): Promise<TenantBrandingResponse> {
     return this.settings.updateBranding({
+      tenantId: user.tenantId,
+      actorUserId: user.sub,
+      input,
+      meta: extractMeta(req),
+    });
+  }
+
+  /** Analítica y publicidad de la web pública (GA4, Google Tag Manager, Google Ads). */
+  @RequirePermission('settings:manage')
+  @Get('web-analytics')
+  async getWebAnalytics(@CurrentUser() user: AuthenticatedUser): Promise<WebAnalyticsSettingsDto> {
+    return this.webAnalytics.get(user.tenantId);
+  }
+
+  @RequirePermission('settings:manage')
+  @Patch('web-analytics')
+  async updateWebAnalytics(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() input: UpdateWebAnalyticsDto,
+    @Req() req: Request,
+  ): Promise<WebAnalyticsSettingsDto> {
+    return this.webAnalytics.update({
       tenantId: user.tenantId,
       actorUserId: user.sub,
       input,

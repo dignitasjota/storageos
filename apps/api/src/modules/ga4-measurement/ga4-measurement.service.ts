@@ -434,7 +434,14 @@ export class Ga4MeasurementService {
   private async tenantCredentials(tenantId: string): Promise<Credentials | null> {
     const tenant = await this.admin.tenant.findUnique({
       where: { id: tenantId },
-      select: { id: true, googleAnalyticsId: true, ga4ApiSecretEncrypted: true, deletedAt: true },
+      select: {
+        id: true,
+        googleAnalyticsId: true,
+        ga4ApiSecretEncrypted: true,
+        webAnalyticsEnabled: true,
+        webEcommerceEnabled: true,
+        deletedAt: true,
+      },
     });
     if (!tenant || tenant.deletedAt) return null;
     if (!(await tenantServerConversionActive(this.admin, tenant))) return null;

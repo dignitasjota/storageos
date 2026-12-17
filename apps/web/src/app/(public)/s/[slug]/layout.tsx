@@ -1,3 +1,5 @@
+import { TenantAnalyticsProvider } from './tenant-analytics';
+
 import type { Metadata } from 'next';
 
 import { AttributionRecorder } from '@/components/public/attribution-recorder';
@@ -31,9 +33,13 @@ export default async function TenantWebLayout({
     return <TenantUnavailable brand={brand} kind="web-pending" />;
   }
   return (
-    <>
-      <AttributionRecorder slug={slug} />
+    <TenantAnalyticsProvider
+      config={
+        brand?.webAnalytics ? { ...brand.webAnalytics, customDomain: brand.customDomain } : null
+      }
+    >
+      <AttributionRecorder slug={slug} attribution={brand?.webAnalytics?.attribution ?? true} />
       {children}
-    </>
+    </TenantAnalyticsProvider>
   );
 }

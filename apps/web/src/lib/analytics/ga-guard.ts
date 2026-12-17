@@ -61,6 +61,37 @@ function clearAdCookies(): void {
   );
 }
 
+/** Qué categorías había aceptadas al cargar Google Tag Manager (null = sin cargar). */
+let gtmLoaded: ConsentCategories | null = null;
+
+/** Orden de consentimiento en la capa de GTM (necesita el objeto `arguments`). */
+function gtmCommand(..._args: unknown[]): void {
+  // eslint-disable-next-line prefer-rest-params
+  (window as unknown as { dataLayer: unknown[] }).dataLayer.push(arguments);
+}
+
+/**
+ * Google Tag Manager en marcha (`active`). Un contenedor puede cargar etiquetas
+ * que no controlamos y no se puede descargar: si el visitante retira una
+ * categoría que tenía aceptada, se recarga la página sin él (y también si añade
+ * una, para que arranque con ella).
+ */
+export function useGtmGuard(active: boolean, consent: ConsentCategories | null): void {
+  useLayoutEffect(() => {
+    if (!active) return;
+    return installFullLoadLinks();
+  }, [active]);
+
+  const analytics = consent?.analytics ?? false;
+  const ads = consent?.ads ?? false;
+  const chosen = consent !== null;
+  useEffect(() => {
+    if (active) gtmLoaded ??= { analytics, ads };
+    if (!gtmLoaded || !chosen) return;
+    if (gtmLoaded.analytics !== analytics || gtmLoaded.ads !== ads) window.location.reload();
+  }, [active, chosen, analytics, ads]);
+}
+
 /**
  * Avisa a Google de la elección del visitante cuando cambia con la etiqueta ya
  * cargada (Consent Mode v2) y, sin publicidad, borra sus cookies.
@@ -72,10 +103,14 @@ export function useConsentUpdate(consent: ConsentCategories | null): void {
   useEffect(() => {
     // Aún no se ha leído lo que eligió: no se toca nada.
     if (!known) return;
-    const gtag = (window as unknown as { gtag?: (...args: unknown[]) => void }).gtag;
-    if (gtag) {
-      gtag('consent', 'update', consentModeState({ analytics, ads }));
-      gtag('set', 'ads_data_redaction', !ads);
+    const w = window as unknown as {
+      gtag?: (...args: unknown[]) => void;
+      dataLayer?: unknown[];
+    };
+    const targets = [w.gtag, gtmLoaded ? gtmCommand : undefined];
+    for (const send of targets) {
+      send?.('consent', 'update', consentModeState({ analytics, ads }));
+      send?.('set', 'ads_data_redaction', !ads);
     }
     if (!ads) clearAdCookies();
   }, [known, analytics, ads]);

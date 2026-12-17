@@ -74,8 +74,10 @@ export interface TenantLegalContext {
   holder: TenantLegalHolder;
   /** Dirección de la web (`https://dominio` o la de la plataforma). */
   websiteUrl: string;
-  /** Tiene Google Analytics configurado. */
+  /** Tiene Google Analytics o Google Tag Manager en la web. */
   analytics: boolean;
+  /** Las etiquetas de Google se gestionan con Google Tag Manager. */
+  tagManager?: boolean;
   /**
    * Manda el primer pago a Google Analytics desde el servidor (Measurement
    * Protocol), con el identificador de GA4 guardado si se aceptaron las cookies.
@@ -229,7 +231,11 @@ Las cookies son pequeños archivos que la web guarda en tu navegador para funcio
             ? ' Si la aceptas, guardamos el identificador que Google Analytics asigna a tu navegador para comunicarle desde nuestro servidor, cuando se confirman, el pago de tu reserva y su devolución, si la hay. Ese identificador se borra a los 90 días.'
             : ''
         }
-- **Publicidad (Google Ads):** permiten saber qué anuncios acaban en una visita o en una reserva, y a Google usar esos datos para medir y personalizar anuncios. Solo se activan si aceptas la categoría «Publicidad». Cookies: \`_gcl_*\` (hasta 90 días). Proveedor: Google Ireland Ltd.`
+- **Publicidad (Google Ads):** permiten saber qué anuncios acaban en una visita o en una reserva, y a Google usar esos datos para medir y personalizar anuncios. Solo se activan si aceptas la categoría «Publicidad». Cookies: \`_gcl_*\` (hasta 90 días). Proveedor: Google Ireland Ltd.${
+          ctx.tagManager
+            ? ' Esta web usa Google Tag Manager para cargar las etiquetas de Google; solo se carga si aceptas alguna de estas dos categorías.'
+            : ''
+        }`
       : ''
   }${
     ctx.adConversions

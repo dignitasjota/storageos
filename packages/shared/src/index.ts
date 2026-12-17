@@ -58,6 +58,7 @@ export * from './web/platform-events';
 export * from './web/tenant-events';
 export * from './web/tenant-consent';
 export * from './web/tenant-ecommerce';
+export * from './web/tag-manager';
 export * from './web/ga4-measurement';
 export * from './web/legal';
 export * from './web/noindex';

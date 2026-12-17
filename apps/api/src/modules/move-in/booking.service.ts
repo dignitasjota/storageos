@@ -24,6 +24,7 @@ import { tenantHasFeature } from '../../common/tenant-features';
 import { bookingReady, tenantReadiness } from '../../common/tenant-readiness';
 import { noLiveReservationWhere } from '../../common/unit-holds';
 import { hashHoldToken } from '../../common/waitlist-hold';
+import { publicGa4Id } from '../../common/web-analytics';
 import { DOMAIN_EVENTS, type BookingCreatedPayload } from '../automations/domain-events';
 import { ContractsService } from '../contracts/contracts.service';
 import { CouponsService } from '../coupons/coupons.service';
@@ -230,7 +231,7 @@ export class BookingService {
       tenantSlug: tenant.slug,
       brandColor: tenant.portalBrandColor,
       logoUrl: tenant.portalLogoUrl,
-      googleAnalyticsId: tenant.googleAnalyticsId,
+      googleAnalyticsId: publicGa4Id(tenant),
       adConversions: await adConversionsEnabled(this.admin, tenant.id),
       webChatEnabled:
         tenant.status !== 'suspended' &&

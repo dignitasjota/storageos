@@ -52,11 +52,20 @@ function read(slug: string): StoredSource | null {
   }
 }
 
+/** Negocios que han apagado la atribución (Configuración → Analítica y publicidad). */
+const attributionOff = new Set<string>();
+
+/** Con la atribución apagada no se guarda ni se manda de dónde llega el visitante. */
+export function setAttributionEnabled(slug: string, enabled: boolean): void {
+  if (enabled) attributionOff.delete(slug);
+  else attributionOff.add(slug);
+}
+
 /** Anota el origen de la visita actual si trae uno. Se puede llamar varias veces. */
 export function recordVisit(slug: string): void {
   if (typeof window === 'undefined') return;
   // Eligió «Solo necesarias»: no se guarda de dónde viene (y se borra lo guardado).
-  if (!measurementAllowed(slug)) {
+  if (!measurementAllowed(slug) || attributionOff.has(slug)) {
     try {
       window.localStorage.removeItem(key(slug));
     } catch {
@@ -100,7 +109,7 @@ export function recordVisit(slug: string): void {
  */
 export function recordBlogOrigin(slug: string, campaign: string, source = 'blog'): void {
   if (typeof window === 'undefined' || !measurementAllowed(slug)) return;
-  if (read(slug)) return;
+  if (attributionOff.has(slug) || read(slug)) return;
   const stored: StoredSource = {
     source,
     medium: 'cta',
@@ -119,7 +128,7 @@ const clickKey = (slug: string) => `storageos.adclick.${slug}`;
 
 /** El identificador del anuncio es publicidad: solo con esa categoría. */
 function adClicksAllowed(slug: string): boolean {
-  return tenantConsentCategories(slug).ads && !isStaffBrowser();
+  return tenantConsentCategories(slug).ads && !isStaffBrowser() && !attributionOff.has(slug);
 }
 
 const CLICK_PARAMS = ['gclid', 'gbraid', 'wbraid', 'fbclid'] as const;
@@ -181,6 +190,7 @@ export function clearVisitOrigin(slug: string): void {
 export function currentTrafficSource(slug: string): TrafficSource | null {
   if (typeof window === 'undefined') return null;
   recordVisit(slug);
+  if (attributionOff.has(slug)) return null;
   const stored = measurementAllowed(slug) ? read(slug) : null;
   if (stored) {
     return {

@@ -70,13 +70,23 @@ const cspDirectives = {
     ...(isDev ? ["'unsafe-eval'"] : []),
     'https://js.stripe.com',
     // Google Analytics 4 (web de TrasterOS y webs de los tenants que lo configuran).
+    // También Google Tag Manager (dominio propio de los negocios); tagmanager.google.com,
+    // solo para su modo de vista previa. Sin 'unsafe-eval': las variables de
+    // JavaScript personalizado de un contenedor no funcionan, a propósito.
     'https://www.googletagmanager.com',
+    'https://tagmanager.google.com',
   ],
-  'style-src': ["'self'", "'unsafe-inline'"],
+  'style-src': [
+    "'self'",
+    "'unsafe-inline'",
+    'https://www.googletagmanager.com',
+    'https://tagmanager.google.com',
+    'https://fonts.googleapis.com',
+  ],
   'img-src': ["'self'", 'data:', 'blob:', 'https:'],
   // Audios y vídeos de WhatsApp (URL firmada de MinIO, host por despliegue).
   'media-src': ["'self'", 'blob:', 'https:'],
-  'font-src': ["'self'", 'data:'],
+  'font-src': ["'self'", 'data:', 'https://fonts.gstatic.com'],
   // 'self' cubre RSC y rutas internas. https: cubre el backend API
   // (NEXT_PUBLIC_API_URL, otro origin) + PUT directos a signed URLs
   // MinIO/S3. En dev anadimos http: + ws: para HMR y backend local.
@@ -88,6 +98,7 @@ const cspDirectives = {
     "'self'",
     'https://js.stripe.com',
     'https://hooks.stripe.com',
+    'https://www.googletagmanager.com',
     'https://www.google.com',
     'https://www.youtube.com',
     'https://www.youtube-nocookie.com',

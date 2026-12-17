@@ -7,7 +7,6 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { FaviconCard } from './favicon-card';
-import { Ga4SecretCard } from './ga4-secret-card';
 import { LogoField } from './logo-field';
 import { OgImageCard } from './og-image-card';
 
@@ -33,7 +32,6 @@ interface BrandingForm {
   /** Enlace pegado a mano; con un logo subido empieza vacío. */
   pastedLogoUrl: string;
   siteVerification: string;
-  analyticsId: string;
 }
 
 function formFrom(d: TenantBrandingResponse): BrandingForm {
@@ -42,7 +40,6 @@ function formFrom(d: TenantBrandingResponse): BrandingForm {
     headerBranded: d.webHeaderBranded,
     pastedLogoUrl: d.logoUploaded ? '' : (d.portalLogoUrl ?? ''),
     siteVerification: d.googleSiteVerification ?? '',
-    analyticsId: d.googleAnalyticsId ?? '',
   };
 }
 
@@ -91,7 +88,6 @@ export default function BrandingSettingsPage() {
     if (form.siteVerification !== saved.siteVerification) {
       seo.googleSiteVerification = form.siteVerification.trim();
     }
-    if (form.analyticsId !== saved.analyticsId) seo.googleAnalyticsId = form.analyticsId.trim();
 
     setSaving(true);
     const result: { latest: TenantBrandingResponse | null } = { latest: null };
@@ -134,7 +130,6 @@ export default function BrandingSettingsPage() {
         }
         if (!failed.some((x) => x.label === 'SEO técnico')) {
           next.siteVerification = base.siteVerification;
-          next.analyticsId = base.analyticsId;
         }
         return next;
       });
@@ -163,7 +158,7 @@ export default function BrandingSettingsPage() {
         <h1 className="text-2xl font-semibold tracking-tight">Marca y SEO</h1>
         <p className="text-sm text-muted-foreground">
           Tu logo y color en la web pública, el portal de tus inquilinos y los correos que les
-          llegan, y la conexión de tu web con Google.
+          llegan, y la verificación en Google Search Console.
         </p>
       </div>
       <Card>
@@ -279,8 +274,7 @@ export default function BrandingSettingsPage() {
         <CardHeader>
           <CardTitle>SEO técnico (Google)</CardTitle>
           <CardDescription>
-            Conecta tu web pública a las herramientas gratuitas de Google. Disponible en cualquier
-            plan.
+            Para ver en qué búsquedas sale tu web. Disponible en cualquier plan.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -297,22 +291,15 @@ export default function BrandingSettingsPage() {
               de <code>content=&quot;...&quot;</code>.
             </p>
           </div>
-          <div className="space-y-1">
-            <Label>ID de medición de Google Analytics 4</Label>
-            <Input
-              value={form.analyticsId}
-              onChange={(e) => set('analyticsId', e.target.value)}
-              placeholder="G-XXXXXXXXXX"
-              className="font-mono"
-            />
-            <p className="text-xs text-muted-foreground">
-              Lo encuentras en Analytics → Administrador → Flujos de datos → tu web.
-            </p>
-          </div>
+          <p className="text-sm text-muted-foreground">
+            Google Analytics, Google Tag Manager y Google Ads están en{' '}
+            <Link href="/settings/analytics" className="underline">
+              Analítica y publicidad
+            </Link>
+            .
+          </p>
         </CardContent>
       </Card>
-
-      <Ga4SecretCard branding={branding.data} />
 
       <UnsavedChangesBar
         dirty={dirty}

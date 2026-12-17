@@ -34,8 +34,9 @@ const userCookie = (headers: Record<string, unknown>): string => {
 
 /** Una IP distinta por prueba: así no se mezclan con lo que dejen otras. */
 let ipCounter = 0;
+// Sin desplazar bits: `Date.now() >> 8` sale negativo 25 días de cada 50.
 const nextIp = () =>
-  `10.${(Date.now() >> 8) % 250}.${Math.floor(Math.random() * 250)}.${++ipCounter}`;
+  `10.${Math.floor(Date.now() / 256) % 250}.${Math.floor(Math.random() * 250)}.${++ipCounter}`;
 
 /** Los access tokens se comparan por segundos: hay que pasar de segundo. */
 const nextSecond = () => new Promise((resolve) => setTimeout(resolve, 1100));

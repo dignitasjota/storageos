@@ -86,6 +86,7 @@ export const ROUTE_GUIDES: ReadonlyArray<{ prefix: string; guide: string }> = [
   { prefix: '/marketing', guide: 'web' },
   { prefix: '/settings/web', guide: 'web-contenido' },
   { prefix: '/settings/branding', guide: 'web-contenido' },
+  { prefix: '/settings/analytics', guide: 'web-contenido' },
   { prefix: '/settings/blog', guide: 'web-contenido' },
   { prefix: '/settings/promo-landings', guide: 'web-contenido' },
   { prefix: '/settings/area-pages', guide: 'web-contenido' },

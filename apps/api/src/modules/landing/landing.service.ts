@@ -50,6 +50,7 @@ import {
 import { tenantSubdomainReady } from '../../common/platform-subdomains';
 import { tenantHasFeature, liveOverrideWhere } from '../../common/tenant-features';
 import { bookingReady, tenantReadiness, webPublished } from '../../common/tenant-readiness';
+import { publicGa4Id, publicWebAnalytics, WEB_ANALYTICS_SELECT } from '../../common/web-analytics';
 import { toAreaContent } from '../area-pages/area-page.mapper';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 import { FilesService } from '../files/files.service';
@@ -506,7 +507,7 @@ export class LandingService {
       subdomainReady: await tenantSubdomainReady(this.admin, tenant),
       googleReviewUrl: tenant.googleReviewUrl,
       googleSiteVerification: tenant.googleSiteVerification,
-      googleAnalyticsId: tenant.googleAnalyticsId,
+      googleAnalyticsId: publicGa4Id(tenant),
       adConversions: await adConversionsEnabled(this.admin, tenant.id),
       webTemplate,
       webHeaderBranded: tenant.webHeaderBranded,
@@ -882,10 +883,8 @@ export class LandingService {
         updatedAt: true,
         tags: true,
         webIndexing: true,
-        googleAnalyticsId: true,
+        ...WEB_ANALYTICS_SELECT,
         ga4ApiSecretEncrypted: true,
-        customDomain: true,
-        customDomainVerifiedAt: true,
         subdomainReadyAt: true,
       },
     });
@@ -931,11 +930,12 @@ export class LandingService {
         suspendedDays: tenant.status === 'suspended' ? this.suspendedDays(tenant) : null,
         mode: tenant.webIndexing as WebIndexingMode,
       }).indexable,
-      googleAnalyticsId: tenant.googleAnalyticsId,
+      googleAnalyticsId: publicGa4Id(tenant),
       // El primer pago lo manda el servidor: la vuelta del pago no lo repite.
       serverConversion: await tenantServerConversionActive(this.admin, tenant),
       customDomain: tenant.customDomainVerifiedAt ? tenant.customDomain : null,
       subdomainReady: await tenantSubdomainReady(this.admin, tenant),
+      webAnalytics: publicWebAnalytics(tenant),
     };
   }
 
@@ -1508,6 +1508,7 @@ export class LandingService {
         customDomainVerifiedAt: true,
         subdomainReadyAt: true,
         googleAnalyticsId: true,
+        webAnalyticsEnabled: true,
         webTemplate: true,
         webHeaderBranded: true,
       },
@@ -1526,7 +1527,7 @@ export class LandingService {
       logoUrl: tenant.portalLogoUrl,
       customDomain: tenant.customDomainVerifiedAt ? tenant.customDomain : null,
       subdomainReady: await tenantSubdomainReady(this.admin, tenant),
-      googleAnalyticsId: tenant.googleAnalyticsId,
+      googleAnalyticsId: publicGa4Id(tenant),
       // El blog ya exige Web Premium: la plantilla elegida vale tal cual (salvo `external`).
       webTemplate:
         isWebTemplate(tenant.webTemplate) && tenant.webTemplate !== 'external'

@@ -31,6 +31,7 @@ import { paymentDeadlineMax } from '../../common/payment-deadline';
 import { isPendingPreOpening, preOpeningDto } from '../../common/pre-opening';
 import { NO_PAYMENT_IN_FLIGHT, PAYABLE_INVOICE_WHERE } from '../../common/sepa-remittance-guard';
 import { issueSigningToken } from '../../common/signing-link';
+import { publicGa4Id } from '../../common/web-analytics';
 import {
   DOMAIN_EVENTS,
   type BookingExpiredPayload,
@@ -387,6 +388,8 @@ export class SignaturesService {
         portalLogoUrl: true,
         googleAnalyticsId: true,
         ga4ApiSecretEncrypted: true,
+        webAnalyticsEnabled: true,
+        webEcommerceEnabled: true,
         offlineCashEnabled: true,
       },
     });
@@ -425,7 +428,7 @@ export class SignaturesService {
       tenantSlug: tenant?.slug ?? '',
       brandColor: tenant?.portalBrandColor ?? null,
       logoUrl: tenant?.portalLogoUrl ?? null,
-      googleAnalyticsId: tenant?.googleAnalyticsId ?? null,
+      googleAnalyticsId: tenant ? publicGa4Id(tenant) : null,
       serverConversion: tenant
         ? await tenantServerConversionActive(this.admin, { id: contract.tenantId, ...tenant })
         : false,

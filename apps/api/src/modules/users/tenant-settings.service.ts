@@ -555,6 +555,8 @@ export class TenantSettingsService {
     googleSiteVerification: string | null;
     googleAnalyticsId: string | null;
     ga4ApiSecretEncrypted: string | null;
+    webAnalyticsEnabled: boolean;
+    webEcommerceEnabled: boolean;
     webFaviconKey: string | null;
     webOgImageKey: string | null;
   }): Promise<TenantBrandingResponse> {

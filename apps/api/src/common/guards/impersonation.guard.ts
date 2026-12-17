@@ -64,6 +64,8 @@ const MESSAGES = {
     'Durante una sesión de soporte no se firman contratos en nombre de las partes: tiene que hacerlo el propio negocio.',
   payout:
     'Durante una sesión de soporte no se cambian las cuentas ni las pasarelas de cobro del negocio (IBAN, SEPA, Redsys, GoCardless o Stripe): tiene que hacerlo el propio negocio.',
+  tagManager:
+    'Durante una sesión de soporte no se pone un contenedor de Google Tag Manager, porque puede ejecutar código en la web: tiene que hacerlo el propio negocio.',
   certificate:
     'Durante una sesión de soporte no se sube, cambia ni revoca el certificado de la AEAT: tiene que hacerlo el propio negocio.',
   dataExport:
@@ -111,13 +113,19 @@ export class ImpersonationGuard implements CanActivate {
     if (support && rule) {
       if (SUPPORT_FORBIDDEN.has(rule)) refuse(MESSAGES[rule as keyof typeof MESSAGES]);
       const body = req.body as
-        | { notifyCustomer?: unknown; iban?: unknown; transferIban?: unknown }
+        | {
+            notifyCustomer?: unknown;
+            iban?: unknown;
+            transferIban?: unknown;
+            gtmContainerId?: unknown;
+          }
         | undefined;
       if (rule === 'deadline' && body?.notifyCustomer !== false) refuse(MESSAGES.access);
       // El resto de los ajustes de esa pantalla sí se pueden cambiar.
       if (rule === 'payoutIban' && (body?.iban !== undefined || body?.transferIban !== undefined)) {
         refuse(MESSAGES.payout);
       }
+      if (rule === 'tagManager' && body?.gtmContainerId) refuse(MESSAGES.tagManager);
     }
     if (impersonation.readOnly) {
       throw new ForbiddenException({

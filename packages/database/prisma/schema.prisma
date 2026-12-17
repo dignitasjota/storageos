@@ -563,6 +563,18 @@ model Tenant {
   /// Clave secreta de la API de Measurement Protocol de su GA4 (cifrada, AAD =
   /// tenant): el servidor manda el pago completado. Solo con Web Premium.
   ga4ApiSecretEncrypted        String?               @map("ga4_api_secret_encrypted")
+  /// Analítica y publicidad de la web. Apagada: no se carga nada de Google.
+  webAnalyticsEnabled          Boolean               @default(true) @map("web_analytics_enabled")
+  /// Contenedor de Google Tag Manager (`GTM-…`): solo se carga en el dominio propio.
+  gtmContainerId               String?               @map("gtm_container_id")
+  /// GA4 lo manda el contenedor (la web deja de cargarlo por su cuenta).
+  ga4ViaGtm                    Boolean               @default(false) @map("ga4_via_gtm")
+  /// ID de Google Ads (`AW-…`), a disposición del contenedor.
+  googleAdsId                  String?               @map("google_ads_id")
+  /// Tamaños, importes, contratación pagada y devoluciones.
+  webEcommerceEnabled          Boolean               @default(true) @map("web_ecommerce_enabled")
+  /// Guardar de dónde llega cada visitante de la web.
+  webAttributionEnabled        Boolean               @default(true) @map("web_attribution_enabled")
   /// Web «externa»: URL donde el tenant ya aloja su propia web (fuera de
   /// TrasterOS). Con `webTemplate='external'` y dominio propio verificado, se
   /// sirve vía proxy inverso bajo `customDomain` (nunca almacenamos su contenido).

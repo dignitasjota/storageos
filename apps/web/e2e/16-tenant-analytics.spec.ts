@@ -11,6 +11,18 @@ import { expect, test, type Page } from '@playwright/test';
 import { API_URL, apiLogin, seedTestTenant } from './helpers';
 
 const GA4 = 'G-TESTLOCAL1';
+const GTM = 'GTM-TEST123';
+const ADMIN_EMAIL = process.env.E2E_ADMIN_EMAIL ?? 'admin@storageos.local';
+const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? 'Admin69!';
+
+// El dominio propio de prueba apunta a esta misma web, sin puerto en la dirección
+// (como en producción: el dominio se busca por el host).
+const WEB_PORT = new URL(process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:3000').port || '80';
+test.use({
+  launchOptions: {
+    args: [`--host-resolver-rules=MAP *.gtm-ci.example 127.0.0.1:${WEB_PORT}`],
+  },
+});
 
 async function api<T>(path: string, token: string, method: string, body?: unknown): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
@@ -20,6 +32,16 @@ async function api<T>(path: string, token: string, method: string, body?: unknow
   });
   if (!res.ok) throw new Error(`${method} ${path} → ${res.status}: ${await res.text()}`);
   return (res.status === 204 ? undefined : await res.json()) as T;
+}
+
+async function superAdminToken(): Promise<string> {
+  const res = await fetch(`${API_URL}/admin/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
+  });
+  if (!res.ok) throw new Error(`/admin/auth/login → ${res.status}`);
+  return ((await res.json()) as { accessToken: string }).accessToken;
 }
 
 async function webTenant(prefix: string, measurementId: string | null) {
@@ -54,6 +76,26 @@ async function webTenant(prefix: string, measurementId: string | null) {
   return { ...tenant, facilitySlug: facility.publicSlug, unitTypeId: type.id };
 }
 
+/** Negocio con su dominio propio activo y esos ajustes de analítica. */
+async function ownDomainTenant(prefix: string, settings: Record<string, unknown>) {
+  const tenant = await webTenant(prefix, GA4);
+  const { accessToken: token } = await apiLogin(tenant.slug, tenant.email, tenant.password);
+  const admin = await superAdminToken();
+  const domain = `${tenant.slug}.gtm-ci.example`;
+  await api(`/admin/tenants/${tenant.tenantId}/features`, admin, 'PUT', {
+    overrides: [{ feature: 'custom_domain', enabled: true }],
+  });
+  await api('/settings/tenant/branding', token, 'PATCH', { customDomain: domain });
+  await api(`/admin/tenants/${tenant.tenantId}/custom-domain/verify`, admin, 'POST', {
+    force: true,
+  });
+  await api('/settings/tenant/web-analytics', token, 'PATCH', settings);
+  return { domain, url: `http://${domain}` };
+}
+
+const isGtm = (u: string) => u.includes(`/gtm.js?id=${GTM}`);
+const isGtag = (u: string) => u.includes('/gtag/js');
+
 /** Intercepta a Google: devuelve las direcciones a las que se ha llamado. */
 async function interceptGoogle(page: Page): Promise<string[]> {
   const calls: string[] = [];
@@ -73,6 +115,16 @@ const commands = (page: Page) =>
       JSON.parse(JSON.stringify(Array.from(a))),
     ),
   ) as Promise<Command[]>;
+
+const dataLayer = (page: Page) =>
+  page.evaluate(() =>
+    ((window as unknown as { dataLayer?: unknown[] }).dataLayer ?? []).map((e) =>
+      JSON.parse(JSON.stringify(e)),
+    ),
+  ) as Promise<Record<string, unknown>[]>;
+
+const pushesOf = async (page: Page, name: string) =>
+  (await dataLayer(page)).filter((e) => e.event === name);
 
 const eventsOf = async (page: Page, name: string) =>
   (await commands(page))
@@ -215,6 +267,68 @@ test.describe.serial('Smoke 16: analítica de la web del negocio', () => {
       a.click();
     });
     expect((await commands(page)).filter((c) => c[0] === 'event')).toHaveLength(before);
+  });
+
+  test('Google Tag Manager con GA4 directo: cada uno en su capa, una sola carga', async ({
+    page,
+  }) => {
+    const own = await ownDomainTenant('gtmdir', { gtmContainerId: GTM });
+    const google = await interceptGoogle(page);
+    await page.goto(own.url);
+    await expect(page.getByRole('button', { name: 'Aceptar todas' })).toBeVisible();
+    expect(google).toEqual([]);
+    await page.getByRole('button', { name: 'Aceptar todas' }).click();
+    await expect.poll(() => google.filter(isGtm).length).toBe(1);
+    await expect.poll(() => google.filter(isGtag).length).toBe(1);
+    expect(google.find(isGtag)).toContain('&l=trasterosGa4');
+    await expect.poll(async () => (await pushesOf(page, 'view_item_list')).length).toBe(1);
+    const layer = await dataLayer(page);
+    expect(layer[0]).toMatchObject({ 0: 'consent', 1: 'default' });
+    expect(layer[1]).toMatchObject({ 0: 'consent', 1: 'update' });
+    const [list] = await pushesOf(page, 'view_item_list');
+    expect(list).toMatchObject({ ecommerce: { item_list_id: 'home' } });
+    // Sin el ID, las etiquetas de GA4 del contenedor no se activan.
+    expect(list!.ga4_measurement_id).toBeUndefined();
+    expect(await pushesOf(page, 'trasteros_ga4_ready')).toHaveLength(0);
+
+    // Navegar sin recargar no lo vuelve a cargar.
+    await page.evaluate(() => ((window as unknown as { alive: boolean }).alive = true));
+    // (Los enlaces de la web van a https://<dominio>, que aquí no existe.)
+    await page.evaluate(() =>
+      (window as unknown as { next: { router: { push(href: string): void } } }).next.router.push(
+        '/privacidad',
+      ),
+    );
+    await page.waitForURL('**/privacidad');
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => (window as unknown as { alive?: boolean }).alive)).toBe(true);
+    expect(google.filter(isGtm)).toHaveLength(1);
+  });
+
+  test('GA4 por Google Tag Manager: no se carga dos veces y se quita al retirar el permiso', async ({
+    page,
+  }) => {
+    const own = await ownDomainTenant('gtmvia', { gtmContainerId: GTM, ga4ViaGtm: true });
+    const google = await interceptGoogle(page);
+    await page.goto(own.url);
+    await page.getByRole('button', { name: 'Aceptar todas' }).click();
+    await expect.poll(async () => (await pushesOf(page, 'view_item_list')).length).toBe(1);
+    expect(google.filter(isGtm)).toHaveLength(1);
+    expect(google.filter(isGtag)).toHaveLength(0);
+    expect(await pushesOf(page, 'trasteros_ga4_ready')).toMatchObject([
+      { ga4_measurement_id: GA4 },
+    ]);
+    expect(await pushesOf(page, 'view_item_list')).toMatchObject([{ ga4_measurement_id: GA4 }]);
+
+    google.length = 0;
+    await page.getByRole('button', { name: 'Configurar cookies' }).first().click();
+    await Promise.all([
+      page.waitForEvent('load'),
+      page.getByRole('button', { name: 'Solo necesarias' }).click(),
+    ]);
+    await page.waitForTimeout(800);
+    expect(google).toEqual([]);
+    await expect(page.getByRole('button', { name: 'Aceptar todas' })).toHaveCount(0);
   });
 
   test('un negocio sin GA4: ni aviso ni Google, y la web funciona', async ({ page }) => {

@@ -61,6 +61,7 @@ describe('Impersonación: lo reservado al negocio y documentos ocultos (e2e)', (
       ['patch', '/Settings/Tenant/Billing/', { transferIban: '' }],
       ['post', '/owners', { iban: 'ES9121000418450200051332' }],
       ['patch', `/owners/${ID}`, { iban: '' }],
+      ['patch', '/settings/tenant/web-analytics', { gtmContainerId: 'GTM-ABC1234' }],
       ['post', '/billing/aeat-credentials', {}],
       ['patch', '/billing/aeat-credentials/me/representative', {}],
       ['delete', '/billing/aeat-credentials/me', {}],
@@ -120,6 +121,12 @@ describe('Impersonación: lo reservado al negocio y documentos ocultos (e2e)', (
       .patch('/settings/tenant/billing')
       .set(imp)
       .send({ invoiceDueDays: 20 })
+      .expect(200);
+    // Y los de analítica, también quitar el contenedor.
+    await http()
+      .patch('/settings/tenant/web-analytics')
+      .set(imp)
+      .send({ gtmContainerId: '', ecommerce: true })
       .expect(200);
   });
 

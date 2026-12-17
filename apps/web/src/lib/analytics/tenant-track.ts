@@ -2,10 +2,12 @@ import {
   type BrowserPurchaseDto,
   cleanPageUrl,
   type Ga4Item,
+  gtmEvent,
   tenantContactEvent,
   type TenantEventName,
   type TenantEventPayload,
   tenantEventPayload,
+  withEcommerceSetting,
 } from '@storageos/shared';
 
 type Gtag = (...args: unknown[]) => void;
@@ -18,6 +20,19 @@ type Gtag = (...args: unknown[]) => void;
  */
 let tenantAnalyticsOn = false;
 
+/** Por dónde salen los eventos de esta web. */
+export interface TenantTracking {
+  /** GA4 cargado por la web (`gtag`). */
+  direct: boolean;
+  /** Google Tag Manager cargado; `ga4MeasurementId` solo si GA4 va por él. */
+  gtm: { ga4MeasurementId: string | null } | null;
+  /** Tamaños, importes y compra. */
+  ecommerce: boolean;
+}
+
+const DEFAULT_TRACKING: TenantTracking = { direct: true, gtm: null, ecommerce: true };
+let tracking: TenantTracking = DEFAULT_TRACKING;
+
 /**
  * Eventos con `wait` que salieron antes de que el visitante diera permiso
  * (el aviso de cookies sigue abierto): se mandan si acepta estando en la
@@ -26,8 +41,12 @@ let tenantAnalyticsOn = false;
 let pending: (() => void)[] = [];
 const MAX_PENDING = 10;
 
-export function setTenantAnalyticsActive(on: boolean): void {
+export function setTenantAnalyticsActive(
+  on: boolean,
+  mode: TenantTracking = DEFAULT_TRACKING,
+): void {
   tenantAnalyticsOn = on;
+  tracking = mode;
   if (on && pending.length > 0) {
     const queued = pending;
     pending = [];
@@ -45,12 +64,25 @@ function gtagOf(): Gtag | undefined {
   return (window as unknown as { gtag?: Gtag }).gtag;
 }
 
+/** Evento a la capa de Google Tag Manager. */
+function pushToGtm(
+  name: TenantEventName,
+  payload: TenantEventPayload,
+  ga4MeasurementId: string | null,
+): void {
+  const w = window as unknown as { dataLayer?: unknown[] };
+  w.dataLayer = w.dataLayer ?? [];
+  w.dataLayer.push({ ecommerce: null });
+  w.dataLayer.push(gtmEvent(name, payload, ga4MeasurementId));
+}
+
 /** Cuánto se espera a que cargue GA4 en los eventos que salen al abrir la página. */
 const WAIT_STEP_MS = 250;
 const WAIT_STEPS = 20;
 
 /**
- * Evento de GA4 de la web del negocio (`gtag('event', …)`). No hace nada si el
+ * Evento de la web del negocio: a GA4 (`gtag`), a Google Tag Manager o a los dos,
+ * según cómo mida cada negocio (los componentes no lo saben). No hace nada si el
  * negocio no tiene GA4 o el visitante no aceptó la analítica: llamarlo sin
  * comprobar nada antes es seguro. Solo salen los parámetros que el catálogo
  * (`TENANT_EVENTS`) permite a cada evento, limpios (sin emails ni teléfonos), y
@@ -74,14 +106,25 @@ export function trackEvent(
     ...(clean !== location ? { page_location: clean } : {}),
   };
   let tries = 0;
+  let pushed = false;
   const send = () => {
-    const gtag = gtagOf();
-    if (gtag) {
-      try {
-        gtag('event', name, payload);
-      } catch {
-        // La medición nunca puede parar una reserva ni un pago.
+    try {
+      const gtag = gtagOf();
+      if (tenantAnalyticsOn) {
+        const out = withEcommerceSetting(name, payload, tracking.ecommerce);
+        if (!out) return;
+        if (tracking.gtm && !pushed) {
+          pushed = true;
+          pushToGtm(name, out, tracking.gtm.ga4MeasurementId);
+        }
+        if (!tracking.direct) return;
+        if (gtag) {
+          gtag('event', name, out);
+          return;
+        }
       }
+    } catch {
+      // La medición nunca puede parar una reserva ni un pago.
       return;
     }
     if (!opts.wait) return;
