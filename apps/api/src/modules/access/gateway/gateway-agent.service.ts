@@ -95,6 +95,12 @@ export class GatewayAgentService {
         },
         data: { status: 'pending', deliveredAt: null },
       });
+      // Y los códigos que ya están en la puerta también: sus horarios y su caducidad los
+      // cumple el gateway, y este no los conoce.
+      await tx.accessOrder.updateMany({
+        where: { controller: { gatewayId: found.id }, kind: 'put', status: 'applied' },
+        data: { status: 'superseded' },
+      });
       await tx.accessOrder.updateMany({
         where: { controller: { gatewayId: found.id }, kind: 'open', status: 'delivered' },
         data: { status: 'unconfirmed', finishedAt: now },
