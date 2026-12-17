@@ -76,7 +76,7 @@ export const SUPPORT_WRITE_ROUTES: Record<
       'debtCutAll',
       'debtCutSkip',
       'resumeAll',
-      'resync',
+      'retryGateway',
       'suspendAll',
       'testConnection',
     ],
