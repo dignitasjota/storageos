@@ -5514,3 +5514,4 @@ Lo que ve el negocio: en Accesos → Dispositivos, si el gateway tiene conexión
 - Para borrar una puerta o una controladora hay que desactivarla antes y esperar a que el gateway retire sus códigos.
 - Vaciar los datos de prueba de un negocio con códigos en sus puertas queda bloqueado hasta quitarlos.
 - Las controladoras con gateway no leen QR ni caras: en esas puertas hace falta PIN o tarjeta.
+- El extra **«Acceso por reconocimiento facial»** se queda sin equipo que lo use: solo llegaba al terminal por la conexión directa, y nunca se probó con uno real. Si no se va a vender, se desactiva en `/admin/addons`.
