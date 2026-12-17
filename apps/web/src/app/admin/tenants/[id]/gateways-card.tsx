@@ -203,12 +203,12 @@ function GatewayItem({
 
   return (
     <div className="space-y-4 rounded-lg border p-4 text-sm">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="flex flex-wrap items-center gap-2 font-medium">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2 font-medium">
             {g.facilityName}
             <Badge variant={state.variant}>{state.label}</Badge>
-          </p>
+          </div>
           <p className="text-xs text-muted-foreground">
             {g.name} · {facts.join(' · ')}
           </p>
@@ -328,16 +328,16 @@ function ControllerItem({
   const free = !c.doorCount || c.doors.length < c.doorCount;
   return (
     <div className="space-y-2 rounded-md bg-muted/40 p-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="flex flex-wrap items-center gap-2 font-medium">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2 font-medium">
             {c.name}
             {g.enrolledAt && (
               <Badge variant={c.isOnline ? 'outline' : 'destructive'}>
                 {c.isOnline ? 'Responde' : 'No responde'}
               </Badge>
             )}
-          </p>
+          </div>
           <p className="break-all text-xs text-muted-foreground">
             {[c.address, c.model, c.firmware].filter(Boolean).join(' · ')}
           </p>

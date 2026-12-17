@@ -5486,3 +5486,31 @@ Migración `20270610100000_access_gateway`: tablas `gateways`, `access_controlle
 - El gateway pregunta a `GET /v1/gateway/orders?wait=25`, que deja la petición abierta hasta 25 s. Nginx Proxy Manager corta a los 60 s por defecto: no hay que tocarlo.
 - Si la hora del **servidor** está mal más de un minuto, ningún gateway podrá entrar (401 `gateway_clock_skew`).
 - El vaciado de datos de prueba de un negocio con códigos en una controladora con gateway se detiene (409 `gateway_codes_present`): antes hay que desactivar sus puertas y esperar a que los quite.
+
+## §296. Gateway de accesos: las pantallas, y fin de la conexión directa con Dahua (2026-12-17)
+
+Migración `20270611100000_retire_dahua_direct` (se aplica sola). Api, worker y web juntos. Sin variables nuevas.
+
+**Antes de desplegar**: si algún negocio tiene un dispositivo de tipo «Terminal Dahua» en Accesos → Dispositivos, deja de funcionar. La migración lo desactiva y sale como «Conexión retirada»; para volver a usar esa puerta hay que darla de alta en un gateway. Se comprueba con:
+
+```sql
+SELECT t.slug, d.name, d.is_active FROM access_devices d JOIN tenants t ON t.id = d.tenant_id WHERE d.provider = 'dahua';
+```
+
+Los códigos que ese terminal ya tuviera dentro **siguen abriendo**: hay que borrarlos en su propia web.
+
+Si en Portainer está puesta `LOCK_PROVIDER=dahua`, se trata como `stub`: cámbiala.
+
+**Dar de alta un gateway** (solo superadmin; soporte lo ve): Tenants → el negocio → pestaña **Accesos**.
+
+1. «Añadir gateway»: local y forma de conexión («Equipo en el centro» por defecto). Sale un código que se enseña una vez y vale 7 días.
+2. En el equipo del local: `trasteros-gateway enrol -code XXXX-XXXX-XXXX` y `trasteros-gateway run`.
+3. «Añadir controladora» (su dirección en la red del local, usuario y contraseña) y después sus puertas.
+4. Los códigos de los inquilinos de ese local llegan solos en unos segundos.
+
+Lo que ve el negocio: en Accesos → Dispositivos, si el gateway tiene conexión y qué códigos no han llegado; en la ficha del inquilino, en qué puertas está cada código y desde cuándo. El inquilino ve «Se está activando en la puerta» hasta que su código esté en alguna.
+
+- Las puertas de un gateway las crea y las quita el super admin. El negocio puede cambiarles el nombre, el tipo y desactivarlas.
+- Para borrar una puerta o una controladora hay que desactivarla antes y esperar a que el gateway retire sus códigos.
+- Vaciar los datos de prueba de un negocio con códigos en sus puertas queda bloqueado hasta quitarlos.
+- Las controladoras con gateway no leen QR ni caras: en esas puertas hace falta PIN o tarjeta.

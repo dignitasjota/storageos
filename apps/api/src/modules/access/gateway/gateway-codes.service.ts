@@ -1,7 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   type AccessCodeDoorDto,
-  accessWindowsFrom,
   type AccessGatewayDto,
   GATEWAY_OFFLINE_SECONDS,
 } from '@storageos/shared';
@@ -10,7 +9,13 @@ import { assertFacilityAllowed } from '../../../common/facility-scope';
 import { holderNameOf, syncRowShouldExist } from '../../../common/pending-access-revocation';
 import { PrismaService } from '../../database/prisma.service';
 
-import { codeRef, desiredCodes, type PlanCredential } from './gateway-plan';
+import {
+  codeRef,
+  countPending,
+  desiredCodes,
+  isScheduled,
+  type PlanCredential,
+} from './gateway-plan';
 import { GatewaySignalService } from './gateway-signal.service';
 
 import type { Prisma } from '@storageos/database';
@@ -29,6 +34,7 @@ interface LastOrder {
 /** Lo que espera quien pulsa «Reintentar» al quitar un acceso. */
 const RETRY_WAIT_MS = 8_000;
 const MAX_ISSUES = 20;
+const BAD = new Set(['failed', 'unconfirmed']);
 
 const HOLDER = {
   holderName: true,
@@ -66,6 +72,62 @@ export class GatewayCodesService {
       ORDER BY controller_id, ref, created_at DESC, id DESC`;
   }
 
+  private liveCredentials(tx: Prisma.TransactionClient) {
+    return tx.accessCredential.findMany({
+      where: { status: 'active', method: { in: ['pin', 'rfid'] } },
+    });
+  }
+
+  private pendingIn(
+    controllerId: string,
+    doors: {
+      isActive: boolean;
+      controllerDoor: number | null;
+      facilityId: string;
+      unitId: string | null;
+    }[],
+    credentials: PlanCredential[],
+    orders: LastOrder[],
+  ): number {
+    return countPending(
+      desiredCodes(
+        credentials,
+        doors.flatMap((d) =>
+          d.isActive && d.controllerDoor !== null ? [{ ...d, door: d.controllerDoor }] : [],
+        ),
+      ),
+      orders.filter((o) => o.controllerId === controllerId),
+    );
+  }
+
+  /** Códigos en camino y con problemas de cada controladora del negocio. */
+  counts(tenantId: string): Promise<Map<string, { pending: number; failed: number }>> {
+    return this.prisma.withTenant(async (tx) => {
+      const controllers = await tx.accessController.findMany({
+        select: {
+          id: true,
+          doors: {
+            select: { isActive: true, controllerDoor: true, facilityId: true, unitId: true },
+          },
+        },
+      });
+      const orders = await this.lastOrders(
+        tx,
+        controllers.map((c) => c.id),
+      );
+      const credentials = controllers.length > 0 ? await this.liveCredentials(tx) : [];
+      return new Map(
+        controllers.map((c) => [
+          c.id,
+          {
+            pending: this.pendingIn(c.id, c.doors, credentials, orders),
+            failed: orders.filter((o) => o.controllerId === c.id && BAD.has(o.status)).length,
+          },
+        ]),
+      );
+    }, tenantId);
+  }
+
   /** Gateways de los locales que puede ver quien pregunta. */
   list(tenantId: string, facilityIds: string[] | null): Promise<AccessGatewayDto[]> {
     return this.prisma.withTenant(async (tx) => {
@@ -79,7 +141,16 @@ export class GatewayCodesService {
           controllers: {
             orderBy: { createdAt: 'asc' },
             include: {
-              doors: { orderBy: { controllerDoor: 'asc' }, select: { name: true, isActive: true } },
+              doors: {
+                orderBy: { controllerDoor: 'asc' },
+                select: {
+                  name: true,
+                  isActive: true,
+                  controllerDoor: true,
+                  facilityId: true,
+                  unitId: true,
+                },
+              },
             },
           },
         },
@@ -89,7 +160,8 @@ export class GatewayCodesService {
         tx,
         gateways.flatMap((g) => g.controllers.map((c) => c.id)),
       );
-      const bad = orders.filter((o) => o.status === 'failed' || o.status === 'unconfirmed');
+      const credentials = await this.liveCredentials(tx);
+      const bad = orders.filter((o) => BAD.has(o.status));
       const holders = new Map(
         (
           await tx.accessCredential.findMany({
@@ -115,10 +187,7 @@ export class GatewayCodesService {
               isOnline: online && c.isOnline,
               lastError: c.lastError,
               doors: c.doors.filter((d) => d.isActive).map((d) => d.name),
-              codesPending: orders.filter(
-                (o) =>
-                  o.controllerId === c.id && (o.status === 'pending' || o.status === 'delivered'),
-              ).length,
+              codesPending: this.pendingIn(c.id, c.doors, credentials, orders),
               codesFailed: own.length,
               issues: own.slice(0, MAX_ISSUES).map((o) => ({
                 credentialId: o.credentialId,
@@ -310,12 +379,7 @@ export class GatewayCodesService {
               });
             } else if (current && order.status === 'failed') {
               list.push({ ...base, state: 'failed', error: order.error });
-            } else if (
-              current &&
-              order.status === 'delivered' &&
-              ((credential.validFrom && credential.validFrom > now) ||
-                accessWindowsFrom(credential.allowedHours).length > 0)
-            ) {
+            } else if (current && order.status === 'delivered' && isScheduled(credential, now)) {
               list.push({ ...base, state: 'scheduled' });
             } else {
               list.push({

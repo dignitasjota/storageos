@@ -8,6 +8,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { hash as argonHash } from '@node-rs/argon2';
+import { GATEWAY_OFFLINE_SECONDS } from '@storageos/shared';
 
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { assertFacilityAllowed, resolveFacilityFilter } from '../../common/facility-scope';
@@ -26,9 +27,7 @@ import type {
   AccessDeviceType,
   AccessMethod,
   AccessResult,
-  Facility,
   Prisma,
-  Unit,
 } from '@storageos/database';
 import type {
   AccessDeviceDto,
@@ -47,15 +46,14 @@ interface ListFilters {
   facilityScope?: string[] | null;
 }
 
-type DeviceWithIncludes = AccessDevice & {
-  facility?: Pick<Facility, 'name'> | null;
-  unit?: Pick<Unit, 'code'> | null;
-};
-
 const INCLUDE = {
   facility: { select: { name: true } },
   unit: { select: { code: true } },
+  controller: {
+    select: { isOnline: true, lastSeenAt: true, gateway: { select: { lastSeenAt: true } } },
+  },
 } satisfies Prisma.AccessDeviceInclude;
+type DeviceWithIncludes = Prisma.AccessDeviceGetPayload<{ include: typeof INCLUDE }>;
 
 function generateApiKey(): string {
   return randomBytes(32).toString('base64url');
@@ -197,7 +195,6 @@ export class AccessDevicesService {
     if (facFilter === null) return []; // local pedido fuera del scope del usuario
     if (facFilter) where.facilityId = { in: facFilter };
     if (filters.type) where.type = filters.type as AccessDeviceType;
-    if (filters.isOnline !== undefined) where.isOnline = filters.isOnline;
     const rows = await this.prisma.withTenant(
       (tx) =>
         tx.accessDevice.findMany({
@@ -207,7 +204,10 @@ export class AccessDevicesService {
         }),
       tenantId,
     );
-    return rows.map((r) => this.toDto(r));
+    const devices = rows.map((r) => this.toDto(r));
+    return filters.isOnline === undefined
+      ? devices
+      : devices.filter((d) => d.isOnline === filters.isOnline);
   }
 
   async detail(
@@ -590,6 +590,10 @@ export class AccessDevicesService {
   }
 
   private toDto(d: DeviceWithIncludes): AccessDeviceDto {
+    // De una puerta de gateway se sabe lo que diga él, y solo mientras tenga conexión.
+    const seen = d.controller?.gateway.lastSeenAt;
+    const gatewayOnline = !!seen && Date.now() - seen.getTime() < GATEWAY_OFFLINE_SECONDS * 1000;
+    const lastSeenAt = d.controller ? d.controller.lastSeenAt : d.lastSeenAt;
     return {
       id: d.id,
       facilityId: d.facilityId,
@@ -604,8 +608,8 @@ export class AccessDevicesService {
       provider: d.provider,
       controlUrl: d.controlUrl,
       hasControlSecret: d.controlSecretEncrypted !== null,
-      isOnline: d.isOnline,
-      lastSeenAt: d.lastSeenAt?.toISOString() ?? null,
+      isOnline: d.controller ? gatewayOnline && d.controller.isOnline : d.isOnline,
+      lastSeenAt: lastSeenAt?.toISOString() ?? null,
       isActive: d.isActive,
       metadata: (d.metadata ?? {}) as Record<string, unknown>,
       createdAt: d.createdAt.toISOString(),

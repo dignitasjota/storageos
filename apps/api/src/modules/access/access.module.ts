@@ -73,6 +73,7 @@ import { StubLockProvider } from './providers/stub-lock.provider';
     AccessCredentialsService,
     AccessIntegrationsService,
     AccessVerifyService,
+    GatewayCodesService,
     GatewaySignalService,
   ],
 })

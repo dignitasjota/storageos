@@ -462,7 +462,14 @@ describe('Gateway de accesos (e2e)', () => {
     expect(await doors()).toMatchObject([
       { doorName: 'Puerta 1', state: 'waiting', reason: null, since: null },
     ]);
+    // Aún no hay ninguna orden (el gateway no ha preguntado) y ya consta que falta.
+    expect((await gateways())[0].controllers[0].codesPending).toBe(1);
+    expect((await s.detail()).controllers[0]!.ordersPending).toBe(1);
+    const device = async () =>
+      (await get('/access/devices')).body.find((d: { id: string }) => d.id === s.deviceId);
+    expect(await device()).toMatchObject({ isOnline: true, lastSeenAt: expect.any(String) });
     await online(false);
+    expect((await device()).isOnline).toBe(false);
     expect((await doors())[0]).toMatchObject({ state: 'waiting', reason: 'controller_offline' });
     await online();
 
@@ -521,6 +528,7 @@ describe('Gateway de accesos (e2e)', () => {
     });
     await gateway.report(await gateway.orders(), 'delivered');
     expect((await doors(later.id))[0]).toMatchObject({ state: 'scheduled' });
+    expect((await gateways())[0].controllers[0].codesPending).toBe(0);
 
     // Una cara no la lee esta controladora: se dice.
     const face = await db.accessCredential.create({

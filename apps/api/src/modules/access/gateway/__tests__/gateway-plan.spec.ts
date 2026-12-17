@@ -1,4 +1,10 @@
-import { desiredCodes, type PlanCredential, planOrders, type PlanOrder } from '../gateway-plan';
+import {
+  countPending,
+  desiredCodes,
+  type PlanCredential,
+  planOrders,
+  type PlanOrder,
+} from '../gateway-plan';
 
 const NOW = new Date('2026-12-17T10:00:00Z');
 const F = 'facility';
@@ -143,5 +149,33 @@ describe('planOrders', () => {
       );
     expect(remove(3).create).toEqual([]);
     expect(kinds(remove(6))).toEqual(['remove']);
+  });
+});
+
+describe('countPending', () => {
+  const count = (codes = desired(), orders: Map<string, PlanOrder> = new Map()) =>
+    countPending(codes, [...orders.values()], NOW);
+
+  it('sin ninguna orden todavía, lo que falta ya cuenta', () => {
+    expect(count()).toBe(1);
+    expect(count(desired(), order())).toBe(0);
+  });
+
+  it('un cambio sin mandar cuenta, aunque la versión anterior esté puesta', () => {
+    expect(count(desired({ secretHash: 'h2' }), order())).toBe(1);
+  });
+
+  it('lo que sobra en la puerta cuenta hasta que se quita', () => {
+    expect(count(new Map(), order())).toBe(1);
+    expect(count(new Map(), order({ kind: 'remove', status: 'pending' }))).toBe(1);
+    expect(count(new Map(), order({ kind: 'remove', status: 'applied' }))).toBe(0);
+  });
+
+  it('lo que espera a su hora y lo rechazado no está en camino', () => {
+    const later = desired({ validFrom: new Date(NOW.getTime() + 86_400_000) });
+    const fingerprint = later.get('1000001')!.fingerprint;
+    expect(count(later, order({ status: 'delivered', fingerprint }))).toBe(0);
+    expect(count(desired(), order({ status: 'delivered' }))).toBe(1);
+    expect(count(desired(), order({ status: 'failed' }))).toBe(0);
   });
 });

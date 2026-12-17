@@ -110,6 +110,36 @@ export function desiredCodes(
   return out;
 }
 
+/** El gateway lo tiene, pero solo lo pone en la puerta a su hora o desde su día. */
+export function isScheduled(c: PlanCredential, now = new Date()): boolean {
+  return (!!c.validFrom && c.validFrom > now) || accessWindowsFrom(c.allowedHours).length > 0;
+}
+
+/**
+ * Cuántos códigos faltan por poner, cambiar o quitar. Se compara con lo que debería haber:
+ * con el gateway sin conexión aún no hay ninguna orden creada.
+ */
+export function countPending(
+  desired: Map<string, DesiredCode>,
+  last: Pick<PlanOrder, 'ref' | 'kind' | 'status' | 'fingerprint'>[],
+  now = new Date(),
+): number {
+  const byRef = new Map(last.map((o) => [o.ref, o]));
+  let pending = 0;
+  for (const code of desired.values()) {
+    const order = byRef.get(code.ref);
+    const current = order?.kind === 'put' && order.fingerprint === code.fingerprint;
+    if (!current || order.status === 'pending') pending += 1;
+    else if (order.status === 'delivered' && !isScheduled(code.credential, now)) pending += 1;
+  }
+  for (const order of last) {
+    if (desired.has(order.ref)) continue;
+    const live = order.status === 'pending' || order.status === 'delivered';
+    if (live || (order.kind === 'put' && order.status === 'applied')) pending += 1;
+  }
+  return pending;
+}
+
 const LIVE_OR_DONE = new Set(['pending', 'delivered', 'applied']);
 
 /**

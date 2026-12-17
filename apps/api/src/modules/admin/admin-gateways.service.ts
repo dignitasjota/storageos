@@ -22,6 +22,7 @@ import {
 
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { generateEnrolCode, hashEnrolCode } from '../access/gateway/gateway-code';
+import { GatewayCodesService } from '../access/gateway/gateway-codes.service';
 import { GatewaySignalService } from '../access/gateway/gateway-signal.service';
 import { PrismaAdminService } from '../database/prisma-admin.service';
 
@@ -52,6 +53,7 @@ export class AdminGatewaysService {
     private readonly admin: PrismaAdminService,
     private readonly crypto: CryptoService,
     private readonly signal: GatewaySignalService,
+    private readonly codes: GatewayCodesService,
   ) {}
 
   async list(tenantId: string): Promise<AdminGatewayDto[]> {
@@ -60,7 +62,7 @@ export class AdminGatewaysService {
       include: INCLUDE,
       orderBy: { createdAt: 'asc' },
     });
-    const counts = await this.orderCounts(rows.flatMap((g) => g.controllers.map((c) => c.id)));
+    const counts = await this.codes.counts(tenantId);
     return rows.map((g) => this.toDto(g, counts));
   }
 
@@ -368,25 +370,7 @@ export class AdminGatewaysService {
       where: { id, tenantId },
       include: INCLUDE,
     });
-    return this.toDto(row, await this.orderCounts(row.controllers.map((c) => c.id)));
-  }
-
-  private async orderCounts(controllerIds: string[]) {
-    const rows = controllerIds.length
-      ? await this.admin.$queryRaw<{ controllerId: string; pending: number; failed: number }[]>`
-          SELECT controller_id AS "controllerId",
-                 COUNT(*) FILTER (WHERE status IN ('pending', 'delivered'))::int AS pending,
-                 COUNT(*) FILTER (WHERE status IN ('failed', 'unconfirmed'))::int AS failed
-          FROM (
-            SELECT DISTINCT ON (controller_id, ref) controller_id, status
-            FROM access_orders
-            WHERE controller_id = ANY(${controllerIds}::uuid[]) AND kind <> 'open'
-              AND status <> 'superseded'
-            ORDER BY controller_id, ref, created_at DESC, id DESC
-          ) last
-          GROUP BY controller_id`
-      : [];
-    return new Map(rows.map((r) => [r.controllerId, r]));
+    return this.toDto(row, await this.codes.counts(tenantId));
   }
 
   private toDto(

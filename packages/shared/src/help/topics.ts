@@ -75,13 +75,14 @@ export const HELP_TOPICS: HelpTopic[] = [
     steps: [
       'Cada inquilino recibe su código al pagar; lo ve también en su área de clientes.',
       'Conectas tus puertas en Accesos → Dispositivos y ves quién entra en el registro.',
+      'Si tu local tiene gateway, en la ficha del inquilino ves en qué puertas está ya cada código. Sin conexión, los que están en la puerta siguen abriendo.',
       'Si alguien no paga, el escalado de impagos puede suspender su código; al pagar vuelve solo.',
     ],
     links: [
       { label: 'Accesos', href: '/access' },
       { label: 'Puerta', href: '/access/door' },
     ],
-    keywords: 'pin qr puerta cerradura credencial dispositivo pase nocturno',
+    keywords: 'pin qr puerta cerradura credencial dispositivo pase nocturno gateway sin conexion',
     feature: 'access_control',
   },
   {
