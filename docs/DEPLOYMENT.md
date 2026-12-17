@@ -5476,3 +5476,13 @@ Migración `20270609100000_portal_unit_improvements` (columnas nuevas; se aplica
 - **Contratar**: trasteros agrupados por tamaño con precio «desde», filtros, fotos del local, plano, elección de la fecha de inicio (hasta 60 días) y enlace a la reserva online para quien ya no tiene ninguno. Las fotos de cada trastero siguen siendo solo del panel.
 - **Tu local**: «Abierto ahora», en qué planta está su trastero y **normas del local** (Locales → Ajustes → Cómo llegar).
 - **Mis datos**: aviso de lo que falta para facturar, email de facturación para empresas, foto de documentos con la cámara y descarga de sus datos.
+
+## §295. Gateway de accesos: la parte de la nube (2026-12-17)
+
+Migración `20270610100000_access_gateway`: tablas `gateways`, `access_controllers` y `access_orders` (RLS) y columnas en `access_credentials`, `access_devices` y `access_logs`. Se aplica sola. Api y worker juntos. Sin variables nuevas.
+
+**No cambia nada hasta dar de alta un gateway**, y de momento solo se puede por la API del super admin: las pantallas llegan en otra PR. Las puertas actuales (ESP32, Shelly, MQTT, Dahua directo) siguen igual.
+
+- El gateway pregunta a `GET /v1/gateway/orders?wait=25`, que deja la petición abierta hasta 25 s. Nginx Proxy Manager corta a los 60 s por defecto: no hay que tocarlo.
+- Si la hora del **servidor** está mal más de un minuto, ningún gateway podrá entrar (401 `gateway_clock_skew`).
+- El vaciado de datos de prueba de un negocio con códigos en una controladora con gateway se detiene (409 `gateway_codes_present`): antes hay que desactivar sus puertas y esperar a que los quite.

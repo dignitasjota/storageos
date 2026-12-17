@@ -180,7 +180,7 @@ export class AccessVerifyService {
    * Avisa al inquilino, si lo pidió, de que alguien ha usado un código que él
    * dio (acceso adicional o pase de visita). No frena la apertura.
    */
-  private async notifyCodeUse(
+  async notifyCodeUse(
     tenantId: string,
     credential: { customerId: string | null; label: string | null; metadata: unknown },
     deviceName: string,

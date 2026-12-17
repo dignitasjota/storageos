@@ -544,6 +544,17 @@ export class AdminTenantResetService {
    * puede quitar (terminal sin conexión), no se borra nada: quedaría abriendo.
    */
   private async revokeOnTerminals(tenantId: string): Promise<string[]> {
+    // Los de una controladora con gateway los quita él cuando puede: no se puede esperar
+    // aquí a que lo confirme.
+    const onGateway = await this.admin.accessCredentialSync.count({
+      where: { tenantId, hardwareRef: { not: '' }, device: { controllerId: { not: null } } },
+    });
+    if (onGateway > 0) {
+      throw new ConflictException({
+        code: 'gateway_codes_present',
+        message: `Hay ${onGateway} códigos en controladoras con gateway. Desactiva antes sus puertas en Accesos y espera a que se quiten; no se ha borrado nada.`,
+      });
+    }
     const rows = await this.admin.accessCredentialSync.findMany({
       where: { tenantId },
       select: { credentialId: true },

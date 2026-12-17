@@ -18,6 +18,7 @@ import { PrismaService } from '../database/prisma.service';
 
 import { AccessAlertsService } from './access-alerts.service';
 import { DahuaSyncService } from './dahua-sync.service';
+import { GatewaySignalService } from './gateway/gateway-signal.service';
 import { LockProviderRegistry } from './providers/lock-provider.registry';
 
 import type { RequestMeta } from '../auth/auth.service';
@@ -76,6 +77,7 @@ export class AccessDevicesService {
     private readonly sync: DahuaSyncService,
     private readonly alerts: AccessAlertsService,
     private readonly admin: PrismaAdminService,
+    private readonly gateways: GatewaySignalService,
   ) {}
 
   /** Prueba un equipo antes de guardarlo: nunca abre nada. */
@@ -291,6 +293,26 @@ export class AccessDevicesService {
     const existing = await this.findOrThrow(args.tenantId, args.id, args.facilityScope);
     const data: Prisma.AccessDeviceUncheckedUpdateInput = {};
     const input = args.input;
+    if (
+      existing.controllerId &&
+      (
+        [
+          'facilityId',
+          'provider',
+          'hardwareId',
+          'controlUrl',
+          'controlSecret',
+          'mqttTopic',
+        ] as const
+      ).some(
+        (k) => input[k] !== undefined && input[k] !== null && input[k] !== existing[k as 'name'],
+      )
+    ) {
+      throw new BadRequestException({
+        code: 'device_managed_by_gateway',
+        message: 'Esta puerta la lleva el gateway del local: su conexión no se cambia aquí',
+      });
+    }
     if (input.facilityId !== undefined) {
       assertFacilityAllowed(args.facilityScope, input.facilityId);
       await this.assertFacility(args.tenantId, input.facilityId);
@@ -328,6 +350,10 @@ export class AccessDevicesService {
       args.tenantId,
     );
     await this.writeAudit('access.device_updated', args, args.id);
+    if (existing.controllerId) {
+      this.gateways.wake(args.tenantId);
+      return this.toDto(updated);
+    }
     if (
       updated.provider !== existing.provider ||
       updated.facilityId !== existing.facilityId ||
@@ -369,11 +395,12 @@ export class AccessDevicesService {
     meta: RequestMeta;
     facilityScope?: string[] | null;
   }): Promise<void> {
-    await this.findOrThrow(args.tenantId, args.id, args.facilityScope);
+    const existing = await this.findOrThrow(args.tenantId, args.id, args.facilityScope);
     await this.prisma.withTenant(
       (tx) => tx.accessDevice.delete({ where: { id: args.id } }),
       args.tenantId,
     );
+    if (existing.controllerId) this.gateways.wake(args.tenantId);
     await this.writeAudit('access.device_deleted', args, args.id);
   }
 

@@ -1,0 +1,415 @@
+import { createHash } from 'node:crypto';
+
+import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  type GatewayConfigDto,
+  type GatewayEnrolInput,
+  type GatewayEnrolResultDto,
+  type GatewayEventsInput,
+  type GatewayOrdersDto,
+  type GatewayStatusInput,
+} from '@storageos/shared';
+
+import { PASS_VISIT_MINUTES } from '../../../common/access-pass';
+import { CryptoService } from '../../../common/crypto/crypto.service';
+import { PrismaAdminService } from '../../database/prisma-admin.service';
+import { PrismaService } from '../../database/prisma.service';
+import { AccessVerifyService } from '../access-verify.service';
+
+import { hashEnrolCode } from './gateway-code';
+import { GatewayOrdersService } from './gateway-orders.service';
+import { GatewaySignalService } from './gateway-signal.service';
+
+import type { GatewayIdentity } from './gateway.guard';
+import type { AccessMethod, AccessResult, Prisma } from '@storageos/database';
+
+/** Un uso más antiguo que esto ya no merece un aviso al inquilino. */
+const NOTIFY_WITHIN_MS = 60 * 60_000;
+/** La apertura a distancia ya la apunta quien la pide: no se apunta otra vez. */
+const REMOTE_MATCH_MS = 2 * 60_000;
+
+/** Lo que le contesta la nube al programa del gateway. */
+@Injectable()
+export class GatewayAgentService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly admin: PrismaAdminService,
+    private readonly crypto: CryptoService,
+    private readonly orders: GatewayOrdersService,
+    private readonly signal: GatewaySignalService,
+    private readonly verify: AccessVerifyService,
+  ) {}
+
+  /**
+   * Da de alta el equipo con su código. Si la respuesta se perdió y lo repite con la
+   * misma clave, vale; con otra clave, el código ya está gastado.
+   */
+  async enrol(input: GatewayEnrolInput): Promise<GatewayEnrolResultDto> {
+    const now = new Date();
+    const enrolCodeHash = hashEnrolCode(input.code);
+    const invalid = () =>
+      new UnauthorizedException({
+        code: 'gateway_code_invalid',
+        message: 'El código no es válido, ya se ha usado o ha caducado',
+      });
+    const found = await this.admin.gateway.findUnique({
+      where: { enrolCodeHash },
+      select: { id: true, tenantId: true },
+    });
+    if (!found) throw invalid();
+    return this.prisma.withTenant(async (tx) => {
+      const claimed = await tx.gateway.updateMany({
+        where: {
+          id: found.id,
+          enrolCodeHash,
+          enrolCodeExpiresAt: { gt: now },
+          enrolCodeUsedAt: null,
+        },
+        data: {
+          publicKey: input.publicKey,
+          version: input.version,
+          enrolledAt: now,
+          enrolCodeUsedAt: now,
+          lastSeenAt: now,
+        },
+      });
+      if (claimed.count === 0) {
+        const same = await tx.gateway.findFirst({
+          where: {
+            id: found.id,
+            enrolCodeHash,
+            enrolCodeExpiresAt: { gt: now },
+            publicKey: input.publicKey,
+          },
+          select: { id: true },
+        });
+        if (!same) throw invalid();
+        return { gatewayId: found.id };
+      }
+      // Equipo nuevo, disco nuevo: lo que tenía el anterior a medias se vuelve a mandar.
+      await tx.accessOrder.updateMany({
+        where: {
+          controller: { gatewayId: found.id },
+          kind: { not: 'open' },
+          status: 'delivered',
+        },
+        data: { status: 'pending', deliveredAt: null },
+      });
+      await tx.accessOrder.updateMany({
+        where: { controller: { gatewayId: found.id }, kind: 'open', status: 'delivered' },
+        data: { status: 'unconfirmed', finishedAt: now },
+      });
+      return { gatewayId: found.id };
+    }, found.tenantId);
+  }
+
+  async config(gw: GatewayIdentity): Promise<GatewayConfigDto> {
+    const { gateway, version } = await this.loadConfig(gw);
+    const f = gateway.facility;
+    return {
+      version,
+      name: gateway.name,
+      timezone: f.timezone,
+      curfew:
+        f.accessCurfewEnabled && f.accessCurfewStart && f.accessCurfewEnd
+          ? { start: f.accessCurfewStart, end: f.accessCurfewEnd }
+          : null,
+      visitMinutes: PASS_VISIT_MINUTES,
+      controllers: gateway.controllers.map((c) => ({
+        id: c.id,
+        vendor: c.vendor as GatewayConfigDto['controllers'][number]['vendor'],
+        name: c.name,
+        address: c.address,
+        username: c.username,
+        password: this.crypto.decryptString(c.passwordEncrypted, gw.tenantId),
+        doors: c.doors.flatMap((d) =>
+          d.controllerDoor === null ? [] : [{ door: d.controllerDoor, name: d.name }],
+        ),
+        eventCursor: c.eventCursor,
+      })),
+    };
+  }
+
+  private async loadConfig(gw: GatewayIdentity) {
+    const gateway = await this.prisma.withTenant(
+      (tx) =>
+        tx.gateway.findUniqueOrThrow({
+          where: { id: gw.id },
+          select: {
+            name: true,
+            facility: {
+              select: {
+                timezone: true,
+                accessCurfewEnabled: true,
+                accessCurfewStart: true,
+                accessCurfewEnd: true,
+              },
+            },
+            controllers: {
+              orderBy: { createdAt: 'asc' },
+              select: {
+                id: true,
+                vendor: true,
+                name: true,
+                address: true,
+                username: true,
+                passwordEncrypted: true,
+                eventCursor: true,
+                doors: {
+                  where: { isActive: true },
+                  orderBy: { controllerDoor: 'asc' },
+                  select: { controllerDoor: true, name: true },
+                },
+              },
+            },
+          },
+        }),
+      gw.tenantId,
+    );
+    // El cursor avanza con cada acceso: no es un cambio de configuración.
+    const stable = {
+      ...gateway,
+      controllers: gateway.controllers.map(({ eventCursor: _cursor, ...c }) => c),
+    };
+    const version = createHash('sha256').update(JSON.stringify(stable)).digest('hex').slice(0, 16);
+    return { gateway, version };
+  }
+
+  /**
+   * Espera larga: responde en cuanto hay algo, o al acabar el plazo. `onClosed` avisa de
+   * que el gateway ha cortado, para no seguir esperando por nadie.
+   */
+  async poll(
+    gw: GatewayIdentity,
+    args: { waitMs: number; configVersion?: string | undefined },
+    onClosed: (fn: () => void) => void,
+  ): Promise<GatewayOrdersDto> {
+    let wake: () => void = () => undefined;
+    const woken = new Promise<void>((resolve) => {
+      wake = resolve;
+    });
+    // Se escucha antes de mirar: lo que cambie entre medias también despierta.
+    const stop = args.waitMs > 0 ? await this.signal.onWake(gw.tenantId, wake) : () => undefined;
+    let closed = false;
+    onClosed(() => {
+      closed = true;
+      wake();
+    });
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const first = await this.snapshot(gw);
+      const changed = !!args.configVersion && args.configVersion !== first.configVersion;
+      if (first.orders.length > 0 || changed || args.waitMs === 0) return first;
+      await Promise.race([
+        woken,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, args.waitMs);
+        }),
+      ]);
+      return closed ? first : await this.snapshot(gw);
+    } finally {
+      clearTimeout(timer);
+      stop();
+    }
+  }
+
+  private async snapshot(gw: GatewayIdentity): Promise<GatewayOrdersDto> {
+    const orders = await this.orders.next(gw);
+    const { version } = await this.loadConfig(gw);
+    return { orders, configVersion: version };
+  }
+
+  private async assertController(tx: Prisma.TransactionClient, gw: GatewayIdentity, id: string) {
+    const controller = await tx.accessController.findFirst({
+      where: { id, gatewayId: gw.id },
+      select: {
+        id: true,
+        createdAt: true,
+        doors: { select: { id: true, name: true, controllerDoor: true } },
+      },
+    });
+    if (!controller) {
+      throw new BadRequestException({
+        code: 'controller_not_found',
+        message: 'Esa controladora no es de este gateway',
+      });
+    }
+    return controller;
+  }
+
+  /** Accesos leídos de la controladora. Repetir una tanda no los duplica. */
+  async events(gw: GatewayIdentity, input: GatewayEventsInput): Promise<{ imported: number }> {
+    const used = await this.prisma.withTenant(
+      async (tx) => {
+        const controller = await this.assertController(tx, gw, input.controllerId);
+        const doorOf = new Map(controller.doors.map((d) => [d.controllerDoor, d]));
+        // El historial anterior al alta no es de TrasterOS.
+        const events = input.events
+          .map((e) => ({ ...e, at: new Date(e.at) }))
+          .filter((e) => e.at >= controller.createdAt);
+        const refs = [...new Set(events.flatMap((e) => (e.ref ? [e.ref.toUpperCase()] : [])))];
+        const numbers = refs.filter((r) => /^\d{1,9}$/.test(r)).map(Number);
+        const credentials = refs.length
+          ? await tx.accessCredential.findMany({
+              where: {
+                OR: [
+                  { method: 'pin', hardwareNumber: { in: numbers } },
+                  { method: 'rfid', rfidUid: { in: refs, mode: 'insensitive' } },
+                ],
+              },
+              orderBy: { createdAt: 'asc' }, // de una tarjeta reutilizada, la última
+              select: {
+                id: true,
+                method: true,
+                hardwareNumber: true,
+                rfidUid: true,
+                customerId: true,
+                label: true,
+                metadata: true,
+                maxUses: true,
+              },
+            })
+          : [];
+        const byRef = new Map(
+          credentials.map((c) => [
+            c.method === 'pin' ? String(c.hardwareNumber) : (c.rfidUid ?? '').toUpperCase(),
+            c,
+          ]),
+        );
+        const remote = events.filter((e) => e.method === 'remote');
+        const opened = remote.length
+          ? await tx.accessOrder.findMany({
+              where: {
+                controllerId: controller.id,
+                kind: 'open',
+                createdAt: {
+                  gte: new Date(Math.min(...remote.map((e) => e.at.getTime())) - REMOTE_MATCH_MS),
+                },
+              },
+              select: { doors: true, createdAt: true },
+            })
+          : [];
+        const ours = (e: (typeof events)[number]) =>
+          e.method === 'remote' &&
+          opened.some(
+            (o) =>
+              o.doors[0] === e.door &&
+              Math.abs(o.createdAt.getTime() - e.at.getTime()) < REMOTE_MATCH_MS,
+          );
+        const created = await tx.accessLog.createManyAndReturn({
+          data: events
+            .filter((e) => !ours(e))
+            .map((e) => {
+              const credential = e.ref ? byRef.get(e.ref.toUpperCase()) : undefined;
+              return {
+                tenantId: gw.tenantId,
+                deviceId: doorOf.get(e.door)?.id ?? null,
+                credentialId: credential?.id ?? null,
+                customerId: credential?.customerId ?? null,
+                method: (credential?.method ??
+                  (e.method === 'card' ? 'rfid' : 'pin')) as AccessMethod,
+                result: (e.allowed
+                  ? 'allowed'
+                  : credential
+                    ? 'denied_unknown'
+                    : 'denied_invalid_credential') as AccessResult,
+                reason: 'reconciled_from_device',
+                metadata: {
+                  controllerId: controller.id,
+                  door: e.door,
+                  method: e.method,
+                  ...(e.reason ? { reason: e.reason } : {}),
+                },
+                occurredAt: e.at,
+                // Con la hora: si se borra el equipo, vuelve a numerar desde 1.
+                hardwareEventRef: `${controller.id}:${e.id}:${e.at.getTime()}`,
+              };
+            }),
+          skipDuplicates: true,
+          select: { credentialId: true, deviceId: true, occurredAt: true, result: true },
+        });
+        const byId = new Map(credentials.map((c) => [c.id, c]));
+        const uses = created
+          .filter((l) => l.result === 'allowed' && l.credentialId)
+          .sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime());
+        for (const log of uses) {
+          const id = log.credentialId as string;
+          await tx.accessCredential.updateMany({
+            where: { id, OR: [{ lastUsedAt: null }, { lastUsedAt: { lt: log.occurredAt } }] },
+            data: { lastUsedAt: log.occurredAt },
+          });
+          if (byId.get(id)?.maxUses == null) continue;
+          // Un uso es una visita: lo de los minutos siguientes es la misma.
+          await tx.accessCredential.updateMany({
+            where: {
+              id,
+              OR: [
+                { firstUsedAt: null },
+                {
+                  firstUsedAt: {
+                    lte: new Date(log.occurredAt.getTime() - PASS_VISIT_MINUTES * 60_000),
+                  },
+                },
+              ],
+            },
+            data: { usesCount: { increment: 1 }, firstUsedAt: log.occurredAt },
+          });
+        }
+        await tx.accessController.update({
+          where: { id: controller.id },
+          data: { eventCursor: input.cursor },
+        });
+        const names = new Map(controller.doors.map((d) => [d.id, d.name]));
+        return {
+          imported: created.length,
+          notify: uses.flatMap((l) => {
+            const credential = byId.get(l.credentialId as string);
+            const recent = Date.now() - l.occurredAt.getTime() < NOTIFY_WITHIN_MS;
+            return credential && recent
+              ? [{ credential, door: names.get(l.deviceId ?? '') ?? 'la puerta' }]
+              : [];
+          }),
+        };
+      },
+      gw.tenantId,
+      { timeout: 30_000 },
+    );
+    for (const n of used.notify) {
+      await this.verify.notifyCodeUse(gw.tenantId, n.credential, n.door);
+    }
+    return { imported: used.imported };
+  }
+
+  /** Cómo está el equipo y qué controladoras le contestan. */
+  async status(gw: GatewayIdentity, input: GatewayStatusInput): Promise<void> {
+    const now = new Date();
+    await this.prisma.withTenant(async (tx) => {
+      await tx.gateway.update({
+        where: { id: gw.id },
+        data: { version: input.version, health: input.health, lastSeenAt: now },
+      });
+      for (const c of input.controllers) {
+        const known = await tx.accessController.updateMany({
+          where: { id: c.id, gatewayId: gw.id },
+          data: {
+            isOnline: c.online,
+            lastError: c.online ? null : (c.error ?? 'No responde'),
+            ...(c.online ? { lastSeenAt: now } : {}),
+            ...(c.model ? { model: c.model } : {}),
+            ...(c.serial ? { serial: c.serial } : {}),
+            ...(c.firmware ? { firmware: c.firmware } : {}),
+            ...(c.doors !== undefined ? { doorCount: c.doors } : {}),
+          },
+        });
+        if (known.count === 0) continue;
+        // El latido de cada puerta: sin él, `access.device-health` avisa a los 15 min.
+        await tx.accessDevice.updateMany({
+          where: { controllerId: c.id },
+          data: c.online
+            ? { isOnline: true, lastSeenAt: now, lastHeartbeatAt: now, offlineNotifiedAt: null }
+            : { isOnline: false },
+        });
+      }
+    }, gw.tenantId);
+  }
+}

@@ -71,6 +71,8 @@ async function bootstrap() {
   app.use('/webhooks/redsys', raw({ type: () => true }));
   // WhatsApp inbound (Meta): raw para verificar la firma X-Hub-Signature-256.
   app.use('/webhooks/whatsapp', raw({ type: () => true }));
+  // Gateway de accesos: firma el cuerpo tal cual y lo lee su guard.
+  app.use('/v1/gateway', raw({ type: () => true, limit: '1mb' }));
   app.use(cookieParser());
   // CORS dinámico: orígenes fijos + dominios propios de tenant verificados
   // (white-label) + subdominios `<slug>.<plataforma>` de negocios que existen

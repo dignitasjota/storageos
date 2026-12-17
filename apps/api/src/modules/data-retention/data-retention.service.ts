@@ -37,6 +37,8 @@ const STALE_INVITATION_DAYS = 90;
 /** Días que se guardan las conversaciones del chat de la web. */
 /** Una reserva de hace más de esto ya no evita nada. */
 const CRON_RUNS_DAYS = 120;
+/** Órdenes a las controladoras de puertas: historial para soporte. */
+const ACCESS_ORDERS_DAYS = 90;
 const WEB_CHAT_RETENTION_DAYS = 90;
 /** Notificaciones del panel del super admin (decisión del dueño, 2026-12-05). */
 const SUPER_ADMIN_NOTIFICATIONS_RETENTION_DAYS = 180;
@@ -427,6 +429,20 @@ export class DataRetentionService {
   }
 
   /**
+   * La última orden de cada código se conserva siempre: dice qué hay en la controladora.
+   */
+  private async cleanupAccessOrders(before: Date): Promise<void> {
+    await this.admin.$executeRaw`
+      DELETE FROM access_orders o
+      WHERE o.created_at < ${before}
+        AND (o.kind = 'open' OR EXISTS (
+          SELECT 1 FROM access_orders n
+          WHERE n.controller_id = o.controller_id AND n.ref = o.ref
+            AND n.sent_at IS NOT NULL AND n.created_at > o.created_at
+        ))`;
+  }
+
+  /**
    * Reservas de las tareas programadas (unas 150 filas al día). Las marcas de
    * «resumen de novedades ya enviado» se consultan por mes: se conservan.
    */
@@ -628,6 +644,7 @@ export class DataRetentionService {
     await this.cleanupSuperAdminNotifications(cutoff);
     await this.cleanupAiUsage(cutoff);
     await this.cleanupCronRuns(cutoff(CRON_RUNS_DAYS));
+    await this.cleanupAccessOrders(cutoff(ACCESS_ORDERS_DAYS));
 
     const result = {
       auditLogs: auditLogs.count,

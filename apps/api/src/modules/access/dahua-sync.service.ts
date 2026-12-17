@@ -7,6 +7,7 @@ import { PrismaAdminService } from '../database/prisma-admin.service';
 import { PrismaService } from '../database/prisma.service';
 import { FilesService } from '../files/files.service';
 
+import { GatewaySignalService } from './gateway/gateway-signal.service';
 import { type SyncDevice, type SyncState } from './providers/credential-sync-provider';
 import { SyncProviderRegistry } from './providers/sync-provider.registry';
 
@@ -49,6 +50,7 @@ export class DahuaSyncService {
     private readonly crypto: CryptoService,
     private readonly registry: SyncProviderRegistry,
     private readonly files: FilesService,
+    private readonly gateways: GatewaySignalService,
   ) {}
 
   private async toSyncDevice(d: DeviceWithFacility): Promise<SyncDevice> {
@@ -107,6 +109,7 @@ export class DahuaSyncService {
 
   /** Propaga una credencial a los terminales de su scope (alta/actualización). */
   async syncCredential(tenantId: string, credentialId: string): Promise<void> {
+    this.gateways.wake(tenantId);
     try {
       const cred = await this.prisma.withTenant(
         (tx) => tx.accessCredential.findFirst({ where: { id: credentialId } }),
@@ -140,7 +143,8 @@ export class DahuaSyncService {
       const previous = await this.prisma.withTenant(
         (tx) =>
           tx.accessCredentialSync.findMany({
-            where: { credentialId: cred.id },
+            // Las controladoras con gateway van por sus órdenes: solo él confirma.
+            where: { credentialId: cred.id, device: { controllerId: null } },
             include: { device: { include: DEVICE_FACILITY_INCLUDE } },
           }),
         tenantId,
@@ -344,11 +348,12 @@ export class DahuaSyncService {
 
   /** Propaga un cambio de estado (suspender/reactivar/revocar) a los terminales. */
   async applyState(tenantId: string, credentialId: string, state: SyncState): Promise<void> {
+    this.gateways.wake(tenantId);
     try {
       const rows = await this.prisma.withTenant(
         (tx) =>
           tx.accessCredentialSync.findMany({
-            where: { credentialId },
+            where: { credentialId, device: { controllerId: null } },
             include: { device: { include: DEVICE_FACILITY_INCLUDE } },
           }),
         tenantId,
@@ -411,7 +416,7 @@ export class DahuaSyncService {
   /** Repaso cross-tenant de lo pendiente de quitar (lo llama `access.sweep`). */
   async retryPendingRemovals(): Promise<number> {
     const rows = await this.admin.accessCredentialSync.findMany({
-      where: { hardwareRef: { not: '' }, device: { isActive: true } },
+      where: { hardwareRef: { not: '' }, device: { isActive: true, controllerId: null } },
       select: {
         tenantId: true,
         credentialId: true,
